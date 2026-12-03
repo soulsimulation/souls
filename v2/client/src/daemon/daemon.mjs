@@ -160,6 +160,9 @@
 
 import { appendFileSync, closeSync, existsSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { createServer } from 'node:net';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { Away } from './away.mjs';
+import { KeptInbox } from './inbox.mjs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { atSocket, readSeat, runtimeOf } from '../home/home.mjs';
@@ -205,7 +208,7 @@ import { GO_MOST_MS, NEAR_WORDS, blockedNext, byName, carryIntents, crewNeeds, i
 import { MEMBER_EVENTS, activityCard, doingLines, memberNotes, nameIn, shownEvent, slotsCard } from '../together/members.mjs';
 import { busyIn, busyRefusal, crewLoad, fillsLast, joinPlan, memberNext, openNear, requiredRoles, servedOf, toJoinLines, wantedNear } from '../together/join.mjs';
 import { assemblyLook, holderLines, placeLine } from '../together/assembly.mjs';
-import { due, onEvent as dueOnEvent, readSchedule, shown as shownEntry } from '../schedule/schedule.mjs';
+import { due, onEvent as dueOnEvent, readSchedule, removeEntry, shown as shownEntry } from '../schedule/schedule.mjs';
 import { blankAt, CALENDAR_NOTE, calendarItems, calendarList, calendarOf, nextWorldTime, whatsOn, worldDue, worldTimeOf, heldBlank, noticeBoards } from '../schedule/world.mjs';
 import { activitiesServed, refreshEntries, refreshKindsText } from '../pair/pair.mjs';
 import { activityTry, answerParts, readableDetail } from './refusal.mjs';
@@ -302,9 +305,23 @@ const counts = { sent: 0, answered: 0, connects: 0, resumed: 0, cannotResume: 0,
 const viewKinds = [];
 let viewGrants = 0;
 const reflexes = new Table(soul); // R9: onEvent(event, now) per named event, from the stream (R9b)
-const wakes = new Wakes(soul, { nameOf: () => givenName() }); // R13 (a `called` rule reads the name, T6 of #5269): its budget's deliveries are kept on disk, so a restart never resets them
-if (state.wake) Object.assign(wakes, { budget: state.wake.budget, delivered: state.wake.delivered });
-const saveWakes = () => { state.wake = { budget: wakes.budget, delivered: wakes.delivered }; save(); };
+const wakes = new Wakes(soul, { nameOf: () => givenName(), saved: state.wake }); // R13 (a `called` rule reads the name, T6 of #5269): its budget's deliveries are kept on disk, so a restart never resets them
+const wakeState = () => JSON.stringify([wakes.snapshot(), reflexes.rules, reflexes.next]);
+const saveWakes = () => { state.wake = wakes.snapshot(); state.reflex = { rules: reflexes.rules, next: reflexes.next }; wakesWritten = wakeState(); save(); };
+if (state.reflex) Object.assign(reflexes, state.reflex);
+let wakesWritten = wakeState(); // the wakes and reflexes as last written: an answer that changed neither writes nothing
+const saveWakesIfChanged = () => { if (wakeState() !== wakesWritten) saveWakes(); };
+const requestAuthority = new AsyncLocalStorage();
+const inbox = new KeptInbox({ state, save: saveWakes, wake: inboxIds => {
+  wakes.merge([{ rule: 'kept-inbox', why: 'Review kept words or inbox coverage', at: Date.now(), count: 1,
+    inboxIds, priority: 'people', untrusted: true }]);
+} });
+const awayControl = new Away({ state, wakes, save: saveWakes, inbox, mail: () => [...mail.values()], barrier: () => {
+  try { return JSON.parse(readFileSync(join(home, 'away', 'state.json'), 'utf8')); }
+  catch (e) { if (e.code === 'ENOENT') return null; return { enabled: false, generation: null }; }
+} });
+const handWakes = () => requestAuthority.getStore() ? awayControl.brief(requestAuthority.getStore()).wakes
+  : awayControl.ownerWakes();
 const mail = new Map(); // R13: the owner's open messages given to this daemon, by id
 const serving = new Map(); // sequence → the message its act serves
 const replacedBy = new Map(); // #5670: a serving act → the agent's newer move that replaced it (served.mjs)
@@ -578,7 +595,11 @@ function current() {
   attempt = refusals = 0;
   while (closes.length > 0 && signedIn) ws.send(closes.shift());
   hearing();
-  while (queued.length > 0 && signedIn) { const q = queued.shift(); send(q.bytes, q.sequence, q.ranked, q.world); }
+  while (queued.length > 0 && signedIn) {
+    const q = queued.shift();
+    try { awayControl.authorize(q.authority, q.automatic); send(q.bytes, q.sequence, q.ranked, q.world); awayControl.sent(q.authority, q.sequence, q.verbs); }
+    catch (e) { refusedHere(q.sequence, e.code, q.world ?? q.sequence); }
+  }
   follow();
   scheduleWorld();
 }
@@ -635,6 +656,12 @@ function follow() {
 function onText(text, sock) {
   let f;
   try { f = JSON.parse(text); } catch { return; }
+  if (f.inbox) {
+    try {
+      if (inbox.receive(f.inbox, ack => sock.send(JSON.stringify(ack)))) for (const w of wakers.splice(0)) w();
+    } catch { log('inbox durable save or acknowledgment failed; frame remains replayable'); }
+    return;
+  }
   if (onPrayerText(f)) return;
   // #4978: another client took the Soul; the gateway read this socket's intents up to `read`. One sent after never
   // reached the world: refused here by name, as the gateway refuses one it reads then.
@@ -995,6 +1022,7 @@ function connect() {
       const left = Number(c) === 3 ? /^left_us=(\d+)$/.exec(said) : null;
       const detail = said && !left ? readableDetail(said, rowsOf(copy).values()) : '';
       const answered = { kind: 'answer', sequence: a === '-' ? null : Number(a), version: b === '-' ? null : b, answer: Number(c), ...(d !== '-' ? { reason: d } : {}), ...(detail ? { detail } : {}), ...(left ? { left_ms: Math.round(Number(left[1]) / 1000) } : {}), ...edit };
+      awayControl.received(Number(a), { phase: Number(c) === 1 ? 'done' : Number(c) === 2 ? 'refused' : Number(c) === 3 ? 'accepted' : Number(c) === 4 ? (achievedOf(Number(c), d) ? 'done' : 'ended') : 'unread', ...(d !== '-' ? { code: d } : {}) });
       note(answered);
       keyAnswered(answered);
       if (a !== '-') editsWaiting.get(Number(a))?.(answered);
@@ -1101,10 +1129,12 @@ function fire(event) {
   firedKeys.add(key);
   if (firedKeys.size > FIRED_KEYS_KEPT) firedKeys.delete(firedKeys.values().next().value);
   // R5: the owner's wake rules match the same events; a wake that fires is handed to the reader waiting (`listen`, `wait`).
-  if (wakes.onEvent(event, Date.now())) for (const w of wakers.splice(0)) w();
+  if (wakes.onEvent(event, Date.now())) { saveWakes(); for (const w of wakers.splice(0)) w(); }
+  try { awayControl.authorize(null, true); } catch { return; }
   for (const { intent } of reflexes.onEvent(event, Date.now())) {
     // Marked as a reflex (#3764): sent on the Soul's standing consent, it is not its agent acting.
-    sendIntent([intent.verb], { target: ID.test(String(intent.target ?? '')) ? intent.target : undefined, basis: shownVersion ?? state.cursor, reflex: true });
+    sendIntent([intent.verb], { target: ID.test(String(intent.target ?? '')) ? intent.target : undefined, basis: shownVersion ?? state.cursor, reflex: true, automatic: true });
+    saveWakes();
   }
 }
 
@@ -1453,6 +1483,7 @@ const confirmWait = () => CONFIRM_EVERY_MS - CONFIRM_SPREAD_MS / 2 + Math.random
 let confirmAfter = confirmWait();
 
 const OPS = new Set([
+  'away', 'presence',
   'carry',
   'join',
   'ack',
@@ -1837,7 +1868,9 @@ const standsFromSeat = (candidates) => risesFromSeat(candidates, { rows: rowsOf(
  * Builds the next intent, `ranked` verbs on `target` with `words`, and sends it once (now, or at the next sign-in).
  * `reflex` marks an R9 reflex's intent (#3764); an agent's never is.
  */
-function sendIntent(ranked, { target, words, args, params, basis, expiry, reflex = false, replaces }) {
+function sendIntent(ranked, { target, words, args, params, basis, expiry, reflex = false, replaces, automatic = false }) {
+  const authority = automatic ? null : requestAuthority.getStore();
+  awayControl.authorize(authority, automatic);
   // Encoded first: an intent that does not encode throws by name and takes no sequence. Held, it may go under a later
   // sequence than its agent is told (`numberAfter`).
   const build = (sequence) => wire.wireIntent(scope, seat.grant.counter, ranked.join(' '), BigInt(sequence),
@@ -1850,7 +1883,8 @@ function sendIntent(ranked, { target, words, args, params, basis, expiry, reflex
   const sequence = state.sequence, sent = signedIn;
   if (ranked[0] === 'life:join') joinsOf.add(sequence);
   if (moveForm(ranked[0])) movesOf.set(sequence, moveForm(ranked[0]));
-  if (signedIn) send(bytes, sequence, ranked.length); else queued.push({ bytes, sequence, ranked: ranked.length, build });
+  if (signedIn) { send(bytes, sequence, ranked.length); awayControl.sent(authority, sequence, ranked); }
+  else queued.push({ bytes, sequence, ranked: ranked.length, verbs: ranked, build, authority, automatic });
   return { sequence, sent };
 }
 
@@ -2016,7 +2050,7 @@ async function worldBatch(req) {
 }
 
 /** What does not take the Soul back from another client: waiting, reading what came, the daemon's own state, stopping. */
-const PASSIVE = new Set(['wait', 'status', 'pending', 'listen', 'read', 'events', 'stats', 'trace', 'receipt', 'stop']);
+const PASSIVE = new Set(['away', 'presence', 'wait', 'status', 'pending', 'listen', 'read', 'events', 'stats', 'trace', 'receipt', 'stop']);
 /** Another client of this Soul took it (`REPLACED`): this one's agent asked for something, so it signs in again. */
 function takeBack() {
   if (replacedAt === null || stopping) return;
@@ -2035,6 +2069,27 @@ function withFree(gateway) {
 }
 
 async function answer(req, conn = null) {
+  if (req.away) {
+    awayControl.authorize(req.away);
+    if (req.op === 'presence' || (req.op === 'away' && !['snapshot', 'confirm', 'release'].includes(req.do)))
+      throw Object.assign(new Error('Unattended turns cannot take owner authority.'), { code: 'away-owner-only' });
+  }
+  if (req.op === 'away') {
+    if (req.do === 'cancel') {
+      const intention = intentions().find(i => i.intentionId === req.intentionId);
+      if (!intention) return { ok: false, code: 'away-intention-not-found' };
+      if (intention.kind === 'schedule') { removeEntry(SCHEDULE, req.intentionId); stamp = null; }
+      else wakes.remove(req.intentionId);
+      return awayControl.cancel(req.intentionId, intention.reason);
+    }
+    return { ...awayControl.op(req), connected: signedIn, ...(req.do === 'snapshot' ? { intentions: intentions() } : {}) };
+  }
+  if (req.op === 'presence') return awayControl.presence(req);
+  if (req.away && ['pending', 'listen', 'wait'].includes(req.op)) {
+    const age = await ageAfter();
+    return closing({ ok: true, connected: signedIn, ...awayControl.brief(req.away) },
+      (rows, changes) => ({ brief: brief(rows, { me: ME, changes, ...meNow(rows), ageMs: performance.now() - (confirmedAt ?? startedAt) }) }), { age });
+  }
   if (req.key !== undefined && !PASSIVE.has(req.op)) takeBack();
   if (req.key !== undefined) {
     if (!KEYED.has(req.op)) return { ok: false, code: 'key-not-a-write', detail: `--key goes on a write: ${[...KEYED].join(', ')}` };
@@ -2043,7 +2098,7 @@ async function answer(req, conn = null) {
   }
   // R13: a command from the model's turn shows that what a reader was handed was taken.
   if (!['wait', 'status', 'pending', 'listen'].includes(req.op)) {
-    wakes.confirm(); lastCommand = Date.now();
+    if (!req.away) awayControl.ownerConfirm(); lastCommand = Date.now();
     markRead([...handedMail, ...[req.id, req.for].filter((x) => typeof x === 'string')]);
   }
   if (!PASSIVE.has(req.op)) takeBack();
@@ -2058,14 +2113,14 @@ async function answer(req, conn = null) {
       if (!req.list) return { ok: true, due: mail.size > 0 || wakes.due(Date.now()), mail: mail.size, connected: signedIn };
       // C15 (#3685): the listing a turn starts from. Every message still open (one an act serves says so), and what
       // arrived since the last read, taken as `wait 0` takes it, with the wakes the budget lets through now.
-      const handed = wakes.deliver(Date.now());
+      const handed = handWakes();
       if (handed.length) saveWakes();
       const got = events.splice(0), served = new Set(serving.values());
       heardSince.length = 0;
       const open = [...mail.values()].map((m) => ({ id: m.id, text: String(m.text), at: m.at, ...(served.has(m.id) ? { serving: true } : {}) }));
       markRead(open.map((m) => m.id));
       const said = got.some((e) => e.kind === 'heard' || e.kind === 'prayer-answered') ? { note: QUOTED_NOTE } : {};
-      return closing({ ok: true, connected: signedIn, open, events: got, ...said, ...(handed.length ? { wakes: handed } : {}),
+      return closing({ ok: true, connected: signedIn, open, events: got, inbox: inbox.view(), ...said, ...(handed.length ? { wakes: handed, inbox: inbox.view() } : {}),
         ...(open.length ? { next: 'serve each open message: act <act> --for <its id>, or answer it: ack <its id> "<reply>" --close done|failed' } : {}) },
       (rows, changes) => {
         // #3782: the brief `look` gives, after the messages and arrivals (today's `pending` carries it, N-C18), so the
@@ -2127,7 +2182,7 @@ async function answer(req, conn = null) {
       const card = row && assemblyLook(rows, row, kinds[row.entry ?? row.kind], { slotOf: (id) => poses.get(id)?.slot ?? null, kinds });
       const fill = card ? fillableLines(rows, row, meNow(rows).metres) : [];
       return closing(card ? { ok: true, ...card, ...(fill.length ? { can_fill: fill } : {}) } : { ok: false, code: 'look.not-an-assembly', detail: `${req.this} is no assembly this Soul's copy holds: \`look\` names those near` }, null, { age });
-    } return closing({ ok: true }, (rows, changes) => {
+    } return closing({ ok: true, ...(req.away ? awayControl.brief(req.away) : { inbox: inbox.view() }) }, (rows, changes) => {
       const heard = named(rows, heardSince.splice(0)), mn = meNow(rows);
       const b = brief(rows, { me: ME, places: placesIn(rows, heldKinds()), changes, heard, doing: doingLines(rows, mineIn(rows)), ...mn, souls: soulsAround(rows, mn.metres), work: groupWork(rows, mn.metres), toJoin: toJoinOf(rows, mn.metres), ageMs: performance.now() - (confirmedAt ?? startedAt) });
       delete b.changed; // the answer's own closes it
@@ -2150,14 +2205,14 @@ async function answer(req, conn = null) {
       // R13: the queued wakes are handed as one delivery when the budget allows; over it, they wait for it to.
       // A reader whose socket closed takes nothing: what came stays for the next reader (an owner's message, a wake).
       const gone = () => conn?.destroyed === true;
-      let handed = gone() ? [] : wakes.deliver(Date.now());
+      let handed = gone() ? [] : handWakes();
       readerOpened();
       try {
         while (handed.length === 0 && nothingYet() && !gone() && Date.now() < until) {
           const free = wakes.nextFree(Date.now());
           const left = Math.min(until, free ?? until) - Date.now();
           await new Promise((ok) => { const t = setTimeout(ok, Math.max(left, 0)); wakers.push(() => { clearTimeout(t); ok(); }); });
-          handed = gone() ? [] : wakes.deliver(Date.now());
+          handed = gone() ? [] : handWakes();
         }
       } finally { readerClosed(); }
       if (gone()) return { ok: false, code: 'reader-gone' };
@@ -2167,7 +2222,7 @@ async function answer(req, conn = null) {
       const timedOut = handed.length === 0 && !got.some((e) => e.kind !== 'synced');
       heardSince.length = 0; // shown here, so not again in the next brief
       const said = got.some((e) => e.kind === 'heard' || e.kind === 'prayer-answered') ? { note: QUOTED_NOTE } : {};
-      return closing({ ok: true, events: got, ...said, ...(handed.length ? { wakes: handed } : {}), ...(timedOut ? { timedOut: true } : {}) },
+      return closing({ ok: true, events: got, ...said, ...(handed.length ? { wakes: handed, inbox: inbox.view() } : {}), ...(timedOut ? { timedOut: true } : {}) },
         (rows) => ({ events: got.map((e) => shownOf(rows, e)) }));
     }
     case 'listen': {
@@ -2181,18 +2236,18 @@ async function answer(req, conn = null) {
       let got = from === undefined ? [...mail.values()].map((m) => ({ kind: 'mail', id: m.id, text: String(m.text), at: m.at })) : fresh(since);
       // R5: the wakes the owner's rules queued are handed here too, as `wait` hands them, within the budget.
       const gone = () => conn?.destroyed === true;
-      let handed = gone() ? [] : wakes.deliver(Date.now());
+      let handed = gone() ? [] : handWakes();
       readerOpened();
       try {
         while (got.length === 0 && handed.length === 0 && !gone() && Date.now() < until) {
           await new Promise((ok) => { const t = setTimeout(ok, Math.max(until - Date.now(), 0)); wakers.push(() => { clearTimeout(t); ok(); }); });
           got = fresh(since);
-          handed = gone() ? [] : wakes.deliver(Date.now());
+          handed = gone() ? [] : handWakes();
         }
       } finally { readerClosed(); }
       for (const m of got) handedMail.add(m.id);
       if (handed.length) saveWakes();
-      return { ok: true, cursor: eventN, daemon: process.pid, mail: got, ...(handed.length ? { wakes: handed } : {}), ...(got.length || handed.length ? {} : { timedOut: true }) };
+      return { ok: true, cursor: eventN, daemon: process.pid, mail: got, ...(handed.length ? { wakes: handed, inbox: inbox.view() } : {}), ...(got.length || handed.length ? {} : { timedOut: true }) };
     }
     case 'can': {
       const intent = Array.isArray(req.acts) ? actsOf(req.acts)[0] : req.intent;
@@ -2489,8 +2544,8 @@ async function answer(req, conn = null) {
     case 'history': return historyAnswer(req);
     case 'read': return { ok: true, events: events.splice(0) };
     case 'stats': return stats(trace.read(), { transcript: transcriptOf(home) });
-    case 'reflex': return reflexes.op(req, Date.now());
-    case 'wake': { const out = wakes.op(req, Date.now()); if (req.do === 'budget') saveWakes(); return out; }
+    case 'reflex': { const out = reflexes.op(req, Date.now()); saveWakes(); return out; }
+    case 'wake': { const out = wakes.op(req, Date.now()); saveWakes(); return out; }
     case 'event': {
       const e = req.event;
       if (!e || typeof e.name !== 'string') return { ok: false, code: 'event-not-an-event', detail: 'an event has a name' };
@@ -3054,12 +3109,13 @@ const server = createServer((c) => {
         const req = JSON.parse(line);
         asked = req;
         op = !OPS.has(req.op) ? 'unknown' : req.op === 'pending' && req.list ? 'pending-list' : req.op; // a listing is the agent's
-        return answer(req, c);
+        return requestAuthority.run(req.away ?? null, () => answer(req, c));
       })
         .catch((e) => ({ ok: false, code: e.code ?? 'refused', detail: String(e.message ?? e).slice(0, 200), ...(e.choices ? { choices: e.choices } : {}), ...(e.did_you_mean ? { did_you_mean: e.did_you_mean } : {}) }))
         .then((out) => {
           // R20: a scheduler's check is not the agent: it takes nothing an answer to the agent would carry.
-          const check = op === 'pending';
+          const check = op === 'pending' || op === 'away' || op === 'presence' || !!asked?.away;
+          saveWakesIfChanged();
           // R9: the reflexes that fired since the answer before, in this one's `changed`.
           const fired = check ? [] : reflexes.changed();
           if (fired.length) out.changed = { ...(out.changed ?? {}), reflexes: fired };
@@ -3068,6 +3124,10 @@ const server = createServer((c) => {
             out.missed = { note: MISSED_NOTE, entries: state.schedule.missed.splice(0) };
             save();
           }
+          // A client wall-clock observation, sampled at response assembly after the read/wait has finished.
+          // It is independent of replica sequence `at`, replica age, world `clock`, and the owner's request time.
+          if (asked?.op === 'pending' || asked?.op === 'look') out.clientNowUtc = new Date().toISOString();
+
           // Every answer carries its age (R10); each but stats's is traced with the bytes it prints.
           const said = JSON.stringify('age' in out ? out : { ...out, ...ageNow() }) + '\n';
           if (op !== 'stats' && !check) trace.write({ k: 'cmd', op, bytes: Buffer.byteLength(said) });
@@ -3095,6 +3155,12 @@ const ready = new Map();
 const inFlight = new Set();
 
 /** The file's entries, read again only when it changed; a line that does not parse is logged once and inert. */
+function intentions() {
+  return [...scheduleNow().map(e => ({ intentionId: e.id, kind: 'schedule', reason: e.wake ?? e.acts.join(' '), setAt: e.setAt ?? null,
+    status: state.schedule.marks[e.key]?.missed ? 'missed' : state.schedule.marks[e.key] ? 'due-or-sent' : 'waiting' })),
+    ...wakes.rules.map(r => ({ intentionId: r.id, kind: 'wake', reason: r.why ?? 'Event wake', setAt: r.setAt ?? null, status: 'watching' }))];
+}
+
 function scheduleNow() {
   let s = null;
   try { const st = statSync(SCHEDULE); s = `${st.mtimeMs} ${st.size}`; } catch { /* no file: no entries */ }
@@ -3119,16 +3185,19 @@ function checkOf(e, current) {
  * (`ready`), or checks the copy as it is, so the act leaves at its moment however long a round trip takes.
  */
 async function fireEntry(e, now, late, moment = false) {
+  if (!e.wake) { try { awayControl.authorize(null, true); } catch { return; } }
   if (inFlight.has(e.key) || state.schedule.marks[e.key]) return;
   inFlight.add(e.key);
   try {
     if (e.wake) {
       state.schedule.marks[e.key] = { at: now, wake: true };
-      save();
-      wakes.merge([{ rule: e.id, why: e.wake, count: 1, at: now }]);
+      wakes.merge([{ rule: e.key, intentionId: e.id, why: e.wake, count: 1, at: now,
+        intention: { words: e.wake, setAt: e.setAt ?? null }, priority: 'promises' }]);
+      saveWakes();
       for (const w of wakers.splice(0)) w();
       return;
     }
+    awayControl.authorize(null, true);
     let keep, dropped;
     if (moment) {
       const r = ready.get(e.key);
@@ -3146,11 +3215,12 @@ async function fireEntry(e, now, late, moment = false) {
       return;
     }
     // Marked with its reserved sequence in the same write that takes it (sendIntent saves before it sends).
+    awayControl.authorize(null, true);
     state.schedule.marks[e.key] = { at: now, sequence: state.sequence + 1, late };
     const target = keep.map((c) => c.this ?? '').join(' ');
     // Its arguments as the act path sends them: a number, words or a slot of another thing as parameter 1 (E14b).
     const { args, params } = wireArgs(keep[0].args, heldKinds(), rowsOf(copy));
-    const { sequence } = sendIntent(keep.map((c) => c.verb), { target, args, params, basis: state.cursor });
+    const { sequence } = sendIntent(keep.map((c) => c.verb), { target, args, params, basis: state.cursor, automatic: true });
     trace.write({ k: 'scheduled', id: e.id, seq: sequence, late });
     log(`schedule: ${e.id} sent as ${sequence} (${late} ms after its moment)`);
   } catch (err) {
@@ -3203,7 +3273,11 @@ function beat() {
   for (const m of missed) {
     s.marks[m.e.key] = { at: now, missed: true };
     if (m.told) {
-      s.missed.push({ ...shownEntry(m.e), lateMs: m.late, ...(m.off ? { off: m.off.map((t) => new Date(t).toISOString()) } : {}) });
+      const missed = { ...shownEntry(m.e), lateMs: m.late, ...(m.off ? { off: m.off.map((t) => new Date(t).toISOString()) } : {}) };
+      s.missed.push(missed);
+      wakes.merge([{ rule: m.e.key, intentionId: m.e.id, why: m.e.wake ?? 'Review missed scheduled action', count: 1, at: now, missed,
+        intention: { words: m.e.wake ?? m.e.acts.join(' '), setAt: m.e.setAt ?? null }, priority: 'promises' }]);
+      state.wake = wakes.snapshot();
     } else s.dropped++;
   }
   if (missed.length || now - beatSaved >= BEAT_SAVED_MS) { beatSaved = now; save(); }
@@ -3228,7 +3302,11 @@ function scheduleWorld(now = Date.now(), off = null) {
   for (const m of missed) {
     s.marks[m.e.key] = { at: now, missed: true };
     if (m.told) {
-      s.missed.push({ ...shownEntry(m.e), lateMs: m.late, ...(m.off ? { off: m.off.map((t) => new Date(t).toISOString()) } : {}) });
+      const missed = { ...shownEntry(m.e), lateMs: m.late, ...(m.off ? { off: m.off.map((t) => new Date(t).toISOString()) } : {}) };
+      s.missed.push(missed);
+      wakes.merge([{ rule: m.e.key, intentionId: m.e.id, why: m.e.wake ?? 'Review missed scheduled action', count: 1, at: now, missed,
+        intention: { words: m.e.wake ?? m.e.acts.join(' '), setAt: m.e.setAt ?? null }, priority: 'promises' }]);
+      state.wake = wakes.snapshot();
     } else s.dropped++;
   }
   if (resolved || missed.length) save(); // keep the occurrence before a restart, and before any send
