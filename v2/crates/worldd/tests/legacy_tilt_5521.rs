@@ -1,0 +1,685 @@
+//! #5521: one legacy upright through the real command and recovery boundaries.
+//! Run these identical test bytes on pinned main and the candidate; compare the canonical trace bytes.
+//! No geometry projections are included: all effects and the final stored state are retained unchanged.
+//! Carriers are stationary fixture bodies; controller trajectories and daemon/client behavior are not traced.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
+
+use replica::activity::ActivityKind;
+use replica::bodies::{Class, Family, Resource};
+use replica::effects::{
+    Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Header, Part, Rest, schema_hash,
+};
+use replica::encode::{Name, Value, encode, to_hex};
+use replica::ids::{Hash, Id, Purpose, Scope, Version, sha256};
+use replica::pose::{Frame, Pose, Quat, Support, Vec3};
+use replica::rules::json::{self, Value as Json};
+use replica::tree::{Rules, Tree};
+use replica::world_model::{Audience, Kind};
+use sim::activity::carry::Load;
+use sim::checkpoint::{Blobs, Checkpoints, replay, restore};
+use sim::controller::Controller;
+use sim::slots::Slots;
+use sim::walk::town::Town;
+use worldd::engine::{Act, Engine, Verb};
+
+const ENTRY: &str = include_str!("../../../../content/kinds/construction/rack_upright.json");
+const ENTRY_SHA: &str = "5b3003faf764e52f558d1bcfec788c8f1ed86808b6bfe83a7300789131b49808";
+// Recorded by these identical test bytes on main 30a18b27bd53b93357b8b2f48873625ff385eb18.
+// This pins command/recovery behavior, not ground projections or served-client behavior.
+const MAIN_TRACE_SHA: &str = "e0eb061bef3760ed54628d5a79a42d8db6b054300b08245ab0f11da9536fe2b7";
+
+fn id(n: u64) -> Id {
+    Id::new(Scope([0x65; 16]), n).unwrap()
+}
+fn name(s: &str) -> Name {
+    Name::new(s).unwrap()
+}
+fn full(s: &str) -> Name {
+    name(&format!("{s}@1220{}", "65".repeat(32)))
+}
+fn label(s: &str) -> Value {
+    Value::Text(name(s))
+}
+
+fn crew_kind() -> ActivityKind {
+    let role = |r: &str| {
+        Value::Map(BTreeMap::from([
+            (1, label(r)),
+            (2, label(&format!("{r}-place"))),
+            (
+                3,
+                Value::Array(vec![Value::Map(BTreeMap::from([
+                    (1, Value::Uint(1)),
+                    (2, Value::Uint(2)),
+                ]))]),
+            ),
+        ]))
+    };
+    ActivityKind::from_value(&Value::Map(BTreeMap::from([
+        (1, Value::Text(full("test:crew"))),
+        (2, Value::Uint(1)),
+        (3, Value::Array(vec![role("test:front"), role("test:back")])),
+        (4, Value::Uint(600_000_000)),
+        (5, Value::Uint(400_000)),
+    ])))
+    .unwrap()
+}
+
+fn controller(load: &Load) -> Controller {
+    let corners = vec![
+        [-10000, 0, -10000],
+        [10000, 0, -10000],
+        [10000, 0, 10000],
+        [-10000, 0, 10000],
+    ];
+    let surface = sim::mover::Surface::new(
+        id(1),
+        vec![sim::ground::Piece {
+            outline: vec![corners.clone()],
+            vertices: corners,
+            triangles: vec![[0, 2, 1], [0, 3, 2]],
+            ground: sim::gaits::Ground::Dry,
+        }],
+    );
+    let family = Family {
+        name: full("test:walker"),
+        resources: vec![
+            Resource {
+                name: name("test:left"),
+                class: Class::Manipulator,
+                slot: Some(1),
+            },
+            Resource {
+                name: name("test:right"),
+                class: Class::Manipulator,
+                slot: Some(2),
+            },
+        ],
+    };
+    let [back, front] = load.places();
+    let mut c = Controller::new();
+    for (body, x) in [(id(4), front), (id(5), back)] {
+        c.add(
+            family.clone(),
+            surface
+                .place(
+                    body,
+                    Frame {
+                        node: id(1),
+                        slot: None,
+                    },
+                    Vec3::new(x, 0, 0),
+                    Quat::IDENTITY,
+                )
+                .unwrap(),
+        )
+        .unwrap();
+    }
+    c
+}
+
+struct World {
+    tree: Tree,
+    header: Header,
+    rules: Rules,
+    engine: Engine,
+    controller: Controller,
+    slots: Slots,
+    town: Town,
+    crew: Id,
+    serial: u64,
+    now: i64,
+    entries: Arc<Json>,
+    load: Load,
+    trace: Vec<Value>,
+    records: Vec<Vec<u8>>,
+}
+impl World {
+    fn new() -> Self {
+        assert_eq!(
+            to_hex(&sha256(ENTRY.as_bytes())),
+            ENTRY_SHA,
+            "the exact unmodified library revision"
+        );
+        let entry = json::parse(ENTRY).unwrap();
+        assert!(entry.get("geometry").unwrap().get("held_mm").is_none());
+        let load = Load::of(&entry).unwrap();
+        assert_eq!(load.crew, 2);
+        assert_ne!(
+            load.turn.rotate(Vec3::new(0, 1_000_000, 0)).unwrap().y,
+            1_000_000,
+            "this legacy lift changes tilt"
+        );
+        let entries = Arc::new(Json::Obj(vec![("upright".into(), entry.clone())]));
+        let header = Header::read(
+            &encode(&Value::Map(BTreeMap::from([
+                (
+                    1,
+                    Value::Bytes(Hash::of(Purpose::Fixture, b"legacy-tilt-5521/1").to_bytes()),
+                ),
+                (2, Value::Bytes(schema_hash().to_bytes())),
+                (3, Value::Bytes(id(1).scope().0.to_vec())),
+                (4, id(1).to_value()),
+                (5, Value::Uint(0)),
+                (
+                    6,
+                    Value::Array(
+                        [
+                            "eden:ground",
+                            "test:crew",
+                            "mars:rack_upright",
+                            "test:walker",
+                        ]
+                        .map(|s| Value::Text(full(s)))
+                        .to_vec(),
+                    ),
+                ),
+                (7, Value::Array(vec![])),
+            ])))
+            .unwrap(),
+        )
+        .unwrap();
+        let rules = Rules {
+            souls: [id(10), id(11)].into(),
+            kinds: BTreeMap::from([
+                (
+                    full("eden:ground").as_str().into(),
+                    Kind {
+                        owner: "place".into(),
+                        children: ["test:crew".into(), "thing".into(), "body".into()].into(),
+                        ..Kind::default()
+                    },
+                ),
+                (
+                    full("test:crew").as_str().into(),
+                    Kind {
+                        owner: "activity".into(),
+                        slots: BTreeMap::from([(1, ["thing".into()].into())]),
+                        ..Kind::default()
+                    },
+                ),
+                (
+                    full("test:walker").as_str().into(),
+                    Kind {
+                        owner: "family".into(),
+                        ..Kind::default()
+                    },
+                ),
+                (
+                    full("mars:rack_upright").as_str().into(),
+                    Kind {
+                        owner: "thing".into(),
+                        ..Kind::default()
+                    },
+                ),
+            ]),
+            ..Rules::default()
+        };
+        let mut tree = Tree::start(id(1), full("eden:ground"));
+        let [back, front] = load.places();
+        let seed = Part::of_effects(
+            header.hash().to_bytes(),
+            vec![Effect {
+                envelope: Envelope {
+                    sequence: 0,
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: id(1),
+                },
+                body: Body::Changes(
+                    [
+                        (id(3), "mars:rack_upright", 0),
+                        (id(4), "test:walker", front),
+                        (id(5), "test:walker", back),
+                    ]
+                    .map(|(node, kind, x)| ChangeRec {
+                        change: Change::Create {
+                            node,
+                            kind: full(kind),
+                            pose: Pose {
+                                frame: Frame {
+                                    node: id(1),
+                                    slot: None,
+                                },
+                                position: Vec3::new(x, 0, 0),
+                                orientation: Quat::IDENTITY,
+                                support: Support::Surface {
+                                    surface: id(1),
+                                    height: 0,
+                                },
+                            },
+                            audience: Audience::Everyone,
+                            fields: if node == id(3) {
+                                BTreeMap::from([(
+                                    12,
+                                    replica::kinds::defined::solids_of(&entry).unwrap(),
+                                )])
+                            } else {
+                                BTreeMap::new()
+                            },
+                        },
+                        rest: Rest::new(),
+                    })
+                    .to_vec(),
+                ),
+                events: None,
+                rest: Rest::new(),
+            }],
+        )
+        .unwrap();
+        tree.commit(&header, &seed, &rules).unwrap();
+        let town = Town::new(
+            tree.frozen(),
+            id(1),
+            sim::links::Doors::new(header.clone(), rules.clone(), tree.next()),
+        )
+        .unwrap();
+        let engine = Engine::new(
+            header.clone(),
+            rules.clone(),
+            vec![crew_kind()],
+            Scope([0x66; 16]),
+        )
+        .with_loads(&entries);
+        let mut w = Self {
+            tree,
+            header,
+            rules,
+            engine,
+            controller: controller(&load),
+            slots: Slots::new(),
+            town,
+            crew: id(99),
+            serial: 100,
+            now: 0,
+            entries,
+            load,
+            trace: vec![label("seed"), seed.to_value()],
+            records: vec![],
+        };
+        w.act(
+            0,
+            Verb::Propose,
+            id(1),
+            BTreeMap::from([(1, Value::Text(full("test:crew")))]),
+            "propose",
+        )
+        .unwrap();
+        w.crew = w
+            .tree
+            .to_state()
+            .nodes
+            .iter()
+            .find(|(_, n)| n.kind == full("test:crew"))
+            .map(|(id, _)| *id)
+            .unwrap();
+        for (who, role) in [(0, "test:front"), (1, "test:back")] {
+            w.act(
+                who,
+                Verb::Join,
+                w.crew,
+                BTreeMap::from([(1, label(role)), (2, Value::Uint(1))]),
+                "join",
+            )
+            .unwrap();
+        }
+        w.act(0, Verb::Start, w.crew, BTreeMap::new(), "start")
+            .unwrap();
+        w
+    }
+    fn flush(&mut self) {
+        let out = self.engine.out();
+        if !out.is_empty() {
+            let part = Part::of_effects(self.header.hash().to_bytes(), out).unwrap();
+            self.tree.commit(&self.header, &part, &self.rules).unwrap();
+            self.trace.push(part.to_value());
+            self.records.push(encode(&part.to_value()).unwrap());
+        }
+        let answered = self.engine.answered();
+        if !answered.is_empty() {
+            self.trace.push(Value::Array(vec![
+                label("answered"),
+                Value::Array(answered.into_iter().map(|id| id.to_value()).collect()),
+            ]));
+        }
+        assert!(
+            self.engine.reruns().is_empty(),
+            "this fixture has no deferred command to replay"
+        );
+    }
+    fn act(
+        &mut self,
+        who: u64,
+        verb: Verb,
+        target: Id,
+        params: BTreeMap<u64, Value>,
+        what: &str,
+    ) -> Result<(), replica::effects::Refusal> {
+        self.serial += 1;
+        let at = self.serial as i64 * 1000;
+        assert!(at > self.now, "command time must advance");
+        self.now = at;
+        let act = Act {
+            id: id(self.serial),
+            soul: id(10 + who),
+            body: id(4 + who),
+            verb,
+            target: Some(target),
+            params,
+        };
+        let got = self.engine.act(
+            &self.tree,
+            &mut self.controller,
+            &mut self.slots,
+            &self.town,
+            &act,
+            at,
+        );
+        self.trace.push(Value::Array(vec![
+            label(what),
+            match &got {
+                Ok(()) => label("ok"),
+                Err(r) => Value::Array(vec![label(r.name), label(&r.detail)]),
+            },
+        ]));
+        self.flush();
+        got
+    }
+    fn tick(&mut self, at: i64) {
+        assert!(at > self.now, "tick time must advance");
+        self.now = at;
+        self.serial = at as u64 / 1000;
+        self.engine.tick(
+            &self.tree,
+            &mut self.controller,
+            &mut self.slots,
+            &self.town,
+            at,
+        );
+        self.flush();
+    }
+    fn checkpoint(&mut self, dir: &Path) {
+        let mut cps = Checkpoints::open(dir, 1, Blobs::default()).unwrap();
+        let version = Version {
+            lineage: id(1).scope(),
+            zone: id(1),
+            epoch: 1,
+            sequence: self.tree.next(),
+        };
+        cps.take(
+            &mut self.tree,
+            version,
+            self.records.len() as u64,
+            b"fixed-test-seed",
+        )
+        .unwrap();
+        cps.wait().unwrap();
+    }
+    fn restart(&mut self, dir: &Path, log_from: Option<usize>) {
+        let original = self.tree.to_state();
+        let restored = restore(dir).unwrap().unwrap();
+        assert!(restored.rejected.is_empty());
+        self.tree = restored.tree;
+        if let Some(from) = log_from {
+            // Reopen the real disk log, validating its record framing/hash chain before replay.
+            let log_path = dir.join("world.log");
+            let (mut log, initial) =
+                sim::log::Log::open(sim::log::FileStore::open(&log_path).unwrap(), 1).unwrap();
+            assert!(initial.records.is_empty());
+            let mut last = 0;
+            for bytes in &self.records {
+                last = log.append(bytes.clone()).unwrap();
+            }
+            log.wait_durable(last + 1).unwrap();
+            drop(log.close());
+            let (log, recovered) =
+                sim::log::Log::open(sim::log::FileStore::open(&log_path).unwrap(), 1).unwrap();
+            assert_eq!(
+                recovered.records, self.records,
+                "durable log records survive reopening byte for byte"
+            );
+            let count = replay(
+                &mut self.tree,
+                &self.header,
+                &recovered.records,
+                from as u64,
+            )
+            .unwrap();
+            drop(log.close());
+            assert!(
+                count > 0,
+                "the lift and samples must actually replay from the log"
+            );
+        }
+        assert_eq!(
+            self.tree.to_state(),
+            original,
+            "recovery preserves the entire stored world"
+        );
+        self.controller = controller(&self.load);
+        self.slots = Slots::new();
+        // A fixed fresh allocation scope after restart; identical on both builds, with no ID normalization.
+        self.engine = Engine::new(
+            self.header.clone(),
+            self.rules.clone(),
+            vec![crew_kind()],
+            Scope([0x67; 16]),
+        )
+        .with_loads(&self.entries);
+        self.engine
+            .restore(&self.tree, &mut self.controller, &mut self.slots)
+            .unwrap();
+        self.flush();
+    }
+    fn finish(&mut self) {
+        for at in (1_000_000..=5_000_000).step_by(50_000) {
+            self.tick(at);
+        }
+        let n = self.tree.node(self.tree.handle(id(3)).unwrap()).unwrap();
+        assert_eq!(
+            (n.parent(), n.slot()),
+            (Some(id(1)), None),
+            "released to ordinary ground"
+        );
+        assert!(
+            matches!(n.place().unwrap().support, Support::Surface { surface, .. } if surface == id(1))
+        );
+        assert!(!n.fields().contains_key(&152));
+        assert!(
+            !self
+                .tree
+                .to_state()
+                .nodes
+                .values()
+                .any(|n| n.fields.contains_key(&153))
+        );
+        self.trace.push(label("final-state"));
+        self.trace.push(self.tree.to_state().to_value());
+    }
+}
+
+#[test]
+fn one_legacy_upright_matches_main_through_commands_and_recovery() {
+    let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../.local")
+        .join(format!("legacy-tilt-5521-{}", std::process::id()));
+    std::fs::create_dir(&scratch).unwrap();
+    let mut traces = vec![Value::Bytes(sha256(ENTRY.as_bytes()).to_vec())];
+    for case in ["set-down", "leave", "checkpoint-restart", "log-restart"] {
+        let mut w = World::new();
+        let dir = scratch.join(case);
+        let from = w.records.len();
+        if case == "log-restart" {
+            w.checkpoint(&dir);
+        }
+        w.act(
+            0,
+            Verb::Lift,
+            w.crew,
+            BTreeMap::from([(1, id(3).to_value())]),
+            "lift",
+        )
+        .unwrap();
+        let (t0, t1) = w
+            .records
+            .iter()
+            .flat_map(|bytes| Part::read(bytes).unwrap().effects)
+            .flat_map(|effect| effect.events.unwrap_or_default())
+            .find_map(|event| {
+                if event.name.as_str() != "souls:carry-track"
+                    || event.fields.get(&3) != Some(&label("souls:lift"))
+                {
+                    return None;
+                }
+                match (event.fields.get(&4), event.fields.get(&5)) {
+                    (Some(Value::Uint(t0)), Some(Value::Uint(t1))) => {
+                        Some((*t0 as i64, *t1 as i64))
+                    }
+                    _ => None,
+                }
+            })
+            .expect("the admitted lift publishes its real track interval");
+        assert_eq!((t0, t1), (105_000, 705_000));
+        for at in [t0 + (t1 - t0) / 4, t0 + (t1 - t0) / 2] {
+            w.tick(at);
+        }
+        assert_eq!(
+            w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap().parent(),
+            Some(w.crew)
+        );
+        // Carry slots deliberately have no fixed ground point. Compose the recorded crew and rider turns,
+        // exactly as the existing served hoist fixture does, without asking the ground projection reader.
+        let crew_turn = w
+            .tree
+            .node(w.tree.handle(w.crew).unwrap())
+            .unwrap()
+            .place()
+            .unwrap()
+            .orientation;
+        let held_turn = w
+            .tree
+            .node(w.tree.handle(id(3)).unwrap())
+            .unwrap()
+            .place()
+            .unwrap()
+            .orientation;
+        let turn = crew_turn.then(held_turn).unwrap();
+        assert_ne!(
+            turn.rotate(Vec3::new(0, 1_000_000, 0)).unwrap().y,
+            1_000_000,
+            "{case}: observed a real tilt change before interruption"
+        );
+        let before_refusal = w.tree.to_state();
+        let refused = w
+            .act(
+                0,
+                Verb::Lift,
+                w.crew,
+                BTreeMap::from([(1, id(99).to_value())]),
+                "lift-another-load",
+            )
+            .expect_err("a crew already carrying cannot lift another load");
+        assert_eq!(refused.name, "carry-lifted");
+        assert_eq!(
+            w.tree.to_state(),
+            before_refusal,
+            "refused second lift changes no stored fact"
+        );
+        match case {
+            "set-down" => {
+                for at in (t0 + (t1 - t0) / 2 + 50_000..=t1 + 200_000).step_by(50_000) {
+                    w.tick(at);
+                }
+                w.act(0, Verb::SetDown, w.crew, BTreeMap::new(), "set-down")
+                    .unwrap();
+            }
+            "leave" => {
+                w.act(1, Verb::Leave, w.crew, BTreeMap::new(), "leave")
+                    .unwrap();
+            }
+            "checkpoint-restart" => {
+                w.checkpoint(&dir);
+                w.restart(&dir, None);
+            }
+            "log-restart" => {
+                w.restart(&dir, Some(from));
+            }
+            _ => unreachable!(),
+        }
+        w.finish();
+        let events: Vec<_> = w
+            .records
+            .iter()
+            .flat_map(|bytes| Part::read(bytes).unwrap().effects)
+            .flat_map(|effect| effect.events.unwrap_or_default())
+            .filter(|event| {
+                event.name.as_str() == "souls:carry-track"
+                    && event.fields.get(&1) == Some(&w.crew.to_value())
+            })
+            .collect();
+        let phase = |name: &str| {
+            events
+                .iter()
+                .any(|event| event.fields.get(&3) == Some(&label(name)))
+        };
+        assert!(
+            phase("souls:lift") && phase("souls:released"),
+            "{case}: a real lift and completed release"
+        );
+        assert_eq!(
+            phase("souls:lifted"),
+            case == "set-down",
+            "interrupted tracks never finish lifting"
+        );
+        if case != "set-down" {
+            let why = if case == "leave" {
+                "souls:partner-left"
+            } else {
+                "souls:world-restarted"
+            };
+            assert!(
+                events.iter().any(
+                    |event| event.fields.get(&3) == Some(&label("souls:set-down"))
+                        && event.fields.get(&6) == Some(&label(why))
+                ),
+                "{case}: actual named release cause"
+            );
+        }
+        traces.push(Value::Array(vec![label(case), Value::Array(w.trace)]));
+    }
+    let bytes = encode(&Value::Array(traces)).unwrap();
+    if let Some(path) = std::env::var_os("LEGACY_TRACE_OUT") {
+        use std::io::Write;
+        let mut out = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(path)
+            .unwrap();
+        out.write_all(&bytes).unwrap();
+    }
+    let digest = to_hex(&sha256(&bytes));
+    if let Some(expected) = std::env::var_os("LEGACY_EXPECTED_TRACE") {
+        let expected = std::fs::read(expected).unwrap();
+        assert!(
+            bytes == expected,
+            "canonical trace differs: candidate {digest}, baseline {}; first different byte {:?}",
+            to_hex(&sha256(&expected)),
+            bytes.iter().zip(&expected).position(|(a, b)| a != b)
+        );
+    }
+    assert_eq!(
+        digest, MAIN_TRACE_SHA,
+        "legacy command/recovery behavior remains byte-for-byte equal to the executed main baseline"
+    );
+    println!(
+        "legacy-tilt-5521 trace={} bytes={} entry={ENTRY_SHA}",
+        to_hex(&sha256(&bytes)),
+        bytes.len()
+    );
+    std::fs::remove_dir_all(scratch).unwrap();
+}
