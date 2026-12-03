@@ -19,8 +19,10 @@ import { TouchHints } from './touch/hints.tsx';
 import { playSpeed, setPlaySpeed, v2History } from './v2-engine/history.ts';
 import { TICK_US } from './v2-engine/takes.ts';
 import { landingNow, momentLink, momentTick } from './v2-engine/moment-link.ts';
+import { LINK_NOTES, linkPlace, linkTimeVerdict, sayLinkNote } from './place-link.ts';
 // X3: read at module load: Shell rewrites the landing fragment to its tab (#watch) before the scene is ready.
 const landingMoment = typeof location === 'undefined' ? null : momentTick(location.hash);
+const landingPlace = typeof location === 'undefined' ? null : linkPlace(location.search);
 
 /** Edge overlays are measured against World's actual viewport, never the window. */
 export function useViewerInsets(root: RefObject<HTMLDivElement | null>, visible: boolean, layout: string): ViewportInsets {
@@ -98,12 +100,23 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
   const open = () => {
     if (opened.current || !handle) return;
     const drawn = state?.shownTick != null && !state.loading, h = v2History();
-    if (!h || landingMoment === null) { if (drawn) { opened.current = true; setLanding(false); } return; }
+    if (landingMoment === null) { if (drawn) { opened.current = true; setLanding(false); } return; }
+    // REC3: a world without a moved world's history plays its last hour; a time it does not keep, or one not yet
+    // reached, opens live and says so once (place-link.ts)
+    if (!h) {
+      if (!drawn) return;
+      opened.current = true;
+      const verdict = linkTimeVerdict(landingMoment, state!.shownTick!, Date.now() * 1000, false, 3600 / dt);
+      if (verdict !== 'seek') { sayLinkNote(verdict === 'future' ? LINK_NOTES.future : LINK_NOTES.noHistory); setLanding(false); return; }
+      void handle.seek(landingMoment).finally(() => setSeeked(true));
+      return;
+    }
     // #3358: the moment's bundle is read ahead, at once, so a seek that has to wait for the stream only applies it
     if (!readAhead.current) { readAhead.current = true; void h.prepare(landingMoment, null, true).catch(() => {}); }
     const now = landingNow(drawn ? state!.shownTick : null, landingMoment, Date.now() * 1000);
     if (now === null) return;
     opened.current = true;
+    if (linkTimeVerdict(landingMoment, now, Date.now() * 1000, true, 0) === 'future') { sayLinkNote(LINK_NOTES.future); setLanding(false); return; }
     void handle.seek(landingMoment, now).finally(() => setSeeked(true));
   };
   const openNow = useRef(open); openNow.current = open;
@@ -117,7 +130,7 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
   useEffect(() => {
     if (!landing) return;
     if (seeked && state?.presentation === 'history') { setLanding(false); return; }
-    const id = setTimeout(() => setLanding(false), seeked ? 2000 : 60_000);
+    const id = setTimeout(() => { if (seeked) sayLinkNote(LINK_NOTES.noHistory); setLanding(false); }, seeked ? 2000 : 60_000);
     return () => clearTimeout(id);
   }, [landing, seeked, state?.presentation]);
   const copyMoment = (tick: number) => {
@@ -160,6 +173,24 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
   const drawnOnce = useRef(false);
   if (state?.shownTick != null && !state.loading) drawnOnce.current = true;
   const arriving = !blocked && (landing || !state || state.shownTick == null || (state.loading && !drawnOnce.current));
+  // REC3: `?place=<id>` frames that place once the world is drawn: an id or a name from Explore's list (a world with
+  // its own list is searched for it). A place the world does not have, or a link's place it cannot read, opens the
+  // world as usual and says so (`?at=` is framed by LiveWorld with the arrival camera).
+  const placeTried = useRef(false), placeTimer = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
+  useEffect(() => () => clearInterval(placeTimer.current), []);
+  useEffect(() => {
+    if (arriving || !handle || placeTried.current || !landingPlace || 'at' in landingPlace) return;
+    placeTried.current = true;
+    if ('bad' in landingPlace) { sayLinkNote(landingPlace.bad); return; }
+    const want = landingPlace.place, name = want.toLowerCase();
+    handle.searchLocations?.(want);
+    let tries = 0;
+    const id = placeTimer.current = setInterval(() => {
+      const hit = handle.locations?.().find((l) => l.id === want || l.id === 'context:' + want || l.label.toLowerCase() === name);
+      if (hit && handle.frameLocation?.(hit.id)) { clearInterval(id); handle.searchLocations?.(''); return; }
+      if (++tries >= 40) { clearInterval(id); handle.searchLocations?.(''); sayLinkNote(LINK_NOTES.unknownPlace); }
+    }, 250);
+  }, [arriving, handle]);
   const [settledReason, setSettledReason] = useState<string | null>(null);
   useEffect(() => {
     if (!reason || arriving) { setSettledReason(null); return; }

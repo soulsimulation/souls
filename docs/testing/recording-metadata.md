@@ -61,3 +61,25 @@ commit, and on a refusal prints a warning and returns null, so a clip is never l
 `writeRecordingMeta` instead where a refusal should stop the tool. Test it on a tiny clip from
 `tools/recording-meta/test-clip.mjs` (an ffmpeg test pattern, no world or browser), checking the sidecar against
 `readBack(clip)`.
+
+## A link to the moment
+
+A link opens a world at a place and, for recorded history, at a time (#5781):
+
+```text
+https://soul.game/w/<world>?at=<x>,<z>#t=<world time in µs>
+https://soul.game/w/<world>?place=<place id or name>#t=<world time in µs>
+```
+
+- `?at=<x>,<z>` points the camera at that spot on the ground. It is the same key as the shot camera's: with `&eye=`
+  as well, both are exact 3D points, as `god look` uses them. `?place=` frames a place from Explore's list, by id or
+  name.
+- `#t=` is the same key as **Link to this moment** in the time panel: world time in µs (a take tick × 50 000). A
+  moved world opens its history at that time. Another world opens its last hour there.
+- If the page cannot use a value, it opens the world as usual and shows one plain note that can be closed. That
+  covers a point off the map, a place the world does not have, a time not reached yet, and a time the world no longer
+  keeps.
+
+`placeTimeLink(meta)` in `tools/recording-meta/meta.mjs` builds the link from a sidecar's `world.id`, `place`
+(`x`, `z`, or else `id`) and `worldTime.from`. It adds `#t=` only when `unit` is `tick`, and returns null without a
+world id. `readPlaceTimeLink(link)` reads a link back.
