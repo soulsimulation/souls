@@ -2,7 +2,7 @@
 // Claude director seats on the machine's existing Claude login (`claude -p`, never --bare, which skips OAuth).
 // One seat = one session in one actor folder. The seat loads no user settings, hooks, MCP servers, skills, plugins,
 // CLAUDE.md/AGENTS.md or auto-memory: --safe-mode, --setting-sources project, an empty strict MCP config,
-// --disable-slash-commands, CLAUDE_CODE_DISABLE_CLAUDE_MDS / _AUTO_MEMORY, an exact environment, git discovery
+// --disable-slash-commands, the built-in AGENTS.md plugin turned off, CLAUDE_CODE_DISABLE_CLAUDE_MDS / _AUTO_MEMORY, an exact environment, git discovery
 // stopped above the actor folder, and a folder that holds no instruction files. The init event and the first call's
 // context are checked, and a seat that shows anything loaded is stopped. Missing counts stay null, never zero.
 // Ideas from tools/playtest/arena/adapters/claude-headless.mjs (#1687 environment allowlist, first-call check).
@@ -17,13 +17,15 @@ export const SEAT_MODELS = { 'claude-sonnet': 'sonnet', 'claude-opus': 'opus' };
 export const SEAT_CTX_MAX = 35_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const INSTRUCTIONS = ['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', '.mcp.json', '.claude'];
+// Built-in plugins ship inside the CLI; only the one that reads AGENTS.md is turned off. Any other plugin is refused.
+export const SEAT_SETTINGS = '{"enabledPlugins":{"cc-plugin-agents-md@builtin":false}}';
 
 export function seatArgs({ model, sessionId, resume = false, text }) {
   if (!SEAT_MODELS[model]) throw Error('Only claude-sonnet and claude-opus seats exist.');
   if (!UUID.test(sessionId ?? '')) throw Error('A seat session id is a UUID.');
   if (typeof text !== 'string' || !text.trim()) throw Error('A seat needs its text.');
   return ['-p', text, '--model', SEAT_MODELS[model], '--effort', 'high', resume ? '--resume' : '--session-id', sessionId,
-    '--safe-mode', '--setting-sources', 'project', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--disable-slash-commands',
+    '--safe-mode', '--setting-sources', 'project', '--settings', SEAT_SETTINGS, '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--disable-slash-commands',
     '--allowedTools', 'Bash(node:*)', '--output-format', 'stream-json', '--verbose'];
 }
 
@@ -47,7 +49,8 @@ export function seatCheck({ model, init, firstCallTokens = null, hookEvents = 0,
   if (!init) reasons.push('no init event');
   else {
     if (!String(init.model ?? '').includes(SEAT_MODELS[model] ?? '\0')) reasons.push(`model ${init.model ?? 'unknown'} is not ${model}`);
-    for (const k of ['mcp_servers', 'skills', 'plugins', 'memory_paths']) if (listed(init[k])) reasons.push(`${k} loaded`);
+    for (const k of ['mcp_servers', 'skills', 'memory_paths']) if (listed(init[k])) reasons.push(`${k} loaded`);
+    for (const p of Array.isArray(init.plugins) ? init.plugins : init.plugins ? [init.plugins] : []) if (p?.path !== 'builtin' || /agents-md/.test(String(p?.source ?? p?.name))) reasons.push(`plugin ${p?.source ?? p?.name ?? '?'} loaded`);
   }
   if (hookEvents) reasons.push(`${hookEvents} hook events`);
   if (firstCallTokens != null && ctxMax > 0 && firstCallTokens > ctxMax) reasons.push(`first call ${firstCallTokens} tokens over ${ctxMax}`);

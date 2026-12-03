@@ -15,6 +15,7 @@ test('a seat runs claude -p with no user settings, hooks, MCP servers, skills, C
   assert.equal(at('--model'), 'sonnet'); assert.equal(at('--effort'), 'high'); assert.equal(at('--session-id'), ID);
   assert.ok(args.includes('--safe-mode')); assert.ok(args.includes('--disable-slash-commands')); assert.ok(args.includes('--strict-mcp-config'));
   assert.equal(at('--setting-sources'), 'project'); assert.equal(at('--mcp-config'), '{"mcpServers":{}}');
+  assert.equal(JSON.parse(at('--settings')).enabledPlugins['cc-plugin-agents-md@builtin'], false);
   assert.equal(at('--allowedTools'), 'Bash(node:*)'); assert.equal(at('--output-format'), 'stream-json'); assert.ok(args.includes('--verbose'));
   assert.ok(!args.includes('--bare'), '--bare never reads the existing login');
   const resumed = seatArgs({ model: 'claude-opus', sessionId: ID, resume: true, text: 'Yes' });
@@ -53,6 +54,10 @@ test('a seat folder holding instructions, settings or MCP config is refused befo
 const init = { type: 'system', subtype: 'init', model: 'claude-sonnet-9-9', mcp_servers: [], skills: [], plugins: [], tools: ['Bash'], cwd: '/x' };
 test('the seat check refuses loaded servers, skills, plugins, memory, hooks, the wrong family or an oversized first call', () => {
   assert.equal(seatCheck({ model: 'claude-sonnet', init, firstCallTokens: 1000, hookEvents: 0, ctxMax: 2000 }).ok, true);
+  const builtin = { ...init, plugins: [{ name: 'cc-plugin-privacy', path: 'builtin', source: 'cc-plugin-privacy@builtin' }] };
+  assert.equal(seatCheck({ model: 'claude-sonnet', init: builtin, firstCallTokens: 1000, hookEvents: 0, ctxMax: 2000 }).ok, true);
+  for (const p of [{ name: 'cc-plugin-agents-md', path: 'builtin', source: 'cc-plugin-agents-md@builtin' }, { name: 'x', path: '/plugins/x', source: 'x@market' }])
+    assert.equal(seatCheck({ model: 'claude-sonnet', init: { ...init, plugins: [p] }, firstCallTokens: 1000, hookEvents: 0, ctxMax: 2000 }).ok, false);
   for (const bad of [{ init: { ...init, mcp_servers: [{ name: 's' }] } }, { init: { ...init, skills: ['journal'] } }, { init: { ...init, plugins: [{ name: 'p' }] } },
     { init: { ...init, memory_paths: { auto: '/m' } } }, { hookEvents: 1 }, { init: { ...init, model: 'claude-opus-9' } }, { firstCallTokens: 5000 }, { init: null }])
     assert.equal(seatCheck({ model: 'claude-sonnet', init, firstCallTokens: 1000, hookEvents: 0, ctxMax: 2000, ...bad }).ok, false, JSON.stringify(bad));

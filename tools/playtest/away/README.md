@@ -179,7 +179,8 @@ form and records which one ran, the seat's exact model id, its own start and end
 
 `seat.mjs` runs one seat as `claude -p` on the existing login (`CLAUDE_CONFIG_DIR` is `SEAT_CONFIG_DIR` or
 `$HOME/.claude`; no API key or token is passed, and `--bare` is not used because it never reads that login). It
-passes `--safe-mode`, `--setting-sources project`, an empty strict MCP config and `--disable-slash-commands`,
+passes `--safe-mode`, `--setting-sources project`, settings that turn off the built-in AGENTS.md plugin (other
+built-in plugins ship inside the CLI and are recorded), an empty strict MCP config and `--disable-slash-commands`,
 sets `CLAUDE_CODE_DISABLE_CLAUDE_MDS` and `CLAUDE_CODE_DISABLE_AUTO_MEMORY`, stops git discovery above the actor
 folder, and refuses a folder holding `CLAUDE.md`, `AGENTS.md`, `.claude` or `.mcp.json`. A seat whose init event
 lists MCP servers, skills, plugins or memory paths, that emits a hook event, reports another model family, or whose
