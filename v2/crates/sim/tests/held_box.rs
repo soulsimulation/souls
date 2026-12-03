@@ -196,7 +196,34 @@ fn setdown(
     word: replica::kinds::place::Word,
     bodies: &[Vec3],
 ) -> sim::setdown::SetDown {
-    use replica::kinds::place::{Facing, Outlines};
+    setdown_result(tree, what, word, bodies).unwrap()
+}
+
+fn setdown_result(
+    tree: &Tree,
+    what: sim::setdown::What,
+    word: replica::kinds::place::Word,
+    bodies: &[Vec3],
+) -> Result<sim::setdown::SetDown, replica::effects::Refusal> {
+    setdown_with(
+        tree,
+        what,
+        word,
+        bodies,
+        replica::kinds::place::Facing::AsItWas,
+        [50, 50],
+    )
+}
+
+fn setdown_with(
+    tree: &Tree,
+    what: sim::setdown::What,
+    word: replica::kinds::place::Word,
+    bodies: &[Vec3],
+    facing: replica::kinds::place::Facing,
+    clear: [i64; 2],
+) -> Result<sim::setdown::SetDown, replica::effects::Refusal> {
+    use replica::kinds::place::Outlines;
     use replica::tree::Rules;
     use replica::world_model::Kind;
     let rules = Rules {
@@ -226,8 +253,8 @@ fn setdown(
     // Deliberately too small for the tilted stored box: the chosen geometry must override this kind outline.
     let outline = |_: &Name| {
         Some(Outlines {
-            clear: [50, 50],
-            walk: Some([50, 100, 50]),
+            clear,
+            walk: Some([clear[0], 100, clear[1]]),
             front: true,
         })
     };
@@ -245,15 +272,14 @@ fn setdown(
         what,
         word,
         anchor: Some(id(3)),
-        facing: Facing::AsItWas,
+        facing,
         bodies,
     };
-    sim::setdown::plan(&mut world, &ask, 2).unwrap()
+    sim::setdown::plan(&mut world, &ask, 2)
 }
 
-#[test]
-fn a_single_holder_sets_the_tilted_box_on_its_lowest_side_clear_of_a_body() {
-    let mut tree = fixture(quarter_roll(), Quat::IDENTITY, true, true);
+fn held_tree(turn: Quat, held: bool) -> Tree {
+    let mut tree = fixture(turn, Quat::IDENTITY, held, true);
     changes(
         &mut tree,
         vec![
@@ -281,12 +307,18 @@ fn a_single_holder_sets_the_tilted_box_on_its_lowest_side_clear_of_a_body() {
                         slot: Some(1),
                     },
                     position: Vec3::ZERO,
-                    orientation: quarter_roll(),
+                    orientation: turn,
                     support: Support::Slot,
                 },
             },
         ],
     );
+    tree
+}
+
+#[test]
+fn a_single_holder_sets_the_tilted_box_on_its_lowest_side_clear_of_a_body() {
+    let tree = held_tree(quarter_roll(), true);
     let body = Vec3::new(600_000, 0, 0);
     let down = setdown(
         &tree,
@@ -734,4 +766,56 @@ fn transferring_a_held_only_obstacle_requests_a_ground_recut() {
     };
     let part = Part::of_effects(header().hash().to_bytes(), vec![effect]).unwrap();
     assert!(sim::ground::changed(&tree, &part).contains(&id(3)));
+}
+
+#[test]
+fn an_oblique_collision_envelope_is_not_a_horizontal_supporting_face() {
+    let [w, _, y, _] = Quat::from_yaw_mdeg(30_000).unwrap().parts();
+    let turn = Quat::new(w, 0, 0, y).unwrap();
+    let tree = fixture(turn, Quat::IDENTITY, true, true);
+    let result = setdown_result(
+        &tree,
+        sim::setdown::What::Make(name("test:load")),
+        replica::kinds::place::Word::On,
+        &[],
+    );
+    assert!(
+        matches!(result, Err(ref e) if e.name == "setdown.no-surface"),
+        "a 30-degree box has no horizontal top face; its envelope must not support a floating load: {result:?}"
+    );
+}
+
+#[test]
+fn a_level_set_down_preserves_the_authored_outline_and_height_with_held_data() {
+    use replica::kinds::place::{Facing, Word};
+    for yaw in [0, 37_000, 90_000] {
+        let q = Quat::from_yaw_mdeg(yaw).unwrap();
+        let plans: Vec<_> = [false, true]
+            .into_iter()
+            .map(|held| {
+                let mut tree = held_tree(q, held);
+                changes(
+                    &mut tree,
+                    vec![Change::Set {
+                        node: id(3),
+                        field: F_SOLIDS,
+                        to: Value::Array(vec![row(&[0, 0, 100, 150, 0, 100, 1200])]),
+                        by: None,
+                    }],
+                );
+                setdown_with(
+                    &tree,
+                    sim::setdown::What::Held(id(3)),
+                    Word::Here,
+                    &[Vec3::new(600_000, 0, 0)],
+                    Facing::AsItWas,
+                    [500, 500],
+                )
+                .unwrap()
+            })
+            .collect();
+        assert_eq!(plans[0].chosen, plans[1].chosen, "yaw {yaw}");
+        assert_eq!(plans[0].entries, plans[1].entries, "yaw {yaw}");
+        assert_eq!(plans[0].walk, plans[1].walk);
+    }
 }
