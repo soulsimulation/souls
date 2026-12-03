@@ -12,3 +12,10 @@ if (seed) {
   Math.random = next;
   syncBuiltinESMExports();
 }
+// TOGETHER_CLOCK_SCALE=k: the process's clocks run k times fast, as on a machine k times slower per unit of work
+const k = Number(process.env.TOGETHER_CLOCK_SCALE);
+if (k > 1) {
+  const now = performance.now.bind(performance), t0 = now(), d0 = Date.now(), dnow = Date.now;
+  performance.now = () => t0 + (now() - t0) * k;
+  Date.now = () => d0 + (dnow() - d0) * k;
+}
