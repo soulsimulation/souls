@@ -315,9 +315,9 @@ export function conferenceRecorder({ name, goal, souls, view, entriesOf }) {
 
 /** Records `viewer`'s stream (stream.mjs `streamViewer`). `begin(souls)` waits for the lecture and starts keeping it;
  *  `look(fresh)` gives the judge the record, with a poll first when `fresh`; without, it is the last look, and nothing
- *  more is kept after it. */
-export async function conferenceWatch(viewer, { pkg = REPLICA_PKG } = {}) {
-  const goal = conferenceGoal(), souls = [];
+ *  more is kept after it. `goal`: the lecture entry's (conferenceGoal), the hall lecture's by default. */
+export async function conferenceWatch(viewer, { pkg = REPLICA_PKG, goal = conferenceGoal() } = {}) {
+  const souls = [];
   const links = (id) => viewer.links(id);
   const recorder = conferenceRecorder({ name: 'conference', goal, souls, view: { nodes: viewer.nodes, links }, entriesOf: await partReader() });
   // the stream worker's own copy of the package, as `replica` resolves for it (stream.mjs `hookOnce`): imported by

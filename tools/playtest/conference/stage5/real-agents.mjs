@@ -43,6 +43,8 @@ import { REPLICA_PKG } from '../../arena/new-engine/seat.mjs';
 export const CAST = join(REPO_ROOT, 'tools/playtest/conference/stage5/cast.json');
 /** Each thing named for what it is: the rehearsal's "presentation-lectern" and "audience-left" would say who goes where. */
 export const NAMES = { 'presentation-lectern': 'hall-lecture', 'question-stand': 'conference-question', 'audience-left': 'bench-1', 'audience-right': 'bench-2' };
+/** The lecture entry the hall places (../rehearse.mjs), whose kind the watch and the judge look for. */
+export const LECTURE = 'content/kinds/hall/screen_lecture.json';
 /** A seat's turn may run this long (s): a talk of about two minutes and its questions fit in one. */
 export const TURN_WALL_S = 900;
 /** At most this many turns a seat. */
@@ -296,7 +298,9 @@ export async function run({ dir, minutes = 15, filmIt = false, model = null, bod
   const out = { cast: cast.name, model, minutes, turnWallS: TURN_WALL_S, maxTurns: MAX_TURNS, quietS: QUIET_S, started: new Date(t0).toISOString(), timeline: [], seats: {} };
   const save = () => writeJson(join(dir, 'verdict.json'), out);
   const { rehearsalTemplate } = await import('../rehearse.mjs');
-  const { conferenceWatch, judgeConference } = await import('../../arena/new-engine/strangers-conference.mjs');
+  const { conferenceGoal, conferenceWatch, judgeConference: judgeAny } = await import('../../arena/new-engine/strangers-conference.mjs');
+  // the rehearsal's own lecture (the screen lecture since #5773), not the judge's default hall lecture: watched and judged as that
+  const goal = conferenceGoal(readJson(join(REPO_ROOT, LECTURE))), judgeConference = (record) => judgeAny(record, goal);
   // the launcher names a world's template by its file's name, letters and dashes
   const template = join(dir, 'hall.json');
   writeFileSync(template, JSON.stringify(hallTemplate(readJson(join(REPO_ROOT, 'worlds/templates/eden-2026.json')), rehearsalTemplate)));
@@ -313,7 +317,7 @@ export async function run({ dir, minutes = 15, filmIt = false, model = null, bod
     const client = join(dir, 'served-client.mjs');
     writeFileSync(client, served);
     viewer = await streamViewer({ world: running.world });
-    watching = await conferenceWatch(viewer);
+    watching = await conferenceWatch(viewer, { goal });
     for (const [i, s] of cast.seats.entries()) {
       const seat = await pairSeat({ world: running.world, page: running.page, dir, client, name: s.name, index: i });
       seats.push(seat);

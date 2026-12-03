@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
-import { DRESSING, bodiesFor, checkoutNames, fromCheckout, hallTemplate, readCast, strayIn, summaryOf, turnText, usageLimited } from './real-agents.mjs';
+import { DRESSING, LECTURE, bodiesFor, checkoutNames, fromCheckout, hallTemplate, readCast, strayIn, summaryOf, turnText, usageLimited } from './real-agents.mjs';
 
 test('the processes a run left are those in its own folder, never the run or what started it', () => {
   const dir = '/x/.local/run-1', rows = [
@@ -40,6 +40,11 @@ test('the hall is stage 3\'s, each place named for what it is', async () => {
   assert.deepEqual(places.map((o) => o.name).sort(), ['bench-1', 'bench-2', 'conference-question', 'hall-lecture']);
   assert.match(places.find((o) => o.name === 'hall-lecture').def, /^core\/screen_lecture@1$/, 'the rehearsal\'s own lecture (the screen lecture since #5773)');
   assert.doesNotMatch(JSON.stringify(places), /presentation|audience/);
+  // the watch and the judge look for the kind of the lecture the hall places, not the judge's default (#5788: a run
+  // ended at once, "the lecture is not in the stream")
+  const lecture = JSON.parse(readFileSync(join(REPO_ROOT, LECTURE), 'utf8'));
+  assert.equal(lecture.kind, 'eden:screen_lecture');
+  assert.equal(places.find((o) => o.name === 'hall-lecture').def.split('@')[0], `core/${lecture.kind.split(':')[1]}`);
 });
 
 test('a turn hands over what listen --follow printed, the kickoff first', () => {
