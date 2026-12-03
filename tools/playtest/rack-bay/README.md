@@ -159,3 +159,25 @@ The legacy scripted `raise-check.mjs` requires `--bin`, `--pkg`, and
 `--artifact-pin` just like the focused runtime. It uses only those prebuilt
 artifacts and an owned short alias in the repository's ignored local storage;
 startup refuses when no such alias fits the launcher's path limit.
+
+`quiet-proof.mjs` supplies local evidence for a complete visible take. Reserve a
+quiet no-build window first, then call `monitorQuietTake` with the prebuilt
+capture command, its arguments and `deadlineMs` for that reservation. An optional
+`AbortSignal` lets the caller cancel and request owned-child cleanup. The helper
+samples before launch, during the child lifetime and after exit or cancellation;
+it returns the samples, interval coverage and cleanup signal results. Save them
+only under ignored local output. Process identities are local evidence and must
+be removed from anything published.
+
+The existing load-under-10 and reclaimable-memory-at-least-6-GB gate applies to
+every sample. Any observed compiler invalidates the take, including an owned
+compiler. Failed probes and gaps make it unproved. An idle foreign world is
+recorded without invalidating the take; all positive competing CPU remains
+review evidence, including activity below the informational 50-percent hot flag.
+`observed-invalid`, `unknown-unproved` and `needs-review` are the only decisions:
+there is no automatic quiet verdict. Review must attribute competing activity
+and confirm the reserved window actually excluded other lane builds. Process
+snapshots and historical `ps` CPU percentages cannot prove continuous inactivity
+between samples. Cleanup signals only the spawned child and descendants whose
+identities were observed; a signal result is not proof that a process exited.
+This helper does not reserve a window, regenerate artifacts or authorize a film.

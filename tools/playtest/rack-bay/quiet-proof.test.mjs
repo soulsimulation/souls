@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { parseProcesses, sampleQuietMachine, assessQuietTake, monitorQuietTake } from './quiet-proof.mjs';
+import { parseProcesses, reclaimableMemory, sampleQuietMachine, assessQuietTake, monitorQuietTake } from './quiet-proof.mjs';
 
+const childId = 11;
 const ps = (extra = '') => `10 1 0.0 Thu Dec 3 10:00:00 2026 node\n11 10 2.0 Thu Dec 3 10:01:00 2026 node\n${extra}`;
 const sample = (at, extra = '', overrides = {}) => sampleQuietMachine({ now: () => at, ownerPid: 10,
   readLoad: () => [1, 1, 1], readMemory: () => 8, readProcesses: () => ps(extra), ...overrides });
@@ -68,7 +69,7 @@ test('process ancestry has no arbitrary depth limit and does not match name subs
   assert.deepEqual(s.competing.map(row => row.pid), [80]);
 });
 test('monitor samples before launch and after exit; cleanup only exact owned child identities', async () => {
-  const child = new EventEmitter(); child.pid = 11;
+  const child = new EventEmitter(); child.pid = childId;
   let at = 90, tick, launched = false;
   const killed = [], samples = [];
   const result = monitorQuietTake({ command: 'unused', deadlineMs: 500, intervalMs: 100, maxGapMs: 110,
@@ -86,11 +87,11 @@ test('monitor samples before launch and after exit; cleanup only exact owned chi
 });
 test('deadline and failed sampling stop only own tree and retain final sample', async () => {
   for (const failed of [false, true]) {
-    const child = new EventEmitter(); child.pid = 11;
+    const child = new EventEmitter(); child.pid = childId;
     let at = 90, tick, calls = 0;
     const killed = [];
     const result = monitorQuietTake({ command: 'unused', deadlineMs: 200, intervalMs: 100, maxGapMs: 110,
-      ownerPid: 10, now: () => at, capture: () => { calls++; if (failed && calls === 2) throw Error('failed'); return sample(at); },
+      ownerPid: 10, now: () => at, capture: () => { calls++; if (failed && calls === 3) throw Error('failed'); return sample(at); },
       launch: () => child, setTimer: fn => { tick = fn; return 1; }, clearTimer: () => {},
       signalProcess: (pid, signal) => killed.push([pid, signal]),
     });
@@ -100,4 +101,57 @@ test('deadline and failed sampling stop only own tree and retain final sample', 
     assert.ok(report.samples.length >= 3);
     assert.deepEqual(killed, [[11, 'SIGTERM']]);
   }
+});
+
+test('partial macOS memory output is unknown even when remaining rows exceed the gate', () => {
+  const raw = 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 1000000.\n';
+  assert.equal(reclaimableMemory({ platform: 'darwin', vmStat: () => raw }), null);
+  assert.equal(reclaimableMemory({ platform: 'darwin', vmStat: () => raw +
+    'Pages inactive: 1.\nPages purgeable: 1.\nPages speculative: 1.\n' }), 15.3);
+});
+test('build wrappers and compiler scripts count as builds', () => {
+  for (const command of ['node node_modules/typescript/bin/tsc', 'node node_modules/tsc.js', 'pnpm run build', 'vite build', 'cargo test']) {
+    assert.equal(sample(90, `20 1 0.0 Thu Dec 3 09:00:00 2026 ${command}`).processes.at(-1).compiler, true);
+  }
+});
+test('cleanup does not signal a reused child process identity', async () => {
+  const child = new EventEmitter(); child.pid = childId;
+  let at = 90, tick;
+  const killed = [];
+  const result = monitorQuietTake({ command: 'unused', deadlineMs: 500, intervalMs: 100, maxGapMs: 110,
+    ownerPid: 10, now: () => at, capture: () => sample(at, '', { readProcesses: () => at < 200 ? ps() :
+      '10 1 0.0 Thu Dec 3 10:00:00 2026 node\n11 1 0.0 Thu Dec 3 10:02:00 2026 node' }),
+    launch: () => child, setTimer: fn => { tick = fn; return 1; }, clearTimer: () => {},
+    signalProcess: pid => killed.push(pid),
+  });
+  at = 190; tick(); at = 210; child.emit('exit', 0, null);
+  await result;
+  assert.deepEqual(killed, []);
+});
+
+test('preflight refuses failed metrics or a compiler before launching a take', async () => {
+  for (const capture of [() => sample(90, '30 1 0.0 Thu Dec 3 09:00:00 2026 cargo'),
+    () => sample(90, '', { readLoad: () => null })]) {
+    const report = await monitorQuietTake({ command: 'unused', deadlineMs: 500, now: () => 90,
+      capture, launch: () => assert.fail('must not launch') });
+    assert.equal(report.stopped, 'preflight');
+    assert.notEqual(report.state, 'needs-review');
+  }
+});
+test('sampling timer shortens to the remaining reservation and cancellation records a final sample', async () => {
+  const child = new EventEmitter(); child.pid = childId;
+  const controller = new AbortController();
+  const delays = [], killed = [];
+  let at = 90;
+  const result = monitorQuietTake({ command: 'unused', deadlineMs: 150, intervalMs: 100, maxGapMs: 110,
+    ownerPid: 10, now: () => at, capture: () => sample(at), signal: controller.signal,
+    launch: () => child, setTimer: (fn, delay) => { delays.push(delay); return 1; }, clearTimer: () => {},
+    signalProcess: pid => killed.push(pid),
+  });
+  assert.deepEqual(delays, [60]);
+  at = 100; controller.abort();
+  const report = await result;
+  assert.equal(report.stopped, 'cancelled');
+  assert.equal(report.samples.at(-1).atMs, 100);
+  assert.deepEqual(killed, [11]);
 });
