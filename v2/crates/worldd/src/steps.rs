@@ -1,6 +1,7 @@
 //! Steps authorized by a current activity membership. The next step is read from the world and its entry;
 //! a member's join remains the cause of each world-authored move until that member leaves.
 use super::*;
+use replica::effects::Change;
 
 /// A current member's admitted destination, always bearing that member's original join.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -140,6 +141,164 @@ pub const F_MEMBER_ACTIVITY: u64 = 152;
 /// An explicit leave waiting for safe support: intent, Soul, body, original leave target (parent or child).
 /// No motion phase is stored: recovery reads the real part and crew.
 pub const F_MEMBER_LEAVE: u64 = 154;
+
+/// Receipt context for an accepted safe leave, kept with its physical request across checkpoints.
+pub const F_MEMBER_LEAVE_ANSWER: u64 = 155;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingLeaveAnswer {
+    pub intent: Id,
+    pub body: Id,
+    pub key: Vec<u8>,
+    pub request: replica::intents::Intent,
+}
+
+fn leave_answer_refusal() -> Refusal {
+    refusal(
+        "member.leave-answer-context",
+        "pending leave lacks its matching accepted answer context",
+    )
+}
+
+fn leave_answer_matches(answer: &PendingLeaveAnswer, ids: &[Value]) -> bool {
+    let [intent, soul, body, target] = ids else {
+        return false;
+    };
+    read_id(intent).ok() == Some(answer.intent)
+        && read_id(body).ok() == Some(answer.body)
+        && read_id(soul)
+            .ok()
+            .is_some_and(|soul| answer.request.actor == Actor::Soul(soul))
+        && read_id(target).ok().is_some_and(|target| {
+            answer.request.target == Some(replica::intents::Target::Node(target))
+        })
+        && answer.request.verb.as_str() == "activity:leave"
+        && answer.request.body.is_none()
+        && answer.request.parameters.is_empty()
+        && !answer.key.is_empty()
+}
+
+impl PendingLeaveAnswer {
+    fn value(&self) -> Value {
+        Value::Array(vec![
+            self.intent.to_value(),
+            self.body.to_value(),
+            Value::Bytes(self.key.clone()),
+            self.request.to_value(),
+        ])
+    }
+
+    fn read(value: &Value) -> R<Self> {
+        let Value::Array(values) = value else {
+            return Err(leave_answer_refusal());
+        };
+        let [intent, body, Value::Bytes(key), request] = values.as_slice() else {
+            return Err(leave_answer_refusal());
+        };
+        let bytes = replica::encode::encode(request).map_err(|_| leave_answer_refusal())?;
+        Ok(Self {
+            intent: read_id(intent)?,
+            body: read_id(body)?,
+            key: key.clone(),
+            request: replica::intents::Intent::read(&bytes)?,
+        })
+    }
+}
+
+/// Add receipt context to the same effect as acceptance. Validate the whole batch before modifying it.
+pub fn append_member_leave_answers(
+    effects: &mut [Effect],
+    mut lookup: impl FnMut(Id) -> Option<PendingLeaveAnswer>,
+) -> R<()> {
+    let mut accepted = BTreeMap::new();
+    for (index, effect) in effects.iter().enumerate() {
+        let replica::effects::Body::Changes(changes) = &effect.body else {
+            continue;
+        };
+        for change in changes {
+            let Change::Set {
+                node,
+                field: F_MEMBER_LEAVE,
+                to: Value::Array(ids),
+                ..
+            } = &change.change
+            else {
+                continue;
+            };
+            if ids.is_empty() {
+                accepted.remove(node);
+                continue;
+            }
+            accepted.insert(*node, (index, ids));
+        }
+    }
+    let mut additions = Vec::new();
+    for (node, (index, ids)) in accepted {
+        let intent = ids
+            .first()
+            .and_then(|v| read_id(v).ok())
+            .ok_or_else(leave_answer_refusal)?;
+        let answer = lookup(intent).ok_or_else(leave_answer_refusal)?;
+        if !leave_answer_matches(&answer, ids) {
+            return Err(leave_answer_refusal());
+        }
+        additions.push((index, node, answer.value()));
+    }
+    for (index, node, to) in additions {
+        let replica::effects::Body::Changes(changes) = &mut effects[index].body else {
+            unreachable!();
+        };
+        changes.push(replica::effects::ChangeRec {
+            change: Change::Set {
+                node,
+                field: F_MEMBER_LEAVE_ANSWER,
+                to,
+                by: None,
+            },
+            rest: BTreeMap::new(),
+        });
+    }
+    Ok(())
+}
+
+/// Read accepted contexts from the checkpoint tree; legacy requests without context are explicitly unrecoverable.
+pub fn pending_member_leave_answers(tree: &Tree) -> R<Vec<PendingLeaveAnswer>> {
+    let mut answers = Vec::new();
+    let mut todo = vec![tree.root()];
+    while let Some(handle) = todo.pop() {
+        if let Some(children) = tree.children(handle) {
+            todo.extend_from_slice(children);
+        }
+        let Some(node) = tree.node(handle) else {
+            continue;
+        };
+        let Some(Value::Array(ids)) = node.fields().get(&F_MEMBER_LEAVE) else {
+            continue;
+        };
+        if ids.is_empty() {
+            continue;
+        }
+        let read = || -> R<PendingLeaveAnswer> {
+            let answer = PendingLeaveAnswer::read(
+                node.fields()
+                    .get(&F_MEMBER_LEAVE_ANSWER)
+                    .ok_or_else(leave_answer_refusal)?,
+            )?;
+            if !leave_answer_matches(&answer, ids) {
+                return Err(leave_answer_refusal());
+            }
+            Ok(answer)
+        };
+        match read() {
+            Ok(answer) => answers.push(answer),
+            Err(error) => eprintln!(
+                "worldd: member.leave-answer-context: {}: {}",
+                error.name, error.detail
+            ),
+        }
+    }
+    Ok(answers)
+}
 
 pub(super) fn pending_member_leave(tree: &Tree, activity: Id) -> Option<Act> {
     let Value::Array(ids) = tree
@@ -307,7 +466,10 @@ impl Engine {
                     &mut current,
                     now,
                     crew,
-                    vec![(F_MEMBER_LEAVE, Value::Array(Vec::new()))],
+                    vec![
+                        (F_MEMBER_LEAVE, Value::Array(Vec::new())),
+                        (F_MEMBER_LEAVE_ANSWER, Value::Array(Vec::new())),
+                    ],
                 )?;
                 for effect in &mut self.activities.stream[start..] {
                     effect.envelope.actor = Actor::Soul(leave.soul);
@@ -1883,7 +2045,56 @@ mod leave_tests {
                 Vec3::ZERO,
                 "pending holder stops its stale walk"
             );
+            let answer = PendingLeaveAnswer {
+                intent: leave.id,
+                body,
+                key: vec![1, 2, 3],
+                request: replica::intents::Intent {
+                    actor: Actor::Soul(soul),
+                    verb: Name::new("activity:leave").unwrap(),
+                    target: Some(replica::intents::Target::Node(original_target)),
+                    parameters: BTreeMap::new(),
+                    sequence: 42,
+                    basis: Value::Array(vec![
+                        Value::Bytes(vec![1; 16]),
+                        ground.to_value(),
+                        Value::Uint(1),
+                        Value::Uint(0),
+                    ]),
+                    expiry: 1_000_000,
+                    resources: Vec::new(),
+                    fallbacks: Vec::new(),
+                    replaces: None,
+                    body: None,
+                    reflex: false,
+                },
+            };
+            let before = e.out.clone();
+            assert_eq!(
+                append_member_leave_answers(&mut e.out, |_| None)
+                    .unwrap_err()
+                    .name,
+                "member.leave-answer-context"
+            );
+            assert_eq!(
+                e.out, before,
+                "missing context cannot partially accept the leave"
+            );
+            let mut wrong = answer.clone();
+            wrong.body = partner;
+            assert!(append_member_leave_answers(&mut e.out, |_| Some(wrong.clone())).is_err());
+            assert_eq!(e.out, before);
+            let legacy = e.member_tree(&tree).unwrap();
+            assert!(
+                pending_member_leave_answers(&legacy).unwrap().is_empty(),
+                "legacy request is diagnosed without preventing physical recovery"
+            );
+            append_member_leave_answers(&mut e.out, |_| Some(answer.clone())).unwrap();
             flush(&mut e, &mut tree);
+            assert_eq!(
+                pending_member_leave_answers(&tree).unwrap(),
+                vec![answer.clone()]
+            );
             assert!(e.member_leave_pending(&tree, leave.id));
             e.member_builds(&tree, &mut c, &mut Slots::new(), &town, 2_050);
             flush(&mut e, &mut tree);
@@ -1901,6 +2112,7 @@ mod leave_tests {
             }
             e.held.clear();
             e.restore(&tree, &mut c, &mut Slots::new()).unwrap();
+            assert_eq!(pending_member_leave_answers(&tree).unwrap(), vec![answer]);
             assert_eq!(e.held[&child].len(), 1);
             assert_eq!(e.held[&child][0].id, leave.id);
             assert_eq!(e.held[&child][0].target, Some(parent));
@@ -2037,6 +2249,13 @@ mod leave_tests {
             );
             assert!(!e.rerun.iter().any(|act| act.id == leave.id));
             assert!(!e.member_leave_pending(&tree, leave.id));
+            assert!(pending_member_leave_answers(&tree).unwrap().is_empty());
+            if let Some(node) = tree.handle(child).and_then(|h| tree.node(h)) {
+                assert_eq!(
+                    node.fields().get(&F_MEMBER_LEAVE_ANSWER),
+                    Some(&Value::Array(Vec::new()))
+                );
+            }
             e.member_builds(&tree, &mut c, &mut Slots::new(), &town, 30_103_050);
             assert_eq!(
                 e.answered
