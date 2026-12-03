@@ -201,7 +201,8 @@ fn last_holder_leave_survives_deadline_restart_and_helper_lowering_once() {
     assert!(terminal(&c.w, intent).is_empty());
     let joined = returning.act("activity:join", parent, BTreeMap::new());
     assert_eq!(joined.kind, 1, "the helper rejoins the parent once");
-    await_fact(60, "lawful lowering releases the original holder", || {
+    let lowering_started = Instant::now();
+    loop {
         let released = all_parts(&c.w)
             .iter()
             .flat_map(|p| &p.effects)
@@ -220,8 +221,18 @@ fn last_holder_leave_survives_deadline_restart_and_helper_lowering_once() {
         if !receipts.is_empty() {
             assert!(released, "receipt cannot precede physical release");
         }
-        (released && receipts.len() == 1).then_some(())
-    });
+        if released && receipts.len() == 1 {
+            break;
+        }
+        assert!(
+            lowering_started.elapsed() < Duration::from_secs(60),
+            "lawful lowering completion: released={released}, receipts={receipts:?}, pending={}, holder_in_parent={}, holder_in_crew={}",
+            pending(&c.w, crew).is_some(),
+            members(&c.w, parent).contains(&leaving_body),
+            members(&c.w, crew).contains(&leaving_body)
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let receipts = terminal(&c.w, intent);
     assert_eq!(
         receipts[0].kind, 1,
