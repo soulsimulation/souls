@@ -144,16 +144,20 @@ impl Recipient {
             || matches!(audience, Audience::Of(id) if id == self.principal || id == self.body)
     }
 
-    /// Extracts from this recipient's authorized item-9 stream. It is not a general public-stream reader.
+    /// Extracts only from the dedicated, authenticated single-Follow stream requested by this recipient.
+    /// Item bytes alone do not prove which Follow supplied them: the runtime's receiver and ownership continuity
+    /// provide that provenance. This must never read mixed scopes, client-selected scopes or a public stream.
     /// `stream` names the world's (lineage, zone, epoch), hashed together; entry sequence alone is not global.
     /// This first stage accepts public and principal/body audiences; activity audiences need their separately
     /// proven membership context before capture may include them.
     pub fn extract(&self, stream: &Hash, item: &[u8]) -> Option<Item> {
         if let Some(heard) = replica::speech::heard(item).ok()? {
-            if heard.speaker == self.body
-                || !heard.said.hearers.contains(&self.body)
-                || !self.permits(heard.said.audience)
-            {
+            // Native public say may leave hearers empty; the view tier resolves hearing and delivers item 9 only
+            // to hearing Follow subscriptions, without changing the entry. Trust that delivery context only for
+            // this public fallback. Explicit hearer lists and private speech still require this body's id.
+            let heard_here = heard.said.hearers.contains(&self.body)
+                || (heard.said.hearers.is_empty() && heard.said.audience == Audience::Everyone);
+            if heard.speaker == self.body || !heard_here || !self.permits(heard.said.audience) {
                 return None;
             }
             let words = String::from_utf8(heard.words?).ok()?;
