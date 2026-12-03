@@ -164,9 +164,9 @@ export async function main(argv = process.argv.slice(2)) {
         for (const event of events) appendFileSync(join(dir, 'public-capture.jsonl'), `${JSON.stringify(event)}\n`);
         const physical = await observer.observe(events);
         invariants.push(physical);
-        return {filled: filledPlaces(plan, planId, new Set(expected.values()), viewer.nodes), landedOn: log.passes?.landings ?? [], closeness: holdersOf(viewer.nodes, slotMm),
+        return {filled: filledPlaces(plan, planId, new Set(expected.values()), viewer.nodes), closeness: holdersOf(viewer.nodes, slotMm),
         waitReasons: log.refusals?.map(({code}) => code) ?? [],
-        ...invariantFields(physical)};
+        ...invariantFields(physical),landedOn:[...(log.passes?.landings??[]),...invariantFields(physical).landedOn]};
       },
     });
     if (focus && result.pass) {

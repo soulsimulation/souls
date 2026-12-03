@@ -11,8 +11,8 @@ export function observerExecutable(root,path) {
   catch {throw new Error('prebuilt public observer executable required in ignored local storage');}
 }
 export function invariantFields(result) {
-  if (!result?.proved) return {unsupported:[],stuck:[],unproved:[result?.unproved??'public invariants unproved']};
-  return {unsupported:result.faults.filter(f=>f.category==='unsupported-part'),stuck:result.faults.filter(f=>f.category==='soul-stuck'),unproved:[]};
+  if (!result?.proved) return {unsupported:[],stuck:[],landedOn:[],unproved:[result?.unproved??'public invariants unproved']};
+  return {unsupported:result.faults.filter(f=>f.category==='unsupported-part'),stuck:result.faults.filter(f=>f.category==='soul-stuck'),landedOn:result.faults.filter(f=>f.category==='part-on-soul'),unproved:[]};
 }
 function supportAt(root,dir,header) {
   const read=name=>readFileSync(localOutputPath(root,join(dir,name)));

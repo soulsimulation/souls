@@ -223,6 +223,50 @@ fn public_supported_hold_and_pending_leave_remain_supported() {
             },
         );
     }
+    // Complete public slot/contact facts for the already-admitted support fixture.
+    state.nodes.get_mut(&id(4)).unwrap().fields.insert(
+        13,
+        Value::Array(vec![Value::Array(vec![
+            Value::Uint(1),
+            Value::Uint(0),
+            Value::Uint(0),
+            Value::Uint(0),
+        ])]),
+    );
+    for body in [3, 8] {
+        state.nodes.get_mut(&id(body)).unwrap().place = node(
+            BODY,
+            id(2),
+            None,
+            Vec3::new(4_000_000, 0, 8_000_000),
+            body_fields(),
+        )
+        .place;
+    }
+    let holds = sim::activity::carry::grips::Holds {
+        load: id(5),
+        phase: sim::activity::carry::grips::HELD.into(),
+        since: 0,
+        until: None,
+        holds: [3, 8]
+            .into_iter()
+            .map(|body| sim::activity::carry::grips::Hold {
+                body: id(body),
+                grip: "front".into(),
+                at: Vec3::new(0, 1_000_000, 0),
+                hands: [
+                    Vec3::new(-100_000, 1_000_000, 0),
+                    Vec3::new(100_000, 1_000_000, 0),
+                ],
+            })
+            .collect(),
+    };
+    state
+        .nodes
+        .get_mut(&id(6))
+        .unwrap()
+        .fields
+        .insert(6, Value::Map(holds.fields(id(6)).unwrap()));
     let (header, _) = capture(&state, &kinds);
     let structure = Structure::from_entries(&entries);
     let touch = effect(
@@ -525,9 +569,14 @@ fn incremental_public_part_changes_the_observed_body_verdict() {
         ]))
         .unwrap();
     session.anchor = Some(id(99));
-    let absent = session.command(&obj(vec![("op", text("inspect"))])).unwrap();
+    let absent = session
+        .command(&obj(vec![("op", text("inspect"))]))
+        .unwrap();
     assert_eq!(absent.get("proved"), Some(&J::Bool(false)));
-    assert!(!session.failed, "missing physical anchor is not stream corruption");
+    assert!(
+        !session.failed,
+        "missing physical anchor is not stream corruption"
+    );
     session.anchor = Some(id(8));
     let first = session
         .command(&obj(vec![("op", text("inspect"))]))
@@ -612,15 +661,19 @@ fn incremental_public_part_changes_the_observed_body_verdict() {
             obj(vec![
                 ("entries", entries),
                 ("catalogue", text(CATALOGUE)),
-        // This fixture contains only native public categories, no imported kinds.
-        ("descriptors", text("")),
+                // This fixture contains only native public categories, no imported kinds.
+                ("descriptors", text("")),
                 ("anchor", text(format!("{}.8", "73".repeat(16)))),
                 ("header", text(hex(header.stored()))),
                 ("baseline", text(hex(&base))),
-                ("beforeAnchor", text(hex(&{
-                    let mut early = state.clone(); early.nodes.remove(&id(8));
-                    baseline(&header, &early, 0).unwrap()
-                }))),
+                (
+                    "beforeAnchor",
+                    text(hex(&{
+                        let mut early = state.clone();
+                        early.nodes.remove(&id(8));
+                        baseline(&header, &early, 0).unwrap()
+                    }))
+                ),
                 ("part", text(hex(&encode(&Value::Map(encoded)).unwrap()))),
             ])
             .to_json()
@@ -749,43 +802,205 @@ fn exact_public_body_height_and_support_are_not_repaired() {
     let (entries, kinds) = pinned();
     for y in [-1_000_000, 1_000_000] {
         let mut state = base();
-        state.nodes.insert(id(3), node(BODY, id(2), None, Vec3::new(0, y, 0), body_fields()));
+        state.nodes.insert(
+            id(3),
+            node(BODY, id(2), None, Vec3::new(0, y, 0), body_fields()),
+        );
         let result = observe(&state, &entries, &kinds);
-        assert!(result.to_json().contains("soul-stuck"), "{}", result.to_json());
+        assert!(
+            result.to_json().contains("soul-stuck"),
+            "{}",
+            result.to_json()
+        );
     }
 }
 
 fn contact_fixture(far: i64) -> (State, J, Kinds) {
-    use sim::activity::carry::grips::{Hold, Holds, F_GRIPS, HELD};
-    let (entries,kinds)=pinned();
-    let beam=kinds.admits().into_keys().find(|k|k.starts_with("mars:deck_beam@")).unwrap();
-    let mut state=base();
-    state.nodes.insert(id(30),node(&beam,id(2),None,Vec3::ZERO,BTreeMap::from([(12,Value::Array(vec![]))])));
-    let holds=Holds{load:id(30),phase:HELD.into(),since:0,until:None,holds:vec![Hold{body:id(3),grip:"front".into(),at:Vec3::new(0,1_000_000,0),hands:[Vec3::new(-100_000,1_000_000,0),Vec3::new(far,1_000_000,0)]}]};
-    state.nodes.insert(id(31),node(HOLD,id(30),None,Vec3::ZERO,BTreeMap::from([(F_GRIPS,Value::Map(holds.fields(id(31)).unwrap()))])));
-    (state,entries,kinds)
+    use sim::activity::carry::grips::{F_GRIPS, HELD, Hold, Holds};
+    let (entries, kinds) = pinned();
+    let beam = kinds
+        .admits()
+        .into_keys()
+        .find(|k| k.starts_with("mars:deck_beam@"))
+        .unwrap();
+    let mut state = base();
+    state.nodes.insert(
+        id(30),
+        node(
+            &beam,
+            id(2),
+            None,
+            Vec3::ZERO,
+            BTreeMap::from([(12, Value::Array(vec![]))]),
+        ),
+    );
+    let holds = Holds {
+        load: id(30),
+        phase: HELD.into(),
+        since: 0,
+        until: None,
+        holds: vec![Hold {
+            body: id(3),
+            grip: "front".into(),
+            at: Vec3::new(0, 1_000_000, 0),
+            hands: [
+                Vec3::new(-100_000, 1_000_000, 0),
+                Vec3::new(far, 1_000_000, 0),
+            ],
+        }],
+    };
+    state.nodes.insert(
+        id(31),
+        node(
+            HOLD,
+            id(30),
+            None,
+            Vec3::ZERO,
+            BTreeMap::from([(F_GRIPS, Value::Map(holds.fields(id(31)).unwrap()))]),
+        ),
+    );
+    (state, entries, kinds)
 }
 #[test]
 fn snapshot_checks_both_published_contacts_without_midpoint_substitution() {
-    let (state,entries,kinds)=contact_fixture(900_000);
-    let result=observe(&state,&entries,&kinds);
-    assert!(result.to_json().contains("part.grip-out-of-reach"),"{}",result.to_json());
-    let (mut state,entries,kinds)=contact_fixture(100_000);
-    let result=observe(&state,&entries,&kinds);
-    assert_eq!(result.get("proved"),Some(&J::Bool(true)),"{}",result.to_json());
+    let (state, entries, kinds) = contact_fixture(900_000);
+    let result = observe(&state, &entries, &kinds);
+    assert!(
+        result.to_json().contains("part.grip-out-of-reach"),
+        "{}",
+        result.to_json()
+    );
+    let (mut state, entries, kinds) = contact_fixture(100_000);
+    let result = observe(&state, &entries, &kinds);
+    assert_eq!(
+        result.get("proved"),
+        Some(&J::Bool(true)),
+        "{}",
+        result.to_json()
+    );
     assert!(result.get("faults").unwrap().arr().unwrap().is_empty());
-    state.nodes.get_mut(&id(31)).unwrap().fields.insert(6,Value::Array(vec![]));
-    assert_eq!(observe(&state,&entries,&kinds).get("proved"),Some(&J::Bool(false)));
+    let contacts = state
+        .nodes
+        .get_mut(&id(31))
+        .unwrap()
+        .fields
+        .remove(&6)
+        .unwrap();
+    let missing = observe(&state, &entries, &kinds);
+    assert_eq!(missing.get("proved"), Some(&J::Bool(false)));
+    assert!(missing.to_json().contains("public load contacts missing"));
+    state
+        .nodes
+        .get_mut(&id(31))
+        .unwrap()
+        .fields
+        .insert(6, contacts);
+    state
+        .nodes
+        .get_mut(&id(31))
+        .unwrap()
+        .fields
+        .insert(6, Value::Array(vec![]));
+    assert_eq!(
+        observe(&state, &entries, &kinds).get("proved"),
+        Some(&J::Bool(false))
+    );
 }
 #[test]
 fn snapshot_final_part_occupancy_uses_native_body_class_radius() {
-    let (mut state,entries,kinds)=contact_fixture(100_000);
+    let (mut state, entries, kinds) = contact_fixture(100_000);
     state.nodes.remove(&id(31));
-    state.nodes.get_mut(&id(30)).unwrap().fields.insert(12,Value::Array(vec![Value::Array([0,0,100,100,0,0,1000].into_iter().map(Value::Uint).collect())]));
-    state.nodes.get_mut(&id(3)).unwrap().place=node(BODY,id(2),None,Vec3::new(400_000,0,0),body_fields()).place;
-    let small=observe(&state,&entries,&kinds);
-    assert!(!small.to_json().contains("part-on-soul"),"{}",small.to_json());
-    let (header,projection)=capture(&state,&kinds);
-    let large=inspect(&header,&projection,&entries,Some(&CATALOGUE.replace("standard","large")),(id(2),Vec3::new(-4_000_000,0,-4_000_000)));
-    assert!(large.to_json().contains("part-on-soul"),"{}",large.to_json());
+    state.nodes.get_mut(&id(30)).unwrap().fields.insert(
+        12,
+        Value::Array(vec![Value::Array(
+            [0, 0, 100, 100, 0, 0, 1000]
+                .into_iter()
+                .map(Value::Uint)
+                .collect(),
+        )]),
+    );
+    state.nodes.get_mut(&id(3)).unwrap().place =
+        node(BODY, id(2), None, Vec3::new(400_000, 0, 0), body_fields()).place;
+    let small = observe(&state, &entries, &kinds);
+    assert!(
+        !small.to_json().contains("part-on-soul"),
+        "{}",
+        small.to_json()
+    );
+    let (header, projection) = capture(&state, &kinds);
+    let large = inspect(
+        &header,
+        &projection,
+        &entries,
+        Some(&CATALOGUE.replace("standard", "large")),
+        (id(2), Vec3::new(-4_000_000, 0, -4_000_000)),
+    );
+    assert!(
+        large.to_json().contains("part-on-soul"),
+        "{}",
+        large.to_json()
+    );
+}
+
+#[test]
+fn snapshot_contacts_follow_rotated_point_slots_and_refuse_missing_points() {
+    let (mut state, entries, kinds) = contact_fixture(100_000);
+    let mut parent = node(
+        WALL,
+        id(2),
+        None,
+        Vec3::new(2_000_000, 0, 3_000_000),
+        BTreeMap::from([(
+            13,
+            Value::Array(vec![Value::Array(
+                [1, 1000, 0, 0].into_iter().map(Value::Uint).collect(),
+            )]),
+        )]),
+    );
+    let mut pose = node_pose(&parent).unwrap();
+    pose.orientation = Quat::from_yaw_mdeg(37_000).unwrap();
+    let Value::Map(mut place) = pose.to_value() else {
+        panic!()
+    };
+    place.remove(&1);
+    parent.place = Some(Value::Map(place));
+    state.nodes.insert(id(40), parent);
+    let load_kind = state.nodes[&id(30)].kind.as_str().to_owned();
+    state.nodes.insert(
+        id(30),
+        node(
+            &load_kind,
+            id(40),
+            Some(1),
+            Vec3::ZERO,
+            BTreeMap::from([(12, Value::Array(vec![]))]),
+        ),
+    );
+    let (header, _) = capture(&state, &kinds);
+    let tree = fixture_tree(&state, &header);
+    let at = sim::ground::scene::xform_to(
+        &tree,
+        tree.handle(id(30)).unwrap(),
+        tree.handle(id(2)).unwrap(),
+    )
+    .unwrap();
+    state.nodes.get_mut(&id(3)).unwrap().place =
+        node(BODY, id(2), None, at.pos, body_fields()).place;
+    let result = observe(&state, &entries, &kinds);
+    assert_eq!(
+        result.get("proved"),
+        Some(&J::Bool(true)),
+        "{}",
+        result.to_json()
+    );
+    assert!(result.get("faults").unwrap().arr().unwrap().is_empty());
+    state.nodes.get_mut(&id(40)).unwrap().fields.remove(&13);
+    let missing = observe(&state, &entries, &kinds);
+    assert_eq!(
+        missing.get("proved"),
+        Some(&J::Bool(false)),
+        "{}",
+        missing.to_json()
+    );
+    assert!(missing.to_json().contains("slot its parent does not have"));
 }

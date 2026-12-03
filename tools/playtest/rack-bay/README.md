@@ -136,7 +136,11 @@ Setup-prefix verdicts are saved separately, including a not-yet-born anchor. A
 clean current-state gate and explicit measurement-start marker precede the first
 builder join; all subsequent measured verdicts contribute to failure. Native
 Structure support and ground escape checks cannot prove unsampled intermediate
-states. The salvaged log reader retains any `souls:landed-on` record, but this
+states. At each committed snapshot, published paired contacts are checked by the
+native carrier reach rule, using the admitted body class and native scene transforms.
+Resting parts are checked against bodies with the native final-site occupancy rule
+and body-class radius. A missing contact record or unresolved region-slot transform
+leaves the observation unproved; no point-slot offset is invented. The salvaged log reader retains any `souls:landed-on` record, but this
 engine source has no producer of that event: an empty landing list does not
 prove no collision. Holder proximity is an observation, not an additional
 failure rule. Full continuous carried

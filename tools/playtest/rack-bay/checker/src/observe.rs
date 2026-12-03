@@ -1,6 +1,8 @@
 //! Read-only physical checks of an exact public projection.
 use super::*;
 use replica::effects::Header;
+#[path = "observe_snapshot.rs"]
+mod snapshot;
 
 fn load_entries(entries: &J) -> Result<Kinds, String> {
     let mut sources = Vec::new();
@@ -318,6 +320,7 @@ fn physical(
     if bodies.is_empty() {
         return Err("public bodies missing".into());
     }
+    faults.extend(snapshot::check(&tree, &nodes, &structure, &catalogue)?);
     let ground = nodes.get(&entry.0).ok_or("public entry ground missing")?;
     if !ground.kind.as_str().starts_with("eden:ground@") {
         return Err("public entry is not open ground".into());
@@ -466,10 +469,14 @@ impl Session {
                         return Err("public projection missing".into());
                     };
                     let Some((_, record)) = pairs(state.get(&2).ok_or("public nodes missing")?)?
-                        .into_iter().find(|(id, _)| *id == body) else {
-                        return Ok(obj(vec![("proved", J::Bool(false)),
+                        .into_iter()
+                        .find(|(id, _)| *id == body)
+                    else {
+                        return Ok(obj(vec![
+                            ("proved", J::Bool(false)),
                             ("faults", J::Arr(vec![])),
-                            ("unproved", text("public physical anchor missing"))]));
+                            ("unproved", text("public physical anchor missing")),
+                        ]));
                     };
                     let n = replica::effects::NodeState::read(&record).map_err(refusal)?;
                     let pose = node_pose(&n)?;
