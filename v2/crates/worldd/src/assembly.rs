@@ -4426,6 +4426,62 @@ mod tests {
     }
 
     #[test]
+    fn authored_stair_stations_reach_both_hands_and_clear_the_final_cut() {
+        let entry = replica::rules::json::parse(include_str!(
+            "../../../../content/kinds/construction/stair_flight.json"
+        ))
+        .unwrap();
+        let load = Load::of(&entry).unwrap();
+        let grips = grips::grips_of(&entry).unwrap();
+        let id = |n| Id::new(replica::ids::Scope([0x61; 16]), n).unwrap();
+        let stand = match entry
+            .get("state")
+            .unwrap()
+            .get("member_stand_mm")
+            .unwrap()
+            .get("default")
+            .unwrap()
+        {
+            replica::rules::json::Value::Int(n) => *n as i64 * 1000,
+            _ => panic!("authored station"),
+        };
+        let stood = |n, x| Stood {
+            body: id(n),
+            feet: Vec3::new(x, 0, 0),
+            reach: 2_060_000,
+        };
+        let crew = Crew {
+            grips: &grips,
+            load: &load,
+            front: stood(1, stand),
+            back: stood(2, -stand),
+            sides: &[],
+        };
+        let held = load.held().unwrap();
+        let carriers = crew.carriers(held).unwrap();
+        for angle in [0, 37_000, 90_000] {
+            let q = Quat::from_yaw_mdeg(angle).unwrap();
+            let carriers: Vec<_> = carriers
+                .iter()
+                .map(|c| Carrier {
+                    feet: q.rotate(c.feet).unwrap(),
+                    ..*c
+                })
+                .collect();
+            let pose = (q.rotate(held.0).unwrap(), q.then(held.1).unwrap());
+            out_of_reach(&carriers, pose).expect("both authored hands reachable");
+            let (ring, _) = sim::activity::carry::outline_at(&load, (Vec3::ZERO, q), 0).unwrap();
+            for c in carriers {
+                assert!(
+                    !sim::ground::cut_round(&ring, [c.feet.x, c.feet.z], sim::ground::HUMAN_RADIUS),
+                    "station {stand} at yaw {angle} intersects the actual final part cut: {:?}",
+                    c.feet
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_beam_approach_keeps_its_carriers_outside_the_final_part_cut() {
         for angle in [0, 37_000, 90_000] {
             let rotation = Quat::from_yaw_mdeg(angle).unwrap();
