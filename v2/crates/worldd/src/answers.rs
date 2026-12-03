@@ -94,8 +94,9 @@
 //!    audit line, and a line the queue ([`AUDIT_LINES`]) has no room for is dropped, counted and said, never waited
 //!    for. Passes, cut slices and lines are in `health.json`'s `audit`.
 //!
-//! A checkpoint is taken by K5's rule (amount of log), between ticks: at the start of a tick, once every record
-//! handed to the log is on the disk, so it never holds a change the log lacks. A tree holding changes no checkpoint
+//! A checkpoint is taken by K5's rule (amount of log), between ticks: sealed at the start of the tick it falls due,
+//! and handed to its writer at the first tick's start that finds the log on the disk up to its record (#5739), so it
+//! never holds a change the log lacks and the clock never waits for the log. A tree holding changes no checkpoint
 //! has (a first start from the log, or the log after the newest checkpoint) is checkpointed in [`start`], before the
 //! clock and its watchdog start, so each later checkpoint and each tick's state hash hash only what changed (K20).
 //! **Lockstep** ([`Config::lockstep`]) runs the same loop on a clock the caller moves ([`Event::RunTo`]) and waits for
@@ -10997,14 +10998,34 @@ mod tests {
         load(0.3, &mut seen);
         world.stop();
         let log = store.disk.bytes();
-        let total = recover(&log).unwrap().records.len() as u64;
+        let recovered = recover(&log).unwrap().records;
+        let total = recovered.len() as u64;
+        // The state hash the log's last part holds.
+        let last = recovered
+            .iter()
+            .filter(|r| !recorder::is_input(r))
+            .filter_map(|r| match Part::read(r).unwrap().rest.get(&STATE) {
+                Some(Value::Bytes(b)) => Some(b.clone()),
+                _ => None,
+            })
+            .next_back()
+            .expect("a part with a state");
+        // A restart from a checkpoint whose log place is before its own record (sealed while the log was behind):
+        // in lockstep, so nothing ticks before its state is read.
         let w = toggles::World::build(1, 4, 0);
-        let again = start(w.replica, toggles::rules(), Mem::with(log), config(&dir))
+        let mut cfg = config(&dir);
+        cfg.lockstep = true;
+        let again = start(w.replica, toggles::rules(), Mem::with(log), cfg)
             .expect("the world starts again");
+        let (done, ran) = channel();
+        again.events.send(Event::RunTo { tick: 0, done }).unwrap();
+        let restarted = ran.recv().unwrap();
         println!(
             "#5739: {under_load} checkpoints seen in 3 s of load (a 30 ms sync, a 10 ms tick, one every byte); \
-             {total} log records; restart {:?}",
-            again.restart
+             {total} log records; restart {:?}; state hash restarted at tick {} matches the last logged: {}",
+            again.restart,
+            restarted.tick,
+            restarted.state.to_vec() == last
         );
         again.stop();
         std::fs::remove_dir_all(&dir).unwrap();
@@ -11012,9 +11033,28 @@ mod tests {
             held.iter().all(|&r| r <= synced),
             "a checkpoint past the synced log ({synced} records): {held:?}"
         );
+        // One every interval (a tick here) and one sync, about 40 ms: about 75 in 3 s.
         assert!(
-            under_load >= 10,
+            under_load >= 40,
             "{under_load} checkpoints under 3 s of load"
+        );
+        let from = again
+            .restart
+            .checkpoint
+            .expect("the restart starts from a checkpoint");
+        assert!(
+            from > first,
+            "the restart starts from a checkpoint taken under the load, not checkpoint {first}"
+        );
+        assert_eq!(
+            again.restart.read,
+            total - from,
+            "only the records after the checkpoint's own are read"
+        );
+        assert_eq!(
+            restarted.state.to_vec(),
+            last,
+            "the restarted state hash is the last logged state"
         );
     }
 }
