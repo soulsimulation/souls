@@ -71,3 +71,17 @@ test('#5568: the carry page reads only load-kind nodes, and a kind defined after
  assert.deepEqual(Object.keys(f.loads).sort(),[entityId('beam'),entityId('late')].sort());
  assert.deepEqual(f.loads[entityId('late')].p,[2,0,0]);
 });
+
+test('an identical HELD handoff after sampled RAISE keeps the recorded endpoint instead of legacy raise rules',()=>{
+ const {parts,members,byBody,grips,feed}=fixture();
+ const start=grips(0,2,'souls:raise');start.holds[0].grip='point:foot';
+ const end={...start,untilUs:1000000,holds:start.holds.map(h=>({...h,handsUm:[[0,1050000,0],[0,1350000,0]] as [[number,number,number],[number,number,number]]}))};
+ const held={...end,phase:'souls:held',sinceUs:1000000,untilUs:undefined};
+ feed({to:2000000,carryChanges:[{at:0,node:'crew',members},{at:0,node:'crew',grips:start},
+  {at:1000000,node:'crew',grips:end},{at:1000000,node:'crew',grips:held}]});
+ for(const at of [999999,1000000,1000001,1500000]){
+  const page=carryPageAt(at,byBody,parts)!;assert.deepEqual(page.errors,[]);
+  for(const body of Object.values(page.bodies))for(const side of ['left','right'] as const)
+   assert(Math.abs(body.hands[side][1]-end.holds[0].handsUm[body.order[side==='left'?0:1]][1]/1e6)<.00001,`${side} at ${at} retains sampled endpoint`);
+ }
+});
