@@ -64,6 +64,9 @@
         { "kind": "box", "at": [-160, 1300, -130], "size": [780, 40, 10], "round": 2, "pitch": 6000, "tint": "ink" },
         { "kind": "box", "at": [450, 1360, -130], "size": [420, 340, 10], "round": 2, "pitch": 6000, "tint": "picture" }
       ],
+      "faces": [
+        { "shows": "page", "at": [0, 1397, -118], "width": 1500, "height": 1000, "pitch": 6000, "lit": true, "bg": "#f4f1e8", "ink": "#1d2a3a", "off": "#f2efe6" }
+      ],
       "palette": { "wood": "#8a5f3a", "frame": "#3d3a36", "page": "#f2efe6", "ink": "#3a4a66", "picture": "#c9874e" },
       "tags": ["hall", "board", "presentation"]
     }

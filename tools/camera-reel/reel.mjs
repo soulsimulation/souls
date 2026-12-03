@@ -260,3 +260,15 @@ export const sheetArgs = (src, out, { fps = 1, from = 0, to = null, cols = 6, ce
   const graph = [...labelGraph('[0:v]', { chips: chip ? [{ input: 1, x: 12, y: 12 }] : [], glyphs: chip ? 2 : 1, offset: from, out: 'l' }), `[l]${tile}[v]`];
   return ['-y', '-loglevel', 'error', ...input, ...(chip ? ['-i', chip] : []), ...stillInput(glyphs), '-filter_complex', graph.join(';'), '-map', '[v]', '-frames:v', '1', '-update', '1', out];
 };
+
+/** One reel clip's fields for tools/recording-meta (#5779): a staged scene on a catalogue world template, the world
+ *  ticks it covers (from the alignment's first tick) and the wall-clock span of the scene's clock. `variants`: the
+ *  takes in the clip, left to right ({name, query}). */
+export function reelClipFields(scene, { startMs, startTick = null }, variants) {
+  return {
+    tool: 'camera-reel/run', kind: 'staged', world: { template: scene.world },
+    worldTime: startTick == null ? undefined : { from: startTick, to: startTick + Math.round(scene.length_s / TICK_S), unit: 'tick' },
+    wallTime: { from: startMs, to: startMs + scene.length_s * 1000 },
+    camera: { mode: scene.camera?.mode, scene: scene.id, shape: scene.shape, light: scene.light, variants: variants.map((v) => ({ name: v.name, query: v.query || undefined })) },
+  };
+}

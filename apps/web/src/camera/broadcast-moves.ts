@@ -1,0 +1,161 @@
+// #5765 (after C21, part B): Broadcast's pans and gentle zooms, on top of the planner's pose (`?broadcast=new` only;
+// Follow never runs this). Three moves, at most one a shot:
+// - a pan: on the cut that opens a scene beat (not its high wide), the camera starts on the member farthest to one
+//   side and turns slowly to the planner's own framing of the whole scene, carrying the eye across the group;
+// - a pull-out: the same cut, when the group gives no pan: the lens opens from a little closer to the planner's own,
+//   revealing the place round the scene;
+// - a push-in: during a Soul's shot (a Soul beat, or a member closer), when that Soul starts speaking or acting, the
+//   lens closes gently, stops before it would crop the Soul, and opens again if the Soul moves out of it.
+// Why they are safe: none moves the eye. The planner keeps its place (never inside something solid, never under the
+// ground); a pan only turns the camera where it stands and a zoom only changes the lens. A pan and a pull-out begin
+// on a cut the planner makes anyway, and every other frame changes the view by a small, steady step: no new cuts.
+// A move starts only when its subject is in the picture, and a push-in gives way before the Soul leaves it.
+// Plain logic over plain data: no page, no three.js, no clock of its own (the caller's `t`).
+import type { Vec3 } from './planner/subject.ts';
+
+export type MoveKind = 'pan' | 'push-in' | 'pull-out';
+
+export const MOVES = {
+  /** The lens a zoom reaches (a push-in) or starts from (a pull-out), as a share of the planner's (0.8: 20% closer). */
+  zoom: 0.8,
+  /** Seconds a push-in and a pull-out take. */
+  push: 4, pull: 5,
+  /** A pan's sweep (degrees) must be at least `panMin` to read as a pan and at most `panMax` to stay gentle; it takes
+   *  at least `panFor` seconds and turns at most `panSpeed` degrees a second. */
+  panMin: 8, panMax: 40, panFor: 7, panSpeed: 5,
+  /** A pan or pull-out starts only on a cut within this many seconds of its beat's start. */
+  late: 1.5,
+  /** A push-in starts at least this long after the last cut, on a cue no older than `cue` seconds. */
+  settle: 2, cue: 3,
+};
+
+/** The planner's pose this frame, as the stage has it. */
+export type MovePose = { eye: Vec3; look: Vec3; fov: number; cut: boolean };
+export type MoveIn = {
+  t: number; pose: MovePose; aspect: number;
+  /** The running beat (the same object while it runs), its kind and whether it opens on the scene's high wide. */
+  beat: object; kind: 'soul' | 'scene' | 'member'; wide: boolean;
+  /** Where the shot's Souls stand (feet): the lead's alone for a Soul's shot, every member's for a scene. */
+  souls: readonly (readonly number[])[];
+  /** The shot's Soul started speaking or acting this frame (a Soul's shot only). */
+  cue: boolean;
+};
+export type MoveOut = { eye: Vec3; look: Vec3; fov: number; move: MoveKind | null };
+
+type Running =
+  | { kind: 'pan'; from: number; turn: number; for: number }
+  | { kind: 'pull-out'; from: number; start: number }
+  | { kind: 'push-in'; scale: number; last: number };
+
+const D = Math.PI / 180;
+const ease = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+
+/** Whether the point `q` is in the picture from `eye` looking at `look`, with a lens of `fov` degrees (vertical). */
+export function onScreen(eye: readonly number[], look: readonly number[], fov: number, aspect: number, q: readonly number[], margin = 0.95): boolean {
+  let fx = look[0] - eye[0], fy = look[1] - eye[1], fz = look[2] - eye[2];
+  const fl = Math.hypot(fx, fy, fz) || 1; fx /= fl; fy /= fl; fz /= fl;
+  let rx = -fz, rz = fx; const rl = Math.hypot(rx, rz) || 1; rx /= rl; rz /= rl;
+  const ux = -rz * fy, uy = rz * fx - rx * fz, uz = rx * fy;
+  const hx = q[0] - eye[0], hy = q[1] - eye[1], hz = q[2] - eye[2];
+  const z = hx * fx + hy * fy + hz * fz;
+  if (z <= 0.3) return false;
+  const half = Math.tan((fov * D) / 2);
+  return Math.abs((hx * rx + hz * rz) / (z * half * aspect)) <= margin && Math.abs((hx * ux + hy * uy + hz * uz) / (z * half)) <= margin;
+}
+
+/** A Soul standing at `p` is in the picture: its head and its feet. */
+export function soulInView(eye: readonly number[], look: readonly number[], fov: number, aspect: number, p: readonly number[]): boolean {
+  return onScreen(eye, look, fov, aspect, [p[0], p[1] + 1.7, p[2]]) && onScreen(eye, look, fov, aspect, [p[0], p[1] + 0.1, p[2]]);
+}
+
+/** `look` turned round the vertical through `eye` by `a` radians. */
+function turned(eye: Vec3, look: Vec3, a: number): Vec3 {
+  const x = look[0] - eye[0], z = look[2] - eye[2], c = Math.cos(a), s = Math.sin(a);
+  return [eye[0] + x * c - z * s, look[1], eye[2] + x * s + z * c];
+}
+
+/** The bearing of `p` (at chest height) from `eye`, against the bearing of `look`, in radians (-pi, pi]. */
+function bearing(eye: Vec3, look: Vec3, p: readonly number[]): number {
+  const a = Math.atan2(p[2] - eye[2], p[0] - eye[0]) - Math.atan2(look[2] - eye[2], look[0] - eye[0]);
+  return Math.atan2(Math.sin(a), Math.cos(a));
+}
+
+export class Moves {
+  private run: Running | null = null;
+  private beat: object | null = null; private beatAt = -Infinity;
+  private lastCut = -Infinity; private cueAt = -Infinity;
+  /** Whether this shot (since the last cut) has had its move. */
+  private spent = false;
+
+  /** Broadcast left the planner: nothing carries over. */
+  reset(): void { this.run = null; this.beat = null; this.spent = false; this.cueAt = -Infinity; }
+
+  /** The move on screen, or null. */
+  get move(): MoveKind | null { return this.run?.kind ?? null; }
+
+  apply(m: MoveIn): MoveOut {
+    const { t, pose } = m;
+    if (m.beat !== this.beat) { this.beat = m.beat; this.beatAt = t; this.cueAt = -Infinity; }
+    if (pose.cut) { this.lastCut = t; this.run = null; this.spent = false; }
+    if (m.cue) this.cueAt = t;
+    if (!this.run && !this.spent) this.start(m);
+    return this.shape(m);
+  }
+
+  private start(m: MoveIn): void {
+    const { t, pose } = m;
+    if (m.kind === 'scene') {
+      // on the cut that opens a scene beat; its high wide is the planner's own move down
+      if (!pose.cut || m.wide || t - this.beatAt > MOVES.late || m.souls.length < 2) return;
+      this.spent = true;
+      // the member farthest to one side, from where the camera stands
+      let far = 0;
+      for (const p of m.souls) { const b = bearing(pose.eye, pose.look, [p[0], p[1] + 1.2, p[2]]); if (Math.abs(b) > Math.abs(far)) far = b; }
+      const deg = Math.abs(far) / D;
+      if (deg >= MOVES.panMin && deg <= MOVES.panMax) {
+        // that member must be in the picture where the pan starts
+        const p = m.souls.find((s) => Math.abs(bearing(pose.eye, pose.look, [s[0], s[1] + 1.2, s[2]]) - far) < 1e-9)!;
+        if (soulInView(pose.eye, turned(pose.eye, pose.look, far), pose.fov, m.aspect, p)) {
+          this.run = { kind: 'pan', from: t, turn: far, for: Math.max(MOVES.panFor, deg / MOVES.panSpeed) };
+          return;
+        }
+      }
+      // no pan: a pull-out, from the closest lens that keeps every member in the picture
+      for (let k = MOVES.zoom; k <= 0.9 + 1e-9; k += 0.05) {
+        if (m.souls.every((p) => soulInView(pose.eye, pose.look, pose.fov * k, m.aspect, p))) { this.run = { kind: 'pull-out', from: t, start: k }; return; }
+      }
+      return;
+    }
+    // a Soul's shot: a push-in when it starts speaking or acting, once it has settled after the cut
+    if (t - this.cueAt > MOVES.cue || t - this.lastCut < MOVES.settle || m.souls.length !== 1) return;
+    if (!soulInView(pose.eye, pose.look, pose.fov, m.aspect, m.souls[0])) return;
+    this.spent = true;
+    this.run = { kind: 'push-in', scale: 1, last: t };
+  }
+
+  private shape(m: MoveIn): MoveOut {
+    const { t, pose } = m, r = this.run;
+    const eye: Vec3 = [pose.eye[0], pose.eye[1], pose.eye[2]];
+    if (!r) return { eye, look: [pose.look[0], pose.look[1], pose.look[2]], fov: pose.fov, move: null };
+    if (r.kind === 'pan') {
+      const x = (t - r.from) / r.for;
+      if (x >= 1) { this.run = null; return { eye, look: [pose.look[0], pose.look[1], pose.look[2]], fov: pose.fov, move: null }; }
+      return { eye, look: turned(eye, pose.look, r.turn * (1 - ease(x))), fov: pose.fov, move: 'pan' };
+    }
+    if (r.kind === 'pull-out') {
+      const x = (t - r.from) / MOVES.pull;
+      if (x >= 1) { this.run = null; return { eye, look: [pose.look[0], pose.look[1], pose.look[2]], fov: pose.fov, move: null }; }
+      return { eye, look: [pose.look[0], pose.look[1], pose.look[2]], fov: pose.fov * (r.start + (1 - r.start) * ease(x)), move: 'pull-out' };
+    }
+    // push-in: the lens closes at a steady rate while the Soul stays in the picture, stops where the next step would
+    // crop it, and opens four times as fast once the Soul is cropped (the planner's own lens frames it whole); it holds
+    // until the next cut
+    const dt = Math.max(0, Math.min(0.1, t - r.last)), rate = (1 - MOVES.zoom) / MOVES.push;
+    r.last = t;
+    const p = m.souls[0], seen = (k: number) => !!p && soulInView(eye, pose.look, pose.fov * k, m.aspect, p);
+    const next = Math.max(MOVES.zoom, r.scale - rate * dt);
+    if (seen(next)) r.scale = next;
+    else if (!seen(r.scale)) r.scale = Math.min(1, r.scale + 4 * rate * dt);
+    return { eye, look: [pose.look[0], pose.look[1], pose.look[2]], fov: pose.fov * r.scale, move: 'push-in' };
+  }
+}

@@ -469,8 +469,8 @@ impl Bay {
     }
 
     /// Souls `who` walk clear of the bay, each to its own place: north-west of it (the flight, seated or let go, lies
-    /// along its south-west side and walls off the west ends of the sheets and 2x4s from the south: Soul 1 stopped
-    /// 714 mm short of sheet 2's west end), Soul 7 south-west, by the ladder it climbs.
+    /// along its south-west side and walls off the west ends of the sheets and 2x4s from the south), Soul 7
+    /// south-west, by the ladder it climbs.
     fn clear(&mut self, who: &[usize]) {
         let to: Vec<(usize, Vec3)> = who
             .iter()
@@ -671,14 +671,11 @@ fn teardown_1_the_stair_flight_unseated_and_carried_away() {
     k.flight_off();
 }
 
-/// Gap: a sheet's west end, 1.26 m out from the bay's middle on its line, where the build's crew stood to seat it,
-/// cannot be reached from clear of the bay (from the north-west, the flight seated or let go; from the south-west the
-/// same): `walk.stopped-short`: "stopped 700 mm short of the point it was sent to: no way nearer it that this body can
-/// walk (ground it cannot stand on, or bodies in the way)". The deck test reaches it only from the 2x4s' ends beside
-/// it, during the build.
+/// Stage 2: each sheet's west end, 1.26 m out from the bay's middle on its line, is reached from clear of the bay and
+/// the sheets come off. It was a gap (`walk.stopped-short`, 700 mm short); by 3 Dec it passed on main both before and
+/// after #5814 (#5819).
 #[test]
-#[ignore = "gap: a sheet's west end cannot be reached from clear of the bay"]
-fn gap_2_a_sheets_west_end_cannot_be_reached_from_clear_of_the_bay() {
+fn teardown_2_each_sheet_unseated_and_let_go_from_clear_of_the_bay() {
     let (mut k, _) = Bay::down_to("td2", 2);
     k.sheets_off();
     assert_eq!(
@@ -689,14 +686,12 @@ fn gap_2_a_sheets_west_end_cannot_be_reached_from_clear_of_the_bay() {
 }
 
 #[test]
-#[ignore = "waits on gap 2: its setup takes the sheets off"]
 fn teardown_3_each_two_by_four_unseated_and_carried_away() {
     let (mut k, _) = Bay::down_to("td3", 3);
     k.joists_off();
 }
 
 #[test]
-#[ignore = "waits on gap 2: its setup takes the sheets off"]
 fn teardown_4_holders_take_each_frame_then_the_high_beams_come_out() {
     let (mut k, _) = Bay::down_to("td4", 4);
     k.hold_frames();
@@ -704,7 +699,6 @@ fn teardown_4_holders_take_each_frame_then_the_high_beams_come_out() {
 }
 
 #[test]
-#[ignore = "waits on gap 2: its setup takes the sheets off"]
 fn teardown_5_the_low_beams_come_out_while_the_frames_are_held() {
     let (mut k, _) = Bay::down_to("td5", 5);
     k.beams_off(false);
@@ -713,7 +707,7 @@ fn teardown_5_the_low_beams_come_out_while_the_frames_are_held() {
 /// Gap: `part lower` is refused for the deck frame, so no frame comes out of its slot and down:
 /// `raise.no-foot`: "10:55 names no foot to turn about" (`test_deck_frame` has no `foot` point, which
 /// `sim::activity::carry::raise::Spec::of` needs). The text is from frame 1's lowering under a Soul on its standing
-/// place, where it is refused before anything else is judged; this test's own setup waits on gap 2.
+/// place, where it is refused before anything else is judged.
 #[test]
 #[ignore = "gap: part lower is refused raise.no-foot for the deck frame"]
 fn gap_6_part_lower_is_refused_the_deck_frame_names_no_foot() {
@@ -832,31 +826,29 @@ fn gap_a_frame_under_a_soul_on_the_deck_is_refused_support_none_not_part_stood_o
     assert_eq!(where_is(&k.w, k.frames[0]).0, Some(k.bay), "frame 1 stays");
 }
 
-/// With every beam out, a holder of frame 1 letting go is refused `support.holders`, and both still hold it.
+/// With every beam out, frame 1 stands only while held. `test_deck_frame`'s `hold_crew` is 1 (its card: one holds it
+/// up for its beams, as the build has it), so one of its two holders lets go and the other holds it up alone; the
+/// last holder letting go is refused `support.none`, with the step that frees it, and the frame stays in its slot. A
+/// frame two must hold refuses the first leave `support.holders` (the 12 ft upright, in the take-down below).
 #[test]
-#[ignore = "waits on gap 2: its setup takes the sheets off"]
 fn teardown_wrong_a_holder_letting_go_of_an_unbraced_frame_is_refused() {
     let (mut k, crews) = Bay::down_to("tdw4", 6);
     let c = crews.unwrap()[0];
-    let got = k.hands[2].act("activity:leave", c, BTreeMap::new());
+    k.leave(2, c);
+    let got = k.hands[3].act("activity:leave", c, BTreeMap::new());
     refused_as(
         &got,
-        "support.holders",
-        "a holder lets go of unbraced frame 1",
+        "support.none",
+        "the last holder lets go of unbraced frame 1",
+    );
+    assert!(
+        got.detail.contains("part:unseat"),
+        "names the step that frees it: {got:?}"
     );
     assert_eq!(
         where_is(&k.w, k.frames[0]).0,
         Some(k.bay),
         "frame 1 still in its slot"
-    );
-    // A refused leave changes nothing: the crew's last word of who holds it still names both.
-    std::thread::sleep(Duration::from_millis(500));
-    let (a, b) = (body_of(&k.w, k.w.souls[2]), body_of(&k.w, k.w.souls[3]));
-    let last = grips_said(&k.w, c, |_, _| true);
-    assert_eq!(
-        last,
-        ("souls:held".to_owned(), vec![a, b]),
-        "both still hold frame 1"
     );
 }
 

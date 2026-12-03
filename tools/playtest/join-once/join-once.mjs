@@ -169,6 +169,13 @@ export async function runCase(c, { dir, filmIt = false, log = () => {} }) {
       if (p.role) assert.equal(answer.role, p.role, `${seat.name} holds the ${p.role}`);
       report.seats[seat.name] = { line, command: cmd, role: answer.role, seat: answer.seat ?? null }; save();
       log(`${seat.name}: ${cmd} -> ${answer.role}${answer.seat ? ` at ${answer.seat}` : ''}`);
+      // its own next command while it holds its place (a dancer's `act dance`), the client's as any agent sends it
+      if (p.then) {
+        const then = await seat.cli(...p.then);
+        assert.equal(then.ok, true, `${seat.name} ${p.then.join(' ')}: ${then.code ?? then.detail ?? 'refused'}`);
+        report.seats[seat.name].then = { words: p.then, phase: then.phase ?? null }; save();
+        log(`${seat.name}: ${p.then.join(' ')} -> ${then.phase ?? 'ok'}`);
+      }
     }
     await sleep(c.holdMs);
     // each one's own leave, then its own walk away, then two reads at rest that must agree

@@ -32,6 +32,7 @@ import { resolvePlaywright, browsersPath, launchArgs } from '../lib/platform.mjs
 import { now, sleep } from '../lib/clock.mjs';
 import { appendJsonl } from '../lib/jsonl.mjs';
 import { worldArrived, canScreencast, startScreencast } from '../lib/arrival.mjs';
+import { writePlaytestRecordingMeta } from '../record/recording-meta.mjs';
 
 /** openBrowser({headless, gpu, serverRoot}) → {browser, gpu, playwright, openCamera(opts), close()}.
  *  Playwright: global `playwright` first (cloud), then <serverRoot>/mars/viewer, then this checkout's viewer (lib/platform.mjs).
@@ -93,6 +94,7 @@ export function writeRecording({ name, o, cam = null, state = null, r = null, pa
     mbPerMin: bytes != null && sec > 0 ? +(bytes / 1e6 / (sec / 60)).toFixed(2) : null,
     pageErrors: cam?.errors ?? [], ...(o.record.meta ?? {}) };
   writeFileSync(`${file}.json`, JSON.stringify(meta, null, 1) + '\n');
+  if (meta.file) writePlaytestRecordingMeta(file, meta, o);   // the shared description (#5779)
   return meta;
 }
 

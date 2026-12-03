@@ -317,6 +317,44 @@ fn a_hashes_request_within_seal_every_answers_the_last_seal_and_the_next_sees_th
     w.stop();
 }
 
+/// C16's order (#5707): a tick's parts reach the sync thread before its answers leave, now as stored bytes that thread
+/// reads back. So a hashes request sent the moment a receipt arrives, `SEAL_EVERY` after the last seal, sees the
+/// receipt's change, each time.
+#[test]
+#[allow(clippy::disallowed_methods)] // the sync thread's pace is real time, off the world's clock
+fn c16_a_hashes_request_right_after_a_receipt_sees_its_change() {
+    let built = toggles::World::build(1, 4, 0);
+    let pairs = built.pairs.clone();
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.tick = Duration::from_millis(10);
+    let w = answers::start(built.replica, toggles::rules(), Mem::default(), cfg)
+        .expect("the world starts");
+    let door = w.door();
+    let hashes = encode(&Value::Map(BTreeMap::from([
+        (wire::ASK, Value::Uint(1)),
+        (wire::IDS, Value::Array(vec![])),
+    ])))
+    .unwrap();
+    for &(body, thing) in &pairs {
+        // Past SEAL_EVERY since the last seal: whatever is held is applied at the next message.
+        std::thread::sleep(worldd::SEAL_EVERY + Duration::from_millis(50));
+        let (reply, rx) = channel();
+        assert!(door.arrive(toggle(body, thing), reply));
+        let receipt = sequence_of(&map(&rx
+            .recv_timeout(Duration::from_secs(60))
+            .expect("a receipt")));
+        let (reply, rx) = channel();
+        assert!(door.arrive(hashes.clone(), reply));
+        let answer = map(&rx.recv_timeout(Duration::from_secs(60)).expect("an answer"));
+        assert!(
+            sequence_of(&answer) >= receipt,
+            "the hashes answer ({}) stands at or after the receipt ({receipt})",
+            sequence_of(&answer)
+        );
+    }
+    w.stop();
+}
+
 /// I1's framing: a 4-byte big-endian length, then the bytes.
 fn frame(s: &mut UnixStream, m: BTreeMap<u64, Value>) -> BTreeMap<u64, Value> {
     let bytes = encode(&Value::Map(m)).unwrap();

@@ -17,7 +17,7 @@ import {idPhase} from '../../../mars/viewer/app/engine-view/activity-poses.ts';
 import {WorldIdleLife} from '../../../apps/web/src/WorldIdleLife.ts';
 import {conferenceRenderedFacing} from '../../proof/drivers/conference-native-page.mjs';
 
-const entry=JSON.parse(await readFile(new URL('../../../content/kinds/hall/lecture.json',import.meta.url),'utf8'));
+const entry=JSON.parse(await readFile(new URL('../../../content/kinds/hall/screen_lecture.json',import.meta.url),'utf8'));
 const rigDir=process.env.HUMAN_RIG_DIR??fileURLToPath(new URL('../../../mars/viewer/public/modular/environment/',import.meta.url));
 const metre=(v)=>v.map(n=>n/1000);
 const old=structuredClone(entry);
@@ -27,7 +27,11 @@ old.points.behind_the_lectern.at_mm=[0,0,-350];old.slots.lectern.at_mm=[0,0,-350
 test('the current entry advances its content reference without editing an immutable library revision',()=>{
   // The counterfactual moves only where the speaker stands, so its reference differs; its looks (`beside`) do not.
   assert.notEqual(hashKinds([entry]).get(entry.kind).ref,hashKinds([old]).get(old.kind).ref);
-  assert.deepEqual(entry.slots.lectern.at_mm,entry.points.behind_the_lectern.at_mm);
+  // #5766: the speaker steps up to the lectern from a stand point straight behind it, clear of the lectern's walk box by
+  // the largest body class's radius (giant, 1.3 m), so a body of any preset can take the lectern and rise from it.
+  const [back,lecternBox]=[entry.points.behind_the_lectern.at_mm,entry.geometry.solids_mm[0]];
+  assert(back[0]===entry.slots.lectern.at_mm[0]&&back[1]===0&&back[2]<entry.slots.lectern.at_mm[2],'the stand point is straight behind the speaker\'s place');
+  assert(lecternBox[1]-lecternBox[3]-back[2]>=1300,'a giant body stands clear of the lectern there');
   const cases=provenCases([entry]);assert.equal(cases.ok,true,JSON.stringify(cases.findings));
   const shapes=entry.looks.shape.shapes,top=shapes[2],column=shapes[1],q=new THREE.Quaternion().setFromEuler(new THREE.Euler(top.pitch*Math.PI/180000,0,0));
   const corners=[];for(const x of [-1,1])for(const y of [-1,1])for(const z of [-1,1])corners.push(new THREE.Vector3(x*top.size[0]/2000,y*top.size[1]/2000,z*top.size[2]/2000).applyQuaternion(q).add(new THREE.Vector3(...metre(top.at))));
