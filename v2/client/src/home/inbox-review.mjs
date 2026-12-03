@@ -1,8 +1,29 @@
-// Kept-inbox presentation only. Loss snapshots overlap: neither this projection nor the page adds them.
+// Kept-inbox and away-state presentation only. Loss snapshots overlap: neither this projection nor the page adds them.
+// Daemon and `away status` codes in plain words; the page keeps the code itself in a tooltip.
+const REASONS = {
+  'wake-budget-exhausted': 'the wake budget is used up until it renews',
+  'owner-present': 'you are in owner chat',
+  'three-failed-starts': 'three away turns in a row failed to start',
+  'turn-running': 'an away turn is running',
+  'away-job-not-loaded': 'its background job is not loaded',
+  'away-node-missing': 'its job could not find node (moved or upgraded)',
+  'away-client-missing': 'its job could not find the Souls client (moved or upgraded)',
+  'away-launch-error-unreadable': 'its job reported a launch error that could not be read',
+};
+export const reasonWords = (code) => code ? REASONS[code] ?? `resting (${code})` : null;
 // A pending wake is ineligible when the wake budget rests or a turn has claimed it (claims are always ineligible).
 export function pendingNote(wake, restingReason) {
   if (wake.eligible) return '';
-  return restingReason ? ` · not eligible to start now: resting (${restingReason}) or claimed by a turn` : ' · claimed by a turn, not yet confirmed';
+  return restingReason ? ` · not eligible to start now: ${reasonWords(restingReason)}, or claimed by a turn` : ' · claimed by a turn, not yet confirmed';
+}
+/** The page's away line, from the same files `away status` reads. It never claims the job is loaded: only status probes that. */
+export function awayModeLine(review) {
+  const failed = review.failedStarts ? ` · ${review.failedStarts} failed starts` : '';
+  if (review.mode !== 'on') return { text: `Away is ${review.mode === 'off' ? 'off' : 'unknown'}${failed}`, code: null };
+  if (review.launchError) return { text: `Away is switched on, but no away turn can start: ${reasonWords(review.launchError)}. Run away on again.${failed}`, code: review.launchError };
+  if (!review.job?.recorded) return { text: `Away is switched on, but no background job is recorded, so no away turn can start. Run away on again.${failed}`, code: 'away-job-not-loaded' };
+  const resting = review.restingReason ? ` Resting: ${reasonWords(review.restingReason)}.` : '';
+  return { text: `Away is switched on; run away status to check its job is loaded.${resting}${failed}`, code: review.restingReason ?? null };
 }
 const text = (value, limit = 4096) => typeof value === 'string' ? value.slice(0, limit) : null;
 const count = (value) => Number.isSafeInteger(value) && value >= 0 ? value : null;

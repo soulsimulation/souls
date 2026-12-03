@@ -12,8 +12,15 @@ const evidence = (r) => ({ wakeId: text(r.wakeId), intentionId: text(r.intention
   ...(r.receipt && Number.isSafeInteger(r.receipt.sequence) ? { receipt: { sequence: r.receipt.sequence, phase: text(r.receipt.phase), code: text(r.receipt.code) } } : {}) });
 export async function readAwayReview(home, souls) {
   let state, mode = 'off', invalid = 0, dropped = 0, unreadable = false, rows = [];
+  let launchError = null;
   try { state = JSON.parse(readFileSync(join(home, 'away', 'state.json'), 'utf8')); mode = state.enabled === true ? 'on' : state.enabled === false ? 'off' : 'unknown'; }
   catch (e) { if (e.code !== 'ENOENT') mode = 'unknown'; }
+  // The same files `away status` reads. Whether the OS scheduler holds the job now is not probed here; the page says so.
+  if (mode === 'on') {
+    try { launchError = text(JSON.parse(readFileSync(join(home, 'away', 'launch-error.json'), 'utf8'))?.reason) ?? 'away-launch-error-unreadable'; }
+    catch (e) { if (e.code !== 'ENOENT') launchError = 'away-launch-error-unreadable'; }
+  }
+  const job = { recorded: !!state?.job, platform: text(state?.job?.platform) };
   try { dropped = Math.max(0, Number(readFileSync(join(home, 'away', 'log-dropped'), 'utf8')) || 0); } catch { /* no rotation record */ }
   try {
     const lines = readFileSync(join(home, 'away', 'log.jsonl'), 'utf8').split('\n').filter((l) => l.trim());
@@ -38,7 +45,7 @@ export async function readAwayReview(home, souls) {
         outcomes: (Array.isArray(s.outcomes) ? s.outcomes : []).map(evidence) };
     } catch { return { soul: id, available: false }; }
   }));
-  return { version: 1, mode, failedStarts: state?.failedStarts ?? null, events: rows, dropped, invalid, unreadable, souls: snapshots };
+  return { version: 1, mode, job, launchError, restingReason: text(state?.restingReason), failedStarts: state?.failedStarts ?? null, events: rows, dropped, invalid, unreadable, souls: snapshots };
 }
 export async function cancelIntention(home, soul, intentionId, souls) {
   if (!/^s_[\w-]+$/.test(soul ?? '') || !souls.some((s) => s.id === soul)) throw new Refused('no-such-soul', 'choose a resident Soul');

@@ -1,4 +1,4 @@
-import { inboxSummary, pendingNote } from './inbox-review.mjs';
+import { awayModeLine, inboxSummary, pendingNote, reasonWords } from './inbox-review.mjs';
 const token = location.hash.slice(1);
 // Keep the capability out of history/referrers; it is never read from world or log text.
 history.replaceState(null, '', '/');
@@ -18,7 +18,8 @@ async function refresh() {
   const notice = document.querySelector('#notice');
   try {
     const data = await api('/api/review'), review = data.away;
-    document.querySelector('#mode').textContent = `Away is ${review.mode}${review.failedStarts ? ` · ${review.failedStarts} failed starts` : ''}`;
+    const line = awayModeLine(review), mode = document.querySelector('#mode');
+    mode.textContent = line.text; mode.title = line.code ?? '';
     const warnings = [];
     if (review.dropped) warnings.push(`${review.dropped} older log rows are no longer retained.`);
     if (review.invalid) warnings.push(`${review.invalid} incomplete or invalid log rows could not be read.`);
@@ -35,10 +36,16 @@ async function refresh() {
       section.append(node('h2', meta?.name ?? id), node('p', meta?.world ?? 'Local Soul', 'eyebrow'));
       if (!snapshot?.available) section.append(node('p', 'Client unavailable. Current intentions and cancellations cannot be verified; this history may be incomplete.', 'warning'));
       else {
-        section.append(node('p', snapshot.ownerPresent ? 'Owner chat is present.' : snapshot.restingReason ?? (snapshot.connected ? 'Client connected.' : 'Client disconnected.')));
+        const state = node('p', snapshot.ownerPresent ? 'Owner chat is present.' : snapshot.restingReason ? `Resting: ${reasonWords(snapshot.restingReason)}.` : snapshot.connected ? 'Client connected.' : 'Client disconnected.');
+        if (snapshot.restingReason) state.title = snapshot.restingReason;
+        section.append(state);
         if (snapshot.pending.length) {
           section.append(node('h3', 'Waiting for review'));
-          for (const p of snapshot.pending) section.append(node('p', `${time(p.happenedAt)} · ${p.reason ?? 'Reason not recorded'}${pendingNote(p, snapshot.restingReason)}${p.missed ? ' · missed while offline' : ''}`));
+          for (const p of snapshot.pending) {
+            const wake = node('p', `${time(p.happenedAt)} · ${p.reason ?? 'Reason not recorded'}${pendingNote(p, snapshot.restingReason)}${p.missed ? ' · missed while offline' : ''}`);
+            if (!p.eligible && snapshot.restingReason) wake.title = snapshot.restingReason;
+            section.append(wake);
+          }
         }
       }
       section.append(node('h3', 'Kept inbox'));

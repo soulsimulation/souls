@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { build, payloadFiles } from '../../served/build.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -49,6 +49,25 @@ test('empty and missing/off state are explicit; JSON dashboard still works witho
   writeFileSync(join(home, 'away/state.json'), '{');
   assert.equal((await readAwayReview(home, [])).mode, 'unknown');
 });
+test('the review reads the job and launch error that away status reads, and starts nothing', async (t) => {
+  const home = fixture(t); json(join(home, 'away/state.json'), { enabled: true });
+  let review = await readAwayReview(home, []);
+  assert.deepEqual([review.mode, review.job.recorded, review.launchError], ['on', false, null]);
+  json(join(home, 'away/state.json'), { enabled: true, job: { id: 'job', platform: 'darwin' }, restingReason: 'three-failed-starts' });
+  json(join(home, 'away/launch-error.json'), { reason: 'away-client-missing' });
+  review = await readAwayReview(home, []);
+  assert.deepEqual([review.job, review.launchError, review.restingReason], [{ recorded: true, platform: 'darwin' }, 'away-client-missing', 'three-failed-starts']);
+  writeFileSync(join(home, 'away/launch-error.json'), '{');
+  assert.equal((await readAwayReview(home, [])).launchError, 'away-launch-error-unreadable');
+});
+test('home commands load the page server only for dashboard --serve', () => {
+  const probe = `import { registerHooks } from 'node:module'; const seen = [];
+registerHooks({ resolve(s, c, next) { const r = next(s, c); seen.push(r.url); return r; } });
+await import(${JSON.stringify(new URL('./commands.mjs', import.meta.url).href)});
+console.log(JSON.stringify(seen.filter((u) => u.endsWith('/dashboard.mjs') || u === 'node:http')));`;
+  const out = execFileSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(out), []);
+});
 test('cancel goes to exactly one resident daemon, preserves its truthful already-sent outcome and rejects traversal', async (t) => {
   const home = fixture(t), seen = await daemon(t, home, A, () => ({ ok: true, cancelled: { intentionId: 'dinner' }, activeAct: 'unchanged' }));
   assert.equal((await cancelIntention(home, A, 'dinner', [{ id: A }, { id: B }])).activeAct, 'unchanged');
@@ -78,7 +97,9 @@ test('browser binds loopback and protects read/cancel against cross-origin, miss
 });
 test('home guide teaches explicit owner presence and leaves policy to the served skill', () => {
   const text = guideText([{ id: A, name: 'Mira', world: 'eden' }]);
-  assert.match(text, /presence hold --soul <id>/); assert.match(text, /stdin open/); assert.match(text, /chat end/); assert.match(text, /SOULS_AWAY_TURN_ID/); assert.match(text, /must not claim/); assert.match(text, /\.souls\/bin\/skill\.md/);
+  // One Soul: commands need no name, presence included. Several: each command names its Soul.
+  assert.match(text, /commands need no name/); assert.match(text, /`node eden\.mjs presence hold`/); assert.doesNotMatch(text, /--soul/);
+  assert.match(guideText([{ id: A, name: 'Mira', world: 'eden' }, { id: B, name: 'Say', world: 'eden' }]), /presence hold --soul <id>/); assert.match(text, /stdin open/); assert.match(text, /chat end/); assert.match(text, /SOULS_AWAY_TURN_ID/); assert.match(text, /must not claim/); assert.match(text, /\.souls\/bin\/skill\.md/);
 });
 
 test('served client retains browser assets and HOME_COMMANDS forwards --serve without a CLI edit', async (t) => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { inboxSummary, pendingNote, projectInbox } from './inbox-review.mjs';
+import { awayModeLine, inboxSummary, pendingNote, projectInbox, reasonWords } from './inbox-review.mjs';
 const stamp = 1_800_000_000_000;
 const input = {
   items: [{ id: 'old-words', kind: 'named', speaker: 'Another Soul', words: '<img src="remote"> Meet me earlier', saidAt: stamp, ageMs: 7_200_000, untrusted: true }],
@@ -43,5 +43,19 @@ test('empty inbox never proves no words were lost; invitation expiry and complet
 test('an ineligible pending wake held by a running turn is not called resting', () => {
   assert.equal(pendingNote({ eligible: true }, null), '');
   assert.equal(pendingNote({ eligible: false }, null), ' · claimed by a turn, not yet confirmed');
-  assert.equal(pendingNote({ eligible: false }, 'wake-budget-exhausted'), ' · not eligible to start now: resting (wake-budget-exhausted) or claimed by a turn');
+  assert.equal(pendingNote({ eligible: false }, 'wake-budget-exhausted'), ' · not eligible to start now: the wake budget is used up until it renews, or claimed by a turn');
+  assert.equal(reasonWords('some-new-code'), 'resting (some-new-code)');
+});
+test('the away line says what away status would: a launch error or a missing job is never "on"', () => {
+  const on = { mode: 'on', job: { recorded: true, platform: 'darwin' }, launchError: null, restingReason: null, failedStarts: 0 };
+  assert.deepEqual(awayModeLine({ ...on, mode: 'off' }), { text: 'Away is off', code: null });
+  assert.equal(awayModeLine({ ...on, mode: 'unknown' }).text, 'Away is unknown');
+  assert.deepEqual(awayModeLine(on), { text: 'Away is switched on; run away status to check its job is loaded.', code: null });
+  const launch = awayModeLine({ ...on, launchError: 'away-node-missing' });
+  assert.equal(launch.code, 'away-node-missing'); assert.match(launch.text, /no away turn can start: its job could not find node .* Run away on again/);
+  const missing = awayModeLine({ ...on, job: { recorded: false, platform: null } });
+  assert.equal(missing.code, 'away-job-not-loaded'); assert.match(missing.text, /no background job is recorded/);
+  const resting = awayModeLine({ ...on, restingReason: 'three-failed-starts', failedStarts: 3 });
+  assert.equal(resting.code, 'three-failed-starts'); assert.match(resting.text, /Resting: three away turns in a row failed to start\. · 3 failed starts$/);
+  for (const line of [launch, missing, resting]) assert.doesNotMatch(line.text, /^Away is on/);
 });

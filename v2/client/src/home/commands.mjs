@@ -10,7 +10,6 @@ import { localId, pair } from '../pair/pair.mjs';
 import { pairAddress } from '../pair/address.mjs';
 import { accountCommand, accountList, accountPair, connectedAccounts, hasAccount, soulProfile, soulRetire, soulRetireWait, soulRevoke } from '../account/account.mjs';
 import { readAwayReview, cancelIntention } from './away-review.mjs';
-import { startDashboard } from './dashboard.mjs';
 import { feedSites, newsCommand, unread } from './news.mjs';
 
 export const HOME_COMMANDS = [
@@ -330,6 +329,8 @@ export async function homeCommand(home, command, args = [], options = {}) {
   if (command === 'list') return args.includes('--account') ? accountList(home, as) : { ok: true, souls: listSouls(home) };
   if (command === 'dashboard') {
     if (args.includes('--serve')) {
+      // Loaded here only: `look` and every other command never load the page server or node:http.
+      const { startDashboard } = await import('./dashboard.mjs');
       const page = await startDashboard({ read: () => dashboard(home), cancel: (soul, id) => cancelIntention(home, soul, id, listSouls(home)) });
       return { ok: true, url: page.url, note: 'Open this local review in your browser. Keep this command running; Ctrl-C closes it. Ordinary dashboard preserves JSON output.' };
     }
