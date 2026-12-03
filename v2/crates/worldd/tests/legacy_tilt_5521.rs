@@ -1,5 +1,6 @@
 //! #5521: legacy tilt-changing loads through the real command and recovery boundaries.
-//! Run these identical test bytes on pinned main and the candidate; compare the canonical trace bytes.
+//! Lifecycle traces retain executed main pins. Take/Put separately pins the approved projection-derived advice.
+//! The identical-fixture main/candidate comparison and its original bytes remain in the a89a3cdaf evidence.
 //! No geometry projections are included: all effects and the final stored state are retained unchanged.
 //! Lifecycle carriers are stationary; Take/Put steps carriers on the fixture surface.
 //! Controller trajectories and daemon/client behavior are not traced.
@@ -30,7 +31,7 @@ const ENTRY: &str = include_str!("../../../../content/kinds/construction/rack_up
 const BEAM: &str = include_str!("../../../../content/kinds/construction/rack_beam.json");
 const BEAM_SHA: &str = "9318e23b2526064cc0c2ba3bca6f2e0fd1bc2f8dfa1796935ad2b8913664e7d2";
 const ENTRY_SHA: &str = "5b3003faf764e52f558d1bcfec788c8f1ed86808b6bfe83a7300789131b49808";
-// Recorded by these identical test bytes on main 30a18b27bd53b93357b8b2f48873625ff385eb18.
+// Recorded by the lifecycle fixture on main 30a18b27bd53b93357b8b2f48873625ff385eb18.
 // This pins command/recovery behavior, not ground projections or served-client behavior.
 const MAIN_TRACE_SHA: &str = "e0eb061bef3760ed54628d5a79a42d8db6b054300b08245ab0f11da9536fe2b7";
 
@@ -38,32 +39,32 @@ struct Entry {
     label: &'static str,
     bytes: &'static str,
     sha: &'static str,
-    main_trace_sha: &'static str,
+    expected_trace_sha: &'static str,
 }
 const UPRIGHT: Entry = Entry {
     label: "rack_upright",
     bytes: ENTRY,
     sha: ENTRY_SHA,
-    main_trace_sha: MAIN_TRACE_SHA,
+    expected_trace_sha: MAIN_TRACE_SHA,
 };
 const REMAINING: [Entry; 3] = [
     Entry {
         label: "rack_upright_12ft",
         bytes: include_str!("../../../../content/kinds/construction/rack_upright_12ft.json"),
         sha: "bdf31b151d03dcfded6da96dcc04181e86a6f7cc9345b5d6d6f67f1a76f00e50",
-        main_trace_sha: "73c8a3b764576afbacc6ccc294b1d0cb0fed1d461eab3be079b856a3b5e8a249",
+        expected_trace_sha: "73c8a3b764576afbacc6ccc294b1d0cb0fed1d461eab3be079b856a3b5e8a249",
     },
     Entry {
         label: "rack_upright_6m",
         bytes: include_str!("../../../../content/kinds/construction/rack_upright_6m.json"),
         sha: "a8bd981b7020f4442a9b67f77d546d7184f8deaadb74ea6eea8f66eba76fad21",
-        main_trace_sha: "61da40e475f9dfad67878ac572013a6f88a429a961c258c2c04c12812f983642",
+        expected_trace_sha: "61da40e475f9dfad67878ac572013a6f88a429a961c258c2c04c12812f983642",
     },
     Entry {
         label: "timber_bent",
         bytes: include_str!("../../../../content/kinds/carpentry/timber_bent.json"),
         sha: "e6877e7456cc4f8c2e48b3a21f39dd049468db400e6da529c92d1e9ddeb642c7",
-        main_trace_sha: "8de681667d1796c5865465a5b6379d19d723b487de2af3eb907e15e8d66eece4",
+        expected_trace_sha: "8de681667d1796c5865465a5b6379d19d723b487de2af3eb907e15e8d66eece4",
     },
 ];
 
@@ -760,7 +761,7 @@ fn remaining_legacy_tilt_loads_match_main_through_commands_and_recovery() {
 }
 
 #[test]
-fn legacy_upright_take_put_matches_main() {
+fn legacy_upright_take_put_keeps_the_approved_projected_ground_advice() {
     let mut w = World::configured(&UPRIGHT, true);
     let before = w.tree.to_state();
     let refusal = w
@@ -795,6 +796,24 @@ fn legacy_upright_take_put_matches_main() {
     }
     assert_eq!(w.replayed.len(), 1);
     assert_eq!(w.replayed[0].1.as_deref(), Some("part.grip-out-of-reach"));
+    // The approved field12 projection makes the lying upright 0..76 mm high, rather than the old
+    // planar 38..2476 mm band. Existing admission advice can therefore find this nearby ground place.
+    let expected_refusal = Value::Array(vec![
+        label("rerun-result"),
+        Value::Array(vec![
+            label("part.grip-out-of-reach"),
+            label(
+                "65:4 would stand 1559 mm from its grip, 2307 mm below it; at most 700 mm and 2060 mm; admitted with the crew's node at x=-50 z=-50 mm",
+            ),
+        ]),
+    ]);
+    assert_eq!(
+        w.trace
+            .iter()
+            .filter(|v| matches!(v, Value::Array(a) if a.first() == Some(&label("rerun-result"))))
+            .collect::<Vec<_>>(),
+        vec![&expected_refusal],
+    );
     w.act(
         0,
         Verb::Put,
@@ -837,7 +856,9 @@ fn legacy_upright_take_put_matches_main() {
             label: "rack_upright_take_put",
             bytes: ENTRY,
             sha: ENTRY_SHA,
-            main_trace_sha: "651a910b7aba304f2a1e8e4986d18197fc473ffff7cfc3fa0f35b92cfc7550c1",
+            // Immutable main: 651a910b7aba304f2a1e8e4986d18197fc473ffff7cfc3fa0f35b92cfc7550c1.
+            // Reviewed full trace differs only in the exact advice asserted above; no output is normalized.
+            expected_trace_sha: "baa6b7a2cd48a828e46013f756e0aa9055871c4f0e4e1adb62d957ec14740935",
         },
         bytes,
     );
@@ -1054,8 +1075,8 @@ fn check_trace(spec: &Entry, bytes: Vec<u8>) {
         );
     }
     assert_eq!(
-        digest, spec.main_trace_sha,
-        "legacy command/recovery behavior remains byte-for-byte equal to the executed main baseline"
+        digest, spec.expected_trace_sha,
+        "canonical command/recovery trace matches its documented expected bytes"
     );
     println!(
         "legacy-tilt-5521 {} trace={} bytes={} entry={}",
