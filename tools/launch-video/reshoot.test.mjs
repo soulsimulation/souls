@@ -7,6 +7,8 @@ import { test } from 'node:test';
 import { FRAMING, moveSpec, framingDistance } from '../../packages/camera/src/moves.ts';
 import { recordingMeta } from '../recording-meta/meta.mjs';
 import { captureFields } from './capture.mjs';
+import { seekMessage } from './v2-history.mjs';
+import { readFileSync } from 'node:fs';
 import { bodyKey, framesOf, framing, lensFov, metaOf, movesOf, placesAt, sameWorld, settingsOf, sizeOf, spanOf } from './reshoot.mjs';
 
 // the page's log fields (apps/web/src/camera/log.ts FRAME_FIELDS, SUBJECT_FIELDS)
@@ -89,4 +91,12 @@ test('R4: the subject off the frame under 3 s passes, 3 s or more fails; an eye 
   assert.equal(under.pass, false); assert.ok(under.underGround > 0);
   assert.equal(framing(framesOf(render({ blocked: 1 })), 'aa11-0', [1000, 1400]).pass, false);
   assert.equal(framing(framesOf(render()), 'aa11-0', [5000, 6000]).pass, false, 'no frame in the range: nothing proved');
+});
+
+test('Also fixed: the history reader sends the worker the world\'s time now, which its walk over days needs (#5144)', () => {
+  const worker = readFileSync(new URL('../../apps/web/src/v2-engine/history-worker.ts', import.meta.url), 'utf8');
+  assert.match(worker, /const \{ base, seq, at, now, floor, ahead \} = e\.data;/, 'the worker still reads now from a seek');
+  assert.deepEqual(seekMessage({ base: 'file:///h/', seq: 1, at: 5, toUs: 9, nowMs: 2 }), { base: 'file:///h/', seq: 1, at: 5, now: 2000 });
+  assert.equal(seekMessage({ base: 'b', seq: 1, at: 5, toUs: 9_000, nowMs: 2 }).now, 9_000, 'never before the span\'s end');
+  assert.ok(seekMessage({ base: 'b', seq: 1, at: 5, toUs: 9 }).now >= Date.now() * 1000 - 1e6, 'by default the wall clock');
 });

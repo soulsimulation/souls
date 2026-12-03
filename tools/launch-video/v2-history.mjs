@@ -44,6 +44,11 @@ export function placeOf(sample, frameOf) {
   return { id: body, at, p: [(f.pos[0] + r[0]) / 1e6, (f.pos[1] + r[1]) / 1e6, (f.pos[2] + r[2]) / 1e6] };
 }
 
+/** A seek as the history worker takes it (apps/web/src/v2-engine/history-worker.ts `onmessage`). `now`: the world's time
+ *  now (world time is wall time), the last day the worker's walk may ask for (#5144). Without it every seek found no day
+ *  at all ("no history in the year before …", #5780). */
+export const seekMessage = ({ base, seq, at, toUs, nowMs = Date.now() }) => ({ base, seq, at, now: Math.max(toUs, nowMs * 1000) });
+
 let n = 0;
 /** The places of every body in [fromUs, toUs], with the moment's nodes. `history`: a folder or an address ending in `/`.
  *  `last`: the start of the last bundle read; `next`: the start of the bundle after it (null: none written yet). */
@@ -55,10 +60,7 @@ export async function placesIn({ history, fromUs, toUs, pkg = REPLICA_PKG }) {
   let waiting = null;
   globalThis.self = self;
   await import(`${pathToFileURL(WORKER).href}?history=${++n}`);
-  // `now`: the world's time now (world time is wall time), the last day the worker's walk may ask for (#5144). Without
-  // it every seek found no day at all ("no history in the year before …", #5780).
-  const now = Math.max(toUs, Date.now() * 1000);
-  const seek = (at, seq) => new Promise((ok, no) => { waiting = (m) => (m.t === 'seeked' ? ok(m.s) : no(Error(m.message))); self.onmessage({ data: { base, seq, at, now } }); });
+  const seek = (at, seq) => new Promise((ok, no) => { waiting = (m) => (m.t === 'seeked' ? ok(m.s) : no(Error(m.message))); self.onmessage({ data: seekMessage({ base, seq, at, toUs }) }); });
   const places = [];
   let nodes = null, at = fromUs, seq = 0, next = null;
   for (let i = 0; i < 1000; i++) {
