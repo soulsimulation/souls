@@ -492,6 +492,19 @@ async fn walk_goal_a_walk_stopped_short_is_sent_again_six_times_before_it_ends_s
         "and then ended, not sent on: {} ticks",
         ended - moved
     );
+    // #5619 A4: the refusal's next, "walk to another point first", changes something: the Soul walks to another
+    // point (back where it was born), is answered done, and stands somewhere else.
+    let short = stood(&dir)[&body];
+    let other = Vec3::new(0, 0, 36 * M);
+    let back = s.act("eden:walk", ground, point(other)).await;
+    let now = stood(&dir)[&body];
+    println!(
+        "then to another point: {back:?}; it stood {} mm from where it stopped short, {} mm from that point",
+        gap(now, short) / 1000,
+        gap(now, other) / 1000
+    );
+    assert!(back.is_ok(), "the walk to another point lands: {back:?}");
+    assert!(gap(now, short) >= 900_000, "its place changes");
     drop(served);
 }
 
@@ -501,9 +514,10 @@ async fn walk_goal_a_walk_stopped_short_is_sent_again_six_times_before_it_ends_s
 /// one ending farther off is done as near as the crowd allows, naming the other, only when the other has the point
 /// (stands at rest within both bodies' radii of it, 560 mm); otherwise it stopped short (`walk.stopped-short`). On main
 /// before #5619 both end at ring places 0.7 m off, nobody at the point, and both were answered done, each naming the
-/// other as its crowd.
+/// other as its crowd. Since #5808 a walk sent again is granted afresh, so one reaches the freed point and the other is
+/// done beside it, naming it: this case no longer leaves the point free, so it checks the holder's side of the rule.
 #[tokio::test(flavor = "multi_thread")]
-async fn walk_goal_two_souls_on_ring_places_with_the_point_free_both_stop_short() {
+async fn walk_goal_two_souls_sent_to_one_free_point_one_arrives_the_other_is_done_beside_it() {
     let d = scratch("wgfree");
     let mut f = json::parse(&world(&d)).unwrap();
     let json::Value::Obj(top) = &mut f else {
@@ -544,7 +558,6 @@ async fn walk_goal_two_souls_on_ring_places_with_the_point_free_both_stop_short(
     let at = stood(&dir);
     let off = [gap(at[&body[0]], goal), gap(at[&body[1]], goal)];
     let got = [ga, gb];
-    let mut short = 0;
     for k in 0..2 {
         let o = 1 - k;
         let f = move_ended(&dir, body[k]);
@@ -583,12 +596,13 @@ async fn walk_goal_two_souls_on_ring_places_with_the_point_free_both_stop_short(
                 k + 1,
                 off[o] / 1000
             );
-            short += 1;
         }
     }
     assert!(
-        short > 0,
-        "at least one Soul stops short with the point free"
+        off.iter().any(|&mm| mm <= 400_000),
+        "one Soul arrives at the freed point: {} and {} mm off",
+        off[0] / 1000,
+        off[1] / 1000
     );
     drop(served);
 }

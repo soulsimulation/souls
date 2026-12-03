@@ -183,6 +183,10 @@ pub const APPROACH_SHORT: i64 = 500_000;
 /// any point an entry declares.
 pub const TO_THING: &str = "souls:to-thing";
 
+/// A move step's `from` that makes it where the body is (#5796): [`approach`] binds no walk before it, and the move
+/// measures its own reach at its start, so a body beyond it is refused `out-of-reach` and nothing walks or rises.
+pub const FROM_HERE: &str = "here";
+
 /// How far from its thing the place that approach goes to may be, µm: a cup in the middle of a counter or a table is
 /// out of an arm's reach of every place a body may stand. With the approach's aim up to [`APPROACH_SHORT`] short of
 /// the thing and the walk ending on its place ([`crate::route::AT_SPOT`]), the body ends within 1.45 m of the thing,
@@ -516,6 +520,9 @@ pub fn bind_with(entry: &Value, form: &str, args: &Args) -> Result<Vec<Step>, Re
                     })
                 }
                 "move" | "take" | "put" => {
+                    if s.get("from").is_some_and(|v| v.str() != Some(FROM_HERE)) {
+                        return refuse("step-malformed", "move.from: \"here\" or left out");
+                    }
                     let (at, on) = match s.get("at") {
                         Some(v) => {
                             let (at, _, on) = aim(entry, v, args, "move.at")?;
@@ -577,7 +584,9 @@ pub fn bind_with(entry: &Value, form: &str, args: &Args) -> Result<Vec<Step>, Re
 /// the nearest clear ground, before it acts (0.131 parity, #3688); one that starts with a bare `take` walks to the
 /// thing itself ([`TO_THING`], #4086). A form whose thing is in the actor's hand
 /// (`held_by_actor` with no `thing`: a cup's sip, a kettle's pour) does not walk; one that needs a thing argument in
-/// the hand (a sink's `wash` of a held bowl) still walks to its own point (0.135 E20).
+/// the hand (a sink's `wash` of a held bowl) still walks to its own point (0.135 E20). Nor does a move written
+/// `"from": "here"` ([`FROM_HERE`], #5796: the question stand's post from a seat). An approach that is bound is dropped
+/// when the run starts if the move already reaches its point from where the body is (sim's `forms`).
 fn approach(entry: &Value, f: &Value, bound: &mut Vec<Step>) -> Result<(), Refusal> {
     let held = f
         .get("needs")
@@ -593,13 +602,12 @@ fn approach(entry: &Value, f: &Value, bound: &mut Vec<Step>) -> Result<(), Refus
     // A form that starts with a bare `take` (a hand step with no move: a cup's take) first walks to its thing, as
     // today's game walks to a thing before it picks it up (#4086, #4118): no take at a distance. The runner skips the
     // walk for a body already within reach, and measures the reach again at the hand step's contact.
-    let bare_take = f
-        .get("steps")
-        .and_then(Value::arr)
-        .and_then(|s| s.get(k))
-        .and_then(|s| s.get("step"))
-        .and_then(Value::str)
-        == Some("take");
+    let first = f.get("steps").and_then(Value::arr).and_then(|s| s.get(k));
+    let bare_take = first.and_then(|s| s.get("step")).and_then(Value::str) == Some("take");
+    // A move written to be made from where the body is (`"from": "here"`, #5796): no walk to its point.
+    if first.and_then(|s| s.get("from")).and_then(Value::str) == Some(FROM_HERE) {
+        return Ok(());
+    }
     if matches!(bound[k], Step::Hand) && bare_take && !held {
         let step = Step::WalkTo {
             point: name(TO_THING),
