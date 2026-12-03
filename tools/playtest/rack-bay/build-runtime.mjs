@@ -54,7 +54,7 @@ export async function main(argv = process.argv.slice(2)) {
   if (!['single_bay', 'two_bays', 'one_wall', 'focused_frame'].includes(preset) || !Number.isInteger(count) || count < 1) throw new Error('invalid joined-build case');
   const recording = argv.includes('--record');
   const bodiesDir = opt('bodies') ? localOutputPath(REPO_ROOT, opt('bodies')) : undefined;
-  const bodies = recording ? filmBodies(JSON.parse(readFileSync(localOutputPath(REPO_ROOT, join(bodiesDir ?? '', 'bodies.json')))), opt('body-presets'), count + 1) : null;
+  const bodies = recording || opt('body-presets') ? filmBodies(JSON.parse(readFileSync(localOutputPath(REPO_ROOT, join(bodiesDir ?? '', 'bodies.json')))), opt('body-presets'), count + 1) : null;
   const artifacts = prebuiltArtifacts(REPO_ROOT, {bin: opt('bin'), pkg: opt('pkg')});
   const {pkg} = artifacts;
   const executable = observerExecutable(REPO_ROOT, opt('observer'));

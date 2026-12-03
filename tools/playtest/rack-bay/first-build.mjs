@@ -56,8 +56,7 @@ export const sheetsBatch = (ground) => named('mars:plywood_sheet').map((n, k) =>
 export {runJoinedBuild} from './build-case.mjs';
 
 if (isMain(import.meta.url)) {
-  const {main} = await import('./build-runtime.mjs');
-  main().then(code => { process.exitCode = code; }, () => {
+  import('./build-runtime.mjs').then(({main}) => main()).then(code => { process.exitCode = code; }, () => {
     console.error('first-build: local joined-build setup or observation failed');
     process.exitCode = 1;
   });
