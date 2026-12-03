@@ -24,7 +24,7 @@ const PROBE = () => {
   const T0 = performance.now();
   const S = new WeakMap(), CS = new WeakMap();
   let inRaf = 0;
-  const fresh = () => ({ drawFB0: 0, drawRT: 0, outDraw: 0, clears: [], blitFB0: 0, invFB0: 0, sizes: [] });
+  const fresh = () => ({ drawFB0: 0, drawRT: 0, outDraw: 0, clears: [], blitFB0: 0, invFB0: 0, sizes: [], r3: [] });
   let lg = null, ls = null;
   const st = (gl) => {
     if (gl === lg) return ls;
@@ -63,7 +63,21 @@ const PROBE = () => {
   }
   const scenes = (window.__d5820scenes = []);
   const dt = new EventTarget();
-  dt.addEventListener('observe', (e) => { if (e.detail?.isScene) scenes.push(new WeakRef(e.detail)); });
+  // each renderer.render call on the world canvas: its target, camera and scene (three's devtools hook gives the renderers)
+  const fin = (m) => { for (const v of m.elements) if (!Number.isFinite(v)) return false; return true; };
+  const R3 = (window.__d5820r3 = { frame: [], r: null });
+  const hook = (r) => {
+    const render = r.render;
+    r.render = function (scene, camera) {
+      const s = CS.get(r.domElement), rt = r.getRenderTarget();
+      if (s && s.f.r3.length < 12) {
+        s.f.r3.push({ rt: rt ? rt.width + 'x' + rt.height + ':' + rt.samples : 'canvas', cam: camera?.type, fin: !!camera && fin(camera.projectionMatrix) && fin(camera.matrixWorldInverse) && fin(camera.projectionMatrixInverse), near: camera?.near, far: camera?.far, aspect: camera?.aspect && +camera.aspect.toFixed(3), scene: scene?.isScene ? scene.children.length : null, bg: scene?.background ? (scene.background.isColor ? 'color' : 'tex') : null, vis: scene?.visible });
+        if (rt && s.f.r3.length <= 4) { R3.r = r; if (!R3.frame.includes(rt)) R3.frame.push(rt); }
+      }
+      return render.call(this, scene, camera);
+    };
+  };
+  dt.addEventListener('observe', (e) => { if (e.detail?.isScene) scenes.push(new WeakRef(e.detail)); if (e.detail?.isWebGLRenderer) hook(e.detail); });
   window.__THREE_DEVTOOLS__ = dt;
   addEventListener('webglcontextlost', () => console.log('[d5820] lost ' + (performance.now() - T0).toFixed(0)), true);
   addEventListener('webglcontextrestored', () => console.log('[d5820] restored ' + (performance.now() - T0).toFixed(0)), true);
@@ -81,6 +95,8 @@ const PROBE = () => {
       return lit;
     } catch (e) { return String(e).slice(0, 80); }
   };
+  // the look pass's own targets (the scene's colour, the occlusion, its blur), read at 16x9 points
+  const rtLit = (targets) => targets.map((t) => { try { const px = new Uint8Array(4); let lit = 0; for (let j = 0; j < 9; j++) for (let i = 0; i < 16; i++) { R3.r.readRenderTargetPixels(t, Math.floor((i + 0.5) * t.width / 16), Math.floor((j + 0.5) * t.height / 9), 1, 1, px); lit = Math.max(lit, px[0], px[1], px[2]); } return t.width + 'x' + t.height + ':' + t.samples + '=' + lit; } catch (e) { return String(e).slice(0, 60); } });
   const lit2d = (c) => { lc.drawImage(c, 0, 0, 16, 9); const d = lc.getImageData(0, 0, 16, 9).data; let lit = 0; for (let i = 0; i < d.length; i += 4) lit = Math.max(lit, d[i], d[i + 1], d[i + 2]); return lit; };
   const labels = () => { const out = []; for (const ref of scenes) { const sc = ref.deref(); if (sc) sc.traverse((o) => { if (o.isCSS2DObject && o.visible && o.element?.textContent) { o.updateWorldMatrix(true, false); const e = o.matrixWorld.elements; out.push({ text: (o.element?.textContent ?? '').slice(0, 24), p: [+e[12].toFixed(3), +e[13].toFixed(3), +e[14].toFixed(3)] }); } }); } return out; };
   window.__d5820labels = labels;
@@ -92,6 +108,7 @@ const PROBE = () => {
     const s = main && CS.get(main);
     if (!s) return;
     const f = s.f; s.f = fresh();
+    const rts = R3.frame; R3.frame = [];
     if (!window.__lvStop) return; // only while the take records
     const now = performance.now();
     if (last) dts.push(now - last);
@@ -100,8 +117,8 @@ const PROBE = () => {
     if (!f.drawFB0 && !f.blitFB0) noDraw++;
     const rec = { t: +(now - T0).toFixed(1), lit, ...f, w: main.width, h: main.height };
     hist.push(rec); if (hist.length > 4) hist.shift();
-    if (lit <= 8) { black++; const gl = glLit(s.gl), again = lit2d(main); console.log('[d5820] black ' + JSON.stringify({ n: black, frames, glLit: gl, drawImageAgain: again, dpr: window.__soulsAdaptive?.pixelRatio ?? null, adaptiveLog: window.__soulsAdaptive?.log?.slice(-3) ?? null, vis: document.visibilityState, hist })); }
-    else if (frames % 300 === 0 && controls++ < 12) console.log('[d5820] control ' + JSON.stringify({ t: rec.t, lit, glLit: glLit(s.gl) }));
+    if (lit <= 8) { black++; const gl = glLit(s.gl), again = lit2d(main); console.log('[d5820] black ' + JSON.stringify({ n: black, frames, glLit: gl, drawImageAgain: again, targets: rtLit(rts), r3: f.r3, dpr: window.__soulsAdaptive?.pixelRatio ?? null, adaptiveLog: window.__soulsAdaptive?.log?.slice(-3) ?? null, vis: document.visibilityState, hist })); }
+    else if (frames % 300 === 0 && controls++ < 12) console.log('[d5820] control ' + JSON.stringify({ t: rec.t, lit, glLit: glLit(s.gl), targets: rtLit(rts), r3: f.r3 }));
   };
   const loop = () => { mc.port2.postMessage(0); ORAF(loop); };
   ORAF(loop);
