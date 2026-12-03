@@ -674,6 +674,83 @@ fn public_stored_held_geometry_closes_new_tracks_without_an_entry_flag() {
 }
 
 #[test]
+fn a_creator_cannot_change_held_geometry_while_a_crew_supports_the_standing_part() {
+    use replica::apply::Replica;
+    use replica::edit::{Edit, Op, Ref, World};
+    use replica::ids::Minter;
+    let mut outcomes = Vec::new();
+    for field in [12, 152] {
+        let w = Commands::new_at(false, true);
+        let mut live = Replica::restored(w.header.clone(), w.tree.frozen(), w.tree.next());
+        let creator = id(99);
+        let to = if field == 12 {
+            Value::Array(vec![Value::Array(
+                [0, 0, 1000, 500, 0, 0, 600].map(Value::Uint).to_vec(),
+            )])
+        } else {
+            Value::Array(
+                [0, 0, 0, 1000, 0, 0, 0, 300, 0, 0, 0, 500]
+                    .map(Value::Uint)
+                    .to_vec(),
+            )
+        };
+        let checked = replica::edit::check(
+            Edit {
+                claim: None,
+                intent: id(98),
+                actor: Actor::Creator(creator),
+                planned: live.version(),
+                ops: vec![Op::Set {
+                    node: Ref::Node(id(3)),
+                    field,
+                    to,
+                }],
+            },
+            &live,
+            &World {
+                creator,
+                kinds: w.rules.kinds.clone(),
+            },
+        )
+        .unwrap();
+        let planned =
+            sim::edit::plan_on(checked, &live, &sim::edit::safety::Known::of(&w.town)).unwrap();
+        let bodies: Vec<_> = [id(4), id(5)]
+            .into_iter()
+            .map(|body| {
+                let m = w.controller.body(body).unwrap();
+                sim::edit::safety::Who {
+                    soul: if body == id(4) { id(10) } else { id(11) },
+                    body,
+                    pose: m.pose,
+                    has: sim::routes::ALL,
+                    crossing: None,
+                }
+            })
+            .collect();
+        let before = live.tree().to_state();
+        let result = sim::edit::commit_guarded(
+            &mut live,
+            &mut Minter::new(Scope([0x65; 16])),
+            &planned,
+            &bodies,
+            300_000,
+            &Structure::from_entries(&w.entries),
+        );
+        let refused = result.as_ref().err().map(|r| r.name);
+        outcomes.push((field, refused));
+        if refused.is_some() {
+            assert_eq!(live.tree().to_state(), before);
+        }
+    }
+    assert_eq!(
+        outcomes[1],
+        (152, Some("edit.in-use")),
+        "field-12 comparison and actual creator outcomes: {outcomes:?}"
+    );
+}
+
+#[test]
 fn public_preexisting_level_carry_offers_set_down_and_finishes_on_the_ground() {
     let mut w = Commands::new(false);
     w.run(
