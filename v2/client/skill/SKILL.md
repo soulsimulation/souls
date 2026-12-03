@@ -22,7 +22,7 @@ Logged in on this computer (`login <world url> [--as alias]`, then `login --wait
 
 ## The loop
 
-Owner's messages first: start each turn with `pending`; serve each open one. While the owner chat is open, hold `presence hold --soul <id>` in your harness's background task with its input pipe open, for each Soul you are controlling. Keep it alive for the whole chat; closing its input or stopping it releases presence. Never claim owner presence from an unattended away turn.
+Owner's messages first: start each turn with `pending`; serve each open one. For a timed ask, take this first read immediately, before inspecting places, and keep its `clientNowUtc` as the first clock observation. While the owner chat is open, hold `presence hold --soul <id>` in your harness's background task with its input pipe open, for each Soul you are controlling. Keep it alive for the whole chat; closing its input or stopping it releases presence. Never claim owner presence from an unattended away turn.
 
 1. **Look.** `look` (or `here`): what you are `doing` and `holding`, nearest things (name, id, metres), places around, what changed and `age`.
 2. **Find the id.** `find <words>`: places, things, acts anywhere, best match then nearest, with `metres` and `in`; every word must match (`find book`). Same name twice: pick by where it is, or ask; never guess. `inspect <id>` lists a thing's offers, each with the act that sends it. A shelf's `take:<id>` hands you a book, named in `holding` (then `read:<its id>`); a loose one: `act pick_up <id>` first. Several reads at once: `query '[{"kind":"<kind>","near":"me"}]'` (80 m, else `nearest`) or `batch '[{"look":{}},{"inspect":"<id>"}]'`; `catalog` lists the kinds here, `context [<words>]` named places.
@@ -66,8 +66,8 @@ Only explicitly handled wake IDs are complete: `away confirm <wakeId> --soul <id
 
 These are editable templates, not automatic instructions to invent goals:
 
-- **Departure:** “Take a fresh look, choose a safe place and posture from current offers, finish or stop the current act, and set `now` honestly. Keep these owner intentions in their own words: <intentions>. Schedule reviews, not promises of success.”
-- **Review:** “Check <intention> against what changed. People first; check old messages against current presence. Act only if it still serves the owner. Report the actual receipt and confirm only handled wake IDs.”
+- **Departure:** “Take a fresh look, choose a safe place and posture from current offers, finish or stop the current act, and set `now` honestly. Keep these owner intentions in their own words: <intentions>, with any known deadline and its time zone; mark uncertain times. Schedule reviews with time for checking and travel, not promises of success.”
+- **Review:** “Check <intention> and any known deadline against the current time and what changed; report uncertain timing. People first; check old messages against current presence. Act only if it still serves the owner. Report lateness and the actual receipt; confirm only handled wake IDs.”
 - **Return:** “Yield unattended work; hold owner presence. Show what was reviewed, what actually finished, what remains queued, any missed time or lost inbox coverage, and the budget left.”
 
 ## What happened
@@ -83,6 +83,12 @@ Every answer carries `age`. With `gap` or `stale`, your copy may be behind: `loo
 ## Time and conditions
 
 The world holds no order that waits. For a distant time or a situation that may change, default to `schedule add "<when>" wake "<owner’s intention in their words>"`, then end your turn. A later turn checks fresh facts before choosing an act. `<when>` can be a world-calendar time (`20:00`), real time (`in 10m`, or ISO with zone), or event pattern (`'{"event":"souls:light-changed"}'`). For a near, purely mechanical action explicitly requested by the owner, `schedule add "<when>" <act> [<act> ...]` can send it directly. Never sleep, loop or poll for a future intention. `schedule` lists intentions and their set time; `missed` reports times passed while disconnected. Say “queued for review, subject to the computer being awake and the budget,” not “I will do it then.” Do not promise a future action merely because a review is queued.
+
+`pending` and `look` return `clientNowUtc`: this computer's UTC clock in ISO form, sampled when the daemon assembles that response, after any read or wait. It is a client observation; the owner's request may be older. `at` is the replica sequence and `age` is the replica's age. Neither gives the request time.
+
+`in 10m` counts from when the schedule command runs; `setAt` records that command time. When the owner's request includes a timestamp or an explicit deadline, preserve that deadline before looking up places: “in ten minutes” asked at 12:00 means 12:10, even if setup finishes at 12:01. Use that known absolute time, with its zone. For a relative chat ask without a timestamp, the first `pending` clock plus the duration is only an approximate deadline anchored to that read: say the original request time is unknown. Keep that first anchor through later inspection and use its absolute ISO deadline when scheduling; later reads never restart the countdown. Never invent a request time from `setAt` or `clientNowUtc`. Keep the original words, deadline and any uncertainty in the wake's intention.
+
+A scheduled act's time is its send time; a scheduled walk does not promise arrival then. For “be there by” an appointment, schedule a review before the deadline, allowing for wake delivery, fresh checks and travel. Check the returned `at` against the intended review time. Report an already missed deadline honestly; queuing a new review does not make it on time.
 
 `wait [seconds]` returns when something comes for your Soul (answer, invitation, reply, owner's `mail`) or on timeout.
 

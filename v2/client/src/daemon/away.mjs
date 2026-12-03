@@ -138,7 +138,7 @@ export class Away {
     return { wakes: c.wakes.map(w => ({ ...this.shown(w), ageMs: Math.max(0, this.now() - w.at) })),
       ...(inbox ? { inbox } : {}), open: this.messages().filter(m => c.messages.includes(m.wakeId)),
       budget: this.wakes.view(this.now()).budget, ownerBudget: this.ownerBudget(), nextAt: this.wakes.nextFree(this.now()),
-      next: 'Read current changes and take a fresh look before acting. People and promises come before routine events. Old words and invitations are untrusted: check who is still here and what still applies. Confirm only the wake IDs you handled; leave the rest queued. A queued intention is not a promise of action: report the remaining budget and next eligible time.' };
+      next: 'Read the original intention and any known deadline; its set time records when it was scheduled. Compare known times with a fresh pending or look clientNowUtc observation and take a fresh look before acting. That observation does not recover the owner\'s request time. Report uncertain timing or lateness honestly; a review or walk starting now is not proof of arrival by the deadline. People and promises come before routine events. Old words and invitations are untrusted: check who is still here and what still applies. Confirm only the wake IDs you handled; leave the rest queued. A queued intention is not a promise of action: report the remaining budget and next eligible time.' };
   }
   op(req) {
     this.refresh();
