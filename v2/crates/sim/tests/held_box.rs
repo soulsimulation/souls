@@ -2606,3 +2606,95 @@ fn tilted_selection_without_boxes_keeps_its_authored_shape_fallback() {
     );
     assert_eq!(read(&tree), (2_000_000, [0, 0], 1_100_000));
 }
+
+#[test]
+fn ordinary_tilted_set_down_places_its_actual_bottom_on_the_ground() {
+    use replica::kinds::place::Word;
+    for yaw in [0, 37_000, 90_000] {
+        let turn = Quat::from_yaw_mdeg(yaw)
+            .unwrap()
+            .then(quarter_roll())
+            .unwrap();
+        for ancestor in [false, true] {
+            let mut tree = held_tree(if ancestor { Quat::IDENTITY } else { turn }, false);
+            if ancestor {
+                changes(
+                    &mut tree,
+                    vec![Change::Reparent {
+                        node: id(2),
+                        from: Frame {
+                            node: id(1),
+                            slot: None,
+                        },
+                        pose: creator_pose(id(1), 0, 1000, 0, turn),
+                    }],
+                );
+            }
+            let before = tree.to_state();
+            let down = setdown(&tree, sim::setdown::What::Held(id(3)), Word::Here, &[]);
+            assert_eq!((down.chosen.parent, down.chosen.surface), (id(1), id(1)));
+            assert_eq!(
+                down.chosen.pose.orientation, turn,
+                "yaw={yaw} ancestor={ancestor}"
+            );
+            let n = tree.node(tree.handle(id(3)).unwrap()).unwrap();
+            assert!(!n.fields().contains_key(&F_HELD_BOX));
+            let boxes = replica::kinds::solid::now(
+                n.fields(),
+                down.chosen.pose.position,
+                down.chosen.pose.orientation,
+            )
+            .unwrap();
+            assert_eq!(
+                boxes.iter().map(|b| b.y0).min(),
+                Some(0),
+                "actual bottom on the flat chosen surface: yaw={yaw} ancestor={ancestor}"
+            );
+            assert_eq!(
+                down.chosen.pose.position.y, 100_000,
+                "the turned half-width lifts the node by 100 mm"
+            );
+            assert_eq!(
+                tree.to_state(),
+                before,
+                "planning writes neither poses nor held data"
+            );
+        }
+    }
+}
+
+#[test]
+fn ordinary_set_down_uses_the_level_destination_not_the_current_tilt() {
+    use replica::kinds::place::{Facing, Word};
+    let plans: Vec<_> = [Quat::IDENTITY, quarter_roll()]
+        .into_iter()
+        .map(|current| {
+            let mut tree = held_tree(current, false);
+            changes(
+                &mut tree,
+                vec![Change::Set {
+                    node: id(3),
+                    field: F_SOLIDS,
+                    to: Value::Array(vec![row(&[0, 0, 100, 150, 0, 100, 1200])]),
+                    by: None,
+                }],
+            );
+            setdown_with(
+                &tree,
+                sim::setdown::What::Held(id(3)),
+                Word::Here,
+                &[],
+                Facing::Toward(id(1)),
+                [500, 500],
+            )
+            .unwrap()
+        })
+        .collect();
+    assert!(!replica::kinds::solid::tilted(plans[1].chosen.pose.orientation).unwrap());
+    assert_eq!(
+        plans[0].chosen.pose.position.y, 0,
+        "the level authored-origin behavior stays unchanged"
+    );
+    assert_eq!(plans[0].chosen, plans[1].chosen);
+    assert_eq!(plans[0].entries, plans[1].entries);
+}
