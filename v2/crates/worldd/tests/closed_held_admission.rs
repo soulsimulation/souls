@@ -764,4 +764,3 @@ fn malformed_custom_held_geometry_cannot_bypass_the_closed_guard() {
         w.run(who, Verb::Leave, w.crew, BTreeMap::new()).unwrap();
     }
 }
-
