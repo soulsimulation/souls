@@ -4,7 +4,7 @@ import {joinBuild, judgeBuild} from './build-case.mjs';
 
 test('each Soul sends one join and the harness sends no per-step commands', async () => {
   const calls = [], seats = ['a', 'b', 'c'].map(name => ({name, command: async (...args) => {
-    calls.push([name, ...args]); return {ok: true};
+    calls.push([name, ...args]); return {ok: true, phase: 'done'};
   }}));
   await joinBuild(seats, 'build-fixture');
   assert.deepEqual(calls, seats.map(s => [s.name, 'join', 'build-fixture']));
@@ -34,7 +34,7 @@ test('a refused join stops setup without retrying or driving the Soul', async ()
 test('the measured run separates setup actors and only observes after each participant joins once', async () => {
   const {runJoinedBuild} = await import('./build-case.mjs');
   const calls = [], seats = ['a', 'b'].map(name => ({name, command: async (...args) => {
-    calls.push([name, ...args]); return {ok: true};
+    calls.push([name, ...args]); return {ok: true, phase: 'done'};
   }}));
   let reads = 0, clock = 0;
   const result = await runJoinedBuild({participants: seats,
@@ -81,4 +81,13 @@ test('unfinished or refused intents never count as joins or begin observations',
     assert.equal(sent,1);assert.equal(observed,0);
   }
   assert.equal((await joinBuild([{command:async()=>({ok:true,phase:'done'})}],'build-fixture')).length,1);
+});
+
+
+test('the proposal completion gate accepts only actual done receipts', async () => {
+  const {completedIntent}=await import('./build-case.mjs');
+  const done={ok:true,phase:'done',sequence:1};
+  assert.equal(completedIntent(done),done);
+  for(const answer of [{ok:true,phase:'running',stillRunning:true},{ok:true,phase:'refused',reason:'activity.full'},{ok:true,phase:'done',stillRunning:true}])
+    assert.throws(()=>completedIntent(answer),/intent not completed/);
 });

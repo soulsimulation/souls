@@ -9,7 +9,7 @@ import {filmBodies, verifyFilmBody, filmVideo} from './film-contract.mjs';
 import {pathToFileURL} from 'node:url';
 import {REPO_ROOT} from '../../lib/paths.mjs';
 import {localOutputPath, localRuntime} from './input-path.mjs';
-import {runJoinedBuild, filledPlaces} from './build-case.mjs';
+import {runJoinedBuild, filledPlaces, completedIntent} from './build-case.mjs';
 import {prebuiltArtifacts} from './build-artifacts.mjs';
 import {observePublicStream} from './public-capture.mjs';
 import {beginPhysicalMeasurement, observerExecutable, physicalVerdict, startPublicObserver, invariantFields} from './physical-observer.mjs';
@@ -99,7 +99,7 @@ export async function main(argv = process.argv.slice(2)) {
           throw Error('film BODY revision missing from public stream');
       }
       const ask = req => call(seat.home, seat.soul, req, {pkg, ms: 120_000});
-      seat.act = async req => requireOk(await actEnd(ask, await ask(req), {mail: false}));
+      seat.act = async req => completedIntent(await actEnd(ask, await ask(req), {mail: false}));
       return seat;
     };
     const proposer = await born(setupActors[0]);

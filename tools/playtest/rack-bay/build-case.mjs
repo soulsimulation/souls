@@ -1,10 +1,18 @@
 // Joined-build case: participants issue one command each; observations never
 // become commands. World setup belongs to the creator before the measured run.
+// Only the final successful native intent receipt completes a join/proposal.
+// Creator and birth responses have separate contracts and do not use this gate.
+export function completedIntent(answer) {
+  if (answer?.ok !== true || answer.phase !== 'done' || answer.stillRunning === true)
+    throw new Error(`intent not completed: ${answer?.code ?? answer?.reason ?? answer?.refused ?? answer?.phase ?? 'no-final-receipt'}`);
+  return answer;
+}
+
 export async function joinBuild(seats, activity) {
   const receipts = [];
   for (const seat of seats) {
     const answer = await seat.command('join', activity);
-    if (!answer?.ok) throw new Error(`join refused: ${answer?.code ?? answer?.refused ?? 'no-receipt'}`);
+    completedIntent(answer);
     receipts.push({ok: true});
   }
   return receipts;
