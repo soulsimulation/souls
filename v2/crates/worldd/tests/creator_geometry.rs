@@ -108,6 +108,16 @@ async fn creator_thin_beam_is_recorded_and_walked_round_without_restart() {
     c.walk(v3(-38 * M, 0, 30 * M));
     let got = c.edit(1, vec![c.beam_op()]).await;
     assert_eq!(got.kind, 1, "beam placement: {got:?}");
+    let (copy, _) = served_copy(&c.w);
+    let beam = got.names[&1];
+    assert_eq!(
+        copy.tree().to_state().nodes[&beam]
+            .fields
+            .get(&sim::ground::scene::F_SOLIDS),
+        Some(&Value::Array(vec![Value::Array(
+            [0, 0, 25, 1371, 0, 0, 102].map(Value::Uint).to_vec()
+        )]))
+    );
     let before = all_parts(&c.w).len();
     c.walk(v3(-34 * M, 0, 30 * M));
     let body = body_of(&c.w, c.hand.soul);
@@ -133,16 +143,6 @@ async fn creator_thin_beam_is_recorded_and_walked_round_without_restart() {
             "body crossed the newly placed beam: {row:?}"
         );
     }
-    let (copy, _) = served_copy(&c.w);
-    let beam = got.names[&1];
-    assert_eq!(
-        copy.tree().to_state().nodes[&beam]
-            .fields
-            .get(&sim::ground::scene::F_SOLIDS),
-        Some(&Value::Array(vec![Value::Array(
-            [0, 0, 25, 1371, 0, 0, 102].map(Value::Uint).to_vec()
-        )]))
-    );
 }
 #[tokio::test(flavor = "multi_thread")]
 async fn creator_thin_beam_bury_refusal_preserves_tree_and_body() {
@@ -160,14 +160,20 @@ async fn creator_thin_beam_bury_refusal_preserves_tree_and_body() {
 }
 
 fn thin_record(height: u64, carry: bool) -> String {
+    let points = if carry {
+        r#"{"left":{"role":"grip","at_mm":[0,50,-1000]},"right":{"role":"grip","at_mm":[0,50,1000]}}"#
+    } else {
+        "{}"
+    };
     format!(
         r#"{{"format":"souls-entry/1","kind":"maker:{}","owner":"thing",
-        "points":{{"left":{{"role":"grip","at_mm":[0,50,-1000]}},"right":{{"role":"grip","at_mm":[0,50,1000]}}}},
-        "geometry":{{"bounds_mm":[600,{height},2000]}},"motion":{{"how":"{}"}},"loose":{{"ever":true}}}}"#,
+        "points":{points},"geometry":{{"bounds_mm":[600,{height},2000]}},
+        "motion":{{"how":"{}"}},"loose":{{"ever":true}}}}"#,
         if carry { "thin" } else { "fixed" },
         if carry { "two_hands" } else { "fixed" }
     )
 }
+
 fn define(w: &Seeded, name: u64, record: &str) -> Op {
     use replica::kinds::defined;
     Op::Place {
