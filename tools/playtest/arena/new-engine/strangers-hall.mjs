@@ -23,7 +23,24 @@ export const HALL_SEAT = join(REPO_ROOT, 'tools/playtest/arena/new-engine/strang
 export const MORE_BENCHES = [['bench-3', [-1.4, 0, -2]], ['bench-4', [1.4, 0, -2]], ['bench-5', [-1.4, 0, -4]], ['bench-6', [1.4, 0, -4]]];
 /** The clip's fixed camera (`--record`): beside and behind the benches, the lectern and the benches in view. */
 export const HALL_CAMERA = { position: [7, 5.5, -9], target: [0, 0.8, 0.8], fov: 50 };
+const key = (at, position, target, fov) => ({ at, position, target, fov });
+/** The clip's moving camera (`--record` with `--camera path`): keyframes at the cast's seconds, eased between, never a
+ *  cut. Wide on the hall while the audience arrives; behind the benches on the first speaker; over the benches to the
+ *  audience's faces as the late three come in; back behind the benches, tracking across, for the second talk; up and
+ *  wide as everyone leaves. Above the benches' heads all the way. */
+export const HALL_PATH = [
+  key(0, [9, 6, -11], [0, 0.5, -1], 48), key(20, [7.5, 4.6, -8.5], [0, 0.6, -0.5], 46),
+  key(55, [9.5, 3.6, -2.5], [0, 0.6, -1.5], 46), key(85, [8.5, 3.2, 1.5], [0, 0.8, -1.5], 46),
+  key(100, [2.5, 2.6, -8], [0, 1.4, 4.4], 40), key(125, [1.2, 2.4, -6.5], [0, 1.5, 4.5], 28),
+  key(138, [-6.5, 3.2, 1], [0, 0.9, -1.5], 44), key(158, [-4, 2.9, 7], [0, 0.9, -2], 42),
+  key(172, [-1.8, 2.5, -7.5], [0, 1.4, 4.4], 38), key(205, [2.2, 2.4, -7], [0, 1.5, 4.5], 30),
+  key(230, [7.5, 2.6, 0.5], [0, 0.9, -1.5], 44), key(262, [9, 6.5, -11], [0, 0.5, -1], 52),
+];
 export const HALL_NAMES = ['Ada', 'Bo', 'Cy', 'Di', 'Ed', 'Fy', 'Gil', 'Hu', 'Ivo', 'Jo', 'Kit', 'Lu', 'Mo', 'Nia', 'Oz', 'Pia'];
+/** Each seat's body preset with `--bodies` (a built catalogue, v2/tools/import-body/presets.ts), in the cast's order: a
+ *  person and a centaur at the lectern, Little Martians and creatures on the benches, the late three a duck, a ghost and
+ *  a monster. Each seat wears its own after it joins (`wear <preset>`), as an owner's agent would. */
+export const HALL_BODIES = ['humanoid', 'pip', 'verdelis', 'kalama', 'kweku', 'mycos', 'centaur', 'ada', 'shuijing', 'nyx', 'chebel', 'crystal-freeman', 'dog', 'duck', 'ghost', 'monster'];
 
 const SPEAK = (which) => `Please give the ${which} talk at the hall lecture, then step down.`;
 const LISTEN = (talks) => `Please attend the hall lecture for ${talks}, then leave.`;
@@ -52,10 +69,10 @@ export const CAST = [
 /** The seat `--disconnect` stops (Ivo: seated from about 85 s, stays for both talks). */
 export const DISCONNECTS = 8;
 
-/** The program's own times for seat `k`, relative to its own start. → its arguments */
-export const castArgs = (k, cast = CAST) => {
+/** The program's own times for seat `k`, relative to its own start, and its body when `bodies` names one. → its arguments */
+export const castArgs = (k, cast = CAST, bodies = null) => {
   const p = cast[k];
-  return ['--part', p.part, '--join-in', String(p.join_s - p.start_s), '--leave-in', String(p.leave_s - p.start_s), '--away', p.away.join(',')];
+  return ['--part', p.part, '--join-in', String(p.join_s - p.start_s), '--leave-in', String(p.leave_s - p.start_s), '--away', p.away.join(','), ...(bodies?.[k] ? ['--body', bodies[k]] : [])];
 };
 
 /** The hall's template: the conference case's, with MORE_BENCHES, each facing the speaker's standing place as the

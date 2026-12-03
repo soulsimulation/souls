@@ -62,14 +62,15 @@ const readJson = (path) => JSON.parse(readFileSync(join(REPO_ROOT, path), 'utf8'
 
 const NAMES = { 'presentation-lectern': 'hall-lecture', 'question-stand': 'conference-question', 'audience-left': 'bench-1', 'audience-right': 'bench-2' };
 
-/** The case's template, from the rehearsal's (`rehearsalTemplate(eden)`): Eden's own lecture revision, neutral names. */
+/** The case's template, from the rehearsal's (`rehearsalTemplate(eden)`): Eden's own lecture revision, neutral names.
+ *  The rehearsal's screen lecture (#5766) is placed as Eden's lecture, where it stands: the judge reads Eden's entry. */
 export function conferenceTemplate(rehearsal) {
   const ops = rehearsal.batches.flatMap((b) => b.ops)
-    .filter((o) => !(o.op === 'define' && o.def.name === 'core-hall_lecture' && o.def.version !== 1))
+    .filter((o) => !(o.op === 'define' && ((o.def.name === 'core-hall_lecture' && o.def.version !== 1) || o.def.name === 'core-screen_lecture')))
     .map((o) => {
       if (o.op !== 'place') return o;
       if (!Object.hasOwn(NAMES, o.name)) throw new Error(`the rehearsal places ${o.name}, which this case has no name for`);
-      return { ...o, name: NAMES[o.name], ...(o.def.startsWith('core/hall_lecture@') ? { def: 'core/hall_lecture@1' } : {}) };
+      return { ...o, name: NAMES[o.name], ...(/^core\/(hall|screen)_lecture@/.test(o.def) ? { def: 'core/hall_lecture@1' } : {}) };
     });
   return { ...rehearsal, name: 'Hall', description: 'A hall.', batches: [{ group: 'hall', ops }] };
 }
