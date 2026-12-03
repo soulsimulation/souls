@@ -48,6 +48,9 @@ const PRESERVE = () => { const orig = HTMLCanvasElement.prototype.getContext; HT
  *  `?camera-log=1` for the page's log of every drawn frame (apps/web/src/camera/log.ts). */
 export function takeUrl(url, { hour = null, shot = false, cameraLog = false, probe = false } = {}) {
   const u = new URL(url);
+  // one drawing-buffer pixel per canvas pixel throughout: the page's adaptive resolution would shrink the picture of a
+  // busy scene mid-take (the copy then held a smaller frame in one corner)
+  if (!u.searchParams.has('dpr')) u.searchParams.set('dpr', '1');
   if (hour) u.searchParams.set('hour', hour);
   if (shot) u.searchParams.set('track', '/__lv/shot.json');
   if (cameraLog) u.searchParams.set('camera-log', '1');
