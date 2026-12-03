@@ -888,6 +888,48 @@ fn middle_frame_footer_reaches_wide_station_before_raise() {
     assert_eq!(where_is(&k.w, frame), before, "no raise was sent");
 }
 
+/// C2's first beam alone, with the original six actors, support raises, 760 mm take stations and mouth walks.
+#[test]
+fn first_low_beam_put_preserves_the_scripted_carrier_arrival() {
+    let mut k = Row::serve("c2-put", 6);
+    k.walk(
+        &(0..6)
+            .map(|s| (s, Row::at(-5_000, -6_000 + 1_200 * s as i64)))
+            .collect::<Vec<_>>(),
+        "the six to the site",
+    );
+    k.raise("frame_2", -1, (0, 1));
+    k.raise("frame_1", -1, (2, 3));
+    let place = "beam_1_low_l";
+    let (x, z) = (k.plan.x(place), k.plan.z(place));
+    let ends = |px: i64| {
+        [
+            (4, Row::at(px, z + BEAM_END)),
+            (5, Row::at(px, z - BEAM_END)),
+        ]
+    };
+    k.walk(&ends(x.signum() * LOW_PILE), "first beam's pile");
+    let crew = k.crew(4, &[5]);
+    let beam = k.nodes[place];
+    k.take(4, crew, beam, "first beam taken");
+    let mouth = ends(x.signum() * (BEAM_LINE + MOUTH));
+    k.walk(&mouth, "first beam carried to its mouth");
+    let all = parts(&k.w);
+    for (who, target) in mouth {
+        let body = body_of(&k.w, k.w.souls[who]);
+        let rows = rows_in(&all, body, 0, all.len() - 1);
+        println!(
+            "first beam carrier {}: target={target:?}, actual={:?}",
+            who + 1,
+            rows.last().expect("the carrier's actual body row")
+        );
+    }
+    let got = k.put(4, crew, place);
+    println!("first beam Put: {got:?}");
+    assert_eq!(got.kind, 1, "the first scripted beam seats: {got:?}");
+    assert_eq!(joints_at(&k.w, beam), 2, "the beam joins both held frames");
+}
+
 /// E302: six Souls build the two-bay row by intents (above); then every check reads the world and its log.
 #[test]
 fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
