@@ -327,6 +327,34 @@ impl Case {
                 fields: BTreeMap::new(),
             });
         }
+        // Pre-seated supports need the same real joints as ordinary part:put.
+        // Create only the plan's authored edges whose two parts are in this setup.
+        let seated =
+            |name: &str| only.is_some_and(|target| target != "beam_low_l" && target != name);
+        let mut joint_name = places.len() as u64 + 1;
+        for p in places.iter().filter(|p| seated(&p.name)) {
+            let slot = &slots.iter().find(|(name, _)| *name == p.name).unwrap().1;
+            for join in slot.get("joins").and_then(json::Value::arr).unwrap_or(&[]) {
+                let name = join.get("to").and_then(json::Value::str).unwrap();
+                let Some(other) = places
+                    .iter()
+                    .find(|other| other.name == name && seated(name))
+                else {
+                    continue;
+                };
+                ops.push(Op::Link {
+                    name: joint_name,
+                    ty: Name::new("mars:joint").unwrap(),
+                    ends: [Ref::New(p.number), Ref::New(other.number)],
+                    owner: replica::world_model::End::First,
+                    field: 0,
+                    row: Vec::new(),
+                    door: None,
+                    bare: true,
+                });
+                joint_name += 1;
+            }
+        }
         let mut maker = connect_socket(&socket);
         maker
             .set_read_timeout(Some(Duration::from_secs(30)))
@@ -523,7 +551,13 @@ impl Case {
                     .try_iter()
                     .filter(|l| l.starts_with("worldd:"))
                     .collect();
-                panic!("joined members did not fill {missing:?}; {why:?}");
+                let waits: Vec<_> = logged(&self.w)
+                    .into_iter()
+                    .flat_map(|part| part.effects)
+                    .flat_map(|effect| effect.events.into_iter().flatten())
+                    .filter(|event| event.name.as_str() == "souls:member-waiting")
+                    .collect();
+                panic!("joined members did not fill {missing:?}; waits={waits:?}; {why:?}");
             }
             std::thread::sleep(Duration::from_millis(50));
         }
