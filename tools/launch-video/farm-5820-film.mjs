@@ -29,7 +29,7 @@ const PROBE = () => {
   const st = (gl) => {
     if (gl === lg) return ls;
     let s = S.get(gl);
-    if (!s) { s = { fb: null, cc: [0, 0, 0, 0], scissor: false, f: fresh() }; S.set(gl, s); if (gl.canvas) CS.set(gl.canvas, s); }
+    if (!s) { s = { gl, fb: null, cc: [0, 0, 0, 0], scissor: false, f: fresh() }; S.set(gl, s); if (gl.canvas) CS.set(gl.canvas, s); }
     lg = gl; ls = s; return s;
   };
   const ORAF = window.requestAnimationFrame.bind(window);
@@ -69,7 +69,22 @@ const PROBE = () => {
   addEventListener('webglcontextrestored', () => console.log('[d5820] restored ' + (performance.now() - T0).toFixed(0)), true);
   const look = document.createElement('canvas'); look.width = 16; look.height = 9;
   const lc = look.getContext('2d', { willReadFrequently: true });
-  let main = null, frames = 0, black = 0, noDraw = 0, last = 0;
+  // the canvas's own drawing buffer, read through WebGL at the same 16x9 points (the take's buffer is kept): lit there
+  // but black through drawImage means the copy, not the page's drawing, was black
+  const glLit = (gl) => {
+    try {
+      const rf = gl.getParameter(0x8CAA), pb = gl.getParameter(0x88ED), px = new Uint8Array(4), W = gl.drawingBufferWidth, H = gl.drawingBufferHeight;
+      gl.bindFramebuffer(0x8CA8, null); if (pb) gl.bindBuffer(0x88EB, null);
+      let lit = 0;
+      for (let j = 0; j < 9; j++) for (let i = 0; i < 16; i++) { gl.readPixels(Math.floor((i + 0.5) * W / 16), Math.floor((j + 0.5) * H / 9), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); lit = Math.max(lit, px[0], px[1], px[2]); }
+      gl.bindFramebuffer(0x8CA8, rf); if (pb) gl.bindBuffer(0x88EB, pb);
+      return lit;
+    } catch (e) { return String(e).slice(0, 80); }
+  };
+  const lit2d = (c) => { lc.drawImage(c, 0, 0, 16, 9); const d = lc.getImageData(0, 0, 16, 9).data; let lit = 0; for (let i = 0; i < d.length; i += 4) lit = Math.max(lit, d[i], d[i + 1], d[i + 2]); return lit; };
+  const labels = () => { const out = []; for (const ref of scenes) { const sc = ref.deref(); if (sc) sc.traverse((o) => { if (o.isCSS2DObject && o.visible && o.element?.textContent) { o.updateWorldMatrix(true, false); const e = o.matrixWorld.elements; out.push({ text: (o.element?.textContent ?? '').slice(0, 24), p: [+e[12].toFixed(3), +e[13].toFixed(3), +e[14].toFixed(3)] }); } }); } return out; };
+  window.__d5820labels = labels;
+  let main = null, frames = 0, black = 0, noDraw = 0, last = 0, controls = 0;
   const hist = [], dts = [];
   const mc = new MessageChannel();
   mc.port1.onmessage = () => {
@@ -81,14 +96,12 @@ const PROBE = () => {
     const now = performance.now();
     if (last) dts.push(now - last);
     last = now; frames++;
-    lc.drawImage(main, 0, 0, 16, 9);
-    const d = lc.getImageData(0, 0, 16, 9).data;
-    let lit = 0;
-    for (let i = 0; i < d.length; i += 4) lit = Math.max(lit, d[i], d[i + 1], d[i + 2]);
+    const lit = lit2d(main);
     if (!f.drawFB0 && !f.blitFB0) noDraw++;
     const rec = { t: +(now - T0).toFixed(1), lit, ...f, w: main.width, h: main.height };
     hist.push(rec); if (hist.length > 4) hist.shift();
-    if (lit <= 8) { black++; console.log('[d5820] black ' + JSON.stringify({ n: black, frames, dpr: window.__soulsAdaptive?.pixelRatio ?? null, adaptiveLog: window.__soulsAdaptive?.log?.slice(-3) ?? null, vis: document.visibilityState, hist })); }
+    if (lit <= 8) { black++; const gl = glLit(s.gl), again = lit2d(main); console.log('[d5820] black ' + JSON.stringify({ n: black, frames, glLit: gl, drawImageAgain: again, dpr: window.__soulsAdaptive?.pixelRatio ?? null, adaptiveLog: window.__soulsAdaptive?.log?.slice(-3) ?? null, vis: document.visibilityState, hist })); }
+    else if (frames % 300 === 0 && controls++ < 12) console.log('[d5820] control ' + JSON.stringify({ t: rec.t, lit, glLit: glLit(s.gl) }));
   };
   const loop = () => { mc.port2.postMessage(0); ORAF(loop); };
   ORAF(loop);
@@ -119,7 +132,7 @@ const BODIES = () => {
       out.push({ model, entity: o.userData.entity ?? o.name, shown, meshes, lo: +lo.toFixed(3), hi: +hi.toFixed(3), root: [+r[12].toFixed(3), +r[13].toFixed(3), +r[14].toFixed(3)] });
     });
   }
-  return out;
+  return { bodies: out, labels: window.__d5820labels?.() ?? null };
 };
 
 // capture.mjs launches Chromium from the same @playwright/test module: every context it makes gets the probe
