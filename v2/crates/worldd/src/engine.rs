@@ -1026,7 +1026,6 @@ impl Engine {
             .collect()
     }
 
-
     /// [`break_off`], its why kept for the crew's next put ([`Engine::not_held`]).
     #[allow(clippy::too_many_arguments)]
     fn broke_off(
