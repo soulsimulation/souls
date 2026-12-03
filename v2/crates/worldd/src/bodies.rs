@@ -2397,6 +2397,9 @@ impl Bodies {
                         // is granted afresh from where it stands: the nearer place a body has since moved off, not
                         // the one granted while that body stood there.
                         // DIAG5808 (not for merge): DIAG5808_OLD=1 keeps the place as before.
+                        if since < 50_000 {
+                            eprintln!("DIAG5808 wait tick {} body {body:?} send {n} gap {mm} mm", self.runner.now / 50_000);
+                        }
                         if std::env::var_os("DIAG5808_OLD").is_none() {
                             self.runner.end_order(body);
                         }
@@ -2405,7 +2408,7 @@ impl Bodies {
                     if n < WALK_AGAIN {
                         eprintln!(
                             "DIAG5808 resend tick {} body {body:?} send {n} gap {mm} mm",
-                            self.runner.tick
+                            self.runner.now / 50_000
                         );
                         self.walked_again.insert(id, n + 1);
                         let goal = self.goal(body, t, Some(p));
@@ -2437,7 +2440,7 @@ impl Bodies {
                     }
                     eprintln!(
                         "DIAG5808 final tick {} body {body:?} gap {mm} mm crowd {crowd}",
-                        self.runner.tick
+                        self.runner.now / 50_000
                     );
                     self.stopped_short.insert(id, (mm, crowd));
                 }

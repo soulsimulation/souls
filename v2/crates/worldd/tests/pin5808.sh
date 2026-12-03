@@ -14,13 +14,16 @@ for arm in old new; do
   echo "== $arm: exit $?"
   grep -E "motion history:|test result" "$out/$arm.log" | cut -c1-200
   grep -c "DIAG5808 resend" "$out/$arm.log"
-  grep -E "DIAG5808 (resend|final)" "$out/$arm.log" | head -40 | cut -c1-200
+  grep -E "DIAG5808 (wait|resend|final)" "$out/$arm.log" | sed -E "s/Id \{ scope: Scope\(\[[^]]*\]\), counter: ([0-9]+) \}/b\1/" > "$out/$arm.diag"
+  cut -c10- "$out/$arm.diag" | tr "\n" ";"; echo
 done
 echo "== records: old $(wc -l < "$out/old.dump") new $(wc -l < "$out/new.dump")"
 first=$(cmp "$out/old.dump" "$out/new.dump" | head -1)
 echo "first difference: $first"
 line=$(cmp "$out/old.dump" "$out/new.dump" | sed -n 's/.* line \([0-9]*\)$/\1/p')
 if [ -n "$line" ]; then
+  echo "tick field: $(sed -n "${line}p" "$out/new.dump" | grep -o "5: Uint([0-9]*)" | head -1)"
+  diff "$out/old.diag" "$out/new.diag" | head -12
   echo "-- old record (line $line):"; sed -n "${line}p" "$out/old.dump" | cut -c1-3000
   echo "-- new record (line $line):"; sed -n "${line}p" "$out/new.dump" | cut -c1-3000
 fi
