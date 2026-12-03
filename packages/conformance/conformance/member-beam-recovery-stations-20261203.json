@@ -1,5 +1,0 @@
-{
-  "schema": "catalog-conformance-supplement/1",
-  "note": "2026-12-03 #5734: new deck_beam revision moves member_stand_mm from 800 to 900. The existing take-place reader and actual Take orientation admit recovery with the retained ordinary arrival errors while preserving the final ground cut and both hand endpoints. The exact 800 mm refusal remains a regression control. Grip positions, dimensions, connectors, reach limits, admission candidates and margins are unchanged. Prior revisions retain their original bytes.",
-  "findings": []
-}

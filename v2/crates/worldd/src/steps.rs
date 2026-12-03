@@ -2079,7 +2079,7 @@ mod selection_tests {
     }
 
     #[test]
-    fn authored_beam_stations_admit_recovery_with_the_observed_arrival_errors() {
+    fn beam_recovery_station_diagnostics_keep_the_old_refusal_and_candidate_clearance() {
         use crate::assembly::{Crew, Stood, admitted_clear_from, out_of_reach};
         use replica::pose::{Frame, Pose, Quat, Support};
         let conj = |q: Quat| {
@@ -2235,20 +2235,11 @@ mod selection_tests {
             None,
             "preserve the exact refused old station geometry"
         );
-        let replica::rules::json::Value::Int(span) = entry
-            .get("state")
-            .unwrap()
-            .get("member_stand_mm")
-            .unwrap()
-            .get("default")
-            .unwrap()
-        else {
-            panic!("integer station")
-        };
-        let span = i64::try_from(*span).unwrap() * 1000;
+        // The 900 mm experiment passes this geometry-only control, but its actual served
+        // recovery hits a supporting post. It is not the adopted entry or an A4 acceptance proof.
         assert!(
-            admit(span).is_some(),
-            "authored stations must admit the retained recovery pose and final cut"
+            admit(900_000).is_some(),
+            "the rejected entry candidate isolates final-cut geometry from the later blocked path"
         );
     }
 
