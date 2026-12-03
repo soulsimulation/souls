@@ -1351,6 +1351,23 @@ impl Runner {
         self.activity_memberships = memberships;
     }
 
+    /// Guard standing Follow orders before their inputs are handed on and logged. These skills belong to
+    /// `Orders`, not `Runner::runs`, but use the same live memberships and physical mover checks.
+    pub fn guard_order_inputs(
+        &mut self,
+        town: &mut Town,
+        followers: &BTreeSet<Id>,
+        staged: &mut Staged,
+    ) -> Vec<(Id, Refusal)> {
+        town.guard_followers(
+            &self.controller,
+            followers,
+            &self.activity_memberships,
+            &mut staged.controls,
+            self.tick,
+        )
+    }
+
     /// Whether `body` is in a crew now, as the world last said ([`Runner::crews`]).
     pub fn in_crew(&self, body: Id) -> bool {
         self.crews.contains(&body)
