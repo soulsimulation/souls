@@ -672,8 +672,8 @@ fn teardown_1_the_stair_flight_unseated_and_carried_away() {
 }
 
 /// Stage 2: each sheet's west end, 1.26 m out from the bay's middle on its line, is reached from clear of the bay and
-/// the sheets come off. It was a gap (`walk.stopped-short`, 700 mm short) until #5814: a walk waiting to be sent again
-/// kept the place it was granted while a body stood nearer the point (#5808).
+/// the sheets come off. It was a gap (`walk.stopped-short`, 700 mm short); by 3 Dec it passed on main both before and
+/// after #5814 (#5819).
 #[test]
 fn teardown_2_each_sheet_unseated_and_let_go_from_clear_of_the_bay() {
     let (mut k, _) = Bay::down_to("td2", 2);
