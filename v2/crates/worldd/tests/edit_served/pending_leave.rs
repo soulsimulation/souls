@@ -285,9 +285,13 @@ fn last_holder_leave_survives_deadline_restart_and_helper_lowering_once() {
     let receipt_record = parts
         .iter()
         .position(|p| match p.rest.get(&answers::ANSWERED) {
-            Some(Value::Array(rows)) => rows
-                .iter()
-                .any(|row| matches!(row, Value::Map(r) if r.get(&3) == Some(&intent.to_value()))),
+            Some(Value::Array(rows)) => rows.iter().any(|row| {
+                let Value::Map(r) = row else {
+                    return false;
+                };
+                r.get(&3) == Some(&intent.to_value())
+                    && matches!(r.get(&4), Some(Value::Bytes(frame)) if !answers::is_progress(frame))
+            }),
             _ => false,
         })
         .unwrap();
