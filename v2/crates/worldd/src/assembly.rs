@@ -4470,6 +4470,23 @@ mod tests {
                 .collect();
             let pose = (q.rotate(held.0).unwrap(), q.then(held.1).unwrap());
             out_of_reach(&carriers, pose).expect("both authored hands reachable");
+            for drift in [
+                Vec3::new(skills::route::AT_SPOT, 0, 0),
+                Vec3::new(-skills::route::AT_SPOT, 0, 0),
+                Vec3::new(0, 0, skills::route::AT_SPOT),
+                Vec3::new(0, 0, -skills::route::AT_SPOT),
+            ] {
+                let drift = q.rotate(drift).unwrap();
+                let arrived: Vec<_> = carriers
+                    .iter()
+                    .map(|c| Carrier {
+                        feet: Vec3::new(c.feet.x + drift.x, 0, c.feet.z + drift.z),
+                        ..*c
+                    })
+                    .collect();
+                out_of_reach(&arrived, pose)
+                    .expect("both hands remain reachable throughout ordinary arrival slack");
+            }
             let (ring, _) = sim::activity::carry::outline_at(&load, (Vec3::ZERO, q), 0).unwrap();
             for c in carriers {
                 assert!(
