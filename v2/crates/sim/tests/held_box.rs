@@ -2591,9 +2591,10 @@ fn tilted_selection_without_boxes_keeps_its_authored_shape_fallback() {
         else {
             panic!("point");
         };
-        (gap, at)
+        let along_z = replica::select::gap(tree, id(3), id(1), Vec3::new(0, 0, 2_000_000)).unwrap();
+        (gap, at, along_z)
     };
-    assert_eq!(read(&tree), (2_000_000, [0, 0]));
+    assert_eq!(read(&tree), (2_000_000, [0, 0], 1_100_000));
     changes(
         &mut tree,
         vec![Change::Set {
@@ -2603,5 +2604,5 @@ fn tilted_selection_without_boxes_keeps_its_authored_shape_fallback() {
             by: None,
         }],
     );
-    assert_eq!(read(&tree), (2_000_000, [0, 0]));
+    assert_eq!(read(&tree), (2_000_000, [0, 0], 1_100_000));
 }
