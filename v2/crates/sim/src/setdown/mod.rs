@@ -702,12 +702,13 @@ fn on_top(w: &mut World, a: &Ask, thing: Id, o: &Outlines, now: Quat) -> R<Chose
         detail: "on needs an anchor".into(),
     })?;
     let ah = tree.handle(anchor).ok_or_else(|| err(show(anchor)))?;
+    let n = tree.node(ah).ok_or_else(|| err("missing anchor"))?;
+    solid::validate(n.fields()).map_err(err)?;
     let ax = root_of(tree, anchor)?;
     // Its tops: each box's (middle and turn, half sizes, height), highest first; or a window's sill.
     let mut tops: Vec<(Xform, [i64; 2], i64, Option<Solid>)> = if solid::tilted(ax.rot)
         .map_err(err)?
     {
-        let n = tree.node(ah).ok_or_else(|| err("missing anchor"))?;
         solid::tops(n.fields(), ax.pos, ax.rot)
             .map_err(err)?
             .into_iter()
