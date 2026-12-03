@@ -2073,8 +2073,8 @@ fn sibling_headroom_reparent_cannot_cross_into_a_new_container() {
 }
 
 // Main observations are preserved at a7033dcfe. The approved projection changes the three box observations
-// and the ordinary tilted shape gap and ground placement. Other observations remain historical pins,
-// not acceptance of Front/Behind, supporting faces, obstacle feet or joined support.
+// and ordinary tilted shape gap, ground placement, obstacle feet and supporting faces.
+// Front/Behind, the no-box sill and joined support remain historical pins, not general acceptance.
 #[test]
 fn approved_projection_updates_boxes_shape_gap_and_ground_placement() {
     use replica::kinds::place::Word;
@@ -2387,7 +2387,7 @@ fn approved_projection_updates_boxes_shape_gap_and_ground_placement() {
         ),
         (
             "top",
-            "Ok((Vec3 { x: 1200000, y: 1200000, z: 0 }, [1073741824, 0, 0, 0], 0, 0))",
+            "Ok((Vec3 { x: 100000, y: 600000, z: 0 }, [759250125, 0, 0, -759250125], 0, 0))",
         ),
         (
             "sill",
@@ -2395,7 +2395,7 @@ fn approved_projection_updates_boxes_shape_gap_and_ground_placement() {
         ),
         (
             "top-order",
-            "Ok((Vec3 { x: -1933013, y: 1116026, z: 0 }, [1073741824, 0, 0, 0], 0, 0))",
+            "Err((\"setdown.no-surface\", \"55:3 has no top\"))",
         ),
         (
             "obstacle",

@@ -714,7 +714,11 @@ fn on_top(w: &mut World, a: &Ask, thing: Id, o: &Outlines, now: Quat) -> R<Chose
     solid::validate(n.fields()).map_err(err)?;
     let ax = root_of(tree, anchor)?;
     // Its tops: each box's (middle and turn, half sizes, height), highest first; or a window's sill.
-    let selected = solid::uses_held(n.fields(), ax.rot).map_err(err)?;
+    // A physical box without horizontal faces must not fall through to sill metadata.
+    let selected = solid::tilted(ax.rot).map_err(err)?
+        && !solid::now(n.fields(), ax.pos, ax.rot)
+            .map_err(err)?
+            .is_empty();
     let mut tops: Vec<(Xform, [i64; 2], i64, Option<Solid>)> = if selected {
         solid::tops(n.fields(), ax.pos, ax.rot)
             .map_err(err)?
