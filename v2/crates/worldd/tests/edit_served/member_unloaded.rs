@@ -178,7 +178,14 @@ fn a7_members_take_their_places_and_wave_after_join() {
         }
         assert!(
             Instant::now() < until,
-            "no further command: moves {moved:?}, joined {joins:?}"
+            "no further command: moves {moved:?}, joined {joins:?}; events {:?}; positions {:?}",
+            logged(&w)
+                .iter()
+                .flat_map(|p| &p.effects)
+                .flat_map(|e| e.events.iter().flatten())
+                .map(|v| v.name.as_str().to_owned())
+                .collect::<Vec<_>>(),
+            bodies.iter().map(|b| body_at(&w, *b)).collect::<Vec<_>>()
         );
         std::thread::sleep(Duration::from_millis(50));
     }
