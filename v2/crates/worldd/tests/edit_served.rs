@@ -11607,3 +11607,6 @@ mod member_shade;
 
 #[path = "edit_served/member_unloaded.rs"]
 mod member_unloaded;
+
+#[path = "edit_served/pending_leave.rs"]
+mod pending_leave;
