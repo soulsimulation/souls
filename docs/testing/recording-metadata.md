@@ -34,6 +34,7 @@ Unknown fields are left out, never guessed. Page addresses, Soul ids and file pa
 | Camera reel montage (`tools/camera-reel/montage.mjs`) | `montage.mp4` | `montage.mp4.meta.json` |
 | Staged scenes and spans (`tools/launch-video/capture.mjs`, `scene.mjs`) | `<name>.mp4` | `<name>.mp4.meta.json` |
 | Playtest cameras (`tools/playtest/observer/browser.mjs`, fields in `tools/playtest/record/recording-meta.mjs`) | `recordings/<camera>.webm` | `<camera>.webm.meta.json` |
+| Stream recordings (`tools/stream/stream.mjs --keep` or `--record`, on `stop`) | `.local/stream-recordings/<OBS name>.mp4` | `<OBS name>.mp4.meta.json` |
 
 ## Example
 
@@ -62,6 +63,28 @@ commit, and on a refusal prints a warning and returns null, so a clip is never l
 `tools/recording-meta/test-clip.mjs` (an ffmpeg test pattern, no world or browser), checking the sidecar against
 `readBack(clip)`.
 
+## A link to the moment
+
+A link opens a world at a place and, for recorded history, at a time (#5781):
+
+```text
+https://soul.game/w/<world>?at=<x>,<z>#t=<world time in µs>
+https://soul.game/w/<world>?place=<place id or name>#t=<world time in µs>
+```
+
+- `?at=<x>,<z>` points the camera at that spot on the ground. It is the same key as the shot camera's: with `&eye=`
+  as well, both are exact 3D points, as `god look` uses them. `?place=` frames a place from Explore's list, by id or
+  name.
+- `#t=` is the same key as **Link to this moment** in the time panel: world time in µs (a take tick × 50 000). A
+  moved world opens its history at that time. Another world opens its last hour there.
+- If the page cannot use a value, it opens the world as usual and shows one plain note that can be closed. That
+  covers a point off the map, a place the world does not have, a time not reached yet, and a time the world no longer
+  keeps.
+
+`placeTimeLink(meta)` in `tools/recording-meta/meta.mjs` builds the link from a sidecar's `world.id`, `place`
+(`x`, `z`, or else `id`) and `worldTime.from`. It adds `#t=` only when `unit` is `tick`, and returns null without a
+world id. `readPlaceTimeLink(link)` reads a link back.
+
 ## Notable moments
 
 A world's notable moments (#5783) are a read-only list made from its public history alone: the objects the origin
@@ -83,7 +106,7 @@ worker, no replica). It prints `{world, from, to, moments, read: {objects, bytes
 ```
 
 `from` and `to` are world time in µs; `x` and `z` are the ground point in world metres; `souls` are the bodies' public
-node ids; `link` is the place-and-time link's form (`/w/<world>?at=<x>,<z>#t=<µs>`, #5781). Nothing else is in it: no
+node ids; `link` is the place-and-time link's form (`/w/<world>?at=<x>,<z>#t=<µs>`, [A link to the moment](#a-link-to-the-moment)). Nothing else is in it: no
 names, no words, no owner, no memory, no score or label.
 
 | Kind | What happened | Constants (`moments.ts`) |
