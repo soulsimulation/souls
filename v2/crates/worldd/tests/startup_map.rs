@@ -189,9 +189,90 @@ impl Case {
     }
 }
 
+/// The running writer must publish the same geometry before bodies or intents can observe its map.
+fn startup_geometry_is_recorded_first(c: &Case) {
+    use replica::effects::{Body, Change};
+    use sim::ground::scene::{F_SOLIDS, solids_for_entry};
+
+    let text = std::fs::read_to_string(c.w.dir.parent().unwrap().join("facts.json")).unwrap();
+    let imported = import_eden::load(&text).unwrap();
+    let beam = imported.nodes["low"];
+    let facts = json::parse(&text).unwrap();
+    let initial = facts
+        .get("things")
+        .unwrap()
+        .arr()
+        .unwrap()
+        .iter()
+        .find(|thing| thing.get("id").and_then(json::Value::str) == Some("low"))
+        .unwrap();
+    assert!(
+        initial.get("solids").is_none(),
+        "the beam starts without recorded geometry"
+    );
+    let entry = seeded_entries(&c.w)
+        .into_iter()
+        .find(|(kind, _)| kind == "mars:rack_beam")
+        .unwrap()
+        .1;
+    let expected = solids_for_entry(&entry)
+        .unwrap()
+        .expect("admitted beam geometry");
+    let (copy, _) = served_copy(&c.w);
+    assert_eq!(
+        copy.tree()
+            .node(copy.tree().handle(beam).unwrap())
+            .unwrap()
+            .fields()
+            .get(&F_SOLIDS),
+        Some(&expected),
+        "startup records the exact admitted geometry in the canonical tree"
+    );
+
+    let records = sim::log::recover(&std::fs::read(c.w.dir.join("log")).unwrap())
+        .unwrap()
+        .records;
+    let mut geometry_record = None;
+    let mut first_observation = None;
+    for (index, bytes) in records.iter().enumerate() {
+        if sim::recorder::is_input(bytes) {
+            first_observation.get_or_insert(index);
+            continue;
+        }
+        let part = replica::effects::Part::read(bytes).unwrap();
+        if matches!(part.rest.get(&answers::BODIES), Some(Value::Array(rows)) if !rows.is_empty()) {
+            first_observation.get_or_insert(index);
+        }
+        for effect in part.effects {
+            if let Body::Changes(changes) = effect.body {
+                for record in changes {
+                    if let Change::Set {
+                        node, field, to, ..
+                    } = record.change
+                        && node == beam
+                        && field == F_SOLIDS
+                    {
+                        assert_eq!(to, expected, "the published field is the admitted geometry");
+                        assert!(
+                            geometry_record.replace(index).is_none(),
+                            "startup writes the field once"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        geometry_record.expect("a canonical startup geometry record")
+            < first_observation.expect("actual body or intent records"),
+        "startup geometry is recorded before the first body admission or intent record"
+    );
+}
+
 #[test]
 fn b1_a_walker_goes_round_a_seated_low_beam_and_standing_frame() {
     let mut c = Case::new("b1");
+    startup_geometry_is_recorded_first(&c);
     for (at, half) in [
         (p(0, 0), [25_500, 1_371_500]),
         (p(6 * M + 571_500, 0), [38_000, 38_000]),
