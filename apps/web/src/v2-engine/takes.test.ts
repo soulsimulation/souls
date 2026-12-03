@@ -2,6 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { recordedTakeChunkSchema } from '@souls/protocol';
+import { V2Bridge } from './bridge.ts';
+import { defaultLookOf, entityWithLook } from './take-bodies.ts';
 import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
@@ -245,4 +247,60 @@ test('retained short chunks preserve walk and rest clocks after the originating 
       }
     }finally{sampled.dispose();}
   }}finally{reference.dispose();}
+});
+
+// Synthetic public worker messages: this states a proposed producer endpoint, not a corrected world capture.
+// The fixture deliberately supplies no velocity semantics; the page consumes timestamped positions.
+function resumedPublicHistory(period: number, endpoint: boolean) {
+  const origin = 1_000_000_000_000, id = 'b.7';
+  const entity = entityWithLook('v2_b_7', defaultLookOf(id));
+  const bridge = new V2Bridge({ rulesVersion: 'test/1' });
+  const base = { slot: null, pos: [0, 0, 0] as [number, number, number], rot: [2 ** 30, 0, 0, 0] as [number, number, number, number], at: origin };
+  bridge.receive({ t: 'snapshot', s: { nodes: [
+    { ...base, id: 'w.0', kind: 'souls:place@1', parent: null },
+    { ...base, id, kind: 'souls:body@1', parent: 'w.0', soul: 'soul-test', name: 'Test' },
+  ], removed: [] } });
+  const points = [[0, 0], [650_000, 0], ...(endpoint ? [[1_750_000, 0]] : []),
+    [1_800_000, 20_000], [1_950_000, 80_000], [2_000_000, 80_000]];
+  let frozen = '', frozenTick = 0;
+  for (let from = origin, number = 0; from < origin + 4_000_000; from += period, number++) {
+    const to = from + period;
+    bridge.receive({ t: 'part', p: { number, from, to, nodes: [], removed: [],
+      samples: points.filter(([at]) => origin + at >= from && origin + at < to)
+        .map(([at, x]) => [id, 'w.0', null, origin + at, x, 0, 0] as [string, string, null, number, number, number, number]) } });
+    if (!frozen) {
+      const c = bridge.view.takes.chunks.find(c => c.fromTick === origin / TICK_US + 10);
+      if (c) { frozen = JSON.stringify(c); frozenTick = c.fromTick; }
+    }
+  }
+  assert(frozen, 'an earlier chunk was published before all history arrived');
+  assert.equal(JSON.stringify(bridge.view.takes.chunks.find(c => c.fromTick === frozenTick)), frozen,
+    'later motion cannot rewrite the published chunk');
+  return (seconds: number) => {
+    const tick = origin / TICK_US + seconds / DT;
+    const c = bridge.view.takes.chunks.find(c => c.fromTick <= tick && tick < c.toTick);
+    assert(c, `chunk at ${seconds}`);
+    return sampleTake(c.take as unknown as Take, (tick - c.fromTick) * DT).entities[entity].p;
+  };
+}
+
+test('an explicit pre-step endpoint preserves a long pause across public partitions and frozen chunks', () => {
+  const half = resumedPublicHistory(500_000, true), quarter = resumedPublicHistory(250_000, true);
+  for (let i = 0; i <= 250; i++) {
+    const t = i / 100, want = t <= 1.75 ? 0 : t < 1.95 ? (t - 1.75) * .4 : .08;
+    assert.deepEqual(quarter(t), half(t), `250/500 ms partition at ${t}`);
+    assert(Math.abs(half(t)[0] - want) <= .001, `stated stationary/resumed position at ${t}`);
+  }
+  for (const t of [.5, 1, 1.5, 1.75, 2]) {
+    assert(Math.abs(half(t - 1e-6)[0] - half(t + 1e-6)[0]) <= .001,
+      `continuous at ${t}, including immutable chunk boundaries`);
+  }
+});
+
+test('missing pre-step endpoint remains a negative control for the frozen root seam', () => {
+  for (const period of [250_000, 500_000]) {
+    const at = resumedPublicHistory(period, false);
+    assert(Math.abs(at(1 - 1e-6)[0] - at(1 + 1e-6)[0]) > .001,
+      'the missing producer fact must remain visible, not replaced by a page anchor');
+  }
 });
