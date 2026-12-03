@@ -666,23 +666,7 @@ fn public_standing_holder_keeps_its_existing_release_when_entry_gains_a_held_box
         "{why:?}"
     );
     assert_eq!(w.tree.to_state(), before);
-    let mut post = json::parse(POST).unwrap();
-    let Json::Obj(p) = &mut post else {
-        unreachable!()
-    };
-    let (_, Json::Obj(g)) = p.iter_mut().find(|(k, _)| k == "geometry").unwrap() else {
-        unreachable!()
-    };
-    g.push((
-        "held_mm".into(),
-        Json::Arr([2100, 60, 120, 1000].map(Json::Int).to_vec()),
-    ));
-    let mut entries = w.entries.as_ref().clone();
-    let Json::Obj(es) = &mut entries else {
-        unreachable!()
-    };
-    es.iter_mut().find(|(k, _)| k == "post").unwrap().1 = post;
-    let entries = Arc::new(entries);
+    let entries = post_entry_with_held_box(&w.entries);
     w.engine = w.engine.with_loads(&entries).with_structure(&entries);
     let why = w
         .run(
@@ -718,6 +702,70 @@ fn public_standing_holder_keeps_its_existing_release_when_entry_gains_a_held_box
         w.run(who, Verb::Leave, w.crew, BTreeMap::new()).unwrap();
     }
     assert!(w.tree.handle(w.crew).is_none());
+}
+
+fn post_entry_with_held_box(original: &Json) -> Arc<Json> {
+    let mut post = json::parse(POST).unwrap();
+    let Json::Obj(p) = &mut post else {
+        unreachable!()
+    };
+    let (_, Json::Obj(g)) = p.iter_mut().find(|(k, _)| k == "geometry").unwrap() else {
+        unreachable!()
+    };
+    g.push((
+        "held_mm".into(),
+        Json::Arr([2100, 60, 120, 1000].map(Json::Int).to_vec()),
+    ));
+    let mut entries = original.clone();
+    let Json::Obj(es) = &mut entries else {
+        unreachable!()
+    };
+    es.iter_mut().find(|(k, _)| k == "post").unwrap().1 = post;
+    Arc::new(entries)
+}
+
+#[test]
+fn public_standing_held_box_does_not_inherit_the_legacy_unseat_exception() {
+    let mut w = Commands::new_at(false, true);
+    let entries = post_entry_with_held_box(&w.entries);
+    w.engine = w.engine.with_loads(&entries).with_structure(&entries);
+    w.commit(vec![Effect {
+        envelope: Envelope {
+            sequence: w.tree.next(),
+            at: 110_000,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node: id(3),
+        },
+        body: Body::Changes(vec![ChangeRec {
+            change: Change::Set {
+                node: id(3),
+                field: 152,
+                to: Value::Array(
+                    [0, 0, 0, 1000, 0, 0, 0, 300, 0, 0, 0, 500]
+                        .into_iter()
+                        .map(Value::Uint)
+                        .collect(),
+                ),
+                by: None,
+            },
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    }]);
+    let before = w.tree.to_state();
+    let result = w.run(
+        0,
+        Verb::Unseat,
+        w.crew,
+        BTreeMap::from([(1, id(3).to_value())]),
+    );
+    let why = result.expect_err("a stored held box requires its own proven take sweep");
+    assert_eq!(why.name, "part.way-unproven");
+    assert_eq!(w.tree.to_state(), before);
+    assert!(w.engine.assembled().0.is_empty());
 }
 
 #[test]
