@@ -1399,8 +1399,7 @@ impl Engine {
             return Ok(());
         }
         // #5521: no custom held-box kind may enter an unchecked track. Existing releases stay executable.
-        if !self.held_boxes.is_empty()
-            && let Some(activity) = a.target
+        if let Some(activity) = a.target
             && matches!(
                 a.verb,
                 Verb::Take
@@ -1430,6 +1429,7 @@ impl Engine {
                 live.handle(*p)
                     .and_then(|h| live.node(h))
                     .is_some_and(|n| self.held_boxes.contains(plain(n.kind().as_str())))
+                    || crate::assembly::stored_held_box(live, *p)
             }) {
                 let standing = self
                     .asm
@@ -1437,8 +1437,10 @@ impl Engine {
                     .is_some_and(|s| s.standing_release(live, activity, part))
                     .then_some(part);
                 if !(a.verb == Verb::Unseat && standing.is_some()) {
-                    return Err(crate::assembly::held_way_unproven(
+                    return Err(crate::assembly::held_part_unproven(
+                        live,
                         activity,
+                        part,
                         held.is_some(),
                         standing,
                     ));
@@ -4476,8 +4478,10 @@ impl Engine {
             .and_then(|h| tree.node(h))
             .map(|n| plain(n.kind().as_str()).to_owned())
             .ok_or_else(|| refusal("crew.no-load", show(load)))?;
-        if self.held_boxes.contains(&kind) {
-            return Err(crate::assembly::held_way_unproven(activity, false, None));
+        if self.held_boxes.contains(&kind) || crate::assembly::stored_held_box(tree, load) {
+            return Err(crate::assembly::held_part_unproven(
+                tree, activity, load, false, None,
+            ));
         }
         let Some(asm) = self.asm.as_ref().filter(|s| s.is_part(&kind)) else {
             self.lift_check(
