@@ -9,6 +9,7 @@ import { request } from '../daemon/client.mjs';
 import { localId, pair } from '../pair/pair.mjs';
 import { pairAddress } from '../pair/address.mjs';
 import { accountCommand, accountList, accountPair, connectedAccounts, hasAccount, soulProfile, soulRetire, soulRetireWait, soulRevoke } from '../account/account.mjs';
+import { readAwayReview, cancelIntention } from './away-review.mjs';
 import { feedSites, newsCommand, unread } from './news.mjs';
 
 export const HOME_COMMANDS = [
@@ -318,7 +319,7 @@ export async function dashboard(home) {
   }));
   let accounts = []; try { accounts = connectedAccounts(home).accounts; } catch { /* none readable */ }
   const worlds = Object.entries(config.worlds ?? {}).map(([key, w]) => ({ world: key, url: w?.url ?? null, souls: souls.filter((s) => s.world === key).length }));
-  return { ok: true, souls, worlds, accounts, news: { sites: feedSites(config).length, unread: unread(config), then: 'news' },
+  return { ok: true, souls, worlds, accounts, away: await readAwayReview(home, souls), news: { sites: feedSites(config).length, unread: unread(config), then: 'news' },
     note: 'Read on this machine only: it asks no world, starts no daemon and runs no model.' };
 }
 
@@ -326,7 +327,16 @@ export async function homeCommand(home, command, args = [], options = {}) {
   const asAt = args.indexOf('--as'), as = asAt < 0 ? undefined : args[asAt + 1];
   if (['login', 'accounts', 'logout'].includes(command)) return accountCommand(home, command, args);
   if (command === 'list') return args.includes('--account') ? accountList(home, as) : { ok: true, souls: listSouls(home) };
-  if (command === 'dashboard') return dashboard(home);
+  if (command === 'dashboard') {
+    if (args.includes('--serve')) {
+      // Loaded here only: `look` and every other command never load the page server or node:http.
+      const { startDashboard } = await import('./dashboard.mjs');
+      const page = await startDashboard({ read: () => dashboard(home), cancel: (soul, id) => cancelIntention(home, soul, id, listSouls(home)) });
+      return { ok: true, url: page.url, note: 'Open this local review in your browser. Keep this command running; Ctrl-C closes it. Ordinary dashboard preserves JSON output.' };
+    }
+    if (args.length) throw new Refused('dashboard-usage', 'dashboard [--serve]');
+    return dashboard(home);
+  }
   if (command === 'news') return newsCommand(home, args);
   // #3707: the agent's profile, retire and revoke (today's commands). profile names its Soul by --soul.
   if (command === 'profile') {
