@@ -26,6 +26,55 @@ fn load_entries(entries: &J) -> Result<Kinds, String> {
     Ok(kinds)
 }
 
+// This is the ordinary public descriptor exported by worldd and served by
+// gatewayd, not a second reconstruction of generated activity hashes.
+fn served_pins(
+    header: &Header,
+    entries: &J,
+    source: &str,
+) -> Result<std::collections::BTreeSet<String>, String> {
+    use replica::world_model::{parse_kinds, plain};
+    let bound = |name: &str| header.kinds.iter().any(|k| k.as_str() == name);
+    let kinds = match parse_kinds(source) {
+        Ok(together) if together.keys().all(|k| bound(k)) => together,
+        _ => {
+            let mut separate = BTreeMap::new();
+            for line in source.lines() {
+                separate.extend(
+                    parse_kinds(line).map_err(|e| format!("public kind descriptor: {e:?}"))?,
+                );
+            }
+            separate
+        }
+    };
+    let mut pins = std::collections::BTreeSet::new();
+    for (name, kind) in &kinds {
+        if !bound(name) {
+            return Err("public descriptor/header pin mismatch".into());
+        }
+        if kind.owner == "thing"
+            && plain(name) != "eden:thing"
+            && entries.get(plain(name)).is_none()
+        {
+            return Err(format!("physical kind entry missing: {}", plain(name)));
+        }
+        pins.insert(name.clone());
+    }
+    for line in source.lines().map(str::trim) {
+        if let Some(row) = line.strip_prefix("# souls-boot-activity ") {
+            let fields: Vec<_> = row.split_whitespace().collect();
+            let [target, activity] = fields.as_slice() else {
+                return Err("public activity descriptor invalid".into());
+            };
+            if kinds.get(*target).is_none_or(|k| k.owner != "place") || !bound(activity) {
+                return Err("public activity descriptor/header pin mismatch".into());
+            }
+            pins.insert((*activity).to_owned());
+        }
+    }
+    Ok(pins)
+}
+
 fn refusal(r: replica::effects::Refusal) -> String {
     format!("{}: {}", r.name, r.detail)
 }
@@ -154,7 +203,7 @@ fn inspect(
     catalogue: Option<&str>,
     entry: (Id, Vec3),
 ) -> J {
-    match physical(header, projection, entries, catalogue, entry, false) {
+    match physical(header, projection, entries, catalogue, entry, false, None) {
         Ok(faults) => obj(vec![("proved", J::Bool(true)), ("faults", J::Arr(faults))]),
         Err(reason) => obj(vec![
             ("proved", J::Bool(false)),
@@ -170,6 +219,7 @@ fn physical(
     catalogue: Option<&str>,
     entry: (Id, Vec3),
     declared_absent: bool,
+    descriptors: Option<&str>,
 ) -> Result<Vec<J>, String> {
     let catalogue = match catalogue {
         Some(bytes) => {
@@ -180,7 +230,10 @@ fn physical(
     };
     let (tree, nodes) = reconstruct(header, projection)?;
     let kinds = load_entries(entries)?;
-    let pins = kinds.admits();
+    let pins = match descriptors {
+        Some(source) => served_pins(header, entries, source)?,
+        None => kinds.admits().into_keys().collect(),
+    };
     let structure = Structure::from_entries(entries);
     let mut faults = Vec::new();
     for (id, n) in &nodes {
@@ -201,8 +254,11 @@ fn physical(
                 sim::ground::scene::DOORWAY,
             ]
             .contains(&plain);
-        if !native && !structure.is_crew(n.kind.as_str()) && !pins.contains_key(n.kind.as_str()) {
-            return Err(format!("physical kind entry missing or revision mismatch: {}", n.kind.as_str()));
+        if !native && !structure.is_crew(n.kind.as_str()) && !pins.contains(n.kind.as_str()) {
+            return Err(format!(
+                "physical kind entry missing or revision mismatch: {}",
+                n.kind.as_str()
+            ));
         }
         if structure.is_part(n.kind.as_str())
             && !matches!(
@@ -213,7 +269,7 @@ fn physical(
             return Err("public part geometry missing".into());
         }
         if structure.is_part(n.kind.as_str()) || structure.is_assembly(n.kind.as_str()) {
-            if !pins.contains_key(n.kind.as_str()) {
+            if !pins.contains(n.kind.as_str()) {
                 return Err("structural kind entry revision mismatch".into());
             }
         }
@@ -319,6 +375,7 @@ struct Session {
     anchor: Option<Id>,
     declared_absent: bool,
     failed: bool,
+    descriptors: Option<String>,
 }
 impl Session {
     fn new(
@@ -336,6 +393,7 @@ impl Session {
             anchor: None,
             declared_absent,
             failed: false,
+            descriptors: None,
         }
     }
     fn command(&mut self, input: &J) -> Result<J, String> {
@@ -423,6 +481,7 @@ impl Session {
                     self.catalogue.as_deref(),
                     entry,
                     self.declared_absent,
+                    self.descriptors.as_deref(),
                 );
                 return Ok(match result {
                     Ok(faults) => obj(vec![("proved", J::Bool(true)), ("faults", J::Arr(faults))]),
@@ -467,6 +526,7 @@ fn configure(input: &J) -> Result<Session, String> {
         .map_err(refusal)?;
         let mut session = Session::new(entries, catalogue, (id, Vec3::ZERO), declared_absent);
         session.anchor = Some(id);
+        session.descriptors = input.get("descriptors").and_then(J::str).map(str::to_owned);
         return Ok(session);
     }
     let bytes = replica::encode::from_hex(

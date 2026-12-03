@@ -23,7 +23,7 @@ function supportAt(root,dir,header) {
     if(!publicEntryName(name))throw new Error('public entry name invalid');
     entries.set(name,read(join('entries',name)));
   }
-  return verifyPublicSupport({header,boot,facts:read('facts.json'),entries,catalogue:boot.has(7)?read('bodies.json'):null});
+  return {...verifyPublicSupport({header,boot,facts:read('facts.json'),entries,catalogue:boot.has(7)?read('bodies.json'):null}),descriptors:read('world.kinds').toString('utf8')};
 }
 const idBytes = id => {
   const m=/^([a-f0-9]{32})[.-]([0-9]+)$/.exec(id);
