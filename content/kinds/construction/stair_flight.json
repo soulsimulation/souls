@@ -25,7 +25,7 @@
    "n": 62,
    "type": "int",
    "unit": "mm",
-   "default": 1350,
+   "default": 1595,
    "audience": {
     "rule": "everyone"
    }
