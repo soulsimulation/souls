@@ -514,7 +514,8 @@ async fn walk_goal_a_walk_stopped_short_is_sent_again_six_times_before_it_ends_s
 /// one ending farther off is done as near as the crowd allows, naming the other, only when the other has the point
 /// (stands at rest within both bodies' radii of it, 560 mm); otherwise it stopped short (`walk.stopped-short`). On main
 /// before #5619 both end at ring places 0.7 m off, nobody at the point, and both were answered done, each naming the
-/// other as its crowd.
+/// other as its crowd. Since #5808 a walk sent again is granted afresh, so one may now reach the freed point and the
+/// other be done beside it, naming it; while nobody has the point, at least one stops short.
 #[tokio::test(flavor = "multi_thread")]
 async fn walk_goal_two_souls_on_ring_places_with_the_point_free_both_stop_short() {
     let d = scratch("wgfree");
@@ -600,7 +601,7 @@ async fn walk_goal_two_souls_on_ring_places_with_the_point_free_both_stop_short(
         }
     }
     assert!(
-        short > 0,
+        short > 0 || off.iter().any(|&mm| mm < 560_000),
         "at least one Soul stops short with the point free"
     );
     drop(served);
