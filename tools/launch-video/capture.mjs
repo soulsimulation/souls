@@ -128,7 +128,10 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
         if (!(await page.evaluate(() => window.__soulsShot.cue()))) throw Error('the shot\'s range is not in the world\'s history');
         if (!shot.live) await sleep(2500); // the first frame of the range, people drawn, camera on its first pose
         // faster than the world's own speed: the page's own button (K3: ×1, ×2, ×4, ×8), pressed as a viewer presses it
-        for (let i = 0; speed > 1 && i < 4 && (await page.locator('button[title="Playback speed"]').textContent().catch(() => null)) !== `×${speed}`; i++) await page.locator('button[title="Playback speed"]').click();
+        // the button lives in the time panel (ViewerFrame.tsx), which opens from the time pill and is put away with Escape
+        if (speed > 1) await page.locator('button.time-pill').click();
+        for (let i = 0; speed > 1 && i < 4 && (await page.locator('button[title="Playback speed"]').textContent()) !== `×${speed}`; i++) await page.locator('button[title="Playback speed"]').click();
+        if (speed > 1) { await page.keyboard.press('Escape'); await page.locator('.time-panel').waitFor({ state: 'detached' }); }
       }
       gpu = await page.evaluate(() => { const c = document.createElement('canvas').getContext('webgl2'), x = c?.getExtension('WEBGL_debug_renderer_info'); return x ? c.getParameter(x.UNMASKED_RENDERER_WEBGL) : null; });
       playedAt = Date.now(); onPlay?.();
