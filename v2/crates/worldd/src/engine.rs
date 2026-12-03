@@ -1701,6 +1701,7 @@ impl Engine {
                     // Its transfer has not committed: the part still rests on the ground. Cancel the
                     // candidate before freeing this member; an already checked Ready cannot revive it.
                     self.carry_commits.remove(&activity);
+                    self.unhold(activity);
                 }
                 // 0.135 A2: while a crew's part is on its way in or back, or its take or seating waits for its commit,
                 // the crew is not left; at any other time a leave breaks its carry off, as any carry's.
@@ -5451,6 +5452,9 @@ impl Engine {
         live: &Tree,
     ) {
         if r.step == crate::assembly::Step::GenericLift {
+            if self.ready_current(r).is_err() {
+                return;
+            }
             self.retried.remove(&r.activity);
             let Some((mut carry, by)) = self.carry_commits.remove(&r.activity) else {
                 return;
