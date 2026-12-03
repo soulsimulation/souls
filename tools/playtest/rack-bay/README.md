@@ -170,8 +170,12 @@ only under ignored local output. Process identities are local evidence and must
 be removed from anything published.
 
 The existing load-under-10 and reclaimable-memory-at-least-6-GB gate applies to
-every sample. Any observed compiler invalidates the take, including an owned
-compiler. Failed probes and gaps make it unproved. An idle foreign world is
+every sample. Any observed compiler executable invalidates the take, including an owned
+compiler. The probe reads executable names only, never command arguments, and
+discards executable paths. A build running through Node or another interpreter
+or wrapper cannot be identified from that name alone. Its competing activity
+is explicitly unattributed review evidence; the coordinated no-build reservation
+remains necessary even when no compiler executable is seen. Failed probes and gaps make it unproved. An idle foreign world is
 recorded without invalidating the take; all positive competing CPU remains
 review evidence, including activity below the informational 50-percent hot flag.
 `observed-invalid`, `unknown-unproved` and `needs-review` are the only decisions:

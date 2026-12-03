@@ -4,13 +4,14 @@ import { loadavg } from 'node:os';
 import { readFileSync } from 'node:fs';
 import { parseVmStat, parseMeminfo } from '../lib/platform.mjs';
 
-const compiler = /(?:^|[\s/])(cargo|rustc|rustdoc|clang(?:\+\+)?|cc|c\+\+|cc1|cc1plus|gcc|g\+\+|ld|lld|rust-lld|swiftc|ninja|make|cmake|esbuild|tsc|webpack|rollup)(?:\.[cm]?js)?(?:\s|$)|(?:^|[\s/])(?:pnpm|npm|yarn|vite)\s+(?:run\s+)?build(?:\s|$)/;
+const compiler = /^(cargo|rustc|rustdoc|clang(?:\+\+)?|cc|c\+\+|cc1|cc1plus|gcc|g\+\+|ld|lld|rust-lld|swiftc|ninja|make|cmake|esbuild|tsc|webpack|rollup)$/;
+const wrapper = /^(node|nodejs|python(?:\d+(?:\.\d+)?)?|sh|bash|zsh|dash|pnpm|npm|yarn|vite)$/;
 const world = /^(worldd|gatewayd|directoryd|testworld)$/;
 const finite = n => typeof n === 'number' && Number.isFinite(n) && n >= 0;
 const identity = row => `${row.pid}:${row.started}`;
 
 /** Strict ps snapshot; failed/partial parsing must never become a zero-process result.
- * Command arguments are used only to identify builds, then discarded (may contain private data). */
+ * Only comm is collected; executable paths are discarded. No command arguments are read. */
 export function parseProcesses(text) {
   const lines = text.trim().split('\n');
   if (!text.trim()) throw Error('empty process snapshot');
@@ -18,8 +19,9 @@ export function parseProcesses(text) {
   return lines.map(line => {
     const m = /^\s*(\d+)\s+(\d+)\s+(\d+(?:\.\d+)?)\s+(\w{3}\s+\w{3}\s+\d+\s+\d\d:\d\d:\d\d\s+\d{4})\s+(.+)$/.exec(line);
     if (!m) throw Error('malformed process snapshot');
+    const name = m[5].split('/').at(-1);
     const row = { pid: Number(m[1]), ppid: Number(m[2]), cpu: Number(m[3]), started: Date.parse(m[4]),
-      name: m[5].split(/\s/)[0].split('/').at(-1), compiler: compiler.test(m[5]) };
+      name, compiler: compiler.test(name), purposeUnknown: wrapper.test(name) };
     if (!row.pid || !finite(row.cpu) || !finite(row.started) || seen.has(row.pid)) throw Error('invalid process snapshot');
     seen.add(row.pid);
     return row;
@@ -47,9 +49,14 @@ export function reclaimableMemory({ platform = process.platform,
   return platform === 'linux' ? parseMeminfo(memInfo()) : null;
 }
 
+/** Collect executable identity only; arguments can contain credentials or private paths. */
+export function readProcessSnapshot(run = execFileSync) {
+  return run('ps', ['-axo', 'pid=,ppid=,%cpu=,lstart=,comm='],
+    { encoding: 'utf8', timeout: 3000, env: { ...process.env, LC_ALL: 'C' } });
+}
+
 export function sampleQuietMachine({ now = Date.now, ownerPid = process.pid, readLoad = loadavg,
-  readMemory = reclaimableMemory, readProcesses = () => execFileSync('ps', ['-axo', 'pid=,ppid=,%cpu=,lstart=,args='],
-    { encoding: 'utf8', timeout: 3000, env: { ...process.env, LC_ALL: 'C' } }) } = {}) {
+  readMemory = reclaimableMemory, readProcesses = readProcessSnapshot } = {}) {
   const sample = { atMs: now(), completedMs: null, load1: null, reclaimableGb: null, processes: null,
     owned: null, foreignWorlds: null, competing: null, ownedCpu: null, otherCpu: null, otherHotCount: null, errors: [] };
   try { const load = readLoad()?.[0]; if (!finite(load)) throw Error(); sample.load1 = load; } catch { sample.errors.push('load-unavailable'); }
@@ -82,6 +89,7 @@ export function assessQuietTake({ samples, startMs, endMs, maxGapMs }) {
     if (finite(s.reclaimableGb) && s.reclaimableGb < 6) invalid.add('memory-gate');
     if (s.processes?.some(row => row.compiler)) invalid.add('compiler-present');
     if (s.competing?.length) review.add('competing-activity');
+    if (s.competing?.some(row => row.purposeUnknown)) review.add('wrapper-activity-unattributed');
   }
   return { state: invalid.size ? 'observed-invalid' : unknown.size ? 'unknown-unproved' : 'needs-review',
     invalid: [...invalid], unknown: [...unknown], review: [...review] };

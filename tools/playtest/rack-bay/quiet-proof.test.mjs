@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { parseProcesses, reclaimableMemory, sampleQuietMachine, assessQuietTake, monitorQuietTake } from './quiet-proof.mjs';
+import { parseProcesses, readProcessSnapshot, reclaimableMemory, sampleQuietMachine, assessQuietTake, monitorQuietTake } from './quiet-proof.mjs';
 
 const childId = 11;
 const ps = (extra = '') => `10 1 0.0 Thu Dec 3 10:00:00 2026 node\n11 10 2.0 Thu Dec 3 10:01:00 2026 node\n${extra}`;
@@ -109,10 +109,19 @@ test('partial macOS memory output is unknown even when remaining rows exceed the
   assert.equal(reclaimableMemory({ platform: 'darwin', vmStat: () => raw +
     'Pages inactive: 1.\nPages purgeable: 1.\nPages speculative: 1.\n' }), 15.3);
 });
-test('build wrappers and compiler scripts count as builds', () => {
-  for (const command of ['node node_modules/typescript/bin/tsc', 'node node_modules/tsc.js', 'pnpm run build', 'vite build', 'cargo test']) {
-    assert.equal(sample(90, `20 1 0.0 Thu Dec 3 09:00:00 2026 ${command}`).processes.at(-1).compiler, true);
+test('interpreter and wrapper activity remains unattributed, never detected as a build', () => {
+  for (const name of ['node', 'python3', 'pnpm', 'npm', 'yarn', 'vite', 'bash']) {
+    const samples = [90, 200, 310].map(at => sample(at, `20 1 1.0 Thu Dec 3 09:00:00 2026 ${name}`));
+    assert.equal(samples[0].processes.at(-1).compiler, false);
+    assert.equal(samples[0].processes.at(-1).purposeUnknown, true);
+    assert.equal(assess(samples).state, 'needs-review');
+    assert.ok(assess(samples).review.includes('wrapper-activity-unattributed'));
   }
+});
+test('comm paths are discarded while executable names with spaces remain intact', () => {
+  const row = parseProcesses('20 1 0.0 Thu Dec 3 09:00:00 2026 /opt/synthetic/Display App')[0];
+  assert.equal(row.name, 'Display App');
+  assert.equal(JSON.stringify(row).includes('/opt/'), false);
 });
 test('cleanup does not signal a reused child process identity', async () => {
   const child = new EventEmitter(); child.pid = childId;
@@ -154,4 +163,16 @@ test('sampling timer shortens to the remaining reservation and cancellation reco
   assert.equal(report.stopped, 'cancelled');
   assert.equal(report.samples.at(-1).atMs, 100);
   assert.deepEqual(killed, [11]);
+});
+
+test('process probe requests comm and never process arguments', () => {
+  let invoked = false;
+  const raw = readProcessSnapshot((command, args) => {
+    invoked = true;
+    assert.equal(command, 'ps');
+    assert.deepEqual(args, ['-axo', 'pid=,ppid=,%cpu=,lstart=,comm=']);
+    return ps();
+  });
+  assert.equal(invoked, true);
+  assert.equal(parseProcesses(raw).length, 2);
 });
