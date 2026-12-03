@@ -10,7 +10,7 @@ test('addressed speech uses the other owner and matching public body, never the 
   const viewer = { said: () => rows, until: async predicate => { rows.push({ speaker: 'sender-body', words: 'Hello Alder' }); return predicate(viewer); } };
   const handle = publicStimuli({ seats: [target, null, null, null, null, sender], viewer, bindings: {} }, row => journal.push(row));
   assert.equal((await handle({ kind: 'address', from: 'b', to: 'a', text: 'Hello Alder', id: 'speech' })).applied, true);
-  assert.deepEqual(calls, [['say', '--to', 's_target', 'Hello Alder']]);
+  assert.deepEqual(calls, [['say', '--to', 'target-body', 'Hello Alder']]);
   assert.ok(journal.some(r => r.type === 'public-speech' && r.seen));
   sender.home = target.home;
   await assert.rejects(handle({ kind: 'address', from: 'b', to: 'a', text: 'bad' }), /other owner/);

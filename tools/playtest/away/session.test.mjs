@@ -21,3 +21,9 @@ test('dinner and talk use scene deadlines and the ordinary owner ask', () => {
 test('closed-lid preparation refuses before reading a manifest or creating output', async () => {
   await assert.rejects(prepareSession({ manifest: 'must-not-be-read', out: 'must-not-be-created', scene: 'closed-lid', controller: true }), { code: 'away-offline-unsupported' });
 });
+
+test('controlled outage is explicit and requires its candidate inbox configuration', async () => {
+  const options = { manifest: 'must-not-be-read', out: 'must-not-be-created', controller: true, controlledOutage: true };
+  await assert.rejects(prepareSession({ ...options, scene: 'closed-lid' }), /explicit candidate kept inbox/);
+  await assert.rejects(prepareSession({ ...options, scene: 'long-wake', keptInbox: true }), /closed-lid catalog scene/);
+});

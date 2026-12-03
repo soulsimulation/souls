@@ -234,11 +234,49 @@ public client and plain owner correction. The operational coordinator writes
 stays unknown. The response proves only completion of that actor turn. The
 presence lease remains held until explicit session cleanup.
 
-`closed-lid` is currently unsupported and refuses before fixture or scheduler
-access. Independent review found a race between checking active turns and
-unloading the proposed scheduler job. A safe OS adapter and restoration proof
-remain open; a refusal is never a closed-lid pass. The reviewed proposal stays
-in local scratch for a later focused repair and review.
+Physical closed-lid control remains unsupported and refuses by default before
+fixture or scheduler access. The earlier OS-job adapter was withdrawn after
+review found an active-turn race; its historical findings remain unresolved by
+any claim of physical sleep or OS scheduler recovery.
+
+A separate, default-off controlled daemon outage is authored for the same
+catalog timing. Implementation review and focused checks are required before
+use: `session.mjs --scene closed-lid --controller --kept-inbox
+--controlled-daemon-outage`. It uses the existing pinned client owner-turn
+lock, with helper hashes checked against the exact source revision. It changes
+no product code, mode, generation, installed job or raw budget accounting.
+The root operator must write `setup-complete.json` after the actual initial
+director completes, with `scene: "closed-lid"`, the actual `model`, `actor`,
+`status: "completed"`, `startedAt` and `endedAt` in Unix milliseconds. Completion
+must precede the original minute-two boundary; active owner command wrappers,
+an existing turn lock or an unresolved child record refuse the intervention.
+
+At +120 seconds the controller acquires the existing atomic turn lock once,
+before any daemon-starting public call. Busy means UNKNOWN, with no delayed
+retry. It publicly quits every daemon in the owner's five-Soul home and probes
+their exact PIDs for exit. The still-installed dispatcher cannot start daemon
+or model work while that lock is held. No owner client runs during the held
+outage; the minute-three speech comes from the other owner. The adapter checks
+exclusion and exited PIDs at that speech boundary. At the original +720-second
+boundary it verifies unchanged mode/job/raw accounting, releases its own token,
+verifies release and invokes ordinary public clients. Recovery directors may
+come only from actual installed-dispatcher bridge requests, without a supplied
+wake or controller hint. No mode or job is reconstructed.
+
+Evidence records intervention invocation, lock acquisition, each confirmed
+exit, all-dead start, verified lock release, recovery client invocation and
+verified connected response separately. The installed dispatcher can reconnect
+after release before a client response, so elapsed all-dead duration is UNKNOWN.
+Nonzero public API latency remains visible. Recovery is never shifted to manufacture exactly
+600 seconds of dead daemons; that elapsed-duration claim is UNKNOWN. Early
+release, cancellation, failure to cover the speech/appointment, or missed/late
+interventions remain UNKNOWN. A suppressed lock-helper release error cannot
+count as successful restoration, including partial removal that leaves an
+ownerless lock directory; the fixture refuses daemon-starting cleanup
+until release is verified, leaving the root operator responsible for resolution.
+This simulation is labelled **controlled
+daemon outage with dispatcher exclusion**, with physical sleep and OS scheduler
+recovery explicitly UNKNOWN. A real scene and its films remain unproved.
 
 ## Candidate kept-inbox opt-in
 

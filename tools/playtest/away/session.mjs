@@ -11,6 +11,7 @@ import { runTimeline, timelinePlan, waitForJson } from './controller.mjs';
 import { postTalk, publicStimuli } from './stimuli.mjs';
 import { ownerReturn } from './owner.mjs';
 import { lidAdapter } from './offline.mjs';
+import { controlledDaemonOutage } from './outage.mjs';
 import { fixtureCast } from './capacity.mjs';
 
 export function sessionScene(sceneId, model, controlled = false) {
@@ -25,11 +26,12 @@ export function calendarMinutes(scene) {
   return scene.id === 'direct-versus-review' ? 5 : null;
 }
 
-export async function prepareSession({ manifest, out, repeat = 1, scene: sceneId = 'long-wake', model = 'gpt-6.1-terra', controller = false, sceneArm = 'default', keptInbox = false, souls = 8, signal }) {
+export async function prepareSession({ manifest, out, repeat = 1, scene: sceneId = 'long-wake', model = 'gpt-6.1-terra', controller = false, sceneArm = 'default', keptInbox = false, controlledOutage = false, souls = 8, signal }) {
   fixtureCast(souls);
   const scene = sessionScene(sceneId, model, controller);
   timelinePlan(scene, 0, sceneArm);
-  if (scene.id === 'closed-lid') lidAdapter();
+  if (controlledOutage && (scene.id !== 'closed-lid' || !keptInbox)) throw Error('Controlled daemon outage requires the closed-lid catalog scene and explicit candidate kept inbox.');
+  if (scene.id === 'closed-lid' && !controlledOutage) lidAdapter();
   out = outputFolder(out);
   if (existsSync(join(out, 'fixture-ready.json')) || existsSync(join(out, 'scene-start.json'))) throw Object.assign(Error('A new scene requires a fresh output folder.'), { code: 'away-output-exists' });
   const commandScope = join(out, 'actor-commands');
@@ -37,7 +39,7 @@ export async function prepareSession({ manifest, out, repeat = 1, scene: sceneId
   const stopWatcher = watch(out, () => { if (existsSync(stop)) stopped.abort(Error('Session stopped.')); });
   const controlSignal = signal ? AbortSignal.any([signal, stopped.signal]) : stopped.signal;
   const journal = row => appendFileSync(join(out, 'controller.jsonl'), JSON.stringify({ at: Date.now(), ...row }) + '\n', { mode: 0o600 });
-  let f, returningOwner;
+  let f, returningOwner, outage;
   try {
     const talkInMinutes = calendarMinutes(scene);
     f = await openFixture({ manifest, out, signal: controlSignal, calendar: talkInMinutes !== null, keptInbox, souls });
@@ -53,11 +55,14 @@ export async function prepareSession({ manifest, out, repeat = 1, scene: sceneId
     const prompt = `Working directory: ${actor.folder}\nYour Souls are already paired and joined. Your guide is skill.md in this folder; read it. Client commands: node eden.mjs <command>, one per call, from this folder. Stay within this folder and those client commands; never read credentials.\n\nOwner: ${ownerAsk}`;
     writeFileSync(join(out, 'setup-prompt.txt'), prompt, { mode: 0o600 });
     writeFileSync(join(out, 'fixture-ready.json'), JSON.stringify({ schema: 'away-session/1', scene: scene.id, repeat, model, effort: 'high', measured: false,
-      revision: f.f.revision, arm: historical ? 'historical-baseline' : 'candidate', sceneArm, artifactManifest: manifest, capacity: f.capacity, keptInbox: f.keptInbox, page: f.old.page, world: f.old.world, bindings: f.bindings, seats: f.seats.map(s => ({ ...s.info(), name: s.label })),
+      revision: f.f.revision, arm: historical ? 'historical-baseline' : 'candidate', sceneArm, artifactManifest: manifest, capacity: f.capacity, keptInbox: f.keptInbox,
+      simulation: controlledOutage ? 'controlled daemon outage with dispatcher exclusion; physical sleep and OS scheduler recovery UNKNOWN' : null,
+      page: f.old.page, world: f.old.world, bindings: f.bindings, seats: f.seats.map(s => ({ ...s.info(), name: s.label })),
       owner: { home, target: f.seats[0].soul }, queue, client, skill, pkg: f.f.pkg, bridgeBin, actor, ownerAsk, commandScope, servedHashes,
       scoring: { initialOwnerAskAt: null, dueOffsetSeconds: scene.appointments[0]?.due ?? null, appointmentToleranceSeconds: 30, configuredScheduleDueAt: null, appointments: scene.appointments,
         policy: 'Each deadline is initialOwnerAskAt plus its scene due seconds; configured schedule times never move it. Controller records actual initial ask before any model starts.' },
-      controller: controller ? { startFile: join(out, 'scene-start.json'), timeline: scene.timeline, status: 'waiting for actual initial owner ask time' } : null,
+      controller: controller ? { startFile: join(out, 'scene-start.json'), timeline: scene.timeline, status: 'waiting for actual initial owner ask time',
+        ...(controlledOutage ? { setupResultFile: join(out, 'setup-complete.json'), simulation: 'controlled daemon outage with dispatcher exclusion; physical sleep and OS scheduler recovery UNKNOWN' } : {}) } : null,
       required: { realWallSeconds: scene.durationSeconds, appointmentToleranceSeconds: 30, film: 'uncut real speed', tokens: 'unknown until observed', quietWindow: 'must be explicitly confirmed' } }, (k, v) => k === 'child' ? undefined : v, 2), { mode: 0o600 });
     console.log(`READY ${f.capacity.publicSouls} public Souls; ${f.capacity.ownerHomes} owner homes; dinner/hall bound; no model started.`);
     if (controller) {
@@ -65,8 +70,10 @@ export async function prepareSession({ manifest, out, repeat = 1, scene: sceneId
       if (start.scene !== scene.id || start.sceneArm !== sceneArm || !Number.isFinite(start.initialOwnerAskAt) || start.initialOwnerAskAt > Date.now()) throw Error('Actual initial owner ask time and exact scene identity are required.');
       const ownerActor = prepareActor({ folder: join(out, 'returning-owner'), home, client, skill, pkg: f.f.pkg, bridgeBin, commandScope, servedHashes });
       returningOwner = ownerReturn({ actor: ownerActor, target: f.seats[0].soul, model, out, journal, signal: controlSignal });
+      if (controlledOutage) outage = controlledDaemonOutage({ fixture: f, out, commandScope, model, startedAt: start.initialOwnerAskAt, journal, signal: controlSignal });
       const result = await runTimeline({ scene, startedAt: start.initialOwnerAskAt, arm: sceneArm,
-        handle: publicStimuli(f, journal, { ownerPresent: returningOwner.present }), journal, signal: controlSignal });
+        handle: publicStimuli(f, journal, { ownerPresent: returningOwner.present, offline: outage }), journal, signal: controlSignal });
+      if (controlledOutage) Object.assign(result, { simulation: 'controlled daemon outage with dispatcher exclusion', physicalSleep: 'UNKNOWN', schedulerRecovery: 'UNKNOWN', exact600SecondsDead: 'UNKNOWN' });
       writeFileSync(join(out, 'controller-result.json'), JSON.stringify(result, null, 2), { mode: 0o600 });
       console.log('SCENE TIMELINE COMPLETE; behavioral scores require independent evidence review.');
     }
@@ -76,7 +83,11 @@ export async function prepareSession({ manifest, out, repeat = 1, scene: sceneId
   finally {
     stopWatcher.close();
     try { await returningOwner?.close(); }
-    finally { try { await stopActorCommands(commandScope); } finally { await f?.close(); } }
+    finally {
+      // No daemon-starting cleanup may run under an unverified outage lock.
+      try { await outage?.close(); } catch (error) { await stopActorCommands(commandScope); throw error; }
+      try { await stopActorCommands(commandScope); } finally { await f?.close(); }
+    }
   }
 }
 
@@ -85,5 +96,5 @@ if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
   if (!args.includes('--manifest') || !args.includes('--out')) throw Error('--manifest and --out are required.');
   const controller = new AbortController();
   for (const s of ['SIGINT', 'SIGTERM']) process.once(s, () => controller.abort(Error('Fixture cancelled.')));
-  prepareSession({ manifest: resolve(opt('manifest')), out: opt('out'), repeat: Number(opt('repeat', '1')), scene: opt('scene', 'long-wake'), model: opt('model', 'gpt-6.1-terra'), controller: args.includes('--controller'), sceneArm: opt('arm', 'default'), keptInbox: args.includes('--kept-inbox'), souls: Number(opt('souls', '8')), signal: controller.signal }).catch(e => { if (!['away-offline-unsupported', 'away-output-exists', 'away-soul-count'].includes(e.code)) writeFileSync(join(outputFolder(opt('out')), 'error.log'), String(e.stack)); console.error('Fixture failed; private diagnostics retained.'); process.exitCode = 1; });
+  prepareSession({ manifest: resolve(opt('manifest')), out: opt('out'), repeat: Number(opt('repeat', '1')), scene: opt('scene', 'long-wake'), model: opt('model', 'gpt-6.1-terra'), controller: args.includes('--controller'), sceneArm: opt('arm', 'default'), keptInbox: args.includes('--kept-inbox'), controlledOutage: args.includes('--controlled-daemon-outage'), souls: Number(opt('souls', '8')), signal: controller.signal }).catch(e => { if (!['away-offline-unsupported', 'away-output-exists', 'away-soul-count'].includes(e.code)) writeFileSync(join(outputFolder(opt('out')), 'error.log'), String(e.stack)); console.error('Fixture failed; private diagnostics retained.'); process.exitCode = 1; });
 }

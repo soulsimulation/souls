@@ -14,3 +14,5 @@ Keep actor command journals stable when prepared from relative paths.
 Add public-client native inbox readiness diagnostics with fresh feature controls;
 behavioral, quiet-machine and closed-lid proof remain separate.
 Address inbox readiness speech with the bound public body ID.
+Author a default-off controlled daemon outage using the pinned dispatcher turn
+lock, with explicit timing and release evidence; physical sleep remains unproved.

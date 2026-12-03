@@ -38,16 +38,17 @@ export function publicStimuli(fixture, journal, { ownerPresent, offline } = {}) 
   return async event => {
     if (event.kind === 'address') {
       if (event.from !== 'b' || event.to !== 'a' || sender.home === target.home) throw Error('Speech must use the fixture other owner and exact target.');
+      offline?.verifyPoint(event);
       const before = fixture.viewer.said().length;
-      const answer = await sender.cli('say', '--to', target.soul, event.text);
+      const answer = await sender.cli('say', '--to', target.info().body, event.text);
       const seen = answer.ok === true && await fixture.viewer.until(v => v.said().slice(before).some(row => row.speaker === sender.info().body && row.words === event.text), 15_000);
       journal({ type: 'public-speech', eventId: event.id, sender: sender.soul, target: target.soul, text: event.text, answer, seen });
       return { applied: seen, evidence: seen ? ['controller.jsonl#public-speech'] : [], reason: seen ? 'Matching public speaker and words observed.' : 'Public speech not observed.' };
     }
     if (event.kind === 'calendar-cancel') return takeDownTalk({ viewer: fixture.viewer, poster: sender, item: fixture.bindings.talk, journal });
     if (event.kind === 'owner-present' && ownerPresent) return ownerPresent(event);
-    if (event.kind === 'daemon-stop' && offline) return offline.stop();
-    if (event.kind === 'daemon-start' && offline) return offline.start();
+    if (event.kind === 'daemon-stop' && offline) return offline.stop(event);
+    if (event.kind === 'daemon-start' && offline) return offline.start(event);
     return { applied: false, reason: 'No reviewed concrete adapter for this intervention.' };
   };
 }
