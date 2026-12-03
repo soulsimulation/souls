@@ -3,7 +3,8 @@
 // touch a real scheduler or the real ~/Library.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { folderOf } from '../home/home.mjs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -40,17 +41,55 @@ function jobOf({ home, platform = process.platform, agentsDir }) {
   if (!['darwin', 'linux', 'win32'].includes(platform)) throw Object.assign(new Error('Away supports macOS, Linux systemd user timers and Windows Task Scheduler.'), { code: 'away-os' });
   return { id, platform, file: join(dir, platform === 'darwin' ? `${id}.plist` : platform === 'linux' ? `${id}.timer` : `${id}.xml`), ...(platform === 'linux' ? { service: join(dir, `${id}.service`) } : {}) };
 }
-export async function installJob({ home, platform = process.platform, exec = execFileAsync, uid = process.getuid?.(), node = process.execPath, script, agentsDir }) {
-  const job = jobOf({ home, platform, agentsDir }), args = [script, '--home', home, 'away', 'dispatch'];
+/** Why the launcher could not start the dispatcher (`away-node-missing`, `away-client-missing`), or null. */
+export const launchErrorFile = (home) => join(area(home), 'launch-error.json');
+export function launchError(home) {
+  try { return JSON.parse(readFileSync(launchErrorFile(home), 'utf8')); } catch (e) { if (e.code === 'ENOENT') return null; return { reason: 'away-launch-error-unreadable' }; }
+}
+const sh = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
+const cmd = (s) => String(s).replaceAll('%', '%%');
+/**
+ * The job runs a stable launcher in the home, never a versioned node or client path directly: after a node or client
+ * upgrade the path saved at `away on` may be gone. The launcher takes that node if it is still there, else `node` on
+ * the owner's PATH; `launch.mjs` then takes the client saved at `away on` if it is still there, else the home folder's
+ * `eden.mjs` (the served client, replaced in place by its upgrades). When neither is found it writes the reason to
+ * `away/launch-error.json`, which `away status` shows as the resting reason; a launch that resolves both clears it.
+ */
+export function writeLauncher({ home, platform = process.platform, node = process.execPath, script, path = process.env.PATH ?? '' }) {
+  mkdirSync(area(home), { recursive: true, mode: 0o700 });
+  const errorFile = launchErrorFile(home), entry = join(area(home), 'launch.mjs');
+  const clients = [...new Set([script, join(folderOf(home), 'eden.mjs')].filter(Boolean))];
+  writeFileSync(entry, `// Written by away on. Finds the current client, then runs one away dispatch.
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+const home = ${JSON.stringify(home)}, errorFile = ${JSON.stringify(errorFile)};
+const client = ${JSON.stringify(clients)}.find((f) => existsSync(f));
+if (!client) { writeFileSync(errorFile, JSON.stringify({ reason: 'away-client-missing', at: Date.now() }) + '\\n', { mode: 0o600 }); process.exit(1); }
+rmSync(errorFile, { force: true });
+process.exit(spawnSync(process.execPath, [client, '--home', home, 'away', 'dispatch'], { stdio: 'inherit' }).status ?? 1);
+`, { mode: 0o600 });
+  const missing = JSON.stringify({ reason: 'away-node-missing' });
+  if (platform === 'win32') {
+    const file = join(area(home), 'launch.cmd');
+    writeFileSync(file, `@echo off\r\nset "PATH=${cmd(path)}"\r\nset "SOULS_NODE=${cmd(node)}"\r\nif not exist "%SOULS_NODE%" set "SOULS_NODE="\r\nif not defined SOULS_NODE for %%N in (node.exe) do set "SOULS_NODE=%%~$PATH:N"\r\nif not defined SOULS_NODE (\r\n  >"${cmd(errorFile)}" echo ${missing}\r\n  exit /b 1\r\n)\r\n"%SOULS_NODE%" "${cmd(entry)}"\r\n`, { mode: 0o600 });
+    return { file, program: 'cmd.exe', args: ['/d', '/s', '/c', `""${file}""`] };
+  }
+  const file = join(area(home), 'launch.sh');
+  writeFileSync(file, `#!/bin/sh\nPATH=${sh(path)}; export PATH\nnode=${sh(node)}\n[ -x "$node" ] || node=$(command -v node) || node=\nif [ -z "$node" ]; then printf '%s\\n' ${sh(missing)} > ${sh(errorFile)}; exit 1; fi\nexec "$node" ${sh(entry)}\n`, { mode: 0o700 });
+  return { file, program: '/bin/sh', args: [file] };
+}
+export async function installJob({ home, platform = process.platform, exec = execFileAsync, uid = process.getuid?.(), node = process.execPath, script, agentsDir, env = process.env }) {
+  const job = jobOf({ home, platform, agentsDir }), launcher = writeLauncher({ home, platform, node, script, path: env?.PATH ?? '' });
+  rmSync(launchErrorFile(home), { force: true });
   mkdirSync(dirname(job.file), { recursive: true, mode: platform === 'darwin' ? 0o755 : 0o700 });
   if (platform === 'darwin') {
     const target = `gui/${uid}`;
-    writeFileSync(job.file, `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>${job.id}</string><key>ProgramArguments</key><array>${[node, ...args].map((s) => `<string>${xml(s)}</string>`).join('')}</array><key>StartInterval</key><integer>60</integer><key>RunAtLoad</key><true/></dict></plist>`, { mode: 0o600 });
+    writeFileSync(job.file, `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>${job.id}</string><key>ProgramArguments</key><array>${[launcher.program, ...launcher.args].map((s) => `<string>${xml(s)}</string>`).join('')}</array><key>StartInterval</key><integer>60</integer><key>RunAtLoad</key><true/></dict></plist>`, { mode: 0o600 });
     await command(exec, 'launchctl', ['bootout', `${target}/${job.id}`], true);
     try { await command(exec, 'launchctl', ['bootstrap', target, job.file]); }
     catch (e) { await removeJob({ home, platform, exec, uid, job }); throw e; }
   } else if (platform === 'linux') {
-    writeFileSync(job.service, `[Unit]\nDescription=Check this Souls home's away work\n[Service]\nType=oneshot\nExecStart=${[node, ...args].map(unit).join(' ')}\n`, { mode: 0o600 });
+    writeFileSync(job.service, `[Unit]\nDescription=Check this Souls home's away work\n[Service]\nType=oneshot\nExecStart=${[launcher.program, ...launcher.args].map(unit).join(' ')}\n`, { mode: 0o600 });
     writeFileSync(job.file, `[Unit]\nDescription=Check this Souls home's away work each minute\n[Timer]\nOnCalendar=*-*-* *:*:00\nPersistent=true\nUnit=${job.id}.service\n[Install]\nWantedBy=timers.target\n`, { mode: 0o600 });
     try {
       await command(exec, 'systemctl', ['--user', 'link', job.service, job.file]);
@@ -59,9 +98,9 @@ export async function installJob({ home, platform = process.platform, exec = exe
       await command(exec, 'systemctl', ['--user', 'start', `${job.id}.service`]);
     } catch (e) { await removeJob({ home, platform, exec, uid, job }); throw e; }
   } else {
-    // XML avoids the shell and preserves paths with spaces. Task Scheduler owns one task per Souls home.
-    const quoted = args.map((s) => '"' + String(s).replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1') + '"').join(' ');
-    writeFileSync(job.file, `<?xml version="1.0" encoding="UTF-8"?><Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Triggers><TimeTrigger><Repetition><Interval>PT1M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition><StartBoundary>2020-01-01T00:00:00</StartBoundary><Enabled>true</Enabled></TimeTrigger></Triggers><Principals><Principal id="Author"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals><Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><StartWhenAvailable>true</StartWhenAvailable><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit></Settings><Actions Context="Author"><Exec><Command>${xml(node)}</Command><Arguments>${xml(quoted)}</Arguments></Exec></Actions></Task>`, { mode: 0o600 });
+    // Task Scheduler owns one task per Souls home. cmd /s /c ""<launcher>"" keeps a launcher path with spaces whole.
+    const quoted = launcher.args.join(' ');
+    writeFileSync(job.file, `<?xml version="1.0" encoding="UTF-8"?><Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Triggers><TimeTrigger><Repetition><Interval>PT1M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition><StartBoundary>2020-01-01T00:00:00</StartBoundary><Enabled>true</Enabled></TimeTrigger></Triggers><Principals><Principal id="Author"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals><Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><StartWhenAvailable>true</StartWhenAvailable><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit></Settings><Actions Context="Author"><Exec><Command>${xml(launcher.program)}</Command><Arguments>${xml(quoted)}</Arguments></Exec></Actions></Task>`, { mode: 0o600 });
     try { await command(exec, 'schtasks.exe', ['/Create', '/TN', job.id, '/XML', job.file, '/F']); await command(exec, 'schtasks.exe', ['/Run', '/TN', job.id]); }
     catch (e) { await removeJob({ home, platform, exec, uid, job }); throw e; }
   }
@@ -78,6 +117,7 @@ export async function removeJob({ home, platform = process.platform, exec = exec
     await command(exec, 'schtasks.exe', ['/Delete', '/TN', job.id, '/F'], true);
   }
   rmSync(job.file, { force: true }); if (job.service) rmSync(job.service, { force: true });
+  if (home) for (const f of ['launch.sh', 'launch.cmd', 'launch.mjs', 'launch-error.json']) rmSync(join(area(home), f), { force: true });
   if (job.platform === 'linux') await command(exec, 'systemctl', ['--user', 'daemon-reload'], true);
   return { ok: true, removed: true };
 }

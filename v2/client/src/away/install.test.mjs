@@ -50,3 +50,36 @@ test('under the test runner the real LaunchAgents folder is refused', async (t) 
   const home = mkdtempSync(join(root, 'guard-')); t.after(() => rmSync(home, { recursive: true, force: true }));
   await assert.rejects(installJob({ home, platform: 'darwin', uid: 501, script: '/example/souls.mjs', exec: async () => assert.fail('no scheduler call') }), { code: 'away-test-launchagents' });
 });
+test('the job runs a stable launcher that survives a node or client upgrade, and says why when it cannot', async (t) => {
+  // POSIX launcher; the Windows .cmd launcher is adapter-only.
+  if (process.platform === 'win32') return;
+  const folder = mkdtempSync(join(root, 'upgrade-')); t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const home = join(folder, '.souls'); mkdirSync(home);
+  const { spawnSync } = await import('node:child_process');
+  const { readFileSync, writeFileSync } = await import('node:fs');
+  const { dirname } = await import('node:path');
+  const { awayStatus } = await import('./dispatcher.mjs');
+  const { writeState } = await import('./state.mjs');
+  const job = await installJob({ home, platform: 'darwin', uid: 501, agentsDir: join(home, 'LaunchAgents'), exec: async () => ({ code: 0 }),
+    node: join(folder, 'node-26.1.0', 'bin', 'node'), script: join(folder, 'client-0.1.0', 'souls.mjs'), env: { PATH: dirname(process.execPath) } });
+  const plist = readFileSync(job.file, 'utf8');
+  assert.ok(plist.includes('<string>/bin/sh</string>')); assert.equal(plist.includes('node-26.1.0'), false); assert.equal(plist.includes('client-0.1.0'), false);
+  const run = () => spawnSync('/bin/sh', [join(home, 'away', 'launch.sh')], { encoding: 'utf8' });
+  // Both saved paths are gone (upgraded): no client found yet, so the reason is recorded and status shows it.
+  assert.equal(run().status, 1);
+  writeState(home, { enabled: true, generation: 'g', failedStarts: 0, job: { id: job.id, platform: 'darwin' } });
+  const stuck = await awayStatus({ home, souls: [], jobLoaded: async () => true });
+  assert.equal(stuck.restingReason, 'away-client-missing'); assert.equal(stuck.running, false);
+  // The served client in the home folder is found with the node on the owner's PATH, and the reason is cleared.
+  writeFileSync(join(folder, 'eden.mjs'), `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(join(folder, 'ran.json'))}, JSON.stringify(process.argv.slice(2)));`);
+  assert.equal(run().status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(join(folder, 'ran.json'), 'utf8')), ['--home', home, 'away', 'dispatch']);
+  assert.equal((await awayStatus({ home, souls: [], jobLoaded: async () => true })).restingReason, null);
+  // No node at the saved path or on PATH: the launcher records it.
+  const bare = await installJob({ home, platform: 'linux', exec: async () => ({ code: 0 }), node: join(folder, 'gone', 'node'), script: join(folder, 'eden.mjs'), env: { PATH: join(folder, 'empty') } });
+  assert.ok(readFileSync(bare.service, 'utf8').includes('ExecStart="/bin/sh"'));
+  assert.equal(run().status, 1);
+  assert.equal((await awayStatus({ home, souls: [], jobLoaded: async () => true })).restingReason, 'away-node-missing');
+  await removeJob({ home, platform: 'linux', job: bare, exec: async () => ({ code: 0 }) });
+  assert.equal(existsSync(join(home, 'away', 'launch.sh')), false); assert.equal(existsSync(join(home, 'away', 'launch-error.json')), false);
+});

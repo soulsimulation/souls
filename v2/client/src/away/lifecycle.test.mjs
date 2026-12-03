@@ -169,3 +169,13 @@ test('a turn past its time limit is stopped and counts as a failed start', async
   assert.equal(readLog(f.home).at(-1).outcome, 'away-turn-time-limit');
   assert.equal(existsSync(join(f.home, 'away', 'child.json')), false);
 });
+test('a Claude turn may run only this client, never node -e', async () => {
+  const { harnessArgs, soulsCommand } = await import('./runner.mjs');
+  const script = '/example/souls home/souls.mjs', args = harnessArgs('claude', 'prompt', script);
+  const rules = args.filter((_, i) => args[i - 1] === '--allowedTools');
+  assert.deepEqual(rules, [`Bash(${soulsCommand(script)}:*)`]);
+  // A Bash rule `Bash(<prefix>:*)` allows a command that starts with its prefix.
+  const allowed = (command) => rules.some((r) => command.startsWith(r.slice(5, -3)));
+  assert.equal(allowed(`${soulsCommand(script)} look --soul s_a`), true);
+  for (const command of ['node -e "process.exit(0)"', 'node /tmp/other.mjs', 'node --eval 1']) assert.equal(allowed(command), false, command);
+});

@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { call, request } from '../daemon/client.mjs';
 import { runtimeOf, soulsWithTokens } from '../home/home.mjs';
-import { jobLoaded } from './install.mjs';
+import { jobLoaded, launchError } from './install.mjs';
 import { lock, readState, writeState, withControl } from './state.mjs';
 import { ownerBudget } from './budget.mjs';
 import { droppedLogRows, logWake, plainRow, readLog } from './log.mjs';
@@ -45,10 +45,11 @@ export async function awayStatus(options) {
   // `enabled` is the saved switch; `job.loaded` is what the OS scheduler holds now (null: it could not say).
   const loaded = state.job ? await (o.jobLoaded ?? jobLoaded)({ ...o, job: state.job }) : false;
   const job = { platform: state.job?.platform ?? null, loaded };
-  const missing = state.enabled && loaded === false;
-  return { ok: true, enabled: state.enabled, running: state.enabled && loaded === true, job,
-    ...(missing ? { code: 'away-job-not-loaded', say: 'Away is switched on, but its background job is not loaded, so no away turn can start. Run away on again.' } : {}),
-    restingReason: state.restingReason ?? ownerBudget(state, o.now()).restingReason, failedStarts: state.failedStarts ?? 0,
+  const missing = state.enabled && loaded === false, launch = state.enabled ? launchError(o.home) : null;
+  return { ok: true, enabled: state.enabled, running: state.enabled && loaded === true && !launch, job,
+    ...(missing ? { code: 'away-job-not-loaded', say: 'Away is switched on, but its background job is not loaded, so no away turn can start. Run away on again.' }
+      : launch ? { code: launch.reason, say: 'Away is switched on, but its job could not find node or the Souls client (moved or upgraded), so no away turn can start. Run away on again.' } : {}),
+    restingReason: launch?.reason ?? state.restingReason ?? ownerBudget(state, o.now()).restingReason, failedStarts: state.failedStarts ?? 0,
     budget: ownerBudget(state, o.now()), souls, recent, lines: recent.map(plainRow), discardedLogRows: droppedLogRows(o.home),
     note: 'This computer must stay awake. A closed or sleeping computer cannot run its Souls. The local log keeps the newest 1000 rows.' };
 }
