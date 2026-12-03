@@ -963,3 +963,194 @@ fn held_geometry_survives_checkpoint_restore_and_a_world_fork() {
     drop(checkpoints);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn held_geometry_undo_restores_existing_bytes_and_refuses_an_unset_inverse() {
+    use replica::apply::Replica;
+    use replica::edit::{Edit, Op, Ref, World};
+    use replica::ids::Minter;
+    use replica::world_model::Kind;
+    use sim::edit::undo::History;
+
+    for existing in [false, true] {
+        let tree = fixture(Quat::IDENTITY, Quat::IDENTITY, existing, true);
+        let original = tree
+            .node(tree.handle(id(3)).unwrap())
+            .unwrap()
+            .fields()
+            .get(&F_HELD_BOX)
+            .cloned();
+        let mut live = Replica::restored(header(), tree, 1);
+        let world = World {
+            creator: id(99),
+            kinds: BTreeMap::from([(
+                name("test:load").as_str().to_owned(),
+                Kind {
+                    owner: "thing".into(),
+                    children: ["thing".into()].into(),
+                    slots: BTreeMap::new(),
+                    hands: None,
+                    fields: BTreeMap::new(),
+                },
+            )]),
+        };
+        let actor = Actor::Creator(world.creator);
+        let replacement = row(&[0, 0, 0, 800, 0, 0, 0, 200, 0, 0, 0, 400]);
+        let checked = replica::edit::check(
+            Edit {
+                claim: None,
+                intent: id(98),
+                actor,
+                planned: live.version(),
+                ops: vec![Op::Set {
+                    node: Ref::Node(id(3)),
+                    field: F_HELD_BOX,
+                    to: replacement.clone(),
+                }],
+            },
+            &live,
+            &world,
+        )
+        .unwrap();
+        let planned = sim::edit::plan(checked, &live, None).unwrap();
+        let mut history = History::with_limit(1_000_000);
+        history
+            .edit(
+                &mut live,
+                &mut Minter::new(Scope([0x56; 16])),
+                &planned,
+                &[],
+                1,
+                None,
+            )
+            .unwrap();
+        let changed = live.tree().to_state();
+        let version = live.version();
+        let depth = history.depth();
+        let result = history.undo(&mut live, &world, actor, 2, &mut |_, _| Ok(()));
+        if existing {
+            result.unwrap();
+            assert_eq!(
+                live.tree()
+                    .node(live.tree().handle(id(3)).unwrap())
+                    .unwrap()
+                    .fields()
+                    .get(&F_HELD_BOX),
+                original.as_ref()
+            );
+            history
+                .redo(&mut live, &world, actor, 3, &mut |_, _| Ok(()))
+                .unwrap();
+            assert_eq!(
+                live.tree()
+                    .node(live.tree().handle(id(3)).unwrap())
+                    .unwrap()
+                    .fields()
+                    .get(&F_HELD_BOX),
+                Some(&replacement)
+            );
+        } else {
+            assert_eq!(result.err().unwrap().name, "undo.no-inverse");
+            assert_eq!(live.tree().to_state(), changed);
+            assert_eq!(live.version(), version);
+            assert_eq!(history.depth(), depth);
+        }
+    }
+}
+
+#[test]
+fn held_geometry_survives_an_actual_recovered_refresh_job() {
+    use replica::world_model::{parse_kinds, parse_world};
+    use sim::refresh::{Job, Writer};
+    let old = r#"{1: "test:load", 2: "thing", 3: {1: {1: "worn", 2: "bool", 3: 0, 4: "public"}}}"#;
+    let new = r#"{1: "test:load", 2: "thing", 3: {2: {1: "fresh", 2: "bool", 3: 1, 4: "public"}}}"#;
+    let plan = sim::refresh::plan(old, new).unwrap();
+    let kinds = parse_kinds(&format!(
+        "{{1: \"test:ground\", 2: \"place\", 11: [\"thing\"]}}\n{old}"
+    ))
+    .unwrap();
+    let world = parse_world(
+        &kinds,
+        r#"{1: [], 2: {}, 3: [
+        {1: 1, 2: "test:ground"},
+        {1: 2, 2: "test:load", 3: 1, 6: {1: 0, 152: [0,0,0,1000,0,0,0,300,0,0,0,500]}}
+    ], 4: []}"#,
+    )
+    .unwrap();
+    let (mut tree, mut rules) = Tree::load(&world).unwrap();
+    rules.kinds.extend(plan.kinds.admits());
+    let root = tree.root();
+    let root_id = tree.node(root).unwrap().id();
+    let load = tree.children(root).unwrap()[0];
+    let load_id = tree.node(load).unwrap().id();
+    let before = tree
+        .node(load)
+        .unwrap()
+        .fields()
+        .get(&F_HELD_BOX)
+        .unwrap()
+        .clone();
+    let h = Header::read(
+        &encode(&Value::Map(BTreeMap::from([
+            (
+                1,
+                Value::Bytes(Hash::of(Purpose::Fixture, b"held-box-refresh/1").to_bytes()),
+            ),
+            (2, Value::Bytes(schema_hash().to_bytes())),
+            (3, Value::Bytes(root_id.scope().0.to_vec())),
+            (4, root_id.to_value()),
+            (5, Value::Uint(0)),
+            (
+                6,
+                Value::Array(
+                    [&plan.from, &plan.to, &plan.job]
+                        .into_iter()
+                        .map(|n| Value::Text(n.clone()))
+                        .collect(),
+                ),
+            ),
+            (7, Value::Array(vec![])),
+        ])))
+        .unwrap(),
+    )
+    .unwrap();
+    let mut next = tree.next();
+    let mut parts = Vec::new();
+    Job::start(
+        &mut Writer {
+            tree: &mut tree,
+            header: &h,
+            rules: &rules,
+            next: &mut next,
+            at: 0,
+            parts: &mut parts,
+        },
+        &plan,
+        Id::new(root_id.scope(), 100).unwrap(),
+        root_id,
+        Actor::World,
+    )
+    .unwrap();
+    let mut recovered = Job::recover(&tree);
+    assert_eq!(recovered.len(), 1);
+    let result = recovered[0]
+        .slice(
+            &mut Writer {
+                tree: &mut tree,
+                header: &h,
+                rules: &rules,
+                next: &mut next,
+                at: 1,
+                parts: &mut parts,
+            },
+            1,
+        )
+        .unwrap();
+    assert_eq!(result.refreshed, 1);
+    assert!(result.done);
+    let node = tree.node(tree.handle(load_id).unwrap()).unwrap();
+    assert_eq!(node.kind(), &plan.to);
+    assert_eq!(node.fields().get(&F_HELD_BOX), Some(&before));
+    assert!(!node.fields().contains_key(&1));
+    assert_eq!(node.fields().get(&2), Some(&Value::Uint(1)));
+}
