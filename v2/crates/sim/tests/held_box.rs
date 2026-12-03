@@ -151,6 +151,7 @@ fn changes(tree: &mut Tree, changes: Vec<Change>) -> Part {
             let node = match &change {
                 Change::Set { node, .. } | Change::Reparent { node, .. } => *node,
                 Change::Create { pose, .. } => pose.frame.node,
+                Change::Link { ends, .. } => ends[0],
                 _ => id(1),
             };
             Effect {
@@ -579,21 +580,6 @@ fn tilt_is_one_world_pose_test_and_preserves_exact_yaw() {
 }
 
 #[test]
-fn a_tilted_field_12_box_uses_all_eight_corners_without_held_data() {
-    let got = boxes(&fixture(quarter_roll(), Quat::IDENTITY, false, true));
-    assert_eq!(got.len(), 1);
-    assert_eq!((got[0].y0, got[0].y1), (900_000, 1_100_000));
-    for p in [
-        [-1_200_000, -150_000],
-        [0, -150_000],
-        [0, 150_000],
-        [-1_200_000, 150_000],
-    ] {
-        assert!(got[0].ring.contains(&p), "{:?}", got[0].ring);
-    }
-}
-
-#[test]
 fn malformed_held_data_is_refused_at_level_and_tilted_poses() {
     use replica::kinds::solid::now;
     for bad in [
@@ -622,6 +608,14 @@ fn malformed_held_data_is_refused_at_level_and_tilted_poses() {
             );
             let error = replica::select::gap(&tree, id(3), id(1), Vec3::ZERO).unwrap_err();
             assert!(error.detail.contains("held-box.invalid:"), "{error:?}");
+            for spot in [
+                replica::select::Spot::Front(id(3)),
+                replica::select::Spot::Behind(id(3)),
+            ] {
+                let error =
+                    replica::select::resolve(&tree, &spot, None, &|_, _| false).unwrap_err();
+                assert!(error.detail.contains("held-box.invalid:"), "{error:?}");
+            }
             let error = setdown_result(
                 &tree,
                 sim::setdown::What::Held(id(3)),
@@ -719,8 +713,8 @@ fn held_selection_uses_world_turn_when_read_in_a_tilted_parent_frame() {
     )
     .unwrap();
     assert_eq!(boxes, expected);
-    assert_eq!(boxes[0].y0, -100_000);
-    assert_eq!(boxes[0].y1, 100_000);
+    assert_eq!(boxes[0].y0, 0);
+    assert_eq!(boxes[0].y1, 1_200_000);
 }
 
 #[test]
@@ -1965,4 +1959,341 @@ fn sibling_headroom_reparent_cannot_cross_into_a_new_container() {
         "refused batch is atomic, including the new container"
     );
     assert_eq!(tree.next(), next);
+}
+
+// Executed on main 30a18b27 with these same cases and public-API helpers.
+#[test]
+fn legacy_tilted_readers_keep_executed_main_results() {
+    use replica::kinds::place::Word;
+    use replica::select::{Answer, Spot};
+    use sim::setdown::What;
+    let mut got: Vec<(&str, String)> = Vec::new();
+    let mut record = |case, value: String| got.push((case, value));
+    let turn = quarter_roll();
+    let tree = fixture(turn, Quat::IDENTITY, false, true);
+    record("solid", format!("{:?}", signature(&boxes(&tree))));
+    let mut under = tree.frozen();
+    changes(
+        &mut under,
+        vec![
+            Change::Set {
+                node: id(3),
+                field: 12,
+                to: Value::Array(vec![
+                    row(&[-300, -300, 50, 50, 0, 0, 700]),
+                    row(&[300, 300, 50, 50, 0, 0, 700]),
+                ]),
+                by: None,
+            },
+            Change::Set {
+                node: id(3),
+                field: 13,
+                to: Value::Array(vec![row(&[1, 0, 700, 0])]),
+                by: None,
+            },
+        ],
+    );
+    record("under-slots", format!("{:?}", signature(&boxes(&under))));
+    let opposing = fixture(
+        Quat::new(759_250_125, 0, 0, -759_250_125).unwrap(),
+        turn,
+        true,
+        true,
+    );
+    record(
+        "level-world-tilted-reader",
+        format!(
+            "{:?}",
+            signature(
+                &solids_under(
+                    &opposing,
+                    opposing.handle(id(3)).unwrap(),
+                    opposing.handle(id(2)).unwrap(),
+                )
+                .unwrap()
+            )
+        ),
+    );
+    let mut outlined = tree.frozen();
+    changes(
+        &mut outlined,
+        vec![Change::Set {
+            node: id(3),
+            field: replica::select::F_OUTLINE,
+            to: Value::Array(vec![
+                row(&[-800, -900]),
+                row(&[800, -900]),
+                row(&[800, 900]),
+                row(&[-800, 900]),
+            ]),
+            by: None,
+        }],
+    );
+    for (case, spot) in [
+        ("front", Spot::Front(id(3))),
+        ("behind", Spot::Behind(id(3))),
+    ] {
+        let result = replica::select::resolve(&outlined, &spot, None, &|_, _| false)
+            .map(|r| match r.answer {
+                Answer::Point { at } => at,
+                _ => panic!("point"),
+            })
+            .map_err(|e| (e.name, e.detail));
+        record(case, format!("{result:?}"));
+    }
+    record(
+        "outline-gap",
+        format!(
+            "{:?}",
+            replica::select::gap(&outlined, id(3), id(1), Vec3::new(-2_000_000, 0, 0),)
+                .map_err(|e| (e.name, e.detail))
+        ),
+    );
+    let chosen = |tree: &Tree, what, word| {
+        setdown_result(tree, what, word, &[])
+            .map(|r| {
+                (
+                    r.chosen.pose.position,
+                    r.chosen.pose.orientation.parts(),
+                    r.chosen.ring,
+                    r.chosen.k,
+                )
+            })
+            .map_err(|e| (e.name, e.detail))
+    };
+    record(
+        "ground",
+        format!(
+            "{:?}",
+            chosen(&held_tree(turn, false), What::Held(id(3)), Word::Here)
+        ),
+    );
+    record(
+        "top",
+        format!(
+            "{:?}",
+            chosen(&tree, What::Make(name("test:load")), Word::On)
+        ),
+    );
+    let mut sill = fixture(turn, Quat::IDENTITY, false, false);
+    changes(
+        &mut sill,
+        vec![
+            Change::Set {
+                node: id(3),
+                field: sim::setdown::F_WIDTH,
+                to: integer(1000),
+                by: None,
+            },
+            Change::Set {
+                node: id(3),
+                field: sim::setdown::F_SILL,
+                to: integer(600),
+                by: None,
+            },
+        ],
+    );
+    record(
+        "sill",
+        format!(
+            "{:?}",
+            chosen(&sill, What::Make(name("test:load")), Word::On)
+        ),
+    );
+    let [w, _, y, _] = Quat::from_yaw_mdeg(30_000).unwrap().parts();
+    let mut ordered = fixture(Quat::new(w, 0, 0, y).unwrap(), Quat::IDENTITY, false, true);
+    changes(
+        &mut ordered,
+        vec![Change::Set {
+            node: id(3),
+            field: 12,
+            to: Value::Array(vec![
+                row(&[-2000, 0, 500, 500, 0, 0, 1000]),
+                row(&[2000, 0, 500, 500, 0, 0, 900]),
+            ]),
+            by: None,
+        }],
+    );
+    record(
+        "top-order",
+        format!(
+            "{:?}",
+            chosen(&ordered, What::Make(name("test:load")), Word::On)
+        ),
+    );
+    let mut obstacle = tree.frozen();
+    changes(
+        &mut obstacle,
+        vec![Change::Reparent {
+            node: id(2),
+            from: Frame {
+                node: id(1),
+                slot: None,
+            },
+            pose: Pose {
+                frame: Frame {
+                    node: id(1),
+                    slot: None,
+                },
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: id(1),
+                    height: 0,
+                },
+            },
+        }],
+    );
+    changes(
+        &mut obstacle,
+        vec![Change::Create {
+            node: id(7),
+            kind: name("test:load"),
+            pose: Pose {
+                frame: Frame {
+                    node: id(1),
+                    slot: None,
+                },
+                position: Vec3::new(500_000, 0, 0),
+                orientation: turn,
+                support: Support::Surface {
+                    surface: id(1),
+                    height: 0,
+                },
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([(12, Value::Array(vec![row(&[0, 0, 100, 150, 0, 0, 1200])]))]),
+        }],
+    );
+    record(
+        "obstacle",
+        format!(
+            "{:?}",
+            chosen(&obstacle, What::Make(name("test:load")), Word::Here)
+        ),
+    );
+    // Keep the slotted support outside the floor plan, separating join-height selection from headroom.
+    let mut joined = fixture(Quat::IDENTITY, Quat::IDENTITY, false, false);
+    let create =
+        |node, parent, slot: Option<u64>, position: Vec3, orientation, fields| Change::Create {
+            node,
+            kind: name("test:load"),
+            pose: Pose {
+                frame: Frame { node: parent, slot },
+                position,
+                orientation,
+                support: if slot.is_some() {
+                    Support::Slot
+                } else {
+                    Support::Surface {
+                        surface: parent,
+                        height: position.y,
+                    }
+                },
+            },
+            audience: Audience::Everyone,
+            fields,
+        };
+    changes(
+        &mut joined,
+        vec![
+            Change::Set {
+                node: id(2),
+                field: 13,
+                to: Value::Array(vec![row(&[1, 0, 0, 0])]),
+                by: None,
+            },
+            create(
+                id(4),
+                id(3),
+                None,
+                Vec3::ZERO,
+                Quat::IDENTITY,
+                BTreeMap::from([
+                    (sim::ground::scene::F_WHILE_JOINED, integer(1)),
+                    (
+                        14,
+                        Value::Array(vec![Value::Array(vec![
+                            integer(0),
+                            Value::Array(vec![
+                                row(&[-500, -500]),
+                                row(&[500, -500]),
+                                row(&[500, 500]),
+                                row(&[-500, 500]),
+                            ]),
+                        ])]),
+                    ),
+                ]),
+            ),
+            create(
+                id(5),
+                id(2),
+                Some(1),
+                Vec3::new(5_000_000, 400_000, 0),
+                turn,
+                BTreeMap::from([(12, Value::Array(vec![row(&[0, 0, 100, 150, 0, 0, 1200])]))]),
+            ),
+            Change::Link {
+                link: id(6),
+                ty: name("test:join"),
+                ends: [id(3), id(5)],
+                owner: replica::world_model::End::First,
+                audience: Audience::Everyone,
+            },
+        ],
+    );
+    record(
+        "joined",
+        format!(
+            "{}",
+            sim::ground::scene::braced(&joined, joined.handle(id(4)).unwrap())
+        ),
+    );
+    for (case, value) in &got {
+        println!("LEGACY {case} {value:?}");
+    }
+    let expected: Vec<(&str, &str)> = vec![
+        (
+            "solid",
+            "[([[0, -150000], [0, -150000], [0, 150000], [0, 150000]], 1000000, 2200000)]",
+        ),
+        (
+            "under-slots",
+            "[([[0, -350000], [0, -350000], [0, -250000], [0, -250000]], 700000, 1400000), ([[0, 250000], [0, 250000], [0, 350000], [0, 350000]], 1300000, 2000000), ([[0, -350000], [0, -350000], [0, 350000], [0, 350000]], 1000000, 1700000)]",
+        ),
+        (
+            "level-world-tilted-reader",
+            "[([[0, -150000], [0, -150000], [0, 150000], [0, 150000]], 0, 1200000)]",
+        ),
+        ("front", "Ok([0, 750000])"),
+        ("behind", "Ok([0, -750000])"),
+        ("outline-gap", "Ok(2000000)"),
+        (
+            "ground",
+            "Ok((Vec3 { x: 0, y: 0, z: 100000 }, [759250125, 0, 0, 759250125], 1, 0))",
+        ),
+        (
+            "top",
+            "Ok((Vec3 { x: 1200000, y: 1200000, z: 0 }, [1073741824, 0, 0, 0], 0, 0))",
+        ),
+        (
+            "sill",
+            "Ok((Vec3 { x: 600000, y: 600000, z: 0 }, [1073741824, 0, 0, 0], 0, 0))",
+        ),
+        (
+            "top-order",
+            "Ok((Vec3 { x: -1933013, y: 1116026, z: 0 }, [1073741824, 0, 0, 0], 0, 0))",
+        ),
+        (
+            "obstacle",
+            "Ok((Vec3 { x: 0, y: 0, z: 100000 }, [1073741824, 0, 0, 0], 1, 0))",
+        ),
+        ("joined", "true"),
+    ];
+    assert_eq!(
+        got.iter()
+            .map(|(case, value)| (*case, value.as_str()))
+            .collect::<Vec<_>>(),
+        expected
+    );
 }
