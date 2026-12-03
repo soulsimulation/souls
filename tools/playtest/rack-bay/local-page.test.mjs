@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,existsSync,rmSync} from 'node:fs';
+import {mkdtempSync,existsSync,rmSync,mkdirSync} from 'node:fs';
 import {join,dirname,resolve} from 'node:path';
 import {realpathSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {REPO_ROOT} from '../../lib/paths.mjs';
 test('every page launch pins web and native artifacts and cleans its local alias',async()=>{
   const {startLocalPage}=await import('./local-page.mjs');
+  mkdirSync(join(REPO_ROOT,'.local'),{recursive:true});
   const dir=mkdtempSync(join(REPO_ROOT,'.local/page-options-'));
   let called,stopped=false;
   const pin={checkout:dir,check(){}};

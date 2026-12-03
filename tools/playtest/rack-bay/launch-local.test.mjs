@@ -6,6 +6,7 @@ import {execFileSync} from 'node:child_process';
 import {REPO_ROOT} from '../../lib/paths.mjs';
 test('short world alias stays ignored and removes only its owned link', async () => {
   const {localWorldAlias} = await import('./launch-local.mjs');
+  mkdirSync(join(REPO_ROOT,'.local'),{recursive:true});
   const base=mkdtempSync(join(REPO_ROOT,'.local/alias-test-'));
   const data=join(base,'data');mkdirSync(data);
   const common=execFileSync('git',['rev-parse','--git-common-dir'],{cwd:REPO_ROOT,encoding:'utf8'}).trim();
