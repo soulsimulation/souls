@@ -2064,6 +2064,33 @@ mod leave_tests {
                         && act.body == answer.body
                         && act.target == Some(child)));
                 }
+                // Accepted leaves themselves resume the existing final transition after recovery;
+                // the already-terminal set-down is never replayed and no third command is supplied.
+                e.tick(&tree, &mut c, &mut slots, &town, end + 1_000_000);
+                let (retry, _) = e.assembled();
+                assert_eq!(retry.len(), 1);
+                assert_eq!(retry[0].answer_intent(), Some(answers[0].intent));
+                e.out.extend(retry[0].effects.clone());
+                flush(&mut e, &mut tree);
+                e.part_written(&retry[0], true, end + 1_000_000, &tree);
+                let reruns = e.reruns();
+                assert_eq!(reruns.len(), 2, "each original accepted leave resumes once");
+                for act in reruns {
+                    e.act(&tree, &mut c, &mut slots, &town, &act, end + 1_000_001)
+                        .unwrap();
+                    flush(&mut e, &mut tree);
+                    assert!(!e.member_leave_pending(&tree, act.id));
+                }
+                assert!(pending_member_leave_answers(&tree).unwrap().is_empty());
+                assert!(e.activities.members(child).is_none_or(|m| m.is_empty()));
+                assert_eq!(
+                    tree.node(tree.handle(load).unwrap()).unwrap().parent(),
+                    Some(ground)
+                );
+                assert!(
+                    e.reruns().is_empty(),
+                    "completion does not duplicate either leave"
+                );
                 return;
             }
             if matches!(case, LeaveCase::LandingRestart) {
