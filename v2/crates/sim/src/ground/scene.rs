@@ -982,23 +982,24 @@ fn joined_at(tree: &Tree, floor: Handle) -> bool {
         if replica::kinds::solid::validate(o.fields()).is_err() {
             return false;
         }
-        if o.fields().contains_key(&F_HELD_BOX) {
+        let world_turn = if o.fields().contains_key(&F_HELD_BOX) {
             let Ok(world) = xform_to(tree, oh, tree.root()) else {
                 return false;
             };
-            if replica::kinds::solid::uses_held(o.fields(), world.rot).unwrap_or(true) {
-                let Ok(floor_world) =
-                    xform_to(tree, th, tree.root()).and_then(|x| x.point(Vec3::new(0, y, 0)))
-                else {
-                    return false;
-                };
-                return replica::kinds::solid::now(o.fields(), world.pos, world.rot).is_ok_and(
-                    |boxes| {
-                        boxes
-                            .iter()
-                            .any(|b| b.y0 <= floor_world.y && floor_world.y <= b.y1)
-                    },
-                );
+            world.rot
+        } else {
+            Quat::IDENTITY
+        };
+        // Select held data in the actual world pose; compare both heights in the common parent's frame.
+        if replica::kinds::solid::uses_held(o.fields(), world_turn).unwrap_or(true)
+            || replica::kinds::solid::tilted(at.rot).unwrap_or(true)
+        {
+            let Ok(boxes) = replica::kinds::solid::in_frame(o.fields(), at.pos, at.rot, world_turn)
+            else {
+                return false;
+            };
+            if !boxes.is_empty() {
+                return boxes.iter().any(|b| b.y0 <= level.y && level.y <= b.y1);
             }
         }
         // Half the part's own height, from its walk boxes ([cx, cz, hx, hz, yaw, y0, y1, ...] mm).

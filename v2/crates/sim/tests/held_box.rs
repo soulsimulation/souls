@@ -2073,8 +2073,8 @@ fn sibling_headroom_reparent_cannot_cross_into_a_new_container() {
 }
 
 // Main observations are preserved at a7033dcfe. The approved projection changes the three box observations
-// and ordinary tilted shape gap, ground placement, obstacle feet and supporting faces.
-// Front/Behind, the no-box sill and joined support remain historical pins, not general acceptance.
+// and ordinary tilted shape gap, ground placement, obstacle feet, supporting faces and joined height.
+// Front/Behind and the no-box sill remain historical pins, not general acceptance.
 #[test]
 fn approved_projection_updates_boxes_shape_gap_and_ground_placement() {
     use replica::kinds::place::Word;
@@ -2401,7 +2401,7 @@ fn approved_projection_updates_boxes_shape_gap_and_ground_placement() {
             "obstacle",
             "Ok((Vec3 { x: 0, y: 0, z: 200000 }, [1073741824, 0, 0, 0], 2, 0))",
         ),
-        ("joined", "true"),
+        ("joined", "false"),
     ];
     assert_eq!(
         got.iter()
@@ -2970,12 +2970,21 @@ fn ordinary_top_keeps_absent_and_empty_sill_fallback_but_validates_held_data() {
     }
 }
 
-fn joined_height_tree(parent_turn: Quat, part_turn: Quat, height: i64, held: bool) -> Tree {
+fn joined_height_tree(
+    parent_turn: Quat,
+    part_turn: Quat,
+    height: i64,
+    held: bool,
+    boxed: bool,
+) -> Tree {
     let mut tree = fixture(Quat::IDENTITY, parent_turn, false, false);
     let mut fields = BTreeMap::from([(
         F_SOLIDS,
         Value::Array(vec![row(&[0, 0, 100, 150, 0, 0, 1200])]),
     )]);
+    if !boxed {
+        fields.remove(&F_SOLIDS);
+    }
     if held {
         fields.insert(
             F_HELD_BOX,
@@ -3047,7 +3056,7 @@ fn joined_ordinary_tilted_height_uses_the_parent_frame_band() {
         (quarter_roll(), 0, true),
         (quarter_roll(), 400, false),
     ] {
-        let tree = joined_height_tree(Quat::IDENTITY, turn, height, false);
+        let tree = joined_height_tree(Quat::IDENTITY, turn, height, false, true);
         let n = tree.node(tree.handle(id(5)).unwrap()).unwrap();
         let boxes = replica::kinds::solid::in_frame(
             n.fields(),
@@ -3078,7 +3087,7 @@ fn joined_height_projects_in_the_common_parent_but_selects_held_in_world() {
         (Quat::IDENTITY, 400, true, false),
         (inverse, 400, false, false),
     ] {
-        let tree = joined_height_tree(quarter_roll(), local, height, true);
+        let tree = joined_height_tree(quarter_roll(), local, height, true, true);
         let part = tree.handle(id(5)).unwrap();
         let world = sim::ground::scene::xform_to(&tree, part, tree.root()).unwrap();
         let parent =
@@ -3096,5 +3105,45 @@ fn joined_height_projects_in_the_common_parent_but_selects_held_in_world() {
             expected,
             "join height belongs to the common parent, not world y: local={local:?} height={height}"
         );
+    }
+}
+
+#[test]
+fn joined_empty_ordinary_boxes_keep_exact_origin_and_malformed_held_boxes_fail_closed() {
+    for turn in [Quat::IDENTITY, quarter_roll()] {
+        for height in [0, 1] {
+            for empty in [false, true] {
+                let mut tree = joined_height_tree(Quat::IDENTITY, turn, height, false, false);
+                if empty {
+                    changes(
+                        &mut tree,
+                        vec![Change::Set {
+                            node: id(5),
+                            field: F_SOLIDS,
+                            to: Value::Array(vec![]),
+                            by: None,
+                        }],
+                    );
+                }
+                assert_eq!(
+                    sim::ground::scene::braced(&tree, tree.handle(id(4)).unwrap()),
+                    height == 0,
+                    "no-box exact-origin rule: turn={turn:?} height={height} empty={empty}"
+                );
+                changes(
+                    &mut tree,
+                    vec![Change::Set {
+                        node: id(5),
+                        field: F_HELD_BOX,
+                        to: Value::Array(vec![]),
+                        by: None,
+                    }],
+                );
+                assert!(
+                    !sim::ground::scene::braced(&tree, tree.handle(id(4)).unwrap()),
+                    "malformed152 does not fall through to exact-origin rule"
+                );
+            }
+        }
     }
 }
