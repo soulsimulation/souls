@@ -1083,6 +1083,11 @@ impl Controller {
         Ok(())
     }
 
+    /// Conditionally ends an exact owned world track; false means ownership is no longer current.
+    pub fn cancel_owned_track(&mut self, _body: Id, _expected: &Track) -> R<bool> {
+        Ok(false)
+    }
+
     /// The world glides `body` by its own rule, with no driver ([`Glide`]): from where it is now, which the glide keeps
     /// as its beginning; its velocity input goes to still. A glide under way is replaced, the new one beginning where
     /// the body is. `crossing-under-way` while it is carried along a track.
@@ -2394,6 +2399,187 @@ mod class_tests {
         }
         assert_eq!(back.last().unwrap().1, Vec3::ZERO);
         assert!(!c.carried(id));
+    }
+
+    fn owned_track(id: Id) -> Track {
+        Track {
+            link: None,
+            line: vec![GLIDE_TO],
+            speed: 100_000,
+            to: id,
+            arrive: None,
+            hold: false,
+        }
+    }
+
+    fn track_state(
+        c: &Controller,
+        id: Id,
+    ) -> (
+        Moved,
+        Input,
+        Option<Track>,
+        Option<(Glide, Vec3)>,
+        i64,
+        u32,
+        bool,
+    ) {
+        let s = c.get(id).unwrap();
+        (
+            s.moved,
+            s.input.clone(),
+            s.track.clone(),
+            s.glide,
+            s.track_len,
+            s.landing,
+            s.touched,
+        )
+    }
+
+    #[test]
+    fn owned_track_cancellation_keeps_pose_support_and_new_input_for_the_first_walk_tick() {
+        let (id, mut c, floors) = gliding();
+        let expected = owned_track(id);
+        c.carry_on(id, expected.clone()).unwrap();
+        assert!(c.step(&floors, 50_000, 50_000).refused.is_empty());
+        let before = *c.body(id).unwrap();
+        assert!(before.pose.position.z > 0);
+        let driver = c
+            .claim(
+                id,
+                &SkillShape {
+                    name: Name::new("souls:walk").unwrap(),
+                    claims: vec![Want::All(Class::Locomotion)],
+                    blocks: vec![],
+                    cancelled_by: vec![],
+                },
+            )
+            .unwrap();
+        c.set(
+            id,
+            driver,
+            Part::Velocity(Vec3::new(1000, 0, 0), Mode::Surface),
+        )
+        .unwrap();
+        let input = c.input(id).unwrap().clone();
+        assert!(c.cancel_owned_track(id, &expected).unwrap());
+        assert_eq!(
+            *c.body(id).unwrap(),
+            before,
+            "cancellation moves nothing and preserves physical support"
+        );
+        assert_eq!(
+            *c.input(id).unwrap(),
+            input,
+            "new ordinary input stays intact"
+        );
+        assert!(!c.carried(id));
+        assert!(c.step(&floors, 50_000, 100_000).refused.is_empty());
+        let after = c.body(id).unwrap();
+        assert!(
+            after.pose.position.x > before.pose.position.x,
+            "the first ordinary tick moves independently"
+        );
+        assert_eq!(
+            after.pose.position.z, before.pose.position.z,
+            "the old track does not advance"
+        );
+        assert_eq!(after.pose.support, before.pose.support);
+        assert!(
+            !c.cancel_owned_track(id, &expected).unwrap(),
+            "completion is idempotent"
+        );
+    }
+
+    #[test]
+    fn owned_track_cancellation_never_cancels_a_replacement_or_glide() {
+        let (id, mut c, _) = gliding();
+        let expected = owned_track(id);
+        for replacement in [
+            Track {
+                speed: expected.speed + 1,
+                ..expected.clone()
+            },
+            Track {
+                line: vec![Vec3::ZERO],
+                ..expected.clone()
+            },
+            Track {
+                to: Id::new(Scope([0x66; 16]), 2).unwrap(),
+                ..expected.clone()
+            },
+        ] {
+            c.carry_on(id, replacement).unwrap();
+            let before = track_state(&c, id);
+            assert!(!c.cancel_owned_track(id, &expected).unwrap());
+            assert_eq!(track_state(&c, id), before);
+        }
+        let (id, mut c, _) = gliding();
+        assert!(!c.cancel_owned_track(id, &expected).unwrap());
+        c.glide(
+            id,
+            Glide {
+                to: GLIDE_TO,
+                from_at: 0,
+                by: 600_000,
+                land: None,
+            },
+        )
+        .unwrap();
+        let before = track_state(&c, id);
+        assert!(!c.cancel_owned_track(id, &expected).unwrap());
+        assert_eq!(track_state(&c, id), before);
+    }
+
+    #[test]
+    fn owned_track_cancellation_refuses_invalid_expected_forms_without_mutation() {
+        let (id, mut c, _) = gliding();
+        let expected = owned_track(id);
+        c.carry_on(id, expected.clone()).unwrap();
+        for invalid in [
+            Track {
+                link: Some(id),
+                ..expected.clone()
+            },
+            Track {
+                arrive: Some(GLIDE_TO),
+                ..expected.clone()
+            },
+            Track {
+                line: vec![],
+                ..expected.clone()
+            },
+            Track {
+                line: vec![Vec3::ZERO, GLIDE_TO],
+                ..expected.clone()
+            },
+            Track {
+                hold: true,
+                ..expected.clone()
+            },
+            Track {
+                speed: 0,
+                ..expected.clone()
+            },
+        ] {
+            let before = track_state(&c, id);
+            assert_eq!(
+                c.cancel_owned_track(id, &invalid).unwrap_err().name,
+                "track-cancel-invalid"
+            );
+            assert_eq!(track_state(&c, id), before);
+        }
+        let cross_frame = Track {
+            to: Id::new(Scope([0x66; 16]), 2).unwrap(),
+            ..expected
+        };
+        c.carry_on(id, cross_frame.clone()).unwrap();
+        let before = track_state(&c, id);
+        assert_eq!(
+            c.cancel_owned_track(id, &cross_frame).unwrap_err().name,
+            "track-cancel-invalid"
+        );
+        assert_eq!(track_state(&c, id), before);
     }
 
     /// (d) A track is refused while a glide is under way, and a glide while a track is.
