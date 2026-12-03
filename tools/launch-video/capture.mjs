@@ -166,8 +166,8 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
         // page drew with nothing lit is not copied, so the copy holds the frame before it (counted: `heldBlack`)
         const copy = Object.assign(document.createElement('canvas'), { width: canvas.width, height: canvas.height }), copy2d = copy.getContext('2d', { alpha: false });
         const look = Object.assign(document.createElement('canvas'), { width: 16, height: 9 }).getContext('2d', { willReadFrequently: true });
-        let heldBlack = 0;
-        const copyFrame = () => { look.drawImage(canvas, 0, 0, 16, 9); const d = look.getImageData(0, 0, 16, 9).data; let lit = 0; for (let i = 0; i < d.length; i += 4) lit = Math.max(lit, d[i], d[i + 1], d[i + 2]); if (lit > 8) copy2d.drawImage(canvas, 0, 0); else heldBlack++; };
+        let heldBlack = 0; const blackAt = [], dts = [];
+        const copyFrame = () => { look.drawImage(canvas, 0, 0, 16, 9); const d = look.getImageData(0, 0, 16, 9).data; let lit = 0; for (let i = 0; i < d.length; i += 4) lit = Math.max(lit, d[i], d[i + 1], d[i + 2]); if (lit > 8) copy2d.drawImage(canvas, 0, 0); else { heldBlack++; if (blackAt.length < 40) blackAt.push(dts.length); } };
         copyFrame();
         // each copied frame is pushed to the recorder (`requestFrame`), not sampled at `fps`: a sampler out of step with the
         // page's frames missed some (about 1 in 25 at 60 fps)
@@ -178,7 +178,7 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
         const sends = [];
         let chain = Promise.resolve();
         rec.ondataavailable = (e) => { if (e.data.size) { const d = e.data; chain = chain.then(() => fetch('/__lv/chunk', { method: 'POST', body: d })); sends.push(chain); } };
-        const dts = []; let last = 0, on = true;
+        let last = 0, on = true;
         const tick = (t) => { if (last) dts.push(t - last); last = t; copyFrame(); pushFrame(); if (on) requestAnimationFrame(tick); };
         rec.start(250); requestAnimationFrame(tick); window.__soulsShot?.play(); // a quarter second a chunk
         const t0 = performance.now();
@@ -187,7 +187,7 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
         on = false; const stopped = new Promise((r) => { rec.onstop = r; }); rec.stop(); await stopped;
         for (const s of sends) await s;
         dts.sort((a, b) => a - b); const q = (p) => +dts[Math.min(dts.length - 1, Math.floor(dts.length * p))].toFixed(2);
-        return { shotTick: window.__soulsShot?.tick() ?? null, cameraShot: canvas.dataset.cameraShot ?? null, mime, audio: !!sound, canvas: [canvas.width, canvas.height], frames: dts.length, fps: +(dts.length / seconds).toFixed(1), ms: { p50: q(.5), p95: q(.95), p99: q(.99), max: q(1) }, over25ms: dts.filter((d) => d > 25).length, heldBlack };
+        return { shotTick: window.__soulsShot?.tick() ?? null, cameraShot: canvas.dataset.cameraShot ?? null, mime, audio: !!sound, canvas: [canvas.width, canvas.height], frames: dts.length, fps: +(dts.length / seconds).toFixed(1), ms: { p50: q(.5), p95: q(.95), p99: q(.99), max: q(1) }, over25ms: dts.filter((d) => d > 25).length, heldBlack, blackAt };
       }, { seconds, fps, mbps, want: process.env.LV_MIME ?? null }); } finally { unprobe(); }
       endedAt = Date.now();
       // `cameraLog`: every frame the page drew (its tick, the camera, each Soul's place and head on screen), for reshoot.mjs
