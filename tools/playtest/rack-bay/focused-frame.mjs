@@ -1,9 +1,8 @@
-// A focused fixture derived from the exact owner entry; never a support override.
+// A focused plan using the exact owner frame entry and its existing bearing links.
 export function focusedFrame({frame, bay}) {
   if (frame.kind !== 'mars:rack_upright_12ft' || frame.state?.hold_crew?.default !== 1)
     throw Error('focused frame requires the pinned owner one-holder revision');
   const part = structuredClone(frame);
-  part.kind = 'rackproof:frame';
   const slot = structuredClone(bay.slots.upright_a);
   slot.kinds = [part.kind];
   const plan = {format: 'souls-entry/1', kind: 'rackproof:frame_plan', owner: 'thing',

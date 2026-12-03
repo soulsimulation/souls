@@ -1,3 +1,4 @@
+import {waitForFilmArt} from './film-ready.mjs';
 // Local joined-build runtime. Setup may create and propose; measured builders
 // send one activity:join each. Everything afterward is observation.
 import {existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync} from 'node:fs';
@@ -69,8 +70,9 @@ export async function main(argv = process.argv.slice(2)) {
   const plan = focus?.plan ?? makePlan(PRESETS[preset]), slots = Object.keys(plan.slots), kinds = libraryKinds();
   if (focus) {
     const entries = join(dir, 'world/world/seed/entries'); mkdirSync(entries, {recursive: true});
-    for (const [name, entry] of [['focused-frame', focus.frame], ['focused-plan', focus.plan]])
-      writeFileSync(join(entries, name + '.json'), JSON.stringify(entry));
+    const seeded = JSON.parse(readFileSync(join(pin.checkout, 'content/kinds/construction/rack_upright_12ft.json')));
+    if (JSON.stringify(seeded) !== JSON.stringify(focus.frame)) throw Error('focused frame differs from pinned seeded entry');
+    writeFileSync(join(entries, 'focused-plan.json'), JSON.stringify(focus.plan));
     kinds.set(focus.frame.kind, focus.frame); kinds.set(plan.kind, plan);
     writeFileSync(join(dir, 'artifact-pin.json'), pin.manifest);
     writeFileSync(join(dir, 'derived-entries.json'), JSON.stringify({frame: sha256(JSON.stringify(focus.frame)), plan: sha256(JSON.stringify(plan))}));
@@ -142,7 +144,7 @@ export async function main(argv = process.argv.slice(2)) {
       const page = await context.newPage(), [eye, at] = CAMERAS.wide;
       video = page.video();
       await page.goto(`${run.page}?hour=12:00&eye=${eye}&at=${at}`);
-      await page.waitForFunction(() => window.__soulsEntity?.camera);
+      await waitForFilmArt(page);
       await sleep(8000);
     }
     const result = await runJoinedBuild({participants,
