@@ -11204,6 +11204,120 @@ mod standing_order_carry_tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A disk whose every sync takes `delay` (slower than a tick, or shared with heavy writers), which a test can
+    /// also hold as [`Held`]'s.
+    #[derive(Clone)]
+    struct Slow {
+        disk: Held,
+        delay: Duration,
+    }
+
+    impl Storage for Slow {
+        fn append(&mut self, bytes: &[u8]) -> R<()> {
+            self.disk.append(bytes)
+        }
+        fn sync(&mut self) -> R<()> {
+            thread::sleep(self.delay);
+            self.disk.sync()
+        }
+        fn read(&mut self) -> R<Vec<u8>> {
+            self.disk.read()
+        }
+        fn truncate(&mut self, len: u64) -> R<()> {
+            self.disk.truncate(len)
+        }
+    }
+
+    /// The log record each checkpoint on the disk in `dir` holds up to (its name, `ckpt-<record>`), in order.
+    fn checkpointed(dir: &std::path::Path) -> Vec<u64> {
+        let mut records: Vec<u64> = std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| {
+                e.ok()?
+                    .file_name()
+                    .to_str()?
+                    .strip_prefix("ckpt-")?
+                    .parse()
+                    .ok()
+            })
+            .collect();
+        records.sort_unstable();
+        records
+    }
+
+    /// #5739: under steady load on a disk whose sync is slower than a tick, the log is behind at the start of every
+    /// tick. A1: checkpoints are still taken, at least one per interval and one sync. A2: none holds a change the log
+    /// lacks: with the sync held, every checkpoint on the disk is within the synced log. Prints the measure (A3):
+    /// checkpoints taken under the load, and how many records a restart then reads.
+    #[test]
+    fn a5739_a_busy_world_on_a_slow_disk_takes_checkpoints() {
+        let store = Slow {
+            disk: Held::new(Vec::new()),
+            delay: Duration::from_millis(30),
+        };
+        let dir = std::env::temp_dir().join(format!("souls-5739-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let config = |dir: &PathBuf| {
+            let mut cfg = Config::new(LINEAGE, 1);
+            cfg.tick = Duration::from_millis(10);
+            cfg.checkpoints = Some((dir.clone(), 1));
+            cfg
+        };
+        let w = toggles::World::build(1, 4, 0);
+        let pairs = w.pairs.clone();
+        let world = start(w.replica, toggles::rules(), store.clone(), config(&dir))
+            .expect("the world starts");
+        // An open loop, as many agents are: a toggle every 5 ms, each body in turn, none waiting for its answer.
+        let expiry = now() + 60_000_000;
+        let mut sequence = 0;
+        let mut answers = Vec::new();
+        let mut load = |secs: f64| {
+            let from = Instant::now();
+            while from.elapsed() < Duration::from_secs_f64(secs) {
+                sequence += 1;
+                for &(body, thing) in &pairs {
+                    answers.push(send(&world, &toggle(body, thing, sequence, expiry)));
+                    thread::sleep(Duration::from_millis(5));
+                }
+            }
+        };
+        let before = checkpointed(&dir).len();
+        load(3.0);
+        let under_load = checkpointed(&dir).len() - before;
+
+        // A2: the sync held under the same load, every checkpoint on the disk is within what the log has synced.
+        store.disk.hold(true);
+        load(0.5);
+        let synced = {
+            let d = store.disk.mem.0.lock().unwrap();
+            recover(&d.bytes[..d.durable]).unwrap().records.len() as u64
+        };
+        let held = checkpointed(&dir);
+        store.disk.hold(false);
+        load(0.3);
+        world.stop();
+        let log = store.disk.bytes();
+        let total = recover(&log).unwrap().records.len() as u64;
+        let w = toggles::World::build(1, 4, 0);
+        let again = start(w.replica, toggles::rules(), Mem::with(log), config(&dir))
+            .expect("the world starts again");
+        println!(
+            "#5739: {under_load} checkpoints in 3 s of load (a 30 ms sync, a 10 ms tick, one every byte); \
+             {total} log records; restart {:?}",
+            again.restart
+        );
+        again.stop();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(
+            held.iter().all(|&r| r <= synced),
+            "a checkpoint past the synced log ({synced} records): {held:?}"
+        );
+        assert!(
+            under_load >= 10,
+            "{under_load} checkpoints under 3 s of load"
+        );
+    }
+
     fn read_carry(bytes: &[u8]) -> Carry {
         Carry::read(bytes).unwrap().expect("a carry")
     }
