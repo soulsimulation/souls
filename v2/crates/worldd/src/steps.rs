@@ -1460,6 +1460,11 @@ mod leave_tests {
     }
 
     #[test]
+    fn first_carrier_leaves_while_final_landing_awaits_commit() {
+        leave_child(LeaveCase::PendingLandingDeparture);
+    }
+
+    #[test]
     fn last_parked_carrier_cannot_be_freed_by_removing_the_supported_load() {
         leave_child(LeaveCase::ParkedLastHolder);
     }
@@ -1495,6 +1500,7 @@ mod leave_tests {
         LandingRestart,
         LandingLeaves,
         ParkedDeparture,
+        PendingLandingDeparture,
         ParkedLastHolder,
     }
 
@@ -1508,6 +1514,7 @@ mod leave_tests {
                 | LeaveCase::LandingRestart
                 | LeaveCase::LandingLeaves
                 | LeaveCase::ParkedDeparture
+                | LeaveCase::PendingLandingDeparture
                 | LeaveCase::ParkedLastHolder
         );
         let finishing = matches!(case, LeaveCase::FinishContacts);
@@ -1921,7 +1928,9 @@ mod leave_tests {
             );
             if matches!(
                 case,
-                LeaveCase::ParkedDeparture | LeaveCase::ParkedLastHolder
+                LeaveCase::ParkedDeparture
+                    | LeaveCase::PendingLandingDeparture
+                    | LeaveCase::ParkedLastHolder
             ) {
                 // A complete ordinary beam entry supplies real paired contacts; no holder minimum is inferred.
                 let entry = replica::rules::json::parse(
@@ -1980,7 +1989,9 @@ mod leave_tests {
             e.carries.insert(child, carry);
             if matches!(
                 case,
-                LeaveCase::ParkedDeparture | LeaveCase::ParkedLastHolder
+                LeaveCase::ParkedDeparture
+                    | LeaveCase::PendingLandingDeparture
+                    | LeaveCase::ParkedLastHolder
             ) {
                 e.grip(
                     &mut tree,
@@ -2000,6 +2011,7 @@ mod leave_tests {
                 | LeaveCase::LandingRestart
                 | LeaveCase::LandingLeaves
                 | LeaveCase::ParkedDeparture
+                | LeaveCase::PendingLandingDeparture
                 | LeaveCase::ParkedLastHolder
         ) {
             // Fixture setup is already committed in tree; only subsequent live effects are flushed.
@@ -2027,6 +2039,38 @@ mod leave_tests {
             );
             let landing = ready.pop().unwrap();
             assert_eq!(landing.answer_intent(), Some(down.id));
+            if matches!(case, LeaveCase::PendingLandingDeparture) {
+                let before = tree.node(tree.handle(load).unwrap()).unwrap().place();
+                let leave = Act {
+                    id: mint.mint().unwrap(),
+                    soul,
+                    body,
+                    verb: Verb::Leave,
+                    target: Some(child),
+                    params: BTreeMap::new(),
+                };
+                e.act(&tree, &mut c, &mut slots, &town, &leave, end + 1)
+                    .unwrap();
+                flush(&mut e, &mut tree);
+                assert!(
+                    !e.activities
+                        .members(child)
+                        .unwrap()
+                        .iter()
+                        .any(|m| m.body == body),
+                    "the first real holder is free while the other holds through map admission"
+                );
+                assert!(c.claims(body).unwrap().running().is_empty());
+                let contacts = holds_on(&tree, child).unwrap();
+                assert_eq!(contacts.holds.len(), 1);
+                assert_eq!(contacts.holds[0].body, partner);
+                assert_eq!(
+                    tree.node(tree.handle(load).unwrap()).unwrap().place(),
+                    before
+                );
+                return;
+            }
+
             let wrong = crate::assembly::Ready {
                 by: Some((mint.mint().unwrap(), soul)),
                 ..landing.clone()
