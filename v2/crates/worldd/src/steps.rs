@@ -1748,6 +1748,61 @@ mod selection_tests {
     }
 
     #[test]
+    fn standing_four_carrier_load_uses_existing_admitted_side_holds() {
+        use crate::assembly::{Crew, Stood, out_of_reach};
+        use replica::pose::Quat;
+        use sim::activity::carry::{SIDE_REACH, STAND_LIFT};
+        let entry = replica::rules::json::parse(include_str!(
+            "../../../../content/kinds/construction/rack_upright_6m.json"
+        ))
+        .unwrap();
+        let load = Load::of(&entry).unwrap();
+        assert_eq!(load.crew, 4);
+        let grips = grips::grips_of(&entry).unwrap();
+        let bodies = [1, 2, 3, 4].map(|n| Id::new(replica::ids::Scope([1; 16]), n).unwrap());
+        let sides = [(bodies[2], [0, 1]), (bodies[3], [0, -1])];
+        let holds = grips::assign(
+            &grips,
+            &load,
+            (Vec3::ZERO, Quat::IDENTITY),
+            bodies[0],
+            bodies[1],
+            &sides,
+        )
+        .unwrap();
+        let standing = grips::standing(&holds[..2], load.half);
+        let mut feet: Vec<_> = standing.iter().map(|h| grips::stance(h).0).collect();
+        for (h, side) in holds[2..].iter().zip([1, -1]) {
+            let p = h.middle();
+            feet.push(Vec3::new(p.x, 0, p.z + side * SIDE_REACH));
+        }
+        let stood: Vec<_> = bodies
+            .iter()
+            .zip(&feet)
+            .map(|(body, feet)| Stood {
+                body: *body,
+                feet: *feet,
+                reach: 2_060_000,
+            })
+            .collect();
+        let crew = Crew {
+            load: &load,
+            grips: &grips,
+            front: stood[0],
+            back: stood[1],
+            sides: &stood[2..],
+        };
+        out_of_reach(
+            &crew.carriers((Vec3::ZERO, Quat::IDENTITY)).unwrap(),
+            (Vec3::new(0, STAND_LIFT, 0), Quat::IDENTITY),
+        )
+        .expect("existing standing contact admission supports four carriers");
+        let offered = take_places(&load, &grips, (Vec3::ZERO, Quat::IDENTITY), None, &bodies)
+            .expect("member runner must approach every supported standing holder");
+        assert_eq!(offered, feet);
+    }
+
+    #[test]
     fn upright_bent_uses_existing_standing_take_contacts() {
         let entry = replica::rules::json::parse(include_str!(
             "../../../../content/kinds/carpentry/timber_bent.json"
