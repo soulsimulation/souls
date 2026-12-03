@@ -57,6 +57,7 @@
         }
       }
     },
+    {"name":"post_replaces_a_question_whose_asker_is_gone","state":{"actor":"b1","nodes":{"t1":{"kind":"eden:conference_question","fields":{"words":{"text":"w_stale"},"pending":1,"answered":1}},"b1":{"hands":{"left":null,"right":null}},"b2":{"hands":{"left":null,"right":null}}}},"do":[{"act":{"this":"t1","form":"post_question","args":{"words":"w_next_steps"}},"receipt":"r0","expect":{"verdict":"yes"}}],"after":{"t1":{"kind":"eden:conference_question","fields":{"words":{"text":"w_next_steps"},"pending":1,"answered":0},"links":{"asker":["b1"]}}}},
     {
       "name": "author_withdraws_question",
       "state": {

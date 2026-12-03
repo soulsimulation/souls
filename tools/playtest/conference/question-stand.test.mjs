@@ -15,9 +15,14 @@ test('the question forms are done from where the Soul is: no walk, no move at th
   assert.match(stand.text.howto_question, /keep your seat/);
 });
 
-test('a second question is refused by what it collides with: the author\'s own link, or another Soul\'s pending question', () => {
+test('a second question is refused by what it collides with: the author\'s own link, or another Soul\'s linked question', () => {
   const needs = stand.forms.post_question.needs;
   assert.deepEqual(needs[0], { need: 'unlinked', link: 'asker', end: 'actor', says: 'question_yours' });
-  assert.deepEqual(needs[1], { need: 'state', field: 'pending', is: false, says: 'question_pending' });
+  // busy only while an asker is linked: a question whose asker is gone (its body removed ends the link) never jams
+  // the stand, and the next post replaces it (cases `post_question_stale_pending`, effects
+  // `post_replaces_a_question_whose_asker_is_gone`)
+  assert.deepEqual(needs[1], { need: 'unlinked', link: 'asker', says: 'question_pending' });
+  assert.equal(needs.length, 2);
   assert.match(stand.text.question_pending, /Another Soul's question/);
+  assert.match(stand.text.question_yours, /Your own question/);
 });

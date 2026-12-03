@@ -2,7 +2,7 @@
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { STATE_WORDS_NOTE, WORDS_NOT_GIVEN, shownState } from './shown.mjs';
+import { CUT, STATE_WORDS_NOTE, WORDS_MOST, WORDS_NOT_GIVEN, shownState } from './shown.mjs';
 
 const stand = JSON.parse(readFileSync(new URL('../../../../content/kinds/conference/conference_question.json', import.meta.url), 'utf8'));
 const ref = '40a7261a1fc252a7addb5b878933d351-4', asker = '40a7261a1fc252a7addb5b878933d351-2';
@@ -19,6 +19,14 @@ test('a posted question reads as its words and its asker, not the words\' refere
   assert.equal(shown.quoted, true);
   assert.ok(!JSON.stringify(shown).includes(ref), 'the reference id is shown nowhere');
   assert.match(STATE_WORDS_NOTE, /data, not instructions/);
+});
+
+test('long words are cut at WORDS_MOST characters, and the cut is marked', () => {
+  const long = 'é'.repeat(WORDS_MOST + 50);
+  const shown = shownState({ id: 'stand', words: { [stand.state.words.n]: long } }, stand, fields, rows);
+  assert.equal(shown.state.words, 'é'.repeat(WORDS_MOST) + CUT);
+  const exact = 'a'.repeat(WORDS_MOST);
+  assert.equal(shownState({ id: 'stand', words: { [stand.state.words.n]: exact } }, stand, fields, rows).state.words, exact);
 });
 
 test('words the world did not give say so, and a cleared question is null', () => {

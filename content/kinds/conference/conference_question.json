@@ -40,9 +40,8 @@
           "says": "question_yours"
         },
         {
-          "need": "state",
-          "field": "pending",
-          "is": false,
+          "need": "unlinked",
+          "link": "asker",
           "says": "question_pending"
         }
       ],
