@@ -584,3 +584,72 @@ pub(super) fn one(tag: &str, place: &str) {
     c.join();
     c.filled(60);
 }
+
+/// A4's bounded recovery seam: restart one actual working child after lift, without replaying joins.
+#[test]
+fn one_beam_resumes_after_restart_without_another_join() {
+    use sim::activity::carry::grips::{CARRY, GRIPS, Holds};
+    let mut c = Case::build("ms-a4-beam", "deck_bay", Some("beam_low_l"), 2);
+    c.join();
+    let load = c.parts["beam_low_l"];
+    let until = Instant::now() + Duration::from_secs(60);
+    loop {
+        let (copy, _) = served_copy(&c.w);
+        let tree = copy.tree();
+        let carried = tree
+            .handle(load)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| n.parent())
+            .filter(|parent| *parent != c.site)
+            .is_some_and(|crew| {
+                logged(&c.w)
+                    .iter()
+                    .flat_map(|p| &p.effects)
+                    .flat_map(|e| e.events.iter().flatten())
+                    .any(|ev| {
+                        ev.name.as_str() == GRIPS
+                            && ev.fields.get(&1) == Some(&crew.to_value())
+                            && Holds::read(&Value::Map(ev.fields.clone()))
+                                .is_some_and(|h| h.load == load && h.phase == CARRY)
+                    })
+            });
+        if carried {
+            assert_eq!(
+                worldd::assembly::in_slot(
+                    tree,
+                    c.site,
+                    c.places
+                        .iter()
+                        .find(|p| p.name == "beam_low_l")
+                        .unwrap()
+                        .number,
+                ),
+                None
+            );
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "the beam never reached an actual child carry"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(c.hands.iter().all(|h| h.sequence == 1));
+    let original_joins = c.joins.clone();
+    let participants: Vec<_> = c.hands.iter().map(|h| (h.soul, h.sequence)).collect();
+    let socket = c.w.dir.parent().unwrap().join("s");
+    c.hands.clear();
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    c.server = serve_with(&c.w, &socket, None);
+    c.server.line("listening ", 120);
+    for (soul, sequence) in participants {
+        let mut hand = Hand::new(&socket, &c.w, soul);
+        hand.sequence = sequence;
+        c.hands.push(hand);
+    }
+    c.filled(60);
+    assert!(c.hands.iter().all(|h| h.sequence == 1));
+    assert_eq!(c.joins, original_joins);
+    c.replay();
+}
