@@ -1578,7 +1578,7 @@ fn creator_geometry_recut_updates_a_siblings_conditional_floor_headroom() {
     use sim::walk::town::Town;
 
     let mut outcomes = Vec::new();
-    for field in [12, 152] {
+    for (field, nested) in [(12, false), (152, false), (12, true), (152, true)] {
         let mut w = CreatorGeometry::new();
         let building = w
             .live
@@ -1649,7 +1649,17 @@ fn creator_geometry_recut_updates_a_siblings_conditional_floor_headroom() {
             w.live.tree().handle(w.ground).unwrap(),
         )
         .unwrap();
-        let mut obstacle = creator_pose(w.ground, 0, 0, 0, turn);
+        let parent = if nested {
+            w.setup(
+                id(83),
+                creator_pose(w.ground, 0, 0, 0, Quat::IDENTITY),
+                BTreeMap::new(),
+            );
+            id(83)
+        } else {
+            w.ground
+        };
+        let mut obstacle = creator_pose(parent, 0, 0, 0, turn);
         obstacle.position = building_at
             .point(Vec3::new(5_000_000, 6_000_000, -3_000_000))
             .unwrap();
@@ -1779,11 +1789,16 @@ fn creator_geometry_recut_updates_a_siblings_conditional_floor_headroom() {
         )
         .unwrap();
         town.install(rebuilt, &committed.part).unwrap();
-        outcomes.push((field, town.map.spot_near(w.floor, at, 20).is_some()));
+        outcomes.push((field, nested, town.map.spot_near(w.floor, at, 20).is_some()));
     }
     assert_eq!(
         outcomes,
-        [(12, false), (152, false)],
+        [
+            (12, false, false),
+            (152, false, false),
+            (12, true, false),
+            (152, true, false)
+        ],
         "cached ground must agree with the fresh scene after creator geometry edits"
     );
 }
