@@ -276,14 +276,45 @@ pub fn resolve(
             (point(p), *node)
         }
         Spot::Front(n) | Spot::Behind(n) => {
-            let (lo, hi) = c.footprint(*n)?;
-            let z = if matches!(spot, Spot::Front(_)) {
-                hi[1] + GAP
-            } else {
-                lo[1] - GAP
-            };
             let x = c.to_root(*n)?;
-            (point(x.xz([(lo[0] + hi[0]) / 2, z])?), *n)
+            if crate::kinds::solid::tilted(x.rot).map_err(pose_err)?
+                && !crate::kinds::solid::now(c.fields(*n)?, x.pos, x.rot)
+                    .map_err(pose_err)?
+                    .is_empty()
+            {
+                let s = c.shape(*n)?;
+                let middle = middle(&s);
+                let front = x.rot.rotate(Vec3::new(0, 0, 1 << 20)).map_err(pose_err)?;
+                let len = (i128::from(front.x).pow(2) + i128::from(front.z).pow(2)).isqrt();
+                if len == 0 {
+                    return refuse("spot.no-front", show(*n));
+                }
+                let reach = corners(&s)
+                    .iter()
+                    .map(|p| d2(*p, middle).isqrt())
+                    .max()
+                    .unwrap_or(0)
+                    + i128::from(GAP);
+                let sign = if matches!(spot, Spot::Front(_)) {
+                    1
+                } else {
+                    -1
+                };
+                let far = [
+                    middle[0] + (i128::from(front.x) * reach / len) as i64 * sign,
+                    middle[1] + (i128::from(front.z) * reach / len) as i64 * sign,
+                ];
+                let edge = nearest_on(&s, far);
+                (point(step(edge, far, GAP)), *n)
+            } else {
+                let (lo, hi) = c.footprint(*n)?;
+                let z = if matches!(spot, Spot::Front(_)) {
+                    hi[1] + GAP
+                } else {
+                    lo[1] - GAP
+                };
+                (point(x.xz([(lo[0] + hi[0]) / 2, z])?), *n)
+            }
         }
         Spot::Between(a, b) => {
             let (p, q) = (middle(&c.shape(*a)?), middle(&c.shape(*b)?));
@@ -796,6 +827,16 @@ impl<'a> View<'a> {
     fn shape(&self, id: Id) -> R<Shape> {
         let x = self.to_root(id)?;
         let f = self.fields(id)?;
+        if crate::kinds::solid::tilted(x.rot).map_err(pose_err)? {
+            let boxes = crate::kinds::solid::now(f, x.pos, x.rot).map_err(pose_err)?;
+            if !boxes.is_empty() {
+                // All rings are already in the root frame. Keep their convex hull rather than turning a second,
+                // upright footprint; that would miss a held box's real height projected onto the ground.
+                return Ok(Shape::Area(hull(
+                    boxes.iter().flat_map(|s| s.ring).collect(),
+                )));
+            }
+        }
         if let Some(v) = f.get(&F_OUTLINE) {
             return Ok(Shape::Area(self.points(v, &x)?));
         }
@@ -907,6 +948,35 @@ impl<'a> View<'a> {
             Among::Slots => Answer::Slot { thing, slot, at },
         })
     }
+}
+
+/// The plan enclosing the chosen boxes, with no upright projection applied a second time.
+fn hull(mut points: Vec<Xz>) -> Vec<Xz> {
+    points.sort_unstable();
+    points.dedup();
+    if points.len() <= 2 {
+        return points;
+    }
+    let cross = |a: Xz, b: Xz, c: Xz| {
+        (i128::from(b[0]) - i128::from(a[0])) * (i128::from(c[1]) - i128::from(a[1]))
+            - (i128::from(b[1]) - i128::from(a[1])) * (i128::from(c[0]) - i128::from(a[0]))
+    };
+    let mut lower = Vec::new();
+    let mut upper = Vec::new();
+    for (into, points) in [
+        (&mut lower, points.clone()),
+        (&mut upper, points.into_iter().rev().collect()),
+    ] {
+        for p in points {
+            while into.len() >= 2 && cross(into[into.len() - 2], into[into.len() - 1], p) <= 0 {
+                into.pop();
+            }
+            into.push(p);
+        }
+        into.pop();
+    }
+    lower.extend(upper);
+    lower
 }
 
 #[cfg(test)]

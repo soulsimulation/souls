@@ -127,6 +127,11 @@ const RESERVED: &[Reserved] = &[
         "bodies::F_DEFAULT_FAMILY",
         On::Thing,
     ),
+    r(
+        crate::kinds::solid::F_HELD_BOX,
+        "kinds::solid::F_HELD_BOX",
+        On::Thing,
+    ),
 ];
 
 /// Every engine-reserved node field number above the import's, in the order listed.

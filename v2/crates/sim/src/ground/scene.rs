@@ -16,7 +16,7 @@ use super::{BODY_HIGH, BODY_LOW, P, STEP, ccw, op};
 
 pub const F_OPEN_DOOR_LINK: u64 = 7; // a door thing: the doorway link it stands in (N1's F_DOORWAY)
 pub const F_OUTLINE: u64 = 11;
-pub const F_SOLIDS: u64 = 12;
+pub use replica::kinds::solid::{F_HELD_BOX, F_SOLIDS, Solid};
 pub const F_SLOTS: u64 = 13;
 pub const F_SURFACES: u64 = 14;
 pub const F_LINE: u64 = 16;
@@ -26,6 +26,60 @@ pub const F_PLACE_OF: u64 = 20;
 pub const F_DOORWAYS: u64 = 22;
 pub const F_TILE_SIZE: u64 = 24;
 pub const F_TILES: u64 = 25;
+
+/// Missing physical geometry from an already admitted entry, in field 12's format. The caller resolves the
+/// node's entry through the world's existing admission/catalogue rules and preserves any recorded field 12.
+/// Authored boxes (including an explicitly empty list) win. Bounds are used only for a physical load already
+/// understood by the carry rules; a build plan's bounds describe its empty places, not a solid building.
+///
+/// A thin load keeps its bounds here: whether a body can step over it depends on its resting world height, which
+/// the scene's cut judges after its pose is applied. Discarding it below `place::FLAT` loses a seated beam's box.
+pub fn solids_for_entry(entry: &replica::rules::json::Value) -> Result<Option<Value>, String> {
+    use replica::kinds::defined;
+    use replica::rules::json::Value as Json;
+
+    if entry.get("owner").and_then(Json::str) != Some("thing") {
+        return Ok(None);
+    }
+    let Some(geometry) = entry.get("geometry") else {
+        return Ok(None);
+    };
+    if let Some(solids) = geometry.get("solids_mm") {
+        if solids.arr().is_some_and(|rows| rows.is_empty()) {
+            return Ok(Some(Value::Array(Vec::new())));
+        }
+        return defined::solids_of(entry)
+            .map(Some)
+            .ok_or_else(|| "the admitted entry has invalid geometry.solids_mm".into());
+    }
+    let Some(bounds) = geometry.get("bounds_mm") else {
+        return Ok(None);
+    };
+    let sides = bounds
+        .arr()
+        .filter(|v| v.len() == 3)
+        .and_then(|v| {
+            v.iter()
+                .map(|v| match v {
+                    Json::Int(n) if (0..=i128::from(defined::BOUNDS_MOST_MM)).contains(n) => {
+                        i64::try_from(*n).ok()
+                    }
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()
+        })
+        .ok_or("the admitted entry has invalid geometry.bounds_mm")?;
+    if crate::activity::carry::Load::of(entry).is_err() || sides.contains(&0) {
+        return Ok(None);
+    }
+    let [w, h, d] = <[i64; 3]>::try_from(sides).map_err(|_| "three bounds")?;
+    Ok(Some(Value::Array(vec![Value::Array(
+        [0, 0, w / 2, d / 2, 0, 0, h]
+            .into_iter()
+            .map(|n| Value::Uint(n.unsigned_abs()))
+            .collect(),
+    )])))
+}
 /// A floor that is ground only while a part joined to its thing sits at its height (racks T6: a frame's standing place,
 /// there while a beam braces the frame at that level; [`braced`]). Import-eden's `F_WHILE_JOINED`.
 pub const F_WHILE_JOINED: u64 = 104;
@@ -48,14 +102,6 @@ pub type Xz = [i64; 2];
 pub struct Surface {
     pub y: i64,
     pub ring: Vec<Xz>,
-}
-
-/// An oriented box: its four corners on the ground plane and its height span, all in the node's frame.
-#[derive(Clone, Debug)]
-pub struct Solid {
-    pub ring: [Xz; 4],
-    pub y0: i64,
-    pub y1: i64,
 }
 
 /// A doorway at this node: the link, its centre, a metre along its wall (`along`) and through it (`across`), its
@@ -605,39 +651,46 @@ pub fn without_under_boxes<R>(f: impl FnOnce() -> R) -> R {
 /// The boxes of node `h` (an N1 `solids` row each), moved into the frame by `x`, and the box under its slots or its
 /// top ([`under_slots`]) when it has one.
 fn solids_of(tree: &Tree, h: Handle, x: &Xform, out: &mut Vec<Solid>) -> Result<(), String> {
-    let Some(v) = tree
-        .node(h)
-        .and_then(|n| n.fields().get(&F_SOLIDS).cloned())
-    else {
+    let world = xform_to(tree, h, tree.root())?;
+    solids_at(tree, h, x, world.rot, out)
+}
+
+fn solids_at(
+    tree: &Tree,
+    h: Handle,
+    x: &Xform,
+    world_turn: Quat,
+    out: &mut Vec<Solid>,
+) -> Result<(), String> {
+    let Some(node) = tree.node(h) else {
         return Ok(());
     };
-    // Each box's corners, foot and top in the thing's own frame, for the box under its slots or its top.
-    let mut legs: Vec<([Xz; 4], i64, i64)> = Vec::new();
-    for r in row(&v) {
-        let n: Vec<i64> = row(r)
-            .iter()
-            .take(7)
-            .map(um)
-            .collect::<Option<_>>()
-            .ok_or("a solid's numbers are whole mm within the world")?;
-        let [cx, cz, hx, hz, yaw_um, y0, y1, ..] = n[..] else {
-            return Err("a solid is [cx, cz, hx, hz, yaw, y0, y1, …]".into());
-        };
-        let b = Xform {
-            pos: Vec3::new(cx, 0, cz),
-            rot: yaw(yaw_um / 1000)?,
-        };
-        let w = x.then(b)?;
-        let c = |u: i64, v: i64| on_plane(&w, [u, v], 0).map(|p| [p.x, p.z]);
-        out.push(Solid {
-            ring: [c(-hx, -hz)?, c(hx, -hz)?, c(hx, hz)?, c(-hx, hz)?],
-            y0: y0 + w.pos.y,
-            y1: y1 + w.pos.y,
-        });
-        let l = |u: i64, v: i64| on_plane(&b, [u, v], 0).map(|p| [p.x, p.z]);
-        legs.push(([l(-hx, -hz)?, l(hx, -hz)?, l(hx, hz)?, l(-hx, hz)?], y0, y1));
+    let fields = node.fields();
+    out.extend(replica::kinds::solid::in_frame(
+        fields, x.pos, x.rot, world_turn,
+    )?);
+    if replica::kinds::solid::uses_held(fields, world_turn).map_err(|e| e.to_string())? {
+        return Ok(());
     }
+    // Each box's corners, foot and top in the thing's own frame, for the box under its slots or its top.
+    let legs: Vec<_> = replica::kinds::solid::now(fields, Vec3::ZERO, Quat::IDENTITY)?
+        .into_iter()
+        .map(|s| (s.ring, s.y0, s.y1))
+        .collect();
     if let Some(([x0, z0, x1, z1], y0, y1)) = under_slots(tree, h, &legs) {
+        if replica::kinds::solid::tilted(x.rot).map_err(|e| e.to_string())? {
+            out.push(replica::kinds::solid::project(
+                Vec3::new((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2),
+                [
+                    Vec3::new((x1 - x0) / 2, 0, 0),
+                    Vec3::new(0, (y1 - y0) / 2, 0),
+                    Vec3::new(0, 0, (z1 - z0) / 2),
+                ],
+                x.pos,
+                x.rot,
+            )?);
+            return Ok(());
+        }
         let c = |u: i64, v: i64| on_plane(x, [u, v], 0).map(|p| [p.x, p.z]);
         let lift = on_plane(x, [(x0 + x1) / 2, (z0 + z1) / 2], 0)?.y;
         out.push(Solid {
@@ -768,6 +821,13 @@ const OFF_LINE: i64 = 100_000;
 /// or another part's floor (a sheet's top). A frame's standing place is there while a beam braces the frame at that
 /// level, and gone once the beam comes out; one on a frame's inner face, under a deck, is never there.
 pub fn braced(tree: &Tree, floor: Handle) -> bool {
+    if tree
+        .node(floor)
+        .and_then(|n| n.parent())
+        .is_some_and(|thing| !ways_stand(tree, thing).unwrap_or(false))
+    {
+        return false;
+    }
     let marked = tree
         .node(floor)
         .is_some_and(|n| n.fields().contains_key(&F_WHILE_JOINED));
@@ -777,11 +837,26 @@ pub fn braced(tree: &Tree, floor: Handle) -> bool {
     joined_at(tree, floor) && headroom(tree, floor)
 }
 
+/// A held-box thing's ways are ground only at a level actual world pose, including every ancestor's turn.
+pub fn ways_stand(tree: &Tree, thing: Id) -> Result<bool, String> {
+    let h = tree.handle(thing).ok_or("a way's thing is gone")?;
+    let n = tree.node(h).ok_or("a way's thing is gone")?;
+    if !n.fields().contains_key(&F_HELD_BOX) {
+        return Ok(true);
+    }
+    let x = xform_to(tree, h, tree.root())?;
+    Ok(!replica::kinds::solid::uses_held(n.fields(), x.rot).map_err(|e| e.to_string())?)
+}
+
 /// A floor's rectangle in the frame of its thing's parent: [x0, z0, x1, z1] and its height, µm (none for a floor with
 /// no surfaces).
 fn plan_in_parent(tree: &Tree, floor: Handle, frame: Handle) -> Option<([i64; 4], i64)> {
     let n = tree.node(floor)?;
-    let thing = tree.handle(n.parent()?)?;
+    let thing_id = n.parent()?;
+    if !ways_stand(tree, thing_id).ok()? {
+        return None;
+    }
+    let thing = tree.handle(thing_id)?;
     let x = xform_to(tree, thing, frame).ok()?;
     let rows = n.fields().get(&F_SURFACES)?;
     let mut bb = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
@@ -908,6 +983,23 @@ fn joined_at(tree: &Tree, floor: Handle) -> bool {
         let Ok(level) = on.point(Vec3::new(0, y, 0)) else {
             return false;
         };
+        let Ok(world) = xform_to(tree, oh, tree.root()) else {
+            return false;
+        };
+        if replica::kinds::solid::tilted(world.rot).unwrap_or(true) {
+            let Ok(floor_world) =
+                xform_to(tree, th, tree.root()).and_then(|x| x.point(Vec3::new(0, y, 0)))
+            else {
+                return false;
+            };
+            return replica::kinds::solid::now(o.fields(), world.pos, world.rot).is_ok_and(
+                |boxes| {
+                    boxes
+                        .iter()
+                        .any(|b| b.y0 <= floor_world.y && floor_world.y <= b.y1)
+                },
+            );
+        }
         // Half the part's own height, from its walk boxes ([cx, cz, hx, hz, yaw, y0, y1, ...] mm).
         let half = o
             .fields()
@@ -1224,7 +1316,11 @@ fn site_boxes(
         rot: turn,
     })?;
     let mut boxes = Vec::new();
-    solids_of(tree, ph, &x, &mut boxes)?;
+    let world_turn = xform_to(tree, th, tree.root())?
+        .rot
+        .then(turn)
+        .map_err(|e| format!("{e:?}"))?;
+    solids_at(tree, ph, &x, world_turn, &mut boxes)?;
     Ok(boxes)
 }
 

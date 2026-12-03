@@ -44,7 +44,13 @@ fn header() -> Header {
             (3, Value::Bytes(id(1).scope().0.to_vec())),
             (4, id(1).to_value()),
             (5, Value::Uint(0)),
-            (6, Value::Array(vec![Value::Text(name("test:load"))])),
+            (
+                6,
+                Value::Array(vec![
+                    Value::Text(name("test:load")),
+                    Value::Text(name("eden:floor")),
+                ]),
+            ),
             (7, Value::Array(vec![])),
         ])))
         .unwrap(),
@@ -137,6 +143,305 @@ fn signature(boxes: &[Solid]) -> Vec<([[i64; 2]; 4], i64, i64)> {
     boxes.iter().map(|b| (b.ring, b.y0, b.y1)).collect()
 }
 
+fn changes(tree: &mut Tree, changes: Vec<Change>) -> Part {
+    let effects = changes
+        .into_iter()
+        .enumerate()
+        .map(|(i, change)| {
+            let node = match &change {
+                Change::Set { node, .. } | Change::Reparent { node, .. } => *node,
+                Change::Create { pose, .. } => pose.frame.node,
+                _ => id(1),
+            };
+            Effect {
+                envelope: Envelope {
+                    sequence: tree.next() + i as u64,
+                    at: 1,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node,
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change,
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            }
+        })
+        .collect();
+    let part = Part::of_effects(header().hash().to_bytes(), effects).unwrap();
+    tree.apply(&header(), &part).unwrap();
+    part
+}
+
+struct Flat;
+impl sim::spots::Ground for Flat {
+    fn stand(&self, _: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        let p = Vec3::new(p.x, 0, p.z);
+        Some((p, p))
+    }
+    fn passage(&self, _: Id, _: Vec3) -> bool {
+        false
+    }
+    fn walk(&mut self, _: Id, a: Vec3, _: Id, b: Vec3) -> Option<i64> {
+        Some(sim::spots::flat(a, b))
+    }
+}
+
+fn setdown(
+    tree: &Tree,
+    what: sim::setdown::What,
+    word: replica::kinds::place::Word,
+    bodies: &[Vec3],
+) -> sim::setdown::SetDown {
+    use replica::kinds::place::{Facing, Outlines};
+    use replica::tree::Rules;
+    use replica::world_model::Kind;
+    let rules = Rules {
+        kinds: BTreeMap::from([
+            (
+                name("test:ground").as_str().into(),
+                Kind {
+                    owner: "place".into(),
+                    children: ["thing".into()].into(),
+                    ..Kind::default()
+                },
+            ),
+            (
+                name("test:load").as_str().into(),
+                Kind {
+                    owner: "thing".into(),
+                    children: ["thing".into()].into(),
+                    ..Kind::default()
+                },
+            ),
+        ]),
+        ..Rules::default()
+    };
+    let h = header();
+    let mut mint = replica::ids::Minter::new(Scope([0x57; 16]));
+    let mut flat = Flat;
+    // Deliberately too small for the tilted stored box: the chosen geometry must override this kind outline.
+    let outline = |_: &Name| {
+        Some(Outlines {
+            clear: [50, 50],
+            walk: Some([50, 100, 50]),
+            front: true,
+        })
+    };
+    let mut world = sim::setdown::World {
+        tree,
+        rules: &rules,
+        ground: &mut flat,
+        outlines: &outline,
+        header: &h,
+        mint: &mut mint,
+    };
+    let ask = sim::setdown::Ask {
+        soul: id(9),
+        body: id(2),
+        what,
+        word,
+        anchor: Some(id(3)),
+        facing: Facing::AsItWas,
+        bodies,
+    };
+    sim::setdown::plan(&mut world, &ask, 2).unwrap()
+}
+
+#[test]
+fn a_single_holder_sets_the_tilted_box_on_its_lowest_side_clear_of_a_body() {
+    let mut tree = fixture(quarter_roll(), Quat::IDENTITY, true, true);
+    changes(
+        &mut tree,
+        vec![
+            Change::Set {
+                node: id(1),
+                field: 14,
+                to: Value::Array(vec![]),
+                by: None,
+            },
+            Change::Set {
+                node: id(2),
+                field: 13,
+                to: Value::Array(vec![row(&[1, 0, 0, 0])]),
+                by: None,
+            },
+            Change::Reparent {
+                node: id(3),
+                from: Frame {
+                    node: id(2),
+                    slot: None,
+                },
+                pose: Pose {
+                    frame: Frame {
+                        node: id(2),
+                        slot: Some(1),
+                    },
+                    position: Vec3::ZERO,
+                    orientation: quarter_roll(),
+                    support: Support::Slot,
+                },
+            },
+        ],
+    );
+    let body = Vec3::new(600_000, 0, 0);
+    let down = setdown(
+        &tree,
+        sim::setdown::What::Held(id(3)),
+        replica::kinds::place::Word::Here,
+        &[body],
+    );
+    assert_eq!(down.chosen.parent, id(1));
+    assert_ne!(
+        down.chosen.ring, 0,
+        "the actual held footprint rules out the occupied first candidate"
+    );
+    let n = tree.node(tree.handle(id(3)).unwrap()).unwrap();
+    let b = replica::kinds::solid::now(
+        n.fields(),
+        down.chosen.pose.position,
+        down.chosen.pose.orientation,
+    )
+    .unwrap();
+    assert_eq!(b[0].y0, 0, "the lowest side rests on the chosen ground");
+    let clear = (sim::ground::HUMAN_RADIUS + sim::ground::MARGIN) * 1000;
+    let lo = [
+        b[0].ring.iter().map(|p| p[0]).min().unwrap(),
+        b[0].ring.iter().map(|p| p[1]).min().unwrap(),
+    ];
+    let hi = [
+        b[0].ring.iter().map(|p| p[0]).max().unwrap(),
+        b[0].ring.iter().map(|p| p[1]).max().unwrap(),
+    ];
+    assert!(
+        body.x <= lo[0] - clear
+            || body.x >= hi[0] + clear
+            || body.z <= lo[1] - clear
+            || body.z >= hi[1] + clear
+    );
+}
+
+#[test]
+fn a_set_down_reads_the_tilted_anchors_chosen_top() {
+    let tree = fixture(quarter_roll(), Quat::IDENTITY, true, true);
+    let down = setdown(
+        &tree,
+        sim::setdown::What::Make(name("test:load")),
+        replica::kinds::place::Word::On,
+        &[],
+    );
+    let parent =
+        sim::ground::scene::xform_to(&tree, tree.handle(down.chosen.parent).unwrap(), tree.root())
+            .unwrap();
+    let at = parent.point(down.chosen.pose.position).unwrap();
+    assert_eq!(
+        at.y, 2_000_000,
+        "the held box's top, not the upright field12 height"
+    );
+    assert!(at.x.abs() <= 250_000 && at.z.abs() <= 450_000);
+}
+
+#[test]
+fn held_ways_follow_the_actual_world_turn_and_leave_old_ways_alone() {
+    for (local, parent, held, stands) in [
+        (Quat::IDENTITY, Quat::IDENTITY, true, true),
+        (quarter_roll(), Quat::IDENTITY, true, false),
+        (Quat::IDENTITY, quarter_roll(), true, false),
+        (quarter_roll(), Quat::IDENTITY, false, true),
+    ] {
+        let mut tree = fixture(local, parent, held, true);
+        let surface = Value::Array(vec![
+            integer(2500),
+            Value::Array(vec![
+                row(&[-2000, -2000]),
+                row(&[2000, -2000]),
+                row(&[2000, 2000]),
+                row(&[-2000, 2000]),
+            ]),
+        ]);
+        changes(
+            &mut tree,
+            vec![Change::Create {
+                node: id(4),
+                kind: name("eden:floor"),
+                pose: Pose {
+                    frame: Frame {
+                        node: id(3),
+                        slot: None,
+                    },
+                    position: Vec3::ZERO,
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: id(3),
+                        height: 0,
+                    },
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::from([(14, Value::Array(vec![surface]))]),
+            }],
+        );
+        assert_eq!(
+            sim::ground::scene::ways_stand(&tree, id(3)).unwrap(),
+            stands
+        );
+        assert_eq!(
+            sim::ground::scene::Scene::of(&tree, id(4))
+                .is_ok_and(|scene| !scene.surfaces.is_empty()),
+            stands
+        );
+        assert_eq!(
+            !sim::links::Building::read(&tree, id(3))
+                .unwrap()
+                .floors
+                .is_empty(),
+            stands
+        );
+    }
+}
+
+#[test]
+fn changing_or_turning_a_held_box_requests_a_ground_recut() {
+    let mut tree = fixture(quarter_roll(), Quat::IDENTITY, false, false);
+    let before = tree.frozen();
+    let part = changes(
+        &mut tree,
+        vec![Change::Set {
+            node: id(3),
+            field: F_HELD_BOX,
+            to: row(&[0, 0, 0, 1000, 0, 0, 0, 300, 0, 0, 0, 500]),
+            by: None,
+        }],
+    );
+    assert!(sim::ground::changed(&before, &part).contains(&id(3)));
+    let before = tree.frozen();
+    let part = changes(
+        &mut tree,
+        vec![Change::Reparent {
+            node: id(3),
+            from: Frame {
+                node: id(2),
+                slot: None,
+            },
+            pose: Pose {
+                frame: Frame {
+                    node: id(2),
+                    slot: None,
+                },
+                position: Vec3::new(1000, 0, 0),
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: id(2),
+                    height: 0,
+                },
+            },
+        }],
+    );
+    assert!(sim::ground::changed(&before, &part).contains(&id(3)));
+}
+
 #[test]
 fn level_and_yaw_only_loads_keep_their_field_12_bytes() {
     for yaw in [0, 37_000, 90_000] {
@@ -207,6 +512,20 @@ fn selecting_a_walk_goal_uses_the_same_held_footprint() {
         gap, 700_000,
         "walk goals use the held box selected by actual turn"
     );
+    for (spot, sign) in [
+        (replica::select::Spot::Front(id(3)), 1),
+        (replica::select::Spot::Behind(id(3)), -1),
+    ] {
+        let resolved = replica::select::resolve(&tree, &spot, None, &|_, _| false).unwrap();
+        let replica::select::Answer::Point { at } = resolved.answer else {
+            panic!("point");
+        };
+        assert_eq!(at[0], 0);
+        assert!(
+            sign * at[1] > 500_000,
+            "front/behind is outside the chosen held box: {at:?}"
+        );
+    }
 }
 
 #[test]
@@ -225,4 +544,194 @@ fn tilt_is_one_world_pose_test_and_preserves_exact_yaw() {
         assert_eq!(tilted(Quat::new(w, 0, 0, y).unwrap()).unwrap(), expected);
         assert_eq!(tilted(Quat::new(w, y, 0, 0).unwrap()).unwrap(), expected);
     }
+}
+
+#[test]
+fn a_tilted_field_12_box_uses_all_eight_corners_without_held_data() {
+    let got = boxes(&fixture(quarter_roll(), Quat::IDENTITY, false, true));
+    assert_eq!(got.len(), 1);
+    assert_eq!((got[0].y0, got[0].y1), (900_000, 1_100_000));
+    for p in [
+        [-1_200_000, -150_000],
+        [0, -150_000],
+        [0, 150_000],
+        [-1_200_000, 150_000],
+    ] {
+        assert!(got[0].ring.contains(&p), "{:?}", got[0].ring);
+    }
+}
+
+#[test]
+fn malformed_held_data_is_refused_at_level_and_tilted_poses() {
+    use replica::kinds::solid::now;
+    for bad in [
+        Value::Uint(0),
+        id(9).to_value(),
+        row(&[0; 11]),
+        row(&[1_000_000_001; 12]),
+    ] {
+        for turn in [Quat::IDENTITY, quarter_roll()] {
+            let error = now(
+                &BTreeMap::from([(F_HELD_BOX, bad.clone())]),
+                Vec3::ZERO,
+                turn,
+            )
+            .unwrap_err();
+            assert!(error.starts_with("held-box.invalid:"), "{error}");
+        }
+    }
+}
+
+#[test]
+fn an_oblique_box_encloses_every_corner_about_its_real_origin() {
+    use replica::kinds::solid::now;
+    let fields = BTreeMap::from([(
+        F_HELD_BOX,
+        row(&[123, 250, -456, 1000, 0, 0, 0, 200, 0, 0, 0, 500]),
+    )]);
+    for yaw in [0, 37_000, 90_000] {
+        for roll in [60, 13_000, 38_380, 89_999, 90_000, 180_000] {
+            let [w, _, y, _] = Quat::from_yaw_mdeg(roll).unwrap().parts();
+            let turn = Quat::from_yaw_mdeg(yaw)
+                .unwrap()
+                .then(Quat::new(w, 0, 0, y).unwrap())
+                .unwrap();
+            let at = Vec3::new(3_000_000, 5_000_000, -7_000_000);
+            let chosen = now(&fields, at, turn).unwrap();
+            let b = &chosen[0];
+            let mut ys = Vec::new();
+            for x in [-877, 1123] {
+                for y in [50, 450] {
+                    for z in [-956, 44] {
+                        let p = at
+                            .plus(turn.rotate(Vec3::new(x * MM, y * MM, z * MM)).unwrap())
+                            .unwrap();
+                        ys.push(p.y);
+                        for edge in 0..4 {
+                            let (a, q) = (b.ring[edge], b.ring[(edge + 1) % 4]);
+                            let cross = i128::from(q[0] - a[0]) * i128::from(p.z - a[1])
+                                - i128::from(q[1] - a[1]) * i128::from(p.x - a[0]);
+                            assert!(cross >= 0, "yaw {yaw} roll {roll}: {p:?} outside {b:?}");
+                        }
+                    }
+                }
+            }
+            assert_eq!(
+                (b.y0, b.y1),
+                (*ys.iter().min().unwrap(), *ys.iter().max().unwrap())
+            );
+        }
+    }
+}
+
+#[test]
+fn held_selection_uses_world_turn_when_read_in_a_tilted_parent_frame() {
+    let tree = fixture(Quat::IDENTITY, quarter_roll(), true, true);
+    let boxes = solids_under(
+        &tree,
+        tree.handle(id(3)).unwrap(),
+        tree.handle(id(2)).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        boxes,
+        vec![Solid {
+            ring: [
+                [-1_000_000, -500_000],
+                [1_000_000, -500_000],
+                [1_000_000, 500_000],
+                [-1_000_000, 500_000]
+            ],
+            y0: -300_000,
+            y1: 300_000,
+        }]
+    );
+    // Opposing local/ancestor turns compose to level: field 12 wins even in the tilted reader frame.
+    let tree = fixture(
+        Quat::new(759_250_125, 0, 0, -759_250_125).unwrap(),
+        quarter_roll(),
+        true,
+        true,
+    );
+    let boxes = solids_under(
+        &tree,
+        tree.handle(id(3)).unwrap(),
+        tree.handle(id(2)).unwrap(),
+    )
+    .unwrap();
+    let expected = replica::kinds::solid::in_frame(
+        tree.node(tree.handle(id(3)).unwrap()).unwrap().fields(),
+        Vec3::ZERO,
+        Quat::new(759_250_125, 0, 0, -759_250_125).unwrap(),
+        Quat::IDENTITY,
+    )
+    .unwrap();
+    assert_eq!(boxes, expected);
+    assert_eq!(boxes[0].y0, -100_000);
+    assert_eq!(boxes[0].y1, 100_000);
+}
+
+#[test]
+fn prospective_landing_uses_the_destination_world_turn() {
+    let frame = Frame {
+        node: id(1),
+        slot: None,
+    };
+    for current in [Quat::IDENTITY, quarter_roll()] {
+        let tree = fixture(current, Quat::IDENTITY, true, true);
+        for (destination, cut) in [(Quat::IDENTITY, false), (quarter_roll(), true)] {
+            // At x=250 mm only the held box reaches this body. Current pose cannot select the landing box.
+            assert_eq!(
+                sim::ground::scene::cut_at(
+                    &tree,
+                    id(1),
+                    id(3),
+                    frame,
+                    Vec3::new(0, 1_000_000, 0),
+                    destination,
+                    0,
+                    Vec3::new(250_000, 0, 0)
+                )
+                .unwrap(),
+                cut
+            );
+        }
+    }
+}
+
+#[test]
+fn transferring_a_held_only_obstacle_requests_a_ground_recut() {
+    let tree = fixture(quarter_roll(), Quat::IDENTITY, true, false);
+    let effect = Effect {
+        envelope: Envelope {
+            sequence: tree.next(),
+            at: 1,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node: id(3),
+        },
+        body: Body::Transfer(replica::effects::TransferRec::Leave {
+            transfer: id(9),
+            node: id(3),
+            lineage: id(1).scope(),
+            zone: id(1),
+            pose: Pose {
+                frame: Frame {
+                    node: id(1),
+                    slot: None,
+                },
+                position: Vec3::ZERO,
+                orientation: quarter_roll(),
+                support: Support::Surface {
+                    surface: id(1),
+                    height: 0,
+                },
+            },
+        }),
+        events: None,
+        rest: Rest::new(),
+    };
+    let part = Part::of_effects(header().hash().to_bytes(), vec![effect]).unwrap();
+    assert!(sim::ground::changed(&tree, &part).contains(&id(3)));
 }

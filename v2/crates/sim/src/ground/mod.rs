@@ -106,6 +106,9 @@ pub mod open;
 pub mod scene;
 pub mod sizes;
 
+#[cfg(test)]
+mod resting_parts;
+
 use crate::gaits::{Ground, WADE_DEPTH};
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay::{Overlay, ShapeType};
@@ -1271,11 +1274,12 @@ impl Versions {
 
 /// The fields a scene is read from: a change to any other (a door's open field, a name) leaves the ground as it was.
 /// A floor's stairs, ramps and ladders (`crate::links::F_STAIRS`) are read with it: they are the map's links (G2b).
-const SHAPE: [u64; 12] = [
+const SHAPE: [u64; 13] = [
     crate::links::F_STAIRS,
     scene::F_OPEN_DOOR_LINK,
     scene::F_OUTLINE,
     scene::F_SOLIDS,
+    scene::F_HELD_BOX,
     scene::F_SURFACES,
     scene::F_LINE,
     scene::F_LINE_WIDTH,
@@ -1350,14 +1354,14 @@ pub fn changed(before: &Tree, part: &Part) -> Vec<Id> {
             // nothing.
             Body::Transfer(TransferRec::Leave { node, pose, .. }) => {
                 let solid = |h| {
-                    before
-                        .node(h)
-                        .is_some_and(|n| n.fields().contains_key(&scene::F_SOLIDS))
-                        || before.children(h).unwrap_or(&[]).iter().any(|&c| {
-                            before
-                                .node(c)
-                                .is_some_and(|n| plain(n.kind().as_str()) == scene::FLOOR)
-                        })
+                    before.node(h).is_some_and(|n| {
+                        n.fields().contains_key(&scene::F_SOLIDS)
+                            || n.fields().contains_key(&scene::F_HELD_BOX)
+                    }) || before.children(h).unwrap_or(&[]).iter().any(|&c| {
+                        before
+                            .node(c)
+                            .is_some_and(|n| plain(n.kind().as_str()) == scene::FLOOR)
+                    })
                 };
                 if before.handle(*node).is_some_and(solid) {
                     ids.push(*node);

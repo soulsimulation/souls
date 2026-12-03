@@ -48,6 +48,7 @@ use replica::effects::{
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Id, Minter};
 use replica::kinds::place::{Facing, Outlines, Word};
+use replica::kinds::solid::{self, Solid};
 use replica::pose::{Frame, HandOff, Owner, Pose, Quat, Support, Track, Vec3};
 use replica::select::{self, Anchor, Spot};
 use replica::time::Micros;
@@ -251,19 +252,38 @@ fn bounds(x: &Xform, half: [i64; 2]) -> R<([i64; 2], [i64; 2])> {
 
 /// The two outlines of a node: its kind's, else read from its boxes (the footprint round them all; walked round when
 /// one reaches N3's lowest blocking height).
-fn outlines_of(w: &World, h: Handle) -> Option<Outlines> {
-    let n = w.tree.node(h)?;
+fn outlines_of(w: &World, h: Handle) -> R<Option<Outlines>> {
+    let n = w
+        .tree
+        .node(h)
+        .ok_or_else(|| err("missing set-down thing"))?;
+    let now = root_of(w.tree, n.id())?;
+    if let Some(b) = placed_bounds(w.tree, n.id(), now.rot)? {
+        let clear = [
+            (b.lo[0].abs().max(b.hi[0].abs()) + 999) / 1000,
+            (b.lo[1].abs().max(b.hi[1].abs()) + 999) / 1000,
+        ];
+        return Ok(Some(Outlines {
+            clear,
+            walk: ((b.y1 - b.y0) > crate::ground::STEP * 1000).then_some([
+                clear[0],
+                (b.y1 - b.y0 + 999) / 1000,
+                clear[1],
+            ]),
+            front: (w.outlines)(n.kind()).is_none_or(|o| o.front),
+        }));
+    }
     if let Some(o) = (w.outlines)(n.kind()) {
-        return Some(o);
+        return Ok(Some(o));
     }
     let bs = boxes(w.tree, h);
     if bs.is_empty() {
-        return None;
+        return Ok(None);
     }
     let (mut lo, mut hi) = ([i64::MAX; 2], [i64::MIN; 2]);
     let mut top = 0;
     for (x, half, ys) in &bs {
-        let (l, u) = bounds(x, *half).ok()?;
+        let (l, u) = bounds(x, *half)?;
         lo = [lo[0].min(l[0]), lo[1].min(l[1])];
         hi = [hi[0].max(u[0]), hi[1].max(u[1])];
         top = top.max(ys[1]);
@@ -272,17 +292,55 @@ fn outlines_of(w: &World, h: Handle) -> Option<Outlines> {
     let hx = lo[0].abs().max(hi[0].abs()) / 1000;
     let hz = lo[1].abs().max(hi[1].abs()) / 1000;
     let top = top / 1000;
-    Some(Outlines {
+    Ok(Some(Outlines {
         clear: [hx, hz],
         walk: (top >= replica::kinds::place::FLAT).then_some([hx, top, hz]),
         front: true,
-    })
+    }))
+}
+
+/// Bounds relative to the thing's origin at the turn it will actually have. These replace the two-dimensional
+/// kind outline whenever either the current or chosen pose is tilted, or the thing carries a held box.
+fn placed_bounds(tree: &Tree, thing: Id, turn: Quat) -> R<Option<Foot>> {
+    let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
+        return Ok(None);
+    };
+    let old = root_of(tree, thing)?;
+    if !n.fields().contains_key(&solid::F_HELD_BOX)
+        && !solid::tilted(old.rot).map_err(err)?
+        && !solid::tilted(turn).map_err(err)?
+    {
+        return Ok(None);
+    }
+    let boxes = solid::now(n.fields(), Vec3::ZERO, turn).map_err(err)?;
+    if boxes.is_empty() {
+        return Ok(None);
+    }
+    let mut b = Foot {
+        lo: [i64::MAX; 2],
+        hi: [i64::MIN; 2],
+        y0: i64::MAX,
+        y1: i64::MIN,
+        base: 0,
+    };
+    for s in boxes {
+        for p in s.ring {
+            for k in 0..2 {
+                b.lo[k] = b.lo[k].min(p[k]);
+                b.hi[k] = b.hi[k].max(p[k]);
+            }
+        }
+        b.y0 = b.y0.min(s.y0);
+        b.y1 = b.y1.max(s.y1);
+    }
+    b.base = b.y0;
+    Ok(Some(b))
 }
 
 /// Every footprint in the world the thing could meet: each box of a node, or a node's kind outline where it has no
 /// boxes, in the root's frame. What `skip` names is left out with its subtree, and so is everything in a slot (held,
 /// carried or seated: it moves with what holds it); what `own` names is left out but its children are not.
-fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>) -> Vec<Foot> {
+fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>) -> R<Vec<Foot>> {
     let tree = w.tree;
     let mut out = Vec::new();
     let mut stack = vec![tree.root()];
@@ -294,6 +352,29 @@ fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>) -> Vec<Foot> {
         stack.extend(tree.children(h).unwrap_or(&[]).iter().copied());
         if own.contains(&n.id()) {
             continue;
+        }
+        let x = xform_to(tree, h, tree.root()).map_err(err)?;
+        if solid::tilted(x.rot).map_err(err)? {
+            let selected = solid::now(n.fields(), x.pos, x.rot).map_err(err)?;
+            let has_boxes = !selected.is_empty();
+            for b in selected {
+                out.push(Foot {
+                    lo: [
+                        b.ring.iter().map(|p| p[0]).min().unwrap(),
+                        b.ring.iter().map(|p| p[1]).min().unwrap(),
+                    ],
+                    hi: [
+                        b.ring.iter().map(|p| p[0]).max().unwrap(),
+                        b.ring.iter().map(|p| p[1]).max().unwrap(),
+                    ],
+                    y0: b.y0,
+                    y1: b.y1,
+                    base: b.y0 - x.pos.y,
+                });
+            }
+            if has_boxes {
+                continue;
+            }
         }
         let bs = boxes(tree, h);
         let kind = if bs.is_empty() {
@@ -332,7 +413,7 @@ fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>) -> Vec<Foot> {
             );
         }
     }
-    out
+    Ok(out)
 }
 
 /// The turn that points a thing's front (+z) along `d` (x, z).
@@ -540,8 +621,19 @@ fn on_ground(
     let fx = root_of(w.tree, node)?;
     let target = fx.point(local).map_err(err)?;
     let q = turn(w, a, o, target, now)?;
-    let half = turned(o.clear, q)?;
-    let h = o.walk.map_or(LOW, |w| w[1].max(LOW)) * 1000;
+    let chosen = placed_bounds(w.tree, thing, q)?;
+    let half = match &chosen {
+        Some(b) => [
+            b.lo[0].abs().max(b.hi[0].abs()),
+            b.lo[1].abs().max(b.hi[1].abs()),
+        ],
+        None => turned(o.clear, q)?,
+    };
+    let h = chosen
+        .as_ref()
+        .map_or(o.walk.map_or(LOW, |w| w[1].max(LOW)) * 1000, |b| {
+            (b.y1 - b.y0).max(LOW * 1000)
+        });
     let clear = (HUMAN_RADIUS + MARGIN) * 1000;
     let near: Vec<&Foot> = feet
         .iter()
@@ -577,11 +669,20 @@ fn on_ground(
         {
             at.y = y;
         }
-        let p = fx.point(at).map_err(err)?;
-        let (lo, hi) = (
-            [p.x - half[0], p.z - half[1]],
-            [p.x + half[0], p.z + half[1]],
-        );
+        let mut p = fx.point(at).map_err(err)?;
+        let (lo, hi) = match &chosen {
+            Some(b) => {
+                p.y -= b.y0;
+                (
+                    [p.x + b.lo[0], p.z + b.lo[1]],
+                    [p.x + b.hi[0], p.z + b.hi[1]],
+                )
+            }
+            None => (
+                [p.x - half[0], p.z - half[1]],
+                [p.x + half[0], p.z + half[1]],
+            ),
+        };
         if near.iter().any(|f| f.meets(lo, hi)) {
             continue;
         }
@@ -620,10 +721,36 @@ fn on_top(w: &mut World, a: &Ask, thing: Id, o: &Outlines, now: Quat) -> R<Chose
     let ah = tree.handle(anchor).ok_or_else(|| err(show(anchor)))?;
     let ax = root_of(tree, anchor)?;
     // Its tops: each box's (middle and turn, half sizes, height), highest first; or a window's sill.
-    let mut tops: Vec<(Xform, [i64; 2], i64)> = boxes(tree, ah)
-        .into_iter()
-        .map(|(x, half, ys)| (x, half, ys[1]))
-        .collect();
+    let mut tops: Vec<(Xform, [i64; 2], i64, Option<Solid>)> = if solid::tilted(ax.rot)
+        .map_err(err)?
+    {
+        let n = tree.node(ah).ok_or_else(|| err("missing anchor"))?;
+        solid::now(n.fields(), ax.pos, ax.rot)
+            .map_err(err)?
+            .into_iter()
+            .map(|s| {
+                let edge =
+                    |a: usize, b: usize| [s.ring[b][0] - s.ring[a][0], s.ring[b][1] - s.ring[a][1]];
+                let length = |d: [i64; 2]| {
+                    ((i128::from(d[0]).pow(2) + i128::from(d[1]).pow(2)).isqrt() / 2) as i64
+                };
+                let x = Xform {
+                    pos: Vec3::new(
+                        s.ring.iter().map(|p| p[0] / 4).sum(),
+                        s.y1,
+                        s.ring.iter().map(|p| p[1] / 4).sum(),
+                    ),
+                    rot: yaw_toward(edge(0, 1))?,
+                };
+                Ok((x, [length(edge(0, 1)), length(edge(1, 2))], 0, Some(s)))
+            })
+            .collect::<R<_>>()?
+    } else {
+        boxes(tree, ah)
+            .into_iter()
+            .map(|(x, half, ys)| Ok((then(&ax, &x)?, half, ys[1], None)))
+            .collect::<R<_>>()?
+    };
     if tops.is_empty() {
         let f = tree
             .node(ah)
@@ -631,10 +758,10 @@ fn on_top(w: &mut World, a: &Ask, thing: Id, o: &Outlines, now: Quat) -> R<Chose
             .unwrap_or_default();
         if let (Some(wd), Some(sill)) = (f.get(&F_WIDTH).and_then(um), f.get(&F_SILL).and_then(um))
         {
-            tops.push((Xform::IDENTITY, [wd / 2, SILL_DEPTH * 500], sill));
+            tops.push((ax, [wd / 2, SILL_DEPTH * 500], sill, None));
         }
     }
-    tops.sort_by_key(|t| std::cmp::Reverse(t.2));
+    tops.sort_by_key(|t| std::cmp::Reverse(t.0.pos.y + t.2));
     if tops.is_empty() {
         return refuse("setdown.no-surface", format!("{} has no top", show(anchor)));
     }
@@ -649,11 +776,9 @@ fn on_top(w: &mut World, a: &Ask, thing: Id, o: &Outlines, now: Quat) -> R<Chose
             .and_then(|h| tree.node(h))
             .and_then(|n| n.parent());
     }
-    let all = feet(w, &BTreeSet::from([thing]), &own);
-    let h = o.walk.map_or(LOW, |w| w[1].max(LOW)) * 1000;
+    let all = feet(w, &BTreeSet::from([thing]), &own)?;
     let spots = rings(SURFACE_PITCH, 40)?;
-    for (bx, half, top) in tops {
-        let x = then(&ax, &bx)?;
+    for (x, half, top, support) in tops {
         let y = x.pos.y + top;
         // Square to the top: the quarter turn nearest the facing asked.
         let want = turn(w, a, o, x.pos, now)?;
@@ -669,12 +794,18 @@ fn on_top(w: &mut World, a: &Ask, thing: Id, o: &Outlines, now: Quat) -> R<Chose
         }
         let m = best.expect("four turns").1;
         let q = x.rot.then(yaw(m)?).map_err(err)?;
+        let chosen = placed_bounds(tree, thing, q)?;
+        let h = chosen
+            .as_ref()
+            .map_or(o.walk.map_or(LOW, |w| w[1].max(LOW)) * 1000, |b| {
+                (b.y1 - b.y0).max(LOW * 1000)
+            });
         let (tu, tv) = if m % 180_000 == 0 {
             (o.clear[0] * 1000, o.clear[1] * 1000)
         } else {
             (o.clear[1] * 1000, o.clear[0] * 1000)
         };
-        if tu > half[0] || tv > half[1] {
+        if chosen.is_none() && (tu > half[0] || tv > half[1]) {
             continue;
         }
         let half_root = turned(o.clear, q)?;
@@ -683,15 +814,65 @@ fn on_top(w: &mut World, a: &Ask, thing: Id, o: &Outlines, now: Quat) -> R<Chose
             .filter(|f| f.y1 > y + 1_000 && f.y0 < y + h)
             .collect();
         for &(ring, k, off) in &spots {
-            if off[0].abs() + tu > half[0] || off[1].abs() + tv > half[1] {
+            if chosen.is_none() && (off[0].abs() + tu > half[0] || off[1].abs() + tv > half[1]) {
                 continue;
             }
             let p = x.point(Vec3::new(off[0], top, off[1])).map_err(err)?;
-            let p = Vec3::new(p.x, y, p.z);
-            let (lo, hi) = (
-                [p.x - half_root[0], p.z - half_root[1]],
-                [p.x + half_root[0], p.z + half_root[1]],
-            );
+            let mut p = Vec3::new(p.x, y, p.z);
+            let (lo, hi) = if let Some(b) = &chosen {
+                p.y -= b.y0;
+                (
+                    [p.x + b.lo[0], p.z + b.lo[1]],
+                    [p.x + b.hi[0], p.z + b.hi[1]],
+                )
+            } else {
+                (
+                    [p.x - half_root[0], p.z - half_root[1]],
+                    [p.x + half_root[0], p.z + half_root[1]],
+                )
+            };
+            if chosen.is_some() || support.is_some() {
+                let points = if chosen.is_some() {
+                    let n = tree
+                        .node(tree.handle(thing).ok_or_else(|| err("missing thing"))?)
+                        .ok_or_else(|| err("missing thing"))?;
+                    solid::now(n.fields(), p, q)
+                        .map_err(err)?
+                        .into_iter()
+                        .flat_map(|s| s.ring)
+                        .collect::<Vec<_>>()
+                } else {
+                    [
+                        (-o.clear[0], -o.clear[1]),
+                        (o.clear[0], -o.clear[1]),
+                        (o.clear[0], o.clear[1]),
+                        (-o.clear[0], o.clear[1]),
+                    ]
+                    .into_iter()
+                    .map(|(u, v)| {
+                        q.rotate(Vec3::new(u * 1000, 0, v * 1000))
+                            .map(|v| [p.x + v.x, p.z + v.z])
+                            .map_err(err)
+                    })
+                    .collect::<R<Vec<_>>>()?
+                };
+                let inside = points.into_iter().all(|point| {
+                    if let Some(s) = &support {
+                        (0..4).all(|i| {
+                            let (a, b) = (s.ring[i], s.ring[(i + 1) % 4]);
+                            i128::from(b[0] - a[0]) * i128::from(point[1] - a[1])
+                                - i128::from(b[1] - a[1]) * i128::from(point[0] - a[0])
+                                >= 0
+                        })
+                    } else {
+                        into(&x, Vec3::new(point[0], y, point[1]))
+                            .is_ok_and(|local| local.x.abs() <= half[0] && local.z.abs() <= half[1])
+                    }
+                });
+                if !inside {
+                    continue;
+                }
+            }
             if near.iter().any(|f| f.meets(lo, hi)) {
                 continue;
             }
@@ -734,7 +915,7 @@ pub fn plan(w: &mut World, a: &Ask, at: Micros) -> R<SetDown> {
                     format!("{} holds no {}", show(a.body), show(*t)),
                 );
             }
-            let o = outlines_of(w, h).unwrap_or(Outlines {
+            let o = outlines_of(w, h)?.unwrap_or(Outlines {
                 clear: [0, 0],
                 walk: None,
                 front: true,
@@ -762,7 +943,7 @@ pub fn plan(w: &mut World, a: &Ask, at: Micros) -> R<SetDown> {
             a.anchor
                 .filter(|_| a.word == Word::In || a.word == Word::Middle),
         );
-        let feet = feet(w, &skip, &BTreeSet::new());
+        let feet = feet(w, &skip, &BTreeSet::new())?;
         on_ground(w, a, thing, &o, now, &feet)?
     };
     let entries = if held {
