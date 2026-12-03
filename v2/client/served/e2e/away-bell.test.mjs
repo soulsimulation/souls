@@ -122,8 +122,8 @@ test('away bell: an offline owner\'s registered agent is notified and reads the 
       stage(`agent: notice ${signed ? 'signed by the gateway' : 'NOT SIGNED'}: ${body}`);
       if (!signed) return;
       read = await waitFor('the kept words through A\'s client', async () => {
-        const snap = await A.cli('away', 'snapshot');
-        return snap.inbox?.items?.length ? snap.inbox.items : null;
+        const items = (await A.cli('away', 'snapshot')).inbox?.items ?? [];
+        return items.some((i) => i.words === words) ? items.filter((i) => i.words === words) : null;
       });
       stage(`agent: read ${read.length} kept word(s) with A's client: ${JSON.stringify(read.map((i) => ({ kind: i.kind, words: i.words, untrusted: i.untrusted })))}`);
     });
@@ -142,6 +142,19 @@ test('away bell: an offline owner\'s registered agent is notified and reads the 
   assert.deepEqual([shown.url, shown.state, shown.reason], [endpoint, 'registered', null]);
   assert.ok(!JSON.stringify(shown).includes(key), 'status never shows the key');
   stage(`A's owner registered the bell: away status says "${shown.say}"`);
+
+  // The gateway's capture for A starts once A's body is in the world (it looks every 2 s). It is live when a word B
+  // whispers while A is still connected comes to A's client through the kept inbox.
+  const warm = 'warm-up whisper while A is here';
+  await waitFor('capture live for A', async () => {
+    const v = await B.cli('whisper', meA, warm);
+    if (v.ok) await answered(B, v.sequence);
+    for (const until = Date.now() + 3000; Date.now() < until; await pause(200)) {
+      if (((await A.cli('away', 'snapshot')).inbox?.items ?? []).some((i) => i.words === warm)) return true;
+    }
+    return false;
+  }, 40_000);
+  stage("the gateway's capture for A is live (a word reached A's client through the kept inbox)");
 
   // The owner's computer goes away: A's client stops. B whispers to A.
   await request(A.rt.socket, { op: 'stop' });
