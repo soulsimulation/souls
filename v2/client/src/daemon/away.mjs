@@ -75,8 +75,9 @@ export class Away {
     if (!authority && !automatic) return true;
     const mode = this.mode();
     if (mode && !mode.enabled) fail('away-disabled');
-    if (this.present()) fail('away-owner-present');
+    // Owner presence stops only unattended turns; the owner's reflexes and scheduled acts (automatic) keep running.
     if (authority) {
+      if (this.present()) fail('away-owner-present');
       if (!mode || mode.generation !== authority.generation) fail('away-generation');
       const c = this.data.claims[authority.turnId];
       if (!c || c.generation !== authority.generation) fail('away-claim-missing');
@@ -99,7 +100,7 @@ export class Away {
     return { ok: true, ownerPresent: this.present(), expiresAt: this.data.presence[req.sessionId] ?? null };
   }
   ownerCanRead() { return !this.mode()?.enabled || this.present(); }
-  ownerWakes() { this.refresh(); return this.ownerCanRead() ? this.wakes.deliver(this.now(), { charge: !this.mode() }) : []; }
+  ownerWakes() { this.refresh(); return this.ownerCanRead() ? this.wakes.deliver(this.now(), { charge: !this.mode()?.enabled }) : []; }
   ownerConfirm() {
     if (!this.ownerCanRead()) return;
     const held = this.wakes.held.flatMap(g => g.wakes);

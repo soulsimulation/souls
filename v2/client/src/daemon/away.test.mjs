@@ -3,9 +3,9 @@ import { test } from 'node:test';
 import { Wakes } from '../wake/wake.mjs';
 import { Away } from './away.mjs';
 
-function fixture(saved = {}) {
+function fixture(saved = {}, mode = { enabled: true, generation: 'g1' }) {
   const state = structuredClone(saved), wakes = new Wakes('me', { saved: state.wake });
-  let barrier = { enabled: true, generation: 'g1' }, writes = 0;
+  let barrier = mode, writes = 0;
   const a = new Away({ state, wakes, save: () => writes++, barrier: () => barrier, mail: () => [], now: () => 1000 });
   return { a, state, wakes, writes: () => writes, off: () => { barrier = { enabled: false, generation: 'g2' }; } };
 }
@@ -88,12 +88,36 @@ test('kept inbox is durable with its people wake; handled replay stays gone whil
   assert.equal(a.snapshot().pending.length, 1);
 });
 
-test('owner off releases a persisted claim before delivering without another wake charge', () => {
+test('owner off releases a persisted claim before delivering; with away off the owner reader is charged as without away', () => {
   const f = fixture(); queued(f);
   claim(f, f.a.snapshot().pending.map(w => w.wakeId));
   f.off();
   assert.equal(f.a.ownerWakes().length, 1);
-  assert.equal(f.wakes.delivered.length, 1);
+  assert.equal(f.wakes.delivered.length, 2, 'handed again is charged again, as any re-handed wake');
   f.a.ownerConfirm();
   assert.equal(f.wakes.held.length, 0);
+});
+
+test('owner presence stops only unattended turns: reflexes and scheduled acts still run with mode null or enabled', () => {
+  for (const mode of [null, { enabled: true, generation: 'g1' }]) {
+    const f = fixture({}, mode);
+    f.a.presence({ do: 'claim', sessionId: 'owner' });
+    assert.equal(f.a.present(), true);
+    assert.equal(f.a.authorize(null, true), true, `automatic sends run with presence held, mode ${JSON.stringify(mode)}`);
+    assert.equal(f.a.authorize(null), true, 'direct owner commands run');
+  }
+  const f = fixture(); queued(f);
+  claim(f, f.a.snapshot().pending.map(w => w.wakeId));
+  f.a.presence({ do: 'claim', sessionId: 'owner' });
+  assert.throws(() => f.a.authorize({ turnId: 't1', generation: 'g1' }), { code: 'away-owner-present' });
+  assert.throws(() => f.a.op({ do: 'claim', generation: 'g1', turnId: 't2', wakeIds: [] }), { code: 'away-owner-present' });
+});
+
+test('owner reader is uncharged only while away is on; with no mode it is charged as before', () => {
+  for (const [mode, charged] of [[null, 1], [{ enabled: true, generation: 'g1' }, 0]]) {
+    const f = fixture({}, mode); queued(f);
+    f.a.presence({ do: 'claim', sessionId: 'owner' });
+    assert.equal(f.a.ownerWakes().length, 1);
+    assert.equal(f.wakes.delivered.length, charged, `mode ${JSON.stringify(mode)}`);
+  }
 });

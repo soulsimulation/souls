@@ -306,8 +306,11 @@ const viewKinds = [];
 let viewGrants = 0;
 const reflexes = new Table(soul); // R9: onEvent(event, now) per named event, from the stream (R9b)
 const wakes = new Wakes(soul, { nameOf: () => givenName(), saved: state.wake }); // R13 (a `called` rule reads the name, T6 of #5269): its budget's deliveries are kept on disk, so a restart never resets them
-const saveWakes = () => { state.wake = wakes.snapshot(); state.reflex = { rules: reflexes.rules, next: reflexes.next }; save(); };
+const wakeState = () => JSON.stringify([wakes.snapshot(), reflexes.rules, reflexes.next]);
+const saveWakes = () => { state.wake = wakes.snapshot(); state.reflex = { rules: reflexes.rules, next: reflexes.next }; wakesWritten = wakeState(); save(); };
 if (state.reflex) Object.assign(reflexes, state.reflex);
+let wakesWritten = wakeState(); // the wakes and reflexes as last written: an answer that changed neither writes nothing
+const saveWakesIfChanged = () => { if (wakeState() !== wakesWritten) saveWakes(); };
 const requestAuthority = new AsyncLocalStorage();
 const inbox = new KeptInbox({ state, save: saveWakes, wake: inboxIds => {
   wakes.merge([{ rule: 'kept-inbox', why: 'Review kept words or inbox coverage', at: Date.now(), count: 1,
@@ -3112,7 +3115,7 @@ const server = createServer((c) => {
         .then((out) => {
           // R20: a scheduler's check is not the agent: it takes nothing an answer to the agent would carry.
           const check = op === 'pending' || op === 'away' || op === 'presence' || !!asked?.away;
-          saveWakes();
+          saveWakesIfChanged();
           // R9: the reflexes that fired since the answer before, in this one's `changed`.
           const fired = check ? [] : reflexes.changed();
           if (fired.length) out.changed = { ...(out.changed ?? {}), reflexes: fired };

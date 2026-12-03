@@ -24,7 +24,7 @@
 
 import { Refused, matches, parseWhen } from '../match/match.mjs';
 
-/** Deliveries an hour per budget name; null is no limit. Until the owner chooses, `normal`. */
+/** Deliveries an hour per budget name; null is no limit. Until the owner chooses, `quiet` with a 24-a-day cap. */
 export const BUDGETS = { quiet: 4, normal: 12, lively: 60, unlimited: null };
 export const QUEUE_MOST = 50;
 export const HELD_MS = 600_000;
