@@ -182,37 +182,24 @@ pub struct Ready {
 }
 
 impl Ready {
-    /// The seating as the walkers' ground sees it: the part's move and its joints, without the crew's node, which no
-    /// walkers' map holds (their tree takes only what changes geometry). A take is not written to their map at all, so
-    /// to them a part stays where it last rested until it is seated again.
+    /// The same geometry the replica commits, including the crew that makes a load carried. Assembly fact sets
+    /// do not change geometry; remove them individually so a mixed effect keeps its transfers and other changes.
     pub fn town_part(&self) -> Vec<Effect> {
-        use replica::effects::{Body, Change, TransferRec};
-        let crew = self.activity;
-        let kept: std::collections::BTreeSet<Id> = self
-            .effects
-            .iter()
-            .filter_map(|e| match &e.body {
-                Body::Transfer(TransferRec::Leave { transfer, node, .. }) if *node != crew => {
-                    Some(*transfer)
-                }
-                _ => None,
-            })
-            .collect();
+        use replica::effects::{Body, Change};
         self.effects
             .iter()
-            .filter(|e| e.envelope.node != crew)
-            .filter(|e| match &e.body {
-                Body::Transfer(TransferRec::Leave { node, .. }) => *node != crew,
-                Body::Transfer(TransferRec::Arrive { transfer, .. }) => kept.contains(transfer),
-                Body::Changes(cs) => cs.iter().all(|c| match &c.change {
-                    Change::Link { ends, .. } => !ends.contains(&crew),
-                    // An assembly's facts (#5374, E209) change nothing walkers go round.
-                    Change::Set { field, .. } => !is_fact(*field),
-                    _ => true,
-                }),
-                _ => true,
+            .filter_map(|effect| {
+                let mut effect = effect.clone();
+                if let Body::Changes(changes) = &mut effect.body {
+                    changes.retain(
+                        |c| !matches!(&c.change, Change::Set { field, .. } if is_fact(*field)),
+                    );
+                    if changes.is_empty() {
+                        return None;
+                    }
+                }
+                Some(effect)
             })
-            .cloned()
             .collect()
     }
 }
