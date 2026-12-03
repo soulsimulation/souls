@@ -92,6 +92,34 @@ export function writeRecordingMeta(clip, fields, opts = {}) {
   return metaPath(clip);
 }
 
+/** A take tick in µs of world time (apps/web/src/v2-engine/takes.ts TICK_US: 0.05 s). */
+export const TICK_US = 50_000;
+
+/** placeTimeLink(meta) → the link that opens the clip's world where and when it was filmed (#5781), or null without a
+ *  world id: `<origin>/w/<world>?at=<x>,<z>#t=<world time, µs>`, `?place=<id>` when the place has no point, and no `#t=`
+ *  unless the world time is in ticks (docs/testing/recording-metadata.md#a-link-to-the-moment). */
+export function placeTimeLink(meta, origin = 'https://soul.game') {
+  const id = meta?.world?.id;
+  if (typeof id !== 'string' || !id) return null;
+  const u = new URL(`/w/${encodeURIComponent(id)}`, origin), p = meta.place, t = meta.worldTime;
+  const r = (v) => String(Math.round(v * 100) / 100);
+  if (Number.isFinite(p?.x) && Number.isFinite(p?.z)) u.search = `at=${r(p.x)},${r(p.z)}`;
+  else if (typeof p?.id === 'string' && p.id) u.searchParams.set('place', p.id);
+  if (t?.unit === 'tick' && Number.isSafeInteger(t.from) && t.from >= 0) u.hash = `t=${t.from * TICK_US}`;
+  return u.href;
+}
+
+/** readPlaceTimeLink(href) → the {world, place, worldTime} a link names (placeTimeLink's inverse); fields it lacks are left out. */
+export function readPlaceTimeLink(href) {
+  const u = new URL(href), id = /^\/w\/([^/]+)/.exec(u.pathname)?.[1], at = u.searchParams.get('at')?.split(',').map(Number);
+  const t = new URLSearchParams(u.hash.replace(/^#/, '')).get('t');
+  return compact({
+    world: id ? { id: decodeURIComponent(id) } : undefined,
+    place: at?.length === 2 && at.every(Number.isFinite) ? { x: at[0], z: at[1] } : u.searchParams.get('place') ? { id: u.searchParams.get('place') } : undefined,
+    worldTime: t && /^\d+$/.test(t) ? { from: Math.floor(Number(t) / TICK_US), unit: 'tick' } : undefined,
+  }) ?? {};
+}
+
 /** For a tool's capture path: writes the sidecar, or says why not on stderr and goes on (a clip is never lost to its
  *  description). → its path or null. */
 export function sidecar(clip, fields, { warn = (s) => console.error(s), ...opts } = {}) {
