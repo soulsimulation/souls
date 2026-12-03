@@ -9,9 +9,9 @@ test('films require one distinct actual body revision per visible Soul', () => {
   const aliases = structuredClone(catalogue); aliases.bodies[1].hash = aliases.bodies[0].hash;
   assert.throws(() => filmBodies(aliases, 'a,b,c', 3));
   const bodies = filmBodies(catalogue, 'a,b,c', 3);
-  assert.equal(verifyFilmBody({fields: {32: bodies[0].hash}}, bodies[0]), true);
-  assert.equal(verifyFilmBody({fields: {}}, bodies[0]), false);
-  assert.equal(verifyFilmBody({fields: {32: bodies[1].hash}}, bodies[0]), false);
+  assert.equal(verifyFilmBody({body: bodies[0].hash}, bodies[0]), true);
+  assert.equal(verifyFilmBody({}, bodies[0]), false);
+  assert.equal(verifyFilmBody({body: bodies[1].hash}, bodies[0]), false);
 });
 test('film metadata requires measured 720p dimensions and a valid frame rate', () => {
   const stream = {width: 1280, height: 720, avg_frame_rate: '25/1'};

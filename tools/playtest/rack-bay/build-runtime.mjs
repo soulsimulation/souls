@@ -2,6 +2,8 @@
 // send one activity:join each. Everything afterward is observation.
 import {existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {filmBodies, verifyFilmBody, filmVideo} from './film-contract.mjs';
 import {pathToFileURL} from 'node:url';
 import {REPO_ROOT} from '../../lib/paths.mjs';
 import {localOutputPath, localRuntime} from './input-path.mjs';
@@ -21,7 +23,7 @@ import {namesInSource} from './raise-check.mjs';
 import {libraryKinds} from '../../entry/plan.mjs';
 import {startOldPage} from '../arena/new-engine/old-page.mjs';
 import {pairSeat} from '../arena/new-engine/seat.mjs';
-import {streamViewer, closeViewers, clientKey} from '../observer/new-engine/stream.mjs';
+import {streamViewer, closeViewers, clientKey, pageKey} from '../observer/new-engine/stream.mjs';
 import {call} from '../../../v2/client/src/daemon/client.mjs';
 import {actEnd} from '../../../v2/client/src/cli/souls.mjs';
 import {decode} from '../../../apps/web/src/v2-engine/source/profile.ts';
@@ -50,6 +52,9 @@ export async function main(argv = process.argv.slice(2)) {
   const seconds = Number(opt('seconds', '900'));
   if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('invalid joined-build deadline');
   if (!['single_bay', 'two_bays', 'one_wall', 'focused_frame'].includes(preset) || !Number.isInteger(count) || count < 1) throw new Error('invalid joined-build case');
+  const recording = argv.includes('--record');
+  const bodiesDir = opt('bodies') ? localOutputPath(REPO_ROOT, opt('bodies')) : undefined;
+  const bodies = recording ? filmBodies(JSON.parse(readFileSync(localOutputPath(REPO_ROOT, join(bodiesDir ?? '', 'bodies.json')))), opt('body-presets'), count + 1) : null;
   const artifacts = prebuiltArtifacts(REPO_ROOT, {bin: opt('bin'), pkg: opt('pkg')});
   const {pkg} = artifacts;
   const executable = observerExecutable(REPO_ROOT, opt('observer'));
@@ -71,19 +76,25 @@ export async function main(argv = process.argv.slice(2)) {
   }
   const slotMm = (kind, n) => Object.values(kinds.get(kind)?.slots ?? {})[n - 1]?.at_mm ?? null;
   const seats = [], setupActors = ['setup-proposer'];
-  let run, viewer, god, browser, context, capture, observer;
+  let run, viewer, god, browser, context, capture, observer, video;
   const invariants = [];
   const samples = [], codes = namesInSource();
   try {
     const {StreamPlayer} = await import(pathToFileURL(join(pkg, 'replica.js')).href);
     capture = observePublicStream(StreamPlayer);
-    run = await startOldPage({template: TEMPLATE, facts: FACTS, dir: join(dir, 'world'), history: !!focus, ...artifacts, ...(pin ? {checkout: pin.checkout, marsWeb: join(pin.checkout, 'mars/viewer/dist/client')} : {})});
+    run = await startOldPage({template: TEMPLATE, facts: FACTS, dir: join(dir, 'world'), history: !!focus, ...(bodiesDir ? {bodies: bodiesDir} : {}), ...artifacts, ...(pin ? {checkout: pin.checkout, marsWeb: join(pin.checkout, 'mars/viewer/dist/client')} : {})});
     viewer = await streamViewer({world: run.world, pkg});
     const born = async label => {
       const seat = await pairSeat({world: run.world, dir: join(dir, 'seats'), label, owner: `owner-${label}`, pkg});
       seats.push(seat);
       const birth = await seat.join(); requireOk(birth.answer);
       if (!birth.body) throw new Error('world birth has no public body');
+      if (bodies) {
+        const body = bodies[seats.length - 1];
+        requireOk(await seat.cli('wear', body.preset));
+        if (!await viewer.until(() => verifyFilmBody(viewer.nodes.get(pageKey(birth.body)), body)))
+          throw Error('film BODY revision missing from public stream');
+      }
       const ask = req => call(seat.home, seat.soul, req, {pkg, ms: 120_000});
       seat.act = async req => requireOk(await actEnd(ask, await ask(req), {mail: false}));
       return seat;
@@ -122,12 +133,13 @@ export async function main(argv = process.argv.slice(2)) {
       activity = [...viewer.nodes.values()].find(n => n.parent === planId && plain(n.kind) === 'mars:carry_activity')?.id;
       return !!activity;
     })) throw new Error('proposed build missing from public stream');
-    observer = startPublicObserver({root: REPO_ROOT, executable, worldDir: join(run.world.dir, 'world'), output: dir, anchorBody: proposer.body, env});
-    if (argv.includes('--record')) {
+    observer = startPublicObserver({root: REPO_ROOT, executable, worldDir: join(run.world.dir, 'world'), output: dir, anchorBody: proposer.info().body, env});
+    if (recording) {
       const {chromium} = await import('playwright');
       browser = await chromium.launch({headless: true});
       context = await browser.newContext({viewport: {width: 1280, height: 720}, recordVideo: {dir: join(dir, 'video'), size: {width: 1280, height: 720}}});
       const page = await context.newPage(), [eye, at] = CAMERAS.wide;
+      video = page.video();
       await page.goto(`${run.page}?hour=12:00&eye=${eye}&at=${at}`);
       await page.waitForFunction(() => window.__soulsEntity?.camera);
       await sleep(8000);
@@ -160,8 +172,16 @@ export async function main(argv = process.argv.slice(2)) {
       if (!existsSync(join(run.world.dir, 'world/history/header'))) throw Error('focused native history header unavailable');
       pin.check();
     }
+    let film;
+    if (video) {
+      await context.close(); context = null;
+      const path = await video.path();
+      const probe = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,avg_frame_rate', '-of', 'json', path], {encoding: 'utf8'}));
+      film = {...filmVideo(probe.streams?.[0]), bodies};
+      writeFileSync(join(dir, 'film.json'), JSON.stringify(film, null, 2));
+    }
     const physicalProved = invariants.length > 0 && invariants.every(sample => sample.proved);
-    const report = {...result, pass: result.pass && physicalProved, completion: result.pass, case: preset, samples, invariants,
+    const report = {...result, pass: result.pass && physicalProved, completion: result.pass, case: preset, samples, invariants, film,
       unproved: invariants.filter(sample => !sample.proved).map(sample => sample.unproved),
       setup: {birthBeforeMeasurement: true, proposalActor: setupActors[0], stagedParts: expected.size},
       publicNodes: [...viewer.nodes.values()]};
