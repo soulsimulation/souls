@@ -45,7 +45,7 @@ concurrency:
 jobs:
   gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 240   # a first run on a new baseline runs both sides, and the full suite runs past 2 h
     steps:
       - name: Required secrets
         env:
