@@ -123,6 +123,9 @@ test('a seat journals its stream and records the exact model id, its own start a
     // zsh's own completion cache is allowed (a resumed seat reuses the folder); a startup file is refused.
     writeFileSync(join(cwd, 'shell', '.zcompdump'), 'x');
     assert.equal((await runSeat({ ...base, model: 'claude-sonnet', text: 'x', label: 'cache', executable: fakeClaude(out) })).status, 'completed');
+    // No zsh: refused before any journal, since another shell would ignore ZDOTDIR.
+    await assert.rejects(runSeat({ ...base, model: 'claude-sonnet', text: 'x', label: 'no-shell', shell: join(out, 'no-zsh'), executable: fakeClaude(out) }), /seat shell .* is missing/);
+    assert.ok(!existsSync(join(out, 'journal', 'no-shell.stream.jsonl')));
     writeFileSync(join(cwd, 'shell', '.zshrc'), 'x');
     await assert.rejects(runSeat({ ...base, model: 'claude-sonnet', text: 'x', label: 'rc', executable: fakeClaude(out) }), /shell/);
   } finally { rmSync(out, { recursive: true, force: true }); }

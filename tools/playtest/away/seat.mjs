@@ -18,6 +18,7 @@ export const SEAT_CTX_MAX = 35_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const INSTRUCTIONS = ['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', '.mcp.json', '.claude'];
 const ZSH_STARTUP = ['.zshenv', '.zprofile', '.zshrc', '.zlogin', '.zlogout'];
+export const SEAT_SHELL = '/bin/zsh';
 // Built-in plugins ship inside the CLI; only the one that reads AGENTS.md is turned off. Any other plugin is refused.
 export const SEAT_SETTINGS = '{"enabledPlugins":{"cc-plugin-agents-md@builtin":false}}';
 
@@ -34,10 +35,10 @@ export function seatArgs({ model, sessionId, resume = false, text }) {
  * the actor's bridge shims first on PATH (a `claude` or `codex` the seat finds is the bridge, never the real CLI),
  * then this node, and SOULS_HOME set to the actor home, so a seat that skips eden.mjs still reaches only the fixture.
  * The Bash tool's shell is zsh with ZDOTDIR an empty folder in the actor, so no user rc puts the real CLI back first. */
-export function seatEnv({ cwd, src = process.env, home, bridgeBin }) {
+export function seatEnv({ cwd, src = process.env, home, bridgeBin, shell = SEAT_SHELL }) {
   if (!home || !bridgeBin) throw Error('A seat needs the actor home and its bridge-bin.');
   const keep = Object.fromEntries(['HOME', 'USER', 'LOGNAME', 'LANG'].filter(k => src[k] != null).map(k => [k, src[k]]));
-  return { ...keep, SHELL: '/bin/zsh', ZDOTDIR: join(cwd, 'shell'),
+  return { ...keep, SHELL: shell, ZDOTDIR: join(cwd, 'shell'),
     PATH: [bridgeBin, dirname(process.execPath), src.PATH].filter(Boolean).join(':'), SOULS_HOME: home, TMPDIR: join(cwd, 'tmp'),
     CLAUDE_CONFIG_DIR: src.SEAT_CONFIG_DIR || join(src.HOME ?? '', '.claude'), CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
     GIT_CEILING_DIRECTORIES: dirname(cwd) };
@@ -90,10 +91,12 @@ export function launcherCommand(executable, src = process.env) {
 }
 
 export async function runSeat({ cwd, model, text, sessionId = randomUUID(), resume = false, journal, label, executable = 'claude', src = process.env,
-  home, bridgeBin, maxWallSec = 900, graceMs = 3000, ctxMax = SEAT_CTX_MAX, cancelFile = null }) {
+  home, bridgeBin, maxWallSec = 900, graceMs = 3000, ctxMax = SEAT_CTX_MAX, cancelFile = null, shell = SEAT_SHELL }) {
   cwd = resolve(cwd);
   const args = seatArgs({ model, sessionId, resume, text });
-  const env = seatEnv({ cwd, src, home, bridgeBin }), command = launcherCommand(executable, src);
+  const env = seatEnv({ cwd, src, home, bridgeBin, shell }), command = launcherCommand(executable, src);
+  // Without zsh the CLI picks another shell, which ignores ZDOTDIR and may read a user rc that puts the real CLI first.
+  try { accessSync(env.SHELL, constants.X_OK); } catch { throw Error(`The seat shell ${env.SHELL} is missing; no seat starts without it.`); }
   if (!/^[a-z0-9][a-z0-9-]*$/.test(label ?? '')) throw Error('A seat label is lowercase words.');
   cleanFolder(cwd);
   mkdirSync(join(cwd, 'tmp'), { recursive: true, mode: 0o700 });
