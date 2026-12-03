@@ -30,7 +30,7 @@ export async function main(argv = process.argv.slice(2)) {
   const {dir, env} = localRuntime(REPO_ROOT, output); Object.assign(process.env, env);
   writeFileSync(join(dir, 'artifact-pin.json'), pin.manifest);
   let run, viewer, capture, observer, browser, context, video;
-  const seats = {}, observations = [];
+  const seats = {}, observations = [], pageErrors = [];
   try {
     const {StreamPlayer} = await import(pathToFileURL(join(artifacts.pkg, 'replica.js')).href);
     capture = observePublicStream(StreamPlayer);
@@ -48,15 +48,15 @@ export async function main(argv = process.argv.slice(2)) {
     const positions = () => Object.fromEntries(Object.entries(seats).map(([name, seat]) => [name, viewer.nodes.get(pageKey(seat.info().body))?.pos]));
     const result = await runFollowScene({seats,
       begin: async () => {
-        if (!argv.includes('--record')) return;
         const {chromium} = await import('playwright'); browser = await chromium.launch({headless: true});
-        context = await browser.newContext({viewport: {width: 1280, height: 720}, recordVideo: {dir: join(dir, 'video'), size: {width: 1280, height: 720}}});
+        context = await browser.newContext({viewport: {width: 1280, height: 720}, ...(argv.includes('--record') ? {recordVideo: {dir: join(dir, 'video'), size: {width: 1280, height: 720}}} : {})});
         const page = await context.newPage(); video = page.video();
+        page.on('pageerror', error => {pageErrors.push(error.message); writeFileSync(join(dir, 'page-errors.json'), evidenceJson(pageErrors));});
         await page.goto(`${run.page}?hour=12:00&eye=10,6,10&at=2,1,2`);
         await page.waitForFunction(() => window.__soulsEntity?.camera);
       },
       observe: async () => {
-        if (viewer.errors.length) throw Error('focused follow public stream failed');
+        if (viewer.errors.length || pageErrors.length) throw Error('focused follow public page or stream failed');
         const events = capture.drain();
         for (const event of events) appendFileSync(join(dir, 'public-capture.jsonl'), JSON.stringify(event) + '\n');
         const sample = {physical: await observer.observe(events), positions: positions()}; observations.push(sample); return sample;
@@ -74,7 +74,7 @@ export async function main(argv = process.argv.slice(2)) {
     const moved = present && JSON.stringify(first.follower) !== JSON.stringify(last.follower);
     const strangerStayed = present && observations.every(s => JSON.stringify(s.positions.stranger) === JSON.stringify(first.stranger));
     const pass = moved && strangerStayed && observations.every(s => s.physical.proved && s.physical.faults.length === 0);
-    writeFileSync(join(dir, 'focused-follow.json'), evidenceJson({...result, pass, moved, strangerStayed, bodies, film}));
+    writeFileSync(join(dir, 'focused-follow.json'), evidenceJson({...result, pass, moved, strangerStayed, bodies, film, pageChecked: true}));
     return pass ? 0 : 4;
   } finally {
     await observer?.close(); capture?.close(); await context?.close(); await browser?.close();
