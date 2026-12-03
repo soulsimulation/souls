@@ -43,6 +43,7 @@ test('R1: the command\'s settings pass through: camera, subject, aspect, lens, s
   assert.deepEqual(spanOf(run, 2, 22), { fromUs: 1_795_000_002_000_000, toUs: 1_795_000_022_000_000 });
   assert.throws(() => spanOf(run, 2, 30), /the take is 24 s long/);
   assert.equal(bodyKey('aa11.0'), 'aa11-0'); assert.equal(bodyKey('aa11:3'), 'aa11-3'); assert.equal(bodyKey('aa11-3'), 'aa11-3');
+  assert.equal(bodyKey('v2_aa11_0'), bodyKey('aa11.0'), 'the page\'s camera log names the planner\'s subject (farm run 5: never matched)');
 });
 
 test('a lens passes through the planner: its field of view, the framing\'s size kept by standing further back', () => {

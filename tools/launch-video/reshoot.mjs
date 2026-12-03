@@ -86,8 +86,9 @@ export function spanOf(run, from, to) {
   return { fromUs: start + Math.round(from * 1e6), toUs: start + Math.round(to * 1e6) };
 }
 
-/** A body id in any of its forms (`<hex>-<n>`, the page's `<hex>.<n>`, the stream's `<hex>:<n>`) → one form. */
-export const bodyKey = (id) => String(id).replace(/[.:-](\d+)$/, '-$1');
+/** A body id in any of its forms (`<hex>-<n>`, the planner's `<hex>.<n>`, the stream's `<hex>:<n>`, the page's camera
+ *  log's `v2_<hex>_<n>`) → one form. */
+export const bodyKey = (id) => String(id).replace(/^v2_/, '').replace(/[._:-](\d+)$/, '-$1');
 
 /** The re-shoot's own fields for its metadata (the take's ticks and wall times are capture.mjs's). */
 export function metaOf(rec, s, shot) {
