@@ -1,8 +1,8 @@
 // The away bell (#5864): register, notify, failure, removal and budget, against a real loopback endpoint.
 use super::*;
 use crate::inbox::{Item, Kind};
-use replica::encode::to_hex;
 use crate::token::{Token, Tokens};
+use replica::encode::to_hex;
 use replica::ids::{Id, Scope};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -68,7 +68,12 @@ fn register(runtime: &Runtime, gw: &Gateway, grant: Grant, url: &str) {
     ));
 }
 /// A loopback endpoint answering every POST with `status`; it hands each request's (signature, body) back.
-async fn endpoint(status: u16) -> (String, tokio::sync::mpsc::UnboundedReceiver<(String, String)>) {
+async fn endpoint(
+    status: u16,
+) -> (
+    String,
+    tokio::sync::mpsc::UnboundedReceiver<(String, String)>,
+) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/bell", listener.local_addr().unwrap());
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
@@ -101,7 +106,8 @@ async fn endpoint(status: u16) -> (String, tokio::sync::mpsc::UnboundedReceiver<
                 .trim()
                 .to_owned();
             let _ = tx.send((signature, body));
-            let reply = format!("HTTP/1.1 {status} X\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+            let reply =
+                format!("HTTP/1.1 {status} X\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
             let _ = s.write_all(reply.as_bytes()).await;
         }
     });
@@ -124,7 +130,10 @@ fn signature_is_hmac_sha256_and_urls_are_checked() {
         to_hex(&bell::hmac(&key, b"souls")),
         "3821c6ba62f2daf6bc6da102fdd3be25c64b885caf0862f11390b9244a411bd2"
     );
-    for ok in ["https://agent.example/bell", "https://agent.example:8443/x?y"] {
+    for ok in [
+        "https://agent.example/bell",
+        "https://agent.example:8443/x?y",
+    ] {
         assert_eq!(bell::check_url(ok, false), Ok(()), "{ok}");
     }
     assert_eq!(bell::check_url("http://127.0.0.1:9/x", true), Ok(()));
@@ -150,26 +159,46 @@ fn signature_is_hmac_sha256_and_urls_are_checked() {
 #[tokio::test]
 async fn register_shows_without_key_refuses_bad_urls_and_removal_clears() {
     let (path, runtime, gw, grant) = fixture("register");
-    assert_eq!(bell_of(&runtime, &gw, grant), Json::Null, "nothing is registered by default");
+    assert_eq!(
+        bell_of(&runtime, &gw, grant),
+        Json::Null,
+        "nothing is registered by default"
+    );
     runtime.bell_options(false, Duration::ZERO);
     register(&runtime, &gw, grant, "http://127.0.0.1:9/x");
     assert_eq!(
-        bell_of(&runtime, &gw, grant).get("refused").and_then(Json::str),
+        bell_of(&runtime, &gw, grant)
+            .get("refused")
+            .and_then(Json::str),
         Some("bell-url-private")
     );
-    assert_eq!(bell_of(&runtime, &gw, grant), Json::Null, "a refusal is told once");
+    assert_eq!(
+        bell_of(&runtime, &gw, grant),
+        Json::Null,
+        "a refusal is told once"
+    );
     register(&runtime, &gw, grant, "https://agent.example/bell");
     let shown = bell_of(&runtime, &gw, grant);
-    assert_eq!(shown.get("url").and_then(Json::str), Some("https://agent.example/bell"));
+    assert_eq!(
+        shown.get("url").and_then(Json::str),
+        Some("https://agent.example/bell")
+    );
     assert_eq!(shown.get("state").and_then(Json::str), Some("registered"));
-    assert!(!shown.to_json().contains(KEY), "the key never leaves the gateway");
+    assert!(
+        !shown.to_json().contains(KEY),
+        "the key never leaves the gateway"
+    );
     // It survives a restart.
     let reopened = Runtime::open(path.join("inbox"), path.join("profiles")).unwrap();
     assert_eq!(state(&reopened, &gw, grant), "registered");
     assert!(runtime.bell(&gw, grant, r#"{"bell":null}"#));
     assert_eq!(bell_of(&runtime, &gw, grant), Json::Null);
     let reopened = Runtime::open(path.join("inbox"), path.join("profiles")).unwrap();
-    assert_eq!(bell_of(&reopened, &gw, grant), Json::Null, "removal is durable");
+    assert_eq!(
+        bell_of(&reopened, &gw, grant),
+        Json::Null,
+        "removal is durable"
+    );
     // Removed: a kept word rings nothing.
     keep(&runtime, grant, "w1");
     runtime.ring(&gw, grant);
@@ -194,12 +223,19 @@ async fn a_kept_word_rings_a_signed_notice_and_the_words_stay_kept() {
         format!("sha256={}", to_hex(&bell::hmac(&key, body.as_bytes())))
     );
     let notice = json::parse(&body).unwrap();
-    assert_eq!(notice.get("soul").and_then(Json::str), Some(grant.to_text().as_str()));
+    assert_eq!(
+        notice.get("soul").and_then(Json::str),
+        Some(grant.to_text().as_str())
+    );
     assert_eq!(notice.get("kept"), Some(&Json::Int(1)));
     assert!(!body.contains("kept words"), "the notice carries no words");
     rung(&runtime).await;
     assert_eq!(state(&runtime, &gw, grant), "ok");
-    assert_eq!(runtime.store().kept(&grant.to_text()), 1, "words stay until read");
+    assert_eq!(
+        runtime.store().kept(&grant.to_text()),
+        1,
+        "words stay until read"
+    );
     std::fs::remove_dir_all(path).unwrap();
 }
 
@@ -212,7 +248,10 @@ async fn an_unreachable_or_refusing_endpoint_is_a_plain_result_and_words_wait() 
     runtime.ring(&gw, grant);
     rung(&runtime).await;
     assert_eq!(state(&runtime, &gw, grant), "refused 404");
-    assert!(got.try_recv().is_ok() && got.try_recv().is_err(), "a refusal is not retried");
+    assert!(
+        got.try_recv().is_ok() && got.try_recv().is_err(),
+        "a refusal is not retried"
+    );
     // Nothing listens: three attempts, then a plain reason. The words wait.
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let dead = format!("http://{}/bell", closed.local_addr().unwrap());
@@ -223,7 +262,10 @@ async fn an_unreachable_or_refusing_endpoint_is_a_plain_result_and_words_wait() 
     runtime.ring(&gw, grant);
     rung(&runtime).await;
     assert_eq!(state(&runtime, &gw, grant), "unreachable");
-    assert!(started.elapsed() >= Duration::from_secs(10), "bounded retries with backoff");
+    assert!(
+        started.elapsed() >= Duration::from_secs(10),
+        "bounded retries with backoff"
+    );
     assert_eq!(runtime.store().kept(&grant.to_text()), 2);
     std::fs::remove_dir_all(path).unwrap();
 }

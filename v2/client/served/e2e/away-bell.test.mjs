@@ -75,8 +75,9 @@ test('away bell: an offline owner\'s registered agent is notified and reads the 
   assert.equal(s.code, 0, s.out);
   await run(bin('worldd'), ['serve', '--dir', world], /listening /);
   const kept = join(dir, 'kept'), gwPort = await freePort(), gateway = `ws://127.0.0.1:${gwPort}/v2/ws`;
-  await run(bin('gatewayd'), ['--listen', `127.0.0.1:${gwPort}`, '--world', join(world, 'gateway.sock'), '--tokens', join(world, 'tokens'),
+  const gw = run(bin('gatewayd'), ['--listen', `127.0.0.1:${gwPort}`, '--world', join(world, 'gateway.sock'), '--tokens', join(world, 'tokens'),
     '--build', `1220${'ab'.repeat(32)}`, '--entries', join(world, 'entries'), '--inbox-dir', kept, '--bell-loopback', '--bell-grace-ms', '2000'], /listening (\S+)\n/);
+  await gw;
   const { m } = await run(bin('directoryd'), ['--listen', '127.0.0.1:0', '--public-url', 'http://127.0.0.1:1', '--store', join(dir, 'accounts.sqlite'),
     '--test-sign-in', '--pairing', join(dir, 'pairing.sqlite'), '--gateway-tokens', join(world, 'tokens')], /listening on (\S+)\n/);
   const directory = `http://${m[1]}`;
@@ -149,10 +150,15 @@ test('away bell: an offline owner\'s registered agent is notified and reads the 
   const words = 'the bell rang: meet me by the well at noon';
   const w = await B.cli('whisper', meA, words);
   assert.equal(w.ok, true, JSON.stringify(w));
-  await answered(B, w.sequence);
-  stage('B whispered to A');
+  const heard = await answered(B, w.sequence);
+  stage(`B whispered to A: answer ${JSON.stringify(heard)}`);
   const keptFiles = () => readdirSync(kept).filter((f) => f.endsWith('.json')).map((f) => readFileSync(join(kept, f), 'utf8'));
-  await waitFor('the word kept by the gateway', () => keptFiles().some((t) => t.includes(words)), 20_000);
+  try { await waitFor('the word kept by the gateway', () => keptFiles().some((t) => t.includes(words)), 20_000); }
+  catch (e) {
+    console.log(`profiles: ${existsSync(join(world, 'tokens.souls'))}; kept: ${JSON.stringify(keptFiles().map((t) => t.slice(0, 400)))}`);
+    console.log(`gateway output:\n${gw.text().slice(-3000)}`);
+    throw e;
+  }
   stage('the gateway kept the word for offline A');
 
   // The bell rings A's agent: one signed notice, no words in it; the agent reads them; the gateway's copy empties.

@@ -1,7 +1,8 @@
 //! Authenticated capture has no hub session, presence update, intent, or wake request.
 use super::{
-    Recipient, array, map,
+    Recipient, array,
     bell::{self, Bells},
+    map,
     store::Store,
 };
 use crate::{Gateway, token::Grant};
@@ -53,8 +54,10 @@ impl Runtime {
     /// long a kept word waits for the Soul's own machine before its bell rings.
     pub fn bell_options(&self, loopback: bool, grace: Duration) {
         self.loopback.store(loopback, Ordering::Relaxed);
-        self.grace_ms
-            .store(grace.as_millis().try_into().unwrap_or(u64::MAX), Ordering::Relaxed);
+        self.grace_ms.store(
+            grace.as_millis().try_into().unwrap_or(u64::MAX),
+            Ordering::Relaxed,
+        );
     }
     fn bells(&self) -> std::sync::MutexGuard<'_, Bells> {
         self.bells.lock().unwrap_or_else(|e| e.into_inner())
@@ -172,7 +175,10 @@ impl Runtime {
                 .and_then(Json::str)
                 .and_then(|k| from_hex(k).ok())
                 .and_then(|k| <[u8; 32]>::try_from(k).ok());
-            match (bell::check_url(url, self.loopback.load(Ordering::Relaxed)), key) {
+            match (
+                bell::check_url(url, self.loopback.load(Ordering::Relaxed)),
+                key,
+            ) {
                 (Ok(()), Some(key)) => {
                     if bells.set(&g, url.to_owned(), key, now()).is_err() {
                         bells.refuse(&g, "bell-store-failed");
@@ -193,7 +199,12 @@ impl Runtime {
         if self.bells().get(&g).is_none() || gw.connected(grant) == Some(true) {
             return;
         }
-        if !self.ringing.lock().unwrap_or_else(|e| e.into_inner()).insert(g.clone()) {
+        if !self
+            .ringing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(g.clone())
+        {
             return;
         }
         let (runtime, gw) = (self.clone(), gw.clone());
@@ -204,7 +215,11 @@ impl Runtime {
                 _ = closing.changed() => None,
                 kept = async { tokio::time::sleep(grace).await; runtime.deliver(&gw, grant).await } => kept,
             };
-            runtime.ringing.lock().unwrap_or_else(|e| e.into_inner()).remove(&g);
+            runtime
+                .ringing
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&g);
             // Words kept after the notice was sent get their own, within the budget.
             if let Some(sent) = sent
                 && runtime.store().kept(&g) > sent
@@ -243,7 +258,10 @@ impl Runtime {
                 ("soul", Json::s(&g)),
                 ("kept", Json::Int(kept as i128)),
                 ("at", Json::Int(at.into())),
-                ("id", Json::s(&format!("b_{}", replica::encode::to_hex(&nonce)))),
+                (
+                    "id",
+                    Json::s(&format!("b_{}", replica::encode::to_hex(&nonce))),
+                ),
             ])
             .to_json();
             let signature = b.sign(&body);

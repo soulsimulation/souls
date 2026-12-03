@@ -128,7 +128,9 @@ impl Bells {
                 continue;
             }
             let mut raw = String::new();
-            let Ok(file) = File::open(&path) else { continue };
+            let Ok(file) = File::open(&path) else {
+                continue;
+            };
             if file.take(FILE_BYTES + 1).read_to_string(&mut raw).is_err()
                 || raw.len() as u64 > FILE_BYTES
             {
@@ -154,7 +156,11 @@ impl Bells {
     }
     pub fn set(&mut self, grant: &str, url: String, key: [u8; 32], now: i64) -> io::Result<()> {
         // A new endpoint keeps the Soul's spent budget: re-registering never buys more notices.
-        let sent = self.map.get(grant).map(|b| b.sent.clone()).unwrap_or_default();
+        let sent = self
+            .map
+            .get(grant)
+            .map(|b| b.sent.clone())
+            .unwrap_or_default();
         let bell = Bell {
             url,
             key,
@@ -221,7 +227,12 @@ pub fn hmac(key: &[u8; 32], message: &[u8]) -> [u8; 32] {
 /// The endpoint the owner names: `https`, or plain `http` to this machine's loopback only when the gateway runs with
 /// `--bell-loopback` (local tests). No credentials, no private or loopback address otherwise.
 pub fn check_url(url: &str, loopback: bool) -> Result<(), &'static str> {
-    if url.len() > URL_BYTES || !url.is_ascii() || url.chars().any(|c| c.is_ascii_whitespace() || c.is_ascii_control()) {
+    if url.len() > URL_BYTES
+        || !url.is_ascii()
+        || url
+            .chars()
+            .any(|c| c.is_ascii_whitespace() || c.is_ascii_control())
+    {
         return Err("bell-url-invalid");
     }
     let (https, rest) = if let Some(r) = url.strip_prefix("https://") {
