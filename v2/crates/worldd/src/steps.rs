@@ -1450,7 +1450,7 @@ mod leave_tests {
     }
 
     #[test]
-    fn two_parked_carriers_keep_both_accepted_leave_contexts_across_restart() {
+    fn final_parked_carrier_keeps_its_accepted_leave_context_across_restart() {
         leave_child(LeaveCase::LandingLeaves);
     }
 
@@ -1936,6 +1936,7 @@ mod leave_tests {
             if matches!(
                 case,
                 LeaveCase::ParkedDeparture
+                    | LeaveCase::LandingLeaves
                     | LeaveCase::PendingLandingDeparture
                     | LeaveCase::ParkedNonHolder
                     | LeaveCase::ParkedLastHolder
@@ -1998,6 +1999,7 @@ mod leave_tests {
             if matches!(
                 case,
                 LeaveCase::ParkedDeparture
+                    | LeaveCase::LandingLeaves
                     | LeaveCase::PendingLandingDeparture
                     | LeaveCase::ParkedNonHolder
                     | LeaveCase::ParkedLastHolder
@@ -2292,7 +2294,18 @@ mod leave_tests {
                     };
                     e.act(&tree, &mut c, &mut slots, &town, &leave, end + 1)
                         .unwrap();
-                    answers.push(answer);
+                    if index == 0 {
+                        assert!(
+                            !e.activities
+                                .members(child)
+                                .unwrap()
+                                .iter()
+                                .any(|m| m.body == body)
+                        );
+                        assert!(c.claims(body).unwrap().running().is_empty());
+                    } else {
+                        answers.push(answer);
+                    }
                     append_member_leave_answers(&mut e.out, |id| {
                         answers.iter().find(|a| a.intent == id).cloned()
                     })
@@ -2302,7 +2315,7 @@ mod leave_tests {
                 assert_eq!(
                     pending_member_leave_answers(&tree).unwrap(),
                     answers,
-                    "both accepted requests retain their exact original receipt contexts"
+                    "the final accepted request retains its exact original receipt context"
                 );
                 for answer in &answers {
                     assert!(
@@ -2312,8 +2325,8 @@ mod leave_tests {
                 }
                 assert_eq!(
                     e.activities.members(child).unwrap().len(),
-                    2,
-                    "real carriers keep support while landing is refused"
+                    1,
+                    "only the final real carrier keeps support while landing is refused"
                 );
                 for (b, _) in &bodies {
                     let drivers: Vec<_> = c.claims(*b).unwrap().running().keys().copied().collect();
@@ -2341,7 +2354,7 @@ mod leave_tests {
                 flush(&mut e, &mut tree);
                 e.part_written(&retry[0], true, end + 1_000_000, &tree);
                 let reruns = e.reruns();
-                assert_eq!(reruns.len(), 2, "each original accepted leave resumes once");
+                assert_eq!(reruns.len(), 1, "the final accepted leave resumes once");
                 for act in reruns {
                     e.act(&tree, &mut c, &mut slots, &town, &act, end + 1_000_001)
                         .unwrap();
