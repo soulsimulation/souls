@@ -5013,6 +5013,13 @@ impl Clock {
         if let Some(e) = self.engine.as_ref() {
             b.runner.carrying(e.carried_loads());
             b.runner.crews(e.crew_bodies(self.replica.tree()));
+            let mut memberships: BTreeMap<Id, BTreeSet<Id>> = BTreeMap::new();
+            for (activity, members) in e.activity_groups() {
+                for body in members {
+                    memberships.entry(body).or_default().insert(activity);
+                }
+            }
+            b.runner.activity_memberships(memberships);
         }
         let mut ended = b.step(now);
         let orders = std::mem::take(&mut b.orders.log);
