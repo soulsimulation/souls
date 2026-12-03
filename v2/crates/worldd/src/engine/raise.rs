@@ -1046,14 +1046,26 @@ impl Engine {
                 continue;
             }
             let done = elapsed >= CONTACT_SETTLE;
+            let (soul, intent) = (members[0].soul, members[0].intent);
+            next.until = Some(start + CONTACT_SETTLE);
+            self.activities.next = tree.next();
             if done {
+                // Close the interpolation under its original phase/onset before changing phase. Both
+                // actual public field writes carry identical checked contacts at this same instant.
+                if let Err(r) = self.activities.carry_grips(
+                    tree,
+                    activity,
+                    &next,
+                    (now, Actor::Soul(soul), Cause::Intent(intent)),
+                ) {
+                    eprintln!("worldd: raise endpoint was not written: {r}");
+                    self.finishing_holds.insert(activity, motion);
+                    continue;
+                }
                 next.phase = grips::HELD.to_owned();
                 next.since = now;
                 next.until = None;
-            } else {
-                next.until = Some(start + CONTACT_SETTLE);
             }
-            let (soul, intent) = (members[0].soul, members[0].intent);
             self.activities.next = tree.next();
             match self.activities.carry_grips(
                 tree,
