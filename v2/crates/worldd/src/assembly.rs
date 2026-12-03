@@ -836,11 +836,13 @@ pub fn admitted_from(
     if out_of_reach(carriers, from).is_err() {
         return None;
     }
-    let n = PUT_REACH / ADMIT_STEP;
+    // Leave the same existing admission margin for a crew arriving beside its named point.
+    let distance = PUT_REACH - ADMIT_MARGIN;
+    let n = distance / ADMIT_STEP;
     let mut spots: Vec<(i128, i64, i64)> = (-n..=n)
         .flat_map(|i| (-n..=n).map(move |k| (i * ADMIT_STEP, k * ADMIT_STEP)))
         .filter(|(dx, dz)| {
-            i128::from(*dx).pow(2) + i128::from(*dz).pow(2) <= i128::from(PUT_REACH).pow(2)
+            i128::from(*dx).pow(2) + i128::from(*dz).pow(2) <= i128::from(distance).pow(2)
         })
         .map(|(dx, dz)| {
             let (x, z) = (to.x + dx, to.z + dz);
