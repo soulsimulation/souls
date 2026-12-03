@@ -754,3 +754,38 @@ fn exact_public_body_height_and_support_are_not_repaired() {
         assert!(result.to_json().contains("soul-stuck"), "{}", result.to_json());
     }
 }
+
+fn contact_fixture(far: i64) -> (State, J, Kinds) {
+    use sim::activity::carry::grips::{Hold, Holds, F_GRIPS, HELD};
+    let (entries,kinds)=pinned();
+    let beam=kinds.admits().into_keys().find(|k|k.starts_with("mars:deck_beam@")).unwrap();
+    let mut state=base();
+    state.nodes.insert(id(30),node(&beam,id(2),None,Vec3::ZERO,BTreeMap::from([(12,Value::Array(vec![]))])));
+    let holds=Holds{load:id(30),phase:HELD.into(),since:0,until:None,holds:vec![Hold{body:id(3),grip:"front".into(),at:Vec3::new(0,1_000_000,0),hands:[Vec3::new(-100_000,1_000_000,0),Vec3::new(far,1_000_000,0)]}]};
+    state.nodes.insert(id(31),node(HOLD,id(30),None,Vec3::ZERO,BTreeMap::from([(F_GRIPS,Value::Map(holds.fields(id(31)).unwrap()))])));
+    (state,entries,kinds)
+}
+#[test]
+fn snapshot_checks_both_published_contacts_without_midpoint_substitution() {
+    let (state,entries,kinds)=contact_fixture(900_000);
+    let result=observe(&state,&entries,&kinds);
+    assert!(result.to_json().contains("part.grip-out-of-reach"),"{}",result.to_json());
+    let (mut state,entries,kinds)=contact_fixture(100_000);
+    let result=observe(&state,&entries,&kinds);
+    assert_eq!(result.get("proved"),Some(&J::Bool(true)),"{}",result.to_json());
+    assert!(result.get("faults").unwrap().arr().unwrap().is_empty());
+    state.nodes.get_mut(&id(31)).unwrap().fields.insert(6,Value::Array(vec![]));
+    assert_eq!(observe(&state,&entries,&kinds).get("proved"),Some(&J::Bool(false)));
+}
+#[test]
+fn snapshot_final_part_occupancy_uses_native_body_class_radius() {
+    let (mut state,entries,kinds)=contact_fixture(100_000);
+    state.nodes.remove(&id(31));
+    state.nodes.get_mut(&id(30)).unwrap().fields.insert(12,Value::Array(vec![Value::Array([0,0,100,100,0,0,1000].into_iter().map(Value::Uint).collect())]));
+    state.nodes.get_mut(&id(3)).unwrap().place=node(BODY,id(2),None,Vec3::new(400_000,0,0),body_fields()).place;
+    let small=observe(&state,&entries,&kinds);
+    assert!(!small.to_json().contains("part-on-soul"),"{}",small.to_json());
+    let (header,projection)=capture(&state,&kinds);
+    let large=inspect(&header,&projection,&entries,Some(&CATALOGUE.replace("standard","large")),(id(2),Vec3::new(-4_000_000,0,-4_000_000)));
+    assert!(large.to_json().contains("part-on-soul"),"{}",large.to_json());
+}
