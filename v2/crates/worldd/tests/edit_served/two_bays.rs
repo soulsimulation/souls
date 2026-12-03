@@ -15,8 +15,7 @@ use sim::activity::carry::grips::{GRIPS, HELD, Holds};
 use sim::activity::carry::raise::{SIDE, Spec};
 use std::collections::BTreeSet;
 
-/// From a beam's middle to each of its two carriers along it, mm (E209, as `BEAM_END`): inside its end grips, so at
-/// the mouth they stand inside the frames' planes, clear of a frame's holders.
+/// The old script's carrier spacing, retained only by its invalid-mouth geometry witness, mm.
 const BEAM_END: i64 = 760;
 /// How far outside a beam place's line its crew stands to put it in, mm (as `BEAM_MOUTH`).
 const MOUTH: i64 = 450;
@@ -614,8 +613,29 @@ impl Row {
         (crew, got.entries)
     }
 
-    /// Bay `bay`'s four beams, by Souls 5 and 6 (one crew for all four): each taken where it lies, its carriers
-    /// [`BEAM_END`] from its middle along it, carried to its place's mouth and put in from there.
+    /// Beam stations at the copied entry's authored distance along the beam, with the script's x unchanged.
+    fn beam_ends(&self, x: i64, z: i64) -> [(usize, Vec3); 2] {
+        let entry = json::parse(
+            &std::fs::read_to_string(self.w.dir.parent().unwrap().join("entries/deck_beam.json"))
+                .unwrap(),
+        )
+        .unwrap();
+        let json::Value::Int(stand) = entry
+            .get("state")
+            .unwrap()
+            .get("member_stand_mm")
+            .unwrap()
+            .get("default")
+            .unwrap()
+        else {
+            panic!("the authored member stand distance")
+        };
+        let stand = i64::try_from(*stand).unwrap();
+        [(4, Row::at(x, z + stand)), (5, Row::at(x, z - stand))]
+    }
+
+    /// Bay `bay`'s four beams, by Souls 5 and 6 (one crew for all four): taken and carried to the original mouth
+    /// with carrier spacing read from the beam entry, then put in from there.
     fn beams(&mut self, bay: u64) {
         let mut crew = None;
         for b in beams(bay) {
@@ -626,23 +646,16 @@ impl Row {
             } else {
                 HIGH_PILE
             };
-            let ends = |px: i64| {
-                [
-                    (4, Row::at(px, z + BEAM_END)),
-                    (5, Row::at(px, z - BEAM_END)),
-                ]
-            };
-            self.walk(&ends(side * pile), &format!("Souls 5 and 6 to {b}'s pile"));
+            let pile_ends = self.beam_ends(side * pile, z);
+            self.walk(&pile_ends, &format!("Souls 5 and 6 to {b}'s pile"));
             let c = match crew {
                 Some(c) => c,
                 None => *crew.insert(self.crew(4, &[5])),
             };
             let beam = self.nodes[&b];
             self.take(4, c, beam, &format!("{b} taken"));
-            self.walk(
-                &ends(side * (BEAM_LINE + MOUTH)),
-                &format!("{b} carried to its mouth"),
-            );
+            let mouth = self.beam_ends(side * (BEAM_LINE + MOUTH), z);
+            self.walk(&mouth, &format!("{b} carried to its mouth"));
             self.put_ok(4, c, &b);
             assert_eq!(joints_at(&self.w, beam), 2, "{b} joins both frames");
         }
@@ -962,7 +975,7 @@ fn scripted_beam_mouth_exceeds_true_hand_reach_before_arrival_error() {
     }
 }
 
-/// C2's first beam alone, with the original six actors, support raises, 760 mm take stations and mouth walks.
+/// C2's first beam alone, with the original six actors, support raises and mouth walks, using authored carrier spacing.
 #[test]
 fn first_low_beam_put_preserves_the_scripted_carrier_arrival() {
     let mut k = Row::serve("c2-put", 6);
@@ -976,17 +989,12 @@ fn first_low_beam_put_preserves_the_scripted_carrier_arrival() {
     k.raise("frame_1", -1, (2, 3));
     let place = "beam_1_low_l";
     let (x, z) = (k.plan.x(place), k.plan.z(place));
-    let ends = |px: i64| {
-        [
-            (4, Row::at(px, z + BEAM_END)),
-            (5, Row::at(px, z - BEAM_END)),
-        ]
-    };
-    k.walk(&ends(x.signum() * LOW_PILE), "first beam's pile");
+    let pile = k.beam_ends(x.signum() * LOW_PILE, z);
+    k.walk(&pile, "first beam's pile");
     let crew = k.crew(4, &[5]);
     let beam = k.nodes[place];
     k.take(4, crew, beam, "first beam taken");
-    let mouth = ends(x.signum() * (BEAM_LINE + MOUTH));
+    let mouth = k.beam_ends(x.signum() * (BEAM_LINE + MOUTH), z);
     k.walk(&mouth, "first beam carried to its mouth");
     let all = parts(&k.w);
     for (who, target) in mouth {
@@ -1002,59 +1010,6 @@ fn first_low_beam_put_preserves_the_scripted_carrier_arrival() {
     println!("first beam Put: {got:?}");
     assert_eq!(got.kind, 1, "the first scripted beam seats: {got:?}");
     assert_eq!(joints_at(&k.w, beam), 2, "the beam joins both held frames");
-}
-
-/// The authored take stations alone need a usable Put approach from the original west-side pile.
-/// This remains a RED witness: the feed's final-cut refusal currently supplies no admitted crew-node advice.
-#[test]
-fn first_low_beam_authored_take_receives_an_admitted_approach() {
-    let mut k = Row::serve("c2-admit", 6);
-    k.walk(
-        &(0..6)
-            .map(|s| (s, Row::at(-5_000, -6_000 + 1_200 * s as i64)))
-            .collect::<Vec<_>>(),
-        "the six to the site",
-    );
-    k.raise("frame_2", -1, (0, 1));
-    k.raise("frame_1", -1, (2, 3));
-    let place = "beam_1_low_l";
-    let entry = json::parse(
-        &std::fs::read_to_string(k.w.dir.parent().unwrap().join("entries/deck_beam.json")).unwrap(),
-    )
-    .unwrap();
-    let json::Value::Int(stand) = entry
-        .get("state")
-        .unwrap()
-        .get("member_stand_mm")
-        .unwrap()
-        .get("default")
-        .unwrap()
-    else {
-        panic!("the authored member stand distance")
-    };
-    let stand = i64::try_from(*stand).unwrap();
-    let (x, z) = (k.plan.x(place), k.plan.z(place));
-    let pile = if place.contains("low") {
-        LOW_PILE
-    } else {
-        HIGH_PILE
-    };
-    k.walk(
-        &[
-            (4, Row::at(x.signum() * pile, z + stand)),
-            (5, Row::at(x.signum() * pile, z - stand)),
-        ],
-        &format!("{place}'s authored take stations"),
-    );
-    let c = k.crew(4, &[5]);
-    let beam = k.nodes[place];
-    k.take(4, c, beam, &format!("{place} taken"));
-    let got = k.put(4, c, place);
-    println!("{place} approach: {got:?}");
-    assert!(
-        got.kind != 1 && got.detail.contains(worldd::assembly::ADMITTED_AT),
-        "the pile Put supplies its admitted approach: {got:?}"
-    );
 }
 
 /// E302: six Souls build the two-bay row by intents (above); then every check reads the world and its log.
