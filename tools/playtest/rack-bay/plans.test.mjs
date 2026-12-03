@@ -42,6 +42,23 @@ for (const [name, description] of Object.entries(PRESETS)) test(`${name}: full b
   assert.equal(result.rules.escape, 'sim::ground::exits::check');
 });
 
+test('first fillable place defers an early beam without changing successful crew accounting', () => {
+  const plan = makePlan(PRESETS.single_bay, {kinds});
+  const baseline = checked(plan);
+  assert.equal(baseline.ok, true, JSON.stringify(baseline));
+  const early = 'beam_1_low_l';
+  plan.slots = Object.fromEntries([
+    [early, plan.slots[early]],
+    ...Object.entries(plan.slots).filter(([name]) => name !== early),
+  ]);
+  const result = checked(plan);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(result.order, baseline.order);
+  assert.deepEqual(result.steps, baseline.steps);
+  assert.equal(result.maxCrew, baseline.maxCrew);
+  assert.equal(result.heldAtEnd, baseline.heldAtEnd);
+});
+
 test('largest crew includes holders retained while another part arrives', () => {
   const result = checked(two());
   const retained = result.steps.find(step => step.retainedHolders > 0);
