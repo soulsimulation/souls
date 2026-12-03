@@ -320,6 +320,45 @@ fn last_holder_leave_survives_deadline_restart_and_helper_lowering_once() {
         "durable release precedes the final receipt"
     );
 
+    // The final answer and its original validated intent survive a second restart. Retrying that exact
+    // sequence returns the retained frame, without another leave or physical lowering.
+    let Value::Array(rows) = &parts[receipt_record].rest[&answers::ANSWERED] else {
+        panic!("answer rows");
+    };
+    let row = rows.iter().find_map(|row| match row {
+        Value::Map(row) if row.get(&3) == Some(&intent.to_value())
+            && matches!(row.get(&4), Some(Value::Bytes(frame)) if !answers::is_progress(frame)) => Some(row),
+        _ => None,
+    }).unwrap();
+    assert_eq!(row.get(&2), Some(&Value::Uint(sequence)));
+    let original = encode(&row[&5]).unwrap();
+    let Value::Bytes(expected_frame) = &row[&4] else {
+        panic!("terminal frame");
+    };
+    drop(returning);
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    c.server = serve_with(&c.w, &socket, None);
+    c.server.line("listening ", 120);
+    let mut retry = Hand::new(&socket, &c.w, holder_soul);
+    for _ in 0..2 {
+        retry
+            .s
+            .write_all(&(original.len() as u32).to_be_bytes())
+            .unwrap();
+        retry.s.write_all(&original).unwrap();
+        let mut len = [0; 4];
+        retry.s.read_exact(&mut len).unwrap();
+        let mut frame = vec![0; u32::from_be_bytes(len) as usize];
+        retry.s.read_exact(&mut frame).unwrap();
+        assert_eq!(
+            &frame, expected_frame,
+            "retry returns the exact durable final receipt"
+        );
+    }
+    assert_eq!(pending(&c.w, crew), None);
+    assert_eq!(terminal(&c.w, intent).len(), 1);
+
     // A later ordinary walk proves that the original Soul was released. It must not add another leave receipt.
     let mut released = Hand::new(&socket, &c.w, holder_soul);
     released.sequence = sequence;
