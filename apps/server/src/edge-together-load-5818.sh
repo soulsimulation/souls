@@ -22,6 +22,7 @@ for r in $(seq 1 "$ROUNDS"); do
     # odd copies pin fresh random ids (so a failure can be replayed without load); even copies use the fixture's own ids
     # SEEDED: every id (souls, invites, receipts) comes from a per-run seed instead, so a failure replays exactly
     seedv=""; if [ -n "${SEEDED:-}" ]; then seedv="$(basename "$OUT")-r$r-i$i"; fi
+    if [ -n "${REPLAY_SEED:-}" ] && [ "$r" = 1 ] && [ "$i" = 1 ]; then seedv="$REPLAY_SEED"; fi
     if [ -z "$seedv" ] && { [ $((i % 2)) -eq 1 ] || [ -n "${PINALL:-}" ]; }; then ids=$(node -e 'const h=()=>"s_"+require("crypto").randomBytes(5).toString("hex");console.log([h(),h(),h()].join(","))'); fi
     (
       start=$(date +%s)
