@@ -496,6 +496,35 @@ pub(super) fn pending_member_leave(tree: &Tree, activity: Id) -> Option<Act> {
     })
 }
 
+/// Only a committed, matching order and receipt may restore request authority. Transient acceptance is
+/// intentionally not enough: the answers writer captures its context atomically before this reader can use it.
+fn committed_member_leave(tree: &Tree, activity: Id) -> R<Option<Act>> {
+    let Some(node) = tree.handle(activity).and_then(|h| tree.node(h)) else {
+        return Ok(None);
+    };
+    let Some(value) = node.fields().get(&F_MEMBER_LEAVE) else {
+        return Ok(None);
+    };
+    if *value == Value::Array(Vec::new()) {
+        return Ok(None);
+    }
+    let Value::Array(ids) = value else {
+        return Err(leave_answer_refusal());
+    };
+    let act = leave_from_ids(ids)?;
+    let answer = PendingLeaveAnswer::read(
+        node.fields()
+            .get(&F_MEMBER_LEAVE_ANSWER)
+            .ok_or_else(leave_answer_refusal)?,
+    )?;
+    if !leave_answer_matches(&answer, ids)
+        || (act.target != Some(activity) && act.target != parent_activity(tree, activity))
+    {
+        return Err(leave_answer_refusal());
+    }
+    Ok(Some(act))
+}
+
 fn parent_activity(tree: &Tree, activity: Id) -> Option<Id> {
     read_id(
         tree.node(tree.handle(activity)?)?
@@ -621,9 +650,16 @@ impl Engine {
         act: &Act,
         now: Micros,
     ) -> R<bool> {
-        let Some(parent) = parent_activity(tree, activity) else {
+        let parent = parent_activity(tree, activity);
+        if !self.activities.members(activity).is_some_and(|members| {
+            members
+                .iter()
+                .any(|m| m.body == act.body && m.soul == act.soul)
+        }) || act.target.is_none()
+            || (act.target != Some(activity) && act.target != parent)
+        {
             return Ok(false);
-        };
+        }
         let standing = tree
             .node(
                 tree.handle(activity)
@@ -640,11 +676,18 @@ impl Engine {
         if !standing {
             return Ok(false);
         }
-        if !self.activities.members(parent).is_some_and(|members| {
-            members
-                .iter()
-                .any(|m| m.body == act.body && m.soul == act.soul)
-        }) {
+        if let Some(parent) = parent {
+            if !self.activities.members(parent).is_some_and(|members| {
+                members
+                    .iter()
+                    .any(|m| m.body == act.body && m.soul == act.soul)
+            }) {
+                return Ok(false);
+            }
+        } else if tree
+            .node(tree.handle(activity).expect("current crew"))
+            .is_some_and(|node| node.fields().contains_key(&F_MEMBER_ACTIVITY))
+        {
             return Ok(false);
         }
         let start = self.activities.stream.len();
@@ -693,7 +736,16 @@ impl Engine {
             .ids()
             .into_iter()
             .flat_map(|activity| {
-                let mut acts: Vec<_> = pending_member_leave(tree, activity).into_iter().collect();
+                let mut acts: Vec<_> = match committed_member_leave(tree, activity) {
+                    Ok(act) => act.into_iter().collect(),
+                    Err(error) => {
+                        eprintln!(
+                            "worldd: pending standing leave: {}: {}",
+                            error.name, error.detail
+                        );
+                        Vec::new()
+                    }
+                };
                 match parked_leaves(tree, activity) {
                     Ok(records) => acts.extend(records.into_iter().map(|(act, _)| act)),
                     Err(error) => eprintln!(
@@ -731,7 +783,7 @@ impl Engine {
         hands: &[replica::activity::Member],
         members: &[replica::activity::Member],
     ) -> R<Vec<Walk>> {
-        let leave = pending_member_leave(tree, crew)
+        let leave = committed_member_leave(tree, crew)?
             .ok_or_else(|| refusal("member.leave-missing", show(crew)))?;
         if self.raising.contains_key(&crew)
             || self.taking.contains_key(&crew)
@@ -777,6 +829,14 @@ impl Engine {
             }
             self.answered.push(leave.id);
             return Ok(Vec::new());
+        }
+        // Lowering may already have removed the child membership. Its validated original request
+        // still completes the parent leave above; only new physical work needs a current crew member.
+        if !hands
+            .iter()
+            .any(|m| m.body == leave.body && m.soul == leave.soul)
+        {
+            return Err(leave_answer_refusal());
         }
         let part = held
             .map(|h| h.load)
@@ -937,7 +997,11 @@ impl Engine {
         body: Id,
         now: Micros,
     ) -> (Micros, Actor, Cause) {
-        if let Some(leave) = pending_member_leave(tree, activity)
+        let pending = match committed_member_leave(tree, activity) {
+            Ok(pending) => pending,
+            Err(_) => return (now, Actor::World, Cause::World),
+        };
+        if let Some(leave) = pending
             && leave.body == body
             && self.activities.members(activity).is_some_and(|members| {
                 members
@@ -1021,6 +1085,47 @@ impl Engine {
             })
             .collect();
         let mut walks = Vec::new();
+        // Direct standing crews have no build parent. Their accepted request, rather than a build mode or
+        // invented parent, authorizes the same existing helper/lower path. Carried pending leaves use 157.
+        let direct: Vec<_> = self
+            .activities
+            .memberships()
+            .filter_map(|(activity, _, members)| {
+                let node = live.node(live.handle(activity)?)?;
+                (!node.fields().contains_key(&F_MEMBER_ACTIVITY)
+                    && node
+                        .fields()
+                        .get(&F_MEMBER_LEAVE)
+                        .is_some_and(|v| *v != Value::Array(Vec::new())))
+                .then(|| (activity, members.to_vec()))
+            })
+            .collect();
+        for (activity, members) in direct {
+            let result =
+                self.member_leave_step(live, c, slots, town, now, activity, &members, &members);
+            match result {
+                Ok(next) => {
+                    self.member_waits.remove(&activity);
+                    walks.extend(next);
+                }
+                Err(reason) => {
+                    let key = (reason.name.to_owned(), reason.detail.clone());
+                    if self.member_waits.get(&activity) != Some(&key)
+                        && let Ok(mut tree) = self.member_tree(live)
+                    {
+                        self.activities.next = tree.next();
+                        if self
+                            .activities
+                            .member_wait(&mut tree, activity, now, &reason)
+                            .is_ok()
+                        {
+                            self.member_waits.insert(activity, key);
+                            self.collect(None);
+                        }
+                    }
+                }
+            }
+        }
         for (activity, kind, plan, members) in roots {
             if !self.activities.started(activity) {
                 let Ok(mut tree) = self.member_tree(live) else {
@@ -3662,6 +3767,34 @@ mod leave_tests {
         };
         e.act(&tree, &mut c, &mut Slots::new(), &town, &leave, 2_000)
             .unwrap();
+        if standing && !carrying && !completion {
+            // Model the real answers acceptance batch before exercising committed recovery.
+            let answer = PendingLeaveAnswer {
+                intent: leave.id,
+                body,
+                key: vec![1, 2, 3],
+                request: replica::intents::Intent {
+                    actor: Actor::Soul(soul),
+                    verb: Name::new("activity:leave").unwrap(),
+                    target: Some(replica::intents::Target::Node(original_target)),
+                    parameters: BTreeMap::new(),
+                    sequence: 42,
+                    basis: Value::Array(vec![
+                        Value::Bytes(vec![1; 16]),
+                        ground.to_value(),
+                        Value::Uint(1),
+                        Value::Uint(0),
+                    ]),
+                    expiry: 1_000_000,
+                    resources: Vec::new(),
+                    fallbacks: Vec::new(),
+                    replaces: None,
+                    body: None,
+                    reflex: false,
+                },
+            };
+            append_member_leave_answers(&mut e.out, |_| Some(answer.clone())).unwrap();
+        }
         if completion {
             assert_eq!(
                 c.input(body).unwrap().velocity,
@@ -3715,11 +3848,79 @@ mod leave_tests {
                     !e.held.contains_key(&child),
                     "same-tick acceptance without captured context grants no restored authority"
                 );
+                for bad in [Value::Uint(99), {
+                    let mut wrong = answer.clone();
+                    wrong.body = partner;
+                    wrong.value()
+                }] {
+                    let mut broken = legacy.frozen();
+                    let mut effect = crate::carrier::entry(
+                        &broken,
+                        child,
+                        vec![Change::Set {
+                            node: child,
+                            field: F_MEMBER_LEAVE_ANSWER,
+                            to: bad,
+                            by: None,
+                        }],
+                        2_001,
+                        Cause::World,
+                        Actor::World,
+                    )
+                    .unwrap();
+                    effect.envelope.sequence = broken.next();
+                    broken
+                        .apply(
+                            &header,
+                            &Part::of_effects(header.hash().to_bytes(), vec![effect]).unwrap(),
+                        )
+                        .unwrap();
+                    e.restore_member_leaves(&broken);
+                    assert!(
+                        !e.held.contains_key(&child),
+                        "invalid persisted context cannot restore held authority"
+                    );
+                    assert_eq!(
+                        e.member_recovery_word(&broken, child, body, 2_100),
+                        (2_100, Actor::World, Cause::World)
+                    );
+                    e.member_builds(&broken, &mut c, &mut Slots::new(), &town, 2_100);
+                    assert!(!e.raising.contains_key(&child));
+                    assert!(e.asm.as_ref().unwrap().ready.is_empty());
+                    assert_eq!(e.member_waits[&parent].0, "member.leave-answer-context");
+                    e.out.clear();
+                }
+                // Restore a fully committed valid context; absence and malformed cases above granted nothing.
+                let mut valid = legacy.frozen();
+                let mut effect = crate::carrier::entry(
+                    &valid,
+                    child,
+                    vec![Change::Set {
+                        node: child,
+                        field: F_MEMBER_LEAVE_ANSWER,
+                        to: answer.value(),
+                        by: None,
+                    }],
+                    2_001,
+                    Cause::World,
+                    Actor::World,
+                )
+                .unwrap();
+                effect.envelope.sequence = valid.next();
+                valid
+                    .apply(
+                        &header,
+                        &Part::of_effects(header.hash().to_bytes(), vec![effect]).unwrap(),
+                    )
+                    .unwrap();
+                e.restore_member_leaves(&valid);
+                assert_eq!(e.held[&child][0].id, leave.id);
+                assert_eq!(e.held[&child][0].target, Some(original_target));
                 return;
             }
             assert!(
                 pending_member_leave_answers(&legacy).unwrap().is_empty(),
-                "legacy request is diagnosed without preventing physical recovery"
+                "legacy request is diagnosed without inventing receipt authority"
             );
             append_member_leave_answers(&mut e.out, |_| Some(answer.clone())).unwrap();
             flush(&mut e, &mut tree);

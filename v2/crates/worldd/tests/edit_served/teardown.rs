@@ -944,6 +944,28 @@ fn ordinary_frame_holder_leave_waits_supported_without_a_parent_activity() {
         let got = socket_end(&mut k.hands[1].s);
         panic!("direct final-holder Leave must remain pending, not terminate: {got:?}");
     }
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let named = logged(&k.w)
+            .iter()
+            .flat_map(|p| &p.effects)
+            .flat_map(|effect| effect.events.iter().flatten())
+            .any(|event| {
+                event.name.as_str() == "souls:member-waiting"
+                    && event.fields.get(&1) == Some(&crew.to_value())
+                    && event.fields.get(&2) == Some(&Value::Bytes(b"raise.no-foot".to_vec()))
+            });
+        if named {
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "the absent lowering foot stays a named wait"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(where_is(&k.w, k.frames[0]), before);
+    assert_eq!(tree_members(&k.w, crew), Some(1));
 }
 
 // --- Take-down without the deck, on the scripted build's own kinds (N5, 28 Nov). ---------------------------------------
