@@ -10968,7 +10968,9 @@ mod tests {
         let expiry = now() + 60_000_000;
         let mut sequence = 0;
         let mut answers = Vec::new();
-        let mut load = |secs: f64| {
+        // The writer keeps the last two checkpoints only: each seen between sends is counted.
+        let mut seen = BTreeSet::new();
+        let mut load = |secs: f64, seen: &mut BTreeSet<u64>| {
             let from = Instant::now();
             while from.elapsed() < Duration::from_secs_f64(secs) {
                 sequence += 1;
@@ -10976,22 +10978,23 @@ mod tests {
                     answers.push(send(&world, &toggle(body, thing, sequence, expiry)));
                     thread::sleep(Duration::from_millis(5));
                 }
+                seen.extend(checkpointed(&dir));
             }
         };
-        let before = checkpointed(&dir).len();
-        load(3.0);
-        let under_load = checkpointed(&dir).len() - before;
+        let first = checkpointed(&dir).last().copied().unwrap_or(0);
+        load(3.0, &mut seen);
+        let under_load = seen.iter().filter(|&&r| r > first).count();
 
         // A2: the sync held under the same load, every checkpoint on the disk is within what the log has synced.
         store.disk.hold(true);
-        load(0.5);
+        load(0.5, &mut seen);
         let synced = {
             let d = store.disk.mem.0.lock().unwrap();
             recover(&d.bytes[..d.durable]).unwrap().records.len() as u64
         };
         let held = checkpointed(&dir);
         store.disk.hold(false);
-        load(0.3);
+        load(0.3, &mut seen);
         world.stop();
         let log = store.disk.bytes();
         let total = recover(&log).unwrap().records.len() as u64;
@@ -10999,7 +11002,7 @@ mod tests {
         let again = start(w.replica, toggles::rules(), Mem::with(log), config(&dir))
             .expect("the world starts again");
         println!(
-            "#5739: {under_load} checkpoints in 3 s of load (a 30 ms sync, a 10 ms tick, one every byte); \
+            "#5739: {under_load} checkpoints seen in 3 s of load (a 30 ms sync, a 10 ms tick, one every byte); \
              {total} log records; restart {:?}",
             again.restart
         );
