@@ -101,8 +101,8 @@ node tools/launch-video/scene.mjs tools/launch-video/scenes/hamlet-stroll.json [
 A scene file names its genesis and the things it places, its Souls (paired and joined as above), commands before the take
 and beats during it (the new client's words), and the camera; the head of `tools/launch-video/scene.mjs` has its format
 and known limits. `tools/launch-video/capture.mjs` records one take of any local world page (the canvas and its sound),
-including a past span of its history (`--shot` with a range). Its page keeps the canvas's drawing buffer, and it refuses a
-clip with any all-black frame (`tools/launch-video/black-frames.mjs <clip>` counts them in any clip). A scene's camera may also be `{"plan": {...}}`: the scene
+including a past span of its history (`--shot` with a range). It records a 2D copy of the canvas made after each drawn frame
+(a stream of the WebGL canvas itself has about 1 frame in 30 black), and refuses a clip with any all-black frame (`tools/launch-video/black-frames.mjs <clip>` counts them in any clip). A scene's camera may also be `{"plan": {...}}`: the scene
 plays, `tools/launch-video/shoot.mjs` plans the best move with `@souls/camera`'s pathfinder (`packages/camera`) from the
 world's own folder (its solids from `facts.json`, its people from its history), and the take replays the span with that
 camera (`tools/launch-video/scenes/hamlet-planned.json`). `shoot.mjs --recording <scene dir> --describe` shows who moves

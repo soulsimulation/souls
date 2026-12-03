@@ -21,10 +21,11 @@
 // minds); the canvas carries no URL, and name tags and speech bubbles (DOM, not canvas) are not in the picture. Never
 // commit the output: write under .local/. `capture()` is the same as a function, for scene.mjs.
 //
-// Black frames (#5798): the world's renderer clears its drawing buffer after each frame it shows (viewers' rendering,
-// `preserveDrawingBuffer: false`), and the canvas's stream then takes about 1 frame in 24 from the cleared buffer, all
-// black. A take forces the buffer kept for its own page (as the god look page does), and the clip's black frames are
-// counted (black-frames.mjs): a clip with any is refused. LV_PRESERVE=0 films without the kept buffer, to measure it.
+// Black frames (#5798): a stream taken from the world's WebGL canvas itself (canvas.captureStream) has about 1 frame
+// in 30 all black, with or without a kept drawing buffer (measured on the farm's GPU). So the take records a 2D copy of
+// the canvas, made after each frame the page draws, from a page whose WebGL buffer is kept (so the copy never reads a
+// cleared one; as the god look page does; viewers are unchanged). The clip's black frames are counted
+// (black-frames.mjs): a clip with any is refused.
 import { spawnSync } from 'node:child_process';
 import { createWriteStream, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -98,7 +99,6 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
   const release = await chromeLease('launch-video');
   const raw = out.replace(/\.mp4$/, '') + '.webm';
   let pacing = null, gpu = null, playedAt = null, endedAt = null; const errors = [];
-  const preserve = process.env.LV_PRESERVE !== '0';
   try {
     // LV_CHROME_ARGS: more launch words, space-separated (a headless Linux machine's card: tools/playtest/lib/platform.mjs)
     const args = ['--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required', ...(process.env.LV_CHROME_ARGS?.split(' ').filter(Boolean) ?? [])];
@@ -106,7 +106,7 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
     try {
       const page = await (await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 })).newPage();
       page.on('pageerror', (e) => errors.push(String(e).slice(0, 300)));
-      if (preserve) await page.addInitScript(PRESERVE);
+      await page.addInitScript(PRESERVE);
       const probe = process.env.LV_PROBE === '1';
       if (probe) {
         page.on('pageerror', (e) => log(`page error: ${String(e).slice(0, 300)}`));
@@ -150,20 +150,24 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
       const cdp = probe ? await page.context().newCDPSession(page) : null;
       if (cdp) await cdp.send('Debugger.enable');
       const unprobe = probe ? probeMemory(page, log, cdp) : () => {};
-      try { pacing = await page.evaluate(async ({ seconds, fps, mbps, mirror, sample }) => {
+      try { pacing = await page.evaluate(async ({ seconds, fps, mbps }) => {
         const canvas = document.querySelector('canvas[aria-label="Live 3D view of the world"]');
         if (!canvas) throw Error('no world canvas');
-        const attrs = canvas.getContext("webgl2")?.getContextAttributes() ?? null;
-        const copy = mirror ? Object.assign(document.createElement("canvas"), { width: canvas.width, height: canvas.height }) : null, copy2d = copy?.getContext("2d", { alpha: false });
-        const probe = sample ? Object.assign(document.createElement("canvas"), { width: 32, height: 18 }).getContext("2d", { willReadFrequently: true }) : null; let pageBlack = 0, sampled = 0;
-        const stream = (copy ?? canvas).captureStream(fps), sound = window.__edenSound.tap();
+        // the recorded picture is a 2D copy of the world's canvas, made after each frame it draws (#5798); a frame the
+        // page drew with nothing lit is not copied, so the copy holds the frame before it (counted: `heldBlack`)
+        const copy = Object.assign(document.createElement('canvas'), { width: canvas.width, height: canvas.height }), copy2d = copy.getContext('2d', { alpha: false });
+        const look = Object.assign(document.createElement('canvas'), { width: 16, height: 9 }).getContext('2d', { willReadFrequently: true });
+        let heldBlack = 0;
+        const copyFrame = () => { look.drawImage(canvas, 0, 0, 16, 9); const d = look.getImageData(0, 0, 16, 9).data; let lit = 0; for (let i = 0; i < d.length; i += 4) lit = Math.max(lit, d[i], d[i + 1], d[i + 2]); if (lit > 8) copy2d.drawImage(canvas, 0, 0); else heldBlack++; };
+        copyFrame();
+        const stream = copy.captureStream(fps), sound = window.__edenSound.tap();
         for (const t of sound?.getAudioTracks() ?? []) stream.addTrack(t);
         const mime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m));
         const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: mbps * 1e6, audioBitsPerSecond: 256_000 });
         const sends = [];
         rec.ondataavailable = (e) => { if (e.data.size) sends.push(e.data.arrayBuffer().then((b) => { let s = ''; const u = new Uint8Array(b); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return window.__lvChunk(btoa(s)); })); };
         const dts = []; let last = 0, on = true;
-        const tick = (t) => { if (last) dts.push(t - last); last = t; copy2d?.drawImage(canvas, 0, 0); if (probe) { probe.drawImage(canvas, 0, 0, 32, 18); const d = probe.getImageData(0, 0, 32, 18).data; let m = 0; for (let i = 0; i < d.length; i += 4) m = Math.max(m, d[i], d[i + 1], d[i + 2]); sampled++; if (m <= 8) pageBlack++; } if (on) requestAnimationFrame(tick); };
+        const tick = (t) => { if (last) dts.push(t - last); last = t; copyFrame(); if (on) requestAnimationFrame(tick); };
         rec.start(1000); requestAnimationFrame(tick); window.__soulsShot?.play();
         const t0 = performance.now();
         await new Promise((r) => { setTimeout(r, seconds * 1000); window.__lvStop = r; });
@@ -171,8 +175,8 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
         on = false; const stopped = new Promise((r) => { rec.onstop = r; }); rec.stop(); await stopped;
         for (const s of sends) await s;
         dts.sort((a, b) => a - b); const q = (p) => +dts[Math.min(dts.length - 1, Math.floor(dts.length * p))].toFixed(2);
-        return { shotTick: window.__soulsShot?.tick() ?? null, cameraShot: canvas.dataset.cameraShot ?? null, mime, audio: !!sound, canvas: [canvas.width, canvas.height], frames: dts.length, fps: +(dts.length / seconds).toFixed(1), ms: { p50: q(.5), p95: q(.95), p99: q(.99), max: q(1) }, over25ms: dts.filter((d) => d > 25).length, attrs: attrs && { preserveDrawingBuffer: attrs.preserveDrawingBuffer, alpha: attrs.alpha, antialias: attrs.antialias }, mirror, sampled, pageBlack };
-      }, { seconds, fps, mbps, mirror: process.env.LV_MIRROR === "1", sample: process.env.LV_SAMPLE === "1" }); } finally { unprobe(); }
+        return { shotTick: window.__soulsShot?.tick() ?? null, cameraShot: canvas.dataset.cameraShot ?? null, mime, audio: !!sound, canvas: [canvas.width, canvas.height], frames: dts.length, fps: +(dts.length / seconds).toFixed(1), ms: { p50: q(.5), p95: q(.95), p99: q(.99), max: q(1) }, over25ms: dts.filter((d) => d > 25).length, heldBlack };
+      }, { seconds, fps, mbps }); } finally { unprobe(); }
       endedAt = Date.now();
       // `cameraLog`: every frame the page drew (its tick, the camera, each Soul's place and head on screen), for reshoot.mjs
       if (cameraLog) writeFileSync(`${out}.camera-log.json`, JSON.stringify(await page.evaluate(() => window.__soulsCameraLog?.drain() ?? null)));
@@ -184,7 +188,7 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
   const probe = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,width,height,nb_frames,avg_frame_rate,duration', '-of', 'json', out], { encoding: 'utf8' });
   const vol = spawnSync('ffmpeg', ['-i', out, '-af', 'volumedetect', '-vn', '-f', 'null', '-'], { encoding: 'utf8' }).stderr.match(/(mean|max)_volume: [-\d.]+ dB/g) ?? [];
   const black = ff.status === 0 ? blackFrames(out) : null;
-  const sidecar = { size: [width, height], seconds, speed, shot: shot ? { move: shot.move, live: !!shot.live, fromTick: shot.fromTick ?? null, toTick: shot.toTick ?? null } : null, follow, fps, hour, music, gpu, pacing, preserveDrawingBuffer: preserve, blackFrames: black, volume: vol, streams: JSON.parse(probe.stdout || '{}').streams ?? [], pageErrors: errors, ffmpeg: ff.status === 0 ? 'ok' : ff.stderr.slice(0, 400) };
+  const sidecar = { size: [width, height], seconds, speed, shot: shot ? { move: shot.move, live: !!shot.live, fromTick: shot.fromTick ?? null, toTick: shot.toTick ?? null } : null, follow, fps, hour, music, gpu, pacing, blackFrames: black, volume: vol, streams: JSON.parse(probe.stdout || '{}').streams ?? [], pageErrors: errors, ffmpeg: ff.status === 0 ? 'ok' : ff.stderr.slice(0, 400) };
   writeFileSync(`${out}.json`, JSON.stringify(sidecar, null, 1));
   if (ff.status !== 0) throw Error(`ffmpeg: ${ff.stderr.slice(0, 300)}`);
   if (black.black) throw Error(`${black.black} of ${black.frames} frames are all black (at ${black.at.join(', ')}): the clip is refused (#5798)`);
