@@ -1,4 +1,4 @@
-//! The stair's original ordinary approach, stopped before any activity offer (#5735).
+//! The stair's ordinary approach, stopped before any activity offer (#5735).
 
 use super::*;
 
@@ -34,11 +34,21 @@ async fn stair_carriers_are_together_before_offer() {
         Vec3::new(mid.x + front, 0, mid.z),
         Vec3::new(mid.x + back, 0, mid.z),
     ];
+    walk_in_order(&mut souls, &dir, ground, &bodies[..2], &places).await;
+}
+
+/// The front passes first; otherwise the idle back carrier can be stepped aside to let it through.
+pub(super) async fn walk_in_order(
+    souls: &mut [Soul],
+    dir: &Path,
+    ground: Id,
+    bodies: &[Id],
+    places: &[Vec3],
+) {
     for (s, p) in souls.iter_mut().zip(places) {
-        s.send("eden:walk", ground, point(p)).await;
+        s.act("eden:walk", ground, point(*p))
+            .await
+            .expect("walks to its place");
     }
-    for s in &mut souls[..2] {
-        s.answer().await.expect("walks to its place");
-    }
-    together(&dir, &bodies[..2], &places, 60).await;
+    together(dir, bodies, places, 60).await;
 }
