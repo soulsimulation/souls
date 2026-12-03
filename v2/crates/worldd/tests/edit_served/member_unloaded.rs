@@ -43,16 +43,6 @@ fn a7_members_take_their_places_and_wave_after_join() {
     let _server = serve_with(&w, &socket, None);
     _server.line("listening ", 120);
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
-    for (k, hand) in hands.iter_mut().enumerate() {
-        hand.walk_to(
-            w.ground,
-            v3(-40_000_000 + k as i64 * 1_500_000, 0, 25_000_000),
-        );
-    }
-    for hand in &mut hands {
-        let got = socket_end(&mut hand.s);
-        assert_eq!(got.kind, 1, "initial standing places: {got:?}");
-    }
     let got = hands[0].act(
         "activity:propose",
         w.ground,
@@ -60,6 +50,13 @@ fn a7_members_take_their_places_and_wave_after_join() {
     );
     assert_eq!(got.kind, 1, "propose: {got:?}");
     let activity = created_by(&w, &got.entries, "eden:wave_together_activity@");
+    // Birth the second setup actor without a walk, so neither starting pose is between samples.
+    let born = hands[1].act(
+        "activity:propose",
+        w.ground,
+        BTreeMap::from([(1, pinned_activity(&w, "eden:wave_together_activity"))]),
+    );
+    assert_eq!(born.kind, 1, "stationary birth: {born:?}");
     let bodies: Vec<_> = hands.iter().map(|h| body_of(&w, h.soul)).collect();
     let before: Vec<_> = bodies.iter().map(|b| body_at(&w, *b)).collect();
     let frame = sim::activity::places::Frame::of(&before, v3(0, 0, 1_000_000)).unwrap();
@@ -148,7 +145,15 @@ fn a7_members_take_their_places_and_wave_after_join() {
                 assert!(
                     (i128::from(at.x - want.x).pow(2) + i128::from(at.z - want.z).pow(2))
                         <= i128::from(skills::route::AT_SPOT).pow(2),
-                    "member reaches its listed place: {at:?} vs {want:?}"
+                    "member reaches its listed place: {at:?} vs {want:?}; before {before:?}; destinations {:?}",
+                    logged(&w)
+                        .iter()
+                        .flat_map(|p| &p.effects)
+                        .flat_map(|e| e.events.iter().flatten())
+                        .filter(|v| v.name.as_str() == "souls:member-step")
+                        .take(2)
+                        .map(|v| v.fields.clone())
+                        .collect::<Vec<_>>()
                 );
                 let walks: Vec<_> = logged(&w)
                     .iter()
@@ -178,14 +183,22 @@ fn a7_members_take_their_places_and_wave_after_join() {
         }
         assert!(
             Instant::now() < until,
-            "no further command: moves {moved:?}, joined {joins:?}; events {:?}; positions {:?}",
+            "no further command: moves {moved:?}, joined {joins:?}; wanted {wanted:?}; before {before:?}; events {:?}; positions {:?}; destinations {:?}",
             logged(&w)
                 .iter()
                 .flat_map(|p| &p.effects)
                 .flat_map(|e| e.events.iter().flatten())
                 .map(|v| v.name.as_str().to_owned())
                 .collect::<Vec<_>>(),
-            bodies.iter().map(|b| body_at(&w, *b)).collect::<Vec<_>>()
+            bodies.iter().map(|b| body_at(&w, *b)).collect::<Vec<_>>(),
+            logged(&w)
+                .iter()
+                .flat_map(|p| &p.effects)
+                .flat_map(|e| e.events.iter().flatten())
+                .filter(|v| v.name.as_str() == "souls:member-step")
+                .take(2)
+                .map(|v| v.fields.clone())
+                .collect::<Vec<_>>()
         );
         std::thread::sleep(Duration::from_millis(50));
     }
