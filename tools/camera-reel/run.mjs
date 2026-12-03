@@ -54,7 +54,6 @@ import { exportFacts } from '../playtest/arena/new-engine/world.mjs';
 import { alignFrames, alignTakes, drawnFps, findKey, loadCatalogue, logRows, matchThing, parseVariants, pickArgs, pickList, receiptState, reelClipFields, selectScenes, sideArgs, substitute, takeoffIn, TICK_S, variantUrl } from './reel.mjs';
 import { sidecar } from '../recording-meta/meta.mjs';
 import { openTake } from './take.mjs';
-import { LOOK_PRESETS } from '../../v2/client/src/cli/souls.mjs';
 import { renderLabels } from './labels.mjs';
 
 const FACTS = join(REPO_ROOT, '.local/camera-reel/facts');
@@ -62,6 +61,8 @@ const FACTS = join(REPO_ROOT, '.local/camera-reel/facts');
 export const DRIFT_LIMIT_S = 0.2;
 /** A take whose page drew slower than this (median, frames a second) is flagged: not fit for judging camera motion. */
 export const LOW_FPS = 20;
+/** The body presets `look set` takes (the Soul client's `LOOK_PRESETS`, v2/client/src/cli/souls.mjs; not imported: K14). */
+const LOOK_PRESETS = ['casual', 'punk', 'woman'];
 /** How long a world may take to start (the new engine's world, then the launcher's page shell), and the launcher's
  *  wait for that shell (its own default is 90 s): Eden 2026 takes minutes on a busy machine (#5342). */
 const WORLD_START_MS = 600_000, SHELL_WAIT_MS = 540_000;
