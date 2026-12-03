@@ -8,6 +8,9 @@ use super::*;
 use sim::activity::carry::HEIGHT;
 use sim::activity::carry::grips::{self, Holds};
 
+#[path = "stair_approach.rs"]
+mod stair_approach;
+
 /// Where each load lies, its middle (the frame's foot), on N2's square: each along x but the generator and the beam.
 fn sheet_at() -> Vec3 {
     Vec3::new(-4 * M, 0, -24 * M)
