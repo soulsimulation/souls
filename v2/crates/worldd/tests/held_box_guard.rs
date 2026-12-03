@@ -1297,3 +1297,237 @@ fn public_walk_goal_does_not_classify_a_held_only_obstacle_as_ground_cover() {
         "field 12's absence cannot turn the same held obstacle into a ground place"
     );
 }
+
+#[test]
+fn held_geometry_survives_archive_base_and_record_restore() {
+    use archive::{Archiver, Base, fetch, restore};
+    use directoryd::directory::store::Memory;
+    use replica::ids::Version;
+    use sim::checkpoint::{Blobs, Checkpoints};
+    let (mut tree, header, _, _, _) = fixture();
+    let [w, _, y, _] = Quat::from_yaw_mdeg(90_000).unwrap().parts();
+    let roll = Quat::new(w, 0, 0, y).unwrap();
+    let pose = |orientation| Pose {
+        frame: Frame {
+            node: id(1),
+            slot: None,
+        },
+        position: Vec3::new(0, 1_000_000, 0),
+        orientation,
+        support: Support::Surface {
+            surface: id(1),
+            height: 0,
+        },
+    };
+    let part = |tree: &Tree, at, changes: Vec<Change>| {
+        Part::of_effects(
+            header.hash().to_bytes(),
+            vec![Effect {
+                envelope: Envelope {
+                    sequence: tree.next(),
+                    at,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: id(3),
+                },
+                body: Body::Changes(
+                    changes
+                        .into_iter()
+                        .map(|change| ChangeRec {
+                            change,
+                            rest: Rest::new(),
+                        })
+                        .collect(),
+                ),
+                events: None,
+                rest: Rest::new(),
+            }],
+        )
+        .unwrap()
+    };
+    let held = geometry_value(152);
+    let first = part(
+        &tree,
+        1,
+        vec![
+            Change::Set {
+                node: id(3),
+                field: 12,
+                to: geometry_value(12),
+                by: None,
+            },
+            Change::Set {
+                node: id(3),
+                field: 152,
+                to: held.clone(),
+                by: None,
+            },
+            Change::Reparent {
+                node: id(3),
+                from: Frame {
+                    node: id(1),
+                    slot: None,
+                },
+                pose: pose(roll),
+            },
+        ],
+    );
+    tree.apply(&header, &first).unwrap();
+    let chosen = |tree: &Tree| {
+        sim::ground::scene::solids_under(tree, tree.handle(id(3)).unwrap(), tree.root()).unwrap()
+    };
+    let tilted = chosen(&tree);
+    assert_eq!((tilted[0].y0, tilted[0].y1), (0, 2_000_000));
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../.local")
+        .join(format!("held-box-archive-{}", std::process::id()));
+    let mut checkpoints = Checkpoints::open(&dir, 1, Blobs::default()).unwrap();
+    let version = Version {
+        lineage: header.lineage,
+        zone: header.zone,
+        epoch: header.epoch,
+        sequence: tree.next(),
+    };
+    checkpoints
+        .take(&mut tree, version, 0, b"synthetic-archive-seed")
+        .unwrap();
+    checkpoints.wait().unwrap();
+    let base = Base::read(
+        header.stored(),
+        &std::fs::read(dir.join("ckpt-00000000000000000000")).unwrap(),
+    )
+    .unwrap();
+    let base_tree = base.tree().unwrap();
+    assert_eq!(chosen(&base_tree), tilted);
+    assert_eq!(
+        base_tree
+            .node(base_tree.handle(id(3)).unwrap())
+            .unwrap()
+            .fields()
+            .get(&152),
+        Some(&held)
+    );
+    let store = Memory::default();
+    let prefix = "worlds/held-box-test/";
+    let mut archiver = Archiver::open_based(&store, prefix, &base).unwrap();
+    let level = part(
+        &tree,
+        60_000_000,
+        vec![Change::Reparent {
+            node: id(3),
+            from: Frame {
+                node: id(1),
+                slot: None,
+            },
+            pose: pose(Quat::IDENTITY),
+        }],
+    );
+    tree.apply(&header, &level).unwrap();
+    archiver.push(0, level.stored().to_vec()).unwrap();
+    archiver.flush().unwrap();
+    let fetched = fetch(&store, prefix).unwrap();
+    assert!(fetched.base.is_some());
+    assert!(!fetched.segments.is_empty());
+    let mut restored = restore(&fetched).unwrap();
+    assert_eq!(
+        restored
+            .node(restored.handle(id(3)).unwrap())
+            .unwrap()
+            .fields()
+            .get(&152),
+        Some(&held)
+    );
+    assert_eq!(chosen(&restored), chosen(&tree));
+    assert_eq!(
+        (chosen(&restored)[0].y0, chosen(&restored)[0].y1),
+        (1_000_000, 1_600_000)
+    );
+    assert_ne!(chosen(&restored), tilted);
+    let restored_seal = restored.seal().unwrap();
+    assert_eq!(restored_seal.hashes(), tree.seal().unwrap().hashes());
+    // Export the exact records held by the native Copy. The adapter transports its roots/record API to JS;
+    // exportOf and allFields are the production daemon functions, with no reimplementation of export.
+    for (mut source, turn) in [(base_tree, roll), (restored, Quat::IDENTITY)] {
+        use replica::encode::to_hex;
+        use replica::sync::{Copy, Records, Served};
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let mut records = Records::default();
+        let checkpoint = sim::checkpoint::read_bytes(&base.checkpoint).unwrap();
+        records.extend(checkpoint.blobs.records());
+        if turn == Quat::IDENTITY {
+            records.keep(&restored_seal);
+        }
+        records.keep(&source.seal().unwrap());
+        let mut copy = Copy::default();
+        copy.sync(
+            &[id(1)],
+            &mut Served {
+                tree: &source,
+                records: &records,
+            },
+        )
+        .unwrap();
+        let mut input = format!(
+            "{}\n{}\n",
+            to_hex(&copy.roots()[&id(1)]),
+            turn.parts()
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        for hash in copy.reach().unwrap() {
+            input.push_str(&format!(
+                "{} {}\n",
+                to_hex(&hash),
+                to_hex(copy.record(&hash).unwrap())
+            ));
+        }
+        let script = r#"
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import { exportOf, importOf } from './client/src/creator/genesis.mjs';
+import { cloneFile } from './client/src/creator/things.mjs';
+const lines = fs.readFileSync(0, 'utf8').trim().split('\n');
+const root = lines.shift(), turn = lines.shift().split(' ').map(Number);
+const records = new Map(lines.map(line => { const [hash, hex] = line.split(' '); return [hash, Buffer.from(hex,'hex')]; }));
+const copy = { roots: () => JSON.stringify({root}), record: hash => records.get(hash) };
+const file = exportOf(copy);
+const load = file.nodes.find(n => n.id.endsWith('-3'));
+assert.ok(load);
+assert.deepEqual(load.fields[152], [0,0,0,1000,0,0,0,300,0,0,0,500]);
+assert.deepEqual(load.pose.orientation, turn);
+assert.deepEqual(load.pose.at, [0,1000000,0]);
+const cloned = cloneFile(file.nodes, load.id, {at:[4,0]});
+const placed = importOf(cloned.file, file).next();
+assert.equal(placed.length, 1);
+assert.equal(placed[0].op, 'place');
+assert.deepEqual(placed[0].fields[152], load.fields[152]);
+assert.deepEqual(placed[0].orientation, turn);
+"#;
+        let mut node = Command::new("node")
+            .args(["--input-type=module", "-e", script])
+            .current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        node.stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let out = node.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    drop(archiver);
+    drop(checkpoints);
+    std::fs::remove_dir_all(dir).unwrap();
+}
