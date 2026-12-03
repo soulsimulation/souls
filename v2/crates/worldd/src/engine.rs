@@ -2004,9 +2004,16 @@ impl Engine {
                     self.keep_parked_leave(&mut tree, activity, original, now)?;
                     return Ok(());
                 }
-                if self.carry_commits.contains_key(&activity) {
-                    self.hold(activity, a);
-                    return Ok(());
+                if self.carry_commits.contains_key(&activity)
+                    && self.activities.members(activity).is_some_and(|members| {
+                        members
+                            .iter()
+                            .any(|member| member.body == a.body && member.soul == a.soul)
+                    })
+                {
+                    // Its transfer has not committed: the part still rests on the ground. Cancel the
+                    // candidate before freeing this member; an already checked Ready cannot revive it.
+                    self.carry_commits.remove(&activity);
                 }
                 // 0.135 A2: while a crew's part is on its way in or back, or its take or seating waits for its commit,
                 // the crew is not left; at any other time a leave breaks its carry off, as any carry's.
@@ -5648,6 +5655,9 @@ impl Engine {
     /// ([`SEAT_WAIT`]) of world time from its first stale try, and its raise does not count that as a commit that never
     /// came back. Past it a raise stops held where it stands (`raise.map-busy`, never turned back); a set-in is refused.
     pub fn retry(&mut self, r: crate::assembly::Ready, now: Micros, live: &Tree) -> bool {
+        if self.ready_current(&r).is_err() {
+            return false;
+        }
         if r.step == crate::assembly::Step::Seated {
             let since = *self.seat_since.entry(r.activity).or_insert(now);
             if now.saturating_sub(since) > self.seat_wait {
@@ -5997,6 +6007,23 @@ impl Engine {
             None => Vec::new(),
         };
         (ready, refused)
+    }
+
+    /// Recheck only a pending generic lift immediately before its paired canonical/map commit.
+    /// A member may have left while the asynchronous map check was running.
+    pub fn ready_current(&self, ready: &crate::assembly::Ready) -> R<()> {
+        if ready.step == crate::assembly::Step::GenericLift
+            && self
+                .carry_commits
+                .get(&ready.activity)
+                .is_none_or(|(_, by)| *by != ready.by)
+        {
+            return Err(refusal(
+                "carry.lift-cancelled",
+                "a carrier left before the prepared lift committed",
+            ));
+        }
+        Ok(())
     }
 
     /// A take or a seating was committed (`written`) or refused at its commit: a committed take starts its crew's

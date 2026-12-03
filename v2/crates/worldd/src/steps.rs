@@ -2332,6 +2332,7 @@ mod leave_tests {
                 let (ready, _) = e.assembled();
                 assert_eq!(ready.len(), 1);
                 assert_eq!(ready[0].step, crate::assembly::Step::GenericLift);
+                e.ready_current(&ready[0]).unwrap();
                 assert_eq!(
                     tree.node(tree.handle(load).unwrap()).unwrap().place(),
                     before
@@ -2361,6 +2362,25 @@ mod leave_tests {
                     before
                 );
                 assert!(!e.carry_commits.contains_key(&child));
+                assert_eq!(
+                    e.ready_current(&ready[0]).unwrap_err().name,
+                    "carry.lift-cancelled"
+                );
+                assert!(!e.retry(ready[0].clone(), 4_000, &tree));
+                e.part_written(&ready[0], false, 4_000, &tree);
+                e.tick(&tree, &mut c, &mut slots, &town, 5_000);
+                flush(&mut e, &mut tree);
+                assert!(!e.carries.contains_key(&child));
+                assert!(e.assembled().0.is_empty());
+                assert_eq!(
+                    tree.node(tree.handle(load).unwrap()).unwrap().place(),
+                    before
+                );
+                assert!(
+                    holds_on(&tree, child)
+                        .is_none_or(|h| h.phase == sim::activity::carry::grips::RELEASED
+                            || h.holds.iter().all(|hold| hold.body != body))
+                );
                 return;
             }
             let (point, turn) = Carry::pose_at(at, partner_at, carry.load.carried).unwrap();
