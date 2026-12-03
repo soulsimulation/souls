@@ -36,4 +36,4 @@ export LV_CHROME_ARGS="--no-sandbox --disable-dev-shm-usage --enable-gpu --use-g
 step timeout -k 30 1500 node tools/launch-video/farm-5798-film.mjs "$out/lv" "$out/bodies" 2> "$out/film.err"
 echo "== film exit $?"
 tail -n 30 "$out/film.err" | cut -c1-300
-ls -la "$out/lv/black-before" "$out/lv/black-after"
+ls -la "$out/lv/diag-sample" "$out/lv/diag-mirror"

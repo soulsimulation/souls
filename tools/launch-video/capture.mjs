@@ -150,17 +150,20 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
       const cdp = probe ? await page.context().newCDPSession(page) : null;
       if (cdp) await cdp.send('Debugger.enable');
       const unprobe = probe ? probeMemory(page, log, cdp) : () => {};
-      try { pacing = await page.evaluate(async ({ seconds, fps, mbps }) => {
+      try { pacing = await page.evaluate(async ({ seconds, fps, mbps, mirror, sample }) => {
         const canvas = document.querySelector('canvas[aria-label="Live 3D view of the world"]');
         if (!canvas) throw Error('no world canvas');
-        const stream = canvas.captureStream(fps), sound = window.__edenSound.tap();
+        const attrs = canvas.getContext("webgl2")?.getContextAttributes() ?? null;
+        const copy = mirror ? Object.assign(document.createElement("canvas"), { width: canvas.width, height: canvas.height }) : null, copy2d = copy?.getContext("2d", { alpha: false });
+        const probe = sample ? Object.assign(document.createElement("canvas"), { width: 32, height: 18 }).getContext("2d", { willReadFrequently: true }) : null; let pageBlack = 0, sampled = 0;
+        const stream = (copy ?? canvas).captureStream(fps), sound = window.__edenSound.tap();
         for (const t of sound?.getAudioTracks() ?? []) stream.addTrack(t);
         const mime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m));
         const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: mbps * 1e6, audioBitsPerSecond: 256_000 });
         const sends = [];
         rec.ondataavailable = (e) => { if (e.data.size) sends.push(e.data.arrayBuffer().then((b) => { let s = ''; const u = new Uint8Array(b); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return window.__lvChunk(btoa(s)); })); };
         const dts = []; let last = 0, on = true;
-        const tick = (t) => { if (last) dts.push(t - last); last = t; if (on) requestAnimationFrame(tick); };
+        const tick = (t) => { if (last) dts.push(t - last); last = t; copy2d?.drawImage(canvas, 0, 0); if (probe) { probe.drawImage(canvas, 0, 0, 32, 18); const d = probe.getImageData(0, 0, 32, 18).data; let m = 0; for (let i = 0; i < d.length; i += 4) m = Math.max(m, d[i], d[i + 1], d[i + 2]); sampled++; if (m <= 8) pageBlack++; } if (on) requestAnimationFrame(tick); };
         rec.start(1000); requestAnimationFrame(tick); window.__soulsShot?.play();
         const t0 = performance.now();
         await new Promise((r) => { setTimeout(r, seconds * 1000); window.__lvStop = r; });
@@ -168,8 +171,8 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
         on = false; const stopped = new Promise((r) => { rec.onstop = r; }); rec.stop(); await stopped;
         for (const s of sends) await s;
         dts.sort((a, b) => a - b); const q = (p) => +dts[Math.min(dts.length - 1, Math.floor(dts.length * p))].toFixed(2);
-        return { shotTick: window.__soulsShot?.tick() ?? null, cameraShot: canvas.dataset.cameraShot ?? null, mime, audio: !!sound, canvas: [canvas.width, canvas.height], frames: dts.length, fps: +(dts.length / seconds).toFixed(1), ms: { p50: q(.5), p95: q(.95), p99: q(.99), max: q(1) }, over25ms: dts.filter((d) => d > 25).length };
-      }, { seconds, fps, mbps }); } finally { unprobe(); }
+        return { shotTick: window.__soulsShot?.tick() ?? null, cameraShot: canvas.dataset.cameraShot ?? null, mime, audio: !!sound, canvas: [canvas.width, canvas.height], frames: dts.length, fps: +(dts.length / seconds).toFixed(1), ms: { p50: q(.5), p95: q(.95), p99: q(.99), max: q(1) }, over25ms: dts.filter((d) => d > 25).length, attrs: attrs && { preserveDrawingBuffer: attrs.preserveDrawingBuffer, alpha: attrs.alpha, antialias: attrs.antialias }, mirror, sampled, pageBlack };
+      }, { seconds, fps, mbps, mirror: process.env.LV_MIRROR === "1", sample: process.env.LV_SAMPLE === "1" }); } finally { unprobe(); }
       endedAt = Date.now();
       // `cameraLog`: every frame the page drew (its tick, the camera, each Soul's place and head on screen), for reshoot.mjs
       if (cameraLog) writeFileSync(`${out}.camera-log.json`, JSON.stringify(await page.evaluate(() => window.__soulsCameraLog?.drain() ?? null)));
