@@ -3125,6 +3125,10 @@ const server = createServer((c) => {
             out.missed = { note: MISSED_NOTE, entries: state.schedule.missed.splice(0) };
             save();
           }
+          // A client wall-clock observation, sampled at response assembly after the read/wait has finished.
+          // It is independent of replica sequence `at`, replica age, world `clock`, and the owner's request time.
+          if (asked?.op === 'pending' || asked?.op === 'look') out.clientNowUtc = new Date().toISOString();
+
           // Every answer carries its age (R10); each but stats's is traced with the bytes it prints.
           const said = JSON.stringify('age' in out ? out : { ...out, ...ageNow() }) + '\n';
           if (op !== 'stats' && !check) trace.write({ k: 'cmd', op, bytes: Buffer.byteLength(said) });
