@@ -1,0 +1,55 @@
+{
+  "name": "camp-carry-fire",
+  "seconds": 100,
+  "hour": "18:40",
+  "world": {
+    "template": "worlds/templates/mars-camp.json",
+    "map": "content/worlds/mars/map.json",
+    "rows": [{ "def": "core/bench-seat@1", "entry": "eden:bench_seat", "forms": "own" }],
+    "add": [
+      { "op": "place", "def": "core/bench-seat@1", "name": "fire-bench-east", "p": [3.4, 4], "r": -1.5708 },
+      { "op": "place", "def": "core/bench-seat@1", "name": "fire-bench-west", "p": [-3.4, 4], "r": 1.5708 }
+    ]
+  },
+  "souls": [
+    { "id": "fa", "body": "look:farmer" },
+    { "id": "wo", "body": "look:worker" },
+    { "id": "so", "body": "look:woman-soldier" },
+    { "id": "as", "body": "look:astronaut" },
+    { "id": "ad", "body": "look:woman-adventurer" },
+    { "id": "gh", "body": "ghost", "away": [4, 10] },
+    { "id": "dg", "body": "dog", "away": [-4, 10] }
+  ],
+  "setup": [
+    { "souls": ["fa"], "do": ["carry", "grip", "?timber-bundle", "front"] },
+    { "souls": ["wo"], "do": ["carry", "grip", "?timber-bundle", "back"] },
+    { "souls": ["so"], "do": ["carry", "grip", "?timber-bundle", "right", "1"] },
+    { "souls": ["as"], "do": ["carry", "grip", "?timber-bundle", "left", "2"] },
+    { "souls": ["fa"], "do": ["carry", "offer", "@wo", "@so", "@as"], "capture": { "crew": "crew" } },
+    { "souls": ["wo", "so", "as"], "do": ["carry", "accept", "{crew}"], "stagger": 1 },
+    { "souls": ["fa"], "do": ["carry", "lift", "{crew}", "?timber-bundle"] },
+    { "souls": ["fa", "wo", "so", "as"], "do": ["look"] },
+    { "souls": ["fa", "wo", "so", "as"], "do": ["carry", "to", "{crew}", "1,26.5"] },
+    { "souls": ["ad"], "do": ["act", "sit:?fire-bench-north", "--wait"] },
+    { "souls": ["gh"], "do": ["walk", "2.3,1.4", "--wait"] },
+    { "souls": ["dg"], "do": ["walk", "-2.2,7.2", "--wait"] }
+  ],
+  "beats": [
+    { "at": 1, "souls": ["fa"], "do": ["look"], "then": [["carry", "to", "{crew}", "1,13"], ["carry", "set-down", "{crew}"], ["wait", "2"], ["carry", "leave", "{crew}"], ["act", "sit:?fire-bench-east"]] },
+    { "at": 1, "souls": ["wo"], "do": ["look"], "then": [["carry", "to", "{crew}", "1,13"], ["wait", "4"], ["carry", "leave", "{crew}"], ["act", "sit:?fire-bench-west"]] },
+    { "at": 1, "souls": ["so"], "do": ["look"], "then": [["carry", "to", "{crew}", "1,13"], ["wait", "4"], ["carry", "leave", "{crew}"], ["act", "sit:?fire-bench-south"]] },
+    { "at": 1, "souls": ["as"], "do": ["look"], "then": [["carry", "to", "{crew}", "1,13"], ["wait", "5"], ["carry", "leave", "{crew}"], ["act", "sit:?fire-bench-north"]] },
+    { "at": 70, "souls": ["ad"], "do": ["say", "Good haul today. The deck goes up tomorrow."] },
+    { "at": 78, "souls": ["fa"], "do": ["say", "Then we eat early."] }
+  ],
+  "camera": { "smooth": true, "path": [
+    { "at": 0, "position": [16, 8, 41], "target": [1, 0.8, 24], "fov": 50 },
+    { "at": 18, "position": [11.5, 4.2, 29], "target": [1, 1, 19], "fov": 46 },
+    { "at": 36, "position": [8.5, 3.6, 17.5], "target": [1, 1, 11], "fov": 45 },
+    { "at": 52, "position": [7.5, 3.2, 10], "target": [0, 0.8, 5], "fov": 44 },
+    { "at": 64, "position": [5.6, 2.3, 8.2], "target": [0, 0.8, 4], "fov": 40 },
+    { "at": 76, "position": [0, 2.9, 11], "target": [0, 0.8, 4], "fov": 40 },
+    { "at": 88, "position": [-5.6, 2.3, 8.2], "target": [0, 0.8, 4], "fov": 40 },
+    { "at": 100, "position": [-12, 8, 16], "target": [0, 1, 5], "fov": 50 }
+  ] }
+}

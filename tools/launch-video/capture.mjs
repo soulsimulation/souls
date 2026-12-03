@@ -117,12 +117,21 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
         browser.on('disconnected', () => log('browser disconnected'));
       }
       const file = createWriteStream(raw); let pending = Promise.resolve();
-      await page.exposeFunction('__lvChunk', (b64) => { pending = pending.then(() => new Promise((r) => file.write(Buffer.from(b64, 'base64'), r))); });
+      // the recorder's chunks, in the order they were posted (each has its number), written as they come
+      const chunks = new Map(); let nextChunk = 0;
+      await page.route((u) => u.pathname.startsWith('/__lv/chunk/'), (r) => {
+        chunks.set(Number(r.request().url().split('/').pop()), r.request().postDataBuffer() ?? Buffer.alloc(0));
+        for (; chunks.has(nextChunk); nextChunk++) { const b = chunks.get(nextChunk); chunks.delete(nextChunk); pending = pending.then(() => new Promise((ok) => file.write(b, ok))); }
+        return r.fulfill({ status: 204 });
+      });
       if (shot) await page.route((u) => u.pathname === '/__lv/shot.json', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify(shot) }));
       await page.goto(takeUrl(url, { hour, shot: !!shot, cameraLog, probe }), { waitUntil: 'domcontentloaded' });
       await page.waitForFunction(worldArrived, null, { timeout: 180_000 });
       await page.waitForFunction(() => !!window.__edenSound, null, { timeout: 60_000 });
-      await page.mouse.click(width / 2, height / 2); // a real gesture: unlocks the page's sound
+      // a real gesture unlocks the page's sound: a click at the canvas's top edge (sky, as a rule), since one on a Soul selects
+      // it and its ring stays in the picture
+      const top = await page.evaluate(() => { const r = document.querySelector('canvas[aria-label="Live 3D view of the world"]')?.getBoundingClientRect(); return r ? [r.left + r.width / 2, r.top + 3] : null; });
+      await page.mouse.click(...(top ?? [width / 2, height / 2]));
       // the sound as asked, where the page lets it be set: a page too busy to take the click (a loaded machine) is
       // recorded as it is, not lost
       try { await setEffects(page, true); await setMusic(page, music); } catch (e) { log(`audio left as it is: ${String(e.message ?? e).split('\n')[0]}`); }
@@ -169,10 +178,12 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
         const mime = [want, 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((m) => m && MediaRecorder.isTypeSupported(m));
         const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: mbps * 1e6, audioBitsPerSecond: 256_000 });
         const sends = [];
-        rec.ondataavailable = (e) => { if (e.data.size) sends.push(e.data.arrayBuffer().then((b) => { let s = ''; const u = new Uint8Array(b); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return window.__lvChunk(btoa(s)); })); };
+        // each chunk is posted as it is (the capture takes the request's bytes), never turned into text on the page's thread
+        let n = 0;
+        rec.ondataavailable = (e) => { if (e.data.size) sends.push(fetch(`/__lv/chunk/${n++}`, { method: 'POST', body: e.data })); };
         const dts = []; let last = 0, on = true;
         const tick = (t) => { if (last) dts.push(t - last); last = t; copyFrame(); pushFrame(); if (on) requestAnimationFrame(tick); };
-        rec.start(250); requestAnimationFrame(tick); window.__soulsShot?.play(); // a quarter second a chunk: each is sent as text, and a whole second's held frames up
+        rec.start(1000); requestAnimationFrame(tick); window.__soulsShot?.play();
         const t0 = performance.now();
         await new Promise((r) => { setTimeout(r, seconds * 1000); window.__lvStop = r; });
         seconds = Math.min(seconds, (performance.now() - t0) / 1000);

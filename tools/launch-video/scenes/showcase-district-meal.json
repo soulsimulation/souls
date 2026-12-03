@@ -1,0 +1,349 @@
+{
+ "name": "district-meal",
+ "seconds": 100,
+ "hour": "12:30",
+ "world": {
+  "template": "worlds/templates/eden-district.json",
+  "map": "content/worlds/eden/map.json",
+  "entries": [
+   "content/kinds/food/shared_meal.json"
+  ],
+  "add": [
+   {
+    "op": "place",
+    "def": "core/shared_meal@1",
+    "name": "meal-table",
+    "p": [
+     72.5,
+     0,
+     -7.4
+    ]
+   },
+   {
+    "op": "place",
+    "def": "core/bench@1",
+    "name": "meal-bench-west",
+    "p": [
+     71.25,
+     0,
+     -7.4
+    ],
+    "r": 1.5708
+   },
+   {
+    "op": "place",
+    "def": "core/bench@1",
+    "name": "meal-bench-east",
+    "p": [
+     73.75,
+     0,
+     -7.4
+    ],
+    "r": -1.5708
+   }
+  ]
+ },
+ "souls": [
+  {
+   "id": "ck",
+   "body": "look:woman-medieval"
+  },
+  {
+   "id": "fa",
+   "body": "look:farmer"
+  },
+  {
+   "id": "wa",
+   "body": "look:woman-adventurer"
+  },
+  {
+   "id": "ho",
+   "body": "look:hoodie"
+  },
+  {
+   "id": "ws",
+   "body": "look:woman-suit"
+  },
+  {
+   "id": "dg",
+   "body": "dog",
+   "away": [
+    74,
+    4
+   ]
+  }
+ ],
+ "setup": [
+  {
+   "souls": [
+    "ck"
+   ],
+   "do": [
+    "join",
+    "?meal-table",
+    "cook"
+   ]
+  },
+  {
+   "souls": [
+    "fa",
+    "wa",
+    "ho",
+    "ws"
+   ],
+   "do": [
+    "join",
+    "?meal-table"
+   ],
+   "stagger": 3
+  },
+  {
+   "souls": [
+    "dg"
+   ],
+   "do": [
+    "walk",
+    "75.6,-5",
+    "--wait"
+   ]
+  }
+ ],
+ "beats": [
+  {
+   "at": 8,
+   "souls": [
+    "ck"
+   ],
+   "do": [
+    "say",
+    "Stew's hot. Pass your bowls down."
+   ]
+  },
+  {
+   "at": 22,
+   "souls": [
+    "fa"
+   ],
+   "do": [
+    "say",
+    "Best thing I've eaten all week."
+   ]
+  },
+  {
+   "at": 34,
+   "souls": [
+    "wa"
+   ],
+   "do": [
+    "say",
+    "Shall we take a walk to the fountain after?"
+   ]
+  },
+  {
+   "at": 47,
+   "souls": [
+    "ck",
+    "fa",
+    "wa",
+    "ho",
+    "ws"
+   ],
+   "stagger": 0.8,
+   "do": [
+    "leave",
+    "?meal-table"
+   ]
+  },
+  {
+   "at": 49,
+   "souls": [
+    "dg"
+   ],
+   "do": [
+    "walk",
+    "75.5,15.8"
+   ]
+  },
+  {
+   "at": 50,
+   "souls": [
+    "fa"
+   ],
+   "do": [
+    "walk",
+    "73,17"
+   ]
+  },
+  {
+   "at": 50.8,
+   "souls": [
+    "wa"
+   ],
+   "do": [
+    "walk",
+    "74.5,16.4"
+   ]
+  },
+  {
+   "at": 51.6,
+   "souls": [
+    "ck"
+   ],
+   "do": [
+    "walk",
+    "76.2,16.8"
+   ]
+  },
+  {
+   "at": 52.4,
+   "souls": [
+    "ho"
+   ],
+   "do": [
+    "walk",
+    "77.4,17.8"
+   ]
+  },
+  {
+   "at": 53.2,
+   "souls": [
+    "ws"
+   ],
+   "do": [
+    "walk",
+    "72.4,18.5"
+   ]
+  }
+ ],
+ "camera": {
+  "smooth": true,
+  "path": [
+   {
+    "at": 0,
+    "position": [
+     78.2,
+     2.5,
+     -10.4
+    ],
+    "target": [
+     72.5,
+     0.8,
+     -7.0
+    ],
+    "fov": 55
+   },
+   {
+    "at": 16,
+    "position": [
+     77.6,
+     1.9,
+     -8.4
+    ],
+    "target": [
+     72.5,
+     0.9,
+     -7.4
+    ],
+    "fov": 46
+   },
+   {
+    "at": 32,
+    "position": [
+     76.8,
+     2.0,
+     -4.3
+    ],
+    "target": [
+     72.5,
+     0.9,
+     -7.6
+    ],
+    "fov": 44
+   },
+   {
+    "at": 44,
+    "position": [
+     74,
+     1.7,
+     -4.2
+    ],
+    "target": [
+     72.6,
+     0.9,
+     -7.6
+    ],
+    "fov": 46
+   },
+   {
+    "at": 50,
+    "position": [
+     74,
+     1.65,
+     -1.6
+    ],
+    "target": [
+     73.6,
+     1.1,
+     -7
+    ],
+    "fov": 48
+   },
+   {
+    "at": 58,
+    "position": [
+     79,
+     2.6,
+     0.5
+    ],
+    "target": [
+     74,
+     1.0,
+     -2.5
+    ],
+    "fov": 48
+   },
+   {
+    "at": 70,
+    "position": [
+     81.5,
+     3.5,
+     6
+    ],
+    "target": [
+     75,
+     1.0,
+     9
+    ],
+    "fov": 48
+   },
+   {
+    "at": 84,
+    "position": [
+     82,
+     4,
+     12
+    ],
+    "target": [
+     75,
+     1,
+     16.5
+    ],
+    "fov": 46
+   },
+   {
+    "at": 100,
+    "position": [
+     84,
+     8,
+     30
+    ],
+    "target": [
+     75,
+     1,
+     17
+    ],
+    "fov": 50
+   }
+  ]
+ }
+}

@@ -1,0 +1,339 @@
+{
+ "name": "martian-story-circle",
+ "seconds": 90,
+ "hour": "16:30",
+ "world": {
+  "template": "worlds/templates/littlemartians-two.json"
+ },
+ "souls": [
+  {
+   "id": "ada",
+   "body": "look:witch"
+  },
+  {
+   "id": "pip",
+   "body": "pip",
+   "away": [
+    -6,
+    40
+   ]
+  },
+  {
+   "id": "kal",
+   "body": "kalama",
+   "away": [
+    -3,
+    42
+   ]
+  },
+  {
+   "id": "kwe",
+   "body": "kweku",
+   "away": [
+    -4,
+    37
+   ]
+  },
+  {
+   "id": "myc",
+   "body": "mycos",
+   "away": [
+    3,
+    42
+   ]
+  },
+  {
+   "id": "shu",
+   "body": "shuijing",
+   "away": [
+    6,
+    40
+   ]
+  },
+  {
+   "id": "nyx",
+   "body": "nyx",
+   "away": [
+    -1,
+    44
+   ]
+  },
+  {
+   "id": "bo",
+   "body": "look:adventurer"
+  }
+ ],
+ "setup": [
+  {
+   "souls": [
+    "ada"
+   ],
+   "do": [
+    "walk",
+    "1,38",
+    "--wait"
+   ]
+  },
+  {
+   "souls": [
+    "bo"
+   ],
+   "do": [
+    "walk",
+    "2,44",
+    "--wait"
+   ]
+  }
+ ],
+ "beats": [
+  {
+   "at": 1.0,
+   "souls": [
+    "ada"
+   ],
+   "do": [
+    "walk",
+    "0,29.2"
+   ]
+  },
+  {
+   "at": 1.5,
+   "souls": [
+    "pip"
+   ],
+   "do": [
+    "walk",
+    "-2.2,30.6"
+   ]
+  },
+  {
+   "at": 2.0,
+   "souls": [
+    "kal"
+   ],
+   "do": [
+    "walk",
+    "-2.0,32.6"
+   ]
+  },
+  {
+   "at": 2.5,
+   "souls": [
+    "kwe"
+   ],
+   "do": [
+    "walk",
+    "-0.7,33.7"
+   ]
+  },
+  {
+   "at": 3.0,
+   "souls": [
+    "myc"
+   ],
+   "do": [
+    "walk",
+    "0.9,33.7"
+   ]
+  },
+  {
+   "at": 3.5,
+   "souls": [
+    "shu"
+   ],
+   "do": [
+    "walk",
+    "2.1,32.6"
+   ]
+  },
+  {
+   "at": 4.0,
+   "souls": [
+    "nyx"
+   ],
+   "do": [
+    "walk",
+    "-1.4,29.7"
+   ]
+  },
+  {
+   "at": 4.5,
+   "souls": [
+    "bo"
+   ],
+   "do": [
+    "walk",
+    "2.2,30.6"
+   ]
+  },
+  {
+   "at": 14,
+   "souls": [
+    "ada"
+   ],
+   "do": [
+    "together",
+    "offer",
+    "oral-story-circle",
+    "@pip",
+    "@kal",
+    "@kwe",
+    "@myc",
+    "@shu",
+    "@nyx",
+    "@bo"
+   ]
+  },
+  {
+   "at": 16,
+   "souls": [
+    "pip",
+    "kal",
+    "kwe",
+    "myc",
+    "shu",
+    "nyx",
+    "bo"
+   ],
+   "do": [
+    "together",
+    "accept",
+    "oral-story-circle"
+   ],
+   "stagger": 1.2
+  },
+  {
+   "at": 34,
+   "souls": [
+    "ada"
+   ],
+   "do": [
+    "say",
+    "Long ago, before the first basin filled, there was only red dust and wind."
+   ]
+  },
+  {
+   "at": 50,
+   "souls": [
+    "ada"
+   ],
+   "do": [
+    "say",
+    "Then the potters came, and the dust learned to hold water."
+   ]
+  },
+  {
+   "at": 66,
+   "souls": [
+    "ada"
+   ],
+   "do": [
+    "say",
+    "And that is why we glaze everything we love."
+   ]
+  }
+ ],
+ "camera": {
+  "path": [
+   {
+    "at": 0,
+    "position": [
+     16,
+     8,
+     56
+    ],
+    "target": [
+     0,
+     0.8,
+     38
+    ],
+    "fov": 50
+   },
+   {
+    "at": 14,
+    "position": [
+     10,
+     4.5,
+     44
+    ],
+    "target": [
+     0,
+     0.8,
+     33
+    ],
+    "fov": 46
+   },
+   {
+    "at": 30,
+    "position": [
+     -7.5,
+     3.0,
+     38
+    ],
+    "target": [
+     0,
+     0.9,
+     31.5
+    ],
+    "fov": 42
+   },
+   {
+    "at": 46,
+    "position": [
+     -5.5,
+     1.9,
+     36.8
+    ],
+    "target": [
+     0,
+     0.9,
+     31.3
+    ],
+    "fov": 36
+   },
+   {
+    "at": 64,
+    "position": [
+     5.5,
+     1.9,
+     36.8
+    ],
+    "target": [
+     0,
+     0.9,
+     31.3
+    ],
+    "fov": 36
+   },
+   {
+    "at": 80,
+    "position": [
+     9,
+     6,
+     43
+    ],
+    "target": [
+     0,
+     1,
+     31
+    ],
+    "fov": 46
+   },
+   {
+    "at": 90,
+    "position": [
+     0,
+     13,
+     54
+    ],
+    "target": [
+     0,
+     1,
+     30
+    ],
+    "fov": 50
+   }
+  ],
+  "smooth": true
+ }
+}

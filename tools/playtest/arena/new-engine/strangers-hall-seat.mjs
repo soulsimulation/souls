@@ -74,9 +74,10 @@ export async function wear({ cli, body, away, record, now = Date.now, nap = slee
     if (a?.ok !== true || a.sequence == null) return null;
     const end = await answered(a.sequence);
     record({ command: `wear ${body}: ${end?.answer ?? 'no answer'}` }, end?.answer === 'refused' ? { ok: false, code: end.reason ?? null } : {});
-    if (end?.answer !== 'refused' || !['body-change-in-use', 'size-would-not-fit'].includes(end.reason)) return end?.answer ?? null;
-    // still in use: its last step; no ground for it here: a walk that ran out of time short of its open ground goes on
-    if (end.reason === 'size-would-not-fit') await walk(); else await nap(3000);
+    if (end?.answer !== 'refused' || !['body-change-in-use', 'body-change-stale', 'size-would-not-fit'].includes(end.reason)) return end?.answer ?? null;
+    // still in use: its last step; no ground for it here: a walk that ran out of time short of its open ground goes on;
+    // stale: the copy it was asked from was behind the world's, so it is asked again from a newer one
+    if (end.reason === 'size-would-not-fit') await walk(); else await nap(end.reason === 'body-change-stale' ? 1000 : 3000);
   }
   return 'refused';
 }
