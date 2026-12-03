@@ -519,17 +519,6 @@ fn pinned_activity(w: &Seeded, plain: &str) -> Value {
     ])
 }
 
-fn where_is(w: &Seeded, id: Id) -> (Option<Id>, Option<u64>, Vec3) {
-    let (copy, _) = served_copy(w);
-    let t = copy.tree();
-    let h = t.handle(id).expect("the node");
-    let n = t.node(h).unwrap();
-    // A part in a crew's slot has no place of its own on the ground (the crew's node has no slot points).
-    let at = sim::ground::scene::xform_to(t, h, t.handle(w.ground).unwrap())
-        .map_or(Vec3::ZERO, |x| x.pos);
-    (n.parent(), n.slot(), at)
-}
-
 fn body_of(w: &Seeded, soul: Id) -> Id {
     let (copy, _) = served_copy(w);
     let t = copy.tree();

@@ -149,7 +149,7 @@ fn facts(d: &Path, recorded_solids: bool) -> String {
 
 struct Case {
     w: Seeded,
-    process: Option<Served>,
+    _process: Option<Served>,
     socket: PathBuf,
     hands: Vec<Hand>,
     nodes: BTreeMap<String, Id>,
@@ -175,7 +175,7 @@ impl Case {
         let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
         let mut c = Self {
             w,
-            process: Some(process),
+            _process: Some(process),
             socket,
             hands,
             nodes,
@@ -259,7 +259,6 @@ impl Case {
             "the carry reached its destination"
         );
     }
-
 }
 
 // The live sync and log-row readers are shared with the tested restart reader, copied as new fixture code.
