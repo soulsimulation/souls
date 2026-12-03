@@ -367,6 +367,29 @@ struct Commands {
     crew: Id,
 }
 impl Commands {
+    fn stored_held_box(&mut self, value: Value) {
+        self.commit(vec![Effect {
+            envelope: Envelope {
+                sequence: self.tree.next(),
+                at: 110_000,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: id(3),
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change: Change::Set {
+                    node: id(3),
+                    field: 152,
+                    to: value,
+                    by: None,
+                },
+                rest: Rest::new(),
+            }]),
+            events: None,
+            rest: Rest::new(),
+        }]);
+    }
     fn new(held: bool) -> Self {
         Self::new_at(held, false)
     }
@@ -611,6 +634,42 @@ fn public_refused_take_and_lift_offer_a_leave_that_releases_the_crew() {
         let part = w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap();
         assert_eq!((part.parent(), part.slot()), (Some(id(1)), None));
         assert_eq!(part.place().unwrap().position, Vec3::ZERO);
+    }
+}
+
+#[test]
+fn public_stored_held_geometry_closes_new_tracks_without_an_entry_flag() {
+    for value in [
+        Value::Array(
+            [0, 0, 0, 1000, 0, 0, 0, 300, 0, 0, 0, 500]
+                .map(Value::Uint)
+                .to_vec(),
+        ),
+        Value::Array(vec![]),
+    ] {
+        for verb in [
+            Verb::Take,
+            Verb::Lift,
+            Verb::Raise,
+            Verb::Lower,
+            Verb::Unseat,
+        ] {
+            let mut w = Commands::new(false);
+            w.stored_held_box(value.clone());
+            let before = w.tree.to_state();
+            let result = w.run(0, verb, w.crew, BTreeMap::from([(1, id(3).to_value())]));
+            let why = result
+                .expect_err("stored geometry closes the track independently of the kind entry");
+            assert_eq!(why.name, "part.way-unproven");
+            assert!(why.detail.contains("next: activity:leave"));
+            assert_eq!(w.tree.to_state(), before);
+            for who in [0, 1] {
+                w.run(who, Verb::Leave, w.crew, BTreeMap::new()).unwrap();
+            }
+            let part = w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap();
+            assert_eq!((part.parent(), part.slot()), (Some(id(1)), None));
+            assert!(w.tree.handle(w.crew).is_none());
+        }
     }
 }
 
