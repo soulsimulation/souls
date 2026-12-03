@@ -1788,8 +1788,76 @@ impl Bodies {
         self.walked_to.len() + self.away_of.len() + self.walked_again.len() + self.held_off_by.len()
     }
 
+    /// Who has taken point `p` of node `node` (µm) from `body`'s walk to it (#5619): another body whose granted place,
+    /// for a target on that node, lies within the room the two bodies keep from each other, even while it is still on
+    /// its way there; or another body at rest (no skill runs on it) standing that near the point. The room is the one
+    /// the spot tables keep between a place and a holder (`sim::spots`): both bodies' radii, and 140 mm more unless
+    /// both are standard. A body only walking past, or holding or standing on a place farther off (a ring out), has not
+    /// taken it. The nearest such body; the smaller id of two as near.
+    fn taken_by(&self, body: Id, node: Id, p: Vec3) -> Option<Id> {
+        let size = |b: Id| {
+            self.runner
+                .controller
+                .build(b)
+                .map_or(Size::Standard, |x| x.size)
+        };
+        let mine = size(body);
+        let room = |other: Size| {
+            let both = mine.radius_mm() + other.radius_mm();
+            let extra = if mine == Size::Standard && other == Size::Standard {
+                0
+            } else {
+                140
+            };
+            i128::from(both + extra) * 1000
+        };
+        let gap = |q: Vec3| (i128::from(q.x - p.x).pow(2) + i128::from(q.z - p.z).pow(2)).isqrt();
+        let moving = self.runner.running_bodies();
+        let holders = self
+            .runner
+            .granted
+            .iter()
+            .filter(|(b, _)| {
+                **b != body
+                    && !self.runner.overflow.contains(*b)
+                    && self
+                        .runner
+                        .asks
+                        .get(*b)
+                        .is_some_and(|(t, _)| t.node == node)
+                    // A holder that has arrived counts only where it stands: an overflow's place is in its own frame.
+                    && (moving.contains(*b)
+                        || self
+                            .runner
+                            .controller
+                            .body(**b)
+                            .is_some_and(|m| m.pose.frame.node == node))
+            })
+            .map(|(b, g)| (*b, *g));
+        let still = self
+            .runner
+            .controller
+            .bodies()
+            .filter(|m| {
+                m.id != body
+                    && m.pose.frame.node == node
+                    && !moving.contains(&m.id)
+                    && !self.runner.controller.carried(m.id)
+            })
+            .map(|m| (m.id, m.pose.position));
+        holders
+            .chain(still)
+            .filter_map(|(b, q)| {
+                let d = gap(q);
+                (d < room(size(b))).then_some((d, b))
+            })
+            .min()
+            .map(|(_, b)| b)
+    }
+
     /// The other body standing nearest point `p` of node `node` (µm), within [`HELD_OFF_NEAR`] of it on the plan: the
-    /// smaller id of two as near.
+    /// smaller id of two as near. Named only for a walk a body at rest held off short of its place (field 49), when
+    /// nobody has taken the point ([`Self::taken_by`]).
     fn nearest_other(&self, body: Id, node: Id, p: Vec3) -> Option<Id> {
         self.runner
             .controller
@@ -2412,14 +2480,15 @@ impl Bodies {
                         }
                     }
                     // Held off its point by others (A2-4): ended short as near as the crowd allows, or at the place it
-                    // was granted while another body stands near the point (within [`HELD_OFF_NEAR`]) and the point
-                    // itself is ground it may stand on and reach, clear of every doorway and stair
-                    // (`View::stand_reached`). Done as near as the crowd allows, never `walk.stopped-short`.
+                    // was granted while another body has taken the point (#5619, [`Self::taken_by`]: its place is
+                    // there, or it stands there at rest; one walking past does not count) and the point itself is
+                    // ground it may stand on and reach, clear of every doorway and stair (`View::stand_reached`).
+                    // Done as near as the crowd allows, never `walk.stopped-short`.
                     let crowd =
                         self.short.contains(&id)
                             || (self.runner.granted.get(&body).is_some_and(|g| {
                                 self.gap_to(body, t, *g).is_some_and(|mm| mm <= 50)
-                            }) && self.nearest_other(body, t, p).is_some()
+                            }) && self.taken_by(body, t, p).is_some()
                                 && self.pose(body).is_some_and(|from| {
                                     self.town
                                         .view_for(body)
@@ -2442,9 +2511,13 @@ impl Bodies {
                         .or_else(|| self.gap_of(t, body));
                     if let Some(mm) = gap {
                         self.away_of.insert(id, mm);
-                        // A2-4: the other body nearest its point, for its end beside how far short it stood.
+                        // A2-4: the body that has taken its point (#5619), else the other body nearest it, for its end
+                        // beside how far short it stood.
                         if self.short.contains(&id)
-                            && let Some(by) = point.and_then(|p| self.nearest_other(body, t, p))
+                            && let Some(by) = point.and_then(|p| {
+                                self.taken_by(body, t, p)
+                                    .or_else(|| self.nearest_other(body, t, p))
+                            })
                         {
                             self.held_off_by.insert(id, by);
                         }
@@ -3596,5 +3669,130 @@ mod beside_tests {
         let p = beside(at, Some(Vec3::new(13_000_000, 0, 4_000_000)), SPEAKING);
         let d = (i128::from(p.x - at.x).pow(2) + i128::from(p.z - at.z).pow(2)).isqrt() as i64;
         assert!((SPEAKING - 2..=SPEAKING).contains(&d), "{d}");
+    }
+}
+
+#[cfg(test)]
+mod taken_tests {
+    use super::*;
+
+    const M: i64 = 1_000_000;
+
+    fn id(n: u64) -> Id {
+        Id::new(Scope([7; 16]), n).expect("a small counter")
+    }
+
+    fn humanoid() -> Family {
+        let leg = |n: &str| replica::bodies::Resource {
+            name: Name::new(n).expect("a fixed name"),
+            class: Class::Locomotion,
+            slot: None,
+        };
+        Family {
+            name: Name::new("souls:humanoid").expect("a fixed name"),
+            resources: vec![leg("souls:leg-left"), leg("souls:leg-right")],
+        }
+    }
+
+    /// N2's test world with standard bodies at rest where given (µm on the ground), and its ground.
+    fn world(at: &[(Id, Vec3)]) -> (Bodies, Id) {
+        let (town, ground) = crate::testbodies::town().expect("the test world");
+        let placed: Vec<Moved> = at
+            .iter()
+            .map(|(b, p)| {
+                town.surfaces[&ground]
+                    .place(
+                        *b,
+                        Frame {
+                            node: ground,
+                            slot: None,
+                        },
+                        *p,
+                        Quat::IDENTITY,
+                    )
+                    .expect("placed")
+            })
+            .collect();
+        let mut bodies = Bodies::new(town, 50_000).expect("the bodies");
+        for m in placed {
+            bodies.add_body(humanoid(), m).expect("added");
+        }
+        (bodies, ground)
+    }
+
+    /// #5619: a point is taken from a walker by another body whose granted place is there, even one still on its way,
+    /// or by a body at rest within both bodies' radii of it (two standard bodies: 560 mm); never by a body walking
+    /// past, nor by one at rest on, or holding, a place a ring out (700 mm, `sim::spots::PITCH`). The holder is named.
+    #[test]
+    fn a_point_is_taken_by_its_holder_or_a_body_at_rest_never_by_one_passing_or_a_ring_out() {
+        let (walker, other) = (id(1), id(2));
+        let p = Vec3::new(0, 0, 30 * M);
+        let from = Vec3::new(0, 0, 34 * M);
+        let away = Vec3::new(0, 0, 36 * M);
+        // At rest 300 mm from the point, holding nothing: it stands there, so the point is taken.
+        let near = Vec3::new(300_000, 0, 30 * M);
+        let (mut b, ground) = world(&[(walker, from), (other, near)]);
+        assert_eq!(
+            b.taken_by(walker, ground, p),
+            Some(other),
+            "a body at rest on the point"
+        );
+        // The same body walking (a skill runs on it), at the same place: passing by, it has not taken the point.
+        let goal = b.goal(other, ground, Some(away)).expect("a goal");
+        b.runner
+            .send(
+                other,
+                Box::new(Route::sent(WALK, b.runner.tick)),
+                goal,
+                id(90),
+            )
+            .expect("sent");
+        assert!(b.runner.running(other));
+        assert_eq!(b.taken_by(walker, ground, p), None, "a body walking past");
+        // At rest a ring out (700 mm): the room two standard bodies keep is 560 mm, so the walker still fits.
+        let ring = Vec3::new(700_000, 0, 30 * M);
+        let (b, ground) = world(&[(walker, from), (other, ring)]);
+        assert_eq!(
+            b.taken_by(walker, ground, p),
+            None,
+            "a body at rest a ring out"
+        );
+        // Still on its way, 6 m off, with the point granted for a target on the same node: it holds the point.
+        let (mut b, ground) = world(&[(walker, from), (other, away)]);
+        let goal = b.goal(other, ground, Some(p)).expect("a goal");
+        b.runner
+            .send(
+                other,
+                Box::new(Route::sent(WALK, b.runner.tick)),
+                goal,
+                id(91),
+            )
+            .expect("sent");
+        b.runner.granted.insert(other, p);
+        assert_eq!(
+            b.taken_by(walker, ground, p),
+            Some(other),
+            "the point's holder, on its way"
+        );
+        // Granted a ring place instead: it holds no room the walker needs at the point.
+        b.runner.granted.insert(other, ring);
+        assert_eq!(
+            b.taken_by(walker, ground, p),
+            None,
+            "a holder of a ring place"
+        );
+        // The walker's own place, and the walker itself at rest 450 mm off with an ask on the node, never take the point
+        // from it.
+        let (mut b, ground) = world(&[(walker, Vec3::new(450_000, 0, 30 * M)), (other, away)]);
+        let goal = b.goal(walker, ground, Some(p)).expect("a goal");
+        b.runner.asks.insert(walker, (goal, id(92)));
+        b.runner.granted.insert(walker, p);
+        assert!(!b.runner.running(walker));
+        assert_eq!(b.taken_by(walker, ground, p), None, "its own place");
+        // The room is both radii, 560 mm for two standard bodies: 559 mm off at rest takes the point, 561 mm does not.
+        for (mm, taken) in [(559, Some(other)), (561, None)] {
+            let (b, ground) = world(&[(walker, from), (other, Vec3::new(mm * 1000, 0, 30 * M))]);
+            assert_eq!(b.taken_by(walker, ground, p), taken, "at rest {mm} mm off");
+        }
     }
 }

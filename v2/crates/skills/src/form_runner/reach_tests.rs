@@ -118,3 +118,34 @@ fn w10_a_bare_take_walks_to_its_thing_first_and_takes_only_within_reach() {
     assert!(ended(&r.wake(&mut h, Woke::Start), "out-of-reach"));
     assert!(!r.take_effect(), "nothing taken from afar");
 }
+
+/// #5796: a move at a point of the thing binds an approach walk before it, unless the step is written
+/// `"from": "here"`: then the move alone, made from where the body is (out of reach, the move refuses at its start).
+/// Any other `from` is refused by name.
+#[test]
+fn a_move_written_from_here_binds_no_approach_walk() {
+    let entry = |from: &str| {
+        parse(&format!(
+            r#"{{"format": "souls-entry/1", "kind": "test:stand", "owner": "thing",
+              "points": {{"face": {{"role": "contact", "at_mm": [0, 920, 60]}}}},
+              "forms": {{"post": {{"who": "anyone", "starts": "act",
+                "steps": [{{"step": "move", "move": "point", "at": "face"{from}}}], "effects": []}}}}}}"#
+        ))
+        .expect("JSON")
+    };
+    let walks = bind_with(&entry(""), "post", &Args::new()).expect("bound");
+    assert!(
+        matches!(
+            walks.as_slice(),
+            [Step::WalkTo { approach: true, .. }, Step::Move { .. }]
+        ),
+        "an approach, then the move: {walks:?}"
+    );
+    let here = bind_with(&entry(r#", "from": "here""#), "post", &Args::new()).expect("bound");
+    assert!(
+        matches!(here.as_slice(), [Step::Move { at: Some(_), .. }]),
+        "the move alone: {here:?}"
+    );
+    let bad = bind_with(&entry(r#", "from": "there""#), "post", &Args::new());
+    assert_eq!(bad.map_err(|r| r.name), Err("step-malformed"));
+}

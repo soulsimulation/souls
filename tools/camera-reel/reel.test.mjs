@@ -4,6 +4,36 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { alignFrames, alignTakes, drawnFps, findKey, pickList, loadCatalogue, matchThing, parseVariants, selectScenes, substitute, takeoffIn, variantUrl } from './reel.mjs';
 import { parseRange } from './sheet.mjs';
+import { faultsOf, watchFaults } from './take.mjs';
+import { REPO_ROOT } from '../lib/paths.mjs';
+import { resolvePlaywright } from '../playtest/lib/platform.mjs';
+
+test('a take keeps the page\'s errors and its lost and restored graphics contexts (#5836)', async () => {
+  const pw = resolvePlaywright({ serverRoot: REPO_ROOT });
+  assert.ok(pw, 'Playwright not found: run `pnpm install --frozen-lockfile`');
+  const browser = await pw.chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-swiftshader'] });
+  try {
+    const page = await browser.newPage(), seen = { errors: [], contexts: [] }, start = Date.now();
+    await watchFaults(page, seen);
+    // a page that draws with WebGL, throws once, and restores its context when it is lost (as the page does)
+    await page.goto(`data:text/html,${encodeURIComponent(`<canvas id=c></canvas><script>
+      const c = document.getElementById('c'), gl = c.getContext('webgl');
+      c.addEventListener('webglcontextlost', (e) => e.preventDefault());
+      window.lose = gl.getExtension('WEBGL_lose_context');
+      setTimeout(() => { throw new Error('reel test: thrown'); });
+    </script>`)}`);
+    const until = async (ok) => { for (let i = 0; i < 100 && !ok(); i++) await new Promise((r) => setTimeout(r, 50)); };
+    await until(() => seen.errors.length > 0);
+    await page.evaluate(() => window.lose.loseContext());
+    await until(() => seen.contexts.length > 0);
+    await page.evaluate(() => window.lose.restoreContext());
+    await until(() => seen.contexts.length > 1);
+    const f = faultsOf({ ...seen, frames: [] }, start);
+    assert.deepEqual(f.errors.map((e) => e.message), ['reel test: thrown']);
+    assert.deepEqual(f.contexts.map((c) => [c.event, c.canvas, c.connected]), [['lost', 0, true], ['restored', 0, true]]);
+    assert.ok(f.errors[0].t >= 0 && f.contexts[0].t >= f.errors[0].t && f.contexts[1].t >= f.contexts[0].t, JSON.stringify(f));
+  } finally { await browser.close(); }
+});
 
 test('variants are named query strings; new ones need no code', () => {
   assert.deepEqual(parseVariants('old,new'), [{ name: 'old', query: 'camera=old' }, { name: 'new', query: '' }]);

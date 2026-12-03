@@ -826,33 +826,29 @@ fn gap_a_frame_under_a_soul_on_the_deck_is_refused_support_none_not_part_stood_o
     assert_eq!(where_is(&k.w, k.frames[0]).0, Some(k.bay), "frame 1 stays");
 }
 
-/// With every beam out, a holder of frame 1 letting go is refused `support.holders`, and both still hold it.
-/// Gap: the leave is answered done. `test_deck_frame`'s `hold_crew` is 1 (the 12 ft upright's is 2), so the one
-/// holder left holds it up alone; this expectation needs a frame that two must hold.
+/// With every beam out, frame 1 stands only while held. `test_deck_frame`'s `hold_crew` is 1 (its card: one holds it
+/// up for its beams, as the build has it), so one of its two holders lets go and the other holds it up alone; the
+/// last holder letting go is refused `support.none`, with the step that frees it, and the frame stays in its slot. A
+/// frame two must hold refuses the first leave `support.holders` (the 12 ft upright, in the take-down below).
 #[test]
-#[ignore = "gap: test_deck_frame's hold_crew is 1, so one holder holds it and the leave is done"]
 fn teardown_wrong_a_holder_letting_go_of_an_unbraced_frame_is_refused() {
     let (mut k, crews) = Bay::down_to("tdw4", 6);
     let c = crews.unwrap()[0];
-    let got = k.hands[2].act("activity:leave", c, BTreeMap::new());
+    k.leave(2, c);
+    let got = k.hands[3].act("activity:leave", c, BTreeMap::new());
     refused_as(
         &got,
-        "support.holders",
-        "a holder lets go of unbraced frame 1",
+        "support.none",
+        "the last holder lets go of unbraced frame 1",
+    );
+    assert!(
+        got.detail.contains("part:unseat"),
+        "names the step that frees it: {got:?}"
     );
     assert_eq!(
         where_is(&k.w, k.frames[0]).0,
         Some(k.bay),
         "frame 1 still in its slot"
-    );
-    // A refused leave changes nothing: the crew's last word of who holds it still names both.
-    std::thread::sleep(Duration::from_millis(500));
-    let (a, b) = (body_of(&k.w, k.w.souls[2]), body_of(&k.w, k.w.souls[3]));
-    let last = grips_said(&k.w, c, |_, _| true);
-    assert_eq!(
-        last,
-        ("souls:held".to_owned(), vec![a, b]),
-        "both still hold frame 1"
     );
 }
 
