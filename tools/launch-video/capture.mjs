@@ -20,6 +20,11 @@
 // Chrome lease. Frame pacing is measured in the page and written to the sidecar (<out>.json). Local worlds only (fake
 // minds); the canvas carries no URL, and name tags and speech bubbles (DOM, not canvas) are not in the picture. Never
 // commit the output: write under .local/. `capture()` is the same as a function, for scene.mjs.
+//
+// Black frames (#5798): the world's renderer clears its drawing buffer after each frame it shows (viewers' rendering,
+// `preserveDrawingBuffer: false`), and the canvas's stream then takes about 1 frame in 24 from the cleared buffer, all
+// black. A take forces the buffer kept for its own page (as the god look page does), and the clip's black frames are
+// counted (black-frames.mjs): a clip with any is refused. LV_PRESERVE=0 films without the kept buffer, to measure it.
 import { spawnSync } from 'node:child_process';
 import { createWriteStream, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -29,9 +34,12 @@ import { setEffects, setMusic } from '../browser/world-controls.mjs';
 import { worldArrived } from '../playtest/lib/arrival.mjs';
 import { isMain } from '../lib/is-main.mjs';
 import { sidecar as describe } from '../recording-meta/meta.mjs';
+import { blackFrames } from './black-frames.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** In the take's page before its own scripts: every WebGL context keeps its drawing buffer (#5798). */
+const PRESERVE = () => { const orig = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (type, attrs) { if (/webgl/.test(String(type))) attrs = { ...(attrs || {}), preserveDrawingBuffer: true }; return orig.call(this, type, attrs); }; };
 
 /** The page's address for a take: `?hour=` for the light, `?track=` for a planned camera (served by the capture),
  *  `?camera-log=1` for the page's log of every drawn frame (apps/web/src/camera/log.ts). */
@@ -90,6 +98,7 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
   const release = await chromeLease('launch-video');
   const raw = out.replace(/\.mp4$/, '') + '.webm';
   let pacing = null, gpu = null, playedAt = null, endedAt = null; const errors = [];
+  const preserve = process.env.LV_PRESERVE !== '0';
   try {
     // LV_CHROME_ARGS: more launch words, space-separated (a headless Linux machine's card: tools/playtest/lib/platform.mjs)
     const args = ['--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required', ...(process.env.LV_CHROME_ARGS?.split(' ').filter(Boolean) ?? [])];
@@ -97,6 +106,7 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
     try {
       const page = await (await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 })).newPage();
       page.on('pageerror', (e) => errors.push(String(e).slice(0, 300)));
+      if (preserve) await page.addInitScript(PRESERVE);
       const probe = process.env.LV_PROBE === '1';
       if (probe) {
         page.on('pageerror', (e) => log(`page error: ${String(e).slice(0, 300)}`));
@@ -170,9 +180,11 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
   const ff = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', raw, '-r', String(fps), '-c:v', 'libx264', '-crf', '14', '-preset', preset, '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '256k', '-max_muxing_queue_size', '4096', '-movflags', '+faststart', out], { encoding: 'utf8' });
   const probe = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,width,height,nb_frames,avg_frame_rate,duration', '-of', 'json', out], { encoding: 'utf8' });
   const vol = spawnSync('ffmpeg', ['-i', out, '-af', 'volumedetect', '-vn', '-f', 'null', '-'], { encoding: 'utf8' }).stderr.match(/(mean|max)_volume: [-\d.]+ dB/g) ?? [];
-  const sidecar = { size: [width, height], seconds, speed, shot: shot ? { move: shot.move, live: !!shot.live, fromTick: shot.fromTick ?? null, toTick: shot.toTick ?? null } : null, follow, fps, hour, music, gpu, pacing, volume: vol, streams: JSON.parse(probe.stdout || '{}').streams ?? [], pageErrors: errors, ffmpeg: ff.status === 0 ? 'ok' : ff.stderr.slice(0, 400) };
+  const black = ff.status === 0 ? blackFrames(out) : null;
+  const sidecar = { size: [width, height], seconds, speed, shot: shot ? { move: shot.move, live: !!shot.live, fromTick: shot.fromTick ?? null, toTick: shot.toTick ?? null } : null, follow, fps, hour, music, gpu, pacing, preserveDrawingBuffer: preserve, blackFrames: black, volume: vol, streams: JSON.parse(probe.stdout || '{}').streams ?? [], pageErrors: errors, ffmpeg: ff.status === 0 ? 'ok' : ff.stderr.slice(0, 400) };
   writeFileSync(`${out}.json`, JSON.stringify(sidecar, null, 1));
   if (ff.status !== 0) throw Error(`ffmpeg: ${ff.stderr.slice(0, 300)}`);
+  if (black.black) throw Error(`${black.black} of ${black.frames} frames are all black (at ${black.at.join(', ')}): the clip is refused (#5798)`);
   describe(out, captureFields({ shot, follow, speed, hour, playedAt, endedAt, meta }), { warn: log });
   return sidecar;
 }
