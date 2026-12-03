@@ -14,10 +14,12 @@
 // held (a book picked up from a table is not also drawn on the table), and drawn again, where v2 has it, once it is
 // set down. A thing the stream no longer holds (eaten, put away) is removed from the layer too.
 import { TICK_US } from './takes.ts';
+import { forgetText, showText } from '../gen-mesh/kits/slide.ts';
 
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
 type NodeLike = { id: string; kind: string; parent: string | null; origin?: string; sky?: Record<number, unknown>; fields?: Record<number, unknown>;
-  tint?: [string, number][]; slot?: number | null; pos?: [number, number, number]; rot?: [number, number, number, number]; soul?: string | null; slots?: number[][] };
+  tint?: [string, number][]; slot?: number | null; pos?: [number, number, number]; rot?: [number, number, number, number]; soul?: string | null; slots?: number[][];
+  texts?: Record<number, string | null> };
 type Msg = { t: 'part'; p: { nodes: NodeLike[]; removed: string[] } } | { t: 'snapshot'; s: { nodes: NodeLike[]; removed: string[] } } | { t: string };
 
 /** A content kind's state fields a look can read, by the entry's own name (`lit`, `on`, `open`, `fruit`): its field
@@ -82,6 +84,8 @@ function kindFields(n: NodeLike, kinds?: Record<string, KindFields>): Record<str
   const pick = (t: Record<string, KindFields>, p: Record<string, KindFields>) => t[full] ?? p[name] ?? (name.endsWith('_door') ? t['eden:door'] ?? p.door : undefined);
   const defs = pick(kinds ?? TABLE, plain) ?? pick({}, FALLBACK);
   if (!defs) return null;
+  // #5766: a text field the kind's faces show (the table lists only those) goes to the faces drawn for its old entity
+  if (n.origin) for (const [key, [f, type]] of Object.entries(defs)) if (type === 'text') showText(n.origin, key, n.texts?.[f]);
   let out: Record<string, boolean | number | string> | null = null;
   // a field the node does not hold is its entry's default (a campfire never lit is out), where the table has one
   for (const [key, [f, type, dflt]] of Object.entries(defs)) {
@@ -312,7 +316,7 @@ export class WorldState {
     const tick = 'to' in c && typeof c.to === 'number' ? Math.ceil(c.to / TICK_US) : 0;
     for (const id of c.removed) {
       this.nodes.delete(id);
-      const o = this.origins.get(id); if (o) { this.things.delete(o); this.moved.delete(o); this.ticks.delete(o); this.origins.delete(id); }
+      const o = this.origins.get(id); if (o) { forgetText(o); this.things.delete(o); this.moved.delete(o); this.ticks.delete(o); this.origins.delete(id); }
       const was = this.captured.get(id); if (was) { this.hidden.set(was, tick); this.captured.delete(id); }
     }
     let moves = false;

@@ -51,7 +51,7 @@ export function poseShot(spec, { fromTick, seconds, aspect, subjects = [] }) {
   return { schema: 'souls-shot/1', fromTick, toTick: fromTick + Math.round(seconds * 1e6 / TICK_US), dt: TICK_US / 1e6, aspect, subjects, move: 'fixed', track: { schema: CAMERA_TRACK_SCHEMA, hz, duration: seconds, samples } };
 }
 
-export async function shoot({ recording, world: worldDir, page = null, fromUs, from = null, seconds = 10, aspect = 0.8, subjects: asked = null, moves, framings, pick: pickId, pose, describe = false, list = false, log = console.log }) {
+export async function shoot({ recording, world: worldDir, page = null, fromUs, from = null, seconds = 10, aspect = 0.8, subjects: asked = null, moves, framings, fov, pick: pickId, pose, describe = false, list = false, log = console.log }) {
   const src = sourceOf({ recording, world: worldDir, page, fromUs });
   const span = Math.max(seconds, recording ? JSON.parse(readFileSync(join(resolve(recording), 'run.json'), 'utf8')).take.seconds ?? seconds : seconds);
   let obstacles, ground, historyAt;
@@ -96,7 +96,7 @@ export async function shoot({ recording, world: worldDir, page = null, fromUs, f
   const fromTick = Math.round(history.fromTick + from / history.dt);
   if (pose) return { shot: poseShot(pose, { fromTick, seconds, aspect, subjects }), from };
   const t0 = performance.now();
-  const result = findPath({ sampler: history.sampler(fromTick), scene, duration: seconds, subjects, aspect, moves, framings, ground });
+  const result = findPath({ sampler: history.sampler(fromTick), scene, duration: seconds, subjects, aspect, moves, framings, ground, fov });
   const ms = Math.round(performance.now() - t0);
   const row = (c) => `${c.id.padEnd(24)} ${c.score.toFixed(3)}  ${Object.entries(c.parts).map(([k, v]) => `${k} ${v.toFixed(2)}`).join('  ')}`;
   log(`span ${length.toFixed(1)} s, ${history.ids.length} people, ${obstacles.length} solids; shot ${from}–${from + seconds} s of ${subjects.map(label).join(', ')} at aspect ${aspect}; ${result.ranked.length} moves kept, ${result.rejected.length} rejected, ${ms} ms`);

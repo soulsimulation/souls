@@ -162,6 +162,29 @@ node tools/camera-reel/sheet.mjs --run .local/camera-reel/runs/<stamp> --scene w
   rate of the slowest twentieth of frames). A take under 20 frames a second median is listed in the scene's `lowFps`
   and marked `LOW` in the printed table: its footage and log are not fit for judging camera motion. `takes[].gl` is
   the page's WebGL renderer; a software one in a run without `--software` is marked `SOFTWARE GL`.
+- **Faults per take (#5836).** Each take's record (`<variant>.take.json` `faults`, and `takes[].faults` in
+  `scene.json` and `report.json`) tells a filming fault from a camera fault. Times `t` are seconds on the scene's
+  clock (negative: captured before it started, while the setup ran).
+  - `errors`: the page's uncaught errors (`pageerror`), each `{t, message}`; `takes[]` keeps the first 20 and
+    `errorCount`.
+  - `contexts`: each lost and restored graphics context, `{t, event: "lost" | "restored", canvas, connected}`
+    (`canvas` numbers the page's WebGL canvases in the order they were made; `connected` says whether the canvas was
+    still in the page). The page's own error report counts a loss only on a connected canvas; a loss on a canvas no
+    longer in the page is a teardown. A loss before the first captured frame (earlier than `startedAt`) happened while
+    the page arrived, before the take recorded anything.
+  - `white`, `unlit`: how many captured frames have a mean luma of at least 235 (white) or at most 16 (unlit), of
+    0–255, from every frame of the take, with the first five times. The printed table marks a take with any
+    `WHITE n` or `UNLIT n`.
+- **GPU.** `--gpu <name>` chooses what Chromium draws with: on macOS the ANGLE backend (`metal`, the default; `gl`),
+  on Linux an EGL device's render node (`/dev/dri/renderD129`) or an ANGLE backend (`gl-egl`, the default; `vulkan`).
+  `takes[].gpu` is the choice and `takes[].gl` the renderer the page reports: a choice Chromium could not use shows
+  there (headless `gl` on macOS falls back to SwiftShader, marked `SOFTWARE GL`). Without it the flags are as before.
+- **Body presets.** Each world starts with the released body catalogue (`v2/tools/import-body/presets.ts`, built once
+  into `.local/camera-reel/bodies/`), and each seat of a scene wears its own body preset (`wear <preset>`) before the
+  setup, in seat order: pip, monster, kweku, ghost, verdelis, ada, centaur, duck, dog, nyx, snail, kalama
+  (`run.mjs` `BODY_PRESETS`). A scene of up to twelve Souls never repeats one; no catalogue scene keeps a speaker's
+  body. `scene.json` `body_presets_by_seat` has each seat's preset, or `{preset, state, code}` when the wear was not
+  answered done.
 - **Needs** a built `apps/web` (`pnpm --filter @souls/web build`), the people's character set (`pnpm build:viewer`),
   Playwright's Chromium, caddy, ffmpeg and the new engine's release programs: `V2_BIN=<folder>` uses programs already built, else they are
   built once (`old-page.mjs` `releaseBin`). `v2/web` is built once if missing. `--software` records with SwiftShader

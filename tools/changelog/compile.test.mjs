@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFil
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { HEADER, insertSection, parseFragment, readFragments, renderSection } from './compile.mjs';
+import { HEADER, fetchPrs, insertSection, parseFragment, prNumbersInRange, proofManifest, readFragments, renderSection } from './compile.mjs';
 
 const SCRIPT = fileURLToPath(new URL('./compile.mjs', import.meta.url));
 const frag = (type, line, extra = '') => `---\ntype: ${type}\n${extra}---\n${line}\n`;
@@ -76,6 +76,58 @@ test('CLI: --out writes the compiled changelog elsewhere and leaves the tree alo
   assert.ok(existsSync(join(root, 'changes', '7.md')), 'fragments kept for publish');
   run('--version', '1.0.0', '--date', '2026-11-01');   // what publish does later
   assert.equal(readFileSync(out, 'utf8'), readFileSync(join(root, 'CHANGELOG.md'), 'utf8'), 'the build saw exactly what publish commits');
+});
+
+const CDN = n => `https://cdn.soul.game/proofs/pr-${n}`;
+const PRS = [ // a fixture set of PR bodies, in the shapes GraphQL (author.login, labels.nodes) and REST (user.login) give
+  { number: 12, title: 'Seats stay taken', merged: true, author: { login: 'ada' }, labels: { nodes: [{ name: 'type:fix' }] },
+    body: `## Proof\n\nTier: T2\n- proof.json: ${CDN(12)}/proof.json\n- clips: [Full-resolution video](${CDN(12)}/seat.webm), meta ${CDN(12)}/seat.webm.meta.json\n- images: ${CDN(12)}/a.png\n\nEvidence again: ${CDN(12)}/seat.webm.` },
+  { number: 11, title: 'Two clips, a label raises the tier', merged_at: '2026-12-01T00:00:00Z', user: { login: 'bo' }, labels: [{ name: 'tier:T3' }],
+    body: `- **Tier**: **T2**\n- clips: ${CDN(11)}/desktop.mp4 and ${CDN(11)}/phone.mp4` },
+  { number: 13, title: 'Images only', merged: true, author: { login: 'cy' }, body: `Tier: T2\n- images: ${CDN(13)}/shot.png ${CDN(13)}/preview.gif` },
+  { number: 14, title: 'Links another PR\'s clip as the before', merged: true, author: { login: 'di' }, body: `Tier: T2\nbefore: ${CDN(12)}/seat.webm` },
+  { number: 15, title: 'No proof at all', merged: true, author: { login: 'ed' }, body: 'Tier: T0\n- clips: n/a' },
+  { number: 16, title: 'Not merged', merged: false, author: { login: 'fy' }, body: `Tier: T2\n- clips: ${CDN(16)}/x.mp4` },
+  { number: 17, title: 'No tier line', merged: true, author: 'gu', body: `clip: ${CDN(17)}/walk.mov` },
+];
+
+test('proof manifest: merged PRs with their own clips, tier, author and linked meta; the rest left out (#5782)', () => {
+  const m = proofManifest(PRS, { version: '0.153.0', range: 'v0.152.0..abc' });
+  assert.deepEqual(m, { schema: 'souls-release-proofs/1', version: '0.153.0', range: 'v0.152.0..abc', prs: [
+    { number: 11, title: 'Two clips, a label raises the tier', author: 'bo', tier: 'T3', clips: [{ url: `${CDN(11)}/desktop.mp4` }, { url: `${CDN(11)}/phone.mp4` }] },
+    { number: 12, title: 'Seats stay taken', author: 'ada', tier: 'T2', clips: [{ url: `${CDN(12)}/seat.webm`, meta: `${CDN(12)}/seat.webm.meta.json` }] },
+    { number: 17, title: 'No tier line', author: 'gu', tier: null, clips: [{ url: `${CDN(17)}/walk.mov` }] },
+  ] });
+  for (const n of [13, 14, 15, 16]) assert.equal(m.prs.some(p => p.number === n), false, `#${n} left out, no placeholder`);
+});
+
+test('proof manifest: PR numbers from squash subjects; bodies fetched 50 to a GraphQL call', () => {
+  const git = () => 'feat: a (#5) (#9)\nfix: b (#7)\nMerge branch x\nfix: c (#7)\n';
+  assert.deepEqual(prNumbersInRange('a..b', { git }), [9, 7]);
+  const calls = [];
+  const gh = args => { calls.push(args); const q = args.at(-1); const ns = [...q.matchAll(/pullRequest\(number: (\d+)\)/g)].map(x => Number(x[1]));
+    return JSON.stringify({ data: { repository: Object.fromEntries(ns.map(n => [`p${n}`, n === 3 ? null : { number: n }])) } }); };
+  const got = fetchPrs(Array.from({ length: 120 }, (_, i) => i + 1), { gh });
+  assert.equal(calls.length, 3); assert.equal(got.length, 119);
+  assert.deepEqual(calls[0].slice(0, 2), ['api', 'graphql']);
+});
+
+test('CLI: --proof-manifest writes the manifest, leaves CHANGELOG.md and the fragments alone, and refuses device details', () => {
+  const root = mkdtempSync(join(tmpdir(), 'changelog-'));
+  mkdirSync(join(root, 'changes'));
+  writeFileSync(join(root, 'changes', '7.md'), frag('feature', 'Walk on floors.'));
+  const before = '# Changelog\n\n## 0.9.0 (2026-10-01)\n\n- Old.\n';
+  writeFileSync(join(root, 'CHANGELOG.md'), before);
+  writeFileSync(join(root, 'prs.json'), JSON.stringify(PRS));
+  const out = join(root, 'proofs.json');
+  const run = (...a) => execFileSync(process.execPath, [SCRIPT, '--root', root, ...a], { encoding: 'utf8', stdio: 'pipe' });
+  assert.match(run('--proof-manifest', out, '--prs', join(root, 'prs.json'), '--version', '0.153.0'), /3 of 7 PR\(s\) with a proof clip/);
+  assert.deepEqual(JSON.parse(readFileSync(out, 'utf8')), proofManifest(PRS, { version: '0.153.0' }));
+  assert.equal(readFileSync(join(root, 'CHANGELOG.md'), 'utf8'), before);
+  assert.deepEqual(readdirSync(join(root, 'changes')), ['7.md']);
+  writeFileSync(join(root, 'leak.json'), JSON.stringify([{ ...PRS[0], title: `from ${['', 'Users', 'private-person', 'x'].join('/')}` }]));
+  assert.throws(() => run('--proof-manifest', join(root, 'leak.json.out'), '--prs', join(root, 'leak.json')), /Publication blocked/);
+  assert.equal(existsSync(join(root, 'leak.json.out')), false);
 });
 
 test('the repo fragments are valid', () => {

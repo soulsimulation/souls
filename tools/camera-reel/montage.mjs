@@ -12,6 +12,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { isMain } from '../lib/is-main.mjs';
 import { montageArgs } from './reel.mjs';
+import { sidecar } from '../recording-meta/meta.mjs';
 
 export function montage({ run, scenes = null, out = null, size = '1920x720' }) {
   run = resolve(run);
@@ -20,7 +21,7 @@ export function montage({ run, scenes = null, out = null, size = '1920x720' }) {
   const parts = ids.map((id) => {
     const s = JSON.parse(readFileSync(join(run, id, 'scene.json'), 'utf8'));
     if (!s.side || !existsSync(join(run, id, s.side.file))) throw Error(`${id} has no side-by-side clip in this run`);
-    return { id, file: join(run, id, s.side.file), order: s.side.order, seconds: s.align.lengthS };
+    return { id, file: join(run, id, s.side.file), order: s.side.order, seconds: s.align.lengthS, world: s.world };
   });
   if (!parts.length) throw Error('no scenes to join');
   const [width, height] = size.split('x').map(Number);
@@ -29,6 +30,9 @@ export function montage({ run, scenes = null, out = null, size = '1920x720' }) {
   let at = 0;
   const meta = { size, scenes: parts.map((p) => { const r = { id: p.id, order: p.order, startsAtS: +at.toFixed(2) }; at += p.seconds; return r; }) };
   writeFileSync(`${out}.json`, JSON.stringify(meta, null, 1));
+  // the shared description (#5779): staged scenes joined; the world template when they share one
+  const worlds = [...new Set(parts.map((p) => p.world))];
+  sidecar(out, { tool: 'camera-reel/montage', kind: 'staged', world: worlds.length === 1 ? { template: worlds[0] } : undefined, camera: { mode: 'montage', scenes: parts.map((p) => p.id) } });
   return { out, ...meta };
 }
 

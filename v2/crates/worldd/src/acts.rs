@@ -1676,6 +1676,9 @@ pub struct Acts {
     /// Each body seated by a form on a seat of another thing, with the links that form made from it (E14b): held
     /// with the seat, so a body that leaves the seat by any way but a form ([`Acts::untie`]) leaves them too.
     ties: BTreeMap<Id, Tie>,
+    /// #5774: the bodies the world is lifting out of a standing slot because their Soul is away
+    /// ([`Acts::stood_away`]): only such a body's standing hold ends its links when it leaves the slot.
+    away_stood: BTreeSet<Id>,
     /// Whether [`Acts::ties`] was read from the world as it stands (a restart's seated bodies), once.
     tied: bool,
     /// Whether the forms' timers the tree holds were put back on the due list (#3991), once, at the first tick.
@@ -1693,6 +1696,8 @@ struct Tie {
     slot: u64,
     links: Vec<String>,
     seated: bool,
+    /// #5774: held standing in a standing slot a `reparent` of the actor handed it into (no `sit` or `lie` step).
+    stand: bool,
 }
 
 /// The tie form `form` of `entry` makes when it starts with arguments `all`: a slot of another thing the actor is
@@ -1705,21 +1710,30 @@ fn tie_of(entry: &Json, form: &str, all: &skills::form_runner::Args, node: Id) -
     }
     let steps = f.get("steps").and_then(Json::arr).unwrap_or(&[]);
     let effects = f.get("effects").and_then(Json::arr).unwrap_or(&[]);
-    let seat_key = steps
+    let sat = steps
         .iter()
         .filter(|s| matches!(s.get("step").and_then(Json::str), Some("sit" | "lie")))
-        .find_map(|s| arg(s.get("slot")))
-        .or_else(|| {
-            effects
-                .iter()
-                .filter(|e| {
-                    e.get("change").and_then(Json::str) == Some("reparent")
-                        && e.get("what").and_then(Json::str) == Some("actor")
-                })
-                .find_map(|e| arg(e.get("into")))
-        })?;
-    let &skills::form_runner::Arg::Slot(on, slot) = all.get(seat_key)? else {
-        return None;
+        .find_map(|s| arg(s.get("slot")));
+    let stand = sat.is_none();
+    let seat_key = sat.or_else(|| {
+        effects
+            .iter()
+            .filter(|e| {
+                e.get("change").and_then(Json::str) == Some("reparent")
+                    && e.get("what").and_then(Json::str) == Some("actor")
+            })
+            .find_map(|e| arg(e.get("into")))
+    })?;
+    let (on, slot) = match all.get(seat_key)? {
+        &skills::form_runner::Arg::Slot(on, slot) => (on, slot),
+        // #5774: a standing slot of the form's own thing, named (the lecture's `lectern`, picked from its free slots):
+        // its number is its place among the entry's slots, as the pick numbers them.
+        skills::form_runner::Arg::Name(n) if stand => {
+            let names = entry.get("slots").and_then(Json::obj)?;
+            let i = names.iter().position(|(m, _)| m == n)?;
+            (node, u64::try_from(i).ok()? + 1)
+        }
+        _ => return None,
     };
     let kind = entry.get("kind").and_then(Json::str)?;
     let links: Vec<String> = effects
@@ -1737,6 +1751,7 @@ fn tie_of(entry: &Json, form: &str, all: &skills::form_runner::Args, node: Id) -
         slot,
         links,
         seated: false,
+        stand,
     })
 }
 
@@ -2363,6 +2378,7 @@ impl Acts {
             held: None,
             here: None,
             ties: BTreeMap::new(),
+            away_stood: BTreeSet::new(),
             tied: false,
             timed: false,
             stocks: Arc::default(),
@@ -2388,23 +2404,26 @@ impl Acts {
                 let Some(n) = tree.handle(node).and_then(|h| tree.node(h)) else {
                     continue;
                 };
-                if node == on {
-                    continue;
-                }
                 let Some(entry) = entry_in(&self.kinds, tree, &n) else {
                     continue;
                 };
-                let seats_with = entry
+                // Each form's tie that holds the body here with this link: whether one is a standing hold.
+                let held: Vec<bool> = entry
                     .get("forms")
                     .and_then(Json::obj)
                     .unwrap_or(&[])
                     .iter()
-                    .any(|(form, _)| {
+                    .filter_map(|(form, _)| {
                         let all = seat_args(&entry, form, on, slot);
                         tie_of(&entry, form, &all, node)
-                            .is_some_and(|t| t.links.iter().any(|x| x == ty.as_str()))
-                    });
-                if !seats_with {
+                            .filter(|t| t.links.iter().any(|x| x == ty.as_str()))
+                            .map(|t| t.stand)
+                    })
+                    .collect();
+                let stand = held.contains(&true);
+                // A seat of the form's own thing (a sleeper in its tent) is no tie; its standing slot (#5774: a
+                // speaker at its lectern) is.
+                if held.is_empty() || (node == on && !stand) {
                     continue;
                 }
                 let t = self.ties.entry(body).or_insert(Tie {
@@ -2413,6 +2432,7 @@ impl Acts {
                     slot,
                     links: Vec::new(),
                     seated: true,
+                    stand,
                 });
                 if t.node == node && !t.links.iter().any(|x| x == ty.as_str()) {
                     t.links.push(ty.as_str().to_owned());
@@ -2436,15 +2456,20 @@ impl Acts {
         }
         let mut out = Vec::new();
         let forms = &self.forms;
+        let away = &mut self.away_stood;
         self.ties.retain(|body, t| {
-            if b.slots.holder_in(t.on, t.slot) == Some(*body) {
+            // One of the slot's places (#5774: a pétanque circle holds six).
+            if b.slots.holders_in(t.on, t.slot).contains(body) {
                 t.seated = true;
                 return true;
             }
             if forms.at(*body).is_some() {
                 return true;
             }
-            if t.seated {
+            // #5774: a standing hold's links end only when the world lifted the body out because its Soul was away; a
+            // present player walking off its place in a form of the thing's (a pool table's `rack`) keeps its link.
+            let stood_away = away.remove(body);
+            if t.seated && (!t.stand || stood_away) {
                 for l in tree.links_at(*body) {
                     if l.other == t.node
                         && let Some((ty, ..)) = tree.link(l.link)
@@ -2473,7 +2498,7 @@ impl Acts {
         let (Some(t), Some(b)) = (self.ties.get(&body), bodies) else {
             return false;
         };
-        b.slots.holder_in(t.on, t.slot) == Some(body)
+        b.slots.holders_in(t.on, t.slot).contains(&body)
             && tree.links_at(body).iter().any(|l| {
                 l.other == t.node
                     && tree
@@ -2482,10 +2507,25 @@ impl Acts {
             })
     }
 
-    /// #5759: whether `body`'s form seated it on another thing's seat (a lecture's listener on the hall's bench), not on
-    /// a seat of the form's own thing (a sleeper in its tent): only those stand up when their Soul is away.
-    pub fn on_other_seat(&self, body: Id) -> bool {
-        self.ties.get(&body).is_some_and(|t| t.on != t.node)
+    /// #5774: the world is lifting `body` out of its hold because its Soul is away ([`crate::bodies::Bodies::stand_away`]):
+    /// when it leaves, a standing hold's links end too ([`Acts::untie`]). A form the body starts next clears it.
+    pub fn stood_away(&mut self, body: Id) {
+        self.away_stood.insert(body);
+    }
+
+    /// #5774: `body`'s Soul acted again: the world is no longer standing it up for being away, so a hold it leaves later
+    /// (its own rise after the world's was refused) keeps its links.
+    pub fn acted(&mut self, body: Id) {
+        self.away_stood.remove(&body);
+    }
+
+    /// #5759, #5774: whether `body`'s form holds it where it stands up when its Soul is away: a seat of another thing (a
+    /// lecture's listener on the hall's bench), or a standing slot it was handed into (a speaker at its lectern, a
+    /// dealer at the deck), never a seat or bed of the form's own thing (a sleeper in its tent).
+    pub fn stands_when_away(&self, body: Id) -> bool {
+        self.ties
+            .get(&body)
+            .is_some_and(|t| t.on != t.node || t.stand)
     }
 
     /// N2 (0.133): the forms read back from the log at a restart at `now` (`Forms::recover`): every run the log shows
@@ -3104,6 +3144,7 @@ impl Acts {
                         && let Some(t) = tie_of(&entry, form, &all, *node)
                     {
                         self.ties.insert(body, t);
+                        self.away_stood.remove(&body);
                     }
                     return Ok(a);
                 }

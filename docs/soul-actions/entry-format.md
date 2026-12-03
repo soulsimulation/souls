@@ -529,7 +529,12 @@ back row" resolve (Engine v2 E2, #2709). A middle place names no end. Cases are 
 `looks.shape` is the parts of the thing the look gate draws (`node tools/entry/look.mjs`): `shapes`, `round`, `palette`,
 `tags`, in whole millimetres (a polygon's points too), with an angle in whole millidegrees and a part's `scale` and
 `glow` in permille. The format has no floating-point number and `look.mjs` converts to metres and fractions only when it
-draws; a text, list or schedule field changes no part, so it is not drawn.
+draws; a text, list or schedule field changes no part, so it is not drawn. One exception (#5766): `faces`, a list
+beside `shapes`, each a flat face that shows one text field as a slide (the first line its title, up to five short lines
+below, a line ending at a line break or a `|`, plain text only, capped on the page): `{"shows": "<text field>", "at": [x, y, z], "width", "height"}` in mm, its
+centre and size, with optional `pitch`/`yaw` (millidegrees), `lit` (it glows while it shows words), `bg`/`ink` while it
+does and `off`, its colour while the field is empty. The page draws it with the sign mesh; a change of words redraws the
+face alone, never the thing. The lecture's screen (`slide`) and the hall board's page (`page`) are the first.
 
 **The code hatch** (SA-F9, [#2850](https://github.com/soulsimulation/souls/issues/2850); Engine v2 F8
 [#2823](https://github.com/soulsimulation/souls/issues/2823), T9 [#2663](https://github.com/soulsimulation/souls/issues/2663)).
@@ -632,7 +637,10 @@ two known uses are data (`tools/entry/cases/hatch.json`). No function is written
   no pause, for whole seconds from 1 to 3600, written out or `{"arg": <a count it takes>, "default": <seconds>}`
   (with no default, a move the act gives no such count is done once: a wave, unless asked to keep waving): the
   humanoid's `dance for=60` dances a minute, `dance` alone (default 3600) until the Soul's next act or `stop` (a
-  stop or a walk ends it at the move's next phase, another form at once); its held activities and gestures are listed in `content/kinds/body/humanoid.json`;
+  stop or a walk ends it at the move's next phase, another form at once); its held activities and gestures are listed in `content/kinds/body/humanoid.json`.
+  A first move `at` a point of the thing is walked to first, unless it already reaches that point from where the body
+  is (seated or standing: no walk and no rise, #5796); `"from": "here"` makes it only from where the body is, never
+  walked to, and out of the move's reach it is refused `out-of-reach` (the question stand's `post_question`);
   the log holds a
   record of it for viewers at its start and every 15 s (a viewer who comes in mid-dance draws it from the next), each
   planned to the latest it can end, and the run's end says where it stopped), `take`, `put`, `use_held`,

@@ -1412,6 +1412,9 @@ export class WorldEntityLayer {
 
   /** A box worth looking at first: the placed things if any (each at least 10 m round its origin, and all of its
    *  footprint: a 20 m box round RnA Studio's origin put the arrival eye against its wall), else the middle of the world. */
+  /** The world's width and depth, m (centred on the origin), or null before it is read (place-link.ts: off the map). */
+  worldExtent(): number | null { return this.model?.constants.extent ?? null; }
+
   viewBounds(): [number, number, number, number] {
     if (!this.model) return [-60, -60, 60, 60];
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;

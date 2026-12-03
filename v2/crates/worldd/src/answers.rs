@@ -94,8 +94,9 @@
 //!    audit line, and a line the queue ([`AUDIT_LINES`]) has no room for is dropped, counted and said, never waited
 //!    for. Passes, cut slices and lines are in `health.json`'s `audit`.
 //!
-//! A checkpoint is taken by K5's rule (amount of log), between ticks: at the start of a tick, once every record
-//! handed to the log is on the disk, so it never holds a change the log lacks. A tree holding changes no checkpoint
+//! A checkpoint is taken by K5's rule (amount of log), between ticks: sealed at the start of the tick it falls due,
+//! and handed to its writer at the first tick's start that finds the log on the disk up to its record (#5739), so it
+//! never holds a change the log lacks and the clock never waits for the log. A tree holding changes no checkpoint
 //! has (a first start from the log, or the log after the newest checkpoint) is checkpointed in [`start`], before the
 //! clock and its watchdog start, so each later checkpoint and each tick's state hash hash only what changed (K20).
 //! **Lockstep** ([`Config::lockstep`]) runs the same loop on a clock the caller moves ([`Event::RunTo`]) and waits for
@@ -1393,8 +1394,9 @@ struct Tick {
     replies: Vec<Out>,
     started: Option<u64>,
     handed: Option<u64>,
-    /// The tick's parts, handed to the sync thread once its records are on the disk (C16).
-    parts: Vec<Arc<Part>>,
+    /// The tick's parts as stored, handed to the sync thread once its records are on the disk (C16), which reads them
+    /// back. A waiting tick holds their bytes only, never their decoded form (#5707).
+    parts: Vec<Vec<u8>>,
     /// The text store's records queued by the end of the tick: on the disk before the tick's records go to the log
     /// (#4134), so the log never refers to words a crash would lose; 0 for none.
     words: u64,
@@ -1529,6 +1531,8 @@ struct Clock {
     /// Log bytes handed since the last checkpoint's count, and the log's durable mark (K18c).
     since: u64,
     durable: Durable,
+    /// A checkpoint sealed while the log was behind, until the log is on the disk up to its record (#5739).
+    unsynced: Option<Unsynced>,
     tick: i64,
     measures: Option<Arc<Measures>>,
     /// K16's store, where words are kept (V1b).
@@ -2550,6 +2554,8 @@ impl Clock {
             && let Some(b) = self.bodies.as_mut()
         {
             b.agent_acted(body, now);
+            // #5774: and ends the away step off's hold on its links (its step back is dropped in `agent_acted`).
+            self.forms.acted(body);
         }
         // A leave retires the Soul's body (C3).
         if let (Actor::Soul(soul), true) =
@@ -6131,11 +6137,7 @@ impl Clock {
             (Ok(()), Some((mm, false))) => {
                 stopped_refusal = Refusal {
                     name: "walk.stopped-short",
-                    detail: format!(
-                        "stopped {mm} mm short of the point it was sent to: no way nearer it that this body can \
-                         walk (ground it cannot stand on, or bodies in the way); next: walk there again, or choose a \
-                         point beside it"
-                    ),
+                    detail: stopped_short_detail(mm),
                 };
                 (Err("walk.stopped-short".to_owned()), Some(&stopped_refusal))
             }
@@ -6217,8 +6219,9 @@ impl Clock {
         let mark = || on.then(measures::steady_us);
         let mut at = [None; measures::NPHASES + 1];
         at[0] = mark();
-        // K5: a checkpoint once enough log has been written since the last, taken between ticks, here before the
-        // tick and once every record handed to the log is on the disk (K18c): it never holds a change the log lacks.
+        // K5: a checkpoint once enough log has been written since the last, sealed between ticks, here before the
+        // tick, and handed to its writer once every record it holds is on the disk (K18c, #5739): it never holds a
+        // change the log lacks, and the clock never waits for the log's sync.
         self.checkpoint();
         at[1] = mark();
         self.tick = n;
@@ -6468,8 +6471,21 @@ impl Clock {
             })
             .collect();
         if written > 0 || !replies.is_empty() || !progress.is_empty() || !parts.is_empty() {
+            // While the log is behind (a tick still waits for the disk), this one will wait too: it holds its bytes
+            // exactly, not an encoder's room to grow (#5707). A tick the log keeps up with skips the realloc.
+            let (mut inputs, mut record) = (inputs, record);
+            let behind = self
+                .measures
+                .as_ref()
+                .is_some_and(|m| m.log_waiting.ticks() > 0);
+            if behind {
+                for b in [&mut inputs, &mut record].into_iter().flatten() {
+                    b.shrink_to_fit();
+                }
+            }
+            let parts: Vec<Vec<u8>> = parts.iter().map(|p| p.stored().to_vec()).collect();
             let size = bytes
-                + parts.iter().map(|p| p.stored().len()).sum::<usize>()
+                + parts.iter().map(Vec::len).sum::<usize>()
                 + replies.iter().map(|r| r.1.len()).sum::<usize>()
                 + progress.iter().map(|p| p.1.len()).sum::<usize>();
             let size = u64::try_from(size).unwrap_or(u64::MAX);
@@ -6588,9 +6604,10 @@ impl Clock {
         for soul in e.gone(self.replica.tree(), &mut b.runner.controller, &gone, now) {
             self.away.again(soul, now);
         }
-        // #5759: one seated by a form on another thing's seat (a lecture's listener, not a sleeper in its own tent) stands
-        // up; the form's links end with the seat ([`crate::acts::Acts::untie`]). Other moves its start committed are
-        // answered as any start's.
+        // #5759, #5774: one seated by a form on another thing's seat (a lecture's listener, not a sleeper in its own tent),
+        // or held standing in a standing slot a form handed it into (a speaker at its lectern), stands up; the form's
+        // links end with the seat ([`crate::acts::Acts::untie`]). Other moves its start committed are answered as any
+        // start's.
         let mut started = Vec::new();
         for &(soul, _) in &gone {
             let body = self
@@ -6601,8 +6618,9 @@ impl Clock {
                 && self
                     .forms
                     .still_seated(self.replica.tree(), Some(&*b), body)
-                && self.forms.on_other_seat(body)
+                && self.forms.stands_when_away(body)
             {
+                self.forms.stood_away(body);
                 started.extend(b.stand_away(body));
             }
         }
@@ -6629,9 +6647,18 @@ impl Clock {
         let Some(c) = self.checkpoints.as_mut() else {
             return;
         };
-        c.appended(std::mem::take(&mut self.since));
         let at = self.durable.at();
-        if !c.due() || at.record < self.records {
+        // #5739: one sealed while the log was behind is handed to the writer once the log is on the disk up to its
+        // record; until then the log after it counts toward the next.
+        if let Some(u) = self.unsynced.take() {
+            if at.record < u.record {
+                self.unsynced = Some(u);
+                return;
+            }
+            u.hand(c);
+        }
+        c.appended(std::mem::take(&mut self.since));
+        if !c.due() {
             return;
         }
         let mut carry = Carry::of(
@@ -6658,22 +6685,28 @@ impl Clock {
             return;
         };
         // One seal for both: what the roots file's seals hashed since the last checkpoint, then what changed after.
-        let taken = self.replica.seal().and_then(|mut sealed| {
-            self.unsealed = false;
-            let mut nodes = std::mem::take(&mut self.fresh);
-            nodes.append(&mut sealed.nodes);
-            sealed.nodes = nodes;
-            c.take_sealed(
-                sealed,
-                version,
-                self.records,
-                Some((at, &minter)),
-                &carry.to_bytes(),
-            )
-        });
-        if let Err(e) = taken {
-            // #5634: on the clock thread, and a full disk's: never held up by the print.
-            crate::said::err(format!("worldd: a checkpoint was not taken: {e}"));
+        let mut sealed = match self.replica.seal() {
+            Ok(sealed) => sealed,
+            Err(e) => return not_taken(&e),
+        };
+        self.unsealed = false;
+        let mut nodes = std::mem::take(&mut self.fresh);
+        nodes.append(&mut sealed.nodes);
+        sealed.nodes = nodes;
+        let u = Unsynced {
+            sealed,
+            version,
+            record: self.records,
+            at,
+            minter,
+            carry: carry.to_bytes(),
+        };
+        // K18c: it never holds a change the log lacks. The log behind (a sync slower than a tick under steady load
+        // is behind at every tick's start), it is held, never waited for: the clock never waits on the disk (#5739).
+        if at.record < self.records {
+            self.unsynced = Some(u);
+        } else {
+            u.hand(c);
         }
     }
 
@@ -6705,6 +6738,42 @@ impl Clock {
             still: self.still(),
         }
     }
+}
+
+/// `walk.stopped-short`'s words (#5619 A4): its next must be able to change something. The walk was already sent
+/// again from where it stood, its place let go between sends (#5808), so the same walk ends the same way; a walk to
+/// another point moves it, and its place with it. Whole within an answer's [`replica::intents::DETAIL_MOST`] bytes.
+fn stopped_short_detail(mm: u64) -> String {
+    format!(
+        "stopped {mm} mm short of the point it was sent to: no way nearer it that this body can walk (ground it \
+         cannot stand on, or bodies in the way); walking there again changes nothing; next: walk to another point \
+         first, or choose another point"
+    )
+}
+
+/// A checkpoint sealed on the clock thread and not yet handed to its writer (#5739): what
+/// [`Checkpoints::take_sealed`] takes.
+struct Unsynced {
+    sealed: replica::tree::Sealed,
+    version: Version,
+    record: u64,
+    at: sim::log::At,
+    minter: Minter,
+    carry: Vec<u8>,
+}
+
+impl Unsynced {
+    fn hand(self, c: &mut Checkpoints) {
+        let resume = Some((self.at, &self.minter));
+        if let Err(e) = c.take_sealed(self.sealed, self.version, self.record, resume, &self.carry) {
+            not_taken(&e);
+        }
+    }
+}
+
+/// #5634: on the clock thread, and a full disk's: never held up by the print.
+fn not_taken(e: &Refusal) {
+    crate::said::err(format!("worldd: a checkpoint was not taken: {e}"));
 }
 
 // Diagnostic only: enabled on the I/O threads, never by the deterministic clock. No payload or actor id leaves.
@@ -6883,6 +6952,7 @@ fn answer_loop<S: Storage + 'static>(
                 v.record(r);
             }
             // The sync thread's copy takes the tick once it is on the disk, before its answers leave (C16).
+            // As their stored bytes: the sync thread reads them back, off this thread (#5707).
             if !t.parts.is_empty() {
                 let _ = syncs.send(ToSync::Parts(t.parts));
             }
@@ -7741,6 +7811,7 @@ pub fn start<S: Storage + 'static>(
         records,
         since: 0,
         durable,
+        unsynced: None,
         tick: last.unwrap_or(-1),
         measures: clock_measures,
         sky,
@@ -7986,10 +8057,10 @@ pub fn start<S: Storage + 'static>(
                         replies: Vec::new(),
                         started: None,
                         handed: None,
-                        parts: Vec::new(),
                         bare: Vec::new(),
                         words: 0,
                         ran: Some((done, c.ran())),
+                        parts: Vec::new(),
                         size: 0,
                     };
                     if let Err(e) = c.answers.send(ran)
@@ -10835,6 +10906,196 @@ mod tests {
             Mapping::from_fields(root.fields()),
             Some(second),
             "A3: the same on replay"
+        );
+    }
+
+    /// #5619 A4: `walk.stopped-short`'s next reaches the Soul whole (an answer carries at most
+    /// [`replica::intents::DETAIL_MOST`] bytes of it), for a stop up to a kilometre short, and names a step that changes
+    /// something.
+    #[test]
+    fn a5619_a4_a_stopped_short_walks_next_is_whole_in_its_answer() {
+        let words = stopped_short_detail(999_999);
+        assert_eq!(
+            replica::intents::answer_detail(&words).as_deref(),
+            Some(words.as_str()),
+            "not cut"
+        );
+        assert!(
+            words.ends_with("next: walk to another point first, or choose another point"),
+            "{words}"
+        );
+    }
+
+    /// A disk whose every sync takes `delay` (slower than a tick, or shared with heavy writers), which a test can
+    /// also hold as [`Held`]'s.
+    #[derive(Clone)]
+    struct Slow {
+        disk: Held,
+        delay: Duration,
+    }
+
+    impl Storage for Slow {
+        fn append(&mut self, bytes: &[u8]) -> R<()> {
+            self.disk.append(bytes)
+        }
+        fn sync(&mut self) -> R<()> {
+            thread::sleep(self.delay);
+            self.disk.sync()
+        }
+        fn read(&mut self) -> R<Vec<u8>> {
+            self.disk.read()
+        }
+        fn truncate(&mut self, len: u64) -> R<()> {
+            self.disk.truncate(len)
+        }
+    }
+
+    /// The log record each checkpoint on the disk in `dir` holds up to (its name, `ckpt-<record>`), in order.
+    fn checkpointed(dir: &std::path::Path) -> Vec<u64> {
+        let mut records: Vec<u64> = std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| {
+                e.ok()?
+                    .file_name()
+                    .to_str()?
+                    .strip_prefix("ckpt-")?
+                    .parse()
+                    .ok()
+            })
+            .collect();
+        records.sort_unstable();
+        records
+    }
+
+    /// #5739: under steady load on a disk whose sync is slower than a tick, the log is behind at the start of every
+    /// tick. A1: checkpoints are still taken, at least one per interval and one sync. A2: none holds a change the log
+    /// lacks: with the sync held, every checkpoint on the disk is within the synced log. Prints the measure (A3):
+    /// checkpoints taken under the load, and how many records a restart then reads.
+    #[test]
+    fn a5739_a_busy_world_on_a_slow_disk_takes_checkpoints() {
+        let store = Slow {
+            disk: Held::new(Vec::new()),
+            delay: Duration::from_millis(30),
+        };
+        let dir = std::env::temp_dir().join(format!("souls-5739-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let config = |dir: &PathBuf| {
+            let mut cfg = Config::new(LINEAGE, 1);
+            cfg.tick = Duration::from_millis(10);
+            cfg.checkpoints = Some((dir.clone(), 1));
+            cfg
+        };
+        let w = toggles::World::build(1, 4, 0);
+        let pairs = w.pairs.clone();
+        let world = start(w.replica, toggles::rules(), store.clone(), config(&dir))
+            .expect("the world starts");
+        // An open loop, as many agents are: a toggle every 5 ms, each body in turn, none waiting for its answer.
+        let expiry = now() + 60_000_000;
+        let mut sequence = 0;
+        let mut answers = Vec::new();
+        // The writer keeps the last two checkpoints only: each seen between sends is counted.
+        let mut seen = BTreeSet::new();
+        let mut load = |secs: f64, seen: &mut BTreeSet<u64>| {
+            let from = Instant::now();
+            while from.elapsed() < Duration::from_secs_f64(secs) {
+                sequence += 1;
+                for &(body, thing) in &pairs {
+                    answers.push(send(&world, &toggle(body, thing, sequence, expiry)));
+                    thread::sleep(Duration::from_millis(5));
+                }
+                seen.extend(checkpointed(&dir));
+            }
+        };
+        // The ticks the world runs under the load, by the parts it logs: a tick with no change logs none, so this is
+        // at most the ticks run.
+        let logged_parts = |bytes: &[u8]| {
+            recover(bytes)
+                .unwrap()
+                .records
+                .iter()
+                .filter(|r| !recorder::is_input(r))
+                .count()
+        };
+        let first = checkpointed(&dir).last().copied().unwrap_or(0);
+        let parts_before = logged_parts(&store.disk.bytes());
+        load(3.0, &mut seen);
+        let ticks = logged_parts(&store.disk.bytes()) - parts_before;
+        let under_load = seen.iter().filter(|&&r| r > first).count();
+
+        // A2: the sync held under the same load, every checkpoint on the disk is within what the log has synced.
+        store.disk.hold(true);
+        load(0.5, &mut seen);
+        let synced = {
+            let d = store.disk.mem.0.lock().unwrap();
+            recover(&d.bytes[..d.durable]).unwrap().records.len() as u64
+        };
+        let held = checkpointed(&dir);
+        store.disk.hold(false);
+        load(0.3, &mut seen);
+        world.stop();
+        let log = store.disk.bytes();
+        let recovered = recover(&log).unwrap().records;
+        let total = recovered.len() as u64;
+        // The state hash the log's last part holds.
+        let last = recovered
+            .iter()
+            .filter(|r| !recorder::is_input(r))
+            .filter_map(|r| match Part::read(r).unwrap().rest.get(&STATE) {
+                Some(Value::Bytes(b)) => Some(b.clone()),
+                _ => None,
+            })
+            .next_back()
+            .expect("a part with a state");
+        // A restart from a checkpoint whose log place is before its own record (sealed while the log was behind):
+        // in lockstep, so nothing ticks before its state is read.
+        let w = toggles::World::build(1, 4, 0);
+        let mut cfg = config(&dir);
+        cfg.lockstep = true;
+        let again = start(w.replica, toggles::rules(), Mem::with(log), cfg)
+            .expect("the world starts again");
+        let (done, ran) = channel();
+        again.events.send(Event::RunTo { tick: 0, done }).unwrap();
+        let restarted = ran.recv().unwrap();
+        let restart = again.restart.clone();
+        println!(
+            "#5739: {under_load} checkpoints seen in 3 s of load, {ticks} ticks logged (a 30 ms sync, a 10 ms tick, \
+             one every byte); \
+             {total} log records; restart {restart:?}; state hash restarted at tick {} matches the last logged: {}",
+            restarted.tick,
+            restarted.state.to_vec() == last
+        );
+        again.stop();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(
+            held.iter().all(|&r| r <= synced),
+            "a checkpoint past the synced log ({synced} records): {held:?}"
+        );
+        // A1's floor comes from the ticks the world ran, not the machine's speed (a fixed 40 failed on a slower CI
+        // runner with 26). A 30 ms sync is 3 ticks of 10 ms; a checkpoint sealed at a tick's start waits at most two
+        // syncs for the log to cover it and is handed at the next tick's start: about 7 ticks. One per 20 ticks
+        // leaves room for a loaded machine's late syncs and for checkpoints the sampler misses (the writer keeps
+        // two). Before #5739's fix: none.
+        let floor = (ticks / 20).max(1);
+        assert!(
+            under_load >= floor,
+            "{under_load} checkpoints in {ticks} logged ticks of load (at least {floor})"
+        );
+        let from = restart
+            .checkpoint
+            .expect("the restart starts from a checkpoint");
+        assert!(
+            from > first,
+            "the restart starts from a checkpoint taken under the load, not checkpoint {first}"
+        );
+        assert_eq!(
+            restart.read,
+            total - from,
+            "only the records after the checkpoint's own are read"
+        );
+        assert_eq!(
+            restarted.state.to_vec(),
+            last,
+            "the restarted state hash is the last logged state"
         );
     }
 }
