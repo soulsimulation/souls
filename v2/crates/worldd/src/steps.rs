@@ -1512,18 +1512,27 @@ impl Engine {
         let middle = x
             .point(load.middle)
             .map_err(|e| refusal("member.pose", e))?;
-        let axis = load
-            .lies_along(x.rot)?
-            .ok_or_else(|| refusal("member.needs-raise", show(part)))?;
         let span = self
             .step_number(kind.as_str(), "member_stand_mm")
             .map(|n| n * 1000);
-        let [back, front] = span.map_or_else(|| load.places(), |s| [-s, s]);
-        let places = [front, back];
+        let pair = [
+            first.body,
+            hands
+                .get(1)
+                .ok_or_else(|| refusal("crew.size", "two carriers"))?
+                .body,
+        ];
+        let points = take_places(
+            &load,
+            self.grips
+                .get(plain(kind.as_str()))
+                .map_or(&[], Vec::as_slice),
+            (x.pos, x.rot),
+            span,
+            pair,
+        )?;
         let mut walks = Vec::new();
-        for (m, along) in hands.iter().zip(places) {
-            let p = Load::stand_at([middle.x, middle.z], axis, [along, 0]);
-            let at = Vec3::new(p[0], 0, p[1]);
+        for (m, at) in hands.iter().zip(points) {
             let (_, feet) = stands(c, m.body)?;
             if apart(feet, at) > skills::route::AT_SPOT {
                 walks.push(Walk {
@@ -1586,9 +1595,78 @@ fn select_candidate<T>(
     Ok(None)
 }
 
+fn take_places(
+    load: &Load,
+    _grips: &[grips::Grip],
+    (origin, turn): (Vec3, replica::pose::Quat),
+    span: Option<i64>,
+    _bodies: [Id; 2],
+) -> R<[Vec3; 2]> {
+    let axis = load
+        .lies_along(turn)?
+        .ok_or_else(|| refusal("member.needs-raise", "the load stands upright"))?;
+    let middle = turn
+        .rotate(load.middle)
+        .and_then(|p| origin.plus(p))
+        .map_err(|e| refusal("member.pose", format!("{e:?}")))?;
+    let [back, front] = span.map_or_else(|| load.places(), |s| [-s, s]);
+    Ok([front, back].map(|along| {
+        let p = Load::stand_at([middle.x, middle.z], axis, [along, 0]);
+        Vec3::new(p[0], 0, p[1])
+    }))
+}
+
 #[cfg(test)]
 mod selection_tests {
     use super::*;
+
+    #[test]
+    fn upright_bent_uses_existing_standing_take_contacts() {
+        let entry = replica::rules::json::parse(include_str!(
+            "../../../../content/kinds/carpentry/timber_bent.json"
+        ))
+        .unwrap();
+        let load = Load::of(&entry).unwrap();
+        let grips = grips::grips_of(&entry).unwrap();
+        let bodies = [1, 2].map(|n| Id::new(replica::ids::Scope([1; 16]), n).unwrap());
+        let positions = take_places(
+            &load,
+            &grips,
+            (Vec3::ZERO, replica::pose::Quat::IDENTITY),
+            None,
+            bodies,
+        )
+        .expect("a standing bent can be taken without a raise");
+        assert_eq!(
+            positions,
+            [Vec3::new(1_250_000, 0, 0), Vec3::new(-1_250_000, 0, 0)]
+        );
+        let crew = crate::assembly::Crew {
+            load: &load,
+            grips: &grips,
+            front: crate::assembly::Stood {
+                body: bodies[0],
+                feet: positions[0],
+                reach: 2_060_000,
+            },
+            back: crate::assembly::Stood {
+                body: bodies[1],
+                feet: positions[1],
+                reach: 2_060_000,
+            },
+            sides: &[],
+        };
+        crate::assembly::out_of_reach(
+            &crew
+                .carriers((Vec3::ZERO, replica::pose::Quat::IDENTITY))
+                .unwrap(),
+            (
+                Vec3::new(0, sim::activity::carry::STAND_LIFT, 0),
+                replica::pose::Quat::IDENTITY,
+            ),
+        )
+        .unwrap();
+    }
 
     #[test]
     fn later_fillable_place_is_not_starved_and_retry_reads_changed_candidates() {
