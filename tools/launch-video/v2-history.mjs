@@ -55,7 +55,10 @@ export async function placesIn({ history, fromUs, toUs, pkg = REPLICA_PKG }) {
   let waiting = null;
   globalThis.self = self;
   await import(`${pathToFileURL(WORKER).href}?history=${++n}`);
-  const seek = (at, seq) => new Promise((ok, no) => { waiting = (m) => (m.t === 'seeked' ? ok(m.s) : no(Error(m.message))); self.onmessage({ data: { base, seq, at } }); });
+  // `now`: the world's time now (world time is wall time), the last day the worker's walk may ask for (#5144). Without
+  // it every seek found no day at all ("no history in the year before …", #5780).
+  const now = Math.max(toUs, Date.now() * 1000);
+  const seek = (at, seq) => new Promise((ok, no) => { waiting = (m) => (m.t === 'seeked' ? ok(m.s) : no(Error(m.message))); self.onmessage({ data: { base, seq, at, now } }); });
   const places = [];
   let nodes = null, at = fromUs, seq = 0, next = null;
   for (let i = 0; i < 1000; i++) {

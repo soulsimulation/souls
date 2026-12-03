@@ -117,6 +117,7 @@ export async function stage(scene, { out, keep = false, size = null, headed = fa
   const world = await startOldPage({ template: scene.world.template, add: scene.world.add ?? [], dir: join(dir, 'world'), bodies, log });
   run.page = world.page; // reshoot.mjs films a kept world again from here (private: never published)
   const seats = {};
+  let staged = false;
   try {
     log(`old page ${world.page}`);
     for (const s of scene.souls) {
@@ -160,10 +161,11 @@ export async function stage(scene, { out, keep = false, size = null, headed = fa
     }
     run.take = { file: `${scene.name}.mp4`, startedAtMs: t0, seconds: sidecar.seconds, gpu: sidecar.gpu, fps: sidecar.pacing?.fps ?? null, camera: camera ? Object.keys(camera)[0] : 'page', ...(planned ? { move: planned.move, score: planned.score } : {}) };
     save();
+    staged = true;
     return { dir, clip: join(dir, `${scene.name}.mp4`), run, sidecar, world };
   } finally {
     for (const s of Object.values(seats)) await s.stop();
-    if (!keep) await world.stop();
+    if (!keep || !staged) await world.stop(); // --keep keeps a staged world, never one whose take failed
   }
 }
 
