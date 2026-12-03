@@ -202,7 +202,7 @@ fn physical(
             ]
             .contains(&plain);
         if !native && !structure.is_crew(n.kind.as_str()) && !pins.contains_key(n.kind.as_str()) {
-            return Err("physical kind entry missing or revision mismatch".into());
+            return Err(format!("physical kind entry missing or revision mismatch: {}", n.kind.as_str()));
         }
         if structure.is_part(n.kind.as_str())
             && !matches!(

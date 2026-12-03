@@ -2,6 +2,7 @@
 // send one activity:join each. Everything afterward is observation.
 import {existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {evidenceJson} from './evidence-json.mjs';
 import {execFileSync} from 'node:child_process';
 import {filmBodies, verifyFilmBody, filmVideo} from './film-contract.mjs';
 import {pathToFileURL} from 'node:url';
@@ -185,7 +186,7 @@ export async function main(argv = process.argv.slice(2)) {
       unproved: invariants.filter(sample => !sample.proved).map(sample => sample.unproved),
       setup: {birthBeforeMeasurement: true, proposalActor: setupActors[0], stagedParts: expected.size},
       publicNodes: [...viewer.nodes.values()]};
-    writeFileSync(join(dir, 'joined-build.json'), JSON.stringify(report, null, 2));
+    writeFileSync(join(dir, 'joined-build.json'), evidenceJson(report));
     return report.pass ? 0 : result.faults.length ? 3 : 4;
   } finally {
     await observer?.close(); capture?.close();

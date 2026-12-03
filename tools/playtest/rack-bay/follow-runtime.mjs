@@ -2,6 +2,7 @@
 // A pinned ordinary-world follower scene. It never builds artifacts or repairs the world.
 import {existsSync, readFileSync, writeFileSync, appendFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {evidenceJson} from './evidence-json.mjs';
 import {pathToFileURL} from 'node:url';
 import {execFileSync} from 'node:child_process';
 import {REPO_ROOT} from '../../lib/paths.mjs';
@@ -73,7 +74,7 @@ export async function main(argv = process.argv.slice(2)) {
     const moved = present && JSON.stringify(first.follower) !== JSON.stringify(last.follower);
     const strangerStayed = present && observations.every(s => JSON.stringify(s.positions.stranger) === JSON.stringify(first.stranger));
     const pass = moved && strangerStayed && observations.every(s => s.physical.proved && s.physical.faults.length === 0);
-    writeFileSync(join(dir, 'focused-follow.json'), JSON.stringify({...result, pass, moved, strangerStayed, bodies, film}, null, 2));
+    writeFileSync(join(dir, 'focused-follow.json'), evidenceJson({...result, pass, moved, strangerStayed, bodies, film}));
     return pass ? 0 : 4;
   } finally {
     await observer?.close(); capture?.close(); await context?.close(); await browser?.close();
