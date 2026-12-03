@@ -16,6 +16,7 @@ use std::{
 };
 mod ground;
 mod motion;
+mod observe;
 
 fn obj(p: Vec<(&str, J)>) -> J {
     J::Obj(p.into_iter().map(|(k, v)| (k.into(), v)).collect())
@@ -407,6 +408,10 @@ fn check(input: &J) -> J {
     ])
 }
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--public-stream") {
+        observe::serve();
+        return;
+    }
     let mut input = String::new();
     io::stdin().read_to_string(&mut input).unwrap();
     let input = json::parse(&input).unwrap();

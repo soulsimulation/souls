@@ -1,0 +1,208 @@
+import {waitForFilmArt} from './film-ready.mjs';
+import {launchFilmBrowser, filmBrowserBackend} from './film-browser.mjs';
+// Local joined-build runtime. Setup may create and propose; measured builders
+// send one activity:join each. Everything afterward is observation.
+import {existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {evidenceJson} from './evidence-json.mjs';
+import {execFileSync} from 'node:child_process';
+import {filmBodies, verifyFilmBody, filmVideo} from './film-contract.mjs';
+import {pathToFileURL} from 'node:url';
+import {REPO_ROOT} from '../../lib/paths.mjs';
+import {localOutputPath, localRuntime} from './input-path.mjs';
+import {runJoinedBuild, filledPlaces, completedIntent} from './build-case.mjs';
+import {prebuiltArtifacts} from './build-artifacts.mjs';
+import {observePublicStream} from './public-capture.mjs';
+import {beginPhysicalMeasurement, observerExecutable, physicalVerdict, startPublicObserver, invariantFields} from './physical-observer.mjs';
+import {focusedFrame} from './focused-frame.mjs';
+import {focusedPin, sha256} from './focused-pin.mjs';
+import {setupParts} from './build-setup.mjs';
+import {makePlan, PRESETS} from './make-plan.mjs';
+import {TEMPLATE, FACTS, ROW, CAMERAS} from './first-build.mjs';
+import {pairCreator, groundOf} from './rack-bay.mjs';
+import {holdersOf} from './holders.mjs';
+import {readWorldLog} from './world-log.mjs';
+import {namesInSource} from './raise-check.mjs';
+import {libraryKinds} from '../../entry/plan.mjs';
+import {startLocalPage} from './local-page.mjs';
+import {pairSeat} from '../arena/new-engine/seat.mjs';
+import {streamViewer, closeViewers, clientKey, pageKey} from '../observer/new-engine/stream.mjs';
+import {call} from '../../../v2/client/src/daemon/client.mjs';
+import {actEnd} from '../../../v2/client/src/cli/souls.mjs';
+import {decode} from '../../../apps/web/src/v2-engine/source/profile.ts';
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const plain = kind => String(kind).split('@')[0];
+const requireOk = answer => { if (!answer?.ok || answer.phase === 'refused') throw new Error('joined-build setup refused'); return answer; };
+
+async function carryKind(viewer, pkg) {
+  const {readPointer} = await import(pathToFileURL(join(pkg, 'replica.js')).href);
+  const get = async url => {
+    const response = await fetch(url, {signal: AbortSignal.timeout(10_000)});
+    if (!response.ok) throw new Error('public stream header unavailable');
+    return new Uint8Array(await response.arrayBuffer());
+  };
+  const pointer = JSON.parse(readPointer(await get(new URL('pointer', viewer.stream))));
+  const header = decode(await get(new URL(`../../../headers/${pointer.header}`, viewer.stream)));
+  const matches = (header.get(6) ?? []).filter(kind => kind.startsWith('mars:carry_activity@'));
+  if (matches.length !== 1) throw new Error('public stream must name one carry activity kind');
+  return matches[0];
+}
+
+export async function main(argv = process.argv.slice(2)) {
+  const opt = (name, fallback) => { const i = argv.indexOf(`--${name}`); return i < 0 ? fallback : argv[i + 1]; };
+  const preset = opt('case', 'single_bay'), count = Number(opt('crew', '4'));
+  const seconds = Number(opt('seconds', '900'));
+  if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('invalid joined-build deadline');
+  if (!['single_bay', 'two_bays', 'one_wall', 'focused_frame'].includes(preset) || !Number.isInteger(count) || count < 1) throw new Error('invalid joined-build case');
+  const recording = argv.includes('--record');
+  const bodiesDir = opt('bodies') ? localOutputPath(REPO_ROOT, opt('bodies')) : undefined;
+  const bodies = recording || opt('body-presets') ? filmBodies(JSON.parse(readFileSync(localOutputPath(REPO_ROOT, join(bodiesDir ?? '', 'bodies.json')))), opt('body-presets'), count + 1) : null;
+  const artifacts = prebuiltArtifacts(REPO_ROOT, {bin: opt('bin'), pkg: opt('pkg')});
+  const {pkg} = artifacts;
+  const executable = observerExecutable(REPO_ROOT, opt('observer'));
+  const output = localOutputPath(REPO_ROOT, opt('dir', ''));
+  if (existsSync(output)) throw new Error('joined-build output already exists');
+  const {dir, env} = localRuntime(REPO_ROOT, output);
+  Object.assign(process.env, env);
+  const pin = focusedPin(REPO_ROOT, opt('artifact-pin'), artifacts);
+  writeFileSync(join(dir, 'artifact-pin.json'), pin.manifest);
+  const focus = preset === 'focused_frame' ? focusedFrame({frame: pin.frame, bay: JSON.parse(readFileSync(join(pin.checkout, 'content/kinds/construction/deck_bay.json')))}) : null;
+  if (focus && count !== focus.crew) throw Error('focused frame requires two join-only builders');
+  const plan = focus?.plan ?? makePlan(PRESETS[preset]), slots = Object.keys(plan.slots), kinds = libraryKinds();
+  if (focus) {
+    const entries = join(dir, 'world/world/seed/entries'); mkdirSync(entries, {recursive: true});
+    const seeded = JSON.parse(readFileSync(join(pin.checkout, 'content/kinds/construction/rack_upright_12ft.json')));
+    if (JSON.stringify(seeded) !== JSON.stringify(focus.frame)) throw Error('focused frame differs from pinned seeded entry');
+    writeFileSync(join(entries, 'focused-plan.json'), JSON.stringify(focus.plan));
+    kinds.set(focus.frame.kind, focus.frame); kinds.set(plan.kind, plan);
+    writeFileSync(join(dir, 'derived-entries.json'), JSON.stringify({frame: sha256(JSON.stringify(focus.frame)), plan: sha256(JSON.stringify(plan))}));
+  }
+  const slotMm = (kind, n) => Object.values(kinds.get(kind)?.slots ?? {})[n - 1]?.at_mm ?? null;
+  const seats = [], setupActors = ['setup-proposer'];
+  let run, viewer, god, browser, context, capture, observer, video, measurement;
+  const invariants = [];
+  const samples = [], codes = namesInSource();
+  try {
+    const {StreamPlayer} = await import(pathToFileURL(join(pkg, 'replica.js')).href);
+    capture = observePublicStream(StreamPlayer);
+    run = await startLocalPage({root:REPO_ROOT,pin,artifacts,template: TEMPLATE, facts: FACTS, dir: join(dir, 'world'), history: !!focus, ...(bodiesDir ? {bodies: bodiesDir} : {})});
+    viewer = await streamViewer({world: run.world, pkg});
+    const born = async label => {
+      const seat = await pairSeat({world: run.world, dir: join(dir, 'seats'), label, owner: `owner-${label}`, pkg});
+      seats.push(seat);
+      const birth = await seat.join(); requireOk(birth.answer);
+      if (!birth.body) throw new Error('world birth has no public body');
+      if (bodies) {
+        const body = bodies[seats.length - 1];
+        requireOk(await seat.cli('wear', body.preset));
+        if (!await viewer.until(() => verifyFilmBody(viewer.nodes.get(pageKey(birth.body)), body)))
+          throw Error('film BODY revision missing from public stream');
+      }
+      const ask = req => call(seat.home, seat.soul, req, {pkg, ms: 120_000});
+      seat.act = async req => completedIntent(await actEnd(ask, await ask(req), {mail: false}));
+      return seat;
+    };
+    const proposer = await born(setupActors[0]);
+    requireOk(await proposer.cli('walk', '-6,-6', '--wait'));
+    const participants = [];
+    for (let i = 0; i < count; i++) {
+      const seat = await born(`builder-${i + 1}`);
+      participants.push({name: seat.label, command: (verb, activity) => {
+        if (verb !== 'join') throw new Error('only joining is authorized during the measured build');
+        return seat.act({op: 'act', verb: 'activity:join', target: activity, params: {}});
+      }});
+    }
+    god = await pairCreator({world: run.world, worldDir: run.world.dir, dir, pkg});
+    const ground = await groundOf(god);
+    if (!ground) throw new Error('setup ground unavailable');
+    const place = async op => {
+      const before = new Set(viewer.nodes.keys());
+      requireOk(await god('batch', JSON.stringify([{...op, name: 1}])));
+      let created;
+      if (!await viewer.until(() => {
+        const fresh = [...viewer.nodes.values()].filter(n => !before.has(n.id) && plain(n.kind) === op.kind);
+        if (fresh.length === 1) created = fresh[0].id;
+        return !!created;
+      })) throw new Error('creator placement missing from public stream');
+      return created;
+    };
+    const planId = await place({op: 'place', kind: plan.kind, in: ground, at: [ROW[0], 0, ROW[1]], title: 'joined build'});
+    const expected = new Map();
+    for (const part of focus ? [{place: 'upright_a', op: {...focus.part, in: ground}}] : setupParts(preset, ground)) expected.set(part.place, await place(part.op));
+    await god.quit(); god = null;
+    await proposer.act({op: 'act', verb: 'activity:propose', target: clientKey(planId), params: {1: await carryKind(viewer, pkg)}});
+    let activity;
+    if (!await viewer.until(() => {
+      activity = [...viewer.nodes.values()].find(n => n.parent === planId && plain(n.kind) === 'mars:carry_activity')?.id;
+      return !!activity;
+    })) throw new Error('proposed build missing from public stream');
+    observer = startPublicObserver({root: REPO_ROOT, executable, worldDir: join(run.world.dir, 'world'), output: dir, anchorBody: proposer.info().body, env});
+    if (recording) {
+      browser = await launchFilmBrowser(REPO_ROOT, opt('browser-cache'));
+      context = await browser.newContext({viewport: {width: 1280, height: 720}, recordVideo: {dir: join(dir, 'video'), size: {width: 1280, height: 720}}});
+      const page = await context.newPage(), [eye, at] = CAMERAS.wide;
+      video = page.video();
+      await page.goto(`${run.page}?hour=12:00&eye=${eye}&at=${at}`);
+      await waitForFilmArt(page);
+      writeFileSync(join(dir, 'browser-backend.json'), JSON.stringify(await filmBrowserBackend(page)));
+      await sleep(8000);
+    }
+    const result = await runJoinedBuild({participants,
+      prepare: async () => {
+        measurement=await beginPhysicalMeasurement({observer,capture,
+          retain:event=>appendFileSync(join(dir,'public-capture.jsonl'),JSON.stringify(event)+'\n'),
+          saveSetup:setup=>writeFileSync(join(dir,'physical-setup.json'),evidenceJson(setup))});
+        return {activity: clientKey(activity), setupActors, places: slots};
+      },
+      timeoutMs: seconds * 1000,
+      record: sample => samples.push(sample),
+      observe: async () => {
+        if (viewer.errors.length) throw new Error('public stream observation failed');
+        const log = readWorldLog(readFileSync(localOutputPath(REPO_ROOT, join(run.world.dir, 'world/log'))), {codes});
+        if (!log.read) throw new Error('world log observation failed');
+        const events = capture.drain();
+        for (const event of events) appendFileSync(join(dir, 'public-capture.jsonl'), `${JSON.stringify(event)}\n`);
+        const physical = await observer.observe(events);
+        invariants.push(physical);
+        return {filled: filledPlaces(plan, planId, new Set(expected.values()), viewer.nodes), closeness: holdersOf(viewer.nodes, slotMm),
+        waitReasons: log.refusals?.map(({code}) => code) ?? [],
+        ...invariantFields(physical),landedOn:[...(log.passes?.landings??[]),...invariantFields(physical).landedOn]};
+      },
+    });
+    if (focus && result.pass) {
+      // A real held interval stays on the same public stream; no further Soul commands.
+      await sleep(10_000);
+      const events = capture.drain();
+      for (const event of events) appendFileSync(join(dir, 'public-capture.jsonl'), JSON.stringify(event) + '\n');
+      invariants.push(await observer.observe(events));
+      const held = holdersOf(viewer.nodes, slotMm).find(h => h.part === expected.get('upright_a') && h.how === 'standing');
+      if (!held || held.counted !== 1) throw Error('focused frame has no public one-holder result');
+      if (!existsSync(join(run.world.dir, 'world/history/header'))) throw Error('focused native history header unavailable');
+      pin.check();
+    }
+    let film;
+    if (video) {
+      await context.close(); context = null;
+      const path = await video.path();
+      const probe = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,avg_frame_rate', '-of', 'json', path], {encoding: 'utf8'}));
+      film = {...filmVideo(probe.streams?.[0]), bodies};
+      writeFileSync(join(dir, 'film.json'), JSON.stringify(film, null, 2));
+    }
+    const physical = physicalVerdict(invariants);
+    const report = {...result, pass: result.pass && physical.pass, faults:[...result.faults,...physical.faults], completion: result.pass, case: preset, samples, invariants, film, measurement,
+      coverage: {physical:'every complete captured public baseline and Part',continuousCarriedSupport:false,
+        continuousCarriedGeometry:false,landingAbsenceProved:false},
+      unproved: invariants.filter(sample => !sample.proved).map(sample => sample.unproved),
+      setup: {birthBeforeMeasurement: true, proposalActor: setupActors[0], stagedParts: expected.size},
+      publicNodes: [...viewer.nodes.values()]};
+    writeFileSync(join(dir, 'joined-build.json'), evidenceJson(report));
+    return report.pass ? 0 : report.faults.length ? 3 : 4;
+  } finally {
+    await observer?.close(); capture?.close();
+    await context?.close(); await browser?.close();
+    await god?.quit();
+    for (const seat of seats) await seat.stop();
+    closeViewers(); await run?.stop();
+  }
+}

@@ -10,3 +10,4 @@ publish = false
 replica = { path = "../../../../v2/crates/replica" }
 sim = { path = "../../../../v2/crates/sim" }
 worldd = { path = "../../../../v2/crates/worldd" }
+skills = { path = "../../../../v2/crates/skills" }
