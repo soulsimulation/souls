@@ -3274,6 +3274,26 @@ impl Clock {
                 continue;
             }
             let written = done.is_ok();
+            if let Err(original) = &done {
+                // An explicit landing refusal and its supported hold marker share this tick's durable
+                // record. If that marker cannot commit, retain only this checked refusal for retry.
+                let marker = self.engine.as_ref().map_or_else(
+                    || Ok(Vec::new()),
+                    |e| e.landing_refusal(&r, now, self.replica.tree()),
+                );
+                let recorded = marker.and_then(|effects| {
+                    if effects.is_empty() {
+                        Ok(())
+                    } else {
+                        self.commit_forms(effects)
+                    }
+                });
+                if let Err(error) = recorded {
+                    eprintln!("worldd: landing refusal marker was not written: {error}");
+                    self.seated.push((r, Err(original.clone())));
+                    continue;
+                }
+            }
             if let Some(e) = self.engine.as_mut() {
                 e.part_written(&r, written, now, self.replica.tree());
             }
@@ -6308,13 +6328,11 @@ impl Clock {
                 continue;
             };
             let (actor, sequence, body) = (o.actor, o.sequence, o.body);
-            // The accepted leave keeps its original intent until the held load can lawfully be lowered.
+            // An accepted safe leave or checked landing keeps its request until the physical outcome is recorded.
             // An ordinary act still takes the deadline path below.
-            if self
-                .engine
-                .as_ref()
-                .is_some_and(|e| e.member_leave_pending(self.replica.tree(), id))
-            {
+            if self.engine.as_ref().is_some_and(|e| {
+                e.member_leave_pending(self.replica.tree(), id) || e.landing_pending(id)
+            }) {
                 continue;
             }
             // A lift still waiting for its way (0.135 R2) is refused by name; the way, when it comes, is dropped.
