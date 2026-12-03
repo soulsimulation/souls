@@ -20,7 +20,7 @@ const dir = join(out, name);
 mkdirSync(dir, { recursive: true });
 const diagFile = join(dir, 'diag.jsonl'), bodyFile = join(dir, 'bodies.jsonl');
 
-const PROBE = () => {
+const PROBE = (opt = {}) => {
   const T0 = performance.now();
   const S = new WeakMap(), CS = new WeakMap();
   let inRaf = 0;
@@ -75,7 +75,10 @@ const PROBE = () => {
         s.f.r3.push({ rt: rt ? rt.width + 'x' + rt.height + ':' + rt.samples : 'canvas', cam: camera?.type, fin: !!camera && fin(camera.projectionMatrix) && fin(camera.matrixWorldInverse) && fin(camera.projectionMatrixInverse), near: camera?.near, far: camera?.far, aspect: camera?.aspect && +camera.aspect.toFixed(3), scene: scene?.isScene ? scene.children.length : null, bg: scene?.background ? (scene.background.isColor ? 'color' : 'tex') : null, vis: scene?.visible });
         if (rt && s.f.r3.length <= 4) { R3.r = r; if (!R3.frame.includes(rt)) R3.frame.push(rt); }
       }
-      return render.call(this, scene, camera);
+      const res = render.call(this, scene, camera);
+      // D5820_AFTER=1: the canvas read at 9 points straight after each draw into it, in the same task (a GPU wait per frame)
+      if (opt.after && s && !rt) { const gl = s.gl, px = new Uint8Array(4), pb = gl.getParameter(0x88ED); if (pb) gl.bindBuffer(0x88EB, null); let lit = 0; for (let j = 1; j <= 3; j++) for (let i = 1; i <= 3; i++) { gl.readPixels(Math.floor(i * gl.drawingBufferWidth / 4), Math.floor(j * gl.drawingBufferHeight / 4), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); lit = Math.max(lit, px[0], px[1], px[2]); } if (pb) gl.bindBuffer(0x88EB, pb); s.f.after = lit; }
+      return res;
     };
   };
   dt.addEventListener('observe', (e) => { if (e.detail?.isScene) scenes.push(new WeakRef(e.detail)); if (e.detail?.isWebGLRenderer) hook(e.detail); });
@@ -188,7 +191,7 @@ chromium.launch = async (...a) => {
   const newContext = browser.newContext.bind(browser);
   browser.newContext = async (...c) => {
     const ctx = await newContext(...c);
-    await ctx.addInitScript(PROBE);
+    await ctx.addInitScript(PROBE, { after: process.env.D5820_AFTER === '1' });
     ctx.on('page', (page) => {
       page.on('console', (m) => { const t = m.text(); if (t.startsWith('[d5820] ')) appendFileSync(diagFile, t.slice(8) + '\n'); });
       const t0 = Date.now();
