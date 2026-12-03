@@ -1597,14 +1597,37 @@ fn select_candidate<T>(
 
 fn take_places(
     load: &Load,
-    _grips: &[grips::Grip],
+    grips: &[grips::Grip],
     (origin, turn): (Vec3, replica::pose::Quat),
     span: Option<i64>,
-    _bodies: [Id; 2],
+    bodies: [Id; 2],
 ) -> R<[Vec3; 2]> {
-    let axis = load
-        .lies_along(turn)?
-        .ok_or_else(|| refusal("member.needs-raise", "the load stands upright"))?;
+    let Some(axis) = load.lies_along(turn)? else {
+        // A part already standing uses the same declared holds and stances as the existing standing take.
+        let holds = grips::assign(
+            grips,
+            load,
+            (Vec3::ZERO, replica::pose::Quat::IDENTITY),
+            bodies[0],
+            bodies[1],
+            &[],
+        )?;
+        let holds = grips::standing(&holds, load.half);
+        let points: Vec<_> = bodies
+            .into_iter()
+            .map(|body| {
+                let hold = holds
+                    .iter()
+                    .find(|hold| hold.body == body)
+                    .ok_or_else(|| refusal("member.grip-missing", show(body)))?;
+                let (point, _) = grips::stance(hold);
+                turn.rotate(point)
+                    .and_then(|p| origin.plus(p))
+                    .map_err(|e| refusal("member.pose", format!("{e:?}")))
+            })
+            .collect::<R<_>>()?;
+        return Ok([points[0], points[1]]);
+    };
     let middle = turn
         .rotate(load.middle)
         .and_then(|p| origin.plus(p))
