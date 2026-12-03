@@ -8,11 +8,14 @@ mkdir -p "$OUT/data" || exit 1
 echo "out=$OUT"; node -v; nproc; git rev-parse HEAD
 corepack pnpm install --frozen-lockfile --ignore-scripts > "$OUT/install.log" 2>&1 || { echo "install failed"; tail -20 "$OUT/install.log"; exit 1; }
 cd apps/server || exit 1
+# CPUS (e.g. 0-3) pins every test process to those CPUs, so the copies and the load really contend
+PIN=(); if [ -n "${CPUS:-}" ]; then PIN=(taskset -c "$CPUS"); fi
+echo "rounds=$ROUNDS copies=$COPIES cpus=${CPUS:-all} pattern=$PATTERN"
 LOAD=(src/edge-ledger-leisure-activities.test.ts src/edge-ledger-cn5-activities.test.ts src/edge-ledger-nav.test.ts
   src/edge-ledger-districts.test.ts src/edge-ledger-act-on-demand-id.test.ts src/edge-ledger-read-library.test.ts)
 for r in $(seq 1 "$ROUNDS"); do
   for f in "${LOAD[@]}"; do
-    BRAIN_MODE=fake DATA_DIR="$OUT/data" node --test --test-reporter=dot "$f" > "$OUT/load-r$r-$(basename "$f").log" 2>&1 &
+    BRAIN_MODE=fake DATA_DIR="$OUT/data" "${PIN[@]}" node --test --test-reporter=dot "$f" > "$OUT/load-r$r-$(basename "$f").log" 2>&1 &
   done
   for i in $(seq 1 "$COPIES"); do
     ids=""
@@ -21,7 +24,7 @@ for r in $(seq 1 "$ROUNDS"); do
     (
       start=$(date +%s)
       if [ -n "$ids" ]; then export TOGETHER_DIAGNOSTIC_IDS="$ids"; fi
-      BRAIN_MODE=fake DATA_DIR="$OUT/data" node --test --test-reporter=spec --test-name-pattern="$PATTERN" src/edge-ledger-together.test.ts > "$OUT/together-r$r-i$i.log" 2>&1
+      BRAIN_MODE=fake DATA_DIR="$OUT/data" "${PIN[@]}" node --test --test-reporter=spec --test-name-pattern="$PATTERN" src/edge-ledger-together.test.ts > "$OUT/together-r$r-i$i.log" 2>&1
       code=$?
       echo "r$r i$i exit=$code secs=$(( $(date +%s) - start )) ids=${ids:-fixture}" >> "$OUT/summary.txt"
     ) &
