@@ -3665,7 +3665,20 @@ mod tests {
             feet: Vec3::new(x, 0, 0),
             reach: 2_060_000,
         };
-        let [back, front] = load.places();
+        // The authored station admits both hand endpoints; legacy midpoint stations no longer do.
+        let advised_back = load.places()[0];
+        let json::Value::Int(stand) = e
+            .get("state")
+            .unwrap()
+            .get("member_stand_mm")
+            .unwrap()
+            .get("default")
+            .unwrap()
+        else {
+            panic!("authored member stand");
+        };
+        let stand = i64::try_from(*stand).unwrap() * 1000;
+        let (back, front) = (-stand, stand);
         // Its middle at the origin, lying along +x; the take holds it with its middle at the crew's node, between them.
         let take = |f: i64, b: i64| {
             let crew = Crew {
@@ -3691,7 +3704,7 @@ mod tests {
         assert!(r.detail.contains("grip_low"), "{}", r.detail);
         assert!(
             r.detail
-                .ends_with(&format!("next: stand at ({}, 0) mm", back / 1000)),
+                .ends_with(&format!("next: stand at ({}, 0) mm", advised_back / 1000)),
             "{}",
             r.detail
         );
