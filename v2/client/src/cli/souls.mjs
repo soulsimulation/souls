@@ -354,6 +354,7 @@ export function requestOf(argv, env = process.env) {
   if (LOCAL.includes(op)) return { local: op, soul: opts.soul, since: opts.since ?? null, refs: rest.includes('--refs'), force: rest.includes('--force') };
   if (!OPS.includes(op)) return { refused: 'unknown-command', detail: `one of ${OPS.join(', ')}` };
   const req = { op: RENAMED[op] ?? op };
+  if (op === 'quit') req.quit = true; // the owner's quit: the daemon leaves a marker so Away does not restart it
   if (op === 'presence') {
     const [action = 'hold', sessionId] = rest;
     if (!['hold', 'claim', 'renew', 'release'].includes(action)) return { refused: 'presence-usage', detail: 'presence hold | presence claim|renew|release <sessionId>' };

@@ -266,6 +266,8 @@ function takeLock() {
   process.exit(3);
 }
 takeLock();
+// The owner's quit marker ends with this start: Away never starts a quit daemon, so whoever started it is the owner.
+rmSync(rt.quit, { force: true });
 const releaseLock = () => {
   try { if (JSON.parse(readFileSync(rt.lock, 'utf8')).pid === process.pid) rmSync(rt.lock); } catch { /* gone */ }
   rmSync(rt.socket, { force: true });
@@ -3147,7 +3149,7 @@ const server = createServer((c) => {
           const said = JSON.stringify('age' in out ? out : { ...out, ...ageNow() }) + '\n';
           if (op !== 'stats' && !check) trace.write({ k: 'cmd', op, bytes: Buffer.byteLength(said) });
           if (creatorTrace && asked && !UNTRACED.has(asked.op)) creatorTrace.add(rowOf(asked, out));
-          if (op === 'stop') stop(c, said);
+          if (op === 'stop') stop(c, said, asked?.quit === true);
           else if (!c.destroyed) c.write(said);
         });
     }
@@ -3368,11 +3370,13 @@ function scheduleEvent(event) {
 /**
  * Ends the daemon. Its last writes (the log line, the lock and socket released) come first; then nothing writes into
  * the home again, and only then does a `stop` command (`c`) get its answer `said`; the process ends once it is sent.
+ * The owner's `quit` (`quit` true) leaves a marker, so Away does not start it again; TERM, a crash or a handover don't.
  */
-function stop(c, said) {
+function stop(c, said, quit = false) {
   if (!ended) {
     stopping = true;
-    log('stopping');
+    if (quit) writeFileSync(rt.quit, JSON.stringify({ quitAt: new Date().toISOString() }) + '\n', { mode: 0o600 });
+    log(quit ? 'stopping: the owner quit' : 'stopping');
     clearInterval(beating);
     ws?.close();
     server.close();
