@@ -1530,6 +1530,8 @@ struct Clock {
     /// Log bytes handed since the last checkpoint's count, and the log's durable mark (K18c).
     since: u64,
     durable: Durable,
+    /// A checkpoint sealed while the log was behind, until the log is on the disk up to its record (#5739).
+    unsynced: Option<Unsynced>,
     tick: i64,
     measures: Option<Arc<Measures>>,
     /// K16's store, where words are kept (V1b).
@@ -6220,8 +6222,9 @@ impl Clock {
         let mark = || on.then(measures::steady_us);
         let mut at = [None; measures::NPHASES + 1];
         at[0] = mark();
-        // K5: a checkpoint once enough log has been written since the last, taken between ticks, here before the
-        // tick and once every record handed to the log is on the disk (K18c): it never holds a change the log lacks.
+        // K5: a checkpoint once enough log has been written since the last, sealed between ticks, here before the
+        // tick, and handed to its writer once every record it holds is on the disk (K18c, #5739): it never holds a
+        // change the log lacks, and the clock never waits for the log's sync.
         self.checkpoint();
         at[1] = mark();
         self.tick = n;
@@ -6647,9 +6650,18 @@ impl Clock {
         let Some(c) = self.checkpoints.as_mut() else {
             return;
         };
-        c.appended(std::mem::take(&mut self.since));
         let at = self.durable.at();
-        if !c.due() || at.record < self.records {
+        // #5739: one sealed while the log was behind is handed to the writer once the log is on the disk up to its
+        // record; until then the log after it counts toward the next.
+        if let Some(u) = self.unsynced.take() {
+            if at.record < u.record {
+                self.unsynced = Some(u);
+                return;
+            }
+            u.hand(c);
+        }
+        c.appended(std::mem::take(&mut self.since));
+        if !c.due() {
             return;
         }
         let mut carry = Carry::of(
@@ -6676,22 +6688,28 @@ impl Clock {
             return;
         };
         // One seal for both: what the roots file's seals hashed since the last checkpoint, then what changed after.
-        let taken = self.replica.seal().and_then(|mut sealed| {
-            self.unsealed = false;
-            let mut nodes = std::mem::take(&mut self.fresh);
-            nodes.append(&mut sealed.nodes);
-            sealed.nodes = nodes;
-            c.take_sealed(
-                sealed,
-                version,
-                self.records,
-                Some((at, &minter)),
-                &carry.to_bytes(),
-            )
-        });
-        if let Err(e) = taken {
-            // #5634: on the clock thread, and a full disk's: never held up by the print.
-            crate::said::err(format!("worldd: a checkpoint was not taken: {e}"));
+        let mut sealed = match self.replica.seal() {
+            Ok(sealed) => sealed,
+            Err(e) => return not_taken(&e),
+        };
+        self.unsealed = false;
+        let mut nodes = std::mem::take(&mut self.fresh);
+        nodes.append(&mut sealed.nodes);
+        sealed.nodes = nodes;
+        let u = Unsynced {
+            sealed,
+            version,
+            record: self.records,
+            at,
+            minter,
+            carry: carry.to_bytes(),
+        };
+        // K18c: it never holds a change the log lacks. The log behind (a sync slower than a tick under steady load
+        // is behind at every tick's start), it is held, never waited for: the clock never waits on the disk (#5739).
+        if at.record < self.records {
+            self.unsynced = Some(u);
+        } else {
+            u.hand(c);
         }
     }
 
@@ -6723,6 +6741,31 @@ impl Clock {
             still: self.still(),
         }
     }
+}
+
+/// A checkpoint sealed on the clock thread and not yet handed to its writer (#5739): what
+/// [`Checkpoints::take_sealed`] takes.
+struct Unsynced {
+    sealed: replica::tree::Sealed,
+    version: Version,
+    record: u64,
+    at: sim::log::At,
+    minter: Minter,
+    carry: Vec<u8>,
+}
+
+impl Unsynced {
+    fn hand(self, c: &mut Checkpoints) {
+        let resume = Some((self.at, &self.minter));
+        if let Err(e) = c.take_sealed(self.sealed, self.version, self.record, resume, &self.carry) {
+            not_taken(&e);
+        }
+    }
+}
+
+/// #5634: on the clock thread, and a full disk's: never held up by the print.
+fn not_taken(e: &Refusal) {
+    crate::said::err(format!("worldd: a checkpoint was not taken: {e}"));
 }
 
 // Diagnostic only: enabled on the I/O threads, never by the deterministic clock. No payload or actor id leaves.
@@ -7760,6 +7803,7 @@ pub fn start<S: Storage + 'static>(
         records,
         since: 0,
         durable,
+        unsynced: None,
         tick: last.unwrap_or(-1),
         measures: clock_measures,
         sky,
