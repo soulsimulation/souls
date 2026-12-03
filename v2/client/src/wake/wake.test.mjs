@@ -17,7 +17,7 @@ test('a rule matches R9 events and queues a wake; another Soul\'s event is marke
   assert.equal(w.onEvent(said(ME, 1), T0), false, 'an event this Soul caused');
   assert.equal(w.onEvent({ ...said(ADA, 2), toMe: false }, T0), false);
   assert.equal(w.onEvent(said(ADA, 3), T0), true);
-  assert.deepEqual(w.deliver(T0), [{ rule: 'w1', why: 'someone spoke to you', count: 1, at: T0, untrusted: true }]);
+  assert.deepEqual(w.deliver(T0), [{ rule: 'w1', why: 'someone spoke to you', count: 1, at: T0, untrusted: true, wakeId: 'wake-1', priority: 'people', intention: { words: 'someone spoke to you', setAt: T0 } }]);
   for (const [bad, code] of [[{ when: { event: 'eden:say' }, send: {} }, 'wake-unknown-key'], [{ when: {} }, 'when-event-not-a-name'],
     [{ when: { event: 'eden:say' }, why: 'two\nlines' }, 'wake-why-not-a-line'], [{ when: { event: 'eden:say' }, expires: 0 }, 'expires-not-a-count']]) {
     assert.throws(() => w.add(bad, T0), { code });
@@ -32,7 +32,7 @@ test('A2: wakes in any hour never pass the owner\'s budget, with a reader always
     const w = new Wakes(ME);
     w.add(spokeToMe, T0);
     w.add({ when: { event: 'eden:wave' } }, T0);
-    w.op({ do: 'budget', hour: name }, T0);
+    w.op({ do: 'budget', hour: name, day: null }, T0);
     const handed = []; // when each delivery was made
     for (let t = T0; t < T0 + 5 * HOUR; t += 10_000) {
       w.onEvent(said(ADA, t), t);
@@ -73,7 +73,7 @@ test('A2: a delivery is charged once, when handed, and never refunded', () => {
   w.onEvent(said(ADA, 2), T0 + HELD_MS + 1);
   assert.equal(w.deliver(T0 + HELD_MS + 1).length, 0, 'over the budget: it waits');
   assert.equal(w.nextFree(T0 + HELD_MS + 1), T0 + HOUR, 'until the first delivery is an hour old');
-  assert.equal(w.deliver(T0 + HOUR).length, 1);
+  assert.equal(w.deliver(T0 + HOUR).length, 2, 'expired and newly fired occurrences retain distinct delivery IDs');
 });
 
 test('A3: with no reader, wakes merge into one entry per rule and wait, then go as one delivery', () => {
@@ -125,7 +125,7 @@ test('T6 of #5269: `wake add called` is the owner\'s own rule, off until added; 
   assert.equal(w.onEvent(heard('Hey ORIEL, a hand?', 5), T0), true, 'the name, in any case');
   assert.equal(w.onEvent(opened(ME, 6), T0), false, 'its own opening never wakes it');
   assert.equal(w.onEvent(opened(ADA, 7), T0), true, 'an activity another Soul opened near');
-  assert.deepEqual(w.deliver(T0), [{ rule: 'w1', why: 'an activity opened near you, or your name was said', count: 2, at: T0, untrusted: true }]);
+  assert.deepEqual(w.deliver(T0), [{ rule: 'w1', why: 'an activity opened near you, or your name was said', count: 2, at: T0, untrusted: true, wakeId: 'wake-1', priority: 'people', intention: { words: 'an activity opened near you, or your name was said', setAt: T0 } }]);
   // With no name given, words never match; the opened activity still does.
   const nameless = new Wakes(ME);
   nameless.op(req, T0);
