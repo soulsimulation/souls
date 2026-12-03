@@ -1,6 +1,6 @@
 // OS command adapters. Linux and Windows unit files stay inside the home; the macOS plist goes in the user's
 // LaunchAgents folder so launchd loads it again after a restart or logout. Tests supply exec and agentsDir and never
-// touch a real scheduler or the real ~/Library.
+// touch a real scheduler or the owner's real Library folder.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -30,7 +30,7 @@ async function command(exec, name, args, missingOkay = false) {
   }
 }
 /** The real LaunchAgents folder. Under the test runner it is refused, so a test that forgets agentsDir fails, never
- * writes into the real ~/Library. */
+ * writes into the owner's real Library folder. */
 export function launchAgents(env = process.env) {
   if (env.NODE_TEST_CONTEXT) throw Object.assign(new Error('A test must pass agentsDir; the real LaunchAgents folder is refused under test.'), { code: 'away-test-launchagents' });
   return join(homedir(), 'Library', 'LaunchAgents');
