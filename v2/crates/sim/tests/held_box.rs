@@ -2699,3 +2699,120 @@ fn ordinary_set_down_uses_the_level_destination_not_the_current_tilt() {
     assert_eq!(plans[0].chosen, plans[1].chosen);
     assert_eq!(plans[0].entries, plans[1].entries);
 }
+
+fn ordinary_obstacle_tree(turn: Quat, fields: BTreeMap<u64, Value>, position: [i64; 3]) -> Tree {
+    let mut tree = held_tree(Quat::IDENTITY, false);
+    changes(
+        &mut tree,
+        vec![
+            Change::Set {
+                node: id(3),
+                field: F_SOLIDS,
+                to: Value::Array(vec![row(&[0, 0, 50, 50, 0, 0, 100])]),
+                by: None,
+            },
+            Change::Create {
+                node: id(7),
+                kind: name("test:load"),
+                pose: creator_pose(id(1), position[0], position[1], position[2], turn),
+                audience: Audience::Everyone,
+                fields,
+            },
+        ],
+    );
+    tree
+}
+
+#[test]
+fn set_down_avoids_an_ordinary_tilted_obstacles_actual_footprint() {
+    use replica::kinds::{place::Word, solid};
+    for turn in [Quat::IDENTITY, quarter_roll()] {
+        let tree = ordinary_obstacle_tree(
+            turn,
+            BTreeMap::from([(
+                F_SOLIDS,
+                Value::Array(vec![row(&[0, 0, 100, 150, 0, 0, 1200])]),
+            )]),
+            [500, 0, 0],
+        );
+        let before = tree.to_state();
+        let down = setdown(&tree, sim::setdown::What::Held(id(3)), Word::Here, &[]);
+        assert_eq!((down.chosen.parent, down.chosen.surface), (id(1), id(1)));
+        let item = tree.node(tree.handle(id(3)).unwrap()).unwrap();
+        let obstacle = tree.node(tree.handle(id(7)).unwrap()).unwrap();
+        let placed = solid::now(
+            item.fields(),
+            down.chosen.pose.position,
+            down.chosen.pose.orientation,
+        )
+        .unwrap();
+        let fixed = solid::now(obstacle.fields(), Vec3::new(500_000, 0, 0), turn).unwrap();
+        assert_eq!(
+            placed.iter().map(|b| b.y0).min(),
+            Some(0),
+            "supported on the chosen flat ground"
+        );
+        for a in &placed {
+            for b in &fixed {
+                let separated = (0..2).any(|axis| {
+                    a.ring.iter().map(|p| p[axis]).max().unwrap()
+                        <= b.ring.iter().map(|p| p[axis]).min().unwrap()
+                        || b.ring.iter().map(|p| p[axis]).max().unwrap()
+                            <= a.ring.iter().map(|p| p[axis]).min().unwrap()
+                });
+                assert!(
+                    separated,
+                    "actual box footprints overlap: turn={turn:?} chosen={:?} placed={a:?} obstacle={b:?}",
+                    down.chosen.pose.position
+                );
+            }
+        }
+        if turn == Quat::IDENTITY {
+            assert_eq!(
+                down.chosen.pose.position,
+                Vec3::new(0, 0, 100_000),
+                "unchanged level choice"
+            );
+        }
+        assert_eq!(tree.to_state(), before);
+    }
+}
+
+#[test]
+fn set_down_obstacles_keep_empty_box_outline_fallback_and_reject_malformed_held_data() {
+    use replica::kinds::place::Word;
+    let baseline = setdown(
+        &held_tree(Quat::IDENTITY, false),
+        sim::setdown::What::Held(id(3)),
+        Word::Here,
+        &[],
+    );
+    for turn in [Quat::IDENTITY, quarter_roll()] {
+        let plans: Vec<_> = [
+            BTreeMap::new(),
+            BTreeMap::from([(F_SOLIDS, Value::Array(vec![]))]),
+        ]
+        .into_iter()
+        .map(|fields| {
+            let tree = ordinary_obstacle_tree(turn, fields, [0, 0, 100]);
+            setdown(&tree, sim::setdown::What::Held(id(3)), Word::Here, &[])
+        })
+        .collect();
+        assert_eq!(plans[0].chosen, plans[1].chosen);
+        assert_eq!(plans[0].entries, plans[1].entries);
+        assert_ne!(
+            plans[0].chosen.pose.position, baseline.chosen.pose.position,
+            "kind outline blocks the otherwise first choice"
+        );
+        let tree = ordinary_obstacle_tree(
+            turn,
+            BTreeMap::from([(F_HELD_BOX, Value::Array(vec![]))]),
+            [0, 0, 100],
+        );
+        let result = setdown_result(&tree, sim::setdown::What::Held(id(3)), Word::Here, &[]);
+        assert!(
+            matches!(result, Err(ref e) if e.detail.contains("held-box.invalid")),
+            "malformed obstacle must be refused before fallback: {result:?}"
+        );
+    }
+}
