@@ -1,7 +1,7 @@
 // CLI orchestration. Installation follows owner consent in chat; this command never asks terminal questions.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { dispatch, awayStatus, setMode, homeSouls } from './dispatcher.mjs';
+import { dispatch, awayStatus, setMode } from './dispatcher.mjs';
 import { detectHarness, installJob, removeJob } from './install.mjs';
 import { harnessCommand, runAgent } from './runner.mjs';
 import { area, lock, readState, writeState, withControl } from './state.mjs';

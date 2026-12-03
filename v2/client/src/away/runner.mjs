@@ -33,7 +33,10 @@ export function taggedRequest(req, env = process.env) {
   if (!turnId || !generation) throw Object.assign(new Error('Incomplete away ownership; yield and let the dispatcher retry.'), { code: 'away-ownership' });
   return { ...req, away: { turnId, generation } };
 }
-export function runAgent({ home, script, command, harness, turn, env = process.env, spawnAgent = spawn }) {
+/** One away turn may run this long. A turn still running then is stopped, logged `away-turn-time-limit` and counted
+ * as a failed start, so three in a row rest away with `three-failed-starts`. */
+export const TURN_LIMIT_MS = 20 * 60_000;
+export function runAgent({ home, script, command, harness, turn, env = process.env, spawnAgent = spawn, limitMs = TURN_LIMIT_MS }) {
   const prompt = turnPrompt(turn, script);
   const args = harness === 'claude' ? ['-p', prompt, '--allowedTools', 'Bash(node:*)']
     : ['exec', '--skip-git-repo-check', '--sandbox', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=true', prompt];
@@ -49,8 +52,9 @@ export function runAgent({ home, script, command, harness, turn, env = process.e
     // Record synchronously, before yielding to spawn callbacks or another setup command.
     if (child.pid) writeFileSync(activeFile, JSON.stringify({ pid: child.pid, turnId: turn.turnId, generation: turn.generation }), { mode: 0o600 });
     const stop = () => { void stopOwnedChild(home).catch(() => {}); };
+    const limit = setTimeout(() => { finish({ ok: false, started, code: 'away-turn-time-limit' }); }, limitMs);
     const finish = async (v) => {
-      if (ending) return; ending = true; turn.signal.removeEventListener('abort', stop);
+      if (ending) return; ending = true; clearTimeout(limit); turn.signal.removeEventListener('abort', stop);
       try {
         const stopped = await stopOwnedChild(home);
         ok(stopped ? v : { ok: false, started, code: 'away-child-still-running' });

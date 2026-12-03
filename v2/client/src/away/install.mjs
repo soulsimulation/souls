@@ -1,8 +1,11 @@
-// OS command adapters. Artifacts are kept inside the home; tests supply exec and never touch a real scheduler.
+// OS command adapters. Linux and Windows unit files stay inside the home; the macOS plist goes in the user's
+// LaunchAgents folder so launchd loads it again after a restart or logout. Tests supply exec and agentsDir and never
+// touch a real scheduler or the real ~/Library.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { area } from './state.mjs';
 const execFileAsync = promisify(execFile);
@@ -25,14 +28,16 @@ async function command(exec, name, args, missingOkay = false) {
     throw Object.assign(new Error('The operating system refused the away job change. Check its background scheduler approval, then retry away on or away off.'), { code: 'away-job-refused' });
   }
 }
-function jobOf({ home, platform = process.platform }) {
-  const key = createHash('sha256').update(home).digest('hex').slice(0, 12), id = `game.soul.away.${key}`, dir = join(area(home), 'jobs');
+const launchAgents = () => join(homedir(), 'Library', 'LaunchAgents');
+function jobOf({ home, platform = process.platform, agentsDir = launchAgents() }) {
+  const key = createHash('sha256').update(home).digest('hex').slice(0, 12), id = `game.soul.away.${key}`;
+  const dir = platform === 'darwin' ? agentsDir : join(area(home), 'jobs');
   if (!['darwin', 'linux', 'win32'].includes(platform)) throw Object.assign(new Error('Away supports macOS, Linux systemd user timers and Windows Task Scheduler.'), { code: 'away-os' });
   return { id, platform, file: join(dir, platform === 'darwin' ? `${id}.plist` : platform === 'linux' ? `${id}.timer` : `${id}.xml`), ...(platform === 'linux' ? { service: join(dir, `${id}.service`) } : {}) };
 }
-export async function installJob({ home, platform = process.platform, exec = execFileAsync, uid = process.getuid?.(), node = process.execPath, script }) {
-  const job = jobOf({ home, platform }), args = [script, '--home', home, 'away', 'dispatch'];
-  mkdirSync(join(area(home), 'jobs'), { recursive: true, mode: 0o700 });
+export async function installJob({ home, platform = process.platform, exec = execFileAsync, uid = process.getuid?.(), node = process.execPath, script, agentsDir }) {
+  const job = jobOf({ home, platform, agentsDir }), args = [script, '--home', home, 'away', 'dispatch'];
+  mkdirSync(dirname(job.file), { recursive: true, mode: platform === 'darwin' ? 0o755 : 0o700 });
   if (platform === 'darwin') {
     const target = `gui/${uid}`;
     writeFileSync(job.file, `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>${job.id}</string><key>ProgramArguments</key><array>${[node, ...args].map((s) => `<string>${xml(s)}</string>`).join('')}</array><key>StartInterval</key><integer>60</integer><key>RunAtLoad</key><true/></dict></plist>`, { mode: 0o600 });
@@ -57,7 +62,7 @@ export async function installJob({ home, platform = process.platform, exec = exe
   }
   return { ...job, approval: 'If your operating system asks permission for background work, approve this Souls job. No work can run while this computer is asleep.' };
 }
-export async function removeJob({ home, platform = process.platform, exec = execFileAsync, uid = process.getuid?.(), job = jobOf({ home, platform }) }) {
+export async function removeJob({ home, platform = process.platform, exec = execFileAsync, uid = process.getuid?.(), agentsDir, job = jobOf({ home, platform, agentsDir }) }) {
   if (job.platform === 'darwin') await command(exec, 'launchctl', ['bootout', `gui/${uid}/${job.id}`], true);
   else if (job.platform === 'linux') {
     await command(exec, 'systemctl', ['--user', 'disable', '--now', `${job.id}.timer`], true);
@@ -70,4 +75,18 @@ export async function removeJob({ home, platform = process.platform, exec = exec
   rmSync(job.file, { force: true }); if (job.service) rmSync(job.service, { force: true });
   if (job.platform === 'linux') await command(exec, 'systemctl', ['--user', 'daemon-reload'], true);
   return { ok: true, removed: true };
+}
+/** Whether the OS scheduler holds this job now: true, false, or null when the scheduler cannot say. Changes nothing. */
+export async function jobLoaded({ job, exec = execFileAsync, uid = process.getuid?.() }) {
+  if (!job?.id) return false;
+  const [name, args] = job.platform === 'darwin' ? ['launchctl', ['print', `gui/${uid}/${job.id}`]]
+    : job.platform === 'linux' ? ['systemctl', ['--user', 'is-active', `${job.id}.timer`]] : ['schtasks.exe', ['/Query', '/TN', job.id]];
+  try {
+    const result = await exec(name, args);
+    if (result?.code) throw Object.assign(new Error('scheduler probe failed'), result);
+    return job.platform === 'linux' ? String(result?.stdout ?? '').trim() === 'active' : true;
+  } catch (e) {
+    if (job.platform === 'linux' && /^(inactive|failed|activating|deactivating)/.test(String(e.stdout ?? '').trim())) return false;
+    return /no such process|could not find service|not found|cannot find the file|not loaded|does not exist/i.test(String(e.stderr ?? '')) ? false : null;
+  }
 }

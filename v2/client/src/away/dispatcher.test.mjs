@@ -1,9 +1,10 @@
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { dispatch, setMode, awayStatus } from './dispatcher.mjs';
+import { readState, writeState } from './state.mjs';
 
 const root = fileURLToPath(new URL('../../../../.local/5749/', import.meta.url));
 mkdirSync(root, { recursive: true });
@@ -59,4 +60,34 @@ test('off during claim prevents launch', async (t) => {
   const f = fixture(t, 1); await setMode(f, true); const ask = f.ask;
   f.ask = async (s, req) => { const result = await ask(s, req); if (req.do === 'claim') await setMode({ ...f, ask }, false); return result; };
   await dispatch({ ...f, run: () => assert.fail('disabled turn') });
+});
+test('the owner budget is charged only after the last presence check passes', async (t) => {
+  const f = fixture(t, 1); await setMode(f, true); let snapshots = 0;
+  const ask = async (s, req) => { const a = await f.ask(s, req); if (req.do === 'snapshot' && ++snapshots === 2) a.ownerPresent = true; return a; };
+  assert.equal((await dispatch({ ...f, ask, run: () => assert.fail('owner returned') })).reason, 'owner-present');
+  assert.deepEqual(readState(f.home).delivered ?? [], []);
+  f.waiting.set(f.souls[0], [{ wakeId: 'w_again', reason: 'due', kind: 'wake' }]);
+  assert.equal((await dispatch({ ...f, run: async () => ({ ok: true }) })).reason, 'completed');
+  assert.equal(readState(f.home).delivered.length, 1);
+});
+test('only Souls with a token are served, and status and dispatch never start a stopped daemon', async (t) => {
+  const f = fixture(t, 1);
+  // A test home's own credentials: one Soul with a token, one still pairing (folder only, no token).
+  writeFileSync(join(f.home, 'credentials.json'), JSON.stringify({ souls: { s_held: { w: { token: 'test-token' } }, s_pairing: { w: {} } } }));
+  mkdirSync(join(f.home, 'souls', 's_quiet'), { recursive: true });
+  const asked = [];
+  await setMode({ home: f.home, ask: async (s, req) => { asked.push(s); return { ok: true }; } }, true);
+  assert.deepEqual(asked, ['s_held']);
+  const status = await awayStatus({ home: f.home, jobLoaded: async () => true });
+  assert.deepEqual(status.souls.map((s) => [s.soul, s.connected, s.code]), [['s_held', false, 'not-running']]);
+  assert.equal((await dispatch({ home: f.home, monitor: false, run: () => assert.fail('no daemon runs') })).reason, 'idle');
+  assert.equal(existsSync(join(f.home, 'souls', 's_held', 'runtime', 'daemon.log')), false);
+});
+test('status says when away is switched on but its background job is not loaded', async (t) => {
+  const f = fixture(t, 1); await setMode(f, true);
+  writeState(f.home, { ...readState(f.home), job: { id: 'game.soul.away.test', platform: 'darwin' } });
+  const gone = await awayStatus({ ...f, jobLoaded: async () => false });
+  assert.equal(gone.enabled, true); assert.equal(gone.running, false); assert.equal(gone.code, 'away-job-not-loaded');
+  const held = await awayStatus({ ...f, jobLoaded: async () => true });
+  assert.equal(held.running, true); assert.equal(held.code, undefined);
 });

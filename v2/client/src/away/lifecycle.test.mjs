@@ -160,3 +160,12 @@ test('a scheduler-launched turn finds node and the owner PATH saved at away on, 
   assert.ok(dirs.includes('/owner/tools'));
   assert.equal(new Set(dirs).size, dirs.length);
 });
+test('a turn past its time limit is stopped and counts as a failed start', async (t) => {
+  const f = fixture(t); await setMode(f, true);
+  const script = join(f.home, 'stuck-agent.mjs'); writeFileSync(script, 'setTimeout(() => {}, 60_000);');
+  const result = await dispatch({ ...f, run: (turn) => runAgent({ home: f.home, script: 'unused', command: { file: process.execPath, prefix: [script] }, harness: 'claude', turn, limitMs: 200 }) });
+  assert.equal(result.ok, false); assert.equal(result.code, 'away-turn-time-limit');
+  assert.equal(readState(f.home).failedStarts, 1);
+  assert.equal(readLog(f.home).at(-1).outcome, 'away-turn-time-limit');
+  assert.equal(existsSync(join(f.home, 'away', 'child.json')), false);
+});

@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { spawn } from 'node:child_process';
 import { join, resolve } from 'node:path';
@@ -33,6 +33,8 @@ test('CLI tags an actual daemon write and preserves act interruption wrapper rea
   const result = await invoke(home, ['act', 'wave', '--soul', 's_cli'], { SOULS_AWAY_TURN_ID: 't_cli', SOULS_AWAY_GENERATION: 'g_cli' });
   assert.equal(result.code, 0, result.out + result.err);
   assert.deepEqual(seen.find((r) => r.op === 'act').away, { turnId: 't_cli', generation: 'g_cli' });
+  // Away serves only Souls holding a token: this test home's own credentials give s_cli one.
+  writeFileSync(join(home, 'credentials.json'), JSON.stringify({ souls: { s_cli: { w: { token: 'test-token' } } } }));
   const status = await invoke(home, ['away', 'status']); assert.equal(status.code, 0); assert.equal(JSON.parse(status.out).souls.length, 1);
 });
 test('#5672 message interruption still returns from a running act without consuming the owner message', async () => {
