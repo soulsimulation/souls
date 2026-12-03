@@ -2079,6 +2079,180 @@ mod selection_tests {
     }
 
     #[test]
+    fn authored_beam_stations_admit_recovery_with_the_observed_arrival_errors() {
+        use crate::assembly::{Crew, Stood, admitted_clear_from, out_of_reach};
+        use replica::pose::{Frame, Pose, Quat, Support};
+        let conj = |q: Quat| {
+            let [w, x, y, z] = q.parts();
+            Quat::new(w, -x, -y, -z)
+        };
+        use sim::activity::carry::yaw_toward;
+        let entry = replica::rules::json::parse(include_str!(
+            "../../../../content/kinds/construction/deck_beam.json"
+        ))
+        .unwrap();
+        let load = Load::of(&entry).unwrap();
+        let grips = grips::grips_of(&entry).unwrap();
+        let id = |n| Id::new(replica::ids::Scope([0x68; 16]), n).unwrap();
+        let bodies = [id(1), id(2)];
+        let origin = Vec3::new(69_235_265, 0, -24_002_997);
+        let previous_turn = Quat::new(743_926_663, 0, -774_270_382, 0).unwrap();
+        let previous_inside = Quat::new(757_678_209, 0, 760_818_793, 0).unwrap();
+        let part_turn = previous_turn.then(previous_inside).unwrap();
+        let previous =
+            take_places(&load, &grips, (origin, part_turn), Some(800_000), &bodies).unwrap();
+        let actual = [
+            Vec3::new(69_203_413, 0, -23_206_325),
+            Vec3::new(69_267_117, 0, -24_799_669),
+        ];
+        let errors: Vec<_> = actual
+            .iter()
+            .zip(&previous)
+            .map(|(a, p)| Vec3::new(a.x - p.x, 0, a.z - p.z))
+            .collect();
+        assert!(
+            errors
+                .iter()
+                .all(|e| i128::from(e.x).pow(2) + i128::from(e.z).pow(2) <= 50_000_i128.pow(2))
+        );
+        let facts = testworld::generate(1, 0).unwrap();
+        let imported = import_eden::load(&facts.text).unwrap();
+        let mut tree = imported.tree;
+        let header = Header::read(&imported.log.0).unwrap();
+        let ground = imported.nodes["ground"];
+        let part = id(3);
+        let mut effect = crate::carrier::entry(
+            &tree,
+            ground,
+            vec![Change::Create {
+                node: part,
+                kind: tree
+                    .node(tree.handle(ground).unwrap())
+                    .unwrap()
+                    .kind()
+                    .clone(),
+                pose: Pose {
+                    frame: Frame {
+                        node: ground,
+                        slot: None,
+                    },
+                    position: origin,
+                    orientation: part_turn,
+                    support: Support::Surface {
+                        surface: ground,
+                        height: 0,
+                    },
+                },
+                audience: replica::world_model::Audience::Everyone,
+                fields: BTreeMap::from([(
+                    sim::ground::scene::F_SOLIDS,
+                    Value::Array(vec![Value::Array(
+                        [0, 0, 25, 1371, 0, 0, 102].map(Value::Uint).to_vec(),
+                    )]),
+                )]),
+            }],
+            0,
+            Cause::World,
+            Actor::World,
+        )
+        .unwrap();
+        effect.envelope.sequence = tree.next();
+        tree.apply(
+            &header,
+            &replica::effects::Part::of_effects(header.hash().to_bytes(), vec![effect]).unwrap(),
+        )
+        .unwrap();
+        let to = (
+            Vec3::new(64_428_000, 500_000, -24_000_000),
+            conj(previous_inside).unwrap(),
+        );
+        let clear = |at| {
+            !sim::ground::scene::cut_at(
+                &tree,
+                ground,
+                part,
+                Frame {
+                    node: ground,
+                    slot: None,
+                },
+                to.0,
+                Quat::IDENTITY,
+                sim::ground::HUMAN_RADIUS,
+                at,
+            )
+            .unwrap()
+        };
+        let admit = |span| {
+            let points =
+                take_places(&load, &grips, (origin, part_turn), Some(span), &bodies).unwrap();
+            let feet: Vec<_> = points
+                .iter()
+                .zip(&errors)
+                .map(|(p, e)| p.plus(*e).unwrap())
+                .collect();
+            let turn = yaw_toward([feet[0].x - feet[1].x, feet[0].z - feet[1].z]).unwrap();
+            let inside = conj(turn).unwrap().then(part_turn).unwrap();
+            let middle = inside.rotate(load.middle).unwrap();
+            let slot = Vec3::new(-middle.x, 0, -middle.z);
+            let height = load.held_at(slot, inside).unwrap().carried;
+            let crew = Crew {
+                load: &load,
+                grips: &grips,
+                front: Stood {
+                    body: bodies[0],
+                    feet: feet[0],
+                    reach: 2_060_000,
+                },
+                back: Stood {
+                    body: bodies[1],
+                    feet: feet[1],
+                    reach: 2_060_000,
+                },
+                sides: &[],
+            };
+            let carriers = crew.carriers((slot, inside)).unwrap();
+            let from = (
+                Vec3::new(
+                    (feet[0].x + feet[1].x) / 2,
+                    height,
+                    (feet[0].z + feet[1].z) / 2,
+                ),
+                turn,
+            );
+            out_of_reach(&carriers, from).unwrap();
+            admitted_clear_from(
+                &carriers,
+                bodies,
+                from,
+                to,
+                &|_, _, _| true,
+                &clear,
+                &|_| true,
+            )
+        };
+        assert_eq!(
+            admit(800_000),
+            None,
+            "preserve the exact refused old station geometry"
+        );
+        let replica::rules::json::Value::Int(span) = entry
+            .get("state")
+            .unwrap()
+            .get("member_stand_mm")
+            .unwrap()
+            .get("default")
+            .unwrap()
+        else {
+            panic!("integer station")
+        };
+        let span = i64::try_from(*span).unwrap() * 1000;
+        assert!(
+            admit(span).is_some(),
+            "authored stations must admit the retained recovery pose and final cut"
+        );
+    }
+
+    #[test]
     fn relocated_beam_set_in_walks_keep_their_actual_contacts() {
         use crate::assembly::{Crew, Stood, out_of_reach, ways_turning};
         use replica::pose::Quat;

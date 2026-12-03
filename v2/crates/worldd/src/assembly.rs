@@ -854,7 +854,7 @@ pub fn admitted_from_with_way(
 }
 
 /// The same search when the final part also cuts the ground beneath its own carriers.
-fn admitted_clear_from(
+pub(crate) fn admitted_clear_from(
     carriers: &[Carrier],
     ends: [Id; 2],
     from: (Vec3, Quat),
