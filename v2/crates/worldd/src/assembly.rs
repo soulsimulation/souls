@@ -163,6 +163,8 @@ fn dist(a: Vec3, b: Vec3) -> i64 {
 /// Which step a part of entries is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
+    /// A generic carry lift, admitted through the same canonical and ground-map transaction.
+    GenericLift,
     Taken,
     Seated,
     /// A lone holder's frame laid down beside its bay (0.135 A2's third review).
@@ -174,8 +176,7 @@ pub enum Step {
 /// A take or a seating, to be committed through the walkers' maps: its intent and Soul, its crew, its entries.
 #[derive(Clone, Debug)]
 pub struct Ready {
-    pub intent: Id,
-    pub soul: Id,
+    pub by: Option<(Id, Id)>,
     pub activity: Id,
     pub step: Step,
     pub effects: Vec<Effect>,
@@ -184,7 +185,7 @@ pub struct Ready {
 impl Ready {
     /// The real request whose terminal answer follows this commit, if this is not autonomous recovery.
     pub fn answer_intent(&self) -> Option<Id> {
-        Some(self.intent)
+        self.by.map(|by| by.0)
     }
 
     /// The same geometry the replica commits, including the crew that makes a load carried. Assembly fact sets
@@ -1820,8 +1821,7 @@ impl Assembly {
             })
             .collect();
         self.ready.push(Ready {
-            intent: by.0,
-            soul: by.1,
+            by: Some(by),
             activity,
             step,
             effects,
@@ -3068,7 +3068,8 @@ impl Assembly {
                     self.stopped.push((activity, s));
                 }
             }
-            (Step::Taken, true) | (Step::Laid, _) | (Step::Retired, _) => {}
+            (Step::Taken, true) | (Step::Laid, _) | (Step::Retired, _) | (Step::GenericLift, _) => {
+            }
         }
     }
 

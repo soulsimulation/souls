@@ -2158,7 +2158,7 @@ mod leave_tests {
             assert_eq!(ready.len(), 1, "lower wait: {:?}", e.member_waits);
             let ready = &ready[0];
             assert_eq!(ready.step, crate::assembly::Step::Taken);
-            assert_eq!(ready.intent, leave.id);
+            assert_eq!(ready.answer_intent(), Some(leave.id));
             e.asm
                 .as_ref()
                 .unwrap()
