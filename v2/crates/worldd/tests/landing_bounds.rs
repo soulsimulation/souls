@@ -5,7 +5,7 @@ use replica::ids::{Id, Scope};
 use replica::kinds::sizes::{Build, Size};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::tree::Tree;
-use sim::controller::Controller;
+use sim::controller::{Controller, Part, Stance};
 use sim::mover::Body;
 use worldd::setdown::landing_blockers;
 
@@ -179,4 +179,93 @@ fn a_body_resting_in_a_slot_is_checked_at_the_slots_world_position() {
         .unwrap(),
         vec![id(2)]
     );
+}
+
+#[test]
+fn a_low_landing_checks_the_admitted_length_of_a_lying_body() {
+    let ground = id(1);
+    let tree = Tree::start(ground, name("test:ground"));
+    let mut c = Controller::new();
+    add(&mut c, id(2), ground, Vec3::ZERO, Build::STANDARD);
+    let ring = BOX.map(|p| [p[0], p[1] + 1_000_000]);
+    let band = [0, 100_000];
+    assert!(
+        landing_blockers(&tree, &c, ground, &ring, band)
+            .unwrap()
+            .is_empty(),
+        "the standing body at the same origin is clear"
+    );
+    let driver = c
+        .claim(
+            id(2),
+            &SkillShape {
+                name: name("test:lie"),
+                claims: vec![Want::All(Class::Locomotion)],
+                blocks: vec![],
+                cancelled_by: vec![],
+            },
+        )
+        .unwrap();
+    c.set(id(2), driver, Part::Stance(Stance::Lie)).unwrap();
+    assert_eq!(c.input(id(2)).unwrap().stance, Stance::Lie);
+    let before = *c.body(id(2)).unwrap();
+    assert_eq!(
+        landing_blockers(&tree, &c, ground, &ring, band).unwrap(),
+        vec![id(2)],
+        "the low load meets the lying body's admitted length beyond its standing radius"
+    );
+    assert_eq!(*c.body(id(2)).unwrap(), before);
+}
+
+#[test]
+fn a_low_landing_checks_the_admitted_length_from_a_real_slot() {
+    let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+    let ground = im.nodes["ground"];
+    let hall = im.nodes["hall"];
+    let slots = sim::ground::scene::slot_points(
+        &im.tree,
+        im.tree.handle(hall).unwrap(),
+        im.tree.handle(ground).unwrap(),
+    )
+    .unwrap();
+    let (slot, position) = slots[0];
+    let mut c = Controller::new();
+    add(&mut c, id(2), ground, position, Build::STANDARD);
+    let ring = BOX.map(|p| [p[0] + position.x, p[1] + position.z + 1_000_000]);
+    let band = [position.y, position.y + 100_000];
+    assert!(
+        landing_blockers(&im.tree, &c, ground, &ring, band)
+            .unwrap()
+            .is_empty(),
+        "standing at the slot's world point does not extend the body's contact reach"
+    );
+    let driver = c
+        .claim(
+            id(2),
+            &SkillShape {
+                name: name("test:rest"),
+                claims: vec![Want::All(Class::Locomotion)],
+                blocks: vec![],
+                cancelled_by: vec![],
+            },
+        )
+        .unwrap();
+    c.slot_in(
+        id(2),
+        driver,
+        Frame {
+            node: hall,
+            slot: Some(slot),
+        },
+        0,
+    )
+    .unwrap();
+    assert_eq!(c.body(id(2)).unwrap().pose.frame.slot, Some(slot));
+    let before = *c.body(id(2)).unwrap();
+    assert_eq!(
+        landing_blockers(&im.tree, &c, ground, &ring, band).unwrap(),
+        vec![id(2)],
+        "a slotted body has the existing conservative admitted-length contact reach"
+    );
+    assert_eq!(*c.body(id(2)).unwrap(), before);
 }
