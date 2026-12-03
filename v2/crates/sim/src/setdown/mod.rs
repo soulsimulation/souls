@@ -286,14 +286,14 @@ fn outlines_of(w: &World, h: Handle) -> R<Option<Outlines>> {
 }
 
 /// Bounds relative to the thing's origin at the turn it will actually have. These replace the two-dimensional
-/// kind outline only when the chosen pose selects stored held geometry. Other destinations retain the legacy
-/// authored outline and origin, including tilted field-12-only things.
+/// kind outline at a tilted destination, using its selected physical boxes. Level destinations retain the
+/// legacy authored outline and origin.
 fn placed_bounds(tree: &Tree, thing: Id, turn: Quat) -> R<Option<Foot>> {
     let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
         return Ok(None);
     };
     solid::validate(n.fields()).map_err(err)?;
-    if !solid::uses_held(n.fields(), turn).map_err(err)? {
+    if !solid::tilted(turn).map_err(err)? {
         return Ok(None);
     }
     let boxes = solid::now(n.fields(), Vec3::ZERO, turn).map_err(err)?;

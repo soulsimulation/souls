@@ -2052,9 +2052,10 @@ fn sibling_headroom_reparent_cannot_cross_into_a_new_container() {
 }
 
 // Main observations are preserved at a7033dcfe. The approved projection changes the three box observations
-// and the ordinary tilted shape gap; Front/Behind, set-down and joined-support retain their old pins.
+// and the ordinary tilted shape gap and ground placement. Other observations remain historical pins,
+// not acceptance of Front/Behind, supporting faces, obstacle feet or joined support.
 #[test]
-fn approved_projection_changes_boxes_and_the_tilted_shape_gap() {
+fn approved_projection_updates_boxes_shape_gap_and_ground_placement() {
     use replica::kinds::place::Word;
     use replica::select::{Answer, Spot};
     use sim::setdown::What;
@@ -2361,7 +2362,7 @@ fn approved_projection_changes_boxes_and_the_tilted_shape_gap() {
         ("outline-gap", "Ok(800000)"),
         (
             "ground",
-            "Ok((Vec3 { x: 0, y: 0, z: 100000 }, [759250125, 0, 0, 759250125], 1, 0))",
+            "Ok((Vec3 { x: -86603, y: 100000, z: -50000 }, [759250125, 0, 0, 759250125], 1, 4))",
         ),
         (
             "top",
