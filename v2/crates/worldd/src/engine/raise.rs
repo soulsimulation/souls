@@ -1607,7 +1607,7 @@ pub(super) mod contact_tests {
             &replica::views::Redactions::default(),
         )
         .unwrap();
-        let bytes = replica::encode::encode(&Value::Map(BTreeMap::from([
+        let bytes = replica::encode::encode(&Value::Map(std::collections::BTreeMap::from([
             (1, Value::Bytes(e.header.hash().to_bytes())),
             (
                 2,
