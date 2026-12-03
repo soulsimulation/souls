@@ -66,8 +66,8 @@ export const CAST = [
   listener(120, 250, [-8, 3], 'both talks'),
   // late: after the first talk began
   listener(130, 255, [8, 3], 'the second talk'),
-  listener(140, 255, [-8, -8], 'the second talk'),
-  listener(150, 255, [8, -8], 'the second talk'),
+  listener(140, 255, [-9, 5.5], 'the second talk'),
+  listener(150, 255, [9, 6], 'the second talk'),
 ];
 /** The seat `--disconnect` stops (Ivo: seated from about 85 s, stays for both talks). */
 export const DISCONNECTS = 8;

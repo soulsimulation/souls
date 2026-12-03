@@ -170,7 +170,7 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
         rec.ondataavailable = (e) => { if (e.data.size) sends.push(e.data.arrayBuffer().then((b) => { let s = ''; const u = new Uint8Array(b); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return window.__lvChunk(btoa(s)); })); };
         const dts = []; let last = 0, on = true;
         const tick = (t) => { if (last) dts.push(t - last); last = t; copyFrame(); if (on) requestAnimationFrame(tick); };
-        rec.start(250); requestAnimationFrame(tick); // a quarter second a chunk: each is sent as text, and a whole second's held a frame up window.__soulsShot?.play();
+        rec.start(250); requestAnimationFrame(tick); window.__soulsShot?.play(); // a quarter second a chunk: each is sent as text, and a whole second's held frames up
         const t0 = performance.now();
         await new Promise((r) => { setTimeout(r, seconds * 1000); window.__lvStop = r; });
         seconds = Math.min(seconds, (performance.now() - t0) / 1000);

@@ -49,7 +49,7 @@ export const stepOf = (a) => { const m = String(a?.detail ?? '').match(/`([^`]+)
 /** Puts on `body` where it fits: a larger body is refused where Souls crowd (the world's entry), so the seat first walks
  *  to its own open ground (`away`, apart from every other seat's) and waits for the walk's end (its `--wait` returns
  *  early when its owner's message comes), then wears it and reads the world's answer. A body still in use (the walk's
- *  last step) is tried again, five times at most. → the receipt's last answer ('receipt', 'refused', or null) */
+ *  last step) is tried again, and one with no ground where it stands walks on first: five times at most. → the receipt's last answer ('receipt', 'refused', or null) */
 export async function wear({ cli, body, away, record, now = Date.now, nap = sleep }) {
   // `look:<preset>`: a humanoid look (`look set`), which changes no size, so it is put on where the Soul stands
   const look = /^look:(.+)$/.exec(body);
@@ -62,17 +62,21 @@ export async function wear({ cli, body, away, record, now = Date.now, nap = slee
     }
     return null;
   };
-  const w = await cli('walk', away.join(','), '--wait');
-  record({ command: 'walk', phase: w.phase ?? null }, w);
-  if (w?.stillRunning && w.sequence != null) await answered(w.sequence, true, 45);
+  const walk = async () => {
+    const w = await cli('walk', away.join(','), '--wait');
+    record({ command: 'walk', phase: w.phase ?? null }, w);
+    if (w?.stillRunning && w.sequence != null) await answered(w.sequence, true, 45);
+  };
+  await walk();
   for (let k = 0; k < 5; k++) {
     const a = await cli('wear', body);
     record({ command: `wear ${body}` }, a);
     if (a?.ok !== true || a.sequence == null) return null;
     const end = await answered(a.sequence);
     record({ command: `wear ${body}: ${end?.answer ?? 'no answer'}` }, end?.answer === 'refused' ? { ok: false, code: end.reason ?? null } : {});
-    if (end?.answer !== 'refused' || end.reason !== 'body-change-in-use') return end?.answer ?? null;
-    await nap(3000);
+    if (end?.answer !== 'refused' || !['body-change-in-use', 'size-would-not-fit'].includes(end.reason)) return end?.answer ?? null;
+    // still in use: its last step; no ground for it here: a walk that ran out of time short of its open ground goes on
+    if (end.reason === 'size-would-not-fit') await walk(); else await nap(3000);
   }
   return 'refused';
 }
