@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative } from 'node:path';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
@@ -14,7 +14,7 @@ import {
   conferenceFacts, conferenceGoal, conferenceRecorder, conferenceSeat, conferenceTemplate, judgeConference, movesOf, partReader,
   otherRefusals, readingOf, refusalsOf, rowOf, sourceWords, tapPlays, tapPosts, STAY_US,
 } from './strangers-conference.mjs';
-import { encode } from '../../../../apps/web/node_modules/cborg/cborg.js';
+import { decode, encode } from '../../../../apps/web/node_modules/cborg/cborg.js';
 
 const read = (path) => JSON.parse(readFileSync(join(REPO_ROOT, path), 'utf8'));
 const GOAL = conferenceGoal();
@@ -575,6 +575,76 @@ const move = (name, fields, node) => entry(0, { node, cause: { by: 'world' }, ac
 const placed = (at, x, y = 0, more = {}) => ({ node: BODY[0], at, frame: 'g/', place: [x * 1000, y * 1000, 0], vel: [0, 0, 0], ...more });
 const movesIn = (...parts) => movesOf({ souls: [SOULS[0]], rows: parts.map((entries, k) => part(k + 1, reading(), entries)) });
 
+// #5720: real parts, copied from the public stream of a fake-mind conference run on the test farm, kept as text
+// (strangers-conference-parts.json says what they are). The first few follow each other; the rest are the run's first
+// parts with a link, an unlink, a set, a pose and an event.
+const realParts = () => Object.entries(read('tools/playtest/arena/new-engine/strangers-conference-parts.json').parts)
+  .map(([n, b]) => ({ n: Number(n), bytes: Buffer.from(b, 'base64') })).sort((a, b) => a.n - b.n);
+/** `bytes` as `stream/lz.rs` packs them, in one run of literals. */
+const lz = (bytes) => { const varint = (n) => (n < 128 ? [n] : [(n & 127) | 128, ...varint(Math.floor(n / 128))]); return Uint8Array.from([...varint(bytes.length), ...varint(bytes.length), ...bytes, 0]); };
+
+test('real parts of a real world are read by the judge whole: every entry, and no break', async () => {
+  const entriesOf = await partReader(), parts = realParts(), v = view({ links: { [BODY[0]]: [OWN] } });
+  assert.ok(parts.length >= 4);
+  const kinds = new Set();
+  for (const { n, bytes } of parts) {
+    const rows = entriesOf(bytes), told = decode(bytes, { useMaps: true }).get(5);
+    assert.equal(rows.length, Number(told), `part ${n}: the entries it says it holds`);
+    for (const r of rows) for (const k of ['links', 'unlinks', 'sets', 'poses', 'events']) if (r[k].length) kinds.add(k);
+  }
+  assert.deepEqual([...kinds].sort(), ['events', 'links', 'poses', 'sets', 'unlinks']);
+  // played in order, as the stream's worker plays them: the ones that follow each other in one record, each other alone
+  const record = (list) => {
+    const rec = conferenceRecorder({ name: 'conference', goal: GOAL, souls: [SOULS[0]], view: v, entriesOf });
+    rec.begin();
+    for (const { n, bytes } of list) { rec.played(bytes); rec.message({ t: 'part', p: { number: n, from: n, to: n } }); }
+    return rec.record.rows;
+  };
+  const run = parts.filter(({ n }, i) => n === parts[0].n + i);
+  const rows = [record(run), ...parts.slice(run.length).map((p) => record([p]))].flat();
+  assert.deepEqual(rows.filter((r) => r.t === 'break'), []);
+  assert.equal(rows.filter((r) => r.t === 'part').length, parts.length);
+});
+
+test('a part whose context travels packed (a format-2 generation) gives the same entries as one whose context is plain', async () => {
+  const entriesOf = await partReader();
+  for (const { n, bytes } of realParts()) {
+    const m = decode(bytes, { useMaps: true });
+    assert.ok(m.get(10) instanceof Uint8Array, `part ${n} has a plain context`);
+    const packed = encode(new Map([...m].map(([k, x]) => [k, k === 10 ? encode(new Map([[1, 2], [2, lz(x)]])) : x])));
+    assert.deepEqual(entriesOf(packed), entriesOf(bytes), `part ${n}`);
+  }
+});
+
+// #5720: on the test farm a lane's folder is a link. The stream worker's `replica` resolves by the hook to the package's
+// path as given; imported by its file URL, the same file is realpathed into a second copy, and a wrap of that copy's
+// player saw no part (every part a break) and no link. Run in its own process: the hook is one per process.
+test('behind a linked folder, both wraps are on the stream worker\'s own player: its parts are read and its links kept', () => {
+  const at = join(REPO_ROOT, '.local', 'strangers-conference-link');
+  mkdirSync(at, { recursive: true });
+  const dir = mkdtempSync(join(at, 'pkg-'));
+  mkdirSync(join(dir, 'real'));
+  writeFileSync(join(dir, 'real', 'replica.js'), 'export class StreamPlayer { play() { return "{}"; } playDeferred() { return "{}"; } query() { return new Uint8Array([0x80]); } snapshot() { return new Uint8Array([0x80]); } }\nexport const OWN = { ...Object.getOwnPropertyDescriptors(StreamPlayer.prototype) };\n');
+  symlinkSync('real', join(dir, 'link'));
+  const bytes = Buffer.from(file(0, [log(5, 2, [[8, [said('souls:effect')]]])])).toString('hex');
+  const child = `
+    const [link, hex] = process.argv.slice(1);
+    const { hookOnce, tapLinks } = await import(${JSON.stringify(join(REPO_ROOT, 'tools/playtest/observer/new-engine/stream.mjs'))});
+    const { conferenceWatch } = await import(${JSON.stringify(join(REPO_ROOT, 'tools/playtest/arena/new-engine/strangers-conference.mjs'))});
+    hookOnce(link);
+    globalThis.self = { postMessage() {} };
+    const watch = await conferenceWatch({ nodes: new Map(), links: () => [], until: async () => true }, { pkg: link });
+    await tapLinks(link);
+    await watch.begin([]);
+    const { StreamPlayer, OWN } = await import('replica');
+    new StreamPlayer().play(Uint8Array.from(Buffer.from(hex, 'hex')));
+    self.postMessage({ t: 'part', p: { number: 0, from: 0, to: 9 } });
+    const rows = watch.look(false).record.rows;
+    console.log(JSON.stringify({ rows: rows.map((r) => (r.t === 'break' ? r.why : r.t + ':' + r.entries.length)), links: StreamPlayer.prototype.query !== OWN.query.value }));`;
+  const out = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', child, join(dir, 'link'), bytes], { cwd: REPO_ROOT, encoding: 'utf8' }));
+  assert.deepEqual(out, { rows: ['part:1'], links: true });
+});
+
 test('a move by the world is read by its known answer, and a step-aside only where its field 3 is the body it is on', () => {
   // #5620's rule: field 1 is the walker it was done for (Soul 1), field 3 the body moved (Soul 0)
   const aside = { 1: BODY[1], 2: id(40), 3: BODY[0], 4: [1, 2, 3], 5: [4, 5, 6] };
@@ -605,6 +675,16 @@ test('a move with no event is reported: a drop of 100 mm in one tick even in its
   assert.deepEqual(walk().counts, { named: 0, unnamed: 1, jumps: 0 });
   assert.deepEqual(walk(act('souls:form-started', 0, SOULS[1])).counts, { named: 0, unnamed: 1, jumps: 0 });
   assert.equal(movesIn([at(placed(0, 0), placed(SEC, 5))]).counts.unnamed, 0, 'under 10 mm');
+  // #5709, the full hall's 239: sitting puts its place on the seat (465 mm up), and a walk that starts, stops or turns
+  // between two records is not a jump; along the ground beyond its speeds, or up into a standing slot, still is
+  const own = (...poses) => movesIn([act('souls:form-started', 0), at(...poses)]).counts.jumps;
+  assert.equal(own(placed(0, 0), placed(SEC, 0, 465, { frame: 'b/2', sit: true })), 0, 'sat down');
+  assert.equal(own(placed(0, 0, 465, { frame: 'b/2', sit: true }), placed(SEC, 0)), 0, 'stood up');
+  assert.equal(own(placed(0, 0), placed(SEC, 0, 465, { frame: 'l/1' })), 1, 'up into a standing slot');
+  assert.equal(own(placed(0, 0), placed(4 * SEC, 70, 0, { vel: [1.4 * SEC, 0, 0] })), 0, 'a walk that started between two records');
+  assert.equal(own(placed(0, 0, 0, { vel: [1.4 * SEC, 0, 0] }), placed(SEC / 5, 100, 0, { vel: [-1.4 * SEC, 0, 0] })), 0, 'a turn');
+  assert.equal(own(placed(0, 0), placed(SEC / 10, 3000)), 1, 'three metres in a tenth of a second at rest');
+  assert.equal(own(placed(0, 0, 0, { vel: [1.4 * SEC, 0, 0] }), placed(SEC, 2000, 0, { vel: [1.4 * SEC, 0, 0] })), 1, 'farther than its speed');
   assert.equal(movesIn([at({ ...placed(0, 0), place: null })]).shown, false);
 });
 

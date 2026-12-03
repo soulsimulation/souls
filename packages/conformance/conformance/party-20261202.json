@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-02 #5382 a party Souls join once. A new Engine v2 entry, eden:party (content/kinds/celebration/party.json): a party table with a cake at one end, two presents and three balloons. Its roles are the shared meal's and the hall lecture's shape, so the client's join and leave (#5676) take it unchanged: host (required, one, at the slot at_the_cake in the thing itself, at floor height) and guest (optional, up to twelve, sitting on free seats within 6 m). Each role has one form that links the Soul (host_the_party: walk to the slot; join_the_party: walk to the nearest free seat and sit) and one only its holder may send that unlinks it (stop_hosting; leave_the_party: rise). No existing entry changes: every other kind keeps its bytes and its reference (an entry's reference is the hash of its bytes). The world serves one more activity kind from its roles (serve::activity_kinds), eden:party; no other kind's pin changes. No engine change. No findings: no budgets, samples or gap checks were relaxed.",
+  "findings": []
+}

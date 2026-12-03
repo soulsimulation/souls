@@ -1068,6 +1068,7 @@ function writeCarryRun(out, meta, budget, current, nodeVersion = 'v22.23.0') {
 function carryFixture(t) {
   const repo = gateRepo(t), prefix = 'tools/test-harness/bundle-budget/';
   for (const name of ['budget.mjs', 'bundle-gate.test.mjs']) repo.commit(prefix + name, readFileSync(new URL('./bundle-budget/' + name, import.meta.url), 'utf8'));
+  repo.commit('tools/lib/is-main.mjs', readFileSync(new URL('../lib/is-main.mjs', import.meta.url), 'utf8'));   // budget.mjs imports it
   const before = carryOldBudget(), source = repo.commit(prefix + 'baseline.json', JSON.stringify(before));
   const originalGate = join(repo.dir, '.lane/original-gate'), originalOut = join(originalGate, 'candidate');
   const meta = { schemaVersion: 1, sourceSha: source, harnessRef: source,

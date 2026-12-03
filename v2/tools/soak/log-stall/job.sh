@@ -19,6 +19,20 @@ fi
 [ -n "$F" ] || { echo "no Eden facts file"; exit 3; }
 cp "$F" "$J/facts.json" || exit 3
 sha256sum "$J/facts.json" "$J/bin/"*
+# BEFORE names a commit to run first the same way, for a before and after at the same load in one job (#5707): its
+# tree, from `git archive`, is built in this job's folder (`$J-before/src`) and run in `$J-before`.
+if [ -n "${BEFORE:-}" ]; then
+  K=$J-before
+  mkdir -p "$K/src" "$K/bin"
+  git -C "$(git rev-parse --show-toplevel)" archive "$BEFORE" | tar -x -C "$K/src" || exit 1
+  (cd "$K/src/v2" && cargo build --locked --release -p worldd -p gatewayd -p driver --features worldd/log-stall) || exit 1
+  cp "$CARGO_TARGET_DIR/release/worldd" "$CARGO_TARGET_DIR/release/gatewayd" "$CARGO_TARGET_DIR/release/driver" "$K/bin/"
+  cp "$J/facts.json" "$K/facts.json" || exit 3
+  echo "before $BEFORE"; sha256sum "$K/bin/"*
+  node tools/soak/log-stall/run.mjs "$K" "$K/bin" "$K/facts.json"
+  echo "before run exit $?"
+  node tools/soak/log-stall/read.mjs "$K"
+fi
 node tools/soak/log-stall/run.mjs "$J" "$J/bin" "$J/facts.json"
 echo "run exit $?"
 node tools/soak/log-stall/read.mjs "$J"

@@ -39,6 +39,7 @@ import { REPO_ROOT } from '../../../lib/paths.mjs';
 import { exportFacts } from './world.mjs';
 import { REPLICA_PKG } from './seat.mjs';
 import { commandIn } from './strangers-policy.mjs';
+import { hookOnce } from '../../observer/new-engine/stream.mjs';
 
 /** How long the same speaker and two listeners must stay, µs of world time. Set before any run. */
 export const STAY_US = 30_000_000;
@@ -272,8 +273,10 @@ export function conferenceRecorder({ name, goal, souls, view, entriesOf }) {
   const reading = () => readingOf(view, goal, souls);
   const cut = (why) => { if (on) record.rows.push({ t: 'break', why }); };
   const placed = (p) => {
-    const w = worldOf(view.nodes, goal.points, p.parent.replace(/-(\d+)$/, '.$1'), p.slot, p.pos, p.vel ?? null);
-    return { node: p.node, at: p.at, frame: `${p.parent}/${p.slot ?? ''}`, place: w?.place ?? null, vel: w?.vel ?? null };
+    const parent = p.parent.replace(/-(\d+)$/, '.$1'), w = worldOf(view.nodes, goal.points, parent, p.slot, p.pos, p.vel ?? null);
+    // #5709: a sitting slot's place is its seat, not the floor its sitter's feet are on
+    const sit = p.slot != null && !!goal.sits[plain(view.nodes.get(parent)?.kind)]?.includes(p.slot);
+    return { node: p.node, at: p.at, frame: `${p.parent}/${p.slot ?? ''}`, place: w?.place ?? null, vel: w?.vel ?? null, ...(sit ? { sit } : {}) };
   };
   const message = (m) => {
     if (m.t === 'pointer') {
@@ -317,7 +320,10 @@ export async function conferenceWatch(viewer, { pkg = REPLICA_PKG } = {}) {
   const goal = conferenceGoal(), souls = [];
   const links = (id) => viewer.links(id);
   const recorder = conferenceRecorder({ name: 'conference', goal, souls, view: { nodes: viewer.nodes, links }, entriesOf: await partReader() });
-  const { StreamPlayer } = await import(pathToFileURL(join(pkg, 'replica.js')).href);
+  // the stream worker's own copy of the package, as `replica` resolves for it (stream.mjs `hookOnce`): imported by
+  // its file URL, a package behind a link is a second copy the worker never plays on (#5720)
+  hookOnce(pkg);
+  const { StreamPlayer } = await import('replica');
   tapPlays(StreamPlayer.prototype, recorder.played);
   tapPosts(globalThis.self, recorder.message);
   return {
@@ -482,8 +488,11 @@ function judgeFree(record, stale) {
 /**
  * The moves of the Souls' bodies that were not their own walk or act, from the log: `named`, each the world says it
  * made (a step-aside is read only when its field 3 is the body its entry is on); `unnamed`, each with no such event: a
- * jump of JUMP_MM or more from where the body's last record put it (its place and speed), in its own act or not, or any
- * move of MOVED_MM with no act of its own open. `shown`: whether all of it could be read. It says what was recorded
+ * jump, in its own act or not, or any move of MOVED_MM with no act of its own open. A jump (#5709) is a move along the
+ * ground JUMP_MM farther than the faster of its two recorded speeds carries it in the time between the records (a walk
+ * that starts, stops or turns between two records is not one), or JUMP_MM up or down, except into or out of a sitting
+ * slot, whose place is its seat (`sit`, the recorder's). `jumpMm` is still the offset from where the last record's place
+ * and speed put it. `shown`: whether all of it could be read. It says what was recorded
  * and never why, and it does not say that anything is safe.
  */
 export function movesOf(record) {
@@ -528,12 +537,14 @@ export function movesOf(record) {
       const off = (from) => p.place.map((x, i) => Math.round((x - from[i]) / 1000)), far = (d) => Math.hypot(...d);
       const moved = off(was.place), jump = off(was.place.map((x, i) => x + (was.vel[i] * (p.at - was.at)) / 1e6));
       const own = (acts.get(p.node) ?? -Infinity) >= p.at, named = saidAt.has(p.node) && saidAt.get(p.node) >= was.at - ACT_SLACK_US;
-      if (far(jump) >= JUMP_MM || (!own && !named && far(moved) >= MOVED_MM)) {
-        out.unnamed.push({ soul: bodies.get(p.node), at: p.at, movedMm: moved, jumpMm: jump, ownAct: own, worldEventNear: named, frameChanged: p.frame !== was.frame, reason: 'not known' });
+      const flat = (v) => Math.hypot(v[0], v[2]), speed = Math.max(flat(was.vel), flat(p.vel ?? was.vel)) / 1000;
+      const jumped = flat(moved) >= speed * ((p.at - was.at) / 1e6) + JUMP_MM || (!(p.sit || was.sit) && Math.abs(moved[1]) >= JUMP_MM);
+      if (jumped || (!own && !named && far(moved) >= MOVED_MM)) {
+        out.unnamed.push({ soul: bodies.get(p.node), at: p.at, movedMm: moved, jumpMm: jump, jump: jumped, ownAct: own, worldEventNear: named, frameChanged: p.frame !== was.frame, reason: 'not known' });
       }
     }
   }
-  out.counts = { named: out.named.length, unnamed: out.unnamed.length, jumps: out.unnamed.filter((m) => Math.hypot(...m.jumpMm) >= JUMP_MM).length };
+  out.counts = { named: out.named.length, unnamed: out.unnamed.length, jumps: out.unnamed.filter((m) => m.jump).length };
   out.named = out.named.slice(0, MOVES_KEPT);
   out.unnamed = out.unnamed.slice(0, MOVES_KEPT);
   return out;

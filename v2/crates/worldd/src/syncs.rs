@@ -50,8 +50,8 @@ const SEAL_TIMES: usize = sync::SMALL_SEALS as usize + 1;
 
 /// What the sync thread is handed.
 pub(crate) enum ToSync {
-    /// A durable tick's parts, in order.
-    Parts(Vec<Arc<Part>>),
+    /// A durable tick's parts as stored, in order, read back on this thread, off the answers thread (#5707).
+    Parts(Vec<Vec<u8>>),
     /// A sync request (its map, the request's number included) and where its answer goes.
     Ask(BTreeMap<u64, Value>, Reply),
 }
@@ -100,7 +100,16 @@ pub(crate) fn start(
             #[allow(clippy::disallowed_methods)]
             let now = Instant::now();
             if let ToSync::Parts(parts) = &r {
-                held.extend(parts.iter().cloned());
+                for b in parts {
+                    match Part::read(b) {
+                        Ok(p) => held.push(Arc::new(p)),
+                        Err(e) => {
+                            // Counted in health.json: the copy is behind by this part from here on (#5707).
+                            measures::SYNCS.unread_part();
+                            eprintln!("worldd: the sync copy could not read a part back: {e}");
+                        }
+                    }
+                }
             }
             if !held.is_empty() && sealed_at.is_none_or(|t| now.duration_since(t) >= SEAL_EVERY) {
                 for p in held.drain(..) {

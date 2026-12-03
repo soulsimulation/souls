@@ -58,10 +58,12 @@ export function linksOf(record) {
  *  `snapshot`), read beside the worker: client id → links. One table for the process, as the replica is one. */
 const linkTable = new Map();
 let tapped = null;
-async function tapLinks(pkg) {
+export async function tapLinks(pkg) {
   if (tapped) return tapped;
   tapped = (async () => {
-    const { StreamPlayer } = await import(pathToFileURL(join(pkg, 'replica.js')).href);
+    hookOnce(pkg);
+    // the worker's own copy, by the hook (#5720): by its file URL, a package behind a link is a second copy
+    const { StreamPlayer } = await import('replica');
     const { decode } = await import(pathToFileURL(join(REPO_ROOT, 'apps/web/node_modules/cborg/cborg.js')).href);
     const keep = (r) => { if (r instanceof Map && Array.isArray(r.get(1)) && r.get(1)[0] instanceof Uint8Array) linkTable.set(`${Buffer.from(r.get(1)[0]).toString('hex')}-${Number(r.get(1)[1])}`, linksOf(r)); };
     const read = (bytes) => { try { const v = decode(bytes, { useMaps: true }); if (Array.isArray(v)) v.forEach(keep); else keep(v); } catch { /* not a record */ } };
