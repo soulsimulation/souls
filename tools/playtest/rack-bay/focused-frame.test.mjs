@@ -30,3 +30,11 @@ test('focused history fixture keeps the proved frame geometry and one join per b
   assert.equal(recipe.part.yaw, 90000);
   assert.deepEqual(recipe.part.at, [4, 0, 8.5 - 1.448 - .06 - 3.658 / 2]);
 });
+
+test('focused frame keeps the identity targeted by the real bearing links', () => {
+  const frame = entry('rack_upright_12ft'); frame.state.hold_crew.default = 1;
+  const recipe = focusedFrame({frame, bay: entry('deck_bay')});
+  const beam = entry('deck_beam');
+  assert.equal(recipe.frame.kind, beam.links.joint.from);
+  assert.deepEqual(recipe.frame, frame, 'the exact owner entry is seeded without a renamed structural identity');
+});
