@@ -154,6 +154,8 @@ export class RecordedCarry{
    const ended=!node&&!grips?.holds.length;
    return{crew,at:time,field:node?.carryField??(grips?'valid' as const:'unknown' as const),grips:ended?null:grips,members:ended?null:members};});
  }
+ /** Explicit updates after a phase onset distinguish sampled world contacts from old start-only records. */
+ sampledPhase(g:CarryGrips){return(this.grips.get(g.crew)??[]).some(r=>r.at>g.sinceUs&&r.value.load===g.load&&r.value.phase===g.phase&&r.value.sinceUs===g.sinceUs);}
  phaseHistory(crew:string,time:number){return(this.grips.get(crew)??[]).filter(r=>r.at<=time).map(r=>r.value);}
  /** The first body `is` accepts that is in an unreleased, unexpired hold at `time`: the world keeps it turned to its hold. */
  holder(time:number,is:(body:string)=>boolean):string|null{for(const h of this.grips.values()){const g=at(h,time);if(!g||g.phase==='souls:released'||g.untilUs!==undefined&&time>=g.untilUs)continue;for(const hold of g.holds)if(is(hold.body))return hold.body;}return null;}

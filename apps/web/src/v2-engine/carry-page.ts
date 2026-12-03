@@ -40,7 +40,7 @@ const LIFT_HAND=1.9,FOOT_HOLD=.4,HAND_HALF=.1;
 export function raiseRule(records:CarriedParts['recorded'],g:CarryGrips,at:number):boolean{
  if(RAISE_PHASES.has(g.phase))return true;if(!g.holds.some(h=>h.grip==='point:foot'))return false;
  const h=records.phaseHistory(g.crew,at),i=h.lastIndexOf(g),prev=i>0?h[i-1]:null;
- return!!prev&&RAISE_PHASES.has(prev.phase)&&prev.load===g.load&&JSON.stringify(prev.holds)===JSON.stringify(g.holds);}
+ return!!prev&&RAISE_PHASES.has(prev.phase)&&!records.sampledPhase(prev)&&prev.load===g.load&&JSON.stringify(prev.holds)===JSON.stringify(g.holds);}
 /** The two hand points of hold `h` (load-local µm) on a raised part `heightUm` long, posed `pose`. */
 export function raiseHands(h:CarryGrips['holds'][number],pose:NativePose,heightUm:number):[[number,number,number],[number,number,number]]{
  const H=heightUm/1e6,rise=rotate(pose.q,[0,1,0])[1],s=h.grip==='point:foot'?Math.min(FOOT_HOLD,H):rise>0?Math.min(H,LIFT_HAND/rise):H,[x,,z]=h.handsUm[0];
