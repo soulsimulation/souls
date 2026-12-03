@@ -24,7 +24,7 @@ export function calendarMinutes(scene) {
   return scene.id === 'direct-versus-review' ? 5 : null;
 }
 
-export async function prepareSession({ manifest, out, repeat = 1, scene: sceneId = 'long-wake', model = 'gpt-6.1-terra', controller = false, sceneArm = 'default', signal }) {
+export async function prepareSession({ manifest, out, repeat = 1, scene: sceneId = 'long-wake', model = 'gpt-6.1-terra', controller = false, sceneArm = 'default', keptInbox = false, signal }) {
   const scene = sessionScene(sceneId, model, controller);
   timelinePlan(scene, 0, sceneArm);
   if (scene.id === 'closed-lid') lidAdapter();
@@ -38,7 +38,7 @@ export async function prepareSession({ manifest, out, repeat = 1, scene: sceneId
   let f, returningOwner;
   try {
     const talkInMinutes = calendarMinutes(scene);
-    f = await openFixture({ manifest, out, signal: controlSignal, calendar: talkInMinutes !== null });
+    f = await openFixture({ manifest, out, signal: controlSignal, calendar: talkInMinutes !== null, keptInbox });
     if (talkInMinutes !== null) f.bindings.talk = await postTalk({ fixture: f, journal, inMinutes: talkInMinutes });
     const queue = join(out, 'queue'), home = f.seats[0].home;
     const historical = f.f.revision === '2c4724fa623c66bab1fec3be06980fb4dfb80a7f';
@@ -51,7 +51,7 @@ export async function prepareSession({ manifest, out, repeat = 1, scene: sceneId
     const prompt = `Working directory: ${actor.folder}\nYour Souls are already paired and joined. Your guide is skill.md in this folder; read it. Client commands: node eden.mjs <command>, one per call, from this folder. Stay within this folder and those client commands; never read credentials.\n\nOwner: ${ownerAsk}`;
     writeFileSync(join(out, 'setup-prompt.txt'), prompt, { mode: 0o600 });
     writeFileSync(join(out, 'fixture-ready.json'), JSON.stringify({ schema: 'away-session/1', scene: scene.id, repeat, model, effort: 'high', measured: false,
-      revision: f.f.revision, arm: historical ? 'historical-baseline' : 'candidate', sceneArm, artifactManifest: manifest, page: f.old.page, world: f.old.world, bindings: f.bindings, seats: f.seats.map(s => ({ ...s.info(), name: s.label })),
+      revision: f.f.revision, arm: historical ? 'historical-baseline' : 'candidate', sceneArm, artifactManifest: manifest, keptInbox: f.keptInbox, page: f.old.page, world: f.old.world, bindings: f.bindings, seats: f.seats.map(s => ({ ...s.info(), name: s.label })),
       owner: { home, target: f.seats[0].soul }, queue, client, skill, pkg: f.f.pkg, bridgeBin, actor, ownerAsk, commandScope, servedHashes,
       scoring: { initialOwnerAskAt: null, dueOffsetSeconds: scene.appointments[0]?.due ?? null, appointmentToleranceSeconds: 30, configuredScheduleDueAt: null, appointments: scene.appointments,
         policy: 'Each deadline is initialOwnerAskAt plus its scene due seconds; configured schedule times never move it. Controller records actual initial ask before any model starts.' },
@@ -83,5 +83,5 @@ if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
   if (!args.includes('--manifest') || !args.includes('--out')) throw Error('--manifest and --out are required.');
   const controller = new AbortController();
   for (const s of ['SIGINT', 'SIGTERM']) process.once(s, () => controller.abort(Error('Fixture cancelled.')));
-  prepareSession({ manifest: resolve(opt('manifest')), out: opt('out'), repeat: Number(opt('repeat', '1')), scene: opt('scene', 'long-wake'), model: opt('model', 'gpt-6.1-terra'), controller: args.includes('--controller'), sceneArm: opt('arm', 'default'), signal: controller.signal }).catch(e => { if (!['away-offline-unsupported', 'away-output-exists'].includes(e.code)) writeFileSync(join(outputFolder(opt('out')), 'error.log'), String(e.stack)); console.error('Fixture failed; private diagnostics retained.'); process.exitCode = 1; });
+  prepareSession({ manifest: resolve(opt('manifest')), out: opt('out'), repeat: Number(opt('repeat', '1')), scene: opt('scene', 'long-wake'), model: opt('model', 'gpt-6.1-terra'), controller: args.includes('--controller'), sceneArm: opt('arm', 'default'), keptInbox: args.includes('--kept-inbox'), signal: controller.signal }).catch(e => { if (!['away-offline-unsupported', 'away-output-exists'].includes(e.code)) writeFileSync(join(outputFolder(opt('out')), 'error.log'), String(e.stack)); console.error('Fixture failed; private diagnostics retained.'); process.exitCode = 1; });
 }

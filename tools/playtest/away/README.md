@@ -83,7 +83,8 @@ ordered intervals. Full-away totals and hourly rates require dispatcher coverage
 of the entire away span; partial evidence retains observed counts separately and
 leaves totals and rates unknown. For dropped intentions, recovery and owner review,
 keep the independent judgement and its local evidence reference. Send director
-failures to the assigned Astra judge, route defects to the file owner, and rerun
+failures to Sol for routine diagnosis; escalate difficult or consequential
+findings to Astra. Route defects to the file owner, and rerun
 after the tool or wording changes. Keep raw transcripts local; publish checked
 scores only after the publication check.
 
@@ -238,6 +239,28 @@ access. Independent review found a race between checking active turns and
 unloading the proposed scheduler job. A safe OS adapter and restoration proof
 remain open; a refusal is never a closed-lid pass. The reviewed proposal stays
 in local scratch for a later focused repair and review.
+
+## Candidate kept-inbox opt-in
+
+The shared local launcher does not pass `--inbox-dir` to its gateway. Normal
+appointment runs leave this feature disabled. A future candidate inbox fixture
+must explicitly use `session.mjs --kept-inbox`; the historical baseline refuses
+that option. Independent containment/native-exec review is required before
+the first live opt-in run. The native artifact manifest and its `bin` stay
+unchanged. The fixture makes a fresh runtime bin directory with symlinks to
+those pinned programs and a gateway wrapper that appends one private inbox
+option. Duplicate inbox options are refused. Native exec preserves arguments,
+PID, signals and exit status without a wrapper child process.
+
+The new store is `private/gateway-inbox` under that fresh run, outside public
+and served paths, with private directory permissions. The session's
+`keptInbox` records whether the feature was requested and the original native
+gateway hash plus wrapper hash. A private launch journal retains those hashes
+and the added option, without argument values. Requested configuration is not
+a replay pass. A separate fresh full-world pairing/profile registration,
+offline addressed-word capture and reconnect check must prove actual replay,
+original time/age and absence of an opt-out false positive. Existing appointment
+runs without the option cannot establish kept-inbox or offline-word behavior.
 
 Wait for `controller-result.json`, then close the film before writing `stop`.
 Timed interventions and an intact controller result are prerequisites to

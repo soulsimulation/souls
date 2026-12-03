@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { pinnedFixture } from './smoke.mjs';
+import { prepareInboxBin } from './inbox-bin.mjs';
 
 async function pair({ world, folder, label, name, owner, pkg, checkout, shared }) {
   const { pairArgs, seatEnv, lastJson, seatOf } = await shared('tools/playtest/arena/new-engine/seat.mjs');
@@ -33,8 +34,9 @@ async function pair({ world, folder, label, name, owner, pkg, checkout, shared }
   } finally { clearTimeout(timer); if (child.exitCode === null) child.kill('SIGKILL'); }
 }
 
-export async function openFixture({ manifest, out, signal, calendar = false }) {
+export async function openFixture({ manifest, out, signal, calendar = false, keptInbox = false }) {
   const f = pinnedFixture(manifest), shared = p => import(pathToFileURL(join(f.checkout, p)).href);
+  const runtime = prepareInboxBin({ fixture: f, out, enabled: keptInbox });
   const [{ startOldPage, genesisFor }, { streamViewer, closeViewers }] = await Promise.all([shared('tools/playtest/arena/new-engine/old-page.mjs'), shared('tools/playtest/observer/new-engine/stream.mjs')]);
   const seats = []; let old, viewer;
   const close = async () => { for (const home of new Set(seats.map(s => s.home))) { const s = seats.find(s => s.home === home); await s.cli('away', 'off'); } closeViewers(); for (const s of seats) await s.stop(); await old?.stop(); };
@@ -48,7 +50,7 @@ export async function openFixture({ manifest, out, signal, calendar = false }) {
       exportFacts(genesis.template, facts, null, { checkout: f.checkout, signal });
       writeFileSync(facts, JSON.stringify(placeBoard(JSON.parse(readFileSync(facts)), { name: 'away notice board', at: [0, -3] })));
     }
-    old = await startOldPage({ checkout: f.checkout, bin: f.bin, pkg: f.pkg, marsWeb: f.marsWeb, template: f.template, add, facts, dir: join(out, 'page'), pinnedArtifacts: true, timeoutMs: 240_000, signal });
+    old = await startOldPage({ checkout: f.checkout, bin: runtime.bin, pkg: f.pkg, marsWeb: f.marsWeb, template: f.template, add, facts, dir: join(out, 'page'), pinnedArtifacts: true, timeoutMs: 240_000, signal });
     viewer = await streamViewer({ world: old.world, pkg: f.pkg });
     const names = ['Alder', 'Birch', 'Cedar', 'Dogwood', 'Elm', 'Fern', 'Grove', 'Hazel'];
     for (let i = 0; i < names.length; i++) {
@@ -60,6 +62,6 @@ export async function openFixture({ manifest, out, signal, calendar = false }) {
     const table = (await seats[0].cli('find', 'dinner-table')).found?.find(x => !x.kind?.startsWith('souls:body'));
     const hall = (await seats[0].cli('find', 'lab-presentation-hall')).found?.find(x => !x.kind?.startsWith('souls:body'));
     if (!table?.id || !hall?.id || !viewer.node(table.id) || !viewer.node(hall.id)) throw Error('Public dinner/hall binding unavailable.');
-    return { f, old, viewer, seats, shared, bindings: { dinner: table.id, hall: hall.id }, close };
+    return { f, old, viewer, seats, shared, keptInbox: runtime.keptInbox, bindings: { dinner: table.id, hall: hall.id }, close };
   } catch (e) { await close(); throw e; }
 }
