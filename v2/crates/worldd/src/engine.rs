@@ -1643,7 +1643,7 @@ impl Engine {
         for child in children {
             let mut leave = a.clone();
             leave.target = Some(child);
-            self.act_on(&current, c, slots, town, &leave, now)?;
+            self.act_on(&current, c, slots, town, (&leave, a), now)?;
             current = self.member_tree(live)?;
             // Existing deferred leave semantics keep the parent until its child really releases this body.
             if self
@@ -1667,7 +1667,7 @@ impl Engine {
                 return Ok(());
             }
         }
-        let r = self.act_on(&current, c, slots, town, a, now);
+        let r = self.act_on(&current, c, slots, town, (a, a), now);
         if let Some((crew, from, to)) = self.unmarked.take()
             && r.is_err()
         {
@@ -1711,7 +1711,7 @@ impl Engine {
         c: &mut Controller,
         slots: &mut Slots,
         town: &sim::walk::town::Town,
-        a: &Act,
+        (a, original): (&Act, &Act),
         now: Micros,
     ) -> R<()> {
         // A way this act asked for, come back (a lift run again, [`Engine::way_back`]): taken here, so however the act
@@ -1991,12 +1991,14 @@ impl Engine {
                 if (self.carry_refused.contains_key(&activity) && !another_holder)
                     || self.carry_invalid.contains(&activity)
                 {
-                    self.hold(activity, a);
+                    self.keep_parked_leave(&mut tree, activity, original, now)?;
                     return Ok(());
                 }
-                if (self.carry_landings.contains_key(&activity) && !another_holder)
-                    || self.carry_commits.contains_key(&activity)
-                {
+                if self.carry_landings.contains_key(&activity) && !another_holder {
+                    self.keep_parked_leave(&mut tree, activity, original, now)?;
+                    return Ok(());
+                }
+                if self.carry_commits.contains_key(&activity) {
                     self.hold(activity, a);
                     return Ok(());
                 }
@@ -2008,13 +2010,8 @@ impl Engine {
                     return Err(refusal("crew.setting-in", show(activity)));
                 }
                 // #5067: the last member's leave waits while its carry's load is on its way down: the node holds it.
-                if self.carries.get(&activity).is_some_and(Carry::lowering)
-                    && self
-                        .activities
-                        .members(activity)
-                        .is_some_and(|m| m.len() == 1 && m[0].body == a.body)
-                {
-                    self.hold(activity, a);
+                if self.carries.get(&activity).is_some_and(Carry::lowering) && !another_holder {
+                    self.keep_parked_leave(&mut tree, activity, original, now)?;
                     return Ok(());
                 }
                 // 0.135 C3: a carrier's leave breaks the carry off; its load is set down where it is (a lift's track
@@ -2071,6 +2068,7 @@ impl Engine {
                     }
                     return Err(r);
                 }
+                self.clear_parked_leave(&mut tree, activity, a, now)?;
                 // A carry ends with its activity: what it carried stays where the last sample put it.
                 if self.activities.members(activity).is_none() {
                     self.carries.remove(&activity);
@@ -3103,6 +3101,7 @@ impl Engine {
     ) {
         let versions = &town.versions;
         self.landed.clear();
+        self.resume_parked_leaves(live, now);
         if !self.steered.is_empty() {
             let home = crate::carrier::settle(live, slots, &mut self.steered, now);
             self.out.extend(home);

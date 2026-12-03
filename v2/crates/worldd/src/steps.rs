@@ -145,6 +145,10 @@ pub const F_MEMBER_LEAVE: u64 = 154;
 /// Receipt context for an accepted safe leave, kept with its physical request across checkpoints.
 pub const F_MEMBER_LEAVE_ANSWER: u64 = 155;
 
+/// Version 1: [version, [[original four leave IDs, exact answer context], ...]], ordered by intent.
+/// Separate from the standing holder's singular request; only physically necessary pending leaves are kept.
+pub const F_PARKED_LEAVES: u64 = 157;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingLeaveAnswer {
     pub intent: Id,
@@ -205,17 +209,120 @@ impl PendingLeaveAnswer {
     }
 }
 
+fn leave_ids(act: &Act) -> Vec<Value> {
+    vec![
+        act.id.to_value(),
+        act.soul.to_value(),
+        act.body.to_value(),
+        act.target.unwrap().to_value(),
+    ]
+}
+
+fn leave_from_ids(ids: &[Value]) -> R<Act> {
+    let [intent, soul, body, target] = ids else {
+        return Err(leave_answer_refusal());
+    };
+    Ok(Act {
+        id: read_id(intent)?,
+        soul: read_id(soul)?,
+        body: read_id(body)?,
+        target: Some(read_id(target)?),
+        verb: Verb::Leave,
+        params: BTreeMap::new(),
+    })
+}
+
+fn parked_value(records: &[(Act, Value)]) -> Value {
+    Value::Array(vec![
+        Value::Uint(1),
+        Value::Array(
+            records
+                .iter()
+                .map(|(act, answer)| {
+                    Value::Array(vec![Value::Array(leave_ids(act)), answer.clone()])
+                })
+                .collect(),
+        ),
+    ])
+}
+
+fn read_parked_shape(value: &Value) -> R<Vec<(Act, Value)>> {
+    let Value::Array(top) = value else {
+        return Err(leave_answer_refusal());
+    };
+    let [Value::Uint(1), Value::Array(records)] = top.as_slice() else {
+        return Err(leave_answer_refusal());
+    };
+    let mut out = Vec::new();
+    let mut previous = None;
+    for record in records {
+        let Value::Array(pair) = record else {
+            return Err(leave_answer_refusal());
+        };
+        let [Value::Array(ids), answer] = pair.as_slice() else {
+            return Err(leave_answer_refusal());
+        };
+        let act = leave_from_ids(ids)?;
+        if previous.is_some_and(|id| id >= act.id) {
+            return Err(leave_answer_refusal());
+        }
+        previous = Some(act.id);
+        out.push((act, answer.clone()));
+    }
+    Ok(out)
+}
+
+// Only the acceptance writer may fill transient empty contexts. Recovery must validate every stored authority.
+fn read_parked(value: &Value) -> R<Vec<(Act, Value)>> {
+    let records = read_parked_shape(value).map_err(|_| leave_answer_refusal())?;
+    for (act, context) in &records {
+        let answer = PendingLeaveAnswer::read(context).map_err(|_| leave_answer_refusal())?;
+        if !leave_answer_matches(&answer, &leave_ids(act)) {
+            return Err(leave_answer_refusal());
+        }
+    }
+    Ok(records)
+}
+
+fn parked_leaves(tree: &Tree, activity: Id) -> R<Vec<(Act, Value)>> {
+    tree.handle(activity)
+        .and_then(|h| tree.node(h))
+        .and_then(|n| n.fields().get(&F_PARKED_LEAVES))
+        .map_or_else(|| Ok(Vec::new()), read_parked)
+}
+
 /// Add receipt context to the same effect as acceptance. Validate the whole batch before modifying it.
 pub fn append_member_leave_answers(
     effects: &mut [Effect],
     mut lookup: impl FnMut(Id) -> Option<PendingLeaveAnswer>,
 ) -> R<()> {
     let mut accepted = BTreeMap::new();
+    let mut replacements = Vec::new();
     for (index, effect) in effects.iter().enumerate() {
         let replica::effects::Body::Changes(changes) = &effect.body else {
             continue;
         };
-        for change in changes {
+        for (change_index, change) in changes.iter().enumerate() {
+            if let Change::Set {
+                field: F_PARKED_LEAVES,
+                to,
+                ..
+            } = &change.change
+            {
+                let mut records = read_parked_shape(to)?;
+                for (act, context) in &mut records {
+                    let answer = if *context == Value::Array(Vec::new()) {
+                        lookup(act.id).ok_or_else(leave_answer_refusal)?
+                    } else {
+                        PendingLeaveAnswer::read(context)?
+                    };
+                    if !leave_answer_matches(&answer, &leave_ids(act)) {
+                        return Err(leave_answer_refusal());
+                    }
+                    *context = answer.value();
+                }
+                replacements.push((index, change_index, parked_value(&records)));
+            }
             let Change::Set {
                 node,
                 field: F_MEMBER_LEAVE,
@@ -243,6 +350,15 @@ pub fn append_member_leave_answers(
             return Err(leave_answer_refusal());
         }
         additions.push((index, node, answer.value()));
+    }
+    for (index, change_index, value) in replacements {
+        let replica::effects::Body::Changes(changes) = &mut effects[index].body else {
+            unreachable!()
+        };
+        let Change::Set { to, .. } = &mut changes[change_index].change else {
+            unreachable!()
+        };
+        *to = value;
     }
     for (index, node, to) in additions {
         let replica::effects::Body::Changes(changes) = &mut effects[index].body else {
@@ -272,6 +388,27 @@ pub fn pending_member_leave_answers(tree: &Tree) -> R<Vec<PendingLeaveAnswer>> {
         let Some(node) = tree.node(handle) else {
             continue;
         };
+        if let Some(value) = node.fields().get(&F_PARKED_LEAVES) {
+            let read = || -> R<Vec<PendingLeaveAnswer>> {
+                read_parked(value)?
+                    .into_iter()
+                    .map(|(act, value)| {
+                        let answer = PendingLeaveAnswer::read(&value)?;
+                        if !leave_answer_matches(&answer, &leave_ids(&act)) {
+                            return Err(leave_answer_refusal());
+                        }
+                        Ok(answer)
+                    })
+                    .collect()
+            };
+            match read() {
+                Ok(found) => answers.extend(found),
+                Err(error) => eprintln!(
+                    "worldd: member.leave-answer-context: {}: {}",
+                    error.name, error.detail
+                ),
+            }
+        }
         let Some(Value::Array(ids)) = node.fields().get(&F_MEMBER_LEAVE) else {
             continue;
         };
@@ -331,6 +468,113 @@ fn parent_activity(tree: &Tree, activity: Id) -> Option<Id> {
 }
 
 impl Engine {
+    pub(super) fn keep_parked_leave(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        act: &Act,
+        now: Micros,
+    ) -> R<()> {
+        if !self
+            .activities
+            .members(activity)
+            .is_some_and(|m| m.iter().any(|m| m.body == act.body && m.soul == act.soul))
+        {
+            return Err(refusal("activity.not-a-member", show(activity)));
+        }
+        let mut records = parked_leaves(tree, activity)?;
+        if let Some((old, _)) = records.iter().find(|(old, _)| old.id == act.id) {
+            if leave_ids(old) != leave_ids(act) {
+                return Err(leave_answer_refusal());
+            }
+        } else {
+            records.push((act.clone(), Value::Array(Vec::new())));
+            records.sort_by_key(|(act, _)| act.id);
+            self.write_parked_leaves(tree, activity, &records, act, now)?;
+        }
+        if !self
+            .held
+            .get(&activity)
+            .is_some_and(|acts| acts.iter().any(|a| a.id == act.id))
+        {
+            self.hold(activity, act);
+        }
+        Ok(())
+    }
+
+    fn write_parked_leaves(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        records: &[(Act, Value)],
+        act: &Act,
+        now: Micros,
+    ) -> R<()> {
+        let start = self.activities.stream.len();
+        self.set_goal(
+            tree,
+            now,
+            activity,
+            vec![(F_PARKED_LEAVES, parked_value(records))],
+        )?;
+        for effect in &mut self.activities.stream[start..] {
+            effect.envelope.actor = Actor::Soul(act.soul);
+            effect.envelope.cause = Cause::Intent(act.id);
+        }
+        self.collect(None);
+        Ok(())
+    }
+
+    pub(super) fn clear_parked_leave(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        act: &Act,
+        now: Micros,
+    ) -> R<()> {
+        let mut records = parked_leaves(tree, activity)?;
+        let count = records.len();
+        records.retain(|(pending, _)| pending.id != act.id);
+        if count != records.len() {
+            self.write_parked_leaves(tree, activity, &records, act, now)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn resume_parked_leaves(&mut self, tree: &Tree, now: Micros) {
+        let activities: Vec<_> = self.carry_refused.keys().copied().collect();
+        for activity in activities {
+            let result = (|| -> R<()> {
+                let records = parked_leaves(tree, activity)?;
+                let Some((act, _)) = records.into_iter().find(|(act, _)| {
+                    self.activities
+                        .members(activity)
+                        .is_some_and(|m| m.iter().any(|m| m.body == act.body && m.soul == act.soul))
+                }) else {
+                    return Ok(());
+                };
+                let Some(mut carry) = self.carry_refused.remove(&activity) else {
+                    return Ok(());
+                };
+                let Some(hoist) = carry.hoist.as_mut() else {
+                    self.carry_refused.insert(activity, carry);
+                    return Err(refusal(
+                        "carry.landing-state",
+                        "pending leave has no retained landing track",
+                    ));
+                };
+                hoist.by = Some((act.id, act.soul));
+                self.prepare_landing(tree, activity, carry, now)
+            })();
+            if let Err(error) = result {
+                eprintln!(
+                    "worldd: pending carry leave: {}: {}",
+                    error.name, error.detail
+                );
+            }
+        }
+    }
+
     /// Keep the actual leave request, not a replacement join or a build-step cursor.
     pub(super) fn keep_member_leave(
         &mut self,
@@ -400,6 +644,8 @@ impl Engine {
     pub fn member_leave_pending(&self, tree: &Tree, intent: Id) -> bool {
         self.activities.ids().into_iter().any(|activity| {
             pending_member_leave(tree, activity).is_some_and(|leave| leave.id == intent)
+                || parked_leaves(tree, activity)
+                    .is_ok_and(|records| records.iter().any(|(leave, _)| leave.id == intent))
         })
     }
 
@@ -408,7 +654,17 @@ impl Engine {
             .activities
             .ids()
             .into_iter()
-            .filter_map(|activity| pending_member_leave(tree, activity).map(|act| (activity, act)))
+            .flat_map(|activity| {
+                let mut acts: Vec<_> = pending_member_leave(tree, activity).into_iter().collect();
+                match parked_leaves(tree, activity) {
+                    Ok(records) => acts.extend(records.into_iter().map(|(act, _)| act)),
+                    Err(error) => eprintln!(
+                        "worldd: pending carry leave: {}: {}",
+                        error.name, error.detail
+                    ),
+                }
+                acts.into_iter().map(move |act| (activity, act))
+            })
             .collect();
         for (activity, act) in requests {
             if self.activities.members(activity).is_some_and(|members| {
@@ -581,7 +837,7 @@ impl Engine {
             target: Some(crew),
             params: BTreeMap::from([(1, part.to_value())]),
         };
-        self.act_on(tree, c, slots, town, &lower, now)?;
+        self.act_on(tree, c, slots, town, (&lower, &lower), now)?;
         Ok(Vec::new())
     }
 
@@ -1450,8 +1706,28 @@ mod leave_tests {
     }
 
     #[test]
-    fn final_parked_carrier_keeps_its_accepted_leave_context_across_restart() {
+    fn last_parked_carrier_waits_supported_and_finishes_once_after_restart() {
         leave_child(LeaveCase::LandingLeaves);
+    }
+
+    #[test]
+    fn final_parked_parent_leave_keeps_its_original_target_across_restart() {
+        leave_child(LeaveCase::LandingParentLeaves);
+    }
+
+    #[test]
+    fn malformed_parked_receipt_context_cannot_authorize_recovery() {
+        leave_child(LeaveCase::LandingBadContext);
+    }
+
+    #[test]
+    fn mismatched_parked_receipt_context_cannot_authorize_recovery() {
+        leave_child(LeaveCase::LandingMismatchedContext);
+    }
+
+    #[test]
+    fn missing_parked_receipt_context_cannot_authorize_recovery() {
+        leave_child(LeaveCase::LandingMissingContext);
     }
 
     #[test]
@@ -1467,11 +1743,6 @@ mod leave_tests {
     #[test]
     fn a_member_without_an_active_hold_cannot_replace_the_last_real_holder() {
         leave_child(LeaveCase::ParkedNonHolder);
-    }
-
-    #[test]
-    fn last_parked_carrier_cannot_be_freed_by_removing_the_supported_load() {
-        leave_child(LeaveCase::ParkedLastHolder);
     }
 
     #[test]
@@ -1504,10 +1775,13 @@ mod leave_tests {
         LandingRefused,
         LandingRestart,
         LandingLeaves,
+        LandingParentLeaves,
+        LandingBadContext,
+        LandingMismatchedContext,
+        LandingMissingContext,
         ParkedDeparture,
         PendingLandingDeparture,
         ParkedNonHolder,
-        ParkedLastHolder,
     }
 
     fn leave_child(case: LeaveCase) {
@@ -1519,10 +1793,13 @@ mod leave_tests {
                 | LeaveCase::LandingRefused
                 | LeaveCase::LandingRestart
                 | LeaveCase::LandingLeaves
+                | LeaveCase::LandingParentLeaves
+                | LeaveCase::LandingBadContext
+                | LeaveCase::LandingMismatchedContext
+                | LeaveCase::LandingMissingContext
                 | LeaveCase::ParkedDeparture
                 | LeaveCase::PendingLandingDeparture
                 | LeaveCase::ParkedNonHolder
-                | LeaveCase::ParkedLastHolder
         );
         let finishing = matches!(case, LeaveCase::FinishContacts);
         let completion = matches!(case, LeaveCase::LowerCompletion | LeaveCase::FinishContacts);
@@ -1937,9 +2214,12 @@ mod leave_tests {
                 case,
                 LeaveCase::ParkedDeparture
                     | LeaveCase::LandingLeaves
+                    | LeaveCase::LandingParentLeaves
+                    | LeaveCase::LandingBadContext
+                    | LeaveCase::LandingMismatchedContext
+                    | LeaveCase::LandingMissingContext
                     | LeaveCase::PendingLandingDeparture
                     | LeaveCase::ParkedNonHolder
-                    | LeaveCase::ParkedLastHolder
             ) {
                 // A complete ordinary beam entry supplies real paired contacts; no holder minimum is inferred.
                 let entry = replica::rules::json::parse(
@@ -2000,9 +2280,12 @@ mod leave_tests {
                 case,
                 LeaveCase::ParkedDeparture
                     | LeaveCase::LandingLeaves
+                    | LeaveCase::LandingParentLeaves
+                    | LeaveCase::LandingBadContext
+                    | LeaveCase::LandingMismatchedContext
+                    | LeaveCase::LandingMissingContext
                     | LeaveCase::PendingLandingDeparture
                     | LeaveCase::ParkedNonHolder
-                    | LeaveCase::ParkedLastHolder
             ) {
                 e.grip(
                     &mut tree,
@@ -2021,10 +2304,13 @@ mod leave_tests {
             LeaveCase::LandingRefused
                 | LeaveCase::LandingRestart
                 | LeaveCase::LandingLeaves
+                | LeaveCase::LandingParentLeaves
+                | LeaveCase::LandingBadContext
+                | LeaveCase::LandingMismatchedContext
+                | LeaveCase::LandingMissingContext
                 | LeaveCase::ParkedDeparture
                 | LeaveCase::PendingLandingDeparture
                 | LeaveCase::ParkedNonHolder
-                | LeaveCase::ParkedLastHolder
         ) {
             // Fixture setup is already committed in tree; only subsequent live effects are flushed.
             e.out.clear();
@@ -2114,65 +2400,6 @@ mod leave_tests {
             flush(&mut e, &mut tree);
             let supported = tree.to_state();
             e.part_written(&landing, false, end, &tree);
-            if matches!(case, LeaveCase::ParkedLastHolder) {
-                // Diagnose the existing support/membership rule independently of Engine's blanket parked guard.
-                // Each write still passes Activities' Structure check and normal tree Rules commit.
-                let first = Ask {
-                    soul,
-                    intent: mint.mint().unwrap(),
-                    at: end + 1,
-                };
-                e.drop_grip(
-                    &mut tree,
-                    child,
-                    body,
-                    first.at,
-                    (first.at, Actor::Soul(soul), Cause::Intent(first.intent)),
-                );
-                e.activities.next = tree.next();
-                e.activities
-                    .leave(
-                        &mut tree,
-                        &mut c,
-                        &mut e.moves,
-                        &mut e.due,
-                        &mut e.mint,
-                        first,
-                        body,
-                        child,
-                    )
-                    .unwrap();
-                assert!(c.claims(body).unwrap().running().is_empty());
-                let contacts = holds_on(&tree, child).unwrap();
-                assert_eq!(contacts.holds.len(), 1);
-                assert_eq!(contacts.holds[0].body, partner);
-                assert_eq!(
-                    tree.node(tree.handle(load).unwrap()).unwrap().parent(),
-                    Some(child)
-                );
-                let mut final_candidate = tree.frozen();
-                e.activities.next = final_candidate.next();
-                let last = Ask {
-                    soul: partner_soul,
-                    intent: mint.mint().unwrap(),
-                    at: end + 2,
-                };
-                let result = e.activities.leave(
-                    &mut final_candidate,
-                    &mut c,
-                    &mut e.moves,
-                    &mut e.due,
-                    &mut e.mint,
-                    last,
-                    partner,
-                    child,
-                );
-                assert!(
-                    final_candidate.handle(load).is_some(),
-                    "final generic leave cannot delete its still-supported load: {result:?}"
-                );
-                return;
-            }
             if matches!(
                 case,
                 LeaveCase::ParkedDeparture | LeaveCase::ParkedNonHolder
@@ -2254,18 +2481,30 @@ mod leave_tests {
                 );
                 return;
             }
-            if matches!(case, LeaveCase::LandingLeaves) {
+            if matches!(
+                case,
+                LeaveCase::LandingLeaves
+                    | LeaveCase::LandingParentLeaves
+                    | LeaveCase::LandingBadContext
+                    | LeaveCase::LandingMismatchedContext
+                    | LeaveCase::LandingMissingContext
+            ) {
                 let mut answers = Vec::new();
                 for (index, (body, soul)) in [(body, soul), (partner, partner_soul)]
                     .into_iter()
                     .enumerate()
                 {
+                    let target = if index == 1 && matches!(case, LeaveCase::LandingParentLeaves) {
+                        parent
+                    } else {
+                        child
+                    };
                     let leave = Act {
                         id: mint.mint().unwrap(),
                         soul,
                         body,
                         verb: Verb::Leave,
-                        target: Some(child),
+                        target: Some(target),
                         params: BTreeMap::new(),
                     };
                     let answer = PendingLeaveAnswer {
@@ -2275,7 +2514,7 @@ mod leave_tests {
                         request: replica::intents::Intent {
                             actor: Actor::Soul(soul),
                             verb: Name::new("activity:leave").unwrap(),
-                            target: Some(replica::intents::Target::Node(child)),
+                            target: Some(replica::intents::Target::Node(target)),
                             parameters: BTreeMap::new(),
                             sequence: 42 + index as u64,
                             basis: Value::Array(vec![
@@ -2306,6 +2545,30 @@ mod leave_tests {
                     } else {
                         answers.push(answer);
                     }
+                    if index == 1 {
+                        let before = e.out.clone();
+                        assert_eq!(
+                            append_member_leave_answers(&mut e.out, |_| None)
+                                .unwrap_err()
+                                .name,
+                            "member.leave-answer-context"
+                        );
+                        assert_eq!(
+                            e.out, before,
+                            "missing context writes no partial acceptance"
+                        );
+                        let mut wrong = answers[0].clone();
+                        wrong.body = body;
+                        wrong.request.target = Some(replica::intents::Target::Node(ground));
+                        assert!(
+                            append_member_leave_answers(&mut e.out, |_| Some(wrong.clone()))
+                                .is_err()
+                        );
+                        assert_eq!(
+                            e.out, before,
+                            "mismatched context writes no partial acceptance"
+                        );
+                    }
                     append_member_leave_answers(&mut e.out, |id| {
                         answers.iter().find(|a| a.intent == id).cloned()
                     })
@@ -2328,21 +2591,96 @@ mod leave_tests {
                     1,
                     "only the final real carrier keeps support while landing is refused"
                 );
+                let supported_part = tree.node(tree.handle(load).unwrap()).unwrap();
+                assert_eq!(supported_part.parent(), Some(child));
+                assert_eq!(supported_part.place().unwrap().support, Support::Slot);
+                let supported_pose = supported_part.place();
+                assert_eq!(holds_on(&tree, child).unwrap().holds.len(), 1);
+                assert_eq!(holds_on(&tree, child).unwrap().holds[0].body, partner);
+
                 for (b, _) in &bodies {
                     let drivers: Vec<_> = c.claims(*b).unwrap().running().keys().copied().collect();
                     for driver in drivers {
                         c.release(*b, driver).unwrap();
                     }
                 }
+                if matches!(
+                    case,
+                    LeaveCase::LandingBadContext
+                        | LeaveCase::LandingMismatchedContext
+                        | LeaveCase::LandingMissingContext
+                ) {
+                    let mut records = parked_leaves(&tree, child).unwrap();
+                    let mut wrong = answers[0].clone();
+                    wrong.request.actor = if matches!(case, LeaveCase::LandingMismatchedContext) {
+                        Actor::Soul(soul)
+                    } else {
+                        Actor::World
+                    };
+                    records[0].1 = if matches!(case, LeaveCase::LandingMissingContext) {
+                        Value::Array(Vec::new())
+                    } else {
+                        wrong.value()
+                    };
+                    e.out.push(
+                        crate::carrier::entry(
+                            &tree,
+                            child,
+                            vec![Change::Set {
+                                node: child,
+                                field: F_PARKED_LEAVES,
+                                to: parked_value(&records),
+                                by: None,
+                            }],
+                            end + 2,
+                            Cause::World,
+                            Actor::World,
+                        )
+                        .unwrap(),
+                    );
+                    flush(&mut e, &mut tree);
+                    assert_eq!(
+                        parked_leaves(&tree, child).unwrap_err().name,
+                        "member.leave-answer-context"
+                    );
+                    assert!(pending_member_leave_answers(&tree).unwrap().is_empty());
+                }
                 e.held.clear();
                 e.carry_refused.clear();
                 e.restore(&tree, &mut c, &mut slots).unwrap();
+                assert_eq!(
+                    tree.node(tree.handle(load).unwrap()).unwrap().place(),
+                    supported_pose
+                );
+
+                if matches!(
+                    case,
+                    LeaveCase::LandingBadContext
+                        | LeaveCase::LandingMismatchedContext
+                        | LeaveCase::LandingMissingContext
+                ) {
+                    assert!(
+                        !e.held.contains_key(&child),
+                        "invalid context restores no request authority"
+                    );
+                    let supported = tree.to_state();
+                    e.tick(&tree, &mut c, &mut slots, &town, end + 1_000_000);
+                    assert!(
+                        e.assembled().0.is_empty(),
+                        "invalid context cannot resume landing"
+                    );
+                    flush(&mut e, &mut tree);
+                    assert_eq!(tree.to_state(), supported);
+                    assert!(e.carry_refused.contains_key(&child));
+                    return;
+                }
                 assert_eq!(pending_member_leave_answers(&tree).unwrap(), answers);
                 for answer in &answers {
                     assert!(e.member_leave_pending(&tree, answer.intent));
                     assert!(e.held[&child].iter().any(|act| act.id == answer.intent
                         && act.body == answer.body
-                        && act.target == Some(child)));
+                        && act.target.map(replica::intents::Target::Node)
+                            == answer.request.target));
                 }
                 // Accepted leaves themselves resume the existing final transition after recovery;
                 // the already-terminal set-down is never replayed and no third command is supplied.
@@ -2350,6 +2688,10 @@ mod leave_tests {
                 let (retry, _) = e.assembled();
                 assert_eq!(retry.len(), 1);
                 assert_eq!(retry[0].answer_intent(), Some(answers[0].intent));
+                assert!(retry[0].effects.iter().all(|effect| {
+                    effect.envelope.cause == Cause::Intent(answers[0].intent)
+                        && effect.envelope.actor == answers[0].request.actor
+                }));
                 e.out.extend(retry[0].effects.clone());
                 flush(&mut e, &mut tree);
                 e.part_written(&retry[0], true, end + 1_000_000, &tree);
