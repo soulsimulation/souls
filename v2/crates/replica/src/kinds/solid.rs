@@ -160,8 +160,8 @@ pub fn tops(fields: &BTreeMap<u64, Value>, at: Vec3, turn: Quat) -> Result<Vec<S
     Ok(out)
 }
 
-/// The selected boxes in the reader's frame. A level thing keeps field 12's arithmetic and bytes; otherwise a
-/// stored held box wins, even without field 12, or each standing box is turned through all eight corners.
+/// The selected boxes in the reader's frame. Only a tilted thing with stored held geometry uses eight corners.
+/// Otherwise field 12 keeps its legacy planar arithmetic and vertical band, including at tilted poses.
 /// Malformed held data is rejected even at a level pose, before an edit can store an unreadable future obstacle.
 pub fn now(fields: &BTreeMap<u64, Value>, at: Vec3, turn: Quat) -> Result<Vec<Solid>, String> {
     in_frame(fields, at, turn, turn)
@@ -176,7 +176,6 @@ pub fn in_frame(
     world_turn: Quat,
 ) -> Result<Vec<Solid>, String> {
     let held = fields.get(&F_HELD_BOX).map(held).transpose()?;
-    let tipped = tilted(turn).map_err(pose)?;
     if uses_held(fields, world_turn).map_err(pose)?
         && let Some([centre, u, v, w]) = held
     {
@@ -193,27 +192,17 @@ pub fn in_frame(
             .plus(turn.rotate(Vec3::new(cx, 0, cz)).map_err(pose)?)
             .map_err(pose)?;
         let rot = turn.then(local).map_err(pose)?;
-        if !tipped {
-            let p = |x, z| {
-                origin
-                    .plus(rot.rotate(Vec3::new(x, 0, z)).map_err(pose)?)
-                    .map_err(pose)
-                    .map(|p| [p.x, p.z])
-            };
-            out.push(Solid {
-                ring: [p(-hx, -hz)?, p(hx, -hz)?, p(hx, hz)?, p(-hx, hz)?],
-                y0: shifted(y0, origin.y)?,
-                y1: shifted(y1, origin.y)?,
-            });
-        } else {
-            // Integer-mm heights have an exact µm midpoint, including an odd-mm span.
-            let centre = Vec3::new(0, (y0 + y1) / 2, 0);
-            let x = Vec3::new(hx, 0, 0);
-            let y = Vec3::new(0, (y1 - y0) / 2, 0);
-            let z = Vec3::new(0, 0, hz);
-            let axes = if hx >= hz { [x, y, z] } else { [z, y, x] };
-            out.push(project(centre, axes, origin, rot)?);
-        }
+        let p = |x, z| {
+            origin
+                .plus(rot.rotate(Vec3::new(x, 0, z)).map_err(pose)?)
+                .map_err(pose)
+                .map(|p| [p.x, p.z])
+        };
+        out.push(Solid {
+            ring: [p(-hx, -hz)?, p(hx, -hz)?, p(hx, hz)?, p(-hx, hz)?],
+            y0: shifted(y0, origin.y)?,
+            y1: shifted(y1, origin.y)?,
+        });
     }
     Ok(out)
 }

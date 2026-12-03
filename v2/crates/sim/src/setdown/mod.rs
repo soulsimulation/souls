@@ -253,10 +253,9 @@ fn bounds(x: &Xform, half: [i64; 2]) -> R<([i64; 2], [i64; 2])> {
 /// The two outlines of a node: its kind's, else read from its boxes (the footprint round them all; walked round when
 /// one reaches N3's lowest blocking height).
 fn outlines_of(w: &World, h: Handle) -> R<Option<Outlines>> {
-    let n = w
-        .tree
-        .node(h)
-        .ok_or_else(|| err("missing set-down thing"))?;
+    let Some(n) = w.tree.node(h) else {
+        return Ok(None);
+    };
     solid::validate(n.fields()).map_err(err)?;
     if let Some(o) = (w.outlines)(n.kind()) {
         return Ok(Some(o));
@@ -268,7 +267,9 @@ fn outlines_of(w: &World, h: Handle) -> R<Option<Outlines>> {
     let (mut lo, mut hi) = ([i64::MAX; 2], [i64::MIN; 2]);
     let mut top = 0;
     for (x, half, ys) in &bs {
-        let (l, u) = bounds(x, *half)?;
+        let Ok((l, u)) = bounds(x, *half) else {
+            return Ok(None);
+        };
         lo = [lo[0].min(l[0]), lo[1].min(l[1])];
         hi = [hi[0].max(u[0]), hi[1].max(u[1])];
         top = top.max(ys[1]);
@@ -285,13 +286,14 @@ fn outlines_of(w: &World, h: Handle) -> R<Option<Outlines>> {
 }
 
 /// Bounds relative to the thing's origin at the turn it will actually have. These replace the two-dimensional
-/// kind outline only when the chosen pose is tilted. Level destinations retain the authored outline and origin.
+/// kind outline only when the chosen pose selects stored held geometry. Other destinations retain the legacy
+/// authored outline and origin, including tilted field-12-only things.
 fn placed_bounds(tree: &Tree, thing: Id, turn: Quat) -> R<Option<Foot>> {
     let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
         return Ok(None);
     };
     solid::validate(n.fields()).map_err(err)?;
-    if !solid::tilted(turn).map_err(err)? {
+    if !solid::uses_held(n.fields(), turn).map_err(err)? {
         return Ok(None);
     }
     let boxes = solid::now(n.fields(), Vec3::ZERO, turn).map_err(err)?;
@@ -336,27 +338,29 @@ fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>) -> R<Vec<Foot>> {
             continue;
         }
         solid::validate(n.fields()).map_err(err)?;
-        let x = xform_to(tree, h, tree.root()).map_err(err)?;
-        if solid::tilted(x.rot).map_err(err)? {
-            let selected = solid::now(n.fields(), x.pos, x.rot).map_err(err)?;
-            let has_boxes = !selected.is_empty();
-            for b in selected {
-                out.push(Foot {
-                    lo: [
-                        b.ring.iter().map(|p| p[0]).min().unwrap(),
-                        b.ring.iter().map(|p| p[1]).min().unwrap(),
-                    ],
-                    hi: [
-                        b.ring.iter().map(|p| p[0]).max().unwrap(),
-                        b.ring.iter().map(|p| p[1]).max().unwrap(),
-                    ],
-                    y0: b.y0,
-                    y1: b.y1,
-                    base: b.y0 - x.pos.y,
-                });
-            }
-            if has_boxes {
-                continue;
+        if n.fields().contains_key(&solid::F_HELD_BOX) {
+            let x = xform_to(tree, h, tree.root()).map_err(err)?;
+            if solid::uses_held(n.fields(), x.rot).map_err(err)? {
+                let selected = solid::now(n.fields(), x.pos, x.rot).map_err(err)?;
+                let has_boxes = !selected.is_empty();
+                for b in selected {
+                    out.push(Foot {
+                        lo: [
+                            b.ring.iter().map(|p| p[0]).min().unwrap(),
+                            b.ring.iter().map(|p| p[1]).min().unwrap(),
+                        ],
+                        hi: [
+                            b.ring.iter().map(|p| p[0]).max().unwrap(),
+                            b.ring.iter().map(|p| p[1]).max().unwrap(),
+                        ],
+                        y0: b.y0,
+                        y1: b.y1,
+                        base: b.y0 - x.pos.y,
+                    });
+                }
+                if has_boxes {
+                    continue;
+                }
             }
         }
         let bs = boxes(tree, h);
@@ -706,9 +710,8 @@ fn on_top(w: &mut World, a: &Ask, thing: Id, o: &Outlines, now: Quat) -> R<Chose
     solid::validate(n.fields()).map_err(err)?;
     let ax = root_of(tree, anchor)?;
     // Its tops: each box's (middle and turn, half sizes, height), highest first; or a window's sill.
-    let mut tops: Vec<(Xform, [i64; 2], i64, Option<Solid>)> = if solid::tilted(ax.rot)
-        .map_err(err)?
-    {
+    let selected = solid::uses_held(n.fields(), ax.rot).map_err(err)?;
+    let mut tops: Vec<(Xform, [i64; 2], i64, Option<Solid>)> = if selected {
         solid::tops(n.fields(), ax.pos, ax.rot)
             .map_err(err)?
             .into_iter()
@@ -732,20 +735,20 @@ fn on_top(w: &mut World, a: &Ask, thing: Id, o: &Outlines, now: Quat) -> R<Chose
     } else {
         boxes(tree, ah)
             .into_iter()
-            .map(|(x, half, ys)| Ok((then(&ax, &x)?, half, ys[1], None)))
-            .collect::<R<_>>()?
+            .map(|(x, half, ys)| (x, half, ys[1], None))
+            .collect()
     };
-    if tops.is_empty() && !solid::tilted(ax.rot).map_err(err)? {
+    if tops.is_empty() && !selected {
         let f = tree
             .node(ah)
             .map(|n| n.fields().clone())
             .unwrap_or_default();
         if let (Some(wd), Some(sill)) = (f.get(&F_WIDTH).and_then(um), f.get(&F_SILL).and_then(um))
         {
-            tops.push((ax, [wd / 2, SILL_DEPTH * 500], sill, None));
+            tops.push((Xform::IDENTITY, [wd / 2, SILL_DEPTH * 500], sill, None));
         }
     }
-    tops.sort_by_key(|t| std::cmp::Reverse(t.0.pos.y + t.2));
+    tops.sort_by_key(|t| std::cmp::Reverse(if selected { t.0.pos.y + t.2 } else { t.2 }));
     if tops.is_empty() {
         return refuse("setdown.no-surface", format!("{} has no top", show(anchor)));
     }
@@ -762,7 +765,8 @@ fn on_top(w: &mut World, a: &Ask, thing: Id, o: &Outlines, now: Quat) -> R<Chose
     }
     let all = feet(w, &BTreeSet::from([thing]), &own)?;
     let spots = rings(SURFACE_PITCH, 40)?;
-    for (x, half, top, support) in tops {
+    for (bx, half, top, support) in tops {
+        let x = if selected { bx } else { then(&ax, &bx)? };
         let y = x.pos.y + top;
         // Square to the top: the quarter turn nearest the facing asked.
         let want = turn(w, a, o, x.pos, now)?;

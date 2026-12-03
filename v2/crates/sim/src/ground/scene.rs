@@ -651,8 +651,15 @@ pub fn without_under_boxes<R>(f: impl FnOnce() -> R) -> R {
 /// The boxes of node `h` (an N1 `solids` row each), moved into the frame by `x`, and the box under its slots or its
 /// top ([`under_slots`]) when it has one.
 fn solids_of(tree: &Tree, h: Handle, x: &Xform, out: &mut Vec<Solid>) -> Result<(), String> {
-    let world = xform_to(tree, h, tree.root())?;
-    solids_at(tree, h, x, world.rot, out)
+    let world_turn = if tree
+        .node(h)
+        .is_some_and(|n| n.fields().contains_key(&F_HELD_BOX))
+    {
+        xform_to(tree, h, tree.root())?.rot
+    } else {
+        Quat::IDENTITY
+    };
+    solids_at(tree, h, x, world_turn, out)
 }
 
 fn solids_at(
@@ -678,19 +685,6 @@ fn solids_at(
         .map(|s| (s.ring, s.y0, s.y1))
         .collect();
     if let Some(([x0, z0, x1, z1], y0, y1)) = under_slots(tree, h, &legs) {
-        if replica::kinds::solid::tilted(x.rot).map_err(|e| e.to_string())? {
-            out.push(replica::kinds::solid::project(
-                Vec3::new((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2),
-                [
-                    Vec3::new((x1 - x0) / 2, 0, 0),
-                    Vec3::new(0, (y1 - y0) / 2, 0),
-                    Vec3::new(0, 0, (z1 - z0) / 2),
-                ],
-                x.pos,
-                x.rot,
-            )?);
-            return Ok(());
-        }
         let c = |u: i64, v: i64| on_plane(x, [u, v], 0).map(|p| [p.x, p.z]);
         let lift = on_plane(x, [(x0 + x1) / 2, (z0 + z1) / 2], 0)?.y;
         out.push(Solid {
@@ -983,22 +977,27 @@ fn joined_at(tree: &Tree, floor: Handle) -> bool {
         let Ok(level) = on.point(Vec3::new(0, y, 0)) else {
             return false;
         };
-        let Ok(world) = xform_to(tree, oh, tree.root()) else {
+        if replica::kinds::solid::validate(o.fields()).is_err() {
             return false;
-        };
-        if replica::kinds::solid::tilted(world.rot).unwrap_or(true) {
-            let Ok(floor_world) =
-                xform_to(tree, th, tree.root()).and_then(|x| x.point(Vec3::new(0, y, 0)))
-            else {
+        }
+        if o.fields().contains_key(&F_HELD_BOX) {
+            let Ok(world) = xform_to(tree, oh, tree.root()) else {
                 return false;
             };
-            return replica::kinds::solid::now(o.fields(), world.pos, world.rot).is_ok_and(
-                |boxes| {
-                    boxes
-                        .iter()
-                        .any(|b| b.y0 <= floor_world.y && floor_world.y <= b.y1)
-                },
-            );
+            if replica::kinds::solid::uses_held(o.fields(), world.rot).unwrap_or(true) {
+                let Ok(floor_world) =
+                    xform_to(tree, th, tree.root()).and_then(|x| x.point(Vec3::new(0, y, 0)))
+                else {
+                    return false;
+                };
+                return replica::kinds::solid::now(o.fields(), world.pos, world.rot).is_ok_and(
+                    |boxes| {
+                        boxes
+                            .iter()
+                            .any(|b| b.y0 <= floor_world.y && floor_world.y <= b.y1)
+                    },
+                );
+            }
         }
         // Half the part's own height, from its walk boxes ([cx, cz, hx, hz, yaw, y0, y1, ...] mm).
         let half = o
@@ -1316,10 +1315,17 @@ fn site_boxes(
         rot: turn,
     })?;
     let mut boxes = Vec::new();
-    let world_turn = xform_to(tree, th, tree.root())?
-        .rot
-        .then(turn)
-        .map_err(|e| format!("{e:?}"))?;
+    let world_turn = if tree
+        .node(ph)
+        .is_some_and(|n| n.fields().contains_key(&F_HELD_BOX))
+    {
+        xform_to(tree, th, tree.root())?
+            .rot
+            .then(turn)
+            .map_err(|e| format!("{e:?}"))?
+    } else {
+        Quat::IDENTITY
+    };
     solids_at(tree, ph, &x, world_turn, &mut boxes)?;
     Ok(boxes)
 }

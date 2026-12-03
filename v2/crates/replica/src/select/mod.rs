@@ -277,8 +277,10 @@ pub fn resolve(
         }
         Spot::Front(n) | Spot::Behind(n) => {
             let x = c.to_root(*n)?;
-            if crate::kinds::solid::tilted(x.rot).map_err(pose_err)?
-                && !crate::kinds::solid::now(c.fields(*n)?, x.pos, x.rot)
+            let fields = c.fields(*n)?;
+            crate::kinds::solid::validate(fields).map_err(pose_err)?;
+            if crate::kinds::solid::uses_held(fields, x.rot).map_err(pose_err)?
+                && !crate::kinds::solid::now(fields, x.pos, x.rot)
                     .map_err(pose_err)?
                     .is_empty()
             {
@@ -828,7 +830,7 @@ impl<'a> View<'a> {
         let x = self.to_root(id)?;
         let f = self.fields(id)?;
         crate::kinds::solid::validate(f).map_err(pose_err)?;
-        if crate::kinds::solid::tilted(x.rot).map_err(pose_err)? {
+        if crate::kinds::solid::uses_held(f, x.rot).map_err(pose_err)? {
             let boxes = crate::kinds::solid::now(f, x.pos, x.rot).map_err(pose_err)?;
             if !boxes.is_empty() {
                 // All rings are already in the root frame. Keep their convex hull rather than turning a second,
