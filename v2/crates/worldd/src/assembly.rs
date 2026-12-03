@@ -4527,6 +4527,61 @@ mod tests {
     }
 
     #[test]
+    fn a_joist_approach_does_not_send_a_carrier_through_its_supporting_beam() {
+        let entry = replica::rules::json::parse(include_str!(
+            "../../../../content/kinds/construction/two_by_four.json"
+        ))
+        .unwrap();
+        let load = Load::of(&entry).unwrap();
+        let grips = grips::grips_of(&entry).unwrap();
+        let id = |n| Id::new(replica::ids::Scope([0x62; 16]), n).unwrap();
+        let stood = |n, x| Stood {
+            body: id(n),
+            feet: Vec3::new(x, 0, 0),
+            reach: 2_060_000,
+        };
+        let crew = Crew {
+            grips: &grips,
+            load: &load,
+            front: stood(1, 4_700_000 + 1_082_000),
+            back: stood(2, 4_700_000 - 1_082_000),
+            sides: &[],
+        };
+        let carriers = crew.carriers(load.held().unwrap()).unwrap();
+        let from = (Vec3::new(4_700_000, load.carried, 0), Quat::IDENTITY);
+        let to = (Vec3::new(0, 1_902_000 + load.middle.y, 0), Quat::IDENTITY);
+        let ends = [id(1), id(2)];
+        // Real deck beam outline, relative to j1: x=572 mm, z=1172 mm,
+        // bounds 51 by 102 by 2743 mm, seated at y=500 mm.
+        let fixed = Fixed::with_heights(
+            vec![[
+                [546_500, -199_500],
+                [597_500, -199_500],
+                [597_500, 2_543_500],
+                [546_500, 2_543_500],
+            ]],
+            vec![[500_000, 602_000]],
+        );
+        let open = |_: Id, _: Vec3, _: Vec3| true;
+        assert!(admitted_from(&carriers, ends, from, to, &open).is_some());
+        let walkable = |_: Id, a: Vec3, b: Vec3| walk_clear(&fixed, a, b);
+        if let Some(at) = admitted_from(&carriers, ends, from, to, &walkable) {
+            for c in &carriers {
+                let destination = Vec3::new(
+                    c.feet.x + at.x - from.0.x,
+                    c.feet.y,
+                    c.feet.z + at.z - from.0.z,
+                );
+                assert!(
+                    walkable(c.body, c.feet, destination),
+                    "offered {at:?} sends {:?} through the supporting beam",
+                    c.body
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_put_approach_keeps_distance_admitted_after_the_observed_arrival_error() {
         let mut w = PutWorld::new();
         let target = Vec3::new(10_000_000, 0, 0);
