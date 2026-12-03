@@ -16,7 +16,8 @@ export async function awayCommand(args, options) {
     // OS install starts immediately, so enable first. A failed install always restores the off barrier and uninstalls.
     const mode = await setMode(options, true);
     if (!mode.ok) { await setMode(options, false); return { ...mode, ok: false, enabled: false, code: 'away-daemon-barrier', say: 'A Soul did not accept away mode. Nothing was installed; retry when its client is connected.' }; }
-    writeState(home, { ...readState(home), harness, command });
+    // The scheduler starts jobs with a minimal PATH; the turn gets the PATH the owner's harness runs with now.
+    writeState(home, { ...readState(home), harness, command, path: env.PATH ?? null });
     let job;
     try { job = await (options.install ?? installJob)({ ...options, script }); }
     catch (e) { await setMode(options, false); throw e; }

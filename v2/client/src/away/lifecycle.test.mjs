@@ -2,7 +2,8 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
+import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { once } from 'node:events';
 import { dispatch, setMode, awayStatus } from './dispatcher.mjs';
@@ -144,4 +145,18 @@ test('queue disappearance alone never completes a review; authoritative confirma
   released = false;
   await dispatch({ ...f, ask, run: async (turn) => { evidence = turn.turnId; return { ok: true }; } });
   const row = readLog(f.home).at(-1); assert.equal(row.event, 'completed'); assert.equal(row.receipt.phase, 'accepted'); assert.deepEqual(row.action.verbs, ['walk']);
+});
+test('a scheduler-launched turn finds node and the owner PATH saved at away on, not the scheduler minimal PATH', async (t) => {
+  const f = fixture(t);
+  const on = await awayCommand(['on', '--harness', 'codex'], { ...f, script: 'cli.mjs', env: { PATH: '/owner/tools:/usr/bin' }, resolveHarness: () => '/owner/tools/codex', install: async () => ({ platform: 'darwin' }) });
+  assert.equal(on.ok, true);
+  let seen;
+  const spawnAgent = (_file, _args, opts) => { seen = opts.env; const c = new EventEmitter(); setImmediate(() => { c.emit('spawn'); c.emit('exit', 0); }); return c; };
+  const state = readState(f.home), turn = { turnId: 't_path', generation: state.generation, souls: [], signal: new AbortController().signal };
+  // launchd and systemd user jobs start with a minimal PATH: an npm `#!/usr/bin/env node` harness and the turn's `node` commands need more.
+  assert.equal((await runAgent({ home: f.home, script: 'cli.mjs', command: state.command, harness: 'codex', turn, env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' }, spawnAgent })).ok, true);
+  const dirs = seen.PATH.split(delimiter);
+  assert.equal(dirs[0], dirname(process.execPath));
+  assert.ok(dirs.includes('/owner/tools'));
+  assert.equal(new Set(dirs).size, dirs.length);
 });
