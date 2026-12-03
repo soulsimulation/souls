@@ -45,6 +45,14 @@ try {
   await assert.rejects(observer.observe([{op:'part',bytes:'00',deferred:false}]));
   await assert.rejects(observer.observe([]),/public observer process failed/);
 } finally {await observer.close();}
+// Both complete public states must survive one drain, even when the final state is clean.
+observer=open();
+try {
+  const batch=await observer.observe([baseline,{op:'part',bytes:fixture.part,deferred:true},{op:'verify'},baseline]);
+  assert.equal(batch.proved,true);
+  assert.equal(invariantFields(batch).stuck.length,1,'repaired final state must not erase earlier fault');
+  assert.equal(batch.observations.length,3,'inspect complete baseline/Part boundaries only');
+} finally {await observer.close();}
 // Fingerprint failure must propagate before accepting physical state.
 writeFileSync(join(worldDir,'bodies.json'),Buffer.from('{}'));
 observer=open();
