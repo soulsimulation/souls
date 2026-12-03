@@ -34,7 +34,7 @@ export async function awayCommand(args, options) {
     finally { childStopped = await stopOwnedChild(home, options); }
     const quiet = childStopped && await waitForDispatcher(home);
     if (!quiet) return { ok: false, enabled: false, removed: removed?.removed === true, code: 'away-turn-stopping', say: 'Away is disabled and its background job is removed. A turn is still yielding; run away status and retry away off before considering it fully stopped.' };
-    return { ...barrier, removed: removed?.removed === true, say: barrier.ok ? 'Away is off and its background job is removed. Your rules are kept; no away turns or autonomous acts will run.' : 'Away dispatch is off and its background job is removed. A disconnected Soul could not confirm the act barrier; reconnect it and run away off again.', ...(barrier.ok ? {} : { code: 'away-daemon-barrier' }) };
+    return { ...barrier, removed: removed?.removed === true, say: barrier.ok ? 'Away is off and its background job is removed. No away turn starts, so none of the acts an away turn would take runs. Your own reflexes and scheduled acts are kept and keep running.' : 'Away dispatch is off and its background job is removed. A disconnected Soul could not confirm the act barrier; reconnect it and run away off again.', ...(barrier.ok ? {} : { code: 'away-daemon-barrier' }) };
   }
   if (sub === 'dispatch') {
     const state = readState(home);
