@@ -106,6 +106,9 @@ pub mod open;
 pub mod scene;
 pub mod sizes;
 
+#[cfg(test)]
+mod resting_parts;
+
 use crate::gaits::{Ground, WADE_DEPTH};
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay::{Overlay, ShapeType};
@@ -1271,11 +1274,12 @@ impl Versions {
 
 /// The fields a scene is read from: a change to any other (a door's open field, a name) leaves the ground as it was.
 /// A floor's stairs, ramps and ladders (`crate::links::F_STAIRS`) are read with it: they are the map's links (G2b).
-const SHAPE: [u64; 12] = [
+const SHAPE: [u64; 13] = [
     crate::links::F_STAIRS,
     scene::F_OPEN_DOOR_LINK,
     scene::F_OUTLINE,
     scene::F_SOLIDS,
+    scene::F_HELD_BOX,
     scene::F_SURFACES,
     scene::F_LINE,
     scene::F_LINE_WIDTH,
@@ -1341,6 +1345,62 @@ pub fn grounds(tree: &Tree, ids: &[Id], out: &mut BTreeSet<Id>) {
 /// it was applied to) for what it moves or removes.
 pub fn changed(before: &Tree, part: &Part) -> Vec<Id> {
     let mut ids = Vec::new();
+    let parent_of = |id| {
+        before
+            .handle(id)
+            .and_then(|h| before.node(h))
+            .and_then(|n| n.parent())
+    };
+    // A sibling's conditional floor depends on headroom supplied by this parent's other geometry.
+    let siblings = |parent, ids: &mut Vec<Id>| {
+        for &c in before
+            .handle(parent)
+            .and_then(|h| before.children(h))
+            .unwrap_or(&[])
+        {
+            let conditional = before.children(c).unwrap_or(&[]).iter().any(|&f| {
+                before
+                    .node(f)
+                    .is_some_and(|n| n.fields().contains_key(&scene::F_WHILE_JOINED))
+            });
+            if let Some(n) = before.node(c).filter(|_| conditional)
+                && !ids.contains(&n.id())
+            {
+                ids.push(n.id());
+            }
+        }
+    };
+    // Reparent changes a pose or slot within the same parent; cross-parent moves are Transfers.
+    // Headroom reads solids recursively, so each ancestor can have a dependent sibling floor.
+    let ancestors = |node, ids: &mut Vec<Id>| {
+        let mut at = parent_of(node);
+        while let Some(parent) = at {
+            siblings(parent, ids);
+            at = parent_of(parent);
+        }
+    };
+    let has_geometry = |node| {
+        let mut pending = vec![node];
+        while let Some(id) = pending.pop() {
+            if let Some(h) = before.handle(id) {
+                if before.node(h).is_some_and(|n| {
+                    [scene::F_SOLIDS, scene::F_HELD_BOX]
+                        .iter()
+                        .any(|f| n.fields().contains_key(f))
+                }) {
+                    return true;
+                }
+                pending.extend(
+                    before
+                        .children(h)
+                        .unwrap_or(&[])
+                        .iter()
+                        .filter_map(|&h| before.node(h).map(|n| n.id())),
+                );
+            }
+        }
+        false
+    };
     for e in &part.effects {
         let changes = match &e.body {
             Body::Changes(changes) => changes,
@@ -1350,14 +1410,14 @@ pub fn changed(before: &Tree, part: &Part) -> Vec<Id> {
             // nothing.
             Body::Transfer(TransferRec::Leave { node, pose, .. }) => {
                 let solid = |h| {
-                    before
-                        .node(h)
-                        .is_some_and(|n| n.fields().contains_key(&scene::F_SOLIDS))
-                        || before.children(h).unwrap_or(&[]).iter().any(|&c| {
-                            before
-                                .node(c)
-                                .is_some_and(|n| plain(n.kind().as_str()) == scene::FLOOR)
-                        })
+                    before.node(h).is_some_and(|n| {
+                        n.fields().contains_key(&scene::F_SOLIDS)
+                            || n.fields().contains_key(&scene::F_HELD_BOX)
+                    }) || before.children(h).unwrap_or(&[]).iter().any(|&c| {
+                        before
+                            .node(c)
+                            .is_some_and(|n| plain(n.kind().as_str()) == scene::FLOOR)
+                    })
                 };
                 if before.handle(*node).is_some_and(solid) {
                     ids.push(*node);
@@ -1389,6 +1449,19 @@ pub fn changed(before: &Tree, part: &Part) -> Vec<Id> {
             _ => continue,
         };
         for c in changes {
+            match &c.change {
+                Change::Set {
+                    node, field, to, ..
+                } if matches!(*field, scene::F_SOLIDS | scene::F_HELD_BOX) => {
+                    if let Some(n) = before.handle(*node).and_then(|h| before.node(h))
+                        && n.fields().get(field) != Some(to)
+                    {
+                        ancestors(*node, &mut ids);
+                    }
+                }
+                Change::Reparent { node, .. } if has_geometry(*node) => ancestors(*node, &mut ids),
+                _ => {}
+            }
             match &c.change {
                 // A node made with no field a scene is read from (a chalk mark set down, E4 #2772) cuts no ground.
                 Change::Create { fields, .. } if !SHAPE.iter().any(|f| fields.contains_key(f)) => {}

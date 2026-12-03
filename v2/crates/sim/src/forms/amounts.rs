@@ -850,6 +850,10 @@ impl Cx<'_> {
             .view
             .field(thing, crate::ground::scene::F_SOLIDS)
             .is_some()
+            || self
+                .view
+                .field(thing, crate::ground::scene::F_HELD_BOX)
+                .is_some()
             || !made_fields(tree, &kind).is_empty();
         let pointed = matches!(
             self.view.field(into, crate::ground::scene::F_SLOTS),

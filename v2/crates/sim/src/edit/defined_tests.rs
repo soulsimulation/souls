@@ -645,10 +645,24 @@ fn an_undo_or_redo_that_removes_a_kind_a_thing_still_has_is_refused() {
 /// point (carried, never ground) the put goes through.
 #[test]
 fn a_form_cannot_put_a_creators_solid_thing_into_a_slot_with_a_point() {
+    creator_solid_put(false);
+}
+
+#[test]
+fn a_form_cannot_put_a_creators_held_only_thing_into_a_pointed_slot() {
+    creator_solid_put(true);
+}
+
+fn creator_solid_put(held_only: bool) {
     use crate::forms::amounts::{Cx, View};
     use skills::form_runner::{Effect as Bound, Of};
     let mut w = W::new();
-    let (_, birdbath) = w.define(1, BIRDBATH).expect("a birdbath, 1.2 m tall");
+    let entry = if held_only {
+        r#"{"format":"souls-entry/1","kind":"gene:birdbath","owner":"thing"}"#
+    } else {
+        BIRDBATH
+    };
+    let (_, birdbath) = w.define(1, entry).expect("a creator's thing");
     let bay = r#"{"format":"souls-entry/1","kind":"gene:bay","owner":"thing",
   "slots":{"bay":{"kinds":["gene:birdbath"],"at_mm":[0,0,600]}},
   "forms":{"make":{"who":"anyone","effects":[{"change":"create","kind":"BIRDBATH","into":"actor_hand"}]}}}"#
@@ -675,6 +689,45 @@ fn a_form_cannot_put_a_creators_solid_thing_into_a_slot_with_a_point() {
         ])
         .expect("placed");
     let (fixed, carried, thing) = (names[&1], names[&2], names[&3]);
+    if held_only {
+        // A stored box alone is enough: neither the node nor its kind supplies field 12.
+        assert!(crate::forms::amounts::made_fields(w.live.tree(), &full(&birdbath)).is_empty());
+        assert!(
+            !w.live
+                .tree()
+                .node(w.live.tree().handle(thing).unwrap())
+                .unwrap()
+                .fields()
+                .contains_key(&12)
+        );
+        let effect = replica::effects::Effect {
+            envelope: replica::effects::Envelope {
+                sequence: w.live.tree().next(),
+                at: w.at,
+                cause: replica::effects::Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: thing,
+            },
+            body: replica::effects::Body::Changes(vec![replica::effects::ChangeRec {
+                change: Change::Set {
+                    node: thing,
+                    field: replica::kinds::solid::F_HELD_BOX,
+                    to: Value::Array(
+                        [0, 0, 0, 1000, 0, 0, 0, 300, 0, 0, 0, 500]
+                            .map(Value::Uint)
+                            .to_vec(),
+                    ),
+                    by: None,
+                },
+                rest: replica::effects::Rest::new(),
+            }]),
+            events: None,
+            rest: replica::effects::Rest::new(),
+        };
+        let part = Part::of_effects(w.header.hash().to_bytes(), vec![effect]).unwrap();
+        w.live.apply(&part).unwrap();
+    }
     let limits = crate::forms::amounts::Limits::default();
     let mut minter = Minter::new(Scope([0x3a; 16]));
     let put = |node: Id, minter: &mut Minter| {

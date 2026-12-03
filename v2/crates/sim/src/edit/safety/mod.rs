@@ -46,6 +46,7 @@
 #[cfg(test)]
 mod tests;
 
+use crate::activity::carry::grips::{F_GRIPS, Holds, RELEASED};
 use crate::ground::Solid;
 use crate::ground::Versions;
 use crate::ground::scene::{slot_points, solids_under, within, xform_to};
@@ -419,6 +420,7 @@ impl Guard {
     fn of(before: &Tree, part: &Part, sides: Option<Sides>) -> Guard {
         let (mut removed, mut touched, mut by) =
             (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+        let mut held: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
         for e in &part.effects {
             if let Actor::Soul(s) = e.envelope.actor {
                 by.insert(s);
@@ -437,15 +439,34 @@ impl Guard {
                 match &c.change {
                     Change::Remove { node } => subtree(before, *node, &mut removed),
                     Change::Reparent { node, .. } => subtree(before, *node, &mut touched),
-                    Change::Set { node, .. } => {
+                    Change::Set {
+                        node, field, to, ..
+                    } => {
                         touched.insert(*node);
+                        // Read the existing carry before this batch can remove its crew or reparent its load.
+                        if matches!(e.envelope.actor, Actor::Creator(_))
+                            && matches!(*field, 12 | replica::kinds::solid::F_HELD_BOX)
+                            && let Some(n) = before.handle(*node).and_then(|h| before.node(h))
+                            && n.fields().get(field) != Some(to)
+                            && let (Some(parent), Some(_)) = (n.parent(), n.slot())
+                            && let Some(holds) = before
+                                .handle(parent)
+                                .and_then(|h| before.node(h))
+                                .and_then(|p| p.fields().get(&F_GRIPS))
+                                .and_then(Holds::read)
+                            && holds.load == *node
+                            && holds.phase != RELEASED
+                        {
+                            for hold in holds.holds {
+                                held.entry(hold.body).or_default().push(*node);
+                            }
+                        }
                     }
                     _ => {}
                 }
             }
         }
         touched.extend(removed.iter().copied());
-        let mut held: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
         for &t in &touched {
             if let Some(n) = before.handle(t).and_then(|h| before.node(h))
                 && let (Some(p), Some(_)) = (n.parent(), n.slot())

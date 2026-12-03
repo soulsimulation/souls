@@ -3551,9 +3551,14 @@ fn place_half_width(tree: &Tree, node: Id) -> Option<(i64, bool)> {
         .and_then(|p| tree.node(tree.handle(p)?))
         .is_some_and(|g| g.kind().as_str().split('@').next() == Some(GROUND));
     let f = n.fields();
-    let built = [select::F_SOLIDS, select::F_SLOTS, select::F_SURFACES]
-        .iter()
-        .any(|k| f.contains_key(k));
+    let built = [
+        select::F_SOLIDS,
+        select::F_SLOTS,
+        select::F_SURFACES,
+        replica::kinds::solid::F_HELD_BOX,
+    ]
+    .iter()
+    .any(|k| f.contains_key(k));
     if !on_ground || built || main_room(tree, node).is_some() {
         return None;
     }

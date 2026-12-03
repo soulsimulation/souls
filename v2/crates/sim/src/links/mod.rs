@@ -656,6 +656,7 @@ impl Building {
         radius: i64,
     ) -> Result<Building, String> {
         let th = tree.handle(thing).ok_or("no such thing")?;
+        let ways_stand = crate::ground::scene::ways_stand(tree, thing)?;
         let mut floors = BTreeMap::new();
         let mut doors: BTreeMap<Id, Id> = BTreeMap::new();
         let mut widths: BTreeMap<Id, i64> = BTreeMap::new();
@@ -664,7 +665,7 @@ impl Building {
         let mut all_floors = Vec::new();
         for &c in tree.children(th).ok_or("a node that is gone")? {
             let n = tree.node(c).ok_or("a node that is gone")?;
-            if plain(n.kind().as_str()) == FLOOR {
+            if plain(n.kind().as_str()) == FLOOR && ways_stand {
                 all_floors.push(n.id());
                 let level = n.fields().get(&F_LEVEL).and_then(int).unwrap_or(0);
                 // A floor that does not cut (N3 lists a stair's floor with no surfaces) has no patch: no link's end
