@@ -7647,9 +7647,12 @@ fn w9_souls_on_old_town_floors_and_seats_walk_back_to_the_quad_fountain() {
 }
 
 /// #5796: Eden's classroom question stand (`classroom-conference-question`, its `post_question` a point at its face
-/// made from where the Soul is). Born outside the classroom, a Soul is refused `out-of-reach` (the stand is behind
-/// the classroom's walls) and nothing moves it; it then sits on a classroom chair (about 4.4 m from the stand) and
-/// posts from it: done, and the body is still in that chair.
+/// made from where the Soul is). The point move reaches the stand within 20 m from anywhere, or in sight up to 60 m;
+/// within 20 m it checks no sight, so walls do not stop it (`i5796_within_20_m_outside_the_classroom_wall_posts`).
+/// Born outside the classroom, 3.5 m south of its south wall and about 20 m from the stand (the refusal names the
+/// distance), a Soul is beyond 20 m and does not see the stand behind the walls: refused `out-of-reach`, and nothing
+/// moves it. It then sits on a classroom chair (about 4.4 m from the stand) and posts from it: done, and the body is
+/// still in that chair.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn i5796_a_seated_listener_posts_at_the_classroom_stand_and_one_outside_is_refused() {
@@ -7700,4 +7703,36 @@ fn i5796_a_seated_listener_posts_at_the_classroom_stand_and_one_outside_is_refus
         in_chair(&still),
         "still in the chair after the post: {still:?}"
     );
+}
+
+/// #5796: within the point move's 20 m the stand is reached from anywhere, through walls: no sight is checked inside
+/// reach (#5063 is that). Born outside the classroom, 1 m south of its south wall and 3 m east of its door, so the
+/// wall, not the door, stands between it and the stand (about 17.5 m off by the template), a Soul posts: done, and
+/// nothing moves it.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i5796_within_20_m_outside_the_classroom_wall_posts() {
+    let facts = facts_path();
+    let text = std::fs::read_to_string(&facts).unwrap();
+    let im = import_eden::load(&text).expect("Eden loads");
+    let stand = im.nodes[&facts_id(&text, "classroom-conference-question")];
+    let lineage = im.nodes["world"].scope();
+    let (served, mut soul, dir) = serve(&facts, "45.0,2.0", "i5796w", lineage);
+    let question = Value::Map(BTreeMap::from([(
+        replica::audience::REFERENCE,
+        Id::new(Scope([0xc1; 16]), 9_003).unwrap().to_value(),
+    )]));
+    let before = end_pose(&dir);
+    let posted = soul.act(
+        "eden:post_question",
+        Some(stand),
+        args(&[("words", question)]),
+    );
+    std::thread::sleep(Duration::from_secs(1));
+    let after = end_pose(&dir);
+    println!("outside the wall, within 20 m, post: {posted:?}; body {before:?} then {after:?}");
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+    posted.expect("posted through the wall from within 20 m");
+    assert_eq!(before, after, "the post moved nothing");
 }
