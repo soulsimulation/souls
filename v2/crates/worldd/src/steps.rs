@@ -1515,13 +1515,7 @@ impl Engine {
         let span = self
             .step_number(kind.as_str(), "member_stand_mm")
             .map(|n| n * 1000);
-        let pair = [
-            first.body,
-            hands
-                .get(1)
-                .ok_or_else(|| refusal("crew.size", "two carriers"))?
-                .body,
-        ];
+        let pair: Vec<_> = hands.iter().map(|m| m.body).collect();
         let points = take_places(
             &load,
             self.grips
@@ -1602,6 +1596,12 @@ fn take_places(
     span: Option<i64>,
     bodies: &[Id],
 ) -> R<Vec<Vec3>> {
+    if bodies.len() < 2 || bodies.len() > load.most() {
+        return Err(refusal(
+            "crew.size",
+            "the load needs a declared grip for each carrier",
+        ));
+    }
     let Some(axis) = load.lies_along(turn)? else {
         // A part already standing uses the same declared holds and stances as the existing standing take.
         let holds = grips::assign(
@@ -1626,19 +1626,21 @@ fn take_places(
                     .map_err(|e| refusal("member.pose", format!("{e:?}")))
             })
             .collect::<R<_>>()?;
-        return Ok(vec![points[0], points[1]]);
+        return Ok(points);
     };
     let middle = turn
         .rotate(load.middle)
         .and_then(|p| origin.plus(p))
         .map_err(|e| refusal("member.pose", format!("{e:?}")))?;
     let [back, front] = span.map_or_else(|| load.places(), |s| [-s, s]);
-    Ok([front, back]
-        .map(|along| {
-            let p = Load::stand_at([middle.x, middle.z], axis, [along, 0]);
+    Ok([[front, 0], [back, 0]]
+        .into_iter()
+        .chain(load.side_places().into_iter().take(bodies.len() - 2))
+        .map(|place| {
+            let p = Load::stand_at([middle.x, middle.z], axis, place);
             Vec3::new(p[0], 0, p[1])
         })
-        .to_vec())
+        .collect())
 }
 
 #[cfg(test)]
