@@ -24,6 +24,6 @@ step install corepack pnpm install --frozen-lockfile --ignore-scripts
 step export node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json --out "$out/eden-2026.facts.json"
 cd v2 || exit 2
 export EDEN_FACTS="$out/eden-2026.facts.json"
-step eden cargo test -p worldd --test eden -- --ignored --nocapture --test-threads 4 ${EDEN_ONLY:-}
+step eden cargo test -p worldd --test eden -- --ignored --nocapture --test-threads 4 i5796 a_soul_boards_the_rowing_boat a_soul_sits_at_a_picnic_table a_soul_walks_down_from_a_roof a_toilet_upstairs c17_a1 c15_ c19_ c23_a2 c25_lights i3691 i3802 p1_a_soul_boards p2_only_the_driver land_features indoor_things
 grep -E "i5796|from outside the classroom|from the chair|sit on the classroom" "$out/eden.log" | head -20
 echo "== job end $(date -u +%H:%M:%SZ)"
