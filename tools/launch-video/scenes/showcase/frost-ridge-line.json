@@ -2,7 +2,7 @@
  "name": "frost-ridge-line",
  "seconds": 108,
  "hour": "14:20",
- "size": "1280x720",
+ "size": "1920x1080",
  "world": {
   "template": "tools/launch-video/scenes/showcase/frost-ridge.json"
  },

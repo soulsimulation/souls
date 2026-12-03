@@ -1,4 +1,4 @@
-{ "name": "salt-mesa-yoga-dance", "seconds": 104, "hour": "10:30", "size": "1280x720",
+{ "name": "salt-mesa-yoga-dance", "seconds": 104, "hour": "10:30", "size": "1920x1080",
   "world": { "template": "tools/launch-video/scenes/showcase/salt-mesa.json" },
   "souls": [
     { "id": "a", "look": { "frame": "masc", "face": "casual-hoodie", "hair": "casual-hoodie", "top": "casual-hoodie", "bottom": "casual-hoodie", "shoes": "casual-hoodie", "hat": "cap", "glasses": "shades", "skin": "#6b4430" }, "at": [-20, -4] },
