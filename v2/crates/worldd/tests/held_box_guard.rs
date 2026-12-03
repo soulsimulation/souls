@@ -725,6 +725,7 @@ fn creator_edit(w: &Commands, ops: Vec<replica::edit::Op>) -> Result<(), replica
         })
         .collect();
     let before = live.tree().to_state();
+    let version = live.version();
     let result = sim::edit::commit_guarded(
         &mut live,
         &mut Minter::new(Scope([0x65; 16])),
@@ -735,6 +736,7 @@ fn creator_edit(w: &Commands, ops: Vec<replica::edit::Op>) -> Result<(), replica
     );
     if result.is_err() {
         assert_eq!(live.tree().to_state(), before);
+        assert_eq!(live.version(), version);
     }
     result.map(|_| ())
 }
@@ -864,6 +866,40 @@ fn creator_rows_cannot_change_standing_geometry_under_a_supporting_crew() {
     )
     .expect_err("Rows lowers to the same guarded geometry Set");
     assert_eq!(why.name, "edit.in-use", "{why:?}");
+}
+
+#[test]
+fn the_geometry_in_use_rule_preserves_existing_world_and_soul_writes() {
+    let w = Commands::new_at(false, true);
+    let structure = Structure::from_entries(&w.entries);
+    for actor in [Actor::World, Actor::Soul(id(10))] {
+        for field in [12, 152] {
+            let effect = Effect {
+                envelope: Envelope {
+                    sequence: w.tree.next(),
+                    at: 300_000,
+                    cause: Cause::World,
+                    actor,
+                    audience: Audience::Everyone,
+                    node: id(3),
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change: Change::Set {
+                        node: id(3),
+                        field,
+                        to: geometry_value(field),
+                        by: None,
+                    },
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            };
+            structure
+                .check(&w.tree, &[effect])
+                .expect("ordinary engine field writes retain their existing admission");
+        }
+    }
 }
 
 #[test]
