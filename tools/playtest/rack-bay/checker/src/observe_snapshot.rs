@@ -4,18 +4,114 @@ use sim::activity::carry::grips::{F_GRIPS, Holds, RELEASED};
 use sim::ground::scene::{self, Xform};
 use worldd::assembly::{Carrier, out_of_reach};
 
-fn on_ground(tree: &replica::tree::Tree, id: Id) -> Result<(Id, Xform), String> {
-    let start = tree.handle(id).ok_or("public physical node missing")?;
-    let mut at = start;
-    loop {
-        let n = tree.node(at).ok_or("public physical ancestor missing")?;
-        if replica::world_model::plain(n.kind().as_str()) == scene::GROUND {
-            return Ok((n.id(), scene::xform_to(tree, start, at)?));
+// F_RIDES is an activity-local offset, distinct from fixed geometry F_SLOTS.
+// Only an actual carry activity naming this exact rider can supply it.
+fn ride_point(
+    nodes: &Nodes,
+    structure: &Structure,
+    parent: Id,
+    child: Id,
+    slot: u64,
+) -> Result<Vec3, String> {
+    let activity = nodes.get(&parent).ok_or("public rider parent missing")?;
+    if activity.fields.contains_key(&scene::F_SLOTS) {
+        return Err("public fixed slot missing or malformed".into());
+    }
+    if !structure.is_crew(activity.kind.as_str()) || slot != sim::activity::carry::SLOT {
+        return Err("public slot missing and parent is not its carry activity".into());
+    }
+    let activity_state = replica::activity::Node::from_fields(&activity.fields)
+        .map_err(|_| "public rider activity invalid")?;
+    if activity_state.state != replica::activity::State::Started
+        || !nodes
+            .get(&child)
+            .is_some_and(|n| structure.is_part(n.kind.as_str()))
+    {
+        return Err("public rider is not a started physical carry".into());
+    }
+    let holds = activity
+        .fields
+        .get(&F_GRIPS)
+        .and_then(Holds::read)
+        .ok_or("public rider contacts missing or invalid")?;
+    if holds.load != child || holds.phase == RELEASED || holds.holds.is_empty() {
+        return Err("public rider relation does not match active contacts".into());
+    }
+    let Some(Value::Array(rows)) = activity.fields.get(&replica::activity::F_RIDES) else {
+        return Err("public activity rider offsets missing or invalid".into());
+    };
+    let mut found = None;
+    for row in rows {
+        let Value::Array(row) = row else {
+            return Err("public activity rider row invalid".into());
+        };
+        let [Value::Uint(number), x, y, z] = row.as_slice() else {
+            return Err("public activity rider row invalid".into());
+        };
+        let mm = |v: &Value| -> Result<i64, String> {
+            let n = match v {
+                Value::Uint(n) => i64::try_from(*n).ok(),
+                Value::Nint(n) => i64::try_from(*n)
+                    .ok()
+                    .and_then(|n| n.checked_add(1))
+                    .and_then(i64::checked_neg),
+                _ => None,
+            };
+            n.and_then(|n| n.checked_mul(1000))
+                .ok_or("public activity rider coordinate invalid".into())
+        };
+        let point = Vec3::new(mm(x)?, mm(y)?, mm(z)?);
+        if *number == slot {
+            if found.replace(point).is_some() {
+                return Err("public activity rider slot duplicated".into());
+            }
         }
-        at = n
-            .parent()
-            .and_then(|id| tree.handle(id))
-            .ok_or("public physical ground missing")?;
+    }
+    found.ok_or("public activity rider slot missing".into())
+}
+
+fn on_ground(
+    tree: &replica::tree::Tree,
+    nodes: &Nodes,
+    structure: &Structure,
+    id: Id,
+) -> Result<(Id, Xform), String> {
+    let mut at = id;
+    let mut chain = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    loop {
+        if !seen.insert(at) {
+            return Err("public physical ancestry cycle".into());
+        }
+        let n = nodes.get(&at).ok_or("public physical ancestor missing")?;
+        if replica::world_model::plain(n.kind.as_str()) == scene::GROUND {
+            let mut x = Xform::IDENTITY;
+            for child in chain.iter().rev() {
+                let child: &Xform = child;
+                x = Xform {
+                    pos: x.point(child.pos)?,
+                    rot: x.rot.then(child.rot).map_err(|e| format!("{e:?}"))?,
+                };
+            }
+            return Ok((at, x));
+        }
+        let p = node_pose(n)?;
+        let parent = n.parent.ok_or("public physical ground missing")?;
+        let parent_handle = tree
+            .handle(parent)
+            .ok_or("public physical ancestor missing")?;
+        let point = match p.frame.slot {
+            Some(slot) => match scene::slot_point(tree, parent_handle, slot) {
+                Some(point) => point,
+                None => ride_point(nodes, structure, parent, at, slot)?,
+            },
+            None => Vec3::ZERO,
+        };
+        chain.push(Xform {
+            pos: point.plus(p.position).map_err(|e| format!("{e:?}"))?,
+            rot: p.orientation,
+        });
+        at = parent;
     }
 }
 
@@ -53,7 +149,7 @@ pub(super) fn check(
         if !structure.is_part(load.kind.as_str()) {
             return Err("public contact load definition missing".into());
         }
-        let (ground, load_at) = on_ground(tree, holds.load)?;
+        let (ground, load_at) = on_ground(tree, nodes, structure, holds.load)?;
         if has_load && holds.holds.is_empty() {
             return Err("public load contacts empty".into());
         }
@@ -65,7 +161,7 @@ pub(super) fn check(
             let build = catalogue
                 .build_of(body.fields.get(&skills::wear::BODY))
                 .map_err(str::to_owned)?;
-            let (body_ground, feet) = on_ground(tree, hold.body)?;
+            let (body_ground, feet) = on_ground(tree, nodes, structure, hold.body)?;
             if body_ground != ground {
                 return Err("public contact frames have no common ground".into());
             }
@@ -90,10 +186,12 @@ pub(super) fn check(
             continue;
         }
         let h = tree.handle(*part).ok_or("public part missing")?;
+        // Resolve the complete frame before any geometry exemption: missing
+        // fixed-slot facts must never masquerade as a lawful carried relation.
+        let (ground, _) = on_ground(tree, nodes, structure, *part)?;
         if scene::carried(tree, h) {
             continue;
         }
-        let (ground, _) = on_ground(tree, *part)?;
         let pose = node_pose(n)?;
         for (id, body) in nodes {
             if replica::world_model::plain(body.kind.as_str()) != "souls:body" {
@@ -102,7 +200,7 @@ pub(super) fn check(
             let build = catalogue
                 .build_of(body.fields.get(&skills::wear::BODY))
                 .map_err(str::to_owned)?;
-            let (body_ground, feet) = on_ground(tree, *id)?;
+            let (body_ground, feet) = on_ground(tree, nodes, structure, *id)?;
             if body_ground != ground {
                 continue;
             }

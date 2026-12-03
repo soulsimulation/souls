@@ -139,8 +139,10 @@ Structure support and ground escape checks cannot prove unsampled intermediate
 states. At each committed snapshot, published paired contacts are checked by the
 native carrier reach rule, using the admitted body class and native scene transforms.
 Resting parts are checked against bodies with the native final-site occupancy rule
-and body-class radius. A missing contact record or unresolved region-slot transform
-leaves the observation unproved; no point-slot offset is invented. The salvaged log reader retains any `souls:landed-on` record, but this
+and body-class radius. Carried frames use the exact public activity `F_RIDES` row only after checking
+the started carry, load/slot relation and contact records. Missing or malformed
+fixed slots, rider offsets or contacts leave the observation unproved. No fixed
+slot or zero offset is invented. Native transforms compose every ancestor. The salvaged log reader retains any `souls:landed-on` record, but this
 engine source has no producer of that event: an empty landing list does not
 prove no collision. Holder proximity is an observation, not an additional
 failure rule. Full continuous carried
