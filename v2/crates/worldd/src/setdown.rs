@@ -53,7 +53,8 @@ fn refusal(name: &'static str, detail: impl Into<String>) -> Refusal {
 ///
 /// Both physical contact and the new walk cut matter: a body just outside the load but inside its cut would be
 /// left off legal ground and could move on restart. The cut uses the existing map clearance, while contact uses
-/// the body's admitted radius and full height, including feet below the map's step-over band.
+/// the body's admitted radius and full height, including feet below the map's step-over band. Lying and slotted
+/// bodies use the same conservative horizontal reach (radius plus admitted height) as `assembly::others`.
 pub fn landing_blockers(
     tree: &Tree,
     controller: &sim::controller::Controller,
@@ -112,9 +113,19 @@ pub fn landing_blockers(
             .rotate(relative)
             .map_err(|e| bad(format!("{e:?}")))?;
         let radius = build.size.radius_mm();
+        let lies = controller
+            .input(id)
+            .ok_or_else(|| bad(format!("no input for {}", show(id))))?
+            .stance
+            == sim::controller::Stance::Lie;
+        let long = if lies || body.pose.frame.slot.is_some() {
+            build.height_mm * 1000
+        } else {
+            0
+        };
         let touches = band[1] > p.y
             && band[0] < p.y + build.height_mm * 1000
-            && scene::within(outline, [p.x, p.z], radius * 1000);
+            && scene::within(outline, [p.x, p.z], radius * 1000 + long);
         let off_ground = band[1] > p.y + BODY_LOW * 1000
             && band[0] < p.y + BODY_HIGH * 1000
             && cut_round(outline, [p.x, p.z], radius);
