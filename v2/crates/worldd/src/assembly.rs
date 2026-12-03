@@ -4722,6 +4722,96 @@ mod tests {
         );
     }
 
+    #[test]
+    fn retained_diagonal_crate_landing_exceeds_the_existing_carrier_step_cap() {
+        // The served B7 crate and final stationary feet, translated to the retained crew centre.
+        let entry = replica::rules::json::parse(
+            r#"{
+          "format":"souls-entry/1", "kind":"test:crate", "owner":"thing",
+          "points": {
+            "left":{"role":"grip","at_mm":[0,300,-1000]},
+            "middle":{"role":"grip","at_mm":[0,300,0]},
+            "right":{"role":"grip","at_mm":[0,300,1000]}
+          },
+          "geometry":{"bounds_mm":[600,600,2000],"solids_mm":[[0,0,300,1000,0,0,600]]},
+          "motion":{"how":"two_hands"}, "loose":{"ever":true}
+        }"#,
+        )
+        .unwrap();
+        let load = sim::activity::carry::Load::of(&entry).unwrap();
+        let turn = Quat::new(946_557_919, 0, -506_901_973, 0).unwrap();
+        let (outline, _) = sim::activity::carry::outline_at(&load, (Vec3::ZERO, turn), 0).unwrap();
+        let inside = |p: Vec3| {
+            Ok(sim::ground::cut_round(
+                &outline,
+                [p.x, p.z],
+                sim::ground::HUMAN_RADIUS,
+            ))
+        };
+        let front = Vec3::new(651_055, 0, 977_676);
+        let back = Vec3::new(-651_055, 0, -977_675);
+        let id = |n| Id::new(replica::ids::Scope([0x53; 16]), n).unwrap();
+        let grips = sim::activity::carry::grips::grips_of(&entry).unwrap();
+        let crew = Crew {
+            load: &load,
+            grips: &grips,
+            front: Stood {
+                body: id(1),
+                feet: front,
+                reach: 2_060_000,
+            },
+            back: Stood {
+                body: id(2),
+                feet: back,
+                reach: 2_060_000,
+            },
+            sides: &[],
+        };
+        let carriers = crew.carriers(load.held().unwrap()).unwrap();
+        for (carrier, station) in carriers.iter().zip(load.places().into_iter().rev()) {
+            let to = turn.rotate(Vec3::new(station, 0, 0)).unwrap();
+            // Existing set-in body timing during the retained ordinary 750 ms lower. This is a
+            // geometric proposal, not a new motion track or a substitute for the full StepRule.
+            let span = sim::activity::carry::hoist_time(750_000);
+            let walk = Walk {
+                body: carrier.body,
+                from: carrier.feet,
+                to,
+                speed: pace(carrier.feet, to, span),
+            };
+            for tick in 0..=span / sim::activity::carry::HOIST_TICK {
+                let at = tick * sim::activity::carry::HOIST_TICK;
+                let feet = walked_to(&walk, span, at);
+                let node = between(
+                    (Vec3::new(0, 1_050_000, 0), turn),
+                    (Vec3::new(0, 300_000, 0), turn),
+                    (0, span),
+                    at,
+                )
+                .unwrap();
+                out_of_reach(&[Carrier { feet, ..*carrier }], node).unwrap();
+            }
+        }
+        for station in load.places() {
+            let point = turn.rotate(Vec3::new(station, 0, 0)).unwrap();
+            assert!(
+                !inside(point).unwrap(),
+                "the existing approach station is outside the same cut"
+            );
+        }
+        for feet in [
+            Vec3::new(651_055, 0, 977_676),
+            Vec3::new(-651_055, 0, -977_675),
+        ] {
+            assert!(inside(feet).unwrap(), "retained real holder is covered");
+            assert_eq!(
+                clear_out(Vec3::ZERO, &[feet], &inside, None, &|_| Ok(true)).unwrap(),
+                None,
+                "even ignoring reach and obstacles, the existing 100 mm motion cannot clear this holder"
+            );
+        }
+    }
+
     /// #5612: the search alone: the first clear point out from the first base in the cut, 10 mm at a time, at most
     /// [`STEP_OUT`] beyond it; a base clear of the cut, or on the middle, is passed over; each check refuses a point,
     /// never the search; none beyond the cap. No hold to reach, no reach asked.
