@@ -2522,6 +2522,78 @@ mod class_tests {
     }
 
     #[test]
+    fn owned_track_cancellation_across_a_piece_seam_allows_the_first_walk_tick() {
+        let (id, family, _) = fixture();
+        let pieces = [0, 16_000].map(|x| {
+            let vertices = vec![
+                [x, 0, -8_000],
+                [x + 16_000, 0, -8_000],
+                [x + 16_000, 0, 8_000],
+                [x, 0, 8_000],
+            ];
+            Piece {
+                outline: vec![vertices.clone()],
+                vertices,
+                triangles: vec![[0, 1, 2], [0, 2, 3]],
+                ground: crate::gaits::Ground::Dry,
+            }
+        });
+        let surface = Surface::new(id, pieces.into());
+        let body = surface
+            .place(
+                id,
+                Frame {
+                    node: id,
+                    slot: None,
+                },
+                Vec3::new(15_990_000, 0, 0),
+                Quat::IDENTITY,
+            )
+            .unwrap();
+        assert_eq!(body.piece, 0);
+        let mut c = Controller::new();
+        c.add(family, body).unwrap();
+        let expected = Track {
+            line: vec![Vec3::new(16_090_000, 0, 0)],
+            speed: 400_000,
+            ..owned_track(id)
+        };
+        c.carry_on(id, expected.clone()).unwrap();
+        let floors = BTreeMap::from([(id, surface)]);
+        assert!(c.step(&floors, 50_000, 50_000).refused.is_empty());
+        let before = *c.body(id).unwrap();
+        assert_eq!(before.pose.position.x, 16_010_000);
+        assert_eq!(
+            before.piece, 0,
+            "the unfinished track retains its initial topology"
+        );
+        let driver = c
+            .claim(
+                id,
+                &SkillShape {
+                    name: Name::new("souls:walk").unwrap(),
+                    claims: vec![Want::All(Class::Locomotion)],
+                    blocks: vec![],
+                    cancelled_by: vec![],
+                },
+            )
+            .unwrap();
+        c.set(
+            id,
+            driver,
+            Part::Velocity(Vec3::new(1000, 0, 0), Mode::Surface),
+        )
+        .unwrap();
+        assert!(c.cancel_owned_track(id, &expected).unwrap());
+        assert_eq!(c.body(id).unwrap().pose, before.pose);
+        assert!(c.step(&floors, 50_000, 100_000).refused.is_empty());
+        assert!(
+            c.body(id).unwrap().pose.position.x > before.pose.position.x,
+            "the first ordinary tick must cross the already passed piece seam"
+        );
+    }
+
+    #[test]
     fn owned_track_cancellation_never_cancels_a_replacement_or_glide() {
         let (id, mut c, _) = gliding();
         let expected = owned_track(id);
