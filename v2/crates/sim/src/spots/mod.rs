@@ -1462,6 +1462,57 @@ impl Spots {
                     }
                 }
             }
+            // DIAG (#5760, not for merge): when a grant is not the target itself, why ring 0 was passed over.
+            if let Some(path) = std::env::var_os("SOULS_DIAG_5760_SPOTS")
+                && let Ok((gi, gcost, gover)) = found
+                && (gover.is_some() || tb.places.get(gi).is_some_and(|p| p.ring != 0))
+            {
+                use std::fmt::Write as _;
+                let mut s = String::new();
+                let gp = tb.places.get(gi).map(|p| (p.ring, p.k, p.at, p.world));
+                let _ = writeln!(
+                    s,
+                    "SPOTS5760 who={:?} from={:?} node={:?} target={:?} clear={} granted={gp:?} cost={gcost} over={gover:?} places={} still={still:?} a_stand={:?}",
+                    a.who,
+                    a.from,
+                    a.node,
+                    t,
+                    tb.clear,
+                    tb.places.len(),
+                    g.stand(a.node, a.from)
+                );
+                for i in 0..tb.places.len() {
+                    let p = tb.places[i].clone();
+                    if p.ring > 1 {
+                        continue;
+                    }
+                    let reach = g.may_reach(a.node, a.from, t.node, p.at);
+                    let joined = if tb.clear { Some(tb.joined(&mut g, t, i)) } else { None };
+                    let walk = g.walk(a.node, a.from, t.node, p.at);
+                    let _ = writeln!(
+                        s,
+                        "SPOTS5760   place ring={} k={} at={:?} world={:?} holder={:?} blocked={} may_reach={reach} joined={joined:?} walk={walk:?} gap={}",
+                        p.ring,
+                        p.k,
+                        p.at,
+                        p.world,
+                        p.holder,
+                        blocked.contains(&i),
+                        flat(p.at, t.point())
+                    );
+                }
+                for (who, h) in &self.held {
+                    let _ = writeln!(
+                        s,
+                        "SPOTS5760   held who={who:?} target={:?} place={:?} world={:?} node={:?} over={:?}",
+                        h.target, h.place, h.world, h.node, h.overflow
+                    );
+                }
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                    use std::io::Write as _;
+                    let _ = f.write_all(s.as_bytes());
+                }
+            }
             match found {
                 Ok((i, cost, overflow)) => {
                     let (node, p) = match overflow {
