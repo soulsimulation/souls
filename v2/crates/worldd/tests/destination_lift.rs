@@ -457,16 +457,23 @@ fn destination_lift_with_recorded_solids_prepares_without_its_own_obstacle() {
         "the physical lift completes held"
     );
     assert_eq!(node.slot(), Some(sim::activity::carry::SLOT));
-    let lifted = sim::ground::scene::xform_to(
-        c.world.tree(),
-        c.world.tree().handle(plank()).unwrap(),
-        c.world.tree().handle(ground()).unwrap(),
+    let crew = c
+        .world
+        .tree()
+        .node(c.world.tree().handle(c.crew).unwrap())
+        .unwrap();
+    let expected = sim::activity::carry::Carry::pose_at(
+        at1(),
+        at2(),
+        sim::activity::carry::Load::of(&entry()).unwrap().carried,
     )
     .unwrap();
-    assert!(
-        lifted.pos.y > 0,
-        "the canonical load actually rises from its supported ground pose"
+    assert_eq!(
+        crew.place().unwrap().position,
+        expected.0,
+        "the lift reaches its held height"
     );
+    assert_eq!(crew.place().unwrap().orientation, expected.1);
 }
 
 #[test]
