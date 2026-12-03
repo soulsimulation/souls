@@ -130,8 +130,10 @@ review of the eventual uncut recording.
 Physical verdict coverage is sampled public state, not continuous carried motion:
 currently each drained batch is checked at its final reconstructed state. Native
 Structure support and ground escape checks cannot prove unsampled intermediate
-states. Landings are retained from authoritative world events; holder proximity
-is an observation, not an additional failure rule. Full continuous carried
+states. The salvaged log reader retains any `souls:landed-on` record, but this
+engine source has no producer of that event: an empty landing list does not
+prove no collision. Holder proximity is an observation, not an additional
+failure rule. Full continuous carried
 support/geometry coverage and live build acceptance remain unproved.
 
 The legacy scripted `raise-check.mjs` requires `--bin`, `--pkg`, and

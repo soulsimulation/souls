@@ -185,6 +185,8 @@ export async function main(argv = process.argv.slice(2)) {
     }
     const physical = physicalVerdict(invariants);
     const report = {...result, pass: result.pass && physical.pass, faults:[...result.faults,...physical.faults], completion: result.pass, case: preset, samples, invariants, film,
+      coverage: {physical:'final public state of each drained batch',continuousCarriedSupport:false,
+        continuousCarriedGeometry:false,landingAbsenceProved:false},
       unproved: invariants.filter(sample => !sample.proved).map(sample => sample.unproved),
       setup: {birthBeforeMeasurement: true, proposalActor: setupActors[0], stagedParts: expected.size},
       publicNodes: [...viewer.nodes.values()]};
