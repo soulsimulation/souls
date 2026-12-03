@@ -828,6 +828,66 @@ fn rows_in(all: &[replica::effects::Part], body: Id, from: usize, to: usize) -> 
     out
 }
 
+/// C2's first command boundary: the middle frame's footer reaches the unchanged wide station before any raise.
+#[test]
+fn middle_frame_footer_reaches_wide_station_before_raise() {
+    let mut k = Row::serve("c2-foot", 6);
+    k.walk(
+        &(0..6)
+            .map(|s| (s, Row::at(-5_000, -6_000 + 1_200 * s as i64)))
+            .collect::<Vec<_>>(),
+        "the six to the site",
+    );
+    let spec = k.spec;
+    let p = Row::at(k.plan.x("frame_2"), k.plan.z("frame_2") - FOOT_OFF);
+    let foot = v3(p.x, spec.half_thick, p.z);
+    let half = 759_250_125;
+    let lie = Quat::new(half, -half, 0, 0).unwrap();
+    let got = k.conjure(
+        vec![k.lying(1, "mars:rack_upright_12ft", foot, lie)],
+        "frame_2 conjured lying",
+    );
+    let frame = got.names[&1];
+    let before = where_is(&k.w, frame);
+    let beside = spec.half_width + SIDE + 800_000;
+    let wide = [
+        (0, v3(foot.x + beside, 0, foot.z - spec.height)),
+        (1, v3(foot.x - beside, 0, foot.z)),
+    ];
+    let footer = body_of(&k.w, k.w.souls[1]);
+    for (who, target) in wide {
+        k.hands[who].walk_to(k.w.ground, target);
+    }
+    let lifter_receipt = socket_end(&mut k.hands[0].s);
+    let footer_receipt = socket_end(&mut k.hands[1].s);
+    // Read all parts: a movement-only part can carry the final endpoint without any tree effects.
+    let endpoint = parts(&k.w)
+        .iter()
+        .filter_map(|part| part.rest.get(&answers::BODIES))
+        .filter_map(|value| match value {
+            Value::Array(rows) => Some(rows),
+            _ => None,
+        })
+        .flat_map(|rows| rows.iter().filter_map(worldd::bodies::read_row))
+        .filter(|(body, _, _)| *body == footer)
+        .map(|(_, pose, _)| pose.position)
+        .next_back()
+        .expect("the footer's actual body row");
+    let target = wide[1].1;
+    let gap = (i128::from(endpoint.x - target.x).pow(2) + i128::from(endpoint.z - target.z).pow(2))
+        .isqrt();
+    println!(
+        "frame_2 footer: receipt={footer_receipt:?}, target={target:?}, endpoint={endpoint:?}, gap={gap} um"
+    );
+    assert_eq!(footer_receipt.kind, 1, "{footer_receipt:?}; gap={gap} um");
+    assert!(
+        gap <= i128::from(skills::route::AT_SPOT),
+        "the footer reaches its commanded wide station: {footer_receipt:?}; gap={gap} um"
+    );
+    assert_eq!(lifter_receipt.kind, 1, "{lifter_receipt:?}");
+    assert_eq!(where_is(&k.w, frame), before, "no raise was sent");
+}
+
 /// E302: six Souls build the two-bay row by intents (above); then every check reads the world and its log.
 #[test]
 fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
