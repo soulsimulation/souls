@@ -2,8 +2,8 @@
 // One seat of the full hall (#5709, strangers-hall.mjs): a fake mind with a part, no model. It reads only what its own
 // client prints and runs commands its client printed, at the times its cast gives:
 //
-//   1. joins the world; with `--body <preset>`, walks to its own open ground (`--away`) and wears that body; reads its
-//      owner's one message (`pending`)
+//   1. joins the world; with `--body <preset>`, walks to its own open ground (`--away`) and wears that body (with
+//      `--body look:<preset>`, puts on that humanoid look where it stands); reads its owner's one message (`pending`)
 //   2. from `--join-in` seconds: `look`, and the talk line's command for its part: a speaker's `join <id> speaker`, a
 //      listener's plain `join <id>`. A talk line that has no such command (the place is held, every seat is taken) is
 //      tried all the same with that command by the line's id, so the refusal says why and what next; a refused or
@@ -49,11 +49,14 @@ export const stepOf = (a) => { const m = String(a?.detail ?? '').match(/`([^`]+)
 /** Puts on `body` where it fits: a larger body is refused where Souls crowd (the world's entry), so the seat first walks
  *  to its own open ground (`away`, apart from every other seat's) and waits for the walk's end (its `--wait` returns
  *  early when its owner's message comes), then wears it and reads the world's answer. A body still in use (the walk's
- *  last step) is tried again, three times at most. → the receipt's last answer ('receipt', 'refused', or null) */
+ *  last step) is tried again, five times at most. → the receipt's last answer ('receipt', 'refused', or null) */
 export async function wear({ cli, body, away, record, now = Date.now, nap = sleep }) {
-  /** The receipt's last answer once the world has one, 15 s at most (`going`: until the act has ended). */
-  const answered = async (seq, going = false) => {
-    for (const until = now() + 15000; now() < until; await nap(250)) {
+  // `look:<preset>`: a humanoid look (`look set`), which changes no size, so it is put on where the Soul stands
+  const look = /^look:(.+)$/.exec(body);
+  if (look) { const a = await cli('look', 'set', look[1]); record({ command: `look set ${look[1]}` }, a); return a?.ok === true ? 'receipt' : 'refused'; }
+  /** The receipt's last answer once the world has one (`going`: until the act has ended), `waitS` at most. */
+  const answered = async (seq, going = false, waitS = 15) => {
+    for (const until = now() + waitS * 1000; now() < until; await nap(250)) {
       const r = (await cli('receipt', String(seq)))?.receipt, end = r?.answers?.at(-1);
       if (going ? r && r.going !== true : end?.answer === 'receipt' || end?.answer === 'refused') return end ?? null;
     }
@@ -61,15 +64,15 @@ export async function wear({ cli, body, away, record, now = Date.now, nap = slee
   };
   const w = await cli('walk', away.join(','), '--wait');
   record({ command: 'walk', phase: w.phase ?? null }, w);
-  if (w?.stillRunning && w.sequence != null) await answered(w.sequence, true);
-  for (let k = 0; k < 3; k++) {
+  if (w?.stillRunning && w.sequence != null) await answered(w.sequence, true, 45);
+  for (let k = 0; k < 5; k++) {
     const a = await cli('wear', body);
     record({ command: `wear ${body}` }, a);
     if (a?.ok !== true || a.sequence == null) return null;
     const end = await answered(a.sequence);
     record({ command: `wear ${body}: ${end?.answer ?? 'no answer'}` }, end?.answer === 'refused' ? { ok: false, code: end.reason ?? null } : {});
     if (end?.answer !== 'refused' || end.reason !== 'body-change-in-use') return end?.answer ?? null;
-    await nap(2000);
+    await nap(3000);
   }
   return 'refused';
 }

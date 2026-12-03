@@ -37,12 +37,13 @@ export const HALL_PATH = [
   key(230, [7.5, 2.6, 0.5], [0, 0.9, -1.5], 44), key(262, [9, 6.5, -11], [0, 0.5, -1], 52),
 ];
 export const HALL_NAMES = ['Ada', 'Bo', 'Cy', 'Di', 'Ed', 'Fy', 'Gil', 'Hu', 'Ivo', 'Jo', 'Kit', 'Lu', 'Mo', 'Nia', 'Oz', 'Pia'];
-/** Each seat's body preset with `--bodies` (a built catalogue, v2/tools/import-body/presets.ts), in the cast's order: the
- *  first speaker in its own humanoid body (null: none worn), the second a pip; on the benches a dog, Little Martians and,
- *  among the late three, a duck, a ghost and a snail. Each seat walks to its own open ground and wears its own after it
- *  joins (`wear <preset>`), as an owner's agent would. Not here: the centaur and the monster, whose size finds no way
- *  between the benches to the lectern (`souls:no-way`) or no ground where they stand (`size-would-not-fit`). */
-export const HALL_BODIES = [null, 'dog', 'verdelis', 'kalama', 'kweku', 'mycos', 'pip', 'ada', 'shuijing', 'nyx', 'chebel', 'crystal-freeman', 'green-patterns-blue', 'duck', 'ghost', 'snail'];
+/** Each seat's body preset with `--bodies` (a built catalogue, v2/tools/import-body/presets.ts), in the cast's order. The
+ *  two speakers are humanoid looks (`look:<preset>`, `look set`), a punk and a woman: Eden's lectern (hall_lecture@1)
+ *  has a stand point for a humanoid's size only (a pip is refused `place-no-stand-point`, a centaur `souls:no-way`). On
+ *  the benches a dog, Little Martians and, among the late three, a duck, a ghost and a snail. Each seat walks to its own
+ *  open ground and wears its own after it joins (`wear <preset>`), as an owner's agent would. The monster is not here:
+ *  no ground fits it where it stands (`size-would-not-fit`). */
+export const HALL_BODIES = ['look:punk', 'dog', 'verdelis', 'kalama', 'kweku', 'mycos', 'look:woman', 'ada', 'shuijing', 'nyx', 'chebel', 'crystal-freeman', 'green-patterns-blue', 'duck', 'ghost', 'snail'];
 
 const SPEAK = (which) => `Please give the ${which} talk at the hall lecture, then step down.`;
 const LISTEN = (talks) => `Please attend the hall lecture for ${talks}, then leave.`;

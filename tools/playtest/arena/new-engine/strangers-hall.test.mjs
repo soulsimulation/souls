@@ -47,8 +47,8 @@ test('#5709: six benches face the speaker\'s place; the cast fills them, refuses
 
 test('the clip: each seat its own body, and a moving camera over the whole run', () => {
   assert.equal(new Set(HALL_BODIES).size, CAST.length, 'sixteen different bodies');
-  assert.deepEqual(castArgs(6, CAST, HALL_BODIES).slice(-2), ['--body', 'pip']);
-  assert.ok(!castArgs(0, CAST, HALL_BODIES).includes('--body'), 'the first speaker keeps its own body');
+  assert.deepEqual(castArgs(6, CAST, HALL_BODIES).slice(-2), ['--body', 'look:woman']);
+  assert.ok(CAST.every((p, k) => p.part !== 'speaker' || HALL_BODIES[k].startsWith('look:')), 'a speaker is a humanoid: the lectern has a stand point for that size only');
   assert.ok(!castArgs(6).includes('--body'), 'no body without a catalogue');
   const opt = (o) => (k, d) => (k in o ? o[k] : d);
   assert.equal(chosen(opt({ case: 'full-hall', camera: 'path', bodies: 'b' })).path, HALL_PATH);
@@ -74,5 +74,7 @@ test('a seat walks to its own open ground before it wears its body, and keeps th
   const receipts = { 3: () => ({ receipt: { going: ++n < 3, answers: [] } }), 8: () => ({ receipt: { answers: [n++ < 4 ? { answer: 'refused', reason: 'body-change-in-use' } : { answer: 'receipt' }] } }) };
   const r2 = await wear({ cli: async (...w) => { said.push(w.join(' ')); return w[0] === 'receipt' ? receipts[w[1]]() : later[w[0]]; }, body: 'duck', away: [7, -2], record: () => {}, nap: async () => {} });
   assert.equal(r2, 'receipt');
-  assert.deepEqual(said, ['walk 7,-2 --wait', 'receipt 3', 'receipt 3', 'receipt 3', 'wear duck', 'receipt 8', 'wear duck', 'receipt 8']);
+  assert.deepEqual(said, ['walk 7,-2 --wait', 'receipt 3', 'receipt 3', 'receipt 3', 'wear duck', 'receipt 8', 'wear duck', 'receipt 8']);  said.length = 0;
+  assert.equal(await wear({ cli: async (...w) => { said.push(w.join(' ')); return { ok: true }; }, body: 'look:woman', away: [7, -2], record: () => {}, nap: async () => {} }), 'receipt');
+  assert.deepEqual(said, ['look set woman'], 'a look is put on where the Soul stands');
 });
