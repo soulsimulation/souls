@@ -1154,3 +1154,304 @@ fn held_geometry_survives_an_actual_recovered_refresh_job() {
     assert!(!node.fields().contains_key(&1));
     assert_eq!(node.fields().get(&2), Some(&Value::Uint(1)));
 }
+
+struct CreatorGeometry {
+    live: replica::apply::Replica,
+    world: replica::edit::World,
+    ground: Id,
+    floor: Id,
+    kind: Name,
+}
+impl CreatorGeometry {
+    fn new() -> Self {
+        let generated = testworld::generate(1, 0).unwrap();
+        let imp = import_eden::load(&generated.text).unwrap();
+        let root = imp.nodes["world"];
+        let kind = Name::new(&imp.kinds["testworld-box@1"]).unwrap();
+        let h = Header::read(
+            &encode(&Value::Map(BTreeMap::from([
+                (
+                    1,
+                    Value::Bytes(Hash::of(Purpose::Fixture, b"held-box-creator/1").to_bytes()),
+                ),
+                (2, Value::Bytes(schema_hash().to_bytes())),
+                (3, Value::Bytes(root.scope().0.to_vec())),
+                (4, root.to_value()),
+                (5, Value::Uint(0)),
+                (6, Value::Array(vec![Value::Text(kind.clone())])),
+                (7, Value::Array(vec![])),
+            ])))
+            .unwrap(),
+        )
+        .unwrap();
+        let next = imp.tree.next();
+        Self {
+            live: replica::apply::Replica::restored(h, imp.tree, next),
+            world: replica::edit::World {
+                creator: id(99),
+                kinds: imp.rules.kinds,
+            },
+            ground: imp.nodes["ground"],
+            floor: imp.nodes["building/floor-1"],
+            kind,
+        }
+    }
+    fn setup(&mut self, node: Id, pose: Pose, fields: BTreeMap<u64, Value>) {
+        let effect = Effect {
+            envelope: Envelope {
+                sequence: self.live.version(),
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: pose.frame.node,
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change: Change::Create {
+                    node,
+                    kind: self.kind.clone(),
+                    pose,
+                    audience: Audience::Everyone,
+                    fields,
+                },
+                rest: Rest::new(),
+            }]),
+            events: None,
+            rest: Rest::new(),
+        };
+        let part = Part::of_effects(self.live.header().hash().to_bytes(), vec![effect]).unwrap();
+        let mut tree = self.live.tree().frozen();
+        tree.apply(self.live.header(), &part).unwrap();
+        let next = tree.next();
+        self.live = replica::apply::Replica::restored(self.live.header().clone(), tree, next);
+    }
+    fn geometry(
+        &mut self,
+        set: bool,
+        pose: Pose,
+        field: u64,
+        value: Value,
+        bodies: &[sim::edit::safety::Who],
+    ) -> Result<(), replica::edit::Refused> {
+        use replica::edit::{Edit, Op, Ref, Spot};
+        assert!(!bodies.is_empty());
+        let op = if set {
+            self.setup(id(80), pose, BTreeMap::new());
+            Op::Set {
+                node: Ref::Node(id(80)),
+                field,
+                to: value,
+            }
+        } else {
+            Op::Place {
+                name: 1,
+                kind: self.kind.clone(),
+                parent: Ref::Node(pose.frame.node),
+                at: Spot {
+                    slot: None,
+                    position: pose.position,
+                    orientation: pose.orientation,
+                    support: pose.support,
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::from([(field, value)]),
+            }
+        };
+        let map = sim::routes::Map::build(self.live.tree(), self.ground, &|_| 0).unwrap();
+        for body in bodies.iter().filter(|b| b.pose.frame.slot.is_none()) {
+            assert!(
+                map.spot_near(body.pose.frame.node, body.pose.position, 20)
+                    .is_some(),
+                "body initially stands on legal ground"
+            );
+        }
+        let before = self.live.tree().to_state();
+        let version = self.live.version();
+        let result = (|| {
+            let checked = replica::edit::check(
+                Edit {
+                    claim: None,
+                    intent: id(98),
+                    actor: Actor::Creator(self.world.creator),
+                    planned: version,
+                    ops: vec![op],
+                },
+                &self.live,
+                &self.world,
+            )?;
+            let planned = sim::edit::plan(checked, &self.live, Some(self.ground))?;
+            sim::edit::commit_guarded(
+                &mut self.live,
+                &mut replica::ids::Minter::new(Scope([0x59; 16])),
+                &planned,
+                bodies,
+                1,
+                &sim::structure::Structure::default(),
+            )
+            .map(|_| ())
+        })();
+        if result.is_err() {
+            assert_eq!(self.live.tree().to_state(), before);
+            assert_eq!(self.live.version(), version);
+        }
+        result
+    }
+}
+fn creator_pose(frame: Id, x: i64, y: i64, z: i64, turn: Quat) -> Pose {
+    Pose {
+        frame: Frame {
+            node: frame,
+            slot: None,
+        },
+        position: Vec3::new(x * MM, y * MM, z * MM),
+        orientation: turn,
+        support: Support::Surface {
+            surface: frame,
+            height: 0,
+        },
+    }
+}
+fn creator_body(pose: Pose) -> sim::edit::safety::Who {
+    sim::edit::safety::Who {
+        soul: id(90),
+        body: id(91),
+        pose,
+        has: sim::routes::ALL,
+        crossing: None,
+    }
+}
+fn creator_box(field: u64, offset: i64, half: i64) -> Value {
+    if field == 12 {
+        Value::Array(vec![row(&[
+            0,
+            0,
+            750,
+            half,
+            0,
+            -half + offset,
+            half + offset,
+        ])])
+    } else {
+        row(&[0, offset, 0, 750, 0, 0, 0, half, 0, 0, 0, half])
+    }
+}
+#[test]
+fn creator_tilted_geometry_set_and_place_preserve_standing_bodies() {
+    for set in [false, true] {
+        for field in [12, 152] {
+            for (offset, half, dx, expected) in [
+                (0, 500, 0, Some("edit.would-bury")),
+                (-1000, 500, -1000, Some("edit.would-bury")),
+                (0, 2000, 1500, Some("edit.would-bury")),
+                (0, 500, 2500, None),
+            ] {
+                let mut w = CreatorGeometry::new();
+                let body = creator_body(creator_pose(w.ground, -5000, 0, -10000, Quat::IDENTITY));
+                let pose = creator_pose(w.ground, -5000 + dx, 750, -10000, quarter_roll());
+                let result =
+                    w.geometry(set, pose, field, creator_box(field, offset, half), &[body]);
+                assert_eq!(
+                    result.as_ref().err().map(|r| r.name),
+                    expected,
+                    "set={set} field={field} offset={offset} half={half} dx={dx}: {result:?}"
+                );
+            }
+        }
+    }
+}
+#[test]
+fn creator_tilted_geometry_preserves_seated_and_lying_bodies_and_their_exit() {
+    for set in [false, true] {
+        for field in [12, 152] {
+            for lying in [false, true] {
+                for (block_exit, clear) in
+                    [(false, false), (true, false), (false, true), (true, true)]
+                {
+                    let mut w = CreatorGeometry::new();
+                    let frame = if block_exit { w.floor } else { w.ground };
+                    let (x, y, z) = if block_exit {
+                        (5000, 3000, -3000)
+                    } else {
+                        (-5000, 0, -10000)
+                    };
+                    w.setup(
+                        id(81),
+                        creator_pose(frame, x, y, z, Quat::IDENTITY),
+                        BTreeMap::from([
+                            (13, Value::Array(vec![row(&[1, 0, 450, 0])])),
+                            (
+                                12,
+                                Value::Array(vec![row(&[
+                                    0,
+                                    0,
+                                    if lying { 1000 } else { 250 },
+                                    250,
+                                    0,
+                                    0,
+                                    450,
+                                ])]),
+                            ),
+                        ]),
+                    );
+                    let mut body = creator_body(creator_pose(frame, x, y, z, Quat::IDENTITY));
+                    body.pose = Pose {
+                        frame: Frame {
+                            node: id(81),
+                            slot: Some(1),
+                        },
+                        position: Vec3::ZERO,
+                        orientation: Quat::IDENTITY,
+                        support: Support::Slot,
+                    };
+                    let pose = if clear && block_exit {
+                        creator_pose(frame, -6000, 3750, 4000, quarter_roll())
+                    } else if clear {
+                        creator_pose(frame, x + 2500, 750, z, quarter_roll())
+                    } else if block_exit {
+                        creator_pose(frame, -2000, 3750, 0, quarter_roll())
+                    } else {
+                        creator_pose(frame, x, 750, z, quarter_roll())
+                    };
+                    let result = w.geometry(set, pose, field, creator_box(field, 0, 600), &[body]);
+                    let expected = if clear {
+                        None
+                    } else if block_exit {
+                        Some("edit.would-cut-off")
+                    } else {
+                        Some("edit.in-use")
+                    };
+                    assert_eq!(
+                        result.as_ref().err().map(|r| r.name),
+                        expected,
+                        "set={set} field={field} lying={lying} exit={block_exit} clear={clear}: {result:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+#[test]
+fn creator_malformed_tilted_held_geometry_is_refused_atomically() {
+    for set in [false, true] {
+        let mut w = CreatorGeometry::new();
+        let body = creator_body(creator_pose(w.ground, -5000, 0, -10000, Quat::IDENTITY));
+        let pose = creator_pose(w.ground, -2500, 750, -10000, quarter_roll());
+        let why = w.geometry(set, pose, 152, row(&[1]), &[body]).unwrap_err();
+        assert!(why.detail.contains("held-box.invalid"), "{why:?}");
+        // Both formats are rejected through the creator boundary, with their own parser's reason.
+        let mut legacy = CreatorGeometry::new();
+        let body = creator_body(creator_pose(
+            legacy.ground,
+            -5000,
+            0,
+            -10000,
+            Quat::IDENTITY,
+        ));
+        let pose = creator_pose(legacy.ground, -2500, 750, -10000, quarter_roll());
+        let why = legacy
+            .geometry(set, pose, 12, Value::Array(vec![row(&[1])]), &[body])
+            .unwrap_err();
+        assert_eq!(why.name, "edit.unchecked");
+        assert!(why.detail.contains("a solid is"), "{why:?}");
+    }
+}
