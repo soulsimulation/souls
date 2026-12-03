@@ -888,6 +888,64 @@ fn teardown_wrong_a_holder_letting_go_of_an_unbraced_frame_is_refused() {
     );
 }
 
+/// Direct offered crews have the same safe-leave contract as member-runner children. This isolates one standing
+/// frame; no beams or deck are built, and no parent activity is fabricated.
+#[test]
+fn ordinary_frame_holder_leave_waits_supported_without_a_parent_activity() {
+    use worldd::engine::steps::{F_MEMBER_ACTIVITY, F_MEMBER_LEAVE};
+    let mut k = Bay::serve("td-one-holder", 2);
+    k.walk(
+        &[
+            (0, Bay::at(1_060, FRAME_Z[0])),
+            (1, Bay::at(-1_060, FRAME_Z[0])),
+        ],
+        "beside the single frame",
+    );
+    let crew = k.crew(0, &[1]);
+    let got = k.act(0, "part:take", crew, k.frames[0]);
+    k.ok(got, "ordinary offered crew takes the frame");
+    let got = k.put(0, crew, "upright_a", None);
+    k.ok(got, "single frame seated and held without beams");
+    k.leave(0, crew);
+    assert_eq!(tree_members(&k.w, crew), Some(1), "one real holder remains");
+    let before = where_is(&k.w, k.frames[0]);
+    assert_eq!(before.0, Some(k.bay));
+    {
+        let (copy, _) = served_copy(&k.w);
+        let node = copy.tree().node(copy.tree().handle(crew).unwrap()).unwrap();
+        assert!(
+            !node.fields().contains_key(&F_MEMBER_ACTIVITY),
+            "no member parent"
+        );
+    }
+    k.hands[1].send("activity:leave", crew, BTreeMap::new());
+    let until = Instant::now() + Duration::from_secs(10);
+    let pending = loop {
+        let (copy, _) = served_copy(&k.w);
+        let pending = copy.tree().handle(crew).and_then(|h| copy.tree().node(h)).is_some_and(|n| {
+            matches!(n.fields().get(&F_MEMBER_LEAVE), Some(Value::Array(ids)) if ids.len() == 4)
+        });
+        assert_eq!(
+            where_is(&k.w, k.frames[0]),
+            before,
+            "waiting never removes physical support"
+        );
+        assert_eq!(
+            tree_members(&k.w, crew),
+            Some(1),
+            "real holder remains until safe release"
+        );
+        if pending || Instant::now() >= until {
+            break pending;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    if !pending {
+        let got = socket_end(&mut k.hands[1].s);
+        panic!("direct final-holder Leave must remain pending, not terminate: {got:?}");
+    }
+}
+
 // --- Take-down without the deck, on the scripted build's own kinds (N5, 28 Nov). ---------------------------------------
 //
 // The bay `deck_kinds.rs` builds (`content/kinds/construction/`: two 12 ft frames, four 9 ft deck beams, five 2x4s)
