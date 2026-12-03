@@ -3132,7 +3132,32 @@ impl Clock {
                 self.end(id, |c| c.refused(actor, sequence, &r));
             }
         }
-        for r in ready {
+        for mut r in ready {
+            // Resolve resting geometry on the exact post-part state before the checker cuts its maps. The
+            // resulting facts join the canonical part as well; neither reader invents a second geometry state.
+            let geometry = (|| {
+                let Some(engine) = self.engine.as_ref() else {
+                    return Ok(Vec::new());
+                };
+                let mut tree = self.replica.tree().frozen();
+                let mut effects = r.effects.clone();
+                for (k, effect) in effects.iter_mut().enumerate() {
+                    effect.envelope.sequence = tree.next() + k as u64;
+                }
+                tree.apply(
+                    self.replica.header(),
+                    &part_of(self.replica.header(), &effects)?,
+                )?;
+                let at = effects.last().map_or(0, |effect| effect.envelope.at);
+                engine.resting_solids(&tree, at)
+            })();
+            match geometry {
+                Ok(effects) => r.effects.extend(effects),
+                Err(reason) => {
+                    self.seated.push((r, Err(reason)));
+                    continue;
+                }
+            }
             // Taking also changes the load and crew frames. Prepare those same transfers before committing
             // them, so a later lowering never starts from the walkers' former held frame.
             let job = CheckJob::Part(Box::new((r, self.replica.version())));
@@ -7550,6 +7575,31 @@ pub fn start<S: Storage + 'static>(
         .transpose()?
         .unwrap_or_default();
     let engine_parts = cfg.engine.take();
+    // The initial Town was cut from this same pure geometry projection. Resolve and validate its canonical
+    // facts before starting the clock; it records them before admitting any restored body or first intent.
+    let startup_solids = match &engine_parts {
+        Some((engine_rules, engine_kinds)) => {
+            let engine = Engine::new(
+                engine_header.clone(),
+                engine_rules.clone(),
+                engine_kinds.clone(),
+                engine_scope,
+            )
+            .with_loads(&engine_entries);
+            let mut effects = engine.resting_solids(world.tree(), body_start)?;
+            for (k, effect) in effects.iter_mut().enumerate() {
+                effect.envelope.sequence = world.version() + k as u64;
+            }
+            if !effects.is_empty() {
+                world
+                    .tree()
+                    .frozen()
+                    .apply(world.header(), &part_of(world.header(), &effects)?)?;
+            }
+            effects
+        }
+        None => Vec::new(),
+    };
     let (events, rx) = channel();
     // The edit checker's thread checks edits (with a creator), wear, and set-downs (with the engine's rules, #3604).
     let editing = cfg.edits.is_some();
@@ -7795,6 +7845,14 @@ pub fn start<S: Storage + 'static>(
             sim::commit::open_room(sim::commit::TICK_PARTS_MOST);
             let beat = thread_beat;
             let mut c = build();
+            if !startup_solids.is_empty()
+                && let Err(reason) = c.try_own(startup_solids)
+            {
+                // The exact unchanged pre-state was checked before spawn. Never admit a body against a
+                // projected map if its canonical facts could not be recorded.
+                eprintln!("worldd: startup geometry was not written: {reason}");
+                return;
+            }
             // With joins (C3), a body the log placed is stood again only while its node is in the tree: a retired
             // body's last row outlives it.
             let mut placed = placed;
