@@ -887,6 +887,62 @@ fn lifted_geometry_guard_uses_pre_batch_holds_and_preserves_ordinary_edits() {
 }
 
 #[test]
+fn released_grip_history_is_not_a_current_holder_of_retained_slotted_geometry() {
+    use replica::edit::{Op, Ref};
+    let mut outcomes = Vec::new();
+    for field in [12, 152] {
+        let mut w = Commands::new(false);
+        w.run(
+            0,
+            Verb::Lift,
+            w.crew,
+            BTreeMap::from([(1, id(3).to_value())]),
+        )
+        .unwrap();
+        w.tick(10_000_000);
+        let parent = w.tree.node(w.tree.handle(w.crew).unwrap()).unwrap();
+        let mut holds = grips::Holds::read(parent.fields().get(&grips::F_GRIPS).unwrap()).unwrap();
+        assert_eq!(holds.load, id(3));
+        assert_eq!(holds.holds.len(), 2);
+        holds.phase = grips::RELEASED.into();
+        // A terminal lower error can retain the slotted child and these historical hand rows.
+        w.commit(vec![Effect {
+            envelope: Envelope {
+                sequence: w.tree.next(),
+                at: 10_000_001,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: w.crew,
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change: Change::Set {
+                    node: w.crew,
+                    field: grips::F_GRIPS,
+                    to: Value::Map(holds.fields(w.crew).unwrap()),
+                    by: None,
+                },
+                rest: Rest::new(),
+            }]),
+            events: None,
+            rest: Rest::new(),
+        }]);
+        let load = w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap();
+        assert_eq!((load.parent(), load.slot()), (Some(w.crew), Some(1)));
+        let result = creator_edit(
+            &w,
+            vec![Op::Set {
+                node: Ref::Node(id(3)),
+                field,
+                to: geometry_value(field),
+            }],
+        );
+        outcomes.push((field, result.as_ref().err().map(|r| r.name)));
+    }
+    assert_eq!(outcomes, [(12, None), (152, None)]);
+}
+
+#[test]
 fn creator_placement_into_an_empty_activity_or_body_slot_has_geometry_parity() {
     use replica::edit::{Op, Ref, Spot};
     for body_slot in [false, true] {
