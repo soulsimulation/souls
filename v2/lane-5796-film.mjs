@@ -41,18 +41,18 @@ try {
     await cli(id, 'wear', body);
   }
   const found = async (...words) => (await seats.ada.cli('find', ...words)).found.find((r) => !r.kind?.startsWith('souls:body')).id;
-  const stand = await found('question'), bench = await found('audience-left');
-  await cli('ada', 'act', bench, '--wait');
+  const stand = await found('question'), bench = await found('audience-left'), lecture = await found('presentation-lectern');
+  await cli('ada', 'act', `attend:${lecture}`, `seat=${bench}/left`, '--wait');
   await cli('bo', 'walk', '0,66', '--wait');
   run.before = { ada: (await seats.ada.cli('inspect', run.ada)).parent, bo: (await seats.bo.cli('inspect', run.bo)) };
   let beats = null;
   const play = () => {
     run.t0 = Date.now();
     beats = (async () => {
-      await sleep(4000);
-      await cli('ada', 'act', `post_question:${stand}`, 'words=How do the parts fit together?', '--wait');
-      await sleep(4000);
+      await sleep(3000);
       await cli('bo', 'act', `post_question:${stand}`, 'words=Can you hear me back here?', '--wait');
+      await sleep(3000);
+      await cli('ada', 'act', `post_question:${stand}`, 'words=How do the parts fit together?', '--wait');
     })();
   };
   const seconds = 20;
