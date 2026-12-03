@@ -3277,7 +3277,17 @@ impl Clock {
             if let Some(e) = self.engine.as_mut() {
                 e.part_written(&r, written, now, self.replica.tree());
             }
-            let open = self.open.get(&r.intent).map(|o| (o.actor, o.sequence));
+            // A safe member leave remains accepted while the engine waits for a helper or retries lowering.
+            // Taking the load, or refusing that preparation, is not its terminal receipt.
+            let pending_leave = self
+                .engine
+                .as_ref()
+                .is_some_and(|e| e.member_leave_pending(self.replica.tree(), r.intent));
+            let open = self
+                .open
+                .get(&r.intent)
+                .filter(|_| !pending_leave)
+                .map(|o| (o.actor, o.sequence));
             match done {
                 Ok(part) => {
                     self.unsealed = true;
@@ -6287,6 +6297,15 @@ impl Clock {
                 continue;
             };
             let (actor, sequence, body) = (o.actor, o.sequence, o.body);
+            // The accepted leave keeps its original intent until the held load can lawfully be lowered.
+            // An ordinary act still takes the deadline path below.
+            if self
+                .engine
+                .as_ref()
+                .is_some_and(|e| e.member_leave_pending(self.replica.tree(), id))
+            {
+                continue;
+            }
             // A lift still waiting for its way (0.135 R2) is refused by name; the way, when it comes, is dropped.
             if self.engine.as_mut().is_some_and(|e| e.way_late(id)) {
                 self.end(id, |c| c.refusal(actor, sequence, "carry-way-late"));
