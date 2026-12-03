@@ -98,12 +98,14 @@ fn item_json(i: &Item) -> Json {
     }
     Json::Obj(fields)
 }
+fn stale(i: &Json, now: i64) -> bool {
+    num(i, "saidAt")
+        .is_none_or(|at| now.saturating_sub(at.min(num(i, "retainedAt").unwrap_or(at))) >= TTL)
+}
 impl Entry {
     fn expire(&mut self, now: i64) {
         self.items.retain(|i| {
-            let expired = num(i, "saidAt").is_none_or(|at| {
-                now.saturating_sub(at.min(num(i, "retainedAt").unwrap_or(at))) >= TTL
-            });
+            let expired = stale(i, now);
             if expired {
                 self.expired = self.expired.saturating_add(1);
             }
@@ -342,6 +344,20 @@ impl Store {
             // The global bound keeps the newest words: the oldest retained word in the gateway is removed and
             // counted as overflow for its own recipient (the contract on #5751).
             let own = self.entries.get(grant).map_or(0, bytes);
+            if self.total.saturating_sub(own) + bytes(&e) > GLOBAL_BYTES {
+                // A word already past its lifetime is lost to expiry, never counted as overflow.
+                let old: Vec<String> = self
+                    .entries
+                    .iter()
+                    .filter(|(g, x)| g.as_str() != grant && x.items.iter().any(|i| stale(i, now)))
+                    .map(|(g, _)| g.clone())
+                    .collect();
+                for other in old {
+                    let mut x = self.entries[&other].clone();
+                    x.expire(now);
+                    self.commit(&other, x)?;
+                }
+            }
             let at = |i: &Json| num(i, "retainedAt").or_else(|| num(i, "saidAt"));
             while self.total.saturating_sub(own) + bytes(&e) > GLOBAL_BYTES {
                 let oldest = self
