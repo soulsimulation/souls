@@ -368,6 +368,9 @@ struct Commands {
 }
 impl Commands {
     fn stored_held_box(&mut self, value: Value) {
+        self.stored_geometry(152, value);
+    }
+    fn stored_geometry(&mut self, field: u64, value: Value) {
         self.commit(vec![Effect {
             envelope: Envelope {
                 sequence: self.tree.next(),
@@ -380,7 +383,7 @@ impl Commands {
             body: Body::Changes(vec![ChangeRec {
                 change: Change::Set {
                     node: id(3),
-                    field: 152,
+                    field,
                     to: value,
                     by: None,
                 },
@@ -673,81 +676,194 @@ fn public_stored_held_geometry_closes_new_tracks_without_an_entry_flag() {
     }
 }
 
+fn geometry_value(field: u64) -> Value {
+    if field == 12 {
+        Value::Array(vec![Value::Array(
+            [0, 0, 1000, 500, 0, 0, 600].map(Value::Uint).to_vec(),
+        )])
+    } else {
+        Value::Array(
+            [0, 0, 0, 1000, 0, 0, 0, 300, 0, 0, 0, 500]
+                .map(Value::Uint)
+                .to_vec(),
+        )
+    }
+}
+
+fn creator_edit(w: &Commands, ops: Vec<replica::edit::Op>) -> Result<(), replica::edit::Refused> {
+    use replica::apply::Replica;
+    use replica::edit::{Edit, World};
+    use replica::ids::Minter;
+    let mut live = Replica::restored(w.header.clone(), w.tree.frozen(), w.tree.next());
+    let creator = id(99);
+    let checked = replica::edit::check(
+        Edit {
+            claim: None,
+            intent: id(98),
+            actor: Actor::Creator(creator),
+            planned: live.version(),
+            ops,
+        },
+        &live,
+        &World {
+            creator,
+            kinds: w.rules.kinds.clone(),
+        },
+    )?;
+    let planned = sim::edit::plan_on(checked, &live, &sim::edit::safety::Known::of(&w.town))?;
+    let bodies: Vec<_> = [id(4), id(5)]
+        .into_iter()
+        .map(|body| {
+            let m = w.controller.body(body).unwrap();
+            sim::edit::safety::Who {
+                soul: if body == id(4) { id(10) } else { id(11) },
+                body,
+                pose: m.pose,
+                has: sim::routes::ALL,
+                crossing: None,
+            }
+        })
+        .collect();
+    let before = live.tree().to_state();
+    let result = sim::edit::commit_guarded(
+        &mut live,
+        &mut Minter::new(Scope([0x65; 16])),
+        &planned,
+        &bodies,
+        300_000,
+        &Structure::from_entries(&w.entries),
+    );
+    if result.is_err() {
+        assert_eq!(live.tree().to_state(), before);
+    }
+    result.map(|_| ())
+}
+
 #[test]
 fn a_creator_cannot_change_held_geometry_while_a_crew_supports_the_standing_part() {
-    use replica::apply::Replica;
-    use replica::edit::{Edit, Op, Ref, World};
-    use replica::ids::Minter;
-    let mut outcomes = Vec::new();
+    use replica::edit::{Op, Ref};
     for field in [12, 152] {
         let w = Commands::new_at(false, true);
-        let mut live = Replica::restored(w.header.clone(), w.tree.frozen(), w.tree.next());
-        let creator = id(99);
-        let to = if field == 12 {
-            Value::Array(vec![Value::Array(
-                [0, 0, 1000, 500, 0, 0, 600].map(Value::Uint).to_vec(),
-            )])
-        } else {
-            Value::Array(
-                [0, 0, 0, 1000, 0, 0, 0, 300, 0, 0, 0, 500]
-                    .map(Value::Uint)
-                    .to_vec(),
-            )
-        };
-        let checked = replica::edit::check(
-            Edit {
-                claim: None,
-                intent: id(98),
-                actor: Actor::Creator(creator),
-                planned: live.version(),
-                ops: vec![Op::Set {
+        let why = creator_edit(
+            &w,
+            vec![Op::Set {
+                node: Ref::Node(id(3)),
+                field,
+                to: geometry_value(field),
+            }],
+        )
+        .expect_err("both representations protect the supporting crew");
+        assert_eq!(why.name, "edit.in-use", "field {field}: {why:?}");
+    }
+}
+
+#[test]
+fn a_creator_cannot_evade_geometry_in_use_by_removing_the_crew_in_the_same_batch() {
+    use replica::edit::{Op, Ref};
+    for field in [12, 152] {
+        for remove_first in [false, true] {
+            let w = Commands::new_at(false, true);
+            let mut ops = vec![
+                Op::Set {
                     node: Ref::Node(id(3)),
                     field,
-                    to,
-                }],
-            },
-            &live,
-            &World {
-                creator,
-                kinds: w.rules.kinds.clone(),
-            },
-        )
-        .unwrap();
-        let planned =
-            sim::edit::plan_on(checked, &live, &sim::edit::safety::Known::of(&w.town)).unwrap();
-        let bodies: Vec<_> = [id(4), id(5)]
-            .into_iter()
-            .map(|body| {
-                let m = w.controller.body(body).unwrap();
-                sim::edit::safety::Who {
-                    soul: if body == id(4) { id(10) } else { id(11) },
-                    body,
-                    pose: m.pose,
-                    has: sim::routes::ALL,
-                    crossing: None,
-                }
-            })
-            .collect();
-        let before = live.tree().to_state();
-        let result = sim::edit::commit_guarded(
-            &mut live,
-            &mut Minter::new(Scope([0x65; 16])),
-            &planned,
-            &bodies,
-            300_000,
-            &Structure::from_entries(&w.entries),
-        );
-        let refused = result.as_ref().err().map(|r| r.name);
-        outcomes.push((field, refused));
-        if refused.is_some() {
-            assert_eq!(live.tree().to_state(), before);
+                    to: geometry_value(field),
+                },
+                Op::Remove {
+                    node: Ref::Node(w.crew),
+                },
+            ];
+            if remove_first {
+                ops.reverse();
+            }
+            let why = creator_edit(&w, ops).expect_err("pre-edit holders still protect their part");
+            assert_eq!(
+                why.name, "edit.in-use",
+                "field {field}, remove first {remove_first}: {why:?}"
+            );
         }
     }
-    assert_eq!(
-        outcomes[1],
-        (152, Some("edit.in-use")),
-        "field-12 comparison and actual creator outcomes: {outcomes:?}"
-    );
+}
+
+#[test]
+fn creator_geometry_guard_preserves_unchanged_unrelated_and_unheld_edits() {
+    use replica::edit::{Op, Ref};
+    for field in [12, 152] {
+        let mut w = Commands::new_at(false, true);
+        w.commit(vec![Effect {
+            envelope: Envelope {
+                sequence: w.tree.next(),
+                at: 110_000,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: id(3),
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change: Change::Set {
+                    node: id(3),
+                    field,
+                    to: geometry_value(field),
+                    by: None,
+                },
+                rest: Rest::new(),
+            }]),
+            events: None,
+            rest: Rest::new(),
+        }]);
+        creator_edit(
+            &w,
+            vec![Op::Set {
+                node: Ref::Node(id(3)),
+                field,
+                to: geometry_value(field),
+            }],
+        )
+        .unwrap();
+        creator_edit(
+            &w,
+            vec![Op::Set {
+                node: Ref::Node(id(3)),
+                field: 90,
+                to: Value::Uint(1),
+            }],
+        )
+        .unwrap();
+        let unheld = Commands::new(false);
+        creator_edit(
+            &unheld,
+            vec![Op::Set {
+                node: Ref::Node(id(3)),
+                field,
+                to: geometry_value(field),
+            }],
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn creator_rows_cannot_change_standing_geometry_under_a_supporting_crew() {
+    use replica::edit::{Op, Ref};
+    let mut w = Commands::new_at(false, true);
+    w.stored_geometry(12, geometry_value(12));
+    let Value::Array(mut rows) = geometry_value(12) else {
+        unreachable!()
+    };
+    let Value::Array(row) = &mut rows[0] else {
+        unreachable!()
+    };
+    row[6] = Value::Uint(700);
+    let why = creator_edit(
+        &w,
+        vec![Op::Rows {
+            node: Ref::Node(id(3)),
+            field: 12,
+            rows,
+        }],
+    )
+    .expect_err("Rows lowers to the same guarded geometry Set");
+    assert_eq!(why.name, "edit.in-use", "{why:?}");
 }
 
 #[test]
