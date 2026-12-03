@@ -41,6 +41,41 @@ fn both_advertised_frame_stations_reach_both_published_hands() {
     assert!(failures.is_empty(), "{}", failures.join("; "));
 }
 
+#[test]
+fn actual_twelve_foot_frame_reaches_both_advertised_stations() {
+    let entry = entry_of("rack_upright_12ft");
+    let load = Load::of(&entry).unwrap();
+    let names = grips::grips_of(&entry).unwrap();
+    for load in [load, load.reversed().unwrap()] {
+        let held = load.held().unwrap();
+        let front = Id::new(Scope([1; 16]), 1).unwrap();
+        let back = Id::new(Scope([1; 16]), 2).unwrap();
+        let holds = grips::assign(&names, &load, held, front, back, &[]).unwrap();
+        let [b, f] = load.places();
+        assert!(b <= -load.half_length - END_CLEAR);
+        assert!(f >= load.half_length + END_CLEAR);
+        for (hold, station) in holds.iter().zip([f, b]) {
+            for point in hold.hands {
+                let p = held.1.rotate(point).unwrap().plus(held.0).unwrap();
+                let distance2 = i128::from(p.x - station).pow(2) + i128::from(p.z).pow(2);
+                assert!(
+                    distance2 <= i128::from(GRIP_REACH).pow(2),
+                    "{}: {distance2}",
+                    hold.grip
+                );
+                let y = match hold.grip.as_str() {
+                    "grip_low" => 319_000,
+                    "grip_high" => 3_339_000,
+                    _ => panic!("unexpected grip"),
+                };
+                assert_eq!(point.y, y);
+                assert_eq!(point.z, 0);
+                assert_eq!(point.x.abs(), 100_000);
+            }
+        }
+    }
+}
+
 fn point_mut<'a>(entry: &'a mut json::Value, name: &str) -> &'a mut Vec<(String, json::Value)> {
     let json::Value::Obj(top) = entry else {
         panic!("entry")
