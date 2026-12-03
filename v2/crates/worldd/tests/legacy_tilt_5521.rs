@@ -1,4 +1,4 @@
-//! #5521: one legacy upright through the real command and recovery boundaries.
+//! #5521: legacy tilt-changing loads through the real command and recovery boundaries.
 //! Run these identical test bytes on pinned main and the candidate; compare the canonical trace bytes.
 //! No geometry projections are included: all effects and the final stored state are retained unchanged.
 //! Carriers are stationary fixture bodies; controller trajectories and daemon/client behavior are not traced.
@@ -31,6 +31,63 @@ const ENTRY_SHA: &str = "5b3003faf764e52f558d1bcfec788c8f1ed86808b6bfe83a7300789
 // This pins command/recovery behavior, not ground projections or served-client behavior.
 const MAIN_TRACE_SHA: &str = "e0eb061bef3760ed54628d5a79a42d8db6b054300b08245ab0f11da9536fe2b7";
 
+struct Entry {
+    label: &'static str,
+    bytes: &'static str,
+    sha: &'static str,
+    main_trace_sha: &'static str,
+}
+const UPRIGHT: Entry = Entry {
+    label: "rack_upright",
+    bytes: ENTRY,
+    sha: ENTRY_SHA,
+    main_trace_sha: MAIN_TRACE_SHA,
+};
+const REMAINING: [Entry; 3] = [
+    Entry {
+        label: "rack_upright_12ft",
+        bytes: include_str!("../../../../content/kinds/construction/rack_upright_12ft.json"),
+        sha: "bdf31b151d03dcfded6da96dcc04181e86a6f7cc9345b5d6d6f67f1a76f00e50",
+        main_trace_sha: "73c8a3b764576afbacc6ccc294b1d0cb0fed1d461eab3be079b856a3b5e8a249",
+    },
+    Entry {
+        label: "rack_upright_6m",
+        bytes: include_str!("../../../../content/kinds/construction/rack_upright_6m.json"),
+        sha: "a8bd981b7020f4442a9b67f77d546d7184f8deaadb74ea6eea8f66eba76fad21",
+        main_trace_sha: "61da40e475f9dfad67878ac572013a6f88a429a961c258c2c04c12812f983642",
+    },
+    Entry {
+        label: "timber_bent",
+        bytes: include_str!("../../../../content/kinds/carpentry/timber_bent.json"),
+        sha: "e6877e7456cc4f8c2e48b3a21f39dd049468db400e6da529c92d1e9ddeb642c7",
+        main_trace_sha: "8de681667d1796c5865465a5b6379d19d723b487de2af3eb907e15e8d66eece4",
+    },
+];
+
+fn roles(crew: u64) -> Vec<String> {
+    assert!(crew >= 2);
+    let mut roles = vec!["test:front".into(), "test:back".into()];
+    roles.extend((2..crew).map(|n| format!("test:side-{}", n - 1)));
+    roles
+}
+
+fn places(load: &Load) -> Vec<Vec3> {
+    let [back, front] = load.places();
+    let mut places = vec![Vec3::new(front, 0, 0), Vec3::new(back, 0, 0)];
+    places.extend(
+        load.side_places()
+            .into_iter()
+            .take(load.crew as usize - 2)
+            .map(|[x, z]| Vec3::new(x, 0, z)),
+    );
+    assert_eq!(
+        places.len(),
+        load.crew as usize,
+        "every required carrier has a real Load place"
+    );
+    places
+}
+
 fn id(n: u64) -> Id {
     Id::new(Scope([0x65; 16]), n).unwrap()
 }
@@ -44,7 +101,7 @@ fn label(s: &str) -> Value {
     Value::Text(name(s))
 }
 
-fn crew_kind() -> ActivityKind {
+fn crew_kind(crew: u64) -> ActivityKind {
     let role = |r: &str| {
         Value::Map(BTreeMap::from([
             (1, label(r)),
@@ -61,7 +118,10 @@ fn crew_kind() -> ActivityKind {
     ActivityKind::from_value(&Value::Map(BTreeMap::from([
         (1, Value::Text(full("test:crew"))),
         (2, Value::Uint(1)),
-        (3, Value::Array(vec![role("test:front"), role("test:back")])),
+        (
+            3,
+            Value::Array(roles(crew).iter().map(|r| role(r)).collect()),
+        ),
         (4, Value::Uint(600_000_000)),
         (5, Value::Uint(400_000)),
     ])))
@@ -99,9 +159,9 @@ fn controller(load: &Load) -> Controller {
             },
         ],
     };
-    let [back, front] = load.places();
     let mut c = Controller::new();
-    for (body, x) in [(id(4), front), (id(5), back)] {
+    for (who, place) in places(load).into_iter().enumerate() {
+        let body = id(4 + who as u64);
         c.add(
             family.clone(),
             surface
@@ -111,7 +171,7 @@ fn controller(load: &Load) -> Controller {
                         node: id(1),
                         slot: None,
                     },
-                    Vec3::new(x, 0, 0),
+                    place,
                     Quat::IDENTITY,
                 )
                 .unwrap(),
@@ -138,16 +198,16 @@ struct World {
     records: Vec<Vec<u8>>,
 }
 impl World {
-    fn new() -> Self {
+    fn new(spec: &Entry) -> Self {
         assert_eq!(
-            to_hex(&sha256(ENTRY.as_bytes())),
-            ENTRY_SHA,
+            to_hex(&sha256(spec.bytes.as_bytes())),
+            spec.sha,
             "the exact unmodified library revision"
         );
-        let entry = json::parse(ENTRY).unwrap();
+        let entry = json::parse(spec.bytes).unwrap();
+        let kind = entry.get("kind").and_then(Json::str).unwrap();
         assert!(entry.get("geometry").unwrap().get("held_mm").is_none());
         let load = Load::of(&entry).unwrap();
-        assert_eq!(load.crew, 2);
         assert_ne!(
             load.turn.rotate(Vec3::new(0, 1_000_000, 0)).unwrap().y,
             1_000_000,
@@ -167,14 +227,9 @@ impl World {
                 (
                     6,
                     Value::Array(
-                        [
-                            "eden:ground",
-                            "test:crew",
-                            "mars:rack_upright",
-                            "test:walker",
-                        ]
-                        .map(|s| Value::Text(full(s)))
-                        .to_vec(),
+                        ["eden:ground", "test:crew", kind, "test:walker"]
+                            .map(|s| Value::Text(full(s)))
+                            .to_vec(),
                     ),
                 ),
                 (7, Value::Array(vec![])),
@@ -183,7 +238,7 @@ impl World {
         )
         .unwrap();
         let rules = Rules {
-            souls: [id(10), id(11)].into(),
+            souls: (0..load.crew).map(|who| id(10 + who)).collect(),
             kinds: BTreeMap::from([
                 (
                     full("eden:ground").as_str().into(),
@@ -209,7 +264,7 @@ impl World {
                     },
                 ),
                 (
-                    full("mars:rack_upright").as_str().into(),
+                    full(kind).as_str().into(),
                     Kind {
                         owner: "thing".into(),
                         ..Kind::default()
@@ -219,7 +274,13 @@ impl World {
             ..Rules::default()
         };
         let mut tree = Tree::start(id(1), full("eden:ground"));
-        let [back, front] = load.places();
+        let mut nodes = vec![(id(3), kind, Vec3::ZERO)];
+        nodes.extend(
+            places(&load)
+                .into_iter()
+                .enumerate()
+                .map(|(who, place)| (id(4 + who as u64), "test:walker", place)),
+        );
         let seed = Part::of_effects(
             header.hash().to_bytes(),
             vec![Effect {
@@ -232,40 +293,37 @@ impl World {
                     node: id(1),
                 },
                 body: Body::Changes(
-                    [
-                        (id(3), "mars:rack_upright", 0),
-                        (id(4), "test:walker", front),
-                        (id(5), "test:walker", back),
-                    ]
-                    .map(|(node, kind, x)| ChangeRec {
-                        change: Change::Create {
-                            node,
-                            kind: full(kind),
-                            pose: Pose {
-                                frame: Frame {
-                                    node: id(1),
-                                    slot: None,
+                    nodes
+                        .into_iter()
+                        .map(|(node, kind, position)| ChangeRec {
+                            change: Change::Create {
+                                node,
+                                kind: full(kind),
+                                pose: Pose {
+                                    frame: Frame {
+                                        node: id(1),
+                                        slot: None,
+                                    },
+                                    position,
+                                    orientation: Quat::IDENTITY,
+                                    support: Support::Surface {
+                                        surface: id(1),
+                                        height: 0,
+                                    },
                                 },
-                                position: Vec3::new(x, 0, 0),
-                                orientation: Quat::IDENTITY,
-                                support: Support::Surface {
-                                    surface: id(1),
-                                    height: 0,
+                                audience: Audience::Everyone,
+                                fields: if node == id(3) {
+                                    BTreeMap::from([(
+                                        12,
+                                        replica::kinds::defined::solids_of(&entry).unwrap(),
+                                    )])
+                                } else {
+                                    BTreeMap::new()
                                 },
                             },
-                            audience: Audience::Everyone,
-                            fields: if node == id(3) {
-                                BTreeMap::from([(
-                                    12,
-                                    replica::kinds::defined::solids_of(&entry).unwrap(),
-                                )])
-                            } else {
-                                BTreeMap::new()
-                            },
-                        },
-                        rest: Rest::new(),
-                    })
-                    .to_vec(),
+                            rest: Rest::new(),
+                        })
+                        .collect(),
                 ),
                 events: None,
                 rest: Rest::new(),
@@ -282,7 +340,7 @@ impl World {
         let engine = Engine::new(
             header.clone(),
             rules.clone(),
-            vec![crew_kind()],
+            vec![crew_kind(load.crew)],
             Scope([0x66; 16]),
         )
         .with_loads(&entries);
@@ -318,9 +376,9 @@ impl World {
             .find(|(_, n)| n.kind == full("test:crew"))
             .map(|(id, _)| *id)
             .unwrap();
-        for (who, role) in [(0, "test:front"), (1, "test:back")] {
+        for (who, role) in roles(w.load.crew).iter().enumerate() {
             w.act(
-                who,
+                who as u64,
                 Verb::Join,
                 w.crew,
                 BTreeMap::from([(1, label(role)), (2, Value::Uint(1))]),
@@ -467,7 +525,7 @@ impl World {
         self.engine = Engine::new(
             self.header.clone(),
             self.rules.clone(),
-            vec![crew_kind()],
+            vec![crew_kind(self.load.crew)],
             Scope([0x67; 16]),
         )
         .with_loads(&self.entries);
@@ -477,7 +535,9 @@ impl World {
         self.flush();
     }
     fn finish(&mut self) {
-        for at in (1_000_000..=5_000_000).step_by(50_000) {
+        // Keep the accepted upright's schedule, advancing the window for longer tracks.
+        let start = (self.now / 1_000_000 + 1) * 1_000_000;
+        for at in (start..=start + 4_000_000).step_by(50_000) {
             self.tick(at);
         }
         let n = self.tree.node(self.tree.handle(id(3)).unwrap()).unwrap();
@@ -505,13 +565,38 @@ impl World {
 
 #[test]
 fn one_legacy_upright_matches_main_through_commands_and_recovery() {
+    compare(&UPRIGHT);
+}
+
+#[test]
+fn remaining_legacy_tilt_loads_match_main_through_commands_and_recovery() {
+    for spec in &REMAINING {
+        compare(spec);
+    }
+}
+
+fn artifact(base: std::ffi::OsString, spec: &Entry) -> std::path::PathBuf {
+    if spec.label == UPRIGHT.label {
+        base.into()
+    } else {
+        let mut path = base;
+        path.push(format!(".{}", spec.label));
+        path.into()
+    }
+}
+
+fn compare(spec: &Entry) {
     let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../.local")
-        .join(format!("legacy-tilt-5521-{}", std::process::id()));
+        .join(format!(
+            "legacy-tilt-5521-{}-{}",
+            std::process::id(),
+            spec.label
+        ));
     std::fs::create_dir(&scratch).unwrap();
-    let mut traces = vec![Value::Bytes(sha256(ENTRY.as_bytes()).to_vec())];
+    let mut traces = vec![Value::Bytes(sha256(spec.bytes.as_bytes()).to_vec())];
     for case in ["set-down", "leave", "checkpoint-restart", "log-restart"] {
-        let mut w = World::new();
+        let mut w = World::new(spec);
         let dir = scratch.join(case);
         let from = w.records.len();
         if case == "log-restart" {
@@ -544,7 +629,18 @@ fn one_legacy_upright_matches_main_through_commands_and_recovery() {
                 }
             })
             .expect("the admitted lift publishes its real track interval");
-        assert_eq!((t0, t1), (105_000, 705_000));
+        assert!(t1 > t0 + 4_000, "a real lift interval");
+        if case == "set-down" {
+            println!(
+                "{} crew={} lift={t0}..{t1} places={:?}",
+                spec.label,
+                w.load.crew,
+                places(&w.load)
+            );
+        }
+        if spec.label == UPRIGHT.label {
+            assert_eq!((t0, t1), (105_000, 705_000));
+        }
         for at in [t0 + (t1 - t0) / 4, t0 + (t1 - t0) / 2] {
             w.tick(at);
         }
@@ -658,13 +754,13 @@ fn one_legacy_upright_matches_main_through_commands_and_recovery() {
         let mut out = std::fs::OpenOptions::new()
             .create_new(true)
             .write(true)
-            .open(path)
+            .open(artifact(path, spec))
             .unwrap();
         out.write_all(&bytes).unwrap();
     }
     let digest = to_hex(&sha256(&bytes));
     if let Some(expected) = std::env::var_os("LEGACY_EXPECTED_TRACE") {
-        let expected = std::fs::read(expected).unwrap();
+        let expected = std::fs::read(artifact(expected, spec)).unwrap();
         assert!(
             bytes == expected,
             "canonical trace differs: candidate {digest}, baseline {}; first different byte {:?}",
@@ -673,13 +769,15 @@ fn one_legacy_upright_matches_main_through_commands_and_recovery() {
         );
     }
     assert_eq!(
-        digest, MAIN_TRACE_SHA,
+        digest, spec.main_trace_sha,
         "legacy command/recovery behavior remains byte-for-byte equal to the executed main baseline"
     );
     println!(
-        "legacy-tilt-5521 trace={} bytes={} entry={ENTRY_SHA}",
+        "legacy-tilt-5521 {} trace={} bytes={} entry={}",
+        spec.label,
         to_hex(&sha256(&bytes)),
-        bytes.len()
+        bytes.len(),
+        spec.sha
     );
     std::fs::remove_dir_all(scratch).unwrap();
 }
