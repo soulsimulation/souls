@@ -28,13 +28,17 @@ test('a seat runs claude -p with no user settings, hooks, MCP servers, skills, C
 test('a seat environment is exactly the login, path and isolation variables', () => {
   const cwd = '/fixture/run/setup-actor';
   const src = { HOME: '/h', PATH: '/bin', USER: 'u', LANG: 'C', ANTHROPIC_API_KEY: 'never', CLAUDE_CODE_OAUTH_TOKEN: 'never', CLAUDE_CODE_ENTRYPOINT: 'host', SOULS_HOME: '/never', SOULS_AWAY_TURN_ID: 'never', CLAUDECODE: '1' };
-  const env = seatEnv({ cwd, src });
+  const home = '/fixture/run/owner-one/.souls', bridgeBin = '/fixture/run/bridge-bin';
+  const env = seatEnv({ cwd, src, home, bridgeBin });
   assert.equal(env.CLAUDE_CONFIG_DIR, '/h/.claude');
-  assert.equal(seatEnv({ cwd, src: { ...src, SEAT_CONFIG_DIR: '/seat' } }).CLAUDE_CONFIG_DIR, '/seat');
+  assert.equal(seatEnv({ cwd, src: { ...src, SEAT_CONFIG_DIR: '/seat' }, home, bridgeBin }).CLAUDE_CONFIG_DIR, '/seat');
   assert.equal(env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, '1'); assert.equal(env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, '1');
   assert.equal(env.TMPDIR, join(cwd, 'tmp')); assert.equal(env.GIT_CEILING_DIRECTORIES, dirname(cwd));
-  assert.ok(env.PATH.endsWith('/bin'));
-  for (const k of Object.keys(env)) assert.ok(['HOME', 'PATH', 'USER', 'LOGNAME', 'LANG', 'SHELL', 'TMPDIR', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_DISABLE_CLAUDE_MDS', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'GIT_CEILING_DIRECTORIES'].includes(k), k);
+  // A seat that skips eden.mjs still reaches only the fixture: the bridge shims first on PATH, the actor home as SOULS_HOME.
+  assert.equal(env.PATH.split(':')[0], bridgeBin); assert.ok(env.PATH.endsWith('/bin')); assert.equal(env.SOULS_HOME, home);
+  assert.ok(!('SOULS_AWAY_TURN_ID' in env));
+  assert.throws(() => seatEnv({ cwd, src, bridgeBin })); assert.throws(() => seatEnv({ cwd, src, home }));
+  for (const k of Object.keys(env)) assert.ok(['HOME', 'PATH', 'USER', 'LOGNAME', 'LANG', 'SHELL', 'TMPDIR', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_DISABLE_CLAUDE_MDS', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'GIT_CEILING_DIRECTORIES', 'SOULS_HOME'].includes(k), k);
 });
 
 test('a seat folder holding instructions, settings or MCP config is refused before any model starts', () => {
@@ -61,15 +65,19 @@ test('the seat check refuses loaded servers, skills, plugins, memory, hooks, the
   for (const bad of [{ init: { ...init, mcp_servers: [{ name: 's' }] } }, { init: { ...init, skills: ['journal'] } }, { init: { ...init, plugins: [{ name: 'p' }] } },
     { init: { ...init, memory_paths: { auto: '/m' } } }, { hookEvents: 1 }, { init: { ...init, model: 'claude-opus-9' } }, { firstCallTokens: 5000 }, { init: null }])
     assert.equal(seatCheck({ model: 'claude-sonnet', init, firstCallTokens: 1000, hookEvents: 0, ctxMax: 2000, ...bad }).ok, false, JSON.stringify(bad));
+  // The CLI may not report memory paths at all: that is recorded as unknown, never as clean.
+  assert.deepEqual(seatCheck({ model: 'claude-sonnet', init, firstCallTokens: 1000, ctxMax: 2000 }).unknown, ['memory_paths']);
+  assert.deepEqual(seatCheck({ model: 'claude-sonnet', init: { ...init, memory_paths: {} }, firstCallTokens: 1000, ctxMax: 2000 }).unknown, []);
 });
 
 // A stand-in for the CLI: prints a stream like `claude -p --output-format stream-json --verbose`.
-function fakeClaude(out, { model = 'claude-sonnet-9-9', firstCall = 1200, hook = false } = {}) {
-  const file = join(out, 'fake-claude.mjs');
+function fakeClaude(out, { model = 'claude-sonnet-9-9', firstCall = 1200, hook = false, partialUsage = false, name = 'fake-claude.mjs' } = {}) {
+  const file = join(out, name);
+  const first = { input_tokens: firstCall - 200, cache_read_input_tokens: 100, ...(partialUsage ? {} : { cache_creation_input_tokens: 100 }), output_tokens: 3 };
   const rows = [
     ...(hook ? [{ type: 'system', subtype: 'hook_response', hook_name: 'SessionStart' }] : []),
     { ...init, model },
-    { type: 'assistant', message: { usage: { input_tokens: firstCall - 200, cache_read_input_tokens: 100, cache_creation_input_tokens: 100, output_tokens: 3 }, content: [{ type: 'text', text: 'done' }] } },
+    { type: 'assistant', message: { usage: first, content: [{ type: 'text', text: 'done' }] } },
     { type: 'result', subtype: 'success', is_error: false, num_turns: 1, stop_reason: 'end_turn', session_id: ID, result: 'done', usage: { input_tokens: 7, cache_read_input_tokens: 20, cache_creation_input_tokens: 3, output_tokens: 9 } },
   ];
   writeFileSync(file, `#!${process.execPath}\nimport { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(join(out, 'fake-argv.json'))}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), env: process.env }));\nfor (const r of ${JSON.stringify(rows)}) console.log(JSON.stringify(r));\n`, { mode: 0o700 });
@@ -80,19 +88,30 @@ test('a seat journals its stream and records the exact model id, its own start a
   const out = outputFolder(join(ROOT, '.local/away', `seat-run-${process.pid}`));
   try {
     const cwd = join(out, 'actor'); mkdirSync(cwd);
-    const r = await runSeat({ cwd, model: 'claude-sonnet', text: 'Owner: hello', sessionId: ID, journal: join(out, 'journal'), label: 'setup', executable: fakeClaude(out), src: { HOME: out, PATH: '/usr/bin:/bin' } });
+    const home = join(out, 'home'), bridgeBin = join(out, 'bridge-bin'), launcher = join(out, 'launcher-bin');
+    for (const d of [home, bridgeBin, launcher]) mkdirSync(d);
+    // The seat's own CLI comes from the launcher's PATH, never from the bridge folder put first for the seat's commands.
+    writeFileSync(join(bridgeBin, 'claude'), `#!/bin/sh\necho bridge-reached > ${JSON.stringify(join(out, 'bridge-reached'))}\nexit 1\n`, { mode: 0o700 });
+    fakeClaude(out, { name: 'claude' }); writeFileSync(join(launcher, 'claude'), readFileSync(join(out, 'claude')), { mode: 0o700 });
+    const base = { cwd, sessionId: ID, journal: join(out, 'journal'), home, bridgeBin, src: { HOME: out, PATH: `${launcher}:/usr/bin:/bin` } };
+    const r = await runSeat({ ...base, model: 'claude-sonnet', text: 'Owner: hello', label: 'setup' });
+    assert.ok(!existsSync(join(out, 'bridge-reached')));
     assert.equal(r.status, 'completed'); assert.equal(r.modelId, 'claude-sonnet-9-9'); assert.equal(r.sessionId, ID);
-    assert.ok(r.startedAt <= r.endedAt); assert.equal(r.firstCallTokens, 1200);
+    assert.ok(r.startedAt <= r.endedAt); assert.equal(r.firstCallTokens, 1200); assert.deepEqual(r.check.unknown, ['memory_paths']);
     assert.deepEqual(r.usage, { tokensIn: 30, tokensOut: 9, input: 7, cacheRead: 20, cacheCreation: 3, output: 9 });
     const seen = JSON.parse(readFileSync(join(out, 'fake-argv.json'), 'utf8'));
-    assert.equal(seen.cwd.endsWith('/actor'), true); assert.equal(seen.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, '1'); assert.ok(!('SOULS_HOME' in seen.env));
+    assert.equal(seen.cwd.endsWith('/actor'), true); assert.equal(seen.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, '1');
+    assert.equal(seen.env.SOULS_HOME, home); assert.equal(seen.env.PATH.split(':')[0], bridgeBin);
     assert.ok(readFileSync(join(out, 'journal', 'setup.stream.jsonl'), 'utf8').includes('"subtype":"init"'));
     assert.equal(JSON.parse(readFileSync(join(out, 'journal', 'setup.seat.json'), 'utf8')).modelId, 'claude-sonnet-9-9');
-    await assert.rejects(runSeat({ cwd, model: 'claude-sonnet', text: 'again', sessionId: ID, journal: join(out, 'journal'), label: 'setup', executable: fakeClaude(out), src: { HOME: out, PATH: '/bin' } }));
-    const hooked = await runSeat({ cwd, model: 'claude-sonnet', text: 'x', sessionId: ID, journal: join(out, 'journal'), label: 'hooked', executable: fakeClaude(out, { hook: true }), src: { HOME: out, PATH: '/bin' } });
+    await assert.rejects(runSeat({ ...base, model: 'claude-sonnet', text: 'again', label: 'setup', executable: fakeClaude(out) }));
+    await assert.rejects(runSeat({ ...base, home: undefined, model: 'claude-sonnet', text: 'x', label: 'no-home', executable: fakeClaude(out) }));
+    const hooked = await runSeat({ ...base, model: 'claude-sonnet', text: 'x', label: 'hooked', executable: fakeClaude(out, { hook: true }) });
     assert.equal(hooked.status, 'failed'); assert.match(hooked.reason, /seat-not-clean/);
-    const missing = await runSeat({ cwd, model: 'claude-opus', text: 'x', sessionId: ID, journal: join(out, 'journal'), label: 'family', executable: fakeClaude(out), src: { HOME: out, PATH: '/bin' } });
+    const missing = await runSeat({ ...base, model: 'claude-opus', text: 'x', label: 'family', executable: fakeClaude(out) });
     assert.equal(missing.status, 'failed');
+    const partial = await runSeat({ ...base, model: 'claude-sonnet', text: 'x', label: 'partial', executable: fakeClaude(out, { partialUsage: true }) });
+    assert.equal(partial.firstCallTokens, null);
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
 
@@ -113,6 +132,7 @@ test('a wake request gets one fresh tagged actor and an atomic response; cancell
     assert.equal(r.actor.folder, join(out, 'wake-req-1'));
     const seen = JSON.parse(readFileSync(join(out, 'fake-argv.json'), 'utf8'));
     assert.ok(seen.argv[1].startsWith('Actual dispatcher prompt.')); assert.ok(seen.argv[1].includes('node eden.mjs'));
+    assert.equal(seen.env.SOULS_HOME, home); assert.equal(seen.env.PATH.split(':')[0], bridgeBin); assert.ok(!('SOULS_AWAY_TURN_ID' in seen.env));
     assert.ok(readFileSync(join(out, 'wake-req-1', 'eden.mjs'), 'utf8').includes('"SOULS_AWAY_TURN_ID":"t"'));
     writeFileSync(join(queue, 'req-2.request.json'), JSON.stringify({ ...request, requestId: 'req-2' }));
     writeFileSync(join(queue, 'req-2.cancelled.json'), '{}');

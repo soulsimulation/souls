@@ -173,7 +173,7 @@ schedule latency. These fixtures do not establish native subprocess behavior.
 Ordinary directors are now Claude Sonnet (`claude-sonnet`) and the one comparison is Claude Opus (`claude-opus`).
 Codex rows (Terra, Sol, Astra) stay as recorded under `historicalModels` and `HISTORICAL` comparisons; the two
 families are never compared as if equal. `installBridge` writes the same shim as `claude` and `codex`, so either
-`away on --harness` choice reaches the bridge and no installed job can start a real agent binary unrecorded. The
+`away on --harness` choice resolved through the actor's PATH reaches the bridge, not a real agent binary. The
 bridge accepts the dispatcher's `claude -p <prompt> --allowedTools Bash(node:*)` form beside the Codex `exec`
 form and records which one ran, the seat's exact model id, its own start and end, and its token counts (else null).
 
@@ -182,12 +182,17 @@ form and records which one ran, the seat's exact model id, its own start and end
 passes `--safe-mode`, `--setting-sources project`, settings that turn off the built-in AGENTS.md plugin (other
 built-in plugins ship inside the CLI and are recorded), an empty strict MCP config and `--disable-slash-commands`,
 sets `CLAUDE_CODE_DISABLE_CLAUDE_MDS` and `CLAUDE_CODE_DISABLE_AUTO_MEMORY`, stops git discovery above the actor
-folder, and refuses a folder holding `CLAUDE.md`, `AGENTS.md`, `.claude` or `.mcp.json`. A seat whose init event
-lists MCP servers, skills, plugins or memory paths, that emits a hook event, reports another model family, or whose
-first call exceeds the clean context limit is stopped and recorded as failed.
+folder, and refuses a folder holding `CLAUDE.md`, `AGENTS.md`, `.claude` or `.mcp.json`. The seat's own CLI is
+found on the launcher's PATH; the seat itself gets the fixture's bridge-bin first on its PATH and `SOULS_HOME` set
+to the actor home, so a seat command that skips `eden.mjs` but resolves `claude`, `codex` or the Souls home from its
+environment still reaches the bridge and the fixture home. This is not a sandbox: a command that names another
+binary path or home explicitly is not stopped. A seat whose init event lists MCP servers, skills, plugins or memory
+paths, that emits a hook event, reports another model family, or whose first call exceeds the clean context limit
+is stopped and recorded as failed. An init event without a `memory_paths` key is recorded under `check.unknown`,
+not as clean, and the first call's token count is null unless all three input counts are reported.
 
-    node seat.mjs --cwd <run>/setup-actor --model claude-sonnet --text-file <run>/setup-prompt.txt --journal <run>/seats --label setup
-    node seat.mjs --cwd <run>/setup-actor --model claude-sonnet --session <id> --resume --text Yes --journal <run>/seats --label setup-yes
+    node seat.mjs --fixture <run>/fixture-ready.json --cwd <run>/setup-actor --model claude-sonnet --text-file <run>/setup-prompt.txt --journal <run>/seats --label setup
+    node seat.mjs --fixture <run>/fixture-ready.json --cwd <run>/setup-actor --model claude-sonnet --session <id> --resume --text Yes --journal <run>/seats --label setup-yes
     node seat.mjs --serve <run>/fixture-ready.json --request <run>/queue/<id>.request.json
 
 `--serve` prepares one fresh `wake-<id>` actor with the dispatcher's own authority, runs one fresh seat with the

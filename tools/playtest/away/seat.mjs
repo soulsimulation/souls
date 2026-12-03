@@ -8,7 +8,7 @@
 // Ideas from tools/playtest/arena/adapters/claude-headless.mjs (#1687 environment allowlist, first-call check).
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { accessSync, appendFileSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { prepareActor } from './actor.mjs';
@@ -29,10 +29,13 @@ export function seatArgs({ model, sessionId, resume = false, text }) {
     '--allowedTools', 'Bash(node:*)', '--output-format', 'stream-json', '--verbose'];
 }
 
-/** Exactly these variables: the existing login (CLAUDE_CONFIG_DIR, no API key or token), a path with this node first, isolation. */
-export function seatEnv({ cwd, src = process.env }) {
+/** Exactly these variables: the existing login (CLAUDE_CONFIG_DIR, no API key or token), isolation, and the fixture:
+ * the actor's bridge shims first on PATH (a `claude` or `codex` the seat finds is the bridge, never the real CLI),
+ * then this node, and SOULS_HOME set to the actor home, so a seat that skips eden.mjs still reaches only the fixture. */
+export function seatEnv({ cwd, src = process.env, home, bridgeBin }) {
+  if (!home || !bridgeBin) throw Error('A seat needs the actor home and its bridge-bin.');
   const keep = Object.fromEntries(['HOME', 'USER', 'LOGNAME', 'LANG', 'SHELL'].filter(k => src[k] != null).map(k => [k, src[k]]));
-  return { ...keep, PATH: [dirname(process.execPath), src.PATH].filter(Boolean).join(':'), TMPDIR: join(cwd, 'tmp'),
+  return { ...keep, PATH: [bridgeBin, dirname(process.execPath), src.PATH].filter(Boolean).join(':'), SOULS_HOME: home, TMPDIR: join(cwd, 'tmp'),
     CLAUDE_CONFIG_DIR: src.SEAT_CONFIG_DIR || join(src.HOME ?? '', '.claude'), CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
     GIT_CEILING_DIRECTORIES: dirname(cwd) };
 }
@@ -45,7 +48,8 @@ export function cleanFolder(cwd) {
 const listed = v => Array.isArray(v) ? v.length : v && typeof v === 'object' ? Object.keys(v).length : v ? 1 : 0;
 /** {ok, reasons}: the seat's own init event and first call must show nothing loaded and the requested family. */
 export function seatCheck({ model, init, firstCallTokens = null, hookEvents = 0, ctxMax = SEAT_CTX_MAX }) {
-  const reasons = [];
+  const reasons = [], unknown = [];
+  if (init && !('memory_paths' in init)) unknown.push('memory_paths');
   if (!init) reasons.push('no init event');
   else {
     if (!String(init.model ?? '').includes(SEAT_MODELS[model] ?? '\0')) reasons.push(`model ${init.model ?? 'unknown'} is not ${model}`);
@@ -54,7 +58,7 @@ export function seatCheck({ model, init, firstCallTokens = null, hookEvents = 0,
   }
   if (hookEvents) reasons.push(`${hookEvents} hook events`);
   if (firstCallTokens != null && ctxMax > 0 && firstCallTokens > ctxMax) reasons.push(`first call ${firstCallTokens} tokens over ${ctxMax}`);
-  return { ok: !reasons.length, reasons };
+  return { ok: !reasons.length, reasons, unknown };
 }
 
 const count = n => Number.isSafeInteger(n) && n >= 0;
@@ -68,10 +72,21 @@ export function usageOf(result) {
 const isFinal = e => e?.type === 'result' && (e.stop_reason != null || (e.num_turns ?? 0) > 0 || e.subtype !== 'success');
 const pick = (o, keys) => Object.fromEntries(keys.filter(k => o?.[k] !== undefined).map(k => [k, o[k]]));
 
+/** The seat's own CLI from the launcher's PATH, before the bridge-bin is put first for the seat's commands. */
+export function launcherCommand(executable, src = process.env) {
+  if (executable.includes('/')) return executable;
+  for (const d of String(src.PATH ?? '').split(':').filter(Boolean)) {
+    const f = join(d, executable);
+    try { accessSync(f, constants.X_OK); return f; } catch { /* next */ }
+  }
+  throw Error(`No ${executable} on the launcher's PATH.`);
+}
+
 export async function runSeat({ cwd, model, text, sessionId = randomUUID(), resume = false, journal, label, executable = 'claude', src = process.env,
-  maxWallSec = 900, graceMs = 3000, ctxMax = SEAT_CTX_MAX, cancelFile = null }) {
+  home, bridgeBin, maxWallSec = 900, graceMs = 3000, ctxMax = SEAT_CTX_MAX, cancelFile = null }) {
   cwd = resolve(cwd);
   const args = seatArgs({ model, sessionId, resume, text });
+  const env = seatEnv({ cwd, src, home, bridgeBin }), command = launcherCommand(executable, src);
   if (!/^[a-z0-9][a-z0-9-]*$/.test(label ?? '')) throw Error('A seat label is lowercase words.');
   cleanFolder(cwd);
   mkdirSync(join(cwd, 'tmp'), { recursive: true, mode: 0o700 });
@@ -80,9 +95,9 @@ export async function runSeat({ cwd, model, text, sessionId = randomUUID(), resu
   writeFileSync(streamFile, '', { flag: 'wx', mode: 0o600 });
   const row = e => appendFileSync(streamFile, JSON.stringify(e) + '\n');
   row({ type: 'harness_user', text, sessionId, resume, model, _rx: Date.now() });
-  let init = null, firstCallTokens = null, hookEvents = 0, result = null, stopReason = null, endedAfterResult = false, timedOut = false, grace = null;
+  let init = null, firstCallTokens = null, firstCallSeen = false, hookEvents = 0, result = null, stopReason = null, endedAfterResult = false, timedOut = false, grace = null;
   const startedAt = Date.now();
-  const child = spawn(executable, args, { cwd, env: seatEnv({ cwd, src }), stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let killTimer = null;
   const stop = (why) => { if (stopReason) return; stopReason = why; child.kill('SIGTERM'); killTimer = setTimeout(() => child.kill('SIGKILL'), 5000); killTimer.unref(); };
   const wall = setTimeout(() => { timedOut = true; stop('wall time'); }, maxWallSec * 1000);
@@ -95,8 +110,9 @@ export async function runSeat({ cwd, model, text, sessionId = randomUUID(), resu
     e._rx = Date.now(); row(e);
     if (e.type === 'system' && /hook/.test(String(e.subtype ?? ''))) { hookEvents++; if (init) check(); }
     if (e.type === 'system' && e.subtype === 'init' && !init) { init = e; check(); }
-    if (e.type === 'assistant' && firstCallTokens == null && e.message?.usage) {
-      const u = e.message.usage; firstCallTokens = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0); check();
+    if (e.type === 'assistant' && !firstCallSeen && e.message?.usage) {
+      const u = e.message.usage, parts = [u.input_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens];
+      firstCallSeen = true; firstCallTokens = parts.every(count) ? parts[0] + parts[1] + parts[2] : null; check();
     }
     if (grace && e.type === 'assistant') { clearTimeout(grace); grace = null; }
     if (isFinal(e)) { result = e; clearTimeout(grace); grace = setTimeout(() => { endedAfterResult = true; stop('final result; background tasks ended'); }, graceMs); }
@@ -136,7 +152,7 @@ export async function serveRequest({ session, request: requestFile, executable =
   const actor = prepareActor({ folder, home: ready.owner.home, client: ready.client, skill: ready.skill, pkg: ready.pkg, bridgeBin: ready.bridgeBin,
     authority: request.authority, commandScope: ready.commandScope, servedHashes: ready.servedHashes });
   const seat = await runSeat({ cwd: actor.folder, model: request.model, text: request.prompt + TRANSPORT, sessionId, journal: join(run, 'seats'), label: `wake-${request.requestId}`.toLowerCase(),
-    executable, src, cancelFile: cancelled, ...(ctxMax != null ? { ctxMax } : {}), ...(maxWallSec != null ? { maxWallSec } : {}) });
+    executable, src, home: ready.owner.home, bridgeBin: ready.bridgeBin, cancelFile: cancelled, ...(ctxMax != null ? { ctxMax } : {}), ...(maxWallSec != null ? { maxWallSec } : {}) });
   const response = { requestId: request.requestId, model: request.model, effort: 'high', actor: seat.sessionId, modelId: seat.modelId,
     status: seat.status === 'completed' ? 'completed' : seat.status === 'cancelled' ? 'cancelled' : 'failed', startedAt: seat.startedAt, endedAt: seat.endedAt, usage: seat.usage };
   if (!existsSync(cancelled)) atomic(answer, response);
@@ -152,7 +168,8 @@ if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
     .then(r => done({ answered: r.answered, response: r.response, seat: { status: r.seat.status, reason: r.seat.reason, finalText: r.seat.finalText } })).catch(fail);
   else {
     const text = opt('text-file') ? readFileSync(opt('text-file'), 'utf8') : opt('text');
-    runSeat({ cwd: opt('cwd'), model: opt('model'), text, sessionId: opt('session'), resume: args.includes('--resume'), journal: opt('journal'), label: opt('label'),
+    const ready = opt('fixture') ? JSON.parse(readFileSync(opt('fixture'), 'utf8')) : {};
+    runSeat({ cwd: opt('cwd'), model: opt('model'), text, home: ready.owner?.home, bridgeBin: ready.bridgeBin, sessionId: opt('session'), resume: args.includes('--resume'), journal: opt('journal'), label: opt('label'),
       ...(num('ctx-max') !== undefined ? { ctxMax: num('ctx-max') } : {}), ...(num('max-wall-sec') !== undefined ? { maxWallSec: num('max-wall-sec') } : {}) })
       .then(r => done({ status: r.status, reason: r.reason, sessionId: r.sessionId, modelId: r.modelId, firstCallTokens: r.firstCallTokens, usage: r.usage, finalText: r.finalText })).catch(fail);
   }
