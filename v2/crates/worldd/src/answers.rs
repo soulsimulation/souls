@@ -5059,6 +5059,7 @@ impl Clock {
                 &b.town,
                 now,
             );
+            crate::orders::member_steps(self.replica.tree(), b, e, now);
             // 0.135 G3: members of an activity just started walk to their places; its moves begin once all have.
             // A walk to a place no longer pending (its member left) ends here too. A member of any activity with
             // places that is already acting on its own (a harvest's pick sent as the offer was accepted, a tea made
