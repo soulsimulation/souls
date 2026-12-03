@@ -2396,10 +2396,17 @@ impl Bodies {
                         // #5808: its place is let go while it waits (released at the next tick), so the walk sent again
                         // is granted afresh from where it stands: the nearer place a body has since moved off, not
                         // the one granted while that body stood there.
-                        self.runner.end_order(body);
+                        // DIAG5808 (not for merge): DIAG5808_OLD=1 keeps the place as before.
+                        if std::env::var_os("DIAG5808_OLD").is_none() {
+                            self.runner.end_order(body);
+                        }
                         continue;
                     }
                     if n < WALK_AGAIN {
+                        eprintln!(
+                            "DIAG5808 resend tick {} body {body:?} send {n} gap {mm} mm",
+                            self.runner.tick
+                        );
                         self.walked_again.insert(id, n + 1);
                         let goal = self.goal(body, t, Some(p));
                         let walk = Box::new(Route::sent(WALK, self.runner.tick));
@@ -2428,6 +2435,10 @@ impl Bodies {
                     if crowd {
                         self.short.insert(id);
                     }
+                    eprintln!(
+                        "DIAG5808 final tick {} body {body:?} gap {mm} mm crowd {crowd}",
+                        self.runner.tick
+                    );
                     self.stopped_short.insert(id, (mm, crowd));
                 }
                 self.walked_again.remove(&id);

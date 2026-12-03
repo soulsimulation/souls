@@ -1185,6 +1185,16 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
     assert_eq!(ran.tick, TICKS);
     let log = store.0.lock().unwrap().bytes.clone();
     let records = recover(&log).unwrap().records;
+    // DIAG5808 (not for merge): every effect record, one line each, to the file DIAG5808_DUMP names.
+    if let Some(f) = std::env::var_os("DIAG5808_DUMP") {
+        let lines: Vec<String> = records
+            .iter()
+            .filter(|r| !sim::recorder::is_input(r))
+            .enumerate()
+            .map(|(k, r)| format!("{k} {:?}", Part::read(r).unwrap()))
+            .collect();
+        std::fs::write(f, lines.join("\n")).unwrap();
+    }
     let motions: usize = records
         .iter()
         .filter(|r| !sim::recorder::is_input(r))
