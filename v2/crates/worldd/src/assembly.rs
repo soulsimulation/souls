@@ -464,7 +464,10 @@ pub fn ways_turning(
         let walks_it = match (ends.contains(&c.body), &stands) {
             // The front and the back stand when they can.
             (true, Ok(())) => false,
-            _ => walkable(c.body, c.feet, beside),
+            _ => {
+                out_of_reach(&[Carrier { feet: beside, ..*c }], (to, turn)).is_ok()
+                    && walkable(c.body, c.feet, beside)
+            }
         };
         if walks_it {
             walks.push(Walk {
