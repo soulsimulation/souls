@@ -1,47 +1,357 @@
 {
-  "name": "eden-fair",
-  "seconds": 110,
-  "hour": "15:30",
-  "world": {
-    "template": "worlds/templates/eden-2026.json",
-    "add": [
-      { "op": "place", "def": "eden-launch-balloon@1", "name": "fair-balloon", "p": [180, 143], "s": 1.3, "params": { "env": "#3f7fb5", "stripe": "#f2c14e" } }
-    ]
+ "name": "eden-fair",
+ "seconds": 110,
+ "hour": "15:30",
+ "world": {
+  "template": "worlds/templates/eden-2026.json",
+  "add": [
+   {
+    "op": "place",
+    "def": "eden-launch-balloon@1",
+    "name": "fair-balloon",
+    "p": [
+     180,
+     143
+    ],
+    "s": 1.3,
+    "params": {
+     "env": "#3f7fb5",
+     "stripe": "#f2c14e"
+    }
+   }
+  ]
+ },
+ "souls": [
+  {
+   "id": "kg",
+   "body": "look:king"
   },
-  "souls": [
-    { "id": "kg", "body": "look:king" },
-    { "id": "wf", "body": "look:woman-formal" },
-    { "id": "bc", "body": "look:beach" },
-    { "id": "wc", "body": "look:woman-scifi" },
-    { "id": "pk", "body": "look:punk" },
-    { "id": "wp", "body": "look:woman-punk" },
-    { "id": "hd", "body": "look:hoodie" },
-    { "id": "ad", "body": "look:adventurer" },
-    { "id": "so", "body": "look:woman-soldier" },
-    { "id": "du", "body": "duck", "away": [109, 118] }
-  ],
-  "setup": [
-    { "each": {
-      "kg": ["walk", "177,139", "--wait"], "wf": ["walk", "178.5,138.5", "--wait"], "bc": ["walk", "180,138.5", "--wait"], "wc": ["walk", "181.5,139", "--wait"],
-      "pk": ["walk", "163,128", "--wait"], "wp": ["walk", "165,128", "--wait"], "hd": ["walk", "184,118", "--wait"],
-      "ad": ["walk", "91,119", "--wait"], "so": ["walk", "108,125", "--wait"], "du": ["walk", "108.5,121", "--wait"] } },
-    { "each": { "pk": ["act", "ride:?resort-carousel", "--wait"], "wp": ["act", "ride:?resort-carousel", "--wait"], "hd": ["act", "ride:?resort-ferris-wheel", "--wait"] } },
-    { "late": true, "lead": 10, "each": { "kg": ["act", "ride:?fair-balloon", "--wait"], "wf": ["act", "ride:?fair-balloon", "--wait"], "bc": ["act", "ride:?fair-balloon", "--wait"], "wc": ["act", "ride:?fair-balloon", "--wait"] } }
-  ],
-  "beats": [
-    { "at": 2, "souls": ["ad"], "do": ["act", "play:?sports-tennis-2"] },
-    { "at": 3, "souls": ["so"], "do": ["act", "play:?sports-tennis-2"] }
-  ],
-  "camera": { "smooth": true, "path": [
-    { "at": 0, "position": [197, 14, 161], "target": [178, 4, 137], "fov": 52 },
-    { "at": 10, "position": [191, 8, 157], "target": [180, 6, 143], "fov": 48 },
-    { "at": 22, "position": [187, 9, 158], "target": [180, 14, 143], "fov": 50 },
-    { "at": 34, "position": [176, 6, 149], "target": [166, 1.5, 134], "fov": 46 },
-    { "at": 46, "position": [172, 4, 141], "target": [164, 1.5, 134], "fov": 42 },
-    { "at": 58, "position": [178, 9, 134], "target": [184, 8, 124], "fov": 48 },
-    { "at": 76, "position": [140, 12, 140], "target": [99, 1, 122], "fov": 50 },
-    { "at": 90, "position": [112, 5, 129], "target": [99.5, 1, 122], "fov": 44 },
-    { "at": 100, "position": [106, 3.5, 136], "target": [99.5, 1, 122], "fov": 42 },
-    { "at": 110, "position": [118, 14, 146], "target": [100, 1, 122], "fov": 50 }
-  ] }
+  {
+   "id": "wf",
+   "body": "look:woman-formal"
+  },
+  {
+   "id": "bc",
+   "body": "look:beach"
+  },
+  {
+   "id": "wc",
+   "body": "look:woman-scifi"
+  },
+  {
+   "id": "pk",
+   "body": "look:punk"
+  },
+  {
+   "id": "wp",
+   "body": "look:woman-punk"
+  },
+  {
+   "id": "hd",
+   "body": "look:hoodie"
+  },
+  {
+   "id": "ad",
+   "body": "look:adventurer"
+  },
+  {
+   "id": "so",
+   "body": "look:woman-soldier"
+  },
+  {
+   "id": "du",
+   "body": "duck",
+   "away": [
+    109,
+    118
+   ]
+  }
+ ],
+ "setup": [
+  {
+   "each": {
+    "kg": [
+     "walk",
+     "177,139",
+     "--wait"
+    ],
+    "wf": [
+     "walk",
+     "178.5,138.5",
+     "--wait"
+    ],
+    "bc": [
+     "walk",
+     "180,138.5",
+     "--wait"
+    ],
+    "wc": [
+     "walk",
+     "181.5,139",
+     "--wait"
+    ],
+    "pk": [
+     "walk",
+     "163,128",
+     "--wait"
+    ],
+    "wp": [
+     "walk",
+     "165,128",
+     "--wait"
+    ],
+    "hd": [
+     "walk",
+     "184,118",
+     "--wait"
+    ],
+    "ad": [
+     "walk",
+     "91,119",
+     "--wait"
+    ],
+    "so": [
+     "walk",
+     "108,125",
+     "--wait"
+    ],
+    "du": [
+     "walk",
+     "108.5,121",
+     "--wait"
+    ]
+   }
+  },
+  {
+   "each": {
+    "wp": [
+     "act",
+     "board:?resort-carousel",
+     "--wait"
+    ],
+    "hd": [
+     "act",
+     "ride:?resort-ferris-wheel",
+     "--wait"
+    ]
+   }
+  },
+  {
+   "souls": [
+    "pk"
+   ],
+   "do": [
+    "act",
+    "ride:?resort-carousel",
+    "--wait"
+   ]
+  },
+  {
+   "late": true,
+   "lead": 10,
+   "each": {
+    "kg": [
+     "act",
+     "ride:?fair-balloon",
+     "--wait"
+    ],
+    "wf": [
+     "act",
+     "ride:?fair-balloon",
+     "--wait"
+    ],
+    "bc": [
+     "act",
+     "ride:?fair-balloon",
+     "--wait"
+    ],
+    "wc": [
+     "act",
+     "ride:?fair-balloon",
+     "--wait"
+    ]
+   }
+  }
+ ],
+ "beats": [
+  {
+   "at": 2,
+   "souls": [
+    "ad"
+   ],
+   "do": [
+    "act",
+    "play:?sports-tennis-2"
+   ]
+  },
+  {
+   "at": 3,
+   "souls": [
+    "so"
+   ],
+   "do": [
+    "act",
+    "play:?sports-tennis-2"
+   ]
+  }
+ ],
+ "camera": {
+  "smooth": true,
+  "path": [
+   {
+    "at": 0,
+    "position": [
+     197,
+     12,
+     165
+    ],
+    "target": [
+     180,
+     5,
+     143
+    ],
+    "fov": 52
+   },
+   {
+    "at": 10,
+    "position": [
+     194,
+     8,
+     163
+    ],
+    "target": [
+     180,
+     6,
+     143
+    ],
+    "fov": 50
+   },
+   {
+    "at": 18,
+    "position": [
+     198,
+     6,
+     168
+    ],
+    "target": [
+     180,
+     30,
+     141
+    ],
+    "fov": 55
+   },
+   {
+    "at": 24,
+    "position": [
+     197,
+     8,
+     167
+    ],
+    "target": [
+     178,
+     48,
+     139
+    ],
+    "fov": 55
+   },
+   {
+    "at": 34,
+    "position": [
+     180,
+     7,
+     150
+    ],
+    "target": [
+     166,
+     2,
+     134
+    ],
+    "fov": 48
+   },
+   {
+    "at": 46,
+    "position": [
+     172,
+     4,
+     141
+    ],
+    "target": [
+     164,
+     1.5,
+     134
+    ],
+    "fov": 42
+   },
+   {
+    "at": 58,
+    "position": [
+     178,
+     9,
+     134
+    ],
+    "target": [
+     184,
+     8,
+     124
+    ],
+    "fov": 48
+   },
+   {
+    "at": 76,
+    "position": [
+     140,
+     12,
+     140
+    ],
+    "target": [
+     99,
+     1,
+     122
+    ],
+    "fov": 50
+   },
+   {
+    "at": 90,
+    "position": [
+     112,
+     5,
+     129
+    ],
+    "target": [
+     99.5,
+     1,
+     122
+    ],
+    "fov": 44
+   },
+   {
+    "at": 100,
+    "position": [
+     106,
+     3.5,
+     136
+    ],
+    "target": [
+     99.5,
+     1,
+     122
+    ],
+    "fov": 42
+   },
+   {
+    "at": 110,
+    "position": [
+     118,
+     14,
+     146
+    ],
+    "target": [
+     100,
+     1,
+     122
+    ],
+    "fov": 50
+   }
+  ]
+ }
 }

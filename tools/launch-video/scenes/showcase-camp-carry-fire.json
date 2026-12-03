@@ -1,7 +1,7 @@
 {
  "name": "camp-carry-fire",
  "seconds": 100,
- "hour": "18:40",
+ "hour": "18:25",
  "world": {
   "template": "worlds/templates/mars-camp.json",
   "map": "content/worlds/mars/map.json",
@@ -160,10 +160,7 @@
   },
   {
    "souls": [
-    "fa",
-    "wo",
-    "so",
-    "as"
+    "fa"
    ],
    "do": [
     "look"
@@ -171,10 +168,7 @@
   },
   {
    "souls": [
-    "fa",
-    "wo",
-    "so",
-    "as"
+    "fa"
    ],
    "do": [
     "carry",
@@ -186,7 +180,7 @@
  ],
  "beats": [
   {
-   "at": 1,
+   "at": 4,
    "souls": [
     "fa"
    ],
@@ -221,7 +215,7 @@
    ]
   },
   {
-   "at": 1,
+   "at": 4,
    "souls": [
     "wo"
    ],
@@ -230,14 +224,8 @@
    ],
    "then": [
     [
-     "carry",
-     "to",
-     "{crew}",
-     "1,13"
-    ],
-    [
      "sleep",
-     "4"
+     "17"
     ],
     [
      "carry",
@@ -251,7 +239,7 @@
    ]
   },
   {
-   "at": 1,
+   "at": 4,
    "souls": [
     "so"
    ],
@@ -260,14 +248,8 @@
    ],
    "then": [
     [
-     "carry",
-     "to",
-     "{crew}",
-     "1,13"
-    ],
-    [
      "sleep",
-     "4"
+     "18.5"
     ],
     [
      "carry",
@@ -281,7 +263,7 @@
    ]
   },
   {
-   "at": 1,
+   "at": 4,
    "souls": [
     "as"
    ],
@@ -290,14 +272,8 @@
    ],
    "then": [
     [
-     "carry",
-     "to",
-     "{crew}",
-     "1,13"
-    ],
-    [
      "sleep",
-     "5"
+     "20"
     ],
     [
      "carry",
@@ -349,21 +325,35 @@
     "fov": 50
    },
    {
-    "at": 18,
+    "at": 8,
     "position": [
-     11.5,
-     4.2,
-     29
+     9,
+     3.4,
+     31
     ],
     "target": [
      1,
      1,
-     19
+     23
     ],
     "fov": 46
    },
    {
-    "at": 36,
+    "at": 17,
+    "position": [
+     8,
+     3,
+     23.5
+    ],
+    "target": [
+     1,
+     1,
+     16
+    ],
+    "fov": 44
+   },
+   {
+    "at": 34,
     "position": [
      8.5,
      3.6,
