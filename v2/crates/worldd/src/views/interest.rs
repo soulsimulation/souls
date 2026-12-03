@@ -21,7 +21,7 @@ use replica::pose::{Frame, Pose, Support};
 use replica::tree::Tree;
 use sim::index::Index;
 
-/// A body enters the set closer than [`ENTER`] and leaves it at [`LEAVE`] or farther. Talk reaches [`LEAVE`] (#5788).
+/// A body enters the set closer than [`ENTER`] and leaves it at [`LEAVE`] or farther: the rule speech shares (B11).
 pub use sim::speech::{ENTER, LEAVE};
 
 /// The node a pose stands on, and where on it (x, z µm): the surface it stands on, else its frame.
@@ -38,6 +38,12 @@ pub fn place(p: &Pose) -> (Id, [i64; 2]) {
 pub struct Places {
     index: Index,
     bodies: BTreeSet<Id>,
+    /// Every node's pose as the log has it now, a thing's as well as a body's (#5788: what a slot is carried up by).
+    poses: BTreeMap<Id, Pose>,
+    /// The nodes something stands on (a pose's surface): the floors a body in a slot is carried down to.
+    floors: BTreeSet<Id>,
+    /// The bodies resting in a slot now.
+    slotted: BTreeSet<Id>,
 }
 
 impl Places {
@@ -58,13 +64,53 @@ impl Places {
         self.index.body(id)
     }
 
+    /// Where body `id` is over a floor (#5788): one standing, the surface it stands on; one in a slot (a bench, a
+    /// lectern, a ride's seat), carried up through the thing it rests in, and what that rests in, to the first floor,
+    /// by their poses as the log has them now. The thing's own place stands for its slot's point, which the log does
+    /// not hold. `None` when no floor is found.
+    pub fn on_floor(&self, id: Id) -> Option<(Id, [i64; 2])> {
+        let mut p = self.poses.get(&id)?;
+        let mut at = p.position;
+        for _ in 0..16 {
+            if let Support::Surface { surface, .. } = p.support {
+                return Some((surface, [at.x, at.z]));
+            }
+            let node = p.frame.node;
+            if self.floors.contains(&node) {
+                return Some((node, [at.x, at.z]));
+            }
+            let up = self.poses.get(&node)?;
+            at = up.position.plus(up.orientation.rotate(at).ok()?).ok()?;
+            p = up;
+        }
+        None
+    }
+
+    /// The bodies resting in a slot now, in id order.
+    pub fn slotted(&self) -> &BTreeSet<Id> {
+        &self.slotted
+    }
+
+    /// Notes node `id`'s pose, a body's or a thing's.
+    fn note(&mut self, id: Id, p: &Pose) {
+        if let Support::Surface { surface, .. } = p.support {
+            self.floors.insert(surface);
+        }
+        self.poses.insert(id, *p);
+    }
+
     fn put(&mut self, id: Id, p: &Pose) {
         let (node, at) = place(p);
         self.index.put_body(id, node, at);
+        if p.support == Support::Slot {
+            self.slotted.insert(id);
+        } else {
+            self.slotted.remove(&id);
+        }
     }
 
     /// Enters the bodies of a world as built, which no record of the log creates (C6, #3390): each `souls:body` node
-    /// of `tree` where it stands.
+    /// of `tree` where it stands; and every node's pose (#5788).
     pub fn seed(&mut self, tree: &Tree) {
         let mut todo = vec![tree.root()];
         while let Some(h) = todo.pop() {
@@ -73,9 +119,6 @@ impl Places {
             let (Some(parent), Some(at)) = (n.parent(), n.place()) else {
                 continue;
             };
-            if n.kind().as_str().split('@').next() != Some("souls:body") {
-                continue;
-            }
             let pose = Pose {
                 frame: Frame {
                     node: parent,
@@ -85,6 +128,10 @@ impl Places {
                 orientation: at.orientation,
                 support: at.support,
             };
+            self.note(n.id(), &pose);
+            if n.kind().as_str().split('@').next() != Some("souls:body") {
+                continue;
+            }
             self.bodies.insert(n.id());
             self.put(n.id(), &pose);
         }
@@ -95,6 +142,18 @@ impl Places {
         match &e.body {
             Body::Changes(cs) => {
                 for c in cs {
+                    // Every node's pose, a thing's too (#5788).
+                    match &c.change {
+                        Change::Create { node, pose, .. } | Change::Reparent { node, pose, .. } => {
+                            self.note(*node, pose)
+                        }
+                        Change::Motion(h) => self.note(h.node, &h.pose),
+                        Change::Remove { node } => {
+                            self.poses.remove(node);
+                            self.slotted.remove(node);
+                        }
+                        _ => {}
+                    }
                     match &c.change {
                         Change::Create {
                             node, kind, pose, ..
@@ -115,8 +174,11 @@ impl Places {
                     }
                 }
             }
-            Body::Transfer(TransferRec::Leave { node, pose, .. }) if self.bodies.contains(node) => {
-                self.put(*node, pose)
+            Body::Transfer(TransferRec::Leave { node, pose, .. }) => {
+                self.note(*node, pose);
+                if self.bodies.contains(node) {
+                    self.put(*node, pose)
+                }
             }
             _ => {}
         }

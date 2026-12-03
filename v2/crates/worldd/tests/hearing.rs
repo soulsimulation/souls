@@ -2,8 +2,8 @@
 //! one in five walks; for 25 ticks eight Souls a tick start to speak. Each tick runs as the world's tick does: the
 //! controller's step, `sim::speech::heard` (the interest sets brought up to date, each started utterance's record),
 //! the utterance entries written in the tick's part with the motion samples, and the view tier's hub reading the part.
-//! Every utterance's recorded hearers are talk's brute-force rule's (every body within its reach, #5788), and every
-//! subscription is addressed exactly the utterances whose hearers hold its Soul (A2). The world's own loop (K18) calls the same step.
+//! Every utterance's recorded hearers are B11's brute-force rule's, and every subscription is addressed exactly the
+//! utterances whose hearers hold its Soul (A2). The world's own loop (K18) calls the same step.
 //! Run with `cargo test -p worldd --test hearing -- --nocapture` to see the numbers.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,7 +21,7 @@ use sim::controller::{Controller, Line, Part as InputPart};
 use sim::ground::Piece;
 use sim::index::place_of;
 use sim::mover::Surface;
-use sim::speech::{Hearing, LEAVE, entry, heard};
+use sim::speech::{ENTER, Hearing, LEAVE, entry, heard};
 use worldd::views::subscription::{Hub, Kind, Request, Scope};
 
 /// A pinned body kind, as a log names it.
@@ -110,9 +110,8 @@ impl Draw {
     }
 }
 
-/// Talk's brute-force rule (#5788): every body within talk's reach on the same node, worked out every Soul against
-/// every body, with no history.
-fn naive(c: &Controller) -> BTreeMap<Id, BTreeSet<Id>> {
+/// B11's brute-force rule: R4's interest rule worked out every Soul against every body.
+fn naive(c: &Controller, before: &BTreeMap<Id, BTreeSet<Id>>) -> BTreeMap<Id, BTreeSet<Id>> {
     let at: Vec<(Id, Id, [i64; 2])> = c
         .bodies()
         .map(|b| {
@@ -122,13 +121,14 @@ fn naive(c: &Controller) -> BTreeMap<Id, BTreeSet<Id>> {
         .collect();
     let mut out = BTreeMap::new();
     for &(me, node, p) in &at {
+        let old = before.get(&me);
         let set = at
             .iter()
             .filter(|&&(_, n, _)| n == node)
             .filter_map(|&(b, _, q)| {
                 let d2 = i128::from(p[0] - q[0]).pow(2) + i128::from(p[1] - q[1]).pow(2);
                 let d = d2.isqrt() as i64;
-                (d < LEAVE).then_some(b)
+                (d < LEAVE && (d < ENTER || old.is_some_and(|o| o.contains(&b)))).then_some(b)
             })
             .collect();
         out.insert(me, set);
@@ -247,6 +247,7 @@ fn a2_every_hearer_is_addressed_the_utterance_and_no_one_else() {
     let talk = shape("souls:talk", Want::One(Class::Voice));
     let ids: Vec<Id> = c.bodies().map(|b| b.id).collect();
     let mut hearing = Hearing::new();
+    let mut oracle = BTreeMap::new();
     // Each utterance's entry bytes, and who should be addressed it by the brute-force rule.
     let mut due: BTreeMap<Vec<u8>, BTreeSet<Id>> = BTreeMap::new();
     let mut got: BTreeMap<Id, BTreeSet<Vec<u8>>> = BTreeMap::new();
@@ -267,7 +268,7 @@ fn a2_every_hearer_is_addressed_the_utterance_and_no_one_else() {
         let out = c.step(&surfaces, DT, at);
         assert!(out.refused.is_empty(), "{:?}", out.refused);
         let records = heard(&mut hearing, c.near(), ids.iter().copied(), &out.said);
-        let oracle = naive(&c);
+        oracle = naive(&c, &oracle);
         assert_eq!(
             records.len(),
             SPEAKERS as usize,

@@ -680,3 +680,166 @@ fn i3_another_bodys_move_end_reaches_a_soul_near_it() {
         "the move's end reaches the Soul following its own body near it"
     );
 }
+
+/// A pose standing on `room` at (x, z), µm, turned `yaw_mdeg`.
+fn stand(room: Id, x: i64, z: i64, yaw_mdeg: i64) -> Pose {
+    Pose {
+        position: Vec3::new(x, 0, z),
+        orientation: Quat::from_yaw_mdeg(yaw_mdeg).expect("a turn"),
+        ..pose(room, 0)
+    }
+}
+
+/// A pose resting in slot `slot` of thing `on`, at its point.
+fn seated(on: Id, slot: u64) -> Pose {
+    Pose {
+        frame: Frame {
+            node: on,
+            slot: Some(slot),
+        },
+        position: Vec3::ZERO,
+        orientation: Quat::IDENTITY,
+        support: Support::Slot,
+    }
+}
+
+impl W {
+    fn create(&mut self, node: Id, kind: &str, pose: Pose) -> Effect {
+        let c = Change::Create {
+            node,
+            kind: Name::new(kind).expect("a name"),
+            pose,
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        self.entry(node, c)
+    }
+
+    /// Body `speaker` says `words` with a say's reach, hearers left to the hub (as `worldd::words` writes it).
+    fn say(&mut self, speaker: Id, words: Id) -> Effect {
+        let said = Said {
+            words,
+            reach_mm: worldd::words::SAY_REACH_MM,
+            audience: Audience::Everyone,
+            hearers: BTreeSet::new(),
+            length: 1_000_000,
+        };
+        let mut e = self.entry(speaker, Change::Unlink { link: id(999) });
+        e.body = Body::Changes(Vec::new());
+        e.events = Some(vec![said.event()]);
+        e
+    }
+}
+
+/// What each of `subs` is sent as heard, words in order.
+fn heard_by(hub: &mut Hub, subs: &[(Id, usize)]) -> BTreeMap<Id, Vec<String>> {
+    subs.iter()
+        .map(|&(b, s)| {
+            let lines: Vec<String> = hub
+                .drain(s)
+                .iter()
+                .filter_map(|o| heard(&o.bytes).expect("an item"))
+                .map(|h| String::from_utf8(h.words.expect("words")).expect("utf-8"))
+                .collect();
+            println!("#5788: {} heard {lines:?}", show(b));
+            (b, lines)
+        })
+        .collect()
+}
+
+fn follow_all(hub: &mut Hub, bodies: &[Id]) -> Vec<(Id, usize)> {
+    bodies
+        .iter()
+        .map(|&b| {
+            let r = Request {
+                scopes: vec![Scope::Follow(b)],
+                level: Level::Full,
+                budget: 64_000,
+            };
+            (b, hub.subscribe(r).expect("subscribed"))
+        })
+        .collect()
+}
+
+/// #5788: the stage 3 hall. The speaker rests in the lectern's slot and four listeners in the benches' slots, each on
+/// its own thing's node, none on the hall's; a passer-by stands on the hall floor. The speaker says two lines: each
+/// listener, 4.18 m away over the floor, is sent both in order; the passer-by 6 m away neither.
+#[test]
+fn h3_seated_listeners_hear_both_lines_from_the_lectern() {
+    let (hall, lectern, left, right) = (id(1), id(2), id(3), id(4));
+    let (speaker, passer) = (id(10), id(19));
+    let listeners = [id(11), id(12), id(13), id(14)];
+    let store = Arc::new(worldd::words::in_memory(IdScope([9; 16])).expect("a store"));
+    let line = |w: &str| {
+        store
+            .write(w.as_bytes(), Audience::Everyone, speaker)
+            .expect("kept")
+    };
+    let (one, two) = (line("welcome to the hall"), line("today: racks"));
+    let mut w = w();
+    let mut built = vec![
+        w.create(lectern, "hall:lectern", stand(hall, 0, 4_000_000, 180_000)),
+        w.create(left, "hall:bench", stand(hall, -1_400_000, 60_000, 0)),
+        w.create(right, "hall:bench", stand(hall, 1_400_000, 60_000, 0)),
+        w.create(speaker, BODY, seated(lectern, 0)),
+        w.create(passer, BODY, stand(hall, 6_000_000, 4_000_000, 0)),
+    ];
+    for (i, &b) in listeners.iter().enumerate() {
+        let bench = if i < 2 { left } else { right };
+        built.push(w.create(b, BODY, seated(bench, i as u64 % 2)));
+    }
+    let first = w.part(built);
+    let (a, b) = (w.say(speaker, one), w.say(speaker, two));
+    let spoken = w.part(vec![a, b]);
+    let mut hub = Hub::with_words(store.clone());
+    hub.tick(&first).expect("a tick");
+    let mut who = listeners.to_vec();
+    who.push(passer);
+    let subs = follow_all(&mut hub, &who);
+    hub.tick(&spoken).expect("a tick");
+    let got = heard_by(&mut hub, &subs);
+    for b in listeners {
+        assert_eq!(
+            got[&b],
+            vec!["welcome to the hall", "today: racks"],
+            "{} on a bench 4.18 m away hears both lines in order",
+            show(b)
+        );
+    }
+    assert!(
+        got[&passer].is_empty(),
+        "a passer-by 6 m away hears nothing"
+    );
+}
+
+/// #5788: a body seated on a ride that moves hears by where the ride is now: 10 m away it hears nothing, once the ride
+/// has come to 3 m it hears, and once it has gone to 7 m it hears nothing again.
+#[test]
+fn a_rider_hears_by_where_the_ride_is_now() {
+    let (hall, ride, speaker, rider) = (id(1), id(2), id(10), id(11));
+    let store = Arc::new(worldd::words::in_memory(IdScope([9; 16])).expect("a store"));
+    let line = |w: &str| {
+        store
+            .write(w.as_bytes(), Audience::Everyone, speaker)
+            .expect("kept")
+    };
+    let mut w = w();
+    let built = vec![
+        w.create(ride, "fair:ride", stand(hall, 10_000_000, 0, 90_000)),
+        w.body(speaker, hall, 0),
+        w.create(rider, BODY, seated(ride, 0)),
+    ];
+    let first = w.part(built);
+    let mut hub = Hub::with_words(store.clone());
+    hub.tick(&first).expect("a tick");
+    let subs = follow_all(&mut hub, &[rider]);
+    let heard_at = |hub: &mut Hub, w: &mut W, x: i64, words: &str| {
+        let moved = w.walk(ride, hall, x);
+        let said = w.say(speaker, line(words));
+        hub.tick(&w.part(vec![moved, said])).expect("a tick");
+        heard_by(hub, &subs).remove(&rider).expect("the rider")
+    };
+    assert!(heard_at(&mut hub, &mut w, 10_000_000, "far").is_empty());
+    assert_eq!(heard_at(&mut hub, &mut w, 3_000_000, "near"), vec!["near"]);
+    assert!(heard_at(&mut hub, &mut w, 7_000_000, "gone").is_empty());
+}
