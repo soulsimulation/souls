@@ -1706,6 +1706,11 @@ mod leave_tests {
     }
 
     #[test]
+    fn final_carrier_leave_keeps_authority_during_lowering_restart() {
+        leave_child(LeaveCase::LoweringRestart);
+    }
+
+    #[test]
     fn last_parked_carrier_waits_supported_and_finishes_once_after_restart() {
         leave_child(LeaveCase::LandingLeaves);
     }
@@ -1774,6 +1779,7 @@ mod leave_tests {
         FinishContacts,
         LandingRefused,
         LandingRestart,
+        LoweringRestart,
         LandingLeaves,
         LandingParentLeaves,
         LandingBadContext,
@@ -1792,6 +1798,7 @@ mod leave_tests {
                 | LeaveCase::RemainingHolder
                 | LeaveCase::LandingRefused
                 | LeaveCase::LandingRestart
+                | LeaveCase::LoweringRestart
                 | LeaveCase::LandingLeaves
                 | LeaveCase::LandingParentLeaves
                 | LeaveCase::LandingBadContext
@@ -2213,6 +2220,7 @@ mod leave_tests {
             if matches!(
                 case,
                 LeaveCase::ParkedDeparture
+                    | LeaveCase::LoweringRestart
                     | LeaveCase::LandingLeaves
                     | LeaveCase::LandingParentLeaves
                     | LeaveCase::LandingBadContext
@@ -2279,6 +2287,7 @@ mod leave_tests {
             if matches!(
                 case,
                 LeaveCase::ParkedDeparture
+                    | LeaveCase::LoweringRestart
                     | LeaveCase::LandingLeaves
                     | LeaveCase::LandingParentLeaves
                     | LeaveCase::LandingBadContext
@@ -2303,6 +2312,7 @@ mod leave_tests {
             case,
             LeaveCase::LandingRefused
                 | LeaveCase::LandingRestart
+                | LeaveCase::LoweringRestart
                 | LeaveCase::LandingLeaves
                 | LeaveCase::LandingParentLeaves
                 | LeaveCase::LandingBadContext
@@ -2327,79 +2337,85 @@ mod leave_tests {
             e.act(&tree, &mut c, &mut slots, &town, &down, 2_000)
                 .unwrap();
             flush(&mut e, &mut tree);
-            let end = e.carries[&child].hoist.unwrap().t1;
-            e.tick(&tree, &mut c, &mut slots, &town, end);
-            let (mut ready, _) = e.assembled();
-            assert_eq!(
-                ready.len(),
-                1,
-                "the final landing must await paired map admission"
-            );
-            let landing = ready.pop().unwrap();
-            assert_eq!(landing.answer_intent(), Some(down.id));
-            if matches!(case, LeaveCase::PendingLandingDeparture) {
-                let before = tree.node(tree.handle(load).unwrap()).unwrap().place();
-                let leave = Act {
-                    id: mint.mint().unwrap(),
-                    soul,
-                    body,
-                    verb: Verb::Leave,
-                    target: Some(child),
-                    params: BTreeMap::new(),
-                };
-                e.act(&tree, &mut c, &mut slots, &town, &leave, end + 1)
-                    .unwrap();
-                flush(&mut e, &mut tree);
-                assert!(
-                    !e.activities
-                        .members(child)
-                        .unwrap()
-                        .iter()
-                        .any(|m| m.body == body),
-                    "the first real holder is free while the other holds through map admission"
-                );
-                assert!(c.claims(body).unwrap().running().is_empty());
-                let contacts = holds_on(&tree, child).unwrap();
-                assert_eq!(contacts.holds.len(), 1);
-                assert_eq!(contacts.holds[0].body, partner);
+            let end = if matches!(case, LeaveCase::LoweringRestart) {
+                3_000
+            } else {
+                e.carries[&child].hoist.unwrap().t1
+            };
+            if !matches!(case, LeaveCase::LoweringRestart) {
+                e.tick(&tree, &mut c, &mut slots, &town, end);
+                let (mut ready, _) = e.assembled();
                 assert_eq!(
-                    tree.node(tree.handle(load).unwrap()).unwrap().place(),
-                    before
+                    ready.len(),
+                    1,
+                    "the final landing must await paired map admission"
                 );
-                let marker = e.landing_refusal(&landing, end + 2, &tree).unwrap();
+                let landing = ready.pop().unwrap();
+                assert_eq!(landing.answer_intent(), Some(down.id));
+                if matches!(case, LeaveCase::PendingLandingDeparture) {
+                    let before = tree.node(tree.handle(load).unwrap()).unwrap().place();
+                    let leave = Act {
+                        id: mint.mint().unwrap(),
+                        soul,
+                        body,
+                        verb: Verb::Leave,
+                        target: Some(child),
+                        params: BTreeMap::new(),
+                    };
+                    e.act(&tree, &mut c, &mut slots, &town, &leave, end + 1)
+                        .unwrap();
+                    flush(&mut e, &mut tree);
+                    assert!(
+                        !e.activities
+                            .members(child)
+                            .unwrap()
+                            .iter()
+                            .any(|m| m.body == body),
+                        "the first real holder is free while the other holds through map admission"
+                    );
+                    assert!(c.claims(body).unwrap().running().is_empty());
+                    let contacts = holds_on(&tree, child).unwrap();
+                    assert_eq!(contacts.holds.len(), 1);
+                    assert_eq!(contacts.holds[0].body, partner);
+                    assert_eq!(
+                        tree.node(tree.handle(load).unwrap()).unwrap().place(),
+                        before
+                    );
+                    let marker = e.landing_refusal(&landing, end + 2, &tree).unwrap();
+                    e.out.extend(marker);
+                    flush(&mut e, &mut tree);
+                    e.part_written(&landing, false, end + 2, &tree);
+                    e.tick(&tree, &mut c, &mut slots, &town, end + 100_000);
+                    flush(&mut e, &mut tree);
+                    let contacts = holds_on(&tree, child).unwrap();
+                    assert_eq!(contacts.holds.len(), 1);
+                    assert_eq!(contacts.holds[0].body, partner);
+                    assert_eq!(
+                        tree.node(tree.handle(load).unwrap()).unwrap().place(),
+                        before
+                    );
+                    assert!(
+                        e.assembled().0.is_empty(),
+                        "refusal does not replay the old request"
+                    );
+                    return;
+                }
+
+                let wrong = crate::assembly::Ready {
+                    by: Some((mint.mint().unwrap(), soul)),
+                    ..landing.clone()
+                };
+                assert_eq!(
+                    e.landing_refusal(&wrong, end, &tree).unwrap_err().name,
+                    "carry.landing-state"
+                );
+                let marker = e.landing_refusal(&landing, end, &tree).unwrap();
+                assert_eq!(marker.len(), 1);
                 e.out.extend(marker);
                 flush(&mut e, &mut tree);
-                e.part_written(&landing, false, end + 2, &tree);
-                e.tick(&tree, &mut c, &mut slots, &town, end + 100_000);
-                flush(&mut e, &mut tree);
-                let contacts = holds_on(&tree, child).unwrap();
-                assert_eq!(contacts.holds.len(), 1);
-                assert_eq!(contacts.holds[0].body, partner);
-                assert_eq!(
-                    tree.node(tree.handle(load).unwrap()).unwrap().place(),
-                    before
-                );
-                assert!(
-                    e.assembled().0.is_empty(),
-                    "refusal does not replay the old request"
-                );
-                return;
+                e.part_written(&landing, false, end, &tree);
             }
-
-            let wrong = crate::assembly::Ready {
-                by: Some((mint.mint().unwrap(), soul)),
-                ..landing.clone()
-            };
-            assert_eq!(
-                e.landing_refusal(&wrong, end, &tree).unwrap_err().name,
-                "carry.landing-state"
-            );
-            let marker = e.landing_refusal(&landing, end, &tree).unwrap();
-            assert_eq!(marker.len(), 1);
-            e.out.extend(marker);
-            flush(&mut e, &mut tree);
             let supported = tree.to_state();
-            e.part_written(&landing, false, end, &tree);
             if matches!(
                 case,
                 LeaveCase::ParkedDeparture | LeaveCase::ParkedNonHolder
@@ -2483,7 +2499,8 @@ mod leave_tests {
             }
             if matches!(
                 case,
-                LeaveCase::LandingLeaves
+                LeaveCase::LoweringRestart
+                    | LeaveCase::LandingLeaves
                     | LeaveCase::LandingParentLeaves
                     | LeaveCase::LandingBadContext
                     | LeaveCase::LandingMismatchedContext
@@ -2647,6 +2664,7 @@ mod leave_tests {
                 }
                 e.held.clear();
                 e.carry_refused.clear();
+                e.carries.clear();
                 e.restore(&tree, &mut c, &mut slots).unwrap();
                 assert_eq!(
                     tree.node(tree.handle(load).unwrap()).unwrap().place(),
@@ -2685,6 +2703,16 @@ mod leave_tests {
                 // Accepted leaves themselves resume the existing final transition after recovery;
                 // the already-terminal set-down is never replayed and no third command is supplied.
                 e.tick(&tree, &mut c, &mut slots, &town, end + 1_000_000);
+                if matches!(case, LeaveCase::LoweringRestart) {
+                    assert_eq!(
+                        e.carries[&child].hoist.unwrap().by,
+                        Some((answers[0].intent, partner_soul)),
+                        "restarted lowering retains accepted Leave authority"
+                    );
+                    let finish = e.carries[&child].hoist.unwrap().t1;
+                    flush(&mut e, &mut tree);
+                    e.tick(&tree, &mut c, &mut slots, &town, finish);
+                }
                 let (retry, _) = e.assembled();
                 assert_eq!(retry.len(), 1);
                 assert_eq!(retry[0].answer_intent(), Some(answers[0].intent));
