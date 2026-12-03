@@ -22,7 +22,7 @@ import {mergedRealismAttributes,mergedRealismMaterial} from './WorldEdenRealism.
 import {AssetDownloads,trackAssetDownloads,type AssetDownloadProgress} from './AssetDownloads.ts';
 import {PLACE_SHOT_MINUTES,WorldPlacePreviews} from './WorldPlacePreviews.ts';
 import {constrainOfficeGuardCamera,officeGuardsFromPublication} from './WorldOfficeGuards.ts';
-import {recordedBody,admittedBodyUrl} from '../../../mars/viewer/app/engine-view/recorded-body.ts';
+import {recordedBody,admittedBodyUrl,groundPoses} from '../../../mars/viewer/app/engine-view/recorded-body.ts';
 import {WorldBodyModels} from './WorldBodyModels.ts';
 import {conversationFrame} from './WorldConversationFrame.ts';
 import {WorldEyes,type EyesWhere} from './WorldEyes.ts';
@@ -1000,6 +1000,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
           const nativeCarry=carryPageAt(carryAtUs,carryPast?.bodies??nativeBodyEntities(),past.current?carryPast?.parts??null:undefined);
           people.setNativeCarry(nativeCarry?.bodies??{},(id,from,to)=>carryOwnerBetween(id,from,to,carryPast?.bodies??nativeBodyEntities(),past.current?carryPast?.parts??null:undefined));
           const sampled = people.show(local * take.dt, depictedTick * dt,beat,(depictedTick - take.startTick) * take.dt,!eyes&&!shotMode?rigBudget:undefined);
+          groundPoses(sampled.entities,records);  // #5775: a new-engine hovering body's pose is at its hover: floaters, labels and the ring start from its ground point
           games.update(sampled.entities,depictedTick);entityLayer.setJuggled(games.juggledSets);
           bodyModels.sync(records,sampled.entities);
           const sampledFloaters=new Map(Object.entries(sampled.entities).flatMap(([id,e])=>{const body=recordedBody(records[id]?.body,e.state);if(body?.family!=='floater')return [];const url=admittedBodyUrl(body.modelUrl,apiPath('').replace(/\/$/,''));return [[id,{...body,...(url?{modelUrl:url}:{})} as NonNullable<Entity['body']>]] as [string,NonNullable<Entity['body']>][];}));

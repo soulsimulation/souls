@@ -648,7 +648,7 @@ test('a subject set down by Broadcast opens at eye level; Follow still opens on 
   assert.equal(run(space, walk, 2, far).frames[0].shot, 'wide');
 });
 
-test('Broadcast: a new lead whose Souls are all in the frame already is eased to, unless the framing changes clearly', () => {
+test('Broadcast: a new lead whose Souls are all in the frame already is moved to, never cut to (#5771)', () => {
   // the MVP's reel (busy Eden): Broadcast cut between nearly the same framings of the same two dancers, when their
   // group broke up and formed again, or a beat went from the scene to one of them. `same` says the new subject's Souls
   // are all in the picture: the cut is made only for a clear change (the executor's own: MOTION.cutAngle, cutSize).
@@ -666,29 +666,33 @@ test('Broadcast: a new lead whose Souls are all in the frame already is eased to
   };
   assert.deepEqual(film(() => still('b', 0, { same: true })), [], 'the same place and facing: no cut');
   assert.equal(film(() => still('b', 0, {})).length, 1, 'without `same` a new lead is cut to, as before');
-  assert.equal(film(() => still('b', 0, { same: true }, [0, 0, -10])).length, 1, 'a Soul 10 m off: a clear change (its distance), cut to');
+  // (#5771: before, a clear change of framing was cut to; the Soul is in the picture already, so the camera moves)
+  assert.deepEqual(film(() => still('b', 0, { same: true }, [0, 0, -10])), [], 'a Soul 10 m off, in the picture: moved to, no cut');
 });
 
-test('Broadcast: a fresh shot of the same Soul is a cut to a clearly different framing (#5708, the 30 s hold)', () => {
+test('Broadcast: a fresh shot of the same Soul is a move to a clearly different framing (#5708, the 30 s hold; #5771)', () => {
   // the MVP's reel (busy Eden): the dancers were held 62.8 s on nearly one framing. Broadcast asks, on one frame, for a
-  // fresh shot (`fresh`): the planner cuts, at once, to a shot whose bearing round the Soul or distance differs clearly
+  // fresh shot (`fresh`): the planner chooses, at once, a shot whose bearing round the Soul or distance differs clearly,
+  // and (#5771) moves to it: a new angle on the same subject is a move, not a cut
   const space = rosed(mapOf()), dt = 1 / 60;
   const still = (extra: Partial<SubjectIn>): SubjectIn => ({ kind: 'soul', members: [{ id: 'a', p: [0, 0, 0], future: [], facing: 0 }], direct: true, ...extra });
   const film = (fresh: boolean) => {
-    const p = new FollowPlanner(space), cuts: { t: number; before: Vec3; after: Vec3 }[] = [];
-    let view = VIEW;
+    const p = new FollowPlanner(space), cuts: number[] = [];
+    let view = VIEW, before: Vec3 = VIEW.eye, step = 0;
     for (let i = 0; i < 20 * 60; i++) {
       const t = i * dt, pose = p.update(t, dt, still(fresh && i === 10 * 60 ? { fresh: true } : {}), view);
-      if (pose.cut) cuts.push({ t, before: view.eye, after: pose.eye });
+      if (pose.cut) cuts.push(t);
+      if (i === 10 * 60 - 1) before = pose.eye;
+      if (i >= 10 * 60) step = Math.max(step, Math.hypot(pose.eye[0] - view.eye[0], pose.eye[1] - view.eye[1], pose.eye[2] - view.eye[2]));
       view = { ...view, eye: pose.eye, look: pose.look };
     }
-    return cuts.filter((c) => c.t >= 10);
+    return { cuts: cuts.filter((t) => t >= 10), before, after: view.eye, step };
   };
-  assert.deepEqual(film(false), [], 'without `fresh` the held Soul is not cut away from');
-  const cuts = film(true);
-  assert.equal(cuts.length, 1, 'one cut');
-  assert.ok(cuts[0].t - 10 < 0.5, `at once: ${cuts[0].t}`);
-  const { before, after } = cuts[0], turn = Math.abs(wrap(Math.atan2(after[2], after[0]) - Math.atan2(before[2], before[0])));
+  assert.deepEqual(film(false).cuts, [], 'without `fresh` the held Soul is not cut away from');
+  const { cuts, before, after, step } = film(true);
+  assert.deepEqual(cuts, [], 'no cut');
+  assert.ok(step < 0.1, `a continuous move: at most ${step.toFixed(3)} m a frame`);
+  const turn = Math.abs(wrap(Math.atan2(after[2], after[0]) - Math.atan2(before[2], before[0])));
   const ratio = Math.hypot(...after) / Math.hypot(...before);
   assert.ok(turn >= 30 * DEG || ratio >= 1.3 || ratio <= 1 / 1.3, `a clear change: ${(turn / DEG).toFixed(1)} degrees, ${ratio.toFixed(2)} times`);
   // Follow (no `direct`) never takes it
@@ -696,4 +700,34 @@ test('Broadcast: a fresh shot of the same Soul is a cut to a clearly different f
   let view = VIEW, cut = 0;
   for (let i = 0; i < 12 * 60; i++) { const pose = follow.update(i * dt, dt, { ...still(i === 10 * 60 ? { fresh: true } : {}), direct: undefined }, view); if (i >= 10 * 60 && pose.cut) cut++; view = { ...view, eye: pose.eye, look: pose.look }; }
   assert.equal(cut, 0, 'without `direct`, `fresh` is ignored');
+});
+
+test('Broadcast: within one scene a beat to one of its members, and back, is a move, never a cut (#5771)', () => {
+  // the owner on the C21 reel (#5718, busy Eden): a cut to a slightly different angle of the same two dancers, then a
+  // glide back. Two dance 1.6 m apart as one scene; at 10 s Broadcast films one of them closer (a member beat, the
+  // scene's id kept), at 22 s the scene again. Neither is a change of scene, so neither is a cut. The member beat
+  // carries no `same` (the stage's look found the Soul not wholly in the picture): the scene alone keeps it a move.
+  const space = rosed(mapOf()), dt = 1 / 60, a: Vec3 = [-0.8, 0, 0], b: Vec3 = [0.8, 0, 0];
+  const scene = (id: string) => ({ id, line: 0, at: [0, 0] as [number, number] });
+  const group = (id: string): SubjectIn => ({ kind: 'group', members: [{ id, p: [0, 0, 0], future: [], facing: Math.PI / 2 }, { id: 'a', p: a, future: [], facing: 0 }, { id: 'b', p: b, future: [], facing: Math.PI }], scene: scene(id), direct: true });
+  const member = (id: string): SubjectIn => ({ kind: 'soul', members: [{ id: 'a', p: a, future: [], facing: 0 }], scene: scene(id), direct: true });
+  const film = (closer: (t: number) => SubjectIn) => {
+    const p = new FollowPlanner(space), cuts: number[] = [];
+    let view = VIEW, step = 0, mid: Vec3 = VIEW.eye, at10: Vec3 = VIEW.eye;
+    for (let i = 0; i < 34 * 60; i++) {
+      const t = i * dt, pose = p.update(t, dt, t < 10 || t >= 22 ? group('group:1') : closer(t), view);
+      if (pose.cut) cuts.push(t);
+      if (t >= 10) step = Math.max(step, Math.hypot(pose.eye[0] - view.eye[0], pose.eye[1] - view.eye[1], pose.eye[2] - view.eye[2]));
+      if (i === 10 * 60 - 1) at10 = pose.eye;
+      if (i === 22 * 60 - 1) mid = pose.eye;
+      view = { ...view, eye: pose.eye, look: pose.look };
+    }
+    return { cuts: cuts.filter((t) => t >= 10), step, at10, mid };
+  };
+  const one = film(() => member('group:1'));
+  assert.deepEqual(one.cuts, [], 'the same scene: no cut to the member, none back to the scene');
+  assert.ok(one.step < 0.1, `a continuous move: at most ${one.step.toFixed(3)} m a frame`);
+  assert.ok(Math.hypot(one.mid[0] - one.at10[0], one.mid[1] - one.at10[1], one.mid[2] - one.at10[2]) > 0.3, 'the member beat did move the camera');
+  // a member of another scene (another group's id) is a change of scene: cut to, as before
+  assert.equal(film(() => member('group:2')).cuts.filter((t) => t < 22).length, 1, 'another scene: one cut');
 });

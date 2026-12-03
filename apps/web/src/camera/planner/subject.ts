@@ -59,12 +59,13 @@ export type SubjectIn = {
   /** C21: set down by Broadcast, which cuts from one subject to the next: no opening high wide (it would be most of
    *  every shot), unless the scene asks for one (`scene.wide`). Unset in Follow. */
   direct?: true;
-  /** C21 fix round: with `direct`, every Soul of this subject is in the picture already (Broadcast's stage looks): a
-   *  new lead is then cut to only when its shot changes the framing clearly (the executor's MOTION.cutAngle or
-   *  cutSize); otherwise the camera eases to it from the view in hand. No jump cuts between near-identical framings. */
+  /** C21 fix round: with `direct`, every Soul of this subject is in the picture already (Broadcast's stage looks): it
+   *  is what is on screen, so a new lead is never cut to (#5771: a cut is for a new subject or scene); the camera moves
+   *  to its shot from the view in hand. */
   same?: true;
   /** #5708: with `direct`, on one frame: the framing on screen has been held long enough (Broadcast's 30 s limit). The
-   *  shot is chosen afresh among those that frame the subject clearly differently from the view in hand, and cut to. */
+   *  shot is chosen afresh among those that frame the subject clearly differently from the view in hand, and moved to
+   *  (#5771: a new angle on the same subject is a move, not a cut). */
   fresh?: true;
 };
 export type SceneIn = { id: string; line: number | null; at: [number, number]; wide?: boolean };
