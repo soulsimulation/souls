@@ -359,22 +359,36 @@ fn a_single_holder_sets_the_tilted_box_on_its_lowest_side_clear_of_a_body() {
 
 #[test]
 fn a_set_down_reads_the_tilted_anchors_chosen_top() {
-    let tree = fixture(quarter_roll(), Quat::IDENTITY, true, true);
-    let down = setdown(
-        &tree,
-        sim::setdown::What::Make(name("test:load")),
-        replica::kinds::place::Word::On,
-        &[],
-    );
-    let parent =
-        sim::ground::scene::xform_to(&tree, tree.handle(down.chosen.parent).unwrap(), tree.root())
-            .unwrap();
-    let at = parent.point(down.chosen.pose.position).unwrap();
-    assert_eq!(
-        at.y, 2_000_000,
-        "the held box's top, not the upright field12 height"
-    );
-    assert!(at.x.abs() <= 250_000 && at.z.abs() <= 450_000);
+    for held in [false, true] {
+        let tree = fixture(quarter_roll(), Quat::IDENTITY, held, true);
+        let down = setdown(
+            &tree,
+            sim::setdown::What::Make(name("test:load")),
+            replica::kinds::place::Word::On,
+            &[],
+        );
+        let parent = sim::ground::scene::xform_to(
+            &tree,
+            tree.handle(down.chosen.parent).unwrap(),
+            tree.root(),
+        )
+        .unwrap();
+        let at = parent.point(down.chosen.pose.position).unwrap();
+        assert_eq!(down.chosen.surface, id(3));
+        assert_eq!(
+            at.y,
+            if held { 2_000_000 } else { 1_100_000 },
+            "actual horizontal face: held={held}"
+        );
+        if held {
+            assert!(at.x.abs() <= 250_000 && at.z.abs() <= 450_000);
+        } else {
+            assert!(
+                (-1_150_000..=-50_000).contains(&at.x) && at.z.abs() <= 100_000,
+                "the 100 mm square fits wholly on the actual face: {at:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -864,17 +878,24 @@ fn transferring_a_held_only_obstacle_requests_a_ground_recut() {
 fn an_oblique_collision_envelope_is_not_a_horizontal_supporting_face() {
     let [w, _, y, _] = Quat::from_yaw_mdeg(30_000).unwrap().parts();
     let turn = Quat::new(w, 0, 0, y).unwrap();
-    let tree = fixture(turn, Quat::IDENTITY, true, true);
-    let result = setdown_result(
-        &tree,
-        sim::setdown::What::Make(name("test:load")),
-        replica::kinds::place::Word::On,
-        &[],
-    );
-    assert!(
-        matches!(result, Err(ref e) if e.name == "setdown.no-surface"),
-        "a 30-degree box has no horizontal top face; its envelope must not support a floating load: {result:?}"
-    );
+    for held in [false, true] {
+        for sill in [false, true] {
+            let mut tree = fixture(turn, Quat::IDENTITY, held, true);
+            if sill {
+                add_sill(&mut tree);
+            }
+            let result = setdown_result(
+                &tree,
+                sim::setdown::What::Make(name("test:load")),
+                replica::kinds::place::Word::On,
+                &[],
+            );
+            assert!(
+                matches!(result, Err(ref e) if e.name == "setdown.no-surface"),
+                "an oblique box has no horizontal face and cannot fall through to sill metadata: held={held} sill={sill} {result:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -2814,5 +2835,137 @@ fn set_down_obstacles_keep_empty_box_outline_fallback_and_reject_malformed_held_
             matches!(result, Err(ref e) if e.detail.contains("held-box.invalid")),
             "malformed obstacle must be refused before fallback: {result:?}"
         );
+    }
+}
+
+fn add_sill(tree: &mut Tree) {
+    changes(
+        tree,
+        vec![
+            Change::Set {
+                node: id(3),
+                field: sim::setdown::F_WIDTH,
+                to: integer(1000),
+                by: None,
+            },
+            Change::Set {
+                node: id(3),
+                field: sim::setdown::F_SILL,
+                to: integer(600),
+                by: None,
+            },
+        ],
+    );
+}
+
+#[test]
+fn ordinary_top_orders_actual_world_faces_and_keeps_level_row_order() {
+    use replica::kinds::place::Word;
+    for turn in [Quat::IDENTITY, quarter_roll()] {
+        let mut tree = fixture(turn, Quat::IDENTITY, false, true);
+        changes(
+            &mut tree,
+            vec![Change::Set {
+                node: id(3),
+                field: F_SOLIDS,
+                to: Value::Array(vec![
+                    row(&[-2000, 0, 500, 500, 0, 0, 1000]),
+                    row(&[2000, 0, 500, 500, 0, 0, 900]),
+                ]),
+                by: None,
+            }],
+        );
+        let down = setdown(
+            &tree,
+            sim::setdown::What::Make(name("test:load")),
+            Word::On,
+            &[],
+        );
+        let parent = sim::ground::scene::xform_to(
+            &tree,
+            tree.handle(down.chosen.parent).unwrap(),
+            tree.root(),
+        )
+        .unwrap();
+        let at = parent.point(down.chosen.pose.position).unwrap();
+        assert_eq!(down.chosen.surface, id(3));
+        assert_eq!((down.chosen.ring, down.chosen.k), (0, 0));
+        if turn == Quat::IDENTITY {
+            assert_eq!(
+                at,
+                Vec3::new(-2_000_000, 2_000_000, 0),
+                "level retains the first row's higher authored top"
+            );
+        } else {
+            assert_eq!(
+                at,
+                Vec3::new(-450_000, 3_500_000, 0),
+                "after rolling, the second row has the highest actual fitting face"
+            );
+            assert!((-850_000..=-50_000).contains(&at.x) && at.z.abs() <= 450_000);
+        }
+    }
+}
+
+#[test]
+fn ordinary_top_keeps_absent_and_empty_sill_fallback_but_validates_held_data() {
+    use replica::kinds::place::Word;
+    for turn in [Quat::IDENTITY, quarter_roll()] {
+        let mut missing = fixture(turn, Quat::IDENTITY, false, false);
+        add_sill(&mut missing);
+        let mut empty = missing.frozen();
+        changes(
+            &mut empty,
+            vec![Change::Set {
+                node: id(3),
+                field: F_SOLIDS,
+                to: Value::Array(vec![]),
+                by: None,
+            }],
+        );
+        let plans: Vec<_> = [&missing, &empty]
+            .into_iter()
+            .map(|tree| {
+                setdown(
+                    tree,
+                    sim::setdown::What::Make(name("test:load")),
+                    Word::On,
+                    &[],
+                )
+            })
+            .collect();
+        assert_eq!(plans[0].chosen, plans[1].chosen);
+        assert_eq!(plans[0].entries, plans[1].entries);
+        assert_eq!(
+            plans[0].chosen.pose.position,
+            if turn == Quat::IDENTITY {
+                Vec3::new(0, 600_000, 0)
+            } else {
+                Vec3::new(600_000, 600_000, 0)
+            },
+            "historical sill pose"
+        );
+        assert_eq!((plans[0].chosen.ring, plans[0].chosen.k), (0, 0));
+        for mut tree in [missing, empty] {
+            changes(
+                &mut tree,
+                vec![Change::Set {
+                    node: id(3),
+                    field: F_HELD_BOX,
+                    to: Value::Array(vec![]),
+                    by: None,
+                }],
+            );
+            let result = setdown_result(
+                &tree,
+                sim::setdown::What::Make(name("test:load")),
+                Word::On,
+                &[],
+            );
+            assert!(
+                matches!(result, Err(ref e) if e.detail.contains("held-box.invalid")),
+                "validate malformed152 before sill fallback: {result:?}"
+            );
+        }
     }
 }
