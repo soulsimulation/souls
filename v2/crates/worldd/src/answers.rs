@@ -10982,8 +10982,20 @@ mod tests {
                 seen.extend(checkpointed(&dir));
             }
         };
+        // The ticks the world runs under the load, by the parts it logs: a tick with no change logs none, so this is
+        // at most the ticks run.
+        let logged_parts = |bytes: &[u8]| {
+            recover(bytes)
+                .unwrap()
+                .records
+                .iter()
+                .filter(|r| !recorder::is_input(r))
+                .count()
+        };
         let first = checkpointed(&dir).last().copied().unwrap_or(0);
+        let parts_before = logged_parts(&store.disk.bytes());
         load(3.0, &mut seen);
+        let ticks = logged_parts(&store.disk.bytes()) - parts_before;
         let under_load = seen.iter().filter(|&&r| r > first).count();
 
         // A2: the sync held under the same load, every checkpoint on the disk is within what the log has synced.
@@ -11022,7 +11034,8 @@ mod tests {
         let restarted = ran.recv().unwrap();
         let restart = again.restart.clone();
         println!(
-            "#5739: {under_load} checkpoints seen in 3 s of load (a 30 ms sync, a 10 ms tick, one every byte); \
+            "#5739: {under_load} checkpoints seen in 3 s of load, {ticks} ticks logged (a 30 ms sync, a 10 ms tick, \
+             one every byte); \
              {total} log records; restart {restart:?}; state hash restarted at tick {} matches the last logged: {}",
             restarted.tick,
             restarted.state.to_vec() == last
@@ -11033,10 +11046,15 @@ mod tests {
             held.iter().all(|&r| r <= synced),
             "a checkpoint past the synced log ({synced} records): {held:?}"
         );
-        // One every interval (a tick here) and one sync, about 40 ms: about 75 in 3 s.
+        // A1's floor comes from the ticks the world ran, not the machine's speed (a fixed 40 failed on a slower CI
+        // runner with 26). A 30 ms sync is 3 ticks of 10 ms; a checkpoint sealed at a tick's start waits at most two
+        // syncs for the log to cover it and is handed at the next tick's start: about 7 ticks. One per 20 ticks
+        // leaves room for a loaded machine's late syncs and for checkpoints the sampler misses (the writer keeps
+        // two). Before #5739's fix: none.
+        let floor = (ticks / 20).max(1);
         assert!(
-            under_load >= 40,
-            "{under_load} checkpoints under 3 s of load"
+            under_load >= floor,
+            "{under_load} checkpoints in {ticks} logged ticks of load (at least {floor})"
         );
         let from = restart
             .checkpoint
