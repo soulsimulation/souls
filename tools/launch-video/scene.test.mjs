@@ -69,3 +69,13 @@ test('a planned take waits until the world\'s history covers it, and names the g
   await assert.rejects(historyCovering({ history: 'h', fromUs: 0, toUs: 1, waitS: 1, read: async () => { throw Error('no history in the year before 0 µs'); }, pause: async () => {} }), /nothing at its start/);
   await assert.rejects(historyCovering({ history: 'h', fromUs: 0, toUs: 1, read: async () => { throw Error('bad header'); }, pause: async () => {} }), /bad header/, 'another error is not waited on');
 });
+
+test('a still world, which never writes a later bundle, is covered once its last bundle reaches the take\'s end (#5780)', async () => {
+  // The open bundle grows; no bundle after it is ever written, so next stays null throughout.
+  const answers = [{ last: 0, next: null, start: 0, length: 6_000_000 }, { last: 0, next: null, start: 0, length: 10_000_000 }];
+  let reads = 0, paused = 0;
+  const r = await historyCovering({ history: 'h', fromUs: 1_000_000, toUs: 10_000_000, read: async () => answers[reads++], pause: async () => { paused++; } });
+  assert.equal(r.length, 10_000_000, 'start + length = toUs covers it'); assert.equal(reads, 2); assert.equal(paused, 1);
+  await assert.rejects(historyCovering({ history: 'h', fromUs: 1_000_000, toUs: 10_000_000, waitS: 2, read: async () => ({ last: 0, next: null, start: 0, length: 6_000_000 }), pause: async () => {} }),
+    /does not cover the take after 2 s: it ends 5.0 s into the take, before its end at 9.0 s/);
+});

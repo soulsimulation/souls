@@ -49,9 +49,20 @@ export function placeOf(sample, frameOf) {
  *  at all ("no history in the year before …", #5780). */
 export const seekMessage = ({ base, seq, at, toUs, nowMs = Date.now() }) => ({ base, seq, at, now: Math.max(toUs, nowMs * 1000) });
 
+/** The places one seek of the history worker gives within [fromUs, toUs]: on the first seek the moment's own (each body
+ *  where it stands), then the bundle's opening samples and every sample of its timeline's transitions (each move a body
+ *  made in the bundle; without them a body would seem to move once a bundle, #5780). */
+export function placesOfSeek(s, { fromUs, toUs, first = false, at = fromUs }) {
+  const frameOf = frames(s.nodes), out = [], keep = (smp) => smp[3] >= fromUs && smp[3] <= toUs;
+  if (first) for (const nd of s.nodes) if (nd.kind.startsWith('souls:body') && nd.parent) out.push(placeOf([nd.id, nd.parent, null, at, ...nd.pos], frameOf));
+  for (const smp of [...s.samples, ...(s.timeline?.transitions ?? []).flatMap((t) => t.samples ?? [])]) if (keep(smp)) out.push(placeOf(smp, frameOf));
+  return out;
+}
+
 let n = 0;
 /** The places of every body in [fromUs, toUs], with the moment's nodes. `history`: a folder or an address ending in `/`.
- *  `last`: the start of the last bundle read; `next`: the start of the bundle after it (null: none written yet). */
+ *  `last`: where the last seek was; `start`, `length`: that bundle's span (µs); `next`: the start of the bundle after it
+ *  (null: none written yet). */
 export async function placesIn({ history, fromUs, toUs, pkg = REPLICA_PKG }) {
   hookOnce(pkg);
   const base = /^https?:/.test(history) ? new URL(history).href : pathToFileURL(resolve(history) + '/').href;
@@ -62,19 +73,16 @@ export async function placesIn({ history, fromUs, toUs, pkg = REPLICA_PKG }) {
   await import(`${pathToFileURL(WORKER).href}?history=${++n}`);
   const seek = (at, seq) => new Promise((ok, no) => { waiting = (m) => (m.t === 'seeked' ? ok(m.s) : no(Error(m.message))); self.onmessage({ data: seekMessage({ base, seq, at, toUs }) }); });
   const places = [];
-  let nodes = null, at = fromUs, seq = 0, next = null;
+  let nodes = null, at = fromUs, seq = 0, next = null, start = null, length = null;
   for (let i = 0; i < 1000; i++) {
     const s = await seek(at, ++seq);
     nodes ??= s.nodes;
-    const frameOf = frames(s.nodes);
-    // the moment's own places, then the bundle's samples within the span
-    if (i === 0) for (const nd of s.nodes) if (nd.kind.startsWith('souls:body') && nd.parent) places.push(placeOf([nd.id, nd.parent, null, at, ...nd.pos], frameOf));
-    for (const smp of s.samples) if (smp[3] >= fromUs && smp[3] <= toUs) places.push(placeOf(smp, frameOf));
-    next = s.next;
+    places.push(...placesOfSeek(s, { fromUs, toUs, first: i === 0, at }));
+    next = s.next; start = s.start; length = s.length;
     if (s.next === null || s.next > toUs || s.next <= at) break;
     at = s.next;
   }
-  return { places, nodes: nodes ?? [], last: at, next };
+  return { places, nodes: nodes ?? [], last: at, next, start, length };
 }
 
 /** A world's things as its public stream draws them (0.135 P7), in the shape of its facts' things (`obstaclesOfFacts`):

@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { FRAMING, moveSpec, framingDistance } from '../../packages/camera/src/moves.ts';
 import { recordingMeta } from '../recording-meta/meta.mjs';
 import { captureFields } from './capture.mjs';
-import { seekMessage } from './v2-history.mjs';
+import { placesOfSeek, seekMessage } from './v2-history.mjs';
 import { readFileSync } from 'node:fs';
 import { bodyKey, framesOf, framing, lensFov, metaOf, movesOf, placesAt, sameWorld, settingsOf, sizeOf, spanOf } from './reshoot.mjs';
 
@@ -99,4 +99,13 @@ test('Also fixed: the history reader sends the worker the world\'s time now, whi
   assert.deepEqual(seekMessage({ base: 'file:///h/', seq: 1, at: 5, toUs: 9, nowMs: 2 }), { base: 'file:///h/', seq: 1, at: 5, now: 2000 });
   assert.equal(seekMessage({ base: 'b', seq: 1, at: 5, toUs: 9_000, nowMs: 2 }).now, 9_000, 'never before the span\'s end');
   assert.ok(seekMessage({ base: 'b', seq: 1, at: 5, toUs: 9 }).now >= Date.now() * 1000 - 1e6, 'by default the wall clock');
+});
+
+test('Also fixed: a seek\'s places include every move in its timeline\'s transitions, not only the bundle\'s start', () => {
+  const nodes = [{ id: 'z', kind: 'eden:zone', parent: null, pos: [0, 0, 0] }, { id: 'b', kind: 'souls:body@1', parent: 'z', pos: [1e6, 0, 0] }];
+  const seek = { nodes, samples: [['b', 'z', null, 0, 1e6, 0, 0]],
+    timeline: { from: 0, transitions: [{ at: 5e6, samples: [['b', 'z', null, 5e6, 2e6, 0, 0]] }, { at: 20e6, samples: [['b', 'z', null, 20e6, 9e6, 0, 0]] }] } };
+  const at = (ps) => ps.map((p) => [p.at, p.p[0]]);
+  assert.deepEqual(at(placesOfSeek(seek, { fromUs: 0, toUs: 10e6 })), [[0, 1], [5e6, 2]], 'the move at 5 s is read; the one after the span is not');
+  assert.deepEqual(at(placesOfSeek(seek, { fromUs: 1e6, toUs: 10e6, first: true })), [[1e6, 1], [5e6, 2]], 'the first seek adds where each body stands');
 });

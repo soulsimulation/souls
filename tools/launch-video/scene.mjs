@@ -170,15 +170,19 @@ export async function stage(scene, { out, keep = false, size = null, headed = fa
 }
 
 /** Waits, up to `waitS` seconds, until a world's history (`history`: its folder) covers [fromUs, toUs]: read as the page
- *  reads it, a bundle that starts after `toUs` follows the span. → placesIn's answer; throws naming the gap if it never
- *  does. `read` and `pause` are for tests. */
+ *  reads it, the last bundle's window (start + length) reaches `toUs`, or a later bundle follows the span (a still
+ *  world writes none). → placesIn's answer; throws naming the gap if it never does. `read` and `pause` are for tests. */
 export async function historyCovering({ history, fromUs, toUs, waitS = 90, read = placesIn, pause = sleep, log = () => {} }) {
   let gap = null;
+  const s = (us) => ((us - fromUs) / 1e6).toFixed(1);
   for (let i = 0; ; i++) {
     try {
       const r = await read({ history, fromUs, toUs });
-      if (r.next !== null && r.next > toUs) { if (i) log(`history covers the take after ${i} s`); return r; }
-      gap = `it ends in the bundle from ${((r.last - fromUs) / 1e6).toFixed(1)} s into the take, with none after its end at ${((toUs - fromUs) / 1e6).toFixed(1)} s`;
+      const reaches = Number.isFinite(r.start) && Number.isFinite(r.length) && r.start + r.length >= toUs;
+      if (reaches || (r.next !== null && r.next > toUs)) { if (i) log(`history covers the take after ${i} s`); return r; }
+      gap = Number.isFinite(r.start) && Number.isFinite(r.length)
+        ? `it ends ${s(r.start + r.length)} s into the take, before its end at ${s(toUs)} s`
+        : `it ends in the bundle from ${s(r.last)} s into the take, with none after its end at ${s(toUs)} s`;
     } catch (e) { if (!/no history/.test(e.message)) throw e; gap = 'nothing at its start'; }
     if (i >= waitS) throw Error(`the world's history does not cover the take after ${waitS} s: ${gap}`);
     await pause(1);
