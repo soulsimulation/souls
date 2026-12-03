@@ -758,6 +758,8 @@ fn remember_orders(active: &mut Vec<Effect>, effects: &[Effect]) {
 }
 
 pub struct Config {
+    #[cfg(test)]
+    part_checked: Option<PartCheckHook>,
     pub lineage: Scope,
     pub epoch: u64,
     /// The tick's length (K7: the loop runs at this rate).
@@ -1077,6 +1079,8 @@ impl Config {
             built_bodies: None,
             clock: None,
             lockstep: false,
+            #[cfg(test)]
+            part_checked: None,
             checkpoints: None,
             restoring: None,
             views: false,
@@ -7791,6 +7795,8 @@ pub fn start<S: Storage + 'static>(
                 (!cfg.lockstep).then_some(FRESH_WAIT),
                 // A world with births judges a creator's arrival place, from the town's entry (#5006).
                 life.as_ref().map(|_| cfg.main_entry),
+                #[cfg(test)]
+                cfg.part_checked.take(),
             )
             .map(|tx| EditQueue {
                 tx,
@@ -8389,6 +8395,7 @@ fn edit_checker(
     entries: Arc<replica::rules::json::Value>,
     fresh_wait: Option<Duration>,
     arrive: Option<Option<(Id, Vec3)>>,
+    #[cfg(test)] part_checked: Option<PartCheckHook>,
 ) -> R<Sender<(u64, CheckJob)>> {
     let (tx, rx) = channel::<(u64, CheckJob)>();
     // The Souls' kinds: the edit world's, else the engine's rules' (a world checking set-downs alone, #3604).
@@ -8639,6 +8646,10 @@ fn edit_checker(
                             reason,
                             unsafe_bodies,
                         });
+                        #[cfg(test)]
+                        if let Some(hook) = &part_checked {
+                            hook(&r, matches!(checked, Ok(Some(_))));
+                        }
                         if events.send(Event::Part(Box::new((r, checked)))).is_err() {
                             break;
                         }
@@ -11769,3 +11780,11 @@ mod state_hash_kept_tests {
         }
     }
 }
+
+// Test-only rendezvous after native map preparation and before the callback reaches the clock.
+#[cfg(test)]
+type PartCheckHook = Box<dyn Fn(&crate::assembly::Ready, bool) + Send>;
+
+#[cfg(test)]
+#[path = "../tests/pending_lift_callback/mod.rs"]
+mod pending_lift_callback_tests;
