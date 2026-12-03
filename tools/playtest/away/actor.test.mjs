@@ -135,3 +135,15 @@ test('actor preparation checks both served pins before creating an actor', () =>
     assert.equal(prepareActor(args).folder, args.folder);
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
+
+test('the bridge answers to both claude and codex, so no installed job can reach a real agent binary', async () => {
+  const { installBridge } = await import('./actor.mjs');
+  const out = outputFolder(join(ROOT, '.local/away', `actor-shims-${process.pid}`));
+  try {
+    const bin = installBridge({ folder: join(out, 'bin'), home: join(out, 'home'), queue: join(out, 'queue'), model: 'claude-sonnet' });
+    const claude = readFileSync(join(bin, 'claude'), 'utf8'), codex = readFileSync(join(bin, 'codex'), 'utf8');
+    assert.equal(claude, codex); assert.ok(claude.includes(join(bin, 'bridge.mjs')));
+    for (const name of ['claude', 'codex']) assert.equal(spawnSync('test', ['-x', join(bin, name)]).status, 0);
+    assert.equal(JSON.parse(readFileSync(join(bin, 'bridge.json'), 'utf8')).model, 'claude-sonnet');
+  } finally { rmSync(out, { recursive: true, force: true }); }
+});

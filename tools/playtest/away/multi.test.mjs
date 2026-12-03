@@ -163,3 +163,8 @@ for(const inactive of ['expired','cancelled','answered'])test(`actual terminal h
     assert.throws(()=>recordMultiResult({multi:f.multi,ownerIndex:0,result,now}),'the same terminal execution is not counted twice');
   } finally {f.cleanup();}
 });
+
+test('multi-owner casts take either ordinary director, Terra (historical) or Claude Sonnet, and no comparison model', () => {
+  assert.doesNotThrow(()=>multiPolicy({scene:'five-souls',souls:21,model:'claude-sonnet'}));
+  assert.throws(()=>multiPolicy({scene:'five-souls',souls:21,model:'claude-opus'}));
+});

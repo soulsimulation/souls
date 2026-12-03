@@ -13,3 +13,9 @@ test('dinner and talk require the same public calendar prelude in either product
 test('session rejects invalid capacity before accessing its output or artifacts', async () => {
   await assert.rejects(session.prepareSession({ souls: 7 }), { code: 'away-soul-count' });
 });
+
+test('sessions accept the Claude seat ids and refuse an unlisted model', () => {
+  for (const model of ['claude-sonnet', 'claude-opus']) assert.equal(session.sessionScene('dinner-talk', model).id, 'dinner-talk');
+  assert.throws(() => session.sessionScene('dinner-talk', 'claude-haiku'));
+  assert.throws(() => session.sessionScene('dinner-talk', 'sonnet'));
+});

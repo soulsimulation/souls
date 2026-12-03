@@ -19,11 +19,13 @@ function safe(file) {
   }
   return file;
 }
+// Ordinary directors only: Terra (historical rows) or Claude Sonnet. Comparison models never run a many-owner cast.
+const ORDINARY=new Set(['gpt-6.1-terra','claude-sonnet']);
 export function multiPolicy({scene,souls,model,controller=false,sceneArm='default',controlledOutage=false}) {
-  if(scene!=='five-souls'||souls!==21||model!=='gpt-6.1-terra'||controller||sceneArm!=='default'||controlledOutage) fail();
+  if(scene!=='five-souls'||souls!==21||!ORDINARY.has(model)||controller||sceneArm!=='default'||controlledOutage) fail();
 }
 function ownerOf(multi,index) {
-  if(multi.schema!=='away-multi/1'||multi.model!=='gpt-6.1-terra'||!Number.isInteger(index)||index<0||index>2)fail();
+  if(multi.schema!=='away-multi/1'||!ORDINARY.has(multi.model)||!Number.isInteger(index)||index<0||index>2)fail();
   const out=safe(resolve(multi.out)), owner=multi.owners[index];
   const folder=join(out,'owner-directors',homeNames[index]);
   if(owner.index!==index||owner.home!==join(out,homeNames[index],'.souls')||owner.folder!==folder||owner.commandScope!==join(folder,'commands')||owner.queue!==join(folder,'queue')||owner.bridgeBin!==join(folder,'bridge-bin')||owner.actor.folder!==join(folder,'setup-actor'))fail();

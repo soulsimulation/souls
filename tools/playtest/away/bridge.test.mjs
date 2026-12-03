@@ -36,3 +36,25 @@ test('historical documented headless transport is explicit and never invents dis
   assert.throws(() => requestOf(['exec', 'Actual public help prompt'], { SOULS_HOME: 'fixture-home' }, { ...config, revision: 'candidate' }, 1000));
   assert.throws(() => requestOf(['exec', 'Actual public help prompt'], { SOULS_HOME: 'fixture-home', SOULS_AWAY_TURN_ID: 'not-baseline' }, config, 1000));
 });
+test('Claude seats: both model ids, the dispatcher claude -p form and the harness actually used are recorded', () => {
+  const env = { SOULS_HOME: 'fixture-home', SOULS_AWAY_TURN_ID: 'turn', SOULS_AWAY_GENERATION: 'gen' };
+  for (const model of ['claude-sonnet', 'claude-opus']) {
+    const config = { model, effort: 'high', home: 'fixture-home' };
+    const req = requestOf(['-p', 'Actual dispatcher prompt', '--allowedTools', 'Bash(node:*)'], env, config, 1000);
+    assert.equal(req.model, model); assert.equal(req.prompt, 'Actual dispatcher prompt'); assert.equal(req.harness, 'claude');
+    assert.equal(requestOf(['exec', '--skip-git-repo-check', 'Actual dispatcher prompt'], env, config, 1000).harness, 'codex');
+    for (const bad of [['-p', '', '--allowedTools', 'Bash(node:*)'], ['-p', 'x'], ['-p', 'x', '--allowedTools', 'Bash(*)'], ['-p', 'x', '--allowedTools', 'Bash(node:*)', '--model', 'haiku']])
+      assert.throws(() => requestOf(bad, env, config, 1000));
+  }
+  assert.throws(() => requestOf(['-p', 'x', '--allowedTools', 'Bash(node:*)'], env, { model: 'claude-haiku', effort: 'high', home: 'fixture-home' }, 1000));
+});
+test('a Claude result keeps the exact model id, its own start and end and its token counts, else null', () => {
+  const req = { requestId: 'one', model: 'claude-sonnet', effort: 'high' };
+  const good = { requestId: 'one', model: 'claude-sonnet', effort: 'high', actor: 'session-uuid', status: 'completed', modelId: 'claude-sonnet-x', startedAt: 10, endedAt: 20,
+    usage: { tokensIn: 30, tokensOut: 4, input: 5, cacheRead: 20, cacheCreation: 5, output: 4 } };
+  const r = responseOf(req, good);
+  assert.equal(r.modelId, 'claude-sonnet-x'); assert.equal(r.startedAt, 10); assert.equal(r.endedAt, 20);
+  assert.deepEqual(r.usage, good.usage);
+  const bare = responseOf(req, { ...good, modelId: undefined, startedAt: undefined, endedAt: undefined, usage: undefined });
+  assert.equal(bare.modelId, null); assert.equal(bare.startedAt, null); assert.equal(bare.usage, null);
+});

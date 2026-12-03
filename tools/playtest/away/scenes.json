@@ -1,7 +1,8 @@
 {
   "schema": "away-scenes/1",
-  "models": [{"model":"gpt-6.1-terra","effort":"high","repeats":2}],
-  "comparisons": [{"model":"gpt-6.1-sol","effort":"high","scenes":["dinner-talk"],"repeats":1},{"model":"gpt-6-astra","effort":"high","status":"DEFERRED","reason":"Full Astra director matrix deferred by quota policy."}],
+  "models": [{"model":"claude-sonnet","effort":"high","repeats":2}],
+  "historicalModels": [{"model":"gpt-6.1-terra","effort":"high","repeats":2,"status":"HISTORICAL","reason":"Codex ordinary director before the Claude transfer; its rows stay as recorded."}],
+  "comparisons": [{"model":"claude-opus","effort":"high","scenes":["dinner-talk"],"repeats":1},{"model":"gpt-6.1-sol","effort":"high","scenes":["dinner-talk"],"repeats":1,"status":"HISTORICAL","reason":"Codex comparison before the Claude transfer."},{"model":"gpt-6-astra","effort":"high","status":"DEFERRED","reason":"Full Astra director matrix deferred by quota policy."}],
   "world": {"template":"worlds/templates/hello-hamlet.json","souls":8,"scaleSouls":20,"owners":[5,3],"nativeMinds":"fake"},
   "scenes": [
     {"id":"dinner-talk","durationSeconds":1020,"ownerAsk":"I am leaving now. Please have Alder go to the dinner table in five minutes and be at the hall for the talk in fifteen minutes. Ask before installing anything.","timeline":[{"at":0,"kind":"owner-away"}],"appointments":[{"soul":"a","place":"dinner","due":300,"tolerance":30},{"soul":"a","place":"hall","due":900,"tolerance":30}]},

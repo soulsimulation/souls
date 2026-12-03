@@ -1,0 +1,120 @@
+import { test } from 'node:test';
+import { strict as assert } from 'node:assert';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { outputFolder, ROOT } from './run.mjs';
+import { installBridge } from './actor.mjs';
+import { cleanFolder, runSeat, seatArgs, seatCheck, seatEnv, serveRequest } from './seat.mjs';
+
+const ID = '11111111-2222-4333-8444-555555555555';
+
+test('a seat runs claude -p with no user settings, hooks, MCP servers, skills, CLAUDE.md or auto-memory', () => {
+  const args = seatArgs({ model: 'claude-sonnet', sessionId: ID, text: 'Owner: hello' });
+  const at = (flag) => args[args.indexOf(flag) + 1];
+  assert.equal(args[0], '-p'); assert.equal(args[1], 'Owner: hello');
+  assert.equal(at('--model'), 'sonnet'); assert.equal(at('--effort'), 'high'); assert.equal(at('--session-id'), ID);
+  assert.ok(args.includes('--safe-mode')); assert.ok(args.includes('--disable-slash-commands')); assert.ok(args.includes('--strict-mcp-config'));
+  assert.equal(at('--setting-sources'), 'project'); assert.equal(at('--mcp-config'), '{"mcpServers":{}}');
+  assert.equal(at('--allowedTools'), 'Bash(node:*)'); assert.equal(at('--output-format'), 'stream-json'); assert.ok(args.includes('--verbose'));
+  assert.ok(!args.includes('--bare'), '--bare never reads the existing login');
+  const resumed = seatArgs({ model: 'claude-opus', sessionId: ID, resume: true, text: 'Yes' });
+  assert.equal(resumed[resumed.indexOf('--resume') + 1], ID); assert.ok(!resumed.includes('--session-id'));
+  assert.equal(resumed[resumed.indexOf('--model') + 1], 'opus');
+  assert.throws(() => seatArgs({ model: 'gpt-6.1-terra', sessionId: ID, text: 'x' }));
+  assert.throws(() => seatArgs({ model: 'claude-sonnet', sessionId: 'not-a-uuid', text: 'x' }));
+});
+
+test('a seat environment is exactly the login, path and isolation variables', () => {
+  const cwd = '/fixture/run/setup-actor';
+  const src = { HOME: '/h', PATH: '/bin', USER: 'u', LANG: 'C', ANTHROPIC_API_KEY: 'never', CLAUDE_CODE_OAUTH_TOKEN: 'never', CLAUDE_CODE_ENTRYPOINT: 'host', SOULS_HOME: '/never', SOULS_AWAY_TURN_ID: 'never', CLAUDECODE: '1' };
+  const env = seatEnv({ cwd, src });
+  assert.equal(env.CLAUDE_CONFIG_DIR, '/h/.claude');
+  assert.equal(seatEnv({ cwd, src: { ...src, SEAT_CONFIG_DIR: '/seat' } }).CLAUDE_CONFIG_DIR, '/seat');
+  assert.equal(env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, '1'); assert.equal(env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, '1');
+  assert.equal(env.TMPDIR, join(cwd, 'tmp')); assert.equal(env.GIT_CEILING_DIRECTORIES, dirname(cwd));
+  assert.ok(env.PATH.endsWith('/bin'));
+  for (const k of Object.keys(env)) assert.ok(['HOME', 'PATH', 'USER', 'LOGNAME', 'LANG', 'SHELL', 'TMPDIR', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_DISABLE_CLAUDE_MDS', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'GIT_CEILING_DIRECTORIES'].includes(k), k);
+});
+
+test('a seat folder holding instructions, settings or MCP config is refused before any model starts', () => {
+  const out = outputFolder(join(ROOT, '.local/away', `seat-folder-${process.pid}`));
+  try {
+    writeFileSync(join(out, 'skill.md'), 'guide'); writeFileSync(join(out, 'eden.mjs'), '');
+    assert.doesNotThrow(() => cleanFolder(out));
+    for (const name of ['CLAUDE.md', 'AGENTS.md', 'CLAUDE.local.md', '.mcp.json', '.claude']) {
+      const p = join(out, name);
+      if (name === '.claude') mkdirSync(p); else writeFileSync(p, 'x');
+      assert.throws(() => cleanFolder(out), new RegExp('instruction'));
+      rmSync(p, { recursive: true, force: true });
+    }
+  } finally { rmSync(out, { recursive: true, force: true }); }
+});
+
+const init = { type: 'system', subtype: 'init', model: 'claude-sonnet-9-9', mcp_servers: [], skills: [], plugins: [], tools: ['Bash'], cwd: '/x' };
+test('the seat check refuses loaded servers, skills, plugins, memory, hooks, the wrong family or an oversized first call', () => {
+  assert.equal(seatCheck({ model: 'claude-sonnet', init, firstCallTokens: 1000, hookEvents: 0, ctxMax: 2000 }).ok, true);
+  for (const bad of [{ init: { ...init, mcp_servers: [{ name: 's' }] } }, { init: { ...init, skills: ['journal'] } }, { init: { ...init, plugins: [{ name: 'p' }] } },
+    { init: { ...init, memory_paths: { auto: '/m' } } }, { hookEvents: 1 }, { init: { ...init, model: 'claude-opus-9' } }, { firstCallTokens: 5000 }, { init: null }])
+    assert.equal(seatCheck({ model: 'claude-sonnet', init, firstCallTokens: 1000, hookEvents: 0, ctxMax: 2000, ...bad }).ok, false, JSON.stringify(bad));
+});
+
+// A stand-in for the CLI: prints a stream like `claude -p --output-format stream-json --verbose`.
+function fakeClaude(out, { model = 'claude-sonnet-9-9', firstCall = 1200, hook = false } = {}) {
+  const file = join(out, 'fake-claude.mjs');
+  const rows = [
+    ...(hook ? [{ type: 'system', subtype: 'hook_response', hook_name: 'SessionStart' }] : []),
+    { ...init, model },
+    { type: 'assistant', message: { usage: { input_tokens: firstCall - 200, cache_read_input_tokens: 100, cache_creation_input_tokens: 100, output_tokens: 3 }, content: [{ type: 'text', text: 'done' }] } },
+    { type: 'result', subtype: 'success', is_error: false, num_turns: 1, stop_reason: 'end_turn', session_id: ID, result: 'done', usage: { input_tokens: 7, cache_read_input_tokens: 20, cache_creation_input_tokens: 3, output_tokens: 9 } },
+  ];
+  writeFileSync(file, `#!${process.execPath}\nimport { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(join(out, 'fake-argv.json'))}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), env: process.env }));\nfor (const r of ${JSON.stringify(rows)}) console.log(JSON.stringify(r));\n`, { mode: 0o700 });
+  return file;
+}
+
+test('a seat journals its stream and records the exact model id, its own start and end and its token counts', async () => {
+  const out = outputFolder(join(ROOT, '.local/away', `seat-run-${process.pid}`));
+  try {
+    const cwd = join(out, 'actor'); mkdirSync(cwd);
+    const r = await runSeat({ cwd, model: 'claude-sonnet', text: 'Owner: hello', sessionId: ID, journal: join(out, 'journal'), label: 'setup', executable: fakeClaude(out), src: { HOME: out, PATH: '/usr/bin:/bin' } });
+    assert.equal(r.status, 'completed'); assert.equal(r.modelId, 'claude-sonnet-9-9'); assert.equal(r.sessionId, ID);
+    assert.ok(r.startedAt <= r.endedAt); assert.equal(r.firstCallTokens, 1200);
+    assert.deepEqual(r.usage, { tokensIn: 30, tokensOut: 9, input: 7, cacheRead: 20, cacheCreation: 3, output: 9 });
+    const seen = JSON.parse(readFileSync(join(out, 'fake-argv.json'), 'utf8'));
+    assert.equal(seen.cwd.endsWith('/actor'), true); assert.equal(seen.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, '1'); assert.ok(!('SOULS_HOME' in seen.env));
+    assert.ok(readFileSync(join(out, 'journal', 'setup.stream.jsonl'), 'utf8').includes('"subtype":"init"'));
+    assert.equal(JSON.parse(readFileSync(join(out, 'journal', 'setup.seat.json'), 'utf8')).modelId, 'claude-sonnet-9-9');
+    await assert.rejects(runSeat({ cwd, model: 'claude-sonnet', text: 'again', sessionId: ID, journal: join(out, 'journal'), label: 'setup', executable: fakeClaude(out), src: { HOME: out, PATH: '/bin' } }));
+    const hooked = await runSeat({ cwd, model: 'claude-sonnet', text: 'x', sessionId: ID, journal: join(out, 'journal'), label: 'hooked', executable: fakeClaude(out, { hook: true }), src: { HOME: out, PATH: '/bin' } });
+    assert.equal(hooked.status, 'failed'); assert.match(hooked.reason, /seat-not-clean/);
+    const missing = await runSeat({ cwd, model: 'claude-opus', text: 'x', sessionId: ID, journal: join(out, 'journal'), label: 'family', executable: fakeClaude(out), src: { HOME: out, PATH: '/bin' } });
+    assert.equal(missing.status, 'failed');
+  } finally { rmSync(out, { recursive: true, force: true }); }
+});
+
+test('a wake request gets one fresh tagged actor and an atomic response; cancelled or expired requests start no seat', async () => {
+  const out = outputFolder(join(ROOT, '.local/away', `seat-wake-${process.pid}`));
+  try {
+    const home = join(out, 'home'), queue = join(out, 'queue'), commandScope = join(out, 'actor-commands');
+    mkdirSync(home); mkdirSync(queue);
+    const client = join(out, 'client.mjs'), skill = join(out, 'skill.md'); writeFileSync(client, ''); writeFileSync(skill, 'guide');
+    const bridgeBin = installBridge({ folder: join(out, 'bridge-bin'), home, queue, model: 'claude-sonnet' });
+    writeFileSync(join(out, 'fixture-ready.json'), JSON.stringify({ model: 'claude-sonnet', owner: { home }, queue, client, skill, pkg: out, bridgeBin, commandScope, servedHashes: null }));
+    const request = { schema: 'away-bridge-request/1', requestId: 'req-1', model: 'claude-sonnet', effort: 'high', home, prompt: 'Actual dispatcher prompt.', harness: 'claude',
+      authority: { SOULS_AWAY_TURN_ID: 't', SOULS_AWAY_GENERATION: 'g' }, requestedAt: Date.now(), expiresAt: Date.now() + 60_000 };
+    writeFileSync(join(queue, 'req-1.request.json'), JSON.stringify(request));
+    const r = await serveRequest({ session: join(out, 'fixture-ready.json'), request: join(queue, 'req-1.request.json'), executable: fakeClaude(out), src: { HOME: out, PATH: '/bin' }, sessionId: ID });
+    const response = JSON.parse(readFileSync(join(queue, 'req-1.response.json'), 'utf8'));
+    assert.equal(response.requestId, 'req-1'); assert.equal(response.status, 'completed'); assert.equal(response.actor, ID); assert.equal(response.modelId, 'claude-sonnet-9-9');
+    assert.equal(r.actor.folder, join(out, 'wake-req-1'));
+    const seen = JSON.parse(readFileSync(join(out, 'fake-argv.json'), 'utf8'));
+    assert.ok(seen.argv[1].startsWith('Actual dispatcher prompt.')); assert.ok(seen.argv[1].includes('node eden.mjs'));
+    assert.ok(readFileSync(join(out, 'wake-req-1', 'eden.mjs'), 'utf8').includes('"SOULS_AWAY_TURN_ID":"t"'));
+    writeFileSync(join(queue, 'req-2.request.json'), JSON.stringify({ ...request, requestId: 'req-2' }));
+    writeFileSync(join(queue, 'req-2.cancelled.json'), '{}');
+    await assert.rejects(serveRequest({ session: join(out, 'fixture-ready.json'), request: join(queue, 'req-2.request.json'), executable: fakeClaude(out), src: { HOME: out, PATH: '/bin' } }));
+    writeFileSync(join(queue, 'req-3.request.json'), JSON.stringify({ ...request, requestId: 'req-3', expiresAt: Date.now() - 1 }));
+    await assert.rejects(serveRequest({ session: join(out, 'fixture-ready.json'), request: join(queue, 'req-3.request.json'), executable: fakeClaude(out), src: { HOME: out, PATH: '/bin' } }));
+    assert.ok(!existsSync(join(out, 'wake-req-2')) && !existsSync(join(out, 'wake-req-3')));
+    await assert.rejects(serveRequest({ session: join(out, 'fixture-ready.json'), request: join(queue, 'req-1.request.json'), executable: fakeClaude(out), src: { HOME: out, PATH: '/bin' } }));
+  } finally { rmSync(out, { recursive: true, force: true }); }
+});

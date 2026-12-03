@@ -10,9 +10,13 @@ export function installBridge({ folder, home, queue, model, maxWallMs = 600_000,
   writeFileSync(config, JSON.stringify({ home, queue, model, effort: 'high', maxWallMs, source, revision }), { mode: 0o600 });
   const bridge = join(folder, 'bridge.mjs');
   copyFileSync(fileURLToPath(new URL('./bridge.mjs', import.meta.url)), bridge);
-  const shim = join(folder, 'codex');
-  writeFileSync(shim, `#!${process.execPath}\nimport { spawnSync } from 'node:child_process';\nconst r = spawnSync(${JSON.stringify(process.execPath)}, [${JSON.stringify(bridge)}, '--config', ${JSON.stringify(config)}, ...process.argv.slice(2)], { env: process.env, stdio: 'inherit' });\nprocess.exitCode = r.status ?? 1;\n`);
-  chmodSync(shim, 0o700);
+  // The same shim under both harness names: whichever `away on --harness` picks, the job reaches the bridge and never
+  // an unrecorded real agent binary later on PATH.
+  for (const name of ['claude', 'codex']) {
+    const shim = join(folder, name);
+    writeFileSync(shim, `#!${process.execPath}\nimport { spawnSync } from 'node:child_process';\nconst r = spawnSync(${JSON.stringify(process.execPath)}, [${JSON.stringify(bridge)}, '--config', ${JSON.stringify(config)}, ...process.argv.slice(2)], { env: process.env, stdio: 'inherit' });\nprocess.exitCode = r.status ?? 1;\n`);
+    chmodSync(shim, 0o700);
+  }
   return folder;
 }
 

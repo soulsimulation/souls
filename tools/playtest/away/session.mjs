@@ -14,11 +14,12 @@ import { lidAdapter } from './offline.mjs';
 import { controlledDaemonOutage } from './outage.mjs';
 import { fixtureCast } from './capacity.mjs';
 import { multiPolicy, prepareMultiDirectors, closeMultiDirectors } from './multi.mjs';
+import { MODELS } from './bridge.mjs';
 
 export function sessionScene(sceneId, model, controlled = false) {
   const scene = catalog.scenes.find(s => s.id === sceneId);
   if (!scene || (!controlled && scene.timeline.some(event => event.kind !== 'owner-away'))) throw Error('Timed interventions require --controller.');
-  if (!['gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-astra'].includes(model)) throw Error('An explicit supported director model is required.');
+  if (!MODELS.has(model)) throw Error('An explicit supported director model is required.');
   return scene;
 }
 

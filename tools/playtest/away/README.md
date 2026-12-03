@@ -168,6 +168,31 @@ a cancellation marker and fails. Never infer handling from an empty queue.
 Controller dispatch and response delay are recorded separately from product
 schedule latency. These fixtures do not establish native subprocess behavior.
 
+## Claude director seats
+
+Ordinary directors are now Claude Sonnet (`claude-sonnet`) and the one comparison is Claude Opus (`claude-opus`).
+Codex rows (Terra, Sol, Astra) stay as recorded under `historicalModels` and `HISTORICAL` comparisons; the two
+families are never compared as if equal. `installBridge` writes the same shim as `claude` and `codex`, so either
+`away on --harness` choice reaches the bridge and no installed job can start a real agent binary unrecorded. The
+bridge accepts the dispatcher's `claude -p <prompt> --allowedTools Bash(node:*)` form beside the Codex `exec`
+form and records which one ran, the seat's exact model id, its own start and end, and its token counts (else null).
+
+`seat.mjs` runs one seat as `claude -p` on the existing login (`CLAUDE_CONFIG_DIR` is `SEAT_CONFIG_DIR` or
+`$HOME/.claude`; no API key or token is passed, and `--bare` is not used because it never reads that login). It
+passes `--safe-mode`, `--setting-sources project`, an empty strict MCP config and `--disable-slash-commands`,
+sets `CLAUDE_CODE_DISABLE_CLAUDE_MDS` and `CLAUDE_CODE_DISABLE_AUTO_MEMORY`, stops git discovery above the actor
+folder, and refuses a folder holding `CLAUDE.md`, `AGENTS.md`, `.claude` or `.mcp.json`. A seat whose init event
+lists MCP servers, skills, plugins or memory paths, that emits a hook event, reports another model family, or whose
+first call exceeds the clean context limit is stopped and recorded as failed.
+
+    node seat.mjs --cwd <run>/setup-actor --model claude-sonnet --text-file <run>/setup-prompt.txt --journal <run>/seats --label setup
+    node seat.mjs --cwd <run>/setup-actor --model claude-sonnet --session <id> --resume --text Yes --journal <run>/seats --label setup-yes
+    node seat.mjs --serve <run>/fixture-ready.json --request <run>/queue/<id>.request.json
+
+`--serve` prepares one fresh `wake-<id>` actor with the dispatcher's own authority, runs one fresh seat with the
+unchanged prompt plus the wrapper command as transport context, and writes the response atomically. A cancelled,
+expired or answered request starts no seat; a cancellation during the seat stops it and writes no response.
+
 ## Long-scene preparation and observation
 
 `session.mjs --manifest <fixture> --out .local/away/<repeat> --repeat <n>`
