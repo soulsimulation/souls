@@ -1,0 +1,152 @@
+// One owner, one turn. Snapshots never consume work. The per-Soul daemon owns wake claims and the send barrier.
+import { randomUUID } from 'node:crypto';
+import { call, request } from '../daemon/client.mjs';
+import { runtimeOf, soulsWithTokens } from '../home/home.mjs';
+import { jobLoaded } from './install.mjs';
+import { lock, readState, writeState, withControl } from './state.mjs';
+import { ownerBudget } from './budget.mjs';
+import { droppedLogRows, logWake, plainRow, readLog } from './log.mjs';
+/** Only Souls holding a token can be served. Only the owner's own `away on` may start a stopped daemon: off, the
+ * dispatcher and status ask running daemons alone, so they never restart a Soul the owner quit. The daemon leaves no
+ * quit marker, so a crashed daemon is not restarted either; status shows it `not-running` until the owner starts it. */
+const askDaemon = (home) => (soul, req) => req.do === 'mode' && req.enabled ? call(home, soul, req) : request(runtimeOf(home, soul).socket, req);
+const notRunning = (e) => ['ENOENT', 'ECONNREFUSED'].includes(e?.code);
+const defaults = (o) => ({ ...o, souls: o.souls ?? soulsWithTokens(o.home), ask: o.ask ?? askDaemon(o.home), now: o.now ?? Date.now });
+/** `launch` (harness, command, PATH) is saved in the same write that enables; off keeps none of it. */
+export async function setMode(options, enabled, launch) {
+  const o = defaults(options);
+  return withControl(o.home, async () => {
+    const prior = readState(o.home), { path: _p, harness: _h, command: _c, ...kept } = prior;
+    const state = { ...(enabled ? { ...prior, ...launch } : kept), enabled, generation: randomUUID(), failedStarts: 0, restingReason: null };
+    // Disable locally first: even a disconnected daemon cannot let the dispatcher start another turn.
+    writeState(o.home, state);
+    const failures = [];
+    for (const soul of o.souls) {
+      try {
+        const a = await o.ask(soul, { op: 'away', do: 'mode', enabled, generation: state.generation });
+        if (a.ok !== true) failures.push({ soul, code: a.code ?? 'away-mode-refused' });
+      } catch (e) {
+        // A daemon that is not running cannot act: for off it is already off, and it is not started just to be told.
+        if (!enabled && notRunning(e)) continue;
+        failures.push({ soul, code: e.code ?? 'daemon-unavailable' });
+      }
+    }
+    return { ok: failures.length === 0, enabled, generation: state.generation, failures };
+  });
+}
+const matches = (home, generation) => { const state = readState(home); return state.enabled && state.generation === generation; };
+export async function awayStatus(options) {
+  const o = defaults(options), state = readState(o.home), souls = [];
+  for (const soul of o.souls) {
+    try { souls.push({ soul, ...await o.ask(soul, { op: 'away', do: 'snapshot' }) }); }
+    catch (e) { souls.push({ soul, connected: false, code: notRunning(e) ? 'not-running' : e.code ?? 'daemon-unavailable' }); }
+  }
+  const recent = readLog(o.home).slice(-20);
+  // `enabled` is the saved switch; `job.loaded` is what the OS scheduler holds now (null: it could not say).
+  const loaded = state.job ? await (o.jobLoaded ?? jobLoaded)({ ...o, job: state.job }) : false;
+  const job = { platform: state.job?.platform ?? null, loaded };
+  const missing = state.enabled && loaded === false;
+  return { ok: true, enabled: state.enabled, running: state.enabled && loaded === true, job,
+    ...(missing ? { code: 'away-job-not-loaded', say: 'Away is switched on, but its background job is not loaded, so no away turn can start. Run away on again.' } : {}),
+    restingReason: state.restingReason ?? ownerBudget(state, o.now()).restingReason, failedStarts: state.failedStarts ?? 0,
+    budget: ownerBudget(state, o.now()), souls, recent, lines: recent.map(plainRow), discardedLogRows: droppedLogRows(o.home),
+    note: 'This computer must stay awake. A closed or sleeping computer cannot run its Souls. The local log keeps the newest 1000 rows.' };
+}
+export async function dispatch(options) {
+  const o = defaults(options), state = readState(o.home);
+  if (!state.enabled) return { ok: true, reason: 'off' };
+  if (state.restingReason) return { ok: true, reason: state.restingReason };
+  const unlock = lock(o.home);
+  if (!unlock) return { ok: true, reason: 'turn-running' };
+  const budget = ownerBudget(readState(o.home), o.now());
+  const generation = state.generation, turnId = randomUUID(), claims = [];
+  const controller = new AbortController(); let timer, cancelReason;
+  const eachWake = (event, outcome) => { for (const c of claims) for (const w of c.pending) logWake(o.home, w, event, { soul: c.soul, turnId, outcome, now: o.now() }); };
+  const release = async (complete) => { for (const c of claims) await o.ask(c.soul, { op: 'away', do: complete ? 'confirm' : 'release', generation, turnId }).catch(() => {}); };
+  try {
+    // Re-read after the atomic lock: another setup/off may have run while this process waited.
+    if (!matches(o.home, generation)) return { ok: true, reason: 'off' };
+    for (const soul of o.souls) {
+      let snap;
+      try { snap = await o.ask(soul, { op: 'away', do: 'snapshot' }); } catch { continue; }
+      if (snap.ok !== true) continue;
+      const observed = readState(o.home).observed?.[soul] ?? [];
+      for (const wake of snap.pending ?? []) if (!observed.includes(wake.wakeId)) logWake(o.home, wake, 'queued', { soul, now: o.now(), outcome: wake.kind !== 'message' && (wake.eligible === false || budget.restingReason) ? 'waiting for wake budget' : snap.ownerPresent ? 'waiting in the owner chat' : 'waiting for review' });
+      await withControl(o.home, () => {
+        const current = readState(o.home); if (current.generation !== generation) return;
+        current.observed = { ...current.observed, [soul]: (snap.pending ?? []).map((w) => w.wakeId) }; writeState(o.home, current);
+      });
+      if (snap.ownerPresent) continue;
+      await o.ask(soul, { op: 'away', do: 'resting', generation, reason: budget.restingReason, nextAt: budget.nextAt }).catch(() => {});
+      const pending = (snap.pending ?? []).filter((w) => w.kind === 'message' || (!budget.restingReason && w.eligible !== false));
+      if (!pending.length) continue;
+      if (!matches(o.home, generation)) break;
+      const claim = await o.ask(soul, { op: 'away', do: 'claim', turnId, generation, wakeIds: pending.map((w) => w.wakeId) });
+      if (claim.ok === true && claim.pending?.length) claims.push({ soul, pending: claim.pending });
+    }
+    if (!claims.length) return { ok: true, reason: budget.restingReason ?? 'idle', budget };
+    if (!matches(o.home, generation)) { await release(false); eachWake('cancelled', 'away off'); return { ok: true, reason: 'off' }; }
+    // Presence is checked again before launch; the daemon repeats this check before every act.
+    for (const c of claims) {
+      const snap = await o.ask(c.soul, { op: 'away', do: 'snapshot' });
+      if (snap.ownerPresent) { await release(false); eachWake('cancelled', 'owner returned'); return { ok: true, reason: 'owner-present' }; }
+    }
+    let checking = false;
+    if (o.monitor !== false) {
+      timer = setInterval(async () => {
+        if (checking || controller.signal.aborted) return; checking = true;
+        try {
+          if (!matches(o.home, generation)) cancelReason = 'away off';
+          else for (const c of claims) { const s = await o.ask(c.soul, { op: 'away', do: 'snapshot' }); if (s.ownerPresent) { cancelReason = 'owner returned'; break; } }
+          if (cancelReason) controller.abort(cancelReason);
+        } catch { cancelReason = 'connection lost'; controller.abort(cancelReason); }
+        finally { checking = false; }
+      }, o.pollMs ?? 250); timer.unref();
+    }
+    if (!matches(o.home, generation)) { await release(false); eachWake('cancelled', 'away off'); return { ok: true, reason: 'off' }; }
+    // The owner budget is charged only once the last presence and off checks pass, just before launch.
+    if (claims.some((c) => c.pending.some((w) => w.kind !== 'message'))) {
+      await withControl(o.home, () => {
+        const current = readState(o.home);
+        if (current.generation !== generation) return;
+        current.delivered = [...(current.delivered ?? []).filter((t) => o.now() - t < 86_400_000), o.now()];
+        writeState(o.home, current);
+      });
+    }
+    let loggedStart = false;
+    const turn = { turnId, generation, souls: claims, signal: controller.signal, onStarted: () => { loggedStart = true; eachWake('started', 'agent turn started'); } };
+    let result;
+    try { result = await o.run(turn); } catch (e) { result = { ok: false, started: false, code: e.code ?? 'agent-start-failed' }; }
+    if (cancelReason || !matches(o.home, generation)) {
+      await release(false); eachWake('cancelled', cancelReason ?? 'away off'); return { ok: true, reason: cancelReason ?? 'off' };
+    }
+    if (!loggedStart && result?.started !== false && result?.ok !== false) eachWake('started', 'agent turn started');
+    // Process exit does not prove a wake handled. The agent confirms handled IDs explicitly; release the rest.
+    if (result?.handled) for (const c of claims) {
+      const wakeIds = result.handled[c.soul] ?? [];
+      if (wakeIds.length) await o.ask(c.soul, { op: 'away', do: 'confirm', generation, turnId, wakeIds });
+    }
+    await release(false);
+    for (const c of claims) {
+      let after; try { after = await o.ask(c.soul, { op: 'away', do: 'snapshot' }); } catch { /* unverified */ }
+      for (const w of c.pending) {
+        const terminal = (after?.outcomes ?? []).findLast((v) => v.wakeId === w.wakeId && v.turnId === turnId);
+        const event = terminal?.event === 'completed' ? 'completed' : terminal?.event === 'cancelled' ? 'cancelled' : 'failed';
+        logWake(o.home, w, event, { soul: c.soul, turnId, now: o.now(),
+          outcome: terminal?.outcome ?? result?.code ?? 'turn ended; handled outcome is unknown without daemon confirmation',
+          ...(terminal?.action ? { action: terminal.action } : {}), ...(terminal?.receipt ? { receipt: terminal.receipt } : {}) });
+      }
+    }
+    await withControl(o.home, () => {
+      const current = readState(o.home);
+      if (current.generation !== generation) return;
+      // Spawning a process does not prove the harness ran: login/config errors can exit immediately.
+      // Deliberate owner-return/off cancellation already yielded above without counting a failure.
+      current.failedStarts = result?.ok === true ? 0 : (current.failedStarts ?? 0) + 1;
+      if (current.failedStarts >= 3) { current.restingReason = 'three-failed-starts'; eachWake('resting', 'three failed agent starts; run away on to retry'); }
+      writeState(o.home, current);
+    });
+    if (readState(o.home).restingReason === 'three-failed-starts') for (const soul of o.souls) await o.ask(soul, { op: 'away', do: 'resting', generation, reason: 'three-failed-starts', nextAt: null }).catch(() => {});
+    return { ok: result?.ok === true, turnId, served: claims.length, reason: result?.ok === true ? 'completed' : 'agent-start-failed', ...(result?.code ? { code: result.code } : {}) };
+  } finally { clearInterval(timer); await release(false); unlock(); }
+}
