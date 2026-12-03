@@ -827,6 +827,7 @@ impl<'a> View<'a> {
     fn shape(&self, id: Id) -> R<Shape> {
         let x = self.to_root(id)?;
         let f = self.fields(id)?;
+        crate::kinds::solid::validate(f).map_err(pose_err)?;
         if crate::kinds::solid::tilted(x.rot).map_err(pose_err)? {
             let boxes = crate::kinds::solid::now(f, x.pos, x.rot).map_err(pose_err)?;
             if !boxes.is_empty() {

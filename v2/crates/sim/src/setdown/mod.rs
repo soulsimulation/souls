@@ -257,22 +257,7 @@ fn outlines_of(w: &World, h: Handle) -> R<Option<Outlines>> {
         .tree
         .node(h)
         .ok_or_else(|| err("missing set-down thing"))?;
-    let now = root_of(w.tree, n.id())?;
-    if let Some(b) = placed_bounds(w.tree, n.id(), now.rot)? {
-        let clear = [
-            (b.lo[0].abs().max(b.hi[0].abs()) + 999) / 1000,
-            (b.lo[1].abs().max(b.hi[1].abs()) + 999) / 1000,
-        ];
-        return Ok(Some(Outlines {
-            clear,
-            walk: ((b.y1 - b.y0) > crate::ground::STEP * 1000).then_some([
-                clear[0],
-                (b.y1 - b.y0 + 999) / 1000,
-                clear[1],
-            ]),
-            front: (w.outlines)(n.kind()).is_none_or(|o| o.front),
-        }));
-    }
+    solid::validate(n.fields()).map_err(err)?;
     if let Some(o) = (w.outlines)(n.kind()) {
         return Ok(Some(o));
     }
@@ -300,16 +285,13 @@ fn outlines_of(w: &World, h: Handle) -> R<Option<Outlines>> {
 }
 
 /// Bounds relative to the thing's origin at the turn it will actually have. These replace the two-dimensional
-/// kind outline whenever either the current or chosen pose is tilted, or the thing carries a held box.
+/// kind outline only when the chosen pose is tilted. Level destinations retain the authored outline and origin.
 fn placed_bounds(tree: &Tree, thing: Id, turn: Quat) -> R<Option<Foot>> {
     let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
         return Ok(None);
     };
-    let old = root_of(tree, thing)?;
-    if !n.fields().contains_key(&solid::F_HELD_BOX)
-        && !solid::tilted(old.rot).map_err(err)?
-        && !solid::tilted(turn).map_err(err)?
-    {
+    solid::validate(n.fields()).map_err(err)?;
+    if !solid::tilted(turn).map_err(err)? {
         return Ok(None);
     }
     let boxes = solid::now(n.fields(), Vec3::ZERO, turn).map_err(err)?;
@@ -353,6 +335,7 @@ fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>) -> R<Vec<Foot>> {
         if own.contains(&n.id()) {
             continue;
         }
+        solid::validate(n.fields()).map_err(err)?;
         let x = xform_to(tree, h, tree.root()).map_err(err)?;
         if solid::tilted(x.rot).map_err(err)? {
             let selected = solid::now(n.fields(), x.pos, x.rot).map_err(err)?;
@@ -725,7 +708,7 @@ fn on_top(w: &mut World, a: &Ask, thing: Id, o: &Outlines, now: Quat) -> R<Chose
         .map_err(err)?
     {
         let n = tree.node(ah).ok_or_else(|| err("missing anchor"))?;
-        solid::now(n.fields(), ax.pos, ax.rot)
+        solid::tops(n.fields(), ax.pos, ax.rot)
             .map_err(err)?
             .into_iter()
             .map(|s| {
@@ -751,7 +734,7 @@ fn on_top(w: &mut World, a: &Ask, thing: Id, o: &Outlines, now: Quat) -> R<Chose
             .map(|(x, half, ys)| Ok((then(&ax, &x)?, half, ys[1], None)))
             .collect::<R<_>>()?
     };
-    if tops.is_empty() {
+    if tops.is_empty() && !solid::tilted(ax.rot).map_err(err)? {
         let f = tree
             .node(ah)
             .map(|n| n.fields().clone())

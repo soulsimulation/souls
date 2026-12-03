@@ -610,6 +610,26 @@ fn malformed_held_data_is_refused_at_level_and_tilted_poses() {
             )
             .unwrap_err();
             assert!(error.starts_with("held-box.invalid:"), "{error}");
+            let mut tree = held_tree(turn, true);
+            changes(
+                &mut tree,
+                vec![Change::Set {
+                    node: id(3),
+                    field: F_HELD_BOX,
+                    to: bad.clone(),
+                    by: None,
+                }],
+            );
+            let error = replica::select::gap(&tree, id(3), id(1), Vec3::ZERO).unwrap_err();
+            assert!(error.detail.contains("held-box.invalid:"), "{error:?}");
+            let error = setdown_result(
+                &tree,
+                sim::setdown::What::Held(id(3)),
+                replica::kinds::place::Word::Here,
+                &[],
+            )
+            .unwrap_err();
+            assert!(error.detail.contains("held-box.invalid:"), "{error:?}");
         }
     }
 }
@@ -818,4 +838,36 @@ fn a_level_set_down_preserves_the_authored_outline_and_height_with_held_data() {
         assert_eq!(plans[0].entries, plans[1].entries, "yaw {yaw}");
         assert_eq!(plans[0].walk, plans[1].walk);
     }
+}
+
+#[test]
+fn a_level_destination_does_not_reuse_the_current_tilted_outline() {
+    use replica::kinds::place::{Facing, Word};
+    let plans: Vec<_> = [Quat::IDENTITY, quarter_roll()]
+        .into_iter()
+        .map(|q| {
+            let mut tree = held_tree(q, true);
+            changes(
+                &mut tree,
+                vec![Change::Set {
+                    node: id(3),
+                    field: F_SOLIDS,
+                    to: Value::Array(vec![row(&[0, 0, 100, 150, 0, 100, 1200])]),
+                    by: None,
+                }],
+            );
+            setdown_with(
+                &tree,
+                sim::setdown::What::Held(id(3)),
+                Word::Here,
+                &[Vec3::new(600_000, 0, 0)],
+                Facing::Toward(id(1)),
+                [500, 500],
+            )
+            .unwrap()
+        })
+        .collect();
+    assert!(!replica::kinds::solid::tilted(plans[1].chosen.pose.orientation).unwrap());
+    assert_eq!(plans[0].chosen, plans[1].chosen);
+    assert_eq!(plans[0].entries, plans[1].entries);
 }

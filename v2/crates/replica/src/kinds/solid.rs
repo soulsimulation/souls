@@ -81,6 +81,85 @@ fn held(v: &Value) -> Result<[Vec3; 4], String> {
     }))
 }
 
+/// Check stored geometry even when a level reader retains its legacy shape.
+pub fn validate(fields: &BTreeMap<u64, Value>) -> Result<(), String> {
+    fields.get(&F_HELD_BOX).map(held).transpose().map(|_| ())
+}
+
+/// Actual horizontal top faces of the selected boxes, not the top of their collision envelopes.
+/// Faces are returned as zero-height rings; a sloping box with no horizontal face supplies no support.
+pub fn tops(fields: &BTreeMap<u64, Value>, at: Vec3, turn: Quat) -> Result<Vec<Solid>, String> {
+    let stored = fields.get(&F_HELD_BOX).map(held).transpose()?;
+    let mut boxes = Vec::new();
+    if uses_held(fields, turn).map_err(pose)? {
+        if let Some([centre, u, v, w]) = stored {
+            boxes.push((centre, [u, v, w], turn));
+        }
+    } else {
+        for r in fields.get(&F_SOLIDS).map(rows).unwrap_or_default() {
+            let n: Vec<i64> = rows(r).iter().take(7).map(um).collect::<Result<_, _>>()?;
+            let [cx, cz, hx, hz, yaw, y0, y1, ..] = n[..] else {
+                return Err("a solid is [cx, cz, hx, hz, yaw, y0, y1, …]".into());
+            };
+            let local = Quat::from_yaw_mdeg(yaw / 1000).map_err(pose)?;
+            let centre = turn
+                .rotate(Vec3::new(cx, (y0 + y1) / 2, cz))
+                .map_err(pose)?;
+            // Centre has already been turned; axes compose the row's own yaw with the actual turn.
+            let rot = turn.then(local).map_err(pose)?;
+            let axes = [
+                Vec3::new(hx, 0, 0),
+                Vec3::new(0, (y1 - y0) / 2, 0),
+                Vec3::new(0, 0, hz),
+            ];
+            let axes = [
+                rot.rotate(axes[0]).map_err(pose)?,
+                rot.rotate(axes[1]).map_err(pose)?,
+                rot.rotate(axes[2]).map_err(pose)?,
+            ];
+            boxes.push((centre, axes, Quat::IDENTITY));
+        }
+    }
+    let mut out = Vec::new();
+    for (centre, axes, rot) in boxes {
+        let centre = at.plus(rot.rotate(centre).map_err(pose)?).map_err(pose)?;
+        let axes = [
+            rot.rotate(axes[0]).map_err(pose)?,
+            rot.rotate(axes[1]).map_err(pose)?,
+            rot.rotate(axes[2]).map_err(pose)?,
+        ];
+        for k in 0..3 {
+            let (u, v) = (axes[(k + 1) % 3], axes[(k + 2) % 3]);
+            let cross = i128::from(u.x) * i128::from(v.z) - i128::from(u.z) * i128::from(v.x);
+            if u.y != 0 || v.y != 0 || cross == 0 || axes[k].y == 0 {
+                continue;
+            }
+            let top = if axes[k].y > 0 {
+                centre.plus(axes[k])
+            } else {
+                centre.minus(axes[k])
+            }
+            .map_err(pose)?;
+            let mut ring = [[0; 2]; 4];
+            for (p, (su, sv)) in ring.iter_mut().zip([(-1, -1), (1, -1), (1, 1), (-1, 1)]) {
+                let p0 = if su > 0 { top.plus(u) } else { top.minus(u) }.map_err(pose)?;
+                let p0 = if sv > 0 { p0.plus(v) } else { p0.minus(v) }.map_err(pose)?;
+                *p = [p0.x, p0.z];
+            }
+            if cross < 0 {
+                ring.reverse();
+            }
+            out.push(Solid {
+                ring,
+                y0: top.y,
+                y1: top.y,
+            });
+            break;
+        }
+    }
+    Ok(out)
+}
+
 /// The selected boxes in the reader's frame. A level thing keeps field 12's arithmetic and bytes; otherwise a
 /// stored held box wins, even without field 12, or each standing box is turned through all eight corners.
 /// Malformed held data is rejected even at a level pose, before an edit can store an unreadable future obstacle.
