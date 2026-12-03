@@ -28,6 +28,7 @@ import { fileURLToPath } from 'node:url';
 import { setEffects, setMusic } from '../browser/world-controls.mjs';
 import { worldArrived } from '../playtest/lib/arrival.mjs';
 import { isMain } from '../lib/is-main.mjs';
+import { sidecar as describe } from '../recording-meta/meta.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -42,9 +43,17 @@ export function takeUrl(url, { hour = null, shot = false } = {}) {
 /** A take's length: a range's exactly (its ticks at its dt), a live track's its seconds, else the asked seconds. */
 export const takeSeconds = (shot, seconds) => (shot && !shot.live ? (shot.toTick - shot.fromTick) * shot.dt : shot?.live ? shot.seconds : seconds);
 
+/** A take's fields for tools/recording-meta (#5779). `meta`: what the caller knows ({kind, world, place}); a range of
+ *  history gives its take ticks; the wall span is from the recording's start to its stop. */
+export function captureFields({ shot = null, follow = null, speed = 1, hour = null, playedAt = null, endedAt = null, meta = {} }) {
+  return { tool: 'launch-video/capture', ...meta, wallTime: { from: playedAt, to: endedAt },
+    worldTime: shot && !shot.live ? { from: shot.fromTick, to: shot.toTick, unit: 'tick' } : undefined,
+    camera: { mode: shot ? 'shot' : follow ? 'follow' : 'page', move: shot?.move, live: shot ? !!shot.live : undefined, speed: shot && !shot.live ? speed : undefined, hour } };
+}
+
 /** Records one take. `onPlay()` is called as the recording starts (a staged scene's beats run from then). → the sidecar */
 /** `remote`: a staged world on a real site (https), as rack-bay/staged.mjs films one; never a live public world. */
-export async function capture({ url, out, seconds = 10, size = '1080x1350', fps = 60, mbps = 30, hour = null, settle = 6, music = false, headed = false, shot = null, follow = null, speed = 1, onPlay = null, until = null, preset = 'slow', remote = false, log = () => {} }) {
+export async function capture({ url, out, seconds = 10, size = '1080x1350', fps = 60, mbps = 30, hour = null, settle = 6, music = false, headed = false, shot = null, follow = null, speed = 1, onPlay = null, until = null, preset = 'slow', remote = false, meta = {}, log = () => {} }) {
   if (![1, 2, 4, 8].includes(speed) || (speed > 1 && (!shot || shot.live))) throw Error('--speed: 1, 2, 4 or 8, for a range of history');
   if (!url || !(/^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(url) || (remote && /^https:\/\//.test(url)))) throw Error('--url must be a local world URL');
   out = resolve(out);
@@ -55,7 +64,7 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
   const { chromeLease } = await import(process.env.CHROME_LEASE_MODULE ?? '../god-skill/lib/chrome-lease.mjs');
   const release = await chromeLease('launch-video');
   const raw = out.replace(/\.mp4$/, '') + '.webm';
-  let pacing = null, gpu = null; const errors = [];
+  let pacing = null, gpu = null, playedAt = null, endedAt = null; const errors = [];
   try {
     // LV_CHROME_ARGS: more launch words, space-separated (a headless Linux machine's card: tools/playtest/lib/platform.mjs)
     const args = ['--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required', ...(process.env.LV_CHROME_ARGS?.split(' ').filter(Boolean) ?? [])];
@@ -90,7 +99,7 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
         for (let i = 0; speed > 1 && i < 4 && (await page.locator('button[title="Play faster"]').textContent().catch(() => null)) !== `×${speed}`; i++) await page.locator('button[title="Play faster"]').click();
       }
       gpu = await page.evaluate(() => { const c = document.createElement('canvas').getContext('webgl2'), x = c?.getExtension('WEBGL_debug_renderer_info'); return x ? c.getParameter(x.UNMASKED_RENDERER_WEBGL) : null; });
-      onPlay?.();
+      playedAt = Date.now(); onPlay?.();
       // `until`: a promise that ends the take early, once what it films is done (a trial's play), `seconds` at most
       until?.then(() => page.evaluate(() => window.__lvStop?.()).catch(() => {}));
       pacing = await page.evaluate(async ({ seconds, fps, mbps }) => {
@@ -113,6 +122,7 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
         dts.sort((a, b) => a - b); const q = (p) => +dts[Math.min(dts.length - 1, Math.floor(dts.length * p))].toFixed(2);
         return { shotTick: window.__soulsShot?.tick() ?? null, cameraShot: canvas.dataset.cameraShot ?? null, mime, audio: !!sound, canvas: [canvas.width, canvas.height], frames: dts.length, fps: +(dts.length / seconds).toFixed(1), ms: { p50: q(.5), p95: q(.95), p99: q(.99), max: q(1) }, over25ms: dts.filter((d) => d > 25).length };
       }, { seconds, fps, mbps });
+      endedAt = Date.now();
       await pending; await new Promise((r) => file.end(r));
     } finally { await browser.close(); }
   } finally { release(); }
@@ -123,6 +133,7 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
   const sidecar = { size: [width, height], seconds, speed, shot: shot ? { move: shot.move, live: !!shot.live, fromTick: shot.fromTick ?? null, toTick: shot.toTick ?? null } : null, follow, fps, hour, music, gpu, pacing, volume: vol, streams: JSON.parse(probe.stdout || '{}').streams ?? [], pageErrors: errors, ffmpeg: ff.status === 0 ? 'ok' : ff.stderr.slice(0, 400) };
   writeFileSync(`${out}.json`, JSON.stringify(sidecar, null, 1));
   if (ff.status !== 0) throw Error(`ffmpeg: ${ff.stderr.slice(0, 300)}`);
+  describe(out, captureFields({ shot, follow, speed, hour, playedAt, endedAt, meta }), { warn: log });
   return sidecar;
 }
 
