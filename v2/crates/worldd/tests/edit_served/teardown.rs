@@ -826,29 +826,65 @@ fn gap_a_frame_under_a_soul_on_the_deck_is_refused_support_none_not_part_stood_o
     assert_eq!(where_is(&k.w, k.frames[0]).0, Some(k.bay), "frame 1 stays");
 }
 
-/// With every beam out, frame 1 stands only while held. `test_deck_frame`'s `hold_crew` is 1 (its card: one holds it
-/// up for its beams, as the build has it), so one of its two holders lets go and the other holds it up alone; the
-/// last holder letting go is refused `support.none`, with the step that frees it, and the frame stays in its slot. A
-/// frame two must hold refuses the first leave `support.holders` (the 12 ft upright, in the take-down below).
+/// With every beam out, the final real holder's Leave remains accepted and pending while a helper is missing.
+/// The unbraced frame stays supported in its slot; a returning helper permits the existing safe lower, after
+/// which that same Leave completes without another command from its requester. Raw unseat refusals are separate.
 #[test]
 fn teardown_wrong_a_holder_letting_go_of_an_unbraced_frame_is_refused() {
+    use worldd::engine::steps::F_MEMBER_LEAVE;
     let (mut k, crews) = Bay::down_to("tdw4", 6);
     let c = crews.unwrap()[0];
     k.leave(2, c);
-    let got = k.hands[3].act("activity:leave", c, BTreeMap::new());
-    refused_as(
-        &got,
-        "support.none",
-        "the last holder lets go of unbraced frame 1",
+    let holder = body_of(&k.w, k.w.souls[3]);
+    let before = where_is(&k.w, k.frames[0]);
+    k.hands[3].send("activity:leave", c, BTreeMap::new());
+    let sequence = k.hands[3].sequence;
+    let until = Instant::now() + Duration::from_secs(10);
+    let pending = loop {
+        let (r, _) = served_copy(&k.w);
+        let pending = r.tree().handle(c).and_then(|h| r.tree().node(h)).is_some_and(|n| {
+            matches!(n.fields().get(&F_MEMBER_LEAVE), Some(Value::Array(ids)) if ids.len() == 4)
+        });
+        assert_eq!(
+            where_is(&k.w, k.frames[0]),
+            before,
+            "blocked leave preserves the supported place"
+        );
+        assert_eq!(before.0, Some(k.bay), "frame remains seated while blocked");
+        if pending || Instant::now() >= until {
+            break pending;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    if !pending {
+        let got = socket_end(&mut k.hands[3].s);
+        panic!(
+            "final holder Leave must remain accepted pending safe lowering, not terminate: {got:?}"
+        );
+    }
+    grips_said(&k.w, c, |phase, bodies| {
+        phase == "souls:held" && bodies.contains(&holder)
+    });
+    k.walk(
+        &[(2, Bay::at(-LOWER_SIDE, FRAME_Z[0]))],
+        "returning helper beside the frame",
     );
-    assert!(
-        got.detail.contains("part:unseat"),
-        "names the step that frees it: {got:?}"
+    let joined = k.hands[2].act("activity:join", c, BTreeMap::new());
+    k.ok(joined, "helper rejoins the ordinary offered holder crew");
+    let got = socket_end(&mut k.hands[3].s);
+    k.ok(
+        got,
+        "original final-holder Leave completes after safe lowering",
     );
     assert_eq!(
+        k.hands[3].sequence, sequence,
+        "no new command from the leaver"
+    );
+    grips_said(&k.w, c, |phase, _| phase == "souls:released");
+    assert_eq!(
         where_is(&k.w, k.frames[0]).0,
-        Some(k.bay),
-        "frame 1 still in its slot"
+        Some(k.w.ground),
+        "frame lies safely on the ground"
     );
 }
 
