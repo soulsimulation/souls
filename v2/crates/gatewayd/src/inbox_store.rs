@@ -105,12 +105,15 @@ fn stale(i: &Json, now: i64) -> bool {
     num(i, "saidAt")
         .is_none_or(|at| now.saturating_sub(at.min(num(i, "retainedAt").unwrap_or(at))) >= TTL)
 }
-/// The earliest `now` at which `stale` holds for one of the entry's words (`i64::MAX` when it holds none).
+/// The earliest `now` at which `stale` holds for one of the entry's words (`i64::MAX` when it holds none); exact for
+/// every `now` below `i64::MAX`.
 fn stale_at(e: &Entry) -> i64 {
     e.items
         .iter()
         .map(|i| match num(i, "saidAt") {
-            Some(at) => at.min(num(i, "retainedAt").unwrap_or(at)).saturating_add(TTL),
+            Some(at) => at
+                .min(num(i, "retainedAt").unwrap_or(at))
+                .saturating_add(TTL),
             None => i64::MIN,
         })
         .min()
@@ -843,7 +846,10 @@ mod tests {
             .iter()
             .map(|(g, e)| (g.clone(), stale_at(e)))
             .collect();
-        assert_eq!(s.stale_at, fresh, "the stale times are kept with every change");
+        assert_eq!(
+            s.stale_at, fresh,
+            "the stale times are kept with every change"
+        );
     }
 
     #[test]
@@ -894,12 +900,20 @@ mod tests {
         s.put("new", big(9, now), now).unwrap();
         assert_eq!((s.items("new"), s.entries["new"].overflow), (1, 0));
         assert_eq!(
-            (s.items("s"), s.entries["s"].overflow, s.entries["s"].expired),
+            (
+                s.items("s"),
+                s.entries["s"].overflow,
+                s.entries["s"].expired
+            ),
             (0, before["s"].0, before["s"].1 + 1),
             "the stale word is expired, not counted as overflow"
         );
         assert_eq!(
-            (s.items("l"), s.entries["l"].overflow, s.entries["l"].expired),
+            (
+                s.items("l"),
+                s.entries["l"].overflow,
+                s.entries["l"].expired
+            ),
             (1, before["l"].0 + 1, before["l"].1),
             "the oldest live word makes the rest of the room"
         );
