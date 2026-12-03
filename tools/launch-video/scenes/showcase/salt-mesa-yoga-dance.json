@@ -1,0 +1,34 @@
+{ "name": "salt-mesa-yoga-dance", "seconds": 104, "hour": "10:30", "size": "1280x720",
+  "world": { "template": "tools/launch-video/scenes/showcase/salt-mesa.json" },
+  "souls": [
+    { "id": "a", "look": { "frame": "masc", "face": "casual-hoodie", "hair": "casual-hoodie", "top": "casual-hoodie", "bottom": "casual-hoodie", "shoes": "casual-hoodie", "hat": "cap", "glasses": "shades", "skin": "#6b4430" }, "at": [-20, -4] },
+    { "id": "b", "look": { "frame": "fem", "face": "woman-punk", "hair": "woman-punk", "top": "woman-punk", "bottom": "woman-punk", "shoes": "woman-punk" }, "at": [18, -4] },
+    { "id": "c", "look": { "frame": "masc", "face": "spacesuit", "hair": "bald", "top": "spacesuit", "bottom": "spacesuit", "shoes": "spacesuit" }, "at": [-14, 14] },
+    { "id": "d", "look": { "frame": "fem", "face": "woman-medieval", "hair": "woman-medieval", "top": "woman-medieval", "bottom": "woman-medieval", "shoes": "woman-medieval" }, "at": [14, 15] },
+    { "id": "e", "look": { "frame": "fem", "face": "woman-scifi", "hair": "woman-scifi", "top": "woman-scifi", "bottom": "woman-scifi", "shoes": "woman-scifi", "skin": "#4a2f22" }, "at": [-4, 24] },
+    { "id": "f", "body": "monster", "at": [26, 12] },
+    { "id": "g", "body": "pip", "at": [-26, 10] }
+  ],
+  "beats": [
+    { "at": 1, "each": { "a": ["act", "walk:-2.8,0"], "b": ["act", "walk:2.8,0"], "c": ["act", "walk:-2,2"], "d": ["act", "walk:2,2"], "e": ["act", "walk:0,2.8"] } },
+    { "at": 4, "each": { "f": ["act", "walk:7,4"], "g": ["act", "walk:-7,4"] } },
+    { "at": 17, "souls": ["a"], "do": ["together", "offer", "group-yoga", "@b", "@c", "@d", "@e"] },
+    { "at": 19, "souls": ["b"], "do": ["together", "accept", "group-yoga"] },
+    { "at": 20, "souls": ["c"], "do": ["together", "accept", "group-yoga"] },
+    { "at": 21, "souls": ["d"], "do": ["together", "accept", "group-yoga"] },
+    { "at": 22, "souls": ["e"], "do": ["together", "accept", "group-yoga"] },
+    { "at": 60, "souls": ["a", "b", "c", "d", "e"], "do": ["together", "leave", "group-yoga"], "stagger": 0.3 },
+    { "at": 62, "each": { "f": ["act", "walk:3,5"], "g": ["act", "walk:-3,5"] } },
+    { "at": 64, "souls": ["a", "b", "c", "d", "e", "f", "g"], "do": ["act", "dance", "for=36s"], "stagger": 0.5 }
+  ],
+  "camera": { "path": [
+    { "at": 0, "position": [60, 26, 70], "target": [0, 6, -20], "fov": 55 },
+    { "at": 15, "position": [22, 6, 26], "target": [0, 1.2, 0], "fov": 48 },
+    { "at": 30, "position": [9, 3.2, 10], "target": [0, 1, 0], "fov": 44 },
+    { "at": 44, "position": [-9, 3.4, 10], "target": [0, 1, 0], "fov": 44 },
+    { "at": 58, "position": [-14, 5, -6], "target": [0, 1, 2], "fov": 46 },
+    { "at": 72, "position": [-4, 2.4, 13], "target": [0, 1.1, 2], "fov": 42 },
+    { "at": 86, "position": [6, 2.6, 13], "target": [0, 1.1, 2], "fov": 42 },
+    { "at": 104, "position": [30, 34, 60], "target": [0, 8, -20], "fov": 55 }
+  ] }
+}

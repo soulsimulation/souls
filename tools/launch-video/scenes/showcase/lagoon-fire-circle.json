@@ -1,4 +1,4 @@
-{ "name": "lagoon-fire-circle", "seconds": 105, "hour": "16:25", "size": "1920x1080",
+{ "name": "lagoon-fire-circle", "seconds": 105, "hour": "17:40", "size": "1280x720",
   "world": { "template": "tools/launch-video/scenes/showcase/ember-lagoon.json" },
   "souls": [
     { "id": "a", "look": { "frame": "fem", "face": "woman-adventurer", "hair": "woman-adventurer", "top": "beach", "bottom": "beach", "shoes": "beach", "hat": "sunhat", "glasses": "shades", "skin": "#8d5a3b" }, "at": [44, 2] },
