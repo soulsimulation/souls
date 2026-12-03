@@ -2378,7 +2378,7 @@ fn approved_projection_updates_boxes_shape_gap_and_ground_placement() {
         ),
         (
             "obstacle",
-            "Ok((Vec3 { x: 0, y: 0, z: 100000 }, [1073741824, 0, 0, 0], 1, 0))",
+            "Ok((Vec3 { x: 0, y: 0, z: 200000 }, [1073741824, 0, 0, 0], 2, 0))",
         ),
         ("joined", "true"),
     ];

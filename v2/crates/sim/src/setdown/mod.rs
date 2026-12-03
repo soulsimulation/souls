@@ -338,29 +338,33 @@ fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>) -> R<Vec<Foot>> {
             continue;
         }
         solid::validate(n.fields()).map_err(err)?;
-        if n.fields().contains_key(&solid::F_HELD_BOX) {
-            let x = xform_to(tree, h, tree.root()).map_err(err)?;
-            if solid::uses_held(n.fields(), x.rot).map_err(err)? {
-                let selected = solid::now(n.fields(), x.pos, x.rot).map_err(err)?;
-                let has_boxes = !selected.is_empty();
-                for b in selected {
-                    out.push(Foot {
-                        lo: [
-                            b.ring.iter().map(|p| p[0]).min().unwrap(),
-                            b.ring.iter().map(|p| p[1]).min().unwrap(),
-                        ],
-                        hi: [
-                            b.ring.iter().map(|p| p[0]).max().unwrap(),
-                            b.ring.iter().map(|p| p[1]).max().unwrap(),
-                        ],
-                        y0: b.y0,
-                        y1: b.y1,
-                        base: b.y0 - x.pos.y,
-                    });
-                }
-                if has_boxes {
-                    continue;
-                }
+        let actual = match xform_to(tree, h, tree.root()) {
+            Ok(x) => Some(x),
+            Err(e) if n.fields().contains_key(&solid::F_HELD_BOX) => return Err(err(e)),
+            Err(_) => None,
+        };
+        if let Some(x) = actual
+            && solid::tilted(x.rot).map_err(err)?
+        {
+            let selected = solid::now(n.fields(), x.pos, x.rot).map_err(err)?;
+            let has_boxes = !selected.is_empty();
+            for b in selected {
+                out.push(Foot {
+                    lo: [
+                        b.ring.iter().map(|p| p[0]).min().unwrap(),
+                        b.ring.iter().map(|p| p[1]).min().unwrap(),
+                    ],
+                    hi: [
+                        b.ring.iter().map(|p| p[0]).max().unwrap(),
+                        b.ring.iter().map(|p| p[1]).max().unwrap(),
+                    ],
+                    y0: b.y0,
+                    y1: b.y1,
+                    base: b.y0 - x.pos.y,
+                });
+            }
+            if has_boxes {
+                continue;
             }
         }
         let bs = boxes(tree, h);
