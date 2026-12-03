@@ -760,6 +760,91 @@ fn a_creator_cannot_change_held_geometry_while_a_crew_supports_the_standing_part
 }
 
 #[test]
+fn a_creator_cannot_change_geometry_of_an_actually_lifted_load() {
+    use replica::edit::{Op, Ref};
+    let mut outcomes = Vec::new();
+    for field in [12, 152] {
+        let mut w = Commands::new(false);
+        w.run(
+            0,
+            Verb::Lift,
+            w.crew,
+            BTreeMap::from([(1, id(3).to_value())]),
+        )
+        .unwrap();
+        w.tick(10_000_000);
+        let part = w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap();
+        assert_eq!(
+            (part.parent(), part.slot()),
+            (Some(w.crew), Some(1)),
+            "the public lift must finish before the edit"
+        );
+        let result = creator_edit(
+            &w,
+            vec![Op::Set {
+                node: Ref::Node(id(3)),
+                field,
+                to: geometry_value(field),
+            }],
+        );
+        outcomes.push((field, result.as_ref().err().map(|r| r.name)));
+    }
+    assert_eq!(
+        outcomes,
+        [(12, Some("edit.in-use")), (152, Some("edit.in-use"))],
+        "actual lifted-load edit outcomes: {outcomes:?}"
+    );
+}
+
+#[test]
+fn creator_placement_into_an_empty_activity_or_body_slot_has_geometry_parity() {
+    use replica::edit::{Op, Ref, Spot};
+    for body_slot in [false, true] {
+        let mut outcomes = Vec::new();
+        for field in [12, 152] {
+            let mut w = Commands::new(false);
+            // The body's two real manipulators exist in the controller; explicitly admit things to its fixture kind.
+            if body_slot {
+                w.rules
+                    .kinds
+                    .get_mut(full("test:walker").as_str())
+                    .unwrap()
+                    .slots
+                    .insert(1, ["thing".into()].into());
+            }
+            let result = creator_edit(
+                &w,
+                vec![Op::Place {
+                    name: 1,
+                    kind: full("test:ramp"),
+                    parent: Ref::Node(if body_slot { id(4) } else { w.crew }),
+                    at: Spot {
+                        slot: Some(1),
+                        position: Vec3::ZERO,
+                        orientation: Quat::IDENTITY,
+                        support: Support::Slot,
+                    },
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::from([(field, geometry_value(field))]),
+                }],
+            );
+            outcomes.push((
+                field,
+                result.as_ref().err().map(|r| (r.name, r.detail.clone())),
+            ));
+        }
+        assert_eq!(
+            outcomes[0].1, outcomes[1].1,
+            "body slot {body_slot}: {outcomes:?}"
+        );
+        eprintln!(
+            "empty {} slot creator Place12/152: {outcomes:?}",
+            if body_slot { "body" } else { "activity" }
+        );
+    }
+}
+
+#[test]
 fn a_creator_cannot_evade_geometry_in_use_by_removing_the_crew_in_the_same_batch() {
     use replica::edit::{Op, Ref};
     for field in [12, 152] {
