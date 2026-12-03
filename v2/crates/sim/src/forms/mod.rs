@@ -546,7 +546,8 @@ fn arrival<G: Geometry, R>(w: &World<'_, G, R>, fr: &FormRun) -> Option<replica:
 /// The seats a form done at `node` reserves in place of its whole thing (#4575), read from the form's entry as bound:
 /// each `sit` or `lie` step's slot, and the standing slot a `reparent` of the actor hands it into, on the thing the
 /// step names (E14) or `node`. A form reserves only those when taking them is all it does to the thing: every step a
-/// walk, a seat taken or left, or a wait, and every effect a link or unlink of the actor's own or a field of the thing
+/// walk, a seat taken or left, a wait, or, once the body is handed into a standing place, a move made where it stands
+/// (no point, no thing: a dancer's turn on its spot, #5873), and every effect a link or unlink of the actor's own or a field of the thing
 /// set to a value (a ride's `under_way`: riders who set it off together all set it so; a balloon's `ride` holds its
 /// rider's place in the basket, never the basket). Any other step or effect (a move or a hand at the thing, a field
 /// moved by an amount, an amount, a take or put, a make or removal, a timer, an unlink of everyone's links) or a long
@@ -559,12 +560,24 @@ fn slots_taken(
     long: bool,
 ) -> Vec<(Id, u64)> {
     use form_runner::Effect as E;
+    // #5873: moves made where the body stands (no point, no thing), once it is handed into a standing place of the
+    // thing, move nothing of the thing: a dancer's turn on its own spot holds that spot, so several dance at once.
+    let placed = steps
+        .iter()
+        .position(|s| matches!(s, Step::Sit { stand: true, .. }));
     let only_seats = !long
-        && steps.iter().all(|s| {
+        && steps.iter().enumerate().all(|(k, s)| {
             matches!(
                 s,
                 Step::WalkTo { .. } | Step::Sit { .. } | Step::Rise | Step::Wait(_)
-            )
+            ) || matches!(
+                s,
+                Step::Move {
+                    at: None,
+                    on: None,
+                    ..
+                }
+            ) && placed.is_some_and(|p| k > p)
         })
         && effects.iter().all(|e| {
             matches!(

@@ -113,7 +113,8 @@ test('#5430: the dance floor: a required DJ at the deck in the thing, dancers wh
     assert.equal(s.step, 'move');
     assert.ok(existsSync(join(REPO_ROOT, 'content/moves', `${s.move}.json`)), `${s.move} is an existing move`);
   }
-  assert.deepEqual(e.forms.play_the_deck.steps, [{ step: 'walk_to', point: { arg: 'place' } }], 'the DJ only walks to the deck');
+  assert.deepEqual(e.forms.play_the_deck.steps, [{ step: 'walk_to', point: 'at_the_deck' }], 'the DJ only walks to the deck, never a spot');
+  assert.equal(e.forms.play_the_deck.takes, undefined, 'no slot argument: a bare act cannot pick a dancer\'s spot');
   assert.equal(new Set(CASES.dance.people.map((p) => p.body)).size, CASES.dance.people.length, 'each Soul in a different body');
 });
 

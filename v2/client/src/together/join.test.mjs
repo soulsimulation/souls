@@ -433,7 +433,7 @@ test('#5673 review: beds, posters and swings near are not offered; activities an
 test('#5430: a role on the thing\'s own named standing places is offered; join takes a free one of its own, never another role\'s', () => {
   const FLOOR = entryAt('together/dance_floor.json'), fk = { [FLOOR.kind]: FLOOR };
   assert.deepEqual(rolesOf(FLOOR).map((r) => [r.role, r.enter, r.exit, r.own, r.seat, r.slots?.length]),
-    [['dj', 'play_the_deck', 'stop_playing', 'place', null, 1], ['dancer', 'join_the_dance', 'leave_the_dance', 'spot', null, 6]]);
+    [['dj', 'play_the_deck', 'stop_playing', null, null, 1], ['dancer', 'join_the_dance', 'leave_the_dance', 'spot', null, 6]]);
   const floor = id(50), dancers = [61, 62, 63, 64, 65, 66].map(id);
   const at = (linked = {}, standing = []) => {
     const rows = rowsOf([[floor, Object.defineProperty({ id: floor, name: 'dance-floor', kind: FLOOR.kind, parent: ground, pos: [0, 0, 4e6] }, 'linked', { value: linked })]]);
@@ -452,7 +452,8 @@ test('#5430: a role on the thing\'s own named standing places is offered; join t
   // Nobody at the deck yet: a plain join takes the first free spot, never the deck (the DJ's place).
   assert.deepEqual(joinPlan(empty, { activity: floor }, ctx(empty)),
     { thing: floor, word: 'dance floor', role: 'dancer', place: 'dancer', form: 'join_the_dance', act: [`join_the_dance:${floor}`, 'spot=spot_1'] });
-  assert.deepEqual(joinPlan(empty, { activity: floor, place: 'dj' }, ctx(empty)).act, [`play_the_deck:${floor}`, 'place=at_the_deck']);
+  // #5873: the DJ's form takes the deck itself, no slot argument, so a bare act never lands on a dancer's spot
+  assert.deepEqual(joinPlan(empty, { activity: floor, place: 'dj' }, ctx(empty)).act, [`play_the_deck:${floor}`]);
   // Ada at the deck (slot 1) and Bo on spot_1 (slot 2): the next dancer takes spot_2; five spots are free.
   const busy = at({ 'eden:dj': [ada], 'eden:dancer': [bo] }, [[ada, 1], [bo, 2]]);
   assert.deepEqual(joinPlan(busy, { activity: floor }, ctx(busy)).act, [`join_the_dance:${floor}`, 'spot=spot_2']);

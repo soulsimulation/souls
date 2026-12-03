@@ -33,17 +33,11 @@
     "play_the_deck": {
       "who": "anyone",
       "starts": "act",
-      "takes": {
-        "place": {
-          "type": "slot",
-          "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }
-        }
-      },
-      "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
-      "steps": [{ "step": "walk_to", "point": { "arg": "place" } }],
+      "needs": [{ "need": "slot_free", "slot": "at_the_deck" }],
+      "steps": [{ "step": "walk_to", "point": "at_the_deck" }],
       "effects": [
         { "change": "link", "link": "dj", "from": "actor", "event": "began_playing" },
-        { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "stood_at_the_deck" }
+        { "change": "reparent", "what": "actor", "into": "at_the_deck", "event": "stood_at_the_deck" }
       ]
     },
     "join_the_dance": {
@@ -58,7 +52,7 @@
       "needs": [{ "need": "slot_free", "slot": { "arg": "spot" } }],
       "steps": [
         { "step": "walk_to", "point": { "arg": "spot" } },
-        { "step": "move", "move": "dance", "for_s": 6 },
+        { "step": "move", "move": "dance", "for_s": 10 },
         { "step": "move", "move": "jump" },
         { "step": "move", "move": "dance", "for_s": 3 },
         { "step": "move", "move": "cheer" }
@@ -118,7 +112,9 @@
         { "kind": "sphere", "at": [-1450, 1050, -1440], "r": 90, "tint": "cone" },
         { "kind": "sphere", "at": [1450, 1050, -1440], "r": 90, "tint": "cone" },
         { "kind": "sphere", "at": [-1450, 1520, -1700], "r": 110, "tint": "light_a" },
-        { "kind": "sphere", "at": [1450, 1520, -1700], "r": 110, "tint": "light_b" }
+        { "kind": "sphere", "at": [1450, 1520, -1700], "r": 110, "tint": "light_b" },
+        { "kind": "cyl", "at": [0, 4100, 0], "r": 10, "h": 900, "segments": 6, "tint": "chain" },
+        { "kind": "sphere", "at": [0, 3400, 0], "r": 280, "segments": 10, "tint": "mirror", "material": "metal", "glow": 250 }
       ],
       "palette": {
         "tile_a": "#c45fb0",
@@ -132,7 +128,9 @@
         "speaker": "#1d1d1f",
         "cone": "#5a5a5e",
         "light_a": "#e5484d",
-        "light_b": "#5fb36a"
+        "light_b": "#5fb36a",
+        "mirror": "#d9dde2",
+        "chain": "#3a3a3c"
       },
       "tags": ["music", "floor", "dance"]
     }

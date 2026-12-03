@@ -7,7 +7,9 @@
 //               and away [x, z], the point each walks to on its own after it leaves; then (optional): the one command
 //               it sends itself once it holds its place, as the client's words; body (optional): the body preset it
 //               wears first (`wear <preset>`, needs `run --bodies <catalogue>`; the default body where it is refused)
-//   holdMs      how long they stay joined; camera {eye, at} for --film; restToleranceM: how near its walk's point a
+//   inTurn      (optional) each join is a turn at its own place: the next Soul joins once the last holds its place, not
+//               when its join's turn ends
+//   holdMs      how long they stay joined after every join has ended; camera {eye, at} for --film; restToleranceM: how near its walk's point a
 //               Soul at rest must read (look rounds metres)
 //
 // To add an activity: its entry, then one case here with the same fields.
@@ -81,8 +83,9 @@ export const game = {
 
 /** #5430, #5873: a dance. One DJ at the deck at the floor's edge, three dancers on free spots on the floor itself,
  *  standing. A dancer's one `join` is its whole turn: the world walks it to its spot and carries out the dancer's
- *  listed steps there (dance, jump, dance, cheer), then it stays on its spot. No seats: the floor's own places are its
- *  roles'. Each Soul wears a different body (Gene, 2 Dec), where the world admits it (#5848). */
+ *  listed steps there (dance, jump, dance, cheer), then it stays on its spot. Each turn holds only its spot, so the next
+ *  Soul joins as soon as the one before holds its place (`inTurn`), and they dance at once. No seats: the floor's own
+ *  places are its roles'. Each Soul wears a different body (Gene, 2 Dec), where the world admits it (#5848). */
 export const dance = {
   name: 'dance',
   title: 'Dance floor',
@@ -96,7 +99,8 @@ export const dance = {
     { name: 'Bay', away: [6, 4], body: 'verdelis' },
     { name: 'Elm', away: [-6, 9], body: 'mycos' },
   ],
-  holdMs: 8_000,
+  inTurn: true,
+  holdMs: 6_000,
   camera: { eye: [6, 4.5, 13], at: [0, 0.8, 4.5] },
   restToleranceM: 0.6,
 };
