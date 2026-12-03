@@ -1004,6 +1004,59 @@ fn first_low_beam_put_preserves_the_scripted_carrier_arrival() {
     assert_eq!(joints_at(&k.w, beam), 2, "the beam joins both held frames");
 }
 
+/// The authored take stations alone need a usable Put approach from the original west-side pile.
+/// This remains a RED witness: the feed's final-cut refusal currently supplies no admitted crew-node advice.
+#[test]
+fn first_low_beam_authored_take_receives_an_admitted_approach() {
+    let mut k = Row::serve("c2-admit", 6);
+    k.walk(
+        &(0..6)
+            .map(|s| (s, Row::at(-5_000, -6_000 + 1_200 * s as i64)))
+            .collect::<Vec<_>>(),
+        "the six to the site",
+    );
+    k.raise("frame_2", -1, (0, 1));
+    k.raise("frame_1", -1, (2, 3));
+    let place = "beam_1_low_l";
+    let entry = json::parse(
+        &std::fs::read_to_string(k.w.dir.parent().unwrap().join("entries/deck_beam.json")).unwrap(),
+    )
+    .unwrap();
+    let json::Value::Int(stand) = entry
+        .get("state")
+        .unwrap()
+        .get("member_stand_mm")
+        .unwrap()
+        .get("default")
+        .unwrap()
+    else {
+        panic!("the authored member stand distance")
+    };
+    let stand = i64::try_from(*stand).unwrap();
+    let (x, z) = (k.plan.x(place), k.plan.z(place));
+    let pile = if place.contains("low") {
+        LOW_PILE
+    } else {
+        HIGH_PILE
+    };
+    k.walk(
+        &[
+            (4, Row::at(x.signum() * pile, z + stand)),
+            (5, Row::at(x.signum() * pile, z - stand)),
+        ],
+        &format!("{place}'s authored take stations"),
+    );
+    let c = k.crew(4, &[5]);
+    let beam = k.nodes[place];
+    k.take(4, c, beam, &format!("{place} taken"));
+    let got = k.put(4, c, place);
+    println!("{place} approach: {got:?}");
+    assert!(
+        got.kind != 1 && got.detail.contains(worldd::assembly::ADMITTED_AT),
+        "the pile Put supplies its admitted approach: {got:?}"
+    );
+}
+
 /// E302: six Souls build the two-bay row by intents (above); then every check reads the world and its log.
 #[test]
 fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
