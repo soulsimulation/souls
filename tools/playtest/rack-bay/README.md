@@ -99,3 +99,30 @@ node tools/playtest/rack-bay/public-world-smoke.mjs .local/observer-smoke \
   .local/artifacts/bin .local/artifacts/pkg \
   .local/5737-plan-check/target/debug/plan-check
 ```
+
+`first-build.mjs --case focused_frame --crew 2 --artifact-pin <local manifest>`
+prepares one frame with the existing ordinary page launcher and native history.
+It also requires the existing `--dir`, `--bin`, `--pkg` and `--observer` inputs.
+This focused case is separate from the full-build acceptance. Recording still
+requires a coordinated quiet window; omit `--record` for an integration check.
+
+The local pin uses `format: rack-focused-artifacts/1`, `engineHead` and
+`rendererHead` commit hashes, and `checkout` naming the prepared renderer
+checkout. `engine` maps the six prebuilt executable basenames (including
+`register-world`) to SHA256; `replica` maps `replica.js` and `replica_bg.wasm` to
+SHA256. `renderer` maps every file in `apps/web/dist`, `v2/web/dist`,
+`mars/viewer/dist/client` and `content/kinds` to SHA256. `frame` contains `file`
+(an ignored local copy of the exact owner entry), `sha256`, and `sourceHead`
+matching `engineHead`. Source identities must come from the artifact owners;
+a checksum alone does not establish how a binary was built.
+
+The focused frame preserves every owner-entry field and changes only its kind
+name. An older two-holder revision is refused. The one-place plan and frame are
+added before ordinary seeding, so the actual public boot hashes their bytes.
+The output retains the supplied pin, derived entry hashes, exact public capture,
+world boot and native history. An absent catalogue remains the engine's explicit
+boot contract; no replacement catalogue or history header is invented. Two
+builders join once; the setup proposer stays separate. The tool observes ten
+seconds after seating and requires a public one-holder state and history header.
+These checks do not replace the native physical observer or the page/contact
+review of the eventual uncut recording.

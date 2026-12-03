@@ -1,6 +1,6 @@
 // Local joined-build runtime. Setup may create and propose; measured builders
 // send one activity:join each. Everything afterward is observation.
-import {existsSync, readFileSync, writeFileSync, appendFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {REPO_ROOT} from '../../lib/paths.mjs';
@@ -9,6 +9,8 @@ import {runJoinedBuild, filledPlaces} from './build-case.mjs';
 import {prebuiltArtifacts} from './build-artifacts.mjs';
 import {observePublicStream} from './public-capture.mjs';
 import {observerExecutable, startPublicObserver, invariantFields} from './physical-observer.mjs';
+import {focusedFrame} from './focused-frame.mjs';
+import {focusedPin, sha256} from './focused-pin.mjs';
 import {setupParts} from './build-setup.mjs';
 import {makePlan, PRESETS} from './make-plan.mjs';
 import {TEMPLATE, FACTS, ROW, CAMERAS} from './first-build.mjs';
@@ -47,7 +49,7 @@ export async function main(argv = process.argv.slice(2)) {
   const preset = opt('case', 'single_bay'), count = Number(opt('crew', '4'));
   const seconds = Number(opt('seconds', '900'));
   if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('invalid joined-build deadline');
-  if (!['single_bay', 'two_bays', 'one_wall'].includes(preset) || !Number.isInteger(count) || count < 1) throw new Error('invalid joined-build case');
+  if (!['single_bay', 'two_bays', 'one_wall', 'focused_frame'].includes(preset) || !Number.isInteger(count) || count < 1) throw new Error('invalid joined-build case');
   const artifacts = prebuiltArtifacts(REPO_ROOT, {bin: opt('bin'), pkg: opt('pkg')});
   const {pkg} = artifacts;
   const executable = observerExecutable(REPO_ROOT, opt('observer'));
@@ -55,7 +57,18 @@ export async function main(argv = process.argv.slice(2)) {
   if (existsSync(output)) throw new Error('joined-build output already exists');
   const {dir, env} = localRuntime(REPO_ROOT, output);
   Object.assign(process.env, env);
-  const plan = makePlan(PRESETS[preset]), slots = Object.keys(plan.slots), kinds = libraryKinds();
+  const pin = preset === 'focused_frame' ? focusedPin(REPO_ROOT, opt('artifact-pin'), artifacts) : null;
+  const focus = pin ? focusedFrame({frame: pin.frame, bay: JSON.parse(readFileSync(join(pin.checkout, 'content/kinds/construction/deck_bay.json')))}) : null;
+  if (focus && count !== focus.crew) throw Error('focused frame requires two join-only builders');
+  const plan = focus?.plan ?? makePlan(PRESETS[preset]), slots = Object.keys(plan.slots), kinds = libraryKinds();
+  if (focus) {
+    const entries = join(dir, 'world/world/seed/entries'); mkdirSync(entries, {recursive: true});
+    for (const [name, entry] of [['focused-frame', focus.frame], ['focused-plan', focus.plan]])
+      writeFileSync(join(entries, name + '.json'), JSON.stringify(entry));
+    kinds.set(focus.frame.kind, focus.frame); kinds.set(plan.kind, plan);
+    writeFileSync(join(dir, 'artifact-pin.json'), pin.manifest);
+    writeFileSync(join(dir, 'derived-entries.json'), JSON.stringify({frame: sha256(JSON.stringify(focus.frame)), plan: sha256(JSON.stringify(plan))}));
+  }
   const slotMm = (kind, n) => Object.values(kinds.get(kind)?.slots ?? {})[n - 1]?.at_mm ?? null;
   const seats = [], setupActors = ['setup-proposer'];
   let run, viewer, god, browser, context, capture, observer;
@@ -64,7 +77,7 @@ export async function main(argv = process.argv.slice(2)) {
   try {
     const {StreamPlayer} = await import(pathToFileURL(join(pkg, 'replica.js')).href);
     capture = observePublicStream(StreamPlayer);
-    run = await startOldPage({template: TEMPLATE, facts: FACTS, dir: join(dir, 'world'), history: false, ...artifacts});
+    run = await startOldPage({template: TEMPLATE, facts: FACTS, dir: join(dir, 'world'), history: !!focus, ...artifacts, ...(pin ? {checkout: pin.checkout, marsWeb: join(pin.checkout, 'mars/viewer/dist/client')} : {})});
     viewer = await streamViewer({world: run.world, pkg});
     const born = async label => {
       const seat = await pairSeat({world: run.world, dir: join(dir, 'seats'), label, owner: `owner-${label}`, pkg});
@@ -101,7 +114,7 @@ export async function main(argv = process.argv.slice(2)) {
     };
     const planId = await place({op: 'place', kind: plan.kind, in: ground, at: [ROW[0], 0, ROW[1]], title: 'joined build'});
     const expected = new Map();
-    for (const part of setupParts(preset, ground)) expected.set(part.place, await place(part.op));
+    for (const part of focus ? [{place: 'upright_a', op: {...focus.part, in: ground}}] : setupParts(preset, ground)) expected.set(part.place, await place(part.op));
     await god.quit(); god = null;
     await proposer.act({op: 'act', verb: 'activity:propose', target: clientKey(planId), params: {1: await carryKind(viewer, pkg)}});
     let activity;
@@ -136,6 +149,17 @@ export async function main(argv = process.argv.slice(2)) {
         ...invariantFields(physical)};
       },
     });
+    if (focus && result.pass) {
+      // A real held interval stays on the same public stream; no further Soul commands.
+      await sleep(10_000);
+      const events = capture.drain();
+      for (const event of events) appendFileSync(join(dir, 'public-capture.jsonl'), JSON.stringify(event) + '\n');
+      invariants.push(await observer.observe(events));
+      const held = holdersOf(viewer.nodes, slotMm).find(h => h.part === expected.get('upright_a') && h.how === 'standing');
+      if (!held || held.counted !== 1) throw Error('focused frame has no public one-holder result');
+      if (!existsSync(join(run.world.dir, 'world/history/header'))) throw Error('focused native history header unavailable');
+      pin.check();
+    }
     const physicalProved = invariants.length > 0 && invariants.every(sample => sample.proved);
     const report = {...result, pass: result.pass && physicalProved, completion: result.pass, case: preset, samples, invariants,
       unproved: invariants.filter(sample => !sample.proved).map(sample => sample.unproved),
