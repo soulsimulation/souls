@@ -67,17 +67,18 @@ export function compact(v) {
   return v === null || (typeof v === 'number' && !Number.isFinite(v)) ? undefined : v;
 }
 
-/** recordingMeta(clip, fields) → the description. fields: {tool (required), world: {id, template}, place: {id, x, z},
+/** recordingMeta(clip, fields) → the description. fields: {tool (required), recording: {id} (a staged recording a clip
+ *  was filmed or re-shot from), world: {id, template}, place: {id, x, z},
  *  worldTime: {from, to, unit}, wallTime: {from, to}, kind: 'live'|'staged', camera: {mode, …settings}, change, author}.
  *  `change` and `author` fall back to RECORDING_CHANGE and RECORDING_AUTHOR when set. */
 export function recordingMeta(clip, fields, { probe = probeClip, commit = commitOf, env = process.env } = {}) {
-  const { tool, world, place, worldTime, wallTime, kind, camera, change = env.RECORDING_CHANGE, author = env.RECORDING_AUTHOR } = fields ?? {};
+  const { tool, recording, world, place, worldTime, wallTime, kind, camera, change = env.RECORDING_CHANGE, author = env.RECORDING_AUTHOR } = fields ?? {};
   if (!tool) throw Error('recording meta: a producer tool is required');
   if (kind != null && !KINDS.includes(kind)) throw Error(`recording meta: kind is ${KINDS.join(' or ')}, not ${kind}`);
   const pr = change == null || change === '' ? undefined : Number(String(change).replace(/^#/, ''));
   if (pr !== undefined && !(Number.isInteger(pr) && pr > 0)) throw Error('recording meta: change is a pull request number');
   return compact({
-    schema: SCHEMA, producer: { tool, commit: commit() },
+    schema: SCHEMA, producer: { tool, commit: commit() }, recording,
     world, place, worldTime, wallTime: wallTime && { from: utc(wallTime.from), to: utc(wallTime.to) },
     kind, camera, ...probe(clip), change: pr, author: author || undefined,
   });
@@ -90,6 +91,34 @@ export function writeRecordingMeta(clip, fields, opts = {}) {
   if (findings.length) throw Error(`recording meta refused: ${findings.join(', ')}`);
   writeFileSync(metaPath(clip), JSON.stringify(meta, null, 1) + '\n');
   return metaPath(clip);
+}
+
+/** A take tick in µs of world time (apps/web/src/v2-engine/takes.ts TICK_US: 0.05 s). */
+export const TICK_US = 50_000;
+
+/** placeTimeLink(meta) → the link that opens the clip's world where and when it was filmed (#5781), or null without a
+ *  world id: `<origin>/w/<world>?at=<x>,<z>#t=<world time, µs>`, `?place=<id>` when the place has no point, and no `#t=`
+ *  unless the world time is in ticks (docs/testing/recording-metadata.md#a-link-to-the-moment). */
+export function placeTimeLink(meta, origin = 'https://soul.game') {
+  const id = meta?.world?.id;
+  if (typeof id !== 'string' || !id) return null;
+  const u = new URL(`/w/${encodeURIComponent(id)}`, origin), p = meta.place, t = meta.worldTime;
+  const r = (v) => String(Math.round(v * 100) / 100);
+  if (Number.isFinite(p?.x) && Number.isFinite(p?.z)) u.search = `at=${r(p.x)},${r(p.z)}`;
+  else if (typeof p?.id === 'string' && p.id) u.searchParams.set('place', p.id);
+  if (t?.unit === 'tick' && Number.isSafeInteger(t.from) && t.from >= 0) u.hash = `t=${t.from * TICK_US}`;
+  return u.href;
+}
+
+/** readPlaceTimeLink(href) → the {world, place, worldTime} a link names (placeTimeLink's inverse); fields it lacks are left out. */
+export function readPlaceTimeLink(href) {
+  const u = new URL(href), id = /^\/w\/([^/]+)/.exec(u.pathname)?.[1], at = u.searchParams.get('at')?.split(',').map(Number);
+  const t = new URLSearchParams(u.hash.replace(/^#/, '')).get('t');
+  return compact({
+    world: id ? { id: decodeURIComponent(id) } : undefined,
+    place: at?.length === 2 && at.every(Number.isFinite) ? { x: at[0], z: at[1] } : u.searchParams.get('place') ? { id: u.searchParams.get('place') } : undefined,
+    worldTime: t && /^\d+$/.test(t) ? { from: Math.floor(Number(t) / TICK_US), unit: 'tick' } : undefined,
+  }) ?? {};
 }
 
 /** For a tool's capture path: writes the sidecar, or says why not on stderr and goes on (a clip is never lost to its

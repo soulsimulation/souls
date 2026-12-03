@@ -6491,7 +6491,7 @@ impl Engine {
             self.carries.get(a).is_some_and(|c| !c.lowering()) && self.member(*a, body)
         });
         if walk && let Some(a) = crew.or_else(|| self.front_of(body)) {
-            let turn = self.turn_of(a, goal, heading);
+            let turn = self.turn_of(a, body, goal, heading);
             let from = self.off(&*c, a, Some(body)).map_or(0, |o| o.over);
             self.led.insert(
                 a,
@@ -6718,13 +6718,16 @@ impl Engine {
 
     /// Where carry `a`'s front walk to `goal` turns its crew (moving-group rule 3): the goal on its ground's plan and
     /// the carry's heading there, `heading` when the walk names one (not zero), else the heading of a pose of the
-    /// carry's way (0.135 R2) whose front is within [`WAY_POSE_NEAR`] of the goal: of several, the one turned least from
-    /// the carry's heading now (the next pose of a way differs by one move). A named heading more than a quarter turn
-    /// from the carry's now is a quarter turn, on its side: a crew turns at most that much in one walk. None for a walk to another node, or one
-    /// that names no heading and goes to no pose of a way: the crew moves without turning.
+    /// carry's way (0.135 R2) whose leader's own end (`lead`'s: the front's point for the front, the back's for the
+    /// back, #5791) is within [`WAY_POSE_NEAR`] of the goal: of several, the one turned least from the carry's heading
+    /// now (the next pose of a way differs by one move). A named heading more than a quarter turn from the carry's now
+    /// is a quarter turn, on its side: a crew turns at most that much in one walk. None for a walk to another node, or
+    /// one that names no heading and goes to no pose of a way (a side's walk goes to none): the crew moves without
+    /// turning.
     fn turn_of(
         &self,
         a: Id,
+        lead: Id,
         goal: Option<(Id, Vec3)>,
         heading: Option<[i64; 2]>,
     ) -> Option<([i64; 2], [i64; 2])> {
@@ -6753,13 +6756,24 @@ impl Engine {
             }
             return Some((at, h));
         }
+        // #5791: a back's walk to its own point of a pose is matched there, never by another pose's front point.
+        let back = match self
+            .activities
+            .members(a)
+            .and_then(|m| m.iter().position(|m| m.body == lead))
+        {
+            Some(0) => false,
+            Some(1) => true,
+            _ => return None,
+        };
         let unit = |v: [i128; 2]| (v[0] * v[0] + v[1] * v[1]).isqrt().max(1);
         carry
             .way
             .iter()
             .filter(|(f, b)| {
+                let end = if back { b } else { f };
                 f != b
-                    && (i128::from(f[0] - at[0]).pow(2) + i128::from(f[1] - at[1]).pow(2))
+                    && (i128::from(end[0] - at[0]).pow(2) + i128::from(end[1] - at[1]).pow(2))
                         <= i128::from(WAY_POSE_NEAR).pow(2)
             })
             .map(|(f, b)| [f[0] - b[0], f[1] - b[1]])

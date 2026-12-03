@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-03 #5789: a new revision of the Engine v2 entry eden:conference_question (content/kinds/conference/conference_question.json). Its reference is the hash of its bytes, so the old revision keeps its bytes. post_question, mark_answered and withdraw_question no longer walk to the stand or press it: a Soul does them from where it is, so a seated listener keeps its seat and its place in the lecture. Any Soul with the stand's id can post, with no presence check (#5789's limits). post_question needs no asker link of the actor's own (question_yours), then no asker linked at all (question_pending). The stand is busy only while an asker is linked, so a question whose asker's body is gone is replaced by the next post. New texts question_yours and question_pending, and howto_question says the seat is kept. The card, the state, the links and the looks are unchanged, and so is the library def core-conference_question@1 that Eden 2026's template places. No findings: no budgets, samples or gap checks were relaxed.",
+  "findings": []
+}

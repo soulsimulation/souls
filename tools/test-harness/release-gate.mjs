@@ -31,14 +31,16 @@ const sha256 = value => createHash('sha256').update(value).digest('hex');
 const key = (step, id) => `${step}\u0000${id}`;
 const unquote = s => s?.replace(/^['"]|['"]$/g, '').replace(/''/g, "'");
 const sourceFile = s => unquote(s)?.replace(/^file:\/\//, '').replace(/^.*\/work\/(?:head|base)\//, '').replace(/:\d+(?::\d+)?$/, '');
+const tapLines = raw => raw.replace(/\u001b\[[0-9;]*m/g, '').split(/\r?\n/);
 
 /** Parse Node's raw TAP, retaining every assertion rather than failed-file names.
  * An enclosing suite's subtestsFailed result is coverage, never a blanket waiver.
  * Missing final plans/counters, loader failures and cancellations fail closed.
+ * spans maps each test id to its [first, last] line in tapLines(raw), for newFailureOutput only.
  */
 export function parseTap(raw, label = 'TAP') {
-  const lines = raw.replace(/\u001b\[[0-9;]*m/g, '').split(/\r?\n/);
-  const documents = [], errors = [], tests = [], packageExits = {};
+  const lines = tapLines(raw);
+  const documents = [], errors = [], tests = [], packageExits = {}, spans = new Map();
   let doc, stack = [], diagnostic, packageName = '';
   const finish = () => {
     if (!doc) return;
@@ -55,7 +57,7 @@ export function parseTap(raw, label = 'TAP') {
     documents.push(doc);
     doc = undefined; stack = []; diagnostic = undefined;
   };
-  for (const line of lines) {
+  for (const [at, line] of lines.entries()) {
     const pkgExit = /^## ([\w-]+) exit=(\d+)$/.exec(line);
     if (pkgExit) { packageExits[pkgExit[1]] = Number(pkgExit[2]); continue; }
     const pkg = /^## ([\w-]+)$/.exec(line);
@@ -66,7 +68,7 @@ export function parseTap(raw, label = 'TAP') {
     if (/^\s*Bail out!/.test(line)) errors.push(`${label}: TAP bailout`);
     if (!doc) continue;
     if (diagnostic) {
-      if (/^\s*\.\.\.\s*$/.test(line)) { diagnostic = undefined; continue; }
+      if (/^\s*\.\.\.\s*$/.test(line)) { diagnostic.end = at; diagnostic = undefined; continue; }
       const field = /^(\s*)(type|location|failureType|exitCode|code):\s*(.*)$/.exec(line);
       if (field && field[1].length === diagnostic.indent + 2) diagnostic[field[2]] = unquote(field[3]);
       continue;
@@ -76,7 +78,7 @@ export function parseTap(raw, label = 'TAP') {
       const indent = sub[1].length;
       while (stack.length && stack.at(-1).indent >= indent) stack.pop();
       const parent = stack.at(-1);
-      const n = { indent, name: sub[2], ancestors: parent ? [...parent.ancestors, parent.name] : [], children: [] };
+      const n = { indent, name: sub[2], ancestors: parent ? [...parent.ancestors, parent.name] : [], children: [], start: at };
       if (parent) parent.children.push(n);
       doc.nodes.push(n); stack.push(n); continue;
     }
@@ -87,6 +89,7 @@ export function parseTap(raw, label = 'TAP') {
       if (!n || n.name !== result[3]) { errors.push(`${label}: unmatched TAP assertion ${result[3]}`); continue; }
       n.status = result[4]?.toLowerCase() || (result[2] === 'ok' ? 'pass' : 'fail');
       n.directive = result[5] || '';
+      n.end = at;
       diagnostic = n;
       continue;
     }
@@ -113,12 +116,13 @@ export function parseTap(raw, label = 'TAP') {
     if (n.failureType === 'cancelledByParent' || n.failureType === 'testTimeoutFailure') errors.push(`${label}: cancelled/timed-out test ${id}`);
     if (n.status === 'fail' && ['ERR_MODULE_NOT_FOUND', 'MODULE_NOT_FOUND', 'EADDRINUSE', 'ENOSPC', 'ENOMEM', 'EMFILE', 'ENFILE', 'ECONNREFUSED', 'ERR_WORKER_OUT_OF_MEMORY'].includes(n.code)) errors.push(`${label}: infrastructure error ${n.code}: ${id}`);
     tests.push({ id, status: n.status, aggregate, loader, source: sourceFile(loader ? n.name : n.location), directive: n.directive });
+    spans.set(id, [n.start, n.end ?? n.start]);
   }
   const counts = { tests: 0, suites: 0, pass: 0, fail: 0, cancelled: 0, skipped: 0, todo: 0, topLevel: 0 };
   for (const d of documents) {
     for (const k of Object.keys(counts)) counts[k] += k === 'topLevel' ? d.plan || 0 : d.counts[k] || 0;
   }
-  return { tests, errors, counts, documents: documents.length, packages: documents.map(d => d.prefix), packageExits };
+  return { tests, errors, counts, documents: documents.length, packages: documents.map(d => d.prefix), packageExits, spans };
 }
 
 export function validateQuarantine(manifest) {
@@ -431,6 +435,40 @@ export function compareRuns(baseline, candidate, manifest, candidateSourceFiles 
   if (removed.length) blockers.push(`${removed.length} baseline assertions removed`);
   if (unexpectedSkips.length) blockers.push(`${unexpectedSkips.length} unexpected test skip(s)/TODO(s)`);
   return { status: blockers.length ? 'blocked' : quarantined.length ? 'quarantined' : 'pass', blockers, fixed, quarantined, newFailures, removed, renamed, retired, unexpectedSkips, added, ...(options.driverTestsChanged && { driverTestsRemoved }) };
+}
+
+const MODAL_URL = /https?:\/\/\S*modal\.(?:com|run)\S*/g, BLOCK_LINES = 400;
+/** The output of each new failure (#5817), written beside the receipt as new-failures.txt so a blocked gate says why a
+ * test failed: its TAP block from the candidate's step log, or, for a step without TAP (V6 scenarios) or an id not
+ * found there, the log lines around its name. Modal URLs are removed as the workflow's driver tails are. It decides
+ * nothing: the receipt and its rules are unchanged. */
+export function newFailureOutput(receipt, read = path => readFileSync(path, 'utf8')) {
+  const logs = new Map(), parts = [];
+  for (const f of receipt.newFailures || []) {
+    let body;
+    try {
+      const path = receipt.runs?.candidate?.steps?.[f.step]?.log;
+      if (!path) throw Error('no step log');
+      if (!logs.has(f.step)) {
+        const raw = read(path), spans = TAP_STEPS.has(f.step) ? parseTap(raw, f.step).spans : new Map();
+        // readRun renames aliased packages in V3-packages ids; look them up the same way
+        const id = t => { const [p, ...rest] = t.split(' > '); return f.step === 'V3-packages' && rest.length && PACKAGE_ALIASES[p] ? [PACKAGE_ALIASES[p], ...rest].join(' > ') : t; };
+        logs.set(f.step, { lines: tapLines(raw), spans: new Map([...spans].map(([k, v]) => [id(k), v])) });
+      }
+      const { lines, spans } = logs.get(f.step), span = spans.get(f.id);
+      let picked, how;
+      if (span) { picked = lines.slice(span[0], span[1] + 1); how = 'TAP block'; }
+      else {
+        const at = lines.findIndex(line => line.includes(f.id.split(' > ').at(-1)));
+        picked = at < 0 ? lines.slice(-60) : lines.slice(Math.max(0, at - 20), at + 40);
+        how = at < 0 ? 'name not in the step log; its last 60 lines' : 'step log lines around its name';
+      }
+      if (picked.length > BLOCK_LINES) picked = [...picked.slice(0, BLOCK_LINES / 2), `... ${picked.length - BLOCK_LINES} lines cut ...`, ...picked.slice(-BLOCK_LINES / 2)];
+      body = `(${how})\n${picked.join('\n')}`;
+    } catch (e) { body = `(no output: ${e.message})`; }
+    parts.push(`=== ${f.step} | ${f.id}${f.source ? ` | ${f.source}` : ''}\n${body}`);
+  }
+  return parts.join('\n\n').replace(MODAL_URL, '<modal-url>') + '\n';
 }
 
 const MAX_BUFFER = 64 * 1024 * 1024;
@@ -1066,6 +1104,10 @@ export async function main(args = process.argv.slice(2), deps = {}) {
     if (suiteReuse) receipt.baseline = { ...receipt.baseline, harnessRef: baseline.metadata?.harnessRef, harnessTree: baseline.metadata?.harnessTree, suiteTree: baseline.suiteTree, driverTestsChanged };
     receipt = { ...receipt, ...compareRuns(bundleCarry ? bundleCarry.comparisonRun : baseline, candidate, manifest, candidateSourceFiles, { driverTestsChanged, renames }), drivers,
       runs: { baseline, candidate } };
+    if (receipt.newFailures.length) {
+      try { writeFileSync(join(out, 'new-failures.txt'), newFailureOutput(receipt)); }
+      catch (e) { log(`new-failures.txt not written: ${e.message}`); }
+    }
     // Cache what this gate proved: a fresh baseline run that validated, and the candidate of a passing gate
     // (the next gate's baseline once it becomes main).
     if (useCache) {

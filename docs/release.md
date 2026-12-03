@@ -361,6 +361,7 @@ release being shipped, the ship job first compiles the shipped fragments into a 
 (`tools/changelog/compile.mjs --out`) and the build renders that copy (`SIM_CHANGELOG_FILE`); the tree stays exactly
 HEAD. Publish then writes the same section, with the same date from preflight, into the committed `CHANGELOG.md`. A
 laptop `ship-dual-stage.sh` run renders the committed `CHANGELOG.md` unless you set `SIM_CHANGELOG_FILE` the same way.
+Beside it, the release owner writes the release proof manifest (`compile.mjs --proof-manifest release-proofs.json --range v<previous>..<sha> --version <v>`: each merged PR with a proof clip, its clip and meta links, tier and author) and attaches it to the GitHub Release (`gh release upload v<v> release-proofs.json`); it never changes the changelog.
 
 Configuration lives in GitHub, never in the repository; preflight names whatever is missing:
 

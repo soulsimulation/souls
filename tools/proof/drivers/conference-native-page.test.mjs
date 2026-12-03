@@ -43,19 +43,19 @@ test('public WASM snapshot consumer preserves scoped identity and rejects malfor
 });
 
 test('canonical native lecture binding selects physical geometry despite a same-name landmark', async () => {
-  const binding = await conferenceNativeLectureBinding({ checkout: resolve(new URL('../../../', import.meta.url).pathname), nativeLecture: 'fictional-native-lecture.17', node: { id: 'fictional-native-lecture.17', kind: 'eden:hall_lecture' }, name: 'presentation-lectern' });
+  const binding = await conferenceNativeLectureBinding({ checkout: resolve(new URL('../../../', import.meta.url).pathname), nativeLecture: 'fictional-native-lecture.17', node: { id: 'fictional-native-lecture.17', kind: 'eden:screen_lecture' }, name: 'presentation-lectern' });
   const { entityId } = await import('../../../apps/web/src/v2-engine/creator-kinds.ts');
   assert.equal(binding.entity, entityId(binding.nativeLecture));
   assert.match(binding.mappingSha256, /^[a-f0-9]{64}$/);
   const f = rigidFixture(), physical = { id: binding.entity, name: 'presentation-lectern', def: 'physical' };
   f.layer.drawn = new Map([[binding.entity, { obj: f.root }]]);
   f.layer.model = { entities: new Map([['landmark', { id: 'landmark', name: 'presentation-lectern', def: 'place' }], [binding.entity, physical]]),
-    resolvedDef: def => ({ name: def === 'physical' ? 'core-hall_lecture' : 'core-place' }) };
+    resolvedDef: def => ({ name: def === 'physical' ? 'core-screen_lecture' : 'core-place' }) };
   const result = conferenceLecternIdentity(f, binding, drawnLoad);
   assert.equal(result.ok, true); assert.equal(result.witness.candidateCount, 2);
   assert.equal(result.witness.matched.id, binding.entity); assert.equal(result.witness.matched.parts, 1);
   assert.equal(result.witness.nativeLecture, binding.nativeLecture);
-  const another = await conferenceNativeLectureBinding({ checkout: resolve(new URL('../../../', import.meta.url).pathname), nativeLecture: 'fictional-other-lecture.18', node: { id: 'fictional-other-lecture.18', kind: 'eden:hall_lecture' }, name: 'presentation-lectern' });
+  const another = await conferenceNativeLectureBinding({ checkout: resolve(new URL('../../../', import.meta.url).pathname), nativeLecture: 'fictional-other-lecture.18', node: { id: 'fictional-other-lecture.18', kind: 'eden:screen_lecture' }, name: 'presentation-lectern' });
   const missing = conferenceLecternIdentity(f, another, drawnLoad);
   assert.equal(missing.ok, false); assert.match(missing.error, /missing or ambiguous/);
   assert.equal(missing.witness.candidateCount, 2, 'failed association retains diagnostic candidates without choosing one');
@@ -76,8 +76,8 @@ test('real streamSnapshot and WorldModel preserve an imported lecture origin wit
   const { WorldModel } = await import('../../../packages/world-compiler/src/index.ts');
   const checkout = resolve(new URL('../../../', import.meta.url).pathname), Q = 2 ** 30;
   const node = (id, kind, parent, extra = {}) => ({ id, kind, parent, slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], at: null, ...extra });
-  const lecture = node('fictional-native.2', 'eden:hall_lecture@1', 'ground', { origin: 'e_lecture1', def: 'core-hall_lecture@1' });
-  const defined = JSON.parse(readFileSync(new URL('../../../worlds/templates/conference-rehearsal.json', import.meta.url))).batches.flatMap(b => b.ops).find(op => op.op === 'define' && op.def.name === 'core-hall_lecture');
+  const lecture = node('fictional-native.2', 'eden:screen_lecture@1', 'ground', { origin: 'e_lecture1', def: 'core-screen_lecture@1' });
+  const defined = JSON.parse(readFileSync(new URL('../../../worlds/templates/conference-rehearsal.json', import.meta.url))).batches.flatMap(b => b.ops).find(op => op.op === 'define' && op.def.name === 'core-screen_lecture');
   const stored = new WorldModel({ constants: { ground: 'land' }, seed: 'fixture' }).defineDef(defined.def, 'fixture', 0);
   const snapshot = streamSnapshot([node('world', 'souls:world', null), node('ground', 'eden:ground', 'world', { origin: 'ground', defBodies: [[stored.ref, JSON.stringify(stored)]] }), lecture,
     node('fictional-native.6', 'eden:place', 'ground', { origin: 'e_lecture1.landmark' })], 'fictional-world');
@@ -123,6 +123,9 @@ test('actual production chamfered, merged lectern shells preserve gaps and bevel
   const args=template.batches.flatMap(b=>b.ops).find(o=>o.op==='define'&&o.def.name==='core-hall_lecture').def.make.args;
   const scene=new THREE.Scene(),root=buildKit(args,{materials:new MaterialLib(),tint:(_key,fallback)=>fallback});scene.add(root);scene.updateMatrixWorld(true);
   const layer={drawn:new Map([['lectern',{obj:root}]]),instancer:{pools:new Map()}},tools=clearanceTools(),load=tools.lectern(layer,scene,'lectern');
+  // #5766: the shipped lectern (core-hall_lecture, retained in the template); the screen lecture's dais, shaft and top are
+  // the same three boxes (with its screen's five, feet, posts and panel, its mesh has eight pieces); the corners below are
+  // the shipped lectern's
   assert.equal(load.parts.length,4,'the real merged mesh has four disconnected closed authored pieces');
   assert.equal(tools.clearance([vertex([.4,.4,0])],load).insideVertices,0,'empty gap inside total bounds stays empty');
   assert.equal(tools.clearance([vertex([0,.64,.1])],load).insideVertices,1,'actual shaft interior is detected');

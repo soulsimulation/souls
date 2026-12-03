@@ -362,30 +362,49 @@ const roleNext = (role) => `you are the ${role}: hold \`wait\` as long as you st
 /** The refusals that mean the seat planned was taken while this Soul walked to it: planned once more without it. */
 const SEAT_TAKEN = /^(slot[_.-](taken|occupied)|place-taken)$/;
 
+/** The world's refusal of a sit whose way another body stands in (`slots::way_taken`, P4e: a Soul idle by the bench):
+ *  the seat is free but cannot be reached now, so the join passes it over for the next free seat, nearest first, while
+ *  one is left (#5795). */
+const WAY_TAKEN = 'place-way-taken';
+
 /** How often a form refused `thing-reserved` (another Soul's act on the same thing is running: three listeners who
  *  leave at once) is sent again, and how long after, ms. */
 export const RESERVED_TRIES = 5, RESERVED_WAIT_MS = 1000;
 
 /**
  * `join` at a thing with roles, waited for to its end: the plan, then its one form. A seat another took while this
- * Soul walked is planned once more without it (at most twice); a form refused `thing-reserved` is sent again a moment
- * later. `leave <thing>`: its one exit form. Every other refusal is the answer, with a note that the thing is as it was.
+ * Soul walked is planned once more without it (at most twice); a seat whose way another body stands in is passed over
+ * for the next free one while one is left (`passed_over` names each); a form refused `thing-reserved` is sent again a
+ * moment later. `leave <thing>`: its one exit form. Every other refusal is the answer, with a note that the thing is
+ * as it was.
  */
 export async function roleSteps(ask, req, end, plan = null, { sleep = (t) => new Promise((ok) => setTimeout(ok, t)) } = {}) {
   const asked = { op: 'join', step: 'plan', activity: req.activity, ...(req.place !== undefined ? { place: req.place } : {}), ...(req.leave ? { leave: true } : {}) };
   plan ??= await ask(asked);
-  const skip = [];
-  for (let tries = 0; ; tries++) {
+  const skip = [], passed = [];
+  for (let races = 0; ;) {
     if (plan?.ok !== true) return plan;
     let done = await end({ op: 'act', acts: plan.act });
     for (let k = 1; k < RESERVED_TRIES && done?.code === 'thing-reserved'; k++) { await sleep(RESERVED_WAIT_MS); done = await end({ op: 'act', acts: plan.act }); }
-    const as = `the ${plan.word} (${plan.thing})`;
+    const as = `the ${plan.word} (${plan.thing})`, also = passed.length ? { passed_over: passed } : {};
     if (done?.ok === true) {
       return req.leave ? { ok: true, left: plan.thing, role: plan.role, next: 'you are free: `look`' }
-        : { ok: true, joined: plan.thing, word: plan.word, role: plan.role, ...(plan.seat ? { seat: plan.seat } : {}), next: roleNext(plan.role), to_go: `leave ${plan.thing}` };
+        : { ok: true, joined: plan.thing, word: plan.word, role: plan.role, ...(plan.seat ? { seat: plan.seat } : {}), ...also, next: roleNext(plan.role), to_go: `leave ${plan.thing}` };
     }
-    if (!req.leave && plan.seat && tries < 2 && SEAT_TAKEN.test(String(done?.code ?? ''))) { skip.push(plan.seat); plan = await ask({ ...asked, skip: [...skip] }); continue; }
-    return { ...done, ok: false, ...(req.leave ? { left: false } : { joined: false }), note: `${req.leave ? 'not left' : 'not joined'}: ${as} is as it was` };
+    const code = String(done?.code ?? ''), raced = SEAT_TAKEN.test(code) && races < 2;
+    if (!req.leave && plan.seat && (raced || code === WAY_TAKEN)) {
+      if (raced) races++;
+      else passed.push({ seat: plan.seat, code, detail: done.detail });
+      skip.push(plan.seat);
+      const next = await ask({ ...asked, skip: [...skip] });
+      // every free seat left has its way taken: the world's last refusal, and the one next step
+      if (next?.ok !== true && code === WAY_TAKEN && next?.code !== 'seats-full') {
+        return { ...done, ok: false, joined: false, passed_over: passed, note: `not joined: ${as} is as it was; the way to each free seat is taken (${passed.length} passed over): \`wait\` until they move, then \`join ${plan.thing}\`` };
+      }
+      plan = next;
+      continue;
+    }
+    return { ...done, ok: false, ...(req.leave ? { left: false } : { joined: false }), ...also, note: `${req.leave ? 'not left' : 'not joined'}: ${as} is as it was` };
   }
 }
 
