@@ -327,7 +327,7 @@ async function main(args, use, running) {
       const { capture } = await import('../../../launch-video/capture.mjs'), { cameraShot } = await import('../../../launch-video/scene.mjs');
       const [w, h] = size.split('x').map(Number), camera = opt('camera', 'fixed') === 'path' ? { path: c.path } : { fixed: c.camera ?? CAMERA };
       const until = new Promise((r) => { endClip = r; });
-      await new Promise((play) => { clip = capture({ url: page.page, out: join(dir, 'strangers.mp4'), seconds: record, size, hour: '12:00', shot: cameraShot(camera, record, w / h), fps, mbps: Math.max(8, Math.round((w * h * fps) / 2e6)), preset: 'veryfast', until, log, onPlay: play }).catch((e) => { log(`clip: ${e.message}`); play(); return { failed: e.message }; }); });
+      await new Promise((play) => { clip = capture({ url: page.page, out: join(dir, 'strangers.mp4'), seconds: record, size, hour: '12:00', shot: cameraShot(camera, record, w / h), fps, mbps: Math.max(8, Math.round((w * h * fps) / 5e6)), preset: 'veryfast', until, log, onPlay: play }).catch((e) => { log(`clip: ${e.message}`); play(); return { failed: e.message }; }); });
     }
     const start = use.now();
     // a cast's seats start at their own times (`before`); any other's all at once, but the last

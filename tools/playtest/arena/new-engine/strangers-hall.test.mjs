@@ -47,7 +47,8 @@ test('#5709: six benches face the speaker\'s place; the cast fills them, refuses
 
 test('the clip: each seat its own body, and a moving camera over the whole run', () => {
   assert.equal(new Set(HALL_BODIES).size, CAST.length, 'sixteen different bodies');
-  assert.deepEqual(castArgs(6, CAST, HALL_BODIES).slice(-2), ['--body', 'centaur']);
+  assert.deepEqual(castArgs(6, CAST, HALL_BODIES).slice(-2), ['--body', 'pip']);
+  assert.ok(!castArgs(0, CAST, HALL_BODIES).includes('--body'), 'the first speaker keeps its own body');
   assert.ok(!castArgs(6).includes('--body'), 'no body without a catalogue');
   const opt = (o) => (k, d) => (k in o ? o[k] : d);
   assert.equal(chosen(opt({ case: 'full-hall', camera: 'path', bodies: 'b' })).path, HALL_PATH);
