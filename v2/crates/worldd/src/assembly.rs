@@ -878,6 +878,15 @@ fn admitted_clear_from(
                 ..*c
             })
             .collect();
+        // This advice translates the existing crew to the candidate before the set-in.
+        // Each real carrier must be able to make that incoming movement too.
+        if carriers
+            .iter()
+            .zip(&moved)
+            .any(|(before, after)| !walkable(before.body, before.feet, after.feet))
+        {
+            return None;
+        }
         let at = Vec3::new(x, from.0.y, z);
         // With a margin: every carrier who stands to the end (walks for no one) is [`ADMIT_MARGIN`] inside its reach
         // there, judged with its feet that much further off its grip, so a walk that ends a few centimetres off still
