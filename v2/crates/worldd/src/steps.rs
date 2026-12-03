@@ -1961,6 +1961,18 @@ mod leave_tests {
             );
             let landing = ready.pop().unwrap();
             assert_eq!(landing.answer_intent(), Some(down.id));
+            let wrong = crate::assembly::Ready {
+                by: Some((mint.mint().unwrap(), soul)),
+                ..landing.clone()
+            };
+            assert_eq!(
+                e.landing_refusal(&wrong, end, &tree).unwrap_err().name,
+                "carry.landing-state"
+            );
+            let marker = e.landing_refusal(&landing, end, &tree).unwrap();
+            assert_eq!(marker.len(), 1);
+            e.out.extend(marker);
+            flush(&mut e, &mut tree);
             let supported = tree.to_state();
             e.part_written(&landing, false, end, &tree);
             if matches!(case, LeaveCase::LandingRestart) {
@@ -1984,6 +1996,11 @@ mod leave_tests {
                 tree.to_state() == supported,
                 "no release or implicit lift after refusal"
             );
+            assert_eq!(
+                e.loaded_crew(body),
+                Some(child),
+                "the supported load still binds its real carrier"
+            );
             let retry = Act {
                 id: mint.mint().unwrap(),
                 ..down
@@ -1997,6 +2014,20 @@ mod leave_tests {
                 "a new explicit request may revalidate the landing"
             );
             assert_eq!(ready[0].answer_intent(), Some(retry.id));
+            e.out.extend(ready[0].effects.clone());
+            flush(&mut e, &mut tree);
+            e.part_written(&ready[0], true, end + 100_000, &tree);
+            assert_eq!(
+                tree.node(tree.handle(load).unwrap()).unwrap().parent(),
+                Some(ground)
+            );
+            assert_eq!(
+                tree.node(tree.handle(child).unwrap())
+                    .unwrap()
+                    .fields()
+                    .get(&super::super::F_REFUSED_LANDING),
+                Some(&Value::Array(Vec::new()))
+            );
             return;
         }
         if standing {

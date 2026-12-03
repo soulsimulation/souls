@@ -401,6 +401,140 @@ fn fixed_seated(
     Ok((with_seated(&fixed, &s), s))
 }
 
+// Version 1: load, ground, real intent/Soul, full existing lowering track and transfer.
+// An invalid present marker keeps its physical load held and is diagnosed locally.
+const F_REFUSED_LANDING: u64 = 156;
+fn landing_state() -> Refusal {
+    refusal("carry.landing-state", "invalid refused landing facts")
+}
+fn landing_pose(p: (Vec3, replica::pose::Quat)) -> Value {
+    Value::Array(
+        [p.0.x, p.0.y, p.0.z]
+            .into_iter()
+            .chain(p.1.parts())
+            .map(replica::sky::int)
+            .collect(),
+    )
+}
+fn landing_value(c: &Carry) -> R<Value> {
+    use sim::activity::carry::Phase;
+    let h = c.hoist.ok_or_else(landing_state)?;
+    let by = h.by.ok_or_else(landing_state)?;
+    let phase = match h.phase {
+        Phase::SetDown => "souls:set-down",
+        Phase::Release(why) => why,
+        Phase::Lift => return Err(landing_state()),
+    };
+    Ok(Value::Array(vec![
+        Value::Uint(1),
+        c.board.to_value(),
+        c.ground.to_value(),
+        by.0.to_value(),
+        by.1.to_value(),
+        replica::sky::int(h.t0),
+        replica::sky::int(h.t1),
+        landing_pose(h.from),
+        landing_pose(h.to),
+        landing_pose(h.at),
+        h.rest.0.to_value(),
+        landing_pose((h.rest.1, h.rest.2)),
+        replica::sky::int(h.floor),
+        h.transfer
+            .map_or(Value::Array(Vec::new()), |id| id.to_value()),
+        Value::Text(Name::new(phase).ok_or_else(landing_state)?),
+    ]))
+}
+fn read_landing(
+    value: &Value,
+    activity: Id,
+    board: Id,
+    tree: &Tree,
+    header: Header,
+    rules: Rules,
+    loads: &BTreeMap<String, Load>,
+) -> R<Carry> {
+    use sim::activity::carry::{Hoist, Phase};
+    let Value::Array(v) = value else {
+        return Err(landing_state());
+    };
+    if v.len() != 15 || v[0] != Value::Uint(1) || read_id(&v[1]).ok() != Some(board) {
+        return Err(landing_state());
+    }
+    let number = |v: &Value| -> R<i64> {
+        match v {
+            Value::Uint(n) => i64::try_from(*n).map_err(|_| landing_state()),
+            Value::Nint(n) => i64::try_from(*n)
+                .map(|n| -1 - n)
+                .map_err(|_| landing_state()),
+            _ => Err(landing_state()),
+        }
+    };
+    let pose = |v: &Value| -> R<(Vec3, replica::pose::Quat)> {
+        let Value::Array(v) = v else {
+            return Err(landing_state());
+        };
+        let a = v.iter().map(number).collect::<R<Vec<_>>>()?;
+        let [x, y, z, w, qx, qy, qz] = a.as_slice() else {
+            return Err(landing_state());
+        };
+        Ok((
+            Vec3::new(*x, *y, *z),
+            replica::pose::Quat::new(*w, *qx, *qy, *qz).map_err(|_| landing_state())?,
+        ))
+    };
+    let id = |v: &Value| read_id(v).map_err(|_| landing_state());
+    let ground = id(&v[2])?;
+    if tree
+        .handle(activity)
+        .and_then(|n| tree.node(n))
+        .and_then(|n| n.parent())
+        != Some(ground)
+    {
+        return Err(landing_state());
+    }
+    let phase = match &v[14] {
+        Value::Text(n) => match n.as_str() {
+            "souls:set-down" => Phase::SetDown,
+            "souls:partner-left" => Phase::Release("souls:partner-left"),
+            "souls:carriers-apart" => Phase::Release("souls:carriers-apart"),
+            "souls:carry-blocked" => Phase::Release("souls:carry-blocked"),
+            "souls:world-restarted" => Phase::Release("souls:world-restarted"),
+            _ => return Err(landing_state()),
+        },
+        _ => return Err(landing_state()),
+    };
+    let rest = pose(&v[11])?;
+    let h = Hoist {
+        phase,
+        t0: number(&v[5])?,
+        t1: number(&v[6])?,
+        from: pose(&v[7])?,
+        to: pose(&v[8])?,
+        at: pose(&v[9])?,
+        rest: (id(&v[10])?, rest.0, rest.1),
+        floor: number(&v[12])?,
+        by: Some((id(&v[3])?, id(&v[4])?)),
+        transfer: if v[13] == Value::Array(Vec::new()) {
+            None
+        } else {
+            Some(id(&v[13])?)
+        },
+    };
+    if h.t1 < h.t0 || tree.handle(h.rest.0).is_none() {
+        return Err(landing_state());
+    }
+    let node = tree
+        .handle(board)
+        .and_then(|n| tree.node(n))
+        .ok_or_else(landing_state)?;
+    let mut c = Carry::new(activity, board, ground, node.audience(), header, rules);
+    if let Some(load) = loads.get(plain(node.kind().as_str())) {
+        c.load = *load;
+    }
+    c.hoist = Some(h);
+    Ok(c)
+}
+
 /// The engine's systems, with their own due list, moves and minter.
 pub struct Engine {
     header: Header,
@@ -412,6 +546,7 @@ pub struct Engine {
     carry_ready: Vec<crate::assembly::Ready>,
     carry_landings: BTreeMap<Id, Carry>,
     carry_refused: BTreeMap<Id, Carry>,
+    carry_invalid: BTreeSet<Id>,
     due: DueList,
     moves: Moves,
     mint: Minter,
@@ -1241,6 +1376,7 @@ impl Engine {
             carry_ready: Vec::new(),
             carry_landings: BTreeMap::new(),
             carry_refused: BTreeMap::new(),
+            carry_invalid: BTreeSet::new(),
             due: DueList::new(),
             moves: Moves::new(),
             mint: Minter::new(scope),
@@ -1447,7 +1583,30 @@ impl Engine {
                 if let Some(n) = live.node(k)
                     && n.slot() == Some(sim::activity::carry::SLOT)
                 {
-                    self.riding.push((a, n.id()));
+                    let marker = live
+                        .node(h)
+                        .and_then(|n| n.fields().get(&F_REFUSED_LANDING));
+                    if let Some(marker) = marker.filter(|v| **v != Value::Array(Vec::new())) {
+                        match read_landing(
+                            marker,
+                            a,
+                            n.id(),
+                            live,
+                            self.header.clone(),
+                            self.rules.clone(),
+                            &self.loads,
+                        ) {
+                            Ok(carry) => {
+                                self.carry_refused.insert(a, carry);
+                            }
+                            Err(error) => {
+                                self.carry_invalid.insert(a);
+                                eprintln!("worldd: refused landing remains held: {error}")
+                            }
+                        }
+                    } else {
+                        self.riding.push((a, n.id()));
+                    }
                 }
             }
             // #5373: a goal kept on its crew's node is watched again; a load riding to it is set down at the first
@@ -1818,6 +1977,18 @@ impl Engine {
             Verb::Start => e.start(&mut tree, c, ask, target("start-needs-an-activity")?)?,
             Verb::Leave => {
                 let activity = target("leave-needs-an-activity")?;
+                if self.carry_refused.contains_key(&activity)
+                    || self.carry_invalid.contains(&activity)
+                {
+                    self.hold(activity, a);
+                    return Ok(());
+                }
+                if self.carry_landings.contains_key(&activity)
+                    || self.carry_commits.contains_key(&activity)
+                {
+                    self.hold(activity, a);
+                    return Ok(());
+                }
                 // 0.135 A2: while a crew's part is on its way in or back, or its take or seating waits for its commit,
                 // the crew is not left; at any other time a leave breaks its carry off, as any carry's.
                 if self.taking.contains_key(&activity)
@@ -2424,6 +2595,9 @@ impl Engine {
                     }
                     self.hold(activity, a);
                     return Ok(());
+                }
+                if self.carry_invalid.contains(&activity) {
+                    return Err(landing_state());
                 }
                 if a.verb == Verb::SetDown
                     && let Some(mut carry) = self.carry_refused.remove(&activity)
@@ -5574,6 +5748,40 @@ impl Engine {
         Some(l.held_at(at, turn).unwrap_or(Load { turn, ..*l }))
     }
 
+    /// Persist an explicit terminal landing refusal before its answer is ended.
+    pub fn landing_refusal(
+        &self,
+        ready: &crate::assembly::Ready,
+        now: Micros,
+        live: &Tree,
+    ) -> R<Vec<Effect>> {
+        if ready.step != crate::assembly::Step::GenericLanding || ready.by.is_none() {
+            return Ok(Vec::new());
+        }
+        let carry = self
+            .carry_landings
+            .get(&ready.activity)
+            .ok_or_else(landing_state)?;
+        let h = carry.hoist.ok_or_else(landing_state)?;
+        if h.by != ready.by {
+            return Err(landing_state());
+        }
+        let by = h.by.unwrap();
+        Ok(vec![crate::carrier::entry(
+            live,
+            ready.activity,
+            vec![replica::effects::Change::Set {
+                node: ready.activity,
+                field: F_REFUSED_LANDING,
+                to: landing_value(carry)?,
+                by: None,
+            }],
+            now,
+            Cause::Intent(by.0),
+            Actor::Soul(by.1),
+        )?])
+    }
+
     /// A final landing awaiting its physical commit or durable refusal marker.
     pub fn landing_pending(&self, intent: Id) -> bool {
         self.carry_landings
@@ -5616,17 +5824,55 @@ impl Engine {
             e.envelope.cause = word.2;
         }
         let start = self.activities.stream.len();
-        self.activities.next = candidate.next();
-        self.activities.carry_track(
-            &mut candidate,
-            activity,
-            carry.board,
-            "souls:released",
-            (h.t0, now),
-            None,
-            word,
-        )?;
-        let_go(&mut self.activities, &mut candidate, activity, word);
+        let prepared = (|| -> R<()> {
+            self.activities.next = candidate.next();
+            self.activities.carry_track(
+                &mut candidate,
+                activity,
+                carry.board,
+                "souls:released",
+                (h.t0, now),
+                None,
+                word,
+            )?;
+            let_go(&mut self.activities, &mut candidate, activity, word);
+
+            if candidate
+                .handle(activity)
+                .and_then(|n| candidate.node(n))
+                .and_then(|n| n.fields().get(&F_REFUSED_LANDING))
+                .is_some()
+            {
+                effects.push(crate::carrier::entry(
+                    &candidate,
+                    activity,
+                    vec![replica::effects::Change::Set {
+                        node: activity,
+                        field: F_REFUSED_LANDING,
+                        to: Value::Array(Vec::new()),
+                        by: None,
+                    }],
+                    now,
+                    word.2,
+                    word.1,
+                )?);
+            }
+            Ok(())
+        })();
+        if let Err(error) = prepared {
+            self.activities.stream.truncate(start);
+            if live
+                .handle(activity)
+                .and_then(|n| live.node(n))
+                .and_then(|n| n.fields().get(&F_REFUSED_LANDING))
+                .is_some_and(|v| *v != Value::Array(Vec::new()))
+            {
+                self.carry_refused.insert(activity, carry);
+            } else {
+                self.carries.insert(activity, carry);
+            }
+            return Err(error);
+        }
         effects.extend(self.activities.stream.drain(start..));
         self.carry_ready.push(crate::assembly::Ready {
             by: h.by,
@@ -5984,6 +6230,10 @@ impl Engine {
     fn loaded_crew(&self, body: Id) -> Option<Id> {
         let a = self.activities.holder(body)?;
         let loaded = self.carries.contains_key(&a)
+            || self.carry_commits.contains_key(&a)
+            || self.carry_landings.contains_key(&a)
+            || self.carry_refused.contains_key(&a)
+            || self.carry_invalid.contains(&a)
             || self.taking.contains_key(&a)
             || self.asm.as_ref().is_some_and(|s| s.busy(a));
         loaded.then_some(a)
