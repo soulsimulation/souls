@@ -1450,6 +1450,11 @@ mod leave_tests {
     }
 
     #[test]
+    fn two_parked_carriers_keep_both_accepted_leave_contexts_across_restart() {
+        leave_child(LeaveCase::LandingLeaves);
+    }
+
+    #[test]
     fn finishing_raise_publishes_its_endpoint_before_held() {
         leave_child(LeaveCase::FinishContacts);
     }
@@ -1478,6 +1483,7 @@ mod leave_tests {
         FinishContacts,
         LandingRefused,
         LandingRestart,
+        LandingLeaves,
     }
 
     fn leave_child(case: LeaveCase) {
@@ -1488,6 +1494,7 @@ mod leave_tests {
                 | LeaveCase::RemainingHolder
                 | LeaveCase::LandingRefused
                 | LeaveCase::LandingRestart
+                | LeaveCase::LandingLeaves
         );
         let finishing = matches!(case, LeaveCase::FinishContacts);
         let completion = matches!(case, LeaveCase::LowerCompletion | LeaveCase::FinishContacts);
@@ -1935,7 +1942,10 @@ mod leave_tests {
             carry.log.parts.clear();
             e.carries.insert(child, carry);
         }
-        if matches!(case, LeaveCase::LandingRefused | LeaveCase::LandingRestart) {
+        if matches!(
+            case,
+            LeaveCase::LandingRefused | LeaveCase::LandingRestart | LeaveCase::LandingLeaves
+        ) {
             // Fixture setup is already committed in tree; only subsequent live effects are flushed.
             e.out.clear();
             e.activities.stream.clear();
@@ -1975,6 +1985,87 @@ mod leave_tests {
             flush(&mut e, &mut tree);
             let supported = tree.to_state();
             e.part_written(&landing, false, end, &tree);
+            if matches!(case, LeaveCase::LandingLeaves) {
+                let mut answers = Vec::new();
+                for (index, (body, soul)) in [(body, soul), (partner, partner_soul)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let leave = Act {
+                        id: mint.mint().unwrap(),
+                        soul,
+                        body,
+                        verb: Verb::Leave,
+                        target: Some(child),
+                        params: BTreeMap::new(),
+                    };
+                    let answer = PendingLeaveAnswer {
+                        intent: leave.id,
+                        body,
+                        key: vec![index as u8, 42],
+                        request: replica::intents::Intent {
+                            actor: Actor::Soul(soul),
+                            verb: Name::new("activity:leave").unwrap(),
+                            target: Some(replica::intents::Target::Node(child)),
+                            parameters: BTreeMap::new(),
+                            sequence: 42 + index as u64,
+                            basis: Value::Array(vec![
+                                Value::Bytes(vec![1; 16]),
+                                ground.to_value(),
+                                Value::Uint(1),
+                                Value::Uint(0),
+                            ]),
+                            expiry: end + 10,
+                            resources: Vec::new(),
+                            fallbacks: Vec::new(),
+                            replaces: None,
+                            body: None,
+                            reflex: false,
+                        },
+                    };
+                    e.act(&tree, &mut c, &mut slots, &town, &leave, end + 1)
+                        .unwrap();
+                    answers.push(answer);
+                    append_member_leave_answers(&mut e.out, |id| {
+                        answers.iter().find(|a| a.intent == id).cloned()
+                    })
+                    .unwrap();
+                    flush(&mut e, &mut tree);
+                }
+                assert_eq!(
+                    pending_member_leave_answers(&tree).unwrap(),
+                    answers,
+                    "both accepted requests retain their exact original receipt contexts"
+                );
+                for answer in &answers {
+                    assert!(
+                        e.member_leave_pending(&tree, answer.intent),
+                        "expired original deadlines remain guarded"
+                    );
+                }
+                assert_eq!(
+                    e.activities.members(child).unwrap().len(),
+                    2,
+                    "real carriers keep support while landing is refused"
+                );
+                for (b, _) in &bodies {
+                    let drivers: Vec<_> = c.claims(*b).unwrap().running().keys().copied().collect();
+                    for driver in drivers {
+                        c.release(*b, driver).unwrap();
+                    }
+                }
+                e.held.clear();
+                e.carry_refused.clear();
+                e.restore(&tree, &mut c, &mut slots).unwrap();
+                assert_eq!(pending_member_leave_answers(&tree).unwrap(), answers);
+                for answer in &answers {
+                    assert!(e.member_leave_pending(&tree, answer.intent));
+                    assert!(e.held[&child].iter().any(|act| act.id == answer.intent
+                        && act.body == answer.body
+                        && act.target == Some(child)));
+                }
+                return;
+            }
             if matches!(case, LeaveCase::LandingRestart) {
                 for (b, _) in &bodies {
                     let drivers: Vec<_> = c.claims(*b).unwrap().running().keys().copied().collect();
