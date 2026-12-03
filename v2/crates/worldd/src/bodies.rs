@@ -2497,7 +2497,9 @@ impl Bodies {
                     if crowd {
                         self.short.insert(id);
                     }
-                    if !crowd {
+                    if !crowd && let Some(path) = std::env::var_os("SOULS_DIAG_5760") {
+                        use std::fmt::Write as _;
+                        let mut s = String::new();
                         let g = self.runner.granted.get(&body).copied();
                         let reach = self.pose(body).and_then(|from| {
                             self.town
@@ -2506,7 +2508,8 @@ impl Bodies {
                                 .and_then(|v| v.stand_reached(t, p, from))
                         });
                         let moving = self.runner.running_bodies();
-                        eprintln!(
+                        let _ = writeln!(
+                            s,
                             "DIAG5760 walker={body:?} node={t:?} point={p:?} granted={g:?} gap={:?} taken={:?} \
                              nearest={:?} reach={reach:?} pose={:?} mm={mm}",
                             g.and_then(|g| self.gap_to(body, t, g)),
@@ -2515,7 +2518,8 @@ impl Bodies {
                             self.pose(body)
                         );
                         for m in self.runner.controller.bodies() {
-                            eprintln!(
+                            let _ = writeln!(
+                                s,
                                 "DIAG5760   other={:?} node={:?} pos={:?} moving={} carried={} ask={:?}",
                                 m.id,
                                 m.pose.frame.node,
@@ -2524,6 +2528,14 @@ impl Bodies {
                                 self.runner.controller.carried(m.id),
                                 self.runner.asks.get(&m.id).map(|(a, _)| (a.node, a.at))
                             );
+                        }
+                        if let Ok(mut f) = std::fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(path)
+                        {
+                            use std::io::Write as _;
+                            let _ = f.write_all(s.as_bytes());
                         }
                     }
                     self.stopped_short.insert(id, (mm, crowd));
