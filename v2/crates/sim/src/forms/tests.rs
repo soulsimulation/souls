@@ -97,6 +97,10 @@ struct Snap {
     aimed: Option<Id>,
     /// Every thing is within a hand's reach of every body, when set (worldd's `Sight::within_reach`).
     within: bool,
+    /// Where seated bodies are, for the reach (the controller rests them apart from `bodies`, #5796).
+    seated: BTreeMap<Id, Vec3>,
+    /// No distance is known, when set (#5796: an approach is kept when the reach is unknown).
+    unknown: bool,
 }
 
 impl Geometry for Snap {
@@ -146,7 +150,10 @@ impl Reach for Snap {
         if self.far {
             return Some(5_000_000);
         }
-        let b = self.bodies.get(&body)?;
+        if self.unknown {
+            return None;
+        }
+        let b = self.bodies.get(&body).or_else(|| self.seated.get(&body))?;
         let (t, points) = self.things.get(&target)?;
         let p = points.get(point.as_str())?;
         let d = [
@@ -1359,10 +1366,13 @@ fn s11_an_approach_with_no_way_moves_and_a_souls_walk_leaves_it_at_the_phase_end
         Some(skills::form_runner::Step::WalkTo { approach: true, .. })
     ));
     let mut b = Bench::new();
-    // Within reach of the button: the move needs no walk.
+    // Within reach of the button: the move needs no walk. The reach is not known when the run starts, so the approach
+    // stays (#5796 drops it only for a move known to reach), and the move measures its own reach.
     let (body, node) = b.add(&entry, Vec3::new(0, 0, -400_000), Vec3::ZERO);
     b.snap.defer_walk = true;
+    b.snap.unknown = true;
     b.start(body, node, &entry, &form, Limits::default());
+    b.snap.unknown = false;
     let run = b.forms.by_body[&body];
     assert!(
         b.forms.runs[&run].walk.is_some(),
@@ -2044,6 +2054,7 @@ fn seated_by_a_button(off: i64) -> (Bench, Id, Id, Id) {
         Some("done".into())
     );
     let at = b.c.body(body).expect("a body").pose.position;
+    b.snap.seated.insert(body, at);
     let thing = b.mint.mint().expect("id");
     b.snap.things.insert(
         thing,
