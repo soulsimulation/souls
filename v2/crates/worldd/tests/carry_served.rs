@@ -1088,16 +1088,9 @@ async fn r2_through_the_doorway(tag: &str, front_only: bool) {
     for (k, p) in way.iter().enumerate().skip(1) {
         a.send("eden:walk", ground, point(Vec3::new(p[0], 0, p[1])))
             .await;
-        let diag = |w: &str| {
-            while let Ok(l) = served.lines.try_recv() {
-                println!("DIAG worldd {w}: {l}");
-            }
-            let st = stood(&dir);
-            println!("DIAG {w} {k}: way {p:?} front {:?} back {:?}", st[&front], st[&back]);
-        };
-        let r = a.answer().await;
-        diag("after-front");
-        r.unwrap_or_else(|r| panic!("the front's walk {k}: {r}"));
+        a.answer()
+            .await
+            .unwrap_or_else(|r| panic!("the front's walk {k}: {r}"));
         // The back keeps its place at the pose by its own order, sending nothing: where the pose has it from the
         // front, wherever the front stood its walk's end.
         let f = stood(&dir)[&front];
@@ -1118,16 +1111,14 @@ async fn r2_through_the_doorway(tag: &str, front_only: bool) {
         // member's goes is answered already done; one sent after leads the crew itself, and a back's goal is no pose's
         // front point, so it moves the crew without turning it (`worldd::engine` `crew_walks`, `turn_of`). Sent
         // together, which of the two the back's walk was depended on the gateway's latency against a front's walk of
-        // 0.2 m or less, not on the test: under load the back's walk came after and the beam met the wall.
+        // 0.2 m or less, not on the test. (#5791, open: the back's walk leading here throws the front off its place.)
         still(&dir, &[front, back]).await;
-        diag("still1");
         b.send("eden:walk", ground, point(Vec3::new(p[2], 0, p[3])))
             .await;
-        let r = b.answer().await;
-        diag("after-back");
-        r.unwrap_or_else(|r| panic!("the back's walk {k}: {r}"));
+        b.answer()
+            .await
+            .unwrap_or_else(|r| panic!("the back's walk {k}: {r}"));
         still(&dir, &[front, back]).await;
-        diag("still2");
     }
     let setter = if front_only { &mut a } else { &mut b };
     setter
