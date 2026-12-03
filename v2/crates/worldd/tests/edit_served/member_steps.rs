@@ -384,11 +384,13 @@ impl Case {
             let dir = if name == "upright_b" { 1 } else { -1 };
             let z = (testworld::YARD_Z + p.at[2] + dir * 60) * 1000;
             let x = testworld::SITE_X * 1000;
+            // The reversed lay swaps lifter/footer sides, as in the proven two-bay raise fixture.
+            let side = -dir;
             for extra in [800_000, 0] {
                 let beside = 609_500 + sim::activity::carry::raise::SIDE + extra;
                 for (k, at) in [
-                    (a, v3(x + beside, 0, z + dir * 3_658_000)),
-                    (b, v3(x - beside, 0, z)),
+                    (a, v3(x + side * beside, 0, z + dir * 3_658_000)),
+                    (b, v3(x - side * beside, 0, z)),
                 ] {
                     self.hands[k].walk_to(g, at);
                 }
