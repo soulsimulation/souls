@@ -1393,8 +1393,9 @@ struct Tick {
     replies: Vec<Out>,
     started: Option<u64>,
     handed: Option<u64>,
-    /// The tick's parts, handed to the sync thread once its records are on the disk (C16).
-    parts: Vec<Arc<Part>>,
+    /// The tick's parts as stored, handed to the sync thread once its records are on the disk (C16), which reads them
+    /// back. A waiting tick holds their bytes only, never their decoded form (#5707).
+    parts: Vec<Vec<u8>>,
     /// The text store's records queued by the end of the tick: on the disk before the tick's records go to the log
     /// (#4134), so the log never refers to words a crash would lose; 0 for none.
     words: u64,
@@ -6470,8 +6471,21 @@ impl Clock {
             })
             .collect();
         if written > 0 || !replies.is_empty() || !progress.is_empty() || !parts.is_empty() {
+            // While the log is behind (a tick still waits for the disk), this one will wait too: it holds its bytes
+            // exactly, not an encoder's room to grow (#5707). A tick the log keeps up with skips the realloc.
+            let (mut inputs, mut record) = (inputs, record);
+            let behind = self
+                .measures
+                .as_ref()
+                .is_some_and(|m| m.log_waiting.ticks() > 0);
+            if behind {
+                for b in [&mut inputs, &mut record].into_iter().flatten() {
+                    b.shrink_to_fit();
+                }
+            }
+            let parts: Vec<Vec<u8>> = parts.iter().map(|p| p.stored().to_vec()).collect();
             let size = bytes
-                + parts.iter().map(|p| p.stored().len()).sum::<usize>()
+                + parts.iter().map(Vec::len).sum::<usize>()
                 + replies.iter().map(|r| r.1.len()).sum::<usize>()
                 + progress.iter().map(|p| p.1.len()).sum::<usize>();
             let size = u64::try_from(size).unwrap_or(u64::MAX);
@@ -6887,6 +6901,7 @@ fn answer_loop<S: Storage + 'static>(
                 v.record(r);
             }
             // The sync thread's copy takes the tick once it is on the disk, before its answers leave (C16).
+            // As their stored bytes: the sync thread reads them back, off this thread (#5707).
             if !t.parts.is_empty() {
                 let _ = syncs.send(ToSync::Parts(t.parts));
             }
@@ -7990,10 +8005,10 @@ pub fn start<S: Storage + 'static>(
                         replies: Vec::new(),
                         started: None,
                         handed: None,
-                        parts: Vec::new(),
                         bare: Vec::new(),
                         words: 0,
                         ran: Some((done, c.ran())),
+                        parts: Vec::new(),
                         size: 0,
                     };
                     if let Err(e) = c.answers.send(ran)
