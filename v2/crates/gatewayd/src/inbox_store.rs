@@ -438,7 +438,7 @@ mod tests {
     #[test]
     fn retained_items_survive_restart_and_ack_is_recipient_bound() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../../.local/inbox-5751/store-restart");
+            .join("../../../.local/inbox-5751/store-restart");
         let _ = std::fs::remove_dir_all(&path);
         let mut s = Store::open(path.clone()).unwrap();
         s.register("a", [1; 32], 1000).unwrap();
@@ -469,7 +469,7 @@ mod tests {
     #[test]
     fn count_expiry_and_loss_snapshot_ack_do_not_erase_later_losses() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../../.local/inbox-5751/store-loss");
+            .join("../../../.local/inbox-5751/store-loss");
         let _ = std::fs::remove_dir_all(&path);
         let mut s = Store::open(path.clone()).unwrap();
         s.register("a", [1; 32], 1000).unwrap();
@@ -501,7 +501,7 @@ mod tests {
     #[test]
     fn byte_limit_future_expiry_and_failed_ack_are_explicit() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../../.local/inbox-5751/store-bytes");
+            .join("../../../.local/inbox-5751/store-bytes");
         let _ = std::fs::remove_dir_all(&path);
         let mut s = Store::open(path.clone()).unwrap();
         s.register("a", [1; 32], 1000).unwrap();
@@ -552,7 +552,7 @@ mod tests {
     #[test]
     fn old_registration_loss_ack_cannot_erase_a_new_registration_loss() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../../.local/inbox-5751/store-generation");
+            .join("../../../.local/inbox-5751/store-generation");
         let _ = std::fs::remove_dir_all(&path);
         let mut s = Store::open(path.clone()).unwrap();
         s.register("a", [1; 32], 1000).unwrap();
@@ -585,5 +585,125 @@ mod tests {
             Some(old)
         );
         std::fs::remove_dir_all(path).unwrap();
+    }
+
+    fn scratch(label: &str) -> PathBuf {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../.local/inbox-5751")
+            .join(label);
+        let _ = std::fs::remove_dir_all(&path);
+        path
+    }
+    fn overflow(f: &Json) -> Option<&Json> {
+        f.get("inbox")?.get("losses")?.get("overflow")
+    }
+
+    #[test]
+    fn c2_registry_bound_refuses_new_recipients_explicitly_and_survives_restart() {
+        let path = scratch("store-registry");
+        let mut s = Store::open(path.clone()).unwrap();
+        for n in 0..REGISTRATIONS {
+            s.register(&format!("r{n}"), [1; 32], 1000).unwrap();
+        }
+        let refused = s.register("late", [1; 32], 1000).unwrap_err();
+        assert_eq!(refused.to_string(), "inbox-registration-full");
+        // Words for a refused recipient are never kept anywhere.
+        s.put("late", item(1, 1000), 1000).unwrap();
+        assert!(!s.entries.contains_key("late"));
+        assert_eq!(fs::read_dir(&path).unwrap().count(), REGISTRATIONS);
+        // A registered recipient still renews in place while the registry is full.
+        s.register("r0", [2; 32], 2000).unwrap();
+        s.put("r0", item(2, 2000), 2000).unwrap();
+        drop(s);
+        let mut s = Store::open(path.clone()).unwrap();
+        assert_eq!(s.entries.len(), REGISTRATIONS);
+        assert_eq!(s.items("r0"), 1);
+        assert!(
+            s.register("late", [1; 32], 2000).is_err(),
+            "a restart cannot widen the registry"
+        );
+        s.remove("r1").unwrap();
+        s.register("late", [1; 32], 2000).unwrap();
+        assert_eq!(s.entries.len(), REGISTRATIONS);
+        assert_eq!(fs::read_dir(&path).unwrap().count(), REGISTRATIONS);
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn c2_global_bound_evicts_the_oldest_word_and_charges_its_own_recipient() {
+        let path = scratch("store-global");
+        let mut s = Store::open(path.clone()).unwrap();
+        let words = |n: u64, at: i64| Item {
+            words: Some("w".repeat(4000)),
+            ..item(1_000_000 + n, at)
+        };
+        let size = |i: &Item, now: i64| {
+            let mut j = item_json(i);
+            if let Json::Obj(v) = &mut j {
+                v.push(("retainedAt".into(), Json::Int(now.into())));
+            }
+            j.to_json().len()
+        };
+        // The oldest retained words in the gateway belong to "a".
+        s.register("a", [1; 32], 1000).unwrap();
+        for n in 0..COUNT as u64 {
+            s.put("a", words(n, 1000), 1000).unwrap();
+        }
+        // Later full inboxes for other recipients, up to just under the global bound.
+        s.register("b0", [1; 32], 2000).unwrap();
+        for n in 0..COUNT as u64 {
+            s.put("b0", words(n, 2000), 2000).unwrap();
+        }
+        let full = s.entries["b0"].clone();
+        let per = bytes(&full);
+        let mut total = bytes(&s.entries["a"]) + per;
+        let mut n = 1;
+        while total + per <= GLOBAL_BYTES {
+            s.commit(&format!("b{n}"), full.clone()).unwrap();
+            total += per;
+            n += 1;
+        }
+        s.register("pad", [1; 32], 2500).unwrap();
+        let mut k = 0;
+        while total + size(&words(k, 2500), 2500) <= GLOBAL_BYTES {
+            s.put("pad", words(k, 2500), 2500).unwrap();
+            total += size(&words(k, 2500), 2500);
+            k += 1;
+        }
+        assert_eq!(s.entries.values().map(bytes).sum::<usize>(), total);
+        s.register("new", [1; 32], 3000).unwrap();
+        let before: BTreeMap<String, u64> = s
+            .entries
+            .iter()
+            .map(|(g, e)| (g.clone(), e.overflow))
+            .collect();
+        let (kept, fresh) = (s.items("a"), words(9, 3000));
+        assert!(total + size(&fresh, 3000) > GLOBAL_BYTES);
+        s.put("new", fresh, 3000).unwrap();
+        assert_eq!(
+            (s.items("new"), s.entries["new"].overflow),
+            (1, 0),
+            "the global bound keeps the newest words"
+        );
+        let charged = s.entries["a"].overflow - before["a"];
+        assert!(charged >= 1, "the oldest retained word is the one removed");
+        assert_eq!(s.items("a") as u64, kept as u64 - charged);
+        for (g, e) in &s.entries {
+            if g != "a" {
+                assert_eq!(e.overflow, before[g], "only the oldest word's recipient is charged");
+            }
+        }
+        assert!(s.entries.values().map(bytes).sum::<usize>() <= GLOBAL_BYTES);
+        drop(s);
+        let mut s = Store::open(path.clone()).unwrap();
+        assert!(s.entries.values().map(bytes).sum::<usize>() <= GLOBAL_BYTES);
+        assert_eq!(s.items("new"), 1);
+        assert_eq!(
+            overflow(&s.frame("a", 3000).unwrap()),
+            Some(&Json::Int((before["a"] + charged).into())),
+            "the eviction is reported to its own recipient after a restart"
+        );
+        assert_eq!(overflow(&s.frame("new", 3000).unwrap()), Some(&Json::Int(0)));
+        fs::remove_dir_all(path).unwrap();
     }
 }

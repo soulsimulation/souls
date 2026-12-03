@@ -435,7 +435,7 @@ mod retention_tests {
 
     fn fixture(label: &str) -> (PathBuf, Arc<Runtime>, Arc<Gateway>, Grant, Token) {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../../.local/inbox-5751")
+            .join("../../../.local/inbox-5751")
             .join(label);
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).unwrap();
@@ -568,6 +568,68 @@ mod retention_tests {
         assert!(runtime.frame(&gw, grant).is_none());
         runtime.capture(&gw, grant).await;
         assert!(!runtime.store().entries.contains_key(&grant.to_text()));
+        std::fs::remove_dir_all(path).unwrap();
+    }
+    #[tokio::test]
+    async fn c1_another_soul_and_a_creator_never_read_or_acknowledge_kept_words() {
+        let (path, runtime, gw, grant, _) = fixture("privacy-regression");
+        let before = contents(&runtime.frame(&gw, grant).unwrap());
+        let other = Grant::Actor(Actor::Soul(Id::new(Scope([5; 16]), 2).unwrap()));
+        let creator = Grant::Actor(Actor::Creator(Id::new(Scope([5; 16]), 3).unwrap()));
+        let other_token = Token::issue(other).unwrap();
+        let creator_token = Token::issue(creator).unwrap();
+        gw.tokens.write().unwrap().add(other, other_token.hash());
+        gw.tokens.write().unwrap().add(creator, creator_token.hash());
+        // A creator sign-in never registers retention; the other Soul has its own, empty, inbox.
+        runtime.register(&gw, creator, creator_token.hash()).unwrap();
+        assert!(!runtime.store().entries.contains_key(&creator.to_text()));
+        assert!(runtime.frame(&gw, creator).is_none());
+        let profiles = std::fs::read_to_string(&runtime.profiles).unwrap();
+        std::fs::write(
+            &runtime.profiles,
+            format!("{profiles}words {} 4f616b\n", other.to_text()),
+        )
+        .unwrap();
+        runtime
+            .store()
+            .register(&other.to_text(), other_token.hash(), now())
+            .unwrap();
+        runtime
+            .store()
+            .put(
+                &other.to_text(),
+                Item {
+                    id: "other".into(),
+                    kind: Kind::Whisper,
+                    speaker: Id::new(Scope([6; 16]), 1).unwrap(),
+                    words: Some("words for the other Soul".into()),
+                    said_at: now(),
+                    invitation: None,
+                },
+                now(),
+            )
+            .unwrap();
+        let theirs = runtime.frame(&gw, other).unwrap();
+        assert!(!theirs.contains("kept words") && theirs.contains("words for the other Soul"));
+        let mine = runtime.frame(&gw, grant).unwrap();
+        assert!(!mine.contains("words for the other Soul"));
+        // An ack is bound to the socket's own grant: another recipient's ids or loss do nothing.
+        let forged = format!(
+            r#"{{"inboxAck":{{"ids":["retained"],"lossId":{}}}}}"#,
+            before.2.to_json()
+        );
+        for g in [other, creator] {
+            runtime.ack(&gw, g, &forged);
+        }
+        let ids = |items: &Json| -> Vec<Json> {
+            let items = items.arr().unwrap();
+            items.iter().map(|i| i.get("id").unwrap().clone()).collect()
+        };
+        let after = contents(&runtime.frame(&gw, grant).unwrap());
+        assert_eq!(ids(&after.0), ids(&before.0));
+        assert_eq!((after.1, after.2), (before.1, before.2));
+        let theirs = contents(&runtime.frame(&gw, other).unwrap());
+        assert_eq!(ids(&theirs.0), vec![Json::s("other")]);
         std::fs::remove_dir_all(path).unwrap();
     }
 }
