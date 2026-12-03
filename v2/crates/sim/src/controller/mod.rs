@@ -1085,7 +1085,9 @@ impl Controller {
 
     /// Ends only this exact, single-segment world track on the body's current surface. False means ownership
     /// is no longer current; pose, support and any newer input remain unchanged in either case.
-    pub fn cancel_owned_track(&mut self, body: Id, expected: &Track) -> R<bool> {
+    /// The caller supplies the body's actual current ground surface and retains authority over this track.
+    /// Equality cannot distinguish identical replacement generations: ownership must be exclusive at the caller.
+    pub fn cancel_owned_track(&mut self, body: Id, expected: &Track, on: &Surface) -> R<bool> {
         if expected.link.is_some()
             || expected.arrive.is_some()
             || expected.line.len() != 1
@@ -1112,7 +1114,17 @@ impl Controller {
                 "the owned track is not on the current surface",
             );
         }
+        let pose = s.moved.pose;
+        let placed = on.place_built(body, pose.frame, pose.position, pose.orientation, s.build)?;
+        if placed.pose != pose {
+            return refuse(
+                "track-cancel-invalid",
+                "current ground does not preserve the exact supported pose",
+            );
+        }
         let s = self.slot(body)?;
+        s.moved.piece = placed.piece;
+        s.moved.tri = placed.tri;
         s.track = None;
         s.track_len = 0;
         s.landing = 0;
@@ -2492,12 +2504,13 @@ mod class_tests {
         )
         .unwrap();
         let input = c.input(id).unwrap().clone();
-        assert!(c.cancel_owned_track(id, &expected).unwrap());
+        assert!(c.cancel_owned_track(id, &expected, &floors[&id]).unwrap());
         assert_eq!(
-            *c.body(id).unwrap(),
-            before,
+            c.body(id).unwrap().pose,
+            before.pose,
             "cancellation moves nothing and preserves physical support"
         );
+        assert_eq!(c.body(id).unwrap().linear, before.linear);
         assert_eq!(
             *c.input(id).unwrap(),
             input,
@@ -2516,7 +2529,7 @@ mod class_tests {
         );
         assert_eq!(after.pose.support, before.pose.support);
         assert!(
-            !c.cancel_owned_track(id, &expected).unwrap(),
+            !c.cancel_owned_track(id, &expected, &floors[&id]).unwrap(),
             "completion is idempotent"
         );
     }
@@ -2584,7 +2597,7 @@ mod class_tests {
             Part::Velocity(Vec3::new(1000, 0, 0), Mode::Surface),
         )
         .unwrap();
-        assert!(c.cancel_owned_track(id, &expected).unwrap());
+        assert!(c.cancel_owned_track(id, &expected, &floors[&id]).unwrap());
         assert_eq!(c.body(id).unwrap().pose, before.pose);
         assert!(c.step(&floors, 50_000, 100_000).refused.is_empty());
         assert!(
@@ -2595,7 +2608,7 @@ mod class_tests {
 
     #[test]
     fn owned_track_cancellation_never_cancels_a_replacement_or_glide() {
-        let (id, mut c, _) = gliding();
+        let (id, mut c, floors) = gliding();
         let expected = owned_track(id);
         for replacement in [
             Track {
@@ -2617,11 +2630,11 @@ mod class_tests {
             slot.moved.pose.support = Support::None;
             slot.input.velocity = Vec3::new(1000, 0, 0);
             let before = track_state(&c, id);
-            assert!(!c.cancel_owned_track(id, &expected).unwrap());
+            assert!(!c.cancel_owned_track(id, &expected, &floors[&id]).unwrap());
             assert_eq!(track_state(&c, id), before);
         }
-        let (id, mut c, _) = gliding();
-        assert!(!c.cancel_owned_track(id, &expected).unwrap());
+        let (id, mut c, floors) = gliding();
+        assert!(!c.cancel_owned_track(id, &expected, &floors[&id]).unwrap());
         c.glide(
             id,
             Glide {
@@ -2633,13 +2646,13 @@ mod class_tests {
         )
         .unwrap();
         let before = track_state(&c, id);
-        assert!(!c.cancel_owned_track(id, &expected).unwrap());
+        assert!(!c.cancel_owned_track(id, &expected, &floors[&id]).unwrap());
         assert_eq!(track_state(&c, id), before);
     }
 
     #[test]
     fn owned_track_cancellation_refuses_invalid_expected_forms_without_mutation() {
-        let (id, mut c, _) = gliding();
+        let (id, mut c, floors) = gliding();
         let expected = owned_track(id);
         c.carry_on(id, expected.clone()).unwrap();
         for invalid in [
@@ -2670,7 +2683,9 @@ mod class_tests {
         ] {
             let before = track_state(&c, id);
             assert_eq!(
-                c.cancel_owned_track(id, &invalid).unwrap_err().name,
+                c.cancel_owned_track(id, &invalid, &floors[&id])
+                    .unwrap_err()
+                    .name,
                 "track-cancel-invalid"
             );
             assert_eq!(track_state(&c, id), before);
@@ -2682,21 +2697,60 @@ mod class_tests {
         c.carry_on(id, cross_frame.clone()).unwrap();
         let before = track_state(&c, id);
         assert_eq!(
-            c.cancel_owned_track(id, &cross_frame).unwrap_err().name,
+            c.cancel_owned_track(id, &cross_frame, &floors[&id])
+                .unwrap_err()
+                .name,
             "track-cancel-invalid"
         );
         assert_eq!(track_state(&c, id), before);
 
-        let (id, mut c, _) = gliding();
+        let (id, mut c, floors) = gliding();
         let expected = owned_track(id);
         c.carry_on(id, expected.clone()).unwrap();
         c.slot(id).unwrap().moved.pose.support = Support::None;
         let before = track_state(&c, id);
         assert_eq!(
-            c.cancel_owned_track(id, &expected).unwrap_err().name,
+            c.cancel_owned_track(id, &expected, &floors[&id])
+                .unwrap_err()
+                .name,
             "track-cancel-invalid"
         );
         assert_eq!(track_state(&c, id), before);
+    }
+
+    #[test]
+    fn owned_track_cancellation_refuses_wrong_ground_without_snapping_or_losing_input() {
+        let (id, mut c, floors) = gliding();
+        let expected = owned_track(id);
+        c.carry_on(id, expected.clone()).unwrap();
+        c.slot(id).unwrap().input.velocity = Vec3::new(1000, 0, 0);
+        let mut raised = floors[&id].pieces()[0].clone();
+        for vertex in &mut raised.vertices {
+            vertex[1] += 1;
+        }
+        for ring in &mut raised.outline {
+            for vertex in ring {
+                vertex[1] += 1;
+            }
+        }
+        let other = Id::new(Scope([0x66; 16]), 2).unwrap();
+        for on in [
+            Surface::new(id, vec![]),
+            Surface::new(other, floors[&id].pieces().to_vec()),
+            Surface::new(id, vec![raised]),
+        ] {
+            let before = track_state(&c, id);
+            assert!(c.cancel_owned_track(id, &expected, &on).is_err());
+            assert_eq!(track_state(&c, id), before);
+        }
+        c.slot(id).unwrap().build.hover_mm = 1;
+        let before = track_state(&c, id);
+        assert!(c.cancel_owned_track(id, &expected, &floors[&id]).is_err());
+        assert_eq!(
+            track_state(&c, id),
+            before,
+            "current build must preserve support too"
+        );
     }
 
     /// (d) A track is refused while a glide is under way, and a glide while a track is.
