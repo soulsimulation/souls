@@ -70,8 +70,8 @@ export const TUNING = {
    *  the lens, her torso filling the frame.) */
   inWay: 3.2,
   /** #5835, a walker's lane: no hold is taken ahead of her and under this many metres beside her line, or this near
-   *  where the forecast has her; and a move round her keeps this much room. */
-  lane: 3.2, laneRoom: 0.8,
+   *  where the forecast has her. */
+  lane: 3.2,
   /** Recovery (C17): the subject lost for this long with no rung of the ladder taken; seconds between two recovery
    *  cuts; and how far behind the subject the last resort travels, metres. */
   lost: 2, recoverGap: 8, recoverTrail: 3.5,
@@ -461,17 +461,15 @@ export class FollowPlanner {
   }
 
   /** Whether a slow move of `over` seconds round a walking subject to `to` stays clear on the map all its way: the
-   *  arc is ridden while the subject walks on, so each place on it is tested where the forecast has the subject then.
-   *  (#5835 R5, `lane`, round a walker: `laneRoom` of room: on Eden's street a swing from behind to the front passed a
-   *  lamp post and a trunk under a metre from the lens.) */
-  private roundClear(s: Subject, to: Shot, over: number, lane = false): boolean {
-    const a = this.rig.eye, c = s.centre, sp = this.space, room = lane ? TUNING.laneRoom : ROOM;
+   *  arc is ridden while the subject walks on, so each place on it is tested where the forecast has the subject then. */
+  private roundClear(s: Subject, to: Shot, over: number): boolean {
+    const a = this.rig.eye, c = s.centre, sp = this.space;
     const b0 = Math.atan2(a[2] - c[2], a[0] - c[0]), d0 = Math.hypot(a[0] - c[0], a[2] - c[2]), h0 = a[1] - c[1], db = wrap(to.frame + to.az - b0);
     let px = a[0], py = a[1], pz = a[2];
     for (let i = 1; i <= 6; i++) {
       const u = i / 6, k = Math.min(SAMPLES - 1, Math.round((u * over) / STEP)) * 3, e = u * u * (3 - 2 * u), b = b0 + db * e, d = d0 + (to.dist - d0) * e;
       const x = s.path[k] + Math.cos(b) * d, y = s.path[k + 1] + h0 + (to.height - h0) * e, z = s.path[k + 2] + Math.sin(b) * d;
-      if (sp.clearance(x, y, z, 1) < room || sp.sight(px, py, pz, x, y, z) === 1) return false;
+      if (sp.clearance(x, y, z, 1) < ROOM || sp.sight(px, py, pz, x, y, z) === 1) return false;
       px = x; py = y; pz = z;
     }
     return true;
@@ -525,7 +523,7 @@ export class FollowPlanner {
     // (the 48 best are looked at: a shot further down the list is not worth a move)
     // (C15: and, round a walker, a move it can make while the walker walks on: the blend's arc where the forecast
     // has the subject then, since a way that is clear now may cut a corner two seconds on)
-    const reach = list.slice(0, 48).filter((c) => turnTo(c.shot) <= T.replan && this.wayClear(eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), !c.shot.anchor) && (c.shot.anchor || !s.moving || this.roundClear(s, c.shot, T.blend, lane)));
+    const reach = list.slice(0, 48).filter((c) => turnTo(c.shot) <= T.replan && this.wayClear(eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), !c.shot.anchor) && (c.shot.anchor || !s.moving || this.roundClear(s, c.shot, T.blend)));
     // (#5835 R3: from a hold she is walking up to, the successor keeps her face: the first within reach not behind her)
     const heir = (walkingUp ? reach.find((c) => off(c.shot) <= T.back) : undefined) ?? reach[0] ?? list[0] ?? null;
     this.next = heir?.shot ?? null; this.following = heir?.v ?? null;
@@ -659,7 +657,7 @@ export class FollowPlanner {
     let better: { shot: Shot; v: Verdict } | null = null;
     // (at a moment for a change the shots looked at are also the best there are, not only those nearest the view in
     // hand: from behind its subject, or with a destination coming near, the nearest are all on the wrong side)
-    const reachable = (c: { shot: Shot; v: Verdict }) => turnTo(c.shot) <= T.replan && this.wayClear(eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), !c.shot.anchor) && (!!c.shot.anchor || !s.moving || this.roundClear(s, c.shot, T.blend, lane));
+    const reachable = (c: { shot: Shot; v: Verdict }) => turnTo(c.shot) <= T.replan && this.wayClear(eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), !c.shot.anchor) && (!!c.shot.anchor || !s.moving || this.roundClear(s, c.shot, T.blend));
     const within = tired || moment || old || settling ? [...reach, ...[...list].sort((a, b) => b.v.quality - a.v.quality).slice(0, 48).filter((c) => !reach.includes(c) && reachable(c))] : reach;
     for (const c of [...within, ...closes]) if (fit(c) && c.v.quality > cur.quality + (c.shot.drop && !covered && !tired ? Math.min(margin, calm) : margin) && (!behindTired || off(c.shot) <= T.back) && (!better || c.v.quality + 0.05 * c.v.parts.near > better.v.quality + 0.05 * better.v.parts.near)) better = c;
     // (#5771: in Broadcast a new angle on the same subject is a move or nothing, so where no move leads to the face the
@@ -680,7 +678,7 @@ export class FollowPlanner {
       // (a change that hardly moves the camera, as from a travelling shot to a hold where it stands, is no move at all)
       const turn = turnTo(c.shot), far = Math.hypot(eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp2)[0] - eye[0], tmp2[1] - eye[1], tmp2[2] - eye[2]);
       const slow = far < 0.6 ? false : still ? c.shot.kind === 'close' || shot.kind === 'close' || beat || old : s.kind !== 'ride' && (!!c.shot.drop || !!shot.drop || turn > T.ease || Math.abs(c.shot.height - (eye[1] - s.centre[1])) > 1);
-      if (slow && !still && !this.roundClear(s, c.shot, T.round, lane)) return;
+      if (slow && !still && !this.roundClear(s, c.shot, T.round)) return;
       this.take(t, slow ? { ...c.shot, over: !still && !c.shot.drop && !shot.drop ? T.round : turn > 15 * DEG ? T.arc : T.push, move: turn > 15 * DEG ? 'arc' : 'push' } : c.shot, 'better');
     }
   }
