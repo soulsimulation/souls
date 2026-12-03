@@ -21,8 +21,11 @@ for r in $(seq 1 "$ROUNDS"); do
     (while [ ! -e "$out/round-$r.done" ]; do :; done) &
   done
   pids=()
+  # DELAYS: a list of DIAG5808_DELAY_MS values, one per run, cycled (default 0).
+  read -r -a delays <<< "${DELAYS:-0}"
   for i in $(seq 1 "$PAR"); do
-    (timeout 1500 "$bin" "$TEST" --exact --nocapture > "$out/run-$r-$i.log" 2>&1; echo "run $r-$i exit $?") &
+    d=${delays[$(( (i - 1) % ${#delays[@]} ))]}
+    (DIAG5808_DELAY_MS=$d timeout 1500 "$bin" "$TEST" --exact --nocapture > "$out/run-$r-$i.log" 2>&1; echo "run $r-$i delay $d exit $?") &
     pids+=($!)
   done
   wait "${pids[@]}"
