@@ -14,6 +14,7 @@ use std::{
     collections::BTreeMap,
     io::{self, Read},
 };
+mod fixture;
 mod ground;
 mod motion;
 mod observe;
@@ -118,6 +119,9 @@ fn route(path: [Vec3; 2]) -> J {
 }
 
 fn check(input: &J) -> J {
+    if input.get("mode").and_then(J::str) == Some("fixture") {
+        return fixture::check(input);
+    }
     if input.get("mode").and_then(J::str) == Some("escape") {
         return ground::escape(input);
     }
