@@ -29,13 +29,15 @@
 //!    heard by the bodies within its reach in the tier's own index, the one interest sets read. Who hears a public
 //!    `say` is the activity, not distance (#5880): one by a member of an activity that holds another member is heard
 //!    by the members of its activities within `words::CIRCLE_REACH_MM` (30 m, over the floor they share) and by no one
-//!    else, however near, whoever the world recorded near it at write (the sim's `speech::said_by` Talk rule, by
-//!    distance, which stays the entry's public record); one in no such activity (a hail, an asker alone in its pending
-//!    offer) is heard by the hearers recorded, or within the say's reach when none are. A turn into an activity (recorded hearers, the say's reach) is heard by those of its
-//!    hearers within the circle's reach of the speaker's floor node, so a member on another floor or farther hears it
-//!    no more. Shouts and whispers keep their reach. The record itself stays public: its entry is in the log whoever
-//!    heard it. The speaker's own copy always comes back to it, even off any floor, and counts the others who heard it
-//!    (`4: count`, [`replica::speech::HEARD_BY`]). An offer goes to the
+//!    else, however near; a member is a body holding a `souls:member` link to the activity, or one of an activity
+//!    kind's role links on its thing (B10: a lecture's speaker and listeners, written by its forms, [`Hub::roles`]);
+//!    whoever the world recorded near it at write (the sim's `speech::said_by` Talk rule, by distance, which stays the
+//!    entry's public record). One in no such activity (a hail, an asker alone in its pending offer) is heard by the
+//!    hearers recorded, or within the say's reach when none are. A turn into an activity (recorded hearers, the say's
+//!    reach) is heard by those of its hearers within the circle's reach of the speaker's floor node, so a member on
+//!    another floor or farther hears it no more. Shouts and whispers keep their reach. The record itself stays public:
+//!    its entry is in the log whoever heard it. The speaker's own copy always comes back to it, even off any floor, and
+//!    counts the others who heard it (`4: count`, [`replica::speech::HEARD_BY`]). An offer goes to the
 //!    bodies asked, its answer to the asker, and its lapse to the bodies it names too
 //!    (`replica::activity::addressed`); an activity's join, start, leave, end and carry set-down
 //!    (`replica::activity::TO_MEMBERS`, 0.135) to its members wherever they stand: those it held as the entry was
@@ -56,7 +58,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
-use replica::activity::MEMBER;
+use replica::activity::{MEMBER, RoleLink};
 use replica::effects::{Body, Change, Effect, Part, Refusal, read_id};
 use replica::encode::{Value, encode};
 use replica::ids::Id;
@@ -416,6 +418,14 @@ struct NodeSecond {
     count: Arc<[u8]>,
 }
 
+/// A role link's (holder, thing): the thing owns it (B10).
+fn role_ends(ends: [Id; 2], owner: End) -> (Id, Id) {
+    match owner {
+        End::First => (ends[1], ends[0]),
+        End::Second => (ends[0], ends[1]),
+    }
+}
+
 /// The `souls:member` links held now (B5, E26a), indexed by body and by activity (#5880): a speaker's circles and
 /// their members are read from the index, never by scanning every link.
 #[derive(Default)]
@@ -522,6 +532,11 @@ pub struct Hub {
     words: Option<Arc<Store>>,
     /// The `souls:member` links held now, by body and by activity (B5, E26a, #5880).
     members: Members,
+    /// The role links held now (B10): a body's link of an activity kind's role on the thing it is offered at, by body
+    /// and by thing (#5880). A lecture's speaker and listeners hold these, written by its forms, with no member link.
+    roles: Members,
+    /// The tree types of those role links, from the world's activity kinds ([`Hub::roles`]).
+    role_types: BTreeSet<String>,
     /// The bodies that left each activity still standing (0.135): its end is told to them too, so the first of two
     /// to leave a touch that finishes hears that it ended. Forgotten with the activity.
     former: BTreeMap<Id, BTreeSet<Id>>,
@@ -543,6 +558,17 @@ impl Hub {
         }
     }
 
+    /// The world's activity kinds' role links (B10, #5880): a body that holds one on a thing is in that thing's circle,
+    /// as a member is in its activity's. A role held by a Soul rather than its body is not counted. Called before
+    /// [`Hub::seed`].
+    pub fn roles<'a>(&mut self, links: impl IntoIterator<Item = &'a RoleLink>) {
+        self.role_types = links
+            .into_iter()
+            .filter(|l| !l.soul)
+            .map(|l| l.ty.as_str().to_owned())
+            .collect();
+    }
+
     /// The world's closed kinds (#3915): an entry that puts a thing into one, or touches one in it, is sent to its
     /// actor alone. Called before [`Hub::seed`].
     pub fn closed(&mut self, closed: &crate::closed::Closed) {
@@ -560,6 +586,9 @@ impl Hub {
                 if let Some((ty, ends, owner, _)) = tree.link(e.link) {
                     if ty.as_str() == MEMBER {
                         self.members.insert(e.link, ends[0], ends[1]);
+                    } else if self.role_types.contains(ty.as_str()) {
+                        let (holder, thing) = role_ends(ends, owner);
+                        self.roles.insert(e.link, holder, thing);
                     } else if ty.as_str() == "souls:body-of" {
                         self.ownership(e.link, ends, owner);
                     }
@@ -609,10 +638,21 @@ impl Hub {
                     ends,
                     owner,
                     ..
+                } if self.role_types.contains(ty.as_str()) => {
+                    let (holder, thing) = role_ends(*ends, *owner);
+                    self.roles.insert(*link, holder, thing);
+                }
+                Change::Link {
+                    link,
+                    ty,
+                    ends,
+                    owner,
+                    ..
                 } if ty.as_str() == "souls:body-of" => {
                     self.ownership(*link, *ends, *owner);
                 }
                 Change::Unlink { link } => {
+                    self.roles.remove(*link);
                     if let Some((body, activity)) = self.members.remove(*link) {
                         self.former.entry(activity).or_default().insert(body);
                     }
@@ -620,6 +660,7 @@ impl Hub {
                 }
                 Change::Remove { node } => {
                     self.members.retain(|b, a| b != *node && a != *node);
+                    self.roles.retain(|b, a| b != *node && a != *node);
                     self.former.remove(node);
                     let gone: Vec<_> = self
                         .owner_links
@@ -736,6 +777,7 @@ impl Hub {
             .members
             .circles(speaker)
             .flat_map(|a| self.members.of(a))
+            .chain(self.roles.circles(speaker).flat_map(|t| self.roles.of(t)))
             .filter(|&b| b != speaker)
             .collect();
         (!others.is_empty()).then(|| self.in_circle_reach(speaker, others))

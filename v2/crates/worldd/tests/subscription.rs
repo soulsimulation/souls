@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use replica::activity::RoleLink;
 use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Hash, Id, Purpose, Scope as IdScope};
@@ -862,6 +863,8 @@ enum Step {
     Floorless(Id),
     Join(Id, Id, Id),
     Leave(Id, Id),
+    /// link, body, thing, role: a role link of an activity kind on its thing, as a lecture's forms write it (B10).
+    Role(Id, Id, Id, &'static str),
     /// speaker, words, reach in mm, the activity it is said into (recorded hearers) or none for the public.
     Say(Id, &'static str, u64, Option<(Id, Vec<Id>)>),
     /// A public say at the say's reach whose hearers the world recorded near it at write (the sim's `said_by`).
@@ -874,6 +877,18 @@ type HeardLines = BTreeMap<Id, Vec<(String, Option<u64>)>>;
 /// Runs `steps` one tick each on a hall, subscribers following every body made, read live (subscribed once the first
 /// tick is in) and again by a new hub from the first part (a replay); both must hear the same (#5880 A8).
 fn speech(steps: Vec<Step>) -> HeardLines {
+    speech_with(steps, None, usize::MAX).0
+}
+
+/// [`speech`], with subscribers for `listen` alone when given, and the time the live hub spent ticking the parts
+/// from step `timed_from` on (#5880 cost).
+// The test's own stopwatch, to state the measured cost; the hub never reads it.
+#[allow(clippy::disallowed_methods)]
+fn speech_with(
+    steps: Vec<Step>,
+    listen: Option<&[Id]>,
+    timed_from: usize,
+) -> (HeardLines, std::time::Duration) {
     let hall = id(1);
     let store = Arc::new(worldd::words::in_memory(IdScope([9; 16])).expect("a store"));
     let mut w = w();
@@ -900,6 +915,16 @@ fn speech(steps: Vec<Step>) -> HeardLines {
                 },
             ),
             Step::Leave(link, act) => w.entry(act, Change::Unlink { link }),
+            Step::Role(link, body, thing, role) => w.entry(
+                thing,
+                Change::Link {
+                    link,
+                    ty: Name::new(role).expect("a name"),
+                    ends: [body, thing],
+                    owner: End::Second,
+                    audience: Audience::Everyone,
+                },
+            ),
             Step::Say(..) | Step::SayNear(..) => {
                 let (by, words, reach_mm, audience, hearers) = match s {
                     Step::Say(by, words, reach_mm, Some((a, h))) => {
@@ -928,13 +953,24 @@ fn speech(steps: Vec<Step>) -> HeardLines {
         parts.push(w.part(vec![e]));
     }
     let mut runs = Vec::new();
+    let mut spent = std::time::Duration::ZERO;
+    let roles: Vec<RoleLink> = [LECTERN, AUDIENCE]
+        .map(|r| RoleLink {
+            ty: Name::new(r).expect("a name"),
+            soul: false,
+            on: "eden:hall_lecture".into(),
+            most: None,
+        })
+        .into();
     for replay in [false, true] {
         let mut hub = Hub::with_words(store.clone());
+        hub.roles(&roles);
         if !replay {
             hub.tick(&parts[0]).expect("a tick");
         }
         let subs: Vec<(Id, usize)> = bodies
             .iter()
+            .filter(|b| listen.is_none_or(|l| l.contains(b)))
             .map(|&b| {
                 let r = Request {
                     scopes: vec![Scope::Follow(b)],
@@ -948,8 +984,12 @@ fn speech(steps: Vec<Step>) -> HeardLines {
                 )
             })
             .collect();
-        for p in &parts[usize::from(!replay)..] {
+        for (i, p) in parts.iter().enumerate().skip(usize::from(!replay)) {
+            let t = (!replay && i >= timed_from).then(std::time::Instant::now);
             hub.tick(p).expect("a tick");
+            if let Some(t) = t {
+                spent += t.elapsed();
+            }
         }
         let got: HeardLines = subs
             .iter()
@@ -974,10 +1014,13 @@ fn speech(steps: Vec<Step>) -> HeardLines {
         println!("#5880: {} heard {lines:?}", show(*b));
     }
     assert_eq!(runs[0], runs[1], "a replay hears the same (A8)");
-    runs.remove(0)
+    (runs.remove(0), spent)
 }
 
 const SAY: u64 = worldd::words::SAY_REACH_MM;
+/// A lecture's role links on its thing (`content/kinds/hall/lecture.json`), as the world's activity kinds give them.
+const LECTERN: &str = "eden:speaker";
+const AUDIENCE: &str = "eden:listener";
 const M: i64 = 1_000_000;
 
 fn words(lines: &[(String, Option<u64>)]) -> Vec<&str> {
@@ -1093,6 +1136,33 @@ fn i5880_a_say_with_recorded_hearers_goes_by_the_circle() {
     assert_eq!(got[&stranger], [("hello there".to_string(), Some(1))]);
 }
 
+/// #5880 A1 as a hall lecture holds it: no member links, only its forms' role links on the lecture (B10). The back row
+/// at 11 m hears the speaker, the outsider 2 m away does not, and a listener who leaves (its link let go) stops hearing.
+#[test]
+fn i5880_a_lectures_role_links_are_its_circle() {
+    let (speaker, back, outsider, lecture) = (id(10), id(12), id(13), id(50));
+    let got = speech(vec![
+        Step::Stand(speaker, 0),
+        Step::Stand(back, 11 * M),
+        Step::Stand(outsider, -2 * M),
+        Step::Role(id(60), speaker, lecture, LECTERN),
+        Step::Role(id(62), back, lecture, AUDIENCE),
+        Step::SayNear(speaker, "can the back row hear me", vec![speaker, outsider]),
+        Step::Leave(id(62), lecture),
+        Step::Say(speaker, "and now", SAY, None),
+    ]);
+    assert_eq!(words(&got[&back]), ["can the back row hear me"]);
+    assert_eq!(
+        words(&got[&outsider]),
+        ["and now"],
+        "heard only once no circle holds the speaker"
+    );
+    assert_eq!(
+        got[&speaker][0],
+        ("can the back row hear me".to_string(), Some(1))
+    );
+}
+
 /// #5880 A4: an asker alone in its pending offer is in no circle with another member: its say at 3 m is heard.
 #[test]
 fn i5880_a_pending_askers_say_reaches_someone_near() {
@@ -1204,11 +1274,9 @@ fn i5880_a_floorless_speaker_still_gets_its_own_copy() {
 }
 
 /// #5880 cost: a public say by one of 500 members reads the speaker's circles and each co-member's place from the
-/// index (expected O(members × log bodies) a line, no crowd query). Prints the measured time a line; asserts only who
-/// heard.
+/// index (expected: one lookup and 500 distance checks a line, no crowd query). Times the live hub's ticks of the lines
+/// alone, two subscribers, and prints the time a line; asserts only who heard.
 #[test]
-// The test's own stopwatch, to state the measured cost; the hub never reads it.
-#[allow(clippy::disallowed_methods)]
 fn i5880_cost_of_a_say_in_a_circle_of_500() {
     let n = 500u64;
     let act = id(50);
@@ -1216,13 +1284,14 @@ fn i5880_cost_of_a_say_in_a_circle_of_500() {
         .map(|i| Step::Stand(id(1000 + i), (i as i64 % 25) * M))
         .collect();
     steps.extend((0..n).map(|i| Step::Join(id(5000 + i), id(1000 + i), act)));
-    let lines = 200;
+    let (lines, from) = (50, steps.len());
     steps.extend((0..lines).map(|_| Step::Say(id(1000), "a line", SAY, None)));
-    let t = std::time::Instant::now();
-    let got = speech(steps);
+    let (speaker, last) = (id(1000), id(1000 + n - 1));
+    let (got, spent) = speech_with(steps, Some(&[speaker, last]), from);
     println!(
-        "#5880 cost: {lines} lines to {n} members, two hubs (live and replay), {:?} in all, debug build",
-        t.elapsed()
+        "#5880 cost: {lines} lines to {n} members, {:?} a line (live hub, debug build)",
+        spent / lines
     );
-    assert_eq!(got[&id(1000 + n - 1)].len(), lines);
+    assert_eq!(got[&last].len(), lines as usize);
+    assert_eq!(got[&speaker][0].1, Some(n - 1));
 }
