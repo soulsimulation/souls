@@ -3826,28 +3826,34 @@ fn i5983_a_carried_load_is_no_top_at_start_or_after_a_checkpoint_restart() {
                 (1, ""),
                 "the walk onto the load ends in a receipt"
             );
-            std::thread::sleep(Duration::from_millis(1500));
-            let mut y = None;
-            for p in sim::log::recover(&std::fs::read(dir.join("log")).unwrap())
-                .unwrap()
-                .records
-                .iter()
-            {
-                if sim::recorder::is_input(p) {
-                    continue;
-                }
-                if let Some(Value::Array(rows)) = Part::read(p)
-                    .ok()
-                    .and_then(|p| p.rest.get(&answers::BODIES).cloned())
-                {
-                    for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
-                        if b == body {
-                            y = Some(pose.position.y / 1000);
+            // The log is written behind the world: wait for a row of the body standing there.
+            let end = Instant::now() + Duration::from_secs(30);
+            loop {
+                let mut y = None;
+                let bytes = std::fs::read(dir.join("log")).unwrap();
+                for r in sim::log::recover(&bytes).unwrap().records.iter() {
+                    if sim::recorder::is_input(r) {
+                        continue;
+                    }
+                    let rows = Part::read(r)
+                        .ok()
+                        .and_then(|p| p.rest.get(&answers::BODIES).cloned());
+                    if let Some(Value::Array(rows)) = rows {
+                        for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                            if b == body {
+                                y = Some((pose.position.x, pose.position.y / 1000));
+                            }
                         }
                     }
                 }
+                if let Some((x, y)) = y
+                    && (x + 37_000_000).abs() < 300_000
+                {
+                    break y;
+                }
+                assert!(Instant::now() < end, "no body row on the load: last {y:?}");
+                std::thread::sleep(Duration::from_millis(200));
             }
-            y.expect("a body row")
         };
         let w = serve(&dir, &socket);
         w.line("worldd: started at tick");
