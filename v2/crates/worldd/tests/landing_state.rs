@@ -540,3 +540,142 @@ fn assert_terminal(w: &Seeded, soul: Id, sequence: u64, verb: &str, target: Id, 
         "one terminal answer for the exact original request"
     );
 }
+
+/// Recovery uses ordinary consent and movement: one holder remains while the other leaves,
+/// steps outward and rejoins. The explicit same-load lift must then begin at the retained pose.
+#[test]
+fn refused_landing_recovers_after_a_holder_rejoins_at_a_clear_station() {
+    let mut c = Case::with_solids("landing-recovery", false);
+    let center = p(0, 8 * M);
+    for (hand, sign) in [(0, 1), (1, -1)] {
+        c.walk(
+            hand,
+            Vec3::new(center.x + sign * 650_000, 0, center.z + sign * M),
+        );
+    }
+    let partner = body_of(&c.w, c.w.souls[1]);
+    let offered = c.hands[0].act(
+        "activity:offer",
+        c.w.ground,
+        BTreeMap::from([
+            (1, pinned_activity(&c.w, "mars:carry_activity")),
+            (2, Value::Text(Name::new("mars:front").unwrap())),
+            (3, Value::Array(vec![partner.to_value()])),
+        ]),
+    );
+    assert_eq!(offered.kind, 1, "ordinary offer: {offered:?}");
+    let crew = created_by(&c.w, &offered.entries, "mars:carry_activity@");
+    let accepted = c.hands[1].act("activity:accept", crew, BTreeMap::new());
+    assert_eq!(accepted.kind, 1, "ordinary acceptance: {accepted:?}");
+    let lifted = c.hands[0].act(
+        "carry:lift",
+        crew,
+        BTreeMap::from([(1, c.nodes["crate"].to_value())]),
+    );
+    assert_eq!(
+        lifted.kind, 1,
+        "legal diagonal lift precondition: {lifted:?}"
+    );
+    c.settle();
+
+    let down = c.down(crew, false);
+    assert_eq!(down.kind, 2, "unsafe landing remains refused: {down:?}");
+    assert!(down.why.contains("edit.would-bury"), "{down:?}");
+    let first = body_of(&c.w, c.w.souls[0]);
+    let second = body_of(&c.w, c.w.souls[1]);
+    let (paused, _) = served_copy(&c.w);
+    let frame = sim::ground::scene::xform_to(
+        paused.tree(),
+        paused.tree().handle(crew).unwrap(),
+        paused.tree().handle(c.w.ground).unwrap(),
+    )
+    .unwrap();
+    let old_holds = worldd::engine::holds_on(paused.tree(), crew).unwrap();
+    let left = c.hands[1].act("activity:leave", crew, BTreeMap::new());
+    assert_eq!(left.kind, 1, "one real holder may leave: {left:?}");
+    c.settle();
+    let (held, _) = served_copy(&c.w);
+    let holds = worldd::engine::holds_on(held.tree(), crew).unwrap();
+    assert_eq!(
+        holds.holds.len(),
+        1,
+        "only the remaining actual hand supports the load"
+    );
+    assert_eq!(holds.holds[0].body, first);
+    assert_eq!(
+        holds.holds[0],
+        *old_holds.holds.iter().find(|h| h.body == first).unwrap()
+    );
+    let before = c.at(1);
+    let from = c.at(0);
+    let span = distance(before, from);
+    let clear = Vec3::new(
+        before.x + (before.x - from.x) * 400_000 / span,
+        before.y,
+        before.z + (before.z - from.z) * 400_000 / span,
+    );
+    c.walk(1, clear);
+    c.settle();
+    let joined = c.hands[1].act(
+        "activity:join",
+        crew,
+        BTreeMap::from([(1, Value::Text(Name::new("mars:back").unwrap()))]),
+    );
+    assert_eq!(
+        joined.kind, 1,
+        "departed holder rejoins by consent: {joined:?}"
+    );
+    let (joined_state, _) = served_copy(&c.w);
+    let held_frame = sim::ground::scene::xform_to(
+        joined_state.tree(),
+        joined_state.tree().handle(crew).unwrap(),
+        joined_state.tree().handle(c.w.ground).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        (held_frame.pos, held_frame.rot),
+        (frame.pos, frame.rot),
+        "leave, walk and join never move the supported load"
+    );
+    let holds = worldd::engine::holds_on(joined_state.tree(), crew).unwrap();
+    assert!(
+        !holds.holds.iter().any(|h| h.body == second),
+        "joining is not a fabricated hold"
+    );
+    let sequence = c.hands[0].sequence + 1;
+    let lift = c.hands[0].act(
+        "carry:lift",
+        crew,
+        BTreeMap::from([(1, c.nodes["crate"].to_value())]),
+    );
+    assert_eq!(
+        lift.kind, 1,
+        "explicit recovery lift from the actual retained pose: {lift:?}"
+    );
+    c.settle();
+    assert_terminal(&c.w, c.w.souls[0], sequence, "carry:lift", crew, 1);
+    let down = c.down(crew, false);
+    assert_eq!(
+        down.kind, 1,
+        "wider admitted carrier stations permit landing: {down:?}"
+    );
+    let (landed, _) = served_copy(&c.w);
+    let node = landed
+        .tree()
+        .node(landed.tree().handle(c.nodes["crate"]).unwrap())
+        .unwrap();
+    assert_eq!(node.parent(), Some(c.w.ground));
+    assert!(matches!(
+        node.place().unwrap().support,
+        replica::pose::Support::Surface { .. }
+    ));
+    for hand in 0..2 {
+        let left = c.hands[hand].act("activity:leave", crew, BTreeMap::new());
+        assert_eq!(
+            left.kind, 1,
+            "both actual carriers ultimately leave: {left:?}"
+        );
+        let at = c.at(hand);
+        c.walk(hand, at);
+    }
+}
