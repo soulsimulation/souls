@@ -418,6 +418,11 @@ struct NodeSecond {
     count: Arc<[u8]>,
 }
 
+/// A kind's name without its revision (`eden:hall_lecture@…` is `eden:hall_lecture`).
+fn plain(kind: &str) -> &str {
+    kind.split('@').next().unwrap_or(kind)
+}
+
 /// A role link's (holder, thing): the thing owns it (B10).
 fn role_ends(ends: [Id; 2], owner: End) -> (Id, Id) {
     match owner {
@@ -535,8 +540,11 @@ pub struct Hub {
     /// The role links held now (B10): a body's link of an activity kind's role on the thing it is offered at, by body
     /// and by thing (#5880). A lecture's speaker and listeners hold these, written by its forms, with no member link.
     roles: Members,
-    /// The tree types of those role links, from the world's activity kinds ([`Hub::roles`]).
-    role_types: BTreeSet<String>,
+    /// The tree types of those role links, each with the plain kinds of thing that declare it, from the world's
+    /// activity kinds ([`Hub::roles`]): a link of the type on a thing of another kind is no role.
+    role_types: BTreeMap<String, BTreeSet<String>>,
+    /// The things of those kinds, and each one's plain kind.
+    role_things: BTreeMap<Id, String>,
     /// The bodies that left each activity still standing (0.135): its end is told to them too, so the first of two
     /// to leave a touch that finishes hears that it ended. Forgotten with the activity.
     former: BTreeMap<Id, BTreeSet<Id>>,
@@ -562,11 +570,32 @@ impl Hub {
     /// as a member is in its activity's. A role held by a Soul rather than its body is not counted. Called before
     /// [`Hub::seed`].
     pub fn roles<'a>(&mut self, links: impl IntoIterator<Item = &'a RoleLink>) {
-        self.role_types = links
-            .into_iter()
-            .filter(|l| !l.soul)
-            .map(|l| l.ty.as_str().to_owned())
-            .collect();
+        self.role_types.clear();
+        for l in links.into_iter().filter(|l| !l.soul) {
+            self.role_types
+                .entry(l.ty.as_str().to_owned())
+                .or_default()
+                .insert(plain(&l.on).to_owned());
+        }
+    }
+
+    /// Notes `node` when its kind declares a role link, so its role links count (#5880).
+    fn note_kind(&mut self, node: Id, kind: &str) {
+        let kind = plain(kind);
+        if self.role_types.values().any(|ks| ks.contains(kind)) {
+            self.role_things.insert(node, kind.to_owned());
+        }
+    }
+
+    /// A link that is a role of an activity kind on its own thing: (holder, thing). None for any other link, a
+    /// same-named one on a thing of another kind included.
+    fn role_of(&self, ty: &str, ends: [Id; 2], owner: End) -> Option<(Id, Id)> {
+        let kinds = self.role_types.get(ty)?;
+        let (holder, thing) = role_ends(ends, owner);
+        self.role_things
+            .get(&thing)
+            .is_some_and(|k| kinds.contains(k))
+            .then_some((holder, thing))
     }
 
     /// The world's closed kinds (#3915): an entry that puts a thing into one, or touches one in it, is sent to its
@@ -582,12 +611,14 @@ impl Hub {
         let mut todo = vec![tree.root()];
         while let Some(h) = todo.pop() {
             todo.extend(tree.children(h).unwrap_or_default());
+            if let Some(n) = tree.node(h) {
+                self.note_kind(n.id(), n.kind().as_str());
+            }
             for e in tree.links_of(h).unwrap_or_default() {
                 if let Some((ty, ends, owner, _)) = tree.link(e.link) {
                     if ty.as_str() == MEMBER {
                         self.members.insert(e.link, ends[0], ends[1]);
-                    } else if self.role_types.contains(ty.as_str()) {
-                        let (holder, thing) = role_ends(ends, owner);
+                    } else if let Some((holder, thing)) = self.role_of(ty.as_str(), ends, owner) {
                         self.roles.insert(e.link, holder, thing);
                     } else if ty.as_str() == "souls:body-of" {
                         self.ownership(e.link, ends, owner);
@@ -632,15 +663,17 @@ impl Hub {
                         f.remove(&ends[0]);
                     }
                 }
+                Change::Create { node, kind, .. } => self.note_kind(*node, kind.as_str()),
                 Change::Link {
                     link,
                     ty,
                     ends,
                     owner,
                     ..
-                } if self.role_types.contains(ty.as_str()) => {
-                    let (holder, thing) = role_ends(*ends, *owner);
-                    self.roles.insert(*link, holder, thing);
+                } if self.role_of(ty.as_str(), *ends, *owner).is_some() => {
+                    if let Some((holder, thing)) = self.role_of(ty.as_str(), *ends, *owner) {
+                        self.roles.insert(*link, holder, thing);
+                    }
                 }
                 Change::Link {
                     link,
@@ -661,6 +694,7 @@ impl Hub {
                 Change::Remove { node } => {
                     self.members.retain(|b, a| b != *node && a != *node);
                     self.roles.retain(|b, a| b != *node && a != *node);
+                    self.role_things.remove(node);
                     self.former.remove(node);
                     let gone: Vec<_> = self
                         .owner_links

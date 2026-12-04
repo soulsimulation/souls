@@ -865,6 +865,8 @@ enum Step {
     Leave(Id, Id),
     /// link, body, thing, role: a role link of an activity kind on its thing, as a lecture's forms write it (B10).
     Role(Id, Id, Id, &'static str),
+    /// A thing of a kind made on the hall floor.
+    Thing(Id, &'static str),
     /// speaker, words, reach in mm, the activity it is said into (recorded hearers) or none for the public.
     Say(Id, &'static str, u64, Option<(Id, Vec<Id>)>),
     /// A public say at the say's reach whose hearers the world recorded near it at write (the sim's `said_by`).
@@ -915,6 +917,7 @@ fn speech_with(
                 },
             ),
             Step::Leave(link, act) => w.entry(act, Change::Unlink { link }),
+            Step::Thing(t, kind) => w.create(t, kind, pose(hall, 0)),
             Step::Role(link, body, thing, role) => w.entry(
                 thing,
                 Change::Link {
@@ -1142,6 +1145,7 @@ fn i5880_a_say_with_recorded_hearers_goes_by_the_circle() {
 fn i5880_a_lectures_role_links_are_its_circle() {
     let (speaker, back, outsider, lecture) = (id(10), id(12), id(13), id(50));
     let got = speech(vec![
+        Step::Thing(lecture, "eden:hall_lecture"),
         Step::Stand(speaker, 0),
         Step::Stand(back, 11 * M),
         Step::Stand(outsider, -2 * M),
@@ -1161,6 +1165,27 @@ fn i5880_a_lectures_role_links_are_its_circle() {
         got[&speaker][0],
         ("can the back row hear me".to_string(), Some(1))
     );
+}
+
+/// #5880: a link of a role's type on a thing of a kind that does not declare that role is no role. Two bodies linked
+/// `eden:listener` to a radio are in no circle: the say goes to those recorded near it, as a hail.
+#[test]
+fn i5880_a_same_named_link_on_another_kinds_thing_is_no_circle() {
+    let (speaker, back, outsider, radio) = (id(10), id(12), id(13), id(51));
+    let got = speech(vec![
+        Step::Thing(radio, "eden:radio"),
+        Step::Stand(speaker, 0),
+        Step::Stand(back, 11 * M),
+        Step::Stand(outsider, -2 * M),
+        Step::Role(id(60), speaker, radio, AUDIENCE),
+        Step::Role(id(62), back, radio, AUDIENCE),
+        Step::SayNear(speaker, "is this on", vec![speaker, outsider]),
+    ]);
+    assert!(
+        got[&back].is_empty(),
+        "no circle: 11 m is out of a hail's reach"
+    );
+    assert_eq!(words(&got[&outsider]), ["is this on"]);
 }
 
 /// #5880 A4: an asker alone in its pending offer is in no circle with another member: its say at 3 m is heard.
