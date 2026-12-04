@@ -499,7 +499,8 @@ fn pending_recovery(interrupt: bool, queue_down: bool) {
     );
     if queue_down {
         let down = ask(w1(), "carry:set-down", Some(carry), BTreeMap::new());
-        let until = std::time::Instant::now() + Duration::from_secs(5);
+        let clock = answers::Real::start();
+        let until = clock.now_us() + 5_000_000;
         loop {
             let accepted = recover(&store.0.lock().unwrap().bytes)
                 .unwrap()
@@ -515,10 +516,7 @@ fn pending_recovery(interrupt: bool, queue_down: bool) {
             if accepted == 2 {
                 break;
             }
-            assert!(
-                std::time::Instant::now() < until,
-                "queued set-down accepted"
-            );
+            assert!(clock.now_us() < until, "queued set-down accepted");
             std::thread::sleep(Duration::from_millis(10));
         }
         resume.send(()).unwrap();
