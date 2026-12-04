@@ -1194,6 +1194,19 @@ fn near_of(
     Ok(out)
 }
 
+/// The box [x0, z0, x1, z1] round the points `pts`.
+fn bounds_of(pts: &[Xz]) -> [i64; 4] {
+    pts.iter()
+        .fold([i64::MAX, i64::MAX, i64::MIN, i64::MIN], |b, p| {
+            [
+                b[0].min(p[0]),
+                b[1].min(p[1]),
+                b[2].max(p[0]),
+                b[3].max(p[1]),
+            ]
+        })
+}
+
 /// Another surface of a floor's thing about its treads: its points, the lowest and highest it reaches, and whether
 /// only a box meeting a body counts.
 type Other = (Vec<Xz>, i64, i64, bool);
@@ -1299,9 +1312,11 @@ fn treads_of(
     }
     let mut out = Vec::new();
     // Read once, when an edge is high enough for a tread: what of the thing (`others_of`) and about it on the
-    // ground (`near_of`, in the ground's frame) a tread keeps clear of.
-    let mut others: Option<Vec<Other>> = None;
-    let mut near: Option<Vec<Nearby>> = None;
+    // ground (`near_of`, in the ground's frame) a tread keeps clear of, each with the box round its points, so that
+    // an edge looks closer only at what may lie before it.
+    let own_bb: Vec<[i64; 4]> = own.iter().map(|s| bounds_of(&s.ring)).collect();
+    let mut others: Option<Vec<(Other, [i64; 4])>> = None;
+    let mut near: Option<Vec<(Nearby, [i64; 4])>> = None;
     for (p, s) in own.iter().enumerate() {
         for k in 0..s.ring.len() {
             let (a, b) = (s.ring[k], s.ring[(k + 1) % s.ring.len()]);
@@ -1317,10 +1332,26 @@ fn treads_of(
                 continue;
             }
             if near.is_none() {
-                near = Some(near_of(tree, ground, floor, to_ground, &own)?);
+                let all = near_of(tree, ground, floor, to_ground, &own)?;
+                near = Some(
+                    all.into_iter()
+                        .map(|o| {
+                            let b = bounds_of(&o.0);
+                            (o, b)
+                        })
+                        .collect(),
+                );
             }
             if others.is_none() {
-                others = Some(others_of(tree, floor)?);
+                let all = others_of(tree, floor)?;
+                others = Some(
+                    all.into_iter()
+                        .map(|o| {
+                            let b = bounds_of(&o.0);
+                            (o, b)
+                        })
+                        .collect(),
+                );
             }
             // On whole millimetres, as every surface is (N1).
             let ty = (s.y - over / 2) / 1000 * 1000;
@@ -1336,10 +1367,11 @@ fn treads_of(
             };
             let (ga, gb) = (on_plane(to_ground, a, s.y)?, on_plane(to_ground, b, s.y)?);
             let local = span(a, e);
-            let ground = span(
+            let on_ground = (
                 [ga.x, ga.z],
                 [i128::from(gb.x - ga.x), i128::from(gb.z - ga.z)],
             );
+            let ground = span(on_ground.0, on_ground.1);
             let at = |u: i128, d: i128| {
                 let mm = |v: i128| (v / 1000) as i64 * 1000;
                 [
@@ -1363,43 +1395,54 @@ fn treads_of(
                 Near::Landing => true,
             };
             let in_front = |pts: &[Xz], f: &dyn Fn(Xz) -> (i128, i128)| {
-                let (u, o): (Vec<i128>, Vec<i128>) = pts.iter().map(|&q| f(q)).unzip();
-                let (u0, u1) = (*u.iter().min()?, *u.iter().max()?);
-                let (o0, o1) = (*o.iter().min()?, *o.iter().max()?);
+                let mut uo = pts.iter().map(|&q| f(q));
+                let (u, o) = uo.next()?;
+                let (mut u0, mut u1, mut o0, mut o1) = (u, u, o, o);
+                for (u, o) in uo {
+                    (u0, u1, o0, o1) = (u0.min(u), u1.max(u), o0.min(o), o1.max(o));
+                }
                 (o1 > 0 && o0 < depth && u1 > 0 && u0 < len).then_some((u0.max(0), u1.min(len)))
             };
-            // The floor's other surfaces, and its own surface's other edges (a concave ring faces itself).
-            let edges = |r: &[Xz]| -> Vec<Vec<Xz>> {
-                (0..r.len())
-                    .filter(|&j| j != k)
-                    .map(|j| vec![r[j], r[(j + 1) % r.len()]])
-                    .collect()
+            // Whether anything inside the box `b` may lie before the edge from `o` along `d` (a quick look, with a
+            // centimetre to spare: what lies in front is judged by its points' extent along and out of the edge, and
+            // the box's extent there holds theirs).
+            let may = |b: &[i64; 4], o: Xz, d: [i128; 2]| {
+                let l = ((d[0] * d[0] + d[1] * d[1]) as f64).sqrt().max(1.0);
+                let (ex, ez) = (d[0] as f64 / l, d[1] as f64 / l);
+                let f = |v: i64| v as f64;
+                let (cx, cz) = ((f(b[0]) + f(b[2])) / 2.0, (f(b[1]) + f(b[3])) / 2.0);
+                let (hx, hz) = ((f(b[2]) - f(b[0])) / 2.0, (f(b[3]) - f(b[1])) / 2.0);
+                let (dx, dz) = (cx - f(o[0]), cz - f(o[1]));
+                let (u, v) = (ex * dx + ez * dz, ez * dx - ex * dz);
+                let (ru, rv) = (ex.abs() * hx + ez.abs() * hz, ez.abs() * hx + ex.abs() * hz);
+                let spare = 10_000.0;
+                u + ru > -spare
+                    && u - ru < len as f64 + spare
+                    && v + rv > -spare
+                    && v - rv < depth as f64 + spare
             };
-            let mut faced: Vec<(i128, i128)> = own
-                .iter()
-                .enumerate()
-                .flat_map(|(q, r)| {
-                    if q == p {
-                        edges(&r.ring)
-                    } else {
-                        vec![r.ring.clone()]
+            // The floor's other surfaces, and its own surface's other edges (a concave ring faces itself).
+            let mut faced: Vec<(i128, i128)> = Vec::new();
+            for (q, r) in own.iter().enumerate() {
+                if q == p {
+                    let n = r.ring.len();
+                    for j in (0..n).filter(|&j| j != k) {
+                        faced.extend(in_front(&[r.ring[j], r.ring[(j + 1) % n]], &local));
                     }
-                })
-                .chain(
-                    others
-                        .iter()
-                        .flatten()
-                        .filter(|o| before(o.1, o.2, o.3))
-                        .map(|o| o.0.clone()),
-                )
-                .filter_map(|pts| in_front(&pts, &local))
-                .chain(
-                    near.iter()
-                        .flatten()
-                        .filter(|o| about(o.1, o.2, o.3))
-                        .filter_map(|o| in_front(&o.0, &ground)),
-                )
-                .collect();
+                } else if may(&own_bb[q], a, e) {
+                    faced.extend(in_front(&r.ring, &local));
+                }
+            }
+            for (o, b) in others.iter().flatten() {
+                if before(o.1, o.2, o.3) && may(b, a, e) {
+                    faced.extend(in_front(&o.0, &local));
+                }
+            }
+            for (o, b) in near.iter().flatten() {
+                if about(o.1, o.2, o.3) && may(b, on_ground.0, on_ground.1) {
+                    faced.extend(in_front(&o.0, &ground));
+                }
+            }
             faced.sort_unstable();
             let mut from = 0;
             for (lo, hi) in faced.into_iter().chain([(len, len)]) {
