@@ -184,6 +184,31 @@ const DECK: &str = r#"{
   "byRef": {"core-deck@1": 1}
 }"#;
 
+/// Just outside the deck's edge, in the band where neither the open ground nor the deck holds a point but the open
+/// ground is nearer (x = 9 m, z 17.96 to 18.0 m: about 300 mm to the ground, 390 mm to the deck), a Soul on the open
+/// ground is sent to the open ground at the point, as before #5596: the nearest ring's ground, nearest its own level,
+/// wins over the deck the ring also meets.
+#[test]
+fn a_point_just_outside_a_raised_floor_is_walked_to_on_the_open_ground() {
+    let im = import_eden::load(DECK).expect("loads");
+    let ground = im.nodes["ground"];
+    let (mut t, _) = common::town_of(im, b"souls/mars-kitchen-test/3");
+    let me = stand(&t, id(1), ground, Vec3::new(10_000_000, 0, 13_000_000));
+    let view = t.view_for(id(1)).unwrap();
+    let mut seen = 0;
+    for z in (17_960_000..=18_000_000).step_by(10_000) {
+        let p = Vec3::new(9_000_000, 0, z);
+        assert_eq!(view.level_under(&me, p), None, "z {z}: on neither");
+        assert_eq!(
+            view.level_near(&me, p, NEAR),
+            Some((ground, p)),
+            "z {z}: the open ground at the point"
+        );
+        seen += 1;
+    }
+    assert_eq!(seen, 5);
+}
+
 /// A Soul on the open ground sent to a point on the deck 200 mm off the wall, inside the wall's clearance, where no
 /// ground a body may stand on lies, is sent to the deck (the level of the nearest ground there), not to the open
 /// ground beside it: it climbs the stair and stands on the deck within a walker's goal tolerance of the point, and

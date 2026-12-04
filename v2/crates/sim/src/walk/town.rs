@@ -3961,6 +3961,12 @@ impl<'a> View<'a> {
     /// level, of those its walk may reach first. The node and the point in its frame, or `None` when no ground a body
     /// may stand on lies there (a walk to a point, FOR-FABLE 14).
     pub fn level_under(&self, body: &Body, p: Vec3) -> Option<(Id, Vec3)> {
+        self.level_keyed(body, p).map(|(_, _, node, at)| (node, at))
+    }
+
+    /// [`View::level_under`] with the key it chose by: whether the walk may not reach it, and its height's gap from
+    /// the body's own level (µm).
+    fn level_keyed(&self, body: &Body, p: Vec3) -> Option<(bool, i64, Id, Vec3)> {
         let ground = self.tree.handle(self.ground)?;
         let height = |node: Id, at: Vec3| -> Option<i64> {
             let x = xform_to(self.tree, self.tree.handle(node)?, ground).ok()?;
@@ -4009,7 +4015,7 @@ impl<'a> View<'a> {
                 keep(node, s, self.map.world(s.piece, s.at)[1] * 1000);
             }
         }
-        best.map(|(_, _, node, at)| (node, at))
+        best
     }
 
     /// Point `p` of the open ground's plan (µm, the ground's frame; its height is not read) in the frame of floor
@@ -4026,15 +4032,28 @@ impl<'a> View<'a> {
     }
 
     /// Where a walk to point `p` of the open ground goes when no ground a body may stand on lies at `p` itself
-    /// ([`View::level_under`] gives none) but some lies within `out` of it ([`View::standable_near`], rings
-    /// [`crate::spots::REACH_PITCH`] apart): the level that nearest ground is on, and `p` in that level's frame, so
-    /// the spot tables grant the nearest place to `p` on that level. On a raised floor (the Mars kitchen's, 530 mm
-    /// over the cut-out open ground, #5596) that is the floor, not the open ground beside the building. The open
-    /// ground's is `p` itself, as before. `None` with no ground within `out`.
+    /// ([`View::level_under`] gives none) but some lies within `out` of it, on rings [`crate::spots::REACH_PITCH`]
+    /// apart laid as [`View::standable_near`] lays them: of every point on the first ring with any, the one
+    /// [`View::level_under`]'s own key puts first (a level the walk may reach, then the one nearest the body's own
+    /// level), the first in the ring's order on a tie. That level, and `p` in its frame, so the spot tables grant the
+    /// nearest place to `p` on it. On a raised floor (the Mars kitchen's, 530 mm over the cut-out open ground, #5596)
+    /// that is the floor, not the open ground beside the building; from the open ground just outside a raised floor
+    /// it is the open ground, `p` itself, as before. `None` with no ground within `out`.
     pub fn level_near(&self, body: &Body, p: Vec3, out: i64) -> Option<(Id, Vec3)> {
-        let q = self.standable_near(body, p, crate::spots::REACH_PITCH, out)?;
-        match self.level_under(body, q)? {
-            (node, at) if node != self.ground => {
+        let pitch = crate::spots::REACH_PITCH;
+        let ring = (1..=out / pitch).find_map(|k| {
+            let n = (6_283 * k / 1_000).max(6);
+            (0..n)
+                .filter_map(|j| {
+                    let off = Quat::from_yaw_mdeg(j * 360_000 / n)
+                        .and_then(|q| q.rotate(Vec3::new(0, 0, k * pitch)))
+                        .ok()?;
+                    self.level_keyed(body, Vec3::new(p.x + off.x, 0, p.z + off.z))
+                })
+                .min_by_key(|(far, gap, ..)| (*far, *gap))
+        });
+        match ring? {
+            (_, _, node, at) if node != self.ground => {
                 let local = self.plan_in(node, p)?;
                 Some((node, Vec3::new(local.x, at.y, local.z)))
             }
