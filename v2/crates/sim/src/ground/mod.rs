@@ -1502,3 +1502,6 @@ mod cut_round_tests {
         assert!(missed > 0, "the old circle missed the cut's edge");
     }
 }
+
+#[cfg(test)]
+mod follower_spacing;

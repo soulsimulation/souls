@@ -377,6 +377,13 @@ impl Activities {
         self.live.get(&activity).map(|l| l.node.members.as_slice())
     }
 
+    /// Live memberships, in activity id order. The world may read these to perform an entry's listed member steps.
+    pub fn memberships(&self) -> impl Iterator<Item = (Id, &Name, &[Member])> {
+        self.live
+            .iter()
+            .map(|(id, live)| (*id, &live.kind, live.node.members.as_slice()))
+    }
+
     /// Whether `activity` has started.
     pub fn started(&self, activity: Id) -> bool {
         self.live
