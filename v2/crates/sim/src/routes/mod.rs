@@ -1371,6 +1371,25 @@ impl Map {
         self.by_patch.contains_key(&(node, None))
     }
 
+    /// Whether a link leads off `node`'s patch onto another node's (a stair, a ramp, a ladder, a step, a doorway): a
+    /// floor with none is reached from nowhere else (#5906).
+    pub fn ways_off(&self, node: Id) -> bool {
+        let on = |e: &[u32]| -> Vec<Id> {
+            e.iter()
+                .map(|&p| {
+                    self.pieces[self.portals[p as usize].pieces[0] as usize]
+                        .at
+                        .node
+                })
+                .collect()
+        };
+        self.links.iter().filter(|l| !l.gone).any(|l| {
+            let (a, b) = (on(&l.ends[0]), on(&l.ends[1]));
+            (a.contains(&node) && b.iter().any(|&n| n != node))
+                || (b.contains(&node) && a.iter().any(|&n| n != node))
+        })
+    }
+
     /// A piece of the map.
     pub fn piece(&self, q: u32) -> &Piece {
         &self.pieces[q as usize].piece

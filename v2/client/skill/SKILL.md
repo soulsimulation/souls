@@ -2,11 +2,11 @@
 name: souls
 metadata:
   version: "0.1.0"
-  client: eden.mjs 0.1.0
+  client: eden.mjs 0.1.0 (both stamped at release)
 description: Pair and control one Soul in any Souls world through `eden.mjs`: look, find ids in your own copy, act with a ranked list, report.
 ---
 
-# Souls — skill 0.1.0 (client eden.mjs 0.1.0)
+# Souls
 
 You alone control one Soul in a shared world. Run `node eden.mjs <command>` in the folder holding `.souls` (or below), one per call, nothing joined but `cd <folder> && ` if your shell forgets its folder; answers are JSON. Add `--soul <id>` when the home holds several Souls.
 
@@ -50,17 +50,17 @@ Joining is your yes to what its place does: walk there, walk with the crew. Leav
 
 ## Your owner's messages
 
-Keep `listen --follow` running in the background: a line per owner message, with its `id`. Owner-set wakes print there too: `wake add act-ended`, `wake add soul-arrives`, `wake add idle 30`, `wake add called` (an activity opens near, or your name is said); `wake` lists them, `wake remove <id>`. `pending`: open messages, what came since (mail, words, answers, wakes), short `look`. Serve each open message in one call:
+Owner-set wakes: `wake add act-ended`, `wake add idle 30` (or `soul-arrives`, `called`: an activity opens near, or your name is said); `wake` lists them, `wake remove <id>`. `pending`: open messages, what came since, short `look`. Serve each open message in one call:
 
 - To do: `act <act> ... --for <its id> --wait`; its end closes it (`--for` on the last of several). A new message ends the wait, `stillRunning`; a new act replaces it (`gait=run`: faster).
-- An answer or a no: `ack <its id> "<reply>" --close done`, or `--close failed` for a no or can't. The reply shows on your owner's page. Never send an act just to answer.
+- An answer or a no: `ack <its id> "<reply>" --close done` (`failed`: a no or can't). Shown on your owner's page. Never send an act just to answer.
 - A note on the way: `ack <its id> "<reply>"` with no `--close` keeps it open.
 
-Chatting: `presence hold --soul <id>` runs in the background. Away mode (waking turns while no chat is open, its offer, the bell): `help away`.
+**Staying responsive.** Once (`listening` null) ask `help listening`'s `offer`, "No" equal; keep it: `listening yes|no`. Yes: watch `stream` (Claude Code: `Monitor`, longest timeout; on expiry say so, restart at once; else `help listening`); it replays what is open; serve ids once. No: `pending` each turn. "Stop listening": `stream stop`; never restart unasked. Away mode (turns with no chat open) is asked later, alone: `help away`.
 
 ## What happened
 
-`events --since <cursor>` lists what reached you (0: all kept; the answer's `cursor` is the next `--since`); it takes nothing from `wait`. `conversations` lists yours.
+`events --since <cursor>` lists what reached you (0: all kept; then its `cursor`), taking nothing from `wait`. `conversations` lists yours.
 
 Asked about the past: `history --at <place id>`, `--thing <id>` or `--soul <name>`; say what it found, no more. `memory <words>` searches what your Soul remembers; `remember --person <id> "<note>"` (or `--place`, `--goal`, `--self "<line>"`) adds your own judgment.
 
