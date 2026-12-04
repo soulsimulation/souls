@@ -512,3 +512,190 @@ fn a_walk_along_a_square_line_passes_the_corner_of_four_squares() {
     }
     assert!(stuck.is_empty(), "stalled at or off the corner: {stuck:?}");
 }
+
+// #5858: this helper deliberately reproduces the existing endpoint-only preflight until
+// the continuous certificate lands. Its failing witnesses are committed before repair.
+fn level_chord(s: &Surface, body: &Body, end: Vec3) -> bool {
+    let mut probe = *body;
+    s.step(
+        &mut probe,
+        walk([end.x - body.pose.position.x, end.z - body.pose.position.z]),
+        1_000_000,
+        1_000_000,
+    )
+    .is_ok()
+        && probe.pose.position == end
+}
+
+fn chord_body(s: &Surface, at: Vec3) -> Body {
+    s.place(
+        fixture(3),
+        Frame {
+            node: s.node,
+            slot: None,
+        },
+        at,
+        replica::pose::Quat::IDENTITY,
+    )
+    .unwrap()
+}
+
+fn chord_terrain(ridge: bool) -> sim::ground::Terrain {
+    let heights = if ridge {
+        "AAAAAAoAAAAAAAAAAAAAAAoAAAAAAAAAAAAAAAoAAAAAAAAA"
+    } else {
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    };
+    let text = format!(
+        r#"{{"format":"souls/import-eden/1","kinds":[],"things":[],"doors":[],"places":[],"bake":{{}},"byRef":{{}},"ground":{{"tileM":2,"tiles":[{{"tx":0,"tz":0,"heights":"{heights}","classes":"AAAAAA=="}},{{"tx":1,"tz":0,"heights":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","classes":"AAAAAA=="}}]}}}}"#
+    );
+    let im = import_eden::load(&text).unwrap();
+    sim::ground::Terrain::of(&im.tree, im.nodes["ground"])
+        .unwrap()
+        .unwrap()
+}
+
+fn chord_terrain_surface(t: sim::ground::Terrain) -> Surface {
+    Surface::new(fixture(2), vec![rect(0, 0, 4000, 2000, 0)]).on_terrain(t, vec![vec![true; 2]])
+}
+
+#[test]
+fn level_chord_rejects_mesh_ridge_and_valley_between_supported_ends() {
+    for middle in [10, -10] {
+        let mut pc = rect(0, 0, 2000, 1000, 0);
+        pc.vertices = vec![
+            [0, 0, 0],
+            [1000, middle, 0],
+            [2000, 0, 0],
+            [0, 0, 1000],
+            [1000, middle, 1000],
+            [2000, 0, 1000],
+        ];
+        pc.triangles = vec![[0, 1, 4], [0, 4, 3], [1, 2, 5], [1, 5, 4]];
+        let s = Surface::new(fixture(2), vec![pc]);
+        let b = chord_body(&s, Vec3::new(0, 0, 500_000));
+        assert_eq!(
+            chord_body(&s, Vec3::new(2_000_000, 0, 500_000))
+                .pose
+                .position
+                .y,
+            0
+        );
+        assert!(
+            !level_chord(&s, &b, Vec3::new(2_000_000, 0, 500_000)),
+            "interior height {middle}"
+        );
+    }
+}
+
+#[test]
+fn level_chord_rejects_terrain_height_hidden_by_flat_mesh() {
+    let s = chord_terrain_surface(chord_terrain(true));
+    let b = chord_body(&s, Vec3::new(0, 0, 500_000));
+    assert_eq!(
+        chord_body(&s, Vec3::new(1_000_000, 0, 500_000))
+            .pose
+            .position
+            .y,
+        10_000
+    );
+    assert!(!level_chord(&s, &b, Vec3::new(2_000_000, 0, 500_000)));
+}
+
+#[test]
+fn level_chord_rejects_gap_between_supported_ends() {
+    let s = Surface::new(
+        fixture(2),
+        vec![rect(0, 0, 1000, 1000, 0), rect(1001, 0, 2000, 1000, 0)],
+    );
+    let b = chord_body(&s, Vec3::new(500_000, 0, 500_000));
+    assert_eq!(
+        chord_body(&s, Vec3::new(1_500_000, 0, 500_000))
+            .pose
+            .position
+            .y,
+        0
+    );
+    assert!(!level_chord(&s, &b, Vec3::new(1_500_000, 0, 500_000)));
+}
+
+#[test]
+fn level_chord_accepts_flat_mesh_and_terrain_across_piece_and_tile_seams() {
+    let s = Surface::new(
+        fixture(2),
+        vec![rect(0, 0, 16000, 16000, 7), rect(16000, 0, 32000, 16000, 7)],
+    );
+    let mut b = chord_body(&s, Vec3::new(15_000_000, 0, 500_000));
+    b.pose.position.y += 1234;
+    b.pose.support = Support::Surface {
+        surface: s.node,
+        height: 1234,
+    };
+    assert!(level_chord(&s, &b, Vec3::new(17_000_000, 8234, 500_000)));
+    let s = chord_terrain_surface(chord_terrain(false));
+    let b = chord_body(&s, Vec3::new(500_000, 0, 500_000));
+    assert!(level_chord(&s, &b, Vec3::new(3_500_000, 0, 500_000)));
+    assert!(level_chord(&s, &b, b.pose.position));
+}
+
+#[test]
+fn level_chord_refuses_wrong_frame_or_changed_support_without_mutation() {
+    let s = Surface::new(fixture(2), vec![rect(0, 0, 2000, 1000, 0)]);
+    let original = chord_body(&s, Vec3::new(500_000, 0, 500_000));
+    for bad in 0..4 {
+        let mut b = original;
+        match bad {
+            0 => b.pose.frame.node = fixture(1),
+            1 => b.pose.frame.slot = Some(1),
+            2 => {
+                b.pose.support = Support::Surface {
+                    surface: s.node,
+                    height: 1,
+                }
+            }
+            _ => b.pose.position.y = 1,
+        }
+        let before = b;
+        assert!(
+            !level_chord(&s, &b, Vec3::new(1_500_000, 0, 500_000)),
+            "bad support {bad}"
+        );
+        assert_eq!(b, before);
+    }
+    assert_eq!(original.pose.position, Vec3::new(500_000, 0, 500_000));
+}
+
+#[test]
+fn level_chord_preserves_ground_cover_tops() {
+    let cover = sim::ground::scene::Surface {
+        y: 100_000,
+        ring: vec![
+            [500_000, 0],
+            [1_500_000, 0],
+            [1_500_000, 2_000_000],
+            [500_000, 2_000_000],
+        ],
+    };
+    let s = chord_terrain_surface(chord_terrain(false).with_tops(&[cover]));
+    let b = chord_body(&s, Vec3::new(0, 0, 500_000));
+    assert_eq!(
+        chord_body(&s, Vec3::new(1_000_000, 0, 500_000))
+            .pose
+            .position
+            .y,
+        100_000
+    );
+    assert!(
+        !level_chord(&s, &b, Vec3::new(2_000_000, 0, 500_000)),
+        "interior top cannot be discarded"
+    );
+    let b = chord_body(&s, Vec3::new(600_000, 0, 500_000));
+    assert!(
+        level_chord(&s, &b, Vec3::new(1_400_000, 100_000, 500_000)),
+        "whole chord on top"
+    );
+    assert!(
+        !level_chord(&s, &b, Vec3::new(2_000_000, 100_000, 500_000)),
+        "top ends before chord"
+    );
+}
