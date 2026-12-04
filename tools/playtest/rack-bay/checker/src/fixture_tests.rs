@@ -338,3 +338,24 @@ fn fixture_rejects_stock_inside_an_unrelated_fixed_obstacle() {
             .contains("stock-fixed-overlap")
     );
 }
+
+fn append_event(input: &mut J, event: J) {
+    let J::Obj(fields) = input else { panic!() };
+    let (_, J::Arr(events)) = fields.iter_mut().find(|(k, _)| k == "events").unwrap() else {
+        panic!()
+    };
+    events.push(event);
+}
+
+#[test]
+fn fixture_accepts_the_exact_runtime_measurement_boundary() {
+    let mut input = public_input();
+    append_event(&mut input, obj(vec![("op", text("measurement-start"))]));
+    let result = check(&input);
+    assert_eq!(
+        result.get("proved"),
+        Some(&J::Bool(true)),
+        "{}",
+        result.to_json()
+    );
+}
