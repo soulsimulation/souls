@@ -29,6 +29,12 @@
 //!   transfer, and a named place
 //!   holds nobody (T2). Its thing's boxes (a pier's rails, a court's posts) are cut like any other. Its floor node
 //!   has no ground of its own (`ground-cover`).
+//! - **Low boxes** (#5916). A box whose top lies more than 10 mm ([`scene::SUNK`]) and no more than a [`STEP`] above
+//!   the floor under it is low. One at least a body's footprint ([`scene::FOOTPRINT`]) wide both ways is stood on:
+//!   on the open ground its top joins the covers' tops (`scene::box_tops`), and the ground under it is not cut. One
+//!   narrower (a bucket, a plank) is walked round, cut away like a body-high box. A body's feet are never below what
+//!   it stands on: `walk.body-sunk` names one that is (`crate::walk::town::Town::sunk`). A thing that can be carried
+//!   gives no low box (`replica::kinds::defined::solids_of`).
 //! - **Steps.** A floor of a building on the open ground, whose outline's edge bounds a surface within [`STEP`] of the
 //!   ground (a shop's porch, 100 mm up), steps down there: each such edge is a doorway of no depth (`Doorway::step`),
 //!   taken from neither side, whose passage is cut like any doorway's. N4 makes it a link from the floor to the
