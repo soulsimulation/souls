@@ -1,0 +1,30 @@
+import test from'node:test';import assert from'node:assert/strict';import{EventEmitter}from'node:events';
+import * as entry from'./first-build.mjs';import * as creator from'./rack-bay.mjs';
+import{assertPublishable}from'../../proof/publication.mjs';
+test('first failure is recorded before cleanup and rethrown unchanged while every cleanup is attempted',async()=>{
+ const first=Error('first failure'),later=Error('cleanup failure'),calls=[];
+ await assert.rejects(entry.preserveBuildFailure(async()=>{throw first;},()=>[async()=>{calls.push('cleanup-one');throw later;},async()=>calls.push('cleanup-two')],(error,phase)=>calls.push([phase,error])),error=>error===first);
+ assert.deepEqual(calls,[['run',first],'cleanup-one',['cleanup',later],'cleanup-two']);
+});
+test('successful work still fails on the first cleanup failure and attempts remaining cleanup',async()=>{
+ const first=Error('cleanup failed'),calls=[];
+ await assert.rejects(entry.preserveBuildFailure(async()=>7,()=>[async()=>{throw first;},async()=>calls.push('last')],()=>{}),error=>error===first);assert.deepEqual(calls,['last']);
+ assert.equal(await entry.preserveBuildFailure(async()=>7,()=>[async()=>{}],()=>{}),7);
+});
+test('diagnostics retain only error category, approved exit fields and repository source location',()=>{
+ const error=Object.assign(Error('token=secret-value http://private.invalid/pair --creator secret-value'),{code:'ENOENT',name:'Error',stdout:'secret-value',stderr:'secret-value',spawnargs:['secret-value'],childExit:{step:'creator-pair',status:9,signal:null,stderrBytes:12,spawnCode:null}});
+ error.stack='Error: secret-value\n    at fail (/repo/tools/playtest/rack-bay/build-runtime.mjs:77:8)\n    at remote (/elsewhere/private.js:1:1)';
+ const diagnostic=entry.safeBuildFailure(error,{root:'/repo'}),text=JSON.stringify(diagnostic);assert.deepEqual(diagnostic,{name:'Error',code:'ENOENT',source:'tools/playtest/rack-bay/build-runtime.mjs:77:8',childExit:{step:'creator-pair',status:9,signal:null,stderrBytes:12,spawnCode:null}});assert.doesNotMatch(text,/secret-value|\/repo|private\.invalid|spawnargs|stdout|stderr"/);assertPublishable(diagnostic);
+});
+const child=()=>{const p=new EventEmitter();p.stdout=new EventEmitter();p.stderr=new EventEmitter();return p;};
+test('creator child nonzero exit preserves safe status without stdout, arguments or stderr contents',async()=>{
+ const p=child(),run=creator.runCreatorNode(['private pairing value'],{spawnChild:()=>p,step:'creator-pair'});p.stdout.emit('data','private stdout');p.stderr.emit('data','private stderr');p.emit('close',7,null);
+ await assert.rejects(run,error=>{assert.deepEqual(error.childExit,{step:'creator-pair',status:7,signal:null,stderrBytes:14,spawnCode:null});assert.doesNotMatch(JSON.stringify(error),/private/);assertPublishable(entry.safeBuildFailure(error));return true;});
+});
+test('creator child spawn errors are handled without exposing the spawn error payload',async()=>{
+ const p=child(),run=creator.runCreatorNode(['private pairing value'],{spawnChild:()=>p,step:'creator-command'});p.emit('error',Object.assign(Error('private payload'),{code:'ENOENT',spawnargs:['private']}));
+ await assert.rejects(run,error=>{assert.equal(error.childExit.spawnCode,'ENOENT');assert.doesNotMatch(JSON.stringify(error),/private/);return true;});
+});
+test('successful creator child returns its original stdout and drives pairing callback unchanged',async()=>{
+ const p=child(),seen=[],run=creator.runCreatorNode([],{spawnChild:()=>p,step:'creator-command',onText:text=>seen.push(text)});p.stdout.emit('data','{"ok":true}');p.emit('close',0,null);assert.equal(await run,'{"ok":true}');assert.deepEqual(seen,['{"ok":true}']);
+});
