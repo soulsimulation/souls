@@ -171,8 +171,8 @@ pub fn body_at(
 }
 
 /// The point a move with no `at` and no `toward` reaches (C23, #3494): the body itself, always in reach (a wave, a
-/// stretch, a bow where it stands).
-pub const AT_SELF: &str = "souls:self";
+/// stretch, a bow where it stands). The binder's own (#5873: a move there is made where the body stands).
+pub use skills::form_runner::AT_SELF;
 
 /// The point a move whose `at` or `toward` is a thing argument reaches (C23): that thing's nearest surface, else its
 /// place, measured as a move at the form's own thing is ([`to_thing`]).

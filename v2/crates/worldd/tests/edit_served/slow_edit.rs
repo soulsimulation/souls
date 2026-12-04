@@ -104,11 +104,11 @@ async fn i5216_a_decks_floor_removed_is_checked_on_its_own_squares_not_the_whole
     let e = edit_check(&w, 2);
     println!("#5216 the deck's floor removed: edit_check {}", e.to_json());
     // The deck is 3 m by 2 m: with a body's clearance it lies on one square of 16 m, or up to four at a corner. One
-    // building is put on the map again: the deck, leaving it.
+    // building is put on the map again: the deck, leaving it; and the gates, as the steps up onto the deck (#5906)
+    // were links the open ground held.
     cut_alone(&e, 4);
-    assert_eq!(
-        gauge(&e, &["last_ground", "buildings"]),
-        1,
+    assert!(
+        gauge(&e, &["last_ground", "buildings"]) == 2,
         "{}",
         e.to_json()
     );

@@ -5,8 +5,11 @@
 // (a world seeded or reseeded on a build carrying it has none of them), and this brings each resident back as a real,
 // unpaired Soul in the directory, under its owner's account, so its owner can pair an agent to it again:
 //
-//   node eden-residents.mjs [--apply] --facts <world facts.json> --old <old world sim.db>
+//   node eden-residents.mjs [--apply [--figures-removed]] --facts <world facts.json> --old <old world sim.db>
 //        --registry <old accounts.sqlite>... --store <new accounts.sqlite> --world-dir <world folder>
+//
+// --apply refuses while the world may still hold the residents' old figures (#5886): unless its folder has a store
+// generation (reseeded on 0.133 or later), or --figures-removed says a creator edit removed them.
 //
 // Without --apply it is a dry run: every file is opened read-only, nothing is written, and it prints what it would do.
 // With --apply, in one transaction on the store, for each resident not yet brought: its owner's account there (found
@@ -160,7 +163,15 @@ export function report(p, applied) {
 }
 
 /** Writes what the plan says, in one store transaction, then births.json. Returns the plan with the new Soul ids. */
-export function apply(p, { store, worldDir, now = Math.floor(Date.now() / 1000) }) {
+export function apply(p, { store, worldDir, figuresRemoved = false, now = Math.floor(Date.now() / 1000) }) {
+  // #5886: a world seeded before import-eden left the residents out still holds their old figures, bodies no Soul
+  // drives. Brought back while they stand, each would be one Soul twice over, and the figures orphans for good. A
+  // world folder with a store generation was reseeded on 0.133 or later, which leaves them out; otherwise the figures
+  // must have been removed by a creator edit first, and the operator says so.
+  if (!figuresRemoved && !existsSync(join(worldDir, 'generation'))) {
+    throw new Error(`${worldDir} has no store generation, so it may still hold the residents' old figures: reseed it first ` +
+      '(this file\'s step 1), or remove them by a creator edit and pass --figures-removed');
+  }
   if (!p.catalogue) throw new Error(`${worldDir} has no bodies.json: births.json is checked against it, so no look could be born`);
   const db = new DatabaseSync(store);
   try {
@@ -219,6 +230,7 @@ function parse(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i], v = () => argv[++i];
     if (a === '--apply') o.apply = true;
+    else if (a === '--figures-removed') o.figuresRemoved = true;
     else if (a === '--registry') o.registries.push(v());
     else if (['--facts', '--old', '--store', '--world-dir'].includes(a)) o[a.slice(2).replace(/-(.)/g, (_, c) => c.toUpperCase())] = v();
     else throw new Error(`unknown argument ${a}`);
@@ -238,7 +250,7 @@ export function main(argv, print = console.log) {
     print('eden-residents: dry run; nothing changed (--apply writes the store and births.json, with the directory stopped)');
     return 0;
   }
-  try { apply(p, { store: o.store, worldDir: o.worldDir }); } catch (e) { print(`eden-residents: refused, the store is unchanged: ${e.message}`); return 1; }
+  try { apply(p, { store: o.store, worldDir: o.worldDir, figuresRemoved: !!o.figuresRemoved }); } catch (e) { print(`eden-residents: refused, the store is unchanged: ${e.message}`); return 1; }
   print(report(p, true));
   print(`eden-residents: done; births.json written in ${o.worldDir}; restart the world so it reads it`);
   return 0;
