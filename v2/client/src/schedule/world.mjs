@@ -53,6 +53,31 @@ export function nextWorldTime(time, cal, worldUs) {
   return at === null ? null : Number(at);
 }
 
+/**
+ * #5892: the first world µs at or after `from` (and after `after`, an occurrence already taken) that is `every.time`
+ * on weekday `every.day` (0 Sunday) on the published calendar. Its day 0 is 1970-01-01, a Thursday, as
+ * `worldTimeOf` dates it.
+ */
+export function nextWeekly(every, cal, from, after = null) {
+  if (!cal || from === null) return null;
+  let start = BigInt(from);
+  if (after !== null && BigInt(after) + 1n > start) start = BigInt(after) + 1n;
+  const local = localAt(cal, start), day = floor(local, DAY), weekday = Number((((day + 4n) % 7n) + 7n) % 7n);
+  const [hour, minute] = every.time.split(':').map(BigInt);
+  let target = (day + BigInt((every.day - weekday + 7) % 7)) * DAY + (hour * 60n + minute) * 60_000_000n;
+  if (target < local) target += 7n * DAY;
+  let at = worldAt(cal, target);
+  if (at !== null && at < start) at = worldAt(cal, target + 7n * DAY);
+  return at === null ? null : Number(at);
+}
+
+/** The key an occurrence is marked by: an `every` entry's is its key and the occurrence's world µs, so each week is its
+ *  own once; any other entry's is its key. */
+export const markKey = (e, occurrence) => (e.every && occurrence ? `${e.key}#${occurrence.worldUs}` : e.key);
+
+/** #5892: the posted calendar items' starts by id (world µs), for `item` entries; an item with no start is left out. */
+export const itemStarts = (items) => new Map(items.filter((i) => isPosted(i) && i.start !== null).map((i) => [i.id, i.start]));
+
 /** The first real millisecond reaching a world µs on the current published mapping, rounded up. */
 export function realDeadline(clock, worldUs) {
   if (!clock) return null;
@@ -60,17 +85,29 @@ export function realDeadline(clock, worldUs) {
     + (BigInt(worldUs) - BigInt(clock.world)) * BigInt(clock.rate[1]), BigInt(clock.rate[0]) * 1000n));
 }
 
-/** World entries through R15's existing real-time/missed rules. `targets` is the daemon's persisted occurrence map. */
-export function worldDue(entries, marks, targets, clock, calendar, now, off = null) {
-  const fire = [], missed = [];
+/**
+ * World entries through R15's existing real-time/missed rules. `targets` is the daemon's persisted occurrence map.
+ * #5892: `items` (`itemStarts`, or null when not read) moves an `item` entry to its item's start, and names in
+ * `cancelled` an entry whose item it had seen and is gone; an `every` entry whose occurrence is marked takes its next.
+ * Fired and missed hits carry the key to mark (`markKey`).
+ */
+export function worldDue(entries, marks, targets, clock, calendar, now, off = null, items = null) {
+  const fire = [], missed = [], cancelled = [];
   let next = null, resolved = false;
-  if (!clock) return { fire, missed, next, resolved };
+  if (!clock) return { fire, missed, next, resolved, cancelled };
   const worldUs = worldNow(clock, now * 1000);
   for (const e of entries) {
-    if (marks[e.key] || (!e.world && e.worldUs === undefined) || (e.until !== null && now > e.until)) continue;
+    if (marks[e.key] || (!e.world && e.worldUs === undefined && !e.every && !e.item) || (e.until !== null && now > e.until)) continue;
     let occurrence = targets[e.key];
-    if (occurrence === undefined) {
-      const target = e.worldUs ?? nextWorldTime(e.world, calendar, worldUs);
+    if (e.item) {
+      if (!items) continue;
+      const start = items.get(e.item);
+      if (start === undefined) { if (occurrence) cancelled.push(e); continue; }
+      if (occurrence?.worldUs !== start) { occurrence = targets[e.key] = { worldUs: start, realMs: realDeadline(clock, start) }; resolved = true; }
+    }
+    const taken = e.every && occurrence && marks[markKey(e, occurrence)] ? occurrence.worldUs : null;
+    if (occurrence === undefined || taken !== null) {
+      const target = e.every ? nextWeekly(e.every, calendar, worldUs, taken) : e.worldUs ?? nextWorldTime(e.world, calendar, worldUs);
       if (target === null) continue;
       occurrence = targets[e.key] = { worldUs: target, realMs: realDeadline(clock, target) };
       resolved = true;
@@ -79,12 +116,13 @@ export function worldDue(entries, marks, targets, clock, calendar, now, off = nu
     // restart/rate change does not reinterpret how late an already missed occurrence was.
     const real = occurrence.worldUs >= clock.world ? realDeadline(clock, occurrence.worldUs) : occurrence.realMs;
     if (real !== occurrence.realMs) { occurrence.realMs = real; resolved = true; }
-    const d = due([{ ...e, real }], marks, now, off);
-    fire.push(...d.fire.map((hit) => ({ ...hit, e })));
-    missed.push(...d.missed.map((hit) => ({ ...hit, e })));
+    const k = { ...e, key: markKey(e, occurrence) };
+    const d = due([{ ...k, real }], marks, now, off);
+    fire.push(...d.fire.map((hit) => ({ ...hit, e: k })));
+    missed.push(...d.missed.map((hit) => ({ ...hit, e: k })));
     if (real > now) next = next === null ? real : Math.min(next, real);
   }
-  return { fire, missed, next, resolved };
+  return { fire, missed, next, resolved, cancelled };
 }
 
 // --- #3703: the calendar a world publishes as things (today's `whatson` and `calendar`) ----------------------------

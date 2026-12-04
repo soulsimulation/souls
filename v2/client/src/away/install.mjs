@@ -12,11 +12,13 @@ import { area } from './state.mjs';
 const execFileAsync = promisify(execFile);
 const xml = (s) => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;');
 const unit = (s) => '"' + String(s).replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('%', '%%').replaceAll('\n', '\\n') + '"';
-export function detectHarness(env = process.env, explicit) {
+/** The agent harness this runs in. `unknown` (#5950, for a feedback note): 'unknown' when none is detected, no throw. */
+export function detectHarness(env = process.env, explicit, { unknown = false } = {}) {
   if (explicit && ['claude', 'codex'].includes(explicit)) return explicit;
   if (explicit) throw Object.assign(new Error('Supported away harnesses are claude and codex.'), { code: 'away-harness' });
   if (env.CLAUDECODE) return 'claude';
   if (env.CODEX_THREAD_ID || env.CODEX_SANDBOX) return 'codex';
+  if (unknown) return 'unknown';
   throw Object.assign(new Error('Cannot detect your agent harness. Run away on --harness claude or --harness codex after owner consent in chat.'), { code: 'away-harness' });
 }
 async function command(exec, name, args, missingOkay = false) {

@@ -704,7 +704,7 @@ fn circle_place(ground: Id) -> sim::slots::PlaceAt {
         point: circle_at(),
         facing: Quat::IDENTITY,
         floor: ground,
-        more: import_eden::more_places(Vec3::ZERO, 2, Some([3_000_000, 3_000_000])),
+        more: import_eden::more_places(Vec3::ZERO, 2, Some([3_000_000, 3_000_000]), None),
     }
 }
 

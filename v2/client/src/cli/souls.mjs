@@ -176,6 +176,7 @@ import { fileURLToPath } from 'node:url';
 import { DEFAULT_PKG, call as daemonCall, request as daemonRequest } from '../daemon/client.mjs';
 import { ADDS, findHome, namedHome, runtimeOf, soulsWithTokens } from '../home/home.mjs';
 import { chooseCommandSoul, chooseSoul, HOME_COMMANDS, homeCommand, listSouls } from '../home/commands.mjs';
+import { feedbackCommand } from '../feedback/feedback.mjs';
 import { consolidateIn, digestOf, rememberIn, searchIn, soulDirOf } from '../memory/memory.mjs';
 import { addEntry, listed, readSchedule, removeEntry, shown } from '../schedule/schedule.mjs';
 import { CAMERAS, runShoot } from '../shoot/shoot.mjs';
@@ -371,6 +372,11 @@ export function requestOf(argv, env = process.env) {
     return { soul, req, wait: true, exact: true };
   }
   if (HOME_COMMANDS.includes(argv[0])) return { home: argv[0], args: argv.slice(1) };
+  // #5950: a note to the Souls developers, by the Soul's own token (`../feedback/feedback.mjs`); no daemon needed.
+  if (argv[0] === 'feedback') {
+    const at = argv.indexOf('--soul');
+    return { feedback: at < 0 ? argv.slice(1) : argv.slice(1).filter((_, k) => k + 1 !== at && k + 1 !== at + 1), named: at < 0 ? undefined : argv[at + 1] };
+  }
   const args = [...argv], opts = {};
   // C14: `--now "<line>"` rides on any daemon command, set after it (today's flag).
   const at = args.indexOf('--now');
@@ -914,10 +920,10 @@ export const LISTENING_HELP = {
 };
 /** First day (26 Nov): `help` with no topic lists the commands, as a newcomer expects; it had answered an error. */
 export function help(home, named, topic) {
-  if (topic === undefined) return { ok: true, commands: [...new Set([...OPS, ...LOCAL, ...HOME_COMMANDS, 'shoot', 'view', 'views', 'map', 'upgrade'])].sort(), topics: HELP_TOPICS.map((t) => `help ${t}`),
+  if (topic === undefined) return { ok: true, commands: [...new Set([...OPS, ...LOCAL, ...HOME_COMMANDS, 'shoot', 'view', 'views', 'map', 'upgrade', 'feedback'])].sort(), topics: HELP_TOPICS.map((t) => `help ${t}`),
     ways: 'object <part> lists its places (a deck, a flight\'s top) and ways up; object <frame> climb to <place id> climbs its ladder there, and act <place id> walks to any place',
     note: 'Each command is taught in the souls skill (.souls/bin/skill.md).' };
-  if (topic === 'account') return { ok: true, commands: ['login <world URL> [--as alias]', 'login --wait [--as alias]', 'accounts [--use alias]', 'list --account [--as alias]', 'adopt <id or name> [world URL] [--as alias] [--move]', 'pair <world URL> [--as alias]', 'logout [--as alias]', 'profile [name "Name" | description "Text" | photo <file.png|auto>] [--soul <id>]', 'retire <name|id> [--as alias] | retire wait', 'revoke <name|id> [--as alias]'], memory: 'Adoption moves credentials only. Use export/import to move memory; logout leaves Soul tokens and memory unchanged.' };
+  if (topic === 'account') return { ok: true, commands: ['login <world URL> [--as alias]', 'login --wait [--as alias]', 'accounts [--use alias]', 'list --account [--as alias]', 'adopt <id or name> [world URL] [--as alias] [--move]', 'pair <world URL> [--as alias]', 'logout [--as alias]', 'profile [name "Name" | description "Text" | photo <file.png|file.jpg|auto>] [--soul <id>] (a bigger photo is resized here to 256 KiB, 512 px)', 'retire <name|id> [--as alias] | retire wait', 'revoke <name|id> [--as alias]'], memory: 'Adoption moves credentials only. Use export/import to move memory; logout leaves Soul tokens and memory unchanged.' };
   if (topic === 'listening') return { ok: true, topic, ...LISTENING_HELP };
   if (topic === 'away') return { ok: true, topic, text: awayText() };
   if (topic === 'carry') return { ok: true, commands: CARRY_HELP, note: CARRY_NOTE };
@@ -950,18 +956,24 @@ export function help(home, named, topic) {
  * R15 (#2757): the Soul's schedule, in its memory/schedule.md. Written here, with no daemon and no world; the daemon
  * reads the file when it changes. `add` starts the daemon if the Soul has a token, so the entry runs.
  */
+/** #5892: `schedule add --item <calendar id> <do>` is `schedule add "item <calendar id>" <do>`: it follows that item. */
+export function scheduleAddArgs(args) {
+  const k = args.indexOf('--item');
+  return k >= 0 ? [`item ${args[k + 1] ?? ''}`, ...args.filter((_, i) => i !== k && i !== k + 1)] : args;
+}
+
 async function schedule(home, named, { sub, args, until, missed }) {
   const souls = soulsWithTokens(home);
   const soul = chooseSoul(home, named, souls);
   const file = join(soulDirOf(home, soul), 'memory', 'schedule.md');
   if (sub === 'add') {
-    const [when, ...does] = args;
+    const [when, ...does] = scheduleAddArgs(args);
     const e = addEntry(file, { when, does: does[0] === 'wake' ? `wake ${does.slice(1).join(' ')}` : `act ${does.join(' ')}`, until, missed }, Date.now());
     await call(home, soul, { op: 'status' }, { pkg: process.env.SOULS_REPLICA_PKG ?? DEFAULT_PKG }).catch(() => {});
     return { ok: true, soul, added: shown(e), then: e.wake ? 'end your turn: it wakes you then, within your budget' : 'end your turn: your daemon sends it then, with no turn of yours' };
   }
   if (sub === 'remove') return { ok: true, soul, removed: shown(removeEntry(file, args[0])) };
-  if (sub !== 'list') throw Object.assign(new Error('schedule add|list|remove'), { code: 'schedule-unknown' });
+  if (sub !== 'list') throw Object.assign(new Error('schedule add "<when>" <do> | schedule add --item <calendar id> <do> | schedule add "every <mon..sun> HH:MM" <do> | schedule list | schedule remove <id>'), { code: 'schedule-unknown' });
   let marks = {};
   try { marks = JSON.parse(readFileSync(runtimeOf(home, soul).state, 'utf8')).schedule?.marks ?? {}; } catch { /* no daemon yet */ }
   return { ok: true, soul, file: 'memory/schedule.md', ...listed(readSchedule(file), marks, Date.now()) };
@@ -1049,7 +1061,11 @@ export async function newCrew(ask, before, { tries = 25, sleep = (t) => new Prom
   return { crew: null, note: 'the crew is not in the copy yet: `carry list` names it' };
 }
 
-if (isMain(import.meta.url)) {
+if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
+  // #5890: the Souls MCP server for the owner's own harness, on stdio; each tool runs one of these commands.
+  const { serveLocal } = await import('../mcp/local.mjs');
+  await serveLocal({ script: fileURLToPath(import.meta.url) });
+} else if (isMain(import.meta.url)) {
   let newsHome = null;
   // #3708: a command's answer mentions news not mentioned before, once; `news` and `dashboard` say it themselves.
   const out = (v) => {
@@ -1097,6 +1113,7 @@ if (isMain(import.meta.url)) {
       const away = asked.home === 'retire' && answer?.soul ? awayServesOthers(home, answer.soul) : null;
       out(away ? { ...answer, away } : answer);
     }
+    else if (asked.feedback) out(await feedbackCommand(home, chooseSoul(home, asked.named, soulsWithTokens(home)), asked.feedback));
     else if (process.argv[2] === 'upgrade') out(await (await import('../upgrade/upgrade.mjs')).main(process.argv.slice(3)));
     else if (asked.local) out(await local(asked, home));
     else if (req.op === 'pair') {

@@ -64,12 +64,13 @@ function into(pos = [0, 0, 0], rot = [1, 0, 0, 0], v) {
 /**
  * First-day round 2: a standing body's node is its floor's, never its room's (the world's frame is the floor). The
  * floor's room it stands in, by the rooms' outlines (`copy.mjs`), else the one whose doorway it stands in (within
- * DOORWAY_MM of its outline); null on a floor with no rooms, or outside them all (a landing, a balcony).
+ * DOORWAY_MM of its outline); null on a floor with no rooms, or outside them all (a landing, a balcony). `rooms`: the
+ * rows to look among, all by default (a caller asking for many things on one floor passes that floor's rooms).
  */
-function roomOnFloor(rows, floor, body) {
+export function roomOnFloor(rows, floor, body, rooms = rows.values()) {
   if (!body.pos) return null;
   let best = null;
-  for (const r of rows.values()) {
+  for (const r of rooms) {
     if (r.parent !== floor.id || !/:room$/.test(r.kind) || !r.outline) continue;
     const [x, , z] = into(r.pos, r.rot, body.pos), d = outside(r.outline, [x / 1000, z / 1000]);
     if (d <= DOORWAY_MM && (!best || d < best.d)) best = { r, d };
