@@ -170,6 +170,25 @@ many lifts at once never make a tick late: a lift that names a destination is an
 the next tick when the search is quick), and one whose way has not come back by the act's deadline is refused
 `carry-way-late`. A way found is said to the carry's audience at the lift (`souls:carry-way`, each pose where the front
 and the back carriers stand), and the carriers walk it.
+
+Joined members' pickup stations ([`worldd`'s `steps.rs`](../../v2/crates/worldd/src/steps.rs)) may be declared
+with `state.member_across_mm`: an optional signed `int` field with `unit: "mm"`. The runtime reads its `default`;
+omitting the field means 0 and keeps the existing stations. For a lying load, the first two carriers' stations are
+`[front, across]` and `[back, -across]` relative to the load's middle, where the coordinates mean along and across
+its horizontal length axis (`Load::stand_at`). Positive across follows the perpendicular `[-axis.z, axis.x]`;
+a negative default swaps the sides. `member_stand_mm`, when present, gives `front = default` and `back = -default`;
+otherwise the load's existing end places supply them. The stations turn with the load's current yaw and preserve
+their center; the lateral field does not move or turn the load. Additional carriers keep their existing side places,
+and an already-standing load keeps its existing grip-based stations.
+
+The [deck beam](../../content/kinds/construction/deck_beam.json) declares
+`"member_across_mm": {"n": 64, "type": "int", "unit": "mm", "default": 450, "audience": {"rule": "everyone"}}`
+and `member_stand_mm` 850: its end stations are `[850, 450]` and `[-850, -450]` mm in that along/across frame.
+A present field with the wrong type or unit, a missing or noninteger default, or a default that cannot convert to
+signed micrometres is refused as `member.stance-invalid`. Unrepresentable pickup station coordinates or pickup
+distance arithmetic are refused by the same name. These declarations still use ordinary walk, grip reach, support
+and collision admission; a declared station is not proof that a served pickup can complete.
+
 Who holds which grip ([#5067](https://github.com/soulsimulation/souls/issues/5067)) is the carry's own rule: the two
 outermost grips go to the front and the back (the back the one at the carry's back as the load is held); each side
 carrier holds the free grip between them that it stands nearest along the load, in join order, ties to the lower number
