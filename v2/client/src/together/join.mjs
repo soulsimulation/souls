@@ -365,6 +365,10 @@ const roleNext = (role) => `you are the ${role}: hold \`wait\` as long as you st
  *  without it. */
 const SEAT_TAKEN = /^(slot[_.-](taken|occupied)|place-taken)$/;
 
+/** How often a seat, or an own place, taken on the way is planned again (#5873: a crowd joining a few seconds apart
+ *  takes more own places than the copy shows yet). */
+const RACES = { seat: 2, own: 4 };
+
 /** The own place a plan names (`spot=spot_2`: a slot of the thing itself, never a seat `<node>/<slot>`), or null. */
 const ownOf = (plan) => plan.act?.slice(1).map((a) => String(a).split('=')[1]).find((v) => v && !v.includes('/')) ?? null;
 
@@ -379,8 +383,8 @@ export const RESERVED_TRIES = 5, RESERVED_WAIT_MS = 1000;
 
 /**
  * `join` at a thing with roles, waited for to its end: the plan, then its one form. A seat or own place (a dancer's
- * spot, #5873) another took while this Soul walked is planned once more without it (at most twice, then the answer
- * says so); a seat whose way another body stands in is passed over
+ * spot, #5873) another took while this Soul walked is planned once more without it (at most twice for a seat, four
+ * times for an own place, then the answer says so); a seat whose way another body stands in is passed over
  * for the next free one while one is left (`passed_over` names each); a form refused `thing-reserved` is sent again a
  * moment later. `leave <thing>`: its one exit form. Every other refusal is the answer, with a note that the thing is
  * as it was.
@@ -398,7 +402,7 @@ export async function roleSteps(ask, req, end, plan = null, { sleep = (t) => new
       return req.leave ? { ok: true, left: plan.thing, role: plan.role, next: 'you are free: `look`' }
         : { ok: true, joined: plan.thing, word: plan.word, role: plan.role, ...(plan.seat ? { seat: plan.seat } : {}), ...also, next: roleNext(plan.role), to_go: `leave ${plan.thing}` };
     }
-    const code = String(done?.code ?? ''), raced = SEAT_TAKEN.test(code) && races < 2, place = plan.seat ?? ownOf(plan);
+    const code = String(done?.code ?? ''), place = plan.seat ?? ownOf(plan), raced = SEAT_TAKEN.test(code) && races < (plan.seat ? RACES.seat : RACES.own);
     if (!req.leave && place && (raced || (plan.seat && code === WAY_TAKEN))) {
       if (raced) races++;
       else passed.push({ seat: plan.seat, code, detail: done.detail });

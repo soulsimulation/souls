@@ -463,7 +463,7 @@ test('#5430: a role on the thing\'s own named standing places is offered; join t
   assert.equal(joinPlan(full, { activity: floor }, ctx(full)).code, 'seats-full');
   assert.equal(joinPlan(full, { activity: floor, place: 'dancer' }, ctx(full)).code, 'role-taken');
   // #5873 (also fixed): two Souls who planned the same spot from their copies: the one refused place-taken plans once
-  // more without it and takes the next free spot; after two races the answer says the place was taken on the way.
+  // more without it and takes the next free spot; after four races the answer says the place was taken on the way.
   const planned = (skip = []) => joinPlan(empty, { activity: floor, skip }, ctx(empty));
   assert.deepEqual(planned(['spot_1']).act, [`join_the_dance:${floor}`, 'spot=spot_2']);
   let acts = 0;
@@ -473,6 +473,6 @@ test('#5430: a role on the thing\'s own named standing places is offered; join t
   const lost = recorder((r) => (r.op === 'join' ? { ok: true, ...planned(r.skip) } : { ok: false, code: 'place-taken', detail: 'taken' }));
   const answer = await joinSteps(lost.ask, { activity: floor }, lost.end);
   assert.equal(answer.code, 'place-taken');
-  assert.ok(answer.note.endsWith(`taken on the way 3 times: \`join ${floor}\` again`), answer.note);
-  assert.deepEqual(lost.asked.filter((r) => r.op === 'act').map((r) => r.acts[1]), ['spot=spot_1', 'spot=spot_2', 'spot=spot_3']);
+  assert.ok(answer.note.endsWith(`taken on the way 5 times: \`join ${floor}\` again`), answer.note);
+  assert.deepEqual(lost.asked.filter((r) => r.op === 'act').map((r) => r.acts[1]), ['spot=spot_1', 'spot=spot_2', 'spot=spot_3', 'spot=spot_4', 'spot=spot_5']);
 });
