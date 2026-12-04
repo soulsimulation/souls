@@ -4135,6 +4135,12 @@ impl Engine {
         }
         self.ready_tick(live, &mut tree, c, slots, now);
         self.collect(None);
+        // The served boundary test invalidates the old context after observing a real tick,
+        // so its following act must receive a fresh assignment at its own call boundary.
+        #[cfg(test)]
+        if self.controller_tick_observer.is_some() {
+            self.controller_tick = None;
+        }
     }
 
     /// The crews whose goal is over on `live` (#5373): its slot holds a part, or the load the crew held since its goal
