@@ -26,6 +26,60 @@ pub const F_PLACE_OF: u64 = 20;
 pub const F_DOORWAYS: u64 = 22;
 pub const F_TILE_SIZE: u64 = 24;
 pub const F_TILES: u64 = 25;
+
+/// Missing physical geometry from an already admitted entry, in field 12's format. The caller resolves the
+/// node's entry through the world's existing admission/catalogue rules and preserves any recorded field 12.
+/// Authored boxes (including an explicitly empty list) win. Bounds are used only for a physical load already
+/// understood by the carry rules; a build plan's bounds describe its empty places, not a solid building.
+///
+/// A thin load keeps its bounds here: whether a body can step over it depends on its resting world height, which
+/// the scene's cut judges after its pose is applied. Discarding it below `place::FLAT` loses a seated beam's box.
+pub fn solids_for_entry(entry: &replica::rules::json::Value) -> Result<Option<Value>, String> {
+    use replica::kinds::defined;
+    use replica::rules::json::Value as Json;
+
+    if entry.get("owner").and_then(Json::str) != Some("thing") {
+        return Ok(None);
+    }
+    let Some(geometry) = entry.get("geometry") else {
+        return Ok(None);
+    };
+    if let Some(solids) = geometry.get("solids_mm") {
+        if solids.arr().is_some_and(|rows| rows.is_empty()) {
+            return Ok(Some(Value::Array(Vec::new())));
+        }
+        return defined::solids_of(entry)
+            .map(Some)
+            .ok_or_else(|| "the admitted entry has invalid geometry.solids_mm".into());
+    }
+    let Some(bounds) = geometry.get("bounds_mm") else {
+        return Ok(None);
+    };
+    let sides = bounds
+        .arr()
+        .filter(|v| v.len() == 3)
+        .and_then(|v| {
+            v.iter()
+                .map(|v| match v {
+                    Json::Int(n) if (0..=i128::from(defined::BOUNDS_MOST_MM)).contains(n) => {
+                        i64::try_from(*n).ok()
+                    }
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()
+        })
+        .ok_or("the admitted entry has invalid geometry.bounds_mm")?;
+    if crate::activity::carry::Load::of(entry).is_err() || sides.contains(&0) {
+        return Ok(None);
+    }
+    let [w, h, d] = <[i64; 3]>::try_from(sides).map_err(|_| "three bounds")?;
+    Ok(Some(Value::Array(vec![Value::Array(
+        [0, 0, w / 2, d / 2, 0, 0, h]
+            .into_iter()
+            .map(|n| Value::Uint(n.unsigned_abs()))
+            .collect(),
+    )])))
+}
 /// A floor that is ground only while a part joined to its thing sits at its height (racks T6: a frame's standing place,
 /// there while a beam braces the frame at that level; [`braced`]). Import-eden's `F_WHILE_JOINED`.
 pub const F_WHILE_JOINED: u64 = 104;
