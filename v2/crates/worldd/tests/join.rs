@@ -1074,7 +1074,11 @@ fn drawn_and_listed(r: &Replica) -> (BTreeSet<Id>, BTreeSet<Id>) {
                 continue;
             };
             if replica::world_model::plain(ty.as_str()) == "souls:body-of" {
-                let body = if t.handle(ends[0]).is_some() { ends[0] } else { ends[1] };
+                let body = if t.handle(ends[0]).is_some() {
+                    ends[0]
+                } else {
+                    ends[1]
+                };
                 drawn.insert(body);
                 if audience == Audience::Everyone {
                     listed.insert(body);

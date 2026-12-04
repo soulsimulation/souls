@@ -1014,14 +1014,20 @@ fn a_body_with_no_soul_is_refused() {
     let e = load(&drawn)
         .err()
         .expect("a thing the page draws as a body is refused");
-    assert!(e.starts_with("body-without-soul: 1 ") && e.contains("e_chair"), "{e}");
+    assert!(
+        e.starts_with("body-without-soul: 1 ") && e.contains("e_chair"),
+        "{e}"
+    );
 
     // The facts' `core:chair` is the world's `eden:chair` (`kind_name`).
     let family = r#"{"format": "souls-entry/1", "kind": "eden:chair", "owner": "family"}"#;
     let e = import_eden::load_with(SMALL, &[("chair.json".into(), family.into())])
         .err()
         .expect("a thing of a body family is refused");
-    assert!(e.contains("body-without-soul") && e.contains("e_chair"), "{e}");
+    assert!(
+        e.contains("body-without-soul") && e.contains("e_chair"),
+        "{e}"
+    );
     // The same facts with no such entry load as before.
     assert!(load(SMALL).is_ok());
 }
