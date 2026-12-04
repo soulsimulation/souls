@@ -14,6 +14,40 @@ function input() {
   const events=[{op:'baseline',header:Buffer.from(encode(header)).toString('hex'),baseline:'00'}];
   return {events,boot,facts,entries,catalogue:null,descriptors:'bound descriptors',anchorBody:id,ground:id,planId:id,stocks:[['frame_1',id]],selection};
 }
+function published(source, plan) {
+  const bytes=Buffer.from(JSON.stringify(plan,null,1)+'\n');
+  source.entries.set('selected.json',bytes);
+  source.boot.set(4,[[Buffer.from('selected.json'),sha(bytes)]]);
+  return bytes;
+}
+test('native serialization preserves the whole selected plan and both byte identities',()=>{
+  const source=input();
+  const reversed=Object.fromEntries(Object.entries(source.selection.plan).reverse());
+  const bytes=published(source,reversed),result=fixtureCaptureInput(source);
+  assert.notEqual(sha(bytes).toString('hex'),source.selection.pin.sha256);
+  assert.deepEqual(result.planProvenance,{authoredSha256:source.selection.pin.sha256,
+    publishedSha256:sha(bytes).toString('hex'),publishedEntry:'selected.json'});
+  assert.deepEqual(result.plan,source.selection.plan);
+});
+test('boot-bound plan mutations and changed authored revisions remain refused',()=>{
+  for(const mutate of [
+    plan=>{plan.title='changed';},
+    plan=>{plan.kind='mars:other_revision';},
+    plan=>{plan.unrecognized_contract={required:true};},
+    plan=>{plan.prerequisites={flat_site:false};},
+    plan=>{Object.values(plan.slots)[0].at_mm[0]+=1;},
+  ]) {
+    const source=input(),plan=structuredClone(source.selection.plan);
+    mutate(plan);published(source,plan);
+    assert.throws(()=>fixtureCaptureInput(source),/exact selected revision/);
+  }
+  const source=input();
+  source.selection={...source.selection,bytes:Buffer.from(JSON.stringify(source.selection.plan))};
+  assert.throws(()=>fixtureCaptureInput(source),/exact selected revision/);
+  const changed=input();changed.selection.plan=structuredClone(changed.selection.plan);
+  changed.selection.plan.unrecognized_contract=true;
+  assert.throws(()=>fixtureCaptureInput(changed),/exact selected revision/);
+});
 test('preparation forwards exact public bytes and selected entry without reconstructing a pose',()=>{
   const source=input(),result=fixtureCaptureInput(source);
   assert.equal(result.events,source.events);
