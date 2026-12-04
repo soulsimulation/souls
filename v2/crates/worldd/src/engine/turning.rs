@@ -668,7 +668,9 @@ pub(crate) mod duration_tests {
     fn ridge(ground: Id, later: bool) -> Surface {
         // The preserved 009e witness: 10mm crest inside the first ~39mm Turn chord.
         let strips = if later {
-            vec![(-20_000, 0), (-39, 0), (-20, 10), (0, 0), (20_000, 0)]
+            // Start strictly in the flat strip: the first carrier must complete its
+            // positive-z preview before the second crosses the negative-z crest.
+            vec![(-20_000, 0), (-39, 0), (-20, 10), (-1, 0), (20_000, 0)]
         } else {
             vec![(-20_000, 0), (0, 0), (20, 10), (39, 0), (20_000, 0)]
         };
@@ -761,6 +763,10 @@ pub(crate) mod duration_tests {
             .turn_act(&mut tree, &mut c, &town, &act, 5_000_000)
             .expect_err("actual carrier track crosses the ridge");
         assert_eq!(error.name, "carry-turn-blocked");
+        assert!(
+            error.detail.starts_with(&format!("{}:", show(body))),
+            "{error:?}"
+        );
         assert_eq!(tree.to_state(), before);
         assert_eq!(
             c.ids()
