@@ -15,6 +15,10 @@ for (const [preset, name, count, hash] of cases) test(`V1 ${preset} stages exact
   assert.equal(createHash('sha256').update(bytes).digest('hex'), hash);
   const plan = JSON.parse(bytes);
   assert.equal(Object.keys(plan.slots).length, count);
+  if (preset === 'corridor') {
+    assert.throws(() => setupParts(preset, 'fixture-ground'), /V1 corridor staging unproved/);
+    return;
+  }
   const parts = setupParts(preset, 'fixture-ground');
   assert.equal(parts.length, count);
   assert.deepEqual(parts.map(p => p.place).sort(), Object.keys(plan.slots).sort());
@@ -24,5 +28,19 @@ for (const [preset, name, count, hash] of cases) test(`V1 ${preset} stages exact
     assert.equal(op.in, 'fixture-ground');
     assert.equal(op.kind, plan.slots[place].kinds[0]);
     assert.notEqual(op.kind, 'mars:stair_flight');
+  }
+});
+
+test('the first staged frame leaves the witnessed second-frame lying approach clear', () => {
+  for (const preset of ['single_bay', 'two_bays', 'partial_deck', 'one_wall']) {
+    const first = setupParts(preset, 'fixture-ground').find(p => p.place === 'frame_1');
+    // The actual two-post captured frame ends 1829 mm north of its creator midpoint.
+    // The selected second-frame lay begins 3658 mm south of its target foot.
+    const plan = preset === 'one_wall'
+      ? JSON.parse(readFileSync(new URL('../../../content/kinds/construction/deck_wall.json', import.meta.url)))
+      : JSON.parse(readFileSync(new URL(`../../../content/kinds/construction/${cases.find(c => c[0] === preset)[1]}.json`, import.meta.url)));
+    const targetFootZ = 8500 + plan.slots.frame_2.at_mm[2];
+    const stagedNorthZ = Math.round(first.op.at[2] * 1000) + 1829;
+    assert.ok(stagedNorthZ < targetFootZ - 3658, `${preset}: actual staged posts cross the required lay`);
   }
 });

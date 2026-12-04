@@ -137,6 +137,67 @@ fn fixture_clear_nonoverlapping_stocks_are_not_rejected() {
     geometry(&t, id(1), &[id(2), id(3)], &FOOTPRINT, &[]).unwrap();
 }
 
+#[test]
+fn fixture_staged_first_frame_clears_second_frame_native_approach() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+    let setup = std::process::Command::new("node")
+        .args([
+            "--input-type=module",
+            "-e",
+            r#"
+import {setupParts} from './tools/playtest/rack-bay/build-setup.mjs';
+import {v1BuildPlan} from './tools/playtest/rack-bay/v1-build-plan.mjs';
+import {makePlan, PRESETS} from './tools/playtest/rack-bay/make-plan.mjs';
+import {ROW} from './tools/playtest/rack-bay/first-build.mjs';
+console.log(JSON.stringify(['single_bay','two_bays','partial_deck','one_wall'].map(preset => {
+  const plan = preset === 'one_wall' ? makePlan(PRESETS.one_wall) : v1BuildPlan(preset).plan;
+  const first = setupParts(preset, 'fixture-ground').find(p => p.place === 'frame_1').op;
+  const slot = structuredClone(plan.slots.frame_2);
+  slot.at_mm[0] += ROW[0] * 1000;
+  slot.at_mm[2] += ROW[1] * 1000;
+  return {preset, at_mm: first.at.map(v => Math.round(v * 1000)), yaw: first.yaw, slot};
+})));
+"#,
+        ])
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(
+        setup.status.success(),
+        "{}",
+        String::from_utf8_lossy(&setup.stderr)
+    );
+    let setups = json::parse(std::str::from_utf8(&setup.stdout).unwrap()).unwrap();
+    let entry = json::parse(include_str!(
+        "../../../../../content/kinds/construction/rack_upright_12ft.json"
+    ))
+    .unwrap();
+    let solids = scene::solids_for_entry(&entry).unwrap().unwrap();
+    for setup in setups.arr().unwrap() {
+        assert_eq!(setup.get("yaw"), Some(&num(90_000)));
+        let midpoint = vec3(setup.get("at_mm").unwrap());
+        // Actual captured creator placement: midpoint z=5163 mm gives node z=6992 mm,
+        // y=38 mm and this native quaternion. Translate that witnessed two-post pose only.
+        let at = Vec3::new(midpoint.x, 38_000, midpoint.z + 1_829_000);
+        let turn = Quat::new(759_250_125, -759_250_125, 0, 0).unwrap();
+        let fixed = replica::kinds::solid::now(
+            &BTreeMap::from([(scene::F_SOLIDS, solids.clone())]),
+            at,
+            turn,
+        )
+        .unwrap();
+        assert_eq!(fixed.len(), 2, "both actual frame posts remain obstacles");
+        motion::arrival(&entry, setup.get("slot").unwrap(), true, &fixed).unwrap_or_else(|r| {
+            panic!(
+                "{}: {}: {}",
+                setup.get("preset").unwrap().to_json(),
+                r.name,
+                r.detail
+            )
+        });
+    }
+}
+
 fn public_input() -> J {
     public_input_with_body_at(Vec3::new(-4_000_000, 0, -4_000_000))
 }
