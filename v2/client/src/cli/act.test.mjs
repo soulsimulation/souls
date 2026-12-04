@@ -92,7 +92,7 @@ test('the arguments: pair takes a world url, can and act take act words; a world
   assert.deepEqual(requestOf(['stop']).req, { op: 'halt' });
   assert.deepEqual(requestOf(['stop', '12']).req, { op: 'halt', sequence: 12 });
   assert.equal(requestOf(['stop', 'now']).refused, 'stop-sequence');
-  assert.deepEqual(requestOf(['quit']).req, { op: 'stop' });
+  assert.deepEqual(requestOf(['quit']).req, { op: 'stop', quit: true });
   assert.deepEqual(requestOf(['receipt', '7']).req, { op: 'receipt', sequence: 7 });
   assert.deepEqual(requestOf(['events', '--since', '4']).req, { op: 'events', since: 4 });
   assert.equal(requestOf(['events', '--since', 'c_4']).refused, 'events-since');
@@ -465,6 +465,12 @@ test('A1, A2: can answers from the local check; a walk to a named thing and a si
   assert.deepEqual([jog.ok, jog.phase], [true, 'done'], `the jog ends with a receipt: ${JSON.stringify(jog)}`);
   const sprint = souls(home, ['act', chair, 'gait=sprint', '--wait']);
   assert.deepEqual([sprint.ok, sprint.phase, sprint.reason], [false, 'refused', 'move.unknown-gait'], JSON.stringify(sprint));
+  // #5919: a gait after the list's last walk is the whole list's, and the answer says what the world received.
+  const square = named['the chair in the square'];
+  const late = souls(home, ['act', chair, square, 'gait=jog', '--wait']);
+  assert.deepEqual([late.ok, late.phase, late.params?.gait, late.params?.targets], [true, 'done', 'jog', [chair, square]], JSON.stringify(late));
+  const twice = souls(home, ['act', chair, 'gait=jog', square, 'gait=run']);
+  assert.deepEqual([twice.ok, twice.code, twice.sent], [false, 'act-gait-twice', false], JSON.stringify(twice));
 
   // D1: act --wait returns once the receipt has its final phase, or the world's refusal by name.
   const walk = souls(home, ['act', chair, '--wait']);

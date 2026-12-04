@@ -1004,3 +1004,30 @@ fn a_souls_body_in_the_facts_is_no_thing() {
     let e = load(&held).err().expect("a thing on a body is refused");
     assert!(e.contains("e_door") && e.contains("Soul's body"), "{e}");
 }
+
+/// #5886: a body is born only at its Soul's join, linked to it. Any other body the facts would place (a kind the page
+/// draws as a body, or a kind whose entry is a body family) has no Soul, so it is refused by its origin id.
+#[test]
+fn a_body_with_no_soul_is_refused() {
+    let drawn = SMALL.replacen(r#""name": "core:chair""#, r#""name": "eden:humanoid""#, 1);
+    assert_ne!(drawn, SMALL);
+    let e = load(&drawn)
+        .err()
+        .expect("a thing the page draws as a body is refused");
+    assert!(
+        e.starts_with("body-without-soul: 1 ") && e.contains("e_chair"),
+        "{e}"
+    );
+
+    // The facts' `core:chair` is the world's `eden:chair` (`kind_name`).
+    let family = r#"{"format": "souls-entry/1", "kind": "eden:chair", "owner": "family"}"#;
+    let e = import_eden::load_with(SMALL, &[("chair.json".into(), family.into())])
+        .err()
+        .expect("a thing of a body family is refused");
+    assert!(
+        e.contains("body-without-soul") && e.contains("e_chair"),
+        "{e}"
+    );
+    // The same facts with no such entry load as before.
+    assert!(load(SMALL).is_ok());
+}

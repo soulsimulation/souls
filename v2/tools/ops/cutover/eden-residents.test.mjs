@@ -82,6 +82,16 @@ test('the dry run changes nothing and says what it would do, naming no person', 
   assert.doesNotMatch(text, /Gene|Bea|acct_|test:local/, 'no person, account or sign-in in the output');
 });
 
+test('#5886: --apply refuses, nothing changed, while the world may still hold the residents\' old figures', () => {
+  const before = tree(DIR);
+  const r = run('--apply');
+  assert.equal(r.code, 1, r.text);
+  assert.match(r.text, /refused, the store is unchanged: .*no store generation.*--figures-removed/);
+  assert.deepEqual(tree(DIR), before);
+  // Reseeded on a fresh store generation (0.133 on), the world's tree has no figures: --apply goes ahead below.
+  writeFileSync(join(files.world, 'generation'), '20261204T0000Z\n');
+});
+
 test('--apply brings each resident unpaired under its owner, born in its look; a second run changes nothing', () => {
   const { code, text } = run('--apply');
   assert.equal(code, 0, text);

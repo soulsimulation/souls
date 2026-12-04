@@ -102,6 +102,68 @@ fn flat2(a: Vec3, b: Vec3) -> i128 {
     d(a.x, b.x) + d(a.z, b.z)
 }
 
+/// The walker's existing half-gap rule, applied to a follower's input. Projecting only the excess toward a
+/// stranger preserves sideways movement. Each stranger keeps its own half on the same tick snapshot.
+fn follower_bound(p: Vec3, want: Vec3, tick: Micros, near: &[Vec3], rounding: i128) -> Vec3 {
+    let room = i128::from(2 * skills::route::ROOM + skills::route::SLACK);
+    let bounds: Vec<_> = near
+        .iter()
+        .filter_map(|q| {
+            let u = [i128::from(q.x - p.x), i128::from(q.z - p.z)];
+            let gap = (u[0] * u[0] + u[1] * u[1]).isqrt();
+            (gap > 0).then(|| {
+                (
+                    u,
+                    gap,
+                    ((gap - room).max(0) / 2 - rounding).max(0) * 1_000_000
+                        / i128::from(tick.max(1)),
+                )
+            })
+        })
+        .collect();
+    let mut v = [i128::from(want.x), i128::from(want.z)];
+    let excess = |v: [i128; 2], (u, gap, most): &([i128; 2], i128, i128)| {
+        v[0] * u[0] + v[1] * u[1] - most * gap
+    };
+    for _ in 0..3 {
+        for b in &bounds {
+            let e = excess(v, b);
+            if e > 0 {
+                let square = b.1 * b.1;
+                v[0] -= (e * b.0[0]).div_euclid(square) + b.0[0].signum();
+                v[1] -= (e * b.0[1]).div_euclid(square) + b.0[1].signum();
+            }
+        }
+    }
+    if bounds.iter().any(|b| excess(v, b) > 0) {
+        return Vec3::ZERO;
+    }
+    Vec3::new(v[0] as i64, 0, v[1] as i64)
+}
+
+/// A direct guarded step first, or a guarded side step when the direct step would stop at a stranger. Both
+/// sides are tried against the mover by the caller; no route, goal, stopping rule or body pose is changed.
+pub(crate) fn follower_candidates(p: Vec3, want: Vec3, tick: Micros, near: &[Vec3]) -> Vec<Vec3> {
+    // The mover rounds each horizontal displacement to whole micrometres. Reserve two micrometres in
+    // proposed inputs, then check the actual probe against the original half-gap below; rounding must not
+    // discard every otherwise legal side step at the clearance boundary.
+    let direct = follower_bound(p, want, tick, near, 2);
+    let length = |v: Vec3| i128::from(v.x) * i128::from(v.x) + i128::from(v.z) * i128::from(v.z);
+    let mut candidates = Vec::new();
+    if length(direct) * 4 < length(want) {
+        for side in [1, -1] {
+            let around = Vec3::new(
+                want.x / 2 - side * want.z / 2,
+                0,
+                want.z / 2 + side * want.x / 2,
+            );
+            candidates.push(follower_bound(p, around, tick, near, 2));
+        }
+    }
+    candidates.push(direct);
+    candidates
+}
+
 /// A crossing the controller carries: the end it went in by, and where the body stood when it began.
 struct Crossing {
     from: u8,
@@ -234,7 +296,11 @@ struct OpenCut {
     squares: BTreeMap<(i32, i32), Arc<Vec<Piece>>>,
     meets: Vec<SquareMeet>,
     doors: BTreeMap<Id, Id>,
+    /// The terrain, as the cut, the index and the buildings read it: no tops.
     terrain: Option<Arc<Terrain>>,
+    /// The same terrain with the tops of the ground cover over it (#5906): only the height a body on the open ground
+    /// stands at reads them ([`Terrain::with_tops`]).
+    tops: Option<Arc<Terrain>>,
 }
 
 impl Basis {
@@ -303,7 +369,7 @@ impl Basis {
             }
         }
         let mut surface = Surface::new(ground, pieces);
-        if let Some(t) = &basis.open.terrain {
+        if let Some(t) = &basis.open.tops {
             surface = surface.on_terrain_shared(Arc::clone(t), flags);
         }
         Ok(surface)
@@ -465,7 +531,7 @@ impl Rebuilt {
                                 .flat_map(|(_, pcs, _)| pcs.iter().cloned())
                                 .collect(),
                         );
-                        if let Some(t) = &basis.open.terrain {
+                        if let Some(t) = &basis.open.tops {
                             surface = surface.on_terrain_shared(
                                 Arc::clone(t),
                                 sq.iter()
@@ -949,6 +1015,119 @@ impl Town {
         map.may_reach(a.piece, b.piece)
     }
 
+    /// Keep active followers the same distance from strangers as walkers. Memberships come from the live
+    /// activity tree, not this map snapshot; a shared activity exempts only that pair. This changes controller
+    /// inputs, never poses. The mover probes the proposed input before it is handed to the real controller.
+    pub fn guard_followers(
+        &mut self,
+        controller: &Controller,
+        followers: &BTreeSet<Id>,
+        memberships: &BTreeMap<Id, BTreeSet<Id>>,
+        controls: &mut [(Id, crate::controller::Driver, ControllerInput)],
+        tick: Micros,
+    ) -> Vec<(Id, Refusal)> {
+        let mut refused = Vec::new();
+        for (id, _, input) in controls {
+            if !followers.contains(id) || input.velocity == Vec3::ZERO {
+                continue;
+            }
+            match self.follower_input(controller, *id, input.velocity, memberships, tick) {
+                Ok(v) => input.velocity = v,
+                Err(r) => {
+                    input.velocity = Vec3::ZERO;
+                    refused.push((*id, r));
+                }
+            }
+        }
+        refused
+    }
+
+    fn follower_input(
+        &mut self,
+        controller: &Controller,
+        id: Id,
+        want: Vec3,
+        memberships: &BTreeMap<Id, BTreeSet<Id>>,
+        tick: Micros,
+    ) -> Result<Vec3, Refusal> {
+        use crate::ground::scene;
+        let bad = |s: String| refusal("follow.body-check", s);
+        let body = controller
+            .body(id)
+            .ok_or_else(|| bad("no follower body".into()))?;
+        let frame = self
+            .tree
+            .handle(body.pose.frame.node)
+            .ok_or_else(|| bad("no follower frame".into()))?;
+        let to_root = xform_to(&self.tree, frame, self.tree.root()).map_err(&bad)?;
+        let [w, x, y, z] = to_root.rot.parts();
+        let inverse = if w == 0 {
+            to_root.rot
+        } else {
+            Quat::new(w, -x, -y, -z).map_err(|e| bad(format!("{e:?}")))?
+        };
+        let mut near = Vec::new();
+        for other in controller.ids().filter(|other| *other != id) {
+            if memberships
+                .get(&id)
+                .zip(memberships.get(&other))
+                .is_some_and(|(a, b)| !a.is_disjoint(b))
+            {
+                continue;
+            }
+            let b = controller
+                .body(other)
+                .ok_or_else(|| bad("no nearby body".into()))?;
+            let from = self
+                .tree
+                .handle(b.pose.frame.node)
+                .ok_or_else(|| bad("no nearby frame".into()))?;
+            let slot = match b.pose.frame.slot {
+                Some(slot) => scene::slot_point(&self.tree, from, slot)
+                    .ok_or_else(|| bad("no nearby slot".into()))?,
+                None => Vec3::ZERO,
+            };
+            let position = b
+                .pose
+                .position
+                .plus(slot)
+                .map_err(|e| bad(format!("{e:?}")))?;
+            let root = xform_to(&self.tree, from, self.tree.root())
+                .and_then(|x| x.point(position))
+                .map_err(&bad)?;
+            let relative = Vec3::new(
+                root.x - to_root.pos.x,
+                root.y - to_root.pos.y,
+                root.z - to_root.pos.z,
+            );
+            let p = inverse
+                .rotate(relative)
+                .map_err(|e| bad(format!("{e:?}")))?;
+            if (p.y - body.pose.position.y).abs() < skills::route::LEVEL {
+                near.push(p);
+            }
+        }
+        let p = body.pose.position;
+        let view = self.view_for(id)?;
+        let surface = view
+            .surface_of(body)
+            .ok_or_else(|| bad("no follower surface".into()))?;
+        for v in follower_candidates(p, want, tick, &near) {
+            let moved = Controller::probe(surface, body, walk([v.x, v.z]), tick, 0)?;
+            let actual = Vec3::new(
+                (moved.pose.position.x - p.x) * 1_000_000 / tick.max(1),
+                0,
+                (moved.pose.position.z - p.z) * 1_000_000 / tick.max(1),
+            );
+            if (v == Vec3::ZERO || actual != Vec3::ZERO)
+                && follower_bound(p, actual, tick, &near, 0) == actual
+            {
+                return Ok(v);
+            }
+        }
+        Ok(Vec3::ZERO)
+    }
+
     /// Whether `body` walks from where it stands to `to` in a straight line on its own surface for its size (#5711):
     /// the controller's dry run of that walk ends within [`STRAIGHT_WITHIN`] of `to`, so no wall, fence or edge of
     /// its ground lies on the way. Dry ground only; false with no surface.
@@ -1221,6 +1400,14 @@ impl Town {
             .index
             .recut(before, after, ids, basis.size.radius_mm(), &cut)?;
         let mut cut_open = (**open).clone();
+        // The tops of the ground cover a body walks on (#5906): a change that brings, moves or takes cover gives the
+        // open ground new ones; otherwise the terrain stays the one shared.
+        if let (Some(raw), Some(t)) = (&cut_open.terrain, &cut_open.tops) {
+            let now = raw.with_tops(&r.index.covers());
+            if !now.same_tops(t) {
+                cut_open.tops = Some(Arc::new(now));
+            }
+        }
         // The ground's doors (S13): a building placed or removed may bring or take one.
         cut_open.doors =
             ground_doors(after, basis.index.ground()).map_err(|_| "the ground's doors")?;
@@ -1779,6 +1966,12 @@ impl Town {
         let cuts = open.cut_all(threads);
         // The terrain, read once: the surface, the basis and the index share it (M15, #5514).
         let terrain = open.terrain().cloned().map(Arc::new);
+        // The index of the open ground's children reads the terrain alone; the tops a body walks on come from the
+        // ground cover it finds, as a local edit's do ([`Town::recut`]).
+        let index = Index::of(tree, ground, terrain.clone())?;
+        let tops = terrain
+            .as_ref()
+            .map(|t| Arc::new(t.with_tops(&index.covers())));
         // The map and the open ground's own surface, from the same cut: on two threads when it may fan out.
         let ground_of = || {
             let (mut pieces, mut meets, mut squares) = (Vec::new(), Vec::new(), BTreeMap::new());
@@ -1795,7 +1988,7 @@ impl Town {
             }
             let on = open.on_terrain(&pieces);
             let mut surface = Surface::new(ground, pieces);
-            if let Some(t) = &terrain {
+            if let Some(t) = &tops {
                 surface = surface.on_terrain_shared(Arc::clone(t), on);
             }
             (surface, meets, squares, square_pieces, square_flags)
@@ -1873,12 +2066,13 @@ impl Town {
             ),
             size,
             classes: BTreeMap::new(),
-            index: Index::of(tree, ground, terrain.clone())?,
+            index,
             open: Arc::new(OpenCut {
                 squares,
                 meets,
                 doors: gdoors,
                 terrain,
+                tops,
             }),
             known: Arc::new(known),
             reach: Arc::new(reach),
@@ -3400,6 +3594,44 @@ impl Town {
     }
 }
 
+/// A walk's name when no route reaches a top too high to step up onto (#5906).
+pub const TOP_TOO_HIGH: &str = "walk.top-too-high";
+
+/// A route refused `no-route` to spot `to` (on the map `map` of the open ground `open`) is refused
+/// [`TOP_TOO_HIGH`] instead when `to` lies on a floor no link leads onto from anywhere else whose top there is more
+/// than two steps ([`crate::ground::STEP`]) above the open ground under it: a stair, a ramp or a ladder reaches such a
+/// top, never a step up (N3 gives a tread only up to two steps).
+fn too_high(map: &Map, tree: &Tree, open: Id, to: Spot, e: Refusal) -> Refusal {
+    if e.name != "no-route" {
+        return e;
+    }
+    let node = map.patch_of(to.piece).node;
+    if node == open || map.ways_off(node) {
+        return e;
+    }
+    let w = map.world(to.piece, to.at);
+    let (x, y, z) = (w[0] * 1000, w[1] * 1000, w[2] * 1000);
+    let r = 2_000_000;
+    let t = crate::ground::scene::Terrain::within(tree, open, [x - r, z - r, x + r, z + r])
+        .ok()
+        .flatten();
+    let over = y - crate::ground::scene::Terrain::ground(t.as_ref(), x, z, y);
+    let most = 2 * crate::ground::STEP * 1000;
+    if over <= most {
+        return e;
+    }
+    refusal(
+        TOP_TOO_HIGH,
+        format!(
+            "the top of {} is {} mm over the ground there, more than a step up ({} mm), and no stair, ramp or \
+             ladder leads onto it; next: walk to the ground beside it",
+            show(node),
+            over / 1000,
+            most / 1000
+        ),
+    )
+}
+
 /// The ground a route crosses, each node with its version then (G3).
 type Crossed = Vec<(Id, u64)>;
 /// The open ground's squares a route crosses, in order (N17b).
@@ -3428,7 +3660,9 @@ fn plan_on(
         .get()
         .spot_for(node, goal, has)
         .ok_or_else(|| refusal("destination-gone", show(node)))?;
-    let route = map.route(tree, from, to, has)?;
+    let route = map
+        .route(tree, from, to, has)
+        .map_err(|e| too_high(map.get(), tree, open, to, e))?;
     let mut ground: Vec<(Id, u64)> = Vec::new();
     let mut squares: Vec<(i32, i32)> = Vec::new();
     for p in route.patches() {

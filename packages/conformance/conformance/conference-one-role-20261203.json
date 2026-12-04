@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-03 #5380 conference: Souls join once. A new revision of the Engine v2 entries eden:screen_lecture (content/kinds/hall/screen_lecture.json, the hall's) and eden:hall_lecture (content/kinds/hall/lecture.json, Eden's); each entry's reference is the hash of its bytes, so the old revisions keep their bytes. One Soul holds one role of a talk: take_the_lectern gains the need that the actor is not linked as a listener, and attend the need that the actor is not linked as the speaker (both the existing need `unlinked` with `end: actor`, as the calendar entry already uses; refused `already_linked`). Found by #5788: a listener took the lectern, and the speaker was then refused place.none-free. No other field, form, place or picture changes. The rule cases packages/form-rules/cases/screen_lecture.json and hall_lecture.json gain one refused case per new need, and the two every-need-met cases read the link. No engine change. No findings: no budgets, samples or gap checks were relaxed.",
+  "findings": []
+}

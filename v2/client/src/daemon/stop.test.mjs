@@ -5,7 +5,7 @@
 
 import { strict as assert } from 'node:assert';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -68,4 +68,36 @@ test('stop answers only after its last write: the home is removed at once, every
     assert.equal(at['souls/s_stoptest/runtime/daemon.lock'], undefined, 'the lock is released before the answer');
     rmSync(join(dir, `h${n}`), { recursive: true }); // as `souls retire` or a test's teardown: no force, no retry
   }
+});
+
+/** Starts the Soul's daemon in `home` and waits until it answers; its pid. */
+async function started(home) {
+  const rt = runtimeOf(home, SOUL), pid = start(home, SOUL, PKG);
+  pids.push(pid);
+  for (const until = Date.now() + 20_000; ;) {
+    const s = await request(rt.socket, { op: 'status' }, 1000).catch(() => null);
+    if (s?.pid === pid) return pid;
+    assert.ok(Date.now() < until && alive(pid), 'the daemon did not answer');
+    await sleep(20);
+  }
+}
+async function ended(pid) {
+  for (const until = Date.now() + 5000; alive(pid);) { assert.ok(Date.now() < until, 'the daemon did not end'); await sleep(5); }
+}
+
+test('only the owner\'s quit leaves the quit marker Away reads; TERM and a plain stop do not; the next start removes it', async () => {
+  const home = makeHome('quit'), rt = runtimeOf(home, SOUL);
+  let pid = await started(home);
+  assert.equal((await request(rt.socket, { op: 'stop', quit: true })).ok, true);
+  await ended(pid);
+  assert.equal(existsSync(rt.quit), true, 'quit leaves its marker');
+  pid = await started(home);
+  assert.equal(existsSync(rt.quit), false, 'the next start removes it');
+  process.kill(pid, 'SIGTERM');
+  await ended(pid);
+  assert.equal(existsSync(rt.quit), false, 'TERM is not a quit');
+  pid = await started(home);
+  assert.equal((await request(rt.socket, { op: 'stop' })).ok, true);
+  await ended(pid);
+  assert.equal(existsSync(rt.quit), false, 'a stop that is not the owner\'s quit (a handover) leaves no marker');
 });

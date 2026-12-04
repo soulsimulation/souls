@@ -86,19 +86,20 @@ export const CREATOR_WORDS = {
  * `say(line)` prints the JSON line for the agent. Resolves to the answer: `{ok, step: 'approve', link, code, say}`.
  * A world creator's `god pair <url> --creator <grant>` is the same with `creator` (its grant) and CREATOR_WORDS.
  */
-export async function pairAsk({ home, url, name, label, creator, words = SOUL_WORDS, say = () => {}, now = Date.now }) {
+export async function pairAsk({ home, url, name, label, creator, force = false, words = SOUL_WORDS, say = () => {}, now = Date.now }) {
   let held = waitingIn(home);
   busy(held);
   const address = await pairAddress(url);
-  if (held && !(held.secret && held.world === address.world && held.directory === address.directory && (held.creator ?? null) === (creator ?? null) && now() - held.asked < RESUME_WITHIN_MS)) held = null;
+  // A request asked without --force is not the one a --force asks for (#5915): that one is asked afresh.
+  if (held && !(held.secret && held.world === address.world && held.directory === address.directory && (held.creator ?? null) === (creator ?? null) && !!held.force === !!force && now() - held.asked < RESUME_WITHIN_MS)) held = null;
   if (held) name = held.name ?? undefined;
   const answer = (link, code) => ({ ok: true, step: 'approve', link, code, ...(held ? { resumed: true } : {}), next: 'start', say: words.asked(name) });
   if (held) { say(answer(held.link, held.code)); return answer(held.link, held.code); }
   let asked;
   await pair({
-    home, ...address, device: hostname().slice(0, 64), label, name: name || undefined, ...(creator ? { creator } : {}), now, until: now(),
+    home, ...address, device: hostname().slice(0, 64), label, name: name || undefined, ...(creator ? { creator } : {}), force: !!force, now, until: now(),
     onAsked: ({ secret, link, code, interval, polled }) => {
-      keep(home, { ...address, label, name: name ?? null, ...(creator ? { creator } : {}), secret, link, code, interval, polled, asked: polled, pid: null });
+      keep(home, { ...address, label, name: name ?? null, ...(creator ? { creator } : {}), ...(force ? { force: true } : {}), secret, link, code, interval, polled, asked: polled, pid: null });
       writeFileSync(join(home, LOG), '', { mode: 0o600 });
       log(home, { ok: true, step: 'approve', link, code });
       asked = answer(link, code);
@@ -126,7 +127,7 @@ export async function startWait({ home, within = PAIR_WITHIN_S, tell = () => {},
   try {
     out = await pair({
       home, directory: held.directory, world: held.world, gateway: held.gateway, device: hostname().slice(0, 64), label: held.label,
-      name: held.name || undefined, ...(held.creator ? { creator: held.creator } : {}), unit, sleep, now, until: now() + bound * 1000,
+      name: held.name || undefined, ...(held.creator ? { creator: held.creator } : {}), force: !!held.force, unit, sleep, now, until: now() + bound * 1000,
       resume: { secret: held.secret, link: held.link, code: held.code, interval: held.interval, polled: held.polled },
       onPoll: ({ interval, polled }) => mark({ interval, polled }),
     });
