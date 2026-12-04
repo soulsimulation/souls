@@ -170,8 +170,46 @@ struct PieceBody {
     /// Per triangle, its box (x min, z min, x max, z max, mm, the piece's frame): [`Map::locate`] and [`Map::gap`] skip
     /// a triangle whose box `p` is not in or near (S7, [`bounds_of`]).
     bounds: Vec<[i64; 4]>,
+    /// Its turning corners (#5595, [`Map::corner_line`]): built on first use from the triangles alone, so the same
+    /// whichever map or thread builds it.
+    corners: std::sync::OnceLock<Vec<Corner>>,
     /// Portal to portal, the line's length inside this piece, mm: filled on first use.
     dist: HashMap<(u32, u32), u32>,
+}
+
+/// A corner where a piece's edge turns by more than a half turn (#5595): the corner of a pond, a bench or a wall cut
+/// out of it, where a shortest line inside the piece may bend. Its point (mm, the piece's frame) and the triangles that
+/// have a corner there.
+#[derive(Clone)]
+struct Corner {
+    at: [i64; 2],
+    tris: Vec<u32>,
+}
+
+/// Where a straight walk starts (#5595, [`Map::sees`]): in a triangle that holds the point, or at a corner of the
+/// triangles listed.
+#[derive(Clone, Copy)]
+enum Start<'c> {
+    In(u32),
+    At(&'c [u32]),
+}
+
+/// The line inside a piece, as given, with what was weighed for it (#5595, [`Map::line_probe`]).
+#[doc(hidden)]
+#[derive(Clone, Debug, Default)]
+pub struct LineProbe {
+    /// The line given (mm, the piece's frame).
+    pub line: Vec<[i64; 2]>,
+    /// The corner search's line: none on a piece with no hole, or where the ends walk straight to each other.
+    pub corner: Option<Vec<[i64; 2]>>,
+    /// The line through today's chain of triangles: none where the ends walk straight to each other.
+    pub chain: Option<Vec<[i64; 2]>>,
+    /// Straight walks tested.
+    pub walks: u32,
+    /// Triangles and corners taken from the two searches' queues.
+    pub pops: u32,
+    /// The piece's turning corners.
+    pub corners: usize,
 }
 
 /// Where a body leaves a piece: a segment (mm, x and z in the piece's frame) on one piece, or on two (a square's
@@ -320,6 +358,9 @@ pub struct Scratch {
     adj: HashMap<u32, Vec<[u32; 3]>>,
     /// Lines between portals of a piece this scratch measured, not yet kept: (piece, lower portal, higher portal).
     dist: HashMap<(u32, u32, u32), u32>,
+    /// Straight walks tested and search steps taken by lines inside pieces, counted for [`Map::line_probe`].
+    walks: u32,
+    pops: u32,
 }
 
 impl Scratch {
@@ -934,6 +975,7 @@ impl Map {
             portals: Vec::new(),
             adj: None,
             bounds: Vec::new(),
+            corners: std::sync::OnceLock::new(),
             dist: HashMap::new(),
         };
         let old = std::mem::replace(&mut self.pieces[q as usize].body, Arc::new(body));
@@ -1027,6 +1069,7 @@ impl Map {
                     water: None,
                     portals: Vec::new(),
                     adj: None,
+                    corners: std::sync::OnceLock::new(),
                     dist: HashMap::new(),
                 }),
             });
@@ -1062,6 +1105,7 @@ impl Map {
                         water: Some(w),
                         portals: Vec::new(),
                         adj: None,
+                        corners: std::sync::OnceLock::new(),
                         dist: HashMap::new(),
                     }),
                 });
@@ -1614,8 +1658,10 @@ impl Map {
         })
     }
 
-    /// The line inside piece `q` from `s` to `t` (mm, its frame): a search over its triangles, then string pulling.
-    /// An end off the piece (a doorway's meet may lie a few millimetres off it) is first moved to its nearest point.
+    /// The line inside piece `q` from `s` to `t` (mm, its frame): straight where the two walk straight to each other
+    /// on the piece; else, on a piece with no hole, a search over its triangles and string pulling; on a piece with a
+    /// hole, the shorter of that and the corner search's line (#5595). An end off the piece (a doorway's meet may lie a
+    /// few millimetres off it) is first moved to its nearest point.
     pub fn line(&mut self, q: u32, s: [i64; 2], t: [i64; 2]) -> Vec<[i64; 2]> {
         let mut scratch = std::mem::take(&mut self.scratch);
         let line = self.line_in(&mut scratch, q, s, t);
@@ -1624,12 +1670,266 @@ impl Map {
         line
     }
 
+    /// For tests (#5595): [`Map::line`], with what was weighed for it and what it cost.
+    #[doc(hidden)]
+    pub fn line_probe(&mut self, q: u32, s: [i64; 2], t: [i64; 2]) -> LineProbe {
+        let mut scratch = std::mem::take(&mut self.scratch);
+        (scratch.walks, scratch.pops) = (0, 0);
+        let mut probe = self.line_full(&mut scratch, q, s, t);
+        (probe.walks, probe.pops) = (scratch.walks, scratch.pops);
+        probe.corners = self.pieces[q as usize].corners.get().map_or(0, Vec::len);
+        self.keep(&mut scratch);
+        self.scratch = scratch;
+        probe
+    }
+
+    /// For tests (#5595): the line before #5595, the pulled line through the chain of triangles alone, to measure
+    /// [`Map::line`] against.
+    #[doc(hidden)]
+    pub fn line_by_chain(&mut self, q: u32, s: [i64; 2], t: [i64; 2]) -> Vec<[i64; 2]> {
+        let mut scratch = std::mem::take(&mut self.scratch);
+        let ((ts, _, s), (tt, _, t)) = (self.gap(q, s), self.gap(q, t));
+        let line = if ts == tt {
+            vec![s, t]
+        } else {
+            self.chain_line(&mut scratch, q, (ts, s), (tt, t))
+        };
+        self.keep(&mut scratch);
+        self.scratch = scratch;
+        line
+    }
+
     /// [`Map::line`] on a shared map, with `scratch`'s caches.
     fn line_in(&self, scratch: &mut Scratch, q: u32, s: [i64; 2], t: [i64; 2]) -> Vec<[i64; 2]> {
+        self.line_full(scratch, q, s, t).line
+    }
+
+    /// [`Map::line_in`], with what was weighed for it.
+    fn line_full(&self, scratch: &mut Scratch, q: u32, s: [i64; 2], t: [i64; 2]) -> LineProbe {
         let ((ts, _, s), (tt, _, t)) = (self.gap(q, s), self.gap(q, t));
         if ts == tt {
-            return vec![s, t];
+            return LineProbe {
+                line: vec![s, t],
+                ..LineProbe::default()
+            };
         }
+        self.adjacency(scratch, q);
+        // The same both ways: the walk and the corner search go from the lower end (by its coordinates), the line is
+        // turned round after.
+        let back = t < s;
+        let (lo, hi) = if back { ((tt, t), (ts, s)) } else { ((ts, s), (tt, t)) };
+        scratch.walks += 1;
+        if self.sees(self.adj_of(scratch, q), q, Start::In(lo.0), lo.1, hi.1) {
+            return LineProbe {
+                line: vec![s, t],
+                ..LineProbe::default()
+            };
+        }
+        let chain = self.chain_line(scratch, q, (ts, s), (tt, t));
+        // A piece with no hole has one chain of triangles between two of them: its pulled line is the shortest.
+        let corner = (self.pieces[q as usize].piece.outline.len() > 1)
+            .then(|| self.corner_line(scratch, q, lo, hi))
+            .flatten()
+            .map(|mut l| {
+                if back {
+                    l.reverse();
+                }
+                l
+            });
+        let line = match &corner {
+            Some(c) if um_len(c) <= um_len(&chain) => c.clone(),
+            _ => chain.clone(),
+        };
+        LineProbe {
+            line,
+            corner,
+            chain: Some(chain),
+            ..LineProbe::default()
+        }
+    }
+
+    /// Piece `q`'s triangles' neighbours, once [`Map::adjacency`] has built them.
+    fn adj_of<'m>(&'m self, s: &'m Scratch, q: u32) -> &'m [[u32; 3]] {
+        match &self.pieces[q as usize].adj {
+            Some(a) => a,
+            None => &s.adj[&q],
+        }
+    }
+
+    /// Whether the straight walk from `a` to `b` (mm) stays on piece `q`, its edges included (#5595): across the
+    /// triangles it passes, from `from`, by exact integer side tests, no point made on the way. Where it meets a
+    /// triangle's corner it goes on into whichever triangle round that corner it enters. It fails where it would
+    /// cross an edge of the piece, or leave a corner into no triangle.
+    fn sees(&self, adj: &[[u32; 3]], q: u32, from: Start, a: [i64; 2], b: [i64; 2]) -> bool {
+        let rec = &self.pieces[q as usize];
+        let n = rec.piece.triangles.len();
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let side = |c: [i64; 2]| cross(a, b, c).signum();
+        let holds = |c: &[[i64; 2]; 3], p: [i64; 2]| {
+            (0..3).all(|k| cross(c[k], c[(k + 1) % 3], p) >= 0)
+        };
+        // Where the walk leaves triangle `c`, past its point `here`: across edge `k` (from the walk's right to its
+        // left, as the edges run), else at a corner of `c` on the walk's line, ahead of `here`.
+        let leaves = |c: &[[i64; 2]; 3], here: [i64; 2]| -> Option<Result<usize, [i64; 2]>> {
+            if let Some(k) = (0..3).find(|&k| side(c[k]) < 0 && side(c[(k + 1) % 3]) > 0) {
+                return Some(Ok(k));
+            }
+            c.iter()
+                .find(|&&v| side(v) == 0 && (v[0] - here[0]) * d[0] + (v[1] - here[1]) * d[1] > 0)
+                .map(|&v| Err(v))
+        };
+        let (mut here, mut tri, mut fan) = match from {
+            Start::In(t) => {
+                if !holds(&self.tri(q, t), a) {
+                    return false;
+                }
+                (a, Some(t), None)
+            }
+            Start::At(f) => (a, None, Some(f)),
+        };
+        for _ in 0..4 * n + 8 {
+            let Some(t) = tri else {
+                // At the corner `here`: on into the triangle round it that the walk enters.
+                let scan: Vec<u32>;
+                let round = match fan {
+                    Some(f) => f,
+                    None => {
+                        scan = (0..n as u32)
+                            .filter(|&k| {
+                                rec.bounds.get(k as usize).is_none_or(|bx| {
+                                    here[0] >= bx[0]
+                                        && here[1] >= bx[1]
+                                        && here[0] <= bx[2]
+                                        && here[1] <= bx[3]
+                                })
+                            })
+                            .collect();
+                        &scan
+                    }
+                };
+                let mut next = None;
+                for &k in round {
+                    let c = self.tri(q, k);
+                    if !c.contains(&here) {
+                        continue;
+                    }
+                    if holds(&c, b) {
+                        return true;
+                    }
+                    if let Some(e) = leaves(&c, here) {
+                        next = Some((k, e));
+                        break;
+                    }
+                }
+                match next {
+                    None => return false,
+                    Some((k, Ok(e))) => match adj[k as usize][e] {
+                        NONE => return false,
+                        w => tri = Some(w),
+                    },
+                    Some((_, Err(v))) => (here, fan) = (v, None),
+                }
+                continue;
+            };
+            let c = self.tri(q, t);
+            if holds(&c, b) {
+                return true;
+            }
+            match leaves(&c, here) {
+                Some(Ok(e)) => match adj[t as usize][e] {
+                    NONE => return false,
+                    w => tri = Some(w),
+                },
+                Some(Err(v)) => (here, tri, fan) = (v, None, None),
+                // Standing on a corner of `c` and walking out of it: on from that corner.
+                None if c.contains(&here) => (tri, fan) = (None, None),
+                None => return false,
+            }
+        }
+        false
+    }
+
+    /// The shortest line inside piece `q` from `a` to `b` (mm, each with the triangle that holds it), bending only at
+    /// the piece's turning corners (#5595): A* over the two ends and the corners, a leg's cost its length in µm and the
+    /// guess to the end the straight distance. A leg is walked (it must stay on the piece, [`Map::sees`]) only when it
+    /// would bring a corner nearer. Equal costs go to the corner first in the corners' order, by their coordinates.
+    /// None when it finds no line.
+    fn corner_line(
+        &self,
+        scratch: &mut Scratch,
+        q: u32,
+        a: (u32, [i64; 2]),
+        b: (u32, [i64; 2]),
+    ) -> Option<Vec<[i64; 2]>> {
+        let adj = self.adj_of(scratch, q);
+        let rec = &self.pieces[q as usize];
+        let corners = rec.corners.get_or_init(|| corners_of(&rec.piece, adj));
+        let at = |i: usize| match i {
+            0 => a.1,
+            1 => b.1,
+            _ => corners[i - 2].at,
+        };
+        let n = corners.len() + 2;
+        let (mut g, mut prev, mut done) = (vec![i128::MAX; n], vec![0; n], vec![false; n]);
+        let (mut walks, mut pops) = (0, 0);
+        let mut heap = BinaryHeap::new();
+        g[0] = 0;
+        heap.push(Reverse((um(a.1, b.1), 0usize)));
+        while let Some(Reverse((_, u))) = heap.pop() {
+            if done[u] {
+                continue;
+            }
+            done[u] = true;
+            pops += 1;
+            if u == 1 {
+                break;
+            }
+            let from = if u == 0 {
+                Start::In(a.0)
+            } else {
+                Start::At(&corners[u - 2].tris)
+            };
+            for w in 1..n {
+                // The straight walk from end to end was tested before the search.
+                if done[w] || (u, w) == (0, 1) {
+                    continue;
+                }
+                let c = g[u] + um(at(u), at(w));
+                if c >= g[w] {
+                    continue;
+                }
+                walks += 1;
+                if self.sees(adj, q, from, at(u), at(w)) {
+                    (g[w], prev[w]) = (c, u);
+                    heap.push(Reverse((c + um(at(w), b.1), w)));
+                }
+            }
+        }
+        scratch.walks += walks;
+        scratch.pops += pops;
+        if !done[1] {
+            return None;
+        }
+        let mut line = vec![b.1];
+        let mut k = 1;
+        while k != 0 {
+            k = prev[k];
+            line.push(at(k));
+        }
+        line.reverse();
+        Some(line)
+    }
+
+    /// Today's line inside piece `q` from `s` in triangle `ts` to `t` in `tt`: a search over the triangles by the
+    /// distance between their middles, then string pulling through that one chain.
+    fn chain_line(
+        &self,
+        scratch: &mut Scratch,
+        q: u32,
+        (ts, s): (u32, [i64; 2]),
+        (tt, t): (u32, [i64; 2]),
+    ) -> Vec<[i64; 2]> {
+        let mut pops = 0;
         let adj = self.adjacency(scratch, q);
         let n = self.pieces[q as usize].piece.triangles.len();
         let mid = |m: &Map, k: u32| {
@@ -1642,6 +1942,7 @@ impl Map {
         g[ts as usize] = 0;
         heap.push(Reverse((len2(mid(self, ts), t), ts)));
         while let Some(Reverse((_, u))) = heap.pop() {
+            pops += 1;
             if u == tt {
                 break;
             }
@@ -1660,6 +1961,7 @@ impl Map {
             }
         }
         if prev[tt as usize] == NONE {
+            scratch.pops += pops;
             return vec![s, t];
         }
         let mut chain = vec![tt];
@@ -1678,6 +1980,7 @@ impl Map {
             portals.push((l, r));
         }
         portals.push((t, t));
+        scratch.pops += pops;
         funnel(&portals)
     }
 
@@ -2267,6 +2570,54 @@ fn gap_in(pc: &Piece, bounds: &[[i64; 4]], p: [i64; 2]) -> (u32, i64, [i64; 2]) 
 /// [`Map::on_square`], for a reader without the map (a building read again off the clock thread, G3).
 pub fn on_pieces(pieces: &[Piece], p: [i64; 2]) -> bool {
     pieces.iter().any(|pc| gap(pc, p).1.isqrt() <= MEET_OFF)
+}
+
+/// A piece's turning corners (#5595), in the order of their coordinates: where its edge (each triangle's side with
+/// no triangle across it, the piece on its left) turns right, so that the piece's angle there is more than a half
+/// turn, and where more than one stretch of edge meets (two parts of the edge touching). Each with the triangles that
+/// have a corner there.
+fn corners_of(pc: &Piece, adj: &[[u32; 3]]) -> Vec<Corner> {
+    let mut ends: BTreeMap<[i64; 2], (Vec<[i64; 2]>, Vec<[i64; 2]>)> = BTreeMap::new();
+    for t in 0..pc.triangles.len() as u32 {
+        let c = tri(pc, t);
+        for k in 0..3 {
+            if adj[t as usize][k] == NONE {
+                let (p, r) = (c[k], c[(k + 1) % 3]);
+                ends.entry(r).or_default().0.push(p);
+                ends.entry(p).or_default().1.push(r);
+            }
+        }
+    }
+    let mut corners: Vec<Corner> = ends
+        .into_iter()
+        .filter(|(v, (ins, outs))| match (ins.as_slice(), outs.as_slice()) {
+            ([p], [r]) => cross(*p, *v, *r) < 0,
+            _ => true,
+        })
+        .map(|(at, _)| Corner {
+            at,
+            tris: Vec::new(),
+        })
+        .collect();
+    for t in 0..pc.triangles.len() as u32 {
+        for v in tri(pc, t) {
+            if let Ok(i) = corners.binary_search_by(|c| c.at.cmp(&v)) {
+                corners[i].tris.push(t);
+            }
+        }
+    }
+    corners
+}
+
+/// The length from `a` to `b` (mm), in µm (#5595): to choose between two lines more finely than by their whole
+/// millimetres.
+fn um(a: [i64; 2], b: [i64; 2]) -> i128 {
+    let (x, z) = (i128::from(b[0] - a[0]), i128::from(b[1] - a[1]));
+    ((x * x + z * z) * 1_000_000).isqrt()
+}
+
+fn um_len(line: &[[i64; 2]]) -> i128 {
+    line.windows(2).map(|w| um(w[0], w[1])).sum()
 }
 
 /// String pulling through a channel of (left, right) portals, the first and last each a point.

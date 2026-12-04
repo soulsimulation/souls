@@ -1,0 +1,474 @@
+//! #5595: the line inside one piece of ground is the shortest legal one. On a piece with a hole (a pond, a bench, a
+//! box cut out of it) the search by the triangles' middles often took the long way round the hole; the corner search
+//! finds the short way, and the shorter of the two is given.
+//!
+//! Every line is checked against a slow exact search written here, apart from the engine's: every vertex of the
+//! piece's outline a corner, plain Dijkstra, and a leg allowed only where it crosses no edge of the outline and each
+//! stretch of it between the outline's vertices on it lies on the piece (exact integer tests, no sampling).
+//!
+//! From `v2/`: `cargo test -p sim --release --test piece_lines -- --nocapture`.
+
+mod common;
+
+use common::town_of;
+use replica::pose::Vec3;
+use sim::walk::town::Town;
+
+type P = [i64; 2];
+
+const M: i64 = 1_000_000;
+
+/// The test world with `boxes` things and `places` (JSON, each followed by a comma) put first among its places.
+fn world(boxes: usize, places: &str) -> Town {
+    let w = testworld::generate(1, boxes).expect("the test world");
+    assert!(w.text.contains("\"places\":["));
+    let text = w
+        .text
+        .replacen("\"places\":[", &format!("\"places\":[{places}"), 1);
+    town_of(
+        import_eden::load(&text).expect("the world loads"),
+        b"souls/piece-lines-test/1",
+    )
+    .0
+}
+
+fn pond(polygon: &str) -> String {
+    format!(
+        "{{\"id\":\"pond\",\"kind\":\"pond\",\"level\":0,\"name\":\"a pond\",\"of\":\"water\",\"polygon\":{polygon}}},"
+    )
+}
+
+/// #5592's scene: a pond 4 m by 1 m, 3 m to 7 m east and 5 m to 6 m south of the origin.
+const POND_4_1: &str = "[[3000,-6000],[7000,-6000],[7000,-5000],[3000,-5000]]";
+/// #5012's scene: a pond 2 m by 8.55 m, 4 m to 6 m east and 0.45 m to 9 m south of the origin.
+const POND_2_8: &str = "[[4000,-9000],[6000,-9000],[6000,-450],[4000,-450]]";
+
+fn eden() -> Option<Town> {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../.local/import-eden/eden-2026.facts.json"
+    );
+    let text = std::fs::read_to_string(path).ok()?;
+    Some(town_of(import_eden::load(&text).expect("Eden loads"), b"piece-lines-eden").0)
+}
+
+fn cross(o: P, a: P, b: P) -> i128 {
+    i128::from(a[0] - o[0]) * i128::from(b[1] - o[1])
+        - i128::from(a[1] - o[1]) * i128::from(b[0] - o[0])
+}
+
+fn dot(o: P, a: P, b: P) -> i128 {
+    i128::from(a[0] - o[0]) * i128::from(b[0] - o[0])
+        + i128::from(a[1] - o[1]) * i128::from(b[1] - o[1])
+}
+
+/// The length from `a` to `b`, µm.
+fn um(a: P, b: P) -> i128 {
+    let (x, z) = (i128::from(b[0] - a[0]), i128::from(b[1] - a[1]));
+    ((x * x + z * z) * 1_000_000).isqrt()
+}
+
+/// A line's length as the world measures it: its legs in whole millimetres.
+fn mm_len(line: &[P]) -> i64 {
+    line.windows(2)
+        .map(|w| (((w[1][0] - w[0][0]).pow(2) + (w[1][1] - w[0][1]).pow(2)) as i64).isqrt())
+        .sum()
+}
+
+fn um_len(line: &[P]) -> i128 {
+    line.windows(2).map(|w| um(w[0], w[1])).sum()
+}
+
+/// The slow exact search's view of one piece: its outline's edges and vertices.
+struct Slow {
+    edges: Vec<(P, P)>,
+    verts: Vec<P>,
+    /// Vertex to vertex, whether the leg stays on the piece.
+    sees: Vec<Vec<bool>>,
+}
+
+impl Slow {
+    fn of(pc: &sim::ground::Piece) -> Slow {
+        let mut edges = Vec::new();
+        let mut verts = Vec::new();
+        for ring in &pc.outline {
+            for k in 0..ring.len() {
+                let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+                let (a, b) = (
+                    [i64::from(a[0]), i64::from(a[2])],
+                    [i64::from(b[0]), i64::from(b[2])],
+                );
+                edges.push((a, b));
+                verts.push(a);
+            }
+        }
+        let mut slow = Slow {
+            edges,
+            verts,
+            sees: Vec::new(),
+        };
+        let n = slow.verts.len();
+        let mut sees = vec![vec![false; n]; n];
+        for i in 0..n {
+            for j in i..n {
+                let ok = slow.leg(slow.verts[i], slow.verts[j]);
+                (sees[i][j], sees[j][i]) = (ok, ok);
+            }
+        }
+        slow.sees = sees;
+        slow
+    }
+
+    /// Whether the point `m` (twice its coordinates, mm) lies on the piece, its edges included: on an edge, or inside
+    /// by the even-odd rule over every ring.
+    fn holds2(&self, m: P) -> bool {
+        let mut inside = false;
+        for &(a, b) in &self.edges {
+            let (a, b) = ([2 * a[0], 2 * a[1]], [2 * b[0], 2 * b[1]]);
+            if cross(a, b, m) == 0 && dot(m, a, b) <= 0 {
+                return true;
+            }
+            if (a[1] > m[1]) != (b[1] > m[1]) {
+                // Where the edge crosses the row z = m.z lies east of m.
+                let num = i128::from(m[1] - a[1]) * i128::from(b[0] - a[0]);
+                let den = i128::from(b[1] - a[1]);
+                let lhs = i128::from(m[0] - a[0]) * den;
+                if (den > 0 && lhs < num) || (den < 0 && lhs > num) {
+                    inside = !inside;
+                }
+            }
+        }
+        inside
+    }
+
+    /// Whether the straight leg `p`–`r` stays on the piece: it crosses no edge where both run on, and each stretch of
+    /// it between the outline's vertices on it (and its ends) has its middle on the piece.
+    fn leg(&self, p: P, r: P) -> bool {
+        if p == r {
+            return self.holds2([2 * p[0], 2 * p[1]]);
+        }
+        let dd = dot(p, r, r);
+        let mut stops = vec![(0, p), (dd, r)];
+        for &(a, b) in &self.edges {
+            let (ca, cb) = (cross(p, r, a).signum(), cross(p, r, b).signum());
+            let (cp, cr) = (cross(a, b, p).signum(), cross(a, b, r).signum());
+            if ca * cb < 0 && cp * cr < 0 {
+                return false;
+            }
+            for (v, c) in [(a, ca), (b, cb)] {
+                let k = dot(p, v, r);
+                if c == 0 && k > 0 && k < dd {
+                    stops.push((k, v));
+                }
+            }
+        }
+        stops.sort();
+        stops.dedup();
+        stops
+            .windows(2)
+            .all(|w| self.holds2([w[0].1[0] + w[1].1[0], w[0].1[1] + w[1].1[1]]))
+    }
+
+    /// The shortest line's length from `s` to `t` on the piece, µm: Dijkstra over the two and every vertex.
+    fn shortest(&self, s: P, t: P) -> Option<i128> {
+        let n = self.verts.len() + 2;
+        let at = |i: usize| match i {
+            0 => s,
+            1 => t,
+            _ => self.verts[i - 2],
+        };
+        let ok = |i: usize, j: usize| match (i, j) {
+            (0, 1) | (1, 0) => self.leg(s, t),
+            (0, j) | (j, 0) => self.leg(s, at(j)),
+            (1, j) | (j, 1) => self.leg(at(j), t),
+            (i, j) => self.sees[i - 2][j - 2],
+        };
+        let (mut g, mut done) = (vec![i128::MAX; n], vec![false; n]);
+        g[0] = 0;
+        loop {
+            let u = (0..n).filter(|&k| !done[k] && g[k] < i128::MAX).min_by_key(|&k| g[k])?;
+            if u == 1 {
+                return Some(g[1]);
+            }
+            done[u] = true;
+            for w in 0..n {
+                if !done[w] && g[u] + um(at(u), at(w)) < g[w] && ok(u, w) {
+                    g[w] = g[u] + um(at(u), at(w));
+                }
+            }
+        }
+    }
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+}
+
+/// A point on triangle `k` of `pc` (mm, its frame), inside it or on its edges, by exact tests.
+fn point_on(pc: &sim::ground::Piece, rng: &mut Rng) -> P {
+    loop {
+        let t = pc.triangles[(rng.next() % pc.triangles.len() as u64) as usize];
+        let v = |i: u32| {
+            let v = pc.vertices[i as usize];
+            [i64::from(v[0]), i64::from(v[2])]
+        };
+        let (a, b, c) = (v(t[0]), v(t[1]), v(t[2]));
+        let (mut u, mut w) = ((rng.next() % 1001) as i64, (rng.next() % 1001) as i64);
+        if u + w > 1000 {
+            (u, w) = (1000 - u, 1000 - w);
+        }
+        let p = [
+            a[0] + (b[0] - a[0]) * u / 1000 + (c[0] - a[0]) * w / 1000,
+            a[1] + (b[1] - a[1]) * u / 1000 + (c[1] - a[1]) * w / 1000,
+        ];
+        let o = cross(a, b, c).signum();
+        if [cross(a, b, p), cross(b, c, p), cross(c, a, p)]
+            .iter()
+            .all(|&x| x * o >= 0)
+        {
+            return p;
+        }
+    }
+}
+
+fn pct(v: &mut [i64], p: usize) -> i64 {
+    v.sort_unstable();
+    v.get((v.len().saturating_sub(1)) * p / 100).copied().unwrap_or(0)
+}
+
+/// Checks every piece of at least two triangles of `t` against the slow search: bounds 1 to 4 of the design note,
+/// on `holed` seeded pairs a piece with a hole and `plain` a piece without. Prints the extra length before (the line
+/// through the chain of triangles alone, main's) and after, and gives a hash of every line given.
+fn check(name: &str, t: &mut Town, holed: usize, plain: usize) -> u64 {
+    let (mut before, mut after) = (Vec::new(), Vec::new());
+    let (mut pairs, mut pieces, mut most_corners, mut chain_won) = (0, 0, 0, Vec::new());
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for q in 0..t.map.counts().0 as u32 {
+        let pc = t.map.piece(q).clone();
+        if pc.triangles.len() < 2 {
+            continue;
+        }
+        pieces += 1;
+        let hole = pc.outline.len() > 1;
+        let slow = Slow::of(&pc);
+        let mut rng = Rng(u64::from(q) * 7919 + 1);
+        for _ in 0..if hole { holed } else { plain } {
+            let (s, e) = (point_on(&pc, &mut rng), point_on(&pc, &mut rng));
+            let probe = t.map.line_probe(q, s, e);
+            let line = probe.line.clone();
+            most_corners = most_corners.max(probe.corners);
+            let old = t.map.line_by_chain(q, s, e);
+            let back = t.map.line(q, e, s);
+            pairs += 1;
+            for p in &line {
+                hash = (hash ^ (p[0] as u64)).wrapping_mul(0x100_0000_01b3);
+                hash = (hash ^ (p[1] as u64)).wrapping_mul(0x100_0000_01b3);
+            }
+            let at = format!("{name}, piece {q}, {s:?} to {e:?}: {line:?}");
+            assert_eq!((line[0], *line.last().unwrap()), (s, e), "{at}: its ends");
+            // 1. Legal: every leg stays on the piece.
+            for w in line.windows(2) {
+                assert!(slow.leg(w[0], w[1]), "{at}: the leg {w:?} leaves the piece");
+            }
+            // 2. Shortest, within 1 mm a leg.
+            let best = slow.shortest(s, e).expect("a line on one piece");
+            let legs = line.len() as i128 - 1;
+            assert!(
+                i128::from(mm_len(&line)) * 1000 <= best + 1000 * legs,
+                "{at}: {} mm, the shortest {} µm",
+                mm_len(&line),
+                best
+            );
+            // 3. Never worse than main's line; and main's never wins over the corner search.
+            assert!(um_len(&line) <= um_len(&old), "{at}: longer than main's {old:?}");
+            if hole && let Some(chain) = &probe.chain {
+                match &probe.corner {
+                    Some(c) if um_len(c) <= um_len(chain) => {}
+                    _ => chain_won.push(at.clone()),
+                }
+            }
+            // 4. The same both ways.
+            let mut rev = back.clone();
+            rev.reverse();
+            assert_eq!(rev, line, "{at}: the reverse walk {back:?}");
+            let best_mm = (best / 1000) as i64;
+            before.push(mm_len(&old) - best_mm);
+            after.push(mm_len(&line) - best_mm);
+        }
+    }
+    let show = |v: &mut Vec<i64>| {
+        let over = v.iter().filter(|&&x| x > 10).count();
+        format!(
+            "worst {} mm, p99 {}, p90 {}, median {}, over 10 mm {over}",
+            pct(v, 100),
+            pct(v, 99),
+            pct(v, 90),
+            pct(v, 50)
+        )
+    };
+    println!(
+        "{name}: {pieces} pieces, {pairs} pairs, most turning corners {most_corners}\n  before: {}\n  after:  {}",
+        show(&mut before),
+        show(&mut after)
+    );
+    assert!(
+        chain_won.is_empty(),
+        "{name}: main's line beat the corner search {} times; the first: {}",
+        chain_won.len(),
+        chain_won[0]
+    );
+    hash
+}
+
+/// The line between two points of the open ground (m, x and z), on one piece, and its length, mm.
+fn walk(t: &mut Town, a: (f64, f64), b: (f64, f64)) -> (Vec<P>, i64) {
+    let at = |p: (f64, f64)| Vec3::new((p.0 * M as f64) as i64, 0, (p.1 * M as f64) as i64);
+    let ground = t.ground;
+    let (sa, sb) = (
+        t.map.spot(ground, at(a)).expect("a spot"),
+        t.map.spot(ground, at(b)).expect("a spot"),
+    );
+    assert_eq!(sa.piece, sb.piece, "{a:?} and {b:?} on one piece");
+    let line = t
+        .map
+        .line(sa.piece, [sa.at[0], sa.at[2]], [sb.at[0], sb.at[2]]);
+    let len = mm_len(&line);
+    (line, len)
+}
+
+/// Fails on main: #5592's pond, the design note's three walks with their shortest lengths, each way, and the walk
+/// whose two ways round the pond are the same length gives one line both ways.
+#[test]
+fn walks_round_a_pond_take_the_short_way() {
+    let mut t = world(0, &pond(POND_4_1));
+    for (a, b, shortest) in [
+        ((7.0, -7.0), (5.0, -4.0), 4_236),
+        ((9.0, -10.0), (5.0, -4.0), 7_621),
+        ((8.0, -3.0), (5.0, -7.0), 5_398),
+    ] {
+        for (from, to) in [(a, b), (b, a)] {
+            let (line, len) = walk(&mut t, from, to);
+            println!("{from:?} to {to:?}: {len} mm (shortest {shortest} mm), {line:?}");
+            assert!(
+                (len - shortest).abs() <= 2,
+                "{from:?} to {to:?}: {len} mm, the shortest {shortest} mm: {line:?}"
+            );
+        }
+    }
+    let (there, len) = walk(&mut t, (5.0, -8.0), (5.0, -4.0));
+    let (mut back, _) = walk(&mut t, (5.0, -4.0), (5.0, -8.0));
+    back.reverse();
+    println!("(5, -8) to (5, -4): {len} mm, {there:?}");
+    assert_eq!(there, back, "the tie gives one line both ways");
+}
+
+/// The issue's walks in Eden, each way: (75, -1) to (78, 4) and to (78, 3.1). Needs the exported Eden facts.
+#[test]
+#[ignore = "needs the exported Eden facts file: node v2/tools/import-eden/export/export.ts"]
+fn eden_walks_printed() {
+    let mut t = eden().expect("the exported Eden facts");
+    for b in [(78.0, 4.0), (78.0, 3.1)] {
+        for (from, to) in [((75.0, -1.0), b), (b, (75.0, -1.0))] {
+            let (line, len) = walk(&mut t, from, to);
+            println!("Eden {from:?} to {to:?}: {len} mm, {line:?}");
+        }
+    }
+}
+
+/// Random pairs on every piece of the test world (plain, both ponds, 60 boxes) against the slow exact search; and
+/// the same lines on a second build.
+#[test]
+fn lines_on_the_test_world_are_the_shortest() {
+    for (name, boxes, places) in [
+        ("the test world", 0, String::new()),
+        ("the 4 m by 1 m pond", 0, pond(POND_4_1)),
+        ("the 2 m by 8.55 m pond", 0, pond(POND_2_8)),
+        ("60 boxes", 60, String::new()),
+    ] {
+        let first = check(name, &mut world(boxes, &places), 200, 10);
+        let again = check(name, &mut world(boxes, &places), 200, 10);
+        assert_eq!(first, again, "{name}: the same lines on a second build");
+    }
+}
+
+/// Eden's pieces against the slow exact search. Needs the exported Eden facts.
+#[test]
+#[ignore = "needs the exported Eden facts file: node v2/tools/import-eden/export/export.ts"]
+fn lines_in_eden_are_the_shortest() {
+    check("Eden", &mut eden().expect("the exported Eden facts"), 200, 10);
+}
+
+/// Bound 5: two points that walk straight to each other cost one straight walk and no search.
+#[test]
+fn a_straight_walk_costs_one_walk_and_no_search() {
+    let mut t = world(0, &pond(POND_4_1));
+    let ground = t.ground;
+    let at = |x: i64, z: i64| Vec3::new(x * 1000, 0, z * 1000);
+    let (a, b) = (
+        t.map.spot(ground, at(1_000, -1_000)).unwrap(),
+        t.map.spot(ground, at(12_000, -9_000)).unwrap(),
+    );
+    assert_eq!(a.piece, b.piece);
+    let p = t
+        .map
+        .line_probe(a.piece, [a.at[0], a.at[2]], [b.at[0], b.at[2]]);
+    assert!(t.map.piece(a.piece).outline.len() > 1, "a piece with a hole");
+    assert_eq!(p.line.len(), 2, "straight: {:?}", p.line);
+    assert_eq!((p.walks, p.pops), (1, 0), "one walk, no search");
+    assert!(p.corner.is_none() && p.chain.is_none());
+}
+
+/// Bound 5's timing: on the 60 boxes scene, the mean time of a line on a piece with a hole, against main's line
+/// (the chain alone), back to back. At most 8 times main's.
+#[test]
+#[ignore = "a measurement: run with --release -- --ignored --nocapture"]
+// The wall clock times the test, never the engine (as `tests/sizes.rs`).
+#[allow(clippy::disallowed_methods)]
+fn lines_on_pieces_with_holes_timed() {
+    let mut t = world(60, "");
+    let mut pairs = Vec::new();
+    for q in 0..t.map.counts().0 as u32 {
+        let pc = t.map.piece(q).clone();
+        if pc.outline.len() < 2 {
+            continue;
+        }
+        let mut rng = Rng(u64::from(q) * 7919 + 1);
+        for _ in 0..200 {
+            pairs.push((q, point_on(&pc, &mut rng), point_on(&pc, &mut rng)));
+        }
+    }
+    // Warm both: the triangles' neighbours and the corners are built once a piece.
+    for &(q, s, e) in &pairs {
+        t.map.line(q, s, e);
+        t.map.line_by_chain(q, s, e);
+    }
+    let mut times = [0u128; 2];
+    for _ in 0..5 {
+        let clock = std::time::Instant::now();
+        for &(q, s, e) in &pairs {
+            std::hint::black_box(t.map.line_by_chain(q, s, e));
+        }
+        times[0] += clock.elapsed().as_nanos();
+        let clock = std::time::Instant::now();
+        for &(q, s, e) in &pairs {
+            std::hint::black_box(t.map.line(q, s, e));
+        }
+        times[1] += clock.elapsed().as_nanos();
+    }
+    let n = 5 * pairs.len() as u128;
+    let (main, now) = (times[0] / n, times[1] / n);
+    println!(
+        "{} pairs on pieces with holes: main's line {main} ns, now {now} ns ({:.2} times)",
+        pairs.len(),
+        now as f64 / main.max(1) as f64
+    );
+    assert!(now <= 8 * main, "at most 8 times main's");
+}
