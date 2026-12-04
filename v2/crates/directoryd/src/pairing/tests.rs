@@ -231,16 +231,129 @@ fn a_request_is_approved_once() {
     let (p, _) = store();
     let (secret, code) = ask(&p, "studio laptop", None, false, T0);
     assert!(p.approve("acct_owner", &code, T0).is_ok());
-    // A second approval finds no pending request and changes nothing.
+    // A second approval finds no pending request, changes nothing, and says it was approved (#5914).
     assert_eq!(
         p.approve("acct_owner", &code, T0),
-        Err(("unknown-code", None))
+        Err(("already-approved", None))
     );
     assert!(matches!(p.poll(&secret, T0 + INTERVAL), Poll::Token { .. }));
     assert_eq!(
         p.poll(&secret, T0 + 2 * INTERVAL),
         Poll::Refused("delivered".into(), None)
     );
+}
+
+/// #5914: an answered code is a tombstone for a day: reopened, it shows how it was answered; it is never approved again;
+/// a code never issued, or one answered over a day ago, is `unknown-code`. Reopening a tombstone is no wrong guess.
+#[test]
+fn t5914_an_answered_code_shows_its_answer_for_a_day_and_is_never_approved_again() {
+    let (p, _) = store();
+    // Approve, collect, reopen: already approved, and connected.
+    let (secret, code) = ask(&p, "studio laptop", None, false, T0);
+    let grant = p.approve("acct_owner", &code, T0 + 5).expect("approved");
+    assert!(matches!(p.poll(&secret, T0 + 6), Poll::Token { .. }));
+    let Ok(Shown::Answered(a)) = p.shown("acct_owner", &code, T0 + 60) else {
+        panic!("a tombstone")
+    };
+    assert_eq!(
+        (
+            a.state,
+            a.already(),
+            a.device.as_str(),
+            a.label.as_str(),
+            a.scope.as_str(),
+            a.connected,
+            a.at
+        ),
+        (
+            "approved",
+            "already-approved",
+            "studio laptop",
+            "test agent",
+            "soul",
+            true,
+            T0 + 5
+        )
+    );
+    // Never approved twice, by the owner or by another account holding the code; the one Soul stays the one.
+    for who in ["acct_owner", "acct_other"] {
+        assert_eq!(
+            p.approve(who, &code, T0 + 70),
+            Err(("already-approved", None)),
+            "{who}"
+        );
+    }
+    assert_eq!(p.souls("acct_owner").expect("souls").len(), 1);
+    assert_eq!(p.souls("acct_other").expect("souls").len(), 0);
+    assert!(
+        p.souls("acct_owner")
+            .expect("souls")
+            .iter()
+            .any(|(g, _)| *g == grant)
+    );
+    // Decline, reopen: already declined, and never approved after.
+    let (_, declined) = ask(&p, "desk", None, false, T0);
+    assert_eq!(
+        p.decline("acct_owner", &declined, T0 + 10),
+        Ok(Declined::Done)
+    );
+    let Ok(Shown::Answered(d)) = p.shown("acct_owner", &declined, T0 + 60) else {
+        panic!("a tombstone")
+    };
+    assert_eq!(
+        (d.state, d.already(), d.connected),
+        ("declined", "already-declined", false)
+    );
+    assert_eq!(
+        p.approve("acct_owner", &declined, T0 + 70),
+        Err(("already-declined", None))
+    );
+    // Refused for another reason: said by name.
+    let (_, unknown) = ask(
+        &p,
+        "desk",
+        Some(&format!("soul-{}-0", "ab".repeat(16))),
+        false,
+        T0,
+    );
+    assert_eq!(
+        p.approve("acct_owner", &unknown, T0 + 20),
+        Err(("unknown-soul", None))
+    );
+    let Ok(Shown::Answered(u)) = p.shown("acct_owner", &unknown, T0 + 60) else {
+        panic!("a tombstone")
+    };
+    assert_eq!(
+        (u.state, u.refusal.as_deref(), u.already()),
+        ("refused", Some("unknown-soul"), "already-refused")
+    );
+    // Reopening a tombstone is no wrong guess: more reopenings than the guess limit all show it.
+    for k in 0..=GUESSES_MOST as u64 {
+        assert!(matches!(
+            p.shown("acct_reopener", &code, T0 + 100 + k),
+            Ok(Shown::Answered(_))
+        ));
+    }
+    // A code never issued: unknown-code.
+    let never = if code == "BCDF-GHJK" {
+        "BCDF-GHJL"
+    } else {
+        "BCDF-GHJK"
+    };
+    assert_eq!(
+        p.shown("acct_stranger", never, T0 + 60),
+        Err("unknown-code")
+    );
+    // A day after its answer the tombstone is gone: unknown-code, and still never approved.
+    assert_eq!(
+        p.shown("acct_late", &code, T0 + 5 + TOMBSTONE),
+        Err("unknown-code")
+    );
+    assert_eq!(
+        p.approve("acct_late", &code, T0 + 5 + TOMBSTONE),
+        Err(("unknown-code", None))
+    );
+    assert_eq!(p.souls("acct_late").expect("souls").len(), 0);
 }
 
 /// G7b (#3477): the world's creator account pairs its creator grant with nothing registered beforehand: the approval
@@ -2631,7 +2744,11 @@ fn first_day_a_declined_request_ends_its_agents_wait_and_leaves_the_page() {
             json!({"test_person": "Ada", "code": code, "confirm": true}),
         )
     };
-    assert_eq!(approve(&code).0, 404);
+    // #5914: it says so for a day, not unknown-code
+    assert_eq!(
+        approve(&code),
+        (409, json!({"refused": "already-declined", "device": null}))
+    );
     // Approved first: a decline leaves it as it is, and the token is handed over.
     let (secret, code) = request(2);
     assert_eq!(approve(&code).0, 200);
