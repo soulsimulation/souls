@@ -905,8 +905,23 @@ fn carried_pose_fixture(rides: Option<Value>) -> (replica::tree::Tree, Id, Id) {
     let ground = imported.nodes["ground"];
     let id = |n| Id::new(Scope([0x4f; 16]), n).unwrap();
     let (crew, load) = (id(1), id(2));
-    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
     let full = |s: &str| Name::new(&format!("test:{s}@1220{}", "4f".repeat(32))).unwrap();
+    imported.rules.kinds.insert(
+        full("crew").as_str().into(),
+        replica::world_model::Kind {
+            owner: "activity".into(),
+            slots: BTreeMap::from([(sim::activity::carry::SLOT, ["thing".into()].into())]),
+            ..Default::default()
+        },
+    );
+    imported.rules.kinds.insert(
+        full("load").as_str().into(),
+        replica::world_model::Kind {
+            owner: "thing".into(),
+            ..Default::default()
+        },
+    );
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
     let changes = vec![
         Change::Create {
             node: crew,
