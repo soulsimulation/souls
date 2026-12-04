@@ -837,14 +837,14 @@ fn e16_a_slot_of_several_bodies_has_a_place_for_each_inside_its_thing() {
     use replica::pose::Vec3;
     let tent = Vec3::new(0, 100_000, -300_000);
     assert_eq!(
-        more_places(tent, 2, Some([1_981_000, 2_500_000])),
+        more_places(tent, 2, Some([1_981_000, 2_500_000]), None),
         vec![Vec3::new(-560_000, 0, 0)]
     );
-    assert!(more_places(tent, 2, Some([800_000, 800_000])).is_empty());
-    assert!(more_places(tent, 2, None).is_empty());
+    assert!(more_places(tent, 2, Some([800_000, 800_000]), None).is_empty());
+    assert!(more_places(tent, 2, None, None).is_empty());
     // A petanque circle (`most: 6`) on a 3 m wide piste: five more, all inside it, each 560 mm or more from the rest.
     let circle = Vec3::new(0, 0, -5_400_000);
-    let more = more_places(circle, 6, Some([3_000_000, 12_000_000]));
+    let more = more_places(circle, 6, Some([3_000_000, 12_000_000]), None);
     assert_eq!(more.len(), 5);
     // From an entry: a body-sized thing's footprint is its slot's space; a thing taller than a body (a big wheel's
     // gondola) has none of its own unless the slot declares one (`fits_mm`), so it holds one body.
@@ -885,6 +885,55 @@ fn e16_a_slot_of_several_bodies_has_a_place_for_each_inside_its_thing() {
             assert!(d2 >= 559_000i128.pow(2), "{p:?} and {q:?} apart");
         }
     }
+}
+
+/// #5883: a slot of more than 37 bodies looks out past three rings, and its `apart_mm` spaces its places. The dance
+/// floor's one dancer slot (`most: 120`, 900 mm apart in a 10 m square) has a place for each of 120 dancers, every one
+/// inside its space and at least 900 mm from every other; the deck's slot holds one.
+#[test]
+fn i5883_the_dance_floor_has_a_place_for_each_of_120_dancers() {
+    use replica::pose::Vec3;
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let e = replica::rules::json::parse(
+        &std::fs::read_to_string(format!("{root}/content/kinds/together/dance_floor.json"))
+            .expect("the dance floor's entry"),
+    )
+    .unwrap();
+    let id = replica::ids::Id::new(replica::ids::Scope([1; 16]), 1).unwrap();
+    let slots = import_eden::body_slots_of(
+        id,
+        "eden:dance_floor",
+        &Default::default(),
+        &[("eden:dance_floor".into(), e)],
+    );
+    let [deck, floor] = &slots[..] else {
+        panic!("two body slots: {}", slots.len())
+    };
+    assert!(deck.more.is_empty(), "the deck holds one");
+    assert_eq!(floor.more.len(), 119, "the floor's point and 119 more");
+    let all: Vec<Vec3> = std::iter::once(Vec3::ZERO)
+        .chain(floor.more.iter().copied())
+        .collect();
+    for (i, p) in all.iter().enumerate() {
+        assert!(
+            p.x.abs() + 280_000 <= 5_000_000 && p.z.abs() + 280_000 <= 5_000_000,
+            "{p:?} inside"
+        );
+        for q in &all[i + 1..] {
+            let d2 = i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2);
+            assert!(d2 >= 899_000i128.pow(2), "{p:?} and {q:?} apart");
+        }
+    }
+    // Small slots keep their places: a tent's second sleeper 560 mm off, as before.
+    assert_eq!(
+        import_eden::more_places(
+            Vec3::new(0, 100_000, -300_000),
+            2,
+            Some([1_981_000, 2_500_000]),
+            None
+        ),
+        vec![Vec3::new(-560_000, 0, 0)]
+    );
 }
 
 /// A dome at (0, -2.258, 0) m whose one floor holds its garden room (as verdelis-eden's does), with two decor things
@@ -1003,4 +1052,31 @@ fn a_souls_body_in_the_facts_is_no_thing() {
     assert_ne!(held, with);
     let e = load(&held).err().expect("a thing on a body is refused");
     assert!(e.contains("e_door") && e.contains("Soul's body"), "{e}");
+}
+
+/// #5886: a body is born only at its Soul's join, linked to it. Any other body the facts would place (a kind the page
+/// draws as a body, or a kind whose entry is a body family) has no Soul, so it is refused by its origin id.
+#[test]
+fn a_body_with_no_soul_is_refused() {
+    let drawn = SMALL.replacen(r#""name": "core:chair""#, r#""name": "eden:humanoid""#, 1);
+    assert_ne!(drawn, SMALL);
+    let e = load(&drawn)
+        .err()
+        .expect("a thing the page draws as a body is refused");
+    assert!(
+        e.starts_with("body-without-soul: 1 ") && e.contains("e_chair"),
+        "{e}"
+    );
+
+    // The facts' `core:chair` is the world's `eden:chair` (`kind_name`).
+    let family = r#"{"format": "souls-entry/1", "kind": "eden:chair", "owner": "family"}"#;
+    let e = import_eden::load_with(SMALL, &[("chair.json".into(), family.into())])
+        .err()
+        .expect("a thing of a body family is refused");
+    assert!(
+        e.contains("body-without-soul") && e.contains("e_chair"),
+        "{e}"
+    );
+    // The same facts with no such entry load as before.
+    assert!(load(SMALL).is_ok());
 }

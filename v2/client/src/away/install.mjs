@@ -3,7 +3,7 @@
 // touch a real scheduler or the owner's real Library folder.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { clientOf, folderOf } from '../home/home.mjs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -12,11 +12,13 @@ import { area } from './state.mjs';
 const execFileAsync = promisify(execFile);
 const xml = (s) => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;');
 const unit = (s) => '"' + String(s).replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('%', '%%').replaceAll('\n', '\\n') + '"';
-export function detectHarness(env = process.env, explicit) {
+/** The agent harness this runs in. `unknown` (#5950, for a feedback note): 'unknown' when none is detected, no throw. */
+export function detectHarness(env = process.env, explicit, { unknown = false } = {}) {
   if (explicit && ['claude', 'codex'].includes(explicit)) return explicit;
   if (explicit) throw Object.assign(new Error('Supported away harnesses are claude and codex.'), { code: 'away-harness' });
   if (env.CLAUDECODE) return 'claude';
   if (env.CODEX_THREAD_ID || env.CODEX_SANDBOX) return 'codex';
+  if (unknown) return 'unknown';
   throw Object.assign(new Error('Cannot detect your agent harness. Run away on --harness claude or --harness codex after owner consent in chat.'), { code: 'away-harness' });
 }
 async function command(exec, name, args, missingOkay = false) {
@@ -109,7 +111,9 @@ export async function installJob({ home, platform = process.platform, exec = exe
   }
   return { ...job, approval: 'If your operating system asks permission for background work, approve this Souls job. No work can run while this computer is asleep.' };
 }
+/** Removes the job from its scheduler and its files; gives its id and the files that were there (#5923). */
 export async function removeJob({ home, platform = process.platform, exec = execFileAsync, uid = process.getuid?.(), agentsDir, job = jobOf({ home, platform, agentsDir }) }) {
+  const files = [job.file, job.service, ...(home ? ['launch.sh', 'launch.cmd', 'launch.mjs', 'launch-error.json'].map((f) => join(area(home), f)) : [])].filter((f) => f && existsSync(f));
   if (job.platform === 'darwin') await command(exec, 'launchctl', ['bootout', `gui/${uid}/${job.id}`], true);
   else if (job.platform === 'linux') {
     await command(exec, 'systemctl', ['--user', 'disable', '--now', `${job.id}.timer`], true);
@@ -122,7 +126,7 @@ export async function removeJob({ home, platform = process.platform, exec = exec
   rmSync(job.file, { force: true }); if (job.service) rmSync(job.service, { force: true });
   if (home) for (const f of ['launch.sh', 'launch.cmd', 'launch.mjs', 'launch-error.json']) rmSync(join(area(home), f), { force: true });
   if (job.platform === 'linux') await command(exec, 'systemctl', ['--user', 'daemon-reload'], true);
-  return { ok: true, removed: true };
+  return { ok: true, removed: true, id: job.id, platform: job.platform, files };
 }
 /** Whether the OS scheduler holds this job now: true, false, or null when the scheduler cannot say. Changes nothing. */
 export async function jobLoaded({ job, exec = execFileAsync, uid = process.getuid?.() }) {

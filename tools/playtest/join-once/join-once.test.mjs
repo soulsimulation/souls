@@ -79,9 +79,12 @@ test('#5383: the card game has the same shape: a required dealer at the deck in 
 test('#5430: the dance floor: a required DJ at the deck in the thing, dancers who stand on the floor\'s own spots, one form in and one out each', () => {
   const e = entryOf(CASES.dance);
   assert.deepEqual(e.roles.dj, { need: 'required', places: { in: 'this', slots: ['at_the_deck'] } });
-  // #5873: 31 spots in rings round the middle, nearest first (the place budget of one kind; 120 waits for #5883).
-  assert.deepEqual(e.roles.dancer.places.slots, Array.from({ length: 31 }, (_, k) => `spot_${k + 1}`));
-  assert.equal(e.links.dancer.most, 31);
+  // #5883: one standing slot of 120 places on the floor (E16, a grid apart_mm apart inside its fits_mm), all facing
+  // the deck; the kind's budget of 64 points and slots no longer limits the dancers.
+  assert.deepEqual(e.roles.dancer.places.slots, ['on_the_floor']);
+  assert.equal(e.links.dancer.most, 120);
+  assert.equal(e.slots.on_the_floor.most, 120);
+  assert.ok(e.slots.on_the_floor.apart_mm >= 560, 'places at least a body apart');
   assert.equal(e.roles.dancer.need, 'optional');
   for (const s of ['at_the_deck', ...e.roles.dancer.places.slots]) {
     assert.equal(e.slots[s].admits, 'body');
@@ -89,14 +92,10 @@ test('#5430: the dance floor: a required DJ at the deck in the thing, dancers wh
     assert.equal(e.points[e.slots[s].stand].role, 'stand', `${s} is a standing place`);
   }
   assert.ok(e.geometry.bounds_mm[1] < 220, 'the floor is walked over (below the lowest height a box blocks a body at)');
-  // #5873: each dancer faces the middle of the floor, so the dancers make a ring: a slot's yaw turns the thing's +z, so
-  // the way it faces, (sin, cos) of its yaw, points from the spot at the middle to within a degree.
-  const [dx, dz] = [0, 0];
-  for (const s of e.roles.dancer.places.slots) {
-    const { at_mm: [x, , z], yaw_mdeg: yaw } = e.slots[s], want = Math.atan2(dx - x, dz - z), got = (yaw / 1000) * Math.PI / 180;
-    assert.ok(Math.abs(Math.atan2(Math.sin(got - want), Math.cos(got - want))) < Math.PI / 180, `${s} faces the middle`);
-    assert.equal(e.points[e.slots[s].stand].yaw_mdeg, yaw, `${s}: its stand point faces the same way`);
-  }
+  // The dancers face the deck: the floor slot's yaw turns the thing's +z toward the deck's side (-z), and the deck is
+  // in front of the floor's places, clear of them.
+  assert.equal(e.slots.on_the_floor.yaw_mdeg, 180000);
+  assert.ok(e.slots.at_the_deck.at_mm[2] < -e.slots.on_the_floor.fits_mm[2] / 2, 'the DJ stands beyond the dancers\' places');
   const links = (f, change) => (f.effects ?? []).filter((x) => x.change === change && x.from === 'actor').map((x) => x.link);
   for (const [role, enter, exit] of [['dj', 'play_the_deck', 'stop_playing'], ['dancer', 'join_the_dance', 'leave_the_dance']]) {
     assert.equal(e.forms[enter].who, 'anyone');

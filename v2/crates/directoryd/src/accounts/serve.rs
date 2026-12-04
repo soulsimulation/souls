@@ -91,9 +91,25 @@ pub fn run(listener: TcpListener, app: Arc<App>) {
         eprintln!("directoryd: refusing to serve: world-authority-unavailable");
         return;
     }
+    let weak = Arc::downgrade(&app);
+    std::thread::spawn(move || sweeper(weak));
     for stream in listener.incoming().flatten() {
         let app = app.clone();
         std::thread::spawn(move || handle(stream, &app));
+    }
+}
+
+/// How often the feedback sweep is tried; it runs at most once a day (`Store::sweep_expired`, #5949).
+const SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Notes and reports expire with no feedback traffic: the sweep is tried each hour until the app is gone.
+fn sweeper(app: std::sync::Weak<App>) {
+    loop {
+        std::thread::sleep(SWEEP_EVERY);
+        let Some(app) = app.upgrade() else { return };
+        if let Err(e) = app.store.sweep_expired(now()) {
+            eprintln!("directoryd: degraded: feedback sweep: {e}; retried hourly");
+        }
     }
 }
 
@@ -159,7 +175,16 @@ pub struct Request {
     pub body: Vec<u8>,
 }
 
-fn read(stream: &TcpStream) -> Option<(Request, bool, Option<std::net::IpAddr>)> {
+/// The request on `stream`, or why there is none: `body-too-big` for a body over its path's cap, else `request`.
+fn read(stream: &TcpStream) -> Result<(Request, bool, Option<std::net::IpAddr>), &'static str> {
+    let mut too_big = false;
+    read_request(stream, &mut too_big).ok_or(if too_big { "body-too-big" } else { "request" })
+}
+
+fn read_request(
+    stream: &TcpStream,
+    too_big: &mut bool,
+) -> Option<(Request, bool, Option<std::net::IpAddr>)> {
     let mut r = BufReader::new(stream.try_clone().ok()?);
     let mut line = String::new();
     r.read_line(&mut line).ok()?;
@@ -169,11 +194,19 @@ fn read(stream: &TcpStream) -> Option<(Request, bool, Option<std::net::IpAddr>)>
     let (mut bearer, mut soul, mut creator, mut length) = (None, None, None, 0usize);
     let mut indirect = false;
     let (mut forwarded, mut forwarded_count) = (None, 0u8);
-    // A picture rides in a Soul's picture and in a world's settings (its list picture, G10).
-    let most = if path == "/v1/account/souls/picture" || path == "/v1/worlds/settings" {
+    // A picture rides in a Soul's picture, set by its owner or by its agent (#3707), and in a world's settings (its
+    // list picture, G10).
+    let most = if path == "/v1/account/souls/picture"
+        || path == "/v1/pair/profile"
+        || path == "/v1/worlds/settings"
+    {
         PICTURE_BODY_MOST
     } else if path == "/v1/mailbox/pray" || path == "/v1/mailbox/answer" {
         PRAYER_BODY_MOST
+    } else if path == "/v1/agent/reports" {
+        super::feedback::REPORT_BODY_MOST
+    } else if path == "/v1/agent/feedback" {
+        super::feedback::FEEDBACK_BODY_MOST
     } else {
         BODY_MOST
     };
@@ -213,7 +246,11 @@ fn read(stream: &TcpStream) -> Option<(Request, bool, Option<std::net::IpAddr>)>
                     | "origin"
             );
         if name.eq_ignore_ascii_case("content-length") {
-            length = value.parse().ok().filter(|n| *n <= most)?;
+            length = value.parse().ok()?;
+            if length > most {
+                *too_big = true;
+                return None;
+            }
         } else if name.eq_ignore_ascii_case("authorization") {
             bearer = value.strip_prefix("Bearer ").map(str::to_string);
         } else if name.eq_ignore_ascii_case("souls-soul") {
@@ -276,15 +313,25 @@ impl AccountRates {
 
 fn handle(mut stream: TcpStream, app: &App) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-    let Some((req, indirect, forwarded)) = read(&stream) else {
-        let _ = respond(
-            &mut stream,
-            400,
-            &json!({"refused": "request"}),
-            "no-store",
-            app.origin.as_deref(),
-        );
-        return;
+    let (req, indirect, forwarded) = match read(&stream) {
+        Ok(r) => r,
+        Err(refused) => {
+            let status = if refused == "body-too-big" { 413 } else { 400 };
+            let _ = respond(
+                &mut stream,
+                status,
+                &json!({ "refused": refused }),
+                "no-store",
+                app.origin.as_deref(),
+            );
+            if refused == "body-too-big" {
+                // Read what the sender still sends, so the close does not reset the answer away before it is read.
+                let _ = stream.shutdown(std::net::Shutdown::Write);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let _ = std::io::copy(&mut (&stream).take(1 << 20), &mut std::io::sink());
+            }
+            return;
+        }
     };
     let direct = !indirect && stream.peer_addr().is_ok_and(|peer| peer.ip().is_loopback());
     if req.method == "POST" {
@@ -307,29 +354,36 @@ fn handle(mut stream: TcpStream, app: &App) {
             return;
         }
     }
-    let (status, kind, body, note) =
-        crate::pairing::operator::route(app, &req.method, &req.path, &req.body, direct)
-            .or_else(|| {
-                crate::pairing::route::route(
-                    app,
-                    &req.method,
-                    &req.path,
-                    req.bearer.as_deref(),
-                    &req.body,
-                    stream
-                        .peer_addr()
-                        .ok()
-                        .map(|peer| rate_identity(peer.ip(), forwarded)),
-                )
-            })
-            .unwrap_or_else(|| {
-                let (status, body, note) = route(&req, app);
-                // A text answer (the mailbox's open lines) is written as it is.
-                match body {
-                    Value::String(s) => (status, "text/plain; charset=utf-8", s, note),
-                    v => (status, "application/json", text(&v), note),
-                }
-            });
+    let (status, kind, body, note) = super::feedback::route(
+        app,
+        &req.method,
+        &req.path,
+        req.bearer.as_deref(),
+        &req.body,
+        direct,
+    )
+    .or_else(|| crate::pairing::operator::route(app, &req.method, &req.path, &req.body, direct))
+    .or_else(|| {
+        crate::pairing::route::route(
+            app,
+            &req.method,
+            &req.path,
+            req.bearer.as_deref(),
+            &req.body,
+            stream
+                .peer_addr()
+                .ok()
+                .map(|peer| rate_identity(peer.ip(), forwarded)),
+        )
+    })
+    .unwrap_or_else(|| {
+        let (status, body, note) = route(&req, app);
+        // A text answer (the mailbox's open lines) is written as it is.
+        match body {
+            Value::String(s) => (status, "text/plain; charset=utf-8", s, note),
+            v => (status, "application/json", text(&v), note),
+        }
+    });
     // The public world list may be cached a short while (W3, #2799); a signed-in one and everything else is no-store.
     let list =
         req.method == "GET" && req.path == "/v1/worlds" && status == 200 && req.bearer.is_none();
@@ -798,6 +852,7 @@ fn respond_as(
         401 => "Unauthorized",
         403 => "Forbidden",
         409 => "Conflict",
+        413 => "Content Too Large",
         429 => "Too Many Requests",
         404 => "Not Found",
         _ => "Error",
@@ -813,6 +868,85 @@ fn respond_as(
 #[cfg(test)]
 mod operator_transport_tests {
     use super::*;
+
+    /// #5949 A5 and the caps: the developers' queue answers a direct request and refuses one through the proxy; a
+    /// report and a note read past the 4,096-byte default.
+    #[test]
+    fn a5_5949_actual_http_queue_is_direct_only_and_bodies_have_their_caps() {
+        let pairing = crate::pairing::Pairing::open(
+            std::path::Path::new(":memory:"),
+            None,
+            "https://example.invalid",
+        )
+        .unwrap();
+        let app = App {
+            store: Store::open(std::path::Path::new(":memory:")).unwrap(),
+            verifier: None,
+            test_sign_in: false,
+            view_key: None,
+            origin: None,
+            mailbox_key: None,
+            pairing: Some(pairing),
+            log: Mutex::new(Box::new(std::io::sink())),
+            worlds: None,
+        };
+        let padded = |most: usize| json!({"token": "x", "pad": "p".repeat(most)}).to_string();
+        for (path, header, body, expected, contains) in [
+            (
+                "/v1/dev/queue/list",
+                "",
+                "{}".to_string(),
+                200,
+                "\"queue\":[]",
+            ),
+            (
+                "/v1/dev/queue/list",
+                "X-Forwarded-For: 192.0.2.9\r\n",
+                "{}".to_string(),
+                403,
+                "operator.direct-only",
+            ),
+            (
+                "/v1/dev/queue/close",
+                "Via: 1.1 proxy\r\n",
+                "{}".to_string(),
+                403,
+                "operator.direct-only",
+            ),
+            (
+                "/v1/agent/reports",
+                "",
+                padded(90_000),
+                401,
+                "unknown-token",
+            ),
+            (
+                "/v1/agent/feedback",
+                "",
+                padded(8_000),
+                401,
+                "unknown-token",
+            ),
+        ] {
+            let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (server, _) = listener.accept().unwrap();
+            write!(
+                client,
+                "POST {path} HTTP/1.1\r\nContent-Length: {}\r\n{header}\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            handle(server, &app);
+            let mut answer = String::new();
+            client.read_to_string(&mut answer).unwrap();
+            assert!(
+                answer.starts_with(&format!("HTTP/1.1 {expected}")),
+                "{path}: {answer}"
+            );
+            assert!(answer.contains(contains), "{path}: {answer}");
+        }
+    }
 
     #[test]
     fn o24_actual_http_refuses_indirect_operator_and_public_status_hides_ordinary_existence() {
@@ -910,6 +1044,61 @@ mod operator_transport_tests {
             assert_eq!(req.body, b"{}");
             assert_eq!(indirect, !header.is_empty());
         }
+    }
+}
+
+#[cfg(test)]
+mod body_cap_tests {
+    use super::*;
+
+    fn sent(path: &str, length: usize, body: Vec<u8>) -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        write!(
+            client,
+            "POST {path} HTTP/1.1\r\nContent-Length: {length}\r\n\r\n"
+        )
+        .unwrap();
+        let mut writer = client.try_clone().unwrap();
+        std::thread::spawn(move || {
+            let _ = writer.write_all(&body);
+        });
+        (client, server)
+    }
+
+    #[test]
+    fn n5917_an_agents_profile_photo_rides_under_the_picture_cap() {
+        let photo = vec![b'a'; 200_000];
+        let (_client, server) = sent("/v1/pair/profile", photo.len(), photo.clone());
+        let (req, _, _) = read(&server).unwrap();
+        assert_eq!(req.body, photo);
+    }
+
+    #[test]
+    fn n5917_a_body_over_its_paths_cap_is_refused_by_name() {
+        let (_client, server) = sent("/v1/pair/profile", PICTURE_BODY_MOST + 1, Vec::new());
+        assert_eq!(read(&server).err(), Some("body-too-big"));
+        let (_client, server) = sent("/v1/pair/retire", BODY_MOST + 1, Vec::new());
+        assert_eq!(read(&server).err(), Some("body-too-big"));
+        let (mut client, server) =
+            sent("/v1/pair/profile", PICTURE_BODY_MOST + 1, vec![b'a'; 1000]);
+        let app = App {
+            store: Store::open(std::path::Path::new(":memory:")).unwrap(),
+            verifier: None,
+            test_sign_in: false,
+            view_key: None,
+            origin: None,
+            mailbox_key: None,
+            pairing: None,
+            log: Mutex::new(Box::new(std::io::sink())),
+            worlds: None,
+        };
+        handle(server, &app);
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 413"), "{answer}");
+        assert!(answer.contains(r#"{"refused":"body-too-big"}"#), "{answer}");
     }
 }
 

@@ -114,6 +114,13 @@ process table, so no list is kept outside a home): Soul, home, pid, client versi
 `reap` stops the daemons nothing needs: their home, Soul folder or token gone, their Soul retired (stopped as `quit`
 stops it), or their client older than their home's; and an Away turn's process group whose dispatcher has gone. `doctor`
 reports the same and stops nothing. After an `upgrade`, Away's next dispatch restarts any daemon still on the older client.
+Away runs `claude`, `codex` or, with `away on --harness custom "<program> <args>"`, any program (#5890). The template's
+placeholders are `{prompt}` (the turn's prompt, one argument), `{cli}` (the one command it may run, `node "<client>"`) and
+`{mcp}` (an MCP config naming the client's local stdio server); it needs `{prompt}` and one of the other two, its
+program is an absolute path or found on `PATH`, and a shell or `env` as the program is refused. A custom turn has the
+same cleaned environment, turn ids, time limit and budget as the others. `node eden.mjs mcp` is that local MCP server:
+the hosted tools plus `eden_pending`, `eden_away`, `eden_presence`, `eden_schedule` and `eden_wake`, each running the
+thin command of the same name, so a tool and its command send the daemon the same request.
 
 A god is a second principal. `eden-god.mjs` joins a home that already exists: `register` makes the world's seat, and once it
 holds a token the home's guide (`CLAUDE.md`, `AGENTS.md`) lists it beside the Souls, so the next chat finds it; only the

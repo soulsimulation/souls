@@ -15,6 +15,7 @@
 // After joining, a member who does not lead (only the first member, its opener, leads) holds `wait` until it is done;
 // the opener's every answer and event says its one next command.
 
+import { roomOnFloor } from '../brief/brief.mjs';
 import { crewNeeds, isCrew, loadOf, slotPoint } from '../carry/carry.mjs';
 import { assemblyLines } from './assembly.mjs';
 import { activityWord, nameIn } from './members.mjs';
@@ -249,16 +250,40 @@ export function rolesOf(entry) {
 /** The bodies that hold `role` of a thing: its links of that name in the copy (`../brief/copy.mjs` `linked`). */
 const holdersOf = (row, role) => Object.entries(row?.linked ?? {}).filter(([k]) => local(k) === role).flatMap(([, v]) => v);
 
+/**
+ * The space a node is in (#5883): the room that holds it (its own room, or on a floor the room whose outline holds it,
+ * as `whereOf` finds a body's), else the place on the open ground that holds it (a beach, a square), else the floor
+ * it stands on; null outdoors (on the open ground, in no place). `rooms`: a map a caller keeps across many asks, each
+ * floor's rooms, read once.
+ */
+export function spaceOf(rows, id, rooms = new Map()) {
+  let n = rows.get(id);
+  for (let k = 0; n?.parent && k < 16; k++) {
+    const p = rows.get(n.parent), kind = plainKind(p?.kind);
+    if (!p || /:ground$/.test(kind)) return null;
+    if (/:(room|place)$/.test(kind)) return p.id;
+    if (/:floor$/.test(kind)) {
+      if (!rooms.has(p.id)) rooms.set(p.id, [...rows.values()].filter((r) => r.parent === p.id && /:room$/.test(plainKind(r.kind))));
+      return roomOnFloor(rows, p, n, rooms.get(p.id))?.id ?? p.id;
+    }
+    n = p;
+  }
+  return null;
+}
+
 /** The free places a listener-like role may sit in: each free slot (no node in it) of the posture its role's places
- *  name, on a thing within their `within_mm` of `thing`, nearest `from` first: [{node, slot (name), m}]. */
+ *  name, on a thing in the same space as `thing` (#5883: its room or place, at any distance), nearest `from` first;
+ *  outdoors only, on a thing outdoors too within their `within_mm` of it (default 12 m): [{node, slot (name), m}]. */
 function freeSeats(rows, thing, role, { entryOf, at, from, slotOf = (k) => rows.get(k)?.slot ?? null }) {
   const places = entryOf(thing)?.roles?.[role]?.places ?? {}, centre = at(thing.id)?.pos;
   if (!centre) return [];
   const within = (Number.isFinite(places.within_mm) ? places.within_mm : 12_000) * 1000, out = [];
+  const rooms = new Map(), space = spaceOf(rows, thing.id, rooms);
   const taken = new Set([...rows.values()].filter((r) => r.parent && slotOf(r.id) != null).map((r) => `${r.parent}/${slotOf(r.id)}`));
   for (const r of rows.values()) {
     const here = at(r.id), p = here?.pos, names = Object.entries(entryOf(r)?.slots ?? {});
-    if (!p || !names.length || Math.hypot(p[0] - centre[0], p[2] - centre[2]) > within) continue;
+    if (!p || !names.length || spaceOf(rows, r.id, rooms) !== space) continue;
+    if (space === null && Math.hypot(p[0] - centre[0], p[2] - centre[2]) > within) continue;
     names.forEach(([name, s], k) => {
       if (s?.admits !== 'body' || (places.posture && s.posture !== places.posture) || taken.has(`${r.id}/${k + 1}`)) return;
       const o = from ?? centre, sp = slotPoint(here, entryOf(r), name), q = sp ? [sp.point[0], 0, sp.point[1]] : p;
@@ -268,11 +293,17 @@ function freeSeats(rows, thing, role, { entryOf, at, from, slotOf = (k) => rows.
   return out.sort((a, b) => a.m - b.m || (a.node < b.node ? -1 : a.node > b.node ? 1 : 0));
 }
 
-/** The thing's own free places a role names, in the entry's order: each slot that admits a body, by name, with no
- *  node in it (a node's slot is its 1-based index in the entry's slots). → [name] */
+/** The thing's own free places a role names, in the entry's order: each slot that admits a body, by name, once for
+ *  each body it holds (its `most`, #5883: a dance floor's one slot of 120) less the nodes in it (a node's slot is its
+ *  1-based index in the entry's slots). → [name] */
 function freeOwn(rows, thing, names, { entryOf, slotOf = (k) => rows.get(k)?.slot ?? null }) {
-  const taken = new Set([...rows.values()].filter((x) => x.parent === thing.id).map((x) => slotOf(x.id)));
-  return Object.entries(entryOf(thing)?.slots ?? {}).filter(([name, s], k) => s?.admits === 'body' && names.includes(name) && !taken.has(k + 1)).map(([name]) => name);
+  const held = new Map();
+  for (const x of rows.values()) if (x.parent === thing.id) held.set(slotOf(x.id), (held.get(slotOf(x.id)) ?? 0) + 1);
+  return Object.entries(entryOf(thing)?.slots ?? {}).flatMap(([name, s], k) => {
+    if (s?.admits !== 'body' || !names.includes(name)) return [];
+    const room = (Number.isInteger(s.most) && s.most > 0 ? s.most : 1) - (held.get(k + 1) ?? 0);
+    return room > 0 ? Array(room).fill(name) : [];
+  });
 }
 
 /** Each role of a thing with who holds it and its free places: [{role, most, need, enter, exit, seat, own, slots, held,
