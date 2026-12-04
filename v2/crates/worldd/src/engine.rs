@@ -356,6 +356,7 @@ pub struct Engine {
     line: Timeline,
     /// The loads the world's entries state, by plain kind (0.135 C2, [`Engine::with_loads`]).
     loads: BTreeMap<String, Load>,
+    held_boxes: BTreeSet<String>,
     /// Each load's grips by its entry's point names, by plain kind (#5067, [`grips::grips_of`]).
     grips: BTreeMap<String, Vec<Grip>>,
     /// The parts that are raised about a foot, by plain kind (#5067, `sim::activity::carry::raise::Spec`), and each
@@ -1072,6 +1073,7 @@ impl Engine {
     /// entries are kept, so a touch reaches a seated body at its seat (0.135 E21, [`feet_of`]).
     pub fn with_loads(mut self, entries: &Arc<Json>) -> Engine {
         self.entries = Arc::clone(entries);
+        self.held_boxes = crate::assembly::held_box_kinds(entries);
         for (_, e) in entries.obj().unwrap_or(&[]) {
             if let (Some(kind), Some(spec)) = (
                 e.get("kind").and_then(Json::str),
@@ -1087,6 +1089,49 @@ impl Engine {
             }
         }
         self
+    }
+
+    /// Missing resting geometry from the same admitted entries the physical load reader uses. Creator definitions
+    /// are resolved by their exact full kind first; boot definitions follow the existing adoption policy. Existing
+    /// F_SOLIDS (including explicit empty geometry) always wins. Publish these with their prepared map, before a
+    /// body observes a new resting placement, and before the first body intent at startup.
+    pub fn resting_solids(&self, tree: &Tree, now: Micros) -> R<Vec<Effect>> {
+        let mut effects = Vec::new();
+        for (id, node) in tree.to_state().nodes {
+            if node.fields.contains_key(&sim::ground::scene::F_SOLIDS) {
+                continue;
+            }
+            let exact = replica::kinds::defined::entry_named(tree, node.kind.as_str());
+            let entry = exact.as_ref().or_else(|| {
+                // Restored creator definitions are admitted by their exact stored record, independently of
+                // the boot catalogue. Only the catalogue fallback requires a boot/import rule.
+                self.rules.kinds.get(node.kind.as_str())?;
+                self.entries.obj()?.iter().find_map(|(_, e)| {
+                    (e.get("kind").and_then(Json::str) == Some(plain(node.kind.as_str())))
+                        .then_some(e)
+                })
+            });
+            let Some(entry) = entry else { continue };
+            let Some(solids) = sim::ground::scene::solids_for_entry(entry)
+                .map_err(|detail| refusal("part.geometry", detail))?
+            else {
+                continue;
+            };
+            effects.push(crate::carrier::entry(
+                tree,
+                id,
+                vec![replica::effects::Change::Set {
+                    node: id,
+                    field: sim::ground::scene::F_SOLIDS,
+                    to: solids,
+                    by: None,
+                }],
+                now,
+                Cause::World,
+                Actor::World,
+            )?);
+        }
+        Ok(effects)
     }
 
     /// The earliest due time of the activities and the boats on their loops (O2: when a sleeping world must be up).
@@ -1132,6 +1177,7 @@ impl Engine {
             )
             .expect("a line from zero"),
             loads: BTreeMap::new(),
+            held_boxes: BTreeSet::new(),
             grips: BTreeMap::new(),
             set_sides: BTreeMap::new(),
             walk_back: Vec::new(),
@@ -1276,6 +1322,7 @@ impl Engine {
             self.rules.clone(),
             structure(entries),
         );
+        asm.held_boxes = crate::assembly::held_box_kinds(entries);
         asm.symmetric = crate::assembly::symmetric_kinds(entries);
         asm.slot_turns = crate::assembly::slot_turns(entries);
         if asm.any() {
@@ -1397,6 +1444,55 @@ impl Engine {
             }
             self.out.push(e);
             return Ok(());
+        }
+        // #5521: no custom held-box kind may enter an unchecked track. Existing releases stay executable.
+        if let Some(activity) = a.target
+            && matches!(
+                a.verb,
+                Verb::Take
+                    | Verb::Unseat
+                    | Verb::Lift
+                    | Verb::Put
+                    | Verb::Turn
+                    | Verb::Raise
+                    | Verb::Lower
+            )
+            && self
+                .activities
+                .members(activity)
+                .is_some_and(|ms| ms.iter().any(|m| m.body == a.body))
+        {
+            let held = crate::assembly::in_slot(live, activity, sim::activity::carry::SLOT);
+            let part = match a.verb {
+                Verb::Take | Verb::Unseat | Verb::Lift | Verb::Raise | Verb::Lower => a
+                    .params
+                    .get(&1)
+                    .and_then(|v| read_id(v).ok())
+                    .or(held)
+                    .or_else(|| holds_on(live, activity).map(|h| h.load)),
+                _ => held,
+            };
+            if let Some(part) = part.filter(|p| {
+                live.handle(*p)
+                    .and_then(|h| live.node(h))
+                    .is_some_and(|n| self.held_boxes.contains(plain(n.kind().as_str())))
+                    || crate::assembly::stored_held_box(live, *p)
+            }) {
+                let standing = self
+                    .asm
+                    .as_ref()
+                    .is_some_and(|s| s.standing_release(live, activity, part))
+                    .then_some(part);
+                if !(a.verb == Verb::Unseat && standing.is_some()) {
+                    return Err(crate::assembly::held_part_unproven(
+                        live,
+                        activity,
+                        part,
+                        held.is_some(),
+                        standing,
+                    ));
+                }
+            }
         }
         let mut tree = live.frozen();
         self.unmark(&mut tree, a, now);
@@ -4439,6 +4535,11 @@ impl Engine {
             .and_then(|h| tree.node(h))
             .map(|n| plain(n.kind().as_str()).to_owned())
             .ok_or_else(|| refusal("crew.no-load", show(load)))?;
+        if self.held_boxes.contains(&kind) || crate::assembly::stored_held_box(tree, load) {
+            return Err(crate::assembly::held_part_unproven(
+                tree, activity, load, false, None,
+            ));
+        }
         let Some(asm) = self.asm.as_ref().filter(|s| s.is_part(&kind)) else {
             self.lift_check(
                 tree,

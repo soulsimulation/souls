@@ -294,8 +294,71 @@ fn steps_back(asides: &mut [Aside], replay: Micros) -> Vec<Walk> {
     out
 }
 
+/// Kinds that request the held geometry whose movement is not admitted yet (#5521).
+/// Presence closes the gate even for malformed custom data; no library kind is special.
+pub fn held_box_kinds(entries: &replica::rules::json::Value) -> std::collections::BTreeSet<String> {
+    entries
+        .obj()
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|(_, e)| {
+            e.get("geometry")?.get("held_mm")?;
+            Some(e.get("kind")?.str()?.to_owned())
+        })
+        .collect()
+}
+
+/// A stored box closes movement independently of the kind's current entry, including malformed values.
+pub fn stored_held_box(tree: &Tree, part: Id) -> bool {
+    tree.handle(part)
+        .and_then(|h| tree.node(h))
+        .is_some_and(|n| n.fields().contains_key(&replica::kinds::solid::F_HELD_BOX))
+}
+
+/// A refused new held-box track must leave an executable way to release its crew.
+pub fn held_way_unproven(activity: Id, held: bool, standing: Option<Id>) -> Refusal {
+    let next = if held {
+        "carry:set-down"
+    } else {
+        "activity:leave"
+    };
+    let next = match standing {
+        Some(part) => format!("part:unseat {} {}", show(activity), show(part)),
+        None => format!("{next} {}", show(activity)),
+    };
+    refusal(
+        "part.way-unproven",
+        format!("held-box motion is not admitted; next: {next}"),
+    )
+}
+
+/// Stored geometry on an existing standing hold has no proved release yet. Keep that limitation visible;
+/// Leave cannot be advertised when it would remove the part's support.
+pub fn held_part_unproven(
+    tree: &Tree,
+    activity: Id,
+    part: Id,
+    held: bool,
+    standing: Option<Id>,
+) -> Refusal {
+    if stored_held_box(tree, part)
+        && tree
+            .handle(activity)
+            .and_then(|h| tree.node(h))
+            .is_some_and(|n| n.parent() == Some(part))
+    {
+        return refusal(
+            "part.way-unproven",
+            "held-box motion is not admitted; the standing part remains supported, but its stored held geometry has no proved release",
+        );
+    }
+    held_way_unproven(activity, held, standing)
+}
+
 /// The crews' seating in a running world.
 pub struct Assembly {
+    /// Kinds whose held-box tracks stay closed until every reader and sweep is proved.
+    pub held_boxes: std::collections::BTreeSet<String>,
     seating: Seating,
     /// The kinds a slot seats turned either way ([`symmetric_kinds`]).
     pub symmetric: std::collections::BTreeSet<String>,
@@ -1698,6 +1761,7 @@ pub fn waits_at_commit(
 impl Assembly {
     pub fn new(header: Header, rules: Rules, structure: Structure) -> Assembly {
         Assembly {
+            held_boxes: std::collections::BTreeSet::new(),
             symmetric: std::collections::BTreeSet::new(),
             slot_turns: BTreeMap::new(),
             // The ground and audience are each crew's own, set as it acts ([`Assembly::aim`]).
@@ -1718,6 +1782,24 @@ impl Assembly {
             moved: Vec::new(),
             returning: BTreeMap::new(),
         }
+    }
+
+    /// A crew already supporting a level standing part in a bay must retain its existing unseat release.
+    /// This admits no held-box geometry: the unchanged release uses the part's current level representation.
+    pub fn standing_release(&self, tree: &Tree, activity: Id, part: Id) -> bool {
+        let node = |id| tree.handle(id).and_then(|h| tree.node(h));
+        let Some(p) = node(part) else { return false };
+        !stored_held_box(tree, part)
+            && node(activity).is_some_and(|a| a.parent() == Some(part))
+            && self.seating.structure.stands(p.kind().as_str())
+            && p.parent()
+                .and_then(node)
+                .is_some_and(|b| self.is_bay(b.kind().as_str()))
+            && tree
+                .handle(part)
+                .and_then(|h| xform_to(tree, h, tree.root()).ok())
+                .and_then(|x| replica::kinds::solid::tilted(x.rot).ok())
+                == Some(false)
     }
 
     /// Whether `kind` is a part B18 reads.
@@ -1978,6 +2060,20 @@ impl Assembly {
         }
         if !s.is_part(kind_of(tree, part)?.as_str()) {
             return Err(refusal("part.not-a-part", show(part)));
+        }
+        if (stored_held_box(tree, part)
+            || self
+                .held_boxes
+                .contains(replica::world_model::plain(kind_of(tree, part)?.as_str())))
+            && !(unseat && self.standing_release(tree, activity, part))
+        {
+            return Err(held_part_unproven(
+                tree,
+                activity,
+                part,
+                false,
+                self.standing_release(tree, activity, part).then_some(part),
+            ));
         }
         let ph = tree
             .handle(part)
