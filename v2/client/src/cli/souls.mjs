@@ -11,7 +11,7 @@
 //                                             the receipt
 //   souls.mjs listen [--follow]               the owner's messages: those open now, else the next to arrive; with
 //                                             --follow, one line for each as it arrives, until stopped
-//   souls.mjs find <words...> [--limit n]     one search over the copy
+//   souls.mjs find <words...> [--limit n] [--kinds]   one search over the copy (--kinds: kind records too)
 //   souls.mjs pair <world url> --name "<Name>"   asks the world's directory for a Soul: prints a link and a code for
 //                                             the owner, keeps the request and returns (N13); nothing is left running
 //   souls.mjs start [--soul <id>] [--within <s>]   waits here for the owner's answer to that request, up to 90 s
@@ -115,7 +115,10 @@
 //   souls.mjs presence hold                  holds explicit owner-chat presence while its input pipe stays open
 //   souls.mjs help schedule-wake              the scheduler line that serves a message while no chat is open (R20)
 //   souls.mjs help <activity>                 its how-to, from its kind's entry: what it is, places, acts (T6 of #5269)
-//   act ... --for <message id>                the act serves that owner's message; its outcome closes it (R13)
+//   act ... --for <message id>                the act serves that owner's message; its outcome closes it (R13), so ack
+//                                             words first (`closes`); a newer move of the Soul's carries it on and
+//                                             closes it with its own end, or as replaced-by-a-newer-request when that
+//                                             move serves another message (#5920)
 //   souls.mjs shoot <place|soul|thing> [--eyes] [--page <url>] [--out f.png]   a picture drawn here from the public
 //                                             stream (G10, shoot/shoot.mjs); with no browser, words and why
 //   souls.mjs view [--alt-only] [--out f.jpg] [--map]  |  map   this Soul's sight as words and its picture, or a map
@@ -150,7 +153,7 @@
 //   souls.mjs batch '<json list>'             several read commands in one call: [{"look":{}},{"find":"library"},
 //                                             {"inspect":"<id>"}]; a write in it is refused, not sent (#3704)
 //   souls.mjs catalog                         the kinds in the copy, how many of each, and their offers where known
-//   souls.mjs context [<words>] [--cursor n]  the named places and things, with the world's text for them (#3704)
+//   souls.mjs context [<words>] [--cursor n] [--kinds]  the named places and things, with the world's text for them (#3704)
 //   souls.mjs views <name> [<name>...] [--out f.png]   reference pictures: each drawn here as shoot draws it (#3704)
 //   any of them [--soul <id>]                 which Soul, when the home has more than one
 //
@@ -425,6 +428,8 @@ export function requestOf(argv, env = process.env) {
       });
     }
   }
+  // #5926: `--kinds` shows a creator's kind records too, which context and find leave out by default.
+  if ((op === 'context' || op === 'find') && rest.includes('--kinds')) { req.kinds = true; rest.splice(rest.indexOf('--kinds'), 1); }
   if (op === 'context') { req.words = rest.join(' '); if (opts.cursor !== undefined) req.cursor = Number(opts.cursor); }
   if (op === 'find') { req.words = rest.join(' '); if (opts.limit) req.limit = Number(opts.limit); }
   if (op === 'act' || op === 'can') req.acts = rest.map(forSeconds);
@@ -836,7 +841,7 @@ export function help(home, named, topic) {
   if (topic === undefined) return { ok: true, commands: [...new Set([...OPS, ...LOCAL, ...HOME_COMMANDS, 'shoot', 'view', 'views', 'map', 'upgrade'])].sort(), topics: HELP_TOPICS.map((t) => `help ${t}`),
     ways: 'object <part> lists its places (a deck, a flight\'s top) and ways up; object <frame> climb to <place id> climbs its ladder there, and act <place id> walks to any place',
     note: 'Each command is taught in the souls skill (.souls/bin/skill.md).' };
-  if (topic === 'account') return { ok: true, commands: ['login <world URL> [--as alias]', 'login --wait [--as alias]', 'accounts [--use alias]', 'list --account [--as alias]', 'adopt <id or name> [world URL] [--as alias] [--move]', 'pair <world URL> [--as alias]', 'logout [--as alias]', 'profile [name "Name" | description "Text" | photo <file.png|auto>] [--soul <id>]', 'retire <name|id> [--as alias] | retire wait', 'revoke <name|id> [--as alias]'], memory: 'Adoption moves credentials only. Use export/import to move memory; logout leaves Soul tokens and memory unchanged.' };
+  if (topic === 'account') return { ok: true, commands: ['login <world URL> [--as alias]', 'login --wait [--as alias]', 'accounts [--use alias]', 'list --account [--as alias]', 'adopt <id or name> [world URL] [--as alias] [--move]', 'pair <world URL> [--as alias]', 'logout [--as alias]', 'profile [name "Name" | description "Text" | photo <file.png|file.jpg|auto>] [--soul <id>] (a bigger photo is resized here to 256 KiB, 512 px)', 'retire <name|id> [--as alias] | retire wait', 'revoke <name|id> [--as alias]'], memory: 'Adoption moves credentials only. Use export/import to move memory; logout leaves Soul tokens and memory unchanged.' };
   if (topic === 'away') return { ok: true, topic, text: awayText() };
   if (topic === 'carry') return { ok: true, commands: CARRY_HELP, note: CARRY_NOTE };
   if (topic === 'build') return { ok: true, steps: BUILD_HELP, note: BUILD_NOTE };

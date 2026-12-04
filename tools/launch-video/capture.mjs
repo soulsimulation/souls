@@ -104,7 +104,7 @@ export function holdFrames(out, at, fps = 60, preset = 'slow') {
 
 /** Records one take. `onPlay()` is called as the recording starts (a staged scene's beats run from then). → the sidecar */
 /** `remote`: a staged world on a real site (https), as rack-bay/staged.mjs films one; never a live public world. */
-export async function capture({ url, out, seconds = 10, size = '1080x1350', fps = 60, mbps = 30, hour = null, settle = 6, music = false, headed = false, shot = null, follow = null, speed = 1, onPlay = null, until = null, preset = 'slow', remote = false, meta = {}, cameraLog = false, log = () => {} }) {
+export async function capture({ url, out, seconds = 10, size = '1080x1350', fps = 60, mbps = 30, hour = null, settle = 6, music = false, headed = false, shot = null, follow = null, speed = 1, onReady = null, onPlay = null, until = null, preset = 'slow', remote = false, meta = {}, cameraLog = false, log = () => {} }) {
   if (![1, 2, 4, 8].includes(speed) || (speed > 1 && (!shot || shot.live))) throw Error('--speed: 1, 2, 4 or 8, for a range of history');
   if (!url || !(/^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(url) || (remote && /^https:\/\//.test(url)))) throw Error('--url must be a local world URL');
   out = resolve(out);
@@ -164,6 +164,9 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
         for (let i = 0; speed > 1 && i < 4 && (await page.locator('button[title="Playback speed"]').textContent()) !== `×${speed}`; i++) await page.locator('button[title="Playback speed"]').click();
         if (speed > 1) { await page.keyboard.press('Escape'); await page.locator('.time-panel').waitFor({ state: 'detached' }); }
       }
+      // `onReady`: the page shows the world and the take is about to start; it may name the moment to start it (ms)
+      const startAt = await onReady?.();
+      if (startAt) await sleep(Math.max(0, startAt - Date.now()));
       gpu = await page.evaluate(() => { const c = document.createElement('canvas').getContext('webgl2'), x = c?.getExtension('WEBGL_debug_renderer_info'); return x ? c.getParameter(x.UNMASKED_RENDERER_WEBGL) : null; });
       playedAt = Date.now(); onPlay?.();
       // `until`: a promise that ends the take early, once what it films is done (a trial's play), `seconds` at most
@@ -178,18 +181,21 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
         await sleep(profileAt[0] * 1000); await c.send('Profiler.start'); await sleep((profileAt[1] - profileAt[0]) * 1000);
         writeFileSync(`${out}.cpuprofile`, JSON.stringify((await c.send('Profiler.stop')).profile));
       })().catch((e) => log(`cpu profile: ${e.message}`)) : null;
-      try { pacing = await page.evaluate(async ({ seconds, fps, mbps, want }) => {
+      try { pacing = await page.evaluate(async ({ seconds, fps, mbps, want, litEvery }) => {
         const canvas = document.querySelector('canvas[aria-label="Live 3D view of the world"]');
         if (!canvas) throw Error('no world canvas');
         // the recorded picture is a 2D copy of the world's canvas, made after each frame it draws (#5798); a frame the
-        // page drew with nothing lit is not copied, so the copy holds the frame before it (counted: `heldBlack`)
+        // page drew with nothing lit is not copied, so the copy holds the frame before it (counted: `heldBlack`). Only
+        // every `litEvery`-th frame is looked at: the look reads pixels back, which waits for the GPU to finish the
+        // frame, and on Eden 2026 that wait each frame held the page to ~45 fps (the clip's own check still refuses a
+        // black frame between looks)
         const copy = Object.assign(document.createElement('canvas'), { width: canvas.width, height: canvas.height }), copy2d = copy.getContext('2d', { alpha: false });
         const look = Object.assign(document.createElement('canvas'), { width: 16, height: 9 }).getContext('2d', { willReadFrequently: true });
-        let heldBlack = 0; const blackAt = [], dts = [];
+        let heldBlack = 0, nth = 0; const blackAt = [], dts = [];
         // LV_LIT_CHECK=0 skips the test: its read of the frame cost about 5 ms a frame at 1920x1080, which a page busy with a
         // full cast cannot spare; a black frame then reaches the clip, and the clip is refused below (blackFrames)
         const litCheck = !want.noLit;
-        const copyFrame = () => { if (!litCheck) return copy2d.drawImage(canvas, 0, 0); look.drawImage(canvas, 0, 0, 16, 9); const d = look.getImageData(0, 0, 16, 9).data; let lit = 0; for (let i = 0; i < d.length; i += 4) lit = Math.max(lit, d[i], d[i + 1], d[i + 2]); if (lit > 8) copy2d.drawImage(canvas, 0, 0); else { heldBlack++; if (blackAt.length < 40) blackAt.push(dts.length); } };
+        const copyFrame = () => { if (!litCheck || nth++ % litEvery) return copy2d.drawImage(canvas, 0, 0); look.drawImage(canvas, 0, 0, 16, 9); const d = look.getImageData(0, 0, 16, 9).data; let lit = 0; for (let i = 0; i < d.length; i += 4) lit = Math.max(lit, d[i], d[i + 1], d[i + 2]); if (lit > 8) copy2d.drawImage(canvas, 0, 0); else { heldBlack++; if (blackAt.length < 40) blackAt.push(dts.length); } };
         copyFrame();
         // each copied frame is pushed to the recorder (`requestFrame`), not sampled at `fps`: a sampler out of step with the
         // page's frames missed some (about 1 in 25 at 60 fps)
@@ -212,7 +218,7 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
         const slowBySecond = {}; let at = 0; for (const d of dts) { at += d; if (d > 25) slowBySecond[Math.floor(at / 1000)] = (slowBySecond[Math.floor(at / 1000)] ?? 0) + 1; }
         dts.sort((a, b) => a - b); const q = (p) => +dts[Math.min(dts.length - 1, Math.floor(dts.length * p))].toFixed(2);
         return { shotTick: window.__soulsShot?.tick() ?? null, cameraShot: canvas.dataset.cameraShot ?? null, mime, audio: !!sound, canvas: [canvas.width, canvas.height], frames: dts.length, fps: +(dts.length / seconds).toFixed(1), ms: { p50: q(.5), p95: q(.95), p99: q(.99), max: q(1) }, over25ms: dts.filter((d) => d > 25).length, slowBySecond, heldBlack, blackAt };
-      }, { seconds, fps, mbps, want: { mime: process.env.LV_MIME ?? null, noLit: process.env.LV_LIT_CHECK === '0' } }); } finally { unprobe(); }
+      }, { seconds, fps, mbps, want: { mime: process.env.LV_MIME ?? null, noLit: process.env.LV_LIT_CHECK === '0' }, litEvery: 30 }); } finally { unprobe(); }
       endedAt = Date.now();
       await profiled;
       // `cameraLog`: every frame the page drew (its tick, the camera, each Soul's place and head on screen), for reshoot.mjs
