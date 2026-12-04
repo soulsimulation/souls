@@ -79,7 +79,8 @@ function readPtr(bytes: Uint8Array): StreamPointer {
  * A kind's ordinary record may also have key 21, such as a plan's prerequisite slots. */
 const refOf = (v: unknown): string | null => {
   if (!(v instanceof Map) || !v.has(21) || [...v.keys()].some(k => k !== 21 && k !== 22 && k !== 23)) return null;
-  return key(v.get(21));
+  const id = v.get(21);
+  return id ? key(id) : null;
 };
 /** The key of a name's hash (field 4), kept apart from `{21: id}` references. */
 const nameKey = (b: Uint8Array) => `n:${hex(b)}`;

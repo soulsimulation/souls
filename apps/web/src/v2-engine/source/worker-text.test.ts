@@ -29,6 +29,7 @@ test('worker preserves dependency slot 21 while resolving genuine text reference
   const fields = new Map<number, unknown>([[147, dependencies], [30, ref(2)], [31, ref(3)], [200, ref(4)]]);
   fields.set(201, new Map<number, unknown>([[21, id(4)], [23, new TextEncoder().encode('Instructions')]]));
   fields.set(202, new Map<number, unknown>([[21, id(4)], [22, 1]]));
+  fields.set(203, new Map([[21, 0]]));
   if (malformed) fields.set(200, new Map([[21, [10, 11]]]));
   const node = new Map<number, unknown>([[1, id(1)], [2, 'test:assembly@1'], [6, fields]]);
   const empty = encode([]), text = new TextEncoder();
@@ -76,6 +77,7 @@ test('worker preserves dependency slot 21 while resolving genuine text reference
     assert.equal(got.texts?.[200], 'Instructions');
     assert.equal(got.texts?.[201], 'Instructions');
     assert.equal(got.texts?.[202], 'Instructions');
+    assert.equal(got.texts?.[203], undefined, 'a zero-valued ordinary field is not text');
     assert.equal(got.texts?.[147], undefined, 'dependencies are not text');
   } finally {
     g.fetch = before.fetch; g.setInterval = before.interval; (globalThis as {self?: unknown}).self = before.self;
