@@ -106,7 +106,7 @@ impl Fixture {
                 .door()
                 .arrive(encode(&self.request.to_value()).unwrap(), reply)
         );
-        run(world, 10);
+        run(world, world.beat.read().0 + 10);
         loop {
             let frame = rx.recv_timeout(Duration::from_secs(5)).unwrap();
             if !is_progress(&frame) {
@@ -250,7 +250,7 @@ fn pending_checkpoint_and_suffix_terminal_retain_the_exact_answer() {
             ),
         ])))
         .unwrap();
-        let mut records = vec![f.input(f.id), f.accepted()];
+        let mut records = vec![f.input(f.id), f.accepted(), f.part(&[])];
         if ended {
             records.push(f.terminal(&expected));
         }
@@ -274,11 +274,12 @@ fn pending_checkpoint_and_suffix_terminal_retain_the_exact_answer() {
 #[test]
 fn input_only_high_watermark_reserves_current_lineage_without_using_foreign_ids() {
     let mut f = Fixture::new();
+    let foreign = Id::new(Scope([0xbf; 16]), 900).unwrap();
+    let inputs = [f.input(f.id), f.input(foreign)];
     f.request.verb = name("r2:switch_on");
     f.request.expiry = i64::MAX;
-    let foreign = Id::new(Scope([0xbf; 16]), 900).unwrap();
-    let mem = store(&[f.input(f.id), f.input(foreign)]);
-    let world = f.open(mem, f.cfg()).unwrap();
+    let mem = store(&inputs);
+    let world = f.open(mem.clone(), f.cfg()).unwrap();
     let frame = f.retry(&world);
     let Value::Map(m) = decode(&frame).unwrap().value else {
         unreachable!()
@@ -296,6 +297,20 @@ fn input_only_high_watermark_reserves_current_lineage_without_using_foreign_ids(
         Some(&Id::new(LINEAGE, 91).unwrap().to_value())
     );
     world.stop();
+    assert!(
+        recover(&mem.0.lock().unwrap().bytes)
+            .unwrap()
+            .records
+            .into_iter()
+            .filter(|r| !sim::recorder::is_input(r))
+            .map(|r| Part::read(&r).unwrap())
+            .flat_map(|p| match p.rest.get(&ANSWERED) {
+                Some(Value::Array(rows)) => rows.clone(),
+                _ => Vec::new(),
+            })
+            .all(|r| !matches!(r, Value::Map(m) if m.get(&3)==Some(&f.id.to_value()))),
+        "old input-only SetDown has no invented request key, sequence or answer"
+    );
 }
 
 #[test]
@@ -308,13 +323,19 @@ fn malformed_and_conflicting_pending_identity_is_visible() {
     bad_key[1] = Value::Bytes(vec![0]);
     let mut duplicate_key = row.clone();
     duplicate_key[0] = Id::new(LINEAGE, 91).unwrap().to_value();
+    let mut foreign = row.clone();
+    foreign[0] = Id::new(Scope([0xbf; 16]), 90).unwrap().to_value();
+    let mut unreserved = row.clone();
+    unreserved[0] = Id::new(LINEAGE, 91).unwrap().to_value();
     for rows in [
         vec![Value::Uint(1)],
         vec![Value::Array(bad_key)],
+        vec![Value::Array(foreign)],
+        vec![Value::Array(unreserved)],
         vec![f.row.clone(), f.row.clone()],
         vec![f.row.clone(), Value::Array(duplicate_key)],
     ] {
-        let mem = store(&[f.part(&[(PENDING, Value::Array(rows))])]);
+        let mem = store(&[f.input(f.id), f.part(&[(PENDING, Value::Array(rows))])]);
         match f.open(mem, f.cfg()) {
             Err(e) => assert_eq!(e.name, "setdown-answer"),
             Ok(world) => {
@@ -323,4 +344,161 @@ fn malformed_and_conflicting_pending_identity_is_visible() {
             }
         }
     }
+}
+
+#[test]
+fn a_creators_authenticated_actor_key_stays_distinct_from_its_driven_body() {
+    let mut f = Fixture::new();
+    let body = body_of(&f.request).unwrap();
+    f.request.actor = Actor::Creator(Id::new(Scope([0xcc; 16]), 1).unwrap());
+    f.request.body = Some(body);
+    let Value::Map(request) = f.request.to_value() else {
+        unreachable!()
+    };
+    f.key = encode(&request[&1]).unwrap();
+    f.row = Value::Array(vec![
+        f.id.to_value(),
+        Value::Bytes(f.key.clone()),
+        request[&1].clone(),
+        Value::Uint(f.request.sequence),
+    ]);
+    let world = f
+        .open(store(&[f.input(f.id), f.accepted()]), f.cfg())
+        .unwrap();
+    let frame = f.retry(&world);
+    assert_eq!(reason(&frame), "act.interrupted");
+    let Value::Map(frame) = decode(&frame).unwrap().value else {
+        unreachable!()
+    };
+    let Some(Value::Map(answer)) = frame.get(&2) else {
+        unreachable!()
+    };
+    assert_eq!(answer.get(&1), request.get(&1));
+    world.stop();
+}
+
+#[test]
+fn a_terminal_in_the_acceptance_part_wins_and_conflicting_terminal_metadata_refuses() {
+    let f = Fixture::new();
+    let frame = encode(&Value::Map(BTreeMap::from([
+        (1, f.request.basis.clone()),
+        (
+            2,
+            Answer::Receipt {
+                actor: f.request.actor,
+                sequence: f.request.sequence,
+                intent: f.id,
+                entries: Vec::new(),
+                names: BTreeMap::new(),
+            }
+            .to_value(),
+        ),
+    ])))
+    .unwrap();
+    let terminal = Part::read(&f.terminal(&frame)).unwrap();
+    let rows = terminal.rest[&ANSWERED].clone();
+    let mem = store(&[
+        f.input(f.id),
+        f.part(&[
+            (PENDING, Value::Array(vec![f.row.clone()])),
+            (ANSWERED, rows.clone()),
+        ]),
+    ]);
+    let world = f.open(mem, f.cfg()).unwrap();
+    assert_eq!(
+        f.retry(&world),
+        frame,
+        "same-part terminal retires acceptance without interruption"
+    );
+    world.stop();
+    let Value::Array(rows) = rows else {
+        unreachable!()
+    };
+    for wrong in [Value::Bytes(vec![0]), Value::Bytes(f.key.clone())] {
+        let Value::Map(mut row) = rows[0].clone() else {
+            unreachable!()
+        };
+        if wrong == Value::Bytes(f.key.clone()) {
+            row.insert(3, Id::new(LINEAGE, 91).unwrap().to_value());
+        } else {
+            row.insert(1, wrong);
+        }
+        let mem = store(&[
+            f.input(f.id),
+            f.accepted(),
+            f.part(&[(ANSWERED, Value::Array(vec![Value::Map(row)]))]),
+        ]);
+        match f.open(mem, f.cfg()) {
+            Err(e) => assert_eq!(e.name, "setdown-answer"),
+            Ok(world) => {
+                world.stop();
+                panic!("a conflicting terminal cannot retire accepted authority");
+            }
+        }
+    }
+}
+
+#[test]
+fn retry_waits_for_terminal_sync_and_a_second_crash_keeps_pending_checkpoint_authority() {
+    let f = Fixture::new();
+    let mem = store(&[f.input(f.id), f.accepted()]);
+    let dir = scratch();
+    let mut cfg = f.cfg();
+    cfg.checkpoints = Some((dir.clone(), 1));
+    let (halt, halted) = channel();
+    cfg.halted = Some(Box::new(move |why| {
+        let _ = halt.send(why);
+    }));
+    let world = f.open(mem.clone(), cfg).unwrap();
+    let stall = {
+        let mut disk = mem.0.lock().unwrap();
+        let stall = disk.syncs + 1;
+        disk.stall_sync = Some(stall);
+        stall
+    };
+    let (reply, rx) = channel();
+    assert!(
+        world
+            .door()
+            .arrive(encode(&f.request.to_value()).unwrap(), reply)
+    );
+    let (done, ran) = channel();
+    world.events.send(Event::RunTo { tick: 10, done }).unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    while mem.0.lock().unwrap().syncs < stall {
+        assert!(
+            Instant::now() < until,
+            "the terminal answer reaches its held sync"
+        );
+        std::thread::yield_now();
+    }
+    assert!(
+        rx.try_recv().is_err(),
+        "a cached interruption cannot escape before its tick's sync"
+    );
+    assert!(
+        ran.try_recv().is_err(),
+        "RunTo also waits for durable output"
+    );
+    let bytes = mem.0.lock().unwrap().power_cut(0);
+    halted.recv_timeout(Duration::from_secs(5)).unwrap();
+    world.stop();
+    let restored = restore(&dir)
+        .unwrap()
+        .expect("pending checkpoint remains available");
+    assert_eq!(
+        restored.root.record, 2,
+        "a later unsynced terminal checkpoint is never handed off"
+    );
+    let carry = Carry::read(&restored.root.seed).unwrap().unwrap();
+    assert_eq!(
+        carry.pending_setdowns.len(),
+        1,
+        "pending authority was not retired ahead of durable output"
+    );
+    let mut cfg = f.cfg();
+    cfg.checkpoints = Some((dir, 1));
+    let world = f.open(Mem::with(bytes), cfg).unwrap();
+    assert_eq!(reason(&f.retry(&world)), "act.interrupted");
+    world.stop();
 }

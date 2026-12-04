@@ -351,6 +351,10 @@ fn pending_landing_exact_request_is_not_readmitted_after_restart() {
         1,
         "the original actor, user sequence and internal intent need one stored terminal answer together; exact retry returned {got:?}"
     );
+    assert_eq!(
+        continued[0], saved,
+        "the delivered terminal is the exact saved durable answer"
+    );
     let accepted = records(&c.w)
         .into_iter()
         .filter_map(|r| sim::recorder::read(&r).ok())
@@ -413,7 +417,13 @@ fn terminal_bytes(socket: &mut UnixStream) -> Vec<u8> {
         let mut frame = vec![0; u32::from_be_bytes(len) as usize];
         socket.read_exact(&mut frame).unwrap();
         if !answers::is_progress(&frame) {
-            return frame;
+            // O4 adds per-delivery timing at key 3 after sync (measures::with_block).
+            // Compare the exact durable answer, including its original version and identity.
+            let Value::Map(mut durable) = decode(&frame).unwrap().value else {
+                panic!("answer frame")
+            };
+            durable.remove(&3);
+            return encode(&Value::Map(durable)).unwrap();
         }
     }
 }
