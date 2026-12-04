@@ -187,10 +187,11 @@ export function validateEntry(entry) {
   for (const [name, pt] of Object.entries(points)) {
     const p = `points.${name}`;
     if (!isObj(pt)) { err(p, 'a point is an object'); continue; }
-    only(pt, ['role', 'at_mm', 'yaw_mdeg', 'connector', 'mates', 'brace'], p, err);
+    only(pt, ['role', 'at_mm', 'yaw_mdeg', 'connector', 'mates', 'brace', 'hand_offsets_mm'], p, err);
     if (!POINT_ROLES.includes(pt.role)) err(`${p}.role`, `must be one of ${POINT_ROLES.join(', ')}`);
     for (const k of ['connector', 'mates']) if ((pt.role === 'joint') !== (typeof pt[k] === 'string' && IDENT.test(pt[k]))) err(`${p}.${k}`, 'a joint point, and only one, names its connector kind and the kind it mates with, lower_snake_case');
     vec(pt.at_mm, `${p}.at_mm`, err);
+    if ('hand_offsets_mm' in pt) handOffsets(pt.hand_offsets_mm, pt.role, `${p}.hand_offsets_mm`, err);
     if (pt.yaw_mdeg !== undefined && !isInt(pt.yaw_mdeg)) err(`${p}.yaw_mdeg`, 'whole millidegrees');
     // E101.1: the brace a join point counts toward, the kind's own name for it (a rack frame's two posts)
     if (pt.brace !== undefined && pt.role !== 'joint') err(`${p}.brace`, 'a brace is named on a joint point only: the brace a join there counts toward');
@@ -725,6 +726,16 @@ export function stateAtMax(entry) {
 
 function vec(v, path, err, positive = false) {
   if (!Array.isArray(v) || v.length !== 3 || !v.every(x => isInt(x) && (!positive || x > 0))) err(path, `three whole numbers of millimetres${positive ? ' above zero' : ''}`);
+}
+
+function handOffsets(pair, role, path, err) {
+  // Match the native reader's checked i64 conversion to micrometres; retain JS safe integers.
+  const coordinate = n => isInt(n) && BigInt(n) * 1000n >= -9223372036854775808n && BigInt(n) * 1000n <= 9223372036854775807n;
+  if (!(role === 'grip' && Array.isArray(pair) && pair.length === 2 &&
+    pair.every(v => Array.isArray(v) && v.length === 3 && v.every(coordinate)) &&
+    pair[0].every((n, axis) => BigInt(n) + BigInt(pair[1][axis]) === 0n))) {
+    err(path, 'a grip only: two centered three-integer vectors convertible to signed micrometres');
+  }
 }
 
 /** `min` / `max`: whole bounds of an `int` field (or a timed value); an amount moved never takes it past them (SA-F2b). */
