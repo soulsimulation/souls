@@ -551,7 +551,8 @@ jobs:
               kill -TERM -- "-$pgid" 2>/dev/null && sleep 5
               # each arm's world and home is /dev/shm/away-scale-<the bench's pid>-...; its daemons are detached
               pkill -TERM -f -- "--home /dev/shm/away-scale-$pgid-" 2>/dev/null && sleep 2
-              pkill -KILL -f -- "--home /dev/shm/away-scale-$pgid-" 2>/dev/null
+              # pkill exits 1 when nothing matched: the bench stops its own daemons, so that is the usual case
+              pkill -KILL -f -- "--home /dev/shm/away-scale-$pgid-" 2>/dev/null || true
               rm -rf "/dev/shm/away-scale-$pgid-"*
             fi
             rm -rf "$PER_RUN"
