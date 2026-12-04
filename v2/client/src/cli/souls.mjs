@@ -174,7 +174,7 @@ import { CAMERAS, runShoot } from '../shoot/shoot.mjs';
 import { runView } from '../view/view.mjs';
 import { accountPair, hasAccount, soulProfile } from '../account/account.mjs';
 import { feedDue, mention } from '../home/news.mjs';
-import { clientUpdate } from '../upgrade/served.mjs';
+import { clientUpdate, clientVersions } from '../upgrade/served.mjs';
 import { clearNext, goOn, goTime, nextStep, putFromAdmitted } from '../carry/carry.mjs';
 import { joinSteps, openSteps } from '../together/join.mjs';
 import { activityHelp } from '../help/activity.mjs';
@@ -1089,6 +1089,7 @@ if (isMain(import.meta.url)) {
       if (asked.now !== undefined && answer && typeof answer === 'object') answer.now = await ask({ op: 'now', text: asked.now }, DAEMON_PATIENCE_MS);
       const update = await updating;
       if (update && answer && typeof answer === 'object') answer.update = update;
+      if (req.op === 'status' && answer && typeof answer === 'object') answer.client = clientVersions(home);
       // R20: pending --check prints nothing: exit 0 when a turn has something to serve, 1 when not, 2 on a failure.
       if (req.op === 'pending' && !req.list) {
         if (answer.ok !== true) throw Object.assign(new Error(answer.detail ?? 'pending failed'), { code: answer.code });
