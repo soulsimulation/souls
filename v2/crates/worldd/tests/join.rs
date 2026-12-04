@@ -1121,13 +1121,15 @@ fn n5886_every_body_is_a_soul_search_lists_asleep_or_awake_and_a_retire_takes_bo
             .flat_map(|p| p.effects.iter())
             .filter_map(skills::wind_down::read)
             .filter(|(b, _)| *b == body)
-            .last()
+            .next_back()
             .map(|(_, s)| s.word())
     };
-    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    // at most 300 looks, 200 ms apart (no clock reads, even in tests)
+    let mut looks = 0;
     while word_of(&run, bo_body) != Some(skills::wind_down::Word::Asleep) {
+        looks += 1;
         assert!(
-            std::time::Instant::now() < deadline,
+            looks <= 300,
             "Bo is not asleep in time: {:?}",
             run.log()
                 .iter()
