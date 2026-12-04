@@ -422,14 +422,19 @@ fn review_blockers_are_refused_at_define_by_name() {
     }
     assert_eq!(w.code(vec![private]), "kind.audience");
     // kind.effects: a create of a kind the world neither pins nor defines (by its full name) ...
+    // The seed is carried (a grip): low and carried, it has no solids, so a form may make it into a slot (#5916).
     let (seed_def, seed) = w
         .define(
             1,
             &BIRDBATH
                 .replace("birdbath", "seed")
-                .replace("[1000,1200,1000]", "[100,100,100]"),
+                .replace("[1000,1200,1000]", "[100,100,100]")
+                .replace(
+                    r#""text":"#,
+                    r#""points":{"grip":{"role":"grip","at_mm":[0,50,0]}},"text":"#,
+                ),
         )
-        .expect("a seed, too low to have solids");
+        .expect("a seed, carried and too low to have solids");
     let day = 86_400_000_000;
     for makes in ["eden:apple@1220aa", "gene:typo", "gene:seed"] {
         let r = pod("\"gene:seed\"", makes, day, None);

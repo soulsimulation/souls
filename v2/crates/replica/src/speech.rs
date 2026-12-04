@@ -198,6 +198,9 @@ impl Said {
 pub const ADDRESSED: u64 = 9;
 /// The field of an addressed item that holds an utterance's words, as read for its subscriber (C6, #3390).
 pub const HEARD_WORDS: u64 = 3;
+/// The field of the speaker's own copy of its utterance that counts the others who heard it (#5880), so an agent can
+/// tell that a line reached no one.
+pub const HEARD_BY: u64 = 4;
 
 /// An utterance as a Soul's view stream hands it on: who said it, when, to which audience, and its words when the
 /// subscriber may read them.
@@ -210,6 +213,8 @@ pub struct Heard {
     pub speaker: Id,
     pub said: Said,
     pub words: Option<Vec<u8>>,
+    /// On the speaker's own copy, how many others heard it ([`HEARD_BY`]); none on a hearer's copy.
+    pub heard_by: Option<u64>,
 }
 
 fn unread(e: impl std::fmt::Display) -> Refusal {
@@ -244,11 +249,16 @@ pub fn heard(item: &[u8]) -> R<Option<Heard>> {
         Some(Value::Bytes(w)) => Some(w),
         _ => None,
     };
+    let heard_by = match m.remove(&HEARD_BY) {
+        Some(Value::Uint(n)) => Some(n),
+        _ => None,
+    };
     Ok(Some(Heard {
         sequence: e.envelope.sequence,
         at: e.envelope.at,
         speaker: e.envelope.node,
         said,
         words,
+        heard_by,
     }))
 }

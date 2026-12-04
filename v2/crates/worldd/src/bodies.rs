@@ -333,6 +333,9 @@ pub struct Bodies {
     pub resumed: Vec<(Id, &'static str)>,
     /// The restart's entries the next step writes: body, how, node, from and to ([`Bodies::restarted_as`]).
     restarts: Vec<(Id, &'static str, Id, Vec3, Vec3)>,
+    /// The bodies found sunk after the last tick (#5916, [`sim::walk::town::BODY_SUNK`]): each named once when it
+    /// becomes so, and counted in health ([`crate::measures::SUNK`]).
+    sunk: BTreeSet<Id>,
     /// The bodies placed at their floor's nearest legal point with no clean way on, each with its floor, where the log
     /// had it and its build: [`Bodies::begin`] seats each again or leaves it standing there.
     held_off: Vec<(Id, Id, Vec3, Build)>,
@@ -597,6 +600,7 @@ impl Bodies {
             wind_log: Vec::new(),
             resumed: Vec::new(),
             restarts: Vec::new(),
+            sunk: BTreeSet::new(),
             held_off: Vec::new(),
             unstuck: crate::unstick::Unstuck::default(),
             wind_moves: BTreeMap::new(),
@@ -1135,6 +1139,35 @@ impl Bodies {
                 None => self.restarted_as(id, "resume-placed", floor, at, to),
             }
         }
+    }
+
+    /// The invariant that no body stands below what it stands on (#5916): every body the mover holds, against the
+    /// town's ground ([`Town::sunk`]). One newly sunk is named on the world's error output, by
+    /// [`sim::walk::town::BODY_SUNK`]; the count is the world's health (`sunk`). Nothing is moved: a sunk body is a
+    /// fault to explain, not to hide.
+    fn sunk_after_tick(&mut self) {
+        let now: BTreeSet<Id> = self
+            .runner
+            .controller
+            .bodies()
+            .filter_map(|b| {
+                let below = self.town.sunk(b)?;
+                if !self.sunk.contains(&b.id) {
+                    eprintln!(
+                        "worldd: {}: {} at ({}, {}, {}) µm, {below} µm below what it stands on",
+                        sim::walk::town::BODY_SUNK,
+                        replica::world_model::show(b.id),
+                        b.pose.position.x,
+                        b.pose.position.y,
+                        b.pose.position.z
+                    );
+                }
+                Some(b.id)
+            })
+            .collect();
+        let began = now.difference(&self.sunk).count() as u64;
+        crate::measures::SUNK.saw(now.len() as u64, began);
+        self.sunk = now;
     }
 
     /// What a restart did with `body`, by name `how` (`resumed`), and the entry on it the next tick writes: on `node`,
@@ -2391,6 +2424,7 @@ impl Bodies {
                     self.motion_starts.entry(id).or_default().push((at, pose));
                 }
             }
+            self.sunk_after_tick();
             // A queue's approach whose straight way was not clear asks the same planner batch for its line (B7c), and
             // as a walker's, asks again only once the batch it went in has been taken without it (S8).
             if let Some(batch) = planned.batches {

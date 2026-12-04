@@ -131,6 +131,12 @@ pub fn stand_as_kinds(
                 .entry(F_UNDER_OPEN)
                 .or_insert(replica::encode::Value::Uint(1));
         }
+        // #5916: a thing that can be carried is never a top a body stands on.
+        if replica::kinds::defined::carried_kind(entry) {
+            fields
+                .entry(replica::kinds::defined::F_CARRIED_KIND)
+                .or_insert(replica::encode::Value::Uint(1));
+        }
     }
 }
 
