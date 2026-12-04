@@ -372,10 +372,15 @@ impl Index {
             .collect();
         for k in near {
             let h = after.handle(k).ok_or("a child that cannot be read")?;
+            let t0 = std::time::Instant::now();
             let scene = Scene::of_child(after, gh, h, self.terrain.as_deref())
                 .map_err(|_| "a child that cannot be read")?;
+            super::scene::probe(4, t0);
             let old = &parts[&k];
-            if format!("{scene:?}") == format!("{:?}", old.scene) {
+            let t1 = std::time::Instant::now();
+            let same = format!("{scene:?}") == format!("{:?}", old.scene);
+            super::scene::probe(6, t1);
+            if same {
                 continue;
             }
             for x in [&scene, &*old.scene] {
