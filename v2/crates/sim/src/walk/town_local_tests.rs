@@ -1097,15 +1097,40 @@ fn a_platform_set_half_a_metre_from_another_cuts_its_treads_back_and_equals_the_
     assert!(d.is_empty(), "the local rebuild equals the whole: {d:?}");
 }
 
-/// The test world of `seed` with a deck in its clear row (for its kind, a thing that holds a floor), a front door
-/// square to the axes, and a creator's 2 m square platform 400 mm up beside it: its middle 1.5 m out from the wall and
-/// 1.5 m past the doorway's side, so its edge lies half a metre from it, on clear ground and away from the world's
-/// edge, where it is cut alone. `None` when the world has no such door.
-fn beside_a_door(seed: u64) -> Option<(Town, crate::ground::scene::Doorway, [i64; 2], Part)> {
+/// `text` with one more open place, an area like the test world's square over `[x0, z0, x1, z1]`, mm: open ground
+/// cut with the rest.
+fn with_yard(text: &str, [x0, z0, x1, z1]: [i64; 4]) -> String {
+    use replica::rules::json::{Value as Json, parse};
+    let area = format!("[[{x0}, {z0}], [{x1}, {z0}], [{x1}, {z1}], [{x0}, {z1}]]");
+    let mut facts = parse(text).unwrap();
+    let Json::Obj(top) = &mut facts else {
+        panic!("facts")
+    };
+    for (k, v) in top.iter_mut() {
+        if let ("places", Json::Arr(a)) = (k.as_str(), v) {
+            a.push(
+                parse(&format!(
+                    r#"{{"id": "fixture.yard", "of": "area", "kind": "square", "name": "a yard",
+                        "polygon": {area}}}"#
+                ))
+                .unwrap(),
+            );
+        }
+    }
+    facts.to_json()
+}
+
+/// The test world with a deck in its clear row (for its kind, a thing that holds a floor), open ground between the
+/// square and the hall ([`with_yard`]: the hall's doors lie past the square's edge, where nothing was cut), a front
+/// door square to the axes, and a creator's 2 m square platform 400 mm up beside it: its middle 1.5 m out from the
+/// wall and 1.5 m past the doorway's side, so its edge lies half a metre from it, on clear ground that was cut, so it
+/// is cut alone. `None` when the world has no such door.
+fn beside_a_door() -> Option<(Town, crate::ground::scene::Doorway, [i64; 2], Part)> {
     use crate::ground::scene::Scene;
-    let w = testworld::generate(seed, 0).ok()?;
+    let w = testworld::generate(1, 0).ok()?;
     let (x, z) = clear_row(&town_of(&w.text));
-    let text = with_deck_at(&w.text, (x + 4, z + 3), 400);
+    let text = with_yard(&w.text, [-20_000, 25_000, 20_000, 41_000]);
+    let text = with_deck_at(&text, (x + 4, z + 3), 400);
     let deck = import_eden::load(&text).ok()?.nodes["fixture-deck"];
     let t = town_of(&text);
     let gh = t.tree.handle(t.ground)?;
@@ -1168,9 +1193,8 @@ fn beside_a_door(seed: u64) -> Option<(Town, crate::ground::scene::Doorway, [i64
 #[test]
 fn a_platform_beside_a_door_keeps_its_treads_off_the_landing_and_equals_the_whole() {
     const D: i64 = 1_020_000;
-    let (mut t, door, at, p) = (1..=12)
-        .find_map(beside_a_door)
-        .expect("a test world with a front door with clear ground beside it, away from its edge");
+    let (mut t, door, at, p) =
+        beside_a_door().expect("a front door with clear ground beside it, cut alone");
     let (whole, why, _) = apply(&mut t, &p);
     assert!(!whole, "the platform is rebuilt locally ({why:?})");
     let floor = new_id(&t, 21);
