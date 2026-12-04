@@ -37,6 +37,223 @@ fn a1_v1_single_bay_thirteen_places_after_four_joins() {
     c.replay();
 }
 
+/// A separate five-place admission control. The preserved thirteen-place run at a99b231
+/// reached four seats and refused the high-left feed; that historical RED is not rerun here.
+#[test]
+fn a1_v1_high_left_after_four_joins() {
+    const PLAN: &str = include_str!("member_bay_single_v1.json");
+    const PREPARATION: &str = include_str!("member_bay_preparation_supported_v1.json");
+    let mut c =
+        super::member_steps::Case::exact_plan_with_preparation("ms-v1-five", PLAN, PREPARATION, 4);
+    assert_eq!(c.places.len(), 13);
+    assert_eq!(c.parts.len(), 13);
+    c.join();
+    let joins = c.joins.clone();
+    assert_eq!(joins.len(), 4);
+    let names = ["frame_2", "frame_1", "beam_1_low_l", "beam_1_low_r"];
+    c.filled_places(&names, 105);
+    let (copy, _) = served_copy(&c.w);
+    let tree = copy.tree();
+    let expected: [(&str, Id); 4] = names.map(|name| {
+        let slot = c.places.iter().find(|p| p.name == name).unwrap().number;
+        let stock =
+            worldd::assembly::in_slot(tree, c.site, slot).expect("actual fourth-place stock");
+        assert!(c.parts.values().any(|id| *id == stock));
+        (name, stock)
+    });
+    assert_eq!(
+        expected
+            .iter()
+            .map(|(_, id)| *id)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        4
+    );
+    eastern_prefix(&c, &expected, 105);
+    fifth_prefix(&c, &expected, 105);
+    assert_eq!(c.joins, joins);
+    assert!(c.hands.iter().all(|h| h.sequence == 1));
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    c.replay();
+}
+
+/// Replay every native part through the fifth commit. The first four are also checked by
+/// `eastern_prefix`; this adds the later holder, body, stock, support and joint assertions.
+fn fifth_prefix(c: &super::member_steps::Case, first: &[(&str, Id); 4], seconds: u64) {
+    use super::*;
+    use sim::activity::carry::grips::{self, Holds};
+    use std::collections::BTreeSet;
+    let entries = json::Value::Obj(seeded_entries(&c.w));
+    let structure = sim::structure::Structure::from_entries(&entries);
+    let (end, _) = served_copy(&c.w);
+    let mut copy = replica::apply::Replica::start(end.header().stored()).unwrap();
+    let mut bodies = BTreeMap::new();
+    let mut holds = BTreeMap::<Id, Holds>::new();
+    let mut consumed = 0;
+    let mut selected = None;
+    let mut fourth_seen = false;
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    let high_slot = c
+        .places
+        .iter()
+        .find(|p| p.name == "beam_1_high_l")
+        .unwrap()
+        .number;
+    loop {
+        let records: Vec<_> = sim::log::recover(&std::fs::read(c.w.dir.join("log")).unwrap())
+            .unwrap()
+            .records
+            .into_iter()
+            .filter(|r| !sim::recorder::is_input(r))
+            .map(|r| replica::effects::Part::read(&r).unwrap())
+            .collect();
+        for (record, part) in records.iter().enumerate().skip(consumed) {
+            if record == 0 {
+                assert_eq!(part.effects.len(), 63, "unchanged imported genesis");
+                copy.apply(part).unwrap();
+            } else if !part.effects.is_empty() {
+                structure
+                    .check(copy.tree(), &part.effects)
+                    .unwrap_or_else(|e| panic!("first five-place support failure: {e}"));
+                copy.apply(part).unwrap();
+            }
+            if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+                for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    bodies.insert(body, pose);
+                }
+            }
+            for event in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+                if event.name.as_str() == grips::GRIPS {
+                    let crew = replica::effects::read_id(event.fields.get(&1).unwrap()).unwrap();
+                    let h = Holds::read(&Value::Map(event.fields.clone())).unwrap();
+                    if fourth_seen
+                        && h.phase != grips::RELEASED
+                        && !first.iter().any(|(_, stock)| *stock == h.load)
+                        && c.parts.values().any(|id| *id == h.load)
+                    {
+                        selected.get_or_insert(h.load);
+                    }
+                    holds.insert(crew, h);
+                }
+            }
+            let tree = copy.tree();
+            fourth_seen |= first.iter().all(|(name, stock)| {
+                let slot = c.places.iter().find(|p| p.name == *name).unwrap().number;
+                worldd::assembly::in_slot(tree, c.site, slot) == Some(*stock)
+            });
+            if !fourth_seen {
+                continue;
+            }
+            for event in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+                if event.name.as_str() == "souls:member-waiting"
+                    && event.fields.get(&2) == Some(&Value::Bytes(b"part.out-of-reach".to_vec()))
+                    && let Some(Value::Bytes(reason)) = event.fields.get(&3)
+                {
+                    panic!(
+                        "first high-left admission refusal: {}",
+                        String::from_utf8_lossy(reason)
+                    );
+                }
+            }
+            let mut frame_holders = BTreeSet::new();
+            for (crew, h) in &holds {
+                if h.phase == grips::RELEASED || h.holds.is_empty() {
+                    continue;
+                }
+                let Some(activity) = tree.handle(*crew).and_then(|n| tree.node(n)) else {
+                    continue;
+                };
+                let Some(load) = tree.handle(h.load).and_then(|n| tree.node(n)) else {
+                    continue;
+                };
+                let frame = first[..2].iter().any(|(_, id)| *id == h.load);
+                if frame
+                    && activity.parent() == Some(h.load)
+                    && activity.fields().get(&replica::activity::F_STATE) == Some(&Value::Uint(2))
+                {
+                    frame_holders.insert(h.load);
+                }
+                let pose_node = if frame { load } else { activity };
+                let pose = sim::ground::scene::xform_to(
+                    tree,
+                    tree.handle(pose_node.id()).unwrap(),
+                    tree.handle(c.w.ground).unwrap(),
+                )
+                .unwrap();
+                for hold in &h.holds {
+                    assert!(
+                        tree.links_at(*crew)
+                            .iter()
+                            .any(|link| tree.ty(link).as_str() == replica::activity::MEMBER
+                                && link.other == hold.body),
+                        "active hold lacks a real member"
+                    );
+                    let feet = bodies
+                        .get(&hold.body)
+                        .expect("recorded active carrier body");
+                    assert!(
+                        matches!(feet.support, Support::Surface { height: 0, .. }),
+                        "active carrier loses ground support"
+                    );
+                    worldd::assembly::out_of_reach(
+                        &[worldd::assembly::Carrier {
+                            body: hold.body,
+                            feet: feet.position,
+                            reach: 2_060_000,
+                            grip: hold.middle(),
+                            hands: Some(hold.hands),
+                        }],
+                        (pose.pos, pose.rot),
+                    )
+                    .unwrap_or_else(|e| panic!("first five-place contact failure: {e}"));
+                }
+            }
+            assert_eq!(
+                frame_holders.len(),
+                2,
+                "both frame holders remain real and supported"
+            );
+            if let Some(high) = worldd::assembly::in_slot(tree, c.site, high_slot) {
+                assert_eq!(
+                    selected,
+                    Some(high),
+                    "fifth seat uses the actually selected stock"
+                );
+                assert!(c.parts.values().any(|id| *id == high));
+                assert!(!first.iter().any(|(_, id)| *id == high));
+                for beam in [first[2].1, first[3].1, high] {
+                    for (_, frame) in &first[..2] {
+                        assert!(
+                            tree.links_at(beam)
+                                .iter()
+                                .any(|link| tree.ty(link).as_str() == "mars:joint"
+                                    && link.other == *frame),
+                            "seated beam lacks one of its two actual frame joints"
+                        );
+                    }
+                }
+                for p in &c.places {
+                    let node = tree
+                        .node(
+                            tree.handle(c.parts[&p.name])
+                                .expect("all thirteen original stocks retained"),
+                        )
+                        .unwrap();
+                    assert_eq!(replica::world_model::plain(node.kind().as_str()), p.kind);
+                }
+                return;
+            }
+        }
+        consumed = records.len();
+        assert!(
+            Instant::now() < deadline,
+            "the actual high-left stock was not admitted and seated after the four-place prefix"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 #[path = "member_bay_stock.rs"]
 pub(super) mod v1_stock;
 
