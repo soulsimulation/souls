@@ -4043,6 +4043,8 @@ fn i5873_the_dance_floors_joins_hold_their_own_places() {
         ),
         ("play_the_deck", Args::new()),
     ] {
+        // as the world binds it: each move with no point made at the body itself (`reach::targets`, AT_SELF)
+        let (e, _) = crate::reach::targets(&e, form, &args).expect("targets");
         let steps = bind_with(&e, form, &args).expect("binds");
         let effects = bind_effects_args(&e, form, &args).expect("binds");
         let taken = super::slots_taken(node, &steps, &effects, false);
@@ -4069,7 +4071,21 @@ fn i5873_the_effect_lands_at_the_place_before_the_moves() {
         ada,
         floor,
         intent(ada, 0),
-        turn_at(s1, 4_000_000),
+        // its move at the body itself, as the world resolves a move with no point (`reach::targets`)
+        turn_at(s1, 4_000_000)
+            .into_iter()
+            .map(|s| match s {
+                skills::form_runner::Step::Move {
+                    name, on, repeat, ..
+                } => skills::form_runner::Step::Move {
+                    name,
+                    at: Some(Name::new(crate::reach::AT_SELF).expect("a name")),
+                    on,
+                    repeat,
+                },
+                other => other,
+            })
+            .collect(),
         vec![link],
         Limits::default(),
         now,

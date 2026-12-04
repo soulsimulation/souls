@@ -570,14 +570,8 @@ fn slots_taken(
             matches!(
                 s,
                 Step::WalkTo { .. } | Step::Sit { .. } | Step::Rise | Step::Wait(_)
-            ) || matches!(
-                s,
-                Step::Move {
-                    at: None,
-                    on: None,
-                    ..
-                }
-            ) && placed.is_some_and(|p| k > p)
+            ) || matches!(s, Step::Move { at, on: None, .. } if form_runner::where_it_stands(at.as_ref()))
+                && placed.is_some_and(|p| k > p)
         })
         && effects.iter().all(|e| {
             matches!(

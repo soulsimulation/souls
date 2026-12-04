@@ -756,6 +756,15 @@ fn stand_in(entry: &Value, f: &Value, args: &Args) -> Result<Option<(usize, u64)
 /// no point (made where the body stands) or a pause, at least one a move. The hand-off then goes right after that
 /// walk, so the body takes its place before the moves and makes them there, and the run holds only that place
 /// (`sim::forms`). The index in `bound`; `None` for any other form, whose hand-off stays after its own steps.
+/// The point a move with no `at` and no `toward` reaches (C23, #3494): the body itself, always in reach (a wave, a
+/// stretch, a bow where it stands). The world writes it into such a move before binding (`sim::reach::targets`).
+pub const AT_SELF: &str = "souls:self";
+
+/// Whether a move at `at` is made where the body stands: no point, or [`AT_SELF`] as the world resolves one (#5873).
+pub fn where_it_stands(at: Option<&Name>) -> bool {
+    at.is_none_or(|a| a.as_str() == AT_SELF)
+}
+
 fn at_spot(f: &Value, e: usize, bound: &[Step]) -> Option<usize> {
     let steps = f.get("steps").and_then(Value::arr).unwrap_or(&[]);
     let into = f.get("effects").and_then(Value::arr)?.get(e)?.get("into")?;
@@ -766,7 +775,7 @@ fn at_spot(f: &Value, e: usize, bound: &[Step]) -> Option<usize> {
     let rest = &steps[k + 1..];
     let here = rest.iter().all(|s| match step(s) {
         Some("wait") => true,
-        Some("move") => s.get("at").is_none(),
+        Some("move") => s.get("at").is_none_or(|a| Value::str(a) == Some(AT_SELF)),
         _ => false,
     });
     if steps[k].get("point") != Some(into) || !here || !rest.iter().any(|s| step(s) == Some("move"))
@@ -2042,16 +2051,10 @@ impl Runner {
             .filter(|&i| {
                 let rest = &steps[i + 1..];
                 rest.iter().any(|s| matches!(s, Step::Move { .. }))
-                    && rest.iter().all(|s| {
-                        matches!(
-                            s,
-                            Step::Wait(_)
-                                | Step::Move {
-                                    at: None,
-                                    on: None,
-                                    ..
-                                }
-                        )
+                    && rest.iter().all(|s| match s {
+                        Step::Wait(_) => true,
+                        Step::Move { at, on: None, .. } => where_it_stands(at.as_ref()),
+                        _ => false,
                     })
             });
         let hand = at_spot.or_else(|| {
