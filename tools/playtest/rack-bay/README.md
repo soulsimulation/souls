@@ -197,3 +197,28 @@ snapshots and historical `ps` CPU percentages cannot prove continuous inactivity
 between samples. Cleanup signals only the spawned child and descendants whose
 identities were observed; a signal result is not proof that a process exited.
 This helper does not reserve a window, regenerate artifacts or authorize a film.
+
+### Explicit V1 build fixtures
+
+The joined runtime's `--case single_bay`, `two_bays` and `partial_deck` select
+exact 13-, 25- and 23-place entry bytes through `v1-build-plan.mjs`. This runtime
+selection is separate from the maker CLI's historical `two_bays` preset. The
+31-place `corridor` entry is pinned too, but its staging is explicitly unproved
+and refused before artifact admission or world creation. Its committed fixture
+regression remains RED; it is not a skipped acceptance case.
+
+The three available fixtures retain the existing creator placement operations,
+filtering only the omitted stair and sheets. This establishes input/fixture
+preservation, not stock-to-stock, footprint or approach clearance, nor that the
+runner can reach and take these parts. The strict entry-defined empty-template
+observer and its pre-join physical gate remain unchanged; their snapshot coverage
+does not certify all of those exclusions. A new corridor staging algorithm needs
+native preparation of actual loose poses/boxes and required approach checks.
+No nominal bounding-box packing or native-source observer fallback is supplied.
+
+Before ordinary seeding the runtime copies the exact selected plan into the
+ignored seed entries and records `plan-pin.json`. A differing same-named plan in
+the pinned launcher checkout is refused, preventing that launcher's copy step
+from silently replacing the selected revision. The runtime reads other kinds
+from that pinned checkout. No standard entry is rewritten. Actual construction,
+two repetitions per V1 case and films remain unproved.

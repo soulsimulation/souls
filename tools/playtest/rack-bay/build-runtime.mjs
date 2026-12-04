@@ -19,6 +19,7 @@ import {focusedFrame} from './focused-frame.mjs';
 import {focusedPin, sha256} from './focused-pin.mjs';
 import {setupParts} from './build-setup.mjs';
 import {makePlan, PRESETS} from './make-plan.mjs';
+import {V1_BUILD_CASES, v1BuildPlan, seedV1BuildPlan} from './v1-build-plan.mjs';
 import {TEMPLATE, FACTS, ROW, CAMERAS} from './first-build.mjs';
 import {pairCreator, groundOf} from './rack-bay.mjs';
 import {holdersOf} from './holders.mjs';
@@ -53,7 +54,10 @@ export async function main(argv = process.argv.slice(2)) {
   const preset = opt('case', 'single_bay'), count = Number(opt('crew', '4'));
   const seconds = Number(opt('seconds', '900'));
   if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('invalid joined-build deadline');
-  if (!['single_bay', 'two_bays', 'one_wall', 'focused_frame'].includes(preset) || !Number.isInteger(count) || count < 1) throw new Error('invalid joined-build case');
+  if (![...Object.keys(V1_BUILD_CASES), 'one_wall', 'focused_frame'].includes(preset) || !Number.isInteger(count) || count < 1) throw new Error('invalid joined-build case');
+  // Refuse unavailable staging before artifacts, world creation or Soul commands.
+  const staged = preset === 'focused_frame' ? null : setupParts(preset, null);
+  const selection = Object.hasOwn(V1_BUILD_CASES, preset) ? v1BuildPlan(preset) : null;
   const recording = argv.includes('--record');
   const bodiesDir = opt('bodies') ? localOutputPath(REPO_ROOT, opt('bodies')) : undefined;
   const bodies = recording || opt('body-presets') ? filmBodies(JSON.parse(readFileSync(localOutputPath(REPO_ROOT, join(bodiesDir ?? '', 'bodies.json')))), opt('body-presets'), count + 1) : null;
@@ -68,7 +72,12 @@ export async function main(argv = process.argv.slice(2)) {
   writeFileSync(join(dir, 'artifact-pin.json'), pin.manifest);
   const focus = preset === 'focused_frame' ? focusedFrame({frame: pin.frame, bay: JSON.parse(readFileSync(join(pin.checkout, 'content/kinds/construction/deck_bay.json')))}) : null;
   if (focus && count !== focus.crew) throw Error('focused frame requires two join-only builders');
-  const plan = focus?.plan ?? makePlan(PRESETS[preset]), slots = Object.keys(plan.slots), kinds = libraryKinds();
+  const plan = focus?.plan ?? selection?.plan ?? makePlan(PRESETS.one_wall);
+  const slots = Object.keys(plan.slots), kinds = libraryKinds(pin.checkout);
+  if (selection) {
+    seedV1BuildPlan({root: REPO_ROOT, dir, checkout: pin.checkout, selection});
+    kinds.set(plan.kind, plan);
+  }
   if (focus) {
     const entries = join(dir, 'world/world/seed/entries'); mkdirSync(entries, {recursive: true});
     const seeded = JSON.parse(readFileSync(join(pin.checkout, 'content/kinds/construction/rack_upright_12ft.json')));
@@ -127,7 +136,7 @@ export async function main(argv = process.argv.slice(2)) {
     };
     const planId = await place({op: 'place', kind: plan.kind, in: ground, at: [ROW[0], 0, ROW[1]], title: 'joined build'});
     const expected = new Map();
-    for (const part of focus ? [{place: 'upright_a', op: {...focus.part, in: ground}}] : setupParts(preset, ground)) expected.set(part.place, await place(part.op));
+    for (const part of focus ? [{place: 'upright_a', op: {...focus.part, in: ground}}] : staged.map(part => ({...part, op: {...part.op, in: ground}}))) expected.set(part.place, await place(part.op));
     await god.quit(); god = null;
     await proposer.act({op: 'act', verb: 'activity:propose', target: clientKey(planId), params: {1: await carryKind(viewer, pkg)}});
     let activity;
@@ -188,7 +197,7 @@ export async function main(argv = process.argv.slice(2)) {
       writeFileSync(join(dir, 'film.json'), JSON.stringify(film, null, 2));
     }
     const physical = physicalVerdict(invariants);
-    const report = {...result, pass: result.pass && physical.pass, faults:[...result.faults,...physical.faults], completion: result.pass, case: preset, samples, invariants, film, measurement,
+    const report = {...result, pass: result.pass && physical.pass, faults:[...result.faults,...physical.faults], completion: result.pass, case: preset, planPin: selection?.pin ?? null, samples, invariants, film, measurement,
       coverage: {physical:'every complete captured public baseline and Part',continuousCarriedSupport:false,
         continuousCarriedGeometry:false,landingAbsenceProved:false},
       unproved: invariants.filter(sample => !sample.proved).map(sample => sample.unproved),
