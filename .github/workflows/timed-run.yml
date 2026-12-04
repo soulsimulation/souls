@@ -33,7 +33,7 @@
 # flag set whose WEBGL_debug_renderer_info names a hardware renderer and does not report line 2 without one. Args:
 # --agents (1 to 500), --seconds, --only (a comma list of 2, 3, 4). The artifact is report.json, table.md, check.log and
 # the page's clip, each text checked by tools/proof/publication.mjs; the world folders go with the per-run directory.
-# `away-scale` (#5888) runs tools/bench/away-scale/away-scale.mjs on `ref`: Away with 5, 20 and 50 Souls in one home, even
+# `away-scale` (#5888) runs v2/tools/bench/away-scale/away-scale.mjs on `ref`: Away with 5, 20 and 50 Souls in one home, even
 # and uneven owner load, on a fake-mind world with a stub harness (no model, no OS job). It builds what the check-0132
 # job builds of the engine (worldd, gatewayd and directoryd release builds, replica's WASM) and nothing of the page.
 # Args: --souls (a comma list, each 1 to 100), --shapes (uniform, everyday, event), --seconds, --tick, --wake-sec; the
@@ -512,7 +512,7 @@ jobs:
         working-directory: src
         run: |
           set +e
-          setsid node tools/bench/away-scale/away-scale.mjs --bin v2/target/release --pkg v2/target/wasm-load/pkg --out "$OUT" \
+          setsid node v2/tools/bench/away-scale/away-scale.mjs --bin v2/target/release --pkg v2/target/wasm-load/pkg --out "$OUT" \
             --souls "$INPUT_SOULS" --shapes "$INPUT_SHAPES" --repeats "$INPUT_REPEATS" --seconds "$INPUT_SECONDS" --tick "$INPUT_TICK" --wake-sec "$INPUT_WAKE" \
             > "$PER_RUN/bench.log" 2>&1 &
           pid=$!; echo "$pid" > "$PER_RUN/bench.pgid"

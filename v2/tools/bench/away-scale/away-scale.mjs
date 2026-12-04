@@ -6,7 +6,7 @@
 // launcher would), and the harness is stub-harness.mjs, which reads each claimed Soul's brief, confirms and acks its
 // wakes, and exits.
 //
-//   node tools/bench/away-scale/away-scale.mjs [--bin <dir>] [--pkg <replica pkg>] [--souls 5,20,50]
+//   node v2/tools/bench/away-scale/away-scale.mjs [--bin <dir>] [--pkg <replica pkg>] [--souls 5,20,50]
 //        [--shapes uniform,event] [--repeats 2] [--seconds 300] [--tick 60] [--wake-sec 60] [--settle 20]
 //        [--seed away-scale] [--out <dir>] [--work <dir>] [--plan]
 //
@@ -29,9 +29,9 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, write
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SHAPES, schedule } from '../capacity/profiles/shapes.mjs';
+import { SHAPES, schedule } from '../../../../tools/bench/capacity/profiles/shapes.mjs';
 
-const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CLIENT = join(repo, 'v2/client/src/cli/souls.mjs');
 const BODY_SCOPE = '2b'.repeat(16); // the toggles world's ids (worldd checkers/toggles.rs): root 0, room 1, body i at 2 + 2i
@@ -245,8 +245,8 @@ async function main(argv) {
   if (!existsSync(join(o.pkg, 'replica.js'))) throw new Error('--pkg has no replica.js');
   process.env.SOULS_REPLICA_PKG = o.pkg;
   const lib = {
-    client: await import('../../../v2/client/src/daemon/client.mjs'), home: await import('../../../v2/client/src/home/home.mjs'),
-    dispatcher: await import('../../../v2/client/src/away/dispatcher.mjs'), stop: await import('../../../v2/tools/teardown/stop.mjs'),
+    client: await import('../../../client/src/daemon/client.mjs'), home: await import('../../../client/src/home/home.mjs'),
+    dispatcher: await import('../../../client/src/away/dispatcher.mjs'), stop: await import('../../teardown/stop.mjs'),
   };
   mkdirSync(o.out, { recursive: true });
   const results = [];

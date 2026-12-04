@@ -1,7 +1,7 @@
 // #5888: one away dispatch, as the OS job's launcher runs it (`away dispatch` of the served client), in a process of its
 // own; prints one JSON line: the dispatcher's answer, its wall time, its peak memory and its CPU time.
 //   node dispatch-once.mjs <home> <client souls.mjs>
-import { awayCommand } from '../../../v2/client/src/away/away.mjs';
+import { awayCommand } from '../../../client/src/away/away.mjs';
 
 const [home, script] = process.argv.slice(2), t0 = performance.now();
 let result;

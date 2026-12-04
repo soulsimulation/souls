@@ -450,7 +450,7 @@ The table is also in the run's summary.
 
 ## Away at scale (#5888)
 
-`node tools/bench/away-scale/away-scale.mjs` measures Away with many Souls in one home: one daemon per Soul, at 5, 20
+`node v2/tools/bench/away-scale/away-scale.mjs` measures Away with many Souls in one home: one daemon per Soul, at 5, 20
 and 50 Souls, under even (`uniform`) and uneven (`event`) owner load from `tools/bench/capacity/profiles/`. Each arm has
 its own fake-mind world (`worldd gateway-link`, `gatewayd --mailbox`, `directoryd`) and home. Away is switched on
 through the client, with no OS job. The dispatcher runs once a tick, in its own process, as the job's launcher would.

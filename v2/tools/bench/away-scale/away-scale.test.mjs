@@ -2,7 +2,7 @@
 // order, the stub's reading of the real turn prompt, and the table.
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { turnPrompt } from '../../../v2/client/src/away/runner.mjs';
+import { turnPrompt } from '../../../client/src/away/runner.mjs';
 import { EXPECTED, arms, ownerSchedule, table } from './away-scale.mjs';
 import { claimedOf } from './stub-harness.mjs';
 
