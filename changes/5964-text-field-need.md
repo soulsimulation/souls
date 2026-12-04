@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-A speaker can clear a lecture slide after showing it: a form that needs words to be shown now sees them.
+Boards that need their words shown or cleared now behave as the client says: a slide can be cleared after it is shown, and writing on a chalkboard or wall board that already has words is refused until it is wiped.
