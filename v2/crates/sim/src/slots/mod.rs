@@ -149,6 +149,13 @@ pub fn rise_point(
     }
 }
 
+/// The stand point of place `k` of seat `at` (#5883): the seat's stand point moved by the place's offset, turned as
+/// the seat faces, at the stand point's height.
+fn spot_stand(at: &PlaceAt, k: u32) -> Option<Vec3> {
+    let (stand, d) = (at.stand().ok()?, at.facing.rotate(at.spot(k)).ok()?);
+    Some(Vec3::new(stand.x + d.x, stand.y, stand.z + d.z))
+}
+
 /// How far from a seat's stand point a rising body may stand, µm: its own clearance radius for its admitted class.
 pub fn rise_bound(build: Build) -> i64 {
     build.size.radius_mm() * 1000
@@ -1100,9 +1107,21 @@ impl Slots {
     /// moved by that place's offset, as a walk to it aims. None for a seat of one place, or with no place free.
     pub fn place_stand(&self, c: &Controller, body: Id, thing: Id, slot: u64) -> Option<Vec3> {
         let at = self.places.get(&(thing, slot)).filter(|p| p.most() > 1)?;
-        let k = self.nearest_free_spot((thing, slot), at, c, body)?;
-        let (stand, d) = (at.stand().ok()?, at.facing.rotate(at.spot(k)).ok()?);
-        Some(Vec3::new(stand.x + d.x, stand.y, stand.z + d.z))
+        spot_stand(at, self.nearest_free_spot((thing, slot), at, c, body)?)
+    }
+
+    /// The stand point of the place `body` holds standing in a seat of several places (#5883): the seat's stand point
+    /// moved by its place's offset, where it was handed in and where its hand-off and rise are measured. None for a
+    /// body seated, lying, in a seat of one place or in none.
+    pub fn held_stand(&self, body: Id) -> Option<Vec3> {
+        let key = self.by_body.get(&body)?;
+        if self.held.get(key)?.stance != Stance::Stand {
+            return None;
+        }
+        spot_stand(
+            self.places.get(&(key.0, key.1)).filter(|p| p.most() > 1)?,
+            key.2,
+        )
     }
 
     /// The free slot of `thing` whose stand point is nearest where `body` stands (x and z), ties by slot number: the

@@ -226,7 +226,16 @@ fn seat_reach<'b, R: Reach>(
     body: Id,
     place: Option<&PlaceAt>,
 ) -> SeatReach<'b, R> {
-    let at = |p: &PlaceAt| p.stand().ok();
+    // A body standing in its own place of a seat of several places is measured at that place (#5883), not the seat's
+    // middle: its hand-off's contact and its rise.
+    let mine = slots
+        .spot_of(body)
+        .zip(slots.held_stand(body))
+        .map(|((thing, slot, _), to)| (thing, slot, to));
+    let at = |p: &PlaceAt| match mine {
+        Some((thing, slot, to)) if thing == p.thing && slot == p.place.slot => Some(to),
+        _ => p.stand().ok(),
+    };
     let (from, on) = c.body(body).map_or((Vec3::ZERO, None), |b| {
         match (b.pose.support, slots.held_place(body)) {
             (replica::pose::Support::Slot, Some(p)) => {
