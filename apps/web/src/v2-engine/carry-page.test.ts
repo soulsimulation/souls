@@ -115,6 +115,11 @@ test('current cosmetic contacts: missing membership, removal/recreation and expi
   const b=a.page(2000000).bodies['draw-person'];assert(b,kind);assert.equal(b.assignment.chosenAt,2000000,kind+' invalidates the old cosmetic assignment');
  }
 });
+test('current cosmetic contacts: a known missing interval rejects interior queries before valid coverage resumes',()=>{
+ const a=lateContact();a.page(1000000);a.feed({from:2000000,to:2000000});
+ for(const time of[1000001,1500000,1999999]){const f=a.page(time);assert(!f.bodies['draw-person'],'unknown interval at '+time);assert(f.errors.includes('carrier-frame:person'));}
+ assert.equal(a.page(2000000).bodies['draw-person'].assignment.chosenAt,2000000);
+});
 test('current cosmetic contacts: source handoff discards cosmetic choices',()=>{
  const a=lateContact();a.page(1000000);setCarryPage(a.parts);setCarryPage(null);assert.equal(a.page(2000000).bodies['draw-person'].assignment.chosenAt,2000000);
 });
