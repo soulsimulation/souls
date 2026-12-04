@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {setupParts} from './build-setup.mjs';
 
 const cases = [
-  ['single_bay', 'deck_single', 13, '9cceac3e9c9e7c8141741105f305374f6138f17b3d4804d20807e4707d54c62b'],
+  ['single_bay', 'deck_single', 13, '25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f'],
   ['two_bays', 'deck_row_2_no_stair', 25, 'e635511bd7d5eb7c8b9a8fe04153c7e26eabec19470a129b26b3609c9f92a677'],
   ['corridor', 'deck_corridor_3', 31, '0f90922312823fc28bbbbc0dc4cba176b115f261ac3a3aaaa7ace98921b28e53'],
   ['partial_deck', 'deck_partial_2', 23, 'ba6a995ea8b3e0ce97f9407b48b5c0003371efd677d8dbd6e92e2c6e64bb1fa1'],

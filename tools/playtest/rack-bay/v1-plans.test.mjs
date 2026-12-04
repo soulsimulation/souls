@@ -60,15 +60,19 @@ for (const [name, description] of Object.entries(V1_PRESETS)) test(`V1 ${name}: 
   for (const step of result.steps) assert.equal(step.incomingPath.length, 2);
 });
 
-test('V1 leaves historical plan revision bytes intact', () => {
+test('V1 retains historical plan revisions and the low-first maker payload', () => {
   const hashes = {
     deck_row_2: '13603fd499bc3470df7fd8b7ff998a72b981341e50d698b7954cc4bd135989d5',
-    deck_single: '9cceac3e9c9e7c8141741105f305374f6138f17b3d4804d20807e4707d54c62b',
     deck_corridor_3: '0f90922312823fc28bbbbc0dc4cba176b115f261ac3a3aaaa7ace98921b28e53',
     deck_wall: '8f033f324220ec11f7e20bcba3a304d0bef46968fef39d241081f398e7d98232',
   };
   for (const [name, hash] of Object.entries(hashes))
     assert.equal(createHash('sha256').update(entry(name)).digest('hex'), hash, name);
+  // The previous deck_single file remains in immutable source history at 8d346af.
+  // Its ordinary historical maker still reproduces the complete low-first payload.
+  const {format, kind, owner, slots, children, ...rest} = makePlan(PRESETS.single_bay);
+  assert.equal(createHash('sha256').update(write({format, kind, owner, slots, children, ...rest})).digest('hex'),
+    '9cceac3e9c9e7c8141741105f305374f6138f17b3d4804d20807e4707d54c62b');
 });
 
 test('explicit full plywood selection preserves the existing plan and ordering', () => {

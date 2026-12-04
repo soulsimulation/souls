@@ -21,9 +21,9 @@ test('joined setup stages every part exactly once before participants join', () 
   }
 });
 
-test('single bay authors both formerly western beam piles east before joining', () => {
+test('single bay authors the high-first candidate beam piles before joining', () => {
   const parts = setupParts('single_bay', 'fixture-ground');
-  for (const [place, x] of [['beam_1_low_l', 3.1], ['beam_1_high_l', 4.2]]) {
+  for (const [place, x] of [['beam_1_low_l', 0.3], ['beam_1_high_l', 0.4]]) {
     const part = parts.find(p => p.place === place);
     assert.deepEqual(part.op.at, [ROW[0] + x, 0, ROW[1]], place);
   }
