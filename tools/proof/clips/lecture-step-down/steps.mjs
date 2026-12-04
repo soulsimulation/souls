@@ -1,0 +1,48 @@
+// Clip kit (#5669, PRs #5694 and #5716): two speakers in turn take the lectern of Eden 2026's classroom lecture
+// (eden-classroom-1, `classroom-hall-lecture`) and step down from it, the camera following each. Their feet should
+// stay on the lectern's floor, then on the ground, with no drop and no jump. Each speaker's parent is read from its own
+// copy (`inspect`) before and after each step, so the log says where the world has the body.
+import { cast, find, soul, walk } from '../_shared/cast.mjs';
+
+const ROOM = 'Classroom in eden-classroom-1';
+const souls = [['Sol', 'kweku'], ['Ash', 'pip'], ['Bay', 'ghost']];
+await cast({ souls: souls.map(([name]) => ({ name, owner: 'admin' })) });
+for (const [name, preset] of souls) {
+  const r = await soul(name).cli('wear', preset).catch((e) => ({ ok: false, note: String(e.message ?? e) }));
+  console.error(`kit: ${name} wear ${preset}: ${JSON.stringify(r).slice(0, 200)}`);
+}
+for (const [name] of souls) await walk(name, ROOM);        // off camera: into the classroom
+const lecture = await find('Sol', 'classroom-hall-lecture');
+if (!lecture) throw Error('kit: lecture not found');
+await soul('Bay').cli('join', lecture.id);                 // one listener in the audience
+
+const log = (what, r) => console.error(`kit: ${new Date().toISOString()} ${what}: ${JSON.stringify(r).slice(0, 400)}`);
+const where = async (name) => { const s = soul(name), i = await s.cli('inspect', s.info().body); return { parent: i.parent ?? null, pos: i.pos ?? i.at ?? null }; };
+
+async function follow(page, name) {
+  await page.keyboard.press('Control+k');
+  await page.waitForTimeout(600);
+  await page.keyboard.type(name, { delay: 120 });
+  await page.waitForTimeout(500);
+  await page.keyboard.press('Enter');
+}
+
+export default async function steps(page, { mark }) {
+  await page.waitForTimeout(2000);
+  for (const name of ['Sol', 'Ash']) {
+    await follow(page, name);
+    mark(`follow ${name}`);
+    await page.waitForTimeout(3000);
+    mark(`${name} takes the lectern`);
+    log(`${name} join ${lecture.id} speaker`, await soul(name).cli('join', lecture.id, 'speaker'));
+    log(`${name} at the lectern`, await where(name));
+    await page.waitForTimeout(2500);
+    log(`${name} say`, await soul(name).cli('say', 'Thank you all'));
+    await page.waitForTimeout(2000);
+    mark(`${name} steps down`);
+    log(`${name} step_down`, await soul(name).cli('act', `step_down:${lecture.id}`, '--wait'));
+    log(`${name} after stepping down`, await where(name));
+    mark(`${name} stepped down`);
+    await page.waitForTimeout(4000);
+  }
+}
