@@ -180,7 +180,7 @@ export const lectureTv = lecture('lecture-tv', 'Lecture with a TV', 'A lectern, 
   { entry: 'content/kinds/music/television.json', name: 'tv', p: [-1.2, 0, 2.2] },
   ['shuijing', 'kalama', 'pip'], { eye: [2.6, 2.2, 7.2], at: [-0.7, 0.8, 2.8] });
 export const lectureProjector = lecture('lecture-projector', 'Lecture with a projector', 'A lectern, a projector and its screen beside it, and two benches facing it.',
-  { entry: 'content/kinds/signage/projector_screen.json', name: 'projector', p: [-1.6, 0, 3.3] },
+  { entry: 'content/kinds/signage/projector_screen.json', name: 'projector', p: [-3.0, 0, 2.0] }, // its 3.6 m from screen to stand kept clear of the west bench's way in
   ['nyx', 'kweku', 'verdelis'], { eye: [4.5, 3.0, 9.5], at: [-0.8, 1.2, 2.8] });
 
 export const CASES = { meal, party, game, dance, 'dance-leave': danceLeave, conference,
