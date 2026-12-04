@@ -1,0 +1,75 @@
+//! The Mars camp's lookout (#5952): a deck 2 m up with rails round it (`core/deck@1`) and beside it a stair of its own
+//! (`mars-lookout-stair@1`, a `stairs/1` flight whose landing is too small to stand on and lies over the deck's east
+//! edge). Needs the camp's exported facts (from the repository root):
+//! `node v2/tools/import-eden/export/export.ts --template worlds/templates/mars-camp.json --out .local/import-eden/mars-camp.facts.json`,
+//! then `cargo test -p sim --test lookout_stair -- --ignored --nocapture`.
+
+use replica::world_model::show;
+use sim::links::{Doors, Kind};
+use sim::walk::town::Town;
+
+#[test]
+#[ignore = "needs the Mars camp's exported facts file"]
+fn the_lookout_stair_lands_on_the_deck() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../.local/import-eden/mars-camp.facts.json"
+    );
+    let text = std::fs::read_to_string(path).expect("export the Mars camp's facts first");
+    let im = import_eden::load(&text).expect("the camp loads");
+    let (root, ground) = (im.nodes["world"], im.nodes["ground"]);
+    let (deck, stair) = (im.nodes["e_bb802386"], im.nodes["e_ac96f8d3"]);
+    let header = import_eden::header(root, &im.rules).unwrap();
+    let next = im.tree.to_state().next;
+    let town = Town::new(im.tree, ground, Doors::new(header, im.rules, next)).unwrap();
+    for b in town
+        .buildings
+        .iter()
+        .filter(|b| b.thing == deck || b.thing == stair)
+    {
+        println!(
+            "building {} at {:?}: floors {:?}",
+            show(b.thing),
+            b.place.pos,
+            b.floors
+                .iter()
+                .map(|(f, (y, p))| (show(*f), *y, p.pieces.len()))
+                .collect::<Vec<_>>()
+        );
+        for l in &b.links {
+            println!(
+                "  link {} {:?} nodes [{}, {}] ends [{}, {}] blocked {:?} line {:?}",
+                show(l.id),
+                l.kind,
+                show(l.nodes[0]),
+                show(l.nodes[1]),
+                l.ends[0].is_some(),
+                l.ends[1].is_some(),
+                l.blocked,
+                l.line
+            );
+        }
+        for s in &b.loose {
+            println!(
+                "  loose {} stair {:?}",
+                show(s.link),
+                s.stair.as_ref().map(|st| (st.kind, show(st.from)))
+            );
+        }
+    }
+    let floors: Vec<_> = town
+        .buildings
+        .iter()
+        .filter(|b| b.thing == deck)
+        .flat_map(|b| b.floors.keys().copied())
+        .collect();
+    let up = town
+        .buildings
+        .iter()
+        .flat_map(|b| &b.links)
+        .find(|l| l.kind == Kind::Stairs && floors.iter().any(|f| l.nodes.contains(f)));
+    assert!(
+        up.is_some_and(|l| l.blocked.is_none() && l.ends.iter().all(Option::is_some)),
+        "a crossable stair joins the deck's floor: {up:?}"
+    );
+}
