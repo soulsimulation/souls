@@ -1947,14 +1947,21 @@ fn take_places(
         .and_then(|p| origin.plus(p))
         .map_err(|e| refusal("member.pose", format!("{e:?}")))?;
     let [back, front] = span.map_or_else(|| load.places(), |s| [-s, s]);
-    Ok([[front, across], [back, -across]]
+    [[front, across], [back, -across]]
         .into_iter()
         .chain(load.side_places().into_iter().take(bodies.len() - 2))
         .map(|place| {
-            let p = Load::stand_at([middle.x, middle.z], axis, place);
-            Vec3::new(p[0], 0, p[1])
+            let p = Load::stand_at([0, 0], axis, place);
+            Vec3::new(middle.x, 0, middle.z)
+                .plus(Vec3::new(p[0], 0, p[1]))
+                .map_err(|_| {
+                    refusal(
+                        "member.stance-invalid",
+                        "member_across_mm gives an unrepresentable pickup station",
+                    )
+                })
         })
-        .collect())
+        .collect()
 }
 
 #[cfg(test)]
