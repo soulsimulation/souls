@@ -189,7 +189,7 @@ import { clientUpdate, clientVersions } from '../upgrade/served.mjs';
 import { clearNext, goOn, goTime, nextStep, putFromAdmitted } from '../carry/carry.mjs';
 import { joinSteps, openSteps } from '../together/join.mjs';
 import { activityHelp } from '../help/activity.mjs';
-import { awayCommand } from '../away/away.mjs';
+import { awayCommand, awayServesOthers } from '../away/away.mjs';
 import { taggedRequest } from '../away/runner.mjs';
 import { holdPresence } from '../away/presence.mjs';
 import { STREAM_FATAL, kindsOf, listeningOf, setListening } from '../daemon/stream-lines.mjs';
@@ -1110,7 +1110,12 @@ if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
       process.exit(0);
     }
     if (refused && process.argv[2] !== 'upgrade') throw Object.assign(new Error(detail), { code: refused });
-    if (asked.home) out(await homeCommand(home, asked.home, asked.args, { onAsk: (a) => out({ ok: true, step: 'approve', ...a }) }));
+    if (asked.home) {
+      const answer = await homeCommand(home, asked.home, asked.args, { onAsk: (a) => out({ ok: true, step: 'approve', ...a }) });
+      // #5923: retiring one Soul leaves the away job serving the others; the answer says so.
+      const away = asked.home === 'retire' && answer?.soul ? awayServesOthers(home, answer.soul) : null;
+      out(away ? { ...answer, away } : answer);
+    }
     else if (asked.feedback) out(await feedbackCommand(home, chooseSoul(home, asked.named, soulsWithTokens(home)), asked.feedback));
     else if (asked.report) out(await reportCommand(home, chooseSoul(home, asked.named, soulsWithTokens(home)), asked.report));
     else if (process.argv[2] === 'upgrade') out(await (await import('../upgrade/upgrade.mjs')).main(process.argv.slice(3)));
@@ -1207,6 +1212,8 @@ if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
       if (asked.now !== undefined && answer && typeof answer === 'object') answer.now = await ask({ op: 'now', text: asked.now }, DAEMON_PATIENCE_MS);
       const update = await updating;
       if (update && answer && typeof answer === 'object') answer.update = update;
+      const awayOn = req.quit && answer && typeof answer === 'object' ? awayServesOthers(home, soul) : null;
+      if (awayOn) answer.away = awayOn;
       if (req.op === 'status' && answer && typeof answer === 'object') answer.client = clientVersions(home);
       // R20: pending --check prints nothing: exit 0 when a turn has something to serve, 1 when not, 2 on a failure.
       if (req.op === 'pending' && !req.list) {
