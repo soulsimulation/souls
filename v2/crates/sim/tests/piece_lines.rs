@@ -77,7 +77,7 @@ fn um(a: P, b: P) -> i128 {
 /// A line's length as the world measures it: its legs in whole millimetres.
 fn mm_len(line: &[P]) -> i64 {
     line.windows(2)
-        .map(|w| (((w[1][0] - w[0][0]).pow(2) + (w[1][1] - w[0][1]).pow(2)) as i64).isqrt())
+        .map(|w| ((w[1][0] - w[0][0]).pow(2) + (w[1][1] - w[0][1]).pow(2)).isqrt())
         .sum()
 }
 
@@ -113,15 +113,9 @@ impl Slow {
             verts,
             sees: Vec::new(),
         };
-        let n = slow.verts.len();
-        let mut sees = vec![vec![false; n]; n];
-        for i in 0..n {
-            for j in i..n {
-                let ok = slow.leg(slow.verts[i], slow.verts[j]);
-                (sees[i][j], sees[j][i]) = (ok, ok);
-            }
-        }
-        slow.sees = sees;
+        slow.sees = (slow.verts.iter())
+            .map(|&a| slow.verts.iter().map(|&b| slow.leg(a, b)).collect())
+            .collect();
         slow
     }
 

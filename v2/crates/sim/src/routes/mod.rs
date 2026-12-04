@@ -2600,7 +2600,9 @@ pub fn on_pieces(pieces: &[Piece], p: [i64; 2]) -> bool {
 /// turn, and where more than one stretch of edge meets (two parts of the edge touching). Each with the triangles that
 /// have a corner there.
 fn corners_of(pc: &Piece, adj: &[[u32; 3]]) -> Vec<Corner> {
-    let mut ends: BTreeMap<[i64; 2], (Vec<[i64; 2]>, Vec<[i64; 2]>)> = BTreeMap::new();
+    // Each point of the edge: where the stretches into it come from, and where those out of it go.
+    type Ends = (Vec<[i64; 2]>, Vec<[i64; 2]>);
+    let mut ends: BTreeMap<[i64; 2], Ends> = BTreeMap::new();
     for t in 0..pc.triangles.len() as u32 {
         let c = tri(pc, t);
         for k in 0..3 {
