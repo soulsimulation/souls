@@ -1,7 +1,7 @@
 // #5816: exercise the actual worker on public-shaped records; only the WASM transport is a stand-in.
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { decode, encode } from 'cborg';
 import type { PartRec } from './source.ts';
 
@@ -21,10 +21,15 @@ export class StreamPlayer {
 const hook = registerHooks({ resolve(s, c, next) {
   return s === 'replica' ? {url: 'data:text/javascript,' + encodeURIComponent(fake), shortCircuit: true} : next(s, c);
 } });
+after(() => hook.deregister());
 
-test('worker preserves dependency slot 21 while resolving genuine text references', async () => {
+test('worker preserves dependency slot 21 while resolving genuine text references', async (t) => {
+ for (const malformed of [false, true]) await t.test(malformed ? 'malformed text identity remains an error' : 'reference envelopes resolve', async () => {
   const dependencies = new Map([[1, []], [21, [10, 11]]]);
   const fields = new Map<number, unknown>([[147, dependencies], [30, ref(2)], [31, ref(3)], [200, ref(4)]]);
+  fields.set(201, new Map<number, unknown>([[21, id(4)], [23, new TextEncoder().encode('Instructions')]]));
+  fields.set(202, new Map<number, unknown>([[21, id(4)], [22, 1]]));
+  if (malformed) fields.set(200, new Map([[21, [10, 11]]]));
   const node = new Map<number, unknown>([[1, id(1)], [2, 'test:assembly@1'], [6, fields]]);
   const empty = encode([]), text = new TextEncoder();
   const words = encode([[id(2), text.encode('Assembly')], [id(3), text.encode('A plan')], [id(4), text.encode('Instructions')]]);
@@ -52,9 +57,15 @@ test('worker preserves dependency slot 21 while resolving genuine text reference
     }) as typeof fetch;
     g.setInterval = (() => {finished(); return 1;}) as unknown as typeof setInterval;
     (globalThis as {self?: unknown}).self = {onmessage: null, postMessage(m: typeof messages[number]) {messages.push(m);}};
-    await import(new URL('./worker.ts?text-shape', import.meta.url).href);
+    await import(new URL(`./worker.ts?text-shape=${malformed}`, import.meta.url).href);
     ((globalThis as {self?: unknown}).self as {onmessage(e: unknown): void}).onmessage({data: {stream: 'https://stream.example.invalid/a/b/c/d/'}});
     await done;
+    if (malformed) {
+      assert.equal(messages.filter(m => m.t === 'error').length, 1);
+      assert.match(messages.find(m => m.t === 'error')!.message!, /native id required/);
+      assert.equal(messages.find(m => m.t === 'part'), undefined);
+      return;
+    }
     assert.deepEqual(messages.filter(m => m.t === 'error'), [], 'the production worker must not treat dependency slots as native IDs');
     const part = messages.find(m => m.t === 'part')?.p;
     assert(part, 'the actual worker posts the part');
@@ -63,9 +74,12 @@ test('worker preserves dependency slot 21 while resolving genuine text reference
     assert.equal(got.name, 'Assembly');
     assert.equal(got.description, 'A plan');
     assert.equal(got.texts?.[200], 'Instructions');
+    assert.equal(got.texts?.[201], 'Instructions');
+    assert.equal(got.texts?.[202], 'Instructions');
     assert.equal(got.texts?.[147], undefined, 'dependencies are not text');
   } finally {
     g.fetch = before.fetch; g.setInterval = before.interval; (globalThis as {self?: unknown}).self = before.self;
-    delete g.__textFixture; hook.deregister();
+    delete g.__textFixture;
   }
+ });
 });
