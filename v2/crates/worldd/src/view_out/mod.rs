@@ -4672,10 +4672,10 @@ impl<S: ObjectStore> PublicWriter<S> {
         self.whole_cuts += after.is_some() as u64;
         if self.records.is_empty()
             && let Some(after) = &after
+            && same_but_version(self.player.state(), after)
+            && !self.force_remainder
         {
-            if same_but_version(self.player.state(), after) && !self.force_remainder {
-                return Ok(());
-            }
+            return Ok(());
         }
         let expected = self.player.version();
         let version = self.canonical.version();
