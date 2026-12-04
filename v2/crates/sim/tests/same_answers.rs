@@ -3,7 +3,8 @@
 //! and routes as testing every building's links and every triangle. A fixed set of questions on the test world, every
 //! answer written out and hashed; the hash is the one the code before S7 gave (main at e582779a7).
 //!
-//! `cargo test -p sim --release --test same_answers -- --nocapture` (`SAME_ANSWERS_PRINT=1` prints the hash only).
+//! `cargo test -p sim --release --test same_answers -- --nocapture` (`SAME_ANSWERS_PRINT=1` prints the hash only,
+//! `SAME_ANSWERS_PRINT=all` every answer and then the hash).
 
 use replica::encode::to_hex;
 use replica::ids::sha256;
@@ -100,6 +101,9 @@ fn s7_the_planner_answers_the_same_questions_the_same_way() {
         }
     });
     let hash = to_hex(&sha256(out.as_bytes()));
+    if std::env::var("SAME_ANSWERS_PRINT").as_deref() == Ok("all") {
+        print!("{out}");
+    }
     if std::env::var_os("SAME_ANSWERS_PRINT").is_some() {
         println!("{hash}");
         return;
