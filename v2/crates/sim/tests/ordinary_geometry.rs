@@ -559,3 +559,47 @@ fn ordinary_level_yaw_keeps_exact_ring_order_and_height_band() {
         assert_eq!(signature(&boxes(&tree)), vec![(ring, 1_000_000, 2_200_000)]);
     }
 }
+
+#[test]
+fn ordinary_oblique_box_encloses_every_corner_with_an_odd_height_span() {
+    let fields = BTreeMap::from([(
+        F_SOLIDS,
+        Value::Array(vec![row(&[123, -456, 1000, 500, 0, 51, 450])]),
+    )]);
+    for yaw in [0, 37_000, 90_000] {
+        for roll in [60, 13_000, 38_380, 89_999, 90_000, 180_000] {
+            let [w, _, y, _] = Quat::from_yaw_mdeg(roll).unwrap().parts();
+            let turn = Quat::from_yaw_mdeg(yaw)
+                .unwrap()
+                .then(Quat::new(w, 0, 0, y).unwrap())
+                .unwrap();
+            let at = Vec3::new(3_000_000, 5_000_000, -7_000_000);
+            let chosen = replica::kinds::solid::now(&fields, at, turn).unwrap();
+            let b = &chosen[0];
+            let origin = at
+                .plus(turn.rotate(Vec3::new(123 * MM, 0, -456 * MM)).unwrap())
+                .unwrap();
+            let mut ys = Vec::new();
+            for x in [-1000, 1000] {
+                for y in [51, 450] {
+                    for z in [-500, 500] {
+                        let p = origin
+                            .plus(turn.rotate(Vec3::new(x * MM, y * MM, z * MM)).unwrap())
+                            .unwrap();
+                        ys.push(p.y);
+                        for edge in 0..4 {
+                            let (a, q) = (b.ring[edge], b.ring[(edge + 1) % 4]);
+                            let cross = i128::from(q[0] - a[0]) * i128::from(p.z - a[1])
+                                - i128::from(q[1] - a[1]) * i128::from(p.x - a[0]);
+                            assert!(cross >= 0, "yaw {yaw} roll {roll}: {p:?} outside {b:?}");
+                        }
+                    }
+                }
+            }
+            assert_eq!(
+                (b.y0, b.y1),
+                (*ys.iter().min().unwrap(), *ys.iter().max().unwrap())
+            );
+        }
+    }
+}
