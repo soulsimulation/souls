@@ -897,24 +897,40 @@ fn with_deck(text: &str, (x, z): (i64, i64)) -> String {
 /// square of the open ground is put back on its route map with the same pieces, as a local rebuild puts back the
 /// squares it cuts again, which numbers those pieces and their portals anew. Every route sampled between standing
 /// spots, and from each square's middle to each diagonal neighbour's (two ways of one cost, through either square
-/// beside them), is the same as on the map as built: in an empty yard of 4 by 4 squares, and in two test worlds in
-/// each class.
+/// beside them, round the box on their corner), is the same as on the map as built: in a yard of 4 by 4 squares with
+/// a box on each inner corner, and in two test worlds, in each class.
 #[test]
 fn a_map_whose_portals_are_numbered_again_chooses_the_same_routes() {
-    let yard = r#"{"format": "souls/import-eden/1",
-  "kinds": [], "things": [], "doors": [],
-  "places": [{"id": "p_yard", "name": "yard", "kind": "zone", "of": "area",
-              "polygon": [[-32000, -32000], [32000, -32000], [32000, 32000], [-32000, 32000]]}],
-  "bake": {"things": 0, "doors": 0, "rooms": 0, "floors": 0, "floor surfaces": 0, "solids": 0, "slots": 0,
-           "windows": 0, "doorways": 0},
-  "byRef": {}
-}"#
-    .to_owned();
+    // A box 4 m square and 2 m high on each inner corner of the yard's squares: a walk from a square's middle to its
+    // diagonal neighbour's goes round it, either way at one cost.
+    let boxes: Vec<String> = (-1..=1)
+        .flat_map(|i| (-1..=1).map(move |j| (i * 16_000, j * 16_000)))
+        .enumerate()
+        .map(|(k, (x, z))| {
+            format!(
+                r#"{{"id": "box_{k}", "def": "core-thing@1", "ref": "core-thing@1", "parent": null,
+                    "pose": [{x}, 0, {z}, 0], "world": [{x}, 0, {z}, 0], "scale_ppm": 1000000, "name": "box {k}",
+                    "solids": [[0, 0, 2000, 2000, 0, 0, 2000]]}}"#
+            )
+        })
+        .collect();
+    let yard = format!(
+        r#"{{"format": "souls/import-eden/1",
+  "kinds": [{{"ref": "core-thing@1", "hash": "cc", "name": "core:thing", "form": "point"}}],
+  "things": [{}], "doors": [],
+  "places": [{{"id": "p_yard", "name": "yard", "kind": "zone", "of": "area",
+              "polygon": [[-32000, -32000], [32000, -32000], [32000, 32000], [-32000, 32000]]}}],
+  "bake": {{"things": 9, "doors": 0, "rooms": 0, "floors": 0, "floor surfaces": 0, "solids": 9, "slots": 0,
+           "windows": 0, "doorways": 0}},
+  "byRef": {{"core-thing@1": 9}}
+}}"#,
+        boxes.join(", ")
+    );
     let w = testworld::generate(1, 0).expect("the test world");
     // The same answers' world (`tests/same_answers.rs`), whose routes include ways of one cost.
     let w3 = testworld::generate(1, 3).expect("the test world, seed 3");
     for (what, text) in [
-        ("the empty yard", yard),
+        ("the yard of boxes", yard),
         ("the test world", w.text),
         ("the test world, seed 3", w3.text),
     ] {
