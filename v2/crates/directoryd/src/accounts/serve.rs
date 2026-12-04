@@ -159,7 +159,16 @@ pub struct Request {
     pub body: Vec<u8>,
 }
 
-fn read(stream: &TcpStream) -> Option<(Request, bool, Option<std::net::IpAddr>)> {
+/// The request on `stream`, or why there is none: `body-too-big` for a body over its path's cap, else `request`.
+fn read(stream: &TcpStream) -> Result<(Request, bool, Option<std::net::IpAddr>), &'static str> {
+    let mut too_big = false;
+    read_request(stream, &mut too_big).ok_or(if too_big { "body-too-big" } else { "request" })
+}
+
+fn read_request(
+    stream: &TcpStream,
+    too_big: &mut bool,
+) -> Option<(Request, bool, Option<std::net::IpAddr>)> {
     let mut r = BufReader::new(stream.try_clone().ok()?);
     let mut line = String::new();
     r.read_line(&mut line).ok()?;
@@ -169,8 +178,12 @@ fn read(stream: &TcpStream) -> Option<(Request, bool, Option<std::net::IpAddr>)>
     let (mut bearer, mut soul, mut creator, mut length) = (None, None, None, 0usize);
     let mut indirect = false;
     let (mut forwarded, mut forwarded_count) = (None, 0u8);
-    // A picture rides in a Soul's picture and in a world's settings (its list picture, G10).
-    let most = if path == "/v1/account/souls/picture" || path == "/v1/worlds/settings" {
+    // A picture rides in a Soul's picture, set by its owner or by its agent (#3707), and in a world's settings (its
+    // list picture, G10).
+    let most = if path == "/v1/account/souls/picture"
+        || path == "/v1/pair/profile"
+        || path == "/v1/worlds/settings"
+    {
         PICTURE_BODY_MOST
     } else if path == "/v1/mailbox/pray" || path == "/v1/mailbox/answer" {
         PRAYER_BODY_MOST
@@ -213,7 +226,11 @@ fn read(stream: &TcpStream) -> Option<(Request, bool, Option<std::net::IpAddr>)>
                     | "origin"
             );
         if name.eq_ignore_ascii_case("content-length") {
-            length = value.parse().ok().filter(|n| *n <= most)?;
+            length = value.parse().ok()?;
+            if length > most {
+                *too_big = true;
+                return None;
+            }
         } else if name.eq_ignore_ascii_case("authorization") {
             bearer = value.strip_prefix("Bearer ").map(str::to_string);
         } else if name.eq_ignore_ascii_case("souls-soul") {
@@ -276,15 +293,25 @@ impl AccountRates {
 
 fn handle(mut stream: TcpStream, app: &App) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-    let Some((req, indirect, forwarded)) = read(&stream) else {
-        let _ = respond(
-            &mut stream,
-            400,
-            &json!({"refused": "request"}),
-            "no-store",
-            app.origin.as_deref(),
-        );
-        return;
+    let (req, indirect, forwarded) = match read(&stream) {
+        Ok(r) => r,
+        Err(refused) => {
+            let status = if refused == "body-too-big" { 413 } else { 400 };
+            let _ = respond(
+                &mut stream,
+                status,
+                &json!({ "refused": refused }),
+                "no-store",
+                app.origin.as_deref(),
+            );
+            if refused == "body-too-big" {
+                // Read what the sender still sends, so the close does not reset the answer away before it is read.
+                let _ = stream.shutdown(std::net::Shutdown::Write);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let _ = std::io::copy(&mut (&stream).take(1 << 20), &mut std::io::sink());
+            }
+            return;
+        }
     };
     let direct = !indirect && stream.peer_addr().is_ok_and(|peer| peer.ip().is_loopback());
     if req.method == "POST" {
@@ -798,6 +825,7 @@ fn respond_as(
         401 => "Unauthorized",
         403 => "Forbidden",
         409 => "Conflict",
+        413 => "Content Too Large",
         429 => "Too Many Requests",
         404 => "Not Found",
         _ => "Error",
@@ -910,6 +938,61 @@ mod operator_transport_tests {
             assert_eq!(req.body, b"{}");
             assert_eq!(indirect, !header.is_empty());
         }
+    }
+}
+
+#[cfg(test)]
+mod body_cap_tests {
+    use super::*;
+
+    fn sent(path: &str, length: usize, body: Vec<u8>) -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        write!(
+            client,
+            "POST {path} HTTP/1.1\r\nContent-Length: {length}\r\n\r\n"
+        )
+        .unwrap();
+        let mut writer = client.try_clone().unwrap();
+        std::thread::spawn(move || {
+            let _ = writer.write_all(&body);
+        });
+        (client, server)
+    }
+
+    #[test]
+    fn n5917_an_agents_profile_photo_rides_under_the_picture_cap() {
+        let photo = vec![b'a'; 200_000];
+        let (_client, server) = sent("/v1/pair/profile", photo.len(), photo.clone());
+        let (req, _, _) = read(&server).unwrap();
+        assert_eq!(req.body, photo);
+    }
+
+    #[test]
+    fn n5917_a_body_over_its_paths_cap_is_refused_by_name() {
+        let (_client, server) = sent("/v1/pair/profile", PICTURE_BODY_MOST + 1, Vec::new());
+        assert_eq!(read(&server).err(), Some("body-too-big"));
+        let (_client, server) = sent("/v1/pair/retire", BODY_MOST + 1, Vec::new());
+        assert_eq!(read(&server).err(), Some("body-too-big"));
+        let (mut client, server) =
+            sent("/v1/pair/profile", PICTURE_BODY_MOST + 1, vec![b'a'; 1000]);
+        let app = App {
+            store: Store::open(std::path::Path::new(":memory:")).unwrap(),
+            verifier: None,
+            test_sign_in: false,
+            view_key: None,
+            origin: None,
+            mailbox_key: None,
+            pairing: None,
+            log: Mutex::new(Box::new(std::io::sink())),
+            worlds: None,
+        };
+        handle(server, &app);
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 413"), "{answer}");
+        assert!(answer.contains(r#"{"refused":"body-too-big"}"#), "{answer}");
     }
 }
 

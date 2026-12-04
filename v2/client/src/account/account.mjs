@@ -7,6 +7,7 @@ import { CREDENTIALS, Refused, runtimeOf } from '../home/home.mjs';
 import { pairAddress, worldNameOf } from '../pair/address.mjs';
 import { localId } from '../pair/pair.mjs';
 import { writeGuide } from '../home/guide.mjs';
+import { fitPhoto, LIMITS, profileRefusal } from './photo.mjs';
 
 const ALIAS = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$/;
 const fail = (code, detail) => { throw new Refused(code, detail); };
@@ -157,7 +158,6 @@ export const hasAccount = (home) => connectedAccounts(home).accounts.length > 0;
 
 // #3707: the agent's own profile, retire and revoke, as today's client has them.
 const grantOf = (soul) => (soul.startsWith('s_') ? `soul-${soul.slice(2)}` : soul);
-const PICTURE_MOST = 262_144;
 /** A Soul this home holds a token for: its token and the directory it was paired at. */
 export function seatOf(home, soul) {
   const worlds = read(home, CREDENTIALS).souls?.[soul] ?? {}, config = read(home, 'config.json');
@@ -179,20 +179,31 @@ export async function soulProfile(home, soul, args, io = {}) {
   const seat = seatOf(home, soul);
   if (!seat) fail('not-paired', 'this Soul has no token here; adopt it first');
   const [field, ...rest] = args, value = rest.join(' ').trim(), body = { token: seat.token };
+  let resized = null;
   if (field !== undefined) {
     if (!['name', 'description', 'photo'].includes(field) || !value) fail('profile-usage', 'profile | profile name "Name" | profile description "Text" | profile photo <file.png|file.jpg|auto>');
     if (field === 'photo' && value === 'auto') body.picture = null;
     else if (field === 'photo') {
       const file = resolve(value);
       let st; try { st = lstatSync(file); } catch { fail('profile-photo', 'no such file'); }
-      if (!st.isFile() || st.size > PICTURE_MOST || !/\.(png|jpe?g)$/i.test(file)) fail('profile-photo', 'profile photo takes a local PNG or JPEG of at most 256 KiB, max 512×512');
-      body.picture = readFileSync(file).toString('base64url');
+      if (!st.isFile()) fail('profile-photo', `profile photo takes a local file: ${LIMITS}`);
+      // #5917: a bigger photo is resized and compressed here to fit, and the answer says so.
+      const fitted = await fitPhoto(file, home, io.photo);
+      body.picture = fitted.bytes.toString('base64url');
+      resized = fitted.resized;
     } else body[field] = value;
   }
-  const b = await post(seat.address, '/v1/pair/profile', body, null, io.send);
+  let b;
+  try { b = await post(seat.address, '/v1/pair/profile', body, null, io.send); } catch (e) {
+    // #5917: the directory's code stays; its words say what it means.
+    const plain = profileRefusal(e.code);
+    if (plain) fail(e.code, plain);
+    throw e;
+  }
   // The home knows the Soul by its new name too (list, and a retire by name).
   if (body.name && b.profile?.name) { const c = read(home, 'config.json'); c.souls = { ...c.souls, [soul]: { ...c.souls?.[soul], id: soul, name: b.profile.name } }; put(home, 'config.json', c); }
-  return { ok: true, soul, profile: { name: b.profile?.name ?? null, description: b.profile?.description ?? null, photo: b.profile?.picture ?? 'auto', retireAsked: !!b.profile?.retire_asked } };
+  return { ok: true, soul, profile: { name: b.profile?.name ?? null, description: b.profile?.description ?? null, photo: b.profile?.picture ?? 'auto', retireAsked: !!b.profile?.retire_asked },
+    ...(resized ? { resized: { ...resized, note: `resized from ${resized.from.side?.join('×') ?? '?'} px, ${Math.ceil(resized.from.bytes / 1024)} KiB to ${resized.to.side.join('×')} px, ${Math.ceil(resized.to.bytes / 1024)} KiB JPEG to fit (${LIMITS})` } } : {}) };
 }
 /** Where the owner confirms a retire (0.137): the Soul's card on its world's page, signed in (there is no separate
  *  Souls page). `#soul/<id>` opens that card. */
