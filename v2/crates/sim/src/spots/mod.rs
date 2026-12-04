@@ -14,6 +14,8 @@
 //!   the marks of the last tick (T1) and grants, in id order, as N8's turns do ([`Spots::write`]).
 //! - **The target itself** (#5592): a target that is clear ground, that nobody holds and that is not kept for
 //!   another body's room, is granted when the asker's walk reaches it, with nothing compared, however long the walk.
+//!   A body that holds another place for the target keeps it while it asks for the same order (the engine's own
+//!   resends); a new order is checked once the same way, and its hold moves to the target if it passes.
 //! - **Nearest**, for any other ask, is by walking, never through a wall: the free place with the least walking
 //!   distance from where the asker stands ([`Ground::walk`]) plus [`WEIGHT`] times its straight gap to the target,
 //!   ties by (ring, place). The walk keeps a place behind a wall far; the weight fills the rings nearest the target
