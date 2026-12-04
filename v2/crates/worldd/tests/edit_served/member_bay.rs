@@ -308,9 +308,37 @@ fn a1_v1_high_left_third_with_high_first_plan_after_four_joins() {
     c.replay();
 }
 
+/// Full high-first recipe; the separate three-place discriminator retains its endpoint.
+#[test]
+fn a1_v1_thirteen_places_with_high_first_plan_after_four_joins() {
+    const PLAN: &str = include_str!("member_bay_single_high_first_v1.json");
+    const PREPARATION: &str = include_str!("member_bay_preparation_high_left_v1.json");
+    assert_eq!(replica::encode::to_hex(&replica::ids::sha256(PLAN.as_bytes())),
+        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        "Task 4's exact authored high-first bytes");
+    let mut c = super::member_steps::Case::exact_plan_with_preparation(
+        "ms-v1-high-first-13", PLAN, PREPARATION, 4);
+    assert_eq!(c.places.len(), 13);
+    assert_eq!(c.parts.len(), 13);
+    c.join();
+    let joins = c.joins.clone();
+    assert_eq!(joins.len(), 4);
+    high_first_audit(&c, 90, true);
+    assert_eq!(c.joins, joins);
+    assert!(c.hands.iter().all(|h| h.sequence == 1));
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    c.replay();
+}
+
 /// Observe two native frame seats and the first high-left seat or named refusal.
 /// Reuses the fifth-place audit with no low-beam prefix or placement commands.
 fn high_first_prefix(c: &super::member_steps::Case, seconds: u64) {
+    high_first_audit(c, seconds, false);
+}
+
+// Same recipe and native audit, with the full case continuing after the third seat.
+fn high_first_audit(c: &super::member_steps::Case, seconds: u64, all: bool) {
     use super::*;
     use sim::activity::carry::grips::{self, Holds};
     use std::collections::BTreeSet;
@@ -324,9 +352,13 @@ fn high_first_prefix(c: &super::member_steps::Case, seconds: u64) {
     let mut holds = BTreeMap::<Id, Holds>::new();
     let mut consumed = 0;
     let mut selected = None;
+    let mut high_seen = false;
+    let mut selected_stocks = BTreeSet::new();
+    let mut current_selected = None;
+    let mut seated = BTreeMap::new();
     let mut frames = BTreeMap::new();
     let mut retained_materials = BTreeSet::new();
-    let deadline = Instant::now() + Duration::from_secs(seconds);
+    let mut deadline = Instant::now() + Duration::from_secs(seconds);
     let high_slot = c
         .places
         .iter()
@@ -386,7 +418,17 @@ fn high_first_prefix(c: &super::member_steps::Case, seconds: u64) {
                 if event.name.as_str() == grips::GRIPS {
                     let crew = replica::effects::read_id(event.fields.get(&1).unwrap()).unwrap();
                     let h = Holds::read(&Value::Map(event.fields.clone())).unwrap();
-                    if h.phase != grips::RELEASED
+                    if all && h.phase != grips::RELEASED
+                        && c.parts.values().any(|id| *id == h.load)
+                    {
+                        selected_stocks.insert(h.load);
+                        if copy.tree().handle(h.load).and_then(|n| copy.tree().node(n))
+                            .is_some_and(|n| n.parent() != Some(c.site))
+                        {
+                            current_selected = Some(h.load);
+                        }
+                    }
+                    if (!all || !high_seen) && h.phase != grips::RELEASED
                         && c.places.iter().any(|p| p.kind == "mars:deck_beam"
                             && c.parts[&p.name] == h.load)
                     {
@@ -415,6 +457,41 @@ fn high_first_prefix(c: &super::member_steps::Case, seconds: u64) {
                     assert_eq!(replica::world_model::plain(node.kind().as_str()), p.kind);
                 } else {
                     assert!(!retained_materials.contains(&stock), "original material disappeared");
+                }
+            }
+            if all {
+                let plan_kind = tree.node(tree.handle(c.site).unwrap()).unwrap().kind().as_str().to_owned();
+                for p in &c.places {
+                    let Some(stock) = worldd::assembly::in_slot(tree, c.site, p.number) else {
+                        assert!(!seated.contains_key(&p.name), "completed place lost stock: {}", p.name);
+                        continue;
+                    };
+                    assert!(c.parts.values().any(|id| *id == stock));
+                    let node = tree.node(tree.handle(stock).unwrap()).unwrap();
+                    assert_eq!(replica::world_model::plain(node.kind().as_str()), p.kind);
+                    assert_eq!(node.place().unwrap().support, Support::Slot);
+                    if let Some(previous) = seated.get(&p.name) {
+                        assert_eq!(*previous, stock, "completed place changed stock: {}", p.name);
+                    } else {
+                        assert!(selected_stocks.contains(&stock), "seat lacks native stock selection");
+                        assert!(!seated.values().any(|id| *id == stock), "stock used twice");
+                        assert!(part.effects.iter().any(|e| matches!(e.envelope.cause,
+                            replica::effects::Cause::Intent(id) if c.joins.values().any(|join| *join == id)
+                        )), "seating has no original join authority: {}", p.name);
+                        eprintln!("high-first seated {} using actual stock {}", p.name,
+                            c.parts.iter().find(|(_, id)| **id == stock).unwrap().0);
+                        seated.insert(p.name.clone(), stock);
+                        // Each new operation keeps the existing 90-second bound.
+                        deadline = Instant::now() + Duration::from_secs(seconds);
+                        current_selected = None;
+                    }
+                    for other_slot in structure.plan_joins(&plan_kind, p.number) {
+                        if let Some(other) = worldd::assembly::in_slot(tree, c.site, other_slot) {
+                            assert!(tree.links_at(stock).iter().any(|link|
+                                tree.ty(link).as_str() == "mars:joint" && link.other == other),
+                                "completed places lack an authored actual joint: {}", p.name);
+                        }
+                    }
                 }
             }
             let mut frame_holders = BTreeSet::new();
@@ -487,25 +564,47 @@ fn high_first_prefix(c: &super::member_steps::Case, seconds: u64) {
                     .unwrap_or_else(|e| panic!("first high-first contact failure: {e}"));
                 }
             }
-            assert_eq!(frame_holders.len(), frames.len(),
-                "every seated frame retains a real supported holder");
-            if frames.len() == 2 {
+            if all {
+                let braced = structure.braced(tree, c.site).expect("actual plan brace facts");
+                for (name, stock) in &frames {
+                    let slot = c.places.iter().find(|p| p.name == *name).unwrap().number;
+                    assert!(braced.contains(&slot) || frame_holders.contains(stock),
+                        "unbraced frame lacks a real supported holder");
+                }
+            } else {
+                assert_eq!(frame_holders.len(), frames.len(),
+                    "every seated frame retains a real supported holder");
+            }
+            if all || frames.len() == 2 {
                 for event in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
                     if event.name.as_str() == "souls:member-waiting" {
+                        if all && frames.len() < 2 {
+                            let activity = replica::effects::read_id(event.fields.get(&1).unwrap()).unwrap();
+                            // Sequential joins may briefly publish insufficient-crew waits.
+                            if tree.links_at(activity).iter().filter(|link|
+                                tree.ty(link).as_str() == replica::activity::MEMBER
+                                    && c.joins.contains_key(&link.other)).count() != 4
+                            {
+                                continue;
+                            }
+                        }
                         let Some(Value::Bytes(code)) = event.fields.get(&2) else {
                             panic!("first high-left wait has no named code: {event:?}");
                         };
                         let Some(Value::Bytes(reason)) = event.fields.get(&3) else {
                             panic!("first high-left wait has no detail: {event:?}");
                         };
-                        panic!("first high-left admission refusal {}: {}; selected stock {:?}",
+                        panic!("high-first admission refusal {}: {}; place {:?}; selected stock {:?}",
                             String::from_utf8_lossy(code), String::from_utf8_lossy(reason),
-                            selected.and_then(|id| c.parts.iter().find(|(_, stock)| **stock == id)
+                            if all { c.places.iter().find(|p| !seated.contains_key(&p.name))
+                                .map(|p| p.name.as_str()) } else { Some("beam_1_high_l") },
+                            (if all { current_selected } else { selected })
+                                .and_then(|id| c.parts.iter().find(|(_, stock)| **stock == id)
                                 .map(|(name, _)| name.as_str())));
                     }
                 }
             }
-            if let Some(high) = worldd::assembly::in_slot(tree, c.site, high_slot) {
+            if !high_seen && let Some(high) = worldd::assembly::in_slot(tree, c.site, high_slot) {
                 assert_eq!(
                     selected,
                     Some(high),
@@ -533,13 +632,21 @@ fn high_first_prefix(c: &super::member_steps::Case, seconds: u64) {
                         .unwrap();
                     assert_eq!(replica::world_model::plain(node.kind().as_str()), p.kind);
                 }
+                if !all {
+                    return;
+                }
+                high_seen = true;
+            }
+            if all && seated.len() == 13 {
+                assert!(high_seen);
+                assert_eq!(retained_materials.len(), 13);
                 return;
             }
         }
         consumed = records.len();
         assert!(
             Instant::now() < deadline,
-            "the actual high-left stock was not admitted and seated after the two-frame prefix"
+            "high-first operation timed out; completed places: {:?}", seated.keys().collect::<Vec<_>>()
         );
         std::thread::sleep(Duration::from_millis(50));
     }
