@@ -79,6 +79,9 @@ Parts and connections retain their identities; a completed building is not colla
 Hard: a part is never left unsupported; nobody and no load passes through walls or fixed things; a part is never
 seated or lowered onto a Soul, and nobody is built in. No task loosens these to pass.
 
+Members of the same activity may come close to one another and their own load. Report that proximity rather
+than fail it; this does not relax support, fixed-geometry collision, landing body exclusion or escape.
+
 V1 permits modest visual imperfections while the page follows authoritative positions and contacts. Keep hand
 gap and transition diagnostics; universal five-centimetre/no-pop polish is deferred, not passed. This does not
 relax physical support, fixed collision, body exclusion, consent or admission.
