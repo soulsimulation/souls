@@ -300,7 +300,7 @@ fn distance(a: Vec3, b: Vec3) -> i64 {
 }
 
 #[test]
-fn refused_landing_retains_its_sample_and_blocked_commands_after_replay() {
+fn refused_landing_retains_its_sample_and_wrong_load_refusal_after_replay() {
     let mut c = Case::with_solids("landing-state", false);
     let center = p(0, 8 * M);
     for (hand, sign) in [(0, 1), (1, -1)] {
@@ -487,10 +487,10 @@ fn refused_landing_retains_its_sample_and_blocked_commands_after_replay() {
         let lift = c.hands[0].act(
             "carry:lift",
             crew,
-            BTreeMap::from([(1, c.nodes["crate"].to_value())]),
+            BTreeMap::from([(1, c.nodes["standing"].to_value())]),
         );
         assert_eq!(lift.kind, 2, "{lift:?}");
-        assert!(lift.why.contains("carry-grip-out-of-reach"), "{lift:?}");
+        assert!(lift.why.contains("carry-lifted"), "{lift:?}");
         assert_terminal(&c.w, c.w.souls[0], sequence, "carry:lift", crew, 2);
         let sequence = c.hands[0].sequence + 1;
         let walk = c.aim(0, before[0]); // Even a no-displacement request encounters the command-state gate.
@@ -541,10 +541,7 @@ fn assert_terminal(w: &Seeded, soul: Id, sequence: u64, verb: &str, target: Id, 
     );
 }
 
-/// Recovery uses ordinary consent and movement: one holder remains while the other leaves,
-/// steps outward and rejoins. The explicit same-load lift must then begin at the retained pose.
-#[test]
-fn refused_landing_recovers_after_a_holder_rejoins_at_a_clear_station() {
+fn recovery_ready() -> (Case, Id) {
     let mut c = Case::with_solids("landing-recovery", false);
     let center = p(0, 8 * M);
     for (hand, sign) in [(0, 1), (1, -1)] {
@@ -642,6 +639,13 @@ fn refused_landing_recovers_after_a_holder_rejoins_at_a_clear_station() {
         !holds.holds.iter().any(|h| h.body == second),
         "joining is not a fabricated hold"
     );
+    (c, crew)
+}
+
+/// Recovery uses ordinary consent and movement; both original holders can ultimately leave.
+#[test]
+fn refused_landing_recovers_after_a_holder_rejoins_at_a_clear_station() {
+    let (mut c, crew) = recovery_ready();
     let sequence = c.hands[0].sequence + 1;
     let lift = c.hands[0].act(
         "carry:lift",
@@ -678,4 +682,105 @@ fn refused_landing_recovers_after_a_holder_rejoins_at_a_clear_station() {
         let at = c.at(hand);
         c.walk(hand, at);
     }
+}
+
+fn terminal_id(w: &Seeded, soul: Id, sequence: u64) -> Id {
+    logged(w)
+        .iter()
+        .find_map(|part| {
+            let Value::Array(rows) = part.rest.get(&answers::ANSWERED)? else {
+                return None;
+            };
+            rows.iter().find_map(|row| {
+                let Value::Map(fields) = row else { return None };
+                let request = Intent::read(&encode(fields.get(&5)?).ok()?).ok()?;
+                if request.actor != Actor::Soul(soul) || request.sequence != sequence {
+                    return None;
+                }
+                replica::effects::read_id(fields.get(&3)?).ok()
+            })
+        })
+        .expect("exact request's minted authority")
+}
+
+#[test]
+fn interrupted_recovery_lift_pauses_at_its_actual_pose_and_accepts_a_fresh_lift() {
+    let (mut c, crew) = recovery_ready();
+    let first_sequence = c.hands[0].sequence + 1;
+    let lift = c.hands[0].act(
+        "carry:lift",
+        crew,
+        BTreeMap::from([(1, c.nodes["crate"].to_value())]),
+    );
+    assert_eq!(lift.kind, 1, "recovery committed: {lift:?}");
+    let seats: Vec<_> = c.hands.iter().map(|h| (h.sequence, h.crew)).collect();
+    c.hands.clear();
+    c.process.take(); // SIGKILL and reap, immediately after the durable admission receipt.
+    let (cut, _) = served_copy(&c.w);
+    let tree = cut.tree();
+    let node = tree.node(tree.handle(crew).unwrap()).unwrap();
+    let pose = node.place().unwrap();
+    let marker = node.fields()[&156].clone();
+    let Value::Array(record) = &marker else {
+        panic!("recovery marker")
+    };
+    assert_eq!(record[0], Value::Uint(2));
+    assert_eq!(record[14], Value::Text(Name::new("souls:lift").unwrap()));
+    let intent = terminal_id(&c.w, c.w.souls[0], first_sequence);
+    assert_eq!(
+        record[3],
+        intent.to_value(),
+        "marker names the new lift's exact request"
+    );
+    assert!(
+        pose.position.y < 1_050_000,
+        "killed before the lift's final sample"
+    );
+    let held = worldd::engine::holds_on(tree, crew).unwrap();
+    let bodies = [c.at(0), c.at(1)];
+    c.restart();
+    for (hand, (sequence, crew)) in c.hands.iter_mut().zip(seats) {
+        hand.sequence = sequence;
+        hand.crew = crew;
+    }
+    let (replayed, _) = served_copy(&c.w);
+    let node = replayed
+        .tree()
+        .node(replayed.tree().handle(crew).unwrap())
+        .unwrap();
+    assert_eq!(
+        node.place(),
+        Some(pose),
+        "replay installs no saved endpoint or automatic jump"
+    );
+    assert_eq!(node.fields()[&156], marker);
+    assert_eq!(
+        worldd::engine::holds_on(replayed.tree(), crew).unwrap(),
+        held
+    );
+    assert_eq!([c.at(0), c.at(1)], bodies);
+    assert_terminal(&c.w, c.w.souls[0], first_sequence, "carry:lift", crew, 1);
+    let second_sequence = c.hands[0].sequence + 1;
+    let lift = c.hands[0].act(
+        "carry:lift",
+        crew,
+        BTreeMap::from([(1, c.nodes["crate"].to_value())]),
+    );
+    assert_eq!(
+        lift.kind, 1,
+        "fresh request can recover the real replay pause: {lift:?}"
+    );
+    c.settle();
+    assert_ne!(terminal_id(&c.w, c.w.souls[0], second_sequence), intent);
+    assert_terminal(&c.w, c.w.souls[0], second_sequence, "carry:lift", crew, 1);
+    let down = c.down(crew, false);
+    assert_eq!(down.kind, 1, "recovered landing: {down:?}");
+    for hand in 0..2 {
+        let left = c.hands[hand].act("activity:leave", crew, BTreeMap::new());
+        assert_eq!(
+            left.kind, 1,
+            "both original carriers leave after replay: {left:?}"
+        );
+    }
+    assert_terminal(&c.w, c.w.souls[0], first_sequence, "carry:lift", crew, 1);
 }
