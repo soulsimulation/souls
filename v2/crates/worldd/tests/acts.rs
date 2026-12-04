@@ -3651,13 +3651,14 @@ fn motion_start_keeps_serialized_envelopes_monotone_and_earlier_samples() {
     let store = run.store.clone();
     run.stop();
     let bytes = store.0.lock().unwrap().bytes.clone();
-    let effects: Vec<_> = recover(&bytes)
+    let parts: Vec<_> = recover(&bytes)
         .unwrap()
         .records
         .into_iter()
         .filter(|record| !sim::recorder::is_input(record))
-        .flat_map(|record| Part::read(&record).unwrap().effects)
+        .map(|record| Part::read(&record).unwrap())
         .collect();
+    let effects: Vec<_> = parts.iter().flat_map(|part| &part.effects).collect();
     for (soul, initial) in [(w1(), at1()), (w2(), at2())] {
         let samples: Vec<_> = effects
             .iter()
@@ -3694,6 +3695,41 @@ fn motion_start_keeps_serialized_envelopes_monotone_and_earlier_samples() {
             pair[1].envelope.at,
         );
     }
+    // Exercise the same strict native reader used by historyTimeline, with the real log's public view.
+    // The ordinary view builder preserves record order; no sorting or timestamp rewriting happens here.
+    let initial = world();
+    let state = initial.tree().to_state();
+    let redactions = replica::views::Redactions::default();
+    let views = replica::views::build(
+        &state,
+        initial.header(),
+        &parts,
+        &[replica::views::Key {
+            node: state.root,
+            level: replica::views::Level::Sampled,
+            audience: Audience::Everyone,
+        }],
+        &redactions,
+    )
+    .unwrap();
+    let bundle = replica::history::Bundle::new(
+        initial.header().hash().to_bytes(),
+        0,
+        60_000_000,
+        replica::history::public_snapshot(&state, &redactions),
+        views[0].to_value(),
+    )
+    .unwrap();
+    let timeline = replica::history::timeline::Timeline::read(
+        initial.header().stored(),
+        bundle.bytes(),
+        &bundle.hash(),
+        0,
+        2_000_000,
+    )
+    .expect("fresh actual serialized motion passes strict native history playback");
+    assert!(timeline.stats.records > 0);
+    assert!(!timeline.transitions.is_empty());
 }
 
 #[test]
