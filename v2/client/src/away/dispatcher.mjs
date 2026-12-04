@@ -7,7 +7,7 @@ import { clientOf, outdated, runtimeOf, soulsWithTokens } from '../home/home.mjs
 import { jobLoaded, launchError } from './install.mjs';
 import { lock, readState, writeState, withControl } from './state.mjs';
 import { ownerBudget } from './budget.mjs';
-import { droppedLogRows, logWake, plainRow, readLog } from './log.mjs';
+import { droppedLogRows, logWake, plainRow, readLog, tokenSummary } from './log.mjs';
 /** Only Souls holding a token can be served. Off and status ask running daemons alone, and never start one. The owner's
  * `quit` leaves a marker in the Soul's runtime folder (its next start removes it): dispatch restarts, once per dispatch,
  * only a daemon that is not running and has no marker, one that crashed or was ended by a signal. A quit Soul stays down. */
@@ -43,8 +43,10 @@ export async function setMode(options, enabled, launch) {
   const o = defaults(options);
   return withControl(o.home, async () => {
     const prior = readState(o.home), { path: _p, harness: _h, command: _c, template: _t, ...kept } = prior;
+    // #5887: since when away has been on, for its tokens per away hour.
+    const enabledAt = enabled ? (prior.enabled && prior.enabledAt ? prior.enabledAt : o.now()) : null;
     // A new launch replaces the last one's template too, so a custom harness's is never kept for claude or codex.
-    const state = { ...(enabled ? { ...prior, ...(launch ? { template: undefined } : {}), ...launch } : kept), enabled, generation: randomUUID(), failedStarts: 0, restingReason: null };
+    const state = { ...(enabled ? { ...prior, ...(launch ? { template: undefined } : {}), ...launch } : kept), enabled, enabledAt, generation: randomUUID(), failedStarts: 0, restingReason: null };
     // Disable locally first: even a disconnected daemon cannot let the dispatcher start another turn.
     writeState(o.home, state);
     const failures = [];
@@ -81,7 +83,8 @@ export async function awayStatus(options) {
     ...(missing ? { code: 'away-job-not-loaded', say: 'Away is switched on, but its background job is not loaded, so no away turn can start. Run away on again.' }
       : launch ? { code: launch.reason, say: 'Away is switched on, but its job could not find node or the Souls client (moved or upgraded), so no away turn can start. Run away on again.' } : {}),
     restingReason: launch?.reason ?? state.restingReason ?? ownerBudget(state, o.now()).restingReason, failedStarts: state.failedStarts ?? 0,
-    budget: ownerBudget(state, o.now()), souls, recent, lines: recent.map(plainRow), discardedLogRows: droppedLogRows(o.home),
+    budget: ownerBudget(state, o.now()), tokens: tokenSummary(readLog(o.home), { now: o.now(), enabledAt: state.enabled ? state.enabledAt ?? null : null }),
+    souls, recent, lines: recent.map(plainRow), discardedLogRows: droppedLogRows(o.home),
     note: 'This computer must stay awake. A closed or sleeping computer cannot run its Souls. The local log keeps the newest 1000 rows.' };
 }
 export async function dispatch(options) {
@@ -93,7 +96,7 @@ export async function dispatch(options) {
   const budget = ownerBudget(readState(o.home), o.now());
   const generation = state.generation, turnId = randomUUID(), claims = [];
   const controller = new AbortController(); let timer, cancelReason;
-  const eachWake = (event, outcome) => { for (const c of claims) for (const w of c.pending) logWake(o.home, w, event, { soul: c.soul, turnId, outcome, now: o.now() }); };
+  const eachWake = (event, outcome, tokens) => { for (const c of claims) for (const w of c.pending) logWake(o.home, w, event, { soul: c.soul, turnId, outcome, tokens, now: o.now() }); };
   const release = async (complete) => { for (const c of claims) await o.ask(c.soul, { op: 'away', do: complete ? 'confirm' : 'release', generation, turnId }).catch(() => {}); };
   try {
     // Re-read after the atomic lock: another setup/off may have run while this process waited.
@@ -152,7 +155,7 @@ export async function dispatch(options) {
     let result;
     try { result = await o.run(turn); } catch (e) { result = { ok: false, started: false, code: e.code ?? 'agent-start-failed' }; }
     if (cancelReason || !matches(o.home, generation)) {
-      await release(false); eachWake('cancelled', cancelReason ?? 'away off'); return { ok: true, reason: cancelReason ?? 'off' };
+      await release(false); eachWake('cancelled', cancelReason ?? 'away off', result?.tokens ?? null); return { ok: true, reason: cancelReason ?? 'off' };
     }
     if (!loggedStart && result?.started !== false && result?.ok !== false) eachWake('started', 'agent turn started');
     // Process exit does not prove a wake handled. The agent confirms handled IDs explicitly; release the rest.
@@ -166,7 +169,7 @@ export async function dispatch(options) {
       for (const w of c.pending) {
         const terminal = (after?.outcomes ?? []).findLast((v) => v.wakeId === w.wakeId && v.turnId === turnId);
         const event = terminal?.event === 'completed' ? 'completed' : terminal?.event === 'cancelled' ? 'cancelled' : 'failed';
-        logWake(o.home, w, event, { soul: c.soul, turnId, now: o.now(),
+        logWake(o.home, w, event, { soul: c.soul, turnId, now: o.now(), tokens: result?.tokens ?? null,
           outcome: terminal?.outcome ?? result?.code ?? 'turn ended; handled outcome is unknown without daemon confirmation',
           ...(terminal?.action ? { action: terminal.action } : {}), ...(terminal?.receipt ? { receipt: terminal.receipt } : {}) });
       }
