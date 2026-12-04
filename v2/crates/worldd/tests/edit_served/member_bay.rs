@@ -170,12 +170,20 @@ fn eastern_prefix(c: &super::member_steps::Case, expected: &[(&str, super::Id); 
     let deadline = Instant::now() + Duration::from_secs(seconds);
     let frames = [expected[0].1, expected[1].1];
     loop {
-        let records = logged(&c.w);
+        let records: Vec<_> = sim::log::recover(&std::fs::read(c.w.dir.join("log")).unwrap())
+            .unwrap()
+            .records
+            .into_iter()
+            .filter(|r| !sim::recorder::is_input(r))
+            .map(|r| replica::effects::Part::read(&r).unwrap())
+            .collect();
         for part in &records[consumed..] {
-            structure
-                .check(copy.tree(), &part.effects)
-                .unwrap_or_else(|e| panic!("first native prefix support failure: {e}"));
-            copy.apply(part).unwrap();
+            if !part.effects.is_empty() {
+                structure
+                    .check(copy.tree(), &part.effects)
+                    .unwrap_or_else(|e| panic!("first native prefix support failure: {e}"));
+                copy.apply(part).unwrap();
+            }
             if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
                 for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
                     bodies.insert(body, pose);
