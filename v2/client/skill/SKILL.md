@@ -56,7 +56,7 @@ Owner-set wakes: `wake add act-ended`, `wake add idle 30` (or `soul-arrives`, `c
 - An answer or a no: `ack <its id> "<reply>" --close done` (`failed`: a no or can't). Shown on your owner's page. Never send an act just to answer.
 - A note on the way: `ack <its id> "<reply>"` with no `--close` keeps it open.
 
-**Staying responsive.** Once (`listening` null) ask `help listening`'s `offer`, "No" equal; keep it: `listening yes|no`. Yes: watch `stream` (Claude Code: `Monitor`, longest timeout; on expiry say so, restart at once; else `help listening`); it replays what is open; serve ids once. No: `pending` each turn. "Stop listening": `stream stop`; never restart unasked. Away mode (`away on`, `away off`) is asked later: `/instructions.md`.
+**Staying responsive.** Once (`listening` null) ask `help listening`'s `offer`, "No" equal; keep it: `listening yes|no`. Yes: watch `stream` (Claude Code: `Monitor`, longest timeout; on expiry say so, restart at once; else `help listening`); it replays what is open; serve ids once. No: `pending` each turn. "Stop listening": `stream stop`; never restart unasked. Away mode (turns with no chat open) is asked later, alone: `help away`.
 
 ## What happened
 

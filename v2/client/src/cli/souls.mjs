@@ -19,7 +19,7 @@
 //   souls.mjs stream stop                     ends this Soul's streams and keeps the owner's answer as no
 //   souls.mjs listening [yes|no]              the owner's answer to live listening, kept in the Soul's folder (D2);
 //                                             `help listening`: the offer, the stop and each harness's way
-//   souls.mjs find <words...> [--limit n]     one search over the copy
+//   souls.mjs find <words...> [--limit n] [--kinds]   one search over the copy (--kinds: kind records too)
 //   souls.mjs pair <world url> --name "<Name>"   asks the world's directory for a Soul: prints a link and a code for
 //                                             the owner, keeps the request and returns (N13); nothing is left running
 //   souls.mjs start [--soul <id>] [--within <s>]   waits here for the owner's answer to that request, up to 90 s
@@ -158,7 +158,7 @@
 //   souls.mjs batch '<json list>'             several read commands in one call: [{"look":{}},{"find":"library"},
 //                                             {"inspect":"<id>"}]; a write in it is refused, not sent (#3704)
 //   souls.mjs catalog                         the kinds in the copy, how many of each, and their offers where known
-//   souls.mjs context [<words>] [--cursor n]  the named places and things, with the world's text for them (#3704)
+//   souls.mjs context [<words>] [--cursor n] [--kinds]  the named places and things, with the world's text for them (#3704)
 //   souls.mjs views <name> [<name>...] [--out f.png]   reference pictures: each drawn here as shoot draws it (#3704)
 //   any of them [--soul <id>]                 which Soul, when the home has more than one
 //
@@ -437,6 +437,8 @@ export function requestOf(argv, env = process.env) {
       });
     }
   }
+  // #5926: `--kinds` shows a creator's kind records too, which context and find leave out by default.
+  if ((op === 'context' || op === 'find') && rest.includes('--kinds')) { req.kinds = true; rest.splice(rest.indexOf('--kinds'), 1); }
   if (op === 'context') { req.words = rest.join(' '); if (opts.cursor !== undefined) req.cursor = Number(opts.cursor); }
   if (op === 'find') { req.words = rest.join(' '); if (opts.limit) req.limit = Number(opts.limit); }
   if (op === 'act' || op === 'can') req.acts = rest.map(forSeconds);
@@ -858,6 +860,8 @@ const shq = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
  */
 /** The safety page for agents (#3706): today's text, kept in this client and served as a world's /safety.md. */
 export const safetyText = () => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../help/safety.md'), 'utf8');
+/** #5887: `help away`, the away teaching the skill points to, as text. */
+export const awayText = () => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../help/away.md'), 'utf8');
 /**
  * #3704 (today's `views <ref>... [--out f]`): one picture per name, at most six, each drawn by `shoot` (the public
  * stream, in this machine's browser; with no browser, its words). With several and `--out f.png`, f-1.png, f-2.png...
@@ -875,7 +879,7 @@ export async function runViews(args, shootOne) {
 }
 
 /** `help <topic>`'s topics. */
-export const HELP_TOPICS = ['listening', 'schedule-wake', 'safety', 'account', 'carry', 'build'];
+export const HELP_TOPICS = ['listening', 'schedule-wake', 'safety', 'away', 'account', 'carry', 'build'];
 /**
  * #5921: `help listening`: how an agent stays responsive. The harness rows say only what each harness's own public
  * docs say (the design note's research, 4 Dec 2026); anything not documented there is said as unknown.
@@ -909,6 +913,7 @@ export function help(home, named, topic) {
     note: 'Each command is taught in the souls skill (.souls/bin/skill.md).' };
   if (topic === 'account') return { ok: true, commands: ['login <world URL> [--as alias]', 'login --wait [--as alias]', 'accounts [--use alias]', 'list --account [--as alias]', 'adopt <id or name> [world URL] [--as alias] [--move]', 'pair <world URL> [--as alias]', 'logout [--as alias]', 'profile [name "Name" | description "Text" | photo <file.png|auto>] [--soul <id>]', 'retire <name|id> [--as alias] | retire wait', 'revoke <name|id> [--as alias]'], memory: 'Adoption moves credentials only. Use export/import to move memory; logout leaves Soul tokens and memory unchanged.' };
   if (topic === 'listening') return { ok: true, topic, ...LISTENING_HELP };
+  if (topic === 'away') return { ok: true, topic, text: awayText() };
   if (topic === 'carry') return { ok: true, commands: CARRY_HELP, note: CARRY_NOTE };
   if (topic === 'build') return { ok: true, steps: BUILD_HELP, note: BUILD_NOTE };
   // T6 of #5269: any other word is an activity's or a kind's name, and its entry's own how-to answers it.
@@ -1049,6 +1054,7 @@ if (isMain(import.meta.url)) {
   const asked = requestOf(process.argv.slice(2)), { req, soul: named, refused, detail } = asked;
   // #3706: today's `help safety`, as text: the page a world serves at /safety.md, from the same file.
   if (process.argv[2] === 'help' && process.argv[3] === 'safety') { process.stdout.write(safetyText()); process.exit(0); }
+  if (process.argv[2] === 'help' && process.argv[3] === 'away') { process.stdout.write(awayText()); process.exit(0); }
   try {
     const home = findHome({ cwd: process.cwd(), env: process.env, homedir: homedir(), adds: ADDS.has(process.argv[2]), named: homeNamed });
     newsHome = home;

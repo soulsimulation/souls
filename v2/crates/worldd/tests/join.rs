@@ -1256,8 +1256,12 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
 /// 575, where b30 walks 1-2 mm otherwise because b6, b12 and b18 hold no ask while they wait; b30's first walk then ends
 /// 712 mm short at tick 613 (725 mm at tick 610 before): 876 records, 1,687 motion samples. With only that line switched
 /// off the run writes the previous pin (3008656c...), so the rule is the whole difference.
+/// Re-pinned by #5803: 42 actual pre-step motion endpoints retain their historical sample times, while their
+/// canonical envelopes use publication time: 876 records, 1,729 motion samples. The isolated control restores the
+/// previous pin: 48 inputs and 828 tick parts' body rows match; 74 receipts differ only in shifted sequence references. The
+/// delayed checked-part commit correction leaves this fixture's native record bytes unchanged.
 const PINNED_MOTION_HISTORY: &str =
-    "14f078cca51d9fdfbef73ca209169c0d17ffe8308fa0ecd24ad14cfc4ff83a65";
+    "45c64d848160186c3d79a4d94ceec164747fb3b3b1f0dee8c8016ab68a321ac9";
 
 /// R21: private membership is checked against the joined actor's authoritative body, not its principal id.
 #[test]
