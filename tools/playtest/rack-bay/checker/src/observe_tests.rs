@@ -1270,7 +1270,17 @@ fn aligned_public_motion_keeps_real_grip_faults_and_supported_controls() {
         let (mut state, entries, kinds) = contact_fixture(600_000);
         contact_motion(&mut state, &kinds, id(3), 50_000, feet);
         contact_motion(&mut state, &kinds, id(30), 50_000, 104_000);
-        let result = observe(&state, &entries, &kinds);
+        let (mut session, header, base) = public_session_at(&state, &entries, &kinds);
+        let part = public_contact_part(&mut state, &header, &base, 0, 0, 50_000);
+        session
+            .command(&obj(vec![
+                ("op", text("part")),
+                ("bytes", text(public_hex(&part))),
+            ]))
+            .unwrap();
+        let result = session
+            .command(&obj(vec![("op", text("inspect"))]))
+            .unwrap();
         assert_eq!(
             result.get("proved"),
             Some(&J::Bool(true)),
@@ -1447,4 +1457,79 @@ fn aligned_but_stale_moving_poses_do_not_prove_later_contact_state() {
             .to_json()
             .contains("public physical time alignment unproved")
     );
+}
+
+#[test]
+fn moving_boundary_requires_verified_complete_part_and_resets_on_baseline() {
+    let (mut state, entries, kinds) = contact_fixture(100_000);
+    contact_motion(&mut state, &kinds, id(3), 50_000, 0);
+    contact_motion(&mut state, &kinds, id(30), 50_000, 0);
+    let (mut session, header, base) = public_session_at(&state, &entries, &kinds);
+    assert_eq!(
+        session
+            .command(&obj(vec![("op", text("inspect"))]))
+            .unwrap()
+            .get("proved"),
+        Some(&J::Bool(false))
+    );
+    let part = public_contact_part(&mut state, &header, &base, 0, 0, 50_000);
+    session
+        .command(&obj(vec![
+            ("op", text("part")),
+            ("bytes", text(public_hex(&part))),
+            ("deferred", J::Bool(true)),
+        ]))
+        .unwrap();
+    assert_eq!(session.boundary, None);
+    assert_eq!(session.pending_boundary, Some(50_000));
+    session.command(&obj(vec![("op", text("verify"))])).unwrap();
+    assert_eq!(session.boundary, Some(50_000));
+    assert_eq!(session.pending_boundary, None);
+    assert_eq!(
+        session
+            .command(&obj(vec![("op", text("inspect"))]))
+            .unwrap()
+            .get("proved"),
+        Some(&J::Bool(true))
+    );
+    let digest = session.player.as_ref().unwrap().hash().unwrap();
+    session
+        .command(&obj(vec![
+            ("op", text("cross")),
+            ("generation", text(public_hex(&[0x91; 32]))),
+            ("digest", text(public_hex(&digest))),
+        ]))
+        .unwrap();
+    assert_eq!(
+        session.boundary,
+        Some(50_000),
+        "cross preserves only the already validated endpoint"
+    );
+    session
+        .command(&obj(vec![
+            ("op", text("baseline")),
+            ("header", text(public_hex(header.stored()))),
+            ("baseline", text(public_hex(&base))),
+        ]))
+        .unwrap();
+    assert_eq!(session.boundary, None);
+    assert_eq!(session.pending_boundary, None);
+    assert_eq!(
+        session
+            .command(&obj(vec![("op", text("inspect"))]))
+            .unwrap()
+            .get("proved"),
+        Some(&J::Bool(false))
+    );
+    assert!(
+        session
+            .command(&obj(vec![
+                ("op", text("part")),
+                ("bytes", text(public_hex(&part[..part.len() / 2])))
+            ]))
+            .is_err()
+    );
+    assert_eq!(session.boundary, None);
+    assert_eq!(session.pending_boundary, None);
+    assert!(session.failed);
 }

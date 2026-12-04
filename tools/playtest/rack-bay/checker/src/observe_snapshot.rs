@@ -6,7 +6,11 @@ use worldd::assembly::{Carrier, out_of_reach};
 
 // A public projection retains each node's latest sample, not a common-time pose.
 // Velocities describe those samples; advancing them is not exact physical proof.
-pub(super) fn coherent_time(nodes: &Nodes, structure: &Structure) -> Result<(), String> {
+pub(super) fn coherent_time(
+    nodes: &Nodes,
+    structure: &Structure,
+    boundary: Option<i64>,
+) -> Result<(), String> {
     use replica::pose::HandOff;
     let mut times = std::collections::BTreeSet::new();
     let mut moving = false;
@@ -31,7 +35,12 @@ pub(super) fn coherent_time(nodes: &Nodes, structure: &Structure) -> Result<(), 
         times.insert(sample.at);
         moving |= sample.linear != Vec3::ZERO || sample.angular != Vec3::ZERO;
     }
-    if moving && (times.len() != 1 || missing) {
+    if moving
+        && (times.len() != 1
+            || missing
+            || boundary.is_none()
+            || times.iter().next().copied() != boundary)
+    {
         return Err(
             "public physical time alignment unproved: moving poses lack a common exact sample time"
                 .into(),
