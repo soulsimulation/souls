@@ -12,11 +12,24 @@ export const PRESETS = Object.freeze({
   one_wall: {kind: 'mars:deck_wall', baysLong: 1, baysWide: 1, levels: 2, plywood: true, stair: false, walls: ['left']},
 });
 
+export const V1_PRESETS = Object.freeze({
+  single_bay: PRESETS.single_bay,
+  two_bays: {...PRESETS.two_bays, kind: 'mars:deck_row_2_no_stair', stair: false},
+  corridor: PRESETS.corridor,
+  partial_deck: {...PRESETS.two_bays, kind: 'mars:deck_partial_2', stair: false, plywoodBays: [1]},
+  one_wall: PRESETS.one_wall,
+});
+
 export function makePlan(description, {kinds = libraryKinds()} = {}) {
-  const {baysLong = 1, baysWide = 1, levels = 2, deckMm = 1800, plywood = true, stair = true, walls = [], kind = 'mars:made_plan'} = description;
+  const {baysLong = 1, baysWide = 1, levels = 2, deckMm = 1800, plywood = true, plywoodBays, stair = true, walls = [], kind = 'mars:made_plan'} = description;
   if (levels !== 2) throw new Error('unsupported-levels: only the ground and 1.8 m deck are supported');
   if (deckMm !== 1800) throw new Error('unsupported-height: handing parts to higher floors is not supported');
   if (![baysLong, baysWide].every(n => Number.isSafeInteger(n) && n > 0)) throw new Error('invalid-bays');
+  if (plywoodBays !== undefined && (!Array.isArray(plywoodBays) ||
+      plywoodBays.some(bay => !Number.isSafeInteger(bay) || bay < 1 || bay > baysLong) ||
+      new Set(plywoodBays).size !== plywoodBays.length)) throw new Error('invalid-plywood-bays');
+  if (plywoodBays !== undefined && plywood !== true) throw new Error('conflicting-plywood-selection');
+  const sheetBays = new Set(plywoodBays ?? (plywood ? Array.from({length: baysLong}, (_, i) => i + 1) : []));
   if (walls.some(side => !['left', 'right'].includes(side))) throw new Error('unsupported-wall-side');
   const plan = deckRow({bays: baysLong, deckMm, stair: stair ? {bay: 1, side: 'l'} : null, kind, kinds});
   const source = plan.slots;
@@ -28,7 +41,7 @@ export function makePlan(description, {kinds = libraryKinds()} = {}) {
     for (const level of ['low', 'high']) for (const side of ['l', 'r']) order.push(`beam_${bay}_${level}_${side}`);
   }
   order.push(...Object.keys(source).filter(n => n.startsWith('joist_')));
-  if (plywood) order.push(...Object.keys(source).filter(n => n.startsWith('sheet_')));
+  order.push(...Object.keys(source).filter(n => n.startsWith('sheet_') && sheetBays.has(Number(n.split('_')[1]))));
   if (stair) order.push('stair');
   const slots = {};
   // Adjacent sheet edges meet exactly. Each strip keeps its own structural
@@ -58,7 +71,8 @@ export function makePlan(description, {kinds = libraryKinds()} = {}) {
   plan.slots = slots;
   plan.children = {build: {kind: 'mars:carry_activity', most: 1}};
   if (baysWide > 1) plan.text.card = `${baysLong * baysWide} bays in ${baysWide} touching rows with stepped ends, one 1.8 m deck and an outer stair.`;
-  else if (!plywood) plan.text.card = `${baysLong} bays with an open 2x4 ceiling and no plywood.`;
+  else if (!sheetBays.size) plan.text.card = `${baysLong} bays with an open 2x4 ceiling and no plywood.`;
+  else if (sheetBays.size < baysLong) plan.text.card = `${baysLong} bays with plywood on bays ${[...sheetBays].sort((a, b) => a - b).join(', ')}, open joists elsewhere, and ${stair ? 'one stair' : 'no stair'}.`;
   else if (walls.length) plan.text.card = 'One bay with a plywood ceiling and a wall panel on one side.';
   plan.geometry.bounds_mm[0] += (baysWide - 1) * rowSpacing;
   plan.geometry.bounds_mm[2] += (baysWide - 1) * 800;
