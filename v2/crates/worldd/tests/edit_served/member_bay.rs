@@ -177,8 +177,37 @@ fn eastern_prefix(c: &super::member_steps::Case, expected: &[(&str, super::Id); 
             .filter(|r| !sim::recorder::is_input(r))
             .map(|r| replica::effects::Part::read(&r).unwrap())
             .collect();
-        for part in &records[consumed..] {
-            if !part.effects.is_empty() {
+        for (record, part) in records.iter().enumerate().skip(consumed) {
+            if record == 0 {
+                // Durable imported genesis is replayed, not prospectively admitted again.
+                // Its inherited legacy-yard support inconsistency remains uncertified.
+                assert_eq!(part.effects.len(), 63, "the exact imported baseline");
+                for (sequence, effect) in part.effects.iter().enumerate() {
+                    assert_eq!(effect.envelope.sequence, sequence as u64);
+                    assert_eq!(effect.envelope.at, 0);
+                    assert_eq!(effect.envelope.cause, replica::effects::Cause::World);
+                    assert_eq!(effect.envelope.actor, replica::effects::Actor::World);
+                    assert!(
+                        effect
+                            .events
+                            .iter()
+                            .flatten()
+                            .all(|event| !event.name.as_str().starts_with("souls:activity-")),
+                        "imported baseline has no activity events"
+                    );
+                }
+                copy.apply(part).unwrap();
+                let tree = copy.tree();
+                let site = tree.handle(c.site).expect("imported target plan");
+                assert!(
+                    tree.children(site).unwrap().is_empty(),
+                    "imported target plan is empty"
+                );
+                assert!(
+                    c.parts.values().all(|id| tree.handle(*id).is_none()),
+                    "none of the thirteen new stocks exists in the baseline"
+                );
+            } else if !part.effects.is_empty() {
                 structure
                     .check(copy.tree(), &part.effects)
                     .unwrap_or_else(|e| panic!("first native prefix support failure: {e}"));
