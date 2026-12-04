@@ -120,6 +120,12 @@ test('current cosmetic contacts: a known missing interval rejects interior queri
  for(const time of[1000001,1500000,1999999]){const f=a.page(time);assert(!f.bodies['draw-person'],'unknown interval at '+time);assert(f.errors.includes('carrier-frame:person'));}
  assert.equal(a.page(2000000).bodies['draw-person'].assignment.chosenAt,2000000);
 });
+test('current cosmetic contacts: recreation after removed state expires cannot recover an old cosmetic choice',()=>{
+ const a=lateContact();assert.deepEqual(a.page(1000000).bodies['draw-person'].order,[0,1]);
+ a.feed({from:1000000,to:2000000,removed:['person']});a.feed({from:2000000,to:34000000});
+ a.feed({from:34000000,to:35000000,nodes:[n('person','floor',{at:34000000,rot:[0,0,Q,0],soul:a.m.soul})]});
+ const b=a.page(35000000).bodies['draw-person'];assert.deepEqual(b.order,[1,0]);assert.deepEqual(b.assignment,{source:'current-sample-cosmetic',chosenAt:35000000});
+});
 test('current cosmetic contacts: source handoff discards cosmetic choices',()=>{
  const a=lateContact();a.page(1000000);setCarryPage(a.parts);setCarryPage(null);assert.equal(a.page(2000000).bodies['draw-person'].assignment.chosenAt,2000000);
 });
