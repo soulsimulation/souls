@@ -284,6 +284,267 @@ fn fifth_prefix(c: &super::member_steps::Case, first: &[(&str, super::Id); 4], s
     }
 }
 
+/// Separate authored high-first discriminator. The low-first five-place RED at
+/// a7cea2a92cc188c85678ed9463ab367904eb3ca2 and every earlier control remain unchanged.
+#[test]
+fn a1_v1_high_left_third_with_high_first_plan_after_four_joins() {
+    const PLAN: &str = include_str!("member_bay_single_high_first_v1.json");
+    const PREPARATION: &str = include_str!("member_bay_preparation_high_left_v1.json");
+    assert_eq!(replica::encode::to_hex(&replica::ids::sha256(PLAN.as_bytes())),
+        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        "Task 4's exact authored high-first bytes");
+    let mut c = super::member_steps::Case::exact_plan_with_preparation(
+        "ms-v1-high-first", PLAN, PREPARATION, 4);
+    assert_eq!(c.places.len(), 13);
+    assert_eq!(c.parts.len(), 13);
+    c.join();
+    let joins = c.joins.clone();
+    assert_eq!(joins.len(), 4);
+    high_first_prefix(&c, 90);
+    assert_eq!(c.joins, joins);
+    assert!(c.hands.iter().all(|h| h.sequence == 1));
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    c.replay();
+}
+
+/// Observe two native frame seats and the first high-left seat or named refusal.
+/// Reuses the fifth-place audit with no low-beam prefix or placement commands.
+fn high_first_prefix(c: &super::member_steps::Case, seconds: u64) {
+    use super::*;
+    use sim::activity::carry::grips::{self, Holds};
+    use std::collections::BTreeSet;
+    let entries = json::Value::Obj(seeded_entries(&c.w));
+    let structure = sim::structure::Structure::from_entries(&entries);
+    let (end, _) = served_copy(&c.w);
+    assert!(structure.is_assembly(end.tree().node(end.tree().handle(c.site).unwrap())
+        .unwrap().kind().as_str()), "support rule recognizes the actual reordered plan");
+    let mut copy = replica::apply::Replica::start(end.header().stored()).unwrap();
+    let mut bodies = BTreeMap::new();
+    let mut holds = BTreeMap::<Id, Holds>::new();
+    let mut consumed = 0;
+    let mut selected = None;
+    let mut frames = BTreeMap::new();
+    let mut retained_materials = BTreeSet::new();
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    let high_slot = c
+        .places
+        .iter()
+        .find(|p| p.name == "beam_1_high_l")
+        .unwrap()
+        .number;
+    loop {
+        let records: Vec<_> = sim::log::recover(&std::fs::read(c.w.dir.join("log")).unwrap())
+            .unwrap()
+            .records
+            .into_iter()
+            .filter(|r| !sim::recorder::is_input(r))
+            .map(|r| replica::effects::Part::read(&r).unwrap())
+            .collect();
+        for (record, part) in records.iter().enumerate().skip(consumed) {
+            if record == 0 {
+                // Durable imported genesis is replayed, not prospectively admitted again.
+                // Its inherited legacy-yard support inconsistency remains uncertified.
+                assert_eq!(part.effects.len(), 63, "the exact imported baseline");
+                for (sequence, effect) in part.effects.iter().enumerate() {
+                    assert_eq!(effect.envelope.sequence, sequence as u64);
+                    assert_eq!(effect.envelope.at, 0);
+                    assert_eq!(effect.envelope.cause, replica::effects::Cause::World);
+                    assert_eq!(effect.envelope.actor, replica::effects::Actor::World);
+                    assert!(
+                        effect
+                            .events
+                            .iter()
+                            .flatten()
+                            .all(|event| !event.name.as_str().starts_with("souls:activity-")),
+                        "imported baseline has no activity events"
+                    );
+                }
+                copy.apply(part).unwrap();
+                let tree = copy.tree();
+                let site = tree.handle(c.site).expect("imported target plan");
+                assert!(
+                    tree.children(site).unwrap().is_empty(),
+                    "imported target plan is empty"
+                );
+                assert!(
+                    c.parts.values().all(|id| tree.handle(*id).is_none()),
+                    "none of the thirteen new stocks exists in the baseline"
+                );
+            } else {
+                structure
+                    .check(copy.tree(), &part.effects)
+                    .unwrap_or_else(|e| panic!("first high-first support failure: {e}"));
+                copy.apply(part).unwrap();
+            }
+            if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+                for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    bodies.insert(body, pose);
+                }
+            }
+            for event in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+                if event.name.as_str() == grips::GRIPS {
+                    let crew = replica::effects::read_id(event.fields.get(&1).unwrap()).unwrap();
+                    let h = Holds::read(&Value::Map(event.fields.clone())).unwrap();
+                    if h.phase != grips::RELEASED
+                        && c.places.iter().any(|p| p.kind == "mars:deck_beam"
+                            && c.parts[&p.name] == h.load)
+                    {
+                        assert_eq!(*selected.get_or_insert(h.load), h.load,
+                            "the first high-left operation changed selected stock");
+                    }
+                    holds.insert(crew, h);
+                }
+            }
+            let tree = copy.tree();
+            for name in ["frame_2", "frame_1"] {
+                let slot = c.places.iter().find(|p| p.name == name).unwrap().number;
+                if let Some(stock) = worldd::assembly::in_slot(tree, c.site, slot) {
+                    assert!(c.parts.values().any(|id| *id == stock));
+                    assert_eq!(*frames.entry(name).or_insert(stock), stock,
+                        "a completed frame changed its original stock");
+                } else {
+                    assert!(!frames.contains_key(name), "a completed frame lost its stock");
+                }
+            }
+            // Audit identities throughout setup and every later native/body-only Part.
+            for p in &c.places {
+                let stock = c.parts[&p.name];
+                if let Some(node) = tree.handle(stock).and_then(|h| tree.node(h)) {
+                    retained_materials.insert(stock);
+                    assert_eq!(replica::world_model::plain(node.kind().as_str()), p.kind);
+                } else {
+                    assert!(!retained_materials.contains(&stock), "original material disappeared");
+                }
+            }
+            let mut frame_holders = BTreeSet::new();
+            for (crew, h) in &holds {
+                if h.phase == grips::RELEASED || h.holds.is_empty() {
+                    continue;
+                }
+                let Some(activity) = tree.handle(*crew).and_then(|n| tree.node(n)) else {
+                    continue;
+                };
+                let Some(load) = tree.handle(h.load).and_then(|n| tree.node(n)) else {
+                    continue;
+                };
+                let frame = frames.values().any(|id| *id == h.load);
+                if frame
+                    && activity.parent() == Some(h.load)
+                    && activity.fields().get(&replica::activity::F_STATE) == Some(&Value::Uint(2))
+                {
+                    frame_holders.insert(h.load);
+                }
+                let pose = if load.parent() == Some(*crew) {
+                    assert_eq!(load.slot(), Some(sim::activity::carry::SLOT));
+                    let held = load.place().expect("carried load placement");
+                    assert_eq!(held.support, Support::Slot);
+                    let crew_pose = sim::ground::scene::xform_to(
+                        tree,
+                        tree.handle(*crew).unwrap(),
+                        tree.handle(c.w.ground).unwrap(),
+                    )
+                    .unwrap();
+                    sim::ground::scene::Xform {
+                        pos: crew_pose.point(held.position).unwrap(),
+                        rot: crew_pose.rot.then(held.orientation).unwrap(),
+                    }
+                } else {
+                    sim::ground::scene::xform_to(
+                        tree,
+                        tree.handle(load.id()).unwrap(),
+                        tree.handle(c.w.ground).unwrap(),
+                    )
+                    .unwrap()
+                };
+                for hold in &h.holds {
+                    assert!(
+                        tree.links_at(*crew)
+                            .iter()
+                            .any(|link| tree.ty(link).as_str() == replica::activity::MEMBER
+                                && link.other == hold.body),
+                        "active hold lacks a real member"
+                    );
+                    assert!(c.joins.contains_key(&hold.body),
+                        "active holder is not an original participant");
+                    let feet = bodies
+                        .get(&hold.body)
+                        .expect("recorded active carrier body");
+                    assert!(
+                        matches!(feet.support, Support::Surface { height: 0, .. }),
+                        "active carrier loses ground support"
+                    );
+                    worldd::assembly::out_of_reach(
+                        &[worldd::assembly::Carrier {
+                            body: hold.body,
+                            feet: feet.position,
+                            reach: 2_060_000,
+                            grip: hold.middle(),
+                            hands: Some(hold.hands),
+                        }],
+                        (pose.pos, pose.rot),
+                    )
+                    .unwrap_or_else(|e| panic!("first high-first contact failure: {e}"));
+                }
+            }
+            assert_eq!(frame_holders.len(), frames.len(),
+                "every seated frame retains a real supported holder");
+            if frames.len() == 2 {
+                for event in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+                    if event.name.as_str() == "souls:member-waiting" {
+                        let Some(Value::Bytes(code)) = event.fields.get(&2) else {
+                            panic!("first high-left wait has no named code: {event:?}");
+                        };
+                        let Some(Value::Bytes(reason)) = event.fields.get(&3) else {
+                            panic!("first high-left wait has no detail: {event:?}");
+                        };
+                        panic!("first high-left admission refusal {}: {}; selected stock {:?}",
+                            String::from_utf8_lossy(code), String::from_utf8_lossy(reason),
+                            selected.and_then(|id| c.parts.iter().find(|(_, stock)| **stock == id)
+                                .map(|(name, _)| name.as_str())));
+                    }
+                }
+            }
+            if let Some(high) = worldd::assembly::in_slot(tree, c.site, high_slot) {
+                assert_eq!(
+                    selected,
+                    Some(high),
+                    "third seat uses the actually selected stock"
+                );
+                assert!(c.parts.values().any(|id| *id == high));
+                assert_eq!(frames.len(), 2);
+                assert!(!frames.values().any(|id| *id == high));
+                for frame in frames.values() {
+                    assert!(tree.links_at(high).iter().any(|link|
+                        tree.ty(link).as_str() == "mars:joint" && link.other == *frame),
+                        "third commit lacks one of its two actual frame joints");
+                }
+                assert!(part.effects.iter().any(|e| matches!(e.envelope.cause,
+                    replica::effects::Cause::Intent(id) if c.joins.values().any(|join| *join == id)
+                )), "third seating has no original join authority");
+                eprintln!("high-first seated actual stock {}", c.parts.iter()
+                    .find(|(_, stock)| **stock == high).unwrap().0);
+                for p in &c.places {
+                    let node = tree
+                        .node(
+                            tree.handle(c.parts[&p.name])
+                                .expect("all thirteen original stocks retained"),
+                        )
+                        .unwrap();
+                    assert_eq!(replica::world_model::plain(node.kind().as_str()), p.kind);
+                }
+                return;
+            }
+        }
+        consumed = records.len();
+        assert!(
+            Instant::now() < deadline,
+            "the actual high-left stock was not admitted and seated after the two-frame prefix"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 #[path = "member_bay_stock.rs"]
 pub(super) mod v1_stock;
 
