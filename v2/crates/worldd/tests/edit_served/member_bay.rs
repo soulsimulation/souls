@@ -35,7 +35,11 @@ pub(super) fn canonical_preparation(place: &str, kind: &str) -> (super::Vec3, su
         replica::encode::to_hex(&replica::ids::sha256(BYTES.as_bytes())),
         "d7ea20c5aa184c267a1b6364d7cdb2c0384513efd01a6723ad700049061411f6"
     );
-    let all = super::json::parse(BYTES).unwrap();
+    preparation_at(BYTES, place, kind)
+}
+
+pub(super) fn preparation_at(bytes: &str, place: &str, kind: &str) -> (super::Vec3, super::Quat) {
+    let all = super::json::parse(bytes).unwrap();
     let op = all
         .arr()
         .unwrap()
@@ -89,4 +93,269 @@ fn a1_v1_right_low_beam_four_place_prefix_after_four_joins() {
         90,
     );
     c.replay();
+}
+
+/// Controlled staging hypothesis only; the retained four-place RED above stays unchanged.
+#[test]
+fn a1_v1_right_low_beam_with_eastern_preparation_after_four_joins() {
+    use super::*;
+    const PLAN: &str = include_str!("member_bay_single_v1.json");
+    const ORIGINAL: &str = include_str!("member_bay_preparation_v1.json");
+    const EASTERN: &str = include_str!("member_bay_preparation_eastern_v1.json");
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PLAN.as_bytes())),
+        "9cceac3e9c9e7c8141741105f305374f6138f17b3d4804d20807e4707d54c62b"
+    );
+    // Only these two x coordinates differ; every other setup byte is retained.
+    assert_eq!(
+        EASTERN,
+        ORIGINAL
+            .replacen("\"at\":[0.5,0,8.5]", "\"at\":[7.6,0,8.5]", 1)
+            .replacen("\"at\":[0.3999999999999999,0,8.5]", "\"at\":[8.2,0,8.5]", 1)
+    );
+    let mut c = super::member_steps::Case::exact_plan_with_preparation("ms-v1-e", PLAN, EASTERN, 4);
+    assert_eq!(c.places.len(), 13);
+    assert_eq!(c.parts.len(), 13);
+    // The retained RED journal, native seating and both joints establish these stock assignments.
+    // Its first left beam used the original x=6.4 stock, not the stock named for its destination.
+    let expected = [
+        ("frame_2", c.parts["frame_1"]),
+        ("frame_1", c.parts["frame_2"]),
+        ("beam_1_low_l", c.parts["beam_1_low_r"]),
+        ("beam_1_low_r", c.parts["beam_1_high_r"]),
+    ];
+    c.join();
+    let joins = c.joins.clone();
+    assert_eq!(joins.len(), 4);
+    eastern_prefix(&c, &expected, 90);
+    assert_eq!(c.joins, joins);
+    assert!(c.hands.iter().all(|h| h.sequence == 1));
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    c.replay();
+}
+
+/// Observe native commits from the first replayed setup through lawful holder release.
+/// This sends no command and stops on the first identity, support or contact discrepancy.
+fn eastern_prefix(c: &super::member_steps::Case, expected: &[(&str, super::Id); 4], seconds: u64) {
+    use super::*;
+    use sim::activity::carry::grips::{self, Holds};
+    use std::collections::BTreeSet;
+    let (end, _) = served_copy(&c.w);
+    let entries = json::Value::Obj(seeded_entries(&c.w));
+    let structure = sim::structure::Structure::from_entries(&entries);
+    let mut copy = replica::apply::Replica::start(end.header().stored()).unwrap();
+    assert!(
+        structure.is_assembly(
+            end.tree()
+                .node(end.tree().handle(c.site).unwrap())
+                .unwrap()
+                .kind()
+                .as_str()
+        ),
+        "the replay support rule must recognize the actual plan"
+    );
+    let mut consumed = 0;
+    let mut bodies = BTreeMap::new();
+    let mut holds = BTreeMap::<Id, Holds>::new();
+    let beam_stock: BTreeSet<_> = c
+        .places
+        .iter()
+        .filter(|p| p.kind == "mars:deck_beam")
+        .map(|p| c.parts[&p.name])
+        .collect();
+    let mut contacted = BTreeSet::new();
+    let mut fourth_commit = false;
+    let mut retained_places = BTreeSet::new();
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    let frames = [expected[0].1, expected[1].1];
+    loop {
+        let records = logged(&c.w);
+        for part in &records[consumed..] {
+            structure
+                .check(copy.tree(), &part.effects)
+                .unwrap_or_else(|e| panic!("first native prefix support failure: {e}"));
+            copy.apply(part).unwrap();
+            if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+                for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    bodies.insert(body, pose);
+                }
+            }
+            for event in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+                if event.name.as_str() == "souls:member-waiting" {
+                    eprintln!(
+                        "native waiting at {}: {:?}",
+                        part.effects.last().unwrap().envelope.sequence,
+                        event.fields
+                    );
+                }
+                if event.name.as_str() == grips::GRIPS {
+                    let crew = replica::effects::read_id(event.fields.get(&1).unwrap()).unwrap();
+                    let h = Holds::read(&Value::Map(event.fields.clone())).unwrap();
+                    let loose = copy
+                        .tree()
+                        .handle(h.load)
+                        .and_then(|n| copy.tree().node(n))
+                        .is_some_and(|n| n.parent() != Some(c.site));
+                    if !fourth_commit
+                        && beam_stock.contains(&h.load)
+                        && h.phase != grips::RELEASED
+                        && loose
+                    {
+                        let stock = if retained_places.contains("beam_1_low_l") {
+                            expected[3].1
+                        } else {
+                            expected[2].1
+                        };
+                        assert_eq!(h.load, stock, "first wrong selected beam stock");
+                    }
+                    holds.insert(crew, h);
+                }
+            }
+            let tree = copy.tree();
+            let mut seated = 0;
+            for (name, stock) in expected {
+                let slot = c.places.iter().find(|p| p.name == *name).unwrap().number;
+                if let Some(actual) = worldd::assembly::in_slot(tree, c.site, slot) {
+                    assert_eq!(actual, *stock, "first stock identity failure at {name}");
+                    retained_places.insert(*name);
+                    seated += 1;
+                } else {
+                    assert!(
+                        !retained_places.contains(name),
+                        "a completed placement lost its original stock"
+                    );
+                }
+            }
+            let braced = structure.braced(tree, c.site).unwrap_or_default();
+            for frame in frames {
+                let Some(node) = tree.handle(frame).and_then(|h| tree.node(h)) else {
+                    continue;
+                };
+                if node.parent() != Some(c.site) {
+                    continue;
+                }
+                assert_eq!(node.place().unwrap().support, Support::Slot);
+                let mut real_holders = 0;
+                for (crew, h) in &holds {
+                    if h.load != frame || h.phase == grips::RELEASED || h.holds.is_empty() {
+                        continue;
+                    }
+                    let Some(activity) = tree.handle(*crew).and_then(|h| tree.node(h)) else {
+                        continue;
+                    };
+                    if activity.parent() != Some(frame)
+                        || activity.fields().get(&replica::activity::F_STATE)
+                            != Some(&Value::Uint(2))
+                    {
+                        continue;
+                    }
+                    let pose = sim::ground::scene::xform_to(
+                        tree,
+                        tree.handle(frame).unwrap(),
+                        tree.handle(c.w.ground).unwrap(),
+                    )
+                    .unwrap();
+                    for hold in &h.holds {
+                        assert!(
+                            tree.links_at(*crew)
+                                .iter()
+                                .any(|link| tree.ty(link).as_str() == replica::activity::MEMBER
+                                    && link.other == hold.body),
+                            "a stated holder has no actual membership"
+                        );
+                        assert!(
+                            c.joins.contains_key(&hold.body),
+                            "holder is not an original participant"
+                        );
+                        let feet = bodies.get(&hold.body).expect("recorded holder feet");
+                        assert!(
+                            matches!(feet.support, Support::Surface { height: 0, .. }),
+                            "holder loses ground support"
+                        );
+                        worldd::assembly::out_of_reach(
+                            &[worldd::assembly::Carrier {
+                                body: hold.body,
+                                feet: feet.position,
+                                reach: 2_060_000,
+                                grip: hold.middle(),
+                                hands: Some(hold.hands),
+                            }],
+                            (pose.pos, pose.rot),
+                        )
+                        .unwrap_or_else(|e| panic!("first frame contact failure: {e}"));
+                        contacted.insert(frame);
+                        real_holders += 1;
+                    }
+                }
+                if !braced.contains(&node.slot().unwrap()) {
+                    assert!(
+                        real_holders > 0,
+                        "unbraced frame lacks a real holder/contact"
+                    );
+                }
+            }
+            if seated == 4 && !fourth_commit {
+                // Both joints must already exist in the actual fourth seating commit.
+                let right = expected[3].1;
+                for frame in frames {
+                    assert!(
+                        tree.links_at(right)
+                            .iter()
+                            .any(|link| tree.ty(link).as_str() == "mars:joint"
+                                && link.other == frame),
+                        "fourth commit lacks an intended frame joint"
+                    );
+                }
+                assert!(part.effects.iter().any(|e| matches!(e.envelope.cause,
+                    replica::effects::Cause::Intent(id) if c.joins.values().any(|join| *join == id)
+                )), "fourth seating has no original join authority");
+                assert_eq!(
+                    contacted.len(),
+                    2,
+                    "both frames had real support contacts before completion"
+                );
+                fourth_commit = true;
+            }
+            if fourth_commit && braced.contains(&1) && braced.contains(&2) {
+                let released = frames.iter().all(|frame| {
+                    tree.children(tree.handle(*frame).unwrap())
+                        .unwrap()
+                        .iter()
+                        .all(|child| {
+                            tree.links_at(tree.node(*child).unwrap().id())
+                                .iter()
+                                .all(|link| tree.ty(link).as_str() != replica::activity::MEMBER)
+                        })
+                });
+                if released {
+                    for p in &c.places {
+                        let node = tree
+                            .node(
+                                tree.handle(c.parts[&p.name])
+                                    .expect("all original stock retained"),
+                            )
+                            .unwrap();
+                        assert_eq!(replica::world_model::plain(node.kind().as_str()), p.kind);
+                    }
+                    // The first beam keeps both real joints after the fourth commit and holder release.
+                    for frame in frames {
+                        assert!(
+                            tree.links_at(expected[2].1)
+                                .iter()
+                                .any(|link| tree.ty(link).as_str() == "mars:joint"
+                                    && link.other == frame)
+                        );
+                    }
+                    return;
+                }
+            }
+        }
+        consumed = records.len();
+        assert!(
+            Instant::now() < deadline,
+            "native fourth commit and lawful holder release not observed"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }

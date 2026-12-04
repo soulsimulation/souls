@@ -57,12 +57,29 @@ pub(super) struct Case {
 impl Case {
     /// One empty place, or every place empty. The supports are real parts with the plan's real joints.
     pub fn build(tag: &str, plan: &str, only: Option<&str>, souls: u64) -> Self {
-        Self::build_plan(tag, plan, only, souls, None)
+        Self::build_plan(tag, plan, only, souls, None, None)
     }
 
     /// Preserve an explicit plan and the checkout's part entries byte for byte.
     pub fn exact_plan(tag: &str, bytes: &str, souls: u64) -> Self {
-        Self::build_plan(tag, "member-single-v1", None, souls, Some(bytes))
+        Self::build_plan(tag, "member-single-v1", None, souls, Some(bytes), None)
+    }
+
+    /// A separate authored setup, through the same creator placement and resting conversion.
+    pub fn exact_plan_with_preparation(
+        tag: &str,
+        bytes: &str,
+        preparation: &str,
+        souls: u64,
+    ) -> Self {
+        Self::build_plan(
+            tag,
+            "member-single-v1",
+            None,
+            souls,
+            Some(bytes),
+            Some(preparation),
+        )
     }
 
     fn build_plan(
@@ -71,6 +88,7 @@ impl Case {
         only: Option<&str>,
         souls: u64,
         exact: Option<&str>,
+        preparation: Option<&str>,
     ) -> Self {
         let d = scratch(tag);
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
@@ -302,8 +320,10 @@ impl Case {
                     Support::Slot,
                 )
             } else if exact.is_some() {
-                let (position, orientation) =
-                    super::member_bay::canonical_preparation(&p.name, &p.kind);
+                let (position, orientation) = preparation.map_or_else(
+                    || super::member_bay::canonical_preparation(&p.name, &p.kind),
+                    |bytes| super::member_bay::preparation_at(bytes, &p.name, &p.kind),
+                );
                 (
                     w.ground,
                     position,
