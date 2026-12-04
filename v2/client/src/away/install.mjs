@@ -4,7 +4,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { folderOf } from '../home/home.mjs';
+import { clientOf, folderOf } from '../home/home.mjs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -58,7 +58,10 @@ const cmd = (s) => String(s).replaceAll('%', '%%');
 export function writeLauncher({ home, platform = process.platform, node = process.execPath, script, path = process.env.PATH ?? '' }) {
   mkdirSync(area(home), { recursive: true, mode: 0o700 });
   const errorFile = launchErrorFile(home), entry = join(area(home), 'launch.mjs');
-  const clients = [...new Set([script, join(folderOf(home), 'eden.mjs')].filter(Boolean))];
+  // #5893: a served client's own unpacked file is its version's; after an upgrade the previous one is still kept, so
+  // the job takes the home's installed client (`bin/eden.mjs`), which runs whichever version is current.
+  const unpacked = script && clientOf(script).version !== null;
+  const clients = [...new Set([unpacked ? join(home, 'bin', 'eden.mjs') : script, join(folderOf(home), 'eden.mjs')].filter(Boolean))];
   writeFileSync(entry, `// Written by away on. Finds the current client, then runs one away dispatch.
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';

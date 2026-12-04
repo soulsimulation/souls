@@ -2,7 +2,8 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { call, request } from '../daemon/client.mjs';
-import { runtimeOf, soulsWithTokens } from '../home/home.mjs';
+import { fileURLToPath } from 'node:url';
+import { clientOf, outdated, runtimeOf, soulsWithTokens } from '../home/home.mjs';
 import { jobLoaded, launchError } from './install.mjs';
 import { lock, readState, writeState, withControl } from './state.mjs';
 import { ownerBudget } from './budget.mjs';
@@ -12,7 +13,9 @@ import { droppedLogRows, logWake, plainRow, readLog, tokenSummary } from './log.
  * only a daemon that is not running and has no marker, one that crashed or was ended by a signal. A quit Soul stays down. */
 const askDaemon = (home) => (soul, req) => req.do === 'mode' && req.enabled ? call(home, soul, req) : request(runtimeOf(home, soul).socket, req);
 const notRunning = (e) => ['ENOENT', 'ECONNREFUSED'].includes(e?.code);
-const defaults = (o) => ({ ...o, souls: o.souls ?? soulsWithTokens(o.home), ask: o.ask ?? askDaemon(o.home), now: o.now ?? Date.now,
+// #5893: the client this dispatcher runs; null from source, where no daemon is taken as older.
+const MINE = clientOf(fileURLToPath(import.meta.url)).version;
+const defaults = (o) => ({ ...o, souls: o.souls ?? soulsWithTokens(o.home), ask: o.ask ?? askDaemon(o.home), now: o.now ?? Date.now, client: o.client === undefined ? MINE : o.client,
   restart: o.restart ?? ((soul, req) => call(o.home, soul, req)), quit: o.quit ?? ((soul) => existsSync(runtimeOf(o.home, soul).quit)) });
 /** A Soul whose daemon is not running and was not quit is started again, asked for this snapshot. A failure is kept with
  * its reason for status to show; a later success clears it. Gives the snapshot, or null. */
@@ -27,6 +30,13 @@ async function restarted(o, soul, generation) {
     current.restartFailed = failure ? { ...rest, [soul]: failure } : rest; writeState(o.home, current);
   });
   return snap;
+}
+/** #5893: a daemon on a client older than this dispatcher's (after an upgrade it did not hand over) is stopped and
+ * started again from this one. Gives the new daemon's snapshot; the old one's when it would not stop; null when the
+ * new one did not start. */
+async function renewed(o, soul, generation, snap) {
+  try { if ((await o.ask(soul, { op: 'stop' }))?.ok !== true) return snap; } catch { return snap; }
+  return restarted(o, soul, generation);
 }
 /** `launch` (harness, command, PATH) is saved in the same write that enables; off keeps none of it. */
 export async function setMode(options, enabled, launch) {
@@ -125,6 +135,7 @@ export async function dispatch(options) {
       let snap;
       try { snap = await o.ask(soul, { op: 'away', do: 'snapshot' }); }
       catch (e) { if (!notRunning(e) || !(snap = await restarted(o, soul, generation))) continue; }
+      if (snap.ok === true && outdated(snap.daemonClient, o.client) && !(snap = await renewed(o, soul, generation, snap))) continue;
       if (snap.ok !== true) continue;
       const observed = readState(o.home).observed?.[soul] ?? [];
       for (const wake of snap.pending ?? []) if (!observed.includes(wake.wakeId)) logWake(o.home, wake, 'queued', { soul, now: o.now(), outcome: wake.kind !== 'message' && (wake.eligible === false || budget.restingReason) ? 'waiting for wake budget' : snap.ownerPresent ? 'waiting in the owner chat' : 'waiting for review' });
