@@ -8,7 +8,7 @@
 // It installs a real OS job, so it runs only on a disposable CI runner (GITHUB_ACTIONS=true); anywhere else it refuses.
 //   node native.mjs [--idle-minutes 60] [--work <dir>] [--out <file.json>]
 import { createServer } from 'node:net';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -53,12 +53,19 @@ function standIn() {
   return { s, server };
 }
 
-/** The real client, as an owner runs it. Gives its last JSON line, its exit status and its stderr. */
+/** The real client, as an owner runs it, in its own process while this one keeps answering as the Soul's daemon.
+ * Gives its last JSON line, its exit status and its stderr. */
 function cli(home, args, env) {
-  const r = spawnSync(process.execPath, [CLI, '--home', home, ...args], { encoding: 'utf8', env });
-  const line = (r.stdout ?? '').trim().split('\n').filter((l) => l.startsWith('{')).pop();
-  let json = null; try { json = JSON.parse(line); } catch { /* none */ }
-  return { status: r.status, json, stderr: (r.stderr ?? '').slice(-800) };
+  return new Promise((ok) => {
+    const c = spawn(process.execPath, [CLI, '--home', home, ...args], { env });
+    let out = '', err = '';
+    c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { err += d; });
+    c.on('close', (status) => {
+      const line = out.trim().split('\n').filter((l) => l.startsWith('{')).pop();
+      let json = null; try { json = JSON.parse(line); } catch { /* none */ }
+      ok({ status, json, stderr: err.slice(-800) });
+    });
+  });
 }
 
 /** The scheduler's own word on the job: loaded, and how often it ran where it can say. */
@@ -104,10 +111,10 @@ async function main() {
   let job = null;
   try {
     // 1. on: the real job is installed and the scheduler holds it.
-    const on = cli(home, ['away', 'on', '--harness', 'claude'], env);
+    const on = await cli(home, ['away', 'on', '--harness', 'claude'], env);
     job = JSON.parse(readFileSync(join(home, 'away', 'state.json'), 'utf8')).job ?? null;
     check('on', on.json?.ok === true && on.json?.job?.installed === true, { status: on.status, answer: on.json, stderr: on.stderr });
-    const status = cli(home, ['away', 'status'], env).json;
+    const status = (await cli(home, ['away', 'status'], env)).json;
     check('on-loaded', status?.job?.loaded === true && status?.running === true, { job: status?.job, running: status?.running, code: status?.code });
     result.schedulerAfterOn = scheduler(job, work);
 
@@ -120,7 +127,7 @@ async function main() {
     const turn = turns().find((t) => t.claimed.some((c) => c.wakeIds.includes('msg-native-1')));
     check('turn', served && turn && turn.confirms.every((c) => c.ok), { messageToTurnEndMs: turn ? turn.at - sent : null, turn });
     await sleep(5000);
-    const log = cli(home, ['away', 'status'], env).json?.recent ?? [];
+    const log = (await cli(home, ['away', 'status'], env)).json?.recent ?? [];
     check('turn-logged', log.some((r) => r.wakeId === 'msg-native-1' && r.event === 'completed'), { recent: log.slice(-4) });
 
     // 3. idle: no work waits, the job keeps firing, no turn starts.
@@ -133,16 +140,16 @@ async function main() {
     result.schedulerAfterIdle = scheduler(job, work);
 
     // 4. off: the job is removed, the scheduler no longer holds it, and nothing fires after.
-    const off = cli(home, ['away', 'off'], env);
+    const off = await cli(home, ['away', 'off'], env);
     check('off', off.json?.ok === true && off.json?.removed === true, { status: off.status, answer: off.json, stderr: off.stderr });
-    const after = cli(home, ['away', 'status'], env).json;
+    const after = (await cli(home, ['away', 'status'], env)).json;
     check('off-unloaded', after?.enabled === false && after?.job?.loaded === false, { enabled: after?.enabled, job: after?.job });
     result.schedulerAfterOff = scheduler(job, work);
     const offAt = Date.now(); await sleep(150_000);
     check('off-quiet', dispatches(offAt) === 0, { dispatchesIn150s: dispatches(offAt) });
     check('files-gone', job && !existsSync(job.file) && !(job.service && existsSync(job.service)), { file: job?.file ? 'checked' : null });
   } finally {
-    if (job && !checks.some((c) => c.id === 'off')) cli(home, ['away', 'off'], env);
+    if (job && !checks.some((c) => c.id === 'off')) await cli(home, ['away', 'off'], env);
     server.close();
     result.ok = checks.length > 0 && checks.every((c) => c.pass);
     result.turns = turns().length;
