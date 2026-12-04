@@ -95,6 +95,10 @@ pub struct Scene {
     /// Ground cover on the open ground (footpaths, lawns, beds, shores, piers): floors with no room whose every
     /// surface is within [`STEP`] of the ground. They are walked as the open ground, over water too (a pier).
     pub covers: Vec<Surface>,
+    /// The tops of the open ground's low boxes a body stands on (#5916, [`box_tops`]): each such box's outline at its
+    /// top. Not ground cover: the open ground is cut as before, and where a body stands on one it stands on its top
+    /// ([`Terrain::with_tops`]).
+    pub tops: Vec<Surface>,
     pub doorways: Vec<Doorway>,
     pub waters: Vec<Water>,
     /// The outlines of the open ground's other named places (a square, a park): open ground, which they only widen
@@ -1969,6 +1973,7 @@ impl Scene {
         let mut footprints = Vec::new();
         things_below_on(tree, c, ground, true, &mut s, Some(&mut footprints), t)?;
         s.footprints = footprints;
+        s.tops = box_tops(&s.solids, t);
         Ok(s)
     }
 
@@ -1985,6 +1990,7 @@ impl Scene {
         self.solids.extend(part.solids);
         self.footprints.extend(part.footprints);
         self.covers.extend(part.covers);
+        self.tops.extend(part.tops);
         self.doorways.extend(part.doorways);
         self.waters.extend(part.waters);
         self.areas.extend(part.areas);
