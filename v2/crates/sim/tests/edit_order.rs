@@ -1,7 +1,7 @@
 //! #5602: no ground answer depends on how the ground got there.
 //!
-//! A small world: a wading pond (x 4 to 8 m) beside a swimming pond (x 8 to 12 m), both z 4 to 9 m, flat dry ground
-//! round them, and four boxes. Three edits move a box each: A in square (0, 0) (the ponds' square), B in square (1, 0),
+//! A small world: a wading pond (x 4 to 8 m) beside a swimming pond (x 8 to 12 m), both z 4 to 9 m, a small wading
+//! pond across the square line (x 14 to 18 m, z 1 to 3 m), flat dry ground round them, and four boxes. Three edits move a box each: A in square (0, 0) (the ponds' square), B in square (1, 0),
 //! C onto the wading pond's north shore. One box (`e_line`) stands across the line between squares (0, 0) and (1, 0)
 //! and is never moved. Each order of edits runs in a town that cuts only the squares an edit touches (`rebuild_on`,
 //! `install`, as the running world does), and is compared with the same tree built whole (as a restart builds it):
@@ -73,7 +73,13 @@ const BOXES: [(&str, [i64; 2], i64); 4] = [
 
 /// The world: two ponds that touch (wading, swimming), flat ground round them, and [`BOXES`].
 fn world() -> import_eden::Import {
-    let ponds: [([i32; 4], i32); 2] = [([4, 4, 8, 9], -600), ([8, 4, 12, 9], -12_000)];
+    // The third, a wading pond across the line between squares (0, 0) and (1, 0): its pieces lie in both, so the
+    // order a wet surface lists them in shows which square was cut last.
+    let ponds: [([i32; 4], i32); 3] = [
+        ([4, 4, 8, 9], -600),
+        ([8, 4, 12, 9], -12_000),
+        ([14, 1, 18, 3], -600),
+    ];
     let height = |x: i32, z: i32| -> i32 {
         ponds
             .iter()
@@ -358,6 +364,31 @@ const ENDS: [[i64; 2]; 10] = [
 fn compare(a: &mut Town, b: &mut Town) -> Diff {
     let g = a.ground;
     let mut d = Diff::default();
+    // The wet surfaces a wading or swimming body steps on, cut once a body may wade (`Town::allow`).
+    for t in [&mut *a, &mut *b] {
+        t.allow(id(900), ALL);
+    }
+    for k in [Ground::Wading, Ground::Water] {
+        let order = |t: &Town| -> Vec<String> {
+            t.water.surfaces(k).map_or(Vec::new(), |s| {
+                s.values()
+                    .flat_map(|s| {
+                        s.pieces()
+                            .into_iter()
+                            .map(|pc| format!("{:?}", pc.vertices.first()))
+                    })
+                    .collect()
+            })
+        };
+        let (x, y) = (order(a), order(b));
+        d.ask("wet surface order");
+        if x != y {
+            d.add(
+                format!("wet surface order: {k:?}"),
+                format!("running {x:?}; whole {y:?}"),
+            );
+        }
+    }
     // Spots: each body's spot at each point, and the near spot (dry ground) within 600 mm.
     for p in grid() {
         let at = Vec3::new(p[0] * 1000, 0, p[1] * 1000);
@@ -377,6 +408,18 @@ fn compare(a: &mut Town, b: &mut Town) -> Diff {
         let (x, y) = (a.wet(g, at), b.wet(g, at));
         if x != y {
             d.add(format!("wet: {x} / {y}"), format!("{p:?}"));
+        }
+        // Where a wading or swimming body's goal is on its wet surface (`Water::near`).
+        for k in [Ground::Wading, Ground::Water] {
+            d.ask("water near");
+            let (x, y) = (a.water.near(&a.map, k, at), b.water.near(&b.map, k, at));
+            let (sx, sy) = (said(&a.map, x), said(&b.map, y));
+            if sx != sy {
+                d.add(
+                    format!("water near {k:?}"),
+                    format!("{p:?}: running {sx}; whole {sy}"),
+                );
+            }
         }
         d.ask("spot_near");
         let (x, y) = (a.map.spot_near(g, at, 600), b.map.spot_near(g, at, 600));

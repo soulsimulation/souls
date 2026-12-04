@@ -1092,7 +1092,7 @@ impl Map {
 
     /// Where a wet piece of the open ground comes in a whole build's order (#5602): by square, z then x, then as its
     /// square lists it. A square cut again keeps its pieces' order, so this is the same however the map was built.
-    fn wet_rank(&self, q: u32) -> (i32, i32, usize) {
+    pub(crate) fn wet_rank(&self, q: u32) -> (i32, i32, usize) {
         let at = self.pieces[q as usize].at;
         let sq = at.square.unwrap_or_default();
         let k = self

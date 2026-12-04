@@ -77,9 +77,11 @@ impl Water {
     pub fn cut(&mut self, map: &Map, ground: Id, terrain: Option<&Arc<Terrain>>) {
         self.wet.clear();
         for g in [Ground::Wading, Ground::Water] {
-            let idx: Vec<u32> = (0..map.counts().0 as u32)
+            let mut idx: Vec<u32> = (0..map.counts().0 as u32)
                 .filter(|&q| map.piece(q).ground == g && map.patch_of(q).node == ground)
                 .collect();
+            // In a whole build's order, never the map's numbers, which a square cut again changes (#5602).
+            idx.sort_by_key(|&q| map.wet_rank(q));
             let pieces: Vec<_> = idx.iter().map(|&q| map.piece(q).clone()).collect();
             let on = pieces
                 .iter()
