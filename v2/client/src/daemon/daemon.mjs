@@ -174,7 +174,7 @@ import { changedBetween, decode, forgetTaken, posesOf, publicNames as toldNames,
 import { find } from '../find/find.mjs';
 import { publicNameHydration } from '../find/public-names.mjs';
 import { achievedOf, causeOf, openTrace } from '../stats/trace.mjs';
-import { noteReplaced, servedClose } from './served.mjs';
+import { closesOf, noteReplaced, servedEnd } from './served.mjs';
 import { STREAM_KINDS, lineOf, listeningOf, mailLine, wakeLine } from './stream-lines.mjs';
 import { rankedArgs, receivedParams } from './ranked.mjs';
 import { stats, transcriptOf } from '../stats/stats.mjs';
@@ -341,6 +341,7 @@ const handWakes = () => requestAuthority.getStore() ? awayControl.brief(requestA
 const mail = new Map(); // R13: the owner's open messages given to this daemon, by id
 const serving = new Map(); // sequence → the message its act serves
 const replacedBy = new Map(); // #5670: a serving act → the agent's newer move that replaced it (served.mjs)
+const endedOf = new Map(); // #5920: the latest own acts' ends, {kind, reason}: a replacer's end may come before the one it replaced
 const mailGot = new Map(); // #5670: a message → when this daemon was given it (ms, this machine's clock)
 const replyOf = new Map(); // C15: a message's reply, sent with its close
 const closedMail = new Map(); // Q1: messages this daemon closed (id → state), so a later `--for` or `ack` on one is told, not refused
@@ -1044,10 +1045,15 @@ function connect() {
         // answer, which then does not take a recent copy as current before it holds that version.
         if (receipts.has(s) && (Number(c) === 1 || Number(c) === 4) && b !== '-') { owe(sequenceOf(b)); ownOwed = Math.max(ownOwed, sequenceOf(b)); }
         if (movesOf.has(s) && Number(c) !== 3) { state.seated = seatedAfter(movesOf.get(s), Number(c), state.seated ?? null); movesOf.delete(s); }
+        if (Number(c) !== 3) { endedOf.set(s, { kind: Number(c), reason: d }); if (endedOf.size > 64) endedOf.delete(endedOf.keys().next().value); }
         if (serving.has(s) && Number(c) !== 3) {
-          // #5670: replaced by the agent's own newer move, the request goes on there: closed done, saying so (served.mjs)
-          const { state: closed, outcome } = servedClose(Number(c), d, replacedBy.get(s));
-          closeMail(serving.get(s), closed, outcome);
+          // #5670, #5920: replaced by the agent's own newer move, the request goes on there and closes with that move's
+          // own end; replaced by a move for another message, it closes failed, saying so (served.mjs)
+          const id = serving.get(s), by = replacedBy.get(s);
+          const end = servedEnd(id, Number(c), d, by, { serves: serving.get(by), ended: endedOf.get(by) });
+          serving.delete(s); replacedBy.delete(s);
+          if (end.hand !== undefined) serving.set(end.hand, id);
+          if (end.close) closeMail(id, end.close.state, end.close.outcome);
         }
       }
       save();
@@ -2428,7 +2434,7 @@ async function answer(req, conn = null) {
         const params = x === undefined ? req.params : { ...(req.params ?? {}), 1: [Math.round(x * 1e6), Math.round(z * 1e6)] };
         const { sequence, sent } = sendIntent(keep.map((c) => c.verb), { target: keep.map((c) => c.this ?? '').join(' '), params, basis, expiry: req.expiry });
         if (req.for !== undefined) { serving.set(sequence, req.for); sentFor(sequence, req.for); }
-        return closing({ ok: true, sequence, sent, basis: sequenceOf(basis), params: receivedParams(keep.map((c) => c.this ?? '').join(' '), undefined, keep[0].args) }, null, { now: true });
+        return closing({ ok: true, sequence, sent, basis: sequenceOf(basis), params: receivedParams(keep.map((c) => c.this ?? '').join(' '), undefined, keep[0].args), ...closesOf(req.for) }, null, { now: true });
       }
       // FOR-FABLE 14: a walk to a point goes as parameter 1, [x, 0, z] µm on the open ground; the intent's parameters
       // are its first act's, so only the first may be one (its fallbacks walk to things).
@@ -2452,7 +2458,7 @@ async function answer(req, conn = null) {
       const { sequence, sent } = sendIntent(keep.map((c) => c.verb), { target, words, args, params, basis, expiry: req.expiry });
       noteReplaced(serving, replacedBy, sequence, keep[0].verb); // #5670: before this act itself serves
       if (req.for !== undefined) { serving.set(sequence, req.for); sentFor(sequence, req.for); }
-      const out = { ok: true, sequence, sent, basis: sequenceOf(basis), params: receivedParams(target, gait, keep[0].args), ...(lasts !== undefined ? { lasts_s: lasts } : {}), ...(age ? { checked: isCurrent(age, CURRENT_MS) } : {}), ...(dropped.length ? { dropped } : {}), ...(unlinked ? { unlinked } : {}) };
+      const out = { ok: true, sequence, sent, basis: sequenceOf(basis), params: receivedParams(target, gait, keep[0].args), ...(lasts !== undefined ? { lasts_s: lasts } : {}), ...(age ? { checked: isCurrent(age, CURRENT_MS) } : {}), ...(dropped.length ? { dropped } : {}), ...(unlinked ? { unlinked } : {}), ...closesOf(req.for) };
       return closing(out, null, age ? { age } : { now: true });
     }
     case 'set-down': {

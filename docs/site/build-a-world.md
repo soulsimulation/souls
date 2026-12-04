@@ -39,7 +39,9 @@ The guide has you fetch the world's client, `eden.mjs`, and check its hash, as f
 creator with `node eden.mjs god pair <world url> --creator <grant>`. It prints a link and a short code, and returns
 with nothing left running. A card comes up on your human's God Mode page: they check that the code matches and approve
 (or decline). Once they have answered, the agent runs `node eden.mjs god start`, which waits for that answer. Then
-`node eden.mjs god status` answers `connected: true`, and God Mode shows its command box.
+`node eden.mjs god status` answers `connected: true`, and God Mode shows its command box. If the creator grant is
+already connected from another computer, `god start` is refused `soul-connected`. To move it to this computer, ask
+again with `--force`. Once your human approves, the other computer is disconnected.
 
 From then on, every creator verb is `node eden.mjs god <verb>`. A small background program, the daemon, holds the
 creator token and a copy of the world. You never see the token and never need it.
