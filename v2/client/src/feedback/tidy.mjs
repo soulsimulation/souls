@@ -9,7 +9,7 @@
 //   long-run    a hex or base64 run of 32 characters or more; not a world's public id (`<32 hex>-<n>`, a Soul's
 //               `s_<32 hex>-<n>`): developers need those to find a node, and they open nothing
 //   email, phone
-//   home-path   /Users/<n>, /home/<n>, C:\Users\<n> (masked to `~`)
+//   home-path   /Users/<n>, /home/<n>, C:\Users\<n> (masked to `~`) scrub-guard: allow
 //   ip          IPv4 and full IPv6 addresses
 //   local-url   an http(s) URL on localhost, a loopback or a `.local` host
 //   url-query   the query string of any other URL (view tokens ride there)

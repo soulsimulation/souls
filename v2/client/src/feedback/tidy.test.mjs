@@ -18,8 +18,8 @@ test('each kind on the list is found and masked', () => {
     ['local-url', 'http://127.0.0.1:8080', '[local url]'],
     ['url-query', 'https://soul.game/w/eden?view=abc', 'https://soul.game/w/eden?[query]'],
     ['email', 'a.person@example.com', '[email]'],
-    ['home-path', '/Users/someone/Souls', '~/Souls'],
-    ['home-path', '/home/someone/x', '~/x'],
+    ['home-path', '/Users/someone/Souls', '~/Souls'], // scrub-guard: allow (a fixture)
+    ['home-path', '/home/someone/x', '~/x'], // scrub-guard: allow (a fixture)
     ['ip', '10.1.2.3', '[ip]'],
     ['phone', '+1 555 123 4567', '[phone]'],
     ['long-run', 'Ab3dEf6hIj9lMn2pQr5tUv8xYz1bCd4fGh', '[long run]'],
