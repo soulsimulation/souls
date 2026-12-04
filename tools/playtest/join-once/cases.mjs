@@ -81,7 +81,7 @@ export const game = {
   restToleranceM: 0.6,
 };
 
-/** #5430, #5873: a dance. One DJ at the deck at the floor's edge, three dancers on free spots on the floor itself,
+/** #5430, #5873: a dance. One DJ at the deck at the floor's edge, six dancers on free spots in rings round the middle,
  *  standing. A dancer's one `join` is its whole turn: the world walks it to its spot and carries out the dancer's
  *  listed steps there (dance, jump, dance, cheer), then it stays on its spot. Each turn holds only its spot, so the next
  *  Soul joins as soon as the one before holds its place (`inTurn`), and they dance at once. No seats: the floor's own
@@ -98,6 +98,9 @@ export const dance = {
     { name: 'Ash', away: [-6, 4], body: 'pip' },
     { name: 'Bay', away: [6, 4], body: 'verdelis' },
     { name: 'Elm', away: [-6, 9], body: 'mycos' },
+    { name: 'Fen', away: [6, 9], body: 'shuijing' },
+    { name: 'Gil', away: [-3, 12], body: 'nyx' },
+    { name: 'Ivy', away: [3, 12], body: 'kweku' },
   ],
   inTurn: true,
   holdMs: 6_000,

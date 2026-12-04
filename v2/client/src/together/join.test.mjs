@@ -430,11 +430,11 @@ test('#5673 review: beds, posters and swings near are not offered; activities an
 
 // #5430: a thing whose open role stands on the thing's own named places (a dance floor: one DJ at the deck, dancers on
 // its spots), no seat near. Each own place is a slot of the thing; a node in it has its 1-based index.
-test('#5430: a role on the thing\'s own named standing places is offered; join takes a free one of its own, never another role\'s', () => {
+test('#5430: a role on the thing\'s own named standing places is offered; join takes a free one of its own, never another role\'s', async () => {
   const FLOOR = entryAt('together/dance_floor.json'), fk = { [FLOOR.kind]: FLOOR };
   assert.deepEqual(rolesOf(FLOOR).map((r) => [r.role, r.enter, r.exit, r.own, r.seat, r.slots?.length]),
-    [['dj', 'play_the_deck', 'stop_playing', null, null, 1], ['dancer', 'join_the_dance', 'leave_the_dance', 'spot', null, 6]]);
-  const floor = id(50), dancers = [61, 62, 63, 64, 65, 66].map(id);
+    [['dj', 'play_the_deck', 'stop_playing', null, null, 1], ['dancer', 'join_the_dance', 'leave_the_dance', 'spot', null, 31]]);
+  const floor = id(50), dancers = Array.from({ length: 31 }, (_, k) => id(61 + k));
   const at = (linked = {}, standing = []) => {
     const rows = rowsOf([[floor, Object.defineProperty({ id: floor, name: 'dance-floor', kind: FLOOR.kind, parent: ground, pos: [0, 0, 4e6] }, 'linked', { value: linked })]]);
     for (const [who, slot] of standing) {
@@ -447,19 +447,32 @@ test('#5430: a role on the thing\'s own named standing places is offered; join t
   const ctx = (rows) => ({ served, kinds: fk, mine, me, metres: metresOf(rows), entryOf: fe, at: placer(rows, (k) => rows.get(k)?.slot ?? null, fe) });
   const empty = at(), nameOf = (k) => empty.get(k)?.name ?? k;
   const [line] = toJoinLines(openNear(empty, ctx(empty)), [], { nameOf });
-  assert.match(line, new RegExp(`^the dance floor \\(${floor}, [0-9.]+ m\\) has free places: dj, dancer \\(6\\)\\.`));
+  assert.match(line, new RegExp(`^the dance floor \\(${floor}, [0-9.]+ m\\) has free places: dj, dancer \\(31\\)\\.`));
   assert.equal(commandIn(line), `join ${floor}`, 'the plain join takes a dancer\'s place');
   // Nobody at the deck yet: a plain join takes the first free spot, never the deck (the DJ's place).
   assert.deepEqual(joinPlan(empty, { activity: floor }, ctx(empty)),
     { thing: floor, word: 'dance floor', role: 'dancer', place: 'dancer', form: 'join_the_dance', act: [`join_the_dance:${floor}`, 'spot=spot_1'] });
   // #5873: the DJ's form takes the deck itself, no slot argument, so a bare act never lands on a dancer's spot
   assert.deepEqual(joinPlan(empty, { activity: floor, place: 'dj' }, ctx(empty)).act, [`play_the_deck:${floor}`]);
-  // Ada at the deck (slot 1) and Bo on spot_1 (slot 2): the next dancer takes spot_2; five spots are free.
+  // Ada at the deck (slot 1) and Bo on spot_1 (slot 2): the next dancer takes spot_2; thirty spots are free.
   const busy = at({ 'eden:dj': [ada], 'eden:dancer': [bo] }, [[ada, 1], [bo, 2]]);
   assert.deepEqual(joinPlan(busy, { activity: floor }, ctx(busy)).act, [`join_the_dance:${floor}`, 'spot=spot_2']);
-  assert.match(toJoinLines(openNear(busy, ctx(busy)), [], { nameOf: (k) => busy.get(k)?.name ?? k })[0], /, dj Ada\) has free places: dancer \(5\)\./);
+  assert.match(toJoinLines(openNear(busy, ctx(busy)), [], { nameOf: (k) => busy.get(k)?.name ?? k })[0], /, dj Ada\) has free places: dancer \(30\)\./);
   // A body on every spot: refused by name; a plain join never takes the DJ's place.
   const full = at({}, dancers.map((d, k) => [d, k + 2]));
   assert.equal(joinPlan(full, { activity: floor }, ctx(full)).code, 'seats-full');
   assert.equal(joinPlan(full, { activity: floor, place: 'dancer' }, ctx(full)).code, 'role-taken');
+  // #5873 (also fixed): two Souls who planned the same spot from their copies: the one refused place-taken plans once
+  // more without it and takes the next free spot; after two races the answer says the place was taken on the way.
+  const planned = (skip = []) => joinPlan(empty, { activity: floor, skip }, ctx(empty));
+  assert.deepEqual(planned(['spot_1']).act, [`join_the_dance:${floor}`, 'spot=spot_2']);
+  let acts = 0;
+  const raced = recorder((r) => (r.op === 'join' ? { ok: true, ...planned(r.skip) } : acts++ ? { ok: true, phase: 'done' } : { ok: false, code: 'place-taken', detail: 'Bo is there' }));
+  assert.equal((await joinSteps(raced.ask, { activity: floor }, raced.end)).joined, floor);
+  assert.deepEqual(raced.asked.filter((r) => r.op === 'act').map((r) => r.acts[1]), ['spot=spot_1', 'spot=spot_2']);
+  const lost = recorder((r) => (r.op === 'join' ? { ok: true, ...planned(r.skip) } : { ok: false, code: 'place-taken', detail: 'taken' }));
+  const answer = await joinSteps(lost.ask, { activity: floor }, lost.end);
+  assert.equal(answer.code, 'place-taken');
+  assert.ok(answer.note.endsWith(`taken on the way 3 times: \`join ${floor}\` again`), answer.note);
+  assert.deepEqual(lost.asked.filter((r) => r.op === 'act').map((r) => r.acts[1]), ['spot=spot_1', 'spot=spot_2', 'spot=spot_3']);
 });
