@@ -91,9 +91,25 @@ pub fn run(listener: TcpListener, app: Arc<App>) {
         eprintln!("directoryd: refusing to serve: world-authority-unavailable");
         return;
     }
+    let weak = Arc::downgrade(&app);
+    std::thread::spawn(move || sweeper(weak));
     for stream in listener.incoming().flatten() {
         let app = app.clone();
         std::thread::spawn(move || handle(stream, &app));
+    }
+}
+
+/// How often the feedback sweep is tried; it runs at most once a day (`Store::sweep_expired`, #5949).
+const SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Notes and reports expire with no feedback traffic: the sweep is tried each hour until the app is gone.
+fn sweeper(app: std::sync::Weak<App>) {
+    loop {
+        std::thread::sleep(SWEEP_EVERY);
+        let Some(app) = app.upgrade() else { return };
+        if let Err(e) = app.store.sweep_expired(now()) {
+            eprintln!("directoryd: degraded: feedback sweep: {e}; retried hourly");
+        }
     }
 }
 
@@ -187,6 +203,10 @@ fn read_request(
         PICTURE_BODY_MOST
     } else if path == "/v1/mailbox/pray" || path == "/v1/mailbox/answer" {
         PRAYER_BODY_MOST
+    } else if path == "/v1/agent/reports" {
+        super::feedback::REPORT_BODY_MOST
+    } else if path == "/v1/agent/feedback" {
+        super::feedback::FEEDBACK_BODY_MOST
     } else {
         BODY_MOST
     };
@@ -334,29 +354,36 @@ fn handle(mut stream: TcpStream, app: &App) {
             return;
         }
     }
-    let (status, kind, body, note) =
-        crate::pairing::operator::route(app, &req.method, &req.path, &req.body, direct)
-            .or_else(|| {
-                crate::pairing::route::route(
-                    app,
-                    &req.method,
-                    &req.path,
-                    req.bearer.as_deref(),
-                    &req.body,
-                    stream
-                        .peer_addr()
-                        .ok()
-                        .map(|peer| rate_identity(peer.ip(), forwarded)),
-                )
-            })
-            .unwrap_or_else(|| {
-                let (status, body, note) = route(&req, app);
-                // A text answer (the mailbox's open lines) is written as it is.
-                match body {
-                    Value::String(s) => (status, "text/plain; charset=utf-8", s, note),
-                    v => (status, "application/json", text(&v), note),
-                }
-            });
+    let (status, kind, body, note) = super::feedback::route(
+        app,
+        &req.method,
+        &req.path,
+        req.bearer.as_deref(),
+        &req.body,
+        direct,
+    )
+    .or_else(|| crate::pairing::operator::route(app, &req.method, &req.path, &req.body, direct))
+    .or_else(|| {
+        crate::pairing::route::route(
+            app,
+            &req.method,
+            &req.path,
+            req.bearer.as_deref(),
+            &req.body,
+            stream
+                .peer_addr()
+                .ok()
+                .map(|peer| rate_identity(peer.ip(), forwarded)),
+        )
+    })
+    .unwrap_or_else(|| {
+        let (status, body, note) = route(&req, app);
+        // A text answer (the mailbox's open lines) is written as it is.
+        match body {
+            Value::String(s) => (status, "text/plain; charset=utf-8", s, note),
+            v => (status, "application/json", text(&v), note),
+        }
+    });
     // The public world list may be cached a short while (W3, #2799); a signed-in one and everything else is no-store.
     let list =
         req.method == "GET" && req.path == "/v1/worlds" && status == 200 && req.bearer.is_none();
@@ -841,6 +868,85 @@ fn respond_as(
 #[cfg(test)]
 mod operator_transport_tests {
     use super::*;
+
+    /// #5949 A5 and the caps: the developers' queue answers a direct request and refuses one through the proxy; a
+    /// report and a note read past the 4,096-byte default.
+    #[test]
+    fn a5_5949_actual_http_queue_is_direct_only_and_bodies_have_their_caps() {
+        let pairing = crate::pairing::Pairing::open(
+            std::path::Path::new(":memory:"),
+            None,
+            "https://example.invalid",
+        )
+        .unwrap();
+        let app = App {
+            store: Store::open(std::path::Path::new(":memory:")).unwrap(),
+            verifier: None,
+            test_sign_in: false,
+            view_key: None,
+            origin: None,
+            mailbox_key: None,
+            pairing: Some(pairing),
+            log: Mutex::new(Box::new(std::io::sink())),
+            worlds: None,
+        };
+        let padded = |most: usize| json!({"token": "x", "pad": "p".repeat(most)}).to_string();
+        for (path, header, body, expected, contains) in [
+            (
+                "/v1/dev/queue/list",
+                "",
+                "{}".to_string(),
+                200,
+                "\"queue\":[]",
+            ),
+            (
+                "/v1/dev/queue/list",
+                "X-Forwarded-For: 192.0.2.9\r\n",
+                "{}".to_string(),
+                403,
+                "operator.direct-only",
+            ),
+            (
+                "/v1/dev/queue/close",
+                "Via: 1.1 proxy\r\n",
+                "{}".to_string(),
+                403,
+                "operator.direct-only",
+            ),
+            (
+                "/v1/agent/reports",
+                "",
+                padded(90_000),
+                401,
+                "unknown-token",
+            ),
+            (
+                "/v1/agent/feedback",
+                "",
+                padded(8_000),
+                401,
+                "unknown-token",
+            ),
+        ] {
+            let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (server, _) = listener.accept().unwrap();
+            write!(
+                client,
+                "POST {path} HTTP/1.1\r\nContent-Length: {}\r\n{header}\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            handle(server, &app);
+            let mut answer = String::new();
+            client.read_to_string(&mut answer).unwrap();
+            assert!(
+                answer.starts_with(&format!("HTTP/1.1 {expected}")),
+                "{path}: {answer}"
+            );
+            assert!(answer.contains(contains), "{path}: {answer}");
+        }
+    }
 
     #[test]
     fn o24_actual_http_refuses_indirect_operator_and_public_status_hides_ordinary_existence() {
