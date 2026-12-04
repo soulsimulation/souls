@@ -27,7 +27,15 @@ const original = {
   partial_deck: '0288734796f5113b10dc695209b81c6713f4b2cbdec3af163e1bf9b6172a2f8a',
 };
 for (const [name, hash] of Object.entries(original)) test(`V1 ${name} preserves retained creator staging operations`, () => {
-  assert.equal(createHash('sha256').update(JSON.stringify(setupParts(name, 'fixture-ground'))).digest('hex'), hash);
+  const parts = setupParts(name, 'fixture-ground');
+  // The single-bay profile deliberately moves only these two stock x coordinates.
+  // Restore their historical values to retain the full original-operation control;
+  // build-setup.test.mjs separately checks the exact new authored coordinates.
+  if (name === 'single_bay') for (const part of parts) {
+    if (part.place === 'beam_1_low_l') part.op.at[0] = 4 - 3.5;
+    if (part.place === 'beam_1_high_l') part.op.at[0] = 4 - 3.6;
+  }
+  assert.equal(createHash('sha256').update(JSON.stringify(parts)).digest('hex'), hash);
 });
 test('corridor stages its authoritative 31 places through ordinary creator operations', () => {
   const parts = setupParts('corridor', 'fixture-ground');
