@@ -370,6 +370,8 @@ impl Measures {
         SYNCS.json(&mut o);
         o.push_str(",\"audit\":");
         AUDIT.json(&mut o);
+        o.push_str(",\"sunk\":");
+        SUNK.json(&mut o);
         STREAM.json("stream", &mut o);
         let _ = write!(o, ",\"stream_queue\":{{{}}}", STREAM_QUEUE.fields());
         let shown = STREAM_SHOWN_WALL_MS.load(Ordering::Relaxed);
@@ -789,6 +791,37 @@ pub struct Audit {
     sent: AtomicU64,
     printed: AtomicU64,
     dropped: AtomicU64,
+}
+
+/// The bodies whose feet lie below what they stand on (#5916, `walk.body-sunk`): how many are so after the last tick,
+/// and how many times a body became so. One per process, written by the clock thread after each tick.
+pub struct Sunk {
+    now: AtomicU64,
+    total: AtomicU64,
+}
+
+/// This process's sunk bodies.
+pub static SUNK: Sunk = Sunk {
+    now: AtomicU64::new(0),
+    total: AtomicU64::new(0),
+};
+
+impl Sunk {
+    /// Clock thread: `now` bodies sunk after a tick, `began` of them newly so.
+    pub fn saw(&self, now: u64, began: u64) {
+        self.now.store(now, Ordering::Relaxed);
+        self.total.fetch_add(began, Ordering::Relaxed);
+    }
+
+    /// `{"now":n,"total":n}`: `now` over 0 while a body stands below what it stands on.
+    pub fn json(&self, o: &mut String) {
+        let _ = write!(
+            o,
+            "{{\"now\":{},\"total\":{}}}",
+            self.now.load(Ordering::Relaxed),
+            self.total.load(Ordering::Relaxed)
+        );
+    }
 }
 
 /// This process's auditor.

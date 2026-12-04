@@ -2454,6 +2454,7 @@ fn n1_a_body_found_off_the_ground_walks_out() {
         ],
         y0: 0,
         y1: 2_000_000,
+        loose: false,
     });
     let patch = cut_floor(&scene, HUMAN_RADIUS, GroundTurn::NONE).expect("the new ground");
     b.town

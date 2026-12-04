@@ -623,15 +623,17 @@ fn class_differences(t: Class<'_>, w: Class<'_>, routes: usize) -> Vec<String> {
             .wrapping_add(1_442_695_040_888_963_407);
         (seed >> 33) as usize
     };
-    let mut differ = 0;
+    let (mut differ, mut first) = (0, None);
     for _ in 0..routes {
         let (a, b) = (spots[next() % spots.len()], spots[next() % spots.len()]);
-        if go(&mut *t.map, t.tree, a, b) != go(&mut *w.map, w.tree, a, b) {
+        let (here, whole) = (go(&mut *t.map, t.tree, a, b), go(&mut *w.map, w.tree, a, b));
+        if here != whole {
             differ += 1;
+            first.get_or_insert(format!("{a:?} to {b:?}: {here} / whole {whole}"));
         }
     }
-    if differ > 0 {
-        out.push(format!("{differ} of {routes} routes"));
+    if let Some(first) = first {
+        out.push(format!("{differ} of {routes} routes; the first, {first}"));
     }
     out
 }
@@ -1450,7 +1452,7 @@ fn eden_building_path_and_wall_rebuild_times() {
             let mut n = 0;
             for _ in 0..5 {
                 let t1 = Instant::now();
-                let covers = t.basis.index.covers();
+                let covers = t.basis.index.tops();
                 n = covers.len();
                 std::hint::black_box(raw.with_tops(&covers));
                 times.push(t1.elapsed().as_secs_f64() * 1000.0);
