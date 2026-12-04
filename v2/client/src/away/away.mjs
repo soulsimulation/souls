@@ -42,15 +42,29 @@ export async function awayCommand(args, options) {
     let removed, childStopped = false;
     try { removed = await (options.remove ?? removeJob)({ ...options, ...(state.job ? { job: state.job } : {}) }); }
     finally { childStopped = await stopOwnedChild(home, options); }
-    const quiet = childStopped && await waitForDispatcher(home);
-    if (!quiet) return { ok: false, enabled: false, removed: removed?.removed === true, code: 'away-turn-stopping', say: 'Away is disabled and its background job is removed. A turn is still yielding; run away status and retry away off before considering it fully stopped.' };
-    return { ...barrier, removed: removed?.removed === true, say: barrier.ok ? 'Away is off and its background job is removed. No away turn starts, so none of the acts an away turn would take runs. Your own reflexes and scheduled acts are kept and keep running.' : 'Away dispatch is off and its background job is removed. A disconnected Soul could not confirm the act barrier; reconnect it and run away off again.', ...(barrier.ok ? {} : { code: 'away-daemon-barrier' }) };
+    const quiet = childStopped && await waitForDispatcher(home), what = removedOf(removed);
+    if (!quiet) return { ok: false, enabled: false, removed: removed?.removed === true, ...what.fields, code: 'away-turn-stopping', say: `Away is disabled and its background job is removed. A turn is still yielding; run away status and retry away off before considering it fully stopped.${what.said}` };
+    return { ...barrier, removed: removed?.removed === true, ...what.fields, say: (barrier.ok ? 'Away is off and its background job is removed. No away turn starts, so none of the acts an away turn would take runs. Your own reflexes and scheduled acts are kept and keep running.' : 'Away dispatch is off and its background job is removed. A disconnected Soul could not confirm the act barrier; reconnect it and run away off again.') + what.said, ...(barrier.ok ? {} : { code: 'away-daemon-barrier' }) };
   }
   if (sub === 'dispatch') {
     const state = readState(home);
     return dispatch({ ...options, run: options.run ?? ((turn) => runAgent({ home, script, command: state.command, harness: state.harness, template: state.template, env, turn, spawnAgent: options.spawnAgent, model: state.models?.[state.harness], ...(state.turnLimitMin ? { limitMs: state.turnLimitMin * 60_000 } : {}) })) });
   }
   throw Object.assign(new Error('away on [--harness claude|codex | --harness custom "<program> <args with {prompt}, and {cli} or {mcp}>"] | away off | away status | away bell <https url>|off --soul <id> | away budget|quiet|limit|model|skip ... | away dispatch | away cancel <intentionId> --soul <id> | away confirm <wakeId> [--receipt <sequence>] [--outcome <line>] --soul <id>'), { code: 'away-usage' });
+}
+/** #5923: what `away off` removed: the scheduler's job and each file that was there. */
+function removedOf(r) {
+  if (r?.removed !== true || !r.id) return { fields: {}, said: '' };
+  const files = r.files ?? [];
+  return { fields: { removedJob: { id: r.id, platform: r.platform ?? null }, removedFiles: files },
+    said: ` Removed: the job ${r.id} from this computer's scheduler${files.length ? `, and ${files.join(', ')}` : ''}.` };
+}
+/** #5923: `retire` and `quit` name the other Souls an away job still serves; null when away is off or serves none. */
+export function awayServesOthers(home, soul, souls = soulsWithTokens(home)) {
+  if (!readState(home).enabled) return null;
+  const others = souls.filter((s) => s !== soul);
+  if (!others.length) return null;
+  return { servesOthers: others, say: `Away mode stays on for this folder and still serves ${others.join(', ')}. away off removes its job for all of them.` };
 }
 /** `away bell <url>|off [--soul <id>]`: one endpoint of the owner's own agent, rung by the gateway (#5864). */
 async function bellCommand(args, options) {

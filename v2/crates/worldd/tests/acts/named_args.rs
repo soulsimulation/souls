@@ -105,7 +105,7 @@ fn note_entry() -> Json {
     e
 }
 fn note_entry_text() -> Json {
-    parse(r#"{"format":"souls-entry/1","kind":"test:private_note","owner":"thing","state":{"words":{"n":1,"type":"text","default":null},"chosen":{"n":2,"type":"enum","values":["rest"],"default":"rest"},"count":{"n":3,"type":"int","default":0,"min":0,"max":100}},"slots":{"rest":{"admits":"thing","at_mm":[0,0,0]}},"forms":{"choose_slot":{"who":"anyone","takes":{"seat":{"type":"slot"}},"steps":[],"effects":[{"change":"set","field":"chosen","to":{"arg":"seat"},"event":"chosen"}]},"ambiguous":{"who":"anyone","steps":[{"step":"move","move":"press","at":{"arg":"left"}},{"step":"move","move":"press","at":{"arg":"right"}}]},"write":{"who":"anyone","takes":{"words":{"type":"text"}},"steps":[],"effects":[{"change":"set","field":"words","to":{"arg":"words"},"event":"written"}]}}}"#).unwrap()
+    parse(r#"{"format":"souls-entry/1","kind":"test:private_note","owner":"thing","state":{"words":{"n":1,"type":"text","default":null},"chosen":{"n":2,"type":"enum","values":["rest"],"default":"rest"},"count":{"n":3,"type":"int","default":0,"min":0,"max":100}},"slots":{"rest":{"admits":"thing","at_mm":[0,0,0]}},"forms":{"choose_slot":{"who":"anyone","takes":{"seat":{"type":"slot"}},"steps":[],"effects":[{"change":"set","field":"chosen","to":{"arg":"seat"},"event":"chosen"}]},"ambiguous":{"who":"anyone","steps":[{"step":"move","move":"press","at":{"arg":"left"}},{"step":"move","move":"press","at":{"arg":"right"}}]},"write":{"who":"anyone","takes":{"words":{"type":"text"}},"steps":[],"effects":[{"change":"set","field":"words","to":{"arg":"words"},"event":"written"}]},"erase":{"who":"anyone","needs":[{"need":"state","field":"words","not":null}],"steps":[],"effects":[{"change":"set","field":"words","to":null,"event":"erased"}]}}}"#).unwrap()
 }
 struct NamedRun {
     world: Option<answers::World>,
@@ -449,6 +449,12 @@ fn named_args_dresser_part_and_private_text_through_gateway() {
         Value::Map(BTreeMap::new()),
         "a refused text argument selects no thing"
     );
+    // #5964: a need on a text field reads it as set or empty; nothing is written yet, so `erase` (needs `words` not
+    // null, as `screen_lecture`'s `clear_slide` needs `slide`) is refused.
+    assert_eq!(
+        client.act("test:erase", Some(note()), BTreeMap::new()),
+        Err("field_differs".into())
+    );
     assert!(
         !client
             .act(
@@ -504,6 +510,24 @@ fn named_args_dresser_part_and_private_text_through_gateway() {
             .windows(words.len())
             .any(|w| w == words),
         "raw words never enter the durable log"
+    );
+    // #5964: once written, the world reads the field as set, so `erase` is accepted and clears it; then it is empty
+    // again and a second `erase` is refused.
+    assert!(
+        !client
+            .act("test:erase", Some(note()), BTreeMap::new())
+            .expect("a need on a written text field holds")
+            .is_empty()
+    );
+    assert_eq!(
+        run.field(note(), 1),
+        Value::Map(BTreeMap::new()),
+        "erase clears the words' reference"
+    );
+    assert_eq!(
+        client.act("test:erase", Some(note()), BTreeMap::new()),
+        Err("field_differs".into()),
+        "a cleared text field reads as empty"
     );
 }
 

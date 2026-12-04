@@ -124,6 +124,9 @@ type Stretch = (i64, i64, (i32, i32), u32);
 /// A link a search came to and could not use: the link, why, and how near its far end is to the goal (mm).
 type Failed = (u32, &'static str, i64);
 
+/// Where a portal is, for breaking ties (#5963): its middle in the ground's frame, then its two ends on the plan, mm.
+type Key = ([i64; 3], [i64; 2], [i64; 2]);
+
 /// How far a doorway's end may lie off a piece and still be its portal, mm: the grid's rounding, and a modelled floor
 /// that stops short of its wall's inner face (the Mars campus's Mimos: its end lies 50 mm off the floor).
 const MEET_OFF: i64 = 60;
@@ -1764,19 +1767,36 @@ impl Map {
         // From a piece back to it (a shore left and come back to): the start's and the goal's legs are lines inside
         // it, not straight, or the way round a pond would look as short as the way across.
         let same = from.piece == to.piece;
-        let mut heap: BinaryHeap<Reverse<(u32, u32, u32)>> = BinaryHeap::new();
+        // Ties between ways of one cost are broken by where things are, never by their numbers (#5963): a local
+        // rebuild numbers the portals of the squares it cuts again otherwise than a whole build, and both must choose
+        // one way. The queue takes the nearer to the goal first, then the least `key`; a portal reached at one cost
+        // from two is reached from the one of least `key`, whichever came first.
+        let key = |p: u32| -> Key {
+            if p == NONE {
+                ([i64::MIN; 3], [i64::MIN; 2], [i64::MIN; 2])
+            } else if p == goal {
+                (goal_w, goal_xz, goal_xz)
+            } else {
+                let q = &self.portals[p as usize];
+                (q.world, q.a, q.b)
+            }
+        };
+        let mut heap: BinaryHeap<Reverse<(u32, u32, Key, u32)>> = BinaryHeap::new();
         let relax = |seen: &mut Vec<(u32, u32, u32, u32)>,
                      closed: &[u32],
-                     heap: &mut BinaryHeap<Reverse<(u32, u32, u32)>>,
+                     heap: &mut BinaryHeap<Reverse<(u32, u32, Key, u32)>>,
                      node: u32,
                      g: u32,
                      h: u32,
                      prev: u32,
                      via: u32| {
             let s = &mut seen[node as usize];
-            if s.0 != stamp || (g < s.1 && closed[node as usize] != stamp) {
+            if s.0 != stamp
+                || (closed[node as usize] != stamp
+                    && (g < s.1 || (g == s.1 && key(prev) < key(s.2))))
+            {
                 *s = (stamp, g, prev, via);
-                heap.push(Reverse((g.saturating_add(h), h, node)));
+                heap.push(Reverse((g.saturating_add(h), h, key(node), node)));
             }
         };
         let h_of = |m: &Map, p: u32| (len3(m.portals[p as usize].world, goal_w)) as u32;
@@ -1806,7 +1826,7 @@ impl Map {
         let mut searched = 0u32;
         let mut failed: Vec<Failed> = Vec::new();
         let mut found = false;
-        while let Some(Reverse((f, _, u))) = heap.pop() {
+        while let Some(Reverse((f, _, _, u))) = heap.pop() {
             let (_, g, ..) = sc.seen[u as usize];
             if u == goal {
                 found = true;

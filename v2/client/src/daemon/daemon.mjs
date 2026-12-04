@@ -174,7 +174,7 @@ import { changedBetween, decode, forgetTaken, posesOf, publicNames as toldNames,
 import { find } from '../find/find.mjs';
 import { publicNameHydration } from '../find/public-names.mjs';
 import { achievedOf, causeOf, openTrace } from '../stats/trace.mjs';
-import { closesOf, noteReplaced, servedEnd } from './served.mjs';
+import { REPLY_AFTER_CLOSE_MS, closesOf, keepEnd, noteReplaced, replyAfterClose, servedEnd } from './served.mjs';
 import { STREAM_KINDS, lineOf, listeningOf, mailLine, wakeLine } from './stream-lines.mjs';
 import { rankedArgs, receivedParams } from './ranked.mjs';
 import { stats, transcriptOf } from '../stats/stats.mjs';
@@ -347,6 +347,7 @@ const endedOf = new Map(); // #5920: the latest own acts' ends, {kind, reason}: 
 const mailGot = new Map(); // #5670: a message → when this daemon was given it (ms, this machine's clock)
 const replyOf = new Map(); // C15: a message's reply, sent with its close
 const closedMail = new Map(); // Q1: messages this daemon closed (id → state), so a later `--for` or `ack` on one is told, not refused
+const closedEnds = new Map(); // #5924: the same closes with outcome and time, for one reply after the close (served.mjs)
 const closes = []; // closes not yet sent, for the next sign-in
 // First-day 27 Nov: the owner's card says "listening" only while a reader (`listen`, `wait`) is open here, and
 // "Thinking…" only once the model's turn has a message, not when this daemon was given it. Told to the gateway as
@@ -791,6 +792,7 @@ function closeMail(id, state, outcome) {
   replyOf.delete(id);
   closedMail.set(id, state);
   if (closedMail.size > 200) closedMail.delete(closedMail.keys().next().value);
+  keepEnd(closedEnds, id, state, outcome, Boolean(reply), Date.now()); // #5924: for one reply after the close
   for (const [s, m] of serving) if (m === id) { serving.delete(s); replacedBy.delete(s); } // closed once: a later answer closes nothing
   mailGot.delete(id);
   log(`message ${id} closed ${state} (${outcome})`);
@@ -2218,10 +2220,17 @@ async function answer(req, conn = null) {
       if (close !== null && close !== 'done' && close !== 'failed') return { ok: false, code: 'ack-close', detail: '--close done|failed' };
       if (!reply || [...reply].length > REPLY_MOST) return { ok: false, code: 'ack-reply', detail: `ack <message id> "<reply>": 1 to ${REPLY_MOST} characters` };
       if (!mail.has(id) && closedMail.has(id)) {
-        // Q1: closed already by an act's end. The mailbox takes no word on a closed message, so nothing is sent and the
-        // agent is told: its owner will not see this reply (say it in your report instead)
+        // #5924: closed already by an act's end. One reply within 10 minutes goes to the owner's page under it, as its
+        // close again with the reply (the gateway passes that once); `--close` cannot change how it closed.
+        const line = replyAfterClose(closedEnds, id, reply, Date.now());
+        if (line) {
+          if (ws && signedIn) ws.send(line); else closes.push(line);
+          return { ok: true, acked: id, reply, after: closedMail.get(id), sent: signedIn,
+            detail: `message ${id} was already closed (${closedMail.get(id)}) by an act's end: this reply goes under it, once`, ...ageNow() };
+        }
+        // Q1: a second reply, or one after 10 minutes: nothing is sent, and the agent is told its owner will not see it
         return { ok: false, code: 'mail-closed', closed: closedMail.get(id), shown: false, sent: false,
-          detail: `message ${id} was already closed (${closedMail.get(id)}) by an act's end: your owner will not see this reply; say it in your report` };
+          detail: `message ${id} was already closed (${closedMail.get(id)}) by an act's end, and it takes one reply within ${REPLY_AFTER_CLOSE_MS / 60_000} minutes of its close: your owner will not see this one; say it in your report` };
       }
       if (!mail.has(id)) return { ok: false, code: 'mail-not-found', detail: 'ack names an open message this daemon was given: pending lists them' };
       if (close === null) {
