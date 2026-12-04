@@ -1,4 +1,4 @@
-import { awayModeLine, inboxSummary, pendingNote, reasonWords } from './inbox-review.mjs';
+import { awayModeLine, inboxSummary, pendingNote, reasonWords, settingsLine, tokensLine } from './inbox-review.mjs';
 const token = location.hash.slice(1);
 // Keep the capability out of history/referrers; it is never read from world or log text.
 history.replaceState(null, '', '/');
@@ -19,7 +19,7 @@ async function refresh() {
   try {
     const data = await api('/api/review'), review = data.away;
     const line = awayModeLine(review), mode = document.querySelector('#mode');
-    mode.textContent = line.text; mode.title = line.code ?? '';
+    mode.textContent = line.text + tokensLine(review.tokens) + settingsLine(review.settings); mode.title = line.code ?? '';
     const warnings = [];
     if (review.dropped) warnings.push(`${review.dropped} older log rows are no longer retained.`);
     if (review.invalid) warnings.push(`${review.invalid} incomplete or invalid log rows could not be read.`);

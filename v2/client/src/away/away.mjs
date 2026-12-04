@@ -9,12 +9,14 @@ import { stopOwnedChild } from './process.mjs';
 import { call } from '../daemon/client.mjs';
 import { soulsWithTokens } from '../home/home.mjs';
 import { BELL_HOW, bellUrl, bellView } from './bell.mjs';
+import { settingsCommand } from './settings.mjs';
 export async function awayCommand(args, options) {
   if (['on', 'off'].includes(args[0]) && !options.setupLocked) return withControl(options.home, () => awayCommand(args, { ...options, setupLocked: true }), 'setup');
   const { home, env = process.env, script } = options;
   const [sub = 'status', ...rest] = args;
   if (sub === 'status') return awayStatus(options);
   if (sub === 'bell') return bellCommand(rest, options);
+  if (['budget', 'quiet', 'limit', 'model', 'skip'].includes(sub)) return settingsCommand(sub, rest, options);
   if (sub === 'on') {
     const k = rest.indexOf('--harness'), harness = detectHarness(env, k >= 0 ? rest[k + 1] : undefined), command = (options.resolveHarness ?? harnessCommand)(harness, env);
     // OS install starts immediately, so enable first, with the launch details in the same write. A failed install
@@ -42,9 +44,9 @@ export async function awayCommand(args, options) {
   }
   if (sub === 'dispatch') {
     const state = readState(home);
-    return dispatch({ ...options, run: options.run ?? ((turn) => runAgent({ home, script, command: state.command, harness: state.harness, env, turn })) });
+    return dispatch({ ...options, run: options.run ?? ((turn) => runAgent({ home, script, command: state.command, harness: state.harness, env, turn, spawnAgent: options.spawnAgent, model: state.models?.[state.harness], ...(state.turnLimitMin ? { limitMs: state.turnLimitMin * 60_000 } : {}) })) });
   }
-  throw Object.assign(new Error('away on [--harness claude|codex] | away off | away status | away bell <https url>|off --soul <id> | away dispatch | away cancel <intentionId> --soul <id> | away confirm <wakeId> [--receipt <sequence>] [--outcome <line>] --soul <id>'), { code: 'away-usage' });
+  throw Object.assign(new Error('away on [--harness claude|codex] | away off | away status | away bell <https url>|off --soul <id> | away budget|quiet|limit|model|skip ... | away dispatch | away cancel <intentionId> --soul <id> | away confirm <wakeId> [--receipt <sequence>] [--outcome <line>] --soul <id>'), { code: 'away-usage' });
 }
 /** `away bell <url>|off [--soul <id>]`: one endpoint of the owner's own agent, rung by the gateway (#5864). */
 async function bellCommand(args, options) {

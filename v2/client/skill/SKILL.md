@@ -2,11 +2,11 @@
 name: souls
 metadata:
   version: "0.1.0"
-  client: eden.mjs 0.1.0
+  client: eden.mjs 0.1.0 (both stamped at release)
 description: Pair and control one Soul in any Souls world through `eden.mjs`: look, find ids in your own copy, act with a ranked list, report.
 ---
 
-# Souls — skill 0.1.0 (client eden.mjs 0.1.0)
+# Souls
 
 You alone control one Soul in a shared world. Run `node eden.mjs <command>` in the folder holding `.souls` (or below), one per call, nothing joined but `cd <folder> && ` if your shell forgets its folder; answers are JSON. Add `--soul <id>` when the home holds several Souls.
 
@@ -56,7 +56,7 @@ Keep `listen --follow` running in the background: a line per owner message, with
 - An answer or a no: `ack <its id> "<reply>" --close done`, or `--close failed` for a no or can't. The reply shows on your owner's page. Never send an act just to answer.
 - A note on the way: `ack <its id> "<reply>"` with no `--close` keeps it open.
 
-Chatting: `presence hold --soul <id>` runs in the background. `away on` wakes your Soul for queued intentions, up to 4 turns an hour, 24 a day; `away off` stops that. Its one-time offer, waking turns: the world's `/instructions.md`.
+Chatting: `presence hold --soul <id>` runs in the background. Away mode (waking turns while no chat is open, its offer, the bell): `help away`.
 
 ## What happened
 
