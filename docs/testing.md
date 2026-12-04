@@ -448,6 +448,18 @@ gh run download <run-id> -D .local/check-0132-<run-id>   # report.json, table.md
 
 The table is also in the run's summary.
 
+## Away on each OS's own scheduler (#5891)
+
+`away-native.yml` runs `v2/tools/away-native/native.mjs` on hosted Linux, Windows and macOS runners: `away on` installs
+the real job (systemd user timer, Task Scheduler task, launchd agent), an owner message is served by a turn the job
+starts, an idle stretch (60 minutes for the proof) starts no turn while the job keeps firing, and `away off` removes the
+job and nothing fires after. The Soul's daemon is a stand-in on the Soul's socket and the harness calls no model. The
+tool refuses to run outside CI, because it installs a real OS job. Restart and logout survival on macOS needs a real Mac.
+
+```sh
+gh workflow run away-native.yml --ref main -f idle_minutes=60
+```
+
 ## Away at scale (#5888)
 
 `node v2/tools/bench/away-scale/away-scale.mjs` measures Away with many Souls in one home: one daemon per Soul, at 5, 20
