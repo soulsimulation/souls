@@ -10,7 +10,7 @@
 //               default body where the world refuses it)
 //   inTurn      (optional) each join is a turn at its own place: the next Soul joins this many ms after the last, not
 //               when its join's turn ends (a Soul with a role, the DJ, is waited for to its end)
-//   leavesEarly (optional) the name of one who leaves as soon as its own join ends, while later joins still run
+//   leavesEarly (optional) the name of one (or a list) who leaves as soon as its own join ends, while later joins still run
 //   holdMs      how long they stay joined after every join has ended; camera {eye, at} for --film; restToleranceM: how near its walk's point a
 //               Soul at rest must read (look rounds metres)
 //
@@ -115,6 +115,23 @@ export const dance = {
 /** #5873 review: the dance, where the first dancer leaves as soon as its turn ends while the later ones still dance. */
 export const danceLeave = { ...dance, name: 'dance-leave', title: 'Dance floor, one leaves early', leavesEarly: 'Ash' };
 
+/** #5883 review: twelve dancers join one after another, 3 s apart, so later ones walk while earlier ones dance and some
+ *  take outer places; two leave while later ones still walk in. Each walks to the place it was given and steps off
+ *  where it stood. Each in a different body. */
+export const danceTwelve = {
+  ...dance, name: 'dance-twelve', title: 'Dance floor, twelve dancers',
+  people: [
+    { name: 'DJ', role: 'dj', away: [0, -2], body: 'kalama' },
+    ...[['Ash', [-8, 1], 'pip'], ['Bay', [8, 1], 'verdelis'], ['Elm', [-8, 4], 'mycos'], ['Fen', [8, 4], 'shuijing'],
+      ['Gil', [-8, 7], 'nyx'], ['Ivy', [8, 7], 'kweku'], ['Jo', [-8, 10], 'ada'], ['Kai', [8, 10], 'chebel'],
+      ['Lu', [-4, 13], 'ghost'], ['Mo', [4, 13], 'duck'], ['Ned', [-8, 13], 'dog'], ['Oz', [8, 13], 'dark-blue']]
+      .map(([name, away, body]) => ({ name, away, body })),
+  ],
+  inTurn: 3_000,
+  leavesEarly: ['Bay', 'Fen'],
+  camera: { eye: [7.5, 6.5, 15.5], at: [0, 0.5, 4.5] },
+};
+
 /** #5380: a conference. One speaker at the lectern before the hall's screen, three listeners on two benches facing it.
  *  The speaker keeps the default body (every preset is too large for the lectern, #5848); each listener wears its own.
  *  Once at the lectern the speaker shows a slide, the lecture's own form, as its one next command. */
@@ -143,4 +160,4 @@ export const conference = {
   restToleranceM: 0.6,
 };
 
-export const CASES = { meal, party, game, dance, 'dance-leave': danceLeave, conference };
+export const CASES = { meal, party, game, dance, 'dance-leave': danceLeave, 'dance-twelve': danceTwelve, conference };

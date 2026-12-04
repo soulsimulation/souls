@@ -1631,7 +1631,7 @@ impl HeldOf for Held {
 }
 
 /// The forms in progress, and what they reach that the bodies do not hold.
-/// #5883 review: the place of the seat `seat` (a standing slot of several places) each of its `walkers` (body and run
+/// #5883 review: the place of the slot `to` (a thing's standing slot of several places) each of its `walkers` (body and run
 /// step, by body id) walks to, as `(walker, place)`. A walker keeps the place `aims` gave it while that place is
 /// `free`: its walk's route is fixed when the walk begins, so a later join or a leave never moves its aim, and no two
 /// walkers are sent to one place. A new walker is given the lowest free place no other walker is given and no other
@@ -1639,14 +1639,14 @@ impl HeldOf for Held {
 /// seat). The same for the same inputs.
 fn aim_places(
     aims: &mut BTreeMap<(Id, usize), (Id, u64, u32)>,
-    seat: (Id, u64),
+    to: (Id, u64),
     walkers: &[(Id, usize)],
     free: &[u32],
     stood_on: &dyn Fn(u32, Id) -> bool,
 ) -> Vec<((Id, usize), u32)> {
     let kept = |w: &(Id, usize), aims: &BTreeMap<(Id, usize), (Id, u64, u32)>| {
         aims.get(w)
-            .filter(|&&(n, s, k)| (n, s) == seat && free.contains(&k))
+            .filter(|&&(n, s, k)| (n, s) == to && free.contains(&k))
             .map(|a| a.2)
     };
     let mut given: BTreeSet<u32> = walkers.iter().filter_map(|w| kept(w, aims)).collect();
@@ -1662,7 +1662,7 @@ fn aim_places(
                     continue;
                 };
                 given.insert(k);
-                aims.insert(*w, (seat.0, seat.1, k));
+                aims.insert(*w, (to.0, to.1, k));
                 k
             }
         };

@@ -202,9 +202,10 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
     }
     // `leavesEarly` (#5873 review): that Soul leaves as soon as its own join has ended, while later joins still run (the
     // others still dancing), and the world lets it go
-    if (c.leavesEarly) {
-      const k = seats.findIndex((s) => s.name === c.leavesEarly);
-      assert(k >= 0, `leavesEarly names a person: ${c.leavesEarly}`);
+    // (a name, or several, #5883 review: each in turn)
+    for (const early of [c.leavesEarly ?? []].flat()) {
+      const k = seats.findIndex((s) => s.name === early);
+      assert(k >= 0, `leavesEarly names a person: ${early}`);
       await joining[k];
       const running = ended.filter((e) => !e).length, left = await seats[k].cli('leave', id);
       assert.equal(left.ok, true, `${seats[k].name} leave while ${running} still dance: ${left.code ?? left.note ?? 'refused'}`);
