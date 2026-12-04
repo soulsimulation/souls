@@ -1083,6 +1083,54 @@ impl Controller {
         Ok(())
     }
 
+    /// Ends only this exact, single-segment world track on the body's current surface. False means ownership
+    /// is no longer current; pose, support and any newer input remain unchanged in either case.
+    /// The caller supplies the body's actual current ground surface and retains authority over this track.
+    /// Equality cannot distinguish identical replacement generations: ownership must be exclusive at the caller.
+    pub fn cancel_owned_track(&mut self, body: Id, expected: &Track, on: &Surface) -> R<bool> {
+        if expected.link.is_some()
+            || expected.arrive.is_some()
+            || expected.line.len() != 1
+            || expected.hold
+            || expected.speed <= 0
+        {
+            return refuse(
+                "track-cancel-invalid",
+                "expected a single same-surface world track",
+            );
+        }
+        let Some(s) = self.get(body) else {
+            return Ok(false);
+        };
+        if s.glide.is_some() || s.track.as_ref() != Some(expected) {
+            return Ok(false);
+        }
+        if s.moved.pose.frame.node != expected.to
+            || s.moved.pose.frame.slot.is_some()
+            || !matches!(s.moved.pose.support, Support::Surface { surface, .. } if surface == expected.to)
+        {
+            return refuse(
+                "track-cancel-invalid",
+                "the owned track is not on the current surface",
+            );
+        }
+        let pose = s.moved.pose;
+        let placed = on.place_built(body, pose.frame, pose.position, pose.orientation, s.build)?;
+        if placed.pose != pose {
+            return refuse(
+                "track-cancel-invalid",
+                "current ground does not preserve the exact supported pose",
+            );
+        }
+        let s = self.slot(body)?;
+        s.moved.piece = placed.piece;
+        s.moved.tri = placed.tri;
+        s.track = None;
+        s.track_len = 0;
+        s.landing = 0;
+        Ok(true)
+    }
+
     /// The world glides `body` by its own rule, with no driver ([`Glide`]): from where it is now, which the glide keeps
     /// as its beginning; its velocity input goes to still. A glide under way is replaced, the new one beginning where
     /// the body is. `crossing-under-way` while it is carried along a track.
@@ -2394,6 +2442,315 @@ mod class_tests {
         }
         assert_eq!(back.last().unwrap().1, Vec3::ZERO);
         assert!(!c.carried(id));
+    }
+
+    fn owned_track(id: Id) -> Track {
+        Track {
+            link: None,
+            line: vec![GLIDE_TO],
+            speed: 100_000,
+            to: id,
+            arrive: None,
+            hold: false,
+        }
+    }
+
+    type TrackState = (
+        Moved,
+        Input,
+        Option<Track>,
+        Option<(Glide, Vec3)>,
+        i64,
+        u32,
+        bool,
+    );
+
+    fn track_state(c: &Controller, id: Id) -> TrackState {
+        let s = c.get(id).unwrap();
+        (
+            s.moved,
+            s.input.clone(),
+            s.track.clone(),
+            s.glide,
+            s.track_len,
+            s.landing,
+            s.touched,
+        )
+    }
+
+    #[test]
+    fn owned_track_cancellation_keeps_pose_support_and_new_input_for_the_first_walk_tick() {
+        let (id, mut c, floors) = gliding();
+        let expected = owned_track(id);
+        c.carry_on(id, expected.clone()).unwrap();
+        assert!(c.step(&floors, 50_000, 50_000).refused.is_empty());
+        let before = *c.body(id).unwrap();
+        assert!(before.pose.position.z > 0);
+        let driver = c
+            .claim(
+                id,
+                &SkillShape {
+                    name: Name::new("souls:walk").unwrap(),
+                    claims: vec![Want::All(Class::Locomotion)],
+                    blocks: vec![],
+                    cancelled_by: vec![],
+                },
+            )
+            .unwrap();
+        c.set(
+            id,
+            driver,
+            Part::Velocity(Vec3::new(1000, 0, 0), Mode::Surface),
+        )
+        .unwrap();
+        let input = c.input(id).unwrap().clone();
+        assert!(c.cancel_owned_track(id, &expected, &floors[&id]).unwrap());
+        assert_eq!(
+            c.body(id).unwrap().pose,
+            before.pose,
+            "cancellation moves nothing and preserves physical support"
+        );
+        assert_eq!(c.body(id).unwrap().linear, before.linear);
+        assert_eq!(
+            *c.input(id).unwrap(),
+            input,
+            "new ordinary input stays intact"
+        );
+        assert!(!c.carried(id));
+        assert!(c.step(&floors, 50_000, 100_000).refused.is_empty());
+        let after = c.body(id).unwrap();
+        assert!(
+            after.pose.position.x > before.pose.position.x,
+            "the first ordinary tick moves independently"
+        );
+        assert_eq!(
+            after.pose.position.z, before.pose.position.z,
+            "the old track does not advance"
+        );
+        assert_eq!(after.pose.support, before.pose.support);
+        assert!(
+            !c.cancel_owned_track(id, &expected, &floors[&id]).unwrap(),
+            "completion is idempotent"
+        );
+    }
+
+    #[test]
+    fn owned_track_cancellation_across_a_piece_seam_allows_the_first_walk_tick() {
+        let (id, family, _) = fixture();
+        let pieces = [0, 16_000].map(|x| {
+            let vertices = vec![
+                [x, 0, -8_000],
+                [x + 16_000, 0, -8_000],
+                [x + 16_000, 0, 8_000],
+                [x, 0, 8_000],
+            ];
+            Piece {
+                outline: vec![vertices.clone()],
+                vertices,
+                triangles: vec![[0, 1, 2], [0, 2, 3]],
+                ground: crate::gaits::Ground::Dry,
+            }
+        });
+        let surface = Surface::new(id, pieces.into());
+        let body = surface
+            .place(
+                id,
+                Frame {
+                    node: id,
+                    slot: None,
+                },
+                Vec3::new(15_990_000, 0, 0),
+                Quat::IDENTITY,
+            )
+            .unwrap();
+        assert_eq!(body.piece, 0);
+        let mut c = Controller::new();
+        c.add(family, body).unwrap();
+        let expected = Track {
+            line: vec![Vec3::new(16_090_000, 0, 0)],
+            speed: 400_000,
+            ..owned_track(id)
+        };
+        c.carry_on(id, expected.clone()).unwrap();
+        let floors = BTreeMap::from([(id, surface)]);
+        assert!(c.step(&floors, 50_000, 50_000).refused.is_empty());
+        let before = *c.body(id).unwrap();
+        assert_eq!(before.pose.position.x, 16_010_000);
+        assert_eq!(
+            before.piece, 0,
+            "the unfinished track retains its initial topology"
+        );
+        let driver = c
+            .claim(
+                id,
+                &SkillShape {
+                    name: Name::new("souls:walk").unwrap(),
+                    claims: vec![Want::All(Class::Locomotion)],
+                    blocks: vec![],
+                    cancelled_by: vec![],
+                },
+            )
+            .unwrap();
+        c.set(
+            id,
+            driver,
+            Part::Velocity(Vec3::new(1000, 0, 0), Mode::Surface),
+        )
+        .unwrap();
+        assert!(c.cancel_owned_track(id, &expected, &floors[&id]).unwrap());
+        assert_eq!(c.body(id).unwrap().pose, before.pose);
+        assert!(c.step(&floors, 50_000, 100_000).refused.is_empty());
+        assert!(
+            c.body(id).unwrap().pose.position.x > before.pose.position.x,
+            "the first ordinary tick must cross the already passed piece seam"
+        );
+    }
+
+    #[test]
+    fn owned_track_cancellation_never_cancels_a_replacement_or_glide() {
+        let (id, mut c, floors) = gliding();
+        let expected = owned_track(id);
+        for replacement in [
+            Track {
+                speed: expected.speed + 1,
+                ..expected.clone()
+            },
+            Track {
+                line: vec![Vec3::ZERO],
+                ..expected.clone()
+            },
+            Track {
+                to: Id::new(Scope([0x66; 16]), 2).unwrap(),
+                ..expected.clone()
+            },
+        ] {
+            c.carry_on(id, replacement).unwrap();
+            // A newer owner may already have changed support and ordinary input. Check identity first.
+            let slot = c.slot(id).unwrap();
+            slot.moved.pose.support = Support::None;
+            slot.input.velocity = Vec3::new(1000, 0, 0);
+            let before = track_state(&c, id);
+            assert!(!c.cancel_owned_track(id, &expected, &floors[&id]).unwrap());
+            assert_eq!(track_state(&c, id), before);
+        }
+        let (id, mut c, floors) = gliding();
+        assert!(!c.cancel_owned_track(id, &expected, &floors[&id]).unwrap());
+        c.glide(
+            id,
+            Glide {
+                to: GLIDE_TO,
+                from_at: 0,
+                by: 600_000,
+                land: None,
+            },
+        )
+        .unwrap();
+        let before = track_state(&c, id);
+        assert!(!c.cancel_owned_track(id, &expected, &floors[&id]).unwrap());
+        assert_eq!(track_state(&c, id), before);
+    }
+
+    #[test]
+    fn owned_track_cancellation_refuses_invalid_expected_forms_without_mutation() {
+        let (id, mut c, floors) = gliding();
+        let expected = owned_track(id);
+        c.carry_on(id, expected.clone()).unwrap();
+        for invalid in [
+            Track {
+                link: Some(id),
+                ..expected.clone()
+            },
+            Track {
+                arrive: Some(GLIDE_TO),
+                ..expected.clone()
+            },
+            Track {
+                line: vec![],
+                ..expected.clone()
+            },
+            Track {
+                line: vec![Vec3::ZERO, GLIDE_TO],
+                ..expected.clone()
+            },
+            Track {
+                hold: true,
+                ..expected.clone()
+            },
+            Track {
+                speed: 0,
+                ..expected.clone()
+            },
+        ] {
+            let before = track_state(&c, id);
+            assert_eq!(
+                c.cancel_owned_track(id, &invalid, &floors[&id])
+                    .unwrap_err()
+                    .name,
+                "track-cancel-invalid"
+            );
+            assert_eq!(track_state(&c, id), before);
+        }
+        let cross_frame = Track {
+            to: Id::new(Scope([0x66; 16]), 2).unwrap(),
+            ..expected
+        };
+        c.carry_on(id, cross_frame.clone()).unwrap();
+        let before = track_state(&c, id);
+        assert_eq!(
+            c.cancel_owned_track(id, &cross_frame, &floors[&id])
+                .unwrap_err()
+                .name,
+            "track-cancel-invalid"
+        );
+        assert_eq!(track_state(&c, id), before);
+
+        let (id, mut c, floors) = gliding();
+        let expected = owned_track(id);
+        c.carry_on(id, expected.clone()).unwrap();
+        c.slot(id).unwrap().moved.pose.support = Support::None;
+        let before = track_state(&c, id);
+        assert_eq!(
+            c.cancel_owned_track(id, &expected, &floors[&id])
+                .unwrap_err()
+                .name,
+            "track-cancel-invalid"
+        );
+        assert_eq!(track_state(&c, id), before);
+    }
+
+    #[test]
+    fn owned_track_cancellation_refuses_wrong_ground_without_snapping_or_losing_input() {
+        let (id, mut c, floors) = gliding();
+        let expected = owned_track(id);
+        c.carry_on(id, expected.clone()).unwrap();
+        c.slot(id).unwrap().input.velocity = Vec3::new(1000, 0, 0);
+        let mut raised = floors[&id].pieces()[0].clone();
+        for vertex in &mut raised.vertices {
+            vertex[1] += 1;
+        }
+        for ring in &mut raised.outline {
+            for vertex in ring {
+                vertex[1] += 1;
+            }
+        }
+        let other = Id::new(Scope([0x66; 16]), 2).unwrap();
+        for on in [
+            Surface::new(id, vec![]),
+            Surface::new(other, floors[&id].pieces().to_vec()),
+            Surface::new(id, vec![raised]),
+        ] {
+            let before = track_state(&c, id);
+            assert!(c.cancel_owned_track(id, &expected, &on).is_err());
+            assert_eq!(track_state(&c, id), before);
+        }
+        c.slot(id).unwrap().build.hover_mm = 1;
+        let before = track_state(&c, id);
+        assert!(c.cancel_owned_track(id, &expected, &floors[&id]).is_err());
+        assert_eq!(
+            track_state(&c, id),
+            before,
+            "current build must preserve support too"
+        );
     }
 
     /// (d) A track is refused while a glide is under way, and a glide while a track is.

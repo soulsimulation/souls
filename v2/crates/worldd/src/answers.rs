@@ -1867,7 +1867,10 @@ enum Taken {
 /// go round (the same handoff an edit's commit takes: `buildsafe::PreparedMaps`, `Bodies::commit_map`).
 type SetDownChecked = (crate::setdown::Checked, Option<buildsafe::PreparedMaps>);
 /// A crew's take or seating (0.135 A2) and the walkers' maps prepared from its part (none without walkers), or why not.
-type PartChecked = (crate::assembly::Ready, R<Option<PartMaps>>);
+type PartChecked = (
+    crate::assembly::Ready,
+    Result<Option<PartMaps>, crate::setdown::PartRefusal>,
+);
 /// A crew's seating made ready off the clock (0.135 A2): the walkers' maps prepared from it, and G2's guard on it with
 /// the Souls' bodies of the copy it was judged on (BUILDSAFE: no Soul buried, cut off or in a part's way).
 pub struct PartMaps {
@@ -3161,7 +3164,7 @@ impl Clock {
             match geometry {
                 Ok(effects) => r.effects.extend(effects),
                 Err(reason) => {
-                    self.seated.push((r, Err(reason)));
+                    self.seated.push((r, Err(reason.into())));
                     continue;
                 }
             }
@@ -3177,7 +3180,7 @@ impl Clock {
                                 name: "edit.map-unchecked",
                                 detail: "no checker for the walkers' maps".into(),
                             };
-                            self.seated.push((j.0, Err(refused)));
+                            self.seated.push((j.0, Err(refused.into())));
                         }
                     }
                 },
@@ -3187,7 +3190,7 @@ impl Clock {
                             name: "edit.map-unchecked",
                             detail: "no checker for the walkers' maps".into(),
                         };
-                        self.seated.push((j.0, Err(refused)));
+                        self.seated.push((j.0, Err(refused.into())));
                     }
                 }
             }
@@ -3208,12 +3211,13 @@ impl Clock {
                 checked = Err(Refusal {
                     name: e.name,
                     detail: e.detail,
-                });
+                }
+                .into());
             }
             // G2's guard, judged again against the bodies as they stand now (lookups only), as a set-down's is.
             if let (Ok(Some(pm)), Some(b)) = (&mut checked, &self.bodies) {
                 let bodies = buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
-                if let Err(e) = crate::setdown::verdict(&pm.guard.judge(&bodies)) {
+                if let Err(e) = crate::setdown::part_verdict(&pm.guard.judge(&bodies)) {
                     kept.push(std::mem::take(&mut pm.maps.surfaces));
                     checked = Err(e);
                 }
@@ -3225,7 +3229,7 @@ impl Clock {
                 if let Ok(Some(pm)) = &mut checked {
                     kept.push(std::mem::take(&mut pm.maps.surfaces));
                 }
-                checked = Err(reason);
+                checked = Err(reason.into());
             }
             // The walkers' map takes the seating as they see it (`town_part`), the replica the whole part.
             let town = checked
@@ -3234,47 +3238,50 @@ impl Clock {
                 .and_then(|m| m.as_ref())
                 .map(|m| Arc::clone(&m.maps.part));
             let done = checked.and_then(|pm| {
-                let maps = pm.map(|pm| pm.maps);
-                let (replica, structure) = (&mut self.replica, &self.structure);
-                // #5374 review: the bay's waits as this part leaves it, from the world at its commit.
-                let mut effects =
-                    crate::assembly::waits_at_commit(replica, structure, r.effects.clone());
-                for (k, e) in effects.iter_mut().enumerate() {
-                    e.envelope.sequence = replica.version() + k as u64;
-                }
-                // The log takes the whole part; the walkers' and the planner's maps the part they were prepared from.
-                let mut real = None;
-                let shown = town.clone();
-                let committed = {
-                    let write = || {
-                        let part = sim::commit::write_guarded(replica, &effects, structure)
-                            .map_err(|r| Refused {
-                                op: None,
-                                name: r.name,
-                                detail: r.detail,
-                            })?;
-                        real = Some(Arc::clone(&part));
-                        Ok(sim::edit::Committed {
-                            part: shown.unwrap_or(part),
-                            names: BTreeMap::new(),
-                        })
-                    };
-                    match (&mut self.bodies, maps) {
-                        (Some(b), Some(maps)) => b.commit_map(maps, write),
-                        _ => write(),
+                let commit: R<_> = {
+                    let maps = pm.map(|pm| pm.maps);
+                    let (replica, structure) = (&mut self.replica, &self.structure);
+                    // #5374 review: the bay's waits as this part leaves it, from the world at its commit.
+                    let mut effects =
+                        crate::assembly::waits_at_commit(replica, structure, r.effects.clone());
+                    for (k, e) in effects.iter_mut().enumerate() {
+                        e.envelope.sequence = replica.version() + k as u64;
                     }
-                };
-                committed
-                    .map_err(|r| Refusal {
-                        name: r.name,
-                        detail: r.detail,
-                    })
-                    .and_then(|_| {
-                        real.ok_or_else(|| Refusal {
-                            name: "part-unwritten",
-                            detail: String::new(),
+                    // The log takes the whole part; the walkers' and the planner's maps the part they were prepared from.
+                    let mut real = None;
+                    let shown = town.clone();
+                    let committed = {
+                        let write = || {
+                            let part = sim::commit::write_guarded(replica, &effects, structure)
+                                .map_err(|r| Refused {
+                                    op: None,
+                                    name: r.name,
+                                    detail: r.detail,
+                                })?;
+                            real = Some(Arc::clone(&part));
+                            Ok(sim::edit::Committed {
+                                part: shown.unwrap_or(part),
+                                names: BTreeMap::new(),
+                            })
+                        };
+                        match (&mut self.bodies, maps) {
+                            (Some(b), Some(maps)) => b.commit_map(maps, write),
+                            _ => write(),
+                        }
+                    };
+                    committed
+                        .map_err(|r| Refusal {
+                            name: r.name,
+                            detail: r.detail,
                         })
-                    })
+                        .and_then(|_| {
+                            real.ok_or_else(|| Refusal {
+                                name: "part-unwritten",
+                                detail: String::new(),
+                            })
+                        })
+                };
+                commit.map_err(crate::setdown::PartRefusal::from)
             });
             // A part whose walkers' maps went stale before its commit is prepared again from the world as it is then
             // (0.135 A2: a retiring holder's set-down, its body leaving; #5067: a raise's or a seating's end, bodies
@@ -3290,12 +3297,48 @@ impl Clock {
                 continue;
             }
             let written = done.is_ok();
+            if let Err(original) = &done {
+                // An explicit landing refusal and its supported hold marker share this tick's durable
+                // record. If that marker cannot commit, retain only this checked refusal for retry.
+                let marker = self.engine.as_ref().map_or_else(
+                    || Ok(Vec::new()),
+                    |e| {
+                        let mut effects = e.landing_refusal(&r, now, self.replica.tree())?;
+                        effects.extend(e.landing_wait(
+                            &r,
+                            now,
+                            self.replica.tree(),
+                            &original.unsafe_bodies,
+                        )?);
+                        Ok(effects)
+                    },
+                );
+                let recorded = marker.and_then(|effects| {
+                    if effects.is_empty() {
+                        Ok(())
+                    } else {
+                        self.commit_forms(effects)
+                    }
+                });
+                if let Err(error) = recorded {
+                    eprintln!("worldd: landing refusal marker was not written: {error}");
+                    self.seated.push((r, Err(original.clone())));
+                    continue;
+                }
+            }
             if let Some(e) = self.engine.as_mut() {
                 e.part_written(&r, written, now, self.replica.tree());
             }
+            // A safe member leave remains accepted while the engine waits for a helper or retries lowering.
+            // Taking the load, or refusing that preparation, is not its terminal receipt.
             let open = r.answer_intent().and_then(|intent| {
+                let pending_leave = self
+                    .engine
+                    .as_ref()
+                    .is_some_and(|e| e.member_leave_pending(self.replica.tree(), intent));
                 self.open
                     .get(&intent)
+                    .filter(|_| !pending_leave)
                     .map(|o| (intent, o.actor, o.sequence))
             });
             match done {
@@ -5107,6 +5150,7 @@ impl Clock {
                 &b.town,
                 now,
             );
+            crate::orders::member_steps(self.replica.tree(), b, e, now);
             // 0.135 G3: members of an activity just started walk to their places; its moves begin once all have.
             // A walk to a place no longer pending (its member left) ends here too. A member of any activity with
             // places that is already acting on its own (a harvest's pick sent as the offer was accepted, a tea made
@@ -5530,6 +5574,17 @@ impl Clock {
     /// `effects` numbered from the replica's next sequence and applied as one part, each handed to the forms as
     /// logged; or the world's refusal, nothing written.
     fn commit_forms(&mut self, mut effects: Vec<Effect>) -> R<()> {
+        // A safe leave's answer identity is part of its acceptance, never a later transport record.
+        engine::steps::append_member_leave_answers(&mut effects, |intent| {
+            let open = self.open.get(&intent)?;
+            let request = Intent::read(&encode(&open.intent).ok()?).ok()?;
+            Some(engine::steps::PendingLeaveAnswer {
+                intent,
+                body: open.body,
+                key: open.key.clone(),
+                request,
+            })
+        })?;
         for (k, e) in effects.iter_mut().enumerate() {
             e.envelope.sequence = self.replica.version() + k as u64;
         }
@@ -6302,6 +6357,13 @@ impl Clock {
                 continue;
             };
             let (actor, sequence, body) = (o.actor, o.sequence, o.body);
+            // An accepted safe leave or checked landing keeps its request until the physical outcome is recorded.
+            // An ordinary act still takes the deadline path below.
+            if self.engine.as_ref().is_some_and(|e| {
+                e.member_leave_pending(self.replica.tree(), id) || e.landing_pending(id)
+            }) {
+                continue;
+            }
             // A lift still waiting for its way (0.135 R2) is refused by name; the way, when it comes, is dropped.
             if self.engine.as_mut().is_some_and(|e| e.way_late(id)) {
                 self.end(id, |c| c.refusal(actor, sequence, "carry-way-late"));
@@ -7375,6 +7437,41 @@ pub fn start<S: Storage + 'static>(
             }
         }
     }
+    // Only accepted safe leaves keep an open answer across a restart. The engine validates the typed
+    // context against the pending leave's original actor, body and target, including checkpoint trees.
+    let mut resumed_open = BTreeMap::new();
+    let mut resumed_in_flight = BTreeMap::new();
+    let mut resumed_deadlines = Deadlines::default();
+    for pending in engine::steps::pending_member_leave_answers(world.tree())? {
+        let request = pending.request;
+        let sequence = request.sequence;
+        if matches!(sequences.seen(&pending.key, sequence), Seen::Kept(_))
+            || resumed_open.contains_key(&pending.intent)
+            || resumed_in_flight.contains_key(&(pending.key.clone(), sequence))
+        {
+            eprintln!(
+                "worldd: member.leave-answer-conflict: a pending leave has a duplicate or already answered identity"
+            );
+            continue;
+        }
+        let mut intent = request.to_value();
+        keep_arg_names(&mut intent);
+        resumed_deadlines.open(pending.body, pending.intent, request.expiry);
+        resumed_in_flight.insert((pending.key.clone(), sequence), pending.intent);
+        resumed_open.insert(
+            pending.intent,
+            Open {
+                actor: request.actor,
+                key: pending.key,
+                sequence,
+                body: pending.body,
+                expiry: request.expiry,
+                intent,
+                waiters: Vec::new(),
+                stamps: Stamps::default(),
+            },
+        );
+    }
     // Active starts are carried by the checkpoint; later starts/ends have just replayed above.
     let order_parts = if order_records.is_empty() {
         Vec::new()
@@ -7805,9 +7902,9 @@ pub fn start<S: Storage + 'static>(
         answers,
         sequences,
         receipts,
-        deadlines: Deadlines::default(),
-        open: BTreeMap::new(),
-        in_flight: BTreeMap::new(),
+        deadlines: resumed_deadlines,
+        open: resumed_open,
+        in_flight: resumed_in_flight,
         next_intent,
         lineage: cfg.lineage,
         zone,
@@ -8550,6 +8647,7 @@ fn edit_checker(
                             .map_or(edited, |m| edited.max(m.version))
                             .max(planned);
                         let copy = publisher.wait_for(needed, Duration::from_secs(1));
+                        let mut unsafe_bodies = Vec::new();
                         let checked = match &snapshot.map {
                             _ if late || copy.version() < needed => Err(Refusal {
                                 name: "edit.stale",
@@ -8585,7 +8683,10 @@ fn edit_checker(
                                         name: "part.unsafe-check",
                                         detail: e,
                                     })?;
-                                    crate::setdown::verdict(&v)?;
+                                    if let Err(error) = crate::setdown::part_verdict(&v) {
+                                        unsafe_bodies = error.unsafe_bodies;
+                                        return Err(error.reason);
+                                    }
                                     let maps = buildsafe::PreparedMaps::prepare_part(
                                         &copy,
                                         Arc::new(p),
@@ -8605,6 +8706,10 @@ fn edit_checker(
                                 detail: "no walkers' map was prepared for the seating".into(),
                             }),
                         };
+                        let checked = checked.map_err(|reason| crate::setdown::PartRefusal {
+                            reason,
+                            unsafe_bodies,
+                        });
                         #[cfg(test)]
                         if let Some(hook) = &part_checked {
                             hook(&r, matches!(checked, Ok(Some(_))));
