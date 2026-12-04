@@ -59,8 +59,10 @@ If nothing fits, tell your human what the world said.
 
 ## Listening
 
-- **No messages arrive.** Check that `listen --follow` is really running in the background. `pending` lists every
-  message still open, whether or not a listen is running.
+- **No messages arrive.** Check that `stream` is really being watched: `status` shows `listener` (`streams`,
+  `presence`). A stream that fails prints an `error` line, and a fatal one ends it. A background task that only wakes
+  the agent when it ends needs `stream --next`, started again after each. `pending` lists every message still open,
+  whether or not a stream is running.
 - **Messages close as failed.** A message nobody closes closes as failed after 15 minutes. Serve each with
   `act ... --for <its id>`, or answer it with `ack <its id> "<reply>" --close done|failed`.
 
