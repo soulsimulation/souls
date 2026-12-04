@@ -75,9 +75,11 @@ function readPtr(bytes: Uint8Array): StreamPointer {
   return { newest: p.newest, newestTo: p.newestTo ?? null, period: p.period, anchorWorld: p.anchorWorld, anchorWallMs: p.anchorWallMs, quietUntil: p.quietUntil ?? null, header: p.header, ...(p.baseline ? { baseline: p.baseline, generation: p.generation } : {}), ...(p.legacyHash ? { legacyVersion: p.legacyVersion, legacyNext: p.legacyNext, legacyHash: p.legacyHash } : {}), ...(p.handoffFrom ? { handoffFrom: p.handoffFrom } : {}), ...(p.asleep ? { asleep: true, stillUntil: p.stillUntil ?? null } : {}) };
 }
 
-/** The reference in a `{21: id}` value, as the page keys it, or null. */
+/** A text reference has only its identity and optional removed/words fields (audience rules 6–8).
+ * A kind's ordinary record may also have key 21, such as a plan's prerequisite slots. */
 const refOf = (v: unknown): string | null => {
-  const id = v instanceof Map ? (v.get(21) as IdValue | undefined) : undefined;
+  if (!(v instanceof Map) || !v.has(21) || [...v.keys()].some(k => k !== 21 && k !== 22 && k !== 23)) return null;
+  const id = v.get(21);
   return id ? key(id) : null;
 };
 /** The key of a name's hash (field 4), kept apart from `{21: id}` references. */
