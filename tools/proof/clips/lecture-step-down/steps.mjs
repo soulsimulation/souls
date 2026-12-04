@@ -25,6 +25,11 @@ async function follow(page, name) {
   await page.keyboard.type(name, { delay: 120 });
   await page.waitForTimeout(500);
   await page.keyboard.press('Enter');
+  await page.waitForTimeout(1500);
+  // pull the camera back so the whole body, feet included, is in frame (the follow shot opens on the chest)
+  const view = await page.locator('#view').boundingBox().catch(() => null);
+  if (view) await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2);
+  for (let i = 0; i < 10; i++) { await page.mouse.wheel(0, 120); await page.waitForTimeout(120); }
 }
 
 export default async function steps(page, { mark }) {
