@@ -32,7 +32,7 @@ export class RecordedCarry{
  private floor=-Infinity;
  private drawingOrders=new WeakMap<CarryGrips,Map<string,Map<number,DrawingAssignment>>>();
  private drawingBarriers=new Map<string,Timed<number>[]>();
- private drawingEpochs=new Map<string,Timed<number>>();
+ private drawingEpochs=new Map<string,Timed<number>[]>();
  private drawingSerial=0;
  private drawingTo:number|null=null;
  private drawingGaps:{from:number;to:number}[]=[];
@@ -83,7 +83,7 @@ export class RecordedCarry{
    const effective=old?(p?.to??time):p?time:n.at??time;
    if(p&&(!old&&this.records.has(n.id)||old&&(old.kind!==n.kind||old.soul!==n.soul)))this.breakDrawing(n.id,effective);
    if(this.grips.has(n.id)&&(n.carryField==='absent'||n.carryField==='invalid'))this.breakDrawing(n.id,effective);
-   if(!old)this.drawingEpochs.set(n.id,{at:effective,value:++this.drawingSerial});
+   if(!old){const epochs=this.drawingEpochs.get(n.id)??[];put(epochs,effective,++this.drawingSerial);this.drawingEpochs.set(n.id,epochs);}
    const exactTransfer=p?.carryChanges?.some(c=>c.node===n.id&&c.pose);
    const poseChanged=!old||JSON.stringify([old.parent,old.slot,old.pos,old.rot])!==JSON.stringify([n.parent,n.slot,n.pos,n.rot]);
    if(!exactTransfer&&(!old||!same(old,n))){
@@ -221,7 +221,7 @@ export class RecordedCarry{
   }
   const retained=this.keptAt(g.load,time),keptCrew=retained?.frame===g.crew?retained:undefined;
   const ids=new Set(['*',body,g.load,g.crew,...(this.evidence(body,time)?.frames.map(f=>f.id)??[]),...(this.evidence(g.load,time)?.frames.map(f=>f.id)??[])]);
-  let barrier=0,broken=false;for(const id of ids){const epoch=this.drawingEpochs.get(id);if(epoch){barrier=Math.max(barrier,epoch.value);if(epoch.at>firstAt)broken=true;}const h=this.drawingBarriers.get(id),b=h&&h.findLast(r=>r.at<=time&&!(id===g.crew&&keptCrew&&r.at===keptCrew.from));if(b){barrier=Math.max(barrier,b.value);if(b.at>=firstAt)broken=true;}}
+  let barrier=0,broken=false;for(const id of ids){const epoch=this.drawingEpochs.get(id)?.findLast(r=>r.at<=time);if(epoch){barrier=Math.max(barrier,epoch.value);if(epoch.at>firstAt)broken=true;}const h=this.drawingBarriers.get(id),b=h&&h.findLast(r=>r.at<=time&&!(id===g.crew&&keptCrew&&r.at===keptCrew.from));if(b){barrier=Math.max(barrier,b.value);if(b.at>=firstAt)broken=true;}}
   // An explicit release fade may retain its historical drawing choice across the membership loss that caused it.
   // This grants neither active ownership nor access to a cosmetic choice after release.
   const releaseFade=g.phase==='souls:released'&&g.sinceUs<=time&&time<g.sinceUs+300000;
@@ -255,6 +255,7 @@ export class RecordedCarry{
   for(const h of this.samples.values()){let k=0;while(k+1<h.length&&h[k+1][3]<=floor)k++;if(k)h.splice(0,k);}
   this.drawingGaps=this.drawingGaps.filter(gap=>gap.to>=floor);
   for(const h of this.drawingBarriers.values())trim(h);
+  for(const h of this.drawingEpochs.values())trim(h);
   for(const h of this.members.values())trim(h);for(const h of this.grips.values())if(h.at(-1)?.value.phase==='souls:released'&&h.at(-1)!.at<floor)h.splice(0,h.length-1);this.floor=floor;
  }
 
