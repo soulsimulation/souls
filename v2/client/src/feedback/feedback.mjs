@@ -75,7 +75,7 @@ export async function feedbackCommand(home, soul, args = [], { send = fetch, ...
   if (args[0] === 'list') {
     if (args.length > 1) fail('feedback-usage', USAGE);
     const b = await post(seat.address.directory, '/v1/feedback/list', { token: seat.token }, send);
-    return { ok: true, soul, notes: b.notes ?? b.rows ?? [] };
+    return { ok: true, soul, feedback: b.feedback ?? [] };
   }
   if (args[0] === 'delete') {
     const id = args[1];
