@@ -71,7 +71,7 @@
      }
     },
     "fix": {
-     "form": "show"
+     "form": "switch_off"
     }
    }
   },
