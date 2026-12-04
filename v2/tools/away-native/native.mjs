@@ -128,6 +128,7 @@ async function main() {
     job = JSON.parse(readFileSync(join(home, 'away', 'state.json'), 'utf8')).job ?? null;
     check('on', on.json?.ok === true && on.json?.job?.installed === true, { status: on.status, answer: on.json, stderr: on.stderr });
     if (on.json?.code === 'away-job-refused') { result.refusedBecause = await whyRefused(home); console.log('refused because', JSON.stringify(result.refusedBecause)); }
+    if (on.json?.ok !== true) throw Object.assign(new Error('away on failed: nothing else can be proved'), { code: 'away-on-failed' });
     const status = (await cli(home, ['away', 'status'], env)).json;
     check('on-loaded', status?.job?.loaded === true && status?.running === true, { job: status?.job, running: status?.running, code: status?.code });
     result.schedulerAfterOn = scheduler(job);
@@ -162,6 +163,8 @@ async function main() {
     const offAt = Date.now(); await sleep(150_000);
     check('off-quiet', dispatches(offAt) === 0, { dispatchesIn150s: dispatches(offAt) });
     check('files-gone', job && !existsSync(job.file) && !(job.service && existsSync(job.service)), { file: job?.file ? 'checked' : null });
+  } catch (e) {
+    if (e.code !== 'away-on-failed') throw e;
   } finally {
     if (job && !checks.some((c) => c.id === 'off')) await cli(home, ['away', 'off'], env);
     server.close();
