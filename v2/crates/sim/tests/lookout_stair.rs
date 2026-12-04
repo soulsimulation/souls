@@ -91,7 +91,11 @@ fn a_walk_from_the_ground_ends_on_the_deck() {
         .expect("the deck's floor has a patch");
     let n = p.vertices.len() as i64;
     let sum = p.vertices.iter().fold([0i64; 3], |a, v| {
-        [a[0] + i64::from(v[0]), a[1] + i64::from(v[1]), a[2] + i64::from(v[2])]
+        [
+            a[0] + i64::from(v[0]),
+            a[1] + i64::from(v[1]),
+            a[2] + i64::from(v[2]),
+        ]
     });
     let goal = Vec3::new(sum[0] * 1000 / n, sum[1] * 1000 / n, sum[2] * 1000 / n);
     let ground = t.ground;
