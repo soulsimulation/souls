@@ -12,3 +12,11 @@ test('preparation and recording conflict before artifact admission or launch', a
   const {main} = await import('./build-runtime.mjs');
   await assert.rejects(main(['--prepare-only','--record']),/recording and preparation-only cannot be combined/);
 });
+
+test('entrypoint retains the failing source location without publishing raw error details', () => {
+  const result = spawnSync(process.execPath, ['tools/playtest/rack-bay/first-build.mjs','--prepare-only','--record'], {encoding: 'utf8'});
+  assert.equal(result.status,1);
+  const diagnostic=JSON.parse(result.stderr.slice(result.stderr.indexOf('{')));
+  assert.equal(diagnostic.name,'Error');assert.match(diagnostic.source,/^tools\/playtest\/rack-bay\/build-runtime\.mjs:\d+:\d+$/);
+  assert(!result.stderr.includes(process.cwd()));assert(!Object.hasOwn(diagnostic,'message'));assert(!Object.hasOwn(diagnostic,'stack'));
+});

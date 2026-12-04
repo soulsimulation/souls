@@ -21,7 +21,7 @@ import {setupParts} from './build-setup.mjs';
 import {fixtureReaderPin, checkPreparedFixture} from './fixture-preparation.mjs';
 import {makePlan, PRESETS} from './make-plan.mjs';
 import {V1_BUILD_CASES, v1BuildPlan, seedV1BuildPlan} from './v1-build-plan.mjs';
-import {TEMPLATE, FACTS, ROW, CAMERAS} from './first-build.mjs';
+import {TEMPLATE, FACTS, ROW, CAMERAS, preserveBuildFailure, safeBuildFailure} from './first-build.mjs';
 import {pairCreator, groundOf} from './rack-bay.mjs';
 import {holdersOf} from './holders.mjs';
 import {readWorldLog} from './world-log.mjs';
@@ -95,7 +95,7 @@ export async function main(argv = process.argv.slice(2)) {
   let run, viewer, god, browser, context, capture, observer, video, measurement;
   const invariants = [];
   const samples = [], codes = namesInSource();
-  try {
+  return preserveBuildFailure(async () => {
     const {StreamPlayer} = await import(pathToFileURL(join(pkg, 'replica.js')).href);
     capture = observePublicStream(StreamPlayer);
     run = await startLocalPage({root:REPO_ROOT,pin,artifacts,template: TEMPLATE, facts: FACTS, dir: join(dir, 'world'), history: !!focus, ...(bodiesDir ? {bodies: bodiesDir} : {})});
@@ -217,11 +217,9 @@ export async function main(argv = process.argv.slice(2)) {
       publicNodes: [...viewer.nodes.values()]};
     writeFileSync(join(dir, 'joined-build.json'), evidenceJson(report));
     return report.pass ? 0 : report.faults.length ? 3 : 4;
-  } finally {
-    await observer?.close(); capture?.close();
-    await context?.close(); await browser?.close();
-    await god?.quit();
-    for (const seat of seats) await seat.stop();
-    closeViewers(); await run?.stop();
-  }
+  }, () => [
+    () => observer?.close(), () => capture?.close(),
+    () => context?.close(), () => browser?.close(), () => god?.quit(),
+    ...seats.map(seat => () => seat.stop()), () => closeViewers(), () => run?.stop(),
+  ], (error, phase) => appendFileSync(join(dir, 'runtime-failures.jsonl'), JSON.stringify({phase, ...safeBuildFailure(error)}) + '\n'));
 }
