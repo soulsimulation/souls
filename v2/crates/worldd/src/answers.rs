@@ -758,7 +758,7 @@ fn remember_orders(active: &mut Vec<Effect>, effects: &[Effect]) {
 }
 
 pub struct Config {
-    #[cfg(test)]
+    #[cfg(any(test, debug_assertions))]
     part_checked: Option<PartCheckHook>,
     pub lineage: Scope,
     pub epoch: u64,
@@ -1067,6 +1067,16 @@ pub type Definitions = Vec<Name>;
 pub type Follow = Box<dyn FnOnce(Durable) -> Offer + Send>;
 
 impl Config {
+    /// A debug-build test rendezvous after native part checking, before its result reaches the clock.
+    /// Release daemons have neither this setter nor the callback plumbing.
+    #[cfg(any(test, debug_assertions))]
+    pub fn test_part_checked(
+        &mut self,
+        hook: impl Fn(&crate::assembly::Ready, bool) + Send + 'static,
+    ) {
+        self.part_checked = Some(Box::new(hook));
+    }
+
     pub fn new(lineage: Scope, epoch: u64) -> Config {
         Config {
             lineage,
@@ -1079,7 +1089,7 @@ impl Config {
             built_bodies: None,
             clock: None,
             lockstep: false,
-            #[cfg(test)]
+            #[cfg(any(test, debug_assertions))]
             part_checked: None,
             checkpoints: None,
             restoring: None,
@@ -7795,7 +7805,7 @@ pub fn start<S: Storage + 'static>(
                 (!cfg.lockstep).then_some(FRESH_WAIT),
                 // A world with births judges a creator's arrival place, from the town's entry (#5006).
                 life.as_ref().map(|_| cfg.main_entry),
-                #[cfg(test)]
+                #[cfg(any(test, debug_assertions))]
                 cfg.part_checked.take(),
             )
             .map(|tx| EditQueue {
@@ -8459,7 +8469,7 @@ fn edit_checker(
     entries: Arc<replica::rules::json::Value>,
     fresh_wait: Option<Duration>,
     arrive: Option<Option<(Id, Vec3)>>,
-    #[cfg(test)] part_checked: Option<PartCheckHook>,
+    #[cfg(any(test, debug_assertions))] part_checked: Option<PartCheckHook>,
 ) -> R<Sender<(u64, CheckJob)>> {
     let (tx, rx) = channel::<(u64, CheckJob)>();
     // The Souls' kinds: the edit world's, else the engine's rules' (a world checking set-downs alone, #3604).
@@ -8710,7 +8720,7 @@ fn edit_checker(
                             reason,
                             unsafe_bodies,
                         });
-                        #[cfg(test)]
+                        #[cfg(any(test, debug_assertions))]
                         if let Some(hook) = &part_checked {
                             hook(&r, matches!(checked, Ok(Some(_))));
                         }
@@ -11847,7 +11857,7 @@ mod state_hash_kept_tests {
 }
 
 // Test-only rendezvous after native map preparation and before the callback reaches the clock.
-#[cfg(test)]
+#[cfg(any(test, debug_assertions))]
 type PartCheckHook = Box<dyn Fn(&crate::assembly::Ready, bool) + Send>;
 
 #[cfg(test)]

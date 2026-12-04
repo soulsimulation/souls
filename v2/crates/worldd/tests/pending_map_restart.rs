@@ -35,7 +35,10 @@ fn all_bodies(w: &Seeded) -> worldd::bodies::Placed {
     for part in logged(w) {
         if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
             for (id, pose, stance) in rows.iter().filter_map(worldd::bodies::read_row) {
-                assert!(!rows.iter().any(worldd::bodies::on_link), "flat supported fixture");
+                assert!(
+                    !rows.iter().any(worldd::bodies::on_link),
+                    "flat supported fixture"
+                );
                 bodies.insert(id, (pose, stance));
             }
         }
@@ -63,8 +66,7 @@ fn final_answers(w: &Seeded, intent: Id) -> Vec<Vec<u8>> {
         .collect()
 }
 
-#[test]
-fn pending_landing_kill_reopens_the_actual_durable_world() {
+fn interrupted_pending_landing() -> (Case, Id, Vec<u8>) {
     let mut c = Case::new("pending");
     let load = c.nodes["crate"];
     let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
@@ -72,46 +74,144 @@ fn pending_landing_kill_reopens_the_actual_durable_world() {
     let barrier = c.w.dir.parent().unwrap().join("barrier");
     let actor_body = body_of(&c.w, c.w.souls[1]);
     let before_input = records(&c.w).len();
-    c.hands[1].send("carry:set-down", crew, BTreeMap::new());
+    c.hands[1].sequence += 1;
+    let sequence = c.hands[1].sequence;
+    let exact_request = encode(
+        &Intent {
+            actor: Actor::Soul(c.w.souls[1]),
+            verb: Name::new("carry:set-down").unwrap(),
+            target: Some(Target::Node(crew)),
+            parameters: BTreeMap::new(),
+            sequence,
+            basis: basis(c.w.root.scope(), 0),
+            expiry: answers::now() + 120_000_000,
+            resources: Vec::new(),
+            fallbacks: Vec::new(),
+            replaces: None,
+            body: None,
+            reflex: false,
+        }
+        .to_value(),
+    )
+    .unwrap();
+    send_exact(&mut c.hands[1].s, &exact_request);
     let requested = wait_for("the exact set-down is durable", || {
-        records(&c.w).into_iter().skip(before_input).find_map(|record| {
-            sim::recorder::read(&record).ok()?.1.into_iter().find_map(|input| match input {
-                sim::recorder::Input::Intent { id, soul, verb, .. }
-                    if soul == actor_body && verb.as_str() == "carry:set-down" => Some(id),
-                _ => None,
+        records(&c.w)
+            .into_iter()
+            .skip(before_input)
+            .find_map(|record| {
+                sim::recorder::read(&record)
+                    .ok()?
+                    .1
+                    .into_iter()
+                    .find_map(|input| match input {
+                        sim::recorder::Input::Intent { id, soul, verb, .. }
+                            if soul == actor_body && verb.as_str() == "carry:set-down" =>
+                        {
+                            Some(id)
+                        }
+                        _ => None,
+                    })
             })
-        })
     });
-    let request = Value::Array(vec![crew.to_value(), requested.to_value(), c.w.souls[1].to_value()]);
+    let request = Value::Array(vec![
+        crew.to_value(),
+        requested.to_value(),
+        c.w.souls[1].to_value(),
+    ]);
     let request_bytes = encode(&request).unwrap();
     std::fs::write(barrier.join("request.tmp"), &request_bytes).unwrap();
     std::fs::rename(barrier.join("request.tmp"), barrier.join("request")).unwrap();
-    let ack = wait_for("successful exact GenericLanding preparation is held", || {
-        std::fs::read(barrier.join("prepared")).ok()
-    });
-    assert_eq!(decode(&ack).unwrap().value, request, "acknowledges activity, intent and actor");
-    assert!(c.process.as_mut().unwrap().child.try_wait().unwrap().is_none());
-    assert!(final_answers(&c.w, requested).is_empty(), "no final answer before interruption");
+    let ack = wait_for(
+        "successful exact GenericLanding preparation is held",
+        || std::fs::read(barrier.join("prepared")).ok(),
+    );
+    assert_eq!(
+        decode(&ack).unwrap().value,
+        Value::Map(BTreeMap::from([
+            (1, Value::Text(Name::new("GenericLanding").unwrap())),
+            (2, request),
+            (3, Value::Uint(1)),
+        ])),
+        "acknowledges exact operation and successful native preparation"
+    );
+    assert!(
+        c.process
+            .as_mut()
+            .unwrap()
+            .child
+            .try_wait()
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        final_answers(&c.w, requested).is_empty(),
+        "no final answer before interruption"
+    );
     let held = served_copy(&c.w).0;
     let node = held.tree().node(held.tree().handle(load).unwrap()).unwrap();
-    assert_eq!((node.parent(), node.slot()), (Some(crew), Some(1)), "prepared transfer is uncommitted");
+    assert_eq!(
+        (node.parent(), node.slot()),
+        (Some(crew), Some(1)),
+        "prepared transfer is uncommitted"
+    );
     let held_place = node.place();
-    let grips = held.tree().node(held.tree().handle(crew).unwrap()).unwrap().fields()
-        .get(&sim::activity::carry::grips::F_GRIPS).cloned();
+    // A generic carry's slot is its frame origin (Carry::lift / Load::held), not a declared
+    // furniture slot. Compose its actual durable frame with the actual load-local pose.
+    let crew_pose = held
+        .tree()
+        .node(held.tree().handle(crew).unwrap())
+        .unwrap()
+        .place()
+        .unwrap();
+    assert_eq!(
+        held.tree()
+            .node(held.tree().handle(crew).unwrap())
+            .unwrap()
+            .parent(),
+        Some(c.w.ground)
+    );
+    let held_orientation = crew_pose
+        .orientation
+        .then(held_place.unwrap().orientation)
+        .unwrap();
+    let grips = held
+        .tree()
+        .node(held.tree().handle(crew).unwrap())
+        .unwrap()
+        .fields()
+        .get(&sim::activity::carry::grips::F_GRIPS)
+        .cloned();
     assert!(grips.is_some(), "real canonical holders remain");
     let bodies = all_bodies(&c.w);
-    assert_eq!(bodies.len(), c.w.souls.len(), "every admitted body is durable");
+    assert_eq!(
+        bodies.len(),
+        c.w.souls.len(),
+        "every admitted body is durable"
+    );
     let ids: Vec<_> = bodies.keys().copied().collect();
     for (&id, (pose, _)) in &bodies {
         assert!(matches!(pose.support, Support::Surface { surface, .. } if surface == c.w.ground));
-        assert_eq!(live(&c.socket, &ids)[&id].0, pose.position, "live body matches its durable row");
+        assert_eq!(
+            live(&c.socket, &ids)[&id].0,
+            pose.position,
+            "live body matches its durable row"
+        );
     }
     // The callback never releases: dropping Served sends SIGKILL, with no graceful flush.
+    let sequences: Vec<_> = c.hands.iter().map(|h| h.sequence).collect();
     c.hands.clear();
     c.process.take();
     let cut = records(&c.w).len();
     let stopped = served_copy(&c.w).0;
-    assert_eq!(stopped.tree().node(stopped.tree().handle(load).unwrap()).unwrap().place(), held_place);
+    assert_eq!(
+        stopped
+            .tree()
+            .node(stopped.tree().handle(load).unwrap())
+            .unwrap()
+            .place(),
+        held_place
+    );
     assert_eq!(all_bodies(&c.w), bodies);
     assert!(final_answers(&c.w, requested).is_empty());
     assert!(!barrier.join("release").exists());
@@ -119,28 +219,102 @@ fn pending_landing_kill_reopens_the_actual_durable_world() {
     let process = serve_with(&c.w, &c.socket, None);
     process.line("listening ", 120);
     c.process = Some(process);
-    let ended = wait_for("the interrupted held load safely completes or names its pause", || {
-        let (replica, _) = served_copy(&c.w);
-        let n = replica.tree().node(replica.tree().handle(load)?)?;
-        (n.parent() == Some(c.w.ground)).then_some(replica)
-    });
-    assert_eq!(all_bodies(&c.w), bodies, "normal restart moves no logged body");
+    let ended = wait_for(
+        "the interrupted held load safely completes or names its pause",
+        || {
+            let (replica, _) = served_copy(&c.w);
+            let n = replica.tree().node(replica.tree().handle(load)?)?;
+            (n.parent() == Some(c.w.ground)).then_some(replica)
+        },
+    );
+    assert_eq!(
+        all_bodies(&c.w),
+        bodies,
+        "normal restart moves no logged body"
+    );
     for (&id, (pose, _)) in &bodies {
-        assert_eq!(live(&c.socket, &ids)[&id].0, pose.position, "actual restored body position");
+        assert_eq!(
+            live(&c.socket, &ids)[&id].0,
+            pose.position,
+            "actual restored body position"
+        );
     }
     let t = ended.tree();
     let n = t.node(t.handle(load).unwrap()).unwrap();
     assert_eq!(n.slot(), None);
-    assert!(matches!(n.place().unwrap().support, Support::Surface { surface, .. } if surface == c.w.ground));
+    assert!(
+        matches!(n.place().unwrap().support, Support::Surface { surface, .. } if surface == c.w.ground)
+    );
     let mut history = stopped;
     let mut transitions = 0;
     for record in records(&c.w).into_iter().skip(cut) {
-        if sim::recorder::is_input(&record) { continue; }
-        let before = history.tree().node(history.tree().handle(load).unwrap()).unwrap().parent();
+        if sim::recorder::is_input(&record) {
+            continue;
+        }
+        let before = history
+            .tree()
+            .node(history.tree().handle(load).unwrap())
+            .unwrap()
+            .parent();
         history.apply(&Part::read(&record).unwrap()).unwrap();
-        let after = history.tree().node(history.tree().handle(load).unwrap()).unwrap().parent();
-        if before != after { transitions += 1; }
+        let after = history
+            .tree()
+            .node(history.tree().handle(load).unwrap())
+            .unwrap()
+            .parent();
+        if before != after {
+            transitions += 1;
+        }
     }
     assert_eq!(transitions, 1, "one recovery transfer, no duplicated part");
-    assert!(final_answers(&c.w, requested).len() <= 1, "never duplicate the interrupted answer");
+    let released = t
+        .node(t.handle(crew).unwrap())
+        .unwrap()
+        .fields()
+        .get(&sim::activity::carry::grips::F_GRIPS)
+        .and_then(sim::activity::carry::grips::Holds::read)
+        .unwrap();
+    assert_eq!(released.load, load);
+    assert_eq!(released.phase, sim::activity::carry::grips::RELEASED);
+    assert_eq!(
+        released.holds,
+        sim::activity::carry::grips::Holds::read(grips.as_ref().unwrap())
+            .unwrap()
+            .holds
+    );
+    assert_eq!(
+        n.place().unwrap().orientation,
+        held_orientation,
+        "the load keeps its physical orientation across frames"
+    );
+    // The restored walk map excludes the actual resting crate; no restart is used to repair it.
+    c.hands =
+        c.w.souls
+            .iter()
+            .zip(sequences)
+            .map(|(s, sequence)| {
+                let mut hand = Hand::new(&c.socket, &c.w, *s);
+                hand.sequence = sequence;
+                hand
+            })
+            .collect();
+    let center = where_is(&c.w, load).2;
+    c.aim(2, center);
+    assert!(
+        distance(c.at(2), center) >= 580_000,
+        "recovered resting geometry cuts the live map"
+    );
+    (c, requested, exact_request)
+}
+
+#[test]
+fn pending_landing_kill_reopens_the_actual_durable_world() {
+    interrupted_pending_landing();
+}
+
+fn send_exact(socket: &mut UnixStream, bytes: &[u8]) {
+    socket
+        .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+        .unwrap();
+    socket.write_all(bytes).unwrap();
 }

@@ -4495,6 +4495,8 @@ fn serve(args: &[String]) -> R<()> {
         ..
     } = public_start;
     stamp("before replay");
+    #[cfg(debug_assertions)]
+    test_part_barrier(&mut cfg);
     #[cfg(feature = "log-stall")]
     let store = crate::log_stall::Stalling::new(store);
     let world = answers::start(initial.frozen(), rules, store, cfg).map_err(refusal)?;
@@ -4883,6 +4885,59 @@ fn serve(args: &[String]) -> R<()> {
         std::thread::spawn(move || answers::serve(door, stream));
     }
     Ok(())
+}
+
+/// A debug build's deliberate crash cut, as the clock-step and shipping-panic test injections are.
+/// The isolated test parent writes the exact [activity, intent, actor] request, observes successful
+/// native preparation, then kills this process. There is deliberately no timeout that commits it.
+#[cfg(debug_assertions)]
+fn test_part_barrier(cfg: &mut Config) {
+    let Some(dir) = std::env::var_os("WORLDD_TEST_PART_BARRIER").map(PathBuf::from) else {
+        return;
+    };
+    cfg.test_part_checked(move |ready, ok| {
+        if ready.step != worldd::assembly::Step::GenericLanding || !ok {
+            return;
+        }
+        let Some((intent, actor)) = ready.by else {
+            return;
+        };
+        let expected = Value::Array(vec![
+            ready.activity.to_value(),
+            intent.to_value(),
+            actor.to_value(),
+        ]);
+        let bytes = loop {
+            match std::fs::read(dir.join("request")) {
+                Ok(bytes) => break bytes,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                Err(e) => panic!("part barrier request: {e}"),
+            }
+        };
+        if decode(&bytes).expect("part barrier request encoding").value != expected {
+            return;
+        }
+        let acknowledgment = encode(&Value::Map(BTreeMap::from([
+            (
+                1,
+                Value::Text(Name::new("GenericLanding").expect("fixed test step")),
+            ),
+            (2, expected),
+            (3, Value::Uint(1)), // successful PreparedMaps, before Event::Part
+        ])))
+        .expect("part barrier ack encoding");
+        let mut ack = std::fs::File::create(dir.join("prepared.tmp")).expect("part barrier ack");
+        ack.write_all(&acknowledgment)
+            .expect("part barrier ack bytes");
+        ack.sync_all().expect("part barrier ack durable");
+        std::fs::rename(dir.join("prepared.tmp"), dir.join("prepared"))
+            .expect("part barrier ack published");
+        loop {
+            std::thread::park();
+        }
+    });
 }
 
 #[cfg(test)]

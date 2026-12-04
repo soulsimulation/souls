@@ -167,7 +167,12 @@ impl Case {
         let socket = d.join("s");
         let barrier = d.join("barrier");
         std::fs::create_dir_all(&barrier).unwrap();
-        let process = serve_env(&w, &socket, None, &[("WORLDD_TEST_PART_BARRIER", barrier.to_str().unwrap())]);
+        let process = serve_env(
+            &w,
+            &socket,
+            None,
+            &[("WORLDD_TEST_PART_BARRIER", barrier.to_str().unwrap())],
+        );
         process.line("listening ", 120);
         let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
         let mut c = Self {
