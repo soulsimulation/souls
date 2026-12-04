@@ -7,20 +7,33 @@ fn a1_one_bay_after_four_joins() {
     c.replay();
 }
 
-/// #5879 V1 A1: Task 4's exact single_bay entry, including its authored order.
+/// #5879 V1 A1: exact plan and authored supported-site preparation, not arbitrary staging.
+/// Original 13-place positive source (3/13 RED) remains at:
+/// https://github.com/soulsimulation/souls/commit/9ef019ea7def3080788cb86a666a18e5e7c9d65e
 #[test]
 fn a1_v1_single_bay_thirteen_places_after_four_joins() {
     const PLAN: &str = include_str!("member_bay_single_v1.json");
+    const PREPARATION: &str = include_str!("member_bay_preparation_supported_v1.json");
     assert_eq!(
         replica::encode::to_hex(&replica::ids::sha256(PLAN.as_bytes())),
         "9cceac3e9c9e7c8141741105f305374f6138f17b3d4804d20807e4707d54c62b",
         "Task 4's authoritative single_bay plan bytes"
     );
-    let mut c = super::member_steps::Case::exact_plan("ms-v1-13", PLAN, 4);
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PREPARATION.as_bytes())),
+        "1ddaaba21058151263efe091cccfb5024db2be2d741d85dbfce97b21a8b596e2",
+        "Task 4's exact supported-site preparation bytes"
+    );
+    let mut c =
+        super::member_steps::Case::exact_plan_with_preparation("ms-v1-13", PLAN, PREPARATION, 4);
     assert_eq!(c.places.len(), 13);
     assert!(c.places.iter().all(|p| p.kind != "mars:stair_flight"));
     c.join();
+    let joins = c.joins.clone();
+    assert_eq!(joins.len(), 4);
     c.filled(90);
+    assert_eq!(c.joins, joins);
+    assert!(c.hands.iter().all(|h| h.sequence == 1));
     c.replay();
 }
 
