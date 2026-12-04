@@ -112,7 +112,13 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    place in an activity (a handshake, holding hands) is to that activity's. A body standing on the ground at rest that
    holds no spot (after a restart, which rebuilds bodies from the log's rows and not their grants; after a walk that
    ended short; born or risen there) counts as holding the place it stands on, by the same rule: no walker is granted
-   a spot inside both bodies' radii of it, unless it is in a crew (#5617). A seated body does not, yet. A place whose own standing spots its walk reaches are all held overflows (A2-5): the next sent there is granted the
+   a spot inside both bodies' radii of it, unless it is in a crew (#5617). A seated body does not, yet.
+   **A walk to a clear point (#5592).** A point that is clear ground, that no body holds and that is not kept for
+   another body's room, is granted itself when the walk reaches it, however long the walk is, and whether or not it
+   goes through doorways. Of bodies sent to it in one tick, the lowest id gets it; the others, and a walk to any
+   other point, are given the place that costs least by walk and gap. A body that holds another place for that point
+   keeps it while the same order is sent again (the world's own resends of a walk); a new order to the point is
+   checked once the same way, and the body is given the point if it passes, else keeps its place. A place whose own standing spots its walk reaches are all held overflows (A2-5): the next sent there is granted the
    nearest free standing point round it on the open ground (never in a room), out to 15 m, a body's room from every
    other and joined to the place on foot; it walks there, holds it like any spot (kept across a change of the ground
    while it is still one), and its walk ends `done.as-near-as-the-crowd-allows`. A place the walker cannot reach at
