@@ -1824,10 +1824,11 @@ impl Bodies {
 
     /// Who has taken point `p` of node `node` (µm) from `body`'s walk to it (#5619): another body whose granted place,
     /// for a target on that node, lies within the room the two bodies keep from each other, even while it is still on
-    /// its way there; or another body at rest (no skill runs on it) standing that near the point. The room is the one
-    /// the spot tables keep between a place and a holder (`sim::spots`): both bodies' radii, and 140 mm more unless
-    /// both are standard. A body only walking past, or holding or standing on a place farther off (a ring out), has not
-    /// taken it. The nearest such body; the smaller id of two as near.
+    /// its way there; or another body at rest (no skill runs on it) standing that near the point, on any node within
+    /// `LEVEL` of its level (a deck beside it, #5830), as the spot tables count one. The room is the one the spot
+    /// tables keep between a place and a holder (`sim::spots`): both bodies' radii, and 140 mm more unless both are
+    /// standard. A body only walking past, or holding or standing on a place farther off (a ring out), has not taken
+    /// it. The nearest such body; the smaller id of two as near.
     fn taken_by(&self, body: Id, node: Id, p: Vec3) -> Option<Id> {
         let size = |b: Id| {
             self.runner
@@ -1868,17 +1869,33 @@ impl Bodies {
                             .is_some_and(|m| m.pose.frame.node == node))
             })
             .map(|(b, g)| (*b, *g));
+        // A body at rest counts on any node within `LEVEL` of the level, as the spot tables count one (#5830: a Soul
+        // on a deck beside the point): its position read in the point's frame by the poses between. The level is
+        // the walker's own height where it stands on the point's node, else the point's.
+        let tree = &self.town.tree;
+        let level = self
+            .pose(body)
+            .filter(|(f, _)| *f == node)
+            .map_or(p.y, |(_, at)| at.y);
         let still = self
             .runner
             .controller
             .bodies()
             .filter(|m| {
-                m.id != body
-                    && m.pose.frame.node == node
-                    && !moving.contains(&m.id)
-                    && !self.runner.controller.carried(m.id)
+                m.id != body && !moving.contains(&m.id) && !self.runner.controller.carried(m.id)
             })
-            .map(|m| (m.id, m.pose.position));
+            .filter_map(|m| {
+                let q = if m.pose.frame.node == node {
+                    m.pose.position
+                } else {
+                    let (from, to) = (tree.handle(m.pose.frame.node)?, tree.handle(node)?);
+                    sim::ground::scene::xform_to(tree, from, to)
+                        .ok()?
+                        .point(m.pose.position)
+                        .ok()?
+                };
+                ((q.y - level).abs() < skills::route::LEVEL).then_some((m.id, q))
+            });
         holders
             .chain(still)
             .filter_map(|(b, q)| {
