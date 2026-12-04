@@ -11863,3 +11863,7 @@ type PartCheckHook = Box<dyn Fn(&crate::assembly::Ready, bool) + Send>;
 #[cfg(test)]
 #[path = "../tests/pending_lift_callback/mod.rs"]
 mod pending_lift_callback_tests;
+
+#[cfg(test)]
+#[path = "../tests/setdown_restart/mod.rs"]
+mod setdown_restart_tests;
