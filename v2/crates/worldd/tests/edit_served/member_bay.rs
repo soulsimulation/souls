@@ -23,3 +23,6 @@ fn a1_v1_single_bay_thirteen_places_after_four_joins() {
     c.filled(90);
     c.replay();
 }
+
+#[path = "member_bay_stock.rs"]
+pub(super) mod v1_stock;
