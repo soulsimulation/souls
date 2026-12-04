@@ -87,6 +87,9 @@ const TO: [[i64; 2]; 4] = [
     [6_000, 10_200],
 ];
 
+/// One Soul's walk out and back: the out answer and where it rested, then the back answer and where it rested.
+type Round = ((u64, String), Vec3, (u64, String), Vec3);
+
 /// Each Soul walks to its point and back, one at a time: each walk's answer and where it came to rest.
 fn walks(
     w: &Seeded,
@@ -94,7 +97,7 @@ fn walks(
     hands: &mut [Hand],
     bodies: &[Id],
     from: &[Vec3],
-) -> Vec<((u64, String), Vec3, (u64, String), Vec3)> {
+) -> Vec<Round> {
     let v = |p: [i64; 2]| v3(p[0] * 1000, 0, p[1] * 1000);
     (0..TO.len())
         .map(|k| {
