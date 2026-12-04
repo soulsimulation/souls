@@ -3757,6 +3757,8 @@ fn i5983_a_carried_load_is_no_top_at_start_or_after_a_checkpoint_restart() {
     const LOAD: &str = r#"{"format": "souls-entry/1", "kind": "eden:load", "owner": "thing",
         "points": {"grip": {"role": "grip", "at_mm": [0, 100, 0]}}}"#;
     for (with_entry, y_mm) in [(true, 0), (false, 100)] {
+        // Each arm is a new world whose Soul has the same id and sequences: its acts' progress answers are its own.
+        PROGRESSED.with(|p| p.borrow_mut().clear());
         let d = scratch(&format!("c5983-{}", u8::from(with_entry)));
         let mut facts = json::parse(&testworld::generate(1, 0).expect("the test world").text)
             .expect("the test world's facts");
