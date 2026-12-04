@@ -60,7 +60,9 @@
 //   souls-god.mjs define-kit <kit.json> [--ns <namespace>]   today's kit (a name and shapes in metres) as a record
 //                                                with geometry.parts (kit.mjs), then defined; namespace `kit` unless given
 //   souls-god.mjs upload <file.glb|png|jpg>     a model or a picture, through the world's check and hold point:
-//                                                {hash, state: allowed|held}; an allowed one is served at `url`
+//                                                {hash, state: allowed|held}; an allowed one is served at `url`; a
+//                                                model's walkable tops at its own size (#5916) as `tops: {version,
+//                                                floors, higher}` geometry.floors rows, or `tops: {refused, detail}`
 //   souls-god.mjs check <any of these, or batch> ...   the same, checked on the copy only; nothing is sent
 //   souls-god.mjs export [file]                  every node of the world (not its Souls) to a file, world.souls.json
 //   souls-god.mjs import <file>                  such a file's nodes into this world, as edits, parents first
