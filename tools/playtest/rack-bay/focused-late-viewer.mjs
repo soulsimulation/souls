@@ -46,7 +46,8 @@ export async function openCurrentPage({openLauncher,v2Switch,world,dir,webDir,ma
   mkdirSync(dataDir,{recursive:true});
   writeFileSync(join(dataDir,'worlds.json'),JSON.stringify({schema:'world-launcher-registry/1',legacyBases:[],
     worlds:[{slug:world.world,name:'Late viewer review',template:'empty',createdAt:1,owner:'capture-owner'}]}));
-  const switched=v2Switch({binding,slug:world.world,stream:`/s/w/${world.world}/`,
+  // Leave stream unset: v2Switch retains the native route already in routes.json.
+  const switched=v2Switch({binding,slug:world.world,
     routes:join(world.dir,'routes.json'),client:clientDir,staticDir:join(dir,'static'),unit:false});
   if(appearance){
     const value=JSON.parse(readFileSync(binding));value.appearance=appearance;
