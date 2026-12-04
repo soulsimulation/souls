@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { REPO_ROOT } from '../../lib/paths.mjs';
@@ -79,7 +79,9 @@ test('#5383: the card game has the same shape: a required dealer at the deck in 
 test('#5430: the dance floor: a required DJ at the deck in the thing, dancers who stand on the floor\'s own spots, one form in and one out each', () => {
   const e = entryOf(CASES.dance);
   assert.deepEqual(e.roles.dj, { need: 'required', places: { in: 'this', slots: ['at_the_deck'] } });
-  assert.deepEqual(e.roles.dancer.places.slots, ['spot_1', 'spot_2', 'spot_3', 'spot_4', 'spot_5', 'spot_6']);
+  // #5873: 31 spots in rings round the middle, nearest first (the place budget of one kind; 120 waits for #5883).
+  assert.deepEqual(e.roles.dancer.places.slots, Array.from({ length: 31 }, (_, k) => `spot_${k + 1}`));
+  assert.equal(e.links.dancer.most, 31);
   assert.equal(e.roles.dancer.need, 'optional');
   for (const s of ['at_the_deck', ...e.roles.dancer.places.slots]) {
     assert.equal(e.slots[s].admits, 'body');
@@ -87,12 +89,12 @@ test('#5430: the dance floor: a required DJ at the deck in the thing, dancers wh
     assert.equal(e.points[e.slots[s].stand].role, 'stand', `${s} is a standing place`);
   }
   assert.ok(e.geometry.bounds_mm[1] < 220, 'the floor is walked over (below the lowest height a box blocks a body at)');
-  // Each dancer faces the deck (the maintainer's review of the first clip): a slot's yaw turns the thing's +z, so the
-  // way it faces, (sin, cos) of its yaw, points from the spot at the deck to within a degree.
-  const deck = e.slots.at_the_deck.at_mm, [dx, dz] = [0, deck[2] + 600];
+  // #5873: each dancer faces the middle of the floor, so the dancers make a ring: a slot's yaw turns the thing's +z, so
+  // the way it faces, (sin, cos) of its yaw, points from the spot at the middle to within a degree.
+  const [dx, dz] = [0, 0];
   for (const s of e.roles.dancer.places.slots) {
     const { at_mm: [x, , z], yaw_mdeg: yaw } = e.slots[s], want = Math.atan2(dx - x, dz - z), got = (yaw / 1000) * Math.PI / 180;
-    assert.ok(Math.abs(Math.atan2(Math.sin(got - want), Math.cos(got - want))) < Math.PI / 180, `${s} faces the deck`);
+    assert.ok(Math.abs(Math.atan2(Math.sin(got - want), Math.cos(got - want))) < Math.PI / 180, `${s} faces the middle`);
     assert.equal(e.points[e.slots[s].stand].yaw_mdeg, yaw, `${s}: its stand point faces the same way`);
   }
   const links = (f, change) => (f.effects ?? []).filter((x) => x.change === change && x.from === 'actor').map((x) => x.link);
@@ -104,7 +106,47 @@ test('#5430: the dance floor: a required DJ at the deck in the thing, dancers wh
   }
   const { template } = sceneOf(CASES.dance);
   assert.deepEqual(template.batches[0].ops.filter((o) => o.op === 'place').map((o) => o.def), ['core/dance_floor@1']);
-  assert.deepEqual(CASES.dance.people.filter((p) => p.then).map((p) => p.then.join(' ')), ['act dance --wait', 'act dance --wait', 'act dance --wait']);
+  // #5873: one command each. The dancer's join is its whole turn: walk to its spot, then existing moves, then it stays
+  assert.deepEqual(CASES.dance.people.filter((p) => p.then), []);
+  const steps = e.forms.join_the_dance.steps;
+  assert.deepEqual(steps[0], { step: 'walk_to', point: { arg: 'spot' } });
+  assert.deepEqual(steps.slice(1).map((s) => s.move), ['dance', 'jump', 'dance', 'cheer']);
+  for (const s of steps.slice(1)) {
+    assert.equal(s.step, 'move');
+    assert.ok(existsSync(join(REPO_ROOT, 'content/moves', `${s.move}.json`)), `${s.move} is an existing move`);
+  }
+  assert.deepEqual(e.forms.play_the_deck.steps, [{ step: 'walk_to', point: 'at_the_deck' }], 'the DJ only walks to the deck, never a spot');
+  assert.equal(e.forms.play_the_deck.takes, undefined, 'no slot argument: a bare act cannot pick a dancer\'s spot');
+  assert.equal(new Set(CASES.dance.people.map((p) => p.body)).size, CASES.dance.people.length, 'each Soul in a different body');
+});
+
+test('#5380: the conference: a required speaker at the lectern, listeners who sit near, one Soul one role, listeners facing the speaker', () => {
+  const e = entryOf(CASES.conference);
+  assert.deepEqual(e.roles.speaker, { need: 'required', places: { in: 'this', slots: ['lectern'] } });
+  assert.equal(e.roles.listener.places.posture, 'sit');
+  // one Soul, one role (#5788: a listener took the lectern): each joining form needs the actor off the other role
+  assert.deepEqual(e.forms.take_the_lectern.needs.at(-1), { need: 'unlinked', link: 'listener', end: 'actor' });
+  assert.deepEqual(e.forms.attend.needs.at(-1), { need: 'unlinked', link: 'speaker', end: 'actor' });
+  // the speaker's place in the case is the entry's stand point (the thing is not turned)
+  const stand = e.points[e.slots.lectern.stand].at_mm, [sx, sz] = CASES.conference.speaker;
+  assert.equal(CASES.conference.thing.r, undefined);
+  assert.deepEqual([sx, sz], [CASES.conference.thing.p[0] + stand[0] / 1000, CASES.conference.thing.p[2] + stand[2] / 1000]);
+  // every bench seat faces the speaker within 10 degrees: a seat sits at the bench's slot offset and faces the bench's +z,
+  // (sin, cos) of its turn (the meal's benches, a quarter turn, face their table)
+  const bench = JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/seating/bench.json'), 'utf8'));
+  for (const b of CASES.conference.seats) {
+    for (const s of Object.values(bench.slots)) {
+      const [ox, , oz] = s.at_mm.map((v) => v / 1000), x = b.p[0] + ox * Math.cos(b.r) + oz * Math.sin(b.r), z = b.p[2] - ox * Math.sin(b.r) + oz * Math.cos(b.r);
+      const off = Math.atan2(Math.sin(b.r - Math.atan2(sx - x, sz - z)), Math.cos(b.r - Math.atan2(sx - x, sz - z)));
+      assert.ok(Math.abs(off) < (10 * Math.PI) / 180, `${b.name}: a seat ${((off * 180) / Math.PI).toFixed(1)} degrees off the speaker`);
+    }
+  }
+  // the speaker keeps the default body (#5848: every preset is too large for the lectern); each listener wears its own
+  const people = CASES.conference.people;
+  assert.equal(people.find((p) => p.role === 'speaker').body, undefined);
+  assert.equal(new Set(people.filter((p) => !p.role).map((p) => p.body)).size, 3);
+  const { template } = sceneOf(CASES.conference);
+  assert.deepEqual(template.batches[0].ops.filter((o) => o.op === 'place').map((o) => o.def), ['core/screen_lecture@1', 'core/bench@1', 'core/bench@1']);
 });
 
 test('#5381: how far a thing is, read from look\'s here list', () => {

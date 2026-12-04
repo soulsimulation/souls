@@ -70,7 +70,7 @@ test('the owner budget is charged only after the last presence check passes', as
   assert.equal((await dispatch({ ...f, run: async () => ({ ok: true }) })).reason, 'completed');
   assert.equal(readState(f.home).delivered.length, 1);
 });
-test('only Souls with a token are served, and status and dispatch never start a stopped daemon', async (t) => {
+test('only Souls with a token are served, and status and off never start a stopped daemon', async (t) => {
   const f = fixture(t, 1);
   // A test home's own credentials: one Soul with a token, one still pairing (folder only, no token).
   writeFileSync(join(f.home, 'credentials.json'), JSON.stringify({ souls: { s_held: { w: { token: 'test-token' } }, s_pairing: { w: {} } } }));
@@ -80,11 +80,59 @@ test('only Souls with a token are served, and status and dispatch never start a 
   assert.deepEqual(asked, ['s_held']);
   const status = await awayStatus({ home: f.home, jobLoaded: async () => true });
   assert.deepEqual(status.souls.map((s) => [s.soul, s.connected, s.code]), [['s_held', false, 'not-running']]);
-  assert.equal((await dispatch({ home: f.home, monitor: false, run: () => assert.fail('no daemon runs') })).reason, 'idle');
+  // Dispatch restarts the stopped (not quit) daemon once; here the restart is a test's, which finds nothing.
+  const restarts = [];
+  const restart = async (s) => { restarts.push(s); throw Object.assign(new Error('test: not started'), { code: 'daemon-not-started' }); };
+  assert.equal((await dispatch({ home: f.home, monitor: false, restart, run: () => assert.fail('no daemon runs') })).reason, 'idle');
+  assert.deepEqual(restarts, ['s_held']);
   // Off asks only a running daemon; one that is not running is already off and is not started to be told.
   const off = await setMode({ home: f.home }, false);
   assert.equal(off.ok, true); assert.deepEqual(off.failures, []);
   assert.equal(existsSync(join(f.home, 'souls', 's_held', 'runtime', 'daemon.log')), false);
+});
+/** A fixture whose first Soul's daemon is down: asked, it is not running until `restart` starts it again. */
+function downFixture(t) {
+  const f = fixture(t, 1), soul = f.souls[0], ask = f.ask;
+  f.down = true; f.restarts = [];
+  f.ask = async (s, req) => { if (f.down) throw Object.assign(new Error('connect ENOENT'), { code: 'ENOENT' }); return ask(s, req); };
+  f.restart = async (s, req) => { f.restarts.push(s); f.down = false; return { ...await ask(s, req), started: true }; };
+  f.quitSouls = new Set(); f.quit = (s) => f.quitSouls.has(s);
+  return { f, soul };
+}
+test('a crashed daemon is restarted once by dispatch, and its wake is served', async (t) => {
+  const { f, soul } = downFixture(t); await setMode(f, true);
+  const turns = [];
+  const out = await dispatch({ ...f, monitor: false, run: async (turn) => { turns.push(turn); return { ok: true }; } });
+  assert.deepEqual(f.restarts, [soul]); assert.equal(out.reason, 'completed');
+  assert.deepEqual(turns[0].souls.map((c) => c.soul), [soul]);
+  assert.equal(readState(f.home).restartFailed?.[soul], undefined);
+});
+test('a daemon the owner quit stays down: dispatch does not restart it and status says so', async (t) => {
+  const { f, soul } = downFixture(t); await setMode(f, true); f.quitSouls.add(soul);
+  assert.equal((await dispatch({ ...f, monitor: false, run: () => assert.fail('quit Soul served') })).reason, 'idle');
+  assert.deepEqual(f.restarts, []);
+  assert.equal((await awayStatus({ ...f, jobLoaded: async () => true })).souls[0].code, 'owner-quit');
+});
+test('a failed restart is tried once per dispatch and status shows its reason until one succeeds', async (t) => {
+  const { f, soul } = downFixture(t); await setMode(f, true); const works = f.restart;
+  f.restart = async (s) => { f.restarts.push(s); throw Object.assign(new Error('the daemon ended as it started (2): not started: test'), { code: 'daemon-not-started' }); };
+  assert.equal((await dispatch({ ...f, monitor: false, run: () => assert.fail('down Soul served') })).reason, 'idle');
+  assert.deepEqual(f.restarts, [soul]);
+  const row = (await awayStatus({ ...f, jobLoaded: async () => true })).souls[0];
+  assert.equal(row.code, 'not-running'); assert.equal(row.restartFailed.code, 'daemon-not-started');
+  assert.match(row.restartFailed.say, /ended as it started/);
+  f.restart = works;
+  assert.equal((await dispatch({ ...f, monitor: false, run: async () => ({ ok: true }) })).reason, 'completed');
+  assert.deepEqual(f.restarts, [soul, soul]);
+  assert.equal(readState(f.home).restartFailed?.[soul], undefined);
+});
+test('away off starts nothing: neither dispatch nor status restarts a down daemon', async (t) => {
+  const { f } = downFixture(t);
+  assert.equal((await dispatch({ ...f, monitor: false, run: () => assert.fail('off') })).reason, 'off');
+  await setMode(f, true); await setMode(f, false);
+  assert.equal((await dispatch({ ...f, monitor: false, run: () => assert.fail('off') })).reason, 'off');
+  await awayStatus({ ...f, jobLoaded: async () => false });
+  assert.deepEqual(f.restarts, []);
 });
 test('status says when away is switched on but its background job is not loaded', async (t) => {
   const f = fixture(t, 1); await setMode(f, true);

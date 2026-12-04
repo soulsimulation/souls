@@ -32,13 +32,18 @@
 //   { "name", "seconds", "hour"?: "HH:MM", "size"?: "1280x720",
 //     "world": { "template": "worlds/templates/<name>.json" | "<file>", "add"?: [<god ops, as a template's batch>],
 //                "map"?: "content/worlds/<world>/map.json", "rows"?: [<map rows>], "entries"?: ["content/kinds/<…>.json"] },
-//     "souls": [{ "id": "ada", "body"?: "<preset>" | "look:<casual|punk|woman | a file in scenes/looks/>", "away"?: [x, z] }],
-//              (a body needs --bodies: a built catalogue, below; a preset is worn on the Soul's own open ground, `away`)
+//     "souls": [{ "id": "ada", "body"?: "<preset>" | "look:<casual|punk|woman | a file in scenes/looks/>",
+//                 "look"?: "<preset>" | {<core/humanoid@2 params>}, "at"?: [x, z] }],   ("away" is another name for "at")
+//              (a body needs --bodies: a built catalogue, below; with `at`, the Soul walks to its own open ground there
+//              and puts on its body or look before the setup, retried as a body is refused where Souls crowd; a
+//              `look:` body is put on where the Soul stands)
 //     "setup"?: [{ "souls": ["ada"] | "*", "do": ["act", "?bench", "--wait"], "stagger"?: 1, "capture"?: {"crew": "crew"} }
-//                | { "each": { "ada": [<words>], "bo": [<words>] } }],   (each Soul its own command, all at once)
+//                | { "each": { "ada": [...], "bo": [[...], [...]] } }],
 //                (a step with "late": true runs once the take's page is up, and with "lead": s the take starts s seconds
 //                before the take-off its answer names: a balloon boarded while the page loads would leave without it)
-//     "beats": [{ "at": 0, "souls": ["ada", "bo"] | "*", "do": ["say", "hello"], "stagger"?: 1.5, "then"?: [[<words>], …], "retry"?: 3 }],
+//     "beats": [{ "at": 0, "souls": ["ada", "bo"] | "*", "do": ["say", "hello"], "stagger"?: 1.5, "then"?: [[<words>], …], "retry"?: 3 }
+//               | { "at": 0, "each": {…} }],
+//              (`each`: each Soul's own command, or its own commands one after another)
 //     "camera"?: { "follow": "ada" } | { "fixed": {…} } | { "path": [{…}], "smooth"?: true } | { "plan": {…} } }
 // (`then`: commands sent one after another, each once the one before it has ended (its receipt), `["sleep", s]` a pause; `smooth`: one curve through the
 // path's poses, at rest only at its ends, where a plain path eases in and out of each pose; `?<words>` may follow a
@@ -78,14 +83,17 @@ export function checkScene(scene) {
   if (typeof scene?.world?.template !== 'string') errs.push('world.template: a template file');
   if (!ids.length || !ids.every((id) => /^[a-z][a-z0-9-]{0,31}$/.test(id ?? ''))) errs.push('souls[].id: lowercase letters, digits, dashes');
   if (!(scene?.souls ?? []).every((s) => s?.body === undefined || /^(look:)?[a-z][a-z0-9-]{0,40}$/.test(s.body))) errs.push('souls[].body: the name of a body preset, or look:<preset>');
-  if (!(scene?.souls ?? []).every((s) => s?.away === undefined || (Array.isArray(s.away) && s.away.length === 2 && s.away.every(Number.isFinite)))) errs.push('souls[].away: [x, z]');
+  const words = (w) => Array.isArray(w) && w.length > 0 && w.every((x) => typeof x === 'string');
+  const place = (p) => p === undefined || (Array.isArray(p) && p.length === 2 && p.every(Number.isFinite));
+  if (!(scene?.souls ?? []).every((s) => place(s?.at))) errs.push('souls[].at: [x, z]');
+  if (!(scene?.souls ?? []).every((s) => place(s?.away))) errs.push('souls[].away: [x, z]');
   for (const [k, list] of [['setup', scene?.setup ?? []], ['beats', scene?.beats ?? []]]) list.forEach((b, i) => {
-    if (k === 'setup' && b.each) {
-      if (!Object.entries(b.each).every(([id, w]) => ids.includes(id) && Array.isArray(w) && w.length && w.every((x) => typeof x === 'string'))) errs.push(`setup[${i}].each: {<soul>: [<words>]}`);
-      return;
+    if (b.each) {
+      if (!Object.entries(b.each).every(([id, w]) => ids.includes(id) && (words(w) || (Array.isArray(w) && w.length > 0 && w.every(words))))) errs.push(`${k}[${i}].each: a command's words, or a list of them, per Soul of the scene`);
+    } else {
+      if (b.souls !== '*' && !(Array.isArray(b.souls) && b.souls.every((id) => ids.includes(id)))) errs.push(`${k}[${i}].souls: "*" or ids of the scene's Souls`);
+      if (!words(b.do)) errs.push(`${k}[${i}].do: a command's words`);
     }
-    if (b.souls !== '*' && !(Array.isArray(b.souls) && b.souls.every((id) => ids.includes(id)))) errs.push(`${k}[${i}].souls: "*" or ids of the scene's Souls`);
-    if (!Array.isArray(b.do) || !b.do.length || !b.do.every((w) => typeof w === 'string')) errs.push(`${k}[${i}].do: a command's words`);
     if (k === 'beats' && !(b.at >= 0)) errs.push(`beats[${i}].at: seconds into the take`);
   });
   const c = scene?.camera;
@@ -140,15 +148,17 @@ export function findKey(v, key) {
 /** A command's words with "?<words>" found in the Soul's own copy and "@<soul>" as that Soul's body. */
 export async function bind(seat, words, bodies, vars = {}) {
   const out = [];
-  for (const w of words) {
-    if (/^\{\w+\}$/.test(w) && vars[w.slice(1, -1)] !== undefined) out.push(String(vars[w.slice(1, -1)]));
-    else if (w.startsWith('@') && bodies[w.slice(1)]) out.push(bodies[w.slice(1)]);
-    else if (/^(\w+:)?\?/.test(w)) {
-      const [, verb = '', words] = /^(\w+:)?\?(.+)$/.exec(w);
-      const found = ((await seat.cli('find', ...words.split(/\s+/))).found ?? []).find((r) => !r.kind?.startsWith('souls:body'));
+  for (const word of words) {
+    // `{name}`: a value a setup step captured
+    if (/^\{\w+\}$/.test(word) && vars[word.slice(1, -1)] !== undefined) { out.push(String(vars[word.slice(1, -1)])); continue; }
+    // `<verb>:?<words>` and `<verb>:@<soul>` (`sit:?fire log`): the verb kept, the rest found as below
+    const verb = /^(\w+):([?@].*)$/.exec(word), w = verb ? verb[2] : word, put = (v) => out.push(verb ? `${verb[1]}:${v}` : v);
+    if (w.startsWith('@') && bodies[w.slice(1)]) put(bodies[w.slice(1)]);
+    else if (w.startsWith('?')) {
+      const found = ((await seat.cli('find', ...w.slice(1).split(/\s+/))).found ?? []).find((r) => !r.kind?.startsWith('souls:body'));
       if (!found) throw Error(`nothing found for "${w}"`);
-      out.push(`${verb}${found.id}`);
-    } else out.push(w);
+      put(found.id);
+    } else out.push(word);
   }
   return out;
 }
@@ -189,14 +199,22 @@ export async function stage(scene, { out, keep = false, size = null, headed = fa
     for (const s of scene.souls) {
       seats[s.id] = await pairSeat({ world: world.world, dir: join(dir, 'seats'), label: s.id });
       run.bodies[s.id] = (await seats[s.id].join()).body;
+      // a body with no place of its own (`at`) is put on where the Soul joined; a `look:` body where it stands, below
+      if (s.body && !s.at && !s.away && !s.body.startsWith('look:')) run.commands.push({ at: 'join', soul: s.id, words: ['wear', s.body], answer: await seats[s.id].cli('wear', s.body) });
       log(`${s.id}: ${seats[s.id].soul}, body ${run.bodies[s.id]}`);
     }
-    // each Soul's body before any setup or take (a body changed on camera reads as a glitch): a humanoid look
-    // (`look:<preset>`) where it stands; a preset on its own open ground (`away`), as the full hall's seats wear theirs
-    await Promise.all(scene.souls.filter((s) => s.body).map(async (s) => {
-      const record = (row, answer) => run.commands.push({ at: 'body', soul: s.id, ...row, answer });
-      const worn = await wear({ cli: (...w) => seats[s.id].cli(...w), body: bodyOf(s.body), away: s.away ?? [0, 0], record });
-      if (worn !== 'receipt') log(`${s.id}: ${s.body} not worn (${worn})`);
+    // each Soul's body before any setup or take (a body changed on camera reads as a glitch). `at` (or `away`): the
+    // Soul's own open ground, where it puts on its body or look before anything else (a body is refused where Souls
+    // crowd, as at the world's entry); a humanoid look named as its body (`look:<preset>`) is put on where it stands
+    await Promise.all(scene.souls.filter((s) => s.at || s.away || s.look || s.body?.startsWith('look:')).map(async (s) => {
+      const place = s.at ?? s.away ?? null;
+      const cli = (...w) => seats[s.id].cli(...w), record = (row, answer) => run.commands.push({ at: 'dress', soul: s.id, ...row, answer });
+      if (!s.body && !s.look) { record({ command: 'walk' }, await cli('walk', place.join(','), '--wait')); return; }
+      let body = s.body ? bodyOf(s.body) : null;
+      if (s.look) { const f = join(dir, 'looks', `${s.id}.json`); mkdirSync(join(dir, 'looks'), { recursive: true }); writeFileSync(f, JSON.stringify(typeof s.look === 'string' ? { preset: s.look } : s.look)); body = `look:${f}`; }
+      if (s.look && place) record({ command: 'walk' }, await cli('walk', place.join(','), '--wait'));
+      const end = await wear({ cli, body, away: place ?? [0, 0], record });
+      log(`${s.id}: ${s.body ?? 'look'} ${end}`);
     }));
     const vars = {};
     // a setup step runs to its end: a `--wait` the world still runs is waited for by its receipt (90 s at most)
@@ -222,12 +240,11 @@ export async function stage(scene, { out, keep = false, size = null, headed = fa
         return answer;
       } catch (e) { run.commands.push({ at, soul: id, words, error: e.message }); log(`${id} ${words.join(' ')}: ${e.message}`); return null; }
     };
-    const whoOf = (b) => (b.souls === '*' ? scene.souls.map((s) => s.id) : b.souls);
-    // `each`: one command per Soul, all at once (each Soul to its own mark)
-    const runSetup = async (b) => {
-      if (b.each) await Promise.all(Object.entries(b.each).map(([id, words], i) => sleep(i * (b.stagger ?? 0)).then(() => doOne(id, words, 'setup', b))));
-      else await Promise.all(whoOf(b).map((id, i) => sleep(i * (b.stagger ?? 0)).then(() => doOne(id, b.do, 'setup', b))));
-    };
+    // `each`: each Soul's own command, or its own commands in order (`[[…], […]]`), in one step, all Souls at once
+    const whoOf = (b) => (b.each ? Object.keys(b.each) : b.souls === '*' ? scene.souls.map((s) => s.id) : b.souls);
+    const wordsOf = (b, id) => { const w = b.each ? b.each[id] : b.do; return Array.isArray(w[0]) ? w : [w]; };
+    const doAll = async (id, b, at) => { for (const w of wordsOf(b, id)) await doOne(id, w, typeof at === 'function' ? at() : at, b); };
+    const runSetup = (b) => Promise.all(whoOf(b).map((id, i) => sleep(i * (b.stagger ?? 0)).then(() => doAll(id, b, 'setup'))));
     for (const b of (scene.setup ?? []).filter((b) => !b.late)) await runSetup(b);
     // `late` steps run once the take's page shows the world, just before it records (a boarding whose ride leaves soon);
     // `lead`: the take starts that many seconds before the take-off the step's answer names ("takes off in N s")
@@ -249,14 +266,16 @@ export async function stage(scene, { out, keep = false, size = null, headed = fa
     const beats = [];
     const play = () => {
       t0 = Date.now();
+      const now = () => (Date.now() - t0) / 1000;
       // a beat's `then`: more commands, each sent once the one before it has answered (a carry's `to` answers on arrival)
       // `retry`: a refused first command is sent again, 3 s later, up to that many times (a place another took meanwhile)
       const chain = async (id, b) => {
         const then = b.then ?? [], next = (i) => ({ settle: i < then.length });  // each but the last runs to its end
-        for (let k = 0; ; k++) { const a = await doOne(id, b.do, (Date.now() - t0) / 1000, next(0)); if (a?.ok !== false || k >= (b.retry ?? 0)) break; await sleep(3); }
-        for (const [i, words] of then.entries()) await doOne(id, words, (Date.now() - t0) / 1000, next(i + 1));
+        for (let k = 0; ; k++) { const a = await doOne(id, b.do, now(), next(0)); if (a?.ok !== false || k >= (b.retry ?? 0)) break; await sleep(3); }
+        for (const [i, words] of then.entries()) await doOne(id, words, now(), next(i + 1));
       };
-      for (const b of scene.beats ?? []) whoOf(b).forEach((id, i) => beats.push(sleep(b.at + i * (b.stagger ?? 0)).then(() => chain(id, b))));
+      // a beat with neither: each Soul's command, or its commands one after another (`each`)
+      for (const b of scene.beats ?? []) whoOf(b).forEach((id, i) => beats.push(sleep(b.at + i * (b.stagger ?? 0)).then(() => (b.then || b.retry ? chain(id, b) : doAll(id, b, now)))));
     };
     const take = { url: world.page, out: join(dir, `${scene.name}.mp4`), seconds: scene.seconds, size: `${w}x${h}`, hour: scene.hour ?? '12:00', headed, log, meta: { kind: 'staged', recording: { id: scene.name }, world: { template: basename(scene.world.template, '.json') } } };
     let sidecar, planned = null;

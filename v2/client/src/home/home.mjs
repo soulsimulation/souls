@@ -91,6 +91,8 @@ export function runtimeOf(root, soul) {
     lock: join(dir, 'daemon.lock'),
     log: join(dir, 'daemon.log'),
     state: join(dir, 'daemon.json'),
+    // Written only when the owner quits the daemon; its next start removes it. Away restarts a daemon without it.
+    quit: join(dir, 'quit.json'),
     socket: join(dir, SOCKET),
   };
 }

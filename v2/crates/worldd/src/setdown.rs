@@ -46,6 +46,97 @@ fn refusal(name: &'static str, detail: impl Into<String>) -> Refusal {
     }
 }
 
+/// The live bodies a proposed resting outline would cover, including the part's own crew and seated bodies.
+/// `outline` and the absolute bottom/top `band` are in `ground`'s frame, from the same physical geometry the
+/// caller is about to commit. A member must step clear before that commit; a stranger makes it wait or choose
+/// another place. This reads state only and returns bodies in id order, never moves them or repairs a landing.
+///
+/// Both physical contact and the new walk cut matter: a body just outside the load but inside its cut would be
+/// left off legal ground and could move on restart. The cut uses the existing map clearance, while contact uses
+/// the body's admitted radius and full height, including feet below the map's step-over band. Lying and slotted
+/// bodies use the same conservative horizontal reach (radius plus admitted height) as `assembly::others`.
+pub fn landing_blockers(
+    tree: &Tree,
+    controller: &sim::controller::Controller,
+    ground: Id,
+    outline: &[[i64; 2]; 4],
+    band: [i64; 2],
+) -> R<Vec<Id>> {
+    use sim::ground::{BODY_HIGH, BODY_LOW, cut_round, scene};
+
+    let bad = |detail: String| refusal("setdown.body-check", detail);
+    if band[1] <= band[0] {
+        return Err(bad(
+            "a resting load needs an outline and a positive height span".into(),
+        ));
+    }
+    let frame = tree
+        .handle(ground)
+        .ok_or_else(|| bad("no resting ground".into()))?;
+    let to_root = xform_to(tree, frame, tree.root()).map_err(&bad)?;
+    let [w, x, y, z] = to_root.rot.parts();
+    let inverse = if w == 0 {
+        to_root.rot
+    } else {
+        replica::pose::Quat::new(w, -x, -y, -z).map_err(|e| bad(format!("{e:?}")))?
+    };
+    let mut blocked = Vec::new();
+    for id in controller.ids() {
+        let body = controller
+            .body(id)
+            .ok_or_else(|| bad(format!("no body {}", show(id))))?;
+        let build = controller
+            .build(id)
+            .ok_or_else(|| bad(format!("no build {}", show(id))))?;
+        let from = tree
+            .handle(body.pose.frame.node)
+            .ok_or_else(|| bad(format!("no frame for {}", show(id))))?;
+        let slot = match body.pose.frame.slot {
+            Some(slot) => scene::slot_point(tree, from, slot)
+                .ok_or_else(|| bad(format!("no slot for {}", show(id))))?,
+            None => Vec3::ZERO,
+        };
+        let in_frame = body
+            .pose
+            .position
+            .plus(slot)
+            .map_err(|e| bad(format!("{e:?}")))?;
+        let world = xform_to(tree, from, tree.root())
+            .and_then(|x| x.point(in_frame))
+            .map_err(&bad)?;
+        let relative = Vec3::new(
+            world.x - to_root.pos.x,
+            world.y - to_root.pos.y,
+            world.z - to_root.pos.z,
+        );
+        let p = inverse
+            .rotate(relative)
+            .map_err(|e| bad(format!("{e:?}")))?;
+        let radius = build.size.radius_mm();
+        let lies = controller
+            .input(id)
+            .ok_or_else(|| bad(format!("no input for {}", show(id))))?
+            .stance
+            == sim::controller::Stance::Lie;
+        let long = if lies || body.pose.frame.slot.is_some() {
+            build.height_mm * 1000
+        } else {
+            0
+        };
+        let touches = band[1] > p.y
+            && band[0] < p.y + build.height_mm * 1000
+            && scene::within(outline, [p.x, p.z], radius * 1000 + long);
+        let off_ground = band[1] > p.y + BODY_LOW * 1000
+            && band[0] < p.y + BODY_HIGH * 1000
+            && cut_round(outline, [p.x, p.z], radius);
+        if touches || off_ground {
+            blocked.push(id);
+        }
+    }
+    blocked.sort();
+    Ok(blocked)
+}
+
 /// A set-down as the clock thread takes it, for the checker.
 #[derive(Clone, Debug)]
 pub struct Ask {

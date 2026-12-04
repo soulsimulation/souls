@@ -32,6 +32,8 @@
 //                                             or the floor there nearest the Soul's own level (down off a ladder);
 //                                             `act walk:<x>,<z>` is the same; off any ground, walk.no-ground-there
 //                                             names the nearest point to stand on
+//   souls.mjs act --request-json <object>    sends exactly {op: act, verb, target, params} and waits for its receipt
+//                                             without adding another act; timeout remains visibly unfinished
 //   souls.mjs act <act> ... --wait            the same, then returns its receipt's final phase (done, refused with the
 //                                             reason, resolved) or, after 60 s (a declared for=, up to 5 min), a
 //                                             still-running line saying how to check; at once, with when the world
@@ -105,6 +107,8 @@
 //                                             a no). With no --close it is an interim note and the message stays open
 //                                             for a later act --for it or ack --close (#3781, as today)
 //   souls.mjs away on|off|status              one owner-wide background job; setup follows consent in the owner chat
+//   souls.mjs away bell <https url>|off --soul <id>   the gateway notifies your own agent there when a word is kept
+//                                             while this computer is away (#5864); prints its key once
 //   souls.mjs presence hold                  holds explicit owner-chat presence while its input pipe stays open
 //   souls.mjs help schedule-wake              the scheduler line that serves a message while no chat is open (R20)
 //   souls.mjs help <activity>                 its how-to, from its kind's entry: what it is, places, acts (T6 of #5269)
@@ -315,6 +319,39 @@ export function requestOf(argv, env = process.env) {
     return { soul, req: { op: 'away', do: argv[1], ...(argv[1] === 'snapshot' ? {} : { turnId: env.SOULS_AWAY_TURN_ID, generation: env.SOULS_AWAY_GENERATION, wakeIds: args, ...evidence }) } };
   }
   if (argv[0] === 'away') return { local: 'away', args: argv.slice(1) };
+  // An exact act never adds preparation, fallback, status writes or join choreography.
+  if (argv[0] === 'act' && argv.includes('--request-json')) {
+    const args = [...argv], k = args.indexOf('--soul'), soul = k >= 0 ? args[k + 1] : undefined;
+    const invalid = () => ({ refused: 'act-request-json', detail: 'act --request-json <JSON object with exactly op: act, verb, target, params> [--soul <id>]' });
+    if (k >= 0) {
+      if (!soul || soul.startsWith('--')) return invalid();
+      args.splice(k, 2);
+    }
+    const wait = args.indexOf('--wait');
+    if (wait >= 0) args.splice(wait, 1);
+    if (args.length !== 3 || args[1] !== '--request-json') return invalid();
+    const decimal = raw => {
+      const [base, exponent = '0'] = raw.toLowerCase().split('e'), digits = base.replace('.', '');
+      const coefficient = digits.replace(/^(-?)0+/, '$1').replace(/0+$/, '');
+      const fraction = base.includes('.') ? base.length - base.indexOf('.') - 1 : 0;
+      return !coefficient || coefficient === '-' ? '0' : `${coefficient}e${BigInt(exponent) - BigInt(fraction) + BigInt(digits.length - digits.replace(/0+$/, '').length)}`;
+    };
+    let req;
+    try {
+      req = JSON.parse(args[2], (_key, value, context) => {
+        if (typeof value === 'number' && (!Number.isFinite(value) || Object.is(value, -0) || (Number.isInteger(value) && !Number.isSafeInteger(value))
+          || decimal(context.source) !== decimal(JSON.stringify(value)))) throw new Error('inexact number');
+        return value;
+      });
+    } catch { return invalid(); }
+    if (!req || Array.isArray(req) || typeof req !== 'object'
+      || Object.keys(req).sort().join(',') !== 'op,params,target,verb'
+      || req.op !== 'act' || typeof req.verb !== 'string' || !req.verb.trim()
+      || (req.target !== null && (typeof req.target !== 'string' || !req.target.trim()))
+      || !req.params || Array.isArray(req.params) || typeof req.params !== 'object'
+      || Object.keys(req.params).some(key => !/^(0|[1-9]\d*)$/.test(key))) return invalid();
+    return { soul, req, wait: true, exact: true };
+  }
   if (HOME_COMMANDS.includes(argv[0])) return { home: argv[0], args: argv.slice(1) };
   const args = [...argv], opts = {};
   // C14: `--now "<line>"` rides on any daemon command, set after it (today's flag).
@@ -354,6 +391,7 @@ export function requestOf(argv, env = process.env) {
   if (LOCAL.includes(op)) return { local: op, soul: opts.soul, since: opts.since ?? null, refs: rest.includes('--refs'), force: rest.includes('--force') };
   if (!OPS.includes(op)) return { refused: 'unknown-command', detail: `one of ${OPS.join(', ')}` };
   const req = { op: RENAMED[op] ?? op };
+  if (op === 'quit') req.quit = true; // the owner's quit: the daemon leaves a marker so Away does not restart it
   if (op === 'presence') {
     const [action = 'hold', sessionId] = rest;
     if (!['hold', 'claim', 'renew', 'release'].includes(action)) return { refused: 'presence-usage', detail: 'presence hold | presence claim|renew|release <sessionId>' };
@@ -1022,9 +1060,9 @@ if (isMain(import.meta.url)) {
       const ended = async (r) => actEnd(ask, await ask(r, ms), { ms: actWaitMs(r), mail: false });
       const steps = req.op === 'join' ? () => joinSteps((r) => ask(r, ms), req, ended)
         : req.op === 'carry' && req.do === 'open' ? () => openSteps((r) => ask(r, ms), req, ended) : null;
-      let answer = steps ? await steps() : asked.wait ? await actEnd(ask, await ask(req, ms), { ms: actWaitMs(req), mail: ['act', 'look-set'].includes(req.op) }) : await ask(req, ms);
+      let answer = asked.exact ? await ended(req) : steps ? await steps() : asked.wait ? await actEnd(ask, await ask(req, ms), { ms: actWaitMs(req), mail: ['act', 'look-set'].includes(req.op) }) : await ask(req, ms);
       // First day (28 Nov): seated or lying, an act waited for rises first by itself, once (riseFirst).
-      if (asked.wait && req.op === 'act') answer = await riseFirst(ask, req, answer, { ms: actWaitMs(req) });
+      if (asked.wait && !asked.exact && req.op === 'act') answer = await riseFirst(ask, req, answer, { ms: actWaitMs(req) });
       // #5067: a put refused out of reach that names where it would be admitted carries the crew there and asks again.
       if (asked.wait && req.op === 'carry') answer = await goOn(answer, ended);
       if (asked.wait && req.op === 'carry') answer = await putFromAdmitted(answer, req, async (r) => actEnd(ask, await ask(r, ms), { ms: actWaitMs(r), mail: false }));
