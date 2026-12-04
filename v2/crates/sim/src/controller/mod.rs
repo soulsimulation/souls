@@ -476,6 +476,8 @@ struct Slot {
     /// Whether the input may differ from the one logged: set by every change, so an unchanged body costs no compare.
     touched: bool,
     track: Option<Track>,
+    /// The activity that installed the current stance track; ordinary replacements are unowned.
+    track_activity: Option<Id>,
     /// How long its track's line was, µm, from where the body stood when it began (FOR-FABLE 8): how far along a link
     /// it is ([`Controller::crossing`]).
     track_len: i64,
@@ -512,6 +514,12 @@ pub struct PreparedRebind {
 pub enum Certified {
     Ready(Vec<(BuildBasis, Moved)>),
     WalkedOn,
+}
+
+/// A checked same-surface cancellation, consumed only after the activity accepts departure.
+pub struct TrackCancel {
+    activity: Id,
+    placed: Moved,
 }
 
 /// Every body's claims, input and mover state; the only way any of them is moved or posed.
@@ -732,6 +740,7 @@ impl Controller {
                 logged: None,
                 touched: true,
                 track: None,
+                track_activity: None,
                 track_len: 0,
                 landing: 0,
                 voice: Voice::default(),
@@ -1058,6 +1067,7 @@ impl Controller {
         let across = track.link.is_some();
         s.track_len = line_len(s.moved.pose.position, &track.line);
         s.track = Some(track);
+        s.track_activity = None;
         if across {
             self.near.remove_body(body);
         }
@@ -1080,30 +1090,81 @@ impl Controller {
         s.landing = 0;
         s.track_len = line_len(s.moved.pose.position, &track.line);
         s.track = Some(track);
+        s.track_activity = None;
         Ok(())
     }
 
-    /// Ends only this exact, single-segment world track on the body's current surface. False means ownership
+    /// Installs a stance movement owned by this activity, replacing only an ordinary world track.
+    pub fn carry_for_activity(&mut self, body: Id, activity: Id, track: Track) -> R<()> {
+        self.carry_on(body, track)?;
+        self.slot(body)?.track_activity = Some(activity);
+        Ok(())
+    }
+
+    /// Prevalidates cancellation before any holds or membership change. An unrelated track is untouched.
+    pub fn prepare_activity_track_cancel(
+        &self,
+        body: Id,
+        activity: Id,
+        surfaces: &BTreeMap<Id, Surface>,
+    ) -> R<Option<TrackCancel>> {
+        let Some(s) = self
+            .get(body)
+            .filter(|s| s.track_activity == Some(activity))
+        else {
+            return Ok(None);
+        };
+        let Some(track) = &s.track else {
+            return Ok(None);
+        };
+        let on = surfaces.get(&track.to).ok_or_else(|| Refusal {
+            name: "no-surface",
+            detail: replica::world_model::show(track.to),
+        })?;
+        Ok(self
+            .check_track_cancel(body, track, on)?
+            .map(|placed| TrackCancel { activity, placed }))
+    }
+
+    /// Consumes a checked departure without moving the body or changing its current input.
+    pub fn cancel_activity_track(&mut self, checked: TrackCancel) {
+        let body = checked.placed.id;
+        if self.get(body).is_some_and(|s| {
+            s.track_activity == Some(checked.activity) && s.moved.pose == checked.placed.pose
+        }) {
+            self.end_track(body, checked.placed);
+        }
+    }
+
+    /// Ends only this exact, one- or two-segment world track on the body's current surface. False means ownership
     /// is no longer current; pose, support and any newer input remain unchanged in either case.
     /// The caller supplies the body's actual current ground surface and retains authority over this track.
     /// Equality cannot distinguish identical replacement generations: ownership must be exclusive at the caller.
     pub fn cancel_owned_track(&mut self, body: Id, expected: &Track, on: &Surface) -> R<bool> {
+        let Some(placed) = self.check_track_cancel(body, expected, on)? else {
+            return Ok(false);
+        };
+        self.end_track(body, placed);
+        Ok(true)
+    }
+
+    fn check_track_cancel(&self, body: Id, expected: &Track, on: &Surface) -> R<Option<Moved>> {
         if expected.link.is_some()
             || expected.arrive.is_some()
-            || expected.line.len() != 1
+            || !(1..=2).contains(&expected.line.len())
             || expected.hold
             || expected.speed <= 0
         {
             return refuse(
                 "track-cancel-invalid",
-                "expected a single same-surface world track",
+                "expected a short same-surface world track",
             );
         }
         let Some(s) = self.get(body) else {
-            return Ok(false);
+            return Ok(None);
         };
         if s.glide.is_some() || s.track.as_ref() != Some(expected) {
-            return Ok(false);
+            return Ok(None);
         }
         if s.moved.pose.frame.node != expected.to
             || s.moved.pose.frame.slot.is_some()
@@ -1122,13 +1183,17 @@ impl Controller {
                 "current ground does not preserve the exact supported pose",
             );
         }
-        let s = self.slot(body)?;
+        Ok(Some(placed))
+    }
+
+    fn end_track(&mut self, body: Id, placed: Moved) {
+        let s = self.slot(body).expect("checked body");
         s.moved.piece = placed.piece;
         s.moved.tri = placed.tri;
         s.track = None;
+        s.track_activity = None;
         s.track_len = 0;
         s.landing = 0;
-        Ok(true)
     }
 
     /// The world glides `body` by its own rule, with no driver ([`Glide`]): from where it is now, which the glide keeps
@@ -1689,6 +1754,7 @@ impl Slot {
             match t.advance(&mut self.moved, surfaces, dt) {
                 Ok(true) => {
                     self.track = None;
+                    self.track_activity = None;
                     self.ground = self.lands.take().unwrap_or(Ground::Dry);
                     self.input.velocity = Vec3::ZERO;
                     // A changed input: logged at the next step (B2's `touched`).
@@ -1697,6 +1763,7 @@ impl Slot {
                 Ok(false) => {}
                 Err(r) => {
                     self.track = None;
+                    self.track_activity = None;
                     self.lands = None;
                     o.refused.push((id, r));
                 }
@@ -2479,6 +2546,129 @@ mod class_tests {
     }
 
     #[test]
+    fn activity_track_ownership_survives_only_owned_replacements() {
+        let (id, mut c, floors) = gliding();
+        let other = Id::new(Scope([0x66; 16]), 2).unwrap();
+        let original = owned_track(id);
+        assert!(
+            c.prepare_activity_track_cancel(id, id, &floors)
+                .unwrap()
+                .is_none()
+        );
+        for replacement in [
+            original.clone(),
+            Track {
+                speed: original.speed + 1,
+                ..original.clone()
+            },
+        ] {
+            c.carry_for_activity(id, id, original.clone()).unwrap();
+            let checked = c
+                .prepare_activity_track_cancel(id, id, &floors)
+                .unwrap()
+                .unwrap();
+            c.carry_on(id, replacement).unwrap();
+            c.cancel_activity_track(checked);
+            assert!(c.carried(id));
+            assert!(
+                c.prepare_activity_track_cancel(id, id, &floors)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        c.carry_for_activity(id, id, original.clone()).unwrap();
+        assert!(
+            c.prepare_activity_track_cancel(id, other, &floors)
+                .unwrap()
+                .is_none()
+        );
+        assert!(c.carry(id, original.clone()).is_err());
+        assert!(
+            c.carry_on(
+                id,
+                Track {
+                    link: Some(id),
+                    ..original.clone()
+                }
+            )
+            .is_err()
+        );
+        let _prepared = c
+            .prepare_activity_track_cancel(id, id, &floors)
+            .unwrap()
+            .unwrap();
+        let before = track_state(&c, id);
+        // A refused/deferred departure does not consume its preflight.
+        assert_eq!(track_state(&c, id), before);
+        assert_eq!(c.get(id).unwrap().track_activity, Some(id));
+        c.carry_for_activity(id, other, original.clone()).unwrap();
+        assert!(
+            c.prepare_activity_track_cancel(id, id, &floors)
+                .unwrap()
+                .is_none()
+        );
+        let checked = c
+            .prepare_activity_track_cancel(id, other, &floors)
+            .unwrap()
+            .unwrap();
+        c.cancel_activity_track(checked);
+        assert!(!c.carried(id));
+        assert_eq!(c.get(id).unwrap().track_activity, None);
+        c.carry(id, original).unwrap();
+        assert_eq!(c.get(id).unwrap().track_activity, None);
+    }
+
+    #[test]
+    fn activity_track_cancellation_covers_two_segments_and_current_same_activity_track() {
+        let (id, mut c, floors) = gliding();
+        let original = owned_track(id);
+        c.carry_for_activity(id, id, original.clone()).unwrap();
+        c.carry_for_activity(
+            id,
+            id,
+            Track {
+                line: vec![Vec3::new(10_000, 0, 0), GLIDE_TO],
+                ..original
+            },
+        )
+        .unwrap();
+        assert!(c.step(&floors, 50_000, 50_000).refused.is_empty());
+        let before = track_state(&c, id);
+        let checked = c
+            .prepare_activity_track_cancel(id, id, &floors)
+            .unwrap()
+            .unwrap();
+        c.cancel_activity_track(checked);
+        assert_eq!(c.body(id).unwrap(), &before.0);
+        assert_eq!(c.input(id).unwrap(), &before.1);
+        assert!(!c.carried(id));
+    }
+
+    #[test]
+    fn activity_track_completion_failure_and_removal_clear_ownership() {
+        let (id, mut c, floors) = gliding();
+        for fail in [false, true] {
+            c.carry_for_activity(id, id, owned_track(id)).unwrap();
+            let absent = BTreeMap::new();
+            let result = c.step(if fail { &absent } else { &floors }, 20_000_000, 20_000_000);
+            assert_eq!(result.refused.is_empty(), !fail);
+            assert!(!c.carried(id));
+            assert_eq!(c.get(id).unwrap().track_activity, None);
+        }
+        c.carry_for_activity(id, id, owned_track(id)).unwrap();
+        let moved = *c.body(id).unwrap();
+        assert!(c.remove(id));
+        let (_, family, _) = fixture();
+        c.add(family, moved).unwrap();
+        assert_eq!(c.get(id).unwrap().track_activity, None);
+        assert!(
+            c.prepare_activity_track_cancel(id, id, &floors)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
     fn owned_track_cancellation_keeps_pose_support_and_new_input_for_the_first_walk_tick() {
         let (id, mut c, floors) = gliding();
         let expected = owned_track(id);
@@ -2669,7 +2859,7 @@ mod class_tests {
                 ..expected.clone()
             },
             Track {
-                line: vec![Vec3::ZERO, GLIDE_TO],
+                line: vec![Vec3::ZERO, GLIDE_TO, Vec3::ZERO],
                 ..expected.clone()
             },
             Track {
