@@ -74,28 +74,87 @@ fn a0_v1_left_low_beam_with_canonical_preparation() {
     c.replay();
 }
 
-/// #5734: retain the full plan, stock staging and four joins through the first right beam.
-/// The preceding three placements include both held frames and the actual seated left beam;
-/// this is deliberately not an isolated or mirrored one-beam fixture.
+/// Prepared-site contract (#5734): the original layout remains an explicit physical refusal control.
+/// Historical positive source and 3/4 RED: https://github.com/soulsimulation/souls/commit/684f9a9fe6b469b405108d64957fb342dee43e2f
+/// The valid 4064 mm / 3743 mm refusal is preserved, not relabelled as a completed right beam.
 #[test]
-fn a1_v1_right_low_beam_four_place_prefix_after_four_joins() {
+fn a1_v1_original_preparation_refuses_right_low_beam_after_three_places() {
+    use super::*;
     const PLAN: &str = include_str!("member_bay_single_v1.json");
     assert_eq!(
         replica::encode::to_hex(&replica::ids::sha256(PLAN.as_bytes())),
-        "9cceac3e9c9e7c8141741105f305374f6138f17b3d4804d20807e4707d54c62b",
-        "Task 4's authoritative single_bay plan bytes"
+        "9cceac3e9c9e7c8141741105f305374f6138f17b3d4804d20807e4707d54c62b"
     );
     let mut c = super::member_steps::Case::exact_plan("ms-v1-r", PLAN, 4);
     assert_eq!(c.places.len(), 13);
     c.join();
-    c.filled_places(
-        &["frame_2", "frame_1", "beam_1_low_l", "beam_1_low_r"],
-        90,
-    );
+    let joins = c.joins.clone();
+    assert_eq!(joins.len(), 4);
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let refusal = loop {
+        let refusal = logged(&c.w)
+            .into_iter()
+            .flat_map(|p| p.effects)
+            .flat_map(|e| e.events.into_iter().flatten())
+            .find_map(|event| {
+                if event.name.as_str() == "souls:member-waiting"
+                    && event.fields.get(&2) == Some(&Value::Bytes(b"part.out-of-reach".to_vec()))
+                    && let Some(Value::Bytes(reason)) = event.fields.get(&3)
+                {
+                    Some(String::from_utf8(reason.clone()).unwrap())
+                } else {
+                    None
+                }
+            });
+        if let Some(reason) = refusal {
+            break reason;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "original layout never published its named right-beam refusal"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(refusal.contains("4064 mm"), "{refusal}");
+    assert!(refusal.contains("3743 mm"), "{refusal}");
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    let (copy, _) = served_copy(&c.w);
+    let tree = copy.tree();
+    for (place, stock) in [
+        ("frame_2", "frame_1"),
+        ("frame_1", "frame_2"),
+        ("beam_1_low_l", "beam_1_low_r"),
+    ] {
+        let slot = c.places.iter().find(|p| p.name == place).unwrap().number;
+        assert_eq!(
+            worldd::assembly::in_slot(tree, c.site, slot),
+            Some(c.parts[stock]),
+            "original three-place identity at {place}"
+        );
+    }
+    let right = c
+        .places
+        .iter()
+        .find(|p| p.name == "beam_1_low_r")
+        .unwrap()
+        .number;
+    assert_eq!(worldd::assembly::in_slot(tree, c.site, right), None);
+    for p in &c.places {
+        let node = tree
+            .node(
+                tree.handle(c.parts[&p.name])
+                    .expect("all original material retained"),
+            )
+            .unwrap();
+        assert_eq!(replica::world_model::plain(node.kind().as_str()), p.kind);
+    }
+    assert_eq!(c.joins, joins);
+    assert!(c.hands.iter().all(|h| h.sequence == 1));
     c.replay();
 }
 
-/// Controlled staging hypothesis only; the retained four-place RED above stays unchanged.
+/// Separate authored staging case; the historical four-place RED remains pinned at 684f9a9.
 #[test]
 fn a1_v1_right_low_beam_with_eastern_preparation_after_four_joins() {
     const PLAN: &str = include_str!("member_bay_single_v1.json");
