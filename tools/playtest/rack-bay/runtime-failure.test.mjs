@@ -38,3 +38,37 @@ test('signal exits preserve safe exit metadata',async()=>{
 test('unrecognized operation labels and diagnostic fields never copy command arguments into evidence',()=>{
  const diagnostic=entry.safeBuildFailure({name:'private value',code:'private value',childExit:{step:'private value',operation:'private value',status:7,signal:'private value',stderrBytes:3,spawnCode:'private value',stdout:'private value'}});assert.doesNotMatch(JSON.stringify(diagnostic),/private value/);assert.equal(diagnostic.childExit.operation,null);assertPublishable(diagnostic);
 });
+
+test('viewer wait retains the first viewer error as safe source and code, before every cleanup',async()=>{
+ const first='Error: private payload https://example.invalid/resource-secret\n    at read (/repo/apps/web/src/v2-engine/source/worker.ts:526:7)',calls=[],recorded=[];
+ const viewer={errors:[],async until(predicate,...options){assert.equal(options.length,0);this.errors.push(first,Error('later private payload'));return false;}};
+ let original;
+ await assert.rejects(entry.preserveBuildFailure(async()=>{try{await entry.waitForBuildViewer(viewer,()=>assert.fail('viewer already failed'),'creator placement missing from public stream');}catch(error){original=error;throw error;}},()=>[
+  async()=>{calls.push('viewer');throw Error('cleanup private payload');},async()=>calls.push('world'),
+ ],(error,phase)=>recorded.push({phase,...entry.safeBuildFailure(error,{root:'/repo'})})),error=>error===original);
+ assert.deepEqual(calls,['viewer','world']);assert.equal(recorded[0].phase,'run');
+ assert.deepEqual(recorded[0].viewerWait,{reason:'viewer-error',diagnostic:{code:null,source:'apps/web/src/v2-engine/source/worker.ts:526:7'}});
+ assert.equal(recorded[1].phase,'cleanup');assert.doesNotMatch(JSON.stringify(recorded),/private payload|resource-secret|https:|\/repo|stack|message/);assertPublishable(recorded);
+});
+test('viewer wait deadline is distinct and retains no invented viewer diagnostic',async()=>{
+ const predicate=()=>false;let calls=0;
+ const viewer={errors:[],async until(got,...options){calls++;assert.equal(got,predicate);assert.equal(options.length,0);return false;}};
+ await assert.rejects(entry.waitForBuildViewer(viewer,predicate,'creator placement missing from public stream'),error=>{
+  assert.deepEqual(entry.safeBuildFailure(error).viewerWait,{reason:'deadline'});assertPublishable(entry.safeBuildFailure(error));return true;
+ });assert.equal(calls,1);
+});
+test('viewer waits preserve successful results and thrown exceptions without retrying',async()=>{
+ const predicate=()=>true;
+ await entry.waitForBuildViewer({errors:[],async until(got){assert.equal(got,predicate);return true;}},predicate,'unused');
+ const first=Error('original private payload');
+ await assert.rejects(entry.waitForBuildViewer({errors:[],async until(){throw first;}},predicate,'unused'),error=>error===first);
+});
+test('viewer diagnostics allow only existing safe codes and sources and fixed wait reasons',()=>{
+ const stack='Error: private payload\n    at read (/repo/tools/playtest/observer/new-engine/stream.mjs:99:4)';
+ const diagnostic=entry.safeBuildFailure({viewerWait:{reason:'viewer-error',error:{code:'ENOENT',stack,message:'private payload',childExit:{status:9}}}},{root:'/repo'});
+ assert.deepEqual(diagnostic.viewerWait,{reason:'viewer-error',diagnostic:{code:'ENOENT',source:'tools/playtest/observer/new-engine/stream.mjs:99:4'}});
+ const unknown=entry.safeBuildFailure({viewerWait:{reason:'viewer-error',error:{code:'private payload',stack:'Error: private payload\n    at read (/elsewhere/private.js:1:1)'}}},{root:'/repo'});
+ assert.deepEqual(unknown.viewerWait,{reason:'viewer-error',diagnostic:{code:null,source:null}});
+ assert(!Object.hasOwn(entry.safeBuildFailure({viewerWait:{reason:'private payload',error:stack}}),'viewerWait'));
+ assert.doesNotMatch(JSON.stringify([diagnostic,unknown]),/private payload|\/repo|\/elsewhere|stack|message|childExit/);assertPublishable([diagnostic,unknown]);
+});
