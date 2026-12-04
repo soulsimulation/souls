@@ -64,6 +64,12 @@ paths = ['''^\.github/scripts/capacity-qualify\.test\.mjs$''']
 regexes = ['''^tok-(0123456789abcdef|FAKE-fixture-[0-9]{4})$''']
 
 [[allowlists]]
+description = "#5950 tidy-list test: a fake GitHub-key shape and a fake home token, committed whole in 4c94c8cae (now built from parts)"
+condition = "AND"
+paths = ['''^v2/client/src/feedback/tidy\.test\.mjs$''']
+regexes = ['''^(ghp_abcdefghijklmnop1234|soul-0123-1\.secretpart9876)$''']
+
+[[allowlists]]
 description = "localStorage key names flagged by generic-api-key"
 regexes = ['''^(w11-surface-v[0-9]+|eden-atmos-wind-v[0-9]+)$''']
 

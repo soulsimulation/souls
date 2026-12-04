@@ -6,13 +6,15 @@ import { foundWords, secretsIn, tidy } from './tidy.mjs';
 
 // Fake key shapes are built from parts, so no secret scanner reads one as a real key.
 const block = (edge) => `-----${edge} ${'PRIVATE'} KEY-----`;
+const gh = ['ghp', 'abcdefghijklmnop1234'].join('_'), own = ['soul-0123-1', 'secretpart9876'].join('.');
+const hex = '0123456789abcdef'.repeat(2);
 
 test('each kind on the list is found and masked', () => {
   const cases = [
     ['key-block', `${block('BEGIN')}\nfake\n${block('END')}`, '[key block]'],
     ['jwt', 'eyJhbGciOi.eyJzdWIiOiIx.c2lnbmF0dXJl', '[jwt]'],
     ['key', 'sk-ant-abcdefgh12345678', '[key]'],
-    ['key', 'ghp_abcdefghijklmnop1234', '[key]'],
+    ['key', gh, '[key]'],
     ['key', 'Bearer abcdefgh.ijklmnop', '[key]'],
     ['local-url', 'http://localhost:7310/v1/pair', '[local url]'],
     ['local-url', 'http://127.0.0.1:8080', '[local url]'],
@@ -34,8 +36,8 @@ test('each kind on the list is found and masked', () => {
 
 test('public ids, paths and plain words stay', () => {
   for (const text of [
-    'the Soul s_53db9cb75a8e6efed9b117fcac835ee3-0 stopped',
-    'world 5d0b54423d3a95b3b68e58c00b5c38f9-0 node -97',
+    `the Soul s_${hex}-0 stopped`,
+    `world ${hex}-3 node -97`,
     'in v2/crates/directoryd/src/accounts/feedback.rs',
     'walk refused walk.blocked at 1.4 m; https://soul.game/w/eden',
     'the stair -99 holds floors -100 and -101',
@@ -43,10 +45,10 @@ test('public ids, paths and plain words stay', () => {
 });
 
 test("this home's own secrets are found by value, never printed", () => {
-  const creds = { souls: { a: { eden: { token: 'soul-0123-1.secretpart9876' } } }, short: 'x' };
+  const creds = { souls: { a: { eden: { token: own } } }, short: 'x' };
   const secrets = secretsIn(creds);
-  assert.deepEqual(secrets, ['soul-0123-1.secretpart9876']);
-  const out = tidy('my token soul-0123-1.secretpart9876 failed', { secrets });
+  assert.deepEqual(secrets, [own]);
+  const out = tidy(`my token ${own} failed`, { secrets });
   assert.deepEqual(out, { text: 'my token [secret] failed', found: { secret: 1 } });
   assert.equal(foundWords({ secret: 1, email: 2 }), 'a token or key of this home (1), an email address (2)');
 });
