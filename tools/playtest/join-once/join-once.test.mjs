@@ -149,6 +149,37 @@ test('#5380: the conference: a required speaker at the lectern, listeners who si
   assert.deepEqual(template.batches[0].ops.filter((o) => o.op === 'place').map((o) => o.def), ['core/screen_lecture@1', 'core/bench@1', 'core/bench@1']);
 });
 
+test('#5881: one lecture with any aid beside it: each aid shows and clears from afar and draws what it shows', () => {
+  const variants = ['lecture', 'lecture-whiteboard', 'lecture-tv', 'lecture-projector'].map((n) => CASES[n]);
+  assert.deepEqual(variants.map((c) => c.aids.map((a) => a.entry)), [[], ['content/kinds/signage/wall_board.json'],
+    ['content/kinds/music/television.json'], ['content/kinds/signage/projector_screen.json']]);
+  for (const c of variants) {
+    // the one lecture, never a copy per aid; the aid is its own thing beside it
+    assert.equal(c.entry, 'content/kinds/hall/lecture.json');
+    const { template, map } = sceneOf(c);
+    assert.deepEqual(template.batches[0].ops.filter((o) => o.op === 'place').map((o) => o.def),
+      ['core/hall_lecture@1', ...c.aids.map((a) => `core/${a.entry.split('/').at(-1).replace('.json', '')}@1`), 'core/bench@1', 'core/bench@1']);
+    for (const a of [{ entry: c.entry }, ...c.aids]) {
+      const kind = JSON.parse(readFileSync(join(REPO_ROOT, a.entry), 'utf8')).kind;
+      assert.equal(map.rows.filter((r) => r.kind === kind && r.entry === kind).length, 1, `the map names ${kind}'s own entry`);
+    }
+    const speaker = c.people.find((p) => p.role === 'speaker');
+    assert.equal(speaker.body, undefined, 'the speaker keeps the default body (#5848)');
+    assert.equal(new Set(c.people.filter((p) => !p.role).map((p) => p.body)).size, 3);
+    for (const a of c.aids) {
+      const e = JSON.parse(readFileSync(join(REPO_ROOT, a.entry), 'utf8'));
+      const { show, clear } = e.forms, field = show.effects[0].field;
+      // one aimed point at the aid made from where the body stands (#5063): the speaker never leaves the lectern
+      for (const f of [show, clear]) assert.deepEqual(f.steps, [{ step: 'move', move: 'point', at: f.steps[0].at, from: 'here' }]);
+      assert.deepEqual(show.effects[0], { change: 'set', field, to: { arg: 'words' }, event: 'shown' });
+      assert.deepEqual(clear.effects, [{ change: 'set', field, to: null, event: 'cleared' }]);
+      assert.equal(e.looks.shape.faces.filter((f) => f.shows === field).length, 1, `${e.kind} draws ${field}`);
+      assert.deepEqual(speaker.then.slice(0, 2), ['act', 'show:{aid}']);
+      assert.deepEqual(speaker.beforeLeave, ['act', 'clear:{aid}', '--wait']);
+    }
+  }
+});
+
 test('#5381: how far a thing is, read from look\'s here list', () => {
   assert.equal(metresTo({ here: ['bench-west (n2, 1.3 m)', 'meal-table (n1, 5.4 m)'] }, 'n1'), 5.4);
   assert.equal(metresTo({ here: ['meal-table (n10, 5.4 m)'] }, 'n1'), null);

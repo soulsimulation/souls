@@ -13,6 +13,10 @@
 //   leavesEarly (optional) the name of one who leaves as soon as its own join ends, while later joins still run
 //   holdMs      how long they stay joined after every join has ended; camera {eye, at} for --film; restToleranceM: how near its walk's point a
 //               Soul at rest must read (look rounds metres)
+//   aids        (optional) other things placed beside it, as thing is plus entry (a whiteboard beside a lecture); the
+//               first one's id is `{aid}` in a person's commands
+//   beforeLeave (optional, per person) one command it sends after the hold, before anyone leaves (a speaker clearing its
+//               aid); clearedMs: how long the next waits after it (default 4 s)
 //
 // To add an activity: its entry, then one case here with the same fields.
 
@@ -141,4 +145,43 @@ export const conference = {
   restToleranceM: 0.6,
 };
 
-export const CASES = { meal, party, game, dance, 'dance-leave': danceLeave, conference };
+/** #5881: one lecture (`eden:hall_lecture`, no aid of its own) with any aid placed beside it: none, a whiteboard, a TV or
+ *  a projector and its screen. The aid is its own thing behind the speaker's left; once at the lectern the speaker shows
+ *  a line on it from where it stands (the aid's own `show`), and clears it before anyone leaves (its `clear`). */
+const LECTURE = [0, 3 - 0.52]; // the lectern's stand point (behind_the_lectern, 0.52 m behind the thing), world x, z
+const facingLecture = (x, z) => Math.atan2(LECTURE[0] - x, LECTURE[1] - z);
+const LINE = 'How honeybees find home | The sun is their compass | They dance the way to the flowers';
+const lecture = (name, title, description, aid, bodies, camera) => ({
+  name, title, description,
+  entry: 'content/kinds/hall/lecture.json',
+  thing: { name: 'lecture', p: [0, 0, 3] },
+  aids: aid ? [aid] : [],
+  seats: [
+    { def: 'core/bench@1', name: 'bench-west', p: [-1.1, 0, 5.8], r: facingLecture(-1.1, 5.8) },
+    { def: 'core/bench@1', name: 'bench-east', p: [1.1, 0, 5.8], r: facingLecture(1.1, 5.8) },
+  ],
+  people: [
+    { name: 'Speaker', role: 'speaker', away: [5, 0],
+      ...(aid ? { then: ['act', 'show:{aid}', `words=${LINE}`, '--wait'], beforeLeave: ['act', 'clear:{aid}', '--wait'] } : {}) },
+    { name: 'Ash', away: [-6, 9], body: bodies[0] },
+    { name: 'Bay', away: [6, 9], body: bodies[1] },
+    { name: 'Elm', away: [-6, 5], body: bodies[2] },
+  ],
+  holdMs: 12_000,
+  camera,
+  restToleranceM: 0.6,
+});
+export const lectureBare = lecture('lecture', 'Lecture', 'A lectern and two benches facing it.', null,
+  ['pip', 'ghost', 'kweku'], { eye: [7.5, 3.2, 7], at: [0, 1.0, 3.6] });
+export const lectureWhiteboard = lecture('lecture-whiteboard', 'Lecture with a whiteboard', 'A lectern, a whiteboard behind it and two benches facing it.',
+  { entry: 'content/kinds/signage/wall_board.json', name: 'whiteboard', p: [-1.6, 0, 1.3] },
+  ['verdelis', 'mycos', 'nyx'], { eye: [4.5, 3.0, 9.5], at: [-0.8, 1.2, 2.6] });
+export const lectureTv = lecture('lecture-tv', 'Lecture with a TV', 'A lectern, a television beside it and two benches facing it.',
+  { entry: 'content/kinds/music/television.json', name: 'tv', p: [-1.2, 0, 2.2] },
+  ['shuijing', 'kalama', 'pip'], { eye: [2.6, 2.2, 7.2], at: [-0.7, 0.8, 2.8] });
+export const lectureProjector = lecture('lecture-projector', 'Lecture with a projector', 'A lectern, a projector and its screen beside it, and two benches facing it.',
+  { entry: 'content/kinds/signage/projector_screen.json', name: 'projector', p: [-1.6, 0, 3.3] },
+  ['nyx', 'kweku', 'verdelis'], { eye: [4.5, 3.0, 9.5], at: [-0.8, 1.2, 2.8] });
+
+export const CASES = { meal, party, game, dance, 'dance-leave': danceLeave, conference,
+  lecture: lectureBare, 'lecture-whiteboard': lectureWhiteboard, 'lecture-tv': lectureTv, 'lecture-projector': lectureProjector };
