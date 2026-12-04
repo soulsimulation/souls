@@ -731,7 +731,7 @@ fn b3_own_member_safe_pause_recovers_after_leave_and_walk_clear() {
                 );
             } else {
                 assert!(
-                    replay.version() > before_retry,
+                    part.effects.last().unwrap().envelope.sequence > before_retry,
                     "no landing before the retry"
                 );
                 if !landed {
