@@ -3,6 +3,7 @@ import { accessSync, constants, writeFileSync } from 'node:fs';
 import { join, resolve, delimiter, dirname, isAbsolute } from 'node:path';
 import { stopOwnedChild } from './process.mjs';
 import { area, readState } from './state.mjs';
+import { fillTemplate, mcpConfig } from './custom.mjs';
 export function harnessCommand(harness, env = process.env) {
   const extensions = process.platform === 'win32' ? ['.exe', '.cmd', ''] : [''];
   for (const dir of (env.PATH ?? '').split(delimiter)) for (const ext of extensions) {
@@ -36,15 +37,17 @@ export function taggedRequest(req, env = process.env) {
 /** The turn's harness arguments. Claude may run only this client, exactly as the prompt writes it (`node "<client>"
  * ...`), never `node -e` or any other script. */
 export const soulsCommand = (script) => `node ${JSON.stringify(script)}`;
-export function harnessArgs(harness, prompt, script) {
+export function harnessArgs(harness, prompt, script, custom) {
+  if (harness === 'custom') return fillTemplate(custom.args, { prompt, cli: soulsCommand(script), mcp: custom.mcp });
   return harness === 'claude' ? ['-p', prompt, '--allowedTools', `Bash(${soulsCommand(script)}:*)`]
     : ['exec', '--skip-git-repo-check', '--sandbox', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=true', prompt];
 }
 /** One away turn may run this long. A turn still running then is stopped, logged `away-turn-time-limit` and counted
  * as a failed start, so three in a row rest away with `three-failed-starts`. */
 export const TURN_LIMIT_MS = 20 * 60_000;
-export function runAgent({ home, script, command, harness, turn, env = process.env, spawnAgent = spawn, limitMs = TURN_LIMIT_MS }) {
-  const args = harnessArgs(harness, turnPrompt(turn, script), script);
+export function runAgent({ home, script, command, harness, template, turn, env = process.env, spawnAgent = spawn, limitMs = TURN_LIMIT_MS }) {
+  // #5890: a custom harness's template, filled with this turn's prompt, its one command and its MCP server.
+  const args = harnessArgs(harness, turnPrompt(turn, script), script, harness === 'custom' ? { args: template ?? [], mcp: mcpConfig({ script, home, turn }) } : undefined);
   const clean = Object.fromEntries(['PATH', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'SYSTEMROOT', 'SystemRoot', 'TEMP', 'TMP'].filter((k) => env[k]).map((k) => [k, env[k]]));
   return new Promise((ok) => {
     const mode = readState(home);

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { dispatch, awayStatus, setMode } from './dispatcher.mjs';
 import { detectHarness, installJob, removeJob } from './install.mjs';
 import { harnessCommand, runAgent } from './runner.mjs';
+import { parseTemplate, resolveProgram } from './custom.mjs';
 import { area, lock, readState, writeState, withControl } from './state.mjs';
 import { stopOwnedChild } from './process.mjs';
 import { call } from '../daemon/client.mjs';
@@ -16,11 +17,14 @@ export async function awayCommand(args, options) {
   if (sub === 'status') return awayStatus(options);
   if (sub === 'bell') return bellCommand(rest, options);
   if (sub === 'on') {
-    const k = rest.indexOf('--harness'), harness = detectHarness(env, k >= 0 ? rest[k + 1] : undefined), command = (options.resolveHarness ?? harnessCommand)(harness, env);
+    const k = rest.indexOf('--harness'), custom = k >= 0 && rest[k + 1] === 'custom' ? parseTemplate(rest[k + 2]) : null;
+    // #5890: a custom harness is the owner's own program and template; claude and codex as before.
+    const harness = custom ? 'custom' : detectHarness(env, k >= 0 ? rest[k + 1] : undefined);
+    const command = custom ? (options.resolveProgram ?? resolveProgram)(custom.program, env) : (options.resolveHarness ?? harnessCommand)(harness, env);
     // OS install starts immediately, so enable first, with the launch details in the same write. A failed install
     // always restores the off barrier and uninstalls. The scheduler starts jobs with a minimal PATH; the turn gets
     // the PATH the owner's harness runs with now.
-    const mode = await setMode(options, true, { harness, command, path: env.PATH ?? null });
+    const mode = await setMode(options, true, { harness, command, ...(custom ? { template: custom.args } : {}), path: env.PATH ?? null });
     if (!mode.ok) { await setMode(options, false); return { ...mode, ok: false, enabled: false, code: 'away-daemon-barrier', say: 'A Soul did not accept away mode. Nothing was installed; retry when its client is connected.' }; }
     let job;
     try { job = await (options.install ?? installJob)({ ...options, script }); }
@@ -42,9 +46,9 @@ export async function awayCommand(args, options) {
   }
   if (sub === 'dispatch') {
     const state = readState(home);
-    return dispatch({ ...options, run: options.run ?? ((turn) => runAgent({ home, script, command: state.command, harness: state.harness, env, turn })) });
+    return dispatch({ ...options, run: options.run ?? ((turn) => runAgent({ home, script, command: state.command, harness: state.harness, template: state.template, env, turn })) });
   }
-  throw Object.assign(new Error('away on [--harness claude|codex] | away off | away status | away bell <https url>|off --soul <id> | away dispatch | away cancel <intentionId> --soul <id> | away confirm <wakeId> [--receipt <sequence>] [--outcome <line>] --soul <id>'), { code: 'away-usage' });
+  throw Object.assign(new Error('away on [--harness claude|codex | --harness custom "<program> <args with {prompt}, and {cli} or {mcp}>"] | away off | away status | away bell <https url>|off --soul <id> | away dispatch | away cancel <intentionId> --soul <id> | away confirm <wakeId> [--receipt <sequence>] [--outcome <line>] --soul <id>'), { code: 'away-usage' });
 }
 /** `away bell <url>|off [--soul <id>]`: one endpoint of the owner's own agent, rung by the gateway (#5864). */
 async function bellCommand(args, options) {

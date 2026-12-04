@@ -42,8 +42,9 @@ async function renewed(o, soul, generation, snap) {
 export async function setMode(options, enabled, launch) {
   const o = defaults(options);
   return withControl(o.home, async () => {
-    const prior = readState(o.home), { path: _p, harness: _h, command: _c, ...kept } = prior;
-    const state = { ...(enabled ? { ...prior, ...launch } : kept), enabled, generation: randomUUID(), failedStarts: 0, restingReason: null };
+    const prior = readState(o.home), { path: _p, harness: _h, command: _c, template: _t, ...kept } = prior;
+    // A new launch replaces the last one's template too, so a custom harness's is never kept for claude or codex.
+    const state = { ...(enabled ? { ...prior, ...(launch ? { template: undefined } : {}), ...launch } : kept), enabled, generation: randomUUID(), failedStarts: 0, restingReason: null };
     // Disable locally first: even a disconnected daemon cannot let the dispatcher start another turn.
     writeState(o.home, state);
     const failures = [];

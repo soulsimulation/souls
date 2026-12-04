@@ -960,7 +960,11 @@ export async function newCrew(ask, before, { tries = 25, sleep = (t) => new Prom
   return { crew: null, note: 'the crew is not in the copy yet: `carry list` names it' };
 }
 
-if (isMain(import.meta.url)) {
+if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
+  // #5890: the Souls MCP server for the owner's own harness, on stdio; each tool runs one of these commands.
+  const { serveLocal } = await import('../mcp/local.mjs');
+  await serveLocal({ script: fileURLToPath(import.meta.url) });
+} else if (isMain(import.meta.url)) {
   let newsHome = null;
   // #3708: a command's answer mentions news not mentioned before, once; `news` and `dashboard` say it themselves.
   const out = (v) => {
