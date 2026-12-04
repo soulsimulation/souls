@@ -3961,6 +3961,12 @@ impl<'a> View<'a> {
     /// level, of those its walk may reach first. The node and the point in its frame, or `None` when no ground a body
     /// may stand on lies there (a walk to a point, FOR-FABLE 14).
     pub fn level_under(&self, body: &Body, p: Vec3) -> Option<(Id, Vec3)> {
+        self.level_keyed(body, p).map(|(_, _, node, at)| (node, at))
+    }
+
+    /// [`View::level_under`] with the key it chose by: whether the walk may not reach it, and its height's gap from
+    /// the body's own level (µm).
+    fn level_keyed(&self, body: &Body, p: Vec3) -> Option<(bool, i64, Id, Vec3)> {
         let ground = self.tree.handle(self.ground)?;
         let height = |node: Id, at: Vec3| -> Option<i64> {
             let x = xform_to(self.tree, self.tree.handle(node)?, ground).ok()?;
@@ -4002,27 +4008,57 @@ impl<'a> View<'a> {
             if node == self.ground || !self.map.is_floor(node) {
                 continue;
             }
-            let Some(x) = self
-                .tree
-                .handle(node)
-                .and_then(|h| xform_to(self.tree, h, ground).ok())
-            else {
-                continue;
-            };
-            // The point in the floor's frame: the inverse of its move to the ground's frame.
-            let [w, qx, qy, qz] = x.rot.parts();
-            let Some(local) = Quat::new(w, -qx, -qy, -qz)
-                .or_else(|_| Quat::new(-w, qx, qy, qz))
-                .ok()
-                .and_then(|back| back.rotate(Vec3::new(p.x, 0, p.z).minus(x.pos).ok()?).ok())
-            else {
+            let Some(local) = self.plan_in(node, p) else {
                 continue;
             };
             if let Some(s) = self.map.spot(node, local) {
                 keep(node, s, self.map.world(s.piece, s.at)[1] * 1000);
             }
         }
-        best.map(|(_, _, node, at)| (node, at))
+        best
+    }
+
+    /// Point `p` of the open ground's plan (µm, the ground's frame; its height is not read) in the frame of floor
+    /// `node`, at y 0: the inverse of the floor's move to the ground's frame.
+    fn plan_in(&self, node: Id, p: Vec3) -> Option<Vec3> {
+        let ground = self.tree.handle(self.ground)?;
+        let x = xform_to(self.tree, self.tree.handle(node)?, ground).ok()?;
+        let [w, qx, qy, qz] = x.rot.parts();
+        Quat::new(w, -qx, -qy, -qz)
+            .or_else(|_| Quat::new(-w, qx, qy, qz))
+            .ok()?
+            .rotate(Vec3::new(p.x, 0, p.z).minus(x.pos).ok()?)
+            .ok()
+    }
+
+    /// Where a walk to point `p` of the open ground goes when no ground a body may stand on lies at `p` itself
+    /// ([`View::level_under`] gives none) but some lies within `out` of it, on rings [`crate::spots::REACH_PITCH`]
+    /// apart laid as [`View::standable_near`] lays them: of every point on the first ring with any, the one
+    /// [`View::level_under`]'s own key puts first (a level the walk may reach, then the one nearest the body's own
+    /// level), the first in the ring's order on a tie. That level, and `p` in its frame, so the spot tables grant the
+    /// nearest place to `p` on it. On a raised floor (the Mars kitchen's, 530 mm over the cut-out open ground, #5596)
+    /// that is the floor, not the open ground beside the building; from the open ground just outside a raised floor
+    /// it is the open ground, `p` itself, as before. `None` with no ground within `out`.
+    pub fn level_near(&self, body: &Body, p: Vec3, out: i64) -> Option<(Id, Vec3)> {
+        let pitch = crate::spots::REACH_PITCH;
+        let ring = (1..=out / pitch).find_map(|k| {
+            let n = (6_283 * k / 1_000).max(6);
+            (0..n)
+                .filter_map(|j| {
+                    let off = Quat::from_yaw_mdeg(j * 360_000 / n)
+                        .and_then(|q| q.rotate(Vec3::new(0, 0, k * pitch)))
+                        .ok()?;
+                    self.level_keyed(body, Vec3::new(p.x + off.x, 0, p.z + off.z))
+                })
+                .min_by_key(|(far, gap, ..)| (*far, *gap))
+        });
+        match ring? {
+            (_, _, node, at) if node != self.ground => {
+                let local = self.plan_in(node, p)?;
+                Some((node, Vec3::new(local.x, at.y, local.z)))
+            }
+            _ => Some((self.ground, p)),
+        }
     }
 
     /// The nearest point of the open ground's plan (µm, the ground's frame) round `p` where `body` would stand
@@ -5349,5 +5385,49 @@ mod shared_ground_tests {
             "M15: {} of {pieces} pieces held apart after the edit ({on_ground} on the open ground)",
             apart.len()
         );
+    }
+
+    /// M21 (#5558): routes found in the clock's town fill its caches (route lengths across a piece, a piece's
+    /// triangles' neighbours) and copy no piece the other towns share.
+    #[test]
+    fn routes_found_in_one_town_copy_no_shared_piece() {
+        let facts = testworld::generate(1, 200).unwrap();
+        let imported = import_eden::load(&facts.text).unwrap();
+        let root = imported.nodes["world"];
+        let ground = imported.nodes["ground"];
+        let header = import_eden::header(root, &imported.rules).unwrap();
+        let next = imported.tree.to_state().next;
+        let doors = Doors::new(header, imported.rules, next);
+        let (mut town, planner) = Town::with_planner_on(imported.tree, ground, doors, 1).unwrap();
+        let check = town.duplicate();
+        // A point inside each piece of the open ground: its first triangle's middle (µm).
+        let (pieces, ..) = town.map.counts();
+        let spots: Vec<Spot> = (0..pieces as u32)
+            .filter(|&q| town.map.patch_of(q).node == ground)
+            .filter_map(|q| {
+                let pc = town.map.piece(q);
+                let t = pc.triangles.first()?;
+                let v = |k: usize| pc.vertices[t[k] as usize];
+                let mid = |a: usize| (0..3).map(|k| i64::from(v(k)[a])).sum::<i64>() * 1000 / 3;
+                town.map.spot(ground, Vec3::new(mid(0), mid(1), mid(2)))
+            })
+            .collect();
+        assert!(spots.len() > 20, "the open ground has pieces");
+        let mut found = 0;
+        for k in 0..40 {
+            let (a, b) = (
+                spots[k * 7 % spots.len()],
+                spots[(k * 13 + 5) % spots.len()],
+            );
+            found += usize::from(town.map.route(&town.tree, a, b, crate::routes::ALL).is_ok());
+        }
+        assert!(found > 20, "{found} of 40 routes found");
+        for other in [&planner, &check] {
+            assert_eq!(
+                town.map.pieces_not_shared_with(&other.map),
+                Vec::<Id>::new(),
+                "the routes copied no shared piece"
+            );
+        }
     }
 }

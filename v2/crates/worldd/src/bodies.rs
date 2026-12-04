@@ -1647,7 +1647,8 @@ impl Bodies {
     /// frame's standing place sent to a point 2 m from its foot climbs down; one on a deck sent to a point on it stays
     /// up). A point in a doorway's or a stair's clearance is walked to as before (#5254: moved out to a walker's
     /// clearance, ended `walk.goal-moved`), and so is one with no ground under it within a walker's goal tolerance
-    /// of ground a body stands on ([`STOPPED_SHORT_MM`]); farther, it is refused `walk.no-ground-there`, naming the
+    /// of ground a body stands on ([`STOPPED_SHORT_MM`]), on that ground's level (#5596: a raised floor's, not the
+    /// open ground cut out under it); farther, it is refused `walk.no-ground-there`, naming the
     /// nearest point the walker may stand on and reach on the spot tables' rings out to 7 m (map lookups only).
     fn ground_point(&mut self, body: Id, p: Vec3) -> R<Target> {
         let ground = self.town.ground;
@@ -1663,12 +1664,11 @@ impl Bodies {
             _ if passage => return Ok(Target::new(ground, p)),
             _ => {}
         }
+        // Ground within a walker's goal tolerance: the level it is on, the point in its frame (#5596: a point in the
+        // clearance of a raised floor's wall is walked to on that floor, not on the open ground beside the building).
         let near = i64::try_from(STOPPED_SHORT_MM).unwrap_or(0) * 1000;
-        if view
-            .standable_near(&b, p, sim::spots::REACH_PITCH, near)
-            .is_some()
-        {
-            return Ok(Target::new(ground, p));
+        if let Some((node, at)) = view.level_near(&b, p, near) {
+            return Ok(Target::new(node, at));
         }
         let (pitch, far) = (sim::spots::PITCH, sim::spots::PITCH * sim::spots::RINGS);
         let nearest = match view.standable_near(&b, p, pitch, far) {
