@@ -45,6 +45,8 @@ thread_local! {
     /// The acts that had their one progress answer (C20) on this test's thread.
     static PROGRESSED: std::cell::RefCell<std::collections::BTreeSet<(Vec<u8>, u64)>> =
         std::cell::RefCell::default();
+    /// The wind-down's clocks a world served on this test's thread runs with (none: the world's own).
+    static WIND: std::cell::Cell<Option<skills::wind_down::Knobs>> = const { std::cell::Cell::new(None) };
 }
 
 /// Whether `frame` is an act's progress answer (C20, W11 #4087), which the answer helpers read past. An act has at
@@ -465,7 +467,15 @@ fn serve_at(
 ) -> (Run, Client, Client) {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.text = text;
-    cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| bodies()));
+    let wind = WIND.with(std::cell::Cell::get);
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+        bodies().map(|mut b| {
+            if let Some(k) = wind {
+                b.wind.set_knobs(k, 0);
+            }
+            b
+        })
+    }));
     cfg.engine = Some((tree_rules(), vec![pair_kind()]));
     cfg.join = Some(Join {
         entry: (ground(), at),
@@ -1042,6 +1052,109 @@ fn w11b_a3_a_world_down_at_the_retire_gets_it_at_its_next_start() {
     let (run, _, _) = serve_on("w11b-a3-3", store, None);
     assert!(run.body_of(ada()).is_none(), "never stood again");
     assert!(run.replay().tree().handle(body).is_none());
+    run.stop();
+}
+
+/// #5886: the bodies the page draws (`apps/web/src/v2-engine/bridge.ts` `isBody`: a node whose kind's plain name ends
+/// `:humanoid` or `:body`, or one linked to a Soul), and the ones its Soul search lists (a public `souls:body-of` link,
+/// as `replica::index::Souls` reads them).
+fn drawn_and_listed(r: &Replica) -> (BTreeSet<Id>, BTreeSet<Id>) {
+    let t = r.tree();
+    let (mut drawn, mut listed) = (BTreeSet::new(), BTreeSet::new());
+    let mut stack = vec![t.root()];
+    while let Some(h) = stack.pop() {
+        stack.extend(t.children(h).unwrap_or(&[]).iter().copied());
+        let Some(n) = t.node(h) else { continue };
+        let kind = replica::world_model::plain(n.kind().as_str());
+        if kind.ends_with(":humanoid") || kind.ends_with(":body") {
+            drawn.insert(n.id());
+        }
+        for e in t.links_of(h).unwrap_or(&[]) {
+            let Some((ty, ends, _, audience)) = t.link(e.link) else {
+                continue;
+            };
+            if replica::world_model::plain(ty.as_str()) == "souls:body-of" {
+                let body = if t.handle(ends[0]).is_some() {
+                    ends[0]
+                } else {
+                    ends[1]
+                };
+                drawn.insert(body);
+                if audience == Audience::Everyone {
+                    listed.insert(body);
+                }
+            }
+        }
+    }
+    (drawn, listed)
+}
+
+/// #5886: search finds every Soul with a body here, joined, asleep or retired. A Soul its agent left long ago is put
+/// to sleep by the wind-down (its clocks shortened) and keeps its body and its link, so the search still lists it,
+/// and its agent's next act wakes it; nothing retires it. An owner's retire takes the body and its link together.
+#[test]
+fn n5886_every_body_is_a_soul_search_lists_asleep_or_awake_and_a_retire_takes_both() {
+    WIND.with(|w| {
+        w.set(Some(skills::wind_down::Knobs {
+            wander: 1_000_000,
+            zombie: 2_000_000,
+            leg_min: 1_000_000,
+            leg_max: 1_000_000,
+            bound: 6_000_000,
+            ..skills::wind_down::KNOBS
+        }))
+    });
+    let (run, mut a, mut b) = serve("n5886");
+    WIND.with(|w| w.set(None));
+    a.act(JOIN, None, p(&[(1, words("Ada"))]))
+        .expect("Ada joins");
+    b.act(JOIN, None, p(&[(1, words("Bo"))])).expect("Bo joins");
+    let (ada_body, bo_body) = (run.body_of(ada()).unwrap(), run.body_of(bo()).unwrap());
+    let (drawn, listed) = drawn_and_listed(&run.replay());
+    assert_eq!(drawn, BTreeSet::from([ada_body, bo_body]));
+    assert_eq!(listed, drawn, "every body drawn is found");
+
+    // Both agents fall silent: the world winds each body down, by its own records, to asleep.
+    let word_of = |run: &Run, body: Id| {
+        run.log()
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .filter_map(skills::wind_down::read)
+            .rfind(|(b, _)| *b == body)
+            .map(|(_, s)| s.word())
+    };
+    // at most 300 looks, 200 ms apart (no clock reads, even in tests)
+    let mut looks = 0;
+    while word_of(&run, bo_body) != Some(skills::wind_down::Word::Asleep) {
+        looks += 1;
+        assert!(
+            looks <= 300,
+            "Bo is not asleep in time: {:?}",
+            run.log()
+                .iter()
+                .flat_map(|p| p.effects.iter())
+                .filter_map(skills::wind_down::read)
+                .collect::<Vec<_>>()
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    println!("#5886 Bo asleep: {:?}", word_of(&run, bo_body));
+    let (drawn, listed) = drawn_and_listed(&run.replay());
+    assert!(drawn.contains(&bo_body), "asleep, the body stays");
+    assert_eq!(listed, drawn, "asleep, it is still found");
+
+    // Ada's owner retires her: the body and its link go in one step, and the search lists the rest.
+    let rx = tell(&run, &format!("retired {}\n", grant(ada())));
+    assert!(told(&rx).starts_with("receipt"));
+    let (drawn, listed) = drawn_and_listed(&run.replay());
+    assert_eq!(drawn, BTreeSet::from([bo_body]), "no body without its Soul");
+    assert_eq!(listed, drawn);
+
+    // Bo's agent comes back: its next act wakes the same body, never retired meanwhile.
+    b.act(JOIN, None, p(&[(1, words("Bo"))]))
+        .expect("Bo acts again");
+    assert_eq!(run.body_of(bo()), Some(bo_body));
+    assert_eq!(word_of(&run, bo_body), Some(skills::wind_down::Word::Awake));
     run.stop();
 }
 
