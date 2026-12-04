@@ -113,8 +113,9 @@ https://soul.game {
 	# Souls on the new engine, their names, their retire, keep and disconnect (/v1/account/souls, /v1/account/souls/profile,
 	# /v1/account/souls/retire, /v1/account/souls/keep, /v1/account/souls/revoke: the navbar, the approval card and the
 	# Soul card on a world page, first day 25 Nov and 0.137), which the launcher does not serve; and a creator's welcome
-	# words and visitors (`souls-god welcome`, `visitors`: /v1/worlds/welcome, /v1/worlds/visitors, #5006 row 36)
-	@pairing path /v1/pair/* /v1/agent/account /v1/agent/account/* /v1/account/view-token /v1/account/souls /v1/account/souls/profile /v1/account/souls/retire /v1/account/souls/keep /v1/account/souls/revoke /v1/worlds/welcome /v1/worlds/visitors
+	# words and visitors (`souls-god welcome`, `visitors`: /v1/worlds/welcome, /v1/worlds/visitors, #5006 row 36); an
+	# agent's feedback notes and consented session reports (/v1/agent/feedback*, /v1/agent/reports*, #5949)
+	@pairing path /v1/pair/* /v1/agent/account /v1/agent/account/* /v1/agent/feedback /v1/agent/feedback/* /v1/agent/reports /v1/agent/reports/* /v1/account/view-token /v1/account/souls /v1/account/souls/profile /v1/account/souls/retire /v1/account/souls/keep /v1/account/souls/revoke /v1/worlds/welcome /v1/worlds/visitors
 	handle @pairing {
 		header X-Souls-System v2
 		reverse_proxy localhost:7310 {

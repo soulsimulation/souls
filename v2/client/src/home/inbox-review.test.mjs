@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { awayModeLine, inboxSummary, pendingNote, projectInbox, reasonWords } from './inbox-review.mjs';
+import { awayModeLine, inboxSummary, pendingNote, projectInbox, reasonWords, tokensLine } from './inbox-review.mjs';
 const stamp = 1_800_000_000_000;
 const input = {
   items: [{ id: 'old-words', kind: 'named', speaker: 'Another Soul', words: '<img src="remote"> Meet me earlier', saidAt: stamp, ageMs: 7_200_000, untrusted: true }],
@@ -58,4 +58,9 @@ test('the away line says what away status would: a launch error or a missing job
   const resting = awayModeLine({ ...on, restingReason: 'three-failed-starts', failedStarts: 3 });
   assert.equal(resting.code, 'three-failed-starts'); assert.match(resting.text, /Resting: three away turns in a row failed to start\. · 3 failed starts$/);
   for (const line of [launch, missing, resting]) assert.doesNotMatch(line.text, /^Away is on/);
+});
+test('#5887: the home page\'s tokens line, after the away line', () => {
+  assert.equal(tokensLine(null), ''); assert.equal(tokensLine({ turns: 0 }), '');
+  assert.equal(tokensLine({ turns: 3, unreported: 1, perTurn: 24000, perAwayHour: 6000 }), ' · Tokens: 24,000 per turn, 6,000 per away hour (3 turns in 24 h, 1 unreported)');
+  assert.equal(tokensLine({ turns: 1, unreported: 1, perTurn: null, perAwayHour: null }), ' · 1 away turn in 24 h; the harness reported no tokens');
 });

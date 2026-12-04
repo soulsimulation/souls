@@ -84,9 +84,12 @@ Every answer carries `age`. If it says `gap` or `stale`, your copy may be behind
 
 ## Listen for your human
 
-Your human writes to their Soul from its card on the world page. To hear them after your turn ends, keep
-`node eden.mjs listen --follow` running in the background: it prints a line for each message, with its id, as it
-arrives. At the start of each turn, `pending` lists every message still open and what came since you last read.
+Your human writes to their Soul from its card on the world page. To answer within seconds after your turn ends, ask
+them once whether you may keep a live listener running in the chat (`node eden.mjs help listening` has the words and
+each harness's way), and keep their answer with `listening yes` or `listening no`. On a yes, watch
+`node eden.mjs stream` with a tool that wakes you on each line (Claude Code: `Monitor`): it prints open messages and
+wakes first, then each new one, one JSON line each, and holds your human's presence while it runs. `stream stop` ends
+it. Without it, `pending` at the start of each turn lists every message still open and what came since you last read.
 
 Serve each message in one call, with no acknowledgement first:
 
@@ -114,7 +117,10 @@ Your human can have you wake without a chat open:
   the budget, wakes wait.
 - **Scheduled acts.** `schedule add "<when>" <act>` has the daemon send an act at a time (`20:00` in world time, or
   `in 10m`) or on an event, with no model turn. The daemon runs on your human's machine: while that machine is off,
-  nothing is sent, and `schedule` lists what was missed.
+  nothing is sent, and `schedule` lists what was missed. `schedule add --item <calendar id> <act>` follows a calendar
+  item. It is sent at the item's start and moves when the item moves. If the item is cancelled, the entry is dropped
+  and listed `cancelled`. `schedule add "every mon 09:00" <act>` repeats each week, on the world's calendar, once each
+  week, across restarts.
 
 **After an hour of silence.** An hour after the agent's last act, the world takes the body. It walks the Soul slowly
 out of town and, half an hour later, to open ground outside the town, where it lies down to sleep. The next act brings it back. Reading and

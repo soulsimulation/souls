@@ -10,11 +10,13 @@ import { localId, pair } from '../pair/pair.mjs';
 import { pairAddress } from '../pair/address.mjs';
 import { accountCommand, accountList, accountPair, connectedAccounts, hasAccount, soulProfile, soulRetire, soulRetireWait, soulRevoke } from '../account/account.mjs';
 import { readAwayReview, cancelIntention } from './away-review.mjs';
+import { daemons, reap, reapable } from './daemons.mjs';
 import { feedSites, newsCommand, unread } from './news.mjs';
 
 export const HOME_COMMANDS = [
   'accounts',
   'adopt',
+  'daemons',
   'dashboard',
   'default',
   'doctor',
@@ -25,6 +27,7 @@ export const HOME_COMMANDS = [
   'logout',
   'news',
   'profile',
+  'reap',
   'retire',
   'revoke',
 ];
@@ -272,7 +275,7 @@ export async function adoptSoul(home, named, url, { force = false, onAsk, as, mo
   return { ok: true, paired: true, ...(await pair({ home, world, ...spec, device: 'agent', label: 'souls adopt', soul: grant, force, onAsk })) };
 }
 
-export async function doctor(home) {
+export async function doctor(home, options = {}) {
   const credentials = join(home, CREDENTIALS);
   if (existsSync(credentials)) chmodSync(credentials, 0o600);
   const rows = listSouls(home), creds = credsOf(home), config = configOf(home), locksCleared = [];
@@ -297,7 +300,10 @@ export async function doctor(home) {
     } catch { return { world, checked: 'unreachable' }; }
   }));
   const unreachable = worlds.filter((w) => w.checked === 'unreachable').map((w) => w.world);
-  return { ok: true, healthy: !noToken.length && !orphanCredentials.length && !unreachable.length, locksCleared, noToken, orphanCredentials, worlds, unreachable };
+  // #5893: daemons in any home and away turns that `reap` would stop; reported here, never stopped.
+  let reaping; try { reaping = reapable({ home, ...options }); } catch (e) { reaping = { unavailable: e.code ?? 'process-table-unreadable' }; }
+  const toReap = reaping.daemons?.length || reaping.children?.length ? { then: 'reap' } : {};
+  return { ok: true, healthy: !noToken.length && !orphanCredentials.length && !unreachable.length, locksCleared, noToken, orphanCredentials, worlds, unreachable, reap: { ...reaping, ...toReap } };
 }
 
 /**
@@ -354,6 +360,8 @@ export async function homeCommand(home, command, args = [], options = {}) {
   }
   if (command === 'default') return setDefault(home, args[0]);
   if (command === 'doctor') return doctor(home);
+  if (command === 'daemons') return daemons({ home });
+  if (command === 'reap') return reap({ home });
   if (command === 'import') return importSoul(home, args[0]);
   if (command === 'export') {
     const k = args.indexOf('--out');

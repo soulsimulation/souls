@@ -15,7 +15,10 @@
 //! - `GET /pair` → the approval card. It shows and changes nothing until the signed-in owner acts in it.
 //! - `POST /v1/pair/show` and `POST /v1/pair/approve` `{code, confirm: true}`, signed in: W1's session token as
 //!   `Authorization: Bearer`, or on a test world W1's test person as `test_person`. An approval records the Soul, and
-//!   its own body for the page to follow, under the approving account (V13c), for the session exchange.
+//!   its own body for the page to follow, under the approving account (V13c), for the session exchange. A code answered
+//!   in the last day (#5914) shows 410 `{refused: "already-approved" | "already-declined" | "already-refused",
+//!   answered: {code, state, refusal, device, label, scope, world, name, connected, at}}`, and its approval is refused
+//!   409 with the same name; `unknown-code` (404) is only for a code never issued or answered over a day ago.
 //! - `POST /v1/pair/decline` `{code}`, signed in the same way (first day, 28 Nov) → `{declined: true}` (also when it
 //!   was declined before), `{declined: false, refused: "<reason>"}` for a request refused before for another reason,
 //!   409 `{refused: "already-approved"}`, 404 `unknown-request` or 429 `code-guesses`. Its daemon's next poll is
@@ -34,7 +37,7 @@
 //! The log line notes a refusal's name or a short hash of the account, never a token, secret, code or name.
 
 use super::souls::{Mine, Profile};
-use super::{Ask, Declined, Poll, is_name};
+use super::{Ask, Declined, Poll, Shown, is_name};
 use crate::accounts::serve::{App, now};
 use crate::accounts::start::TEST_ISSUER;
 use crate::accounts::view::follow_of;
@@ -70,7 +73,7 @@ fn listed(m: &Mine) -> Value {
 }
 
 /// The signed-in account of a request, as W1 signs one in.
-pub(super) fn signed_in(
+pub(crate) fn signed_in(
     app: &App,
     bearer: Option<&str>,
     body: &Value,
@@ -266,13 +269,21 @@ pub fn route(
                 return Some(refuse(400, "request"));
             };
             if path == "/v1/pair/show" {
-                match p.show(&account, &code, now()) {
-                    Ok(c) => json(
+                match p.shown(&account, &code, now()) {
+                    Ok(Shown::Pending(c)) => json(
                         200,
                         json!({"device": c.device, "label": c.label, "soul": c.soul, "code": c.code,
                                "age": c.age, "scope": c.scope, "force": c.force, "connected": c.connected,
                                "former": c.former, "name": c.name}),
                         note,
+                    ),
+                    // #5914: an answered code's tombstone, for a day: how it was answered, never `unknown-code`
+                    Ok(Shown::Answered(a)) => json(
+                        410,
+                        json!({"refused": a.already(), "answered": {"code": a.code, "state": a.state,
+                               "refusal": a.refusal, "device": a.device, "label": a.label, "scope": a.scope,
+                               "world": a.world, "name": a.name, "connected": a.connected, "at": a.at}}),
+                        a.already(),
                     ),
                     Err(e @ "code-guesses") => refuse(429, e),
                     Err(e) => refuse(404, e),

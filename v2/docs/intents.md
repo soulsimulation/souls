@@ -52,6 +52,14 @@ B7) and plans and schedules (the client's: I9, R15) are not here.
 
 ## Orders, and what the engine never holds
 
+Taking part below records the approved contract; implementation evidence remains on the task issues.
+[Joined-build V1](../../docs/architecture/group-builds-v1.md) requires progress from actual world state and
+consistent restoration of geometry, walk map, parts, connections, bodies, holds and pending commands. A named
+safe pause needs a demonstrated recovery through supported actions after prerequisites are restored, without
+duplicate effects, lost material or an unexplained permanent body lock. Automatic completion after arbitrary
+interruption is not required; restarting repeatedly is not a recovery action. Clean-restart evidence does not
+prove interrupted pending operations or crash replay.
+
 5. **The orders are a closed list of five:** ranked fallbacks (any act's field 9), a held stance (`souls:hold`, its
    stance a parameter), follow (`souls:follow`, its target; a band behind it, a place beside it, or a place at an offset from it on the
    plan, `[x, z]` µm, parameter 4, as a carry's crew keeps its places from its front, turning toward the offset at the

@@ -91,6 +91,8 @@ export type V2Soul = { id: string; entityId: string; name: string; description: 
 export type Doing = 'speaking' | 'walking' | 'standing' | Wound | (typeof DOING)[keyof typeof DOING] | `aboard — takes off in\u00a0${number}\u00a0s`;
 /** First-day round 4: how near the place it was put a thing on a course stands to be at its stop, µm. */
 const AT_STOP_UM = 500_000;
+/** How long the public lines (and the keys that say each line once) are kept, in world time. */
+const SAID_KEEP_US = 60_000_000;
 type Wound = 'idle' | 'zombie' | 'asleep';
 const WOUND = new Map<string, Wound | 'awake'>([['souls:awake', 'awake'], ['souls:idle', 'idle'], ['souls:zombie', 'zombie'], ['souls:asleep', 'asleep']]);
 /** Walking while its track has a sample within this long of the time shown (souls.ts WALKING_US). */
@@ -155,8 +157,9 @@ export class V2Bridge {
   private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: Gesture[]; seatMoves?: SeatMove[]; turns?: Turn[]; standing?: StandingFacing[] }>();
   /** Each held thing's holder (a body node id). */
   private readonly heldBy = new Map<string, string>();
-  /** Saids kept (saidKey), and those not yet in a chunk; the talk lines' next id. */
-  private readonly saidSeen = new Set<string>();
+  /** Saids kept (saidKey, with when each was said: the last SAID_KEEP_US only, so a part played again is said once), and
+   *  those not yet in a chunk; the talk lines' next id. */
+  private readonly saidSeen = new Map<string, number>();
   private pendingSaid: Said[] = [];
   private talkId = 1;
   /** The v2 body catalogue by hash (`souls/bodies/1`), once given (`looks`): a body-kind hash's old-page look. */
@@ -283,9 +286,11 @@ export class V2Bridge {
       const word = h.name === undefined ? undefined : WOUND.get(h.name);
       if (word && (this.wound.get(h.node)?.at ?? -Infinity) <= h.at) this.wound.set(h.node, { at: h.at, word });
     }
-    this.said = [...this.said, ...(p.said ?? []).filter((x) => x.words !== null)].filter((x) => x.at + x.length > p.to - 60_000_000);
-    for (const s of p.said ?? []) if (isPublic(s) && !this.saidSeen.has(saidKey(s))) { this.saidSeen.add(saidKey(s)); this.pendingSaid.push(s); }
+    this.said = [...this.said, ...(p.said ?? []).filter((x) => x.words !== null)].filter((x) => x.at + x.length > p.to - SAID_KEEP_US);
+    for (const s of p.said ?? []) if (isPublic(s) && !this.saidSeen.has(saidKey(s))) { this.saidSeen.set(saidKey(s), s.at); this.pendingSaid.push(s); }
     this.talk(p);
+    // 2 Dec: kept in the order the parts said them; every key older than the horizon was kept for good before
+    for (const [k, at] of this.saidSeen) { if (at >= p.to - SAID_KEEP_US) break; this.saidSeen.delete(k); }
     this.view.newestTo = Math.max(this.view.newestTo ?? p.to, p.to);
     this.view.parts++;
     delete this.view.catching;
@@ -671,7 +676,7 @@ export class V2Bridge {
     const who = (id: string) => { const n = this.nodes.get(id) ?? this.tracks.get(id)?.node; return n ? { soulId: soulIdOf(n.soul ?? id), name: nameOf(id, n) } : null; };
     for (const s of p.said ?? []) {
       if (!s.private || this.saidSeen.has(saidKey(s))) continue;
-      this.saidSeen.add(saidKey(s));
+      this.saidSeen.set(saidKey(s), s.at);
       const p = s.private as { conversation: string };
       const turn = privateTurnOf(s, Math.floor(s.at / TICK_US), Date.now(), who)
         ?.filter((m) => m.kind !== 'conversation.talking' || !this.heardSeen.has(turnKey(p.conversation, s.speaker, s.at))); // R3b: its words are shown

@@ -25,6 +25,23 @@ export function awayModeLine(review) {
   const resting = review.restingReason ? ` Resting: ${reasonWords(review.restingReason)}.` : '';
   return { text: `Away is switched on; run away status to check its job is loaded.${resting}${failed}`, code: review.restingReason ?? null };
 }
+/** #5887: the away tokens line, from `away status`'s `tokens` summary; empty while no away turn has ended in a day. */
+export function tokensLine(t) {
+  if (!t?.turns) return '';
+  const n = (v) => Number(v).toLocaleString('en-US');
+  if (t.perTurn === null) return ` · ${t.turns} away turn${t.turns === 1 ? '' : 's'} in 24 h; the harness reported no tokens`;
+  return ` · Tokens: ${n(t.perTurn)} per turn, ${n(t.perAwayHour)} per away hour (${t.turns} turn${t.turns === 1 ? '' : 's'} in 24 h${t.unreported ? `, ${t.unreported} unreported` : ''})`;
+}
+/** #5889: the owner's away settings, after the away line: the budget, and each setting that is not the default. */
+export function settingsLine(s) {
+  if (!s?.budget) return '';
+  const parts = [`${s.budget.hour} an hour, ${s.budget.day} a day`];
+  if (s.quiet) parts.push(`quiet ${s.quiet.from}-${s.quiet.to}`);
+  if (s.turnLimitMin && s.turnLimitMin !== 20) parts.push(`turns up to ${s.turnLimitMin} min`);
+  for (const [harness, model] of Object.entries(s.models ?? {})) parts.push(`${harness} model ${model}`);
+  if (s.skip?.length) parts.push(`skipping ${s.skip.join(', ')}`);
+  return ` · Settings: ${parts.join(', ')}`;
+}
 const text = (value, limit = 4096) => typeof value === 'string' ? value.slice(0, limit) : null;
 const count = (value) => Number.isSafeInteger(value) && value >= 0 ? value : null;
 const time = (value) => (typeof value === 'number' && Number.isFinite(value)) || (typeof value === 'string' && Number.isFinite(Date.parse(value))) ? value : null;

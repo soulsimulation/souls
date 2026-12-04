@@ -2580,7 +2580,7 @@ mod leave_tests {
     }
 
     #[test]
-    fn first_carrier_leave_cancels_its_landing_track_immediately() {
+    fn first_carrier_leave_preserves_an_unregistered_landing_track() {
         leave_child(LeaveCase::TrackedDeparture);
     }
 
@@ -2597,6 +2597,52 @@ mod leave_tests {
     #[test]
     fn a_member_without_an_active_hold_cannot_replace_the_last_real_holder() {
         leave_child(LeaveCase::ParkedNonHolder);
+    }
+
+    #[test]
+    fn seated_holder_leave_cancels_its_engine_stance_track() {
+        leave_child(LeaveCase::Stance(StanceTrack::Owned));
+    }
+
+    #[test]
+    fn seated_holder_leave_cancels_its_stance_after_same_controller_restore() {
+        leave_child(LeaveCase::Stance(StanceTrack::Restored));
+    }
+
+    #[test]
+    fn seated_holder_leave_preserves_an_unregistered_track() {
+        leave_child(LeaveCase::Stance(StanceTrack::Unregistered));
+    }
+
+    #[test]
+    fn seated_holder_leave_preserves_a_newer_different_track() {
+        leave_child(LeaveCase::Stance(StanceTrack::NewerDifferent));
+    }
+
+    #[test]
+    fn seated_holder_leave_preserves_a_newer_identical_track() {
+        leave_child(LeaveCase::Stance(StanceTrack::NewerIdentical));
+    }
+
+    #[test]
+    fn seated_holder_stance_survives_deferred_leave() {
+        leave_child(LeaveCase::Stance(StanceTrack::Deferred));
+    }
+
+    #[test]
+    fn seated_holder_cancel_refusal_preserves_membership_and_holds() {
+        leave_child(LeaveCase::Stance(StanceTrack::InvalidGround));
+    }
+
+    #[derive(Clone, Copy)]
+    enum StanceTrack {
+        Owned,
+        Restored,
+        Deferred,
+        InvalidGround,
+        Unregistered,
+        NewerDifferent,
+        NewerIdentical,
     }
 
     #[test]
@@ -2627,6 +2673,7 @@ mod leave_tests {
         LowerCompletion,
         StandingContext,
         FinishContacts,
+        Stance(StanceTrack),
         LandingRefused,
         LandingRestart,
         LoweringRestart,
@@ -2667,7 +2714,10 @@ mod leave_tests {
         let finishing = matches!(case, LeaveCase::FinishContacts);
         let completion = matches!(
             case,
-            LeaveCase::LowerCompletion | LeaveCase::FinishContacts | LeaveCase::StandingContext
+            LeaveCase::LowerCompletion
+                | LeaveCase::FinishContacts
+                | LeaveCase::StandingContext
+                | LeaveCase::Stance(_)
         );
         let check_recovery = matches!(case, LeaveCase::Recovery);
         let standing = matches!(
@@ -2678,6 +2728,7 @@ mod leave_tests {
                 | LeaveCase::LowerCompletion
                 | LeaveCase::StandingContext
                 | LeaveCase::FinishContacts
+                | LeaveCase::Stance(_)
         );
         let lower = matches!(case, LeaveCase::LowerCause);
         let direct = matches!(case, LeaveCase::DirectChild);
@@ -3015,7 +3066,7 @@ mod leave_tests {
                 .unwrap();
         }
         e.activities.start(&mut tree, &mut c, join, child).unwrap();
-        if completion && !finishing {
+        if completion && !finishing && !matches!(case, LeaveCase::Stance(_)) {
             // Setup begins a valid two-person crew, then one actual holder leaves before the measured request.
             for activity in [child, parent] {
                 e.activities
@@ -3421,6 +3472,7 @@ mod leave_tests {
                     .unwrap();
                     assert!(c.carried(body));
                 }
+                let before_leave = (c.body(body).unwrap().pose, c.lands_at(body));
                 let leave = Act {
                     id: mint.mint().unwrap(),
                     soul,
@@ -3463,8 +3515,13 @@ mod leave_tests {
                 );
                 if matches!(case, LeaveCase::TrackedDeparture) {
                     assert!(
-                        !c.carried(body),
-                        "explicit leave must cancel only this activity's body track immediately"
+                        c.carried(body),
+                        "leave preserves the unregistered track owned by another movement"
+                    );
+                    assert_eq!(
+                        (c.body(body).unwrap().pose, c.lands_at(body)),
+                        before_leave,
+                        "leave preserves the foreign track destination and exact pose/support"
                     );
                 }
                 assert_eq!(e.activities.holder(partner), Some(child));
@@ -3857,6 +3914,278 @@ mod leave_tests {
             );
         }
         e.activities.stream.clear();
+        if let LeaveCase::Stance(track_case) = case {
+            // No test-installed controller track: a real unseat and put must reach the
+            // checked Seated callback before Engine::tick installs the stance walk.
+            fn checked(e: &mut Engine, tree: &mut Tree, now: Micros, step: crate::assembly::Step) {
+                let (ready, _) = e.assembled();
+                assert_eq!(ready.len(), 1, "one prepared assembly operation");
+                assert_eq!(ready[0].step, step);
+                e.ready_current(&ready[0]).unwrap();
+                let mut effects = ready[0].effects.clone();
+                for (i, effect) in effects.iter_mut().enumerate() {
+                    effect.envelope.sequence = tree.next() + i as u64;
+                }
+                e.asm
+                    .as_ref()
+                    .unwrap()
+                    .structure()
+                    .check(tree, &effects)
+                    .unwrap();
+                let part = Part::of_effects(e.header.hash().to_bytes(), effects).unwrap();
+                tree.commit(&e.header, &part, &e.rules).unwrap();
+                e.part_written(&ready[0], true, now, tree);
+                flush(e, tree);
+            }
+            let mut slots = Slots::new();
+            e.out.clear();
+            let unseat = Act {
+                id: mint.mint().unwrap(),
+                soul,
+                body,
+                verb: Verb::Unseat,
+                target: Some(child),
+                params: BTreeMap::from([(1, load.to_value())]),
+            };
+            e.act(&tree, &mut c, &mut slots, &town, &unseat, 2_000)
+                .unwrap();
+            checked(&mut e, &mut tree, 2_000, crate::assembly::Step::Taken);
+            let lifted = e.carries[&child].hoist.as_ref().unwrap().t1;
+            e.tick(&tree, &mut c, &mut slots, &town, lifted);
+            flush(&mut e, &mut tree);
+            assert!(!e.carries[&child].lifting());
+            let put = Act {
+                id: mint.mint().unwrap(),
+                soul,
+                body,
+                verb: Verb::Put,
+                target: Some(child),
+                params: BTreeMap::from([(1, plan.to_value()), (2, Value::Uint(1))]),
+            };
+            e.act(&tree, &mut c, &mut slots, &town, &put, lifted + 1)
+                .unwrap();
+            flush(&mut e, &mut tree);
+            let seated = e
+                .asm
+                .as_ref()
+                .unwrap()
+                .tracks(lifted + 1)
+                .into_iter()
+                .find(|t| t.activity == child)
+                .unwrap()
+                .until;
+            e.tick(&tree, &mut c, &mut slots, &town, seated);
+            flush(&mut e, &mut tree);
+            checked(&mut e, &mut tree, seated, crate::assembly::Step::Seated);
+            assert!(
+                e.stances.contains(&child),
+                "successful seating queues the real stance route"
+            );
+            assert_eq!(
+                tree.node(tree.handle(load).unwrap()).unwrap().parent(),
+                Some(plan)
+            );
+            assert_eq!(
+                tree.node(tree.handle(child).unwrap()).unwrap().parent(),
+                Some(load)
+            );
+            assert!(
+                !c.carried(body),
+                "no pre-existing body track supplies the positive case"
+            );
+            let mut town = Town::new(
+                tree.frozen(),
+                ground,
+                Doors::new(header.clone(), e.rules.clone(), tree.next()),
+            )
+            .unwrap();
+            e.tick(&tree, &mut c, &mut slots, &town, seated + 1);
+            flush(&mut e, &mut tree);
+            assert_eq!(e.stance_face.get(&body).map(|x| x.0), Some(child));
+            assert!(
+                c.carried(body),
+                "the engine must install a nonempty stance walk"
+            );
+            let (_, destination, _) = e.stance_face[&body];
+            let feet = c.body(body).unwrap().pose.position;
+            assert!(
+                way_is_ground(&c, &town, ground, body, feet, destination),
+                "production stance uses its single-segment branch"
+            );
+            let original = sim::controller::Track {
+                link: None,
+                line: vec![destination],
+                speed: crate::assembly::SET_IN_PACE,
+                to: ground,
+                arrive: None,
+                hold: false,
+            };
+            assert_eq!(c.lands_at(body), Some((ground, destination)));
+            let mut now = seated + 2;
+            let replacement = match track_case {
+                StanceTrack::Owned
+                | StanceTrack::Restored
+                | StanceTrack::Deferred
+                | StanceTrack::InvalidGround => None,
+                StanceTrack::Unregistered => {
+                    // Let the real route finish normally; its facing record is retired
+                    // by the production tick before another caller installs a track.
+                    now += 10_000_000;
+                    assert!(c.step(&town.surfaces, 10_000_000, now).refused.is_empty());
+                    e.tick(&tree, &mut c, &mut slots, &town, now);
+                    flush(&mut e, &mut tree);
+                    assert!(!c.carried(body));
+                    assert!(!e.stance_face.contains_key(&body));
+                    let feet = c.body(body).unwrap().pose.position;
+                    Some(sim::controller::Track {
+                        line: vec![Vec3::new(feet.x + 200_000, feet.y, feet.z)],
+                        ..original.clone()
+                    })
+                }
+                StanceTrack::NewerDifferent => Some(sim::controller::Track {
+                    line: vec![Vec3::new(feet.x + 200_000, feet.y, feet.z)],
+                    ..original.clone()
+                }),
+                StanceTrack::NewerIdentical => Some(original.clone()),
+            };
+            if let Some(track) = &replacement {
+                // This is deliberately a different caller/generation. Equality with
+                // the former stance bytes must not confer activity ownership.
+                c.carry_on(body, track.clone()).unwrap();
+            }
+            if matches!(track_case, StanceTrack::Restored) {
+                for (b, _) in &bodies {
+                    let drivers: Vec<_> = c.claims(*b).unwrap().running().keys().copied().collect();
+                    for driver in drivers {
+                        c.release(*b, driver).unwrap();
+                    }
+                }
+                e.restore(&tree, &mut c, &mut slots).unwrap();
+            }
+            let body_before = c.body(body).unwrap().pose;
+            let load_before = tree.node(tree.handle(load).unwrap()).unwrap().place();
+            let leave = Act {
+                id: mint.mint().unwrap(),
+                soul,
+                body,
+                verb: Verb::Leave,
+                target: Some(child),
+                params: BTreeMap::new(),
+            };
+            if matches!(
+                track_case,
+                StanceTrack::Deferred | StanceTrack::InvalidGround
+            ) {
+                if matches!(track_case, StanceTrack::Deferred) {
+                    e.carry_invalid.insert(child);
+                    e.act(&tree, &mut c, &mut slots, &town, &leave, now)
+                        .unwrap();
+                    e.carry_invalid.remove(&child);
+                    flush(&mut e, &mut tree);
+                } else {
+                    let surface = town.surfaces.remove(&ground).unwrap();
+                    assert_eq!(
+                        e.act(&tree, &mut c, &mut slots, &town, &leave, now)
+                            .unwrap_err()
+                            .name,
+                        "no-surface"
+                    );
+                    town.surfaces.insert(ground, surface);
+                }
+                assert!(c.carried(body));
+                assert_eq!(c.body(body).unwrap().pose, body_before);
+                assert_eq!(e.activities.members(child).unwrap().len(), 2);
+                assert_eq!(holds_on(&tree, child).unwrap().holds.len(), 2);
+                if matches!(track_case, StanceTrack::Deferred) {
+                    return;
+                }
+            }
+            e.act(&tree, &mut c, &mut slots, &town, &leave, now + 1)
+                .unwrap();
+            flush(&mut e, &mut tree);
+            assert!(
+                !e.activities
+                    .members(child)
+                    .unwrap()
+                    .iter()
+                    .any(|m| m.body == body)
+            );
+            assert!(c.claims(body).unwrap().running().is_empty());
+            assert_eq!(
+                c.body(body).unwrap().pose,
+                body_before,
+                "leave preserves exact pose and support"
+            );
+            assert_eq!(
+                tree.node(tree.handle(load).unwrap()).unwrap().place(),
+                load_before
+            );
+            assert_eq!(e.activities.holder(partner), Some(child));
+            let holds = holds_on(&tree, child).unwrap();
+            assert_eq!(holds.phase, sim::activity::carry::grips::HELD);
+            assert_eq!(holds.holds.len(), 1);
+            assert_eq!(holds.holds[0].body, partner);
+            let still_carried = c.carried(body);
+            if let Some(track) = replacement {
+                assert!(
+                    still_carried,
+                    "leave preserves the unrelated or newer track"
+                );
+                assert_eq!(
+                    c.lands_at(body),
+                    Some((ground, *track.line.last().unwrap()))
+                );
+                assert!(
+                    c.step(&town.surfaces, 50_000, now + 50_001)
+                        .refused
+                        .is_empty()
+                );
+                assert_ne!(
+                    c.body(body).unwrap().pose.position,
+                    body_before.position,
+                    "the preserved track continues moving on its next tick"
+                );
+            } else {
+                let driver = c
+                    .claim(
+                        body,
+                        &replica::bodies::SkillShape {
+                            name: n("souls:walk"),
+                            claims: vec![Want::All(Class::Locomotion)],
+                            blocks: Vec::new(),
+                            cancelled_by: Vec::new(),
+                        },
+                    )
+                    .unwrap();
+                c.set(
+                    body,
+                    driver,
+                    InputPart::Velocity(Vec3::new(400_000, 0, 0), Mode::Surface),
+                )
+                .unwrap();
+                assert!(
+                    c.step(&town.surfaces, 50_000, now + 50_001)
+                        .refused
+                        .is_empty()
+                );
+                let next = c.body(body).unwrap().pose;
+                eprintln!(
+                    "owned stance after leave: carried={still_carried}, ordinary walk advanced={}",
+                    next.position.x > body_before.position.x
+                );
+                assert!(
+                    !still_carried,
+                    "permitted leave cancels the exclusively engine-issued stance track"
+                );
+                assert!(
+                    next.position.x > body_before.position.x,
+                    "the departed holder moves under its new ordinary input on the first tick"
+                );
+                assert_eq!(next.frame, body_before.frame);
+                assert_eq!(next.support, body_before.support);
+            }
+            return;
+        }
         if finishing {
             super::raise::contact_tests::finishing_endpoint(
                 &mut e, &mut tree, &c, child, load, body, partner,

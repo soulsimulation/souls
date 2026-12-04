@@ -186,9 +186,11 @@ type R<T> = Result<T, Refusal>;
 
 /// The entries of `samples` (#3799), numbered from `first`: per body, its leave and its arrive at its new parent when
 /// its frame changed (the transfer named from the leave's own number, which a zone gives once), then its sample.
+/// Envelopes use this tick's publication time; each Motion retains its actual, possibly earlier, sample time.
 fn motion_effects(
     header: &replica::effects::Header,
     first: u64,
+    published_at: Micros,
     samples: &[bodies::Sample],
 ) -> Vec<Effect> {
     let h = replica::ids::sha256(
@@ -203,7 +205,7 @@ fn motion_effects(
     let entry = |node: Id, s: &bodies::Sample, body: Body| Effect {
         envelope: Envelope {
             sequence: 0,
-            at: s.handoff.at,
+            at: published_at,
             cause: Cause::World,
             actor: Actor::World,
             audience: s.audience,
@@ -3122,7 +3124,9 @@ impl Clock {
         let due = intent.expiry.min(now.saturating_add(self.deadline));
         self.deadlines.open(body, id, due);
         self.in_flight.insert((key.clone(), sequence), id);
-        if matches!(&taken, Taken::Engine(a) if a.verb == engine::Verb::SetDown) {
+        if matches!(&taken, Taken::Engine(a) if a.verb == engine::Verb::SetDown
+            || self.engine.as_ref().is_some_and(|engine| engine.recovery_lift(a)))
+        {
             let context = SetDownAnswer {
                 id,
                 key: key.clone(),
@@ -3470,6 +3474,8 @@ impl Clock {
                         crate::assembly::waits_at_commit(replica, structure, r.effects.clone());
                     for (k, e) in effects.iter_mut().enumerate() {
                         e.envelope.sequence = replica.version() + k as u64;
+                        // Preparation may predate intervening ticks; the authoritative effect happens at commit.
+                        e.envelope.at = now;
                     }
                     // The log takes the whole part; the walkers' and the planner's maps the part they were prepared from.
                     let mut real = None;
@@ -4871,7 +4877,7 @@ impl Clock {
     /// The bodies' motion on their nodes, at step 3 (#3799): each sample [`Bodies::motion`] gives, world-caused, in the node's
     /// audience, after a change of parent (T1's leave and arrive inside the zone) when its frame changed. One part for
     /// the tick; when the world refuses it, each body's in a part of its own, a refused one named.
-    fn write_motion(&mut self) {
+    fn write_motion(&mut self, now: Micros) {
         let Some(b) = self.bodies.as_mut() else {
             return;
         };
@@ -4879,7 +4885,7 @@ impl Clock {
         if samples.is_empty() {
             return;
         }
-        let all = motion_effects(self.replica.header(), self.replica.version(), &samples);
+        let all = motion_effects(self.replica.header(), self.replica.version(), now, &samples);
         if self.try_own_motion(all).is_ok() {
             return;
         }
@@ -4887,6 +4893,7 @@ impl Clock {
             let one = motion_effects(
                 self.replica.header(),
                 self.replica.version(),
+                now,
                 std::slice::from_ref(&s),
             );
             if let Err(r) = self.try_own_motion(one) {
@@ -6647,7 +6654,7 @@ impl Clock {
         at[3] = mark();
         // 1-3. The bodies' own timers, skills through the host, the controller; then their motion on their nodes.
         self.step_bodies(now);
-        self.write_motion();
+        self.write_motion(now);
         at[4] = mark();
         // 4. Committed acts: the checks back since the last tick, then the moves taken.
         for (mut act, checks) in std::mem::take(&mut self.checked) {
@@ -9500,11 +9507,11 @@ mod tests {
         let own = |samples: &[bodies::Sample]| {
             Part::of_effects(
                 header.hash().to_bytes(),
-                motion_effects(&header, 0, samples),
+                motion_effects(&header, 0, 100_000, samples),
             )
         };
         let read = |samples: &[bodies::Sample]| {
-            let effects = motion_effects(&header, 0, samples);
+            let effects = motion_effects(&header, 0, 100_000, samples);
             let v = Value::Map(BTreeMap::from([
                 (1, Value::Bytes(header.hash().to_bytes())),
                 (
@@ -9527,7 +9534,42 @@ mod tests {
             own(std::slice::from_ref(&good)),
             read(std::slice::from_ref(&good))
         );
-        assert!(own(std::slice::from_ref(&good)).is_ok());
+        let fallback = own(std::slice::from_ref(&good)).unwrap();
+        assert!(
+            fallback
+                .effects
+                .iter()
+                .all(|effect| effect.envelope.at == 100_000)
+        );
+        let Body::Changes(changes) = &fallback.effects[0].body else {
+            panic!("motion changes");
+        };
+        let Change::Motion(handoff) = &changes[0].change else {
+            panic!("the original motion sample");
+        };
+        assert_eq!(*handoff, good.handoff);
+        assert_eq!(handoff.at, 50_000);
+        let mut crossing = good.clone();
+        crossing.to = Some(good.handoff.pose);
+        let transfer = own(&[crossing]).unwrap();
+        assert!(
+            transfer
+                .effects
+                .iter()
+                .all(|effect| effect.envelope.at == 100_000)
+        );
+        assert!(matches!(
+            transfer.effects[0].body,
+            Body::Transfer(TransferRec::Leave { .. })
+        ));
+        assert!(matches!(
+            transfer.effects[1].body,
+            Body::Transfer(TransferRec::Arrive { .. })
+        ));
+        let Body::Changes(changes) = &transfer.effects[2].body else {
+            panic!("sample follows the unchanged leave/arrive order");
+        };
+        assert!(matches!(&changes[0].change, Change::Motion(handoff) if *handoff == good.handoff));
         assert_eq!(
             own(std::slice::from_ref(&bad)).unwrap_err().name,
             "support-not-slot"

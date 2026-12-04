@@ -12,7 +12,9 @@ import { answer } from './serve.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(here, '../../..');
-const today = readFileSync(join(REPO, 'tools/world-launcher/soul/safety.md'), 'utf8');
+// One source: the client's own page (src/help/safety.md), which `help safety` prints and build.mjs serves. The old
+// launcher's copy (tools/world-launcher/soul/safety.md) stays its own: its client has no `feedback` or `report` (#5950).
+const today = readFileSync(join(REPO, 'v2/client/src/help/safety.md'), 'utf8');
 
 test('#3706 A2: help safety prints today\'s safety text, and a world serves the same bytes at /safety.md', () => {
   const dir = mkdtempSync(join(tmpdir(), 'souls-safety-'));

@@ -2726,6 +2726,8 @@ impl Bodies {
         );
         for b in &born {
             self.town.set_class(b.body, build_of(b.soul).size);
+            // #5886: as `births` and `add_body` do; without it a body whose agent never acted after joining never wound down.
+            self.wind.add(b.body, now);
         }
         born
     }

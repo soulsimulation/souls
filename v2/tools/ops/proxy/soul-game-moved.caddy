@@ -67,7 +67,7 @@ https://soul.game {
   import moved-gateway release-probe 7349
   import moved-gateway follow-20261027-scratch 7350
   import moved-gateway bench-hamlet 7348
-  @pairing path /v1/pair/* /v1/agent/account /v1/agent/account/* /v1/account /v1/account/*
+  @pairing path /v1/pair/* /v1/agent/account /v1/agent/account/* /v1/agent/feedback /v1/agent/feedback/* /v1/agent/reports /v1/agent/reports/* /v1/account /v1/account/*
   handle @pairing {
     header X-Souls-System v2
     header X-Robots-Tag "noindex, nofollow"
