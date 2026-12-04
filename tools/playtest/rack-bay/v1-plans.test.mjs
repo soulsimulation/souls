@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {checkPlan} from './check-plan.mjs';
+import {makePlan, PRESETS, V1_PRESETS} from './make-plan.mjs';
+
+const partial = { ...PRESETS.two_bays, stair: false, plywoodBays: [1] };
+
+test('partial plywood retains every support but only bay one sheets', () => {
+  const full = makePlan({...PRESETS.two_bays, stair: false});
+  const plan = makePlan(partial);
+  assert.equal(Object.keys(plan.slots).length, 23);
+  assert.deepEqual(Object.keys(plan.slots).filter(n => n.startsWith('sheet_')), ['sheet_1_1', 'sheet_1_2']);
+  for (const [name, slot] of Object.entries(full.slots)) {
+    if (name.startsWith('sheet_2_')) continue;
+    assert.deepEqual(plan.slots[name], slot, name);
+    for (const joint of slot.joins ?? []) assert.ok(plan.slots[joint.to], `${name}: missing ${joint.to}`);
+  }
+});
+
+test('partial plywood rejects ambiguous and nonexistent bay selections', () => {
+  for (const plywoodBays of [null, '1', 1, [0], [3], [1.5], ['1'], [1, 1]])
+    assert.throws(() => makePlan({...partial, plywoodBays}), /invalid-plywood-bays/);
+  assert.throws(() => makePlan({...partial, plywood: false}), /conflicting-plywood-selection/);
+});
+
+test('empty plywood selection agrees with the existing open-joist plan', () => {
+  const explicit = makePlan({...partial, plywoodBays: []});
+  const open = makePlan({...PRESETS.two_bays, stair: false, plywood: false});
+  assert.deepEqual(explicit, open);
+});
+
+const entry = name => readFileSync(new URL(`../../../content/kinds/construction/${name}.json`, import.meta.url));
+const counts = {single_bay: 13, two_bays: 25, corridor: 31, partial_deck: 23, one_wall: 14};
+
+for (const [name, description] of Object.entries(V1_PRESETS)) test(`V1 ${name}: exact entry, complete native order, support, reach, escape and arrival`, () => {
+  const plan = makePlan(description);
+  assert.deepEqual(plan, JSON.parse(entry(plan.kind.split(':')[1])));
+  assert.equal(Object.keys(plan.slots).length, counts[name]);
+  assert.ok(Object.values(plan.slots).every(slot => !slot.kinds.includes('mars:stair_flight')));
+  const result = checkPlan(plan);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.order.length, counts[name]);
+  assert.equal(new Set(result.order).size, counts[name]);
+  assert.equal(result.heldAtEnd, 0);
+  assert.equal(result.rules.support, 'sim::structure::Structure');
+  assert.equal(result.rules.escape, 'sim::ground::exits::check');
+  for (const step of result.steps) assert.equal(step.incomingPath.length, 2);
+});
+
+test('V1 leaves historical plan revision bytes intact', () => {
+  const hashes = {
+    deck_row_2: '13603fd499bc3470df7fd8b7ff998a72b981341e50d698b7954cc4bd135989d5',
+    deck_single: '9cceac3e9c9e7c8141741105f305374f6138f17b3d4804d20807e4707d54c62b',
+    deck_corridor_3: '0f90922312823fc28bbbbc0dc4cba176b115f261ac3a3aaaa7ace98921b28e53',
+    deck_wall: '8f033f324220ec11f7e20bcba3a304d0bef46968fef39d241081f398e7d98232',
+  };
+  for (const [name, hash] of Object.entries(hashes))
+    assert.equal(createHash('sha256').update(entry(name)).digest('hex'), hash, name);
+});
+
+test('explicit full plywood selection preserves the existing plan and ordering', () => {
+  assert.deepEqual(makePlan({...PRESETS.two_bays, plywoodBays: [2, 1]}), makePlan(PRESETS.two_bays));
+});

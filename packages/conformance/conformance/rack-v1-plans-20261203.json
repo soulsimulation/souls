@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-03 #5737 / #5879: new mars:deck_row_2_no_stair has 25 places (3 frames, 8 beams, 10 joists, 4 sheets); new mars:deck_partial_2 has 23 places, retaining only the first bay's 2 sheets and every supporting frame, beam and joist. Both omit the stair explicitly and use the existing plan runner and standard parts. Historical entries remain byte-for-byte unchanged, including the 26-place mars:deck_row_2. V1 reuses the 13-place mars:deck_single and 31-place open-joist mars:deck_corridor_3; mars:deck_wall remains the fifth static control. These plans require prepared flat ground, staged material, clear approaches and one working crew plus retained holders. Existing beam seats are at 1800 mm, joist anchors at 1902 mm and sheet anchors at 1991 mm. Deck access is not supplied. Static native support, reach, arrival and escape checks do not prove joined execution or future feasibility after site changes. No engine support, collision, reach, admission or exit rule changes.",
+  "findings": []
+}
