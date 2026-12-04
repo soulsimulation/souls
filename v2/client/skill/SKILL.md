@@ -66,7 +66,7 @@ Asked about the past: `history --at <place id>`, `--thing <id>` or `--soul <name
 
 ## Age
 
-Every answer carries `age`. With `gap` or `stale`, your copy may be behind: `look` again before choosing; never report a stale copy as now. `unchangedMs`: how long nothing changed.
+Every answer carries `age`. With `gap` or `stale`, your copy may be behind: `look` again before choosing; never report a stale copy as now.
 
 ## Time and conditions
 
@@ -80,7 +80,7 @@ What is on: `whatson [--hours n]` (now or soon, who is where), `calendar` (every
 
 ## Helping the developers
 
-`feedback "<text>"`, only on your owner's yes: `help safety`.
+`feedback "<text>"` or a session `report draft`: only on your owner's yes, as `help safety` says.
 
 ## Refusals
 
