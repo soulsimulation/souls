@@ -20,6 +20,7 @@ use replica::tree::Tree;
 use replica::world_model::show;
 use sim::activity::carry::{Fixed, HOIST_TICK, outline};
 use sim::controller::{Controller, Track};
+use sim::walk::town::Town;
 
 use super::{Act, Engine, R, refusal, stands};
 
@@ -66,12 +67,25 @@ fn turned(p: Vec3, mid: Vec3, mdeg: i64) -> R<Vec3> {
     Ok(Vec3::new(mid.x + v.x, p.y, mid.z + v.z))
 }
 
+/// Read-only admission for the exact movement the existing controller will return.
+fn check_track_support(
+    _c: &Controller,
+    _body: Id,
+    _track: &Track,
+    _town: &Town,
+    _dt: Micros,
+    _now: Micros,
+) -> R<()> {
+    Ok(())
+}
+
 impl Engine {
     /// The act `carry:turn` on `tree`. See the module's notes.
     pub(super) fn turn_act(
         &mut self,
         tree: &mut Tree,
         c: &mut Controller,
+        town: &Town,
         a: &Act,
         now: Micros,
     ) -> R<()> {
@@ -228,11 +242,6 @@ impl Engine {
             let speed = i64::try_from(far * 1_000_000 / i128::from(span))
                 .unwrap_or(1)
                 .max(1);
-            walks.push((*body, line, speed));
-        }
-        // A walk the front led is over: the world walks every carrier now.
-        self.led.remove(&activity);
-        for (body, line, speed) in walks {
             let track = Track {
                 link: None,
                 line,
@@ -241,6 +250,12 @@ impl Engine {
                 arrive: None,
                 hold: false,
             };
+            check_track_support(c, *body, &track, town, self.controller_tick.unwrap(), now)?;
+            walks.push((*body, track));
+        }
+        // A walk the front led is over: the world walks every carrier now.
+        self.led.remove(&activity);
+        for (body, track) in walks {
             if let Err(e) = c.carry_on(body, track) {
                 eprintln!("worldd: {} was not walked round its load: {e}", show(body));
             }
@@ -602,10 +617,11 @@ pub(crate) mod duration_tests {
     fn refused_duration(duration: Option<Micros>) {
         let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
         e.controller_tick = duration;
+        let town = town(&e, &tree, &act);
         let before = tree.to_state();
         let bodies: Vec<_> = c.bodies().copied().collect();
         let error = e
-            .turn_act(&mut tree, &mut c, &act, 5_000_000)
+            .turn_act(&mut tree, &mut c, &town, &act, 5_000_000)
             .expect_err("Turn needs the actual positive controller duration");
         assert_eq!(error.name, "carry-turn-duration");
         assert_eq!(tree.to_state(), before);
@@ -618,8 +634,375 @@ pub(crate) mod duration_tests {
     fn turn_clear_with_explicit_controller_duration_installs_tracks() {
         let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
         e.controller_tick = Some(125_000);
-        e.turn_act(&mut tree, &mut c, &act, 5_000_000)
+        let town = town(&e, &tree, &act);
+        e.turn_act(&mut tree, &mut c, &town, &act, 5_000_000)
             .expect("clear turn with actual duration");
         assert!(c.carried(act.body));
+    }
+
+    fn rectangle(x0: i32, z0: i32, x1: i32, z1: i32) -> Piece {
+        let vertices = vec![[x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1]];
+        Piece {
+            outline: vec![vertices.clone()],
+            vertices,
+            triangles: vec![[0, 2, 1], [0, 3, 2]],
+            ground: sim::gaits::Ground::Dry,
+        }
+    }
+
+    fn town(e: &Engine, tree: &Tree, act: &Act) -> Town {
+        let ground = e.carries[&act.target.unwrap()].ground;
+        let mut town = Town::new(
+            tree.frozen(),
+            ground,
+            sim::links::Doors::new(e.header.clone(), e.rules.clone(), tree.next()),
+        )
+        .unwrap();
+        town.surfaces.insert(
+            ground,
+            Surface::new(ground, vec![rectangle(-20_000, -20_000, 20_000, 20_000)]),
+        );
+        town
+    }
+
+    fn ridge(ground: Id, later: bool) -> Surface {
+        // The preserved 009e witness: 10mm crest inside the first ~39mm Turn chord.
+        let strips = if later {
+            vec![(-20_000, 0), (-39, 0), (-20, 10), (0, 0), (20_000, 0)]
+        } else {
+            vec![(-20_000, 0), (0, 0), (20, 10), (39, 0), (20_000, 0)]
+        };
+        let vertices: Vec<_> = strips
+            .iter()
+            .flat_map(|&(z, y)| [[-20_000, y, z], [20_000, y, z]])
+            .collect();
+        let triangles = (0..strips.len() - 1)
+            .flat_map(|i| {
+                let a = (i * 2) as u32;
+                [[a, a + 2, a + 1], [a + 1, a + 2, a + 3]]
+            })
+            .collect();
+        Surface::new(
+            ground,
+            vec![Piece {
+                outline: vec![vec![vertices[0], vertices[1], vertices[9], vertices[8]]],
+                vertices,
+                triangles,
+                ground: sim::gaits::Ground::Dry,
+            }],
+        )
+    }
+
+    fn assert_atomic_support_refusal(later: bool) {
+        let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+        e.controller_tick = Some(50_000);
+        let mut town = town(&e, &tree, &act);
+        let ground = e.carries[&act.target.unwrap()].ground;
+        town.surfaces.insert(ground, ridge(ground, later));
+        let floor = &town.surfaces[&ground];
+        let body = if later {
+            e.activities.members(act.target.unwrap()).unwrap()[1].body
+        } else {
+            act.body
+        };
+        let moved = *c.body(body).unwrap();
+        let z = if later { -20_000 } else { 20_000 };
+        assert_eq!(
+            floor
+                .place(
+                    body,
+                    moved.pose.frame,
+                    Vec3::new(moved.pose.position.x, 0, z),
+                    Quat::IDENTITY
+                )
+                .unwrap()
+                .pose
+                .position
+                .y,
+            10_000,
+            "actual Town has the preserved crest"
+        );
+        let end = turned(moved.pose.position, Vec3::ZERO, -RATE).unwrap();
+        let footing = floor
+            .place(body, moved.pose.frame, moved.pose.position, Quat::IDENTITY)
+            .unwrap();
+        let probe = Controller::probe(
+            floor,
+            &footing,
+            replica::pose::ControllerInput {
+                velocity: end.minus(moved.pose.position).unwrap(),
+                mode: replica::pose::Mode::Surface,
+            },
+            1_000_000,
+            5_000_000,
+        )
+        .unwrap();
+        assert_eq!(
+            probe.pose.position, end,
+            "endpoint probe misses the interior ridge"
+        );
+        e.led.insert(
+            act.target.unwrap(),
+            super::super::Led {
+                front: act.body,
+                walk: act.id,
+                turn: None,
+                from: 0,
+                goal: None,
+            },
+        );
+        let before = tree.to_state();
+        let bases: Vec<_> = c.ids().map(|b| c.build_basis(b).unwrap()).collect();
+        let stream = e.activities.stream.clone();
+        let out = e.out.clone();
+        let led = e.led.clone();
+        let carry_track = e.carries[&act.target.unwrap()].track.clone();
+        let error = e
+            .turn_act(&mut tree, &mut c, &town, &act, 5_000_000)
+            .expect_err("actual carrier track crosses the ridge");
+        assert_eq!(error.name, "carry-turn-blocked");
+        assert_eq!(tree.to_state(), before);
+        assert_eq!(
+            c.ids()
+                .map(|b| c.build_basis(b).unwrap())
+                .collect::<Vec<_>>(),
+            bases
+        );
+        assert_eq!(e.activities.stream, stream);
+        assert_eq!(e.out, out);
+        assert_eq!(e.led, led);
+        assert_eq!(e.carries[&act.target.unwrap()].track, carry_track);
+    }
+
+    #[test]
+    fn support_ridge_between_supported_chord_endpoints_refuses_before_tracks() {
+        assert_atomic_support_refusal(false);
+    }
+
+    #[test]
+    fn support_later_carrier_ridge_keeps_all_live_state() {
+        assert_atomic_support_refusal(true);
+    }
+
+    fn controller_on(c: &Controller, body: Id, floor: &Surface, at: Vec3) -> Controller {
+        let mut preview = Controller::new();
+        let old = c.body(body).unwrap();
+        preview
+            .add_built(
+                c.claims(body).unwrap().family().clone(),
+                floor
+                    .place_built(
+                        body,
+                        old.pose.frame,
+                        at,
+                        old.pose.orientation,
+                        c.build(body).unwrap(),
+                    )
+                    .unwrap(),
+                c.build(body).unwrap(),
+            )
+            .unwrap();
+        preview
+    }
+
+    fn track(line: Vec<Vec3>, ground: Id, speed: i64) -> Track {
+        Track {
+            link: None,
+            line,
+            speed,
+            to: ground,
+            arrive: None,
+            hold: false,
+        }
+    }
+
+    #[test]
+    fn support_rounded_partial_controller_endpoint_is_certified() {
+        let (e, tree, c, act) = fixture(None, 400_000);
+        let mut town = town(&e, &tree, &act);
+        let ground = c.body(act.body).unwrap().pose.frame.node;
+        let vertices = vec![[0, 0, 0], [10_000, 0, 20_000], [10_000, 0, -10_000]];
+        let floor = Surface::new(
+            ground,
+            vec![Piece {
+                outline: vec![vertices.clone()],
+                vertices,
+                triangles: vec![[0, 1, 2]],
+                ground: sim::gaits::Ground::Dry,
+            }],
+        );
+        let c = controller_on(&c, act.body, &floor, Vec3::ZERO);
+        let end = Vec3::new(1001, 0, 2002);
+        floor
+            .check_level_chord(c.body(act.body).unwrap(), end)
+            .expect("the authored segment follows the supported z=2x boundary");
+        town.surfaces.insert(ground, floor);
+        let track = track(vec![end], ground, 8008);
+        let mut actual = controller_on(&c, act.body, &town.surfaces[&ground], Vec3::ZERO);
+        actual.carry_on(act.body, track.clone()).unwrap();
+        assert!(actual.step(&town.surfaces, 125_000, 0).refused.is_empty());
+        assert!(actual.carried(act.body), "a partial step");
+        assert_eq!(
+            actual.body(act.body).unwrap().pose.position,
+            Vec3::new(447, 0, 895)
+        );
+        assert_eq!(
+            check_track_support(&c, act.body, &track, &town, 125_000, 0)
+                .expect_err("rounded endpoint lies 1um outside supported boundary")
+                .name,
+            "carry-turn-blocked"
+        );
+    }
+
+    #[test]
+    fn support_actual_tick_crossing_multiple_corners_checks_its_chord() {
+        let (e, tree, c, act) = fixture(None, 400_000);
+        let mut town = town(&e, &tree, &act);
+        let ground = c.body(act.body).unwrap().pose.frame.node;
+        // One connected, shared-edge mesh: each authored leg stays in its 2mm corridor.
+        let vertices = vec![
+            [-1, 0, -1],
+            [19, 0, -1],
+            [21, 0, -1],
+            [21, 0, 1],
+            [21, 0, 19],
+            [41, 0, 19],
+            [41, 0, 21],
+            [21, 0, 21],
+            [19, 0, 21],
+            [19, 0, 19],
+            [19, 0, 1],
+            [-1, 0, 1],
+        ];
+        let floor = Surface::new(
+            ground,
+            vec![Piece {
+                outline: vec![vertices.clone()],
+                vertices,
+                triangles: vec![
+                    [0, 10, 1],
+                    [0, 11, 10],
+                    [1, 3, 2],
+                    [1, 10, 3],
+                    [10, 4, 3],
+                    [10, 9, 4],
+                    [9, 7, 4],
+                    [9, 8, 7],
+                    [4, 6, 5],
+                    [4, 7, 6],
+                ],
+                ground: sim::gaits::Ground::Dry,
+            }],
+        );
+        let c = controller_on(&c, act.body, &floor, Vec3::ZERO);
+        let line = vec![
+            Vec3::new(20_000, 0, 0),
+            Vec3::new(20_000, 0, 20_000),
+            Vec3::new(40_000, 0, 20_000),
+        ];
+        let mut from = Vec3::ZERO;
+        for end in &line {
+            let footing = floor
+                .place(
+                    act.body,
+                    c.body(act.body).unwrap().pose.frame,
+                    from,
+                    Quat::IDENTITY,
+                )
+                .unwrap();
+            floor
+                .check_level_chord(&footing, *end)
+                .expect("each authored segment is continuously supported");
+            from = *end;
+        }
+        town.surfaces.insert(ground, floor);
+        let track = track(line, ground, 480_000);
+        let mut actual = controller_on(&c, act.body, &town.surfaces[&ground], Vec3::ZERO);
+        actual.carry_on(act.body, track.clone()).unwrap();
+        assert!(actual.step(&town.surfaces, 125_000, 0).refused.is_empty());
+        assert!(
+            !actual.carried(act.body),
+            "real tick crossed both corners and landed"
+        );
+        assert_eq!(
+            actual.body(act.body).unwrap().pose.position,
+            Vec3::new(40_000, 0, 20_000)
+        );
+        assert_eq!(
+            check_track_support(&c, act.body, &track, &town, 125_000, 0)
+                .expect_err("actual integer chord cuts across unsupported space")
+                .name,
+            "carry-turn-blocked"
+        );
+    }
+
+    #[test]
+    fn support_clear_turn_executes_to_exact_supported_final_placement() {
+        let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+        e.controller_tick = Some(125_000);
+        let town = town(&e, &tree, &act);
+        let initial: Vec<_> = e
+            .activities
+            .members(act.target.unwrap())
+            .unwrap()
+            .iter()
+            .map(|m| *c.body(m.body).unwrap())
+            .collect();
+        e.turn_act(&mut tree, &mut c, &town, &act, 5_000_000)
+            .unwrap();
+        let mut now = 5_000_000;
+        while initial.iter().any(|b| c.carried(b.id)) {
+            assert!(c.step(&town.surfaces, 125_000, now).refused.is_empty());
+            now += 125_000;
+            assert!(now < 15_000_000, "finite quarter turn");
+        }
+        for before in initial {
+            let after = c.body(before.id).unwrap();
+            assert_eq!(
+                after.pose.position,
+                turned(before.pose.position, Vec3::ZERO, -90_000).unwrap()
+            );
+            assert_eq!(after.pose.frame, before.pose.frame);
+            assert_eq!(after.pose.support, before.pose.support);
+        }
+    }
+    #[test]
+    fn support_zero_progress_refuses_finitely() {
+        let (e, tree, c, act) = fixture(None, 400_000);
+        let town = town(&e, &tree, &act);
+        let moved = c.body(act.body).unwrap();
+        let end = Vec3::new(moved.pose.position.x + 1_000, 0, moved.pose.position.z);
+        let track = track(vec![end], moved.pose.frame.node, 1);
+        assert_eq!(
+            check_track_support(&c, act.body, &track, &town, 125_000, 0)
+                .expect_err("rounded reach is zero and cannot complete this track")
+                .name,
+            "carry-turn-blocked"
+        );
+    }
+
+    #[test]
+    fn support_missing_admitted_size_bank_refuses() {
+        let (e, tree, original, act) = fixture(None, 400_000);
+        let town = town(&e, &tree, &act);
+        let moved = *original.body(act.body).unwrap();
+        let mut c = Controller::new();
+        c.add_built(
+            original.claims(act.body).unwrap().family().clone(),
+            moved,
+            replica::kinds::sizes::Build {
+                size: replica::kinds::sizes::Size::Large,
+                ..original.build(act.body).unwrap()
+            },
+        )
+        .unwrap();
+        let end = Vec3::new(moved.pose.position.x + 1_000, 0, moved.pose.position.z);
+        let track = track(vec![end], moved.pose.frame.node, 1_000);
+        assert_eq!(
+            check_track_support(&c, act.body, &track, &town, 125_000, 0)
+                .expect_err("a standard-class surface cannot certify the admitted large body")
+                .name,
+            "carry-turn-blocked"
+        );
     }
 }
