@@ -10,7 +10,15 @@
 //                                             (casual, punk, woman) or a core/humanoid@2 params JSON file; prints
 //                                             the receipt
 //   souls.mjs listen [--follow]               the owner's messages: those open now, else the next to arrive; with
-//                                             --follow, one line for each as it arrives, until stopped
+//                                             --follow, one line for each as it arrives, until stopped; a failure is
+//                                             a line, once per code, and a fatal one ends it (#5921)
+//   souls.mjs stream [--kinds k,..|--all] [--no-hold] [--heartbeat 25m] [--next] [--no-replay]   the one event
+//                                             stream a harness watches (#5921): open messages and unhandled wakes
+//                                             first (replay), then each new event, one JSON line each; holds the
+//                                             owner's presence while it runs; --next exits after its first lines
+//   souls.mjs stream stop                     ends this Soul's streams and keeps the owner's answer as no
+//   souls.mjs listening [yes|no]              the owner's answer to live listening, kept in the Soul's folder (D2);
+//                                             `help listening`: the offer, the stop and each harness's way
 //   souls.mjs find <words...> [--limit n] [--kinds]   one search over the copy (--kinds: kind records too)
 //   souls.mjs pair <world url> --name "<Name>"   asks the world's directory for a Soul: prints a link and a code for
 //                                             the owner, keeps the request and returns (N13); nothing is left running
@@ -181,6 +189,8 @@ import { activityHelp } from '../help/activity.mjs';
 import { awayCommand } from '../away/away.mjs';
 import { taggedRequest } from '../away/runner.mjs';
 import { holdPresence } from '../away/presence.mjs';
+import { STREAM_FATAL, kindsOf, listeningOf, setListening } from '../daemon/stream-lines.mjs';
+import { durationMs, stream } from './stream.mjs';
 // One transport boundary stamps nested wrappers as well as direct CLI commands.
 const call = (home, soul, req, opts) => daemonCall(home, soul, taggedRequest(req), opts);
 const request = (socket, req, ms) => daemonRequest(socket, taggedRequest(req), ms);
@@ -227,6 +237,7 @@ export const OPS = [
   'stats',
   'status',
   'stop',
+  'stream',
   'wait',
   'wake',
   'wear',
@@ -243,6 +254,7 @@ export const LOCAL = [
   'consolidate',
   'digest',
   'help',
+  'listening',
   'memory',
   'remember',
   'schedule',
@@ -393,7 +405,7 @@ export function requestOf(argv, env = process.env) {
     return { local: op, soul: opts.soul, sub, args: more, until: opts.until, missed: opts.missed };
   }
   if (op === 'help') return { local: op, soul: opts.soul, topic: rest.length ? rest.join(' ') : undefined };
-  if (op === 'memory' || op === 'remember') return { local: op, soul: opts.soul, args: rest };
+  if (op === 'memory' || op === 'remember' || op === 'listening') return { local: op, soul: opts.soul, args: rest };
   if (LOCAL.includes(op)) return { local: op, soul: opts.soul, since: opts.since ?? null, refs: rest.includes('--refs'), force: rest.includes('--force') };
   if (!OPS.includes(op)) return { refused: 'unknown-command', detail: `one of ${OPS.join(', ')}` };
   const req = { op: RENAMED[op] ?? op };
@@ -557,6 +569,7 @@ export function requestOf(argv, env = process.env) {
   }
   if (op === 'wait' && rest[0] !== undefined) req.seconds = Number(rest[0]);
   if (op === 'listen' && rest.includes('--follow')) req.follow = true;
+  if (op === 'stream') return streamRequest(rest, opts.soul);
   if (op === 'history') {
     for (const [k, v] of [['at', opts.at], ['thing', opts.thing], ['soul', opts.of], ['since', opts.since], ['until', opts.until]]) if (v !== undefined) req[k] = v;
   }
@@ -751,6 +764,22 @@ export async function riseFirst(ask, req, answer, { ms = ACT_WAIT_MS, end = actE
   return again && typeof again === 'object' ? { ...again, rose: { from: hint.from ?? null, sequence: rose.sequence } } : again;
 }
 
+const STREAM_USAGE = 'stream [--kinds k,... | --all] [--no-hold] [--heartbeat <25m>] [--next] [--no-replay] | stream stop';
+/** #5921: `stream`'s words as its request: `stream stop`, else the stream's own options (`cli/stream.mjs`). */
+export function streamRequest(rest, soul) {
+  if (rest[0] === 'stop') return rest.length === 1 ? { req: { op: 'stream-stop' }, soul } : { refused: 'stream-usage', detail: STREAM_USAGE };
+  const words = [...rest], take = (flag) => { const k = words.indexOf(flag); if (k < 0) return undefined; const v = words[k + 1]; words.splice(k, 2); return v ?? ''; };
+  const flag = (f) => { const k = words.indexOf(f); if (k < 0) return false; words.splice(k, 1); return true; };
+  const kindsWords = take('--kinds'), beat = take('--heartbeat'), all = flag('--all'), noHold = flag('--no-hold'), hold = flag('--hold');
+  const next = flag('--next'), noReplay = flag('--no-replay');
+  if (words.length || (all && kindsWords !== undefined) || (hold && noHold)) return { refused: 'stream-usage', detail: STREAM_USAGE };
+  const k = kindsOf(kindsWords, all);
+  if (k.refused) return k;
+  const heartbeatMs = beat === undefined ? null : durationMs(beat);
+  if (beat !== undefined && heartbeatMs === null) return { refused: 'stream-heartbeat', detail: '--heartbeat <duration>: 10s to 24h, as 90s, 25m or 1h' };
+  return { req: { op: 'stream', stream: { kinds: k.kinds, hold: !noHold, next, replay: !noReplay, heartbeatMs } }, soul };
+}
+
 /** What an agent does with an owner's message (the skill's "serve each open message in one call"). */
 const SERVE = (id) => `act <act> --for ${id}, or ack ${id} "<reply>" --close done|failed`;
 
@@ -760,17 +789,22 @@ const SERVE = (id) => `act <act> --for ${id}, or ack ${id} "<reply>" --close don
  * ask, and its open messages are read again from the start, so none is missed.
  */
 export async function listen(ask, print, { follow = false, seconds = 60, pause = (ms) => new Promise((ok) => setTimeout(ok, ms)) } = {}) {
-  const printed = new Set();
+  const printed = new Set(), failed = new Set();
   let since, daemon;
   for (;;) {
     let got;
     try { got = await ask({ op: 'listen', seconds, ...(since !== undefined ? { since } : {}) }, seconds * 1000 + DAEMON_PATIENCE_MS); } catch (e) { got = { ok: false, code: e.code ?? 'failed', detail: String(e.message ?? e).slice(0, 200) }; }
     if (got?.ok !== true) {
       if (!follow) return print(got);
+      // #5921: a failure is a line, once per code, and a fatal one ends it: a dead Soul never looks like a quiet one.
+      const code = String(got?.code ?? 'failed'), fatal = STREAM_FATAL.has(code);
+      if (!failed.has(code)) { failed.add(code); print({ ok: false, kind: 'error', code, detail: got?.detail ?? null, fatal }); }
+      if (fatal) return;
       [since, daemon] = [undefined, undefined];
       await pause(1000);
       continue;
     }
+    failed.clear();
     // Another daemon than the last (it was restarted): its cursor means nothing here, so read its open messages.
     const same = daemon === undefined || got.daemon === daemon;
     [since, daemon] = [same ? got.cursor : undefined, got.daemon];
@@ -789,7 +823,8 @@ export async function listen(ask, print, { follow = false, seconds = 60, pause =
 async function local({ local: op, soul: named, since, refs, force, ...asked }, home) {
   if (op === 'schedule') return schedule(home, named, asked);
   if (op === 'help') return help(home, named, asked.topic);
-  const kept = existsSync(join(home, 'souls')) ? readdirSync(join(home, 'souls')).filter((s) => existsSync(join(soulDirOf(home, s), 'memory'))) : [];
+  if (op === 'listening') return listening(home, named, asked.args);
+  const kept =existsSync(join(home, 'souls')) ? readdirSync(join(home, 'souls')).filter((s) => existsSync(join(soulDirOf(home, s), 'memory'))) : [];
   // A newly paired Soul has no memory folder yet, and may still remember.
   const souls = op === 'remember' ? [...new Set([...kept, ...soulsWithTokens(home)])] : kept;
   const soul = chooseSoul(home, named, souls);
@@ -797,6 +832,18 @@ async function local({ local: op, soul: named, since, refs, force, ...asked }, h
   if (op === 'remember') return { ok: true, soul, ...rememberIn(home, soul, asked.args) };
   if (op === 'digest') return { ok: true, soul, ...digestOf(soulDirOf(home, soul), { since, refs }) };
   return { ok: true, soul, ...(await consolidateIn(home, soulDirOf(home, soul), { force })) };
+}
+
+/**
+ * #5921 (D2): the owner's answer to live listening, kept in the Soul's folder: `listening` says it (null: not asked
+ * yet, so offer it once), `listening yes|no` records what the owner said. Only the owner's own words set it.
+ */
+function listening(home, named, args) {
+  const soul = chooseSoul(home, named, soulsWithTokens(home)), dir = soulDirOf(home, soul);
+  if (args.length === 0) return { ok: true, soul, answer: listeningOf(dir)?.answer ?? null, at: listeningOf(dir)?.at ?? null, offer: help(home, named, 'listening').offer };
+  if (args.length !== 1 || !['yes', 'no'].includes(args[0])) throw Object.assign(new Error('listening | listening yes | listening no: what your owner answered'), { code: 'listening-usage' });
+  const kept = setListening(dir, args[0]);
+  return { ok: true, soul, ...kept, next: kept.answer === 'yes' ? 'start `stream` as your harness watches it (help listening)' : 'run `stream stop` if a stream runs; then `pending` at the start of each turn' };
 }
 
 /** #3708: when an HTTPS site's news is due, one detached `news --fetch` checks it, at most every 5 minutes (as today). */
@@ -838,13 +885,40 @@ export async function runViews(args, shootOne) {
 }
 
 /** `help <topic>`'s topics. */
-export const HELP_TOPICS = ['schedule-wake', 'safety', 'away', 'account', 'carry', 'build', 'pictures'];
+export const HELP_TOPICS = ['listening', 'schedule-wake', 'safety', 'away', 'account', 'carry', 'build', 'pictures'];
+/**
+ * #5921: `help listening`: how an agent stays responsive. The harness rows say only what each harness's own public
+ * docs say (the design note's research, 4 Dec 2026); anything not documented there is said as unknown.
+ */
+export const LISTENING_HELP = {
+  offer: 'May I keep a live listener running in this chat, so I answer messages from your Soul\'s page and its wake-ups within seconds? It runs only while this chat is open, writes nothing outside the Soul\'s folder, and you can stop it any time by saying \'stop listening\'.',
+  ask: 'Once: when pairing is approved, or a chat first opens with this Soul and `listening` answers null. "No" is an equal choice; buttons where your harness has them. Record the answer: `listening yes` or `listening no`. A new chat does not ask again.',
+  yes: 'Start `stream` as your harness watches it (below). It holds your owner\'s presence, prints open messages and unhandled wakes first (`replay`), then each new one. Serve each id once. When the watcher expires, say so and start it again at once: the replay loses nothing. Never pipe it into `grep -m1` or `head`.',
+  no: '`pending` at the start of each turn; tell your owner once that page messages wait until they write here.',
+  stop: '"Stop listening": `stream stop` (it keeps the answer no), say it stopped, and never start it again until your owner asks (`listening yes`).',
+  harnesses: {
+    'Claude Code': 'Monitor on `node eden.mjs stream`, with its longest timeout (30 min; 10 min under -p); restart it on expiry.',
+    'OpenCode': 'documented: a background call notifies the session when it finishes. `stream --next`, started again after each event.',
+    'Copilot CLI': 'per its changelog only: the agent resumes when a background shell finishes. `stream --next`, started again after each event.',
+    'Cline': 'only a third-party docs mirror says it is told of new terminal output as it appears (unverified): until tested, `pending` at the start of each turn.',
+    'Codex CLI, Gemini CLI, Cursor, Aider, Goose': 'no documented per-line or on-exit wake (unknown, not tested): `pending` at the start of each turn.',
+    other: 'a watcher that wakes you on each line: `stream`; one that wakes you when a task ends: `stream --next`; neither: `pending` each turn.',
+  },
+  kinds: '`stream` prints mail, wake, invite, called, act-end, daemon, update and error lines; `--kinds mail,wake` prints fewer, `--all` adds heard, member and calendar. `--heartbeat 25m` prints a heartbeat line for watchers with idle timeouts.',
+  modes: {
+    live: 'this chat: answers in seconds, knows the whole conversation, can be corrected mid-act; runs only while the chat is open; installs nothing.',
+    away: 'a scheduled job: works when no chat is open, a fresh agent run within about a minute of something due, only on intentions your owner set; at most 4 runs an hour and 24 a day; installs one OS job.',
+    switch: 'presence: while `stream` holds it, no away turn runs. `status` (`listener`) and `away status` say which is on. Ask about away only after this, as its own question.',
+  },
+  none: 'No chat open: away mode (`away on`), or `help schedule-wake`.',
+};
 /** First day (26 Nov): `help` with no topic lists the commands, as a newcomer expects; it had answered an error. */
 export function help(home, named, topic) {
   if (topic === undefined) return { ok: true, commands: [...new Set([...OPS, ...LOCAL, ...HOME_COMMANDS, 'shoot', 'view', 'views', 'map', 'upgrade'])].sort(), topics: HELP_TOPICS.map((t) => `help ${t}`),
     ways: 'object <part> lists its places (a deck, a flight\'s top) and ways up; object <frame> climb to <place id> climbs its ladder there, and act <place id> walks to any place',
     note: 'Each command is taught in the souls skill (.souls/bin/skill.md).' };
   if (topic === 'account') return { ok: true, commands: ['login <world URL> [--as alias]', 'login --wait [--as alias]', 'accounts [--use alias]', 'list --account [--as alias]', 'adopt <id or name> [world URL] [--as alias] [--move]', 'pair <world URL> [--as alias]', 'logout [--as alias]', 'profile [name "Name" | description "Text" | photo <file.png|auto>] [--soul <id>]', 'retire <name|id> [--as alias] | retire wait', 'revoke <name|id> [--as alias]'], memory: 'Adoption moves credentials only. Use export/import to move memory; logout leaves Soul tokens and memory unchanged.' };
+  if (topic === 'listening') return { ok: true, topic, ...LISTENING_HELP };
   if (topic === 'away') return { ok: true, topic, text: awayText() };
   if (topic === 'carry') return { ok: true, commands: CARRY_HELP, note: CARRY_NOTE };
   // #5934: which camera each picture is, and the browser it needs.
@@ -1073,6 +1147,26 @@ if (isMain(import.meta.url)) {
         process.removeListener('SIGTERM', stop); process.removeListener('SIGINT', stop); out(result); process.exit(result.ok === false ? 1 : 0);
       }
       if (req.op === 'listen') { await listen(ask, out, { follow: req.follow === true }); process.exit(0); }
+      if (req.op === 'stream-stop') {
+        // #5921: the owner said stop: every stream of this Soul ends, and the answer is kept as no (D2).
+        const r = await ask(req, DAEMON_PATIENCE_MS);
+        const kept = setListening(soulDirOf(home, soul), 'no');
+        out({ ...r, soul, answer: kept.answer, say: 'Stopped listening. Messages from your page now wait until you write here; say "start listening" to have it back.' });
+        process.exit(r?.ok === false ? 1 : 0);
+      }
+      if (req.op === 'stream') {
+        // D2: an owner who said no or stop is not listened to again until they ask (`listening yes`).
+        if (listeningOf(soulDirOf(home, soul))?.answer === 'no') {
+          out({ ok: false, code: 'listening-off', soul, detail: 'your owner said no to live listening (or stop): `listening yes` once they ask for it, then stream' });
+          process.exit(1);
+        }
+        const controller = new AbortController(), stop = () => controller.abort();
+        for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(s, stop);
+        process.stdout.on('error', stop); // EPIPE: whoever read the stream has gone
+        const code = await stream(ask, (l) => process.stdout.write(JSON.stringify(l) + '\n'), { ...req.stream, soul, signal: controller.signal, patienceMs: DAEMON_PATIENCE_MS,
+          update: req.stream.kinds.includes('update') ? clientUpdate({ home }).catch(() => null) : null });
+        process.exit(code);
+      }
       // #5375: `join` and `carry open` are several steps, each waited for to its end, in one call.
       // #5670: a step of these waits to its end whatever arrives (a crew is never left half-formed); the message waits
       // in `pending` and `listen` until the command answers. A single act or look returns when one arrives.
