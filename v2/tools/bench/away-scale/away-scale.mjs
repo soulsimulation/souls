@@ -219,12 +219,12 @@ async function runArm(arm, o, lib) {
 
 /** The table: each arm's measures beside what EXPECTED said. */
 export function table(results) {
-  const rows = ['| Souls | load | rep | daemon RSS MB mean (exp) | daemons RSS MB sum (exp) | daemons CPU % of a core, sum (exp) | dispatcher MB | world MB (worldd/gatewayd/directoryd) | start to spawn ms p50/max (exp) | message to turn s p50/p95 | turns | prompt B max (exp) | briefs B max | refusals |',
-    '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|'];
+  const rows = ['| Souls | load | rep | daemon RSS MB mean (exp) | daemon own MB mean, PSS/private | daemons RSS MB sum (exp) | daemons PSS MB sum | daemons CPU % of a core, sum (exp) | dispatcher MB | world MB (worldd/gatewayd/directoryd) | start to spawn ms p50/max (exp) | message to turn s p50/p95 | turns | prompt B max (exp) | briefs B max | refusals |',
+    '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|'];
   for (const r of results) {
-    if (r.error) { rows.push(`| ${r.n} | ${r.shape} | ${r.repeat} | failed: ${r.error} |||||||||||`); continue; }
+    if (r.error) { rows.push(`| ${r.n} | ${r.shape} | ${r.repeat} | failed: ${r.error} |||||||||||||`); continue; }
     const d = r.daemons, t = r.turns;
-    rows.push(`| ${r.n} | ${r.shape === 'uniform' ? 'even' : `uneven (${r.shape})`} | ${r.repeat} | ${d.rssMbMean} (${EXPECTED.daemonRssMb}) | ${d.rssMbSum} (${EXPECTED.daemonRssMb * r.n}) | ${d.cpuPctSum} (${EXPECTED.daemonCpuPct * r.n}) | ${r.dispatcher.rssMbMax} (${EXPECTED.dispatcherRssMb}) | ${r.world.worldd}/${r.world.gatewayd}/${r.world.directoryd} | ${r.dispatcher.spawnMsP50}/${r.dispatcher.spawnMsMax} (${EXPECTED.spawnMs(r.n)}) | ${r.messages.toTurnSP50}/${r.messages.toTurnSP95} (${r.messages.served} of ${r.messages.sent}) | ${t.n} | ${t.promptBytesMax} (${EXPECTED.promptBytes(t.soulsMax, t.wakesMax)}) | ${t.briefBytesMax} | ${t.refusals} |`);
+    rows.push(`| ${r.n} | ${r.shape === 'uniform' ? 'even' : `uneven (${r.shape})`} | ${r.repeat} | ${d.rssMbMean} (${EXPECTED.daemonRssMb}) | ${r.memory?.pssMbMean ?? '-'}/${r.memory?.anonMbMean ?? '-'} | ${d.rssMbSum} (${EXPECTED.daemonRssMb * r.n}) | ${r.memory?.pssMbMean ? round(r.memory.pssMbMean * r.n) : '-'} | ${d.cpuPctSum} (${EXPECTED.daemonCpuPct * r.n}) | ${r.dispatcher.rssMbMax} (${EXPECTED.dispatcherRssMb}) | ${r.world.worldd}/${r.world.gatewayd}/${r.world.directoryd} | ${r.dispatcher.spawnMsP50}/${r.dispatcher.spawnMsMax} (${EXPECTED.spawnMs(r.n)}) | ${r.messages.toTurnSP50}/${r.messages.toTurnSP95} (${r.messages.served} of ${r.messages.sent}) | ${t.n} | ${t.promptBytesMax} (${EXPECTED.promptBytes(t.soulsMax, t.wakesMax)}) | ${t.briefBytesMax} | ${t.refusals} |`);
   }
   return rows.join('\n') + '\n';
 }

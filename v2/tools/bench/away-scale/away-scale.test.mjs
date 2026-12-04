@@ -41,7 +41,7 @@ test('the table puts each measure beside what was expected, and names a failed a
     world: { worldd: 30, gatewayd: 20, directoryd: 15 }, messages: { toTurnSP50: 31, toTurnSP95: 58, served: 24, sent: 25 },
     turns: { n: 5, promptBytesMax: 2000, soulsMax: 5, wakesMax: 7, briefBytesMax: 9000, refusals: 0 } };
   const md = table([ok, { n: 50, shape: 'uniform', repeat: 2, error: 'worldd ended' }]);
-  assert.match(md, /\| 5 \| uneven \(event\) \| 1 \| 70 \(60\) \| 350 \(300\) \| 1\.2 \(2\.5\) \|/);
+  assert.match(md, /\| 5 \| uneven \(event\) \| 1 \| 70 \(60\) \| -\/- \| 350 \(300\) \| - \| 1\.2 \(2\.5\) \|/);  // #5969: PSS/private only where /proc has them
   assert.match(md, /300\/400 \(300\)/);
   assert.match(md, /\| 50 \| uniform \| 2 \| failed: worldd ended/);
 });
