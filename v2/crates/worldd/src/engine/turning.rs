@@ -69,13 +69,95 @@ fn turned(p: Vec3, mid: Vec3, mdeg: i64) -> R<Vec3> {
 
 /// Read-only admission for the exact movement the existing controller will return.
 fn check_track_support(
-    _c: &Controller,
-    _body: Id,
-    _track: &Track,
-    _town: &Town,
-    _dt: Micros,
-    _now: Micros,
+    c: &Controller,
+    body: Id,
+    track: &Track,
+    town: &Town,
+    dt: Micros,
+    now: Micros,
 ) -> R<()> {
+    let blocked = |why: &str| refusal("carry-turn-blocked", format!("{}: {why}", show(body)));
+    if dt <= 0 || track.speed <= 0 {
+        return Err(blocked("track needs a positive duration and speed"));
+    }
+    let moved = *c.body(body).ok_or_else(|| blocked("body is missing"))?;
+    let build = c
+        .build(body)
+        .ok_or_else(|| blocked("body build is missing"))?;
+    let surfaces = town
+        .surfaces_for(build.size)
+        .ok_or_else(|| blocked("the admitted body class has no prepared surfaces"))?;
+    let floor = surfaces
+        .get(&moved.pose.frame.node)
+        .ok_or_else(|| blocked("the body's surface is missing"))?;
+    let end = *track
+        .line
+        .last()
+        .ok_or_else(|| blocked("track has no endpoint"))?;
+    let family = c
+        .claims(body)
+        .ok_or_else(|| blocked("body claims are missing"))?
+        .family()
+        .clone();
+    let mut preview = Controller::new();
+    preview
+        .add_built(family, moved, build)
+        .map_err(|r| blocked(r.name))?;
+    preview
+        .carry_on(body, track.clone())
+        .map_err(|r| blocked(r.name))?;
+    let mut at = now;
+    while preview.carried(body) {
+        let before = *preview
+            .body(body)
+            .ok_or_else(|| blocked("preview body is missing"))?;
+        // Track motion retains its old triangle until landing. Placement re-establishes
+        // the current footing for the certificate, without changing the preview movement.
+        let footing = floor
+            .place_built(
+                body,
+                before.pose.frame,
+                before.pose.position,
+                before.pose.orientation,
+                build,
+            )
+            .map_err(|r| blocked(r.name))?;
+        if footing.pose != before.pose {
+            return Err(blocked("the exact starting footing is no longer supported"));
+        }
+        let step = preview.step(surfaces, dt, at);
+        if let Some((_, r)) = step.refused.first() {
+            return Err(blocked(r.name));
+        }
+        let after = preview
+            .body(body)
+            .ok_or_else(|| blocked("preview body is missing"))?;
+        if after.pose.frame != before.pose.frame || after.pose.support != before.pose.support {
+            return Err(blocked("track changed frame or support"));
+        }
+        floor
+            .check_level_chord(&footing, after.pose.position)
+            .map_err(|r| blocked(r.name))?;
+        if preview.carried(body) {
+            if after.pose.position == before.pose.position {
+                return Err(blocked("track makes no integer progress"));
+            }
+            at = at
+                .checked_add(dt)
+                .ok_or_else(|| blocked("preview time is out of range"))?;
+        }
+    }
+    let after = preview
+        .body(body)
+        .ok_or_else(|| blocked("preview body is missing"))?;
+    let landing = floor
+        .place_built(body, after.pose.frame, end, after.pose.orientation, build)
+        .map_err(|r| blocked(r.name))?;
+    if after.pose.position != end || after.pose != landing.pose {
+        return Err(blocked(
+            "track did not land at its exact supported endpoint",
+        ));
+    }
     Ok(())
 }
 
