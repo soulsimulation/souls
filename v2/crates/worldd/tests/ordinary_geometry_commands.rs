@@ -51,24 +51,29 @@ const UPRIGHT: Entry = Entry {
     sha: ENTRY_SHA,
     expected_trace_sha: MAIN_TRACE_SHA,
 };
+// Each reviewed trace includes the same callback announcement described above.
+// Original main hashes remain below as provenance; no physical expectation changed.
 const REMAINING: [Entry; 3] = [
     Entry {
         label: "rack_upright_12ft",
         bytes: include_str!("../../../../content/kinds/construction/rack_upright_12ft.json"),
         sha: "bdf31b151d03dcfded6da96dcc04181e86a6f7cc9345b5d6d6f67f1a76f00e50",
-        expected_trace_sha: "73c8a3b764576afbacc6ccc294b1d0cb0fed1d461eab3be079b856a3b5e8a249",
+        // Main trace: 73c8a3b764576afbacc6ccc294b1d0cb0fed1d461eab3be079b856a3b5e8a249
+        expected_trace_sha: "0804159b570cb798db057c89be1ecf37445b0148ca50a78a5b39869c256a0f37",
     },
     Entry {
         label: "rack_upright_6m",
         bytes: include_str!("../../../../content/kinds/construction/rack_upright_6m.json"),
         sha: "a8bd981b7020f4442a9b67f77d546d7184f8deaadb74ea6eea8f66eba76fad21",
-        expected_trace_sha: "61da40e475f9dfad67878ac572013a6f88a429a961c258c2c04c12812f983642",
+        // Main trace: 61da40e475f9dfad67878ac572013a6f88a429a961c258c2c04c12812f983642
+        expected_trace_sha: "be2b2d71a2d7047d430ec9ef19f0e0311ea220cbd940ca0ff5424fafa62cba40",
     },
     Entry {
         label: "timber_bent",
         bytes: include_str!("../../../../content/kinds/carpentry/timber_bent.json"),
         sha: "e6877e7456cc4f8c2e48b3a21f39dd049468db400e6da529c92d1e9ddeb642c7",
-        expected_trace_sha: "8de681667d1796c5865465a5b6379d19d723b487de2af3eb907e15e8d66eece4",
+        // Main trace: 8de681667d1796c5865465a5b6379d19d723b487de2af3eb907e15e8d66eece4
+        expected_trace_sha: "b8cc0476cf041116983450ffdaa0e5fc6ffaadbd619821df90d3e1b204a03caa",
     },
 ];
 
