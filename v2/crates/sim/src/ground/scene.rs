@@ -1207,6 +1207,67 @@ fn bounds_of(pts: &[Xz]) -> [i64; 4] {
         })
 }
 
+/// Boxes ([x0, z0, x1, z1], µm) found by where their middles lie (#5906): for a tread, those that may lie before its
+/// edge ([`treads_of`]), so that a floor of many surfaces tests each edge against those about it, not against all.
+struct Boxes {
+    bb: Vec<[i64; 4]>,
+    /// Those more than [`BOX_CELL`] across (width and depth together, halved), or of no points: looked at for every
+    /// tread.
+    big: Vec<usize>,
+    cells: BTreeMap<(i64, i64), Vec<usize>>,
+    /// The most any other one is across (width and depth together, halved), µm.
+    reach: i64,
+}
+
+/// The side of a cell of [`Boxes`], µm.
+const BOX_CELL: i64 = 2_000_000;
+
+impl Boxes {
+    fn of(bb: Vec<[i64; 4]>) -> Boxes {
+        let mut out = Boxes {
+            bb,
+            big: Vec::new(),
+            cells: BTreeMap::new(),
+            reach: 0,
+        };
+        let c = |v: i64| v.div_euclid(BOX_CELL);
+        for (i, r) in out.bb.iter().enumerate() {
+            let w = (i128::from(r[2]) - i128::from(r[0]) + i128::from(r[3]) - i128::from(r[1])) / 2;
+            if r[0] > r[2] || r[1] > r[3] || w > i128::from(BOX_CELL) {
+                out.big.push(i);
+            } else {
+                let at = (c(r[0] / 2 + r[2] / 2), c(r[1] / 2 + r[3] / 2));
+                out.cells.entry(at).or_default().push(i);
+                out.reach = out.reach.max(w as i64);
+            }
+        }
+        out
+    }
+
+    /// Calls `f` with each box that may lie before the tread with the corners `pts`: every big one, and each other
+    /// one whose middle lies near enough. One that passes [`treads_of`]'s quick look has its middle within its own
+    /// width and depth together, halved, and a centimetre, of the tread along and out of its edge, so within one and
+    /// a half times that of the box round the tread's corners (a millimetre more for their rounding).
+    fn each(&self, pts: &[Xz], mut f: impl FnMut(usize, &[i64; 4])) {
+        for &i in &self.big {
+            f(i, &self.bb[i]);
+        }
+        if self.cells.is_empty() {
+            return;
+        }
+        let g = (self.reach + 10_000) * 3 / 2 + 1_000;
+        let t = bounds_of(pts);
+        let c = |v: i64| v.div_euclid(BOX_CELL);
+        for i in c(t[0] - g)..=c(t[2] + g) {
+            for j in c(t[1] - g)..=c(t[3] + g) {
+                for &k in self.cells.get(&(i, j)).into_iter().flatten() {
+                    f(k, &self.bb[k]);
+                }
+            }
+        }
+    }
+}
+
 /// Another surface of a floor's thing about its treads: its points, the lowest and highest it reaches, and whether
 /// only a box meeting a body counts.
 type Other = (Vec<Xz>, i64, i64, bool);
@@ -1314,9 +1375,9 @@ fn treads_of(
     // Read once, when an edge is high enough for a tread: what of the thing (`others_of`) and about it on the
     // ground (`near_of`, in the ground's frame) a tread keeps clear of, each with the box round its points, so that
     // an edge looks closer only at what may lie before it.
-    let own_bb: Vec<[i64; 4]> = own.iter().map(|s| bounds_of(&s.ring)).collect();
-    let mut others: Option<Vec<(Other, [i64; 4])>> = None;
-    let mut near: Option<Vec<(Nearby, [i64; 4])>> = None;
+    let own_boxes = Boxes::of(own.iter().map(|s| bounds_of(&s.ring)).collect());
+    let mut others: Option<(Vec<Other>, Boxes)> = None;
+    let mut near: Option<(Vec<Nearby>, Boxes)> = None;
     for (p, s) in own.iter().enumerate() {
         for k in 0..s.ring.len() {
             let (a, b) = (s.ring[k], s.ring[(k + 1) % s.ring.len()]);
@@ -1333,25 +1394,13 @@ fn treads_of(
             }
             if near.is_none() {
                 let all = near_of(tree, ground, floor, to_ground, &own)?;
-                near = Some(
-                    all.into_iter()
-                        .map(|o| {
-                            let b = bounds_of(&o.0);
-                            (o, b)
-                        })
-                        .collect(),
-                );
+                let boxes = Boxes::of(all.iter().map(|o| bounds_of(&o.0)).collect());
+                near = Some((all, boxes));
             }
             if others.is_none() {
                 let all = others_of(tree, floor)?;
-                others = Some(
-                    all.into_iter()
-                        .map(|o| {
-                            let b = bounds_of(&o.0);
-                            (o, b)
-                        })
-                        .collect(),
-                );
+                let boxes = Boxes::of(all.iter().map(|o| bounds_of(&o.0)).collect());
+                others = Some((all, boxes));
             }
             // On whole millimetres, as every surface is (N1).
             let ty = (s.y - over / 2) / 1000 * 1000;
@@ -1421,27 +1470,38 @@ fn treads_of(
                     && v + rv > -spare
                     && v - rv < depth as f64 + spare
             };
-            // The floor's other surfaces, and its own surface's other edges (a concave ring faces itself).
+            // The tread's corners, in the thing's frame and in the ground's.
+            let tread = [at(0, 0), at(len, 0), at(len, depth), at(0, depth)];
+            let tread_on_ground = tread
+                .iter()
+                .map(|&q| on_plane(to_ground, q, s.y).map(|g| [g.x, g.z]))
+                .collect::<Result<Vec<Xz>, _>>()?;
+            // Its own surface's other edges (a concave ring faces itself), and the floor's other surfaces.
             let mut faced: Vec<(i128, i128)> = Vec::new();
-            for (q, r) in own.iter().enumerate() {
-                if q == p {
-                    let n = r.ring.len();
-                    for j in (0..n).filter(|&j| j != k) {
-                        faced.extend(in_front(&[r.ring[j], r.ring[(j + 1) % n]], &local));
+            let n = s.ring.len();
+            for j in (0..n).filter(|&j| j != k) {
+                faced.extend(in_front(&[s.ring[j], s.ring[(j + 1) % n]], &local));
+            }
+            own_boxes.each(&tread, |q, bb| {
+                if q != p && may(bb, a, e) {
+                    faced.extend(in_front(&own[q].ring, &local));
+                }
+            });
+            if let Some((all, boxes)) = &others {
+                boxes.each(&tread, |i, bb| {
+                    let o = &all[i];
+                    if before(o.1, o.2, o.3) && may(bb, a, e) {
+                        faced.extend(in_front(&o.0, &local));
                     }
-                } else if may(&own_bb[q], a, e) {
-                    faced.extend(in_front(&r.ring, &local));
-                }
+                });
             }
-            for (o, b) in others.iter().flatten() {
-                if before(o.1, o.2, o.3) && may(b, a, e) {
-                    faced.extend(in_front(&o.0, &local));
-                }
-            }
-            for (o, b) in near.iter().flatten() {
-                if about(o.1, o.2, o.3) && may(b, on_ground.0, on_ground.1) {
-                    faced.extend(in_front(&o.0, &ground));
-                }
+            if let Some((all, boxes)) = &near {
+                boxes.each(&tread_on_ground, |i, bb| {
+                    let o = &all[i];
+                    if about(o.1, o.2, o.3) && may(bb, on_ground.0, on_ground.1) {
+                        faced.extend(in_front(&o.0, &ground));
+                    }
+                });
             }
             faced.sort_unstable();
             let mut from = 0;
