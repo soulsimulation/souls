@@ -1,7 +1,9 @@
 // The client's own trace (Engine v2 R10, #2702): one local JSON line per command answered, intent sent and answer
 // taken, in the Soul's runtime folder (`trace.jsonl`, mode 0600), like today's `soul-trace/1`. It holds names and
-// counts only: no world text, no token, no host. Nothing reads it but `stats` on this machine, and nothing sends it
-// anywhere: this module imports no network code.
+// counts only: no world text, no token, no host. `stats` reads it on this machine; a `feedback` note the agent sends
+// carries its last few ops and codes (#5950), nothing else of it. This module imports no network code.
+//
+//   {"t":...,"k":"cmd","op":"act","bytes":96,"code":"act-walk-point-first"}   a refused command's code, too
 //
 //   {"t":<wall ms>,"k":"cmd","op":"look","bytes":812}            a command's answer, and the bytes it printed
 //   {"t":...,"k":"send","seq":7,"ranked":2}                      an intent sent, with how many verbs it ranked
