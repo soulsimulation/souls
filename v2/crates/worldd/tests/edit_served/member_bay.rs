@@ -61,7 +61,7 @@ fn a1_v1_high_left_after_four_joins() {
     let joins = c.joins.clone();
     assert_eq!(joins.len(), 4);
     let names = ["frame_2", "frame_1", "beam_1_low_l", "beam_1_low_r"];
-    c.filled_places(&names, 105);
+    c.filled_places(&names, 90);
     let (copy, _) = served_copy(&c.w);
     let tree = copy.tree();
     let expected: [(&str, Id); 4] = names.map(|name| {
@@ -79,8 +79,8 @@ fn a1_v1_high_left_after_four_joins() {
             .len(),
         4
     );
-    eastern_prefix(&c, &expected, 105);
-    fifth_prefix(&c, &expected, 105);
+    eastern_prefix(&c, &expected, 90);
+    fifth_prefix(&c, &expected, 90);
     assert_eq!(c.joins, joins);
     assert!(c.hands.iter().all(|h| h.sequence == 1));
     c.server.child.kill().unwrap();
@@ -156,12 +156,16 @@ fn fifth_prefix(c: &super::member_steps::Case, first: &[(&str, Id); 4], seconds:
                 continue;
             }
             for event in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
-                if event.name.as_str() == "souls:member-waiting"
-                    && event.fields.get(&2) == Some(&Value::Bytes(b"part.out-of-reach".to_vec()))
-                    && let Some(Value::Bytes(reason)) = event.fields.get(&3)
-                {
+                if event.name.as_str() == "souls:member-waiting" {
+                    let Some(Value::Bytes(code)) = event.fields.get(&2) else {
+                        panic!("first high-left wait has no named code: {event:?}");
+                    };
+                    let Some(Value::Bytes(reason)) = event.fields.get(&3) else {
+                        panic!("first high-left wait has no detail: {event:?}");
+                    };
                     panic!(
-                        "first high-left admission refusal: {}",
+                        "first high-left admission refusal {}: {}",
+                        String::from_utf8_lossy(code),
                         String::from_utf8_lossy(reason)
                     );
                 }
@@ -184,10 +188,9 @@ fn fifth_prefix(c: &super::member_steps::Case, first: &[(&str, Id); 4], seconds:
                 {
                     frame_holders.insert(h.load);
                 }
-                let pose_node = if frame { load } else { activity };
                 let pose = sim::ground::scene::xform_to(
                     tree,
-                    tree.handle(pose_node.id()).unwrap(),
+                    tree.handle(load.id()).unwrap(),
                     tree.handle(c.w.ground).unwrap(),
                 )
                 .unwrap();
