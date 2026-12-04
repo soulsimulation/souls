@@ -31,9 +31,13 @@ const ENTRY: &str = include_str!("../../../../content/kinds/construction/rack_up
 const BEAM: &str = include_str!("../../../../content/kinds/construction/rack_beam.json");
 const BEAM_SHA: &str = "9318e23b2526064cc0c2ba3bca6f2e0fd1bc2f8dfa1796935ad2b8913664e7d2";
 const ENTRY_SHA: &str = "5b3003faf764e52f558d1bcfec788c8f1ed86808b6bfe83a7300789131b49808";
-// Recorded by the lifecycle fixture on main 30a18b27bd53b93357b8b2f48873625ff385eb18.
-// This pins command/recovery behavior, not ground projections or served-client behavior.
-const MAIN_TRACE_SHA: &str = "e0eb061bef3760ed54628d5a79a42d8db6b054300b08245ab0f11da9536fe2b7";
+// Main 30a18b27bd53b93357b8b2f48873625ff385eb18 recorded
+// e0eb061bef3760ed54628d5a79a42d8db6b054300b08245ab0f11da9536fe2b7.
+// The reviewed Ready callback adds one identical same-time carry-track announcement
+// per lifecycle case; original effects differ only in later sequence numbers.
+// Commands, answers and final physical state remain exact. This pins emitted
+// command/recovery output, not ground projections or served-client behavior.
+const MAIN_TRACE_SHA: &str = "902e71c4d318c8275f075673ac23a93383f69da8c25fee2272d78f1730b66108";
 
 struct Entry {
     label: &'static str,
