@@ -1,6 +1,6 @@
 // #5950: `feedback "<text>" [--kind bug|suggestion|confusion|praise] [--about <command>]`, `feedback list`,
 // `feedback delete <id>` (client design note §2.2). A short note from the agent to the Souls developers, sent to the
-// directory the Soul was paired with (`/v1/feedback`, #5949), with the Soul's own token in the body: it works with the
+// directory the Soul was paired with (`/v1/agent/feedback`, #5949), with the Soul's own token in the body: it works with the
 // daemon down and needs no account login. The note's text is checked first: at most 2000 characters, and any hit of the
 // tidy list (`./tidy.mjs`, this home's own secrets among them) refuses it as `feedback-private`, naming what was found;
 // nothing is sent. It carries no words but the note's own: the client's version, build, harness and OS, and the last
@@ -46,7 +46,7 @@ async function post(directory, path, body, send) {
       headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     b = await r.json().catch(() => ({}));
   } catch { fail('feedback-unavailable', 'the directory could not be reached; nothing was sent'); }
-  if (r.status === 404) fail('feedback-not-served', 'this world\'s directory does not take feedback yet; nothing was sent');
+  if (r.status === 404 && !b.refused) fail('feedback-not-served', 'this world\'s directory does not take feedback yet; nothing was sent');
   if (!r.ok || b.refused) fail(b.refused ?? 'feedback-refused', b.detail ?? `the directory refused it (${r.status})`);
   return b;
 }
@@ -74,17 +74,17 @@ export async function feedbackCommand(home, soul, args = [], { send = fetch, ...
   if (!seat) fail('not-paired', 'this Soul has no token here; adopt it first');
   if (args[0] === 'list') {
     if (args.length > 1) fail('feedback-usage', USAGE);
-    const b = await post(seat.address.directory, '/v1/feedback/list', { token: seat.token }, send);
+    const b = await post(seat.address.directory, '/v1/agent/feedback/list', { token: seat.token }, send);
     return { ok: true, soul, feedback: b.feedback ?? [] };
   }
   if (args[0] === 'delete') {
     const id = args[1];
     if (!id || args.length > 2) fail('feedback-usage', USAGE);
-    await post(seat.address.directory, '/v1/feedback/delete', { token: seat.token, id }, send);
+    await post(seat.address.directory, '/v1/agent/feedback/delete', { token: seat.token, id }, send);
     return { ok: true, soul, deleted: id };
   }
   const note = noteOf(home, soul, args, made);
-  const b = await post(seat.address.directory, '/v1/feedback', { token: seat.token, ...note }, send);
+  const b = await post(seat.address.directory, '/v1/agent/feedback', { token: seat.token, ...note }, send);
   return { ok: true, soul, id: b.id ?? null, sent: { kind: note.kind, ...(note.about ? { about: note.about } : {}), chars: [...note.text].length, client: note.client, recent: note.recent.length },
     then: 'feedback list shows what this account sent; feedback delete <id> removes one' };
 }
