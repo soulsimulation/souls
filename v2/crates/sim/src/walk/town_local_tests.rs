@@ -971,8 +971,13 @@ fn numbered_again(c: &Class<'_>) -> (usize, Vec<String>) {
     let mut order: Vec<_> = c.basis.open.squares.iter().collect();
     order.sort_by_key(|((i, j), _)| std::cmp::Reverse((*j, *i)));
     for (sq, pieces) in order {
+        // Its wet pieces too, as the map holds them (#5602).
+        let wet = (0..built.counts().0 as u32)
+            .filter(|&q| built.patch_of(q).square == Some(*sq))
+            .filter_map(|q| Some((built.water_of(q)?, built.piece(q).clone())))
+            .collect();
         again
-            .replace_squares(c.ground, 1, vec![(*sq, (**pieces).clone())], &link_of)
+            .replace_squares(c.ground, 1, vec![(*sq, (**pieces).clone(), wet)], &link_of)
             .expect("the same pieces put back");
     }
     let mut spots = Vec::new();

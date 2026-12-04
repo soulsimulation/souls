@@ -1,4 +1,4 @@
-//! #5602, boxes 1 and 2 (tests only, no fix): which ground answers depend on how the ground got there.
+//! #5602: no ground answer depends on how the ground got there.
 //!
 //! A small world: a wading pond (x 4 to 8 m) beside a swimming pond (x 8 to 12 m), both z 4 to 9 m, flat dry ground
 //! round them, and four boxes. Three edits move a box each: A in square (0, 0) (the ponds' square), B in square (1, 0),
@@ -13,8 +13,9 @@
 //!   committing the same parts to the starting tree (the log): their saved state, their ground answers, and walkers'
 //!   own walks there, positions and the body rows they log.
 //!
-//! Each answer that differs is counted by what differs. The tests assert today's counts: they show the current
-//! behaviour, and a fix of #5602 sets every count to none and changes these tests. Run with `--nocapture` to see the
+//! Each answer that differs is counted by what differs. Before #5602's fix 6 to 9 kinds differed in each order (wading
+//! ground left under a box moved onto a shore, and ties broken by piece numbers); the fix (a square's water cut again
+//! with it, and every tie broken by facts) leaves none, and the tests assert none. Run with `--nocapture` to see the
 //! counts and the first few differences of each kind.
 //!
 //! `cargo test -p sim --release --test edit_order -- --nocapture`
@@ -509,7 +510,7 @@ const ORDERS: [(&str, &[Edit]); 6] = [
 /// Box 1: for each order of edits, which answers of the running town differ from the same tree built whole; and
 /// which answers of two orders that end at the same tree differ from each other.
 #[test]
-fn answers_that_depend_on_edit_history_today_5602() {
+fn no_answer_depends_on_edit_history_5602() {
     let mut found = BTreeMap::new();
     let mut runs = BTreeMap::new();
     for (name, edits) in ORDERS {
@@ -538,48 +539,13 @@ fn answers_that_depend_on_edit_history_today_5602() {
             d.counts(),
         );
     }
-    // Today's counts (#5602). A fix sets every one to none: the same tree answers the same however it got there.
-    let shore = [
-        ("route from own spots, all", 42),
-        ("route from own spots, wades", 30),
-        ("spot_for all: Wading / Dry", 53),
-        ("spot_for wades: Wading / Dry", 53),
-        ("wet: true / false", 53),
-    ];
-    let line = [("spot_near: Dry / Dry", 6)];
-    let in_pond = [
-        ("route from own spots, all", 42),
-        ("route from own spots, wades", 32),
-        ("route from the same spots, wades", 4),
-        ("spot_for all: Wading / Dry", 48),
-        ("spot_for all: Wading / none", 15),
-        ("spot_for wades: Wading / Dry", 48),
-        ("spot_for wades: Wading / none", 15),
-        ("spot_near: Dry / Dry", 6),
-        ("wet: true / false", 63),
-    ];
-    let of = |l: &[(&str, usize)]| -> BTreeMap<String, usize> {
-        l.iter().map(|(k, n)| (k.to_string(), *n)).collect()
-    };
-    let both = |a: &[(&str, usize)], b: &[(&str, usize)]| -> BTreeMap<String, usize> {
-        let mut m = of(a);
-        m.extend(of(b));
-        m
-    };
-    let expected = BTreeMap::from([
-        ("A", both(&shore, &line)),
-        ("A B", of(&shore)),
-        ("B A", both(&shore, &line)),
-        ("C", of(&in_pond)),
-        ("A B C", of(&in_pond)),
-        ("C B A", of(&in_pond)),
-        ("A B / B A", of(&line)),
-        ("A B C / C B A", BTreeMap::new()),
-    ]);
-    assert_eq!(
-        found, expected,
-        "the answers that depend on edit history changed"
-    );
+    // None (#5602): the same tree answers the same however it got there. Before the fix, every order differed from
+    // the tree built whole (A, A B, B A: 5 or 6 kinds, wading ground on a shore line and the square line's spot_near;
+    // C, A B C, C B A: 9 kinds, with wading ground left under the box moved onto the shore), and A B from B A.
+    let expected: BTreeMap<&str, BTreeMap<String, usize>> =
+        found.keys().map(|&k| (k, BTreeMap::new())).collect();
+    assert_eq!(found.len(), 8, "six orders and two pairs of orders");
+    assert_eq!(found, expected, "an answer depends on edit history");
 }
 
 /// The tree's saved state: its state hash for each audience, built whole.
@@ -616,16 +582,12 @@ fn a_restart_from_a_checkpoint_or_the_log_against_the_running_town_5602() {
     );
     let d = compare(&mut r.ran, &mut ck);
     d.print("running against checkpoint");
-    // Today's counts (#5602): the order A B C, as in the first test.
-    assert_eq!(
-        d.counts().len(),
-        9,
-        "the running town differs from its restart in nine ways today"
-    );
-    assert_eq!(
-        d.counts()["spot_for all: Wading / none"],
-        15,
-        "wading ground left under the moved box"
+    // None (#5602): before the fix, nine kinds differed, among them 15 points of wading ground left under the moved
+    // box.
+    assert!(
+        d.by.is_empty(),
+        "the running town answers as its restart: {:?}",
+        d.counts()
     );
     // Walks: the same walkers, from the same places, in each town, stepped for 30 s.
     let g = r.ran.ground;
@@ -686,5 +648,7 @@ fn a_restart_from_a_checkpoint_or_the_log_against_the_running_town_5602() {
     );
     assert_eq!(pc, pl, "checkpoint and log walk the same");
     assert_eq!(lc, ll, "checkpoint and log log the same rows");
+    assert_eq!(pa, pc, "the running town and its restart walk the same");
+    assert_eq!(la, lc, "the running town and its restart log the same rows");
     let _ = &r.nodes;
 }
