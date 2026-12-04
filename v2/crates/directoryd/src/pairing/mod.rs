@@ -416,7 +416,15 @@ impl Pairing {
     /// (#5914): what its card shows instead of `unknown-code`.
     fn answered(&self, code: &str, now: u64) -> Result<Option<Answered>, &'static str> {
         let db = self.db.lock().expect("the store");
-        type Tomb = (String, Option<String>, String, String, String, Option<String>, i64);
+        type Tomb = (
+            String,
+            Option<String>,
+            String,
+            String,
+            String,
+            Option<String>,
+            i64,
+        );
         let row: Option<Tomb> = db
             .query_row(
                 "SELECT r.state, r.refusal, r.device, r.label, r.scope, r.grant_text, a.at FROM pair_requests_v1 r
