@@ -69,3 +69,24 @@ fn a0_v1_left_low_beam_with_canonical_preparation() {
     c.filled_places(&["frame_2", "frame_1", "beam_1_low_l"], 90);
     c.replay();
 }
+
+/// #5734: retain the full plan, stock staging and four joins through the first right beam.
+/// The preceding three placements include both held frames and the actual seated left beam;
+/// this is deliberately not an isolated or mirrored one-beam fixture.
+#[test]
+fn a1_v1_right_low_beam_four_place_prefix_after_four_joins() {
+    const PLAN: &str = include_str!("member_bay_single_v1.json");
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PLAN.as_bytes())),
+        "9cceac3e9c9e7c8141741105f305374f6138f17b3d4804d20807e4707d54c62b",
+        "Task 4's authoritative single_bay plan bytes"
+    );
+    let mut c = super::member_steps::Case::exact_plan("ms-v1-r", PLAN, 4);
+    assert_eq!(c.places.len(), 13);
+    c.join();
+    c.filled_places(
+        &["frame_2", "frame_1", "beam_1_low_l", "beam_1_low_r"],
+        90,
+    );
+    c.replay();
+}
