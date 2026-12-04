@@ -3752,6 +3752,7 @@ fn a_world_made_from_a_template_is_rehearsed_and_served_again_as_a_deploy_moves_
 /// onto its middle stands at the ground there. The control: the same world with no entry for the load, where the
 /// Soul stands on its top, 100 mm up.
 #[test]
+#[allow(clippy::disallowed_methods)]
 fn i5983_a_carried_load_is_no_top_at_start_or_after_a_checkpoint_restart() {
     const LOAD: &str = r#"{"format": "souls-entry/1", "kind": "eden:load", "owner": "thing",
         "points": {"grip": {"role": "grip", "at_mm": [0, 100, 0]}}}"#;
@@ -3826,32 +3827,16 @@ fn i5983_a_carried_load_is_no_top_at_start_or_after_a_checkpoint_restart() {
                 (1, ""),
                 "the walk onto the load ends in a receipt"
             );
-            // The log is written behind the world: wait for a row of the body standing there.
+            // Where the running world holds it once it stands still on the load, by a whole sync over its socket.
             let end = Instant::now() + Duration::from_secs(30);
             loop {
-                let mut y = None;
-                let bytes = std::fs::read(dir.join("log")).unwrap();
-                for r in sim::log::recover(&bytes).unwrap().records.iter() {
-                    if sim::recorder::is_input(r) {
-                        continue;
-                    }
-                    let rows = Part::read(r)
-                        .ok()
-                        .and_then(|p| p.rest.get(&answers::BODIES).cloned());
-                    if let Some(Value::Array(rows)) = rows {
-                        for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
-                            if b == body {
-                                y = Some((pose.position.x, pose.position.y / 1000));
-                            }
-                        }
-                    }
-                }
-                if let Some((x, y)) = y
-                    && (x + 37_000_000).abs() < 300_000
+                let at = live(&socket, &[body]).get(&body).copied();
+                if let Some((p, false)) = at
+                    && (p.x + 37_000_000).abs() < 300_000
                 {
-                    break y;
+                    break p.y / 1000;
                 }
-                assert!(Instant::now() < end, "no body row on the load: last {y:?}");
+                assert!(Instant::now() < end, "not at rest on the load: {at:?}");
                 std::thread::sleep(Duration::from_millis(200));
             }
         };
@@ -3886,4 +3871,80 @@ fn i5983_a_carried_load_is_no_top_at_start_or_after_a_checkpoint_restart() {
         w.kill();
         let _ = std::fs::remove_dir_all(d);
     }
+}
+
+/// Each of `bodies` as the running world holds it, by a whole sync over its socket (#5612's reader): where it is, and
+/// whether it moves.
+fn live(socket: &Path, bodies: &[Id]) -> BTreeMap<Id, (replica::pose::Vec3, bool)> {
+    use replica::sync::{self, Copy, wire};
+    let mut s = UnixStream::connect(socket).expect("the world's socket");
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    let mut ask = |m: BTreeMap<u64, Value>| -> BTreeMap<u64, Value> {
+        let bytes = encode(&Value::Map(m)).unwrap();
+        s.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        s.write_all(&bytes).unwrap();
+        loop {
+            let mut len = [0u8; 4];
+            s.read_exact(&mut len).unwrap();
+            let mut out = vec![0u8; u32::from_be_bytes(len) as usize];
+            s.read_exact(&mut out).unwrap();
+            if let Value::Map(m) = decode(&out).unwrap().value
+                && m.contains_key(&wire::ASK)
+            {
+                return m;
+            }
+        }
+    };
+    let a = ask(BTreeMap::from([
+        (wire::ASK, Value::Uint(1)),
+        (wire::IDS, Value::Array(vec![])),
+    ]));
+    let (ids, hashes) = sync::read_hashes(&a).expect("hashes");
+    let mut copy = Copy::default();
+    let mut d = copy.compare(&ids, hashes);
+    loop {
+        let asked = copy.ask(&mut d, wire::RECORDS_MOST);
+        if asked.is_empty() {
+            copy.finish(d).expect("the sync finishes");
+            break;
+        }
+        let hs = asked.iter().cloned().map(Value::Bytes).collect();
+        let a = ask(BTreeMap::from([
+            (wire::ASK, Value::Uint(2)),
+            (wire::RECORDS, Value::Array(hs)),
+        ]));
+        copy.take(&mut d, &asked, sync::read_records(&a).expect("records"))
+            .expect("taken");
+    }
+    let mut out = BTreeMap::new();
+    for h in copy.reach().expect("reached") {
+        let Some(Value::Map(m)) = copy
+            .record(&h)
+            .and_then(|b| decode(b).ok())
+            .map(|d| d.value)
+        else {
+            continue;
+        };
+        let Some(id) = m
+            .get(&1)
+            .and_then(|v| replica::effects::read_id(v).ok())
+            .filter(|i| bodies.contains(i))
+        else {
+            continue;
+        };
+        if let Some(p) = m
+            .get(&7)
+            .and_then(|v| replica::pose::Pose::from_value(v).ok())
+        {
+            out.insert(id, (p.position, false));
+        }
+        if let Some(h) = m
+            .get(&8)
+            .and_then(|v| replica::pose::HandOff::from_value(v).ok())
+        {
+            out.insert(id, (h.pose.position, h.linear != replica::pose::Vec3::ZERO));
+        }
+    }
+    out
 }
