@@ -688,7 +688,15 @@ fn circle_entry() -> Json {
           "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 } } },
         "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
         "steps": [{ "step": "walk_to", "point": { "arg": "place" } }],
-        "effects": [{ "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "took_a_place" }] } } }"#,
+        "effects": [{ "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "took_a_place" }] },
+        "dance": { "who": "anyone", "starts": "act",
+        "takes": { "place": { "type": "slot",
+          "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 } } },
+        "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
+        "steps": [{ "step": "walk_to", "point": { "arg": "place" } }, { "step": "move", "move": "dance", "for_s": 4 }],
+        "effects": [{ "change": "link", "link": "dancer", "from": "actor", "event": "joined_the_dance" },
+          { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "stood_in_the_circle" }] } },
+      "links": { "dancer": { "n": 1, "from": "body", "most": 2, "audience": { "rule": "everyone" } } } }"#,
     )
     .unwrap()
 }
@@ -1605,6 +1613,8 @@ mod crowd_5605;
 mod effect_refused;
 #[path = "acts/held_by_another.rs"]
 mod held_by_another;
+#[path = "acts/mid_turn_copy.rs"]
+mod mid_turn_copy;
 #[path = "acts/named_args.rs"]
 mod named_args;
 #[path = "acts/timer_world_form.rs"]
