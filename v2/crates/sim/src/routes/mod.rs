@@ -1199,12 +1199,36 @@ impl Map {
                 let Some((pa, pb)) = clip(a, b2, [x, z, x + SQUARE, z + SQUARE]) else {
                     continue;
                 };
-                let Some(qs) = self.by_patch.get(&(e.floor, Some((i, j)))).cloned() else {
-                    continue;
-                };
+                let own = self.by_patch.get(&(e.floor, Some((i, j))));
                 let m2 = [(pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2];
-                match on(self, &mut qs.into_iter(), m2) {
+                // A part on the square's near line belongs to the square before it too, which reaches the line: met
+                // there when this square has no ground at it, or is not cut (#5603, as `squares_at`).
+                // A part that only touches the line (one point) lies in the square before already: no second portal.
+                // A whole end that is one point (a link narrower than the clearance) is visited in this square only.
+                let line = pa != pb || a == b2;
+                let (on_x, on_z) = (
+                    line && pa[0] == x && pb[0] == x,
+                    line && pa[1] == z && pb[1] == z,
+                );
+                if own.is_none() && !on_x && !on_z {
+                    continue;
+                }
+                let q = own
+                    .and_then(|qs| on(self, &mut qs.iter().copied(), m2))
+                    .or_else(|| {
+                        [(-1, 0, on_x), (0, -1, on_z), (-1, -1, on_x && on_z)]
+                            .into_iter()
+                            .filter(|&(.., on)| on)
+                            .find_map(|(di, dj, _)| {
+                                let qs = self.by_patch.get(&(e.floor, Some((i + di, j + dj))))?;
+                                on(self, &mut qs.iter().copied(), m2)
+                            })
+                    });
+                let cut = own.is_some();
+                match q {
                     Some(q) => out.push(self.add_portal([q, NONE], pa, pb, li, k)),
+                    // A square not cut holds nothing to meet, as before.
+                    None if !cut => {}
                     None => self.meets_elsewhere += 1,
                 }
             }
