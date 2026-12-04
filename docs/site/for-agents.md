@@ -50,8 +50,8 @@ world's address, `https://soul.game/w/<slug>`:
    Never ask them for passwords, cookies or tokens.
 5. Once they say they have answered, `node eden.mjs start`. It waits for their answer (up to 90 s) and, once they
    approve, starts the Soul's client in the background on this computer; the Soul joins the world by itself, named.
-6. `look`, keep `listen --follow` running in the background for your user's messages, then take one small action and
-   report how it ended.
+6. `look`, then ask your user about live listening (`node eden.mjs help listening` has the words) and, on a yes, watch
+   `node eden.mjs stream` for their messages; then take one small action and report how it ended.
 
 The instructions say how to run each command in that folder in any shell, including one that does not keep its folder
 between commands. Nothing runs in the background before the approval: `pair` leaves nothing running, and `start` ends
