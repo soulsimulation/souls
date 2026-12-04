@@ -930,6 +930,40 @@ pub fn is_body_def(def: &str) -> bool {
     })
 }
 
+/// Whether a node of kind `kind` is a Soul's body to the page (`apps/web/src/v2-engine/bridge.ts` `isBody`: a kind
+/// whose plain name ends `:humanoid` or `:body`), or to the world (its kind's entry is a body family, owner `family`).
+pub fn is_body_kind(kind: &str, families: &BTreeSet<String>) -> bool {
+    let p = plain(kind);
+    p.ends_with(":humanoid") || p.ends_with(":body") || families.contains(p)
+}
+
+/// Refuses a tree that would hold a Soul's body (by [`is_body_kind`]) after the residents are left out (#5886): a
+/// body is born only at its Soul's join, linked to it, so one from facts has no Soul and no search ever finds it.
+fn body_without_soul(b: &Build, entries: &[(String, String)]) -> R<()> {
+    let families: BTreeSet<String> = entries
+        .iter()
+        .filter_map(|(_, e)| replica::rules::json::parse(e).ok())
+        .filter(|e| e.get("owner").and_then(|o| o.str()) == Some("family"))
+        .filter_map(|e| Some(plain(e.get("kind")?.str()?).to_owned()))
+        .collect();
+    let origin: BTreeMap<Id, &str> = b.nodes.iter().map(|(k, v)| (*v, k.as_str())).collect();
+    let found: Vec<String> = (b.specs.iter())
+        .filter(|sp| is_body_kind(&sp.kind, &families))
+        .map(|sp| {
+            let at = origin.get(&sp.id).copied().unwrap_or("?");
+            format!("{at} ({})", sp.kind)
+        })
+        .collect();
+    if found.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "body-without-soul: {} node(s) would be a Soul's body with no Soul: {}",
+        found.len(),
+        found.iter().take(5).cloned().collect::<Vec<_>>().join(", ")
+    ))
+}
+
 /// The facts' things less Souls' bodies (old Eden's 22 residents were exported as `core/humanoid@1` things): the
 /// things kept, each body left out as (origin id, name, def, ref), and what the bake counted for them. A thing that
 /// stood on a body (in its hands) would lose its parent, and is refused by name rather than placed somewhere new.
@@ -1869,6 +1903,9 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
             (sp.parent, sp.slot, sp.pose) = (parent, None, pose);
         }
     }
+
+    // #5886: facts carry no Soul links, so a body placed from them would be an orphan, drawn and never found.
+    body_without_soul(&b, entries)?;
 
     // --- Commit: every node by its parent's entry, parents first; then every link by its owning end. -----------------
     let mut tree = Tree::start(root, name(&full[WORLD])?);

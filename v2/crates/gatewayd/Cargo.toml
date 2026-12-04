@@ -18,6 +18,8 @@ getrandom = "0.3"
 # The kind entries are served gzip-encoded (#3760).
 miniz_oxide = "0.8"
 rustix = { version = "1", default-features = false, features = ["time", "std"] }
+# The away bell (#5864): one POST to the owner's own agent, https through rustls, as directoryd uses it.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
 tokio-tungstenite = "0.29"

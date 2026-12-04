@@ -23,7 +23,10 @@
 //! - **Ground cover.** A floor on the open ground that holds no room and lies within [`STEP`] of the ground
 //!   (Eden's footpaths, lawns, garden beds, shores, piers) is not a node of its own to walk: it is open ground, added
 //!   back over any water it lies on, so a pier reaches out over the sea. A body on it stays on the open ground (its
-//!   support, at the ground's height, T4 rule 6), crossing its edge is no hop and no transfer, and a named place
+//!   support, T4 rule 6) and stands on the cover's top, never inside it on the terrain under it (#5906: the heights
+//!   the mover reads carry the covers' tops, `scene::Terrain::with_tops`, where a top lies no more than a [`STEP`]
+//!   over the terrain; the cut, the index and the buildings read the terrain alone), crossing its edge is no hop and no
+//!   transfer, and a named place
 //!   holds nobody (T2). Its thing's boxes (a pier's rails, a court's posts) are cut like any other. Its floor node
 //!   has no ground of its own (`ground-cover`).
 //! - **Steps.** A floor of a building on the open ground, whose outline's edge bounds a surface within [`STEP`] of the
@@ -33,6 +36,12 @@
 //!   stretch of edge and lie within [`STEP`] of each other in height (a bridge's deck, quads 100 to 145 mm apart) are
 //!   cut as two heights, each shrunk at that edge like any other; the stretch is a step too, at the height between
 //!   them, which N4 makes a link from the floor to itself (#3224). Surfaces further apart are joined only by a stair.
+//!   A floor with no room on the open ground (a deck, a stage, a platform) whose top at an open edge lies more than a
+//!   step above the ground and no more than two gets a tread at half that height along that edge, so it is stepped
+//!   up onto as an entrance flight of two risers; a higher top is reached only by its own stairs, ramps or ladders,
+//!   and a walk onto one with none is refused `walk.top-too-high` (#5906, `scene::treads_of`). A tread keeps clear of
+//!   the things about it: another thing's boxes and its floors above the tread, and the landing before a doorway onto
+//!   the ground; a local edit reads the things within two treads' depth of it again (`open::Index::recut`).
 //!   Boxes overlap and cross the floor's edge, so they are a union taken away, never a list of holes; a floor may
 //!   fall into several pieces, and each piece is cut into triangles that keep its edges (`i_triangle`, then
 //!   Delaunay flips).
@@ -1502,3 +1511,6 @@ mod cut_round_tests {
         assert!(missed > 0, "the old circle missed the cut's edge");
     }
 }
+
+#[cfg(test)]
+mod follower_spacing;

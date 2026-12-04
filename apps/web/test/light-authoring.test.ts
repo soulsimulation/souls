@@ -43,6 +43,40 @@ test('offsets follow world yaw/scale, sample ground under the bulb, preserve col
   model.entities.clear();living.update(1500,0);assert.equal(living.lights,0);assert.equal(sample(map.map,550,-10,worldNightBounds(100,[500,-50,600,50])),0);living.dispose();
 });
 
+test('#5904: a string light lights the ground bulb by bulb along its whole length, and none when switched off', () => {
+  const bulbs = Array.from({ length: 11 }, (_, i) => ({ kind: 'sphere', at: [-3.5 + i * 0.7, 2.5, 0], glow: 1, when: '@on' }));
+  const defs: Record<string, any> = {
+    'core-string-lights@2': { components: { lights: [-3, -1, 1, 3].map((x) => ({ color: '#ffd9a0', range: 4, at: [x, 2.5, 0] })) }, make: { args: { shapes: bulbs } } },
+    'core-twinkle-lights@1': { tags: ['twinkle'], components: { lights: [-3.5, -1.5, 0.5, 2.5].map((x) => ({ range: 4, at: [x, 2.5, 0], pattern: 'twinkle' })) } },
+    'core-string-lights@1': { components: { light: { range: 8 } }, make: { args: { shapes: bulbs } } },
+    'mc-festoon-model@1': { size: { box: [8, 3, 0.2] } },
+    'lamp@1': { components: { light: { range: 8 } } },
+  };
+  const strand = { id: 's', def: 'core-string-lights@2', state: { on: true } as Record<string, unknown> };
+  const model = { entities: new Map<string, any>([['s', strand]]), constants: { extent: 400 }, resolvedDef: (r: string) => defs[r], worldPose: (e: any) => ({ x: e.id === 'lamp' ? 100 : 0, y: 0, z: 0 }) };
+  const living = new GodWorldLiving({ active: true, group: new THREE.Group(), model, groundAt: () => 0 } as any), bounds = worldNightBounds(400);
+  living.update(0, 0);
+  assert.equal(living.lights, 11, 'one pool per bulb');
+  assert.equal(living.group.userData.edenLightSources.length, 4, 'the halos stay at its four light points');
+  const map = uniforms.uEdenLightMap.value.map, along = [-3.5, -2, 0, 2, 3.5].map((x) => sample(map, x, 0, bounds));
+  assert.ok(along.every((v) => v > 150), `lit along its whole length: ${along}`);
+  assert.ok(Math.max(...along) - Math.min(...along) < 120, `one even band, not spots: ${along}`);
+  assert.ok(sample(map, 0, 2, bounds) > 100 && sample(map, 0, 12, bounds) < 20, 'a soft glow beside the strand that fades');
+  model.entities.set('lamp', { id: 'lamp', def: 'lamp@1' }); living.update(1000, 0);
+  const lamp = sample(map, 100, 0, bounds), peak = sample(map, 0, 0, bounds);
+  assert.ok(peak >= lamp * 0.8 && peak <= lamp * 1.6, `about as bright as a lamp's pool (${peak} vs ${lamp})`);
+  model.entities.delete('lamp'); strand.state.on = false; living.update(2000, 0);
+  assert.equal(living.lights, 0); assert.equal(sample(map, 0, 0, bounds), 0, 'switched off, no light');
+  strand.state.on = true; strand.def = 'core-twinkle-lights@1'; living.update(3000, 0);
+  assert.equal(living.lights, 4, 'no bulbs in its model: its light points');
+  strand.def = 'core-string-lights@1'; living.update(4000, 0);
+  assert.equal(living.lights, 11, 'one light at its foot: still bulb by bulb');
+  assert.ok(sample(map, -3.5, 0, bounds) > 150 && sample(map, 3.5, 0, bounds) > 150, 'lit to both ends, not one point');
+  strand.def = 'mc-festoon-model@1'; living.update(5000, 0);
+  assert.equal(living.lights, 8, 'a model that names no light: along the top of its box');
+  living.dispose();
+});
+
 test('patterns are deterministic gentle cycles; chase follows bulb order, twinkle uses stable independent phases', () => {
   for(const pattern of ['steady','blink','twinkle','chase','pulse'] as const){
     for(let i=0;i<60;i++){const t=i/10+.017,v=lightPatternLevel(pattern,t,.2);assert.ok(v>=.15&&v<=1);assert.ok(Math.abs(v-lightPatternLevel(pattern,t+6,.2))<1e-12);assert.equal(lightPatternLevel(pattern,t,.2,true),1);}
