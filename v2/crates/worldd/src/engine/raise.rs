@@ -33,7 +33,7 @@ use replica::tree::Tree;
 use replica::world_model::{plain, show};
 use sim::activity::carry::Carry;
 use sim::activity::carry::grips::{self, Hold, Holds};
-use sim::activity::carry::raise::{PACE, Raise};
+use sim::activity::carry::raise::{PACE, Raise, Spec};
 use sim::controller::{Controller, Track};
 use sim::ground::scene::xform_to;
 use sim::slots::Slots;
@@ -68,6 +68,39 @@ const INTO_COS: i128 = 966;
 const M: i64 = 1_000_000;
 /// Half the distance between a carrier's two hands along its post, µm.
 const HAND_HALF: i64 = 100_000;
+
+/// Hand contacts along a raising post, clamped to its ends; all distances are in micrometres.
+pub fn contact_pair(p: Vec3, height: i64) -> [Vec3; 2] {
+    [
+        Vec3::new(p.x, (p.y - HAND_HALF).max(0), p.z),
+        Vec3::new(p.x, (p.y + HAND_HALF).min(height), p.z),
+    ]
+}
+
+/// A frame laid toward the authored side of its slot using the existing carry orientation. The reverse
+/// approach raises to the opposite upright half turn, so it requires the part's existing front/back symmetry.
+pub fn approach(spec: Spec, slot_turn: Quat, approach_mdeg: i64) -> R<Quat> {
+    if !matches!(approach_mdeg, 0 | 180_000) {
+        return Err(refusal(
+            "raise.approach",
+            "approach must be 0 or 180000 millidegrees",
+        ));
+    }
+    if approach_mdeg != 0 && !spec.symmetric {
+        return Err(refusal(
+            "raise.not-at-slot",
+            "reverse approach requires front_back symmetry",
+        ));
+    }
+    let pose = |e| refusal("part-pose", format!("{e:?}"));
+    // Same face-up lay as a normal carry set-down, with the long axis toward local -Z (two_bays).
+    let half = 759_250_125;
+    let lay = Quat::new(half, -half, 0, 0).map_err(pose)?;
+    slot_turn
+        .then(Quat::from_yaw_mdeg(approach_mdeg).map_err(pose)?)
+        .and_then(|q| q.then(lay))
+        .map_err(pose)
+}
 
 /// A part on its way up or down.
 pub struct Raising {
@@ -146,12 +179,14 @@ impl Raising {
         let h = self.geo.holds(self.r)?;
         Ok([
             Carrier {
+                hands: Some(contact_pair(h[0], self.geo.spec.height)),
                 body: self.lifter,
                 feet: lifter,
                 reach: self.reach,
                 grip: h[0],
             },
             Carrier {
+                hands: Some(contact_pair(h[1], self.geo.spec.height)),
                 body: self.footer,
                 feet: footer,
                 reach: self.reach,
@@ -478,10 +513,7 @@ impl Engine {
             body,
             grip: name.to_owned(),
             at,
-            hands: [
-                Vec3::new(p.x, (p.y - HAND_HALF).max(0), p.z),
-                Vec3::new(p.x, (p.y + HAND_HALF).min(h), p.z),
-            ],
+            hands: contact_pair(p, h),
         };
         Ok(Holds {
             load: ra.part,

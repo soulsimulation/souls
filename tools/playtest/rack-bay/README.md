@@ -1,0 +1,60 @@
+# Rack building entries
+
+`make-plan.mjs` produces an ordinary plan entry using the existing row generator:
+
+```sh
+node tools/playtest/rack-bay/make-plan.mjs two_bays
+node tools/playtest/rack-bay/make-plan.mjs '{"baysLong":1,"baysWide":1,"levels":2,"plywood":true,"stair":false}'
+```
+
+The stack uses touching deck strips and 400 mm stepped ends, keeping the raise
+crew clear of the adjacent row's frame posts.
+
+The presets are `two_bays`, `stack`, `corridor`, `single_bay`, and `one_wall`.
+`levels: 2` means ground plus the existing 1.8 m deck. Other storey counts and
+beam heights return a named unsupported reason; this tool does not implement
+handing parts between floors. Slots state arrival order and joins. A standing
+slot's `approach_mdeg` selects local minus-Z (omitted/0) or plus-Z (180000) for
+its lay pose. The reverse adds a vertical half turn before the canonical lying
+turn and requires the existing front-back symmetry; it does not turn a load
+over. Authored final turns and connector names remain unchanged.
+
+Save output under ignored scratch before checking it. Do not redirect onto an
+existing kind entry: the generator reads the library before producing output.
+
+```sh
+node tools/playtest/rack-bay/make-plan.mjs single_bay > .local/single-plan.json
+node tools/playtest/rack-bay/check-plan.mjs .local/single-plan.json
+```
+
+The checker accepts only kind entries or ignored local plans, rejects private
+subtrees and credential names, and checks the requested and resolved paths.
+Its isolated Cargo build, temporary files and fake-world directories stay under
+`.local/5737-plan-check`. No server, model or persisted world is started.
+
+The Rust executable uses the engine's entry reader, support commit guard,
+bracing/hold rules, grip reach, raise trajectory, carry/load sweeps, feed and
+crew movement rules, and ground cut/exit rules. It scans unfilled places in authored numbering and fills the first currently
+admitted place, deferring places whose supports are missing. Every candidate
+uses isolated state; refusals do not retain holders, obstacles or crew costs.
+After each success the scan restarts; a full round without progress reports
+the first refused place and reason. Crew counts include holders
+retained for unbraced frames while the next part arrives. The output identifies
+the rule families used and the per-place crew counts.
+
+Each admitted arrival includes an incoming loaded-crew path from outside the
+built footprint, checked with the world's load sweeps and crew movement rules.
+The reported `incomingPath` endpoints are millimetres in the plan's frame.
+The tool tries eight straight incoming candidates; failure to prove one returns
+`carry.arrival-unproven` and does not claim that every possible turning route is
+blocked. It does not choose a material yard.
+
+This is an authoring check, not a completed live build. Activity scheduling and
+live handoffs still require a served run. A successful
+check still needs the served build cases and real-speed visual proof.
+
+Run its geometry and refusal cases with:
+
+```sh
+node --test tools/playtest/rack-bay/plans.test.mjs tools/playtest/rack-bay/input-path.test.mjs
+```

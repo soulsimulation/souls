@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-02 #5737 D2-D4: mars:deck_row_2 gains an explicit local plus-Z far-frame approach and admits one build activity, with its seated turns and named joins unchanged. New plan entries mars:deck_stack_2, mars:deck_corridor_3, mars:deck_single and mars:deck_wall reuse the standard parts at the same 1.8 m deck height. The stack has two touching deck strips with the second row offset longitudinally by 400 mm, giving stepped ends and clearance for the raise footer beside the adjacent frame; the corridor has an open 2x4 ceiling; the single bay has plywood and no stair; the wall bay adds one panel. New mars:plywood_wall is a 19 mm plywood panel cut to the 1198 mm gap between the low beam top and high beam underside, resting on the low beam. Its member stand field follows the standard beam interface. Every plan admits at most one build activity. Entry references are hashes of their bytes; prior revisions retain their bytes. No support, reach, carry collision or exit rule is relaxed.",
+  "findings": []
+}

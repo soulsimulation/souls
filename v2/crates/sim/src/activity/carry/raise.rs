@@ -21,9 +21,10 @@ use super::{R, blend, pose_refusal, refuse};
 
 /// A unit direction's length, and µm in a metre.
 pub const M: i64 = 1_000_000;
-/// How high above the ground the lifter's hands are at most, µm (the scripted build's `LIFT_HAND`: under a standing
-/// body's overhead reach).
-pub const LIFT_HAND: i64 = 1_900_000;
+/// Height of the lifter's contact midpoint, µm. With hands 0.1 m either side along the post, this keeps both
+/// reachable by the production body at the admitted side stance, throughout the tilt. The former 1.9 m midpoint
+/// put the upper hand beyond the arm even though it passed the coarse overhead reach check.
+pub const LIFT_HAND: i64 = 1_650_000;
 /// How far beyond a post's outer face the footer and the lifter stand, µm (the scripted build's hold stations): 80 mm
 /// clear of the ground the standing part takes about it, so a carrier a few centimetres off its place still stands
 /// on ground when it stands.
@@ -595,5 +596,35 @@ mod tests {
         let lie = Quat::new(half, half, 0, 0).unwrap();
         let r = Raise::down(s, Vec3::ZERO, lie, None, Vec3::ZERO).unwrap_err();
         assert_eq!(r.name, "raise.not-standing");
+    }
+}
+
+#[cfg(test)]
+mod contact_reach_regression {
+    use super::*;
+
+    /// The production rig's shoulder/arm bound at an admitted raise stance. This is a fixed observed pose,
+    /// not a new engine body model: the raise must not prescribe a hand above the arm's physical reach.
+    #[test]
+    fn upper_raise_contact_is_reachable_at_the_admitted_standing_stance() {
+        let spec = Spec {
+            height: 3_657_600,
+            half_width: 609_500,
+            half_thick: 38_000,
+            crew: 2,
+            symmetric: true,
+        };
+        let tilt = spec.tilt(0);
+        let upper = spec.hold_up(tilt) + super::super::grips::HAND_HALF;
+        // Fixed production pose from the public raise probe: shoulder 1.3511 m above its supported feet,
+        // 0.4103 m sideways and 0.1064 m along from the contact; the two arm bones total 0.62 m.
+        let distance_sq = i128::from(410_300_i64).pow(2)
+            + i128::from(106_400_i64).pow(2)
+            + i128::from(upper - 1_351_100).pow(2);
+        assert!(
+            distance_sq <= i128::from(620_000_i64).pow(2),
+            "upper contact is {} mm above the ground and outside the production arm's reach",
+            upper / 1000
+        );
     }
 }

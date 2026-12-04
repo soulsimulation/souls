@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-03 #5813: new revisions of rack_upright and rack_upright_6m author centered transverse lying-hand offsets on their end crossbars. The normal frame retains grip centers 319/2307 mm. The 6-metre frame retains its foot grip at 300 mm and corrects its top grip from 5796 to 5965 mm, on the existing top crossbar spanning 5946\u20135984 mm. Both advertised stations reach both contacts, also reversed and rotated. Bounds, solids, looks, crew counts, 700 mm reach, 340 mm clearance and standing contacts are unchanged. Old revisions retain their original bytes.",
+  "findings": []
+}

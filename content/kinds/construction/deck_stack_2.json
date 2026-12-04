@@ -1,0 +1,960 @@
+{
+ "format": "souls-entry/1",
+ "kind": "mars:deck_stack_2",
+ "owner": "thing",
+ "slots": {
+  "row_1_frame_2": {
+   "admits": "thing",
+   "kinds": [
+    "mars:rack_upright_12ft"
+   ],
+   "most": 1,
+   "at_mm": [-914, 0, 0]
+  },
+  "row_1_frame_1": {
+   "admits": "thing",
+   "kinds": [
+    "mars:rack_upright_12ft"
+   ],
+   "most": 1,
+   "at_mm": [-914, 0, -2896]
+  },
+  "row_1_beam_1_low_l": {
+   "admits": "thing",
+   "kinds": [
+    "mars:deck_beam"
+   ],
+   "most": 1,
+   "at_mm": [-1486, 500, -1448],
+   "joins": [
+    {
+     "to": "row_1_frame_1",
+     "own": "end_l",
+     "its": "seat_front_l_0"
+    },
+    {
+     "to": "row_1_frame_2",
+     "own": "end_r",
+     "its": "seat_back_l_0"
+    }
+   ]
+  },
+  "row_1_beam_1_low_r": {
+   "admits": "thing",
+   "kinds": [
+    "mars:deck_beam"
+   ],
+   "most": 1,
+   "at_mm": [-342, 500, -1448],
+   "joins": [
+    {
+     "to": "row_1_frame_1",
+     "own": "end_l",
+     "its": "seat_front_r_0"
+    },
+    {
+     "to": "row_1_frame_2",
+     "own": "end_r",
+     "its": "seat_back_r_0"
+    }
+   ]
+  },
+  "row_1_beam_1_high_l": {
+   "admits": "thing",
+   "kinds": [
+    "mars:deck_beam"
+   ],
+   "most": 1,
+   "at_mm": [-1486, 1800, -1448],
+   "joins": [
+    {
+     "to": "row_1_frame_1",
+     "own": "end_l",
+     "its": "seat_front_l_1"
+    },
+    {
+     "to": "row_1_frame_2",
+     "own": "end_r",
+     "its": "seat_back_l_1"
+    }
+   ]
+  },
+  "row_1_beam_1_high_r": {
+   "admits": "thing",
+   "kinds": [
+    "mars:deck_beam"
+   ],
+   "most": 1,
+   "at_mm": [-342, 1800, -1448],
+   "joins": [
+    {
+     "to": "row_1_frame_1",
+     "own": "end_l",
+     "its": "seat_front_r_1"
+    },
+    {
+     "to": "row_1_frame_2",
+     "own": "end_r",
+     "its": "seat_back_r_1"
+    }
+   ]
+  },
+  "row_1_frame_3": {
+   "admits": "thing",
+   "kinds": [
+    "mars:rack_upright_12ft"
+   ],
+   "most": 1,
+   "at_mm": [-914, 0, 2896],
+   "approach_mdeg": 180000
+  },
+  "row_1_beam_2_low_l": {
+   "admits": "thing",
+   "kinds": [
+    "mars:deck_beam"
+   ],
+   "most": 1,
+   "at_mm": [-1486, 500, 1448],
+   "joins": [
+    {
+     "to": "row_1_frame_2",
+     "own": "end_l",
+     "its": "seat_front_l_0"
+    },
+    {
+     "to": "row_1_frame_3",
+     "own": "end_r",
+     "its": "seat_back_l_0"
+    }
+   ]
+  },
+  "row_1_beam_2_low_r": {
+   "admits": "thing",
+   "kinds": [
+    "mars:deck_beam"
+   ],
+   "most": 1,
+   "at_mm": [-342, 500, 1448],
+   "joins": [
+    {
+     "to": "row_1_frame_2",
+     "own": "end_l",
+     "its": "seat_front_r_0"
+    },
+    {
+     "to": "row_1_frame_3",
+     "own": "end_r",
+     "its": "seat_back_r_0"
+    }
+   ]
+  },
+  "row_1_beam_2_high_l": {
+   "admits": "thing",
+   "kinds": [
+    "mars:deck_beam"
+   ],
+   "most": 1,
+   "at_mm": [-1486, 1800, 1448],
+   "joins": [
+    {
+     "to": "row_1_frame_2",
+     "own": "end_l",
+     "its": "seat_front_l_1"
+    },
+    {
+     "to": "row_1_frame_3",
+     "own": "end_r",
+     "its": "seat_back_l_1"
+    }
+   ]
+  },
+  "row_1_beam_2_high_r": {
+   "admits": "thing",
+   "kinds": [
+    "mars:deck_beam"
+   ],
+   "most": 1,
+   "at_mm": [-342, 1800, 1448],
+   "joins": [
+    {
+     "to": "row_1_frame_2",
+     "own": "end_l",
+     "its": "seat_front_r_1"
+    },
+    {
+     "to": "row_1_frame_3",
+     "own": "end_r",
+     "its": "seat_back_r_1"
+    }
+   ]
+  },
+  "row_1_joist_1_1": {
+   "admits": "thing",
+   "kinds": [
+    "mars:two_by_four"
+   ],
+   "most": 1,
+   "at_mm": [-914, 1902, -2620],
+   "joins": [
+    {
+     "to": "row_1_beam_1_high_l"
+    },
+    {
+     "to": "row_1_beam_1_high_r"
+    }
+   ]
+  },
+  "row_1_joist_1_2": {
+   "admits": "thing",
+   "kinds": [
+    "mars:two_by_four"
+   ],
+   "most": 1,
+   "at_mm": [-914, 1902, -2020],
+   "joins": [
+    {
+     "to": "row_1_beam_1_high_l"
+    },
+    {
+     "to": "row_1_beam_1_high_r"
+    }
+   ]
+  },
+  "row_1_joist_1_3": {
+   "admits": "thing",
+   "kinds": [
+    "mars:two_by_four"
+   ],
+   "most": 1,
+   "at_mm": [-914, 1902, -1450],
+   "joins": [
+    {
+     "to": "row_1_beam_1_high_l"
+    },
+    {
+     "to": "row_1_beam_1_high_r"
+    }
+   ]
+  },
+  "row_1_joist_1_4": {
+   "admits": "thing",
+   "kinds": [
+    "mars:two_by_four"
+   ],
+   "most": 1,
+   "at_mm": [-914, 1902, -870],
+   "joins": [
+    {
+     "to": "row_1_beam_1_high_l"
+    },
+    {
+     "to": "row_1_beam_1_high_r"
+    }
+   ]
+  },
+  "row_1_joist_1_5": {
+   "admits": "thing",
+   "kinds": [
+    "mars:two_by_four"
+   ],
+   "most": 1,
+   "at_mm": [-914, 1902, -270],
+   "joins": [
+    {
+     "to": "row_1_beam_1_high_l"
+    },
+    {
+     "to": "row_1_beam_1_high_r"
+    }
+   ]
+  },
+  "row_1_joist_2_1": {
+   "admits": "thing",
+   "kinds": [
+    "mars:two_by_four"
+   ],
+   "most": 1,
+   "at_mm": [-914, 1902, 276],
+   "joins": [
+    {
+     "to": "row_1_beam_2_high_l"
+    },
+    {
+     "to": "row_1_beam_2_high_r"
+    }
+   ]
+  },
+  "row_1_joist_2_2": {
+   "admits": "thing",
+   "kinds": [
+    "mars:two_by_four"
+   ],
+   "most": 1,
+   "at_mm": [-914, 1902, 876],
+   "joins": [
+    {
+     "to": "row_1_beam_2_high_l"
+    },
+    {
+     "to": "row_1_beam_2_high_r"
+    }
+   ]
+  },
+  "row_1_joist_2_3": {
+   "admits": "thing",
+   "kinds": [
+    "mars:two_by_four"
+   ],
+   "most": 1,
+   "at_mm": [-914, 1902, 1446],
+   "joins": [
+    {
+     "to": "row_1_beam_2_high_l"
+    },
+    {
+     "to": "row_1_beam_2_high_r"
+    }
+   ]
+  },
+  "row_1_joist_2_4": {
+   "admits": "thing",
+   "kinds": [
+    "mars:two_by_four"
+   ],
+   "most": 1,
+   "at_mm": [-914, 1902, 2026],
+   "joins": [
+    {
+     "to": "row_1_beam_2_high_l"
+    },
+    {
+     "to": "row_1_beam_2_high_r"
+    }
+   ]
+  },
+  "row_1_joist_2_5": {
+   "admits": "thing",
+   "kinds": [
+    "mars:two_by_four"
+   ],
+   "most": 1,
+   "at_mm": [-914, 1902, 2626],
+   "joins": [
+    {
+     "to": "row_1_beam_2_high_l"
+    },
+    {
+     "to": "row_1_beam_2_high_r"
+    }
+   ]
+  },
+  "row_1_sheet_1_1": {
+   "admits": "thing",
+   "kinds": [
+    "mars:plywood_sheet"
+   ],
+   "most": 1,
+   "at_mm": [-914, 1991, -2060],
+   "joins": [
+    {
+     "to": "row_1_joist_1_1"
+    },
+    {
+     "to": "row_1_joist_1_2"
+    },
+    {
+     "to": "row_1_joist_1_3"
+    }
+   ]
+  },
+  "row_1_sheet_1_2": {
+   "admits": "thing",
+   "kinds": [
+    "mars:plywood_sheet"
+   ],
+   "most": 1,
+   "at_mm": [-914, 1991, -841],
+   "joins": [
+    {
+     "to": "row_1_joist_1_3"
+    },
+    {
+     "to": "row_1_joist_1_4"
+    },
+    {
+     "to": "row_1_joist_1_5"
+    }
+   ]
+  },
+  "row_1_sheet_2_1": {
+   "admits": "thing",
+   "kinds": [
+    "mars:plywood_sheet"
+   ],
+   "most": 1,
+   "at_mm": [-914, 1991, 836],
+   "joins": [
+    {
+     "to": "row_1_joist_2_1"
+    },
+    {
+     "to": "row_1_joist_2_2"
+    },
+    {
+     "to": "row_1_joist_2_3"
+    }
+   ]
+  },
+  "row_1_sheet_2_2": {
+   "admits": "thing",
+   "kinds": [
+    "mars:plywood_sheet"
+   ],
+   "most": 1,
+   "at_mm": [-914, 1991, 2055],
+   "joins": [
+    {
+     "to": "row_1_joist_2_3"
+    },
+    {
+     "to": "row_1_joist_2_4"
+    },
+    {
+     "to": "row_1_joist_2_5"
+    }
+   ]
+  },
+  "row_1_stair": {
+   "admits": "thing",
+   "kinds": [
+    "mars:stair_flight"
+   ],
+   "most": 1,
+   "at_mm": [-3078, 0, -2165],
+   "turn_mdeg": 0,
+   "joins": [
+    {
+     "to": "row_1_beam_1_high_l"
+    }
+   ]
+  },
+  "row_2_frame_2": {
+   "admits": "thing",
+   "kinds": [
+    "mars:rack_upright_12ft"
+   ],
+   "most": 1,
+   "at_mm": [915, 0, 400]
+  },
+  "row_2_frame_1": {
+   "admits": "thing",
+   "kinds": [
+    "mars:rack_upright_12ft"
+   ],
+   "most": 1,
+   "at_mm": [915, 0, -2496]
+  },
+  "row_2_beam_1_low_l": {
+   "admits": "thing",
+   "kinds": [
+    "mars:deck_beam"
+   ],
+   "most": 1,
+   "at_mm": [343, 500, -1048],
+   "joins": [
+    {
+     "to": "row_2_frame_1",
+     "own": "end_l",
+     "its": "seat_front_l_0"
+    },
+    {
+     "to": "row_2_frame_2",
+     "own": "end_r",
+     "its": "seat_back_l_0"
+    }
+   ]
+  },
+  "row_2_beam_1_low_r": {
+   "admits": "thing",
+   "kinds": [
+    "mars:deck_beam"
+   ],
+   "most": 1,
+   "at_mm": [1487, 500, -1048],
+   "joins": [
+    {
+     "to": "row_2_frame_1",
+     "own": "end_l",
+     "its": "seat_front_r_0"
+    },
+    {
+     "to": "row_2_frame_2",
+     "own": "end_r",
+     "its": "seat_back_r_0"
+    }
+   ]
+  },
+  "row_2_beam_1_high_l": {
+   "admits": "thing",
+   "kinds": [
+    "mars:deck_beam"
+   ],
+   "most": 1,
+   "at_mm": [343, 1800, -1048],
+   "joins": [
+    {
+     "to": "row_2_frame_1",
+     "own": "end_l",
+     "its": "seat_front_l_1"
+    },
+    {
+     "to": "row_2_frame_2",
+     "own": "end_r",
+     "its": "seat_back_l_1"
+    }
+   ]
+  },
+  "row_2_beam_1_high_r": {
+   "admits": "thing",
+   "kinds": [
+    "mars:deck_beam"
+   ],
+   "most": 1,
+   "at_mm": [1487, 1800, -1048],
+   "joins": [
+    {
+     "to": "row_2_frame_1",
+     "own": "end_l",
+     "its": "seat_front_r_1"
+    },
+    {
+     "to": "row_2_frame_2",
+     "own": "end_r",
+     "its": "seat_back_r_1"
+    }
+   ]
+  },
+  "row_2_frame_3": {
+   "admits": "thing",
+   "kinds": [
+    "mars:rack_upright_12ft"
+   ],
+   "most": 1,
+   "at_mm": [915, 0, 3296],
+   "approach_mdeg": 180000
+  },
+  "row_2_beam_2_low_l": {
+   "admits": "thing",
+   "kinds": [
+    "mars:deck_beam"
+   ],
+   "most": 1,
+   "at_mm": [343, 500, 1848],
+   "joins": [
+    {
+     "to": "row_2_frame_2",
+     "own": "end_l",
+     "its": "seat_front_l_0"
+    },
+    {
+     "to": "row_2_frame_3",
+     "own": "end_r",
+     "its": "seat_back_l_0"
+    }
+   ]
+  },
+  "row_2_beam_2_low_r": {
+   "admits": "thing",
+   "kinds": [
+    "mars:deck_beam"
+   ],
+   "most": 1,
+   "at_mm": [1487, 500, 1848],
+   "joins": [
+    {
+     "to": "row_2_frame_2",
+     "own": "end_l",
+     "its": "seat_front_r_0"
+    },
+    {
+     "to": "row_2_frame_3",
+     "own": "end_r",
+     "its": "seat_back_r_0"
+    }
+   ]
+  },
+  "row_2_beam_2_high_l": {
+   "admits": "thing",
+   "kinds": [
+    "mars:deck_beam"
+   ],
+   "most": 1,
+   "at_mm": [343, 1800, 1848],
+   "joins": [
+    {
+     "to": "row_2_frame_2",
+     "own": "end_l",
+     "its": "seat_front_l_1"
+    },
+    {
+     "to": "row_2_frame_3",
+     "own": "end_r",
+     "its": "seat_back_l_1"
+    }
+   ]
+  },
+  "row_2_beam_2_high_r": {
+   "admits": "thing",
+   "kinds": [
+    "mars:deck_beam"
+   ],
+   "most": 1,
+   "at_mm": [1487, 1800, 1848],
+   "joins": [
+    {
+     "to": "row_2_frame_2",
+     "own": "end_l",
+     "its": "seat_front_r_1"
+    },
+    {
+     "to": "row_2_frame_3",
+     "own": "end_r",
+     "its": "seat_back_r_1"
+    }
+   ]
+  },
+  "row_2_joist_1_1": {
+   "admits": "thing",
+   "kinds": [
+    "mars:two_by_four"
+   ],
+   "most": 1,
+   "at_mm": [915, 1902, -2220],
+   "joins": [
+    {
+     "to": "row_2_beam_1_high_l"
+    },
+    {
+     "to": "row_2_beam_1_high_r"
+    }
+   ]
+  },
+  "row_2_joist_1_2": {
+   "admits": "thing",
+   "kinds": [
+    "mars:two_by_four"
+   ],
+   "most": 1,
+   "at_mm": [915, 1902, -1620],
+   "joins": [
+    {
+     "to": "row_2_beam_1_high_l"
+    },
+    {
+     "to": "row_2_beam_1_high_r"
+    }
+   ]
+  },
+  "row_2_joist_1_3": {
+   "admits": "thing",
+   "kinds": [
+    "mars:two_by_four"
+   ],
+   "most": 1,
+   "at_mm": [915, 1902, -1050],
+   "joins": [
+    {
+     "to": "row_2_beam_1_high_l"
+    },
+    {
+     "to": "row_2_beam_1_high_r"
+    }
+   ]
+  },
+  "row_2_joist_1_4": {
+   "admits": "thing",
+   "kinds": [
+    "mars:two_by_four"
+   ],
+   "most": 1,
+   "at_mm": [915, 1902, -470],
+   "joins": [
+    {
+     "to": "row_2_beam_1_high_l"
+    },
+    {
+     "to": "row_2_beam_1_high_r"
+    }
+   ]
+  },
+  "row_2_joist_1_5": {
+   "admits": "thing",
+   "kinds": [
+    "mars:two_by_four"
+   ],
+   "most": 1,
+   "at_mm": [915, 1902, 130],
+   "joins": [
+    {
+     "to": "row_2_beam_1_high_l"
+    },
+    {
+     "to": "row_2_beam_1_high_r"
+    }
+   ]
+  },
+  "row_2_joist_2_1": {
+   "admits": "thing",
+   "kinds": [
+    "mars:two_by_four"
+   ],
+   "most": 1,
+   "at_mm": [915, 1902, 676],
+   "joins": [
+    {
+     "to": "row_2_beam_2_high_l"
+    },
+    {
+     "to": "row_2_beam_2_high_r"
+    }
+   ]
+  },
+  "row_2_joist_2_2": {
+   "admits": "thing",
+   "kinds": [
+    "mars:two_by_four"
+   ],
+   "most": 1,
+   "at_mm": [915, 1902, 1276],
+   "joins": [
+    {
+     "to": "row_2_beam_2_high_l"
+    },
+    {
+     "to": "row_2_beam_2_high_r"
+    }
+   ]
+  },
+  "row_2_joist_2_3": {
+   "admits": "thing",
+   "kinds": [
+    "mars:two_by_four"
+   ],
+   "most": 1,
+   "at_mm": [915, 1902, 1846],
+   "joins": [
+    {
+     "to": "row_2_beam_2_high_l"
+    },
+    {
+     "to": "row_2_beam_2_high_r"
+    }
+   ]
+  },
+  "row_2_joist_2_4": {
+   "admits": "thing",
+   "kinds": [
+    "mars:two_by_four"
+   ],
+   "most": 1,
+   "at_mm": [915, 1902, 2426],
+   "joins": [
+    {
+     "to": "row_2_beam_2_high_l"
+    },
+    {
+     "to": "row_2_beam_2_high_r"
+    }
+   ]
+  },
+  "row_2_joist_2_5": {
+   "admits": "thing",
+   "kinds": [
+    "mars:two_by_four"
+   ],
+   "most": 1,
+   "at_mm": [915, 1902, 3026],
+   "joins": [
+    {
+     "to": "row_2_beam_2_high_l"
+    },
+    {
+     "to": "row_2_beam_2_high_r"
+    }
+   ]
+  },
+  "row_2_sheet_1_1": {
+   "admits": "thing",
+   "kinds": [
+    "mars:plywood_sheet"
+   ],
+   "most": 1,
+   "at_mm": [915, 1991, -1660],
+   "joins": [
+    {
+     "to": "row_2_joist_1_1"
+    },
+    {
+     "to": "row_2_joist_1_2"
+    },
+    {
+     "to": "row_2_joist_1_3"
+    }
+   ]
+  },
+  "row_2_sheet_1_2": {
+   "admits": "thing",
+   "kinds": [
+    "mars:plywood_sheet"
+   ],
+   "most": 1,
+   "at_mm": [915, 1991, -441],
+   "joins": [
+    {
+     "to": "row_2_joist_1_3"
+    },
+    {
+     "to": "row_2_joist_1_4"
+    },
+    {
+     "to": "row_2_joist_1_5"
+    }
+   ]
+  },
+  "row_2_sheet_2_1": {
+   "admits": "thing",
+   "kinds": [
+    "mars:plywood_sheet"
+   ],
+   "most": 1,
+   "at_mm": [915, 1991, 1236],
+   "joins": [
+    {
+     "to": "row_2_joist_2_1"
+    },
+    {
+     "to": "row_2_joist_2_2"
+    },
+    {
+     "to": "row_2_joist_2_3"
+    }
+   ]
+  },
+  "row_2_sheet_2_2": {
+   "admits": "thing",
+   "kinds": [
+    "mars:plywood_sheet"
+   ],
+   "most": 1,
+   "at_mm": [915, 1991, 2455],
+   "joins": [
+    {
+     "to": "row_2_joist_2_3"
+    },
+    {
+     "to": "row_2_joist_2_4"
+    },
+    {
+     "to": "row_2_joist_2_5"
+    }
+   ]
+  }
+ },
+ "children": {
+  "build": {
+   "kind": "mars:carry_activity",
+   "most": 1
+  }
+ },
+ "geometry": {
+  "bounds_mm": [6157, 3658, 6668]
+ },
+ "motion": {
+  "how": "fixed"
+ },
+ "loose": {
+  "ever": true
+ },
+ "text": {
+  "card": "4 bays in 2 touching rows with stepped ends, one 1.8 m deck and an outer stair."
+ },
+ "card": {
+  "text": "card"
+ },
+ "looks": {
+  "shape": {
+   "round": 2,
+   "palette": {
+    "foot": "#e8632b",
+    "line": "#e9e4d8"
+   },
+   "tags": [
+    "plan",
+    "marked",
+    "ground"
+   ],
+   "shapes": [
+    {
+     "kind": "box",
+     "at": [-914, 5, 0],
+     "size": [1219, 10, 100],
+     "tint": "foot"
+    },
+    {
+     "kind": "box",
+     "at": [-914, 5, -2896],
+     "size": [1219, 10, 100],
+     "tint": "foot"
+    },
+    {
+     "kind": "box",
+     "at": [-914, 5, 2896],
+     "size": [1219, 10, 100],
+     "tint": "foot"
+    },
+    {
+     "kind": "box",
+     "at": [915, 5, 400],
+     "size": [1219, 10, 100],
+     "tint": "foot"
+    },
+    {
+     "kind": "box",
+     "at": [915, 5, -2496],
+     "size": [1219, 10, 100],
+     "tint": "foot"
+    },
+    {
+     "kind": "box",
+     "at": [915, 5, 3296],
+     "size": [1219, 10, 100],
+     "tint": "foot"
+    },
+    {
+     "kind": "box",
+     "at": [-1249, 5, -2924],
+     "size": [6158, 10, 20],
+     "tint": "line"
+    },
+    {
+     "kind": "box",
+     "at": [-1249, 5, 3324],
+     "size": [6158, 10, 20],
+     "tint": "line"
+    },
+    {
+     "kind": "box",
+     "at": [-4318, 5, 200],
+     "size": [20, 10, 6268],
+     "tint": "line"
+    },
+    {
+     "kind": "box",
+     "at": [1820, 5, 200],
+     "size": [20, 10, 6268],
+     "tint": "line"
+    }
+   ]
+  }
+ }
+}
