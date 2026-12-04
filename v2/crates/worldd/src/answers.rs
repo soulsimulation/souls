@@ -8088,19 +8088,15 @@ pub fn start<S: Storage + 'static>(
                     }
                     continue;
                 }
-                // The ticks due by the clock run first, back to back when behind (K7), so a busy queue never starves
-                // them; then events are taken until the next is due.
-                if let Err(e) = ticker.run_due(&mut *pace, &beat, &mut |n, s| c.tick(n, s)) {
+                // One complete due tick, then one FIFO event: neither catch-up nor a busy queue starves the other.
+                if let Err(e) = ticker.run_one_due(&mut *pace, &beat, &mut |n, s| c.tick(n, s)) {
                     eprintln!("worldd: {}", e.name());
                     break;
                 }
                 thread_quiet.set(c.still(), c.next_due(), c.records);
                 let Ok(due) = ticker.due() else { break };
                 let wait = due - pace.now();
-                if wait <= 0 {
-                    continue;
-                }
-                match rx.recv_timeout(Duration::from_micros(wait as u64)) {
+                match rx.recv_timeout(Duration::from_micros(wait.max(0) as u64)) {
                     Ok(Event::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                     Ok(Event::RunTo { done, .. }) => {
                         let _ = done.send(c.ran());

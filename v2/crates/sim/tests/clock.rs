@@ -166,3 +166,68 @@ fn a_restart_takes_the_later_of_the_wall_clock_and_the_last_logged() {
     let t = Ticker::new(line, m, Some(99), R0 + 1_000_000).unwrap();
     assert_eq!((t.next_tick(), t.world()), (100, 99 * TICK));
 }
+
+/// A service turn completes only one tick even while each tick creates more debt.
+#[test]
+fn one_due_tick_keeps_every_tick_start_and_accounting_while_still_behind() {
+    let (line, m) = timeline();
+    let mut clock = Fake::new(R0, vec![0, 100_000, 0, 100_000, 0, 100_000]);
+    let mut t = Ticker::new(line, m, None, R0).unwrap();
+    let beat = Heartbeat::new(R0);
+    let mut ran = Vec::new();
+    for next in 1..=3 {
+        assert!(
+            t.run_one_due(&mut clock, &beat, &mut |n, start| ran.push((n, start)))
+                .unwrap()
+        );
+        assert_eq!(t.next_tick(), next);
+    }
+    assert_eq!(ran, vec![(0, 0), (1, TICK), (2, 2 * TICK)]);
+    assert_eq!(
+        clock.next, 6,
+        "one entry and one post-tick reading per tick"
+    );
+    assert_eq!(
+        t.stats,
+        sim::clock::Stats {
+            ticks: 3,
+            last_tick_us: 100_000,
+            max_tick_us: 100_000,
+            overruns: 3,
+            lag_us: 100_000,
+            max_lag_us: 100_000,
+        }
+    );
+    assert_eq!(beat.read(), (2, R0 + 300_000));
+    assert_eq!(t.world(), 300_000);
+    assert!(
+        t.due().unwrap() < clock.at,
+        "the remaining debt is preserved"
+    );
+}
+
+/// A turn with nothing due reads once, clamps backwards time, and leaves tick accounting and heartbeat alone.
+#[test]
+fn one_due_tick_with_nothing_due_clamps_a_backwards_reading() {
+    let (line, m) = timeline();
+    let mut clock = Fake::new(R0, vec![0, 0, -100_000]);
+    let mut t = Ticker::new(line, m, None, R0).unwrap();
+    let beat = Heartbeat::new(R0);
+    let mut ran = Vec::new();
+    assert!(
+        t.run_one_due(&mut clock, &beat, &mut |n, start| ran.push((n, start)))
+            .unwrap()
+    );
+    let stats = t.stats;
+    let heartbeat = beat.read();
+    assert!(
+        !t.run_one_due(&mut clock, &beat, &mut |n, start| ran.push((n, start)))
+            .unwrap()
+    );
+    assert_eq!(clock.next, 3, "no post-tick reading when no tick ran");
+    assert_eq!(ran, vec![(0, 0)]);
+    assert_eq!(t.next_tick(), 1);
+    assert_eq!(t.world(), 0);
+    assert_eq!(t.stats, stats);
+    assert_eq!(beat.read(), heartbeat);
+}
