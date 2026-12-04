@@ -68,7 +68,8 @@ test('#5568: the carry page reads only load-kind nodes, and a kind defined after
  assert.deepEqual(f.loads[entityId('late')].p,[2,0,0]);
 });
 
-// Opt-in immutable recording control. The external harness only serves captured bytes to the real stream worker.
+// Opt-in recording control: baseline, Parts and catch-up pointer bytes stay unchanged in the real worker.
+// The sequential positive deliberately controls pointer progression and removes the later quiet watermark.
 // No recording is committed; invoke with CARRY_CATCHUP_HARNESS and --test-name-pattern='catch-up discriminator'.
 if(process.env.CARRY_CATCHUP_HARNESS){
  const {replay,retainedBody:body}=await import(process.env.CARRY_CATCHUP_HARNESS);
