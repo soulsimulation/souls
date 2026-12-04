@@ -311,6 +311,7 @@ fn handle(mut stream: TcpStream, app: &App) {
             if refused == "body-too-big" {
                 // Read what the sender still sends, so the close does not reset the answer away before it is read.
                 let _ = stream.shutdown(std::net::Shutdown::Write);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
                 let _ = std::io::copy(&mut (&stream).take(1 << 20), &mut std::io::sink());
             }
             return;
