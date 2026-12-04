@@ -115,6 +115,17 @@ test('current cosmetic contacts: missing membership, removal/recreation and expi
   const b=a.page(2000000).bodies['draw-person'];assert(b,kind);assert.equal(b.assignment.chosenAt,2000000,kind+' invalidates the old cosmetic assignment');
  }
 });
+test('current cosmetic contacts: source handoff discards cosmetic choices',()=>{
+ const a=lateContact();a.page(1000000);setCarryPage(a.parts);setCarryPage(null);assert.equal(a.page(2000000).bodies['draw-person'].assignment.chosenAt,2000000);
+});
+test('current cosmetic contacts: changed load/grip and explicit unknown contact fields cannot inherit choices',()=>{
+ for(const change of['grip','load','field']){const a=lateContact();a.page(1000000);
+  if(change==='field'){a.feed({from:1000000,to:2000000,nodes:[n('team','floor',{at:2000000,crewMembers:[a.m],carryField:'absent'})]});assert(!a.page(2000000).bodies['draw-person']);continue;}
+  const g={...a.g,...(change==='load'?{load:'other'}:{}),holds:[{...a.g.holds[0],...(change==='grip'?{grip:'point:other'}:{})}]};
+  a.feed({from:1000000,to:2000000,nodes:change==='load'?[n('other','floor',{at:2000000})]:[],carryChanges:[{at:2000000,node:'team',grips:g}]});
+  assert.equal(a.page(2000000).bodies['draw-person'].assignment.chosenAt,2000000);
+ }
+});
 test('current cosmetic contacts: incomplete current facts and future contacts fail closed',()=>{
  for(const missing of['body','load','pair','time','future']){
   const a=lateContact();
@@ -174,6 +185,12 @@ if(process.env.CARRY_CATCHUP_HARNESS){
  });
  test('catch-up discriminator: actual pointer catch-up must retain the original anatomical assignment',()=>{
   const {parts}=arms.get('catchup')!;assert.deepEqual(parts.recorded.anatomical(held(parts),body),[0,1]);
+ });
+ test('catch-up discriminator: current contacts remain published points with truthful cosmetic provenance',()=>{
+  const {parts,byBody}=arms.get('catchup')!,f=carryPageAt(at,byBody,parts)!,b=f.bodies[byBody.get(body)!],g=held(parts),h=g.holds.find(h=>h.body===body)!;
+  assert.deepEqual(f.errors,[]);assert.deepEqual(b.assignment,{source:'current-sample-cosmetic',chosenAt:at});
+  assert.deepEqual([b.hands.left,b.hands.right],b.order.map(i=>worldPoint(parts.recorded.pose(g.load,at)!,h.handsUm[i])));
+  assert.equal(parts.recorded.anatomical(g,body),null,'the stricter historical diagnostic remains unresolved');
  });
  test('catch-up discriminator: actual pointer catch-up must provide a carrier frame at the retained failed clock',()=>{
   const {parts,byBody}=arms.get('catchup')!;assert(!carryPageAt(at,byBody,parts)!.errors.includes('carrier-frame:'+body));
