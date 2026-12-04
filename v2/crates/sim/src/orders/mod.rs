@@ -756,6 +756,19 @@ impl Orders {
     /// target gone), the heads that take their freed slots, then each order's skill stepped and its inputs handed to
     /// the controller and logged. Returns the takes, for the world to commit.
     pub fn step(&mut self, c: &mut Controller, w: &dyn Where, now: Micros) -> Vec<Take> {
+        let (takes, staged) = self.stage(c, w, now);
+        self.finish(c, &staged, now);
+        takes
+    }
+
+    /// Step the same orders and their due ends, leaving inputs staged for the world's movement guard.
+    /// Call `finish` once after checking inputs, before the controller's single physical step.
+    pub fn stage(
+        &mut self,
+        c: &mut Controller,
+        w: &dyn Where,
+        now: Micros,
+    ) -> (Vec<Take>, crate::host::Staged) {
         self.sweep(c, w, now);
         let due: Vec<(Id, &'static str)> = self
             .open
@@ -886,7 +899,12 @@ impl Orders {
             };
             self.end(c, w, *b, &reason, now);
         }
-        let _ = hand_on(&staged, c);
+        (takes, staged)
+    }
+
+    /// Hand the checked staged inputs to the controller and log those exact inputs under their original orders.
+    pub fn finish(&mut self, c: &mut Controller, staged: &crate::host::Staged, now: Micros) {
+        let _ = hand_on(staged, c);
         for (b, d, input) in &staged.controls {
             let Some(o) = self.open.get_mut(b) else {
                 continue;
@@ -903,7 +921,6 @@ impl Orders {
                 vec![(1, order.intent.to_value()), (2, xyz(input.velocity))],
             );
         }
-        takes
     }
 
     /// After a restart: each order of the three kinds that `parts` (the log, in order) hold as accepted and not ended

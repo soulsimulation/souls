@@ -1,0 +1,601 @@
+{
+ "name": "frost-ridge-line",
+ "seconds": 108,
+ "hour": "14:20",
+ "size": "1920x1080",
+ "world": {
+  "template": "tools/launch-video/scenes/showcase/frost-ridge.json"
+ },
+ "souls": [
+  {
+   "id": "a",
+   "look": {
+    "frame": "masc",
+    "face": "adventurer",
+    "hair": "adventurer",
+    "top": "adventurer",
+    "bottom": "adventurer",
+    "shoes": "adventurer",
+    "hat": "beanie",
+    "scarf": "scarf",
+    "gloves": "gloves",
+    "bag": "backpack",
+    "facialHair": "beard"
+   },
+   "at": [
+    -6,
+    44
+   ]
+  },
+  {
+   "id": "b",
+   "look": {
+    "frame": "fem",
+    "face": "woman-adventurer",
+    "hair": "woman-adventurer",
+    "top": "woman-adventurer",
+    "bottom": "woman-adventurer",
+    "shoes": "woman-adventurer",
+    "hat": "beanie",
+    "scarf": "scarf",
+    "skin": "#7a4a30"
+   },
+   "at": [
+    10,
+    44
+   ]
+  },
+  {
+   "id": "c",
+   "body": "centaur",
+   "at": [
+    -6,
+    52
+   ]
+  },
+  {
+   "id": "d",
+   "look": {
+    "frame": "masc",
+    "face": "farmer",
+    "hair": "short",
+    "top": "farmer",
+    "bottom": "farmer",
+    "shoes": "farmer",
+    "scarf": "scarf",
+    "gloves": "gloves",
+    "facialHair": "mustache"
+   },
+   "at": [
+    10,
+    52
+   ]
+  },
+  {
+   "id": "e",
+   "look": {
+    "frame": "fem",
+    "face": "woman-worker",
+    "hair": "woman-worker",
+    "top": "woman-worker",
+    "bottom": "woman-worker",
+    "shoes": "woman-worker",
+    "scarf": "scarf",
+    "skin": "#c48a64"
+   },
+   "at": [
+    -4,
+    62
+   ]
+  },
+  {
+   "id": "f",
+   "body": "dog",
+   "at": [
+    10,
+    62
+   ]
+  }
+ ],
+ "setup": [
+  {
+   "each": {
+    "a": [
+     "act",
+     "walk:2,38",
+     "--wait"
+    ],
+    "b": [
+     "act",
+     "walk:2,39.7",
+     "--wait"
+    ],
+    "c": [
+     "act",
+     "walk:2,41.4",
+     "--wait"
+    ],
+    "d": [
+     "act",
+     "walk:2,43.1",
+     "--wait"
+    ],
+    "e": [
+     "act",
+     "walk:2,44.8",
+     "--wait"
+    ],
+    "f": [
+     "act",
+     "walk:2,46.5",
+     "--wait"
+    ]
+   }
+  }
+ ],
+ "beats": [
+  {
+   "at": 1,
+   "souls": [
+    "a"
+   ],
+   "do": [
+    "act",
+    "walk:8,22"
+   ]
+  },
+  {
+   "at": 14.6,
+   "souls": [
+    "a"
+   ],
+   "do": [
+    "act",
+    "walk:-4,8"
+   ]
+  },
+  {
+   "at": 29.4,
+   "souls": [
+    "a"
+   ],
+   "do": [
+    "act",
+    "walk:6,-6"
+   ]
+  },
+  {
+   "at": 43.1,
+   "souls": [
+    "a"
+   ],
+   "do": [
+    "act",
+    "walk:-2,-18"
+   ]
+  },
+  {
+   "at": 54.6,
+   "souls": [
+    "a"
+   ],
+   "do": [
+    "act",
+    "walk:2.48,-25.23"
+   ]
+  },
+  {
+   "at": 2.4,
+   "souls": [
+    "b"
+   ],
+   "do": [
+    "act",
+    "walk:8,22"
+   ]
+  },
+  {
+   "at": 17.4,
+   "souls": [
+    "b"
+   ],
+   "do": [
+    "act",
+    "walk:-4,8"
+   ]
+  },
+  {
+   "at": 32.1,
+   "souls": [
+    "b"
+   ],
+   "do": [
+    "act",
+    "walk:6,-6"
+   ]
+  },
+  {
+   "at": 45.9,
+   "souls": [
+    "b"
+   ],
+   "do": [
+    "act",
+    "walk:-2,-18"
+   ]
+  },
+  {
+   "at": 57.3,
+   "souls": [
+    "b"
+   ],
+   "do": [
+    "act",
+    "walk:0.58,-23.46"
+   ]
+  },
+  {
+   "at": 3.8,
+   "souls": [
+    "c"
+   ],
+   "do": [
+    "act",
+    "walk:8,22"
+   ]
+  },
+  {
+   "at": 20.1,
+   "souls": [
+    "c"
+   ],
+   "do": [
+    "act",
+    "walk:-4,8"
+   ]
+  },
+  {
+   "at": 34.9,
+   "souls": [
+    "c"
+   ],
+   "do": [
+    "act",
+    "walk:6,-6"
+   ]
+  },
+  {
+   "at": 48.6,
+   "souls": [
+    "c"
+   ],
+   "do": [
+    "act",
+    "walk:-2,-18"
+   ]
+  },
+  {
+   "at": 60,
+   "souls": [
+    "c"
+   ],
+   "do": [
+    "act",
+    "walk:-1.91,-24.23"
+   ]
+  },
+  {
+   "at": 5.2,
+   "souls": [
+    "d"
+   ],
+   "do": [
+    "act",
+    "walk:8,22"
+   ]
+  },
+  {
+   "at": 22.9,
+   "souls": [
+    "d"
+   ],
+   "do": [
+    "act",
+    "walk:-4,8"
+   ]
+  },
+  {
+   "at": 37.6,
+   "souls": [
+    "d"
+   ],
+   "do": [
+    "act",
+    "walk:6,-6"
+   ]
+  },
+  {
+   "at": 51.4,
+   "souls": [
+    "d"
+   ],
+   "do": [
+    "act",
+    "walk:-2,-18"
+   ]
+  },
+  {
+   "at": 62.8,
+   "souls": [
+    "d"
+   ],
+   "do": [
+    "act",
+    "walk:-2.48,-26.77"
+   ]
+  },
+  {
+   "at": 6.6,
+   "souls": [
+    "e"
+   ],
+   "do": [
+    "act",
+    "walk:8,22"
+   ]
+  },
+  {
+   "at": 25.6,
+   "souls": [
+    "e"
+   ],
+   "do": [
+    "act",
+    "walk:-4,8"
+   ]
+  },
+  {
+   "at": 40.4,
+   "souls": [
+    "e"
+   ],
+   "do": [
+    "act",
+    "walk:6,-6"
+   ]
+  },
+  {
+   "at": 54.1,
+   "souls": [
+    "e"
+   ],
+   "do": [
+    "act",
+    "walk:-2,-18"
+   ]
+  },
+  {
+   "at": 65.6,
+   "souls": [
+    "e"
+   ],
+   "do": [
+    "act",
+    "walk:-0.58,-28.54"
+   ]
+  },
+  {
+   "at": 8,
+   "souls": [
+    "f"
+   ],
+   "do": [
+    "act",
+    "walk:8,22"
+   ]
+  },
+  {
+   "at": 28.4,
+   "souls": [
+    "f"
+   ],
+   "do": [
+    "act",
+    "walk:-4,8"
+   ]
+  },
+  {
+   "at": 43.2,
+   "souls": [
+    "f"
+   ],
+   "do": [
+    "act",
+    "walk:6,-6"
+   ]
+  },
+  {
+   "at": 56.9,
+   "souls": [
+    "f"
+   ],
+   "do": [
+    "act",
+    "walk:-2,-18"
+   ]
+  },
+  {
+   "at": 68.3,
+   "souls": [
+    "f"
+   ],
+   "do": [
+    "act",
+    "walk:1.91,-27.77"
+   ]
+  },
+  {
+   "at": 76,
+   "souls": [
+    "a"
+   ],
+   "do": [
+    "together",
+    "offer",
+    "group-jumping-jacks",
+    "@b",
+    "@d",
+    "@e"
+   ]
+  },
+  {
+   "at": 78,
+   "souls": [
+    "b"
+   ],
+   "do": [
+    "together",
+    "accept",
+    "group-jumping-jacks"
+   ]
+  },
+  {
+   "at": 79,
+   "souls": [
+    "d"
+   ],
+   "do": [
+    "together",
+    "accept",
+    "group-jumping-jacks"
+   ]
+  },
+  {
+   "at": 80,
+   "souls": [
+    "e"
+   ],
+   "do": [
+    "together",
+    "accept",
+    "group-jumping-jacks"
+   ]
+  }
+ ],
+ "camera": {
+  "path": [
+   {
+    "at": 0,
+    "position": [
+     70,
+     30,
+     95
+    ],
+    "target": [
+     0,
+     4,
+     12
+    ],
+    "fov": 55
+   },
+   {
+    "at": 13,
+    "position": [
+     28,
+     7,
+     36
+    ],
+    "target": [
+     5,
+     1,
+     28
+    ],
+    "fov": 48
+   },
+   {
+    "at": 27,
+    "position": [
+     16,
+     6,
+     18
+    ],
+    "target": [
+     1,
+     1.5,
+     14
+    ],
+    "fov": 48
+   },
+   {
+    "at": 42,
+    "position": [
+     -12,
+     9,
+     0
+    ],
+    "target": [
+     2,
+     4,
+     -4
+    ],
+    "fov": 48
+   },
+   {
+    "at": 57,
+    "position": [
+     -6,
+     20,
+     -44
+    ],
+    "target": [
+     1,
+     8,
+     -12
+    ],
+    "fov": 50
+   },
+   {
+    "at": 72,
+    "position": [
+     7,
+     15.5,
+     -20
+    ],
+    "target": [
+     0,
+     13.6,
+     -26.5
+    ],
+    "fov": 42
+   },
+   {
+    "at": 90,
+    "position": [
+     -7,
+     15.5,
+     -19.5
+    ],
+    "target": [
+     0,
+     13.6,
+     -26.5
+    ],
+    "fov": 42
+   },
+   {
+    "at": 108,
+    "position": [
+     55,
+     45,
+     40
+    ],
+    "target": [
+     0,
+     10,
+     -28
+    ],
+    "fov": 55
+   }
+  ]
+ }
+}

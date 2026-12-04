@@ -169,6 +169,32 @@ test('a turn past its time limit is stopped and counts as a failed start', async
   assert.equal(readLog(f.home).at(-1).outcome, 'away-turn-time-limit');
   assert.equal(existsSync(join(f.home, 'away', 'child.json')), false);
 });
+test('#5887: a turn\'s tokens, as Claude or Codex reports them, land on its end rows and in status per turn and per away hour', async (t) => {
+  const { tokensOf, harnessArgs } = await import('./runner.mjs');
+  assert.ok(harnessArgs('claude', 'p', 's').join(' ').includes('--output-format json'));
+  assert.ok(harnessArgs('codex', 'p', 's').includes('--json'));
+  // Claude's one result line (cache counted apart from input) and Codex's events (cached input inside input).
+  const claude = JSON.stringify({ type: 'result', result: 'words never kept', total_cost_usd: 0.0123, usage: { input_tokens: 10, cache_read_input_tokens: 2000, cache_creation_input_tokens: 300, output_tokens: 90 } });
+  assert.deepEqual(tokensOf([claude]), { input: 10, cached: 2000, cacheWrite: 300, output: 90, total: 2400, costUsd: 0.0123 });
+  const codex = [JSON.stringify({ type: 'thread.started' }), JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 5000, cached_input_tokens: 4000, output_tokens: 200 } })];
+  assert.deepEqual(tokensOf(codex), { input: 5000, cached: 4000, output: 200, cacheWrite: 0, total: 5200 });
+  assert.deepEqual(tokensOf([JSON.stringify({ msg: { type: 'token_count', info: { total_token_usage: { input_tokens: 7, cached_input_tokens: 0, output_tokens: 3 } } } })]).total, 10);
+  assert.equal(tokensOf(['not json', '{"type":"result"}']), null);
+  // A real harness process: it writes Claude's result as its last line, with no trailing newline.
+  const f = fixture(t); let time = Date.parse('2026-12-04T06:00:00Z'); await setMode({ ...f, now: () => time }, true);
+  const script = join(f.home, 'claude-agent.mjs'); writeFileSync(script, `process.stdout.write('{"type":"system"}\\n' + ${JSON.stringify(claude)});`);
+  time += 30 * 60_000;
+  await dispatch({ ...f, now: () => time, run: (turn) => runAgent({ home: f.home, script: 'unused', command: { file: process.execPath, prefix: [script] }, harness: 'claude', turn }) });
+  const ended = readLog(f.home).filter((r) => r.event === 'completed' || r.event === 'failed');
+  assert.equal(ended.length, 1); assert.equal(ended[0].tokens.total, 2400); assert.equal(JSON.stringify(readLog(f.home)).includes('words never kept'), false);
+  // A second turn whose harness said nothing: counted as unreported, not as zero.
+  writeFileSync(script, 'process.exit(0);');
+  time += 5 * 60_000;
+  await dispatch({ ...f, now: () => time, run: (turn) => runAgent({ home: f.home, script: 'unused', command: { file: process.execPath, prefix: [script] }, harness: 'claude', turn }) });
+  const status = await awayStatus({ ...f, now: () => time, jobLoaded: async () => true });
+  assert.deepEqual(status.tokens, { turns: 2, unreported: 1, perTurn: 2400, perAwayHour: 2400, lastHour: 2400, last24h: 2400, costUsd24h: 0.0123 });
+  assert.ok(status.lines.some((l) => l.includes('turn tokens 2400')));
+});
 test('a Claude turn may run only this client, never node -e', async () => {
   const { harnessArgs, soulsCommand } = await import('./runner.mjs');
   const script = '/example/souls home/souls.mjs', args = harnessArgs('claude', 'prompt', script);
