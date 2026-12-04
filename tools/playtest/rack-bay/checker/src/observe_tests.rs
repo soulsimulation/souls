@@ -281,7 +281,7 @@ fn public_supported_hold_and_pending_leave_remain_supported() {
     );
     assert!(
         structure
-            .check(&fixture_tree(&state, &header), &[touch.clone()])
+            .check(&fixture_tree(&state, &header), std::slice::from_ref(&touch))
             .is_ok(),
         "supported fixture must be legal before observing it"
     );
@@ -737,7 +737,7 @@ fn served_fixture() -> (Header, J, String, String, String) {
         .clone();
     let activity = format!(
         "test:joined@{}",
-        Hash::of(Purpose::Fixture, b"served activity").to_string()
+        Hash::of(Purpose::Fixture, b"served activity")
     );
     let (mut header, _) = capture(&base(), &Kinds::default());
     header.kinds = kinds

@@ -124,12 +124,12 @@ pub(super) fn reconstruct(
     };
     // Transfers/opaque records need their actual owners and frames. Do not invent them.
     for field in [4, 8, 9] {
-        if let Some(Value::Array(records)) = m.get(&field) {
-            if !records.is_empty() {
-                return Err(
-                    "public physical records include unresolved transfer or opaque state".into(),
-                );
-            }
+        if let Some(Value::Array(records)) = m.get(&field)
+            && !records.is_empty()
+        {
+            return Err(
+                "public physical records include unresolved transfer or opaque state".into(),
+            );
         }
     }
     let nodes: Nodes = pairs(m.get(&2).ok_or("public nodes missing")?)?
@@ -270,10 +270,10 @@ fn physical(
         {
             return Err("public part geometry missing".into());
         }
-        if structure.is_part(n.kind.as_str()) || structure.is_assembly(n.kind.as_str()) {
-            if !pins.contains(n.kind.as_str()) {
-                return Err("structural kind entry revision mismatch".into());
-            }
+        if (structure.is_part(n.kind.as_str()) || structure.is_assembly(n.kind.as_str()))
+            && !pins.contains(n.kind.as_str())
+        {
+            return Err("structural kind entry revision mismatch".into());
         }
         if structure.is_assembly(n.kind.as_str()) {
             let (field, to) = n

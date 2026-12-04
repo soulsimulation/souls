@@ -61,10 +61,8 @@ fn ride_point(
                 .ok_or("public activity rider coordinate invalid".into())
         };
         let point = Vec3::new(mm(x)?, mm(y)?, mm(z)?);
-        if *number == slot {
-            if found.replace(point).is_some() {
-                return Err("public activity rider slot duplicated".into());
-            }
+        if *number == slot && found.replace(point).is_some() {
+            return Err("public activity rider slot duplicated".into());
         }
     }
     found.ok_or("public activity rider slot missing".into())
