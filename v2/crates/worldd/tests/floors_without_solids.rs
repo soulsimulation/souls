@@ -1,4 +1,4 @@
-//! A HAZARD, shown as it stands today (#5916 part b finding 2), not a rule to keep: a kind whose record declares
+//! A HAZARD (#6000), shown as it stands today (#5916 part b finding 2), not a rule to keep: a kind whose record declares
 //! `geometry.floors` and no `geometry.solids_mm` is placed with no walk box at all (`buildsafe::stand_as_kinds`, "a kind
 //! that declares ways and no boxes of its own"). That suits a stair flight or a sheet, but a model's measured tops
 //! written into a record that way would leave its walls, posts and rails walked through. When the hazard is fixed,
@@ -65,6 +65,6 @@ fn hazard_a_kind_with_floors_and_no_solids_mm_is_placed_with_no_walk_box() {
                      "floors": [{"top_mm": 300, "size_mm": [4000, 2400], "at_mm": [0, 300]}]}}"#;
     assert!(
         !placed(floors).contains_key(&F_SOLIDS),
-        "HAZARD (#5916): floors without solids_mm drop the walk box; if this now fails, the hazard is fixed"
+        "HAZARD (#6000): floors without solids_mm drop the walk box; if this now fails, the hazard is fixed"
     );
 }

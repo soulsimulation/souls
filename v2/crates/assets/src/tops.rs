@@ -27,9 +27,17 @@ pub const VERSION: u32 = 1;
 /// Two steps of 220 mm (`sim::ground::STEP`): the highest top a body steps onto from the ground.
 pub const STEP_UP_MM: i64 = 440;
 
-/// The most triangles read from one model, and the most bytes of buffer views one read holds, copied or decoded.
+/// The most triangles read from one model, counted after instancing (a mesh drawn by several nodes counts each
+/// time), and the most bytes of buffer views one read holds, copied or decoded.
 pub const MAX_TRIANGLES: usize = 4_000_000;
 pub const MAX_DECODED_BYTES: usize = 256 << 20;
+/// The most nodes that draw a mesh, and the deepest a node lies under its root (#5916 review): a model's work grows
+/// with both, so past them it is refused `tops.too-large` before any triangle is read.
+pub const MAX_MESH_NODES: usize = 65_536;
+pub const MAX_DEPTH: usize = 64;
+/// The most rows (floors and higher tops together) one answer holds, so a kept answer's size is bounded: past it,
+/// `tops.too-large`. Chiba, the largest core model, has 3,232.
+pub const MAX_ROWS: usize = 4_096;
 /// The most (triangle, metre cell) pairs filed for the headroom test: four a triangle at [`MAX_TRIANGLES`].
 pub const MAX_BUCKET_ENTRIES: usize = 4 * MAX_TRIANGLES;
 /// The farthest a measured coordinate lies from the model's origin, in metres (1000 km), so cell indices stay far
@@ -559,6 +567,9 @@ impl<'a> Gltf<'a> {
                 if chain.len() > nodes.len() {
                     return inv("the node graph has a cycle");
                 }
+                if chain.len() > MAX_DEPTH {
+                    return too_large(chain.len(), MAX_DEPTH, "node depth");
+                }
                 chain.push(p);
             }
             let mut m = local[chain.pop().unwrap_or(i)];
@@ -578,7 +589,13 @@ impl<'a> Gltf<'a> {
             .iter()
             .map(|n| uint(n.get("mesh")))
             .collect();
+        let drawn = nodes.iter().flatten().count();
+        if drawn > MAX_MESH_NODES {
+            return too_large(drawn, MAX_MESH_NODES, "nodes that draw a mesh");
+        }
         let meshes = self.list("meshes").to_vec();
+        // Each accessor is read (and decoded) once, however many nodes draw its mesh.
+        let mut read: BTreeMap<usize, Arc<Vec<f64>>> = BTreeMap::new();
         let mut tris = Vec::new();
         for (n, mesh) in nodes.into_iter().enumerate() {
             let Some(mesh) = mesh else { continue };
@@ -609,12 +626,20 @@ impl<'a> Gltf<'a> {
                         return inv(format!("accessors.{i}: indices are not unsigned SCALAR"));
                     }
                 }
-                let positions = self.read_accessor(pos)?;
+                let mut once = |i: usize| -> Result<Arc<Vec<f64>>, Refused> {
+                    if let Some(v) = read.get(&i) {
+                        return Ok(v.clone());
+                    }
+                    let v = Arc::new(self.read_accessor(i)?);
+                    read.insert(i, v.clone());
+                    Ok(v)
+                };
+                let positions = once(pos)?;
                 let indices = match index {
-                    Some(i) => Some(self.read_accessor(i)?),
+                    Some(i) => Some(once(i)?),
                     None => None,
                 };
-                let len = indices.as_ref().map_or(positions.len() / 3, Vec::len);
+                let len = indices.as_ref().map_or(positions.len() / 3, |ix| ix.len());
                 if tris.len() + len / 3 > MAX_TRIANGLES {
                     return too_large(tris.len() + len / 3, MAX_TRIANGLES, "triangles");
                 }
@@ -1261,6 +1286,15 @@ pub fn walkable_tops(tris: &[Tri], opts: &Opts) -> Result<Tops, Refused> {
     }
     tops.floors.sort();
     tops.higher.sort();
+    capped(tops)
+}
+
+/// `tops` while it holds no more than [`MAX_ROWS`] rows, else `tops.too-large`.
+pub fn capped(tops: Tops) -> Result<Tops, Refused> {
+    let rows = tops.floors.len() + tops.higher.len();
+    if rows > MAX_ROWS {
+        return too_large(rows, MAX_ROWS, "rows");
+    }
     Ok(tops)
 }
 
@@ -1306,6 +1340,16 @@ impl Cache {
             .entry(CacheKey::new(glb, fit))
             .or_insert_with(|| measure(glb, fit).map(Arc::new))
             .clone()
+    }
+
+    /// Keeps `answer` as the measurement under `key` (one made elsewhere: in a child process, `crate::child`), unless
+    /// one is kept already; the kept answer.
+    pub fn keep(
+        &mut self,
+        key: CacheKey,
+        answer: Result<Arc<Tops>, Refused>,
+    ) -> Result<Arc<Tops>, Refused> {
+        self.kept.entry(key).or_insert(answer).clone()
     }
 
     /// A kept answer, without measuring.

@@ -1,7 +1,8 @@
 //! A creator's uploads through the gateway (#3697, `uploads.rs`): a picture checked in the child, stripped of its
 //! metadata and allowed, then served by its hash; a file that is not one refused by its check's name; a Soul's token
 //! refused; and, with every upload held for review, a held upload answered `held` and never served. A model's walkable
-//! tops (#5916) are answered as `geometry.floors` rows, or the rule's refusal by name.
+//! tops (#5916) are answered as `geometry.floors` rows, or the rule's refusal by name; measured in the check's child
+//! after the upload is written, so one cut off by the child's bounds leaves the upload kept and served.
 
 use std::sync::Arc;
 
@@ -113,6 +114,15 @@ fn field<'a>(json: &'a str, key: &str) -> Option<&'a str> {
 
 /// A gateway taking uploads into `dir` (every one held with `hold`), with a creator's and a Soul's tokens.
 async fn gateway(tag: &str, hold: bool) -> (String, Token, Token, std::path::PathBuf) {
+    gateway_with(tag, hold, |u| u).await
+}
+
+/// [`gateway`], its uploads passed through `with` first.
+async fn gateway_with(
+    tag: &str,
+    hold: bool,
+    with: impl FnOnce(Uploads) -> Uploads,
+) -> (String, Token, Token, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!("gatewayd-uploads-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let creator = Grant::Actor(Actor::Creator(Id::new(Scope([0xc0; 16]), 1).unwrap()));
@@ -132,7 +142,7 @@ async fn gateway(tag: &str, hold: bool) -> (String, Token, Token, std::path::Pat
     );
     let _ = gw
         .uploads
-        .set(Uploads::open(&dir, checker(), hold).unwrap());
+        .set(with(Uploads::open(&dir, checker(), hold).unwrap()));
     let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = tcp.local_addr().unwrap().to_string();
     tokio::spawn(axum::serve(tcp, socket::router(gw)).into_future());
@@ -333,4 +343,36 @@ fn a_top_whose_centre_falls_on_a_half_millimetre_stays_within_it() {
         gatewayd::uploads::floor_row(&row),
         r#"{"top_mm":374,"size_mm":[6150,3450],"at_mm":[1575,224]}"#
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_measurement_cut_off_by_the_child_s_bounds_leaves_the_upload_kept_and_served() {
+    // The tops child is given 1 ms, so every measurement is cut off; the check itself keeps its own bounds.
+    let (base, creator, _, dir) = gateway_with("tops-cut", false, |u| {
+        u.with_tops_checker(assets::child::Checker {
+            time: std::time::Duration::from_millis(1),
+            ..assets::child::Checker::new(checker())
+        })
+    })
+    .await;
+    let deck = glb(&[(0.3, [-1.5, -1.5, 1.5, 1.5], true)]);
+    let (status, _, body) = http(&base, "POST", PATH, Some(creator.reveal()), &deck).await;
+    let answer = String::from_utf8(body).unwrap();
+    println!("cut-off upload: {status} {answer}");
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(field(&answer, "state"), Some("allowed"));
+    assert!(
+        tops_of(&answer).starts_with(r#"{"refused":"tops.limit","detail":"#),
+        "{answer}"
+    );
+    // Written before it was measured: on the disk and served.
+    let hash = field(&answer, "hash").unwrap();
+    assert!(dir.join(hash).is_file());
+    assert_eq!(
+        http(&base, "GET", &format!("/v2/uploads/{hash}"), None, &[])
+            .await
+            .0,
+        200
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
