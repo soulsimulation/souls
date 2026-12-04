@@ -1027,7 +1027,7 @@ fn carried_pose_refuses_missing_malformed_and_duplicate_riders() {
     let Value::Array(row) = &mut overflow[0] else {
         unreachable!()
     };
-    row[1] = Value::Uint(u64::MAX);
+    row[1] = Value::Uint(i64::MAX as u64);
     for rides in [
         None,
         Some(Value::Array(Vec::new())),
