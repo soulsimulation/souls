@@ -534,11 +534,14 @@ fn inside_convex(r: &[P], p: P) -> bool {
 }
 
 /// A scene on the grid, grown for one radius: what every cut of it (a floor's, or each square's) takes away.
+/// A grown box: its outline, its height span, its bounds, and whether, when low, it is walked round (#5916).
+type GrownBox = (Vec<P>, i64, i64, [i32; 4], bool);
+
 struct Grown {
     /// By surface height: the surfaces at that height (a floor) and what is taken from them.
     levels: Vec<(i64, Vec<Vec<P>>)>,
     /// Grown boxes, each with its height span, bounds and whether, when low, it is walked round, not stood on (#5916).
-    boxes: Vec<(Vec<P>, i64, i64, [i32; 4], bool)>,
+    boxes: Vec<GrownBox>,
     /// Grown doorways and footprints (with their heights): never walkable.
     never: Vec<(Vec<P>, i64, [i32; 4])>,
     /// Waters, taken from the open ground before its cover is added back.
