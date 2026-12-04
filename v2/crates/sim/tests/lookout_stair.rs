@@ -8,15 +8,39 @@ use replica::world_model::show;
 use sim::links::{Doors, Kind, floor_joins};
 use sim::walk::town::Town;
 
-#[test]
-#[ignore = "needs the Mars camp's exported facts file"]
-fn the_lookout_stair_lands_on_the_deck() {
+/// The stair's pose as the camp places it: turned 270 degrees, so its foot (its own +z) faces west, toward the deck.
+const PLACED: &str = "[-9100,0,7400,270000]";
+/// The same stair turned the other way: its top over the deck's east edge.
+const TURNED: &str = "[-9100,0,7400,90000]";
+
+fn camp() -> String {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../../.local/import-eden/mars-camp.facts.json"
     );
     let text = std::fs::read_to_string(path).expect("export the Mars camp's facts first");
-    let im = import_eden::load(&text).expect("the camp loads");
+    assert_eq!(
+        text.matches(PLACED).count(),
+        2,
+        "the stair's pose and world"
+    );
+    text
+}
+
+#[test]
+#[ignore = "needs the Mars camp's exported facts file"]
+fn the_lookout_stair_as_placed() {
+    lands(&camp());
+}
+
+#[test]
+#[ignore = "needs the Mars camp's exported facts file"]
+fn the_lookout_stair_turned_to_the_deck() {
+    lands(&camp().replace(PLACED, TURNED));
+}
+
+fn lands(text: &str) {
+    let im = import_eden::load(text).expect("the camp loads");
     let (root, ground) = (im.nodes["world"], im.nodes["ground"]);
     let (deck, stair) = (im.nodes["e_bb802386"], im.nodes["e_ac96f8d3"]);
     let header = import_eden::header(root, &im.rules).unwrap();
@@ -88,6 +112,7 @@ fn the_lookout_stair_lands_on_the_deck() {
         .iter()
         .map(|(_, l)| l)
         .find(|l| l.kind == Kind::Stairs && floors.iter().any(|f| l.nodes.contains(f)));
+    println!("join: {up:?}");
     assert!(
         up.is_some_and(|l| l.blocked.is_none() && l.ends.iter().all(Option::is_some)),
         "a crossable stair joins the deck's floor: {up:?}"
