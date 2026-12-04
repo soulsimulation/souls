@@ -861,6 +861,11 @@ fn a_wall_near_a_square_edge_equals_the_whole_in_each_class() {
 /// The facts `text` with a deck as Eden's commons deck is exported (#5216): a thing of one floor with no room, 3 m by
 /// 2 m from (x, z) m, 0.24 m up (above a step, so a floor of its own and no ground cover).
 fn with_deck(text: &str, (x, z): (i64, i64)) -> String {
+    with_deck_at(text, (x, z), 240)
+}
+
+/// [`with_deck`]'s deck, `y` mm up.
+fn with_deck_at(text: &str, (x, z): (i64, i64), y: i64) -> String {
     use replica::rules::json::{Value as Json, parse};
     let (x0, z0, x1, z1) = (x * 1000, z * 1000, x * 1000 + 3000, z * 1000 + 2000);
     let area = format!("[[{x0}, {z0}], [{x1}, {z0}], [{x1}, {z1}], [{x0}, {z1}]]");
@@ -883,7 +888,7 @@ fn with_deck(text: &str, (x, z): (i64, i64)) -> String {
                     r#"{{"id": "fixture-deck", "def": "core-deck@1", "ref": "core-deck@1", "parent": null,
                         "pose": [0, 0, 0, 0], "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "a deck",
                         "worldShape": true, "shape": {{"area": {area}}},
-                        "floors": [{{"level": 0, "y": 240, "polygon": {area}, "tag": "deck", "abs": true}}]}}"#
+                        "floors": [{{"level": 0, "y": {y}, "polygon": {area}, "tag": "deck", "abs": true}}]}}"#
                 ))
                 .unwrap(),
             ),
@@ -917,9 +922,10 @@ fn a_deck_whose_one_floor_is_removed_is_cut_alone_and_equals_the_whole() {
         "the floor's removal is rebuilt locally, not whole ({:?})",
         r.why
     );
-    // The work is the deck's own squares (it lies within one or two, with its clearance), not the world's.
+    // The work is the deck's own squares (it lies within one or two, with its clearance), not the world's: the deck
+    // read alone, and the gates, as the steps up onto it (#5906) were links the open ground held.
     assert!(
-        (1..=4).contains(&r.squares()) && r.squares() < squares && r.buildings() == 1,
+        (1..=4).contains(&r.squares()) && r.squares() < squares && r.buildings() == 2,
         "{} of {squares} squares cut again, {} buildings read",
         r.squares(),
         r.buildings()
@@ -943,6 +949,281 @@ fn a_deck_whose_one_floor_is_removed_is_cut_alone_and_equals_the_whole() {
         d.is_empty(),
         "after the wall, the town equals the whole: {d:?}"
     );
+}
+
+/// A plaza deck 200 mm up on flat terrain (ground cover) with a stage 400 mm up standing on it: over the terrain, the
+/// stage is more than a step up, a floor of its own with its treads, though only 200 mm over the deck's top.
+const PLAZA: &str = r#"{
+  "format": "souls/import-eden/1",
+  "kinds": [{"ref": "core-deck@1", "hash": "aa", "name": "core:deck", "form": "point"},
+            {"ref": "core-stage@1", "hash": "bb", "name": "core:stage", "form": "point"}],
+  "things": [
+    {"id": "e_plaza", "def": "core-deck@1", "ref": "core-deck@1", "parent": null, "pose": [0, 0, 0, 0],
+     "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "test-plaza",
+     "floors": [{"level": 1, "y": 200, "polygon": [[-6000, -5000], [6000, -5000], [6000, 5000], [-6000, 5000]]}]},
+    {"id": "e_stage", "def": "core-stage@1", "ref": "core-stage@1", "parent": null, "pose": [0, 0, 0, 0],
+     "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "test-stage",
+     "floors": [{"level": 1, "y": 400, "polygon": [[-4000, -3000], [4000, -3000], [4000, 3000], [-4000, 3000]]}]}
+  ],
+  "doors": [],
+  "places": [{"id": "p_yard", "name": "yard", "kind": "zone", "of": "area",
+              "polygon": [[-18000, -18000], [18000, -18000], [18000, 18000], [-18000, 18000]]}],
+  "ground": {"tileM": 20, "tiles": [
+    {"tx":-1,"tz":-1,"heights":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","classes":"AAAAAA=="},
+    {"tx":-1,"tz":0,"heights":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","classes":"AAAAAA=="},
+    {"tx":0,"tz":-1,"heights":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","classes":"AAAAAA=="},
+    {"tx":0,"tz":0,"heights":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","classes":"AAAAAA=="}]},
+  "bake": {"things": 2, "doors": 0, "rooms": 0, "floors": 2, "floor surfaces": 2, "solids": 0, "slots": 0, "windows": 0, "doorways": 0, "stairs:stairs": 0},
+  "byRef": {"core-deck@1": 1, "core-stage@1": 1}
+}"#;
+
+/// #5906: the index of the open ground's children reads the terrain alone, as the whole build does, so a stage on a
+/// plaza deck (ground cover) removed and placed again by a creator is still judged against the terrain: a floor of its
+/// own 400 mm up, not cover 200 mm over the deck's top. The town equals the whole in each class.
+#[test]
+fn a_stage_on_a_plaza_deck_placed_again_is_judged_on_the_terrain_and_equals_the_whole() {
+    let stage = import_eden::load(PLAZA).unwrap().nodes["e_stage"];
+    let mut t = town_of(PLAZA);
+    t.prepare_classes(CLASSES).unwrap();
+    let raised = |t: &Town| t.buildings.iter().any(|b| b.thing == stage);
+    assert!(raised(&t), "the stage is a floor of its own");
+    let again = placed_again(&t, stage);
+    let p = part_on(&t, stage, vec![Change::Remove { node: stage }]);
+    let (whole, why, _) = apply(&mut t, &p);
+    assert!(!whole, "the removal is rebuilt locally ({why:?})");
+    let p = part(&t, again);
+    let (whole, why, _) = apply(&mut t, &p);
+    assert!(
+        !whole,
+        "the stage placed again is rebuilt locally ({why:?})"
+    );
+    assert!(raised(&t), "the stage placed again is a floor of its own");
+    let mut w = whole_of(&t);
+    let d = differences(&mut t, &mut w, 300);
+    assert!(d.is_empty(), "the local rebuild equals the whole: {d:?}");
+}
+
+/// A creator's new platform: a thing of `kind` with one floor of no room, `half` (x, z) mm each side of `at` (µm, on
+/// the open ground), its top `y` mm up; its nodes numbered from `n`.
+fn platform(t: &Town, kind: &Name, at: Vec3, half: (i64, i64), y: i64, n: u64) -> Part {
+    let (_, fk, _) = building_kinds(t);
+    let (b, f) = (new_id(t, n), new_id(t, n + 1));
+    part(
+        t,
+        vec![
+            Change::Create {
+                node: b,
+                kind: kind.clone(),
+                pose: on_ground(t, at),
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            },
+            Change::Create {
+                node: f,
+                kind: fk,
+                pose: under(b),
+                audience: Audience::Everyone,
+                fields: BTreeMap::from([
+                    (F_LEVEL, int(0)),
+                    (
+                        F_SURFACES,
+                        Value::Array(vec![Value::Array(vec![
+                            int(y),
+                            polygon(-half.0, half.0, -half.1, half.1),
+                        ])]),
+                    ),
+                ]),
+            },
+        ],
+    )
+}
+
+/// The treads of floor `floor` (its surfaces below its top `y`, µm), in its thing's frame.
+fn treads(t: &Town, floor: Id, y: i64) -> Vec<Vec<[i64; 2]>> {
+    crate::ground::scene::Scene::of(&t.tree, floor)
+        .expect("the floor's scene")
+        .surfaces
+        .into_iter()
+        .filter(|s| s.y < y)
+        .map(|s| s.ring)
+        .collect()
+}
+
+/// #5906 review: a platform's treads keep clear of the things about it. A second platform set half a metre from a
+/// 400 mm one takes away the tread along the edge they face (it would lie under its deck); the edit is cut alone,
+/// the first platform read again with it, and the town equals the whole.
+#[test]
+fn a_platform_set_half_a_metre_from_another_cuts_its_treads_back_and_equals_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let (x, z) = clear_row(&town_of(&w.text));
+    let (x0, z0) = ((x + 4) * 1000, (z + 3) * 1000);
+    let text = with_deck_at(&w.text, (x + 4, z + 3), 400);
+    let im = import_eden::load(&text).expect("the world loads");
+    let (deck, floor) = (im.nodes["fixture-deck"], im.nodes["fixture-deck/floor-0"]);
+    // The standard class alone: a giant does not fit on a 3 m by 2 m deck, and a floor with no room for the body is
+    // read whole.
+    let mut t = town_of(&text);
+    let east = |t: &Town| {
+        treads(t, floor, 400_000)
+            .iter()
+            .flatten()
+            .map(|p| p[0])
+            .max()
+            .unwrap()
+    };
+    assert_eq!(
+        east(&t),
+        (x0 + 3000 + 1020) * 1000,
+        "a tread along its east edge"
+    );
+    let kind = t
+        .tree
+        .node(t.tree.handle(deck).unwrap())
+        .unwrap()
+        .kind()
+        .clone();
+    // 0.5 m east of it, the same size and height.
+    let at = Vec3::new((x0 + 3000 + 500 + 1500) * 1000, 0, (z0 + 1000) * 1000);
+    let p = platform(&t, &kind, at, (1500, 1000), 400, 20);
+    let (whole, why, _) = apply(&mut t, &p);
+    assert!(!whole, "the platform is rebuilt locally ({why:?})");
+    assert_eq!(
+        east(&t),
+        (x0 + 3000) * 1000,
+        "no tread along its east edge, which would lie under the other's deck"
+    );
+    let mut w = whole_of(&t);
+    let d = differences(&mut t, &mut w, 300);
+    assert!(d.is_empty(), "the local rebuild equals the whole: {d:?}");
+}
+
+/// `text` with one more open place, an area like the test world's square over `[x0, z0, x1, z1]`, mm: open ground
+/// cut with the rest.
+fn with_yard(text: &str, [x0, z0, x1, z1]: [i64; 4]) -> String {
+    use replica::rules::json::{Value as Json, parse};
+    let area = format!("[[{x0}, {z0}], [{x1}, {z0}], [{x1}, {z1}], [{x0}, {z1}]]");
+    let mut facts = parse(text).unwrap();
+    let Json::Obj(top) = &mut facts else {
+        panic!("facts")
+    };
+    for (k, v) in top.iter_mut() {
+        if let ("places", Json::Arr(a)) = (k.as_str(), v) {
+            a.push(
+                parse(&format!(
+                    r#"{{"id": "fixture.yard", "of": "area", "kind": "square", "name": "a yard",
+                        "polygon": {area}}}"#
+                ))
+                .unwrap(),
+            );
+        }
+    }
+    facts.to_json()
+}
+
+/// The test world with a deck in its clear row (for its kind, a thing that holds a floor), open ground between the
+/// square and the hall ([`with_yard`]: the hall's doors lie past the square's edge, where nothing was cut), a front
+/// door, and a creator's 2 m square platform 400 mm up beside it (square to the world's axes, the door perhaps not):
+/// its middle 1.5 m out from the wall and 1.5 m past the doorway's side, on clear ground that was cut, so it is cut
+/// alone. `None` when the world has no such door.
+fn beside_a_door() -> Option<(Town, crate::ground::scene::Doorway, [i64; 2], Part)> {
+    use crate::ground::scene::Scene;
+    let w = testworld::generate(1, 0).ok()?;
+    let (x, z) = clear_row(&town_of(&w.text));
+    let text = with_yard(&w.text, [-32_000, 24_000, 32_000, 96_000]);
+    let text = with_deck_at(&text, (x + 4, z + 3), 400);
+    let deck = import_eden::load(&text).ok()?.nodes["fixture-deck"];
+    let t = town_of(&text);
+    let gh = t.tree.handle(t.ground)?;
+    let surface = &t.surfaces[&t.ground];
+    let frame = Frame {
+        node: t.ground,
+        slot: None,
+    };
+    let who = Id::new(Scope([0x77; 16]), 1).unwrap();
+    let clear = |p: [i64; 2]| {
+        surface
+            .place(who, frame, Vec3::new(p[0], 0, p[1]), Quat::IDENTITY)
+            .is_ok()
+    };
+    let kind = t.tree.node(t.tree.handle(deck)?)?.kind().clone();
+    let doors = Scene::ground_doorways(&t.tree, gh).ok()?;
+    for d in doors {
+        for (out, side) in [(1, 1), (1, -1), (-1, 1), (-1, -1)] {
+            let ac = [d.across[0] * out, d.across[1] * out];
+            let u = side * (d.width / 2 + 1_500_000);
+            let v = 1_500_000;
+            let mid = [
+                d.at[0] + (d.along[0] * u + ac[0] * v) / 1_000_000,
+                d.at[1] + (d.along[1] * u + ac[1] * v) / 1_000_000,
+            ];
+            let h = 1_000_000;
+            let corners = [
+                [mid[0] - h, mid[1] - h],
+                [mid[0] + h, mid[1] - h],
+                [mid[0] - h, mid[1] + h],
+                [mid[0] + h, mid[1] + h],
+                mid,
+            ];
+            if !corners.iter().all(|&c| clear(c)) {
+                continue;
+            }
+            let p = platform(
+                &t,
+                &kind,
+                Vec3::new(mid[0], 0, mid[1]),
+                (1000, 1000),
+                400,
+                20,
+            );
+            if !rebuilt(&t, &p).0.whole() {
+                return Some((t, d, mid, p));
+            }
+        }
+    }
+    None
+}
+
+/// #5906 review: no tread lies on the landing before a building's door (its width, a tread's depth each side). A
+/// 400 mm platform set beside a front door ([`beside_a_door`]) has its tread there cut back; it is cut alone, and the
+/// town equals the whole.
+#[test]
+fn a_platform_beside_a_door_keeps_its_treads_off_the_landing_and_equals_the_whole() {
+    const D: i64 = 1_020_000;
+    let (mut t, door, at, p) =
+        beside_a_door().expect("a front door with clear ground beside it, cut alone");
+    let (whole, why, _) = apply(&mut t, &p);
+    assert!(!whole, "the platform is rebuilt locally ({why:?})");
+    let floor = new_id(&t, 21);
+    let rings = treads(&t, floor, 400_000);
+    assert!(!rings.is_empty(), "the platform has treads");
+    // Each tread, in the doorway's terms: along its wall from its middle, and out through it.
+    let w2 = door.width / 2;
+    for r in &rings {
+        let (u, v): (Vec<i64>, Vec<i64>) = r
+            .iter()
+            .map(|p| {
+                let (dx, dz) = (
+                    i128::from(p[0] + at[0] - door.at[0]),
+                    i128::from(p[1] + at[1] - door.at[1]),
+                );
+                let f = |a: [i64; 2]| {
+                    ((i128::from(a[0]) * dx + i128::from(a[1]) * dz) / 1_000_000) as i64
+                };
+                (f(door.along), f(door.across))
+            })
+            .unzip();
+        let (u0, u1) = (*u.iter().min().unwrap(), *u.iter().max().unwrap());
+        let (v0, v1) = (*v.iter().min().unwrap(), *v.iter().max().unwrap());
+        // To the millimetre a tread's corners are rounded to.
+        let mm = 1000;
+        assert!(
+            u0 >= w2 - mm || u1 <= -w2 + mm || v0 >= D - mm || v1 <= -D + mm,
+            "a tread on the door's landing: along {u0}..{u1}, out {v0}..{v1} µm (the landing {w2} and {D})"
+        );
+    }
+    let mut w = whole_of(&t);
+    let d = differences(&mut t, &mut w, 300);
+    assert!(d.is_empty(), "the local rebuild equals the whole: {d:?}");
 }
 
 /// #5216: two changes far apart in one part (a creator's batch) are each cut about themselves, and the squares
@@ -1039,6 +1320,23 @@ fn eden_building_path_and_wall_rebuild_times() {
             "Eden, classes {classes:?}: built whole in {:.0} ms",
             t0.elapsed().as_secs_f64() * 1000.0
         );
+        // The tops of the ground cover, made again from the whole index as each local edit makes them (#5906).
+        if let Some(raw) = &t.basis.open.terrain {
+            let mut times = Vec::new();
+            let mut n = 0;
+            for _ in 0..5 {
+                let t1 = Instant::now();
+                let covers = t.basis.index.covers();
+                n = covers.len();
+                std::hint::black_box(raw.with_tops(&covers));
+                times.push(t1.elapsed().as_secs_f64() * 1000.0);
+            }
+            times.sort_by(f64::total_cmp);
+            println!(
+                "  the tops of {n} covers made again: {:.2} ms (median of 5)",
+                times[2]
+            );
+        }
         let at = clear_row(&t);
         let edits: [(&str, Edit); 5] = [
             ("a building edit", |t, at| Some(building(t, at))),

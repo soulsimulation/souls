@@ -296,7 +296,11 @@ struct OpenCut {
     squares: BTreeMap<(i32, i32), Arc<Vec<Piece>>>,
     meets: Vec<SquareMeet>,
     doors: BTreeMap<Id, Id>,
+    /// The terrain, as the cut, the index and the buildings read it: no tops.
     terrain: Option<Arc<Terrain>>,
+    /// The same terrain with the tops of the ground cover over it (#5906): only the height a body on the open ground
+    /// stands at reads them ([`Terrain::with_tops`]).
+    tops: Option<Arc<Terrain>>,
 }
 
 impl Basis {
@@ -365,7 +369,7 @@ impl Basis {
             }
         }
         let mut surface = Surface::new(ground, pieces);
-        if let Some(t) = &basis.open.terrain {
+        if let Some(t) = &basis.open.tops {
             surface = surface.on_terrain_shared(Arc::clone(t), flags);
         }
         Ok(surface)
@@ -527,7 +531,7 @@ impl Rebuilt {
                                 .flat_map(|(_, pcs, _)| pcs.iter().cloned())
                                 .collect(),
                         );
-                        if let Some(t) = &basis.open.terrain {
+                        if let Some(t) = &basis.open.tops {
                             surface = surface.on_terrain_shared(
                                 Arc::clone(t),
                                 sq.iter()
@@ -1396,6 +1400,14 @@ impl Town {
             .index
             .recut(before, after, ids, basis.size.radius_mm(), &cut)?;
         let mut cut_open = (**open).clone();
+        // The tops of the ground cover a body walks on (#5906): a change that brings, moves or takes cover gives the
+        // open ground new ones; otherwise the terrain stays the one shared.
+        if let (Some(raw), Some(t)) = (&cut_open.terrain, &cut_open.tops) {
+            let now = raw.with_tops(&r.index.covers());
+            if !now.same_tops(t) {
+                cut_open.tops = Some(Arc::new(now));
+            }
+        }
         // The ground's doors (S13): a building placed or removed may bring or take one.
         cut_open.doors =
             ground_doors(after, basis.index.ground()).map_err(|_| "the ground's doors")?;
@@ -1954,6 +1966,12 @@ impl Town {
         let cuts = open.cut_all(threads);
         // The terrain, read once: the surface, the basis and the index share it (M15, #5514).
         let terrain = open.terrain().cloned().map(Arc::new);
+        // The index of the open ground's children reads the terrain alone; the tops a body walks on come from the
+        // ground cover it finds, as a local edit's do ([`Town::recut`]).
+        let index = Index::of(tree, ground, terrain.clone())?;
+        let tops = terrain
+            .as_ref()
+            .map(|t| Arc::new(t.with_tops(&index.covers())));
         // The map and the open ground's own surface, from the same cut: on two threads when it may fan out.
         let ground_of = || {
             let (mut pieces, mut meets, mut squares) = (Vec::new(), Vec::new(), BTreeMap::new());
@@ -1970,7 +1988,7 @@ impl Town {
             }
             let on = open.on_terrain(&pieces);
             let mut surface = Surface::new(ground, pieces);
-            if let Some(t) = &terrain {
+            if let Some(t) = &tops {
                 surface = surface.on_terrain_shared(Arc::clone(t), on);
             }
             (surface, meets, squares, square_pieces, square_flags)
@@ -2048,12 +2066,13 @@ impl Town {
             ),
             size,
             classes: BTreeMap::new(),
-            index: Index::of(tree, ground, terrain.clone())?,
+            index,
             open: Arc::new(OpenCut {
                 squares,
                 meets,
                 doors: gdoors,
                 terrain,
+                tops,
             }),
             known: Arc::new(known),
             reach: Arc::new(reach),
@@ -3575,6 +3594,44 @@ impl Town {
     }
 }
 
+/// A walk's name when no route reaches a top too high to step up onto (#5906).
+pub const TOP_TOO_HIGH: &str = "walk.top-too-high";
+
+/// A route refused `no-route` to spot `to` (on the map `map` of the open ground `open`) is refused
+/// [`TOP_TOO_HIGH`] instead when `to` lies on a floor no link leads onto from anywhere else whose top there is more
+/// than two steps ([`crate::ground::STEP`]) above the open ground under it: a stair, a ramp or a ladder reaches such a
+/// top, never a step up (N3 gives a tread only up to two steps).
+fn too_high(map: &Map, tree: &Tree, open: Id, to: Spot, e: Refusal) -> Refusal {
+    if e.name != "no-route" {
+        return e;
+    }
+    let node = map.patch_of(to.piece).node;
+    if node == open || map.ways_off(node) {
+        return e;
+    }
+    let w = map.world(to.piece, to.at);
+    let (x, y, z) = (w[0] * 1000, w[1] * 1000, w[2] * 1000);
+    let r = 2_000_000;
+    let t = crate::ground::scene::Terrain::within(tree, open, [x - r, z - r, x + r, z + r])
+        .ok()
+        .flatten();
+    let over = y - crate::ground::scene::Terrain::ground(t.as_ref(), x, z, y);
+    let most = 2 * crate::ground::STEP * 1000;
+    if over <= most {
+        return e;
+    }
+    refusal(
+        TOP_TOO_HIGH,
+        format!(
+            "the top of {} is {} mm over the ground there, more than a step up ({} mm), and no stair, ramp or \
+             ladder leads onto it; next: walk to the ground beside it",
+            show(node),
+            over / 1000,
+            most / 1000
+        ),
+    )
+}
+
 /// The ground a route crosses, each node with its version then (G3).
 type Crossed = Vec<(Id, u64)>;
 /// The open ground's squares a route crosses, in order (N17b).
@@ -3603,7 +3660,9 @@ fn plan_on(
         .get()
         .spot_for(node, goal, has)
         .ok_or_else(|| refusal("destination-gone", show(node)))?;
-    let route = map.route(tree, from, to, has)?;
+    let route = map
+        .route(tree, from, to, has)
+        .map_err(|e| too_high(map.get(), tree, open, to, e))?;
     let mut ground: Vec<(Id, u64)> = Vec::new();
     let mut squares: Vec<(i32, i32)> = Vec::new();
     for p in route.patches() {
