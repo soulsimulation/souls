@@ -406,12 +406,6 @@ pub fn effects_checked(
 /// placed live.
 pub const F_UNDER_OPEN: u64 = 105;
 
-/// The field a thing carries when its kind can be carried ([`carried_kind`], `Uint(1)`; #5916): its boxes are never a
-/// top a body stands on (`sim::ground::scene::box_tops`), since a crew may lift it from under one, and setting it down
-/// or lifting it changes no tops. Written where [`F_UNDER_OPEN`] is: the import for a seeded thing, the place for one
-/// placed live, and worldd's resting geometry for a load given its box there.
-pub const F_CARRIED_KIND: u64 = 106;
-
 /// Whether `entry` says the ground under its slots stays open (`geometry.under: "open"`); `"boxed"`, the default, is
 /// what an entry that says nothing gets.
 pub fn under_open(entry: &Json) -> bool {
@@ -485,6 +479,36 @@ pub fn carried_kind(entry: &Json) -> bool {
         .get("state")
         .is_some_and(|s| s.get("carry_crew").is_some() || s.get("hold_crew").is_some());
     grip || take || crew
+}
+
+/// Whether a thing of `kind` (its full name) with `fields` can be carried (#5983), decided from its kind's record at
+/// each read, never from a field stored on the thing: its boxes are never a top a body stands on
+/// (`sim::ground::scene::box_tops`), since a crew may lift it from under one. A boot kind is decided by the world's
+/// entries ([`Tree::carried_kinds`], by its entry name: field 27, else the kind's plain name), a creator's kind by its
+/// own record in `tree` at the revision the thing names ([`defined_named`], by its full name). A boot kind has one
+/// entry in a world (its folder's, which `worldd entries` replaces whole), so its current entry is the only one there
+/// is. So a stored world, a creator's kind, a placed thing and a form's made thing are all read alike.
+pub fn carried_of(tree: &Tree, kind: &str, fields: &BTreeMap<u64, Value>) -> bool {
+    let name = match fields.get(&F_ENTRY_NAME) {
+        Some(Value::Text(e)) => plain(e.as_str()),
+        _ => plain(kind),
+    };
+    match tree.carried_kinds().get(name) {
+        Some(c) => *c,
+        None => defined_named(tree, kind).is_some_and(|d| carried_kind(&d.entry)),
+    }
+}
+
+/// The field naming the Soul Actions entry a thing borrows (27, the import's `F_ENTRY`): a Mars chair's `eden:chair`.
+const F_ENTRY_NAME: u64 = 27;
+
+/// Whether each of `entries` (`souls-entry/1` records) can be carried, by its kind's plain name: what
+/// [`Tree::set_carried_kinds`] is given where a world's entries are read (#5983).
+pub fn carried_kinds<'a>(entries: impl IntoIterator<Item = &'a Json>) -> BTreeMap<String, bool> {
+    entries
+        .into_iter()
+        .filter_map(|e| Some((plain(e.get("kind")?.str()?).to_owned(), carried_kind(e))))
+        .collect()
 }
 
 /// The top of what a thing of this record draws, mm above its origin (#5916): the highest of its shapes, a kit's
