@@ -32,6 +32,7 @@ export class RecordedCarry{
  private floor=-Infinity;
  private drawingOrders=new WeakMap<CarryGrips,Map<string,Map<number,DrawingAssignment>>>();
  private drawingBarriers=new Map<string,Timed<number>[]>();
+ private drawingEpochs=new Map<string,Timed<number>>();
  private drawingSerial=0;
  private drawingTo:number|null=null;
  private drawingGaps:{from:number;to:number}[]=[];
@@ -61,7 +62,7 @@ export class RecordedCarry{
  reindex(){this.loadIds.clear();for(const r of this.records.values())for(const x of r)if(x.value)this.index(x.value);}
  receive(m:{t:'part';p:PartRec}|{t:'snapshot';s:SnapshotRec}|{t:string}){
   if(m.t!=='part'&&m.t!=='snapshot')return;
-  if(m.t==='snapshot'){this.drawingOrders=new WeakMap();this.drawingBarriers.clear();this.drawingGaps=[];this.drawingTo=null;this.error=null;this.floor=-Infinity;this.orders=new WeakMap();this.sampledFrom=new WeakMap();this.poseStarts=new WeakMap();this.kept.clear();this.nodes.clear();this.records.clear();this.loadIds.clear();this.samples.clear();this.members.clear();this.grips.clear();}
+  if(m.t==='snapshot'){this.drawingOrders=new WeakMap();this.drawingBarriers.clear();this.drawingEpochs.clear();this.drawingGaps=[];this.drawingTo=null;this.error=null;this.floor=-Infinity;this.orders=new WeakMap();this.sampledFrom=new WeakMap();this.poseStarts=new WeakMap();this.kept.clear();this.nodes.clear();this.records.clear();this.loadIds.clear();this.samples.clear();this.members.clear();this.grips.clear();}
   const p='p'in m?m.p as PartRec:null,s='s'in m?m.s as SnapshotRec:p!;
   const time=p?.from??-Infinity;
   if(p){if(this.drawingTo!==null&&p.from>this.drawingTo){this.drawingGaps.push({from:this.drawingTo,to:p.from});this.breakDrawing('*',p.from);}this.drawingTo=Math.max(this.drawingTo??p.to,p.to);}
@@ -82,6 +83,7 @@ export class RecordedCarry{
    const effective=old?(p?.to??time):p?time:n.at??time;
    if(p&&(!old&&this.records.has(n.id)||old&&(old.kind!==n.kind||old.soul!==n.soul)))this.breakDrawing(n.id,effective);
    if(this.grips.has(n.id)&&(n.carryField==='absent'||n.carryField==='invalid'))this.breakDrawing(n.id,effective);
+   if(!old)this.drawingEpochs.set(n.id,{at:effective,value:++this.drawingSerial});
    const exactTransfer=p?.carryChanges?.some(c=>c.node===n.id&&c.pose);
    const poseChanged=!old||JSON.stringify([old.parent,old.slot,old.pos,old.rot])!==JSON.stringify([n.parent,n.slot,n.pos,n.rot]);
    if(!exactTransfer&&(!old||!same(old,n))){
@@ -217,8 +219,9 @@ export class RecordedCarry{
    if(prior.phase==='souls:released'||prior.load!==g.load||prior.untilUs!==undefined&&prior.untilUs<history[i+1].at||!prior.holds.some(h=>h.body===body&&h.grip===hold.grip&&same(h.gripUm,hold.gripUm)))break;
    first=prior;firstAt=history[i].at;
   }
+  const retained=this.keptAt(g.load,time),keptCrew=retained?.frame===g.crew?retained:undefined;
   const ids=new Set(['*',body,g.load,g.crew,...(this.evidence(body,time)?.frames.map(f=>f.id)??[]),...(this.evidence(g.load,time)?.frames.map(f=>f.id)??[])]);
-  let barrier=0,broken=false;for(const id of ids){const h=this.drawingBarriers.get(id),b=h&&h.findLast(r=>r.at<=time);if(b){barrier=Math.max(barrier,b.value);if(b.at>=firstAt)broken=true;}}
+  let barrier=0,broken=false;for(const id of ids){const epoch=this.drawingEpochs.get(id);if(epoch){barrier=Math.max(barrier,epoch.value);if(epoch.at>firstAt)broken=true;}const h=this.drawingBarriers.get(id),b=h&&h.findLast(r=>r.at<=time&&!(id===g.crew&&keptCrew&&r.at===keptCrew.from));if(b){barrier=Math.max(barrier,b.value);if(b.at>=firstAt)broken=true;}}
   // An explicit release fade may retain its historical drawing choice across the membership loss that caused it.
   // This grants neither active ownership nor access to a cosmetic choice after release.
   const releaseFade=g.phase==='souls:released'&&g.sinceUs<=time&&time<g.sinceUs+300000;
@@ -226,8 +229,10 @@ export class RecordedCarry{
   if(!allowCurrent||g.phase==='souls:released')return historical?{order:historical,source:'historical-boundary',chosenAt:firstAt}:null;
   if(this.error)return null;
   const active=this.sampledGrips(history,time),members=at(this.members.get(g.crew),time);
-  const crew=this.record(g.crew,time),personNode=this.record(body,time);
-  const valid=crew&&crew.carryField!=='absent'&&crew.carryField!=='invalid'&&personNode&&this.isBody(personNode)&&active&&(this.sampledFrom.get(active)??active)===source&&Number.isSafeInteger(g.sinceUs)&&g.sinceUs<=time&&(g.untilUs===undefined||Number.isSafeInteger(g.untilUs)&&time<g.untilUs)&&members?.filter(m=>m.body===body).length===1&&g.holds.filter(h=>h.body===body).length===1&&this.record(g.crew,time)&&this.record(body,time)&&this.record(g.load,time);
+  // Existing per-load retained context can place a historical hold until its exact transfer, even though its
+  // crew has left the draw list. Cosmetic fallback still requires the current crew record.
+  const crew=this.record(g.crew,time)??(historical&&keptCrew?keptCrew.record.value:null),personNode=this.record(body,time);
+  const valid=crew&&crew.carryField!=='absent'&&crew.carryField!=='invalid'&&personNode&&this.isBody(personNode)&&active&&(this.sampledFrom.get(active)??active)===source&&Number.isSafeInteger(g.sinceUs)&&g.sinceUs<=time&&(g.untilUs===undefined||Number.isSafeInteger(g.untilUs)&&time<g.untilUs)&&members?.filter(m=>m.body===body).length===1&&g.holds.filter(h=>h.body===body).length===1&&this.record(g.load,time);
   const pair=hold.handsUm;
   const pose=this.pose(g.load,time),person=this.pose(body,time);
   if(!valid||!pose||!person||[...pose.p,...pose.q,...person.p,...person.q].some(x=>!Number.isFinite(x))){this.breakDrawing(body,time);return null;}
@@ -245,7 +250,7 @@ export class RecordedCarry{
   // playback horizon. The history reader has a separate window recording; it never guesses older poses from this one.
   for(const h of this.grips.values())for(const r of h)for(const hold of r.value.holds)this.anatomical(r.value,hold.body);
   const trim=<T>(h:Timed<T>[])=>{let k=0;while(k+1<h.length&&h[k+1].at<=floor)k++;if(k)h.splice(0,k);};
-  for(const[id,h]of this.records){trim(h);if(h.length===1&&h[0].value===null&&h[0].at<floor){this.records.delete(id);this.loadIds.delete(id);this.samples.delete(id);this.members.delete(id);this.grips.delete(id);}}
+  for(const[id,h]of this.records){trim(h);if(h.length===1&&h[0].value===null&&h[0].at<floor){this.records.delete(id);this.loadIds.delete(id);this.samples.delete(id);this.members.delete(id);this.grips.delete(id);this.drawingBarriers.delete(id);this.drawingEpochs.delete(id);}}
   for(const[id,k]of this.kept)if(k.until<floor)this.kept.delete(id);
   for(const h of this.samples.values()){let k=0;while(k+1<h.length&&h[k+1][3]<=floor)k++;if(k)h.splice(0,k);}
   this.drawingGaps=this.drawingGaps.filter(gap=>gap.to>=floor);
