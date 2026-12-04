@@ -2,17 +2,20 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { call, request } from '../daemon/client.mjs';
-import { runtimeOf, soulsWithTokens } from '../home/home.mjs';
+import { fileURLToPath } from 'node:url';
+import { clientOf, outdated, runtimeOf, soulsWithTokens } from '../home/home.mjs';
 import { jobLoaded, launchError } from './install.mjs';
 import { lock, readState, writeState, withControl } from './state.mjs';
 import { ownerBudget } from './budget.mjs';
-import { droppedLogRows, logWake, plainRow, readLog } from './log.mjs';
+import { droppedLogRows, logWake, plainRow, readLog, tokenSummary } from './log.mjs';
 /** Only Souls holding a token can be served. Off and status ask running daemons alone, and never start one. The owner's
  * `quit` leaves a marker in the Soul's runtime folder (its next start removes it): dispatch restarts, once per dispatch,
  * only a daemon that is not running and has no marker, one that crashed or was ended by a signal. A quit Soul stays down. */
 const askDaemon = (home) => (soul, req) => req.do === 'mode' && req.enabled ? call(home, soul, req) : request(runtimeOf(home, soul).socket, req);
 const notRunning = (e) => ['ENOENT', 'ECONNREFUSED'].includes(e?.code);
-const defaults = (o) => ({ ...o, souls: o.souls ?? soulsWithTokens(o.home), ask: o.ask ?? askDaemon(o.home), now: o.now ?? Date.now,
+// #5893: the client this dispatcher runs; null from source, where no daemon is taken as older.
+const MINE = clientOf(fileURLToPath(import.meta.url)).version;
+const defaults = (o) => ({ ...o, souls: o.souls ?? soulsWithTokens(o.home), ask: o.ask ?? askDaemon(o.home), now: o.now ?? Date.now, client: o.client === undefined ? MINE : o.client,
   restart: o.restart ?? ((soul, req) => call(o.home, soul, req)), quit: o.quit ?? ((soul) => existsSync(runtimeOf(o.home, soul).quit)) });
 /** A Soul whose daemon is not running and was not quit is started again, asked for this snapshot. A failure is kept with
  * its reason for status to show; a later success clears it. Gives the snapshot, or null. */
@@ -28,12 +31,21 @@ async function restarted(o, soul, generation) {
   });
   return snap;
 }
+/** #5893: a daemon on a client older than this dispatcher's (after an upgrade it did not hand over) is stopped and
+ * started again from this one. Gives the new daemon's snapshot; the old one's when it would not stop; null when the
+ * new one did not start. */
+async function renewed(o, soul, generation, snap) {
+  try { if ((await o.ask(soul, { op: 'stop' }))?.ok !== true) return snap; } catch { return snap; }
+  return restarted(o, soul, generation);
+}
 /** `launch` (harness, command, PATH) is saved in the same write that enables; off keeps none of it. */
 export async function setMode(options, enabled, launch) {
   const o = defaults(options);
   return withControl(o.home, async () => {
     const prior = readState(o.home), { path: _p, harness: _h, command: _c, ...kept } = prior;
-    const state = { ...(enabled ? { ...prior, ...launch } : kept), enabled, generation: randomUUID(), failedStarts: 0, restingReason: null };
+    // #5887: since when away has been on, for its tokens per away hour.
+    const enabledAt = enabled ? (prior.enabled && prior.enabledAt ? prior.enabledAt : o.now()) : null;
+    const state = { ...(enabled ? { ...prior, ...launch } : kept), enabled, enabledAt, generation: randomUUID(), failedStarts: 0, restingReason: null };
     // Disable locally first: even a disconnected daemon cannot let the dispatcher start another turn.
     writeState(o.home, state);
     const failures = [];
@@ -70,7 +82,8 @@ export async function awayStatus(options) {
     ...(missing ? { code: 'away-job-not-loaded', say: 'Away is switched on, but its background job is not loaded, so no away turn can start. Run away on again.' }
       : launch ? { code: launch.reason, say: 'Away is switched on, but its job could not find node or the Souls client (moved or upgraded), so no away turn can start. Run away on again.' } : {}),
     restingReason: launch?.reason ?? state.restingReason ?? ownerBudget(state, o.now()).restingReason, failedStarts: state.failedStarts ?? 0,
-    budget: ownerBudget(state, o.now()), souls, recent, lines: recent.map(plainRow), discardedLogRows: droppedLogRows(o.home),
+    budget: ownerBudget(state, o.now()), tokens: tokenSummary(readLog(o.home), { now: o.now(), enabledAt: state.enabled ? state.enabledAt ?? null : null }),
+    souls, recent, lines: recent.map(plainRow), discardedLogRows: droppedLogRows(o.home),
     note: 'This computer must stay awake. A closed or sleeping computer cannot run its Souls. The local log keeps the newest 1000 rows.' };
 }
 export async function dispatch(options) {
@@ -82,7 +95,7 @@ export async function dispatch(options) {
   const budget = ownerBudget(readState(o.home), o.now());
   const generation = state.generation, turnId = randomUUID(), claims = [];
   const controller = new AbortController(); let timer, cancelReason;
-  const eachWake = (event, outcome) => { for (const c of claims) for (const w of c.pending) logWake(o.home, w, event, { soul: c.soul, turnId, outcome, now: o.now() }); };
+  const eachWake = (event, outcome, tokens) => { for (const c of claims) for (const w of c.pending) logWake(o.home, w, event, { soul: c.soul, turnId, outcome, tokens, now: o.now() }); };
   const release = async (complete) => { for (const c of claims) await o.ask(c.soul, { op: 'away', do: complete ? 'confirm' : 'release', generation, turnId }).catch(() => {}); };
   try {
     // Re-read after the atomic lock: another setup/off may have run while this process waited.
@@ -91,6 +104,7 @@ export async function dispatch(options) {
       let snap;
       try { snap = await o.ask(soul, { op: 'away', do: 'snapshot' }); }
       catch (e) { if (!notRunning(e) || !(snap = await restarted(o, soul, generation))) continue; }
+      if (snap.ok === true && outdated(snap.daemonClient, o.client) && !(snap = await renewed(o, soul, generation, snap))) continue;
       if (snap.ok !== true) continue;
       const observed = readState(o.home).observed?.[soul] ?? [];
       for (const wake of snap.pending ?? []) if (!observed.includes(wake.wakeId)) logWake(o.home, wake, 'queued', { soul, now: o.now(), outcome: wake.kind !== 'message' && (wake.eligible === false || budget.restingReason) ? 'waiting for wake budget' : snap.ownerPresent ? 'waiting in the owner chat' : 'waiting for review' });
@@ -140,7 +154,7 @@ export async function dispatch(options) {
     let result;
     try { result = await o.run(turn); } catch (e) { result = { ok: false, started: false, code: e.code ?? 'agent-start-failed' }; }
     if (cancelReason || !matches(o.home, generation)) {
-      await release(false); eachWake('cancelled', cancelReason ?? 'away off'); return { ok: true, reason: cancelReason ?? 'off' };
+      await release(false); eachWake('cancelled', cancelReason ?? 'away off', result?.tokens ?? null); return { ok: true, reason: cancelReason ?? 'off' };
     }
     if (!loggedStart && result?.started !== false && result?.ok !== false) eachWake('started', 'agent turn started');
     // Process exit does not prove a wake handled. The agent confirms handled IDs explicitly; release the rest.
@@ -154,7 +168,7 @@ export async function dispatch(options) {
       for (const w of c.pending) {
         const terminal = (after?.outcomes ?? []).findLast((v) => v.wakeId === w.wakeId && v.turnId === turnId);
         const event = terminal?.event === 'completed' ? 'completed' : terminal?.event === 'cancelled' ? 'cancelled' : 'failed';
-        logWake(o.home, w, event, { soul: c.soul, turnId, now: o.now(),
+        logWake(o.home, w, event, { soul: c.soul, turnId, now: o.now(), tokens: result?.tokens ?? null,
           outcome: terminal?.outcome ?? result?.code ?? 'turn ended; handled outcome is unknown without daemon confirmation',
           ...(terminal?.action ? { action: terminal.action } : {}), ...(terminal?.receipt ? { receipt: terminal.receipt } : {}) });
       }

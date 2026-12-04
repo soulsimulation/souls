@@ -25,7 +25,10 @@
 //                                             word alone (rise, dance) is the body's act or the one act here by it
 //                                             (several or none are refused, named); ids or <name>=<id> after an act
 //                                             are its thing arguments (C10); a walk's
-//                                             gait=walk|jog|run sets its pace (0.135 G1). An activity (dance, yoga,
+//                                             gait=walk|jog|run, on any walk of the list, sets the whole list's pace
+//                                             (0.135 G1, #5919); any other argument goes on the first act, and on a
+//                                             fallback is refused (act-args-not-first), as the world would drop it;
+//                                             the answer's params say what the world received. An activity (dance, yoga,
 //                                             push_ups...) goes on unbroken until the next act or `stop`; for=<s>
 //                                             (90s, 2m, 1h) sets its time, and keeps a gesture (wave, clap) up that long
 //   souls.mjs walk <x>,<z> [--wait]           walks to that point (metres, x east and z south): onto the ground there,
@@ -808,6 +811,8 @@ const shq = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
  */
 /** The safety page for agents (#3706): today's text, kept in this client and served as a world's /safety.md. */
 export const safetyText = () => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../help/safety.md'), 'utf8');
+/** #5887: `help away`, the away teaching the skill points to, as text. */
+export const awayText = () => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../help/away.md'), 'utf8');
 /**
  * #3704 (today's `views <ref>... [--out f]`): one picture per name, at most six, each drawn by `shoot` (the public
  * stream, in this machine's browser; with no browser, its words). With several and `--out f.png`, f-1.png, f-2.png...
@@ -825,13 +830,14 @@ export async function runViews(args, shootOne) {
 }
 
 /** `help <topic>`'s topics. */
-export const HELP_TOPICS = ['schedule-wake', 'safety', 'account', 'carry', 'build', 'pictures'];
+export const HELP_TOPICS = ['schedule-wake', 'safety', 'away', 'account', 'carry', 'build', 'pictures'];
 /** First day (26 Nov): `help` with no topic lists the commands, as a newcomer expects; it had answered an error. */
 export function help(home, named, topic) {
   if (topic === undefined) return { ok: true, commands: [...new Set([...OPS, ...LOCAL, ...HOME_COMMANDS, 'shoot', 'view', 'views', 'map', 'upgrade'])].sort(), topics: HELP_TOPICS.map((t) => `help ${t}`),
     ways: 'object <part> lists its places (a deck, a flight\'s top) and ways up; object <frame> climb to <place id> climbs its ladder there, and act <place id> walks to any place',
     note: 'Each command is taught in the souls skill (.souls/bin/skill.md).' };
   if (topic === 'account') return { ok: true, commands: ['login <world URL> [--as alias]', 'login --wait [--as alias]', 'accounts [--use alias]', 'list --account [--as alias]', 'adopt <id or name> [world URL] [--as alias] [--move]', 'pair <world URL> [--as alias]', 'logout [--as alias]', 'profile [name "Name" | description "Text" | photo <file.png|auto>] [--soul <id>]', 'retire <name|id> [--as alias] | retire wait', 'revoke <name|id> [--as alias]'], memory: 'Adoption moves credentials only. Use export/import to move memory; logout leaves Soul tokens and memory unchanged.' };
+  if (topic === 'away') return { ok: true, topic, text: awayText() };
   if (topic === 'carry') return { ok: true, commands: CARRY_HELP, note: CARRY_NOTE };
   // #5934: which camera each picture is, and the browser it needs.
   if (topic === 'pictures') return { ok: true, commands: ['shoot <place|soul|thing> [--out f.png]: a camera aimed at it from outside (camera.mode "aimed")', 'shoot <soul> --eyes: what that Soul sees, from its head ("eyes")', 'view [--out f.jpg]: this Soul\'s own eyes, in words and a picture ("eyes")', 'map [--out f.jpg]: straight down over this Soul ("overhead")'],
@@ -976,6 +982,7 @@ if (isMain(import.meta.url)) {
   const asked = requestOf(process.argv.slice(2)), { req, soul: named, refused, detail } = asked;
   // #3706: today's `help safety`, as text: the page a world serves at /safety.md, from the same file.
   if (process.argv[2] === 'help' && process.argv[3] === 'safety') { process.stdout.write(safetyText()); process.exit(0); }
+  if (process.argv[2] === 'help' && process.argv[3] === 'away') { process.stdout.write(awayText()); process.exit(0); }
   try {
     const home = findHome({ cwd: process.cwd(), env: process.env, homedir: homedir(), adds: ADDS.has(process.argv[2]), named: homeNamed });
     newsHome = home;

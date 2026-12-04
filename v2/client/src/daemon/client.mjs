@@ -81,8 +81,11 @@ function lastLine(log) {
   try { return readFileSync(log, 'utf8').trim().split('\n').at(-1).replace(/^\S+ /, '').slice(0, 160); } catch { return 'no log'; }
 }
 
-/** Sends `req` to the Soul's daemon, starting it first if none answers and waiting until it listens. */
-export async function call(home, soul, req, { pkg = DEFAULT_PKG, within = READY_WITHIN, ms = 5000 } = {}) {
+/**
+ * Sends `req` to the Soul's daemon, starting it first if none answers and waiting until it listens. The library is
+ * the served client's (the loader's SOULS_REPLICA_PKG) unless named, so Away's restarts start a served daemon too.
+ */
+export async function call(home, soul, req, { pkg = process.env.SOULS_REPLICA_PKG ?? DEFAULT_PKG, within = READY_WITHIN, ms = 5000 } = {}) {
   const rt = runtimeOf(home, soul);
   try {
     return await request(rt.socket, req, ms);
