@@ -28,3 +28,27 @@ export function servedClose(kind, reason, replacer) {
   if ((kind === 2 || kind === 4) && (reason === 'claim-taken' || reason === 'left') && replacer !== undefined) return { state: 'done', outcome: REPLACED };
   return { state: achievedOf(kind, reason) ? 'done' : 'failed', outcome: reason !== '-' ? reason : ['', 'receipt', 'refused', '', 'resolved', 'unread'][kind] || 'answered' };
 }
+
+/** #5924: how long after its close a message takes one reply (the gateway's `CLOSED_REPLY_US`). */
+export const REPLY_AFTER_CLOSE_MS = 10 * 60_000;
+/** The closes kept for a reply after them, newest. */
+const ENDS_KEPT = 200;
+
+/** #5924: a message this daemon closed: its close, when, and whether it carried a reply already. */
+export function keepEnd(ends, id, state, outcome, replied, now) {
+  ends.delete(id);
+  ends.set(id, { state, outcome, at: now, replied });
+  if (ends.size > ENDS_KEPT) ends.delete(ends.keys().next().value);
+}
+
+/**
+ * #5924: the agent's reply to message `id` after its close: the close frame again, the same state and outcome, now
+ * with the reply, which the gateway passes to the owner's page once. Null when this daemon did not close it, the
+ * close carried a reply or one was sent already, or the close is 10 minutes old.
+ */
+export function replyAfterClose(ends, id, reply, now) {
+  const c = ends.get(id);
+  if (!c || c.replied || now - c.at >= REPLY_AFTER_CLOSE_MS) return null;
+  c.replied = true;
+  return JSON.stringify({ close: { id, state: c.state, outcome: c.outcome, reply } });
+}

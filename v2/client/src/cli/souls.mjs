@@ -108,7 +108,8 @@
 //   souls.mjs ack <message id> "<reply>" [--close done|failed]   answers an owner's message with no act (C15): the
 //                                             reply shows on the owner's page; --close done|failed closes it (failed:
 //                                             a no). With no --close it is an interim note and the message stays open
-//                                             for a later act --for it or ack --close (#3781, as today)
+//                                             for a later act --for it or ack --close (#3781, as today). On a message
+//                                             an act's end closed: one reply, within 10 minutes, shows under it (#5924)
 //   souls.mjs away on|off|status              one owner-wide background job; setup follows consent in the owner chat
 //   souls.mjs away bell <https url>|off --soul <id>   the gateway notifies your own agent there when a word is kept
 //                                             while this computer is away (#5864); prints its key once
