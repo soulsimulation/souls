@@ -7,8 +7,8 @@
 //               and away [x, z], the point each walks to on its own after it leaves; then (optional): the one command
 //               it sends itself once it holds its place, as the client's words; body (optional): the body preset it
 //               wears first (`wear <preset>`, needs `run --bodies <catalogue>`; the default body where it is refused)
-//   inTurn      (optional) each join is a turn at its own place: the next Soul joins once the last holds its place, not
-//               when its join's turn ends
+//   inTurn      (optional) each join is a turn at its own place: the next Soul joins this many ms after the last, not
+//               when its join's turn ends (a Soul with a role, the DJ, is waited for to its end)
 //   holdMs      how long they stay joined after every join has ended; camera {eye, at} for --film; restToleranceM: how near its walk's point a
 //               Soul at rest must read (look rounds metres)
 //
@@ -84,7 +84,7 @@ export const game = {
 /** #5430, #5873: a dance. One DJ at the deck at the floor's edge, six dancers on free spots in rings round the middle,
  *  standing. A dancer's one `join` is its whole turn: the world walks it to its spot and carries out the dancer's
  *  listed steps there (dance, jump, dance, cheer), then it stays on its spot. Each turn holds only its spot, so the next
- *  Soul joins as soon as the one before holds its place (`inTurn`), and they dance at once. No seats: the floor's own
+ *  Soul joins a few seconds after the one before (`inTurn`), and they dance at once. No seats: the floor's own
  *  places are its roles'. Each Soul wears a different body (Gene, 2 Dec), where the world admits it (#5848). */
 export const dance = {
   name: 'dance',
@@ -102,9 +102,9 @@ export const dance = {
     { name: 'Gil', away: [-3, 12], body: 'nyx' },
     { name: 'Ivy', away: [3, 12], body: 'kweku' },
   ],
-  inTurn: true,
+  inTurn: 6_000,
   holdMs: 6_000,
-  camera: { eye: [6, 4.5, 13], at: [0, 0.8, 4.5] },
+  camera: { eye: [4.5, 3.2, 11.5], at: [0, 1, 5.5] },
   restToleranceM: 0.6,
 };
 

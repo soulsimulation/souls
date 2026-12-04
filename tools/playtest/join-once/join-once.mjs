@@ -189,9 +189,8 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
     report.start = Date.now(); save();
     // join: one command each, taken from the Soul's own look, one after another (one form runs on a thing at a time).
     // `inTurn` (#5873): a join that is a whole turn at its own place (a dancer's) is not waited for to its end: the next
-    // Soul joins once this one holds its place, so the earlier ones are still dancing. The joiner's own client answers
-    // nothing else until its join ends, so the next Soul's look tells: its line for the thing changes (a place fewer, a
-    // holder more).
+    // Soul joins `inTurn` ms after it, while the earlier ones are still dancing. Each turn holds only its own place, so
+    // the world takes the next join at once; a place another took on the way is planned again by the client.
     const joining = [];
     for (const [i, seat] of seats.entries()) {
       const p = c.people[i], look = await seat.cli('look'), line = lineFor(look, id), cmd = commandFrom(line, p.role ?? null);
@@ -205,12 +204,8 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
         log(`${seat.name}: ${cmd} -> ${answer.role}${answer.seat ? ` at ${answer.seat}` : ''}`);
       }, (error) => { settled = true; throw error; });
       joining.push(joined); joined.catch(() => {}); // its failure is thrown by Promise.all below
-      if (!c.inTurn) { await joined; } else if (seats[i + 1]) {
-        const next = seats[i + 1], before = lineFor(await next.cli('look'), id);
-        for (const until = Date.now() + 60_000; !settled; await sleep(500)) {
-          assert(Date.now() < until, `${seat.name}: in its place within a minute of ${cmd}`);
-          if (lineFor(await next.cli('look'), id) !== before) { log(`${seat.name}: in its place at ${Date.now() - report.start} ms`); break; }
-        }
+      if (!c.inTurn || p.role) { await joined; } else {
+        for (const until = Date.now() + c.inTurn; !settled && Date.now() < until;) await sleep(250);
       }
       // its own next command while it holds its place (a dancer's `act dance`), the client's as any agent sends it
       if (p.then) {

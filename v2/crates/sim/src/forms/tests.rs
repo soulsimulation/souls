@@ -4050,3 +4050,41 @@ fn i5873_the_dance_floors_joins_hold_their_own_places() {
         assert_eq!(taken.len(), 1, "{form}: its one place, not the whole floor");
     }
 }
+
+/// #5873: a run that moves at its own standing place hands in its effect when it reaches the place, before its moves:
+/// mid-move its effect is already written, so others see the member in its place while it dances.
+#[test]
+fn i5873_the_effect_lands_at_the_place_before_the_moves() {
+    let (mut b, floor, [s1, _, _], [ada, _, _, _]) = three_spots();
+    let link = skills::form_runner::Effect::Link {
+        ty: Name::new("test:dancer").expect("a name"),
+        soul: false,
+        most: Some(3),
+    };
+    b.look();
+    let now = b.now;
+    let (mut w, forms) = b.world();
+    let started = forms.start(
+        &mut w,
+        ada,
+        floor,
+        intent(ada, 0),
+        turn_at(s1, 4_000_000),
+        vec![link],
+        Limits::default(),
+        now,
+    );
+    assert!(matches!(started, Ok(Asked::Started(_))), "{started:?}");
+    b.until_moving(ada, 1);
+    let out = effect_entries(&b.forms.out).len();
+    println!(
+        "#5873: in its move: {out} effects written, ended {:?}",
+        b.forms
+            .ended
+            .iter()
+            .map(|e| e.how.as_str())
+            .collect::<Vec<_>>()
+    );
+    assert!(b.forms.ended.is_empty(), "still moving");
+    assert_eq!(out, 1, "the effect is written before the moves");
+}
