@@ -112,7 +112,10 @@
 //   souls.mjs presence hold                  holds explicit owner-chat presence while its input pipe stays open
 //   souls.mjs help schedule-wake              the scheduler line that serves a message while no chat is open (R20)
 //   souls.mjs help <activity>                 its how-to, from its kind's entry: what it is, places, acts (T6 of #5269)
-//   act ... --for <message id>                the act serves that owner's message; its outcome closes it (R13)
+//   act ... --for <message id>                the act serves that owner's message; its outcome closes it (R13), so ack
+//                                             words first (`closes`); a newer move of the Soul's carries it on and
+//                                             closes it with its own end, or as replaced-by-a-newer-request when that
+//                                             move serves another message (#5920)
 //   souls.mjs shoot <place|soul|thing> [--eyes] [--page <url>] [--out f.png]   a picture drawn here from the public
 //                                             stream (G10, shoot/shoot.mjs); with no browser, words and why
 //   souls.mjs view [--alt-only] [--out f.jpg] [--map]  |  map   this Soul's sight as words and its picture, or a map
