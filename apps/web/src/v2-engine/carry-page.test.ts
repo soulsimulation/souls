@@ -120,6 +120,15 @@ test('current cosmetic contacts: a known missing interval rejects interior queri
  for(const time of[1000001,1500000,1999999]){const f=a.page(time);assert(!f.bodies['draw-person'],'unknown interval at '+time);assert(f.errors.includes('carrier-frame:person'));}
  assert.equal(a.page(2000000).bodies['draw-person'].assignment.chosenAt,2000000);
 });
+test('current cosmetic contacts: future recreation cannot change a previously selected earlier drawing',()=>{
+ const a=lateContact();assert.deepEqual(a.page(1000000).bodies['draw-person'].order,[0,1]);
+ a.feed({from:1000000,to:2000000,samples:[['person','floor',null,2000000,0,0,0,[0,0,Q,0]]]});
+ const before=a.page(2000000).bodies['draw-person'];assert.deepEqual(before.order,[0,1]);
+ a.feed({from:2000000,to:3000000,removed:['person']});
+ a.feed({from:4000000,to:4000000,nodes:[n('person','floor',{at:4000000,rot:[0,0,Q,0],soul:a.m.soul})]});
+ assert.deepEqual(a.page(4000000).bodies['draw-person'].order,[1,0]);
+ const earlier=a.page(2000000).bodies['draw-person'];assert.deepEqual(earlier.order,before.order);assert.deepEqual(earlier.assignment,before.assignment);
+});
 test('current cosmetic contacts: recreation after removed state expires cannot recover an old cosmetic choice',()=>{
  const a=lateContact();assert.deepEqual(a.page(1000000).bodies['draw-person'].order,[0,1]);
  a.feed({from:1000000,to:2000000,removed:['person']});a.feed({from:2000000,to:34000000});
