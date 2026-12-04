@@ -152,7 +152,9 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    landing or the floor's nearest legal point (`climb-out`, `resume-nearest`), its height kept and no faster up or
    down than a walk climbs (`slots::step_down_track`), so a body logged over its floor but more than 35 mm above it
    (killed during a step down from a raised standing slot, #5695) is carried on down to the floor under it
-   (`climb-out`), never set down at once; else seated again in the seat it was
+   (`climb-out`), never set down at once; a body logged over its floor but more than 35 mm below it (its ground
+   corrected since the log was written, as #5984 raised dry ground beside water, #5993) is placed on it at once and
+   named (`resume-lifted`, from the height the log had to the one it stands at); else seated again in the seat it was
    climbing out of when that seat is free and, moving with a cabin, at its own stop (`resume-seated`,
    `resume-seated-other`); else placed at once at its floor's nearest legal point at least a body's width from every
    other body there (`resume-placed`). A body logged seated whose seat is still there sits in it again; with its seat

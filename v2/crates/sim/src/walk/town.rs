@@ -2179,7 +2179,7 @@ impl Town {
         }
         let t = self.basis.open.tops.as_ref()?;
         let (x, z) = (b.pose.position.x, b.pose.position.z);
-        // Against the top however high it stands there: `height_at` walks the terrain under one more than a step up.
+        // Against the highest top there however high it stands over the terrain (`height_at` reads it too since #5984).
         let h = t.height_at(x, z)?.max(t.top_over(x, z).unwrap_or(i64::MIN));
         let below = h - b.pose.position.y;
         (below > crate::ground::scene::SUNK).then_some(below)

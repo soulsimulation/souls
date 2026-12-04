@@ -824,6 +824,78 @@ fn step_down_restart(above: i64) -> Vec<Vec3> {
     trace
 }
 
+/// #5993: a body logged over its floor but below it (the log written before its ground was corrected, as #5984 raised
+/// dry ground beside water to the covers' tops) restarts standing on the floor, never left inside the ground, and an
+/// entry on it names the lift (`resume-lifted`) with the height the log had and the one it stands at; its next walk is
+/// done. Within a walk's climb in a tick (35 mm) it is set on the floor as a step would set it, with no entry.
+#[test]
+fn a_restart_names_a_body_lifted_onto_its_corrected_ground() {
+    for below in [19_000_000, 2_000_000, 100_000, 20_000] {
+        let (town, ground) = town();
+        let frame = Frame {
+            node: ground,
+            slot: None,
+        };
+        let foot = (0..400)
+            .flat_map(|i| {
+                (0..400).map(move |j| Vec3::new(-40_000_000 + i * 200_000, 0, j * 200_000))
+            })
+            .find(|&p| {
+                on(&town, ground, p) && on(&town, ground, Vec3::new(p.x + 1_000_000, 0, p.z))
+            })
+            .expect("a point on the ground with ground 1 m east");
+        let body = id(1);
+        let first = town.surfaces[&ground]
+            .place(body, frame, foot, Quat::IDENTITY)
+            .unwrap();
+        let floor = first.pose.position;
+        let low = Vec3::new(floor.x, floor.y - below, floor.z);
+        let placed = Placed::from([(
+            body,
+            (
+                Pose {
+                    frame,
+                    position: low,
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: ground,
+                        height: 0,
+                    },
+                },
+                None,
+            ),
+        )]);
+        let mut b = Bodies::new(town, TICK).expect("the bodies");
+        b.add_body_at(humanoid(), first, &placed)
+            .expect("a body below its floor starts");
+        b.begin(0);
+        let p = b.runner.controller.body(body).unwrap().pose.position;
+        assert_eq!(p, floor, "{below} µm: standing on its floor");
+        assert!(
+            !b.runner.controller.carried(body),
+            "{below} µm: not carried"
+        );
+        let mut now = TICK;
+        b.step(now);
+        let said = restarted(&mut b);
+        if below <= sim::slots::RESUME_ABOVE {
+            assert!(
+                said.is_empty(),
+                "{below} µm: within a step, no entry: {said:?}"
+            );
+        } else {
+            assert_eq!(
+                said,
+                vec![(body, "resume-lifted".to_owned(), low, floor)],
+                "{below} µm: the lift named, from the log's height to the floor's"
+            );
+        }
+        let (r, moved) = walk_east(&mut b, ground, body, id(100), &mut now);
+        r.expect("its next walk is done");
+        assert!(moved, "{below} µm: it walked");
+    }
+}
+
 /// Two bodies the log had at one point where neither may stand: each is placed at a legal point, never on the
 /// other (at least a body's width apart), each named and told, and both walks are done.
 #[test]
