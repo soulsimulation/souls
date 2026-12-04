@@ -11,7 +11,7 @@
 //                                             the receipt
 //   souls.mjs listen [--follow]               the owner's messages: those open now, else the next to arrive; with
 //                                             --follow, one line for each as it arrives, until stopped
-//   souls.mjs find <words...> [--limit n]     one search over the copy
+//   souls.mjs find <words...> [--limit n] [--kinds]   one search over the copy (--kinds: kind records too)
 //   souls.mjs pair <world url> --name "<Name>"   asks the world's directory for a Soul: prints a link and a code for
 //                                             the owner, keeps the request and returns (N13); nothing is left running
 //   souls.mjs start [--soul <id>] [--within <s>]   waits here for the owner's answer to that request, up to 90 s
@@ -25,13 +25,18 @@
 //                                             word alone (rise, dance) is the body's act or the one act here by it
 //                                             (several or none are refused, named); ids or <name>=<id> after an act
 //                                             are its thing arguments (C10); a walk's
-//                                             gait=walk|jog|run sets its pace (0.135 G1). An activity (dance, yoga,
+//                                             gait=walk|jog|run, on any walk of the list, sets the whole list's pace
+//                                             (0.135 G1, #5919); any other argument goes on the first act, and on a
+//                                             fallback is refused (act-args-not-first), as the world would drop it;
+//                                             the answer's params say what the world received. An activity (dance, yoga,
 //                                             push_ups...) goes on unbroken until the next act or `stop`; for=<s>
 //                                             (90s, 2m, 1h) sets its time, and keeps a gesture (wave, clap) up that long
 //   souls.mjs walk <x>,<z> [--wait]           walks to that point (metres, x east and z south): onto the ground there,
 //                                             or the floor there nearest the Soul's own level (down off a ladder);
 //                                             `act walk:<x>,<z>` is the same; off any ground, walk.no-ground-there
 //                                             names the nearest point to stand on
+//   souls.mjs act --request-json <object>    sends exactly {op: act, verb, target, params} and waits for its receipt
+//                                             without adding another act; timeout remains visibly unfinished
 //   souls.mjs act <act> ... --wait            the same, then returns its receipt's final phase (done, refused with the
 //                                             reason, resolved) or, after 60 s (a declared for=, up to 5 min), a
 //                                             still-running line saying how to check; at once, with when the world
@@ -104,9 +109,16 @@
 //                                             reply shows on the owner's page; --close done|failed closes it (failed:
 //                                             a no). With no --close it is an interim note and the message stays open
 //                                             for a later act --for it or ack --close (#3781, as today)
+//   souls.mjs away on|off|status              one owner-wide background job; setup follows consent in the owner chat
+//   souls.mjs away bell <https url>|off --soul <id>   the gateway notifies your own agent there when a word is kept
+//                                             while this computer is away (#5864); prints its key once
+//   souls.mjs presence hold                  holds explicit owner-chat presence while its input pipe stays open
 //   souls.mjs help schedule-wake              the scheduler line that serves a message while no chat is open (R20)
 //   souls.mjs help <activity>                 its how-to, from its kind's entry: what it is, places, acts (T6 of #5269)
-//   act ... --for <message id>                the act serves that owner's message; its outcome closes it (R13)
+//   act ... --for <message id>                the act serves that owner's message; its outcome closes it (R13), so ack
+//                                             words first (`closes`); a newer move of the Soul's carries it on and
+//                                             closes it with its own end, or as replaced-by-a-newer-request when that
+//                                             move serves another message (#5920)
 //   souls.mjs shoot <place|soul|thing> [--eyes] [--page <url>] [--out f.png]   a picture drawn here from the public
 //                                             stream (G10, shoot/shoot.mjs); with no browser, words and why
 //   souls.mjs view [--alt-only] [--out f.jpg] [--map]  |  map   this Soul's sight as words and its picture, or a map
@@ -141,7 +153,7 @@
 //   souls.mjs batch '<json list>'             several read commands in one call: [{"look":{}},{"find":"library"},
 //                                             {"inspect":"<id>"}]; a write in it is refused, not sent (#3704)
 //   souls.mjs catalog                         the kinds in the copy, how many of each, and their offers where known
-//   souls.mjs context [<words>] [--cursor n]  the named places and things, with the world's text for them (#3704)
+//   souls.mjs context [<words>] [--cursor n] [--kinds]  the named places and things, with the world's text for them (#3704)
 //   souls.mjs views <name> [<name>...] [--out f.png]   reference pictures: each drawn here as shoot draws it (#3704)
 //   any of them [--soul <id>]                 which Soul, when the home has more than one
 //
@@ -153,23 +165,30 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_PKG, call, request } from '../daemon/client.mjs';
+import { DEFAULT_PKG, call as daemonCall, request as daemonRequest } from '../daemon/client.mjs';
 import { ADDS, findHome, namedHome, runtimeOf, soulsWithTokens } from '../home/home.mjs';
 import { chooseCommandSoul, chooseSoul, HOME_COMMANDS, homeCommand, listSouls } from '../home/commands.mjs';
 import { consolidateIn, digestOf, rememberIn, searchIn, soulDirOf } from '../memory/memory.mjs';
 import { addEntry, listed, readSchedule, removeEntry, shown } from '../schedule/schedule.mjs';
-import { runShoot } from '../shoot/shoot.mjs';
+import { CAMERAS, runShoot } from '../shoot/shoot.mjs';
 import { runView } from '../view/view.mjs';
 import { accountPair, hasAccount, soulProfile } from '../account/account.mjs';
 import { feedDue, mention } from '../home/news.mjs';
-import { clientUpdate } from '../upgrade/served.mjs';
+import { clientUpdate, clientVersions } from '../upgrade/served.mjs';
 import { clearNext, goOn, goTime, nextStep, putFromAdmitted } from '../carry/carry.mjs';
 import { joinSteps, openSteps } from '../together/join.mjs';
 import { activityHelp } from '../help/activity.mjs';
+import { awayCommand } from '../away/away.mjs';
+import { taggedRequest } from '../away/runner.mjs';
+import { holdPresence } from '../away/presence.mjs';
+// One transport boundary stamps nested wrappers as well as direct CLI commands.
+const call = (home, soul, req, opts) => daemonCall(home, soul, taggedRequest(req), opts);
+const request = (socket, req, ms) => daemonRequest(socket, taggedRequest(req), ms);
 export { pairAddress, worldOf } from '../pair/address.mjs';
 
 export const OPS = [
   'ack',
+  'presence',
   'act',
   'batch',
   'calendar',
@@ -220,6 +239,7 @@ const RENAMED = { stop: 'halt', quit: 'stop', conversations: 'converse', here: '
 const CALENDAR_USAGE = 'calendar | calendar add "<title>" --place <placeId> --in <minutes> --for <minutes> ["description"] | calendar interest|not-coming <id>';
 /** Commands that read the Soul's own memory in the home and never reach the daemon or a world. */
 export const LOCAL = [
+  'away',
   'consolidate',
   'digest',
   'help',
@@ -285,7 +305,59 @@ export function argsOf(words) {
 }
 
 /** The daemon request the arguments make, or a refusal by name. */
-export function requestOf(argv) {
+export function requestOf(argv, env = process.env) {
+  if (argv[0] === 'away' && ['snapshot', 'claim', 'confirm', 'release', 'cancel'].includes(argv[1])) {
+    const args = [...argv.slice(2)], k = args.indexOf('--soul'), soul = k >= 0 ? args[k + 1] : undefined;
+    if (k >= 0) args.splice(k, 2);
+    if (argv[1] === 'cancel') {
+      if (args.length !== 1 || args[0].startsWith('--')) return { refused: 'away-cancel-usage', detail: 'away cancel <intentionId> --soul <id>' };
+      return { soul, req: { op: 'away', do: 'cancel', intentionId: args[0] } };
+    }
+    const evidence = {};
+    for (const key of ['receipt', 'outcome']) {
+      const at = args.indexOf(`--${key}`); if (at < 0) continue;
+      const value = args[at + 1];
+      if (value === undefined || value.startsWith('--') || (key === 'receipt' ? !/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) : !value.trim() || value.length > 512 || /[\r\n]/.test(value))) return { refused: 'away-confirm-evidence', detail: '--receipt takes a sequence number; --outcome takes one short line.' };
+      evidence[key] = key === 'receipt' ? Number(value) : value; args.splice(at, 2);
+    }
+    if (args.some((v) => v.startsWith('--'))) return { refused: 'away-usage', detail: 'away confirm <wakeId> [--receipt <sequence>] [--outcome <line>] --soul <id>' };
+    if (argv[1] !== 'snapshot' && (!env.SOULS_AWAY_TURN_ID || !env.SOULS_AWAY_GENERATION)) return { refused: 'away-ownership', detail: 'Only a claimed away turn can confirm or release its wakes.' };
+    return { soul, req: { op: 'away', do: argv[1], ...(argv[1] === 'snapshot' ? {} : { turnId: env.SOULS_AWAY_TURN_ID, generation: env.SOULS_AWAY_GENERATION, wakeIds: args, ...evidence }) } };
+  }
+  if (argv[0] === 'away') return { local: 'away', args: argv.slice(1) };
+  // An exact act never adds preparation, fallback, status writes or join choreography.
+  if (argv[0] === 'act' && argv.includes('--request-json')) {
+    const args = [...argv], k = args.indexOf('--soul'), soul = k >= 0 ? args[k + 1] : undefined;
+    const invalid = () => ({ refused: 'act-request-json', detail: 'act --request-json <JSON object with exactly op: act, verb, target, params> [--soul <id>]' });
+    if (k >= 0) {
+      if (!soul || soul.startsWith('--')) return invalid();
+      args.splice(k, 2);
+    }
+    const wait = args.indexOf('--wait');
+    if (wait >= 0) args.splice(wait, 1);
+    if (args.length !== 3 || args[1] !== '--request-json') return invalid();
+    const decimal = raw => {
+      const [base, exponent = '0'] = raw.toLowerCase().split('e'), digits = base.replace('.', '');
+      const coefficient = digits.replace(/^(-?)0+/, '$1').replace(/0+$/, '');
+      const fraction = base.includes('.') ? base.length - base.indexOf('.') - 1 : 0;
+      return !coefficient || coefficient === '-' ? '0' : `${coefficient}e${BigInt(exponent) - BigInt(fraction) + BigInt(digits.length - digits.replace(/0+$/, '').length)}`;
+    };
+    let req;
+    try {
+      req = JSON.parse(args[2], (_key, value, context) => {
+        if (typeof value === 'number' && (!Number.isFinite(value) || Object.is(value, -0) || (Number.isInteger(value) && !Number.isSafeInteger(value))
+          || decimal(context.source) !== decimal(JSON.stringify(value)))) throw new Error('inexact number');
+        return value;
+      });
+    } catch { return invalid(); }
+    if (!req || Array.isArray(req) || typeof req !== 'object'
+      || Object.keys(req).sort().join(',') !== 'op,params,target,verb'
+      || req.op !== 'act' || typeof req.verb !== 'string' || !req.verb.trim()
+      || (req.target !== null && (typeof req.target !== 'string' || !req.target.trim()))
+      || !req.params || Array.isArray(req.params) || typeof req.params !== 'object'
+      || Object.keys(req.params).some(key => !/^(0|[1-9]\d*)$/.test(key))) return invalid();
+    return { soul, req, wait: true, exact: true };
+  }
   if (HOME_COMMANDS.includes(argv[0])) return { home: argv[0], args: argv.slice(1) };
   const args = [...argv], opts = {};
   // C14: `--now "<line>"` rides on any daemon command, set after it (today's flag).
@@ -325,6 +397,12 @@ export function requestOf(argv) {
   if (LOCAL.includes(op)) return { local: op, soul: opts.soul, since: opts.since ?? null, refs: rest.includes('--refs'), force: rest.includes('--force') };
   if (!OPS.includes(op)) return { refused: 'unknown-command', detail: `one of ${OPS.join(', ')}` };
   const req = { op: RENAMED[op] ?? op };
+  if (op === 'quit') req.quit = true; // the owner's quit: the daemon leaves a marker so Away does not restart it
+  if (op === 'presence') {
+    const [action = 'hold', sessionId] = rest;
+    if (!['hold', 'claim', 'renew', 'release'].includes(action)) return { refused: 'presence-usage', detail: 'presence hold | presence claim|renew|release <sessionId>' };
+    Object.assign(req, { do: action, ...(sessionId ? { sessionId } : {}) });
+  }
   if (op === 'conversations') req.do = 'list';
   if ((op === 'stop' || op === 'receipt') && rest[0] !== undefined) {
     if (!/^\d+$/.test(rest[0])) return { refused: `${op}-sequence`, detail: `${op} [<sequence>]: the number act printed as sequence` };
@@ -350,6 +428,8 @@ export function requestOf(argv) {
       });
     }
   }
+  // #5926: `--kinds` shows a creator's kind records too, which context and find leave out by default.
+  if ((op === 'context' || op === 'find') && rest.includes('--kinds')) { req.kinds = true; rest.splice(rest.indexOf('--kinds'), 1); }
   if (op === 'context') { req.words = rest.join(' '); if (opts.cursor !== undefined) req.cursor = Number(opts.cursor); }
   if (op === 'find') { req.words = rest.join(' '); if (opts.limit) req.limit = Number(opts.limit); }
   if (op === 'act' || op === 'can') req.acts = rest.map(forSeconds);
@@ -630,10 +710,13 @@ export async function actEnd(ask, sent, { ms = ACT_WAIT_MS, every = 200, mail = 
           ...(r?.receipt?.sat_in ? { sat_in: r.receipt.sat_in } : {}),
           // First-day round 4: aboard a balloon, when it takes off (done) or when this Soul can get off (refused).
           ...(r?.receipt?.aboard ? { aboard: r.receipt.aboard } : {}),
-          // R1b: refused, one offer of the same thing that would work instead.
-          ...(phase === 'refused' && r?.receipt?.try ? { try: r.receipt.try } : {}),
-          // A walk that could not get there: what it waited for, as the world's ladder named it (daemon stuck.mjs).
-          ...(phase === 'refused' && r?.receipt?.why ? { why: r.receipt.why } : {}) };
+          // #5946: a walk to a place, whether this Soul is in it now
+          ...(typeof r?.receipt?.in_place === 'boolean' ? { in_place: r.receipt.in_place } : {}),
+          // R1b: refused, one offer of the same thing that would work instead; #5946: not in a raised place, its way up.
+          ...((phase === 'refused' || r?.receipt?.in_place === false) && r?.receipt?.try ? { try: r.receipt.try } : {}),
+          // A walk that could not get there: what it waited for, as the world's ladder named it (daemon stuck.mjs);
+          // #5946: or why a raised place has no way up on foot.
+          ...((phase === 'refused' || r?.receipt?.in_place === false) && r?.receipt?.why ? { why: r.receipt.why } : {}) };
       }
       if (message) {
         return { ...sent, ...(r?.ok ? r : {}), phase: 'running', stillRunning: true, message: { id: message.id, text: String(message.text), at: message.at },
@@ -736,6 +819,8 @@ const shq = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
  */
 /** The safety page for agents (#3706): today's text, kept in this client and served as a world's /safety.md. */
 export const safetyText = () => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../help/safety.md'), 'utf8');
+/** #5887: `help away`, the away teaching the skill points to, as text. */
+export const awayText = () => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../help/away.md'), 'utf8');
 /**
  * #3704 (today's `views <ref>... [--out f]`): one picture per name, at most six, each drawn by `shoot` (the public
  * stream, in this machine's browser; with no browser, its words). With several and `--out f.png`, f-1.png, f-2.png...
@@ -753,14 +838,19 @@ export async function runViews(args, shootOne) {
 }
 
 /** `help <topic>`'s topics. */
-export const HELP_TOPICS = ['schedule-wake', 'safety', 'account', 'carry', 'build'];
+export const HELP_TOPICS = ['schedule-wake', 'safety', 'away', 'account', 'carry', 'build', 'pictures'];
 /** First day (26 Nov): `help` with no topic lists the commands, as a newcomer expects; it had answered an error. */
 export function help(home, named, topic) {
   if (topic === undefined) return { ok: true, commands: [...new Set([...OPS, ...LOCAL, ...HOME_COMMANDS, 'shoot', 'view', 'views', 'map', 'upgrade'])].sort(), topics: HELP_TOPICS.map((t) => `help ${t}`),
     ways: 'object <part> lists its places (a deck, a flight\'s top) and ways up; object <frame> climb to <place id> climbs its ladder there, and act <place id> walks to any place',
     note: 'Each command is taught in the souls skill (.souls/bin/skill.md).' };
   if (topic === 'account') return { ok: true, commands: ['login <world URL> [--as alias]', 'login --wait [--as alias]', 'accounts [--use alias]', 'list --account [--as alias]', 'adopt <id or name> [world URL] [--as alias] [--move]', 'pair <world URL> [--as alias]', 'logout [--as alias]', 'profile [name "Name" | description "Text" | photo <file.png|auto>] [--soul <id>]', 'retire <name|id> [--as alias] | retire wait', 'revoke <name|id> [--as alias]'], memory: 'Adoption moves credentials only. Use export/import to move memory; logout leaves Soul tokens and memory unchanged.' };
+  if (topic === 'away') return { ok: true, topic, text: awayText() };
   if (topic === 'carry') return { ok: true, commands: CARRY_HELP, note: CARRY_NOTE };
+  // #5934: which camera each picture is, and the browser it needs.
+  if (topic === 'pictures') return { ok: true, commands: ['shoot <place|soul|thing> [--out f.png]: a camera aimed at it from outside (camera.mode "aimed")', 'shoot <soul> --eyes: what that Soul sees, from its head ("eyes")', 'view [--out f.jpg]: this Soul\'s own eyes, in words and a picture ("eyes")', 'map [--out f.jpg]: straight down over this Soul ("overhead")'],
+    cameras: CAMERAS, browser: 'Playwright\'s Chromium, drawn here: npm i -g playwright && npx playwright install chromium (or SOULS_PLAYWRIGHT=<folder with node_modules/playwright>). An --only-shell install also draws, in software; the answer\'s "browser" says which drew.',
+    note: 'A world page with no capture hook (an older page) is still drawn, with its own camera ("page"), and the answer says so; --eyes needs the hook and is refused there (eyes-need-capture).' };
   if (topic === 'build') return { ok: true, steps: BUILD_HELP, note: BUILD_NOTE };
   // T6 of #5269: any other word is an activity's or a kind's name, and its entry's own how-to answers it.
   const howto = topic === 'schedule-wake' ? null : activityHelp(home, topic);
@@ -900,9 +990,14 @@ if (isMain(import.meta.url)) {
   const asked = requestOf(process.argv.slice(2)), { req, soul: named, refused, detail } = asked;
   // #3706: today's `help safety`, as text: the page a world serves at /safety.md, from the same file.
   if (process.argv[2] === 'help' && process.argv[3] === 'safety') { process.stdout.write(safetyText()); process.exit(0); }
+  if (process.argv[2] === 'help' && process.argv[3] === 'away') { process.stdout.write(awayText()); process.exit(0); }
   try {
     const home = findHome({ cwd: process.cwd(), env: process.env, homedir: homedir(), adds: ADDS.has(process.argv[2]), named: homeNamed });
     newsHome = home;
+    if (asked.local === 'away') {
+      const answer = await awayCommand(asked.args, { home, env: process.env, script: fileURLToPath(import.meta.url) });
+      out(answer); process.exit(answer.ok === false ? 1 : 0);
+    }
     if (!['news', 'pair', 'start'].includes(process.argv[2])) fetchNewsLater(home);
     // A session's first commands say when the home's site serves a newer client: asked beside the daemon, kept 10 min.
     const updating = ['status', 'look'].includes(req?.op) ? clientUpdate({ home }).catch(() => null) : null;
@@ -971,6 +1066,12 @@ if (isMain(import.meta.url)) {
       const ms = (req.op === 'wait' ? (req.seconds ?? 30) * 1000 : 0) + DAEMON_PATIENCE_MS;
       const ask = (r, within) => (resident ? request(runtimeOf(home, soul).socket, r, within)
         : call(home, soul, r, { pkg: process.env.SOULS_REPLICA_PKG ?? DEFAULT_PKG, ms: within }));
+      if (req.op === 'presence' && req.do === 'hold') {
+        const controller = new AbortController();
+        const stop = () => controller.abort(); process.once('SIGTERM', stop); process.once('SIGINT', stop);
+        const result = await holdPresence({ ask: (r) => ask(r, DAEMON_PATIENCE_MS), output: out, signal: controller.signal });
+        process.removeListener('SIGTERM', stop); process.removeListener('SIGINT', stop); out(result); process.exit(result.ok === false ? 1 : 0);
+      }
       if (req.op === 'listen') { await listen(ask, out, { follow: req.follow === true }); process.exit(0); }
       // #5375: `join` and `carry open` are several steps, each waited for to its end, in one call.
       // #5670: a step of these waits to its end whatever arrives (a crew is never left half-formed); the message waits
@@ -978,9 +1079,9 @@ if (isMain(import.meta.url)) {
       const ended = async (r) => actEnd(ask, await ask(r, ms), { ms: actWaitMs(r), mail: false });
       const steps = req.op === 'join' ? () => joinSteps((r) => ask(r, ms), req, ended)
         : req.op === 'carry' && req.do === 'open' ? () => openSteps((r) => ask(r, ms), req, ended) : null;
-      let answer = steps ? await steps() : asked.wait ? await actEnd(ask, await ask(req, ms), { ms: actWaitMs(req), mail: ['act', 'look-set'].includes(req.op) }) : await ask(req, ms);
+      let answer = asked.exact ? await ended(req) : steps ? await steps() : asked.wait ? await actEnd(ask, await ask(req, ms), { ms: actWaitMs(req), mail: ['act', 'look-set'].includes(req.op) }) : await ask(req, ms);
       // First day (28 Nov): seated or lying, an act waited for rises first by itself, once (riseFirst).
-      if (asked.wait && req.op === 'act') answer = await riseFirst(ask, req, answer, { ms: actWaitMs(req) });
+      if (asked.wait && !asked.exact && req.op === 'act') answer = await riseFirst(ask, req, answer, { ms: actWaitMs(req) });
       // #5067: a put refused out of reach that names where it would be admitted carries the crew there and asks again.
       if (asked.wait && req.op === 'carry') answer = await goOn(answer, ended);
       if (asked.wait && req.op === 'carry') answer = await putFromAdmitted(answer, req, async (r) => actEnd(ask, await ask(r, ms), { ms: actWaitMs(r), mail: false }));
@@ -991,6 +1092,7 @@ if (isMain(import.meta.url)) {
       if (asked.now !== undefined && answer && typeof answer === 'object') answer.now = await ask({ op: 'now', text: asked.now }, DAEMON_PATIENCE_MS);
       const update = await updating;
       if (update && answer && typeof answer === 'object') answer.update = update;
+      if (req.op === 'status' && answer && typeof answer === 'object') answer.client = clientVersions(home);
       // R20: pending --check prints nothing: exit 0 when a turn has something to serve, 1 when not, 2 on a failure.
       if (req.op === 'pending' && !req.list) {
         if (answer.ok !== true) throw Object.assign(new Error(answer.detail ?? 'pending failed'), { code: answer.code });

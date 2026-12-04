@@ -91,6 +91,8 @@ export function runtimeOf(root, soul) {
     lock: join(dir, 'daemon.lock'),
     log: join(dir, 'daemon.log'),
     state: join(dir, 'daemon.json'),
+    // Written only when the owner quits the daemon; its next start removes it. Away restarts a daemon without it.
+    quit: join(dir, 'quit.json'),
     socket: join(dir, SOCKET),
   };
 }
@@ -122,6 +124,28 @@ export function soulsWithTokens(root) {
 export function worldsOf(root, soul) {
   const worlds = readJson(join(root, CREDENTIALS)).souls?.[soul] ?? {};
   return Object.keys(worlds).filter((k) => typeof worlds[k]?.token === 'string');
+}
+
+// A served client runs unpacked from `<home>/bin/client/<version>-<digest>/` (served/loader.mjs); a checkout runs from source.
+const UNPACKED = /[\\/]bin[\\/]client[\\/](\d+\.\d+\.\d+)-([0-9a-f]{16})[\\/]/;
+
+/** #5893: the client a file of it belongs to: `{version, digest}` unpacked from a served client, both null from source. */
+export function clientOf(file) {
+  const m = UNPACKED.exec(String(file));
+  return { version: m?.[1] ?? null, digest: m?.[2] ?? null };
+}
+
+/**
+ * #5893: whether a daemon runs a client older than `current` (x.y.z). A daemon that names no client is from before
+ * daemons named theirs, so older; one run from source never is, nor is any when `current` is unknown.
+ */
+export function outdated(client, current) {
+  if (!current) return false;
+  if (!client) return true;
+  if (!client.version) return false;
+  const x = client.version.split('.').map(Number), y = current.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i];
+  return false;
 }
 
 /** The folder a person sees: the one holding `.souls/`, or a SOULS_HOME itself. */

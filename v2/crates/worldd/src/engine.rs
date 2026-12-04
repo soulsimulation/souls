@@ -1018,6 +1018,15 @@ fn stands(c: &Controller, body: Id) -> R<(Id, Vec3)> {
 }
 
 impl Engine {
+    /// Current shared activities, including the started parent that joins working crews and waiting holders.
+    pub fn activity_groups(&self) -> Vec<(Id, Vec<Id>)> {
+        self.activities
+            .memberships()
+            .filter(|(id, _, _)| self.activities.started(*id))
+            .map(|(id, _, members)| (id, members.iter().map(|m| m.body).collect()))
+            .collect()
+    }
+
     /// [`break_off`], its why kept for the crew's next put ([`Engine::not_held`]).
     #[allow(clippy::too_many_arguments)]
     fn broke_off(
@@ -1085,6 +1094,49 @@ impl Engine {
             }
         }
         self
+    }
+
+    /// Missing resting geometry from the same admitted entries the physical load reader uses. Creator definitions
+    /// are resolved by their exact full kind first; boot definitions follow the existing adoption policy. Existing
+    /// F_SOLIDS (including explicit empty geometry) always wins. Publish these with their prepared map, before a
+    /// body observes a new resting placement, and before the first body intent at startup.
+    pub fn resting_solids(&self, tree: &Tree, now: Micros) -> R<Vec<Effect>> {
+        let mut effects = Vec::new();
+        for (id, node) in tree.to_state().nodes {
+            if node.fields.contains_key(&sim::ground::scene::F_SOLIDS) {
+                continue;
+            }
+            let exact = replica::kinds::defined::entry_named(tree, node.kind.as_str());
+            let entry = exact.as_ref().or_else(|| {
+                // Restored creator definitions are admitted by their exact stored record, independently of
+                // the boot catalogue. Only the catalogue fallback requires a boot/import rule.
+                self.rules.kinds.get(node.kind.as_str())?;
+                self.entries.obj()?.iter().find_map(|(_, e)| {
+                    (e.get("kind").and_then(Json::str) == Some(plain(node.kind.as_str())))
+                        .then_some(e)
+                })
+            });
+            let Some(entry) = entry else { continue };
+            let Some(solids) = sim::ground::scene::solids_for_entry(entry)
+                .map_err(|detail| refusal("part.geometry", detail))?
+            else {
+                continue;
+            };
+            effects.push(crate::carrier::entry(
+                tree,
+                id,
+                vec![replica::effects::Change::Set {
+                    node: id,
+                    field: sim::ground::scene::F_SOLIDS,
+                    to: solids,
+                    by: None,
+                }],
+                now,
+                Cause::World,
+                Actor::World,
+            )?);
+        }
+        Ok(effects)
     }
 
     /// The earliest due time of the activities and the boats on their loops (O2: when a sleeping world must be up).

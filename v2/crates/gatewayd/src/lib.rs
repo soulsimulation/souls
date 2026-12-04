@@ -76,6 +76,7 @@ pub mod control;
 pub mod creator;
 pub mod entries;
 pub mod gate;
+pub mod inbox;
 pub mod mailbox;
 pub mod receipts;
 pub mod resume;
@@ -133,6 +134,7 @@ pub struct Gateway {
     pub link: world_link::Link,
     /// The sockets' view subscriptions and their link to the world's view tier.
     pub views: views::Views,
+    pub inbox: std::sync::OnceLock<Arc<inbox::Runtime>>,
     pub log: Log,
     /// The receipts file's writer (`--receipts`), or off.
     pub receipts: Receipts,
@@ -386,6 +388,7 @@ impl Gateway {
             build,
             link: world_link::Link::default(),
             views: views::Views::default(),
+            inbox: std::sync::OnceLock::new(),
             log,
             receipts,
             view_key: std::sync::OnceLock::new(),

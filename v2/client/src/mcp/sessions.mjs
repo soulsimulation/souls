@@ -18,6 +18,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { request } from '../daemon/client.mjs';
 import { runtimeOf } from '../home/home.mjs';
+import { clientVersions } from '../upgrade/served.mjs';
 
 const DAEMON = resolve(dirname(fileURLToPath(import.meta.url)), '../daemon/daemon.mjs');
 export const IDLE_MS = 10 * 60_000;
@@ -154,6 +155,8 @@ export function openSessions({ gatewayOf, root, pkg, maxBytes = 2 * 1024 ** 3, i
         if (actKey) { s.acts.set(actKey, pending); if (s.acts.size > ACTS_KEPT) s.acts.delete(s.acts.keys().next().value); }
         const answer = await pending;
         if (req.op === 'stop') close(s, 'stopped');
+        // #5922: `status` says the client's versions, as the thin command's does.
+        if (req.op === 'status' && answer && typeof answer === 'object') answer.client = clientVersions(s.dir);
         return answer;
       } catch (e) {
         if (actKey) s.acts.delete(actKey);

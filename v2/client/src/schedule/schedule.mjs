@@ -85,7 +85,8 @@ export function parseLine(line) {
   if (!when || !does) throw new Refused('entry-parts', '<id> · <when> · <do>');
   const e = { id, ...parseTrigger(when), ...parseDo(does), until: null, missed: { rule: 'tell' } };
   for (const o of opts) {
-    if (o.startsWith('until ')) e.until = realTime(o.slice(6).trim(), 'until-not-a-time');
+    if (o.startsWith('set ')) e.setAt = realTime(o.slice(4).trim(), 'set-not-a-time');
+    else if (o.startsWith('until ')) e.until = realTime(o.slice(6).trim(), 'until-not-a-time');
     else if (o === 'missed drop' || o === 'missed tell') e.missed = { rule: o.slice(7) };
     else if (o.startsWith('missed late ')) {
       const d = DURATION.exec(o.slice(12).trim());
@@ -131,15 +132,17 @@ export function addEntry(file, { when, does, until, missed }, now) {
   const clock = /^(?:at )?(\d{1,2})(?::(\d{2}))?$/.exec(w);
   if (clock) w = `world ${clock[1].padStart(2, '0')}:${clock[2] ?? '00'}`;
   if (w.startsWith('{')) { try { w = JSON.stringify(JSON.parse(w)); } catch { /* refused below, by name */ } }
-  const text = readSchedule(file).entries.map((e) => Number(e.id.slice(1)));
-  const id = `s${Math.max(0, ...text) + 1}`;
-  let line = `- ${id}${SEP}${w}${SEP}${does}`;
+  const old = existsSync(file) ? readFileSync(file, 'utf8') : HEADER;
+  const used = readSchedule(file).entries.map((e) => Number(e.id.slice(1)));
+  const next = Math.max(Number(/^# Next intention number: (\d+)$/m.exec(old)?.[1] ?? 1), Math.max(0, ...used) + 1);
+  const id = `s${next}`;
+  let line = `- ${id}${SEP}${w}${SEP}${does}${SEP}set ${new Date(now).toISOString()}`;
   if (until) line += `${SEP}until ${until}`;
   if (missed) line += `${SEP}missed ${missed}`;
   const e = parseLine(line);
   if (e.real !== undefined && e.real < now - 1000) throw new Refused('when-passed', `${w} has passed: a passed time never fires`);
-  const old = existsSync(file) ? readFileSync(file, 'utf8') : HEADER;
-  writeAtomic(file, `${old}${old.endsWith('\n') || old === '' ? '' : '\n'}${line}\n`);
+  const marked = old.replace(/^# Next intention number: \d+\n?/m, '');
+  writeAtomic(file, `# Next intention number: ${next + 1}\n${marked}${marked.endsWith('\n') || marked === '' ? '' : '\n'}${line}\n`);
   return e;
 }
 
@@ -149,12 +152,14 @@ export function removeEntry(file, id) {
   const e = entries.find((x) => x.id === id);
   if (!e) throw new Refused('entry-not-found', `no entry ${String(id).slice(0, 20)}: schedule list shows them`);
   const lines = readFileSync(file, 'utf8').split('\n');
-  writeAtomic(file, lines.filter((l) => l.trimEnd() !== e.line).join('\n'));
+  const next = Math.max(Number(/^# Next intention number: (\d+)$/m.exec(lines.join('\n'))?.[1] ?? 1), ...entries.map(x => Number(x.id.slice(1)) + 1));
+  writeAtomic(file, `# Next intention number: ${next}\n` + lines.filter((l) => l.trimEnd() !== e.line && !/^# Next intention number: \d+$/.test(l)).join('\n'));
   return e;
 }
 
 /** An entry as an answer shows it. */
 export const shown = (e) => ({
+  ...(e.setAt !== undefined ? { setAt: new Date(e.setAt).toISOString() } : {}),
   id: e.id, ...(e.real !== undefined ? { at: new Date(e.real).toISOString() } : {}), ...(e.change ? { when: e.change } : {}),
   ...(e.world ? { world: e.world } : {}), ...(e.worldUs !== undefined ? { worldUs: e.worldUs } : {}),
   ...(e.acts ? { acts: e.acts } : { wake: e.wake }),

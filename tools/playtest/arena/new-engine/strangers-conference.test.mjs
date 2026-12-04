@@ -382,7 +382,8 @@ test('the world is the rehearsal\'s furniture where it stands, the lecture as Ed
   const t = conferenceTemplate(rehearsal), ops = t.batches.flatMap((b) => b.ops), was = rehearsal.batches.flatMap((b) => b.ops);
   assert.equal(JSON.stringify(rehearsal), before, 'the rehearsal is not changed');
   const placed = (list) => list.filter((o) => o.op === 'place').map((o) => [o.def.replace(/@.*/, ''), o.p, o.r]);
-  assert.deepEqual(placed(ops), placed(was));
+  // the rehearsal's screen lecture (#5766) stands where it is, as Eden's lecture
+  assert.deepEqual(placed(ops), placed(was).map(([d, ...rest]) => [d.replace('screen_lecture', 'hall_lecture'), ...rest]));
   assert.deepEqual(ops.filter((o) => o.op === 'place').map((o) => [o.name, o.def]), [['hall-lecture', 'core/hall_lecture@1'], ['conference-question', 'core/conference_question@1'], ['bench-1', 'core/bench@1'], ['bench-2', 'core/bench@1']]);
   const shipped = eden.batches.flatMap((b) => b.ops).filter((o) => o.op === 'define' && ['core-hall_lecture', 'core-conference_question'].includes(o.def.name));
   assert.deepEqual(ops.filter((o) => o.op === 'define'), shipped);

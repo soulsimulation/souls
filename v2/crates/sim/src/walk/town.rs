@@ -102,6 +102,68 @@ fn flat2(a: Vec3, b: Vec3) -> i128 {
     d(a.x, b.x) + d(a.z, b.z)
 }
 
+/// The walker's existing half-gap rule, applied to a follower's input. Projecting only the excess toward a
+/// stranger preserves sideways movement. Each stranger keeps its own half on the same tick snapshot.
+fn follower_bound(p: Vec3, want: Vec3, tick: Micros, near: &[Vec3], rounding: i128) -> Vec3 {
+    let room = i128::from(2 * skills::route::ROOM + skills::route::SLACK);
+    let bounds: Vec<_> = near
+        .iter()
+        .filter_map(|q| {
+            let u = [i128::from(q.x - p.x), i128::from(q.z - p.z)];
+            let gap = (u[0] * u[0] + u[1] * u[1]).isqrt();
+            (gap > 0).then(|| {
+                (
+                    u,
+                    gap,
+                    ((gap - room).max(0) / 2 - rounding).max(0) * 1_000_000
+                        / i128::from(tick.max(1)),
+                )
+            })
+        })
+        .collect();
+    let mut v = [i128::from(want.x), i128::from(want.z)];
+    let excess = |v: [i128; 2], (u, gap, most): &([i128; 2], i128, i128)| {
+        v[0] * u[0] + v[1] * u[1] - most * gap
+    };
+    for _ in 0..3 {
+        for b in &bounds {
+            let e = excess(v, b);
+            if e > 0 {
+                let square = b.1 * b.1;
+                v[0] -= (e * b.0[0]).div_euclid(square) + b.0[0].signum();
+                v[1] -= (e * b.0[1]).div_euclid(square) + b.0[1].signum();
+            }
+        }
+    }
+    if bounds.iter().any(|b| excess(v, b) > 0) {
+        return Vec3::ZERO;
+    }
+    Vec3::new(v[0] as i64, 0, v[1] as i64)
+}
+
+/// A direct guarded step first, or a guarded side step when the direct step would stop at a stranger. Both
+/// sides are tried against the mover by the caller; no route, goal, stopping rule or body pose is changed.
+pub(crate) fn follower_candidates(p: Vec3, want: Vec3, tick: Micros, near: &[Vec3]) -> Vec<Vec3> {
+    // The mover rounds each horizontal displacement to whole micrometres. Reserve two micrometres in
+    // proposed inputs, then check the actual probe against the original half-gap below; rounding must not
+    // discard every otherwise legal side step at the clearance boundary.
+    let direct = follower_bound(p, want, tick, near, 2);
+    let length = |v: Vec3| i128::from(v.x) * i128::from(v.x) + i128::from(v.z) * i128::from(v.z);
+    let mut candidates = Vec::new();
+    if length(direct) * 4 < length(want) {
+        for side in [1, -1] {
+            let around = Vec3::new(
+                want.x / 2 - side * want.z / 2,
+                0,
+                want.z / 2 + side * want.x / 2,
+            );
+            candidates.push(follower_bound(p, around, tick, near, 2));
+        }
+    }
+    candidates.push(direct);
+    candidates
+}
+
 /// A crossing the controller carries: the end it went in by, and where the body stood when it began.
 struct Crossing {
     from: u8,
@@ -377,6 +439,8 @@ pub struct Rebuilt {
     classes: BTreeMap<Size, (Fresh, Option<&'static str>)>,
     after: Basis,
     before_layout: Arc<SurfaceLayout>,
+    /// Checked canonical pre-state needed by a part whose activity is new to the map tree.
+    prerequisites: Arc<Vec<replica::effects::Effect>>,
     /// Why the whole ground was built for a change on the open ground, when it was (G3b).
     pub why: Option<&'static str>,
 }
@@ -400,6 +464,7 @@ impl Rebuilt {
             classes: self.classes.clone(),
             after: self.after.clone(),
             before_layout: Arc::clone(&self.before_layout),
+            prerequisites: Arc::clone(&self.prerequisites),
             why: self.why,
         }
     }
@@ -946,6 +1011,119 @@ impl Town {
         map.may_reach(a.piece, b.piece)
     }
 
+    /// Keep active followers the same distance from strangers as walkers. Memberships come from the live
+    /// activity tree, not this map snapshot; a shared activity exempts only that pair. This changes controller
+    /// inputs, never poses. The mover probes the proposed input before it is handed to the real controller.
+    pub fn guard_followers(
+        &mut self,
+        controller: &Controller,
+        followers: &BTreeSet<Id>,
+        memberships: &BTreeMap<Id, BTreeSet<Id>>,
+        controls: &mut [(Id, crate::controller::Driver, ControllerInput)],
+        tick: Micros,
+    ) -> Vec<(Id, Refusal)> {
+        let mut refused = Vec::new();
+        for (id, _, input) in controls {
+            if !followers.contains(id) || input.velocity == Vec3::ZERO {
+                continue;
+            }
+            match self.follower_input(controller, *id, input.velocity, memberships, tick) {
+                Ok(v) => input.velocity = v,
+                Err(r) => {
+                    input.velocity = Vec3::ZERO;
+                    refused.push((*id, r));
+                }
+            }
+        }
+        refused
+    }
+
+    fn follower_input(
+        &mut self,
+        controller: &Controller,
+        id: Id,
+        want: Vec3,
+        memberships: &BTreeMap<Id, BTreeSet<Id>>,
+        tick: Micros,
+    ) -> Result<Vec3, Refusal> {
+        use crate::ground::scene;
+        let bad = |s: String| refusal("follow.body-check", s);
+        let body = controller
+            .body(id)
+            .ok_or_else(|| bad("no follower body".into()))?;
+        let frame = self
+            .tree
+            .handle(body.pose.frame.node)
+            .ok_or_else(|| bad("no follower frame".into()))?;
+        let to_root = xform_to(&self.tree, frame, self.tree.root()).map_err(&bad)?;
+        let [w, x, y, z] = to_root.rot.parts();
+        let inverse = if w == 0 {
+            to_root.rot
+        } else {
+            Quat::new(w, -x, -y, -z).map_err(|e| bad(format!("{e:?}")))?
+        };
+        let mut near = Vec::new();
+        for other in controller.ids().filter(|other| *other != id) {
+            if memberships
+                .get(&id)
+                .zip(memberships.get(&other))
+                .is_some_and(|(a, b)| !a.is_disjoint(b))
+            {
+                continue;
+            }
+            let b = controller
+                .body(other)
+                .ok_or_else(|| bad("no nearby body".into()))?;
+            let from = self
+                .tree
+                .handle(b.pose.frame.node)
+                .ok_or_else(|| bad("no nearby frame".into()))?;
+            let slot = match b.pose.frame.slot {
+                Some(slot) => scene::slot_point(&self.tree, from, slot)
+                    .ok_or_else(|| bad("no nearby slot".into()))?,
+                None => Vec3::ZERO,
+            };
+            let position = b
+                .pose
+                .position
+                .plus(slot)
+                .map_err(|e| bad(format!("{e:?}")))?;
+            let root = xform_to(&self.tree, from, self.tree.root())
+                .and_then(|x| x.point(position))
+                .map_err(&bad)?;
+            let relative = Vec3::new(
+                root.x - to_root.pos.x,
+                root.y - to_root.pos.y,
+                root.z - to_root.pos.z,
+            );
+            let p = inverse
+                .rotate(relative)
+                .map_err(|e| bad(format!("{e:?}")))?;
+            if (p.y - body.pose.position.y).abs() < skills::route::LEVEL {
+                near.push(p);
+            }
+        }
+        let p = body.pose.position;
+        let view = self.view_for(id)?;
+        let surface = view
+            .surface_of(body)
+            .ok_or_else(|| bad("no follower surface".into()))?;
+        for v in follower_candidates(p, want, tick, &near) {
+            let moved = Controller::probe(surface, body, walk([v.x, v.z]), tick, 0)?;
+            let actual = Vec3::new(
+                (moved.pose.position.x - p.x) * 1_000_000 / tick.max(1),
+                0,
+                (moved.pose.position.z - p.z) * 1_000_000 / tick.max(1),
+            );
+            if (v == Vec3::ZERO || actual != Vec3::ZERO)
+                && follower_bound(p, actual, tick, &near, 0) == actual
+            {
+                return Ok(v);
+            }
+        }
+        Ok(Vec3::ZERO)
+    }
+
     /// Whether `body` walks from where it stands to `to` in a straight line on its own surface for its size (#5711):
     /// the controller's dry run of that walk ends within [`STRAIGHT_WITHIN`] of `to`, so no wall, fence or edge of
     /// its ground lies on the way. Dry ground only; false with no surface.
@@ -1035,6 +1213,7 @@ impl Town {
     ) -> Result<Rebuilt, String> {
         crate::commit::off_clock();
         // What the part changes is read in the tree before it is applied to it in place: no second copy (G3b).
+        let prerequisites = Arc::new(Self::prerequisites(base, part));
         let ids = changed(base, part);
         // A part that holds a floor, a stair or a ladder of its own, or a frame whose standing place a joint makes or
         // unmakes (racks T9, T6), changes what is ground where it is: the ground is built again from the tree, as a
@@ -1178,6 +1357,7 @@ impl Town {
             classes.insert(size, (f, w));
         }
         Ok(Rebuilt {
+            prerequisites,
             after,
             before_layout: Arc::clone(&basis.layout),
             classes,
@@ -1457,6 +1637,121 @@ impl Town {
         Some(out)
     }
 
+    /// Retain only the part's referenced nodes and their ancestry, before applying it to canonical facts.
+    /// Installation projects absent nodes in the same transaction as the part. Existing nodes are never repaired:
+    /// their frames must accept the retained transfers/motions, and independent door writes remain untouched.
+    fn prerequisites(tree: &Tree, part: &Part) -> Vec<replica::effects::Effect> {
+        use replica::effects::{Body, Change, ChangeRec, Effect, Envelope, Rest, TransferRec};
+        use replica::pose::{HandOff, Pose};
+        let mut refs = BTreeSet::new();
+        for effect in &part.effects {
+            refs.insert(effect.envelope.node);
+            match &effect.body {
+                Body::Changes(cs) => {
+                    for c in cs {
+                        match &c.change {
+                            Change::Create { pose, .. } => {
+                                refs.insert(pose.frame.node);
+                            }
+                            Change::Remove { node } | Change::Set { node, .. } => {
+                                refs.insert(*node);
+                            }
+                            Change::Reparent { node, from, pose } => {
+                                refs.extend([*node, from.node, pose.frame.node]);
+                            }
+                            Change::Motion(m) => {
+                                refs.extend([m.node, m.pose.frame.node]);
+                            }
+                            Change::Link { ends, .. } => {
+                                refs.extend(ends);
+                            }
+                            Change::Unlink { link } => {
+                                if let Some((_, ends, ..)) = tree.link(*link) {
+                                    refs.extend(ends);
+                                }
+                            }
+                        }
+                    }
+                }
+                Body::Transfer(TransferRec::Leave { node, pose, .. }) => {
+                    refs.extend([*node, pose.frame.node]);
+                }
+                _ => {}
+            }
+        }
+        let mut nodes = BTreeMap::new();
+        for id in refs {
+            let mut at = tree.handle(id);
+            while let Some(node) = at.and_then(|h| tree.node(h)) {
+                let Some(parent) = node.parent() else {
+                    break;
+                };
+                if nodes.contains_key(&node.id()) {
+                    break;
+                }
+                let Some(place) = node.place() else {
+                    break;
+                };
+                let pose = Pose {
+                    frame: Frame {
+                        node: parent,
+                        slot: node.slot(),
+                    },
+                    position: place.position,
+                    orientation: place.orientation,
+                    support: place.support,
+                };
+                let mut cs = vec![ChangeRec {
+                    change: Change::Create {
+                        node: node.id(),
+                        kind: node.kind().clone(),
+                        pose,
+                        audience: node.audience(),
+                        fields: node.fields().clone(),
+                    },
+                    rest: Rest::new(),
+                }];
+                if let Some(m) = node.moved() {
+                    cs.push(ChangeRec {
+                        change: Change::Motion(HandOff {
+                            node: node.id(),
+                            at: m.at,
+                            from: m.owner,
+                            to: m.owner,
+                            pose,
+                            linear: m.linear,
+                            angular: m.angular,
+                        }),
+                        rest: Rest::new(),
+                    });
+                }
+                nodes.insert(
+                    node.id(),
+                    (
+                        node.depth(),
+                        Effect {
+                            envelope: Envelope {
+                                sequence: 0,
+                                at: 0,
+                                cause: Cause::World,
+                                actor: Actor::World,
+                                audience: node.audience(),
+                                node: parent,
+                            },
+                            body: Body::Changes(cs),
+                            events: None,
+                            rest: Rest::new(),
+                        },
+                    ),
+                );
+                at = tree.handle(parent);
+            }
+        }
+        let mut nodes: Vec<_> = nodes.into_values().collect();
+        nodes.sort_by_key(|(depth, _)| *depth);
+        nodes.into_iter().map(|(_, effect)| effect).collect()
+    }
+
     /// Lookup-only preflight before the caller commits the same prepared map and part.
     pub fn check_install(&self, r: &Rebuilt) -> Result<(), Refusal> {
         if !r.classes.keys().eq(self.classes.keys()) {
@@ -1500,6 +1795,22 @@ impl Town {
         self.keep_scratches();
         self.check_install(&r)?;
         let mut p = part.clone();
+        let mut effects: Vec<_> = r
+            .prerequisites
+            .iter()
+            .filter(|e| {
+                let replica::effects::Body::Changes(cs) = &e.body else {
+                    unreachable!()
+                };
+                let replica::effects::Change::Create { node, .. } = &cs[0].change else {
+                    unreachable!()
+                };
+                self.tree.handle(*node).is_none()
+            })
+            .cloned()
+            .collect();
+        effects.append(&mut p.effects);
+        p.effects = effects;
         for (k, e) in p.effects.iter_mut().enumerate() {
             e.envelope.sequence = self.doors.next + k as u64;
         }
@@ -1510,7 +1821,7 @@ impl Town {
             &self.doors.rules,
             commit,
         )?;
-        self.doors.next += part.effects.len() as u64;
+        self.doors.next += p.effects.len() as u64;
         let Rebuilt {
             mut touched,
             versions,
@@ -4466,6 +4777,7 @@ mod prepared_transport_tests {
         let prepared = Rebuilt {
             after: town.basis(),
             before_layout: Arc::clone(&town.basis.layout),
+            prerequisites: Arc::new(Vec::new()),
             classes: BTreeMap::new(),
             touched: BTreeSet::from([floor]),
             versions: Versions::default(),
