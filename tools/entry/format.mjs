@@ -202,7 +202,7 @@ export function validateEntry(entry) {
     const p = `slots.${name}`;
     if (name in points) err(p, `"${name}" is already a point; a part's name is used once`);
     if (!isObj(s)) { err(p, 'a slot is an object'); continue; }
-    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'stand', 'board_mm', 'fits_mm', 'kinds', 'row', 'place', 'end', 'joins'], p, err);
+    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'kinds', 'row', 'place', 'end', 'joins'], p, err);
     if (s.joins !== undefined) placeJoins(name, s.joins, slots, p, err);
     // the way what is in it faces (+z turned by it), as a thing placed live is given its slots (defined::slots_of)
     if (s.yaw_mdeg !== undefined && !isInt(s.yaw_mdeg)) err(`${p}.yaw_mdeg`, 'whole millidegrees');
@@ -214,6 +214,8 @@ export function validateEntry(entry) {
     if (s.fits_mm !== undefined) vec(s.fits_mm, `${p}.fits_mm`, err, true);
     if (s.stand !== undefined && points[s.stand]?.role !== 'stand') err(`${p}.stand`, 'names a point whose role is stand');
     if (s.board_mm !== undefined && !(s.admits === 'body' && s.stand !== undefined && isInt(s.board_mm) && s.board_mm > 0)) err(`${p}.board_mm`, "a body's slot with a stand point only: how far from the slot, in whole millimetres above zero, the clear ground it is got onto from may be when no body can stand at its stand point (a boat afloat)");
+    // #5883: how far apart a body slot's places are, when it holds several (E16's grid, a body's clearance at least)
+    if (s.apart_mm !== undefined && !(s.admits === 'body' && isInt(s.most) && s.most > 1 && isInt(s.apart_mm) && s.apart_mm > 0)) err(`${p}.apart_mm`, "a body's slot of several places only: how far apart its places are, in whole millimetres above zero");
     if (s.kinds !== undefined && !(s.admits === 'thing' && Array.isArray(s.kinds) && s.kinds.length > 0 && s.kinds.every(k => typeof k === 'string' && KIND.test(k)))) err(`${p}.kinds`, 'a thing slot only: the kinds it admits, a list of "namespace:name" (none listed admits any thing)');
   }
   rows(slots, err);

@@ -2546,8 +2546,11 @@ pub struct BodySlot {
     pub more: Vec<Vec3>,
 }
 
-/// How many rings of places around a slot's point [`more_places`] looks in.
+/// How many rings of places around a slot's point [`more_places`] looks in: three for a slot of up to 37 bodies (all
+/// three rings' places and its point), as many as [`MORE_RINGS_MOST`] for more (#5883: a dance floor of 120), so that
+/// places its space cuts off on one side are made up on another.
 const MORE_RINGS: i64 = 3;
+const MORE_RINGS_MOST: i64 = 24;
 
 /// A standard body's standing reach, µm (`sim::slots::STANDARD_REACH`): a thing no taller is body-sized, so its
 /// footprint is its slots' space.
@@ -2558,22 +2561,29 @@ const BODY_REACH: i64 = 2_060_000;
 /// point, nor closer than their clearance), ring by ring outward (in a ring by x, then z), each with its body's clearance circle
 /// inside the thing's footprint (`bounds`, its `geometry.bounds_mm` across x and z, centred on its origin), so none is
 /// in a neighbour's geometry. At most `most - 1` of them; fewer when fewer fit, and none when the entry declares no
-/// bounds: such a slot holds one body, as before.
-pub fn more_places(at: Vec3, most: u64, bounds: Option<[i64; 2]>) -> Vec<Vec3> {
+/// bounds: such a slot holds one body, as before. `apart`: how far apart the places are, µm, when the slot says
+/// (its `apart_mm`, #5883: dancers an arm's length apart), never nearer than that clearance diameter.
+pub fn more_places(at: Vec3, most: u64, bounds: Option<[i64; 2]>, apart: Option<i64>) -> Vec<Vec3> {
     let Some([w, d]) = bounds else {
         return Vec::new();
     };
     let r = replica::kinds::sizes::Size::Standard.radius_mm() * 1000;
-    let (pitch, row) = (2 * r, 2 * r * 866_025 / 1_000_000);
+    let pitch = apart.map_or(2 * r, |a| a.max(2 * r));
+    let row = pitch * 866_025 / 1_000_000;
+    let rings = if most <= 37 {
+        MORE_RINGS
+    } else {
+        MORE_RINGS_MOST
+    };
     let fits = |x: i64, z: i64| (at.x + x).abs() + r <= w / 2 && (at.z + z).abs() + r <= d / 2;
     // Nearest first by ring (the grid's own distance, exact where rounded lengths are not), then by x and z.
-    let mut grid: Vec<(i64, i64, i64)> = (-MORE_RINGS..=MORE_RINGS)
-        .flat_map(|b| (-MORE_RINGS..=MORE_RINGS).map(move |a| (a, b)))
+    let mut grid: Vec<(i64, i64, i64)> = (-rings..=rings)
+        .flat_map(|b| (-rings..=rings).map(move |a| (a, b)))
         .map(|(a, b)| {
             let ring = a.abs().max(b.abs()).max((a + b).abs());
             (ring, a * pitch + b * pitch / 2, b * row)
         })
-        .filter(|&(ring, x, z)| ring > 0 && ring <= MORE_RINGS && fits(x, z))
+        .filter(|&(ring, x, z)| ring > 0 && ring <= rings && fits(x, z))
         .collect();
     grid.sort_unstable();
     let take = usize::try_from(most.saturating_sub(1)).unwrap_or(usize::MAX);
@@ -2696,10 +2706,16 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
                     Some(J::Int(m)) if *m > 1 => u64::try_from(*m).unwrap_or(u64::MAX),
                     _ => 1,
                 };
+                let apart = match d.get("apart_mm") {
+                    Some(J::Int(mm)) => i64::try_from(*mm).ok().map(|mm| mm.saturating_mul(1000)),
+                    _ => None,
+                };
                 let more = match (most > 1, xz(d.get("fits_mm")), bounds) {
                     (false, ..) => Vec::new(),
-                    (true, Some(fits), _) => more_places(Vec3::ZERO, most, Some(fits)),
-                    (true, None, Some((b, h))) if h <= BODY_REACH => more_places(at, most, Some(b)),
+                    (true, Some(fits), _) => more_places(Vec3::ZERO, most, Some(fits), apart),
+                    (true, None, Some((b, h))) if h <= BODY_REACH => {
+                        more_places(at, most, Some(b), apart)
+                    }
                     _ => Vec::new(),
                 };
                 Some((n, lie, at, stand, board, more))

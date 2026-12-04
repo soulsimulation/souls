@@ -226,7 +226,16 @@ fn seat_reach<'b, R: Reach>(
     body: Id,
     place: Option<&PlaceAt>,
 ) -> SeatReach<'b, R> {
-    let at = |p: &PlaceAt| p.stand().ok();
+    // A body standing in its own place of a seat of several places is measured at that place (#5883), not the seat's
+    // middle: its hand-off's contact and its rise.
+    let mine = slots
+        .spot_of(body)
+        .zip(slots.held_stand(body))
+        .map(|((thing, slot, _), to)| (thing, slot, to));
+    let at = |p: &PlaceAt| match mine {
+        Some((thing, slot, to)) if thing == p.thing && slot == p.place.slot => Some(to),
+        _ => p.stand().ok(),
+    };
     let (from, on) = c.body(body).map_or((Vec3::ZERO, None), |b| {
         match (b.pose.support, slots.held_place(body)) {
             (replica::pose::Support::Slot, Some(p)) => {
@@ -1028,20 +1037,26 @@ impl Forms {
 
     /// Each body's run whose step in progress is a walk to its node's own point right before a `sit` or `lie` into a
     /// slot of that node, or a walk to another thing right before a `sit` or `lie` into that thing's slot (E14): the
-    /// step's number, the seat's thing and the slot. The world aims that walk at the seat's own stand point, as its
-    /// places hold it (moved clear when the entry's point is blocked), not the entry's point.
-    pub fn seat_walks(&self) -> BTreeMap<Id, (usize, Id, u64)> {
+    /// step's number, the seat's thing, the slot and whether the body is handed into it standing (a standing slot,
+    /// C33). The world aims that walk at the seat's own stand point, as its places hold it (moved clear when the entry's
+    /// point is blocked), not the entry's point; at a standing slot of several places, at the walker's own place
+    /// (#5883).
+    pub fn seat_walks(&self) -> BTreeMap<Id, (usize, Id, u64, bool)> {
         self.runs
             .values()
             .filter_map(|fr| match (fr.runner.step()?, fr.runner.next_step()?) {
                 (
                     Step::WalkTo { on, .. },
                     Step::Sit {
-                        slot, on: place, ..
+                        slot,
+                        on: place,
+                        stand,
+                        ..
                     },
-                ) if on == place => {
-                    Some((fr.body, (fr.runner.at()?, place.unwrap_or(fr.node), *slot)))
-                }
+                ) if on == place => Some((
+                    fr.body,
+                    (fr.runner.at()?, place.unwrap_or(fr.node), *slot, *stand),
+                )),
                 _ => None,
             })
             .collect()
@@ -2225,7 +2240,17 @@ impl Forms {
                 if place.is_none() {
                     return self.wake(w, run, Woke::Moved(name("place-unknown")), now);
                 }
-                let geo = seat_reach(w.reach, w.controller, places.slots, body, place);
+                let mut geo = seat_reach(w.reach, w.controller, places.slots, body, place);
+                // #5883: a standing seat of several places is reached at the place the body takes, not the seat's
+                // middle, so each dancer is handed in at its own place.
+                if stand
+                    && let (Some(to), Some(p)) = (
+                        places.slots.place_stand(w.controller, body, node, slot),
+                        geo.place.as_mut(),
+                    )
+                {
+                    p.1 = to;
+                }
                 let request = Request {
                     body,
                     thing: node,

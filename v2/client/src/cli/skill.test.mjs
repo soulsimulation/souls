@@ -13,7 +13,7 @@ import { LOCAL, OPS, help, requestOf } from './souls.mjs';
 
 const client = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const skill = readFileSync(join(client, 'skill/SKILL.md'), 'utf8');
-const COMMANDS = new Set([...OPS, ...LOCAL, ...HOME_COMMANDS, 'shoot', 'view', 'map', 'views', 'upgrade']);
+const COMMANDS = new Set([...OPS, ...LOCAL, ...HOME_COMMANDS, 'shoot', 'view', 'map', 'views', 'upgrade', 'feedback', 'report']);
 // Code spans that are not commands: values, act words, the event pattern the skill quotes and the shell's `cd`.
 const NOT_COMMANDS = /^(node eden\.mjs|cd <folder> && |in 10m|which-soul|ok: (true|false)|<|'\{|20:00|stopped-locally|not-connected)/;
 

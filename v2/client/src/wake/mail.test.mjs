@@ -149,10 +149,13 @@ test('A4, A5: a mailbox message reaches the agent, its act closes it with the ou
   // refused `mail-closed`, and the close stands.
   const later = await ask({ op: 'act', verb: 'r2:switch_on', target: LAMP, for: id });
   assert.deepEqual([later.ok, later.unlinked?.for, later.unlinked?.closed], [true, id, 'done'], JSON.stringify(later));
-  // the agent is told its owner will not see the reply (the mailbox takes no word on a closed message)
+  // #5924: one reply after the close goes to the owner's page under it (its close again, with the reply); the
+  // mailbox's close stands. A second is refused `mail-closed`: the agent is told its owner will not see it.
   const reply = await ask({ op: 'ack', id, reply: 'it is on', close: 'done' });
-  assert.deepEqual([reply.ok, reply.code, reply.shown, reply.sent, reply.closed], [false, 'mail-closed', false, false, 'done'], JSON.stringify(reply));
-  assert.match(reply.detail, /will not see/);
+  assert.deepEqual([reply.ok, reply.acked, reply.after, reply.sent], [true, id, 'done', true], JSON.stringify(reply));
+  const again = await ask({ op: 'ack', id, reply: 'still on' });
+  assert.deepEqual([again.ok, again.code, again.shown, again.sent, again.closed], [false, 'mail-closed', false, false, 'done'], JSON.stringify(again));
+  assert.match(again.detail, /will not see/);
   await sleep(1200); // past a mailbox read
   assert.equal((await mailbox('read', { id })).state, 'done', 'still closed done, once');
   // Once only: a second message's act that is refused closes that one `failed`.

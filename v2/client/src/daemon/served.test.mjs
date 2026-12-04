@@ -3,7 +3,7 @@
 
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { REPLACED, closesOf, noteReplaced, servedClose, servedEnd } from './served.mjs';
+import { REPLACED, REPLY_AFTER_CLOSE_MS, closesOf, keepEnd, noteReplaced, replyAfterClose, servedClose, servedEnd } from './served.mjs';
 
 test('#5920: a served act replaced by the same Soul\'s later move hands its message to that move', () => {
   // Walk 7 served m1 ("walk back inside, get some shade"); walk 8 (the agent's "run", no --for) took its claim.
@@ -46,6 +46,20 @@ test('#5670: a newer act that is not a move replaces nothing', () => {
   // The engine's own verbs are not the agent's moves.
   noteReplaced(serving, replacedBy, 11, 'souls:walk');
   assert.equal(replacedBy.has(7), false);
+});
+
+test('#5924: one reply after a message\'s close, within 10 minutes, is that close again with the reply', () => {
+  const ends = new Map(), t = 1_000_000;
+  keepEnd(ends, 'm_a', 'done', 'receipt', false, t);
+  keepEnd(ends, 'm_b', 'failed', 'refused', true, t); // closed by `ack --close`, which carried a reply
+  keepEnd(ends, 'm_c', 'done', 'receipt', false, t);
+  assert.deepEqual(JSON.parse(replyAfterClose(ends, 'm_a', 'it is on', t + 1000)), { close: { id: 'm_a', state: 'done', outcome: 'receipt', reply: 'it is on' } });
+  assert.equal(replyAfterClose(ends, 'm_a', 'again', t + 2000), null, 'once');
+  assert.equal(replyAfterClose(ends, 'm_b', 'more', t + 1000), null, 'its close carried a reply');
+  assert.equal(replyAfterClose(ends, 'm_c', 'late', t + REPLY_AFTER_CLOSE_MS), null, '10 minutes after the close');
+  assert.equal(replyAfterClose(ends, 'm_none', 'who', t), null, 'not closed here');
+  for (let k = 0; k < 250; k++) keepEnd(ends, `m_${k}`, 'done', 'receipt', false, t);
+  assert.equal(ends.size, 200, 'the newest 200');
 });
 
 test('#5920: act --for says its end closes the message, and how to add words before it', () => {
