@@ -893,6 +893,74 @@ fn with_deck(text: &str, (x, z): (i64, i64)) -> String {
     facts.to_json()
 }
 
+/// #5963: a route search breaks ties between ways of one cost by where its portals are, never by their numbers. Each
+/// square of the test world's open ground is put back on its route map with the same pieces, as a local rebuild puts
+/// back the squares it cuts again, which numbers those pieces and their portals anew. Every route sampled between
+/// standing spots is the same as on the map as built.
+#[test]
+fn a_map_whose_portals_are_numbered_again_chooses_the_same_routes() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    t.prepare_classes(CLASSES).unwrap();
+    let sizes: Vec<Size> = std::iter::once(Size::Standard)
+        .chain(t.classes.keys().copied())
+        .collect();
+    for size in sizes {
+        let c = class_of(&mut t, size);
+        let differ = numbered_again(&c);
+        assert!(
+            differ.is_empty(),
+            "{size:?}: {} of 1000 routes differ; the first: {}",
+            differ.len(),
+            differ[0]
+        );
+    }
+}
+
+/// Routes on class `c`'s map as built and on the same map with every square put back in turn, where they differ.
+fn numbered_again(c: &Class<'_>) -> Vec<String> {
+    let mut built = c.map.clone();
+    let mut again = c.map.clone();
+    let link_of = |id: Id| find_link(c.link_at, c.buildings, id).cloned();
+    for (sq, pieces) in c.basis.open.squares.iter().rev() {
+        again
+            .replace_squares(c.ground, 1, vec![(*sq, (**pieces).clone())], &link_of)
+            .expect("the same pieces put back");
+    }
+    let mut spots = Vec::new();
+    for q in 0..built.counts().0 as u32 {
+        let node = built.patch_of(q).node;
+        for s in built.standing(q) {
+            spots.push((node, Vec3::new(s[0] * 1000, s[1] * 1000, s[2] * 1000)));
+        }
+    }
+    let go = |m: &mut Map, a: (Id, Vec3), b: (Id, Vec3)| {
+        let (Some(from), Some(to)) = (m.spot(a.0, a.1), m.spot(b.0, b.1)) else {
+            return "no spot".to_owned();
+        };
+        match m.route(c.tree, from, to, HANDS) {
+            Ok(r) => route_key(m, &r),
+            Err(e) => format!("{}: {}", e.name, e.detail),
+        }
+    };
+    let mut seed = 0x5_963u64;
+    let mut next = || {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) as usize
+    };
+    let mut differ = Vec::new();
+    for _ in 0..1_000 {
+        let (a, b) = (spots[next() % spots.len()], spots[next() % spots.len()]);
+        let (one, two) = (go(&mut built, a, b), go(&mut again, a, b));
+        if one != two {
+            differ.push(format!("{a:?} to {b:?}: {one} / numbered again {two}"));
+        }
+    }
+    differ
+}
+
 /// #5216: a deck's one floor removed (Eden's commons deck, 27 Nov) left a thing with no floor, which no rebuild read
 /// alone, so the whole ground was built for it. A whole build lists such a thing as no building: it leaves the town
 /// as a removed building does, its squares cut again alone, and the town equals the whole in each class.
