@@ -15,6 +15,15 @@ use replica::world_model::plain;
 use super::{BODY_HIGH, BODY_LOW, P, STEP, ccw, op};
 use std::collections::BTreeMap;
 
+/// Probe: near_of, treads_of, steps_of, inner_steps_of: calls and ns each; then treads made (n, 0).
+pub static PROBE: [std::sync::atomic::AtomicU64; 10] = [const { std::sync::atomic::AtomicU64::new(0) }; 10];
+
+fn probe(k: usize, t0: std::time::Instant) {
+    use std::sync::atomic::Ordering::Relaxed;
+    PROBE[k].fetch_add(1, Relaxed);
+    PROBE[k + 1].fetch_add(t0.elapsed().as_nanos() as u64, Relaxed);
+}
+
 pub const F_OPEN_DOOR_LINK: u64 = 7; // a door thing: the doorway link it stands in (N1's F_DOORWAY)
 pub const F_OUTLINE: u64 = 11;
 pub const F_SOLIDS: u64 = 12;
@@ -1107,6 +1116,19 @@ fn near_of(
     to_ground: &Xform,
     own: &[Surface],
 ) -> Result<Vec<Nearby>, String> {
+    let t0 = std::time::Instant::now();
+    let r = near_of_(tree, ground, floor, to_ground, own);
+    probe(0, t0);
+    r
+}
+
+fn near_of_(
+    tree: &Tree,
+    ground: Handle,
+    floor: Handle,
+    to_ground: &Xform,
+    own: &[Surface],
+) -> Result<Vec<Nearby>, String> {
     let thing = tree
         .node(floor)
         .and_then(|n| n.parent())
@@ -1284,6 +1306,22 @@ fn others_of(tree: &Tree, floor: Handle) -> Result<Vec<Other>, String> {
 /// Facts from the geometry alone: a floor the import gave its treads already (a mesh floor's) has them in front of its
 /// edges, and their own edges lie within a step of the ground.
 fn treads_of(
+    tree: &Tree,
+    floor: Handle,
+    ground: Handle,
+    to_ground: &Xform,
+    t: Option<&Terrain>,
+) -> Result<Vec<Surface>, String> {
+    let t0 = std::time::Instant::now();
+    let r = treads_of_(tree, floor, ground, to_ground, t);
+    probe(2, t0);
+    if let Ok(v) = &r {
+        PROBE[8].fetch_add(v.len() as u64, std::sync::atomic::Ordering::Relaxed);
+    }
+    r
+}
+
+fn treads_of_(
     tree: &Tree,
     floor: Handle,
     ground: Handle,
@@ -1839,6 +1877,20 @@ fn steps_of(
     to_ground: &Xform,
     t: Option<&Terrain>,
 ) -> Result<Vec<Doorway>, String> {
+    let t0 = std::time::Instant::now();
+    let r = steps_of_(tree, floor, ground, x, to_ground, t);
+    probe(4, t0);
+    r
+}
+
+fn steps_of_(
+    tree: &Tree,
+    floor: Handle,
+    ground: Handle,
+    x: &Xform,
+    to_ground: &Xform,
+    t: Option<&Terrain>,
+) -> Result<Vec<Doorway>, String> {
     let id = tree.node(floor).ok_or("a node that is gone")?.id();
     let mut own = surfaces_of(tree, floor, &Xform::IDENTITY)?;
     own.extend(treads_of(tree, floor, ground, to_ground, t)?);
@@ -1938,6 +1990,13 @@ const INNER: u64 = 1 << 40;
 /// off the floor's outline is ([`step_id`]), counted from [`INNER`]. Surfaces of one height are one surface already;
 /// surfaces further apart are joined only by a stair.
 fn inner_steps_of(floor: Id, own: &[Surface]) -> Vec<Doorway> {
+    let t0 = std::time::Instant::now();
+    let r = inner_steps_of_(floor, own);
+    probe(6, t0);
+    r
+}
+
+fn inner_steps_of_(floor: Id, own: &[Surface]) -> Vec<Doorway> {
     let mut out = Vec::new();
     let mut k = INNER;
     for (i, s) in own.iter().enumerate() {

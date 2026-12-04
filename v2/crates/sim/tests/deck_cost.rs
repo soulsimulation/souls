@@ -73,6 +73,12 @@ fn set_solids(t: &Town, node: Id) -> Part {
 #[test]
 #[ignore = "needs the Mars campus's exported facts file; a timing"]
 fn the_raised_campus_whole_and_an_edit_beside_its_deck() {
+    let probe = || {
+        sim::ground::scene::PROBE
+            .iter()
+            .map(|a| a.swap(0, std::sync::atomic::Ordering::Relaxed))
+            .collect::<Vec<_>>()
+    };
     let mut whole = Vec::new();
     let mut town = None;
     for _ in 0..3 {
@@ -81,6 +87,7 @@ fn the_raised_campus_whole_and_an_edit_beside_its_deck() {
         let (t, _) = common::town_of(im, b"souls/deck-cost/1");
         whole.push(t0.elapsed().as_millis());
         town = Some(t);
+        println!("probe whole [near n ns, treads n ns, steps n ns, inner n ns, treads made]: {:?}", probe());
     }
     let t = town.unwrap();
     let tree = &t.tree;
@@ -129,6 +136,7 @@ fn the_raised_campus_whole_and_an_edit_beside_its_deck() {
         edit.push(t1.elapsed().as_micros());
         cut_whole = r.whole();
     }
+    println!("probe 7 edits [near n ns, treads n ns, steps n ns, inner n ns, treads made]: {:?}", probe());
     edit.sort_unstable();
     println!(
         "deck-cost: whole build ms {whole:?}; edit {} m from the racks, whole {cut_whole}, µs sorted {edit:?}, median {}",
