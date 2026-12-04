@@ -2600,7 +2600,7 @@ impl Bodies {
 
     /// The only way is blocked (0.132 A2-3, Gene's decision: no Soul is left stuck): walker `walker`'s walk stalled,
     /// and each still body on its line within [`sim::unstick::NEAR`] of it (no walk, no move, no seat, no order to stay,
-    /// not carried) is stepped aside by the world, by the smallest step that clears the line to the corner it aims at
+    /// not carried or physically holding) is stepped aside by the world, by the smallest step that clears the line to the corner it aims at
     /// (`sim::unstick::aside`), at walking speed in a straight line. Returns each body stepped aside, from where to
     /// where; none when nothing could be.
     pub fn make_way(&mut self, walker: Id) -> Vec<(Id, Vec3, Vec3)> {
@@ -2626,6 +2626,7 @@ impl Bodies {
                     && b.pose.support != Support::Slot
                     && !self.runner.running(b.id)
                     && !self.runner.staying.contains(&b.id)
+                    && !self.runner.holding(b.id)
                     && !c.carried(b.id)
                     && !self.live.contains_key(&b.id)
                     && self.slots.held_by(b.id).is_none()
@@ -3778,6 +3779,54 @@ mod taken_tests {
             bodies.add_body(humanoid(), m).expect("added");
         }
         (bodies, ground)
+    }
+
+    #[test]
+    fn make_way_preserves_actual_holders_and_allows_released_members() {
+        let (walker, holder) = (id(1), id(2));
+        for protected in [true, false] {
+            let at = Vec3::new(0, 0, 33 * M);
+            let (mut b, ground) = world(&[(walker, Vec3::new(0, 0, 34 * M)), (holder, at)]);
+            b.runner.crews([holder].into());
+            b.runner.holders([holder].into());
+            if !protected {
+                b.runner.holders(BTreeSet::new());
+            }
+            let goal = b
+                .goal(walker, ground, Some(Vec3::new(0, 0, 30 * M)))
+                .unwrap();
+            b.runner
+                .send(
+                    walker,
+                    Box::new(Route::sent(WALK, b.runner.tick)),
+                    goal,
+                    id(90),
+                )
+                .unwrap();
+            for _ in 0..100 {
+                b.runner.tick(&mut b.town).unwrap();
+                if b.town.next_corner_toward(walker).is_some() {
+                    break;
+                }
+            }
+            assert!(
+                b.town.next_corner_toward(walker).is_some(),
+                "walk has an actual next corner"
+            );
+            let moved = b.make_way(walker);
+            if protected {
+                assert!(moved.is_empty(), "holder is not a candidate: {moved:?}");
+                assert_eq!(b.runner.controller.body(holder).unwrap().pose.position, at);
+            } else {
+                assert_eq!(
+                    moved.len(),
+                    1,
+                    "released member remains eligible: {moved:?}"
+                );
+                assert_eq!(moved[0].0, holder);
+                assert_eq!(moved[0].1, at);
+            }
+        }
     }
 
     /// #5619: a point is taken from a walker by another body whose granted place is there, even one still on its way,
