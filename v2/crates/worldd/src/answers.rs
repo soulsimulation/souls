@@ -8551,19 +8551,15 @@ pub fn start<S: Storage + 'static>(
                     }
                     continue;
                 }
-                // The ticks due by the clock run first, back to back when behind (K7), so a busy queue never starves
-                // them; then events are taken until the next is due.
-                if let Err(e) = ticker.run_due(&mut *pace, &beat, &mut |n, s| c.tick(n, s)) {
+                // One complete due tick, then one FIFO event: neither catch-up nor a busy queue starves the other.
+                if let Err(e) = ticker.run_one_due(&mut *pace, &beat, &mut |n, s| c.tick(n, s)) {
                     eprintln!("worldd: {}", e.name());
                     break;
                 }
                 thread_quiet.set(c.still(), c.next_due(), c.records);
                 let Ok(due) = ticker.due() else { break };
                 let wait = due - pace.now();
-                if wait <= 0 {
-                    continue;
-                }
-                match rx.recv_timeout(Duration::from_micros(wait as u64)) {
+                match rx.recv_timeout(Duration::from_micros(wait.max(0) as u64)) {
                     Ok(Event::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                     Ok(Event::RunTo { done, .. }) => {
                         let _ = done.send(c.ran());
@@ -9780,6 +9776,152 @@ mod tests {
             entries,
             "the receipt names the log's entries"
         );
+    }
+
+    /// Catch-up owes more time on every reading, but complete ticks still give FIFO events a turn.
+    #[test]
+    fn a5995_overrun_services_expired_arrivals_and_stop_before_catching_up() {
+        use std::sync::{
+            Barrier,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        const ANCHOR: Micros = 1_000_000;
+        const PERIOD: Micros = 50_000;
+        const ADVANCES: usize = 32;
+        struct OverrunPace {
+            startup: bool,
+            entered: Option<Sender<()>>,
+            gate: Arc<Barrier>,
+            advances: Arc<AtomicUsize>,
+            at: Micros,
+        }
+        impl Pace for OverrunPace {
+            fn now(&mut self) -> Micros {
+                if self.startup {
+                    self.startup = false;
+                    return self.at;
+                }
+                if let Some(entered) = self.entered.take() {
+                    entered.send(()).unwrap();
+                    self.gate.wait();
+                } else if self.advances.load(Ordering::SeqCst) < ADVANCES {
+                    self.advances.fetch_add(1, Ordering::SeqCst);
+                    self.at += 2 * PERIOD;
+                }
+                self.at
+            }
+            fn sleep_until(&mut self, _: Micros) {}
+        }
+
+        let gate = Arc::new(Barrier::new(2));
+        let advances = Arc::new(AtomicUsize::new(0));
+        let (entered, ready) = channel();
+        let seed = toggles::World::build(1, 1, 0);
+        let (body, thing) = seed.pairs[0];
+        let store = Held::new(Vec::new());
+        let mut cfg = Config::new(LINEAGE, 1);
+        cfg.tick = Duration::from_micros(PERIOD as u64);
+        cfg.rate = Some((1, 1));
+        cfg.clock = Some(Box::new(OverrunPace {
+            startup: true,
+            entered: Some(entered),
+            gate: Arc::clone(&gate),
+            advances: Arc::clone(&advances),
+            at: ANCHOR,
+        }));
+        let world = start(seed.replica, toggles::rules(), store.clone(), cfg).unwrap();
+        ready.recv_timeout(Duration::from_secs(30)).unwrap();
+        let (reply, replies) = channel();
+        for sequence in 1..=3 {
+            let intent = toggle(body, thing, sequence, 1);
+            assert!(
+                world
+                    .door()
+                    .arrive(encode(&intent.to_value()).unwrap(), reply.clone())
+            );
+        }
+        let (done, ran) = channel();
+        world.events.send(Event::RunTo { tick: 0, done }).unwrap();
+        world.events.send(Event::Stop).unwrap();
+        let beat = Arc::clone(&world.beat);
+        gate.wait();
+        // Join before any behavioral assertion: the finite script lets the old draining loop stop too.
+        world.stop();
+
+        let first = ANCHOR / PERIOD;
+        assert_eq!(
+            ran.try_recv().unwrap().tick,
+            first + 3,
+            "report follows the fourth completed tick"
+        );
+        assert_eq!(
+            beat.read().0,
+            first + 4,
+            "Stop follows the fifth completed tick"
+        );
+        let used = advances.load(Ordering::SeqCst);
+        assert!(
+            used < ADVANCES,
+            "Stop was serviced while the clock still advanced"
+        );
+        assert!(
+            ANCHOR + used as Micros * 2 * PERIOD > (beat.read().0 + 1) * PERIOD,
+            "Stop was serviced with ticks still owed"
+        );
+        let frames: Vec<_> = replies.try_iter().collect();
+        assert_eq!(frames.len(), 3, "every queued expired intent is answered");
+        for (frame, sequence) in frames.iter().zip(1..=3) {
+            assert_eq!(reason(frame), "intent.expired");
+            let Value::Map(frame) = decode(frame).unwrap().value else {
+                panic!("frame")
+            };
+            let Some(Value::Map(answer)) = frame.get(&2) else {
+                panic!("answer")
+            };
+            assert_eq!(
+                answer.get(&1),
+                Some(&Value::Map(
+                    [(1, Value::Uint(1)), (2, body.to_value())].into()
+                ))
+            );
+            assert_eq!(
+                answer.get(&2),
+                Some(&Value::Uint(sequence)),
+                "attributed FIFO reply"
+            );
+        }
+        let parts: Vec<_> = recover(&store.bytes())
+            .unwrap()
+            .records
+            .iter()
+            .filter(|r| !recorder::is_input(r))
+            .map(|r| Part::read(r).unwrap())
+            .collect();
+        let ticks: Vec<_> = parts
+            .iter()
+            .filter_map(|p| match p.rest.get(&TICK) {
+                Some(Value::Uint(n)) => Some(*n as i64),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            ticks,
+            (first..=first + 3).collect::<Vec<_>>(),
+            "consecutive journal ticks; final idle tick needs no record"
+        );
+        for part in parts {
+            let Some(Value::Uint(n)) = part.rest.get(&TICK) else {
+                continue;
+            };
+            for effect in part.effects {
+                assert_eq!(
+                    effect.envelope.at,
+                    *n as Micros * PERIOD,
+                    "the unchanged mapped tick start"
+                );
+            }
+        }
     }
 
     #[test]
