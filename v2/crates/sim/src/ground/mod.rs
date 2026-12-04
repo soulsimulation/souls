@@ -33,9 +33,10 @@
 //!   the floor under it is low. One at least a body's footprint ([`scene::FOOTPRINT`]) wide both ways is stood on:
 //!   on the open ground of a world with terrain: its top joins the covers' tops (`scene::box_tops`), and the ground
 //!   under it is not cut. One narrower (a bucket, a plank), on a floor, or on a ground with no terrain is walked round,
-//!   cut away like a body-high box. A body's feet are never below what
-//!   it stands on: `walk.body-sunk` names one that is (`crate::walk::town::Town::sunk`). A thing that can be carried
-//!   gives no low box (`replica::kinds::defined::solids_of`).
+//!   cut away like a body-high box, unless it is no higher than a stride clears ([`scene::STRIDE`], half a step: a
+//!   beam or a board lying on the ground, a rack's parts laid out), which is stepped over. A body's feet are never
+//!   below what it stands on: `walk.body-sunk` names one that is (`crate::walk::town::Town::sunk`). A thing that can
+//!   be carried gives no low box (`replica::kinds::defined::solids_of`).
 //! - **Steps.** A floor of a building on the open ground, whose outline's edge bounds a surface within [`STEP`] of the
 //!   ground (a shop's porch, 100 mm up), steps down there: each such edge is a doorway of no depth (`Doorway::step`),
 //!   taken from neither side, whose passage is cut like any doorway's. N4 makes it a link from the floor to the
@@ -564,10 +565,12 @@ fn spans(y0: i64, y1: i64, floor: i64) -> bool {
 }
 
 /// Whether a box from `y0` to `y1` blocks a body on the floor at `floor`: it spans the body ([`spans`]), or it is low
-/// there ([`scene::low`]) and walked `round` (#5916: a bucket, a crate's lid, or any low box no top carries), never
-/// into. A low box wide enough on the open ground is stood on ([`scene::box_tops`]).
+/// there ([`scene::low`]), higher than a stride clears ([`scene::STRIDE`]) and walked `round` (#5916: a bucket, a
+/// crate's lid, or any such low box no top carries), never into. A low box wide enough on the open ground is stood on
+/// ([`scene::box_tops`]); one no higher than a stride (a beam lying on the ground) is stepped over.
 fn blocks(y0: i64, y1: i64, round: bool, floor: i64) -> bool {
-    spans(y0, y1, floor) || (round && y0 < y1 && scene::low(y1 - floor))
+    spans(y0, y1, floor)
+        || (round && y0 < y1 && scene::low(y1 - floor) && y1 - floor > scene::STRIDE)
 }
 
 /// How far beyond a body's radius the walkers' ground is cut round a box, mm: [`MARGIN`] and 1 ([`prepare`]).

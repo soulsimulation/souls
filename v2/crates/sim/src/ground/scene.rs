@@ -1151,6 +1151,11 @@ pub(crate) fn wide(b: &Solid) -> bool {
     side(b.ring[0], b.ring[1]) >= f && side(b.ring[1], b.ring[2]) >= f
 }
 
+/// The highest a low box that no top carries may stand over the floor under it and be stepped over, µm (#5916): half a
+/// [`STEP`]. A body crosses one no higher in a stride (a beam or a board lying on the ground, a rack's parts laid out
+/// to be built), never walks round it; one higher (a bucket) is walked round.
+pub const STRIDE: i64 = STEP * 1000 / 2;
+
 /// Whether a box whose top lies `over` above the floor under it is low: above [`SUNK`] and within a [`STEP`].
 pub fn low(over: i64) -> bool {
     over > SUNK && over <= STEP * 1000

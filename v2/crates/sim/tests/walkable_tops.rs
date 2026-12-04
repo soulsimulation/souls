@@ -251,7 +251,8 @@ fn kit_things() -> Vec<Placed> {
         ("low_wide_box", kit_box("low_wide_box", [2_000, 150, 2_000])),
         ("step_box", kit_box("step_box", [1_500, 220, 1_500])),
         ("sheet", kit_box("sheet", [2_000, 5, 2_000])),
-        ("plank", kit_box("plank", [200, 100, 3_000])),
+        ("plank", kit_box("plank", [50, 200, 3_000])),
+        ("beam", kit_box("beam", [51, 102, 2_743])),
         ("tall_box", kit_box("tall_box", [1_000, 1_000, 1_000])),
         (
             "low_drum",
@@ -297,8 +298,9 @@ fn kit_shapes_are_stood_on_when_wide_walked_round_when_narrow_and_never_sunk_int
     assert_eq!(on.pose.position.y, 150_000, "on its top");
     let ys = across(&mut t, ground, low).expect("a way across the low wide box");
     assert!(ys.contains(&150_000), "walked over its top: {ys:?}");
-    // A box a step high is stood on; a 5 mm sheet is walked as the ground; a plank is walked round; a low drum's
-    // bounds are stood on; a tall box blocks.
+    // A box a step high is stood on; a 5 mm sheet is walked as the ground; a plank on edge is walked round; a beam
+    // lying on the ground, no higher than a stride, is stepped over at the ground; a low drum's bounds are stood on; a
+    // tall box blocks.
     let step = by("step_box");
     assert_eq!(
         stood(&t, ground, id(1), step.at[0], step.at[1]).map(|b| b.pose.position.y),
@@ -314,6 +316,14 @@ fn kit_shapes_are_stood_on_when_wide_walked_round_when_narrow_and_never_sunk_int
         stood(&t, ground, id(1), plank.at[0], plank.at[1]).is_none(),
         "nobody stands on a plank on edge"
     );
+    let beam = by("beam");
+    assert_eq!(
+        stood(&t, ground, id(1), beam.at[0], beam.at[1]).map(|b| b.pose.position.y),
+        Some(0),
+        "a beam lying on the ground is stepped over"
+    );
+    let ys = across(&mut t, ground, beam).expect("a way across the beam");
+    assert_eq!(ys, vec![0], "stepped over at the ground");
     let drum = by("low_drum");
     assert_eq!(
         stood(&t, ground, id(1), drum.at[0], drum.at[1]).map(|b| b.pose.position.y),
