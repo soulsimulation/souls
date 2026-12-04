@@ -809,6 +809,10 @@ fn assert_recovery_samples(w: &Seeded, crew: Id, request: Id) {
         samples >= 5,
         "a real sampled recovery, not just its endpoint"
     );
+    assert!(
+        retired,
+        "the committed recovery marker retires when the lift settles"
+    );
 }
 
 fn terminal_id(w: &Seeded, soul: Id, sequence: u64) -> Id {
