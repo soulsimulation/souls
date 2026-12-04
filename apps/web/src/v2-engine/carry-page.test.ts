@@ -1,4 +1,4 @@
-import test from'node:test';import assert from'node:assert/strict';import{CarriedParts,bundledEntries}from'./take-parts.ts';import{carryPageAt,carryOwnerBetween,carryHeadingAt,setCarryPage,setNativeBodyEntities}from'./carry-page.ts';import{sampleTake}from'../../../../mars/viewer/engine/take/replay.ts';import type{Take}from'../../../../mars/viewer/engine/take/types.ts';import{chunkOf,TICK_US}from'./takes.ts';import{entityId}from'./creator-kinds.ts';import{worldPoint}from'./recorded-carry.ts';import type{NodeRec,PartRec,SampleRec}from'./source/source.ts';import type{CarryGrips,CrewMember}from'./source/carry-record.ts';
+import test from'node:test';import assert from'node:assert/strict';import{CarriedParts,bundledEntries}from'./take-parts.ts';import{carryPageAt,carryOwnerBetween,carryHeadingAt,setCarryPage,setNativeBodyEntities}from'./carry-page.ts';import{sampleTake}from'../../../../mars/viewer/engine/take/replay.ts';import type{Take}from'../../../../mars/viewer/engine/take/types.ts';import{chunkOf,TICK_US}from'./takes.ts';import{entityId}from'./creator-kinds.ts';import{worldPoint}from'./recorded-carry.ts';import type{NodeRec,PartRec,SampleRec,SnapshotRec,Pointer}from'./source/source.ts';import type{CarryGrips,CrewMember}from'./source/carry-record.ts';
 const Q=2**30,I:[number,number,number,number]=[Q,0,0,0];
 const n=(id:string,parent:string|null,extra:Partial<NodeRec>={}):NodeRec=>({id,parent,kind:'fixture:part',slot:null,pos:[0,0,0],rot:I,at:null,...extra});
 const member=(body:string):CrewMember=>({body,role:'souls:side',soul:'s-'+body,link:'l-'+body,intent:'i-'+body});
@@ -67,3 +67,54 @@ test('#5568: the carry page reads only load-kind nodes, and a kind defined after
  assert.deepEqual(Object.keys(f.loads).sort(),[entityId('beam'),entityId('late')].sort());
  assert.deepEqual(f.loads[entityId('late')].p,[2,0,0]);
 });
+
+// Opt-in immutable recording control. The external harness only serves captured bytes to the real stream worker.
+// No recording is committed; invoke with CARRY_CATCHUP_HARNESS and --test-name-pattern='catch-up discriminator'.
+if(process.env.CARRY_CATCHUP_HARNESS){
+ const {replay,retainedBody:body}=await import(process.env.CARRY_CATCHUP_HARNESS);
+ const {V2Bridge}=await import('./bridge.ts');
+ const {RecordedCarry}=await import('./recorded-carry.ts');
+ const at=1796396179835541;
+ type ControlMessage={t:'part';p:PartRec}|{t:'snapshot';s:SnapshotRec}|{t:'pointer';p:Pointer}|{t:'catching';behind:number}|{t:'error';message:string}|{t:'format';format:number};
+ const arms=new Map<string,{parts:CarriedParts;byBody:ReadonlyMap<string,string>;messages:ControlMessage[]}>();
+ for(const name of ['sequential','catchup']){
+  const {messages}:{messages:ControlMessage[]}=await replay(name);const bridge=new V2Bridge({rulesVersion:'control/1'}),parts=new CarriedParts({apply:()=>{}});
+  for(const m of messages){bridge.receive(m);parts.receive(m);}
+  assert.equal(bridge.view.error,null);arms.set(name,{parts,byBody:bridge.nativeBodies,messages});
+ }
+ const held=(parts:CarriedParts)=>parts.recorded.observations(at).find(o=>o.grips.holds.some(h=>h.body===body))!.grips;
+ test('catch-up discriminator: complete sequential boundary retains the anatomical assignment and carrier frame',()=>{
+  const {parts,byBody,messages}=arms.get('sequential')!;
+  assert.deepEqual(messages.filter(m=>m.t==='part').map(m=>m.p.number),Array.from({length:222},(_,i)=>i));
+  assert(byBody.has(body));assert.deepEqual(parts.recorded.anatomical(held(parts),body),[0,1]);
+  assert.deepEqual(carryPageAt(at,byBody,parts)!.errors,[]);
+ });
+ test('catch-up discriminator: missing mapping is independently observable with complete assignment ancestry',()=>{
+  const {parts,byBody}=arms.get('sequential')!,missing=new Map(byBody);missing.delete(body);
+  assert.deepEqual(parts.recorded.anatomical(held(parts),body),[0,1]);assert(!missing.has(body));
+  assert(carryPageAt(at,missing,parts)!.errors.includes('carrier-frame:'+body));
+ });
+ test('catch-up discriminator: minimal retained snapshot cannot lend its later body pose to the assignment boundary',()=>{
+  const snapshot=arms.get('catchup')!.messages.filter(m=>m.t==='snapshot').at(-1)!.s;
+  const byId=new Map<string,NodeRec>(snapshot.nodes.map((n:NodeRec)=>[n.id,n])),crew=snapshot.nodes.find((n:NodeRec)=>n.carryGrips?.holds.some(h=>h.body===body)) as NodeRec,g=crew.carryGrips!;
+  assert.equal(g.sinceUs,1796396081400000);assert.equal(byId.get(body)!.at,1796396088450000);assert(byId.get(body)!.at!>g.sinceUs);
+  // Keep original node records, including every ancestor required by this body/load/crew. Never redate a pose.
+  const ids=new Set<string>();
+  const keep=(id:string)=>{if(ids.has(id))return;const n=byId.get(id);assert(n,'complete retained ancestor '+id);ids.add(id);if(n.parent!==null)keep(n.parent);};
+  for(const id of [body,g.load,g.crew])keep(id);
+  const r=new RecordedCarry();r.receive({t:'snapshot',s:{nodes:snapshot.nodes.filter((n:NodeRec)=>ids.has(n.id)),removed:[]}});
+  assert(r.pose(body,byId.get(body)!.at!));assert.equal(r.pose(body,g.sinceUs),null);assert.equal(r.anatomical(g,body),null);
+ });
+ test('catch-up discriminator: actual pointer catch-up retains native body mapping through Part 221',()=>{
+  const {byBody,messages}=arms.get('catchup')!;
+  assert.equal(messages.filter(m=>m.t==='snapshot').length,2);
+  assert.deepEqual(messages.filter(m=>m.t==='part').map(m=>m.p.number),Array.from({length:44},(_,i)=>i+178));
+  assert(byBody.has(body));
+ });
+ test('catch-up discriminator: actual pointer catch-up must retain the original anatomical assignment',()=>{
+  const {parts}=arms.get('catchup')!;assert.deepEqual(parts.recorded.anatomical(held(parts),body),[0,1]);
+ });
+ test('catch-up discriminator: actual pointer catch-up must provide a carrier frame at the retained failed clock',()=>{
+  const {parts,byBody}=arms.get('catchup')!;assert(!carryPageAt(at,byBody,parts)!.errors.includes('carrier-frame:'+body));
+ });
+}
