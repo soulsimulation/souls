@@ -235,8 +235,8 @@ committed or attached): `scp <production host>:/var/lib/souls/saved/eden-owners-
   same new ids), and adds them to the directory's account store under each owner's account, found by sign-in. They
   carry no token and no pairing, so owners pair again. A rerun changes nothing. 4a prints, and keeps as
   `reconcile-<time>.txt`, a plain list per person for Gene to reconcile. Run 4a after step 4, so the Souls land in
-  the fresh stores. Nothing in the old worlds is deleted. Tested on a fake host (`keep-souls.test.mjs`); not part of
-  the rehearsal.
+  the fresh stores. Nothing in the old worlds is deleted. Not part of the rehearsal. `import-accounts` and the fixture
+  its test built on were removed in 0.134 D3 (no migrations), so 4a no longer runs and its test was dropped.
 - **Several worlds** (W1): step 5 with another `--slug`, `--stream` and its own `--static` adds that world to the same
   binding; step 7's `--back --slug` turns back only that world.
 

@@ -156,7 +156,7 @@ pub fn step(b: &mut Bodies, now: Micros) -> Vec<(Moved, Vec3)> {
     let changed = b.slots.changes();
     // A climb out of a seat (E11d) is seen as the body's own motion; its record is not kept here.
     let _ = b.slots.climbs();
-    let takes = b.town.with_ground(|_, ground| {
+    let (takes, mut staged) = b.town.with_ground(|_, ground| {
         let w = World {
             ground,
             slots: &b.slots,
@@ -169,8 +169,26 @@ pub fn step(b: &mut Bodies, now: Micros) -> Vec<(Moved, Vec3)> {
                 b.orders.taken(&w, slot);
             }
         }
-        b.orders.step(&mut b.runner.controller, &w, now)
+        b.orders.stage(&mut b.runner.controller, &w, now)
     });
+    let followers = staged
+        .controls
+        .iter()
+        .filter_map(|(body, _, _)| {
+            matches!(
+                &b.orders.open(*body)?.what,
+                sim::orders::What::Follow { .. }
+            )
+            .then_some(*body)
+        })
+        .collect();
+    for (_, refusal) in b
+        .runner
+        .guard_order_inputs(&mut b.town, &followers, &mut staged)
+    {
+        eprintln!("worldd: standing follow input refused: {refusal}");
+    }
+    b.orders.finish(&mut b.runner.controller, &staged, now);
     for t in takes {
         let actor = b
             .orders

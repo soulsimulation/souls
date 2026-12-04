@@ -122,6 +122,9 @@ pub mod open;
 pub mod scene;
 pub mod sizes;
 
+#[cfg(test)]
+mod resting_parts;
+
 use crate::gaits::{Ground, WADE_DEPTH};
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay::{Overlay, ShapeType};
@@ -1528,3 +1531,6 @@ mod cut_round_tests {
         assert!(missed > 0, "the old circle missed the cut's edge");
     }
 }
+
+#[cfg(test)]
+mod follower_spacing;
