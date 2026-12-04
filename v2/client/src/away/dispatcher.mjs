@@ -1,17 +1,33 @@
 // One owner, one turn. Snapshots never consume work. The per-Soul daemon owns wake claims and the send barrier.
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { call, request } from '../daemon/client.mjs';
 import { runtimeOf, soulsWithTokens } from '../home/home.mjs';
 import { jobLoaded, launchError } from './install.mjs';
 import { lock, readState, writeState, withControl } from './state.mjs';
 import { ownerBudget } from './budget.mjs';
 import { droppedLogRows, logWake, plainRow, readLog } from './log.mjs';
-/** Only Souls holding a token can be served. Only the owner's own `away on` may start a stopped daemon: off, the
- * dispatcher and status ask running daemons alone, so they never restart a Soul the owner quit. The daemon leaves no
- * quit marker, so a crashed daemon is not restarted either; status shows it `not-running` until the owner starts it. */
+/** Only Souls holding a token can be served. Off and status ask running daemons alone, and never start one. The owner's
+ * `quit` leaves a marker in the Soul's runtime folder (its next start removes it): dispatch restarts, once per dispatch,
+ * only a daemon that is not running and has no marker, one that crashed or was ended by a signal. A quit Soul stays down. */
 const askDaemon = (home) => (soul, req) => req.do === 'mode' && req.enabled ? call(home, soul, req) : request(runtimeOf(home, soul).socket, req);
 const notRunning = (e) => ['ENOENT', 'ECONNREFUSED'].includes(e?.code);
-const defaults = (o) => ({ ...o, souls: o.souls ?? soulsWithTokens(o.home), ask: o.ask ?? askDaemon(o.home), now: o.now ?? Date.now });
+const defaults = (o) => ({ ...o, souls: o.souls ?? soulsWithTokens(o.home), ask: o.ask ?? askDaemon(o.home), now: o.now ?? Date.now,
+  restart: o.restart ?? ((soul, req) => call(o.home, soul, req)), quit: o.quit ?? ((soul) => existsSync(runtimeOf(o.home, soul).quit)) });
+/** A Soul whose daemon is not running and was not quit is started again, asked for this snapshot. A failure is kept with
+ * its reason for status to show; a later success clears it. Gives the snapshot, or null. */
+async function restarted(o, soul, generation) {
+  if (o.quit(soul)) return null;
+  let snap = null, failure = null;
+  try { snap = await o.restart(soul, { op: 'away', do: 'snapshot' }); }
+  catch (e) { failure = { code: e.code ?? 'daemon-not-started', say: String(e.message ?? e).slice(0, 300), at: new Date(o.now()).toISOString() }; }
+  await withControl(o.home, () => {
+    const current = readState(o.home); if (current.generation !== generation) return;
+    const { [soul]: _gone, ...rest } = current.restartFailed ?? {};
+    current.restartFailed = failure ? { ...rest, [soul]: failure } : rest; writeState(o.home, current);
+  });
+  return snap;
+}
 /** `launch` (harness, command, PATH) is saved in the same write that enables; off keeps none of it. */
 export async function setMode(options, enabled, launch) {
   const o = defaults(options);
@@ -39,7 +55,11 @@ export async function awayStatus(options) {
   const o = defaults(options), state = readState(o.home), souls = [];
   for (const soul of o.souls) {
     try { souls.push({ soul, ...await o.ask(soul, { op: 'away', do: 'snapshot' }) }); }
-    catch (e) { souls.push({ soul, connected: false, code: notRunning(e) ? 'not-running' : e.code ?? 'daemon-unavailable' }); }
+    catch (e) {
+      const down = notRunning(e), failed = down ? state.restartFailed?.[soul] : null;
+      souls.push({ soul, connected: false, code: !down ? e.code ?? 'daemon-unavailable' : o.quit(soul) ? 'owner-quit' : 'not-running',
+        ...(failed ? { restartFailed: failed } : {}) });
+    }
   }
   const recent = readLog(o.home).slice(-20);
   // `enabled` is the saved switch; `job.loaded` is what the OS scheduler holds now (null: it could not say).
@@ -69,7 +89,8 @@ export async function dispatch(options) {
     if (!matches(o.home, generation)) return { ok: true, reason: 'off' };
     for (const soul of o.souls) {
       let snap;
-      try { snap = await o.ask(soul, { op: 'away', do: 'snapshot' }); } catch { continue; }
+      try { snap = await o.ask(soul, { op: 'away', do: 'snapshot' }); }
+      catch (e) { if (!notRunning(e) || !(snap = await restarted(o, soul, generation))) continue; }
       if (snap.ok !== true) continue;
       const observed = readState(o.home).observed?.[soul] ?? [];
       for (const wake of snap.pending ?? []) if (!observed.includes(wake.wakeId)) logWake(o.home, wake, 'queued', { soul, now: o.now(), outcome: wake.kind !== 'message' && (wake.eligible === false || budget.restingReason) ? 'waiting for wake budget' : snap.ownerPresent ? 'waiting in the owner chat' : 'waiting for review' });

@@ -10,13 +10,11 @@
 //   node tools/playtest/join-once/join-once.mjs scene --case meal --dir .local/<fresh>      the world files only
 //   node tools/playtest/join-once/join-once.mjs run --case meal --dir .local/<fresh> [--film] [--bodies <catalogue>]
 //
-// --bodies: a built body catalogue (v2/tools/import-body/presets.ts --out <dir>), served to the world and the page; each
-// person with a `body` wears it first. --film also answers the renderer and the page's own frame rate (`frames`).
-//
 // `run` starts the old page on a new-engine world (arena/new-engine/old-page.mjs: needs a built apps/web, the viewer's
 // character set, the replica package and the release programs, V2_BIN), pairs one served client per seat, and writes
-// `report-private.json` (private: local addresses). `--film` records the page in Playwright's Chromium, uncut and at
-// real speed (`page.webm`), with a picture every second (`frames/`). Fake minds only; loopback only.
+// `report-private.json` (private: local addresses). `--film` takes the world's canvas by the take path, uncut and at
+// real speed (`take.mp4`, FILM's size and rate; `take.mp4.json` says what the page drew). `--bodies <catalogue>`
+// (v2/tools/import-body/presets.ts --out <dir>) lets a case's people wear presets. Fake minds only; loopback only.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -106,50 +104,36 @@ async function pairSeat({ world, page, dir, client, name, index, record }) {
   throw new Error(`${name}: the paired Soul did not arrive`);
 }
 
-/** A person's body preset (`body`), put on by the Soul's own `wear` on open ground before anyone joins (Gene, 2 Dec:
- *  each Soul in a different body). A wear the world refuses leaves the default body (#5848), recorded. → what it wears */
-async function dress(seat, preset, index, record) {
-  const walked = await seat.cli('walk', `${-6 + 3 * index},-6`, '--wait');
-  assert.equal(walked.phase, 'done', `${seat.name} walks to open ground to dress: ${walked.phase ?? walked.code}`);
-  const answer = await seat.cli('wear', preset);
-  let end = answer.ok === true ? null : { answer: 'refused', reason: answer.code ?? answer.detail };
-  for (const until = Date.now() + 15_000; !end && Date.now() < until; await sleep(200)) {
-    const last = (await seat.cli('receipt', String(answer.sequence))).receipt?.answers?.at(-1);
-    if (last?.answer === 'receipt' || last?.answer === 'refused') end = last;
-  }
-  const wears = end?.answer === 'receipt' ? preset : 'default';
-  record({ person: seat.name, words: ['dress', preset], wears, ...(wears === 'default' ? { refused: end?.reason ?? 'no answer' } : {}) });
-  return wears;
+/** The film's frame rate and size: the take's own (`take.mp4.json` says what the page drew). */
+export const FILM = { fps: 30, size: '1280x720', seconds: 600 };
+
+/** The world filmed by the take path (tools/launch-video/capture.mjs, as the strangers' hall is): the world's canvas on
+ *  the GPU, uncut and at real speed, from the case's fixed camera, until stop() (FILM.seconds at most). A screencast of
+ *  the page kept about 18 distinct frames a second (#5788). → {stop() → the take's sidecar} */
+async function film({ url, dir, camera, log }) {
+  const { capture } = await import('../../launch-video/capture.mjs'), { cameraShot } = await import('../../launch-video/scene.mjs');
+  let end = null; const until = new Promise((r) => { end = r; });
+  const shot = cameraShot({ fixed: { position: camera.eye, target: camera.at, fov: 50 } }, FILM.seconds, 16 / 9);
+  let take = null;
+  await new Promise((play) => { take = capture({ url, out: join(dir, 'take.mp4'), seconds: FILM.seconds, size: FILM.size, hour: '12:00', shot, fps: FILM.fps, mbps: 8, preset: 'veryfast', until, log, onPlay: play }).catch((e) => { play(); return { failed: String(e.message ?? e) }; }); });
+  return { stop: async () => { end(); return take; } };
 }
 
-/** The page filmed in Playwright's Chromium (tools/playtest/lib/platform.mjs), uncut, real speed, one picture a second;
- *  `stop` answers the pictures taken, the renderer and the page's own frame rate over the recording. */
-async function film({ url, dir, size = { width: 1280, height: 720 } }) {
-  const { resolvePlaywright, browsersPath, launchArgs } = await import('../lib/platform.mjs');
-  browsersPath();
-  const pw = resolvePlaywright();
-  assert(pw, 'Playwright\'s Chromium (mars/viewer) is needed for --film');
-  const browser = await pw.chromium.launch({ headless: true, args: launchArgs({}).args });
-  const context = await browser.newContext({ viewport: size, recordVideo: { dir: join(dir, 'video'), size } });
-  const page = await context.newPage();
-  mkdirSync(join(dir, 'frames'), { recursive: true });
-  await page.goto(url, { waitUntil: 'load', timeout: 120_000 });
-  const renderer = await page.evaluate(() => {
-    const gl = document.createElement('canvas').getContext('webgl'), info = gl?.getExtension('WEBGL_debug_renderer_info');
-    return gl ? String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)) : null;
-  });
-  await page.evaluate(() => { const w = window; w.__frames = 0; w.__from = performance.now(); const tick = () => { w.__frames++; requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
-  let n = 0, shooting = true;
-  const shots = (async () => { while (shooting) { await page.screenshot({ path: join(dir, 'frames', `f${String(n++).padStart(4, '0')}.png`) }).catch(() => {}); await sleep(1000); } })();
-  return { page, stop: async () => {
-    shooting = false; await shots;
-    const fps = await page.evaluate(() => Math.round(window.__frames / ((performance.now() - window.__from) / 1000) * 10) / 10).catch(() => null);
-    const video = page.video();
-    await context.close();
-    if (video) await video.saveAs(join(dir, 'page.webm'));
-    await browser.close();
-    return { pictures: n, renderer, fps };
-  } };
+/** A seat's Soul walks to `[x, z]` and puts on body preset `preset`, both through its own client; the wear's receipt is
+ *  read (as the conference's live cast dresses, stage5/real-agents.mjs). A wear the world refuses leaves the default
+ *  body (#5848; each Soul in a different body, Gene 2 Dec), recorded. → what it wears */
+async function dress(seat, preset, [x, z], record) {
+  const walked = await seat.cli('walk', `${x},${z}`, '--wait');
+  assert.equal(walked.phase, 'done', `${seat.name} walk ${x},${z}: ${walked.phase ?? walked.code}`);
+  const sent = await seat.cli('wear', preset);
+  assert(sent.ok === true && Number.isInteger(sent.sequence), `${seat.name}: wear ${preset}: ${sent.code ?? 'not sent'}`);
+  for (const until = Date.now() + 20_000; Date.now() < until; await sleep(250)) {
+    const r = await seat.cli('receipt', String(sent.sequence));
+    const end = r.receipt?.answers?.find((a) => a.answer === 'receipt' || a.answer === 'refused');
+    if (end?.answer === 'receipt') return preset;
+    if (end) { record({ person: seat.name, words: ['wear', preset], wears: 'default', refused: end.reason ?? end.detail ?? '' }); return 'default'; }
+  }
+  throw new Error(`${seat.name}: wear ${preset}: no receipt in 20 s`);
 }
 
 /**
@@ -168,22 +152,23 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
   let running = null, camera = null;
   const seats = [];
   try {
+    assert(bodies || !c.people.some((p) => p.body), 'a case whose people wear presets needs --bodies <catalogue>');
     running = await startOldPage({ template, facts, dir: join(dir, 'page'), bodies, log });
     const config = await fetch(running.page + 'v1/config').then((r) => r.json());
     const served = Buffer.from(await fetch(running.page + 'eden.mjs').then((r) => r.arrayBuffer()));
     assert.equal(createHash('sha256').update(served).digest('hex'), config.soulClient.sha256, 'the served client is the one the world names');
     const client = join(dir, 'served-client.mjs'); writeFileSync(client, served);
     for (const [i, s] of c.people.entries()) seats.push(await pairSeat({ world: running.world, page: running.page, dir, client, name: s.name, index: i, record }));
-    if (bodies) for (const [i, s] of c.people.entries()) if (s.body) { report.seats[s.name] = { wears: await dress(seats[i], s.body, i, record) }; save(); }
     // by name and kind, as the conference rehearsal finds its lectern: a name alone can match a place of the thing too
     const kind = JSON.parse(readFileSync(join(REPO_ROOT, c.entry), 'utf8')).kind;
     const named = (await seats[0].cli('find', c.thing.name)).found ?? [], found = named.filter((n) => n.name === c.thing.name && n.kind === kind);
     assert.equal(found.length, 1, `one ${c.thing.name} of kind ${kind} in the world; find gave ${JSON.stringify(named.map((n) => [n.name, n.kind]))}`);
     const id = found[0].id;
     report.thing = id; save();
+    // each who wears a preset puts it on first, at its own walk's point, clear of the thing and the seats
+    for (const [i, seat] of seats.entries()) if (c.people[i].body) { report.seats[seat.name] = { body: c.people[i].body, wears: await dress(seat, c.people[i].body, c.people[i].away, record) }; save(); }
     if (filmIt) {
-      const url = new URL(running.page); url.searchParams.set('eye', c.camera.eye.join(',')); url.searchParams.set('at', c.camera.at.join(','));
-      camera = await film({ url: url.href, dir });
+      camera = await film({ url: running.page, dir, camera: c.camera, log });
       await sleep(c.settleMs ?? 15_000);
     }
     report.start = Date.now(); save();
@@ -209,7 +194,7 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
       }
       // its own next command while it holds its place (a dancer's `act dance`), the client's as any agent sends it
       if (p.then) {
-        const then = await seat.cli(...p.then);
+        const then = await seat.cli(...p.then.map((w) => w.replaceAll('{thing}', id)));
         assert.equal(then.ok, true, `${seat.name} ${p.then.join(' ')}: ${then.code ?? then.detail ?? 'refused'}`);
         report.seats[seat.name].then = { words: p.then, phase: then.phase ?? null }; save();
         log(`${seat.name}: ${p.then.join(' ')} -> ${then.phase ?? 'ok'}`);
@@ -256,7 +241,7 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
     return report;
   } catch (error) { report.failure = String(error.stack ?? error); save(); throw error; }
   finally {
-    if (camera) { report.frames = await camera.stop().catch((e) => String(e)); save(); }
+    if (camera) { report.take = await camera.stop().catch((e) => String(e)); save(); }
     await Promise.allSettled(seats.map((s) => s.cli('quit')));
     if (running) await running.stop();
     report.stopped = true; save();
@@ -270,9 +255,8 @@ export async function main(args = process.argv.slice(2)) {
   const dir = resolve(opt('dir'));
   assert(dir.startsWith(join(REPO_ROOT, '.local') + '/') || process.env.JOIN_ONCE_OUT === dir, 'outputs go under this checkout\'s ignored .local/ (or JOIN_ONCE_OUT)');
   if (command === 'scene') { console.log(JSON.stringify(await writeScene(c, dir))); return; }
-  const bodies = opt('bodies') ? resolve(opt('bodies')) : null;
-  const report = await runCase(c, { dir, filmIt: args.includes('--film'), bodies, log: (l) => console.log(l) });
-  console.log(JSON.stringify({ complete: report.complete, seats: report.seats, frames: report.frames }));
+  const report = await runCase(c, { dir, filmIt: args.includes('--film'), bodies: opt('bodies') ?? null, log: (l) => console.log(l) });
+  console.log(JSON.stringify({ complete: report.complete, seats: report.seats }));
 }
 
 if (isMain(import.meta.url)) main().catch((e) => { console.error(e.stack ?? e.message); process.exitCode = 1; });

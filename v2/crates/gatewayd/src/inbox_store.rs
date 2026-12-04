@@ -489,6 +489,10 @@ impl Store {
     }
     #[cfg(test)]
     fn items(&self, grant: &str) -> usize {
+        self.kept(grant)
+    }
+    /// How many words wait for this recipient: what its bell announces, never the words.
+    pub fn kept(&self, grant: &str) -> usize {
         self.entries.get(grant).map_or(0, |e| e.items.len())
     }
 }

@@ -5,8 +5,9 @@
 //   seats       Eden's own furniture placed near it (def as in content/worlds/eden/map.json)
 //   people      the Souls, in the order they join: name, role (the lead role, asked by name; none: the plain `join`)
 //               and away [x, z], the point each walks to on its own after it leaves; then (optional): the one command
-//               it sends itself once it holds its place, as the client's words; body (optional): the body preset it
-//               wears first (`wear <preset>`, needs `run --bodies <catalogue>`; the default body where it is refused)
+//               it sends itself once it holds its place, as the client's words (a dancer's `act dance --wait`;
+//               `{thing}` is the thing's id); body (optional): the preset it wears first (`wear`, needs --bodies; the
+//               default body where the world refuses it)
 //   inTurn      (optional) each join is a turn at its own place: the next Soul joins this many ms after the last, not
 //               when its join's turn ends (a Soul with a role, the DJ, is waited for to its end)
 //   leavesEarly (optional) the name of one who leaves as soon as its own join ends, while later joins still run
@@ -112,4 +113,32 @@ export const dance = {
 /** #5873 review: the dance, where the first dancer leaves as soon as its turn ends while the later ones still dance. */
 export const danceLeave = { ...dance, name: 'dance-leave', title: 'Dance floor, one leaves early', leavesEarly: 'Ash' };
 
-export const CASES = { meal, party, game, dance, 'dance-leave': danceLeave };
+/** #5380: a conference. One speaker at the lectern before the hall's screen, three listeners on two benches facing it.
+ *  The speaker keeps the default body (every preset is too large for the lectern, #5848); each listener wears its own.
+ *  Once at the lectern the speaker shows a slide, the lecture's own form, as its one next command. */
+const SPEAKER = [0, 3 - 1.6]; // the lectern's stand point (behind_the_lectern, 1.6 m behind the thing), world x, z
+const facingSpeaker = (x, z) => Math.atan2(SPEAKER[0] - x, SPEAKER[1] - z); // a bench's turn: its +z to the speaker
+export const conference = {
+  name: 'conference',
+  title: 'Conference',
+  description: 'A lectern before a screen, and two benches facing it.',
+  entry: 'content/kinds/hall/screen_lecture.json',
+  thing: { name: 'conference', p: [0, 0, 3] },
+  seats: [
+    { def: 'core/bench@1', name: 'bench-west', p: [-1.1, 0, 5.8], r: facingSpeaker(-1.1, 5.8) },
+    { def: 'core/bench@1', name: 'bench-east', p: [1.1, 0, 5.8], r: facingSpeaker(1.1, 5.8) },
+  ],
+  speaker: SPEAKER,
+  people: [
+    { name: 'Speaker', role: 'speaker', away: [5, 0],
+      then: ['act', 'show_slide:{thing}', 'slide=How honeybees find home | The sun is their compass | They dance the way to the flowers', '--wait'] },
+    { name: 'Ash', away: [-6, 9], body: 'pip' },
+    { name: 'Bay', away: [6, 9], body: 'ghost' },
+    { name: 'Elm', away: [-6, 5], body: 'kweku' },
+  ],
+  holdMs: 30_000,
+  camera: { eye: [7.5, 3.2, 7], at: [0, 1.0, 3.6] },
+  restToleranceM: 0.6,
+};
+
+export const CASES = { meal, party, game, dance, 'dance-leave': danceLeave, conference };

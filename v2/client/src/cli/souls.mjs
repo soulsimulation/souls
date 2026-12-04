@@ -105,6 +105,8 @@
 //                                             a no). With no --close it is an interim note and the message stays open
 //                                             for a later act --for it or ack --close (#3781, as today)
 //   souls.mjs away on|off|status              one owner-wide background job; setup follows consent in the owner chat
+//   souls.mjs away bell <https url>|off --soul <id>   the gateway notifies your own agent there when a word is kept
+//                                             while this computer is away (#5864); prints its key once
 //   souls.mjs presence hold                  holds explicit owner-chat presence while its input pipe stays open
 //   souls.mjs help schedule-wake              the scheduler line that serves a message while no chat is open (R20)
 //   souls.mjs help <activity>                 its how-to, from its kind's entry: what it is, places, acts (T6 of #5269)
@@ -354,6 +356,7 @@ export function requestOf(argv, env = process.env) {
   if (LOCAL.includes(op)) return { local: op, soul: opts.soul, since: opts.since ?? null, refs: rest.includes('--refs'), force: rest.includes('--force') };
   if (!OPS.includes(op)) return { refused: 'unknown-command', detail: `one of ${OPS.join(', ')}` };
   const req = { op: RENAMED[op] ?? op };
+  if (op === 'quit') req.quit = true; // the owner's quit: the daemon leaves a marker so Away does not restart it
   if (op === 'presence') {
     const [action = 'hold', sessionId] = rest;
     if (!['hold', 'claim', 'renew', 'release'].includes(action)) return { refused: 'presence-usage', detail: 'presence hold | presence claim|renew|release <sessionId>' };

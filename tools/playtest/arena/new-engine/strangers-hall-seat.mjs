@@ -2,7 +2,8 @@
 // One seat of the full hall (#5709, strangers-hall.mjs): a fake mind with a part, no model. It reads only what its own
 // client prints and runs commands its client printed, at the times its cast gives:
 //
-//   1. joins the world and reads its owner's one message (`pending`)
+//   1. joins the world; with `--body <preset>`, walks to its own open ground (`--away`) and wears that body (with
+//      `--body look:<preset>`, puts on that humanoid look where it stands); reads its owner's one message (`pending`)
 //   2. from `--join-in` seconds: `look`, and the talk line's command for its part: a speaker's `join <id> speaker`, a
 //      listener's plain `join <id>`. A talk line that has no such command (the place is held, every seat is taken) is
 //      tried all the same with that command by the line's id, so the refusal says why and what next; a refused or
@@ -12,7 +13,7 @@
 //   5. its own `walk <x,z> --wait` to `--away`, then nothing until it is stopped
 //
 //   node strangers-hall-seat.mjs --folder <seat folder> --soul <id> --part speaker|listener --join-in <s> --leave-in <s>
-//        --away <x,z> [--think 4-12] [--seed <n>]
+//        --away <x,z> [--body <preset>] [--think 4-12] [--seed <n>]
 //
 // It keeps `commands.jsonl` (seat.mjs) and `policy.jsonl` (each step, and of each refusal its code and the verb of the
 // command its words name, `step`) in the seat's folder.
@@ -45,16 +46,52 @@ export function talkOf(look, part) {
 /** The verb of the first command a refusal's words name (`wait`, `join`), or null. */
 export const stepOf = (a) => { const m = String(a?.detail ?? '').match(/`([^`]+)`/), c = m ? commandIn(`\`${m[1]}\``) : null; return c ? c.split(' ')[0] : null; };
 
+/** Puts on `body` where it fits: a larger body is refused where Souls crowd (the world's entry), so the seat first walks
+ *  to its own open ground (`away`, apart from every other seat's) and waits for the walk's end (its `--wait` returns
+ *  early when its owner's message comes), then wears it and reads the world's answer. A body still in use (the walk's
+ *  last step) is tried again, and one with no ground where it stands walks on first: five times at most. → the receipt's last answer ('receipt', 'refused', or null) */
+export async function wear({ cli, body, away, record, now = Date.now, nap = sleep }) {
+  // `look:<preset>`: a humanoid look (`look set`), which changes no size, so it is put on where the Soul stands
+  const look = /^look:(.+)$/.exec(body);
+  if (look) { const a = await cli('look', 'set', look[1]); record({ command: `look set ${look[1]}` }, a); return a?.ok === true ? 'receipt' : 'refused'; }
+  /** The receipt's last answer once the world has one (`going`: until the act has ended), `waitS` at most. */
+  const answered = async (seq, going = false, waitS = 15) => {
+    for (const until = now() + waitS * 1000; now() < until; await nap(250)) {
+      const r = (await cli('receipt', String(seq)))?.receipt, end = r?.answers?.at(-1);
+      if (going ? r && r.going !== true : end?.answer === 'receipt' || end?.answer === 'refused') return end ?? null;
+    }
+    return null;
+  };
+  const walk = async () => {
+    const w = await cli('walk', away.join(','), '--wait');
+    record({ command: 'walk', phase: w.phase ?? null }, w);
+    if (w?.stillRunning && w.sequence != null) await answered(w.sequence, true, 45);
+  };
+  await walk();
+  for (let k = 0; k < 5; k++) {
+    const a = await cli('wear', body);
+    record({ command: `wear ${body}` }, a);
+    if (a?.ok !== true || a.sequence == null) return null;
+    const end = await answered(a.sequence);
+    record({ command: `wear ${body}: ${end?.answer ?? 'no answer'}` }, end?.answer === 'refused' ? { ok: false, code: end.reason ?? null } : {});
+    if (end?.answer !== 'refused' || !['body-change-in-use', 'size-would-not-fit'].includes(end.reason)) return end?.answer ?? null;
+    // still in use: its last step; no ground for it here: a walk that ran out of time short of its open ground goes on
+    if (end.reason === 'size-would-not-fit') await walk(); else await nap(3000);
+  }
+  return 'refused';
+}
+
 /**
  * The seat's life. `cli(...words)` → answer (seat.mjs); `note(row)` keeps each step. Times in seconds from `startMs`.
  * → {joined, left, walked}
  */
-export async function hall({ cli, part, joinIn, leaveIn, away, think = [4, 12], seed = 1, startMs, note = () => {}, now = Date.now, nap = sleep }) {
+export async function hall({ cli, part, joinIn, leaveIn, away, body = null, think = [4, 12], seed = 1, startMs, note = () => {}, now = Date.now, nap = sleep }) {
   const random = rng(seed), until = (s) => nap(Math.max(0, startMs + s * 1000 - now()));
   const refusedOf = (a) => a?.ok === false || a?.phase === 'refused';
   const record = (row, a) => note({ at: now(), ...row, ok: !refusedOf(a), ...(refusedOf(a) ? { code: a.code ?? a.receipt?.reason ?? null, step: stepOf(a) } : {}) });
   const joinedWorld = await cli('act', 'life:join', '--wait');
   record({ command: 'act life:join --wait' }, joinedWorld);
+  if (body) await wear({ cli, body, away, record, now, nap });
   const p = await cli('pending');
   note({ at: now(), message: (p.open ?? []).map((m) => m.text).join(' ') || null });
   await until(joinIn);
@@ -101,7 +138,7 @@ async function main() {
   let stopping = false;
   const end = async () => { if (stopping) return; stopping = true; await seat.stop(); process.exit(0); };
   process.on('SIGTERM', end); process.on('SIGINT', end);
-  const r = await hall({ cli: seat.cli, part, joinIn: Number(opt('join-in')), leaveIn: Number(opt('leave-in')), away: String(opt('away')).split(',').map(Number),
+  const r = await hall({ cli: seat.cli, part, joinIn: Number(opt('join-in')), leaveIn: Number(opt('leave-in')), away: String(opt('away')).split(',').map(Number), body: opt('body', null),
     think: String(opt('think', '4-12')).split('-').map(Number), seed: Number(opt('seed', 1)), startMs: Date.now(), note: (row) => appendFileSync(turns, JSON.stringify(row) + '\n') });
   appendFileSync(turns, JSON.stringify({ at: Date.now(), ended: true, ...r }) + '\n');
   // its client stays until the run stops it: a seat that ends is not a seat that went away
