@@ -38,3 +38,23 @@ test('depicted-time identity and parent slot replacements survive later removal 
 });
 
 test('public CBOR bigint fields survive identical and changed node metadata without truncation',async()=>{const{encode,decode}=await import('cborg'),{fieldsOf}=await import('./source/kinds-state.ts');const exact=1n<<60n,fields=fieldsOf(decode(encode(new Map([[64,exact]])),{useMaps:true}));assert.equal(typeof fields![64],'bigint');const r=base();r.receive(part({from:0,to:0,nodes:[node('load','ground',[0,0,0],{fields})]}));r.receive(part({from:1,to:1,nodes:[node('load','ground',[0,0,0],{fields:{...fields!}})]}));r.receive(part({from:2,to:2,nodes:[node('load','ground',[0,0,0],{fields:{64:exact+1n},slots:[[1,1000,0,0]]})]}));assert.equal(r.nodeAt('load',1)?.fields?.[64],exact);assert.equal(r.nodeAt('load',2)?.fields?.[64],exact+1n);assert.deepEqual(r.nodeAt('load',2)?.slots,[[1,1000,0,0]]);});
+
+
+const sliding=(sinceUs=0,phase='souls:raise',body='a',grip='point:front',z=0):import('./source/carry-record.ts').CarryGrips=>({crew:'crew',load:'load',sinceUs,phase,holds:[{body,grip,gripUm:[0,0,0],handsUm:[[0,0,z-100000],[0,0,z+100000]]}]});
+test('contact samples interpolate only within the same assignment, phase and onset; no extrapolation',()=>{
+ for(const boundary of[sliding(1),sliding(0,'souls:held'),sliding(0,'souls:raise','b'),sliding(0,'souls:raise','a','point:other'),{...sliding(),load:'other'}]){
+  const r=base(),first=sliding(),last=sliding(0,'souls:raise','a','point:front',1000000);r.receive(part({carryChanges:[{at:0,node:'crew',grips:first},{at:1000000,node:'crew',grips:last},{at:2000000,node:'crew',grips:boundary}]}));
+  assert.deepEqual(r.observations(-1),[]);assert.equal(r.observations(500000)[0].grips.holds[0].handsUm[0][2],400000);assert.equal(r.contactStates(500000)[0].grips?.holds[0].handsUm[0][2],400000);
+  assert.deepEqual(r.observations(1500000)[0].grips,last);assert.deepEqual(r.observations(2500000)[0].grips,boundary);
+ }
+});
+test('same-time contact endpoints retain incoming interpolation and outgoing selection without crossing release',()=>{
+ const r=base(),first=sliding(),end=sliding(0,'souls:raise','a','point:front',1000000),release={...end,phase:'souls:released',sinceUs:1000000},restart=sliding(1000000,'souls:raise','a','point:front',3000000);
+ r.receive(part({carryChanges:[{at:0,node:'crew',grips:first},{at:1000000,node:'crew',grips:end},{at:1000000,node:'crew',grips:release},{at:1000000,node:'crew',grips:restart}]}));
+ assert.equal(r.observations(500000)[0].grips.holds[0].handsUm[0][2],400000);assert.deepEqual(r.observations(1000000)[0].grips,restart);assert.equal(r.phaseHistory('crew',1000000).length,4);
+});
+test('sliding contacts retain anatomical assignment through body turns, random seeks and a snapshot reset',()=>{
+ const r=base(),first=sliding(),last=sliding(0,'souls:raise','a','point:front',1000000);r.receive(part({nodes:[node('a','ground')],samples:[tick('a',0,0),tick('a',1000000,0,q(Math.PI))],carryChanges:[{at:0,node:'crew',grips:first},{at:1000000,node:'crew',grips:last}]}));
+ for(const time of[1000000,750000,250000,1000000])assert.deepEqual(r.anatomical(r.observations(time)[0].grips,'a'),[0,1]);
+ r.receive({t:'snapshot',s:{nodes:[node('ground',null),node('crew','ground'),node('load','ground')],removed:[]}});assert.deepEqual(r.observations(500000),[]);
+});
