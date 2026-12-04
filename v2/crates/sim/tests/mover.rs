@@ -782,3 +782,51 @@ fn level_chord_checks_diagonal_seams_and_stale_triangle_without_mutation() {
         assert_eq!(b, before);
     }
 }
+
+fn chord_nonintegral_grid() -> Surface {
+    let text = r#"{"format":"souls/import-eden/1","kinds":[],"things":[],"doors":[],"places":[],"bake":{},"byRef":{},"ground":{"tileM":2,"tiles":[{"tx":0,"tz":0,"heights":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==","classes":"AAAAAAAAAAAA"}]}}"#;
+    let im = import_eden::load(text).unwrap();
+    let terrain = sim::ground::Terrain::of(&im.tree, im.nodes["ground"])
+        .unwrap()
+        .unwrap();
+    Surface::new(fixture(2), vec![rect(0, 0, 2000, 2000, 0)])
+        .on_terrain(terrain, vec![vec![true; 2]])
+}
+
+#[test]
+fn level_chord_accepts_flat_nonintegral_grid_interior() {
+    let s = chord_nonintegral_grid();
+    let b = chord_body(&s, Vec3::new(100_000, 0, 100_000));
+    let end = Vec3::new(500_000, 0, 100_000);
+    assert_eq!(b.pose.position.y, 0);
+    assert_eq!(chord_body(&s, end).pose.position, end);
+    assert!(level_chord(&s, &b, end));
+}
+
+#[test]
+fn level_chord_accepts_flat_nonintegral_grid_final_strip() {
+    let s = chord_nonintegral_grid();
+    // The reader uses 666666 um spacing, then its last cell extends two um
+    // past 3 * spacing to the tile edge, in each coordinate.
+    for (from, end) in [
+        (
+            Vec3::new(1_999_998, 0, 100_000),
+            Vec3::new(2_000_000, 0, 100_000),
+        ),
+        (
+            Vec3::new(100_000, 0, 1_999_998),
+            Vec3::new(100_000, 0, 2_000_000),
+        ),
+        (
+            Vec3::new(1_999_998, 0, 1_999_998),
+            Vec3::new(2_000_000, 0, 2_000_000),
+        ),
+    ] {
+        let b = chord_body(&s, from);
+        assert_eq!(b.pose.position, from);
+        assert_eq!(chord_body(&s, end).pose.position, end);
+        assert!(level_chord(&s, &b, end));
+        let reverse = chord_body(&s, end);
+        assert!(level_chord(&s, &reverse, from));
+    }
+}
