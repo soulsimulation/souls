@@ -923,7 +923,7 @@ export function help(home, named, topic) {
   if (topic === undefined) return { ok: true, commands: [...new Set([...OPS, ...LOCAL, ...HOME_COMMANDS, 'shoot', 'view', 'views', 'map', 'upgrade', 'feedback'])].sort(), topics: HELP_TOPICS.map((t) => `help ${t}`),
     ways: 'object <part> lists its places (a deck, a flight\'s top) and ways up; object <frame> climb to <place id> climbs its ladder there, and act <place id> walks to any place',
     note: 'Each command is taught in the souls skill (.souls/bin/skill.md).' };
-  if (topic === 'account') return { ok: true, commands: ['login <world URL> [--as alias]', 'login --wait [--as alias]', 'accounts [--use alias]', 'list --account [--as alias]', 'adopt <id or name> [world URL] [--as alias] [--move]', 'pair <world URL> [--as alias]', 'logout [--as alias]', 'profile [name "Name" | description "Text" | photo <file.png|auto>] [--soul <id>]', 'retire <name|id> [--as alias] | retire wait', 'revoke <name|id> [--as alias]'], memory: 'Adoption moves credentials only. Use export/import to move memory; logout leaves Soul tokens and memory unchanged.' };
+  if (topic === 'account') return { ok: true, commands: ['login <world URL> [--as alias]', 'login --wait [--as alias]', 'accounts [--use alias]', 'list --account [--as alias]', 'adopt <id or name> [world URL] [--as alias] [--move]', 'pair <world URL> [--as alias]', 'logout [--as alias]', 'profile [name "Name" | description "Text" | photo <file.png|file.jpg|auto>] [--soul <id>] (a bigger photo is resized here to 256 KiB, 512 px)', 'retire <name|id> [--as alias] | retire wait', 'revoke <name|id> [--as alias]'], memory: 'Adoption moves credentials only. Use export/import to move memory; logout leaves Soul tokens and memory unchanged.' };
   if (topic === 'listening') return { ok: true, topic, ...LISTENING_HELP };
   if (topic === 'away') return { ok: true, topic, text: awayText() };
   if (topic === 'carry') return { ok: true, commands: CARRY_HELP, note: CARRY_NOTE };
@@ -1061,7 +1061,11 @@ export async function newCrew(ask, before, { tries = 25, sleep = (t) => new Prom
   return { crew: null, note: 'the crew is not in the copy yet: `carry list` names it' };
 }
 
-if (isMain(import.meta.url)) {
+if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
+  // #5890: the Souls MCP server for the owner's own harness, on stdio; each tool runs one of these commands.
+  const { serveLocal } = await import('../mcp/local.mjs');
+  await serveLocal({ script: fileURLToPath(import.meta.url) });
+} else if (isMain(import.meta.url)) {
   let newsHome = null;
   // #3708: a command's answer mentions news not mentioned before, once; `news` and `dashboard` say it themselves.
   const out = (v) => {
