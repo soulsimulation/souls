@@ -166,8 +166,8 @@ import { KeptInbox } from './inbox.mjs';
 import { randomBytes } from 'node:crypto';
 import { bellOf, bellView } from '../away/bell.mjs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { atSocket, readSeat, runtimeOf } from '../home/home.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { atSocket, clientOf, readSeat, runtimeOf } from '../home/home.mjs';
 import { BRIEF_MOST, QUOTED_NOTE, brief, changedBlock, heldBy, holdingOf as heldIn } from '../brief/brief.mjs';
 import { STATE_WORDS_NOTE, shownState } from './shown.mjs';
 import { changedBetween, decode, forgetTaken, posesOf, publicNames as toldNames, rowsOf, sequenceOf, shapesOf, takeRecords } from '../brief/copy.mjs';
@@ -175,6 +175,7 @@ import { find } from '../find/find.mjs';
 import { publicNameHydration } from '../find/public-names.mjs';
 import { achievedOf, causeOf, openTrace } from '../stats/trace.mjs';
 import { closesOf, noteReplaced, servedEnd } from './served.mjs';
+import { rankedArgs, receivedParams } from './ranked.mjs';
 import { stats, transcriptOf } from '../stats/stats.mjs';
 import { FOLLOW_AGAIN_MS, ageOf, followsAgain } from './age.mjs';
 import { moveForm, moveVerdict, seatedAfter } from './moves.mjs';
@@ -289,6 +290,8 @@ wire.initSync({ module: readFileSync(join(pkg, 'replica_bg.wasm')) });
 const hex = (b) => Buffer.from(b).toString('hex');
 const unhex = (s) => new Uint8Array(Buffer.from(s, 'hex'));
 const scope = unhex(seat.grant.scope);
+// #5893: the client this daemon runs, by its own folder: `daemons` lists it, and Away restarts one older than its own.
+const CLIENT = clientOf(fileURLToPath(import.meta.url));
 
 // --- State on disk: the cursor and the sequences ------------------------------------------------------------------
 // #4978: `foreign`, the ranges of sequences another client of this Soul numbered (`[from, to]`, the newest last), whose
@@ -2134,10 +2137,11 @@ async function answer(req, conn = null) {
       else wakes.remove(req.intentionId);
       return awayControl.cancel(req.intentionId, intention.reason);
     }
-    return { ...awayControl.op(req), connected: signedIn, ...(req.do === 'snapshot' ? { intentions: intentions(), bell: bellView(state.bell) } : {}) };
+    return { ...awayControl.op(req), connected: signedIn, ...(req.do === 'snapshot' ? { intentions: intentions(), bell: bellView(state.bell), daemonClient: CLIENT } : {}) };
   }
   if (req.op === 'bell') return bellOp(req);
   if (req.op === 'presence') return awayControl.presence(req);
+  if (req.op !== 'status') lastAsked = { op: String(req.op), at: new Date().toISOString() };
   if (req.away && ['pending', 'listen', 'wait'].includes(req.op)) {
     const age = await ageAfter();
     return closing({ ok: true, connected: signedIn, ...awayControl.brief(req.away) },
@@ -2226,7 +2230,7 @@ async function answer(req, conn = null) {
         // The Soul's own body in the copy, once born (a joined body is minted, not the Soul's id): `act wave:<body>`.
         body: [...rowsOf(copy).values()].find((r) => r.soul === ME)?.id ?? null,
         ...((arrive(), arrival()) ?? { in_world: seat.grant.actor !== 'creator' }),
-        rssBytes: rss, heapBytes: heapUsed, upMs: Date.now() - since, now: state.now ?? null,
+        rssBytes: rss, heapBytes: heapUsed, upMs: Date.now() - since, now: state.now ?? null, daemonClient: CLIENT, lastCommand: lastAsked,
         beatLateMs: Math.max(beatLate.worst, beatLate.last),
       };
     }
@@ -2351,6 +2355,9 @@ async function answer(req, conn = null) {
       }
       // Each candidate on its own target (C10), else all on `target`; the first one's thing arguments in parameter 1.
       const target = Array.isArray(req.acts) ? keep.map((c) => c.this ?? '').join(' ') : req.target;
+      // #5919: a walk's gait from whichever walk names it; an argument a fallback would lose is refused by name.
+      const ranked = rankedArgs(candidates, keep);
+      if (ranked.code) return closing({ ok: false, code: ranked.code, sent: false, detail: ranked.detail }, null, { now: true });
       // #3603: a carrier verb's point goes as parameter 1, [x, z] in µm; a point half given is refused here.
       if (keep[0].carrier) {
         const { x, z, ...rest } = keep[0].args ?? {};
@@ -2361,15 +2368,15 @@ async function answer(req, conn = null) {
         const params = x === undefined ? req.params : { ...(req.params ?? {}), 1: [Math.round(x * 1e6), Math.round(z * 1e6)] };
         const { sequence, sent } = sendIntent(keep.map((c) => c.verb), { target: keep.map((c) => c.this ?? '').join(' '), params, basis, expiry: req.expiry });
         if (req.for !== undefined) serving.set(sequence, req.for);
-        return closing({ ok: true, sequence, sent, basis: sequenceOf(basis), ...closesOf(req.for) }, null, { now: true });
+        return closing({ ok: true, sequence, sent, basis: sequenceOf(basis), params: receivedParams(keep.map((c) => c.this ?? '').join(' '), undefined, keep[0].args), ...closesOf(req.for) }, null, { now: true });
       }
       // FOR-FABLE 14: a walk to a point goes as parameter 1, [x, 0, z] µm on the open ground; the intent's parameters
       // are its first act's, so only the first may be one (its fallbacks walk to things).
       if (keep.slice(1).some((c) => c.point)) return closing({ ok: false, code: 'act-walk-point-first', sent: false, detail: 'walk:<x>,<z> goes first: a fallback walks to a thing (an id), not a point' }, null, { now: true });
       if (keep[0].point) req.params = { ...(req.params ?? {}), 1: [keep[0].point[0], 0, keep[0].point[1]] };
       // 0.135 G1: a walk's `gait=walk|jog|run` goes as parameter 2, `gait:<name>`; the world refuses any other by name.
-      const { gait, ...walkArgs } = /:walk$/.test(keep[0].verb) ? keep[0].args ?? {} : {};
-      if (gait !== undefined) { keep[0].args = walkArgs; req.params = { ...(req.params ?? {}), 2: `gait:${gait}` }; }
+      const gait = /:walk$/.test(keep[0].verb) ? ranked.gait : undefined;
+      if (gait !== undefined) req.params = { ...(req.params ?? {}), 2: `gait:${gait}` };
       // A number or words go as they are, so a form's arguments then go as parameter 1's pairs (#3686, #3712).
       // A part's place (`../view/ways.mjs`): the walk goes to its floor node with the place's own point, as the engine's
       // climb test sends it.
@@ -2385,7 +2392,7 @@ async function answer(req, conn = null) {
       const { sequence, sent } = sendIntent(keep.map((c) => c.verb), { target, words, args, params, basis, expiry: req.expiry });
       noteReplaced(serving, replacedBy, sequence, keep[0].verb); // #5670: before this act itself serves
       if (req.for !== undefined) serving.set(sequence, req.for);
-      const out = { ok: true, sequence, sent, basis: sequenceOf(basis), ...(lasts !== undefined ? { lasts_s: lasts } : {}), ...(age ? { checked: isCurrent(age, CURRENT_MS) } : {}), ...(dropped.length ? { dropped } : {}), ...(unlinked ? { unlinked } : {}), ...closesOf(req.for) };
+      const out = { ok: true, sequence, sent, basis: sequenceOf(basis), params: receivedParams(target, gait, keep[0].args), ...(lasts !== undefined ? { lasts_s: lasts } : {}), ...(age ? { checked: isCurrent(age, CURRENT_MS) } : {}), ...(dropped.length ? { dropped } : {}), ...(unlinked ? { unlinked } : {}), ...closesOf(req.for) };
       return closing(out, null, age ? { age } : { now: true });
     }
     case 'set-down': {
@@ -3299,6 +3306,7 @@ async function fireEntry(e, now, late, moment = false) {
 /** Each second: the beat (a gap is the daemon off or the machine asleep), then the real times that have come. */
 /** R5: when this Soul's agent last sent a command (any but a reader's), and each idle rule's last firing. */
 let lastCommand = Date.now();
+let lastAsked = null; // #5893: the last command asked of this daemon but `status`, and when, for `daemons`
 const idleFired = new Map();
 /** R5: an idle rule (`wake add idle <minutes>`: `client:idle` with field 1 the quiet in seconds) fires once per quiet
  *  spell, checked each beat. */
