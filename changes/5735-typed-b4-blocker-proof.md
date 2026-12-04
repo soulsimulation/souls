@@ -1,4 +1,4 @@
 ---
 type: internal
 ---
-Check the typed world facts that explain why a departing carrier’s load is waiting for a stranger to clear.
+Check typed landing blockers and retain a served regression for an explicitly joined member blocking a refused ground landing.
