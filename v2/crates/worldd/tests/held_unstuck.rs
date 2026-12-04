@@ -140,6 +140,7 @@ fn native_unstuck_keeps_a_seated_frames_sole_holder_in_contact() {
     let bodies = [body_of(&b.w, b.w.souls[1]), body_of(&b.w, b.w.souls[2])];
     let (before, _) = served_copy(&b.w);
     let rows = body_rows(&logged(&b.w));
+    let mut initial = Vec::new();
     for k in 0..2 {
         let h = holding(
             before.tree(),
@@ -153,6 +154,7 @@ fn native_unstuck_keeps_a_seated_frames_sole_holder_in_contact() {
             reach_um(&h) <= sim::activity::carry::GRIP_REACH,
             "reachable before third-party walks: {h:?}"
         );
+        initial.push(h);
     }
     // Identical first-beam approach to the retained frame-prefix failure. No beam is offered or lifted.
     b.walk(
@@ -213,7 +215,163 @@ fn native_unstuck_keeps_a_seated_frames_sole_holder_in_contact() {
         );
     }
     assert!(pending.is_empty(), "every observed step-aside completed");
+    for (k, before) in initial.iter().enumerate() {
+        let after = holding(
+            final_copy.tree(),
+            b.w.ground,
+            crews[k],
+            b.frames[k],
+            bodies[k],
+            &rows,
+        );
+        assert_eq!(after.member, before.member);
+        assert_eq!(after.grips, before.grips);
+        assert_eq!(after.load_pose, before.load_pose);
+        assert_eq!(after.load_world, before.load_world);
+        assert!(
+            reach_um(&after) <= sim::activity::carry::GRIP_REACH,
+            "final actual contacts: {after:?}"
+        );
+        println!(
+            "HELD_UNSTUCK final_holder={k} reach_um={}",
+            reach_um(&after)
+        );
+    }
 }
+/// The guard's named pause is separate from the unchanged arrival regression above. Recovery uses ordinary
+/// last-holder Leave and a real helper join; no fixture contact, pose or support is edited by the test.
+#[test]
+fn refused_approach_retains_contacts_then_lawful_release_allows_retry() {
+    use sim::activity::carry::grips::{self, Holds};
+    let mut b = Bay::serve("held-release-retry", 5);
+    let crews = seated_frames(&mut b);
+    let bodies = [body_of(&b.w, b.w.souls[1]), body_of(&b.w, b.w.souls[2])];
+    let (before, _) = served_copy(&b.w);
+    let rows = body_rows(&logged(&b.w));
+    let initial: Vec<_> = (0..2)
+        .map(|k| {
+            holding(
+                before.tree(),
+                b.w.ground,
+                crews[k],
+                b.frames[k],
+                bodies[k],
+                &rows,
+            )
+        })
+        .collect();
+    let approaches = [(0, Bay::at(-1_072, -1_547)), (3, Bay::at(-1_072, 1_547))];
+    for (k, at) in approaches {
+        b.hands[k].walk_to(b.w.ground, at);
+    }
+    let answers: Vec<_> = approaches
+        .into_iter()
+        .map(|(k, _)| socket_end(&mut b.hands[k].s))
+        .collect();
+    println!("HELD_RECOVERY approach_answers={answers:?}");
+    assert!(
+        answers
+            .iter()
+            .any(|g| g.kind == 2 && g.why.starts_with("goal-unreachable"))
+    );
+    for got in &answers {
+        assert!(
+            got.kind == 1 || (got.kind == 2 && got.why.starts_with("goal-unreachable")),
+            "{got:?}"
+        );
+    }
+    let (paused, _) = served_copy(&b.w);
+    let rows = body_rows(&logged(&b.w));
+    for (k, before) in initial.iter().enumerate() {
+        let now = holding(
+            paused.tree(),
+            b.w.ground,
+            crews[k],
+            b.frames[k],
+            bodies[k],
+            &rows,
+        );
+        assert_eq!(now.member, before.member);
+        assert_eq!(now.grips, before.grips);
+        assert_eq!(now.load_pose, before.load_pose);
+        assert_eq!(now.load_world, before.load_world);
+        assert!(
+            reach_um(&now) <= sim::activity::carry::GRIP_REACH,
+            "paused contacts: {now:?}"
+        );
+        assert_eq!(
+            rows[&bodies[k]].support,
+            replica::pose::Support::Surface {
+                surface: b.w.ground,
+                height: 0
+            }
+        );
+        println!(
+            "HELD_RECOVERY paused_holder={k} reach_um={}",
+            reach_um(&now)
+        );
+    }
+    let last_leave = b.hands[1].act("activity:leave", crews[0], BTreeMap::new());
+    println!("HELD_RECOVERY unsupported_last_leave={last_leave:?}");
+    assert!(last_leave.kind == 2 && last_leave.why.starts_with("support.none"));
+    b.walk(
+        &[(0, Bay::at(1_060, -1_448))],
+        "unheld helper reaches the other frame edge",
+    );
+    let joined = b.hands[0].act("activity:join", crews[0], BTreeMap::new());
+    b.ok(
+        joined,
+        "real helper joins the ordinary crew for supported take-down",
+    );
+    let taken = b.act(0, "part:unseat", crews[0], b.frames[0]);
+    b.ok(
+        taken,
+        "ordinary crew unseats the unsupported frame together",
+    );
+    b.leave(0, crews[0]);
+    b.leave(1, crews[0]);
+    let (released, _) = served_copy(&b.w);
+    let tree = released.tree();
+    let activity = tree.node(tree.handle(crews[0]).unwrap()).unwrap();
+    let contacts = Holds::read(&activity.fields()[&grips::F_GRIPS]).unwrap();
+    assert_eq!(contacts.phase, grips::RELEASED);
+    assert!(
+        !tree
+            .links_at(crews[0])
+            .iter()
+            .any(|e| tree.ty(e).as_str() == replica::activity::MEMBER && e.other == bodies[0])
+    );
+    let load = tree.node(tree.handle(b.frames[0]).unwrap()).unwrap();
+    assert_eq!(load.parent(), Some(b.w.ground));
+    assert_eq!(load.slot(), None);
+    assert!(
+        load.place()
+            .unwrap()
+            .orientation
+            .rotate(Vec3::new(0, M, 0))
+            .unwrap()
+            .y
+            .abs()
+            < 20_000,
+        "load safely rests lying"
+    );
+    let rows = body_rows(&logged(&b.w));
+    assert_eq!(
+        rows[&bodies[0]].support,
+        replica::pose::Support::Surface {
+            surface: b.w.ground,
+            height: 0
+        }
+    );
+    b.hands[0].walk_to(b.w.ground, approaches[0].1);
+    let retried = socket_end(&mut b.hands[0].s);
+    println!("HELD_RECOVERY same_approach_after_lawful_release={retried:?}");
+    b.ok(
+        retried,
+        "same approach after lawful support and release change",
+    );
+}
+
 /// The identical seated-load prefix without the third-party approach: no holder is asked to make way.
 #[test]
 fn seated_sole_holders_keep_contacts_without_new_walkers() {
