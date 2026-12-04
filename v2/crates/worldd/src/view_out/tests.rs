@@ -5885,3 +5885,163 @@ fn a_kill_in_the_part_writer_loses_nothing_it_acknowledged() {
     assert!(kills >= 10, "kills staged: {kills}");
     fs::remove_dir_all(&d).unwrap();
 }
+
+/// #6010 M23.3: a writer killed mid-part (records pushed, not yet cut) and reopened from the Store with its views gone
+/// writes every part of its generation again byte for byte, holding none of the replayed parts' entries, and with the
+/// killed records pushed again cuts what a writer never stopped cuts. Parts of several records each, structural
+/// (creates) and simple (fields set), so both ways a record is taken are replayed.
+#[test]
+fn m23_a_writer_killed_mid_part_writes_the_same_files_again() {
+    let h = header();
+    let a = Id::new(Scope([73; 16]), 1).unwrap();
+    let b = Id::new(Scope([74; 16]), 1).unwrap();
+    let record = |r: u64| {
+        let node = if r.is_multiple_of(2) { a } else { b };
+        let effect = match r {
+            0 | 1 => w3e_create(&h, r, node, h.zone, Audience::Everyone),
+            _ => w3e_effect(
+                r,
+                node,
+                Audience::Everyone,
+                Body::Changes(vec![ChangeRec {
+                    change: set(node, 40, Value::Uint(r)),
+                    rest: Rest::new(),
+                }]),
+            ),
+        };
+        w3e_packet(&h, vec![effect])
+    };
+    // Cut after records 1, 3 and 4; records 5 and 6 are pushed when the writer is killed.
+    const CUTS: [u64; 3] = [1, 3, 4];
+    const RECORDS: u64 = 7;
+    let run = |tag: &str, kill: bool| {
+        let d = scratch(tag);
+        let views = d.join("views");
+        let store = directoryd::directory::store::Memory::default();
+        let open = || {
+            PublicWriter::open(
+                PublicStart {
+                    root: &views,
+                    header: &h,
+                    key: key(&h),
+                    initial: Replica::start(h.stored()).unwrap(),
+                    record: 0,
+                    checkpoint: None,
+                    text: None,
+                    names: None,
+                    clock_seed: None,
+                    history: None,
+                },
+                &store,
+            )
+            .unwrap()
+        };
+        let mut out = open();
+        for r in 0..RECORDS {
+            out.push(r, &record(r)).unwrap();
+            if CUTS.contains(&r) {
+                out.flush().unwrap();
+            }
+        }
+        if kill {
+            let dir = out.generation_dir();
+            let published = files(&dir);
+            assert!(published.len() >= 3, "parts published: {published:?}");
+            assert!(!out.records.is_empty(), "the killed part holds entries");
+            drop(out);
+            fs::remove_dir_all(&views).unwrap();
+            out = open();
+            assert_eq!(files(&dir), published, "the parts written again");
+            assert!(out.records.is_empty(), "no replayed entry is held");
+            assert_eq!(out.source_cursor(), 5);
+            for r in out.source_cursor()..RECORDS {
+                out.push(r, &record(r)).unwrap();
+            }
+        }
+        out.flush().unwrap();
+        let written = (
+            files(&out.generation_dir()),
+            out.public_player().hash().unwrap(),
+        );
+        drop(out);
+        fs::remove_dir_all(&d).unwrap();
+        written
+    };
+    assert_eq!(run("m23-killed", true), run("m23-straight", false));
+}
+
+/// #6010 M23.3: a legacy seed's bootstrap records keep their entries through a restart: a writer killed before it cut
+/// the remainder, reopened from the Store, cuts the same remainder as one never stopped, its public entry in it.
+#[test]
+fn m23_a_legacy_seed_still_cuts_its_remainder_after_a_restart() {
+    let h = header();
+    let body = Id::new(Scope([75; 16]), 1).unwrap();
+    let hidden = Id::new(Scope([76; 16]), 1).unwrap();
+    let public = w3e_create(&h, 0, body, h.zone, Audience::Everyone);
+    let later = w3e_effect(
+        2,
+        body,
+        Audience::Everyone,
+        Body::Changes(vec![ChangeRec {
+            change: set(body, 40, Value::Uint(7)),
+            rest: Rest::new(),
+        }]),
+    );
+    let original = w3e_packet(
+        &h,
+        vec![
+            public.clone(),
+            w3e_create(&h, 1, hidden, h.zone, Audience::Of(hidden)),
+            later,
+        ],
+    );
+    let run = |tag: &str, kill: bool| {
+        let d = scratch(tag);
+        let views = d.join("views");
+        let mut legacy = Writer::create(&views, &h, &key(&h), (0, 0)).unwrap();
+        legacy.frame(&frame(vec![public.to_value()])).unwrap();
+        legacy.flush().unwrap();
+        let history = sim::log::Recovered {
+            header: None,
+            first: 0,
+            start: 0,
+            records: vec![original.clone()],
+            end: 0,
+            last_crc: 0,
+            torn: None,
+        };
+        let store = directoryd::directory::store::Memory::default();
+        let open = |history| {
+            PublicWriter::open(
+                PublicStart {
+                    root: &views,
+                    header: &h,
+                    key: key(&h),
+                    initial: Replica::start(h.stored()).unwrap(),
+                    record: 0,
+                    checkpoint: None,
+                    text: None,
+                    names: None,
+                    clock_seed: None,
+                    history,
+                },
+                &store,
+            )
+            .unwrap()
+        };
+        let mut out = open(Some(&history));
+        if kill {
+            drop(out);
+            fs::remove_dir_all(&views).unwrap();
+            out = open(None);
+        }
+        out.flush().unwrap();
+        let remainder = fs::read(out.generation_dir().join("0")).unwrap();
+        drop(out);
+        fs::remove_dir_all(&d).unwrap();
+        remainder
+    };
+    let remainder = run("m23-legacy-straight", false);
+    assert_eq!(StreamPart::read(&remainder).unwrap().entries, 1);
+    assert_eq!(run("m23-legacy-killed", true), remainder);
+}

@@ -1373,6 +1373,9 @@ pub struct PublicWriter<S> {
     chunk_start: u64,
     chunks: Vec<Vec<u8>>,
     records: Vec<Value>,
+    /// While a restart replays a part already published (#6010): each record's public entries are checked as when it
+    /// was made and dropped, as the part's end would clear them.
+    replaying: bool,
     duplicates: Vec<(u64, Id)>,
     changes: BTreeMap<Id, u64>,
     view: View,
@@ -1614,6 +1617,13 @@ fn object_map(bytes: &[u8]) -> R<BTreeMap<u64, Value>> {
 fn obj_bytes(m: &BTreeMap<u64, Value>, k: u64) -> R<Vec<u8>> {
     match m.get(&k) {
         Some(Value::Bytes(b)) => Ok(b.clone()),
+        _ => Err(fault("stream-recovery", "missing object bytes")),
+    }
+}
+/// [`obj_bytes`], moved out of `m` (#6010).
+fn take_bytes(m: &mut BTreeMap<u64, Value>, k: u64) -> R<Vec<u8>> {
+    match m.remove(&k) {
+        Some(Value::Bytes(b)) => Ok(b),
         _ => Err(fault("stream-recovery", "missing object bytes")),
     }
 }
@@ -2562,6 +2572,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             chunk_start: record,
             chunks: Vec::new(),
             records: Vec::new(),
+            replaying: false,
             duplicates: Vec::new(),
             changes: BTreeMap::new(),
             view: View::new(key, header, &Redactions::default()),
@@ -3324,12 +3335,14 @@ impl<S: ObjectStore> PublicWriter<S> {
         wire(Value::Map(m))
     }
     /// Takes back what a generation's seed carries (#3833; [`PublicWriter::generation_seed`]).
-    fn carry(&mut self, seed: &BTreeMap<u64, Value>) -> R<Replica> {
+    /// The tree's records are moved out of `seed`, not copied (#6010).
+    fn carry(&mut self, seed: &mut BTreeMap<u64, Value>) -> R<Replica> {
         let bad = |what: &str| fault("stream-recovery", format!("generation seed: {what}"));
-        let Some(Value::Map(tree)) = seed.get(&10) else {
+        let Some(Value::Map(mut tree)) = seed.remove(&10) else {
             return Err(bad("tree"));
         };
-        let (Some(Value::Array(tops)), Some(Value::Array(records))) = (tree.get(&1), tree.get(&2))
+        let (Some(Value::Array(tops)), Some(Value::Array(records))) =
+            (tree.remove(&1), tree.remove(&2))
         else {
             return Err(bad("tree fields"));
         };
@@ -3353,10 +3366,10 @@ impl<S: ObjectStore> PublicWriter<S> {
             let Value::Array(p) = r else {
                 return Err(bad("record"));
             };
-            let [Value::Bytes(h), Value::Bytes(b)] = p.as_slice() else {
+            let Ok::<[Value; 2], _>([Value::Bytes(h), Value::Bytes(b)]) = p.try_into() else {
                 return Err(bad("record"));
             };
-            stored.insert(h.clone(), b.clone());
+            stored.insert(h, b);
         }
         let tree = replica::tree::Tree::unseal(&audiences, &mut |h| {
             stored
@@ -3364,6 +3377,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                 .cloned()
                 .ok_or_else(|| fault("stream-recovery", "generation seed: a record is missing"))
         })?;
+        drop(stored);
         let Some(Value::Array(changed)) = seed.get(&12) else {
             return Err(bad("versions"));
         };
@@ -3679,20 +3693,22 @@ impl<S: ObjectStore> PublicWriter<S> {
             .first()
             .ok_or_else(|| fault("stream-recovery", "empty chain"))?;
         self.seed = obj_bytes(first, 1)?;
-        let seed = object_map(&self.get(&self.seed)?)?;
+        // The seed's large fields (the baseline, the tree's records) are moved out, never copied, and the seed is gone
+        // before the chain is replayed (#6010).
+        let mut seed = object_map(&self.get(&self.seed)?)?;
         if obj_bytes(&seed, 1)? != self.header.stored() {
             return Err(fault("header-mismatch", "recovery seed"));
         }
-        self.baseline = obj_bytes(&seed, 4)?;
-        self.baseline_text = obj_bytes(&seed, 9)?;
+        self.baseline = take_bytes(&mut seed, 4)?;
+        self.baseline_text = take_bytes(&mut seed, 9)?;
         self.hides = seed.get(&17) == Some(&Value::Uint(1));
         self.live.insert(self.baseline_text.clone());
         self.player = PublicPlayer::start(self.header.stored(), &self.baseline)?;
-        let checkpoint = obj_bytes(&seed, 2)?;
+        let checkpoint = take_bytes(&mut seed, 2)?;
         let record = obj_uint(&seed, 3)?;
         self.canonical = if seed.contains_key(&10) {
             // A generation's seed (#3833): the copy and what the writer carried at its rollover.
-            self.carry(&seed)?
+            self.carry(&mut seed)?
         } else if checkpoint.is_empty() {
             if record != 0 {
                 return Err(fault("stream-recovery", "empty nonzero checkpoint"));
@@ -3765,6 +3781,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                 self.apply_record(self.cursor, raw)?;
             }
         }
+        drop(seed);
         let expected = self
             .migration_state
             .take()
@@ -3814,12 +3831,16 @@ impl<S: ObjectStore> PublicWriter<S> {
             let Some(Value::Array(records)) = c.get(&2) else {
                 return Err(fault("stream-recovery", "source records missing"));
             };
-            for raw in records {
+            // The part is published: its records' entries are checked and dropped, not held to the part's end (#6010).
+            self.replaying = true;
+            let replayed = records.iter().try_for_each(|raw| {
                 let Value::Bytes(raw) = raw else {
                     return Err(fault("stream-recovery", "source record bytes"));
                 };
-                self.apply_record(self.cursor, raw)?;
-            }
+                self.apply_record(self.cursor, raw)
+            });
+            self.replaying = false;
+            replayed?;
             if self.cursor != obj_uint(&m, 7)? {
                 return Err(fault("stream-recovery", "manifest source cursor"));
             }
@@ -3827,15 +3848,19 @@ impl<S: ObjectStore> PublicWriter<S> {
             if number != self.player.next() {
                 return Err(fault("stream-recovery", "part number"));
             }
-            let bytes = self.get(&obj_bytes(&m, 5)?)?;
+            let part = obj_bytes(&m, 5)?;
+            let bytes = self.get(&part)?;
             self.player.play_deferred(&bytes)?;
             played = true;
             let text = obj_bytes(&m, 6)?;
+            // Each file's name and object, read again when it is written (#6010): a generation's bytes are not held.
             if write {
-                files.push((number.to_string(), bytes.clone()));
+                files.push((number.to_string(), part));
             }
             if write && !text.is_empty() {
-                files.push((format!("{number}.text"), self.get(&text)?));
+                // Read now as before, so a missing text is refused before any file is written.
+                self.get(&text)?;
+                files.push((format!("{number}.text"), text));
             }
             self.last_to = Some(StreamPart::read(&bytes)?.to);
             self.clear_pending();
@@ -3847,8 +3872,9 @@ impl<S: ObjectStore> PublicWriter<S> {
         if played && self.shown(self.canonical.tree())? != *self.player.state() {
             return Err(fault("stream-recovery", "canonical projection differs"));
         }
-        for (name, bytes) in files {
+        for (name, hash) in files {
             let path = self.generation_dir().join(&name);
+            let bytes = self.get(&hash)?;
             if name.ends_with(".text") {
                 self.text_again(&path, &bytes)?;
             } else {
@@ -3987,7 +4013,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                     if Carried::read(&record)?.is_none()
                         && (kept.is_empty() || !kept.contains(&seq_at(&self.header, &record)?.0))
                     {
-                        self.records.push(record)
+                        self.keep(record)
                     }
                 }
                 let tree = self.canonical.tree();
@@ -4039,7 +4065,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                     if Carried::read(&record)?.is_none() {
                         let seq = seq_at(&self.header, &record)?.0;
                         if self.migration_cut.is_none_or(|v| seq >= v) && !kept.contains(&seq) {
-                            self.records.push(record)
+                            self.keep(record)
                         }
                     }
                 }
@@ -4100,7 +4126,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                     if Carried::read(&record)?.is_none() {
                         let seq = seq_at(&self.header, &record)?.0;
                         if self.migration_cut.is_none_or(|v| seq >= v) && !kept.contains(&seq) {
-                            self.records.push(record)
+                            self.keep(record)
                         }
                     }
                 }
@@ -4299,6 +4325,13 @@ impl<S: ObjectStore> PublicWriter<S> {
             self.flush()?;
         }
         Ok(())
+    }
+    /// Keeps a public entry for the next cut; one of a part a restart replays is dropped, as the part's end clears it
+    /// ([`Self::clear_pending`]), so a whole first generation's picture is never held at once (#6010).
+    fn keep(&mut self, record: Value) {
+        if !self.replaying {
+            self.records.push(record)
+        }
     }
     fn clear_pending(&mut self) {
         self.chunk_start = self.cursor;
