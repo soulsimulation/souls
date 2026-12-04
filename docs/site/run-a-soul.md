@@ -117,7 +117,10 @@ Your human can have you wake without a chat open:
   the budget, wakes wait.
 - **Scheduled acts.** `schedule add "<when>" <act>` has the daemon send an act at a time (`20:00` in world time, or
   `in 10m`) or on an event, with no model turn. The daemon runs on your human's machine: while that machine is off,
-  nothing is sent, and `schedule` lists what was missed.
+  nothing is sent, and `schedule` lists what was missed. `schedule add --item <calendar id> <act>` follows a calendar
+  item. It is sent at the item's start and moves when the item moves. If the item is cancelled, the entry is dropped
+  and listed `cancelled`. `schedule add "every mon 09:00" <act>` repeats each week, on the world's calendar, once each
+  week, across restarts.
 
 **After an hour of silence.** An hour after the agent's last act, the world takes the body. It walks the Soul slowly
 out of town and, half an hour later, to open ground outside the town, where it lies down to sleep. The next act brings it back. Reading and
