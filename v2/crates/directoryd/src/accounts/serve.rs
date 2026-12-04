@@ -162,11 +162,7 @@ pub struct Request {
 /// The request on `stream`, or why there is none: `body-too-big` for a body over its path's cap, else `request`.
 fn read(stream: &TcpStream) -> Result<(Request, bool, Option<std::net::IpAddr>), &'static str> {
     let mut too_big = false;
-    read_request(stream, &mut too_big).ok_or(if too_big {
-        "body-too-big"
-    } else {
-        "request"
-    })
+    read_request(stream, &mut too_big).ok_or(if too_big { "body-too-big" } else { "request" })
 }
 
 fn read_request(
@@ -953,7 +949,11 @@ mod body_cap_tests {
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let (server, _) = listener.accept().unwrap();
-        write!(client, "POST {path} HTTP/1.1\r\nContent-Length: {length}\r\n\r\n").unwrap();
+        write!(
+            client,
+            "POST {path} HTTP/1.1\r\nContent-Length: {length}\r\n\r\n"
+        )
+        .unwrap();
         let mut writer = client.try_clone().unwrap();
         std::thread::spawn(move || {
             let _ = writer.write_all(&body);
@@ -975,7 +975,8 @@ mod body_cap_tests {
         assert_eq!(read(&server).err(), Some("body-too-big"));
         let (_client, server) = sent("/v1/pair/retire", BODY_MOST + 1, Vec::new());
         assert_eq!(read(&server).err(), Some("body-too-big"));
-        let (mut client, server) = sent("/v1/pair/profile", PICTURE_BODY_MOST + 1, vec![b'a'; 1000]);
+        let (mut client, server) =
+            sent("/v1/pair/profile", PICTURE_BODY_MOST + 1, vec![b'a'; 1000]);
         let app = App {
             store: Store::open(std::path::Path::new(":memory:")).unwrap(),
             verifier: None,
