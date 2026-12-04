@@ -24,6 +24,10 @@ thread_local! {
     pub(super) static COPY_PART: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// How many whole-tree projections the public writer's idle has made (#3603).
     pub(super) static IDLE_PROJECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// How many copies of the whole published state the public writer has made where it reads it (#6012).
+    pub(super) static STATE_COPIES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// How many times the public writer has read a new generation's baseline into a player (#6012).
+    pub(super) static BASELINE_STARTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// The OS makes no thread for the writer's side-by-side writes ([`super::beside`]).
     pub(super) static NO_THREADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -6044,4 +6048,90 @@ fn m23_a_legacy_seed_still_cuts_its_remainder_after_a_restart() {
     let remainder = run("m23-legacy-straight", false);
     assert_eq!(StreamPart::read(&remainder).unwrap().entries, 1);
     assert_eq!(run("m23-legacy-killed", true), remainder);
+}
+
+#[test]
+/// M25 (#6012): a still interval projects the world once and reads the published state in place, never a copy of it;
+/// a rollover reads its new baseline into a player once and copies the published state once, for that baseline.
+fn m25_a_still_interval_and_a_rollover_copy_the_published_state_at_most_once() {
+    let h = header();
+    let d = scratch("m25-copies");
+    let views = d.join("views");
+    let real = 1_000_000_000_000;
+    let mapping = Mapping::new(0, real, 1, 1).unwrap();
+    let mut actual = Replica::start(h.stored()).unwrap();
+    let cp = w3e_checkpoint(&d.join("cp"), &h, &mut actual, 0);
+    let store = directoryd::directory::store::Memory::default();
+    let initial = actual.frozen();
+    let start = |initial: Replica| PublicStart {
+        root: &views,
+        header: &h,
+        key: key(&h),
+        initial,
+        record: 0,
+        checkpoint: Some(cp.clone()),
+        text: None,
+        names: None,
+        clock_seed: Some(mapping),
+        history: None,
+    };
+    let mut out = PublicWriter::open(start(actual.frozen()), &store).unwrap();
+    // What the writer keeps of its baseline is that of the bytes it wrote, at the open and at each rollover.
+    let kept = |out: &PublicWriter<_>| {
+        let file = fs::read(out.generation_dir().join("baseline")).unwrap();
+        assert_eq!(file, out.baseline, "the baseline file is the generation's");
+        assert_eq!(out.baseline_id, baseline_identity(&file));
+    };
+    kept(&out);
+    let thing = Id::new(Scope([0x25; 16]), 1).unwrap();
+    let first = w3e_packet(
+        &h,
+        vec![
+            w3e_effect(
+                0,
+                h.zone,
+                Audience::Everyone,
+                Body::Time(vec![TimeEffect::Mapping(mapping)]),
+            ),
+            w3e_create(&h, 1, thing, h.zone, Audience::Everyone),
+        ],
+    );
+    actual.apply_bytes(&first).unwrap();
+    out.push(0, &first).unwrap();
+    out.flush().unwrap();
+    let counts = || {
+        (
+            tests::IDLE_PROJECTIONS.get(),
+            tests::STATE_COPIES.get(),
+            tests::BASELINE_STARTS.get(),
+        )
+    };
+    // One still interval: the world is projected once and compared with the published state in place.
+    out.still_at = None;
+    let before = counts();
+    assert!(out.quiet_now(real + 2_000_000).unwrap(), "still");
+    let after = counts();
+    assert_eq!(after.0 - before.0, 1, "one projection");
+    assert_eq!(after.1 - before.1, 0, "no copy of the published state");
+    // One rollover, after the next part: its baseline is read into a player once, the state copied once for it.
+    out.generation_parts = 2;
+    let gen0 = out.generation_dir();
+    let p = w3e_packet(&h, vec![i3948_set(2, thing, 1)]);
+    actual.apply_bytes(&p).unwrap();
+    out.push(1, &p).unwrap();
+    let before = counts();
+    out.flush().unwrap();
+    let after = counts();
+    assert_ne!(out.generation_dir(), gen0, "rolled over");
+    assert_eq!(after.2 - before.2, 1, "one start of the new baseline");
+    assert_eq!(after.1 - before.1, 1, "one copy of the published state");
+    kept(&out);
+    let state = out.player.state().clone();
+    drop(out);
+    // A restart reads the baseline from the generation's seed: the same one, and the same state.
+    let again = PublicWriter::open(start(initial), &store).unwrap();
+    kept(&again);
+    assert_eq!(again.player.state(), &state);
+    drop(again);
+    fs::remove_dir_all(&d).unwrap();
 }

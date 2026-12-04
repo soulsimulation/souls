@@ -593,9 +593,42 @@ pub fn context_with(
     duplicates: &[(u64, Id)],
     changed: &[(Id, u64)],
 ) -> R<Vec<u8>> {
-    let plain = plain_context(baseline, before, after, delta, record, duplicates, changed)?;
+    context_of(
+        &sha256(baseline),
+        baseline_format(baseline),
+        before,
+        after,
+        delta,
+        record,
+        duplicates,
+        changed,
+    )
+}
+
+/// [`context_with`] for a writer that keeps only its baseline's SHA-256 and [`baseline_format`], not its bytes
+/// (#6012): the same bytes.
+#[allow(clippy::too_many_arguments)]
+pub fn context_of(
+    baseline_hash: &[u8],
+    format: Option<u64>,
+    before: &[u8],
+    after: &[u8],
+    delta: Value,
+    record: u64,
+    duplicates: &[(u64, Id)],
+    changed: &[(Id, u64)],
+) -> R<Vec<u8>> {
+    let plain = plain_context(
+        baseline_hash,
+        before,
+        after,
+        delta,
+        record,
+        duplicates,
+        changed,
+    )?;
     // Packed only where the baseline names FORMAT; any other baseline keeps the form every reader reads.
-    if baseline_format(baseline) != Some(FORMAT) {
+    if format != Some(FORMAT) {
         return Ok(plain);
     }
     encoded(&Value::Map(BTreeMap::from([
@@ -606,7 +639,7 @@ pub fn context_with(
 
 /// The context's record, as a plain map's bytes.
 fn plain_context(
-    baseline: &[u8],
+    baseline_hash: &[u8],
     before: &[u8],
     after: &[u8],
     delta: Value,
@@ -616,7 +649,7 @@ fn plain_context(
 ) -> R<Vec<u8>> {
     encoded(&Value::Map(BTreeMap::from([
         (1, Value::Uint(CONTEXT)),
-        (2, Value::Bytes(sha256(baseline).to_vec())),
+        (2, Value::Bytes(baseline_hash.to_vec())),
         (3, Value::Bytes(before.to_vec())),
         (4, Value::Bytes(after.to_vec())),
         (5, delta),
