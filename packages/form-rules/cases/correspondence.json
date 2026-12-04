@@ -331,7 +331,8 @@
           }
         },
         "fix": {
-          "form": "write"
+          "form": "write",
+          "takes": ["words"]
         }
       }
     },
