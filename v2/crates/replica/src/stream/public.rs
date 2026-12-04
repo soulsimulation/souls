@@ -162,7 +162,11 @@ fn paired(m: BTreeMap<Id, Value>) -> Value {
 fn merged(old: &Value, delta: &Value) -> R<Value> {
     let rows = arr(old)?;
     let ordered = in_id_order(rows);
-    let mut entries = if ordered { BTreeMap::new() } else { pairs(old)? };
+    let mut entries = if ordered {
+        BTreeMap::new()
+    } else {
+        pairs(old)?
+    };
     let mut set: BTreeMap<Id, Option<&Value>> = BTreeMap::new();
     for row in arr(delta)? {
         let row = arr(row)?;
@@ -1885,10 +1889,7 @@ impl PublicPlayer {
             };
             let id = read_id(&row[0])?;
             let v = uint(&row[1])?;
-            let (was, is) = (
-                has(&id, true)? || gone.contains(&id),
-                has(&id, false)?,
-            );
+            let (was, is) = (has(&id, true)? || gone.contains(&id), has(&id, false)?);
             let reenters = !was && is && flying.contains(&id);
             // Return/Settle need not touch each carried child. A checkpoint-restored flying child has
             // canonical fallback zero; a previously observed child retains its exact known version.
@@ -3265,7 +3266,13 @@ mod deferred_effect_tests {
             at: step as i64 * 500_000,
             from: Owner::Mover,
             to: Owner::Mover,
-            pose: pose(Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap().zone, n, step),
+            pose: pose(
+                Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap())
+                    .unwrap()
+                    .zone,
+                n,
+                step,
+            ),
             linear: Vec3::new(0, 0, 40_000),
             angular: Vec3::new(1000, 0, 0),
         })
@@ -3290,7 +3297,11 @@ mod deferred_effect_tests {
     /// context made from the projections before and after. Steps in `whole` carry the time list too (unchanged by
     /// them), which leaves them to the whole path. From step `roll` on, the parts are a new generation's, its baseline
     /// the state then. The header, the first baseline, the generation's, and the parts.
-    fn recorded(steps: &[Vec<Change>], whole: &[usize], roll: usize) -> (Header, Vec<u8>, Vec<u8>, Vec<Vec<u8>>) {
+    fn recorded(
+        steps: &[Vec<Change>],
+        whole: &[usize],
+        roll: usize,
+    ) -> (Header, Vec<u8>, Vec<u8>, Vec<Vec<u8>>) {
         let header = Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
         let mut state = State::start(header.zone, header.kinds[0].clone());
         let creates = (1..=4).map(|n| made(&header, n)).collect();
@@ -3412,7 +3423,9 @@ mod deferred_effect_tests {
         });
         for (i, part) in parts.iter().enumerate() {
             let state = players[1].1.state().clone();
-            assert!(in_id_order(arr(field(map(&state).unwrap(), 2).unwrap()).unwrap()));
+            assert!(in_id_order(
+                arr(field(map(&state).unwrap(), 2).unwrap()).unwrap()
+            ));
             let plan = in_place(
                 &header,
                 &state,
@@ -3420,7 +3433,11 @@ mod deferred_effect_tests {
                 &std::cell::RefCell::new(None),
             )
             .unwrap();
-            assert_eq!(plan.is_none(), whole.contains(&i), "part {i}: whole or in place");
+            assert_eq!(
+                plan.is_none(),
+                whole.contains(&i),
+                "part {i}: whole or in place"
+            );
             if i == 4 {
                 for (old, p) in players.iter_mut() {
                     legacy::set(*old);
@@ -3452,7 +3469,11 @@ mod deferred_effect_tests {
         let header = Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
         let steps = vec![
             vec![motion(1, 1), motion(2, 1)],
-            vec![motion(1, 2), made(&header, 9), Change::Remove { node: id(3) }],
+            vec![
+                motion(1, 2),
+                made(&header, 9),
+                Change::Remove { node: id(3) },
+            ],
         ];
         let (header, base, _, parts) = recorded(&steps, &[1], usize::MAX);
         let c = context_of(&parts[1]);
@@ -3498,7 +3519,11 @@ mod deferred_effect_tests {
                     ("public-stream-record", detail),
                     "legacy {old}"
                 );
-                assert_eq!(seen(&p), before, "{detail}, legacy {old}: the state as it was");
+                assert_eq!(
+                    seen(&p),
+                    before,
+                    "{detail}, legacy {old}: the state as it was"
+                );
                 p.play(&parts[1]).unwrap();
             }
         }
