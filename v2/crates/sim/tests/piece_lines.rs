@@ -49,7 +49,13 @@ fn eden() -> Option<Town> {
         "/../../../.local/import-eden/eden-2026.facts.json"
     );
     let text = std::fs::read_to_string(path).ok()?;
-    Some(town_of(import_eden::load(&text).expect("Eden loads"), b"piece-lines-eden").0)
+    Some(
+        town_of(
+            import_eden::load(&text).expect("Eden loads"),
+            b"piece-lines-eden",
+        )
+        .0,
+    )
 }
 
 fn cross(o: P, a: P, b: P) -> i128 {
@@ -186,7 +192,9 @@ impl Slow {
         let (mut g, mut done) = (vec![i128::MAX; n], vec![false; n]);
         g[0] = 0;
         loop {
-            let u = (0..n).filter(|&k| !done[k] && g[k] < i128::MAX).min_by_key(|&k| g[k])?;
+            let u = (0..n)
+                .filter(|&k| !done[k] && g[k] < i128::MAX)
+                .min_by_key(|&k| g[k])?;
             if u == 1 {
                 return Some(g[1]);
             }
@@ -241,7 +249,9 @@ fn point_on(pc: &sim::ground::Piece, rng: &mut Rng) -> P {
 
 fn pct(v: &mut [i64], p: usize) -> i64 {
     v.sort_unstable();
-    v.get((v.len().saturating_sub(1)) * p / 100).copied().unwrap_or(0)
+    v.get((v.len().saturating_sub(1)) * p / 100)
+        .copied()
+        .unwrap_or(0)
 }
 
 /// Checks every piece of at least two triangles of `t` against the slow search: bounds 1 to 4 of the design note,
@@ -290,7 +300,10 @@ fn check(name: &str, t: &mut Town, holed: usize, plain: usize) -> u64 {
             // 3. Never worse than main's line; and main's never wins over the corner search.
             // (Within 1 µm a point: string pulling may keep a corner on a straight stretch.)
             let slack = (line.len() + old.len()) as i128;
-            assert!(um_len(&line) <= um_len(&old) + slack, "{at}: longer than main's {old:?}");
+            assert!(
+                um_len(&line) <= um_len(&old) + slack,
+                "{at}: longer than main's {old:?}"
+            );
             if hole && let Some(chain) = &probe.chain {
                 match &probe.corner {
                     Some(c) if um_len(c) <= um_len(chain) => {}
@@ -372,15 +385,32 @@ fn walks_round_a_pond_take_the_short_way() {
     assert_eq!(there, back, "the tie gives one line both ways");
 }
 
-/// The issue's walks in Eden, each way: (75, -1) to (78, 4) and to (78, 3.1). Needs the exported Eden facts.
+/// The issue's walks in Eden, each way: (75, -1) to (78, 4) and to (78, 3.1). They cross the squares' line z = 0, so
+/// each is a route: printed are its length, the spot tables' measure ([`sim::routes::Map::walked`]) and its first
+/// piece's line. Needs the exported Eden facts.
 #[test]
 #[ignore = "needs the exported Eden facts file: node v2/tools/import-eden/export/export.ts"]
 fn eden_walks_printed() {
     let mut t = eden().expect("the exported Eden facts");
+    let at = |p: (f64, f64)| Vec3::new((p.0 * M as f64) as i64, 0, (p.1 * M as f64) as i64);
+    let ground = t.ground;
     for b in [(78.0, 4.0), (78.0, 3.1)] {
         for (from, to) in [((75.0, -1.0), b), (b, (75.0, -1.0))] {
-            let (line, len) = walk(&mut t, from, to);
-            println!("Eden {from:?} to {to:?}: {len} mm, {line:?}");
+            let (sa, sb) = (
+                t.map.spot(ground, at(from)).expect("a spot"),
+                t.map.spot(ground, at(to)).expect("a spot"),
+            );
+            let r = t
+                .map
+                .route(&t.tree, sa, sb, sim::routes::HANDS)
+                .expect("a route");
+            let walked = t.map.walked(&r, sa, sb);
+            println!(
+                "Eden {from:?} to {to:?}: route {} mm, walked {walked} mm, {} pieces, first line {:?}",
+                r.length,
+                r.patches().len(),
+                r.first_line
+            );
         }
     }
 }
@@ -405,7 +435,12 @@ fn lines_on_the_test_world_are_the_shortest() {
 #[test]
 #[ignore = "needs the exported Eden facts file: node v2/tools/import-eden/export/export.ts"]
 fn lines_in_eden_are_the_shortest() {
-    check("Eden", &mut eden().expect("the exported Eden facts"), 200, 10);
+    check(
+        "Eden",
+        &mut eden().expect("the exported Eden facts"),
+        200,
+        10,
+    );
 }
 
 /// Bound 5: two points that walk straight to each other cost one straight walk and no search.
@@ -422,7 +457,10 @@ fn a_straight_walk_costs_one_walk_and_no_search() {
     let p = t
         .map
         .line_probe(a.piece, [a.at[0], a.at[2]], [b.at[0], b.at[2]]);
-    assert!(t.map.piece(a.piece).outline.len() > 1, "a piece with a hole");
+    assert!(
+        t.map.piece(a.piece).outline.len() > 1,
+        "a piece with a hole"
+    );
     assert_eq!(p.line.len(), 2, "straight: {:?}", p.line);
     assert_eq!((p.walks, p.pops), (1, 0), "one walk, no search");
     assert!(p.corner.is_none() && p.chain.is_none());
@@ -473,4 +511,46 @@ fn lines_on_pieces_with_holes_timed() {
         now as f64 / main.max(1) as f64
     );
     assert!(now <= 8 * main, "at most 8 times main's");
+}
+
+/// The design note's stop rule (more than 128 turning corners on a piece of Eden is option d, a new decision): each
+/// piece of Eden with more, its triangles and rings, and the mean time of a line on it against main's, over 200
+/// seeded pairs. Needs the exported Eden facts; run in release.
+#[test]
+#[ignore = "a measurement: needs the exported Eden facts file; run with --release -- --ignored --nocapture"]
+// The wall clock times the test, never the engine (as `tests/sizes.rs`).
+#[allow(clippy::disallowed_methods)]
+fn eden_pieces_over_128_corners_printed() {
+    let mut t = eden().unwrap();
+    let mut big = Vec::new();
+    for q in 0..t.map.counts().0 as u32 {
+        let pc = t.map.piece(q).clone();
+        if pc.outline.len() < 2 {
+            continue;
+        }
+        let mut rng = Rng(u64::from(q) * 7919 + 1);
+        let pairs: Vec<(P, P)> = (0..200)
+            .map(|_| (point_on(&pc, &mut rng), point_on(&pc, &mut rng)))
+            .collect();
+        let mut most = 0;
+        for &(s, e) in &pairs {
+            most = most.max(t.map.line_probe(q, s, e).corners);
+        }
+        if most > 128 {
+            let clock = std::time::Instant::now();
+            for &(s, e) in &pairs {
+                std::hint::black_box(t.map.line_by_chain(q, s, e));
+            }
+            let main = clock.elapsed().as_nanos() / 200;
+            let clock = std::time::Instant::now();
+            for &(s, e) in &pairs {
+                std::hint::black_box(t.map.line(q, s, e));
+            }
+            let now = clock.elapsed().as_nanos() / 200;
+            big.push((q, most, pc.triangles.len(), pc.outline.len(), main, now));
+        }
+    }
+    println!(
+        "pieces over 128 corners (piece, corners, triangles, rings, main ns, now ns): {big:?}"
+    );
 }

@@ -1727,7 +1727,11 @@ impl Map {
         // The same both ways: the walk and the corner search go from the lower end (by its coordinates), the line is
         // turned round after.
         let back = t < s;
-        let (lo, hi) = if back { ((tt, t), (ts, s)) } else { ((ts, s), (tt, t)) };
+        let (lo, hi) = if back {
+            ((tt, t), (ts, s))
+        } else {
+            ((ts, s), (tt, t))
+        };
         scratch.walks += 1;
         if self.sees(self.adj_of(scratch, q), q, Start::In(lo.0), lo.1, hi.1) {
             return LineProbe {
@@ -1778,9 +1782,8 @@ impl Map {
         let n = rec.piece.triangles.len();
         let d = [b[0] - a[0], b[1] - a[1]];
         let side = |c: [i64; 2]| cross(a, b, c).signum();
-        let holds = |c: &[[i64; 2]; 3], p: [i64; 2]| {
-            (0..3).all(|k| cross(c[k], c[(k + 1) % 3], p) >= 0)
-        };
+        let holds =
+            |c: &[[i64; 2]; 3], p: [i64; 2]| (0..3).all(|k| cross(c[k], c[(k + 1) % 3], p) >= 0);
         // Where the walk leaves triangle `c`, past its point `here`: across edge `k` (from the walk's right to its
         // left, as the edges run), else at a corner of `c` on the walk's line, ahead of `here`.
         let leaves = |c: &[[i64; 2]; 3], here: [i64; 2]| -> Option<Result<usize, [i64; 2]>> {
@@ -1993,6 +1996,16 @@ impl Map {
             portals.push((l, r));
         }
         portals.push((t, t));
+        // A start on a shared edge is in the triangle past it too: the channel starts past the last such edge. String
+        // pulling from a point on its first edge, between that edge's ends, took the edge's far end for a corner it
+        // had crossed, and went out to it and back (#5595).
+        let on = |(l, r): ([i64; 2], [i64; 2])| {
+            cross(l, r, s) == 0
+                && (l[0] - s[0]) * (r[0] - s[0]) + (l[1] - s[1]) * (r[1] - s[1]) <= 0
+        };
+        if let Some(k) = (1..portals.len() - 1).rev().find(|&k| on(portals[k])) {
+            portals.drain(1..=k);
+        }
         scratch.pops += pops;
         funnel(&portals)
     }
