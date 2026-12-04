@@ -175,6 +175,33 @@ async fn main() {
             }
         }
     }
+    // Opt-in while the inbox acceptance proof is in progress. Data stays private beside this world's gateway.
+    if let Some(path) = arg("--inbox-dir") {
+        let token_path = PathBuf::from(&tokens_file);
+        let profiles = token_path.with_file_name(format!(
+            "{}.souls",
+            token_path.file_name().unwrap_or_default().to_string_lossy()
+        ));
+        match gatewayd::inbox::Runtime::open(PathBuf::from(path), profiles) {
+            Ok(runtime) => {
+                // The away bell (#5864) rings only endpoints an owner registers. `--bell-loopback` is for local
+                // tests: plain http to this machine's loopback. `--bell-grace-ms` is how long a word waits first.
+                let grace = arg("--bell-grace-ms")
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(30_000);
+                runtime.bell_options(
+                    args.iter().any(|a| a == "--bell-loopback"),
+                    std::time::Duration::from_millis(grace),
+                );
+                let _ = gw.inbox.set(runtime.clone());
+                runtime.restore(&gw);
+            }
+            Err(_) => {
+                eprintln!("gatewayd: inbox-store-unreadable");
+                std::process::exit(2);
+            }
+        }
+    }
     let views = arg("--views").map_or_else(
         || PathBuf::from(&world).with_extension("views"),
         PathBuf::from,

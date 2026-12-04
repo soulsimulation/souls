@@ -1,8 +1,8 @@
 // The full hall (#5709): its template, its cast and its seat's reading of `look`. No world is started.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CAST, DISCONNECTS, hallTemplate } from './strangers-hall.mjs';
-import { stepOf, talkOf } from './strangers-hall-seat.mjs';
+import { CAST, DISCONNECTS, HALL_BODIES, HALL_PATH, castArgs, hallTemplate } from './strangers-hall.mjs';
+import { stepOf, talkOf, wear } from './strangers-hall-seat.mjs';
 import { chosen } from './strangers.mjs';
 
 const talk = 'ab'.repeat(16) + '-40';
@@ -43,4 +43,38 @@ test('#5709: six benches face the speaker\'s place; the cast fills them, refuses
   assert.throws(() => chosen(opt({ case: 'full-hall', seats: '17' })), /16 seats at most/);
   assert.throws(() => chosen(opt({ case: 'conference', disconnect: '200' })), /no --disconnect/);
   assert.throws(() => chosen(opt({ case: 'conference', record: '60' })), /no --record/);
+});
+
+test('the clip: each seat its own body, and a moving camera over the whole run', () => {
+  assert.equal(new Set(HALL_BODIES).size, CAST.length, 'sixteen different bodies');
+  assert.deepEqual(castArgs(6, CAST, HALL_BODIES).slice(-2), ['--body', 'look:woman']);
+  assert.ok(CAST.every((p, k) => p.part !== 'speaker' || HALL_BODIES[k].startsWith('look:')), 'a speaker is a humanoid: the lectern has a stand point for that size only');
+  assert.ok(!castArgs(6).includes('--body'), 'no body without a catalogue');
+  const opt = (o) => (k, d) => (k in o ? o[k] : d);
+  assert.equal(chosen(opt({ case: 'full-hall', camera: 'path', bodies: 'b' })).path, HALL_PATH);
+  assert.throws(() => chosen(opt({ case: 'rack-bay', camera: 'path' })), /--camera: fixed$/);
+  assert.throws(() => chosen(opt({ case: 'rack-bay', bodies: 'b' })), /no --bodies/);
+  const at = HALL_PATH.map((k) => k.at);
+  assert.ok(at.every((t, i) => !i || t - at[i - 1] >= 10), 'no cut: every move takes ten seconds or more');
+  assert.ok(at.at(-1) >= Math.max(...CAST.map((p) => p.leave_s)), 'the camera moves until everyone has left');
+  assert.ok(HALL_PATH.every((k) => k.position[1] >= 2.3), 'above the benches\' heads');
+});
+
+test('a seat walks to its own open ground before it wears its body, and keeps the world\'s answer', async () => {
+  const said = [], rows = [];
+  const answers = { walk: { phase: 'arrived' }, wear: { ok: true, sequence: 7 }, receipt: { receipt: { answers: [{ answer: 'accepted' }, { answer: 'refused', reason: 'body-does-not-fit' }] } } };
+  const r = await wear({ cli: async (...w) => { said.push(w.join(' ')); return answers[w[0]]; }, body: 'duck', away: [7, -2], record: (row, a) => rows.push({ ...row, ok: a?.ok !== false, code: a?.code }), nap: async () => {} });
+  assert.equal(r, 'refused');
+  assert.deepEqual(said, ['walk 7,-2 --wait', 'wear duck', 'receipt 7']);
+  assert.deepEqual(rows.at(-1), { command: 'wear duck: refused', ok: false, code: 'body-does-not-fit' });
+  // a walk still going when its --wait returned (its owner's message came) is waited for; a body still in use is tried again
+  said.length = 0;
+  let n = 0;
+  const later = { walk: { phase: 'running', stillRunning: true, sequence: 3 }, wear: { ok: true, sequence: 8 } };
+  const receipts = { 3: () => ({ receipt: { going: ++n < 3, answers: [] } }), 8: () => ({ receipt: { answers: [n++ < 4 ? { answer: 'refused', reason: 'body-change-in-use' } : { answer: 'receipt' }] } }) };
+  const r2 = await wear({ cli: async (...w) => { said.push(w.join(' ')); return w[0] === 'receipt' ? receipts[w[1]]() : later[w[0]]; }, body: 'duck', away: [7, -2], record: () => {}, nap: async () => {} });
+  assert.equal(r2, 'receipt');
+  assert.deepEqual(said, ['walk 7,-2 --wait', 'receipt 3', 'receipt 3', 'receipt 3', 'wear duck', 'receipt 8', 'wear duck', 'receipt 8']);  said.length = 0;
+  assert.equal(await wear({ cli: async (...w) => { said.push(w.join(' ')); return { ok: true }; }, body: 'look:woman', away: [7, -2], record: () => {}, nap: async () => {} }), 'receipt');
+  assert.deepEqual(said, ['look set woman'], 'a look is put on where the Soul stands');
 });

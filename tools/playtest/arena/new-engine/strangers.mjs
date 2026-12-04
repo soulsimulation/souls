@@ -6,6 +6,7 @@
 //
 //   node tools/playtest/arena/new-engine/strangers.mjs [--case rack-bay] [--seats 4] [--minutes 20] [--late 120] [--seed 1] [--dir <folder>] [--record <seconds>]
 //   node tools/playtest/arena/new-engine/strangers.mjs --case full-hall --minutes 7 [--disconnect <s>] [--record <seconds>] [--dir <folder>]
+//        [--camera fixed|path] [--bodies <dir>] [--size 1280x720] [--fps 30]
 //
 // --record (#5377): the same world under the old page (old-page.mjs) and one uncut clip of the yard from rack-bay's
 // fixed camera, `<dir>/strangers.mp4`, from the seats' start to the run's end or <seconds>. The verdict is still the
@@ -28,7 +29,9 @@
 // The full hall (#5709, strangers-hall.mjs): the conference case's world with six benches, judged the same, and a cast
 // of sixteen seats, each with its own part, message and times (strangers-hall-seat.mjs): two talks one after the
 // other, late arrivals, and everyone leaving on their own. `--disconnect <s>` stops one seated listener's seat then.
-// `--record <s>` films it from the hall's fixed camera, as the rack bay's. `--late` does not apply.
+// `--record <s>` films it from the hall's fixed camera, as the rack bay's, or with `--camera path` the hall's moving one
+// (HALL_PATH). `--bodies <dir>` (a built body catalogue, v2/tools/import-body/presets.ts) puts each seat in its own body
+// (HALL_BODIES). `--size WxH` (default 1280x720) and `--fps` (default 30) are the clip's. `--late` does not apply.
 //
 // Uneven think times: each seat draws each pause from its own range inside 2 to 90 s (THINK), from its own seed. The
 // last seat starts `--late` seconds (default 120) after the others: its process is started then, and it joins then.
@@ -49,7 +52,7 @@ import { mailboxSoul } from './director.mjs';
 import { streamViewer, closeViewers } from '../../observer/new-engine/stream.mjs';
 import { TEMPLATE, MAP, CAMERA, templateFacts } from '../../rack-bay/rack-bay.mjs';
 import { conferenceFacts, conferenceSeat, conferenceWatch, judgeConference } from './strangers-conference.mjs';
-import { CAST, DISCONNECTS, HALL_CAMERA, HALL_NAMES, HALL_SEAT, castArgs, hallFacts, hallSeat, hallTemplateFile } from './strangers-hall.mjs';
+import { CAST, DISCONNECTS, HALL_BODIES, HALL_CAMERA, HALL_NAMES, HALL_PATH, HALL_SEAT, castArgs, hallFacts, hallSeat, hallTemplateFile } from './strangers-hall.mjs';
 
 export const POLICY = join(REPO_ROOT, 'tools/playtest/arena/new-engine/strangers-policy.mjs');
 /** Each seat's think range (s), uneven, all within the plan's 2 to 90 s: quick, steady, slow, anything. */
@@ -74,7 +77,7 @@ export const CASES = {
 // #5709: the full hall, the conference case with six benches and a cast of sixteen (strangers-hall.mjs), judged the same
 CASES['full-hall'] = {
   ...CASES.conference, facts: hallFacts, seat: hallSeat, atLeast: CAST.length, most: CAST.length, names: HALL_NAMES,
-  cast: CAST, castArgs, policy: HALL_SEAT, disconnects: DISCONNECTS, camera: HALL_CAMERA, template: hallTemplateFile,
+  cast: CAST, castArgs, policy: HALL_SEAT, disconnects: DISCONNECTS, camera: HALL_CAMERA, path: HALL_PATH, bodies: HALL_BODIES, template: hallTemplateFile,
 };
 
 /** The case of that name, with its own judge; throws when there is none (never another case's, nor a name every object
@@ -94,6 +97,8 @@ export function chosen(opt, cases = CASES) {
   if (c.atLeast && !(Number(opt('seats', c.most ?? 4)) >= c.atLeast)) throw new Error(`this case takes ${c.atLeast} seats or more`);
   if (c.most && !(Number(opt('seats', c.most)) <= c.most)) throw new Error(`this case takes ${c.most} seats at most`);
   if (!c.disconnects && opt('disconnect', undefined) !== undefined) throw new Error('this case has no --disconnect');
+  if (!c.bodies && opt('bodies', undefined) !== undefined) throw new Error('this case has no --bodies');
+  if (!['fixed', ...(c.path ? ['path'] : [])].includes(opt('camera', 'fixed'))) throw new Error(`--camera: fixed${c.path ? ' or path' : ''}`);
   return c;
 }
 
@@ -193,7 +198,7 @@ async function main(args, use, running) {
   const procs = [], seats = [], abort = new AbortController();
   let stage = 'making the world', watching = null;
   let world = null, viewer = null, stopping = false, cleaned = null, page = null, clip = null, endClip = () => {};
-  const record = Number(opt('record', 0));
+  const record = Number(opt('record', 0)), bodies = opt('bodies', null), size = opt('size', '1280x720'), fps = Number(opt('fps', 30));
   // a quiet case's verdict (`judged`) is kept out of its file until everything has stopped. `spoilt`: something failed
   let judged = null, spoilt = false, settled = false, leaving = null, finishing = null;
   /** The last save, whole or not at all: its file is replaced in one step, and read back. → the verdict it holds */
@@ -287,9 +292,9 @@ async function main(args, use, running) {
   try {
     const facts = c.facts ? await c.facts(dir) : templateFacts({ template: c.template, out: dir });
     if (record) {
-      page = await (await import('./old-page.mjs')).startOldPage({ template: typeof c.template === 'function' ? c.template(dir) : c.template, dir: join(dir, 'world'), facts, history: false, log });
+      page = await (await import('./old-page.mjs')).startOldPage({ template: typeof c.template === 'function' ? c.template(dir) : c.template, dir: join(dir, 'world'), facts, history: false, bodies, log });
       world = page.world;
-    } else world = await startWorld({ facts, dir: join(dir, 'world'), signal: abort.signal });
+    } else world = await startWorld({ facts, dir: join(dir, 'world'), bodies, signal: abort.signal });
     log(c.quiet ? 'world ready' : `world ${world.page}`);
     stage = 'reading the stream';
     viewer = await streamViewer({ world });
@@ -310,7 +315,7 @@ async function main(args, use, running) {
     const startSeat = (k, delay) => {
       const s = seats[k], th = THINK[k % THINK.length];
       // a cast's seat runs its case's program with its part and times; any other, the one policy
-      const args = c.cast ? [c.policy, '--folder', s.folder, '--soul', s.soul, '--seed', String(seed * 100 + k), ...c.castArgs(k)]
+      const args = c.cast ? [c.policy, '--folder', s.folder, '--soul', s.soul, '--seed', String(seed * 100 + k), ...c.castArgs(k, c.cast, bodies ? c.bodies : null)]
         : [POLICY, '--folder', s.folder, '--soul', s.soul, '--think', th.join('-'), '--seed', String(seed * 100 + k), '--minutes', String(minutes)];
       const p = spawn(process.execPath, args,
         { cwd: s.folder, env: seatEnv(s.home), stdio: ['ignore', 'ignore', 'pipe'] });
@@ -320,8 +325,9 @@ async function main(args, use, running) {
     };
     if (record) {
       const { capture } = await import('../../../launch-video/capture.mjs'), { cameraShot } = await import('../../../launch-video/scene.mjs');
+      const [w, h] = size.split('x').map(Number), camera = opt('camera', 'fixed') === 'path' ? { path: c.path } : { fixed: c.camera ?? CAMERA };
       const until = new Promise((r) => { endClip = r; });
-      await new Promise((play) => { clip = capture({ url: page.page, out: join(dir, 'strangers.mp4'), seconds: record, size: '1280x720', hour: '12:00', shot: cameraShot({ fixed: c.camera ?? CAMERA }, record, 16 / 9), fps: 30, mbps: 8, preset: 'veryfast', until, log, onPlay: play }).catch((e) => { log(`clip: ${e.message}`); play(); return { failed: e.message }; }); });
+      await new Promise((play) => { clip = capture({ url: page.page, out: join(dir, 'strangers.mp4'), seconds: record, size, hour: '12:00', shot: cameraShot(camera, record, w / h), fps, mbps: Math.max(8, Math.round((w * h * fps) / 5e6)), preset: 'veryfast', until, log, onPlay: play }).catch((e) => { log(`clip: ${e.message}`); play(); return { failed: e.message }; }); });
     }
     const start = use.now();
     // a cast's seats start at their own times (`before`); any other's all at once, but the last

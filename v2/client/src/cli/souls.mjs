@@ -104,6 +104,10 @@
 //                                             reply shows on the owner's page; --close done|failed closes it (failed:
 //                                             a no). With no --close it is an interim note and the message stays open
 //                                             for a later act --for it or ack --close (#3781, as today)
+//   souls.mjs away on|off|status              one owner-wide background job; setup follows consent in the owner chat
+//   souls.mjs away bell <https url>|off --soul <id>   the gateway notifies your own agent there when a word is kept
+//                                             while this computer is away (#5864); prints its key once
+//   souls.mjs presence hold                  holds explicit owner-chat presence while its input pipe stays open
 //   souls.mjs help schedule-wake              the scheduler line that serves a message while no chat is open (R20)
 //   souls.mjs help <activity>                 its how-to, from its kind's entry: what it is, places, acts (T6 of #5269)
 //   act ... --for <message id>                the act serves that owner's message; its outcome closes it (R13)
@@ -153,7 +157,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_PKG, call, request } from '../daemon/client.mjs';
+import { DEFAULT_PKG, call as daemonCall, request as daemonRequest } from '../daemon/client.mjs';
 import { ADDS, findHome, namedHome, runtimeOf, soulsWithTokens } from '../home/home.mjs';
 import { chooseCommandSoul, chooseSoul, HOME_COMMANDS, homeCommand, listSouls } from '../home/commands.mjs';
 import { consolidateIn, digestOf, rememberIn, searchIn, soulDirOf } from '../memory/memory.mjs';
@@ -166,10 +170,17 @@ import { clientUpdate } from '../upgrade/served.mjs';
 import { clearNext, goOn, goTime, nextStep, putFromAdmitted } from '../carry/carry.mjs';
 import { joinSteps, openSteps } from '../together/join.mjs';
 import { activityHelp } from '../help/activity.mjs';
+import { awayCommand } from '../away/away.mjs';
+import { taggedRequest } from '../away/runner.mjs';
+import { holdPresence } from '../away/presence.mjs';
+// One transport boundary stamps nested wrappers as well as direct CLI commands.
+const call = (home, soul, req, opts) => daemonCall(home, soul, taggedRequest(req), opts);
+const request = (socket, req, ms) => daemonRequest(socket, taggedRequest(req), ms);
 export { pairAddress, worldOf } from '../pair/address.mjs';
 
 export const OPS = [
   'ack',
+  'presence',
   'act',
   'batch',
   'calendar',
@@ -220,6 +231,7 @@ const RENAMED = { stop: 'halt', quit: 'stop', conversations: 'converse', here: '
 const CALENDAR_USAGE = 'calendar | calendar add "<title>" --place <placeId> --in <minutes> --for <minutes> ["description"] | calendar interest|not-coming <id>';
 /** Commands that read the Soul's own memory in the home and never reach the daemon or a world. */
 export const LOCAL = [
+  'away',
   'consolidate',
   'digest',
   'help',
@@ -285,7 +297,26 @@ export function argsOf(words) {
 }
 
 /** The daemon request the arguments make, or a refusal by name. */
-export function requestOf(argv) {
+export function requestOf(argv, env = process.env) {
+  if (argv[0] === 'away' && ['snapshot', 'claim', 'confirm', 'release', 'cancel'].includes(argv[1])) {
+    const args = [...argv.slice(2)], k = args.indexOf('--soul'), soul = k >= 0 ? args[k + 1] : undefined;
+    if (k >= 0) args.splice(k, 2);
+    if (argv[1] === 'cancel') {
+      if (args.length !== 1 || args[0].startsWith('--')) return { refused: 'away-cancel-usage', detail: 'away cancel <intentionId> --soul <id>' };
+      return { soul, req: { op: 'away', do: 'cancel', intentionId: args[0] } };
+    }
+    const evidence = {};
+    for (const key of ['receipt', 'outcome']) {
+      const at = args.indexOf(`--${key}`); if (at < 0) continue;
+      const value = args[at + 1];
+      if (value === undefined || value.startsWith('--') || (key === 'receipt' ? !/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) : !value.trim() || value.length > 512 || /[\r\n]/.test(value))) return { refused: 'away-confirm-evidence', detail: '--receipt takes a sequence number; --outcome takes one short line.' };
+      evidence[key] = key === 'receipt' ? Number(value) : value; args.splice(at, 2);
+    }
+    if (args.some((v) => v.startsWith('--'))) return { refused: 'away-usage', detail: 'away confirm <wakeId> [--receipt <sequence>] [--outcome <line>] --soul <id>' };
+    if (argv[1] !== 'snapshot' && (!env.SOULS_AWAY_TURN_ID || !env.SOULS_AWAY_GENERATION)) return { refused: 'away-ownership', detail: 'Only a claimed away turn can confirm or release its wakes.' };
+    return { soul, req: { op: 'away', do: argv[1], ...(argv[1] === 'snapshot' ? {} : { turnId: env.SOULS_AWAY_TURN_ID, generation: env.SOULS_AWAY_GENERATION, wakeIds: args, ...evidence }) } };
+  }
+  if (argv[0] === 'away') return { local: 'away', args: argv.slice(1) };
   if (HOME_COMMANDS.includes(argv[0])) return { home: argv[0], args: argv.slice(1) };
   const args = [...argv], opts = {};
   // C14: `--now "<line>"` rides on any daemon command, set after it (today's flag).
@@ -325,6 +356,12 @@ export function requestOf(argv) {
   if (LOCAL.includes(op)) return { local: op, soul: opts.soul, since: opts.since ?? null, refs: rest.includes('--refs'), force: rest.includes('--force') };
   if (!OPS.includes(op)) return { refused: 'unknown-command', detail: `one of ${OPS.join(', ')}` };
   const req = { op: RENAMED[op] ?? op };
+  if (op === 'quit') req.quit = true; // the owner's quit: the daemon leaves a marker so Away does not restart it
+  if (op === 'presence') {
+    const [action = 'hold', sessionId] = rest;
+    if (!['hold', 'claim', 'renew', 'release'].includes(action)) return { refused: 'presence-usage', detail: 'presence hold | presence claim|renew|release <sessionId>' };
+    Object.assign(req, { do: action, ...(sessionId ? { sessionId } : {}) });
+  }
   if (op === 'conversations') req.do = 'list';
   if ((op === 'stop' || op === 'receipt') && rest[0] !== undefined) {
     if (!/^\d+$/.test(rest[0])) return { refused: `${op}-sequence`, detail: `${op} [<sequence>]: the number act printed as sequence` };
@@ -903,6 +940,10 @@ if (isMain(import.meta.url)) {
   try {
     const home = findHome({ cwd: process.cwd(), env: process.env, homedir: homedir(), adds: ADDS.has(process.argv[2]), named: homeNamed });
     newsHome = home;
+    if (asked.local === 'away') {
+      const answer = await awayCommand(asked.args, { home, env: process.env, script: fileURLToPath(import.meta.url) });
+      out(answer); process.exit(answer.ok === false ? 1 : 0);
+    }
     if (!['news', 'pair', 'start'].includes(process.argv[2])) fetchNewsLater(home);
     // A session's first commands say when the home's site serves a newer client: asked beside the daemon, kept 10 min.
     const updating = ['status', 'look'].includes(req?.op) ? clientUpdate({ home }).catch(() => null) : null;
@@ -971,6 +1012,12 @@ if (isMain(import.meta.url)) {
       const ms = (req.op === 'wait' ? (req.seconds ?? 30) * 1000 : 0) + DAEMON_PATIENCE_MS;
       const ask = (r, within) => (resident ? request(runtimeOf(home, soul).socket, r, within)
         : call(home, soul, r, { pkg: process.env.SOULS_REPLICA_PKG ?? DEFAULT_PKG, ms: within }));
+      if (req.op === 'presence' && req.do === 'hold') {
+        const controller = new AbortController();
+        const stop = () => controller.abort(); process.once('SIGTERM', stop); process.once('SIGINT', stop);
+        const result = await holdPresence({ ask: (r) => ask(r, DAEMON_PATIENCE_MS), output: out, signal: controller.signal });
+        process.removeListener('SIGTERM', stop); process.removeListener('SIGINT', stop); out(result); process.exit(result.ok === false ? 1 : 0);
+      }
       if (req.op === 'listen') { await listen(ask, out, { follow: req.follow === true }); process.exit(0); }
       // #5375: `join` and `carry open` are several steps, each waited for to its end, in one call.
       // #5670: a step of these waits to its end whatever arrives (a crew is never left half-formed); the message waits
