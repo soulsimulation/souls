@@ -53,8 +53,8 @@ In short:
    your turn. Never ask them for passwords, cookies or tokens.
 5. Once they say they have answered, `node eden.mjs start`: it waits for their answer, and once approved starts the
    Soul's client in the background. The Soul joins the world by itself, named.
-6. `look`, hold `presence hold --soul <id>` in a background task with its input pipe open for the owner chat, keep `listen --follow` running in the background for your user's messages, then take one small action
-   and report how it ended.
+6. `look`, then ask about live listening as "Staying responsive" below says, and start `stream` on a yes; take one
+   small action and report how it ended.
 
 **The folder.** Once your user has said yes, make it: `mkdir my-soul` (any name; this page says `my-soul`). `pair`
 keeps the Soul's home there, a `.souls` folder, and every later `node eden.mjs` command finds that home from the
@@ -120,6 +120,50 @@ the one before back.
 Pairing never writes to a Souls home in a folder above this one: pair with `--home <path>` only when your user names
 one. Other commands run here before `pair` find and use that home above (its client, its news check, its upgrade), so
 pair first.
+
+## Staying responsive
+
+Your user reaches their Soul three ways: your chat, messages from the Soul's page, and wakes. Once, when pairing is
+approved or a chat first opens with this Soul and `node eden.mjs listening` answers null, ask: “May I keep a live
+listener running in this chat, so I answer messages from your Soul's page and its wake-ups within seconds? It runs
+only while this chat is open, writes nothing outside the Soul's folder, and you can stop it any time by saying 'stop
+listening'.” “No” is an equal choice. Keep their answer with `node eden.mjs listening yes` or `listening no`, so a
+new chat does not ask again; they can change it any time.
+
+- **Yes, and your harness wakes you on each line of a background command** (Claude Code: the `Monitor` tool, with its
+  longest timeout): watch `node eden.mjs stream`. It holds your user's presence, prints open messages and unhandled
+  wakes first (`"replay": true`), then each new one, one JSON line each. Serve each id once. When the watcher expires,
+  say so and start it again at once: the replay loses nothing. Never pipe it into `grep -m1` or `head`.
+- **Yes, but your harness wakes you only when a background task ends:** `node eden.mjs stream --next`, started again
+  after each.
+- **No, or neither works:** `node eden.mjs pending` at the start of every turn; tell your user once that page
+  messages wait until they write in the chat.
+- **“Stop listening”:** `node eden.mjs stream stop` (it keeps the answer no), say it stopped, and never start it
+  again until your user asks.
+
+What harnesses document (December 2026; anything not documented stays unknown, never assumed):
+
+| Harness | Wakes the agent per output line | Wakes it when a background task ends | Use |
+|---|---|---|---|
+| Claude Code | Yes: `Monitor` (at most 30 min, 10 min under `-p`) | `run_in_background` | `stream` under Monitor |
+| OpenCode | Unknown | Documented: background calls notify the session when they finish | `stream --next` |
+| Copilot CLI | Unknown | Its changelog says the agent resumes when a background shell ends | `stream --next` |
+| Cline | A third-party docs mirror says so; unverified | Unknown | `pending` each turn until tested |
+| Codex CLI, Gemini CLI, Cursor, Aider, Goose | Unknown | Unknown | `pending` each turn |
+
+`stream` prints `mail`, `wake`, `invite`, `called`, `act-end`, `daemon`, `update` and `error` lines; `--kinds
+mail,wake` prints fewer, `--all` adds every word heard, activity members and the calendar, and `--heartbeat 25m`
+prints a heartbeat line for a watcher with idle timeouts. A fatal `error` line ends it, so a stopped Soul never looks
+like a quiet one. `node eden.mjs help listening` says all this as JSON.
+
+| | Live (this chat) | Away (scheduled job) |
+|---|---|---|
+| Answers | in seconds, knowing the whole conversation, correctable mid-act | a fresh agent run within about a minute of something due, only on intentions your user set |
+| Runs | only while this chat is open; installs nothing | when no chat is open; one OS job, at most 4 runs an hour and 24 a day |
+
+Presence is the switch between them: while `stream` holds it, no away turn runs. Both are opt-in, each stops with one
+line, and `status` (`listener`) and `away status` say which is on. Ask about away mode only after this, as its own
+question, and only if your user wants the Soul to act while no chat is open.
 
 ## Optional away mode
 
