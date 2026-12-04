@@ -6,6 +6,8 @@ import {v1BuildPlan} from './v1-build-plan.mjs';
 // Move only the first frame's pile south: its two posts must clear the second frame's lying approach.
 const MOVED = {frame_1: [0, -5.985], frame_2: [2, -5.389], beam_1_low_l: [-3.5, -1.448], beam_1_high_l: [-3.6, -1.448],
   sheet_1_1: [4.3, -3.66], sheet_1_2: [-4.9, .359], sheet_2_1: [-2.3, 4.136], sheet_2_2: [2.3, 4.155]};
+// Single-bay authored preparation candidate. Native execution must prove its paths.
+const SINGLE_BAY_MOVED = {...MOVED, beam_1_low_l: [3.1, -1.448], beam_1_high_l: [4.2, -1.448]};
 
 // Authored corridor piles, metres from ROW. Four separate frame piles sit west of
 // every target lay corridor; beams and joists keep separate outside rows.
@@ -37,9 +39,10 @@ export function setupParts(preset, ground) {
   const slots = plan.slots;
   const ops = [...partsBatch(ground).slice(1), ...['frame_1', 'frame_2', 'frame_3'].flatMap((name, i) => frameBatch(ground, name, i === 2 ? 1 : -1)), ...sheetsBatch(ground)];
   const shift = ['two_bays', 'partial_deck'].includes(preset) ? 0 : 1.448;
+  const moved = preset === 'single_bay' ? SINGLE_BAY_MOVED : MOVED;
   const parts = ops.map(op => {
     const place = op.title.replaceAll(' ', '_');
-    if (MOVED[place]) op.at = [ROW[0] + MOVED[place][0], 0, ROW[1] + MOVED[place][1]];
+    if (moved[place]) op.at = [ROW[0] + moved[place][0], 0, ROW[1] + moved[place][1]];
     op.at[2] += shift;
     return {place, op};
   }).filter(p => slots[p.place]);
