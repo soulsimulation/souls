@@ -5,6 +5,7 @@ import { request } from '../daemon/client.mjs';
 import { projectInbox } from './inbox-review.mjs';
 import { bellView } from '../away/bell.mjs';
 import { tokenSummary } from '../away/log.mjs';
+import { settingsView } from '../away/settings.mjs';
 import { Refused, runtimeOf } from './home.mjs';
 const EVENTS = new Set(['queued', 'started', 'completed', 'failed', 'cancelled', 'resting']);
 const text = (v) => typeof v === 'string' ? v.slice(0, 2000) : null;
@@ -50,7 +51,7 @@ export async function readAwayReview(home, souls) {
   }));
   // #5887: the same tokens per turn and per away hour that `away status` gives.
   const tokens = tokenSummary(rows, { now: Date.now(), enabledAt: mode === 'on' ? state?.enabledAt ?? null : null });
-  return { version: 1, mode, job, launchError, restingReason: text(state?.restingReason), failedStarts: state?.failedStarts ?? null, tokens, events: rows, dropped, invalid, unreadable, souls: snapshots };
+  return { version: 1, mode, job, launchError, restingReason: text(state?.restingReason), failedStarts: state?.failedStarts ?? null, settings: settingsView(state ?? {}), tokens, events: rows, dropped, invalid, unreadable, souls: snapshots };
 }
 export async function cancelIntention(home, soul, intentionId, souls) {
   if (!/^s_[\w-]+$/.test(soul ?? '') || !souls.some((s) => s.id === soul)) throw new Refused('no-such-soul', 'choose a resident Soul');

@@ -17,3 +17,5 @@ Editable templates, not instructions to invent goals:
 - **Return:** “Yield unattended work; hold owner presence. Show what was reviewed, what actually finished, what remains queued, any missed time or lost inbox coverage, and the budget left.”
 
 `away status` shows tokens per away turn and per away hour, as the harness reported them.
+
+The owner may tune Away; ask before changing a setting, and `away status` shows each one. `away budget <per hour> <per day>` (default 4 and 24; `away budget default`), `away quiet <HH:MM-HH:MM>` in this computer's local time (`away quiet off`; owner messages are still served in quiet hours), `away limit <minutes>` for one turn (default 20), `away model <name> [--harness claude|codex]` (`default` for the harness's own), `away skip --soul <id>` to leave a Soul out of away turns (`away skip off --soul <id>`).
