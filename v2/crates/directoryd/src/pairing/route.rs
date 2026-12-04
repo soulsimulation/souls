@@ -70,7 +70,7 @@ fn listed(m: &Mine) -> Value {
 }
 
 /// The signed-in account of a request, as W1 signs one in.
-pub(super) fn signed_in(
+pub(crate) fn signed_in(
     app: &App,
     bearer: Option<&str>,
     body: &Value,

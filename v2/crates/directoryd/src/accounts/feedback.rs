@@ -4,16 +4,20 @@
 //! file beside the mailbox and the prayers, never in a world's log; removing a person (W7) must reach `feedback_v1` and
 //! `reports_v1` as it reaches `prayers_v1` and `mailbox_v1`, so both keep the account.
 //!
-//! - **Feedback** (`/v1/feedback`): at most [`TEXT_MOST`] characters of one of [`KINDS`], an optional `about` (a
+//! - **Feedback** (`/v1/agent/feedback`): at most [`TEXT_MOST`] characters of one of [`KINDS`], an optional `about` (a
 //!   command), the client's `{version, build, harness, os}`, and up to [`RECENT_MOST`] recent `{op, code}`, the verbs and
 //!   answer codes of its last commands, no words. [`FEEDBACK_DAY_MOST`] a Soul a day; more are refused `feedback-rate`.
-//! - **Reports** (`/v1/reports`): a title, an excerpt of at most [`EXCERPT_MOST`] bytes, an analysis of at most
+//! - **Reports** (`/v1/agent/reports`): a title, an excerpt of at most [`EXCERPT_MOST`] bytes, an analysis of at most
 //!   [`ANALYSIS_MOST`], the client, the world and the owner's consent `{hash, at}`; one without a consent hash is
 //!   refused `consent-required`. [`REPORT_DAY_MOST`] an account a day; more are refused `report-rate`. The Soul is the
 //!   token's, whatever the body says.
-//! - **The owner's own**: `list` and `delete` cover every row of the token's account, and a delete is immediate.
-//! - **Kept** [`FEEDBACK_KEPT_S`] and [`REPORT_KEPT_S`]: a sweep, run at most once a day on the next request, deletes
-//!   older rows (D4).
+//! - **Daily limits** count a send log of `(account, soul, kind, at)`, no words, pruned after a day; the owner's delete
+//!   never touches it, so a delete does not reopen the day's slot.
+//! - **The owner's own**: `list` and `delete` cover every row of the account, named by a Soul's token or by the
+//!   account's own sign-in (so after its Souls retire), and a delete is immediate. A send whose body carries its own
+//!   token is refused `token-in-body`.
+//! - **Kept** [`FEEDBACK_KEPT_S`] and [`REPORT_KEPT_S`]: a sweep deletes older rows (D4), at most once a day, run when
+//!   the store opens, on serve's hourly tick and before each request here, so rows expire with no traffic.
 //! - **The developers' queue** (`/v1/dev/queue/list`, `take`, `close`) answers only direct, loopback requests, as the
 //!   operator's routes do (D5); through the proxy it is refused `operator.direct-only`. Its rows never name an account,
 //!   and nothing is posted anywhere.
@@ -62,7 +66,10 @@ pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS feedback_v1(id TEXT 
     consent_hash TEXT NOT NULL, consent_at INTEGER NOT NULL, turn TEXT, at INTEGER NOT NULL, taken_at INTEGER,
     closed_at INTEGER, outcome TEXT);
     CREATE INDEX IF NOT EXISTS reports_v1_account ON reports_v1(account, at);
-    CREATE TABLE IF NOT EXISTS dev_swept_v1(one INTEGER PRIMARY KEY CHECK (one = 1), at INTEGER NOT NULL);";
+    CREATE TABLE IF NOT EXISTS dev_swept_v1(one INTEGER PRIMARY KEY CHECK (one = 1), at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS dev_sent_v1(account TEXT NOT NULL, soul TEXT NOT NULL, kind TEXT NOT NULL,
+    at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS dev_sent_v1_at ON dev_sent_v1(kind, at);";
 
 /// A note as it is kept.
 #[derive(Clone, Debug, PartialEq)]
@@ -209,8 +216,51 @@ fn kept_until(table: &str, at: u64) -> u64 {
     }
 }
 
+/// The send log's count of `kind` sends in the day before `now`: by `soul` for feedback, by `account` for reports. The
+/// log holds no words and the owner's delete never touches it, so deleting a note does not reopen the day's slot.
+/// Entries a day old are pruned first.
+fn sent_today(
+    db: &rusqlite::Connection,
+    kind: &str,
+    account: &str,
+    soul: &str,
+    now: u64,
+) -> Result<i64, &'static str> {
+    let since = now.saturating_sub(DAY_S) as i64;
+    db.execute("DELETE FROM dev_sent_v1 WHERE at <= ?1", params![since])
+        .map_err(store_err)?;
+    db.query_row(
+        "SELECT COUNT(*) FROM dev_sent_v1 WHERE kind = ?1 AND at > ?2
+         AND CASE WHEN ?1 = 'feedback' THEN soul = ?4 ELSE account = ?3 END",
+        params![kind, since, account, soul],
+        |r| r.get(0),
+    )
+    .map_err(store_err)
+}
+
+fn log_sent(
+    db: &rusqlite::Connection,
+    kind: &str,
+    account: &str,
+    soul: &str,
+    now: u64,
+) -> Result<(), &'static str> {
+    db.execute(
+        "INSERT INTO dev_sent_v1(account, soul, kind, at) VALUES (?1, ?2, ?3, ?4)",
+        params![account, soul, kind, now as i64],
+    )
+    .map(|_| ())
+    .map_err(store_err)
+}
+
 impl Store {
-    /// Deletes rows past their keeping, at most once a day.
+    /// Deletes notes and reports past their keeping, and send-log entries a day old, at most once a day. It runs when
+    /// the store opens, on serve's hourly tick and before each request here, so rows expire with no traffic (D4).
+    pub fn sweep_expired(&self, now: u64) -> Result<(), &'static str> {
+        Self::sweep(&self.db.lock().expect("the store"), now)
+    }
+
+    /// A last sweep later than `now` (a clock set back) does not hold the next one off.
     fn sweep(db: &rusqlite::Connection, now: u64) -> Result<(), &'static str> {
         let last: Option<i64> = db
             .query_row("SELECT at FROM dev_swept_v1 WHERE one = 1", [], |r| {
@@ -218,9 +268,14 @@ impl Store {
             })
             .optional()
             .map_err(store_err)?;
-        if last.is_some_and(|at| now.saturating_sub(at as u64) < DAY_S) {
+        if last.is_some_and(|at| (at as u64) <= now && now - (at as u64) < DAY_S) {
             return Ok(());
         }
+        db.execute(
+            "DELETE FROM dev_sent_v1 WHERE at <= ?1",
+            params![now.saturating_sub(DAY_S) as i64],
+        )
+        .map_err(store_err)?;
         db.execute(
             "DELETE FROM feedback_v1 WHERE at < ?1",
             params![now.saturating_sub(FEEDBACK_KEPT_S) as i64],
@@ -249,14 +304,7 @@ impl Store {
     ) -> Result<String, &'static str> {
         let db = self.db.lock().expect("the store");
         Self::sweep(&db, now)?;
-        let today: i64 = db
-            .query_row(
-                "SELECT COUNT(*) FROM feedback_v1 WHERE soul = ?1 AND at > ?2",
-                params![soul, now.saturating_sub(DAY_S) as i64],
-                |r| r.get(0),
-            )
-            .map_err(store_err)?;
-        if today >= FEEDBACK_DAY_MOST {
+        if sent_today(&db, "feedback", account, soul, now)? >= FEEDBACK_DAY_MOST {
             return Err("feedback-rate");
         }
         let id = format!("fb_{}", to_hex(&random::<8>()));
@@ -276,6 +324,7 @@ impl Store {
             ],
         )
         .map_err(store_err)?;
+        log_sent(&db, "feedback", account, soul, now)?;
         Ok(id)
     }
 
@@ -289,14 +338,7 @@ impl Store {
     ) -> Result<(String, u64), &'static str> {
         let db = self.db.lock().expect("the store");
         Self::sweep(&db, now)?;
-        let today: i64 = db
-            .query_row(
-                "SELECT COUNT(*) FROM reports_v1 WHERE account = ?1 AND at > ?2",
-                params![account, now.saturating_sub(DAY_S) as i64],
-                |r| r.get(0),
-            )
-            .map_err(store_err)?;
-        if today >= REPORT_DAY_MOST {
+        if sent_today(&db, "report", account, soul, now)? >= REPORT_DAY_MOST {
             return Err("report-rate");
         }
         let id = format!("rp_{}", to_hex(&random::<8>()));
@@ -319,6 +361,7 @@ impl Store {
             ],
         )
         .map_err(store_err)?;
+        log_sent(&db, "report", account, soul, now)?;
         Ok((id, kept_until("reports_v1", now)))
     }
 
@@ -515,19 +558,27 @@ fn status_of(e: &str) -> u16 {
 }
 
 /// Answers a feedback, report or developers' queue request, or `None` if the path is none of theirs. `direct` is the
-/// listener's own transport evidence (loopback, no proxy header), never a claim in the request.
-pub fn route(app: &App, method: &str, path: &str, body: &[u8], direct: bool) -> Option<Answer> {
+/// listener's own transport evidence (loopback, no proxy header), never a claim in the request; `bearer` is the
+/// request's sign-in, which the owner's list and delete accept in place of a token.
+pub fn route(
+    app: &App,
+    method: &str,
+    path: &str,
+    bearer: Option<&str>,
+    body: &[u8],
+    direct: bool,
+) -> Option<Answer> {
     let dev = matches!(
         path,
         "/v1/dev/queue/list" | "/v1/dev/queue/take" | "/v1/dev/queue/close"
     );
     let feedback = matches!(
         path,
-        "/v1/feedback" | "/v1/feedback/list" | "/v1/feedback/delete"
+        "/v1/agent/feedback" | "/v1/agent/feedback/list" | "/v1/agent/feedback/delete"
     );
     let reports = matches!(
         path,
-        "/v1/reports" | "/v1/reports/list" | "/v1/reports/delete"
+        "/v1/agent/reports" | "/v1/agent/reports/list" | "/v1/agent/reports/delete"
     );
     if !dev && !feedback && !reports {
         return None;
@@ -569,30 +620,46 @@ pub fn route(app: &App, method: &str, path: &str, body: &[u8], direct: bool) -> 
             Err(e) => refuse(status_of(e), e),
         });
     }
-    let Some(token) = b.get("token").and_then(Value::as_str) else {
-        return Some(refuse(400, "request"));
+    let send = matches!(path, "/v1/agent/feedback" | "/v1/agent/reports");
+    // A send rides the Soul's token. The owner's list and delete take the token or the account's own sign-in (a W1
+    // bearer, or `test_person` on a test world), so what was sent stays theirs to see and delete after the Soul retires.
+    let token = b.get("token").and_then(Value::as_str);
+    let owner = match (token, &app.pairing) {
+        (Some(_), None) => Err("pairing-off"),
+        (Some(t), Some(p)) => p.token_owner(t),
+        (None, _) if send => Err("request"),
+        (None, _) => crate::pairing::route::signed_in(app, bearer, &b).map(|a| (a, String::new())),
     };
-    let Some(p) = &app.pairing else {
-        return Some(refuse(404, "pairing-off"));
-    };
-    let (account, soul) = match p.token_owner(token) {
+    let (account, soul) = match owner {
         Ok(o) => o,
         Err(e @ "store") => return Some(refuse(500, e)),
+        Err(e @ "request") => return Some(refuse(400, e)),
+        Err(e @ "pairing-off") => return Some(refuse(404, e)),
         Err(e) => return Some(refuse(401, e)),
     };
+    // A note or report that carries the sender's own token is refused, never kept (the client tidies it out first).
+    if let Some(t) = token.filter(|t| send && t.len() >= 8) {
+        let mut rest = b.clone();
+        if let Some(o) = rest.as_object_mut() {
+            o.remove("token");
+        }
+        if rest.to_string().contains(t) {
+            return Some(refuse(400, "token-in-body"));
+        }
+    }
     let note = format!("account#{}", super::correlate(&account));
     let done = match path {
-        "/v1/feedback" => note_of(&b)
+        "/v1/agent/feedback" => note_of(&b)
             .and_then(|n| app.store.add_feedback(&account, &soul, &n, now))
             .map(|id| json!({"ok": true, "id": id})),
-        "/v1/reports" => report_of(&b)
+        "/v1/agent/reports" => report_of(&b)
             .and_then(|r| app.store.add_report(&account, &soul, &r, now))
             .map(|(id, until)| json!({"ok": true, "id": id, "keptUntil": until})),
-        "/v1/feedback/list" => app
+        "/v1/agent/feedback/list" => app
             .store
             .feedback_list(&account, id, now)
             .map(|rows| json!({"feedback": rows})),
-        "/v1/reports/list" => app
+        "/v1/agent/reports/list" => app
             .store
             .report_list(&account, id, now)
             .map(|rows| json!({"reports": rows})),
@@ -815,6 +882,94 @@ mod tests {
             s.feedback_list("acct_a", None, swept_at + DAY_S)
                 .unwrap()
                 .is_empty()
+        );
+    }
+
+    fn rows(s: &Store, table: &str) -> i64 {
+        s.db.lock()
+            .unwrap()
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn a4_rows_expire_with_no_feedback_traffic() {
+        // Opening the store sweeps: rows sent long ago are gone after a restart, with no request here.
+        let dir = std::env::temp_dir().join(format!("souls-feedback-{}", to_hex(&random::<8>())));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("accounts.sqlite");
+        let (t, then) = (now(), now() - FEEDBACK_KEPT_S - 2 * DAY_S);
+        {
+            let s = Store::open(&file).unwrap();
+            s.add_feedback("acct_a", "soul-1", &note("old"), t).unwrap();
+            s.add_report("acct_a", "soul-1", &report(), t).unwrap();
+            s.add_feedback("acct_a", "soul-1", &note("new"), t).unwrap();
+            // Time passes with no request here: the old rows age past their keeping, the last sweep two days back.
+            let db = s.db.lock().unwrap();
+            db.execute(
+                "UPDATE feedback_v1 SET at = ?1 WHERE text = 'old'",
+                params![then as i64],
+            )
+            .unwrap();
+            db.execute("UPDATE reports_v1 SET at = ?1", params![then as i64])
+                .unwrap();
+            db.execute("UPDATE dev_sent_v1 SET at = ?1", params![then as i64])
+                .unwrap();
+            db.execute(
+                "UPDATE dev_swept_v1 SET at = ?1",
+                params![(t - 2 * DAY_S) as i64],
+            )
+            .unwrap();
+        }
+        let s = Store::open(&file).unwrap();
+        assert_eq!(rows(&s, "feedback_v1"), 1, "the old note is gone");
+        assert_eq!(rows(&s, "reports_v1"), 0, "the old report is gone");
+        assert_eq!(
+            rows(&s, "dev_sent_v1"),
+            0,
+            "the send log keeps only the last day"
+        );
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
+        // The hourly tick's sweep, alone: a report past its 90 days goes.
+        let s = store();
+        s.add_report("acct_a", "soul-1", &report(), T0).unwrap();
+        s.sweep_expired(T0 + REPORT_KEPT_S + DAY_S).unwrap();
+        assert_eq!(rows(&s, "reports_v1"), 0);
+    }
+
+    #[test]
+    fn a2_a3_a_delete_does_not_reopen_the_days_slot() {
+        let s = store();
+        let mut ids = Vec::new();
+        for i in 0..FEEDBACK_DAY_MOST {
+            ids.push(
+                s.add_feedback("acct_a", "soul-1", &note("n"), T0 + i as u64)
+                    .unwrap(),
+            );
+        }
+        for id in &ids {
+            s.dev_delete("acct_a", id).unwrap();
+        }
+        assert_eq!(rows(&s, "feedback_v1"), 0);
+        assert_eq!(
+            s.add_feedback("acct_a", "soul-1", &note("n"), T0 + 60),
+            Err("feedback-rate")
+        );
+        for i in 0..REPORT_DAY_MOST {
+            let (id, _) = s
+                .add_report("acct_a", "soul-1", &report(), T0 + i as u64)
+                .unwrap();
+            s.dev_delete("acct_a", &id).unwrap();
+        }
+        assert_eq!(
+            s.add_report("acct_a", "soul-2", &report(), T0 + 60),
+            Err("report-rate")
+        );
+        assert!(
+            s.add_feedback("acct_a", "soul-1", &note("n"), T0 + DAY_S + 10)
+                .is_ok(),
+            "a day later"
         );
     }
 

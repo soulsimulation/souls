@@ -86,7 +86,12 @@ impl Store {
         .map_err(owned)?;
         db.execute_batch(super::now::SCHEMA).map_err(owned)?;
         db.execute_batch(super::feedback::SCHEMA).map_err(owned)?;
-        Ok(Store { db: Mutex::new(db) })
+        let store = Store { db: Mutex::new(db) };
+        // Notes and reports past their keeping go at the start too, with no feedback request (#5949, D4).
+        if let Err(e) = store.sweep_expired(super::serve::now()) {
+            eprintln!("directoryd: degraded: feedback sweep: {e}; retried hourly");
+        }
+        Ok(store)
     }
 
     /// The account for (issuer, subject), made with its principal on the first sign-in.

@@ -91,9 +91,25 @@ pub fn run(listener: TcpListener, app: Arc<App>) {
         eprintln!("directoryd: refusing to serve: world-authority-unavailable");
         return;
     }
+    let weak = Arc::downgrade(&app);
+    std::thread::spawn(move || sweeper(weak));
     for stream in listener.incoming().flatten() {
         let app = app.clone();
         std::thread::spawn(move || handle(stream, &app));
+    }
+}
+
+/// How often the feedback sweep is tried; it runs at most once a day (`Store::sweep_expired`, #5949).
+const SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Notes and reports expire with no feedback traffic: the sweep is tried each hour until the app is gone.
+fn sweeper(app: std::sync::Weak<App>) {
+    loop {
+        std::thread::sleep(SWEEP_EVERY);
+        let Some(app) = app.upgrade() else { return };
+        if let Err(e) = app.store.sweep_expired(now()) {
+            eprintln!("directoryd: degraded: feedback sweep: {e}; retried hourly");
+        }
     }
 }
 
@@ -187,9 +203,9 @@ fn read_request(
         PICTURE_BODY_MOST
     } else if path == "/v1/mailbox/pray" || path == "/v1/mailbox/answer" {
         PRAYER_BODY_MOST
-    } else if path == "/v1/reports" {
+    } else if path == "/v1/agent/reports" {
         super::feedback::REPORT_BODY_MOST
-    } else if path == "/v1/feedback" {
+    } else if path == "/v1/agent/feedback" {
         super::feedback::FEEDBACK_BODY_MOST
     } else {
         BODY_MOST
@@ -338,32 +354,36 @@ fn handle(mut stream: TcpStream, app: &App) {
             return;
         }
     }
-    let (status, kind, body, note) =
-        super::feedback::route(app, &req.method, &req.path, &req.body, direct)
-            .or_else(|| {
-                crate::pairing::operator::route(app, &req.method, &req.path, &req.body, direct)
-            })
-            .or_else(|| {
-                crate::pairing::route::route(
-                    app,
-                    &req.method,
-                    &req.path,
-                    req.bearer.as_deref(),
-                    &req.body,
-                    stream
-                        .peer_addr()
-                        .ok()
-                        .map(|peer| rate_identity(peer.ip(), forwarded)),
-                )
-            })
-            .unwrap_or_else(|| {
-                let (status, body, note) = route(&req, app);
-                // A text answer (the mailbox's open lines) is written as it is.
-                match body {
-                    Value::String(s) => (status, "text/plain; charset=utf-8", s, note),
-                    v => (status, "application/json", text(&v), note),
-                }
-            });
+    let (status, kind, body, note) = super::feedback::route(
+        app,
+        &req.method,
+        &req.path,
+        req.bearer.as_deref(),
+        &req.body,
+        direct,
+    )
+    .or_else(|| crate::pairing::operator::route(app, &req.method, &req.path, &req.body, direct))
+    .or_else(|| {
+        crate::pairing::route::route(
+            app,
+            &req.method,
+            &req.path,
+            req.bearer.as_deref(),
+            &req.body,
+            stream
+                .peer_addr()
+                .ok()
+                .map(|peer| rate_identity(peer.ip(), forwarded)),
+        )
+    })
+    .unwrap_or_else(|| {
+        let (status, body, note) = route(&req, app);
+        // A text answer (the mailbox's open lines) is written as it is.
+        match body {
+            Value::String(s) => (status, "text/plain; charset=utf-8", s, note),
+            v => (status, "application/json", text(&v), note),
+        }
+    });
     // The public world list may be cached a short while (W3, #2799); a signed-in one and everything else is no-store.
     let list =
         req.method == "GET" && req.path == "/v1/worlds" && status == 200 && req.bearer.is_none();
@@ -893,8 +913,20 @@ mod operator_transport_tests {
                 403,
                 "operator.direct-only",
             ),
-            ("/v1/reports", "", padded(90_000), 401, "unknown-token"),
-            ("/v1/feedback", "", padded(8_000), 401, "unknown-token"),
+            (
+                "/v1/agent/reports",
+                "",
+                padded(90_000),
+                401,
+                "unknown-token",
+            ),
+            (
+                "/v1/agent/feedback",
+                "",
+                padded(8_000),
+                401,
+                "unknown-token",
+            ),
         ] {
             let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
             let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
