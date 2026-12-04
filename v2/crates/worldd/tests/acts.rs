@@ -3170,6 +3170,18 @@ fn under_way(r: &Replica) -> Option<Value> {
         .cloned()
 }
 
+#[test]
+fn n14_lift_fixture_refuses_before_start_and_admits_at_its_actual_stop() {
+    let b = bodies().expect("the fixture's bodies");
+    assert_eq!(
+        b.slots.boardable_seat(lift(), -1).unwrap_err().name,
+        "boarding-frame-away"
+    );
+    b.slots
+        .boardable_seat(lift(), 0)
+        .expect("the fixture starts at its actual low stop at simulation time zero");
+}
+
 /// N14: a Soul boards a cabin at its stop through the gateway, setting the lift off; another is refused while it is
 /// under way. The rider is carried in its seat while the cabin is between stops (a rise is refused `boarding-frame-away`
 /// and it stays in the slot), and gets off at the far stop, on its feet at that stop's stand point, 4 m from where it
