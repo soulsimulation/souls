@@ -1,7 +1,8 @@
 // Clip kit (#5670, PR #5672): a message reaches a Soul's agent while an act is still running. In Eden 2026, admin
 // (the test owner) tells Runa to walk somewhere far; the kit, standing in for Runa's agent, serves it with
 // `act <far id> --for <id> --wait`. While Runa walks, admin tells it to run. The waited act comes back early with the
-// new message and the walk still running; the agent sends the same walk again with `gait=run --for` the new message.
+// new message and the walk still running; the agent answers it and sends the same walk again with `gait=run`, still
+// serving the first request.
 // At the end each message's state is read from the mailbox: neither may close failed.
 import { cast, soul } from '../_shared/cast.mjs';
 
@@ -58,7 +59,10 @@ export default async function steps(page, { mark }) {
   log('the walk\'s wait', back);
   mark(back.stillRunning ? `walk wait came back early, still running, message ${back.message?.id === second ? 'is the run' : 'other'}` : `walk wait ended ${back.phase}`);
   if (!back.stillRunning) await given(second);
-  const ran = await runa.cli('act', far.id, 'gait=run', '--for', second, '--wait');
+  // "run" changes how the first request is done, so the run carries that request on (`--for` the first: #5920 closes
+  // it with the run's own end), and the second is answered and closed at once
+  log('ack the run message', await runa.cli('ack', second, 'Running there now', '--close', 'done'));
+  const ran = await runa.cli('act', far.id, 'gait=run', '--for', first, '--wait');
   log('the run', ran);
   mark(`run ${ran.phase ?? (ran.ok ? 'done' : 'not done')}`);
   await page.waitForTimeout(3000);
