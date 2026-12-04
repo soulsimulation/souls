@@ -459,7 +459,11 @@ fn k18d_committed_connectivity_and_mixed_batches_keep_exact_map_identity() {
     fresh.forms[0].generation = 2;
     worker.send(fresh.clone());
     let now = worker.take_n(1);
-    assert_eq!(now.places[&body.id].1.as_ref().unwrap_err(), &"no-route");
+    // The stair gone, no way leads up onto its floor, more than two steps up (#5906).
+    assert_eq!(
+        now.places[&body.id].1.as_ref().unwrap_err(),
+        &sim::walk::town::TOP_TOO_HIGH
+    );
     assert!(Arc::ptr_eq(now.map.as_ref().unwrap(), &current));
     assert_eq!(now.forms[&key].generation, 2);
     assert!(
@@ -481,7 +485,7 @@ fn k18d_committed_connectivity_and_mixed_batches_keep_exact_map_identity() {
     );
     assert_eq!(
         combined.places[&body.id].1.as_ref().unwrap_err(),
-        &"no-route"
+        &sim::walk::town::TOP_TOO_HIGH
     );
     let mut legacy = Planned::default();
     legacy
@@ -493,7 +497,7 @@ fn k18d_committed_connectivity_and_mixed_batches_keep_exact_map_identity() {
         "an unstamped answer cannot inherit the current map identity"
     );
     println!(
-        "K18d: committed stair removal => no-route; all four stale caches discarded; map controls add zero batches"
+        "K18d: committed stair removal => walk.top-too-high; all four stale caches discarded; map controls add zero batches"
     );
 }
 

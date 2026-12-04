@@ -133,8 +133,9 @@ await timed('save', `node v2/tools/ops/cutover/souls-state.mjs save --args <dire
   const r = JSON.parse(node(['v2/tools/ops/cutover/souls-state.mjs', 'save', '--args', argsFile, '--world', W, '--out', saved]));
   return { pass: r.ok && r.counts.accounts === 2 && r.counts.soulsPaired === 1 && r.counts.worldSouls === SOULS, detail: JSON.stringify(r.counts) };
 });
-await timed('wipe', `node v2/tools/ops/cutover/souls-state.mjs wipe --args <directory.args> --saved <saved .tar>`, async () => {
-  const r = JSON.parse(node(['v2/tools/ops/cutover/souls-state.mjs', 'wipe', '--args', argsFile, '--saved', saved]));
+// The rehearsal's paired Soul is not retired, so the wipe names its world to be reseeded (#5886), as a release would.
+await timed('wipe', `node v2/tools/ops/cutover/souls-state.mjs wipe --args <directory.args> --saved <saved .tar> --reseed`, async () => {
+  const r = JSON.parse(node(['v2/tools/ops/cutover/souls-state.mjs', 'wipe', '--args', argsFile, '--saved', saved, '--reseed']));
   return { pass: r.ok && !existsSync(accounts) && readFileSync(tokens, 'utf8') === '', detail: `${r.aside.length} files renamed aside` };
 });
 await timed('start the directory', 'systemctl start souls-directory', async () => {

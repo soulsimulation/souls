@@ -159,7 +159,7 @@ export const hasAccount = (home) => connectedAccounts(home).accounts.length > 0;
 const grantOf = (soul) => (soul.startsWith('s_') ? `soul-${soul.slice(2)}` : soul);
 const PICTURE_MOST = 262_144;
 /** A Soul this home holds a token for: its token and the directory it was paired at. */
-function seatOf(home, soul) {
+export function seatOf(home, soul) {
   const worlds = read(home, CREDENTIALS).souls?.[soul] ?? {}, config = read(home, 'config.json');
   const key = Object.keys(worlds).find((k) => typeof worlds[k]?.token === 'string');
   if (!key) return null;
