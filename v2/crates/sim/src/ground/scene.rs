@@ -84,8 +84,6 @@ pub fn solids_for_entry(entry: &replica::rules::json::Value) -> Result<Option<Va
 /// A floor that is ground only while a part joined to its thing sits at its height (racks T6: a frame's standing place,
 /// there while a beam braces the frame at that level; [`braced`]). Import-eden's `F_WHILE_JOINED`.
 pub const F_WHILE_JOINED: u64 = 104;
-/// A thing whose kind can be carried (#5916): its boxes are never tops ([`box_tops`]).
-pub use replica::kinds::defined::F_CARRIED_KIND;
 /// A thing given no box under its slots ([`under_slots`]): its kind's entry says `geometry.under: "open"`.
 pub use replica::kinds::defined::F_UNDER_OPEN;
 
@@ -113,7 +111,8 @@ pub struct Solid {
     pub ring: [Xz; 4],
     pub y0: i64,
     pub y1: i64,
-    /// A box of a thing whose kind can be carried ([`F_CARRIED_KIND`], #5916): never a top a body stands on.
+    /// A box of a thing whose kind can be carried (#5916), as its kind's record says at each read
+    /// ([`replica::kinds::defined::carried_of`], #5983): never a top a body stands on.
     pub loose: bool,
 }
 
@@ -787,7 +786,7 @@ fn solids_of(tree: &Tree, h: Handle, x: &Xform, out: &mut Vec<Solid>) -> Result<
     };
     let loose = tree
         .node(h)
-        .is_some_and(|n| n.fields().contains_key(&F_CARRIED_KIND));
+        .is_some_and(|n| replica::kinds::defined::carried_of(tree, n.kind().as_str(), n.fields()));
     // Each box's corners, foot and top in the thing's own frame, for the box under its slots or its top.
     let mut legs: Vec<([Xz; 4], i64, i64)> = Vec::new();
     for r in row(&v) {

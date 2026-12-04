@@ -112,12 +112,6 @@ const RESERVED: &[Reserved] = &[
         "kinds::defined::F_UNDER_OPEN",
         On::Thing,
     ),
-    // #5916: a thing whose kind can be carried; its boxes are never a top a body stands on.
-    r(
-        crate::kinds::defined::F_CARRIED_KIND,
-        "kinds::defined::F_CARRIED_KIND",
-        On::Thing,
-    ),
     r(140, "edit::claims F_DISTRICTS (#3879)", On::Place),
     r(141, "edit::claims F_CLAIMS (#3879)", On::Place),
     r(142, "F_ZONES (#3913)", On::Place),

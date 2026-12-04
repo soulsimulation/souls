@@ -37,7 +37,8 @@
 //!   beam or a board lying on the ground, a rack's parts laid out), which is stepped over. A body's feet are never
 //!   below what it stands on: `walk.body-sunk` names one that is (`crate::walk::town::Town::sunk`). A box is low only
 //!   where it is low all over (`scene::box_over_lowest`: on a slope, its downhill side). A thing that can be carried
-//!   (`replica::kinds::defined::F_CARRIED_KIND`) is never stood on: its low boxes are walked round or stepped over.
+//!   (`replica::kinds::defined::carried_of`, from its kind's record at each cut) is never stood on: its low boxes are
+//!   walked round or stepped over.
 //! - **Steps.** A floor of a building on the open ground, whose outline's edge bounds a surface within [`STEP`] of the
 //!   ground (a shop's porch, 100 mm up), steps down there: each such edge is a doorway of no depth (`Doorway::step`),
 //!   taken from neither side, whose passage is cut like any doorway's. N4 makes it a link from the floor to the

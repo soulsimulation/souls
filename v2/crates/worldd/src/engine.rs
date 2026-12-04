@@ -1122,29 +1122,15 @@ impl Engine {
             else {
                 continue;
             };
-            let mut changes = vec![replica::effects::Change::Set {
-                node: id,
-                field: sim::ground::scene::F_SOLIDS,
-                to: solids,
-                by: None,
-            }];
-            // #5916: a load's box is never a top a body stands on (a crew may lift it from under one).
-            if replica::kinds::defined::carried_kind(entry)
-                && !node
-                    .fields
-                    .contains_key(&replica::kinds::defined::F_CARRIED_KIND)
-            {
-                changes.push(replica::effects::Change::Set {
-                    node: id,
-                    field: replica::kinds::defined::F_CARRIED_KIND,
-                    to: Value::Uint(1),
-                    by: None,
-                });
-            }
             effects.push(crate::carrier::entry(
                 tree,
                 id,
-                changes,
+                vec![replica::effects::Change::Set {
+                    node: id,
+                    field: sim::ground::scene::F_SOLIDS,
+                    to: solids,
+                    by: None,
+                }],
                 now,
                 Cause::World,
                 Actor::World,
