@@ -24,9 +24,10 @@
 //!   (Eden's footpaths, lawns, garden beds, shores, piers) is not a node of its own to walk: it is open ground, added
 //!   back over any water it lies on, so a pier reaches out over the sea. A body on it stays on the open ground (its
 //!   support, T4 rule 6) and stands on the cover's top, never inside it on the terrain under it (#5906: the heights
-//!   the mover reads carry the covers' tops, `scene::Terrain::with_tops`, where a top lies no more than a [`STEP`]
-//!   over the terrain; the cut, the index and the buildings read the terrain alone), crossing its edge is no hop and no
-//!   transfer, and a named place
+//!   the mover reads carry the covers' tops, `scene::Terrain::with_tops`, all over it: on a slope a flat cover's low
+//!   end stands higher over the terrain than its middle, and a body there stands on its top, #5984; the cut, the index
+//!   and the buildings read the terrain alone), crossing its edge is no hop and no transfer, except where the edge
+//!   stands more than a [`STEP`] over what lies beyond (`scene::high_edges`), where the ground is cut along it; and a named place
 //!   holds nobody (T2). Its thing's boxes (a pier's rails, a court's posts) are cut like any other. Its floor node
 //!   has no ground of its own (`ground-cover`).
 //! - **Low boxes** (#5916). A box whose top lies more than 10 mm ([`scene::SUNK`]) and no more than a [`STEP`] above
@@ -743,6 +744,24 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
         let r = ccw(c.ring.iter().map(|p| g(*p)).collect::<Result<_, _>>()?);
         let bb = bounds(&r);
         covers.push((r, bb));
+    }
+    // #5984: a cover is a top to stand on all over, so on a slope its low end can stand more than a step over what lies
+    // beyond its edge. Nobody steps on or off there: the ground is cut along that stretch, as along a footprint's edge.
+    if s.open
+        && !s.covers.is_empty()
+        && let Some(raw) = s.terrain.as_ref()
+    {
+        let lifted = raw.with_tops(&s.covers);
+        for c in &s.covers {
+            for (p0, p1) in scene::high_edges(raw, &lifted, c) {
+                let mut parts = Vec::new();
+                edges_grown(&vec![vec![vec![g(p0)?, g(p1)?]]], d, &mut parts);
+                for p in parts {
+                    let bb = bounds(&p);
+                    never.push((p, i64::MIN, bb));
+                }
+            }
+        }
     }
     let mut areas = Vec::new();
     for a in s.areas.iter().filter(|a| !a.is_empty()) {

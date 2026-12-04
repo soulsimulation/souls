@@ -485,27 +485,10 @@ impl Terrain {
         self.tops == other.tops
     }
 
-    /// The highest top of ground cover holding (x, z), µm, if any, of those no more than a [`STEP`] over the terrain
-    /// there (`h`): a flat cover on a slope is judged at its middle, so its low end can lie higher, and there a body
-    /// walks the terrain, not the top, and never rises more than a step at once.
-    fn top_at(&self, x: i64, z: i64, h: i64) -> Option<i64> {
-        let ks = self
-            .tops
-            .cells
-            .get(&(x.div_euclid(TOP_CELL), z.div_euclid(TOP_CELL)))?;
-        ks.iter()
-            .filter_map(|&k| self.tops.list.get(k as usize))
-            .filter(|(r, _, b)| {
-                b[0] <= x && x <= b[2] && b[1] <= z && z <= b[3] && inside(r, [x, z])
-            })
-            .map(|(_, y, _)| *y)
-            .filter(|y| y - h <= STEP * 1000)
-            .max()
-    }
-
-    /// The highest top holding (x, z), µm, if any, however high over the terrain there (#5916): what a body's feet
-    /// are checked against ([`crate::walk::town::Town::sunk`]), where [`Terrain::height_at`] walks the terrain under a
-    /// top more than a step over it.
+    /// The highest top holding (x, z), µm, if any, however high over the terrain there (#5916, #5984): what a body
+    /// stands on there ([`Terrain::height_at`]) and its feet are checked against ([`crate::walk::town::Town::sunk`]).
+    /// On a slope a flat cover's low end stands higher over the terrain than its middle; a body there stands on its
+    /// top, and the ground is cut along its edge where that is more than a step over what lies beyond ([`high_edges`]).
     pub fn top_over(&self, x: i64, z: i64) -> Option<i64> {
         let ks = self
             .tops
@@ -558,13 +541,13 @@ impl Terrain {
 
     /// The ground's height at (x, z), µm: bilinear between the four samples of the cell holding it, as today's
     /// `Terrain.sample` reads a tile, rounded to the nearest micrometre; inside ground cover whose top lies above
-    /// that, by no more than a [`STEP`], the top ([`Terrain::with_tops`]).
+    /// that, the top ([`Terrain::with_tops`], [`Terrain::top_over`]).
     pub fn height_at(&self, x: i64, z: i64) -> Option<i64> {
         let h = self.terrain_at(x, z)?;
         if self.tops.list.is_empty() {
             return Some(h);
         }
-        Some(self.top_at(x, z, h).map_or(h, |t| t.max(h)))
+        Some(self.top_over(x, z).map_or(h, |t| t.max(h)))
     }
 
     /// The terrain's own height at (x, z), µm, its tops aside.
@@ -1147,6 +1130,59 @@ pub fn above_ground(t: Option<&Terrain>, s: &Surface) -> i64 {
         .iter()
         .fold((0, 0), |(x, z), p| (x + p[0] / n, z + p[1] / n));
     s.y - Terrain::ground(t, x, z, s.y)
+}
+
+/// The stretches of ground cover `c`'s edge (the open ground's frame, µm; #5984) where its top stands more than a
+/// [`STEP`] over what lies just beyond it: the open ground (`raw`, the terrain alone, read as [`above_ground`] reads a
+/// cover) or another cover's top (`lifted`, the terrain with the covers' tops). On a slope a flat cover's low end
+/// stands higher over the terrain than its middle: nobody steps on or off there, and the cut takes the ground along
+/// it as along a footprint's edge. Each stretch runs from the last sample before it to the first after, every 250 mm.
+pub fn high_edges(raw: &Terrain, lifted: &Terrain, c: &Surface) -> Vec<(Xz, Xz)> {
+    const EVERY: i64 = 250_000;
+    const BEYOND: i64 = 50_000;
+    let mut out = Vec::new();
+    let n = c.ring.len();
+    for k in 0..n {
+        let (a, b) = (c.ring[k], c.ring[(k + 1) % n]);
+        let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+        let len = i64::try_from((i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt())
+            .unwrap_or(i64::MAX);
+        if len == 0 {
+            continue;
+        }
+        let steps = (len / EVERY).max(1);
+        let at = |i: i64| [a[0] + dx * i / steps, a[1] + dz * i / steps];
+        let normal = [dz * BEYOND / len, -dx * BEYOND / len];
+        let high = |p: Xz| {
+            let mut q = [p[0] + normal[0], p[1] + normal[1]];
+            if inside(&c.ring, q) {
+                q = [p[0] - normal[0], p[1] - normal[1]];
+            }
+            let ground = Terrain::ground(Some(raw), q[0], q[1], c.y);
+            let beyond = lifted
+                .top_over(q[0], q[1])
+                .map_or(ground, |t| t.max(ground));
+            c.y - beyond > STEP * 1000
+        };
+        let mut run: Option<Xz> = None;
+        let mut before = a;
+        for i in 0..=steps {
+            let p = at(i);
+            match (run, high(p)) {
+                (None, true) => run = Some(before),
+                (Some(s0), false) => {
+                    out.push((s0, p));
+                    run = None;
+                }
+                _ => {}
+            }
+            before = p;
+        }
+        if let Some(s0) = run {
+            out.push((s0, b));
+        }
+    }
+    out
 }
 
 /// How far a body's feet may lie below the top of what it stands on or in, µm, before it is sunk (#5916,
