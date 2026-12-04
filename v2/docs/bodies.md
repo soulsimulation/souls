@@ -140,6 +140,8 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    ground a body may stand on at that point on the plan, the open ground's own (at its terrain's height) or a floor's
    (a deck's top, a room), whichever is nearest the walker's own level, those its walk may reach first: a Soul on
    a deck sent to a point beside a frame's foot climbs down to it; one sent to a point on the deck stays up. A point with no such
+   ground under it but some within 0.4 m (in a wall's clearance on a raised floor) is walked to on the level of that
+   ground, the floor and not the open ground cut out under it (#5596: the Mars kitchen). A point with no such
    ground under it and none within 0.4 m is refused `walk.no-ground-there`, naming the nearest point the walker may
    stand on and reach on the spot tables' rings out to 7 m, or that there is none; a point in a doorway's or a
    stair's clearance is moved out of it as above.
