@@ -206,7 +206,7 @@ LAUNCHER_PORT=<today's launcher port>
 | 0c. Save every other person's Soul to one private file | `node /srv/sim-worlds/production/v2/tools/ops/cutover/keep-souls.mjs save` | fake host |
 | 1. Stop the directory (it holds its stores) | `systemctl stop souls-directory` | 0.0 s |
 | 2. Save who owns what to one file | `node $P/v2/tools/ops/cutover/souls-state.mjs save --world /var/lib/souls/worlds/worlds/$WORLD --out /var/lib/souls/saved/eden-owners-$(date -u +%Y%m%dT%H%MZ).tar` | 0.1 s |
-| 3. Wipe them (refused unless step 2's file holds them as they are) | `node $P/v2/tools/ops/cutover/souls-state.mjs wipe --saved /var/lib/souls/saved/eden-owners-<that time>.tar` | 0.1 s |
+| 3. Wipe them (refused unless step 2's file holds them as they are; `--reseed` only when this release reseeds the worlds of Souls not retired) | `node $P/v2/tools/ops/cutover/souls-state.mjs wipe --saved /var/lib/souls/saved/eden-owners-<that time>.tar [--reseed]` | 0.1 s |
 | 4. Start the directory on fresh stores | `systemctl start souls-directory` | 0.1 s |
 | 4a. Copy 0c's Souls into the fresh stores, unpaired, with the directory stopped again; prints the list to reconcile | `systemctl stop souls-directory && node /srv/sim-worlds/production/v2/tools/ops/cutover/keep-souls.mjs copy; systemctl start souls-directory` | fake host |
 | 5. Switch Eden's old page | `node $P/tools/world-launcher/v2-switch.mjs --binding /etc/souls/cutover-binding.json --slug eden --stream $STREAM --routes /var/lib/souls/routes/worlds.json --client /usr/local/lib/souls/client --static $STATIC --port $LAUNCHER_PORT` | 1.4 s |
@@ -224,7 +224,10 @@ committed or attached): `scp <production host>:/var/lib/souls/saved/eden-owners-
 - **What `wipe` does:** it checks the saved file holds the stores' rows and the tokens file as they are now, then renames
   each aside (`<file>.wiped-<time>`) and leaves an empty tokens file; the directory makes fresh stores when it starts
   and writes the tokens file again from them. Nothing is deleted, and the world is not touched: its Souls' bodies stay.
-  Undoing it is renaming the files back with the directory stopped.
+  Undoing it is renaming the files back with the directory stopped. So that no body is left linked to a Soul nobody
+  holds (#5886), it refuses (`souls-living`, naming the worlds) while a paired Soul has not been retired by its owner,
+  unless `--reseed` says the same release reseeds those worlds, so their bodies leave with the tree. It never retires a
+  Soul itself.
 - **Real people's Souls** (W5, `v2/tools/ops/cutover/keep-souls.mjs`): Gene's own Souls are tests and may go; every other
   person's live Soul is kept. 0a to 0c only read the old worlds (`/srv/sim-worlds-data/production` and `legacy`) and
   write to `/srv/sim-worlds-data/kept-souls/` (mode 0700): `gene-accounts.json` (the candidates shown, the drops and
@@ -297,8 +300,10 @@ the import is keyed by). Root on the host, `W=/var/lib/souls/worlds/worlds/$(sed
 | 2. The dry run: reads only, prints each resident and what it needs | `node /srv/sim-worlds/production/v2/tools/ops/cutover/eden-residents.mjs --facts $W/facts.json --old /srv/sim-worlds-data/production/worlds/eden-2026/sim.db --registry /srv/sim-worlds-data/production/accounts.sqlite --registry /srv/sim-worlds-data/production/forks/accounts.sqlite --store /var/lib/souls/directory/accounts.sqlite --world-dir $W` |
 | 3. The same with `--apply`, the directory stopped; then the world restarted, so it reads `births.json` | `systemctl stop souls-directory && node … --apply; systemctl start souls-directory && systemctl restart worldd@$(basename $W)` |
 
-A second `--apply` changes nothing. A resident already brought by `keep-souls.mjs` keeps its id and gets its look. A
-resident whose owner has no sign-in in the old registry is listed and never brought. Output names Souls, never people.
+A second `--apply` changes nothing. `--apply` refuses while the world may still hold the residents' old figures
+(#5886): unless its folder has a store generation (step 1 ran), or `--figures-removed` says a creator edit removed
+them; brought back beside them, each resident would stand twice, once as an orphan. A resident already brought by
+`keep-souls.mjs` keeps its id and gets its look. A resident whose owner has no sign-in in the old registry is listed and never brought. Output names Souls, never people.
 Tested on a fake host (`eden-residents.test.mjs`).
 
 ## One writer

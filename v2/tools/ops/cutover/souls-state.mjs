@@ -5,7 +5,7 @@
 //   node v2/tools/ops/cutover/souls-state.mjs save --world <world folder> --out <file.tar> [--args <directory.args>]
 //        [--accounts <accounts.sqlite>] [--pairing <pairing.sqlite>] [--tokens <gateway tokens file>]
 //   node v2/tools/ops/cutover/souls-state.mjs wipe --saved <file.tar> [--args <directory.args>] [--accounts …] [--pairing …]
-//        [--tokens …]
+//        [--tokens …] [--reseed]
 //
 // --args (default /etc/souls/directory.args) supplies the directory's --store (accounts), --pairing and --gateway-tokens
 // when they are not given. Both commands need the directory stopped: it holds its stores while it runs.
@@ -17,7 +17,9 @@
 // wipe: refuses unless --saved is a save of exactly these files as they are now (each store's rows and the tokens file
 // match its manifest). Then each store (with its -wal and -shm) and the tokens file are renamed aside, `<file>.wiped-<time>`,
 // and an empty tokens file takes the tokens file's place: every agent pairs again. The world is not touched: its Souls'
-// bodies stay where they are. Nothing is deleted.
+// bodies stay where they are. Nothing is deleted. So a body is never left linked to a Soul nobody holds (#5886), it
+// refuses while a paired Soul is not retired by its owner, unless --reseed says this release reseeds the worlds they
+// live in (their bodies leave with the tree); it names those worlds either way.
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -102,8 +104,32 @@ export function manifestOf(file) {
   return JSON.parse(execFileSync('tar', ['-xOf', file, './manifest.json'], { encoding: 'utf8' }));
 }
 
-/** Wipes the owners after checking `saved` holds them as they are now; returns what was renamed aside. */
-export function wipe({ saved, now = new Date(), ...paths }) {
+/**
+ * The Souls a wipe would take from their owners while their bodies may live on (#5886): every paired Soul its owner
+ * has not retired, by the world it was paired for (`unknown` when the store does not say), as `{ world: [grant] }`.
+ */
+export function livingSouls(pairing) {
+  const db = new DatabaseSync(pairing, { readOnly: true });
+  try {
+    const has = (t) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
+    if (!has('paired_souls_v1')) return {};
+    const rows = has('soul_profiles_v1')
+      ? db.prepare(`SELECT p.grant_text AS grant, s.world AS world FROM paired_souls_v1 p
+          LEFT JOIN soul_profiles_v1 s ON s.grant_text = p.grant_text WHERE s.retired_at IS NULL ORDER BY 1`).all()
+      : db.prepare('SELECT grant_text AS grant, NULL AS world FROM paired_souls_v1 ORDER BY 1').all();
+    const out = {};
+    for (const r of rows) (out[r.world ?? 'unknown'] ??= []).push(r.grant);
+    return out;
+  } finally { db.close(); }
+}
+
+/**
+ * Wipes the owners after checking `saved` holds them as they are now; returns what was renamed aside. A Soul its owner
+ * has not retired keeps its body in its world, which would then stand linked to a Soul nobody holds (#5886): the wipe
+ * refuses while there is one, unless `reseed` is true, the release reseeding every world they live in, so their bodies
+ * leave with its tree. Nothing here retires a Soul: only its owner does.
+ */
+export function wipe({ saved, now = new Date(), reseed = false, ...paths }) {
   if (!saved || !existsSync(saved)) throw Error('souls-state.not-saved: name the saved file with --saved');
   const m = manifestOf(saved);
   if (m.format !== FORMAT) throw Error(`souls-state.not-a-save: ${m.format}`);
@@ -114,6 +140,12 @@ export function wipe({ saved, now = new Date(), ...paths }) {
   if (rowsHash(p.pairing, PAIRING_TABLES) !== m.rows.pairing) differs.push('pairing');
   if (sha(readFileSync(p.tokens)) !== m.files['gateway.tokens'].sha256) differs.push('tokens');
   if (differs.length) throw Error(`souls-state.changed-since-save: ${differs.join(', ')} (save again)`);
+  const living = livingSouls(p.pairing), worlds = Object.keys(living);
+  if (worlds.length && !reseed) {
+    const n = worlds.reduce((k, w) => k + living[w].length, 0);
+    throw Error(`souls-state.souls-living: ${n} Soul(s) not retired by their owners would keep a body in ${worlds.join(', ')} with no owner; ` +
+      'have their owners retire them, or reseed those worlds in this release and pass --reseed');
+  }
   const stamp = now.toISOString().replace(/[:.]/g, '-'), aside = [];
   for (const f of [p.accounts, `${p.accounts}-wal`, `${p.accounts}-shm`, p.pairing, `${p.pairing}-wal`, `${p.pairing}-shm`, p.tokens]) {
     if (!existsSync(f)) continue;
@@ -121,7 +153,7 @@ export function wipe({ saved, now = new Date(), ...paths }) {
     aside.push(`${f}.wiped-${stamp}`);
   }
   writeFileSync(p.tokens, '', { mode: 0o640 });
-  return { saved, aside, counts: m.counts };
+  return { saved, aside, counts: m.counts, ...(worlds.length ? { reseed: worlds } : {}) };
 }
 
 if (isMain(import.meta.url)) {
@@ -134,7 +166,7 @@ if (isMain(import.meta.url)) {
       const m = save({ world: flag('world'), out: flag('out'), ...paths });
       console.log(JSON.stringify({ ok: true, out: flag('out'), counts: m.counts }));
     } else if (cmd === 'wipe') {
-      const r = wipe({ saved: flag('saved'), ...paths });
+      const r = wipe({ saved: flag('saved'), reseed: argv.includes('--reseed'), ...paths });
       console.log(JSON.stringify({ ok: true, ...r }));
     } else throw Error('usage: souls-state.mjs save|wipe … (see the top of the file)');
   } catch (e) { console.error(JSON.stringify({ ok: false, error: e.message })); process.exit(1); }
