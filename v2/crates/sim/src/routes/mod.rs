@@ -71,7 +71,7 @@ use replica::tree::Tree;
 use replica::world_model::{plain, show};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// What a body has, and what a link needs: one bit each.
 pub type Mask = u8;
@@ -144,10 +144,14 @@ pub struct PatchAt {
 }
 
 /// A piece on one map: where it is, with the version its node had when it was cut (the map's own, written in place),
-/// and the rest of it, shared by the maps cloned from this one (M15, #5514).
+/// its portals and the route lengths found across it (the map's own: shared with the maps cloned from this one until
+/// one writes them, M21, #5558), and its shape, shared by the maps cloned from this one and never written (M15, #5514).
 #[derive(Clone)]
 struct PieceRec {
     at: PatchAt,
+    portals: Arc<Vec<u32>>,
+    /// Portal to portal, the line's length inside this piece, mm: filled on first use.
+    dist: Option<Arc<HashMap<(u32, u32), u32>>>,
     body: Arc<PieceBody>,
 }
 
@@ -158,23 +162,31 @@ impl std::ops::Deref for PieceRec {
     }
 }
 
-#[derive(Clone)]
 struct PieceBody {
     frame: u32,
     piece: Piece,
     /// The water a wet piece of the open ground is of (its index in the scene's waters).
     water: Option<u32>,
-    portals: Vec<u32>,
-    /// Per triangle (counter-clockwise), the triangle across each edge `k` (vertex `k` to `k + 1`), or `NONE`.
-    adj: Option<Vec<[u32; 3]>>,
+    /// Per triangle (counter-clockwise), the triangle across each edge `k` (vertex `k` to `k + 1`), or `NONE`: built
+    /// on first use from the triangles alone, so the first map that builds it gives it to every map that shares it.
+    adj: OnceLock<Vec<[u32; 3]>>,
     /// Per triangle, its box (x min, z min, x max, z max, mm, the piece's frame): [`Map::locate`] and [`Map::gap`] skip
     /// a triangle whose box `p` is not in or near (S7, [`bounds_of`]).
     bounds: Vec<[i64; 4]>,
-    /// Its turning corners (#5595, [`Map::corner_line`]): built on first use from the triangles alone, so the same
-    /// whichever map or thread builds it.
-    corners: std::sync::OnceLock<Vec<Corner>>,
-    /// Portal to portal, the line's length inside this piece, mm: filled on first use.
-    dist: HashMap<(u32, u32), u32>,
+    /// Its turning corners (#5595, [`Map::corner_line`]): built on first use from the triangles alone, as `adj` is,
+    /// so the first map that builds them gives them to every map that shares them.
+    corners: OnceLock<Vec<Corner>>,
+}
+
+impl PieceRec {
+    fn new(at: PatchAt, body: PieceBody) -> PieceRec {
+        PieceRec {
+            at,
+            portals: Arc::default(),
+            dist: None,
+            body: Arc::new(body),
+        }
+    }
 }
 
 /// A corner where a piece's edge turns by more than a half turn (#5595): the corner of a pond, a bench or a wall cut
@@ -323,8 +335,8 @@ pub struct Map {
     pub size: Size,
     frames: Vec<Xform>,
     /// Each piece, its body shared by the maps cloned from this one (M15, #5514): the clock's, the planner's and the
-    /// build check's towns hold one copy of the ground; a map writes a piece's body only through [`Arc::make_mut`],
-    /// which copies that piece first while another map shares it. Its version is the map's own.
+    /// build check's towns hold one copy of the ground, and no map writes it. Its version, portals and route lengths
+    /// are the map's own; the last two are written only through [`Arc::make_mut`] (M21, #5558).
     pieces: Vec<PieceRec>,
     portals: Vec<Portal>,
     links: Vec<LinkRec>,
@@ -793,7 +805,7 @@ impl Map {
         let mut again: BTreeMap<(u32, u8), Link> = BTreeMap::new();
         for &sq in squares {
             for q in self.dry_of(ground, sq) {
-                for &p in &self.pieces[q as usize].portals {
+                for &p in self.pieces[q as usize].portals.iter() {
                     let por = &self.portals[p as usize];
                     if por.link == NONE {
                         continue;
@@ -962,7 +974,7 @@ impl Map {
     /// Empties piece `q` (it leaves the map; its number is never used again) and gives the portals it had. The piece
     /// gets a record of its own, so one another map shares is not copied only to be emptied (M15, #5514).
     fn empty_piece(&mut self, q: u32) -> Vec<u32> {
-        let old = &self.pieces[q as usize];
+        let old = &mut self.pieces[q as usize];
         let body = PieceBody {
             frame: old.frame,
             piece: Piece {
@@ -972,14 +984,14 @@ impl Map {
                 ground: Ground::Dry,
             },
             water: old.water,
-            portals: Vec::new(),
-            adj: None,
+            adj: OnceLock::new(),
             bounds: Vec::new(),
-            corners: std::sync::OnceLock::new(),
-            dist: HashMap::new(),
+            corners: OnceLock::new(),
         };
-        let old = std::mem::replace(&mut self.pieces[q as usize].body, Arc::new(body));
-        Arc::try_unwrap(old).map_or_else(|o| o.portals.clone(), |o| o.portals)
+        old.body = Arc::new(body);
+        old.dist = None;
+        let portals = std::mem::take(&mut old.portals);
+        Arc::try_unwrap(portals).unwrap_or_else(|o| o.as_ref().clone())
     }
 
     /// Takes portal `p` off the pieces it lies on; its index is never used again.
@@ -988,9 +1000,7 @@ impl Map {
         self.portals[p as usize].link = NONE;
         for q in pieces {
             if q != NONE && self.pieces[q as usize].portals.contains(&p) {
-                Arc::make_mut(&mut self.pieces[q as usize].body)
-                    .portals
-                    .retain(|&r| r != p);
+                Arc::make_mut(&mut self.pieces[q as usize].portals).retain(|&r| r != p);
             }
         }
     }
@@ -1060,19 +1070,17 @@ impl Map {
         let list = self.by_patch.entry((at.node, at.square)).or_default();
         for pc in pieces {
             list.push(self.pieces.len() as u32);
-            self.pieces.push(PieceRec {
+            self.pieces.push(PieceRec::new(
                 at,
-                body: Arc::new(PieceBody {
+                PieceBody {
                     frame,
                     bounds: bounds_of(&pc),
                     piece: pc,
                     water: None,
-                    portals: Vec::new(),
-                    adj: None,
-                    corners: std::sync::OnceLock::new(),
-                    dist: HashMap::new(),
-                }),
-            });
+                    adj: OnceLock::new(),
+                    corners: OnceLock::new(),
+                },
+            ));
         }
     }
 
@@ -1096,19 +1104,17 @@ impl Map {
                     .entry((ground, Some((i, j))))
                     .or_default()
                     .push(q);
-                self.pieces.push(PieceRec {
+                self.pieces.push(PieceRec::new(
                     at,
-                    body: Arc::new(PieceBody {
+                    PieceBody {
                         frame: 0,
                         bounds: bounds_of(&pc),
                         piece: pc,
                         water: Some(w),
-                        portals: Vec::new(),
-                        adj: None,
-                        corners: std::sync::OnceLock::new(),
-                        dist: HashMap::new(),
-                    }),
-                });
+                        adj: OnceLock::new(),
+                        corners: OnceLock::new(),
+                    },
+                ));
             }
         }
         for q in first_wet..self.pieces.len() as u32 {
@@ -1305,9 +1311,7 @@ impl Map {
         });
         for q in pieces {
             if q != NONE {
-                Arc::make_mut(&mut self.pieces[q as usize].body)
-                    .portals
-                    .push(id);
+                Arc::make_mut(&mut self.pieces[q as usize].portals).push(id);
             }
         }
         id
@@ -1634,7 +1638,7 @@ impl Map {
 
     /// Piece `q`'s triangles' neighbours, built on first use: from the map's cache, else `s`'s.
     fn adjacency<'m>(&'m self, s: &'m mut Scratch, q: u32) -> &'m [[u32; 3]] {
-        if let Some(a) = &self.pieces[q as usize].adj {
+        if let Some(a) = self.pieces[q as usize].adj.get() {
             return a;
         }
         s.adj.entry(q).or_insert_with(|| {
@@ -1725,17 +1729,20 @@ impl Map {
                 ..LineProbe::default()
             };
         }
-        let chain = self.chain_line(scratch, q, (ts, s), (tt, t));
+        let turned = |mut l: Vec<[i64; 2]>| {
+            if back {
+                l.reverse();
+            }
+            // A corner the line passes twice (string pulling's), or an end standing on a corner, is one point.
+            l.dedup();
+            l
+        };
+        let chain = turned(self.chain_line(scratch, q, lo, hi));
         // A piece with no hole has one chain of triangles between two of them: its pulled line is the shortest.
         let corner = (self.pieces[q as usize].piece.outline.len() > 1)
             .then(|| self.corner_line(scratch, q, lo, hi))
             .flatten()
-            .map(|mut l| {
-                if back {
-                    l.reverse();
-                }
-                l
-            });
+            .map(turned);
         let line = match &corner {
             Some(c) if um_len(c) <= um_len(&chain) => c.clone(),
             _ => chain.clone(),
@@ -1750,7 +1757,7 @@ impl Map {
 
     /// Piece `q`'s triangles' neighbours, once [`Map::adjacency`] has built them.
     fn adj_of<'m>(&'m self, s: &'m Scratch, q: u32) -> &'m [[u32; 3]] {
-        match &self.pieces[q as usize].adj {
+        match self.pieces[q as usize].adj.get() {
             Some(a) => a,
             None => &s.adj[&q],
         }
@@ -1989,7 +1996,7 @@ impl Map {
     /// direction).
     fn between(&self, s: &mut Scratch, q: u32, p: u32, r: u32) -> u32 {
         let key = (p.min(r), p.max(r));
-        if let Some(&d) = self.pieces[q as usize].dist.get(&key) {
+        if let Some(&d) = (self.pieces[q as usize].dist.as_ref()).and_then(|m| m.get(&key)) {
             return d;
         }
         if let Some(&d) = s.dist.get(&(q, key.0, key.1)) {
@@ -2014,15 +2021,12 @@ impl Map {
     /// What `scratch` found joins the map's caches; its working state stays with it.
     pub fn keep(&mut self, scratch: &mut Scratch) {
         for (q, adj) in scratch.adj.drain() {
-            let p = &mut self.pieces[q as usize];
-            if p.adj.is_none() {
-                Arc::make_mut(&mut p.body).adj = Some(adj);
-            }
+            // Built from the piece's triangles alone: the same whichever map builds it first.
+            let _ = self.pieces[q as usize].body.adj.set(adj);
         }
         for ((q, p, r), d) in scratch.dist.drain() {
-            Arc::make_mut(&mut self.pieces[q as usize].body)
-                .dist
-                .insert((p, r), d);
+            let dist = self.pieces[q as usize].dist.get_or_insert_default();
+            Arc::make_mut(dist).insert((p, r), d);
         }
     }
 
