@@ -2710,6 +2710,12 @@ impl Engine {
                 if self.carry_invalid.contains(&activity) {
                     return Err(landing_state());
                 }
+                if self.carry_commits.contains_key(&activity)
+                    || self.carry_landings.contains_key(&activity)
+                {
+                    self.hold(activity, a);
+                    return Ok(());
+                }
                 if a.verb == Verb::SetDown
                     && let Some(mut carry) = self.carry_refused.remove(&activity)
                 {
@@ -2739,12 +2745,6 @@ impl Engine {
                         h.by = Some((a.id, a.soul));
                     }
                     self.prepare_landing(&tree, activity, carry, now)?;
-                    return Ok(());
-                }
-                if self.carry_commits.contains_key(&activity)
-                    || self.carry_landings.contains_key(&activity)
-                {
-                    self.hold(activity, a);
                     return Ok(());
                 }
                 if a.verb == Verb::Lift && self.carry_refused.contains_key(&activity) {
@@ -4982,14 +4982,14 @@ impl Engine {
             })
             .collect::<R<Vec<_>>>()?;
         let (f, k) = (feet[0].1, feet[1].1);
-        let load = self.held_load(live, board).ok_or_else(landing_state)?;
+        let kind = plain(node.kind().as_str());
+        let original = self.loads.get(kind).ok_or_else(landing_state)?;
+        let load = original.held_at(place.position, place.orientation)?;
         let sides: Vec<_> = feet[2..]
             .iter()
             .map(|(b, at)| (*b, Carry::place_of(f, k, *at)))
             .collect();
-        let kind = plain(node.kind().as_str());
         let grips = self.grips.get(kind).ok_or_else(landing_state)?;
-        let original = self.loads.get(kind).ok_or_else(landing_state)?;
         let axis = from
             .1
             .rotate(Vec3::new(1_000_000, 0, 0))
@@ -6281,6 +6281,16 @@ impl Engine {
             Cause::Intent(by.0),
             Actor::Soul(by.1),
         )?])
+    }
+
+    /// A fresh same-load lift from retained support needs its request identity across restart.
+    pub fn recovery_lift(&self, a: &Act) -> bool {
+        a.verb == Verb::Lift
+            && a.target
+                .and_then(|activity| self.carry_refused.get(&activity))
+                .is_some_and(|carry| {
+                    a.params.get(&1).and_then(|value| read_id(value).ok()) == Some(carry.board)
+                })
     }
 
     /// A final landing awaiting its physical commit or durable refusal marker.

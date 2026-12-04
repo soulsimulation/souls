@@ -3122,7 +3122,9 @@ impl Clock {
         let due = intent.expiry.min(now.saturating_add(self.deadline));
         self.deadlines.open(body, id, due);
         self.in_flight.insert((key.clone(), sequence), id);
-        if matches!(&taken, Taken::Engine(a) if a.verb == engine::Verb::SetDown) {
+        if matches!(&taken, Taken::Engine(a) if a.verb == engine::Verb::SetDown
+            || self.engine.as_ref().is_some_and(|engine| engine.recovery_lift(a)))
+        {
             let context = SetDownAnswer {
                 id,
                 key: key.clone(),

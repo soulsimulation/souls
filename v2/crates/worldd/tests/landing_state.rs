@@ -663,6 +663,7 @@ fn refused_landing_recovers_after_a_holder_rejoins_at_a_clear_station() {
         down.kind, 1,
         "wider admitted carrier stations permit landing: {down:?}"
     );
+    assert_recovery_samples(&c.w, crew, terminal_id(&c.w, c.w.souls[0], sequence));
     let (landed, _) = served_copy(&c.w);
     let node = landed
         .tree()
@@ -682,6 +683,132 @@ fn refused_landing_recovers_after_a_holder_rejoins_at_a_clear_station() {
         let at = c.at(hand);
         c.walk(hand, at);
     }
+}
+
+fn assert_recovery_samples(w: &Seeded, crew: Id, request: Id) {
+    let (final_copy, _) = served_copy(w);
+    let mut copy = replica::apply::Replica::start(final_copy.header().stored()).unwrap();
+    let mut feet = BTreeMap::new();
+    let mut previous: Option<(Vec3, replica::pose::Quat)> = None;
+    let mut samples = 0;
+    let mut retired = false;
+    for part in logged(w) {
+        let before_holds = worldd::engine::holds_on(copy.tree(), crew);
+        let before = copy
+            .tree()
+            .handle(crew)
+            .and_then(|h| copy.tree().node(h))
+            .and_then(|node| node.place());
+        if !part.effects.is_empty() {
+            copy.apply(&part).unwrap();
+        }
+        if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                feet.insert(body, pose.position);
+            }
+        }
+        let tree = copy.tree();
+        let Some(node) = tree.handle(crew).and_then(|h| tree.node(h)) else {
+            continue;
+        };
+        let Some(Value::Array(marker)) = node.fields().get(&156) else {
+            continue;
+        };
+        if marker.is_empty() && previous.is_some() {
+            let held = worldd::engine::holds_on(tree, crew).unwrap();
+            assert_eq!(held.phase, sim::activity::carry::grips::CARRY);
+            assert_eq!(
+                tree.node(tree.handle(held.load).unwrap()).unwrap().parent(),
+                Some(crew),
+                "recovery marker retires while the actual load remains held"
+            );
+            retired = true;
+            break;
+        }
+        if marker.first() != Some(&Value::Uint(2)) || marker.get(3) != Some(&request.to_value()) {
+            continue;
+        }
+        let pose = node.place().unwrap();
+        if previous.is_none() {
+            assert_eq!(
+                Some(pose),
+                before,
+                "recovery admission moves no supported pose"
+            );
+        }
+        let held = worldd::engine::holds_on(tree, crew).unwrap();
+        assert_eq!(held.holds.len(), 2, "both actual grips throughout recovery");
+        if previous.is_none() {
+            let before = before_holds.expect("actual retained support before admission");
+            assert!(!before.holds.is_empty());
+            assert!(
+                before.holds.iter().all(|hold| held.holds.contains(hold)),
+                "admission preserves every existing real hold"
+            );
+        }
+        let load = tree.node(tree.handle(held.load).unwrap()).unwrap();
+        assert_eq!(load.parent(), Some(crew));
+        assert_eq!(load.slot(), Some(sim::activity::carry::SLOT));
+        let place = load.place().unwrap();
+        assert_eq!(place.support, replica::pose::Support::Slot);
+        let contacts: Vec<_> = held
+            .holds
+            .iter()
+            .map(|hold| {
+                let at = |point| {
+                    let p = place.orientation.rotate(point).unwrap();
+                    Vec3::new(
+                        p.x + place.position.x,
+                        p.y + place.position.y,
+                        p.z + place.position.z,
+                    )
+                };
+                worldd::assembly::Carrier {
+                    body: hold.body,
+                    feet: feet[&hold.body],
+                    reach: sim::slots::STANDARD_REACH,
+                    grip: at(hold.hands[0]),
+                    hands: Some(hold.hands.map(at)),
+                }
+            })
+            .collect();
+        worldd::assembly::out_of_reach(&contacts, (pose.position, pose.orientation))
+            .expect("each real hand reaches its grip at every recorded sample");
+        let load = sim::activity::carry::Load::of(&crate_entry())
+            .unwrap()
+            .held_at(place.position, place.orientation)
+            .unwrap();
+        let fixed = sim::activity::carry::Fixed::of(tree, w.ground).unwrap();
+        if let Some((prior, turn)) = previous {
+            let delta = Vec3::new(
+                pose.position.x - prior.x,
+                pose.position.y - prior.y,
+                pose.position.z - prior.z,
+            );
+            let length = (i128::from(delta.x).pow(2)
+                + i128::from(delta.y).pow(2)
+                + i128::from(delta.z).pow(2))
+            .isqrt();
+            assert!(
+                length <= 100_000,
+                "recovery follows small existing lift samples: {length}"
+            );
+            sim::activity::carry::node_way(
+                &fixed,
+                &load,
+                0,
+                (prior, turn),
+                (pose.position, pose.orientation),
+            )
+            .expect("each recorded recovery segment clears fixed geometry");
+        }
+        previous = Some((pose.position, pose.orientation));
+        samples += 1;
+    }
+    assert!(
+        samples >= 5,
+        "a real sampled recovery, not just its endpoint"
+    );
 }
 
 fn terminal_id(w: &Seeded, soul: Id, sequence: u64) -> Id {
