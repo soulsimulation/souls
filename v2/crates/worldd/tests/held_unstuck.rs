@@ -367,12 +367,7 @@ fn refused_approach_preserves_contacts_clear_walk_and_actual_release() {
     ));
     assert_eq!(contacts.holds.len(), 2);
     let rows = body_rows(&logged(&b.w));
-    let xform = sim::ground::scene::xform_to(
-        tree,
-        tree.handle(b.frames[0]).unwrap(),
-        tree.handle(b.w.ground).unwrap(),
-    )
-    .unwrap();
+    let xform = carried_pose(tree, b.frames[0], b.w.ground).unwrap();
     assert_eq!(
         tree.node(tree.handle(b.frames[0]).unwrap())
             .unwrap()
@@ -890,11 +885,60 @@ fn carried_pose(
     load: Id,
     ground: Id,
 ) -> Result<sim::ground::scene::Xform, String> {
-    sim::ground::scene::xform_to(
-        tree,
-        tree.handle(load).ok_or("missing load")?,
-        tree.handle(ground).ok_or("missing ground")?,
-    )
+    let node = tree
+        .handle(load)
+        .and_then(|h| tree.node(h))
+        .ok_or("missing load")?;
+    let parent = node
+        .parent()
+        .and_then(|p| tree.handle(p))
+        .ok_or("missing rider parent")?;
+    let slot = node.slot().ok_or("missing rider slot")?;
+    let local = node.place().ok_or("missing rider pose")?;
+    let Value::Array(rows) = tree
+        .node(parent)
+        .ok_or("missing rider parent")?
+        .fields()
+        .get(&replica::activity::F_RIDES)
+        .ok_or("missing rider points")?
+    else {
+        return Err("malformed rider points".into());
+    };
+    let mm = |v: &Value| -> Result<i64, String> {
+        let n = match v {
+            Value::Uint(n) => i64::try_from(*n).ok(),
+            Value::Nint(n) => i64::try_from(*n)
+                .ok()
+                .and_then(|n| n.checked_neg()?.checked_sub(1)),
+            _ => None,
+        };
+        n.and_then(|n| n.checked_mul(1000))
+            .ok_or_else(|| "invalid rider coordinate".into())
+    };
+    let mut offset = None;
+    for row in rows {
+        let Value::Array(row) = row else {
+            return Err("malformed rider row".into());
+        };
+        let [Value::Uint(n), x, y, z] = row.as_slice() else {
+            return Err("malformed rider row".into());
+        };
+        let point = Vec3::new(mm(x)?, mm(y)?, mm(z)?);
+        if *n == slot && offset.replace(point).is_some() {
+            return Err("duplicate rider slot".into());
+        }
+    }
+    let offset = offset.ok_or("missing rider slot point")?;
+    let frame =
+        sim::ground::scene::xform_to(tree, parent, tree.handle(ground).ok_or("missing ground")?)?;
+    let local_pos = offset.plus(local.position).map_err(|e| format!("{e:?}"))?;
+    Ok(sim::ground::scene::Xform {
+        pos: frame.point(local_pos)?,
+        rot: frame
+            .rot
+            .then(local.orientation)
+            .map_err(|e| format!("{e:?}"))?,
+    })
 }
 
 fn carried_pose_fixture(rides: Option<Value>) -> (replica::tree::Tree, Id, Id) {
