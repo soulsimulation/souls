@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { REPO_ROOT } from '../../lib/paths.mjs';
@@ -79,7 +79,9 @@ test('#5383: the card game has the same shape: a required dealer at the deck in 
 test('#5430: the dance floor: a required DJ at the deck in the thing, dancers who stand on the floor\'s own spots, one form in and one out each', () => {
   const e = entryOf(CASES.dance);
   assert.deepEqual(e.roles.dj, { need: 'required', places: { in: 'this', slots: ['at_the_deck'] } });
-  assert.deepEqual(e.roles.dancer.places.slots, ['spot_1', 'spot_2', 'spot_3', 'spot_4', 'spot_5', 'spot_6']);
+  // #5873: 31 spots in rings round the middle, nearest first (the place budget of one kind; 120 waits for #5883).
+  assert.deepEqual(e.roles.dancer.places.slots, Array.from({ length: 31 }, (_, k) => `spot_${k + 1}`));
+  assert.equal(e.links.dancer.most, 31);
   assert.equal(e.roles.dancer.need, 'optional');
   for (const s of ['at_the_deck', ...e.roles.dancer.places.slots]) {
     assert.equal(e.slots[s].admits, 'body');
@@ -87,12 +89,12 @@ test('#5430: the dance floor: a required DJ at the deck in the thing, dancers wh
     assert.equal(e.points[e.slots[s].stand].role, 'stand', `${s} is a standing place`);
   }
   assert.ok(e.geometry.bounds_mm[1] < 220, 'the floor is walked over (below the lowest height a box blocks a body at)');
-  // Each dancer faces the deck (the maintainer's review of the first clip): a slot's yaw turns the thing's +z, so the
-  // way it faces, (sin, cos) of its yaw, points from the spot at the deck to within a degree.
-  const deck = e.slots.at_the_deck.at_mm, [dx, dz] = [0, deck[2] + 600];
+  // #5873: each dancer faces the middle of the floor, so the dancers make a ring: a slot's yaw turns the thing's +z, so
+  // the way it faces, (sin, cos) of its yaw, points from the spot at the middle to within a degree.
+  const [dx, dz] = [0, 0];
   for (const s of e.roles.dancer.places.slots) {
     const { at_mm: [x, , z], yaw_mdeg: yaw } = e.slots[s], want = Math.atan2(dx - x, dz - z), got = (yaw / 1000) * Math.PI / 180;
-    assert.ok(Math.abs(Math.atan2(Math.sin(got - want), Math.cos(got - want))) < Math.PI / 180, `${s} faces the deck`);
+    assert.ok(Math.abs(Math.atan2(Math.sin(got - want), Math.cos(got - want))) < Math.PI / 180, `${s} faces the middle`);
     assert.equal(e.points[e.slots[s].stand].yaw_mdeg, yaw, `${s}: its stand point faces the same way`);
   }
   const links = (f, change) => (f.effects ?? []).filter((x) => x.change === change && x.from === 'actor').map((x) => x.link);
@@ -104,7 +106,18 @@ test('#5430: the dance floor: a required DJ at the deck in the thing, dancers wh
   }
   const { template } = sceneOf(CASES.dance);
   assert.deepEqual(template.batches[0].ops.filter((o) => o.op === 'place').map((o) => o.def), ['core/dance_floor@1']);
-  assert.deepEqual(CASES.dance.people.filter((p) => p.then).map((p) => p.then.join(' ')), ['act dance --wait', 'act dance --wait', 'act dance --wait']);
+  // #5873: one command each. The dancer's join is its whole turn: walk to its spot, then existing moves, then it stays
+  assert.deepEqual(CASES.dance.people.filter((p) => p.then), []);
+  const steps = e.forms.join_the_dance.steps;
+  assert.deepEqual(steps[0], { step: 'walk_to', point: { arg: 'spot' } });
+  assert.deepEqual(steps.slice(1).map((s) => s.move), ['dance', 'jump', 'dance', 'cheer']);
+  for (const s of steps.slice(1)) {
+    assert.equal(s.step, 'move');
+    assert.ok(existsSync(join(REPO_ROOT, 'content/moves', `${s.move}.json`)), `${s.move} is an existing move`);
+  }
+  assert.deepEqual(e.forms.play_the_deck.steps, [{ step: 'walk_to', point: 'at_the_deck' }], 'the DJ only walks to the deck, never a spot');
+  assert.equal(e.forms.play_the_deck.takes, undefined, 'no slot argument: a bare act cannot pick a dancer\'s spot');
+  assert.equal(new Set(CASES.dance.people.map((p) => p.body)).size, CASES.dance.people.length, 'each Soul in a different body');
 });
 
 test('#5380: the conference: a required speaker at the lectern, listeners who sit near, one Soul one role, listeners facing the speaker', () => {
