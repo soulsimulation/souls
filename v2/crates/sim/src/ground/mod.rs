@@ -753,7 +753,7 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
     {
         let lifted = raw.with_tops(&s.covers);
         for c in &s.covers {
-            for (p0, p1) in scene::high_edges(raw, &lifted, c) {
+            for (p0, p1) in scene::high_edges(raw, &lifted, &s.waters, c) {
                 let mut parts = Vec::new();
                 edges_grown(&vec![vec![vec![g(p0)?, g(p1)?]]], d, &mut parts);
                 for p in parts {

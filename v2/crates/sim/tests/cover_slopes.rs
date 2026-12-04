@@ -47,7 +47,8 @@ fn inside(r: &[[i64; 2]], [x, z]: [i64; 2]) -> bool {
     odd
 }
 
-/// The most cover surface `s` stands over the terrain anywhere on a 0.5 m grid inside it and at its corners, µm.
+/// The most cover surface `s` stands over the terrain (its own height, 0 off it) anywhere on a 0.5 m grid inside it and
+/// at its corners, µm.
 fn most_over(t: Option<&Terrain>, s: &Surface) -> i64 {
     let (x0, z0, x1, z1) = s
         .ring
@@ -58,7 +59,7 @@ fn most_over(t: Option<&Terrain>, s: &Surface) -> i64 {
     let mut most = s
         .ring
         .iter()
-        .map(|p| s.y - Terrain::ground(t, p[0], p[1], s.y))
+        .map(|p| s.y - terrain_at(t, p[0], p[1]))
         .max()
         .unwrap_or(0);
     let mut z = z0;
@@ -66,7 +67,7 @@ fn most_over(t: Option<&Terrain>, s: &Surface) -> i64 {
         let mut x = x0;
         while x <= x1 {
             if inside(&s.ring, [x, z]) {
-                most = most.max(s.y - Terrain::ground(t, x, z, s.y));
+                most = most.max(s.y - terrain_at(t, x, z));
             }
             x += 500_000;
         }
@@ -75,14 +76,21 @@ fn most_over(t: Option<&Terrain>, s: &Surface) -> i64 {
     most
 }
 
+/// The terrain's height at (x, z), µm, 0 off it.
+fn terrain_at(t: Option<&Terrain>, x: i64, z: i64) -> i64 {
+    t.and_then(|t| t.height_at(x, z)).unwrap_or(0)
+}
+
 /// What the sweep found on a world: its covers, those more than a step over the terrain somewhere, the bodies stood
-/// on a 2 m grid over every cover, and those sunk.
+/// on a 2 m grid over every cover, and those sunk, the first few as (the cover's top, the body's feet, the terrain
+/// there, how far sunk), mm.
 #[derive(Debug, Default)]
 struct Found {
     covers: usize,
     high: usize,
     bodies: usize,
     sunk: usize,
+    first: Vec<[i64; 4]>,
 }
 
 fn sweep(t: &Town, ground: Id) -> Found {
@@ -108,8 +116,13 @@ fn sweep(t: &Town, ground: Id) -> Found {
                     && let Some(b) = stood(t, ground, x, z)
                 {
                     f.bodies += 1;
-                    if t.sunk(&b).is_some() {
+                    if let Some(below) = t.sunk(&b) {
                         f.sunk += 1;
+                        if f.first.len() < 12 {
+                            let y = b.pose.position.y;
+                            f.first
+                                .push([c.y, y, terrain_at(terrain, x, z), below].map(|v| v / 1000));
+                        }
                     }
                 }
                 x += 2_000_000;

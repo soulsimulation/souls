@@ -1133,11 +1133,12 @@ pub fn above_ground(t: Option<&Terrain>, s: &Surface) -> i64 {
 }
 
 /// The stretches of ground cover `c`'s edge (the open ground's frame, µm; #5984) where its top stands more than a
-/// [`STEP`] over what lies just beyond it: the open ground (`raw`, the terrain alone, read as [`above_ground`] reads a
-/// cover) or another cover's top (`lifted`, the terrain with the covers' tops). On a slope a flat cover's low end
-/// stands higher over the terrain than its middle: nobody steps on or off there, and the cut takes the ground along
-/// it as along a footprint's edge. Each stretch runs from the last sample before it to the first after, every 250 mm.
-pub fn high_edges(raw: &Terrain, lifted: &Terrain, c: &Surface) -> Vec<(Xz, Xz)> {
+/// [`STEP`] over what lies just beyond it: the terrain (`raw`, its tops aside; 0 off it) or another cover's top
+/// (`lifted`, the terrain with the covers' tops). On a slope a flat cover's low end stands higher over the terrain than
+/// its middle: nobody steps on or off there, and the cut takes the ground along it as along a footprint's edge. Where
+/// a water lies beyond (`waters`: a pier's edge over the sea) the edge is left as it is. Each stretch runs from the last
+/// sample before it to the first after, every 250 mm.
+pub fn high_edges(raw: &Terrain, lifted: &Terrain, waters: &[Water], c: &Surface) -> Vec<(Xz, Xz)> {
     const EVERY: i64 = 250_000;
     const BEYOND: i64 = 50_000;
     let mut out = Vec::new();
@@ -1158,7 +1159,10 @@ pub fn high_edges(raw: &Terrain, lifted: &Terrain, c: &Surface) -> Vec<(Xz, Xz)>
             if inside(&c.ring, q) {
                 q = [p[0] - normal[0], p[1] - normal[1]];
             }
-            let ground = Terrain::ground(Some(raw), q[0], q[1], c.y);
+            if wet(waters, q) {
+                return false;
+            }
+            let ground = raw.height_at(q[0], q[1]).unwrap_or(0);
             let beyond = lifted
                 .top_over(q[0], q[1])
                 .map_or(ground, |t| t.max(ground));
@@ -1183,6 +1187,31 @@ pub fn high_edges(raw: &Terrain, lifted: &Terrain, c: &Surface) -> Vec<(Xz, Xz)>
         }
     }
     out
+}
+
+/// Whether (x, z) lies in one of `waters`: inside its outline, or within half its width of a river's line.
+fn wet(waters: &[Water], q: Xz) -> bool {
+    waters.iter().any(|w| {
+        (w.ring.len() >= 3 && inside(&w.ring, q))
+            || w.line.windows(2).any(|s| {
+                let (a, b) = (s[0], s[1]);
+                let (dx, dz) = (i128::from(b[0] - a[0]), i128::from(b[1] - a[1]));
+                let (px, pz) = (i128::from(q[0] - a[0]), i128::from(q[1] - a[1]));
+                let l2 = dx * dx + dz * dz;
+                let t = if l2 == 0 {
+                    0
+                } else {
+                    (px * dx + pz * dz).clamp(0, l2)
+                };
+                let (ex, ez) = if l2 == 0 {
+                    (px, pz)
+                } else {
+                    (px - dx * t / l2, pz - dz * t / l2)
+                };
+                let r = i128::from(w.width / 2);
+                ex * ex + ez * ez <= r * r
+            })
+    })
 }
 
 /// How far a body's feet may lie below the top of what it stands on or in, µm, before it is sunk (#5916,
