@@ -205,23 +205,23 @@ export const lectureProjector = lecture('lecture-projector', 'Lecture with a pro
   ['nyx', 'kweku', 'verdelis'], { eye: [4.5, 3.0, 9.5], at: [-0.8, 1.2, 2.8] });
 
 /** #5880: who hears is the activity, not distance. A speaker at the lectern, a listener on the front bench (3.3 m), one
- *  on a back bench 8.6 m away (beyond a say's 5 m), and a bystander standing 2 m beside the lectern who never joins. Before
+ *  on a back bench about 11 m away (the issue's back row at 10 to 12 m, beyond a say's 5 m), and a bystander standing 2 m beside the lectern who never joins. Before
  *  anyone leaves the speaker says one line: both listeners hear it, the bystander does not. */
 const HEARD = 'Can the back row hear me';
 export const lectureHearing = {
   ...lecture('lecture-hearing', 'Lecture heard by its members', 'A lectern, a bench near it and one far back.', null, [], null),
   seats: [
     { def: 'core/bench@1', name: 'bench-front', p: [0, 0, 5.8], r: facingLecture(0, 5.8) },
-    { def: 'core/bench@1', name: 'bench-back', p: [0, 0, 11.1], r: facingLecture(0, 11.1) },
+    { def: 'core/bench@1', name: 'bench-back', p: [0, 0, 14.0], r: facingLecture(0, 14.0) },
   ],
   people: [
     { name: 'Speaker', role: 'speaker', away: [5, 0], beforeLeave: ['say', HEARD] },
     { name: 'Ash', away: [-5, 5], body: 'pip' },
-    { name: 'Bay', away: [5, 12], body: 'kweku' },
+    { name: 'Bay', away: [5, 15], body: 'kweku' },
     { name: 'Elm', away: [2, 2.5], body: 'ghost', bystander: true },
   ],
   hears: HEARD,
-  camera: { eye: [8.5, 4.5, 13], at: [0, 0.8, 6] },
+  camera: { eye: [9.5, 5.5, 17], at: [0, 0.8, 8] },
 };
 
 export const CASES = { meal, party, game, dance, 'dance-leave': danceLeave, 'dance-twelve': danceTwelve, conference,
