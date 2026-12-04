@@ -2057,6 +2057,13 @@ impl Engine {
                     self.keep_parked_leave(&mut tree, activity, original, now)?;
                     return Ok(());
                 }
+                let cancellation = if self.activities.members(activity).is_some_and(|members| {
+                    members.iter().any(|m| m.body == a.body && m.soul == a.soul)
+                }) {
+                    c.prepare_activity_track_cancel(a.body, activity, &town.surfaces)?
+                } else {
+                    None
+                };
                 if self.carry_commits.contains_key(&activity)
                     && self.activities.members(activity).is_some_and(|members| {
                         members
@@ -2134,6 +2141,9 @@ impl Engine {
                         }
                     }
                     return Err(r);
+                }
+                if let Some(checked) = cancellation {
+                    c.cancel_activity_track(checked);
                 }
                 self.clear_parked_leave(&mut tree, activity, a, now)?;
                 // A carry ends with its activity: what it carried stays where the last sample put it.
@@ -5829,7 +5839,7 @@ impl Engine {
                         arrive: None,
                         hold: false,
                     };
-                    if let Err(e) = c.carry_on(hold.body, track) {
+                    if let Err(e) = c.carry_for_activity(hold.body, activity, track) {
                         eprintln!(
                             "worldd: {} was not walked to its stance: {e}",
                             show(hold.body)
