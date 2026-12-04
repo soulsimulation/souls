@@ -2492,3 +2492,107 @@ fn i5883_a_standing_slot_of_several_places_is_taken_at_the_place_nearest_the_bod
         );
     }
 }
+
+/// #5883 review: a dancer standing on an outer place of a floor's one slot of several places (E16) rises from its own
+/// place, within its own clearance of that place's stand point, never carried to the seat's stand point (the floor's
+/// middle, place 0's), where another dancer stands held in the slot (a body the floor's index does not hold).
+#[test]
+fn i5883_an_outer_dancer_rises_within_its_own_clearance() {
+    let (sit, rise) = (mv("souls:sit"), mv("souls:rise"));
+    let mut w = world(Place {
+        height: 0,
+        ..chair()
+    });
+    for b in std::mem::take(&mut w.bodies) {
+        assert!(w.c.remove(b), "the fixture's bodies leave");
+    }
+    let mut many = w.slots.place(w.chair).expect("the chair").clone();
+    many.more = vec![
+        Vec3::new(900_000, 0, 0),
+        Vec3::new(1_800_000, 0, 0),
+        Vec3::new(-900_000, 0, 0),
+    ];
+    w.slots
+        .replace(w.chair, vec![many.clone()])
+        .expect("unoccupied");
+    let floor = fixture(1);
+    let frame = Frame {
+        node: floor,
+        slot: None,
+    };
+    // one dancer at place 0's stand point (the middle), one at place 2's (the outer): each handed in standing there
+    let mut stood = Vec::new();
+    for k in [0, 2] {
+        let s = super::spot_stand(&many, k).expect("a stand point");
+        let id = w.mint.mint().expect("id");
+        let placed = w.floors[&floor]
+            .place(id, frame, Vec3::new(s.x, 0, s.z), Quat::IDENTITY)
+            .expect("placed");
+        w.c.add(family(), placed).expect("added");
+        let req = Request {
+            body: id,
+            thing: w.chair,
+            slot: None,
+            mv: &sit,
+            stance: Stance::Stand,
+        };
+        let r = w
+            .slots
+            .commit(
+                &mut w.c,
+                &mut w.due,
+                &mut w.mint,
+                &mut w.moves,
+                &Near,
+                &w.floors,
+                &[req],
+                0,
+            )
+            .remove(0)
+            .1;
+        r.expect("handed in standing");
+        run_near_until(&mut w, i64::MAX);
+        assert_eq!(w.slots.spot_of(id), Some((w.chair, 1, k)));
+        stood.push(id);
+    }
+    let (middle, outer) = (stood[0], stood[1]);
+    let n = w
+        .slots
+        .rise(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &Near,
+            outer,
+            &rise,
+            2_000_000,
+        )
+        .expect("rising");
+    let contact = w.moves.record(n).expect("in progress").contact_at();
+    run_near_until(&mut w, contact + 1);
+    let mut t = contact;
+    while w.c.carried(outer) {
+        assert!(t < contact + 10_000_000, "landed within 10 s");
+        t += 50_000;
+        assert!(w.c.step(&w.floors, 50_000, t).refused.is_empty());
+    }
+    let p = w.c.body(outer).expect("a body").pose.position;
+    let own = super::spot_stand(&many, 2).expect("its stand point");
+    let bound = super::rise_bound(w.c.build(outer).expect("a build"));
+    let off = (i128::from(p.x - own.x).pow(2) + i128::from(p.z - own.z).pow(2)).isqrt();
+    println!("outer dancer landed at {p:?}, {off} µm from its own stand point (bound {bound} µm)");
+    assert!(off <= i128::from(bound), "{off} µm from its own place");
+    let mid = super::spot_stand(&many, 0).expect("the middle");
+    let apart = (i128::from(p.x - mid.x).pow(2) + i128::from(p.z - mid.z).pow(2)).isqrt();
+    assert!(
+        apart > 1_000_000,
+        "not carried to the middle: {apart} µm from it"
+    );
+    assert_eq!(
+        w.slots.spot_of(middle),
+        Some((w.chair, 1, 0)),
+        "the middle dancer stays"
+    );
+    assert_eq!(w.slots.spot_of(outer), None, "the outer place is free");
+}

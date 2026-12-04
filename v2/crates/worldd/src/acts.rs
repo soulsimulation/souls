@@ -1631,6 +1631,46 @@ impl HeldOf for Held {
 }
 
 /// The forms in progress, and what they reach that the bodies do not hold.
+/// #5883 review: the place of the seat `seat` (a standing slot of several places) each of its `walkers` (body and run
+/// step, by body id) walks to, as `(walker, place)`. A walker keeps the place `aims` gave it while that place is
+/// `free`: its walk's route is fixed when the walk begins, so a later join or a leave never moves its aim, and no two
+/// walkers are sent to one place. A new walker is given the lowest free place no other walker is given and no other
+/// body stands on (`stood_on(place, walker)`); none when there is no such place (its walk then aims as before at the
+/// seat). The same for the same inputs.
+fn aim_places(
+    aims: &mut BTreeMap<(Id, usize), (Id, u64, u32)>,
+    seat: (Id, u64),
+    walkers: &[(Id, usize)],
+    free: &[u32],
+    stood_on: &dyn Fn(u32, Id) -> bool,
+) -> Vec<((Id, usize), u32)> {
+    let kept = |w: &(Id, usize), aims: &BTreeMap<(Id, usize), (Id, u64, u32)>| {
+        aims.get(w)
+            .filter(|&&(n, s, k)| (n, s) == seat && free.contains(&k))
+            .map(|a| a.2)
+    };
+    let mut given: BTreeSet<u32> = walkers.iter().filter_map(|w| kept(w, aims)).collect();
+    let mut out = Vec::new();
+    for w in walkers {
+        let k = match kept(w, aims) {
+            Some(k) => k,
+            None => {
+                let Some(&k) = free
+                    .iter()
+                    .find(|&&k| !given.contains(&k) && !stood_on(k, w.0))
+                else {
+                    continue;
+                };
+                given.insert(k);
+                aims.insert(*w, (seat.0, seat.1, k));
+                k
+            }
+        };
+        out.push((*w, k));
+    }
+    out
+}
+
 pub struct Acts {
     pub forms: Forms,
     /// The world's entries by kind (`souls-entry/1`).
@@ -1664,6 +1704,9 @@ pub struct Acts {
     /// a walk sent after the run leaves it (intents rule 10); the walk it started beside goes on with it.
     beside: BTreeMap<Id, Driver>,
     planning: RefCell<Planning>,
+    /// #5883 review: the place of a standing slot of several places each walker to it is given ([`aim_places`]), by
+    /// the walker and its run's step: the seat (thing, slot) and the place, kept for the whole walk.
+    aims: BTreeMap<(Id, usize), (Id, u64, u32)>,
     /// The code hatches' modules this world ships (F8, #3713), loaded and checked once, by their SHA-256 multihash.
     hatches: BTreeMap<Vec<u8>, replica::hatch::Loaded>,
     /// The zone's header, which the forms write a take or a put under: given again to forms read back at a restart.
@@ -2373,6 +2416,7 @@ impl Acts {
             beside: BTreeMap::new(),
             blocked: BTreeMap::new(),
             planning: RefCell::new(Planning::default()),
+            aims: BTreeMap::new(),
             hatches: BTreeMap::new(),
             zone: header,
             held: None,
@@ -2614,9 +2658,9 @@ impl Acts {
         let mut sit_walks = BTreeMap::new();
         let (controller, split, slots, map, questions) = match bodies {
             Some(b) => {
-                // #5883: the walkers to one standing slot of several places (a dance floor's), each to its own place:
-                // the slot's free places, lowest first, to its walkers by body id, so a walk ends where its body will
-                // stand and is handed in there (`Slots` takes the free place nearest it).
+                // #5883: the walkers to one standing slot of several places (a dance floor's), each to its own place,
+                // fixed for its whole walk ([`aim_places`]), so a walk ends where its body will stand and is handed in
+                // there (`Slots` takes the free place nearest it).
                 let mut shared: BTreeMap<(Id, u64), Vec<(Id, usize)>> = BTreeMap::new();
                 for (body, (step, node, slot, standing)) in self.forms.seat_walks() {
                     let Some(p) = b.slots.place_in(node, slot) else {
@@ -2629,6 +2673,8 @@ impl Acts {
                         sit_walks.insert(body, (step, p.floor, Vec3::new(stand.x, y, stand.z)));
                     }
                 }
+                let walking: BTreeSet<(Id, usize)> = shared.values().flatten().copied().collect();
+                self.aims.retain(|w, _| walking.contains(w));
                 for ((node, slot), walkers) in shared {
                     let (Some(p), free) = (
                         b.slots.place_in(node, slot),
@@ -2639,7 +2685,22 @@ impl Acts {
                     let (Ok(stand), y) = (p.stand(), p.point.y - p.place.height) else {
                         continue;
                     };
-                    for ((body, step), k) in walkers.into_iter().zip(free) {
+                    // a place another body stands on (not held: one stepping off, a passer-by) is given to no new walker
+                    let near = b.runner.controller.near();
+                    let stood_on = |k: u32, walker: Id| {
+                        p.facing.rotate(p.spot(k)).is_ok_and(|d| {
+                            near.bodies_within(
+                                p.floor,
+                                [stand.x + d.x, stand.z + d.z],
+                                sim::controller::LANDING_ROOM,
+                            )
+                            .iter()
+                            .any(|(o, _)| *o != walker)
+                        })
+                    };
+                    let aimed =
+                        aim_places(&mut self.aims, (node, slot), &walkers, &free, &stood_on);
+                    for ((body, step), k) in aimed {
                         if let Ok(d) = p.facing.rotate(p.spot(k)) {
                             sit_walks.insert(
                                 body,
@@ -3584,6 +3645,64 @@ mod number_tests {
         // A number past i64 stays a slot number, refused there by name.
         let huge = BTreeMap::from([("n".to_owned(), u64::MAX)]);
         assert_eq!(numbers(&entry, "post", &huge).1, huge);
+    }
+}
+
+#[cfg(test)]
+mod aim_tests {
+    use super::*;
+
+    /// #5883 review: walkers to one standing slot of several places join one after another, and a holder leaves while
+    /// two of them walk. Each keeps the place it was first given for its whole walk (its route is fixed when the walk
+    /// begins); no two are given one place; a later walker takes the lowest place no walker has and no body stands on.
+    #[test]
+    fn i5883_each_walker_keeps_its_place_through_staggered_joins_and_a_leave() {
+        let id = |n| Id::new(Scope([0x58; 16]), n).unwrap();
+        let (floor, other) = ((id(100), 1), (id(101), 1));
+        let (e, c, d, f) = ((id(1), 0), (id(3), 0), (id(4), 0), (id(5), 0));
+        let mut aims = BTreeMap::new();
+        let none = |_: u32, _: Id| false;
+        let all: Vec<u32> = (0..8).collect();
+        // a holder stands in place 0: C walks in and is given 1, then D joins (staggered) and is given 2
+        let held = &all[1..];
+        assert_eq!(
+            aim_places(&mut aims, floor, &[c], held, &none),
+            vec![(c, 1)]
+        );
+        assert_eq!(
+            aim_places(&mut aims, floor, &[c, d], held, &none),
+            vec![(c, 1), (d, 2)]
+        );
+        // the holder leaves while both walk: place 0 is free again, and neither is moved off its place
+        assert_eq!(
+            aim_places(&mut aims, floor, &[c, d], &all, &none),
+            vec![(c, 1), (d, 2)]
+        );
+        // E (a lower id) joins after: the lowest place no walker has, not C's
+        assert_eq!(
+            aim_places(&mut aims, floor, &[e, c, d], &all, &none),
+            vec![(e, 0), (c, 1), (d, 2)]
+        );
+        // C is handed in (its place held, it walks no more): the others keep theirs; F is given the next place no body
+        // stands on (someone stands on 3)
+        aims.remove(&c);
+        let held: Vec<u32> = all.iter().copied().filter(|&k| k != 1).collect();
+        let on3 = |k: u32, _: Id| k == 3;
+        assert_eq!(
+            aim_places(&mut aims, floor, &[e, d, f], &held, &on3),
+            vec![(e, 0), (d, 2), (f, 4)]
+        );
+        // a walker now bound for another seat is given a place there, not its old one
+        assert_eq!(
+            aim_places(&mut aims, other, &[f], &all, &none),
+            vec![(f, 0)]
+        );
+        assert_eq!(aims[&f], (other.0, other.1, 0));
+        // no free place: no aim
+        assert_eq!(
+            aim_places(&mut BTreeMap::new(), floor, &[f], &[], &none),
+            vec![]
+        );
     }
 }
 
