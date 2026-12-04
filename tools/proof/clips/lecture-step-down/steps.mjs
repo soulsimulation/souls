@@ -34,9 +34,11 @@ async function follow(page, name) {
 
 export default async function steps(page, { mark }) {
   await page.waitForTimeout(2000);
+  // one follow and one pull-back (each wheel step takes about 3 s on the runner, so a second one would pass the take's
+  // 90 s): Sol stands beside the lectern after stepping down, so the lectern, and Ash on it, stay in frame
+  await follow(page, 'Sol');
+  mark('follow Sol');
   for (const name of ['Sol', 'Ash']) {
-    await follow(page, name);
-    mark(`follow ${name}`);
     await page.waitForTimeout(3000);
     mark(`${name} takes the lectern`);
     log(`${name} join ${lecture.id} speaker`, await soul(name).cli('join', lecture.id, 'speaker'));
