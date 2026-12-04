@@ -328,7 +328,8 @@ pub struct Bodies {
     /// could not place again where the log had it, by name: `climb-out` or `resume-nearest` (carried on along a clean
     /// way), `resume-seated` (back in the place it was climbing out of), `resume-seated-other` (that place taken:
     /// another free place of its thing), `resume-placed` (standing at its floor's nearest free legal point),
-    /// `resume-stood` (logged seated, its seat taken or gone: standing) or `resume-entry` (standing at the world's entry).
+    /// `resume-stood` (logged seated, its seat taken or gone: standing), `resume-lifted` (logged more than 35 mm below
+    /// its floor, its ground corrected since: standing on it, #5993) or `resume-entry` (standing at the world's entry).
     /// Each is also an entry on the body ([`crate::unstick::restarted`]).
     pub resumed: Vec<(Id, &'static str)>,
     /// The restart's entries the next step writes: body, how, node, from and to ([`Bodies::restarted_as`]).
@@ -945,6 +946,7 @@ impl Bodies {
             detail: "no prepared geometry".into(),
         })?;
         let mut resume = None;
+        let mut lifted = None;
         let body = match placed.get(&body.id) {
             Some((p, _)) => match p.support {
                 Support::Surface { surface, .. } => match surfaces.get(&surface) {
@@ -966,6 +968,8 @@ impl Bodies {
                         let clean = r.to();
                         match r {
                             sim::slots::Resumed::Stood => {}
+                            // Below its floor (its ground corrected since, #5993): placed on it at once, named.
+                            sim::slots::Resumed::Lifted(_) => lifted = Some((surface, p.position)),
                             sim::slots::Resumed::Held => resume = Some((surface, None, r)),
                             _ => resume = clean.map(|to| (surface, Some(to), r)),
                         }
@@ -1011,11 +1015,19 @@ impl Bodies {
         let id = body.id;
         let logged = match (&resume, placed.get(&id)) {
             (Some((_, None, _)), Some((p, _))) => *p,
+            (_, Some((p, _))) if lifted.is_some() => *p,
             _ => body.pose,
         };
         self.logged.insert(id, logged);
         self.add_body_built(family.clone(), body, build)?;
         let from = logged.position;
+        // Lifted onto its corrected ground (#5993): named, with the height the log had and the one it stands at.
+        if let Some((floor, was)) = lifted
+            && let Some(b) = self.runner.controller.body(id)
+        {
+            let to = b.pose.position;
+            self.restarted_as(id, "resume-lifted", floor, was, to);
+        }
         match resume {
             // Carried no faster up or down than a walk climbs (#5695): a body killed high on a step down from a raised
             // standing slot comes down at the step's own pace, never dropped.

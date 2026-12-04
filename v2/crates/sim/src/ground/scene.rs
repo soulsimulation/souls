@@ -580,8 +580,9 @@ impl Terrain {
     }
 
     /// The open ground's height at (x, z) under something at height `y`, µm: of the terrain's height (`t`) and 0, the
-    /// nearer `y` (#3227). The open ground is the terrain, but ground cover over water (a pier, a shore) is at 0 over a
-    /// bed far below, as N11a's mover reads it; 0 off the terrain or with none.
+    /// nearer `y` (#3227). The open ground is the terrain; over water, where `t` carries the covers' tops
+    /// ([`Terrain::with_tops`]), ground cover (a pier, a shore) is at its top, as the mover reads it (#5984), and on the
+    /// terrain alone the bed lies far below and 0 is the nearer; 0 off the terrain or with none.
     pub fn ground(t: Option<&Terrain>, x: i64, z: i64, y: i64) -> i64 {
         match t.and_then(|t| t.height_at(x, z)) {
             Some(h) if (y - h).abs() < y.abs() => h,

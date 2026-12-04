@@ -318,7 +318,8 @@ impl Surface {
 
     /// The same surface on terrain `t` (the open ground's, `crate::ground::OpenGround::terrain`): inside a triangle
     /// that `on` marks (per piece, per triangle: `crate::ground::OpenGround::on_terrain`), the height is the
-    /// terrain's, read at the point; elsewhere (a pier over water, a floor) it is the triangle's.
+    /// terrain's, read at the point, the covers' tops included (a pier over water stands at its top, #5984); elsewhere
+    /// (open water at its level, a floor) it is the triangle's.
     pub fn on_terrain(self, t: Terrain, on: Vec<Vec<bool>>) -> Surface {
         self.on_terrain_shared(Arc::new(t), on)
     }
