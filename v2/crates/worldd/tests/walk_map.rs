@@ -527,7 +527,7 @@ fn b3_own_member_landing() {
                     .map(|(_, pose, _)| pose),
                 _ => None,
             })
-            .last()
+            .next_back()
             .expect("actual blocker body row");
         assert_eq!(body_pose.position, before);
         assert_eq!(
