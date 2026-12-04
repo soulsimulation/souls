@@ -1,53 +1,340 @@
 use super::*;
 use replica::effects::{Header, schema_hash};
 
-fn id(n: u64) -> Id { Id::new(Scope([0x39; 16]), n).unwrap() }
-fn named() -> Name { name(&format!("eden:thing@1220{}", "39".repeat(32))) }
+fn id(n: u64) -> Id {
+    Id::new(Scope([0x39; 16]), n).unwrap()
+}
+fn named() -> Name {
+    name(&format!("eden:thing@1220{}", "39".repeat(32)))
+}
 fn tree(parts: &[(Vec3, Quat, Vec<i64>)]) -> replica::tree::Tree {
-    let h = Header::read(&encode(&Value::Map(BTreeMap::from([
-        (1, Value::Bytes(Hash::of(Purpose::Fixture, b"fixture-geometry").to_bytes())),
-        (2, Value::Bytes(schema_hash().to_bytes())), (3, Value::Bytes(id(1).scope().0.to_vec())),
-        (4, id(1).to_value()), (5, Value::Uint(0)),
-        (6, Value::Array(vec![Value::Text(named())])), (7, Value::Array(vec![])),
-    ]))).unwrap()).unwrap();
+    let h = Header::read(
+        &encode(&Value::Map(BTreeMap::from([
+            (
+                1,
+                Value::Bytes(Hash::of(Purpose::Fixture, b"fixture-geometry").to_bytes()),
+            ),
+            (2, Value::Bytes(schema_hash().to_bytes())),
+            (3, Value::Bytes(id(1).scope().0.to_vec())),
+            (4, id(1).to_value()),
+            (5, Value::Uint(0)),
+            (6, Value::Array(vec![Value::Text(named())])),
+            (7, Value::Array(vec![])),
+        ])))
+        .unwrap(),
+    )
+    .unwrap();
     let mut tree = replica::tree::Tree::start(id(1), named());
-    let changes = parts.iter().enumerate().map(|(i, (at, turn, row))| Change::Create {
-        node: id(i as u64 + 2), kind: named(), audience: Audience::Everyone,
-        pose: Pose { position: *at, orientation: *turn, ..pose(id(1), None) },
-        fields: BTreeMap::from([(scene::F_SOLIDS, Value::Array(vec![Value::Array(row.iter().copied().map(replica::sky::int).collect())]))]),
-    }).collect();
-    let p = replica::effects::Part::of_effects(h.hash().to_bytes(), vec![effect(0, id(1), changes)]).unwrap();
+    let changes = parts
+        .iter()
+        .enumerate()
+        .map(|(i, (at, turn, row))| Change::Create {
+            node: id(i as u64 + 2),
+            kind: named(),
+            audience: Audience::Everyone,
+            pose: Pose {
+                position: *at,
+                orientation: *turn,
+                ..pose(id(1), None)
+            },
+            fields: BTreeMap::from([(
+                scene::F_SOLIDS,
+                Value::Array(vec![Value::Array(
+                    row.iter().copied().map(replica::sky::int).collect(),
+                )]),
+            )]),
+        })
+        .collect();
+    let p =
+        replica::effects::Part::of_effects(h.hash().to_bytes(), vec![effect(0, id(1), changes)])
+            .unwrap();
     tree.apply(&h, &p).unwrap();
     tree
 }
-const FOOTPRINT: [[i64; 2]; 4] = [[-500_000,-500_000],[500_000,-500_000],[500_000,500_000],[-500_000,500_000]];
-fn far_footprint() -> [[i64;2];4] { FOOTPRINT.map(|p| [p[0]+20_000_000,p[1]]) }
-fn box_row() -> Vec<i64> { vec![0,0,300,300,0,0,600] }
+const FOOTPRINT: [[i64; 2]; 4] = [
+    [-500_000, -500_000],
+    [500_000, -500_000],
+    [500_000, 500_000],
+    [-500_000, 500_000],
+];
+fn far_footprint() -> [[i64; 2]; 4] {
+    FOOTPRINT.map(|p| [p[0] + 20_000_000, p[1]])
+}
+fn box_row() -> Vec<i64> {
+    vec![0, 0, 300, 300, 0, 0, 600]
+}
 
 #[test]
 fn fixture_rejects_lying_and_rotated_stock_entering_plan_footprint() {
-    let roll = Quat::new(759_250_125,0,0,759_250_125).unwrap();
-    for yaw in [0,37_000,90_000] {
+    let roll = Quat::new(759_250_125, 0, 0, 759_250_125).unwrap();
+    for yaw in [0, 37_000, 90_000] {
         let turn = Quat::from_yaw_mdeg(yaw).unwrap().then(roll).unwrap();
-        let at = Quat::from_yaw_mdeg(yaw).unwrap().rotate(Vec3::new(2_000_000,0,0)).unwrap();
-        let t = tree(&[(at,turn,vec![0,0,100,150,0,0,2400])]);
+        let mut at = Quat::from_yaw_mdeg(yaw)
+            .unwrap()
+            .rotate(Vec3::new(2_000_000, 0, 0))
+            .unwrap();
+        at.y = 100_000;
+        let t = tree(&[(at, turn, vec![0, 0, 100, 150, 0, 0, 2400])]);
         // Committed pose is lying; the authored height reaches the plan even though its origin does not.
-        let b=scene::solids_under(&t,t.handle(id(2)).unwrap(),t.handle(id(1)).unwrap()).unwrap();
-        assert_eq!((b[0].y0,b[0].y1),(-100_000,100_000));
-        assert!(geometry(&t,id(1),&[id(2)],&FOOTPRINT,&[]).unwrap_err().contains("plan-footprint"));
+        let b =
+            scene::solids_under(&t, t.handle(id(2)).unwrap(), t.handle(id(1)).unwrap()).unwrap();
+        assert_eq!((b[0].y0, b[0].y1), (0, 200_000));
+        assert!(
+            geometry(&t, id(1), &[id(2)], &FOOTPRINT, &[])
+                .unwrap_err()
+                .contains("plan-footprint")
+        );
     }
 }
 
 #[test]
 fn fixture_rejects_overlapping_committed_stocks() {
-    let t=tree(&[(Vec3::ZERO,Quat::IDENTITY,box_row()),(Vec3::new(100_000,0,0),Quat::IDENTITY,box_row())]);
-    assert!(geometry(&t,id(1),&[id(2),id(3)],&far_footprint(),&[]).unwrap_err().contains("stock-overlap"));
+    let t = tree(&[
+        (Vec3::ZERO, Quat::IDENTITY, box_row()),
+        (Vec3::new(100_000, 0, 0), Quat::IDENTITY, box_row()),
+    ]);
+    assert!(
+        geometry(&t, id(1), &[id(2), id(3)], &far_footprint(), &[])
+            .unwrap_err()
+            .contains("stock-overlap")
+    );
 }
 
 #[test]
 fn fixture_rejects_blocked_required_approach() {
     let entry=json::parse(r#"{"kind":"test:load","points":{"a":{"role":"grip","at_mm":[0,300,-1000]},"b":{"role":"grip","at_mm":[0,300,1000]}},"geometry":{"bounds_mm":[600,600,2000]},"motion":{"how":"two_hands"}}"#).unwrap();
-    let slot=json::parse(r#"{"at_mm":[0,0,0],"turn_mdeg":0}"#).unwrap();
-    let t=tree(&[(Vec3::new(5_000_000,0,0),Quat::IDENTITY,box_row()),(Vec3::ZERO,Quat::IDENTITY,vec![0,0,3000,3000,0,0,3000])]);
-    assert!(geometry(&t,id(1),&[id(2)],&far_footprint(),&[(entry,slot)]).unwrap_err().contains("approach"));
+    let slot = json::parse(r#"{"at_mm":[0,0,0],"turn_mdeg":0}"#).unwrap();
+    let t = tree(&[
+        (Vec3::new(5_000_000, 0, 0), Quat::IDENTITY, box_row()),
+        (
+            Vec3::ZERO,
+            Quat::IDENTITY,
+            vec![0, 0, 3000, 3000, 0, 0, 3000],
+        ),
+    ]);
+    assert!(
+        geometry(
+            &t,
+            id(1),
+            &[id(2)],
+            &far_footprint(),
+            &[(entry.clone(), slot.clone())]
+        )
+        .unwrap_err()
+        .contains("approach")
+    );
+    let clear = tree(&[(Vec3::new(5_000_000, 0, 0), Quat::IDENTITY, box_row())]);
+    geometry(&clear, id(1), &[id(2)], &far_footprint(), &[(entry, slot)])
+        .expect("same approach with the blocker absent");
+}
+
+#[test]
+fn fixture_clear_nonoverlapping_stocks_are_not_rejected() {
+    let t = tree(&[
+        (Vec3::new(5_000_000, 0, 0), Quat::IDENTITY, box_row()),
+        (Vec3::new(7_000_000, 0, 0), Quat::IDENTITY, box_row()),
+    ]);
+    geometry(&t, id(1), &[id(2), id(3)], &FOOTPRINT, &[]).unwrap();
+}
+
+fn public_input() -> J {
+    use replica::effects::{NodeState, State};
+    let entry=json::parse(r#"{"format":"souls-entry/1","kind":"test:load","owner":"thing","points":{"a":{"role":"grip","at_mm":[0,300,-1000]},"b":{"role":"grip","at_mm":[0,300,1000]}},"geometry":{"bounds_mm":[600,600,2000]},"motion":{"how":"two_hands"}}"#).unwrap();
+    let plan=json::parse(r#"{"format":"souls-entry/1","kind":"test:plan","owner":"thing","slots":{"part":{"admits":"thing","kinds":["test:load"],"most":1,"at_mm":[0,0,0]}}}"#).unwrap();
+    let entries = obj(vec![("test:load", entry), ("test:plan", plan.clone())]);
+    let kinds = observe::load_entries(&entries).unwrap();
+    let pin = |plain: &str| {
+        kinds
+            .admits()
+            .into_keys()
+            .find(|n| replica::world_model::plain(n) == plain)
+            .unwrap()
+    };
+    let native = |plain: &str| format!("{plain}@1220{}", "39".repeat(32));
+    let root = native("souls:place");
+    let ground = native("eden:ground");
+    let body = native("souls:body");
+    let yard = native("eden:place");
+    let mut state = State::start(id(1), name(&root));
+    let node = |kind: &str, parent, at, fields| {
+        let p = Pose {
+            position: at,
+            ..pose(parent, None)
+        };
+        let Value::Map(mut place) = p.to_value() else {
+            panic!()
+        };
+        place.remove(&1);
+        NodeState {
+            kind: name(kind),
+            parent: Some(parent),
+            slot: None,
+            audience: Audience::Everyone,
+            fields,
+            place: Some(Value::Map(place)),
+            motion: None,
+        }
+    };
+    state
+        .nodes
+        .insert(id(2), node(&ground, id(1), Vec3::ZERO, BTreeMap::new()));
+    state.nodes.insert(
+        id(3),
+        node(
+            &body,
+            id(2),
+            Vec3::new(-4_000_000, 0, -4_000_000),
+            BTreeMap::new(),
+        ),
+    );
+    state.nodes.insert(
+        id(4),
+        node(
+            &pin("test:load"),
+            id(2),
+            Vec3::new(5_000_000, 0, 0),
+            BTreeMap::from([(
+                12,
+                Value::Array(vec![Value::Array(
+                    vec![0, 0, 300, 1000, 0, 0, 600]
+                        .into_iter()
+                        .map(replica::sky::int)
+                        .collect(),
+                )]),
+            )]),
+        ),
+    );
+    state.nodes.insert(
+        id(5),
+        node(
+            &pin("test:plan"),
+            id(2),
+            Vec3::ZERO,
+            BTreeMap::from([(13, replica::kinds::defined::slots_of(&plan).unwrap())]),
+        ),
+    );
+    let ring = [
+        [-10000, -10000],
+        [10000, -10000],
+        [10000, 10000],
+        [-10000, 10000],
+    ]
+    .into_iter()
+    .map(|p| Value::Array(p.into_iter().map(replica::sky::int).collect()))
+    .collect();
+    state.nodes.insert(
+        id(6),
+        node(
+            &yard,
+            id(2),
+            Vec3::ZERO,
+            BTreeMap::from([(11, Value::Array(ring))]),
+        ),
+    );
+    let mut pins = kinds
+        .admits()
+        .into_keys()
+        .map(|k| Value::Text(name(&k)))
+        .collect::<Vec<_>>();
+    pins.extend(
+        [root, ground, body, yard]
+            .into_iter()
+            .map(|k| Value::Text(name(&k))),
+    );
+    let header = Header::read(
+        &encode(&Value::Map(BTreeMap::from([
+            (
+                1,
+                Value::Bytes(Hash::of(Purpose::Fixture, b"prepared-public").to_bytes()),
+            ),
+            (2, Value::Bytes(schema_hash().to_bytes())),
+            (3, Value::Bytes(id(1).scope().0.to_vec())),
+            (4, id(1).to_value()),
+            (5, Value::Uint(0)),
+            (6, Value::Array(pins)),
+            (7, Value::Array(vec![])),
+        ])))
+        .unwrap(),
+    )
+    .unwrap();
+    let baseline = replica::stream::public::baseline(&header, &state, 0).unwrap();
+    let hex = |b: &[u8]| text(replica::encode::to_hex(b));
+    let identity = |id: Id| hex(&encode(&id.to_value()).unwrap());
+    obj(vec![
+        (
+            "configuration",
+            obj(vec![
+                ("op", text("configure")),
+                ("entries", entries),
+                ("catalogue", J::Null),
+                ("catalogueAbsent", J::Bool(true)),
+                ("entry", obj(vec![("body", identity(id(3)))])),
+            ]),
+        ),
+        (
+            "events",
+            J::Arr(vec![obj(vec![
+                ("op", text("baseline")),
+                ("header", hex(header.stored())),
+                ("baseline", hex(&baseline)),
+            ])]),
+        ),
+        ("ground", identity(id(2))),
+        ("planId", identity(id(5))),
+        ("plan", plan),
+        (
+            "stocks",
+            J::Arr(vec![obj(vec![
+                ("place", text("part")),
+                ("id", identity(id(4))),
+            ])]),
+        ),
+    ])
+}
+
+#[test]
+fn fixture_public_path_requires_the_unchanged_strict_reader_and_exact_plan() {
+    let input = public_input();
+    let result = check(&input);
+    assert_eq!(
+        result.get("proved"),
+        Some(&J::Bool(true)),
+        "{}",
+        result.to_json()
+    );
+    let J::Obj(mut broken) = input.clone() else {
+        panic!()
+    };
+    broken.retain(|(k, _)| k != "events");
+    broken.push(("events".into(), J::Arr(vec![])));
+    assert_eq!(check(&J::Obj(broken)).get("proved"), Some(&J::Bool(false)));
+    let J::Obj(mut broken) = input else { panic!() };
+    broken.retain(|(k, _)| k != "plan");
+    broken.push(("plan".into(), obj(vec![("kind", text("test:other"))])));
+    assert_eq!(check(&J::Obj(broken)).get("proved"), Some(&J::Bool(false)));
+}
+
+#[test]
+fn fixture_refuses_a_malformed_part_in_the_actual_public_path() {
+    let J::Obj(mut input) = public_input() else {
+        panic!()
+    };
+    let (_, J::Arr(events)) = input.iter_mut().find(|(k, _)| k == "events").unwrap() else {
+        panic!()
+    };
+    events.push(obj(vec![("op", text("part")), ("bytes", text("00"))]));
+    assert_eq!(check(&J::Obj(input)).get("proved"), Some(&J::Bool(false)));
+}
+
+#[test]
+fn fixture_rejects_stock_inside_an_unrelated_fixed_obstacle() {
+    let t = tree(&[
+        (Vec3::new(5_000_000, 0, 0), Quat::IDENTITY, box_row()),
+        (Vec3::new(5_100_000, 0, 0), Quat::IDENTITY, box_row()),
+    ]);
+    assert!(
+        geometry(&t, id(1), &[id(2)], &FOOTPRINT, &[])
+            .unwrap_err()
+            .contains("stock-fixed-overlap")
+    );
 }

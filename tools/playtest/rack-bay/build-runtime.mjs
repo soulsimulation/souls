@@ -18,6 +18,7 @@ import {beginPhysicalMeasurement, observerExecutable, physicalVerdict, startPubl
 import {focusedFrame} from './focused-frame.mjs';
 import {focusedPin, sha256} from './focused-pin.mjs';
 import {setupParts} from './build-setup.mjs';
+import {fixtureReaderPin, checkPreparedFixture} from './fixture-preparation.mjs';
 import {makePlan, PRESETS} from './make-plan.mjs';
 import {V1_BUILD_CASES, v1BuildPlan, seedV1BuildPlan} from './v1-build-plan.mjs';
 import {TEMPLATE, FACTS, ROW, CAMERAS} from './first-build.mjs';
@@ -70,6 +71,7 @@ export async function main(argv = process.argv.slice(2)) {
   Object.assign(process.env, env);
   const pin = focusedPin(REPO_ROOT, opt('artifact-pin'), artifacts);
   writeFileSync(join(dir, 'artifact-pin.json'), pin.manifest);
+  const fixturePin = selection ? fixtureReaderPin({root:REPO_ROOT,file:opt('fixture-pin'),executable,engineHead:JSON.parse(pin.manifest).engineHead}) : null;
   const focus = preset === 'focused_frame' ? focusedFrame({frame: pin.frame, bay: JSON.parse(readFileSync(join(pin.checkout, 'content/kinds/construction/deck_bay.json')))}) : null;
   if (focus && count !== focus.crew) throw Error('focused frame requires two join-only builders');
   const plan = focus?.plan ?? selection?.plan ?? makePlan(PRESETS.one_wall);
@@ -157,9 +159,13 @@ export async function main(argv = process.argv.slice(2)) {
     }
     const result = await runJoinedBuild({participants,
       prepare: async () => {
-        measurement=await beginPhysicalMeasurement({observer,capture,
+        const setupEvents=[];
+        const fixtureCapture={drain(){const events=capture.drain();setupEvents.push(...events);return events;}};
+        measurement=await beginPhysicalMeasurement({observer,capture:fixtureCapture,
           retain:event=>appendFileSync(join(dir,'public-capture.jsonl'),JSON.stringify(event)+'\n'),
           saveSetup:setup=>writeFileSync(join(dir,'physical-setup.json'),evidenceJson(setup))});
+        if (selection) measurement.fixture=checkPreparedFixture({root:REPO_ROOT,executable,pin:fixturePin,worldDir:join(run.world.dir,'world'),
+          output:dir,events:[...setupEvents,measurement.marker],anchorBody:proposer.info().body,ground,planId,stocks:[...expected],selection,env});
         return {activity: clientKey(activity), setupActors, places: slots};
       },
       timeoutMs: seconds * 1000,

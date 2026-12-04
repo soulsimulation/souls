@@ -4,7 +4,7 @@ use replica::effects::Header;
 #[path = "observe_snapshot.rs"]
 mod snapshot;
 
-fn load_entries(entries: &J) -> Result<Kinds, String> {
+pub(super) fn load_entries(entries: &J) -> Result<Kinds, String> {
     let mut sources = Vec::new();
     for (label, entry) in entries.obj().ok_or("entries are not an object")? {
         let mut entry = entry.clone();
@@ -114,7 +114,7 @@ fn node_pose(n: &replica::effects::NodeState) -> Result<Pose, String> {
 }
 
 type Nodes = BTreeMap<Id, replica::effects::NodeState>;
-fn reconstruct(
+pub(super) fn reconstruct(
     header: &Header,
     projection: &Value,
 ) -> Result<(replica::tree::Tree, Nodes), String> {
@@ -374,9 +374,9 @@ fn physical(
 }
 
 // One public player persists across samples; no full-capture replay per check.
-struct Session {
-    header: Option<Header>,
-    player: Option<replica::stream::public::PublicPlayer>,
+pub(super) struct Session {
+    pub(super) header: Option<Header>,
+    pub(super) player: Option<replica::stream::public::PublicPlayer>,
     entries: J,
     catalogue: Option<String>,
     entry: (Id, Vec3),
@@ -404,7 +404,7 @@ impl Session {
             descriptors: None,
         }
     }
-    fn command(&mut self, input: &J) -> Result<J, String> {
+    pub(super) fn command(&mut self, input: &J) -> Result<J, String> {
         if self.failed {
             return Err("public observer session already failed".into());
         }
@@ -511,7 +511,7 @@ impl Session {
     }
 }
 
-fn configure(input: &J) -> Result<Session, String> {
+pub(super) fn configure(input: &J) -> Result<Session, String> {
     if input.get("op").and_then(J::str) != Some("configure") {
         return Err("public configuration required first".into());
     }
