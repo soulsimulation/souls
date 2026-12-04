@@ -142,6 +142,14 @@ fn public_input() -> J {
 }
 
 fn public_input_with_body_at(body_at: Vec3) -> J {
+    public_input_with_fields(body_at, BTreeMap::new(), BTreeMap::new())
+}
+
+fn public_input_with_fields(
+    body_at: Vec3,
+    ground_fields: BTreeMap<u64, Value>,
+    place_fields: BTreeMap<u64, Value>,
+) -> J {
     use replica::effects::{NodeState, State};
     let entry=json::parse(r#"{"format":"souls-entry/1","kind":"test:load","owner":"thing","points":{"a":{"role":"grip","at_mm":[0,300,-1000]},"b":{"role":"grip","at_mm":[0,300,1000]}},"geometry":{"bounds_mm":[600,600,2000]},"motion":{"how":"two_hands"}}"#).unwrap();
     let plan=json::parse(r#"{"format":"souls-entry/1","kind":"test:plan","owner":"thing","slots":{"part":{"admits":"thing","kinds":["test:load"],"most":1,"at_mm":[0,0,0]}}}"#).unwrap();
@@ -181,7 +189,7 @@ fn public_input_with_body_at(body_at: Vec3) -> J {
     };
     state
         .nodes
-        .insert(id(2), node(&ground, id(1), Vec3::ZERO, BTreeMap::new()));
+        .insert(id(2), node(&ground, id(1), Vec3::ZERO, ground_fields));
     state
         .nodes
         .insert(id(3), node(&body, id(2), body_at, BTreeMap::new()));
@@ -220,13 +228,15 @@ fn public_input_with_body_at(body_at: Vec3) -> J {
     .into_iter()
     .map(|p| Value::Array(p.into_iter().map(replica::sky::int).collect()))
     .collect();
+    let mut place_fields = place_fields;
+    place_fields.insert(scene::F_OUTLINE, Value::Array(ring));
     state.nodes.insert(
         id(6),
         node(
             &yard,
             id(2),
             Vec3::ZERO,
-            BTreeMap::from([(11, Value::Array(ring))]),
+            place_fields,
         ),
     );
     let mut pins = kinds
@@ -288,6 +298,38 @@ fn public_input_with_body_at(body_at: Vec3) -> J {
             ])]),
         ),
     ])
+}
+
+fn terrain_fields(heights: Vec<u8>) -> BTreeMap<u64, Value> {
+    BTreeMap::from([
+        (scene::F_TILE_SIZE, Value::Uint(50_000)),
+        (
+            scene::F_TILES,
+            Value::Array(vec![Value::Array(vec![
+                Value::Uint(0),
+                Value::Uint(0),
+                Value::Bytes(heights),
+                Value::Bytes(vec![0; 4]),
+            ])]),
+        ),
+    ])
+}
+
+#[test]
+fn fixture_accepts_valid_baked_zero_height_terrain() {
+    // A complete 3 by 3 height grid, with a genuine interior sample, not recipe metadata.
+    let input = public_input_with_fields(
+        Vec3::new(-4_000_000, 0, -4_000_000),
+        terrain_fields(vec![0; 9 * 4]),
+        BTreeMap::new(),
+    );
+    let result = check(&input);
+    assert_eq!(
+        result.get("proved"),
+        Some(&J::Bool(true)),
+        "{}",
+        result.to_json()
+    );
 }
 
 #[test]
