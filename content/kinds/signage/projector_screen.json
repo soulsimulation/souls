@@ -29,7 +29,7 @@
     "clear": {
       "who": "anyone",
       "starts": "act",
-      "needs": [{ "need": "state", "field": "slide", "not": null }],
+      "needs": [],
       "steps": [{ "step": "move", "move": "point", "at": "lens", "from": "here" }],
       "effects": [{ "change": "set", "field": "slide", "to": null, "event": "cleared" }]
     }

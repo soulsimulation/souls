@@ -210,8 +210,7 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
       if (p.then) {
         const then = await seat.cli(...words(p.then));
         assert.equal(then.ok, true, `${seat.name} ${p.then.join(' ')}: ${then.code ?? then.detail ?? 'refused'}`);
-        report.seats[seat.name].then = { words: p.then, phase: then.phase ?? null }; save();
-        log(`${seat.name}: ${p.then.join(' ')} -> ${then.phase ?? 'ok'}`);
+        report.seats[seat.name].then = { words: p.then, phase: then.phase ?? null }; save();        log(`${seat.name}: ${p.then.join(' ')} -> ${then.phase ?? 'ok'}`);
       }
     }
     // `leavesEarly` (#5873 review): that Soul leaves as soon as its own join has ended, while later joins still run (the
@@ -233,7 +232,7 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
       const ws = c.people[i].beforeLeave;
       if (!ws) continue;
       const done = await seat.cli(...words(ws));
-      assert.equal(done.ok, true, `${seat.name} ${ws.join(' ')}: ${done.code ?? done.detail ?? 'refused'}`);
+      assert.equal(done.ok, true, `${seat.name} ${ws.join(' ')}: ${JSON.stringify(done)}`);
       report.seats[seat.name].beforeLeave = { words: ws, phase: done.phase ?? null }; save();
       log(`${seat.name}: ${ws.join(' ')} -> ${done.phase ?? 'ok'}`);
       await sleep(c.clearedMs ?? 4000);

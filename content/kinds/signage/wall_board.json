@@ -137,13 +137,7 @@
     "clear": {
       "who": "anyone",
       "starts": "act",
-      "needs": [
-        {
-          "need": "state",
-          "field": "words",
-          "not": null
-        }
-      ],
+      "needs": [],
       "steps": [
         {
           "step": "move",
