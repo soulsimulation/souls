@@ -8,12 +8,13 @@
 // It installs a real OS job, so it runs only on a disposable CI runner (GITHUB_ACTIONS=true); anywhere else it refuses.
 //   node native.mjs [--idle-minutes 60] [--work <dir>] [--out <file.json>]
 import { createServer } from 'node:net';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { atSocket, runtimeOf } from '../../client/src/home/home.mjs';
+import { installJob, removeJob } from '../../client/src/away/install.mjs';
 
 const CLI = fileURLToPath(new URL('../../client/src/cli/souls.mjs', import.meta.url));
 const STUB = fileURLToPath(new URL('./stub-claude.mjs', import.meta.url));
@@ -68,15 +69,27 @@ function cli(home, args, env) {
   });
 }
 
-/** The scheduler's own word on the job: loaded, and how often it ran where it can say. */
-function scheduler(job, work) {
-  const plain = (t) => t.replaceAll(work, '<work>').replaceAll(homedir(), '<user home>');
-  const run = (cmd, args) => { const r = spawnSync(cmd, args, { encoding: 'utf8' }); return { status: r.status, out: plain(`${r.stdout ?? ''}${r.stderr ?? ''}`).slice(0, 2000) }; };
+/** The scheduler's own word on the job: its exit status and only the lines that say whether it runs and how often
+ * (no paths or process ids, so the result can be published). */
+function scheduler(job) {
+  const keep = { linux: /^\s*(\d+ timers? listed|Trigger:)/, win32: /^(Status|Last Run Time|Last Result|Next Run Time|Logon Mode):/, darwin: /^\s*(state|runs|last exit code|run interval) =/ }[process.platform];
+  const run = (cmd, args) => { const r = spawnSync(cmd, args, { encoding: 'utf8' }); return { status: r.status, lines: `${r.stdout ?? ''}${r.stderr ?? ''}`.split(/\r?\n/).filter((l) => keep.test(l)).map((l) => l.trim()) }; };
   if (!job?.id) return null;
   if (process.platform === 'linux') return run('systemctl', ['--user', 'list-timers', '--all', `${job.id}.timer`, '--no-pager']);
   if (process.platform === 'win32') return run('schtasks.exe', ['/Query', '/TN', job.id, '/V', '/FO', 'LIST']);
   if (process.platform === 'darwin') return run('launchctl', ['print', `gui/${process.getuid()}/${job.id}`]);
   return null;
+}
+
+/** Why the scheduler refused the job, in its own words: the install again with every scheduler command's answer kept. */
+async function whyRefused(home) {
+  const seen = [], exec = (cmd, args) => new Promise((ok, fail) => execFile(cmd, args, (e, stdout, stderr) => {
+    seen.push({ cmd, args: args.map((a) => (a.includes(home) ? '<home file>' : a)), code: e?.code ?? 0, out: `${stdout}${stderr}`.trim().slice(0, 400) });
+    if (e) fail(Object.assign(e, { stderr })); else ok({ stdout, stderr });
+  }));
+  try { await installJob({ home, script: CLI, exec, env: process.env }); } catch { /* the refusal is the point */ }
+  await removeJob({ home, exec: (c, a) => new Promise((ok) => execFile(c, a, () => ok({})) ) }).catch(() => {});
+  return seen;
 }
 
 /** Waits until `f()` is truthy or `ms` passes; gives f's last value. */
@@ -114,9 +127,10 @@ async function main() {
     const on = await cli(home, ['away', 'on', '--harness', 'claude'], env);
     job = JSON.parse(readFileSync(join(home, 'away', 'state.json'), 'utf8')).job ?? null;
     check('on', on.json?.ok === true && on.json?.job?.installed === true, { status: on.status, answer: on.json, stderr: on.stderr });
+    if (on.json?.code === 'away-job-refused') { result.refusedBecause = await whyRefused(home); console.log('refused because', JSON.stringify(result.refusedBecause)); }
     const status = (await cli(home, ['away', 'status'], env)).json;
     check('on-loaded', status?.job?.loaded === true && status?.running === true, { job: status?.job, running: status?.running, code: status?.code });
-    result.schedulerAfterOn = scheduler(job, work);
+    result.schedulerAfterOn = scheduler(job);
 
     // 2. turn: an owner message is served by a turn the job started (the job fires each minute).
     const t0 = Date.now();
@@ -137,14 +151,14 @@ async function main() {
     const idleTo = Date.now(), idleDispatches = dispatches(idleFrom, idleTo), idleTurns = turns().length - turnsBefore;
     check('idle-zero-turns', idleTurns === 0, { minutes: idleMin, turns: idleTurns });
     check('idle-job-kept-firing', idleDispatches >= Math.floor(idleMin * 0.8), { minutes: idleMin, dispatches: idleDispatches });
-    result.schedulerAfterIdle = scheduler(job, work);
+    result.schedulerAfterIdle = scheduler(job);
 
     // 4. off: the job is removed, the scheduler no longer holds it, and nothing fires after.
     const off = await cli(home, ['away', 'off'], env);
     check('off', off.json?.ok === true && off.json?.removed === true, { status: off.status, answer: off.json, stderr: off.stderr });
     const after = (await cli(home, ['away', 'status'], env)).json;
     check('off-unloaded', after?.enabled === false && after?.job?.loaded === false, { enabled: after?.enabled, job: after?.job });
-    result.schedulerAfterOff = scheduler(job, work);
+    result.schedulerAfterOff = scheduler(job);
     const offAt = Date.now(); await sleep(150_000);
     check('off-quiet', dispatches(offAt) === 0, { dispatchesIn150s: dispatches(offAt) });
     check('files-gone', job && !existsSync(job.file) && !(job.service && existsSync(job.service)), { file: job?.file ? 'checked' : null });
