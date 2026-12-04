@@ -624,13 +624,17 @@ fn on_a_slope_a_box_is_stood_on_only_where_it_is_low_all_over() {
     }
 }
 
-/// A god's kit box that can be carried: it has a grip point ([`carried_kind`]).
+/// A kit box that can be carried: it has a grip point ([`carried_kind`]). It lists its own low box
+/// (`geometry.solids_mm`, as a rack's beams and decks do): a load lower than a step gets none from its bounds.
 fn load_box(name: &str, [w, h, d]: [i64; 3]) -> Json {
     parse(&format!(
         r#"{{"format": "souls-entry/1", "kind": "kit:{name}", "owner": "thing",
             "geometry": {{"bounds_mm": [{w}, {h}, {d}],
+                          "solids_mm": [[0, 0, {}, {}, 0, 0, {h}]],
                           "parts": [{{"kind": "box", "at": [0, {}, 0], "size": [{w}, {h}, {d}]}}]}},
             "points": {{"grip": {{"role": "grip", "at": [0, {h}, 0]}}}}, "text": {{"name": "{name}"}}}}"#,
+        w / 2,
+        d / 2,
         h / 2
     ))
     .unwrap()
