@@ -897,7 +897,7 @@ fn with_deck(text: &str, (x, z): (i64, i64)) -> String {
 /// square of the open ground is put back on its route map with the same pieces, as a local rebuild puts back the
 /// squares it cuts again, which numbers those pieces and their portals anew. Every route sampled between standing
 /// spots, and from each square's middle to each diagonal neighbour's (two ways of one cost, through either square
-/// beside them), is the same as on the map as built: in an empty yard of 4 by 4 squares, and in the test world in
+/// beside them), is the same as on the map as built: in an empty yard of 4 by 4 squares, and in two test worlds in
 /// each class.
 #[test]
 fn a_map_whose_portals_are_numbered_again_chooses_the_same_routes() {
@@ -911,7 +911,13 @@ fn a_map_whose_portals_are_numbered_again_chooses_the_same_routes() {
 }"#
     .to_owned();
     let w = testworld::generate(1, 0).expect("the test world");
-    for (what, text) in [("the empty yard", yard), ("the test world", w.text)] {
+    // The same answers' world (`tests/same_answers.rs`), whose routes include ways of one cost.
+    let w3 = testworld::generate(1, 3).expect("the test world, seed 3");
+    for (what, text) in [
+        ("the empty yard", yard),
+        ("the test world", w.text),
+        ("the test world, seed 3", w3.text),
+    ] {
         let mut t = town_of(&text);
         t.prepare_classes(CLASSES).unwrap();
         let sizes: Vec<Size> = std::iter::once(Size::Standard)
