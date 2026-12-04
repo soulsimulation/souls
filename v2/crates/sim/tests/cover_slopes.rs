@@ -191,7 +191,8 @@ fn stand_grid(t: &Town, ground: Id) -> Vec<(usize, Vec3)> {
 fn stand_on_covers_write() {
     let path = std::env::var("COVER_FACTS").expect("COVER_FACTS names the facts file");
     let out = std::env::var("STAND_OUT").expect("STAND_OUT names the file written");
-    let im = import_eden::load(&std::fs::read_to_string(path).expect("the facts")).expect("the world loads");
+    let im = import_eden::load(&std::fs::read_to_string(path).expect("the facts"))
+        .expect("the world loads");
     let (t, nodes) = common::town_of(im, b"souls/cover-slopes-test/1");
     let mut text = String::new();
     for (k, p) in stand_grid(&t, nodes["ground"]) {
@@ -209,13 +210,17 @@ fn stand_on_covers_resume() {
     use replica::kinds::sizes::Build;
     use std::collections::BTreeMap;
     let path = std::env::var("COVER_FACTS").expect("COVER_FACTS names the facts file");
-    let stand = std::fs::read_to_string(std::env::var("STAND_IN").expect("STAND_IN names the stand"))
-        .expect("the stand");
-    let im = import_eden::load(&std::fs::read_to_string(path).expect("the facts")).expect("the world loads");
+    let stand =
+        std::fs::read_to_string(std::env::var("STAND_IN").expect("STAND_IN names the stand"))
+            .expect("the stand");
+    let im = import_eden::load(&std::fs::read_to_string(path).expect("the facts"))
+        .expect("the world loads");
     let (t, nodes) = common::town_of(im, b"souls/cover-slopes-test/1");
     let ground = nodes["ground"];
     let scene = Scene::of(&t.tree, ground).expect("the open ground's scene");
-    let floor = &t.surfaces_for(Build::STANDARD.size).expect("standard bodies")[&ground];
+    let floor = &t
+        .surfaces_for(Build::STANDARD.size)
+        .expect("standard bodies")[&ground];
     let slots = sim::slots::Slots::new();
     let frame = Frame {
         node: ground,
@@ -225,7 +230,10 @@ fn stand_on_covers_resume() {
     let mut by = [0usize; 4];
     let mut covers: BTreeMap<usize, (usize, i64)> = BTreeMap::new();
     for line in stand.lines() {
-        let v: Vec<i64> = line.split(' ').map(|w| w.parse().expect("a number")).collect();
+        let v: Vec<i64> = line
+            .split(' ')
+            .map(|w| w.parse().expect("a number"))
+            .collect();
         let (k, at) = (v[0] as usize, Vec3::new(v[1], v[2], v[3]));
         let r = slots.resume(&t, floor, id(1), frame, at, Quat::IDENTITY, Build::STANDARD);
         *how.entry(r.name()).or_default() += 1;
@@ -249,13 +257,19 @@ fn stand_on_covers_resume() {
         e.1 = e.1.max(lift);
     }
     println!("bodies {}: {how:?}", stand.lines().count());
-    println!("lifted by: <0.5 m {}, 0.5-2 m {}, 2-10 m {}, >10 m {}", by[0], by[1], by[2], by[3]);
+    println!(
+        "lifted by: <0.5 m {}, 0.5-2 m {}, 2-10 m {}, >10 m {}",
+        by[0], by[1], by[2], by[3]
+    );
     let mut most: Vec<_> = covers.into_iter().collect();
     most.sort_by_key(|&(k, (n, l))| (std::cmp::Reverse(n), std::cmp::Reverse(l), k));
     for (k, (n, l)) in most.into_iter().take(8) {
         let c = &scene.covers[k];
         let n_ring = c.ring.len() as i64;
-        let (x, z) = c.ring.iter().fold((0, 0), |(x, z), p| (x + p[0] / n_ring, z + p[1] / n_ring));
+        let (x, z) = c
+            .ring
+            .iter()
+            .fold((0, 0), |(x, z), p| (x + p[0] / n_ring, z + p[1] / n_ring));
         println!(
             "cover {k} at ({}, {}) m, top {} mm: {n} lifted, most {} mm",
             x / 1_000_000,
@@ -324,14 +338,22 @@ fn b64(bytes: &[u8]) -> String {
 
 /// A world of one 32 m terrain tile sampled every metre (`h`, mm, at sample (i, j)), a lake (`lake`: x0, z0, x1, z1,
 /// mm) at `level` mm, and a deck's floor flat at `y` mm over `deck` (x0, z0, x1, z1, mm), ground cover.
-fn lakeside(h: impl Fn(i32, i32) -> i32, lake: [i32; 4], level: i32, deck: [i32; 4], y: i32) -> String {
+fn lakeside(
+    h: impl Fn(i32, i32) -> i32,
+    lake: [i32; 4],
+    level: i32,
+    deck: [i32; 4],
+    y: i32,
+) -> String {
     let mut heights = Vec::new();
     for j in 0..=32 {
         for i in 0..=32 {
             heights.extend_from_slice(&h(i, j).to_le_bytes());
         }
     }
-    let ring = |[x0, z0, x1, z1]: [i32; 4]| format!("[[{x0}, {z0}], [{x1}, {z0}], [{x1}, {z1}], [{x0}, {z1}]]");
+    let ring = |[x0, z0, x1, z1]: [i32; 4]| {
+        format!("[[{x0}, {z0}], [{x1}, {z0}], [{x1}, {z1}], [{x0}, {z1}]]")
+    };
     format!(
         r#"{{"format": "souls/import-eden/1",
   "kinds": [{{"ref": "core-deck@1", "hash": "aa", "name": "core:deck", "form": "point"}}],
@@ -378,10 +400,17 @@ fn a_shore_cover_beside_a_lake_on_a_slope_sinks_nobody() {
     assert_eq!(f.covers, 1, "the deck is ground cover: {f:?}");
     assert!(f.bodies >= 8, "bodies stood all over the cover: {f:?}");
     assert_eq!(f.sunk, 0, "nobody sunk in the cover or the hill: {f:?}");
-    let over = stood(&t, ground, 8_000_000, 16_000_000).expect("a body stands on the deck over the lake");
-    assert_eq!(over.pose.position.y, 20_000, "over the lake, on the deck's top");
+    let over =
+        stood(&t, ground, 8_000_000, 16_000_000).expect("a body stands on the deck over the lake");
+    assert_eq!(
+        over.pose.position.y, 20_000,
+        "over the lake, on the deck's top"
+    );
     let up = stood(&t, ground, 16_000_000, 16_000_000).expect("a body stands up the hill");
-    assert_eq!(up.pose.position.y, 3_000_000, "up the hill, on the terrain over the deck");
+    assert_eq!(
+        up.pose.position.y, 3_000_000,
+        "up the hill, on the terrain over the deck"
+    );
 }
 
 /// #5993 F1: a cover whose low edge meets water. A deck 300 mm up, 10 m by 6 m, on terrain rising 100 mm a metre east,
@@ -404,11 +433,19 @@ fn a_covers_low_edge_at_water_sinks_nobody() {
     let ground = nodes["ground"];
     let f = sweep(&t, ground);
     println!("{f:?}");
-    assert_eq!((f.covers, f.high), (1, 1), "the deck is ground cover, high at its west end: {f:?}");
+    assert_eq!(
+        (f.covers, f.high),
+        (1, 1),
+        "the deck is ground cover, high at its west end: {f:?}"
+    );
     assert!(f.bodies >= 4, "bodies stood all over the cover: {f:?}");
     assert_eq!(f.sunk, 0, "nobody sunk in the cover: {f:?}");
-    let by = stood(&t, ground, 10_300_000, 16_000_000).expect("a body stands by the edge at the water: not cut");
-    assert_eq!(by.pose.position.y, 300_000, "by the water, on the deck's top");
+    let by = stood(&t, ground, 10_300_000, 16_000_000)
+        .expect("a body stands by the edge at the water: not cut");
+    assert_eq!(
+        by.pose.position.y, 300_000,
+        "by the water, on the deck's top"
+    );
     assert_eq!(t.sunk(&by), None);
 }
 

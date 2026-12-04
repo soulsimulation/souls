@@ -871,12 +871,18 @@ fn a_restart_names_a_body_lifted_onto_its_corrected_ground() {
         b.begin(0);
         let p = b.runner.controller.body(body).unwrap().pose.position;
         assert_eq!(p, floor, "{below} µm: standing on its floor");
-        assert!(!b.runner.controller.carried(body), "{below} µm: not carried");
+        assert!(
+            !b.runner.controller.carried(body),
+            "{below} µm: not carried"
+        );
         let mut now = TICK;
         b.step(now);
         let said = restarted(&mut b);
         if below <= sim::slots::RESUME_ABOVE {
-            assert!(said.is_empty(), "{below} µm: within a step, no entry: {said:?}");
+            assert!(
+                said.is_empty(),
+                "{below} µm: within a step, no entry: {said:?}"
+            );
         } else {
             assert_eq!(
                 said,
