@@ -915,3 +915,83 @@ fn interrupted_recovery_lift_pauses_at_its_actual_pose_and_accepts_a_fresh_lift(
     }
     assert_terminal(&c.w, c.w.souls[0], first_sequence, "carry:lift", crew, 1);
 }
+
+#[test]
+fn interrupted_recovery_lands_then_allows_an_ordinary_lift_with_a_replacement() {
+    let (mut c, crew) = recovery_ready();
+    let front = c.at(0);
+    let back = c.at(1);
+    let span = distance(front, back);
+    let outward = |amount| {
+        Vec3::new(
+            front.x + (front.x - back.x) * amount / span,
+            front.y,
+            front.z + (front.z - back.z) * amount / span,
+        )
+    };
+    let lift = c.hands[0].act(
+        "carry:lift",
+        crew,
+        BTreeMap::from([(1, c.nodes["crate"].to_value())]),
+    );
+    assert_eq!(lift.kind, 1, "recovery admitted: {lift:?}");
+    let (active, _) = served_copy(&c.w);
+    let node = active
+        .tree()
+        .node(active.tree().handle(crew).unwrap())
+        .unwrap();
+    let Value::Array(marker) = &node.fields()[&156] else {
+        panic!("active marker")
+    };
+    assert_eq!(
+        marker[0],
+        Value::Uint(2),
+        "leave interrupts the active recovery"
+    );
+    let left = c.hands[0].act("activity:leave", crew, BTreeMap::new());
+    assert_eq!(left.kind, 1, "one actual holder leaves: {left:?}");
+    let (supported, _) = served_copy(&c.w);
+    let holds = worldd::engine::holds_on(supported.tree(), crew).unwrap();
+    assert_eq!(holds.holds.len(), 1, "departure retains actual support");
+    assert_eq!(holds.holds[0].body, body_of(&c.w, c.w.souls[1]));
+    c.walk(0, outward(800_000));
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let (state, _) = served_copy(&c.w);
+        let load = state
+            .tree()
+            .node(state.tree().handle(c.nodes["crate"]).unwrap())
+            .unwrap();
+        if load.parent() == Some(c.w.ground) {
+            assert!(matches!(
+                load.place().unwrap().support,
+                replica::pose::Support::Surface { .. }
+            ));
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "interrupted recovery lawfully lands"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    c.walk(2, outward(200_000));
+    let joined = c.hands[2].act(
+        "activity:join",
+        crew,
+        BTreeMap::from([(1, Value::Text(Name::new("mars:front").unwrap()))]),
+    );
+    assert_eq!(joined.kind, 1, "replacement joins by consent: {joined:?}");
+    let lift = c.hands[2].act(
+        "carry:lift",
+        crew,
+        BTreeMap::from([(1, c.nodes["crate"].to_value())]),
+    );
+    assert_eq!(
+        lift.kind, 1,
+        "a landed recovery cannot poison a later ordinary lift: {lift:?}"
+    );
+    c.settle();
+    let down = c.hands[2].act("carry:set-down", crew, BTreeMap::new());
+    assert_eq!(down.kind, 1, "replacement crew lawfully releases: {down:?}");
+}
