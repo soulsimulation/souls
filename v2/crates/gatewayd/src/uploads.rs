@@ -14,6 +14,12 @@
 //!   (the bytes are their hash's); held, removed or unknown is 404. No sign-in: a page draws what a world shows.
 //! - **One at a time:** checks run on a blocking thread, one upload at a time per gateway, each logged with its size,
 //!   time and outcome, never its bytes.
+//! - **Walkable tops (#5916):** an uploaded GLB's walkable tops are measured as it is kept (`assets::tops`, at the
+//!   model's own size), kept by (model SHA-256, fit box, rule version) in a cache of at most [`TOPS_KEPT`], and
+//!   answered as `"tops": {"version": 1, "floors": [..], "higher": [..]}`, each row a `geometry.floors` row
+//!   (`top_mm`, `size_mm`, `at_mm`, whole mm of the model's frame) a record may carry. A model the rule cannot measure
+//!   is kept all the same, and its refusal is answered by name: `"tops": {"refused": "tops.<name>", "detail": ..}`.
+//!   Nothing here writes a kind's record: its `geometry.floors` stay the creator's.
 //! - **A kind's model (I2, 0.134):** a creator's edit whose kind definition names an uploaded model (`looks.model:
 //!   "upload:<hash>"`) is refused `kind.model-unknown` before the world sees it, unless the hash is an allowed upload
 //!   here ([`edit_refusal`]); held, unknown or misspelt names are the same refusal.
@@ -23,6 +29,7 @@ use std::sync::{Arc, Mutex};
 
 use assets::child::Checker;
 use assets::store::{State as Kept, Store};
+use assets::tops;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path as UrlPath, State};
 use axum::http::{HeaderMap, StatusCode, header};
@@ -45,11 +52,14 @@ pub const PATH: &str = "/v2/creator-upload";
 pub const SERVE: &str = "/v2/uploads/{hash}";
 /// The largest body read: today's 3 MB model limit and a little.
 pub const BODY_MOST: usize = 3_100_000;
+/// The most measurements of walkable tops kept; past it a model is measured and not kept.
+pub const TOPS_KEPT: usize = 4_096;
 
 /// The uploads of this gateway's world.
 pub struct Uploads {
     dir: PathBuf,
     store: Mutex<Store>,
+    tops: Mutex<tops::Cache>,
 }
 
 impl Uploads {
@@ -70,7 +80,18 @@ impl Uploads {
         Ok(Uploads {
             dir: dir.to_owned(),
             store: Mutex::new(store),
+            tops: Mutex::new(tops::Cache::new()),
         })
+    }
+
+    /// The walkable tops of `glb` at its own size, kept or measured now (see the module's notes).
+    pub fn tops(&self, glb: &[u8]) -> Result<Arc<tops::Tops>, assets::check::Refused> {
+        let mut kept = self.tops.lock().unwrap_or_else(|e| e.into_inner());
+        if kept.len() < TOPS_KEPT || kept.get(&tops::CacheKey::new(glb, None)).is_some() {
+            kept.tops(glb, None)
+        } else {
+            tops::measure(glb, None).map(Arc::new)
+        }
     }
 }
 
@@ -172,11 +193,16 @@ pub async fn upload(State(gw): State<Arc<Gateway>>, headers: HeaderMap, body: By
         let receipt = store.upload(actor, &body)?;
         let record = store.record(receipt.reference).cloned();
         let bytes = store.kept(receipt.reference).map(<[u8]>::to_vec);
-        Ok::<_, assets::check::Refused>((receipt, record, bytes))
+        drop(store);
+        let tops = match (&record, &bytes) {
+            (Some(r), Some(b)) if r.format == assets::check::Format::Glb => Some(up.tops(b)),
+            _ => None,
+        };
+        Ok::<_, assets::check::Refused>((receipt, record, bytes, tops))
     })
     .await;
     let ms = crate::times::stamp().saturating_sub(started) / 1000;
-    let (receipt, record, kept) = match done {
+    let (receipt, record, kept, tops) = match done {
         Ok(Ok(r)) => r,
         Ok(Err(r)) => {
             (gw.log)(&format!(
@@ -215,17 +241,57 @@ pub async fn upload(State(gw): State<Arc<Gateway>>, headers: HeaderMap, body: By
     }
     let format = record.map_or("", |r| r.format.name());
     (gw.log)(&format!(
-        "gatewayd: upload of {size} bytes {state} as {hash} ({format}, {} bytes) in {ms} ms",
-        bytes.len()
+        "gatewayd: upload of {size} bytes {state} as {hash} ({format}, {} bytes{}) in {ms} ms",
+        bytes.len(),
+        match &tops {
+            Some(Ok(t)) => format!(
+                ", {} floor and {} higher tops",
+                t.floors.len(),
+                t.higher.len()
+            ),
+            Some(Err(r)) => format!(", tops refused {}", r.code),
+            None => String::new(),
+        }
     ));
     json(
         StatusCode::OK,
         format!(
-            "{{\"hash\":\"{hash}\",\"state\":\"{state}\",\"format\":\"{format}\",\"bytes\":{}{}}}",
+            "{{\"hash\":\"{hash}\",\"state\":\"{state}\",\"format\":\"{format}\",\"bytes\":{}{}{}}}",
             bytes.len(),
-            reason.map_or(String::new(), |r| format!(",\"reason\":{}", quoted(&r)))
+            reason.map_or(String::new(), |r| format!(",\"reason\":{}", quoted(&r))),
+            tops.map_or(String::new(), |t| format!(",\"tops\":{}", tops_json(&t)))
         ),
     )
+}
+
+/// One top as a `geometry.floors` row, `{"top_mm", "size_mm": [x, z], "at_mm": [x, z]}` in whole mm. A rectangle whose
+/// centre falls on a half millimetre loses that half millimetre at its high side, so the row stays within the top.
+pub fn floor_row(r: &tops::Row) -> String {
+    let hi = [0, 1].map(|i| r.hi_mm[i] - (r.lo_mm[i] + r.hi_mm[i]).rem_euclid(2));
+    let size = [0, 1].map(|i| hi[i] - r.lo_mm[i]);
+    let at = [0, 1].map(|i| (r.lo_mm[i] + hi[i]) / 2);
+    format!(
+        "{{\"top_mm\":{},\"size_mm\":[{},{}],\"at_mm\":[{},{}]}}",
+        r.top_mm, size[0], size[1], at[0], at[1]
+    )
+}
+
+/// An upload's `tops`: the rule's version and the rows, or the refusal by name.
+fn tops_json(t: &Result<Arc<tops::Tops>, assets::check::Refused>) -> String {
+    let rows = |rs: &[tops::Row]| rs.iter().map(floor_row).collect::<Vec<_>>().join(",");
+    match t {
+        Ok(t) => format!(
+            "{{\"version\":{},\"floors\":[{}],\"higher\":[{}]}}",
+            tops::VERSION,
+            rows(&t.floors),
+            rows(&t.higher)
+        ),
+        Err(r) => format!(
+            "{{\"refused\":{},\"detail\":{}}}",
+            quoted(r.code),
+            quoted(&r.detail)
+        ),
+    }
 }
 
 /// Writes `bytes` to `path` through a temporary file, once: bytes kept under their hash never change.
