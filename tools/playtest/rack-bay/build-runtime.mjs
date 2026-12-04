@@ -51,6 +51,8 @@ async function carryKind(viewer, pkg) {
 }
 
 export async function main(argv = process.argv.slice(2)) {
+  const preparationOnly = argv.includes('--prepare-only');
+  if (preparationOnly && argv.includes('--record')) throw Error('recording and preparation-only cannot be combined');
   const opt = (name, fallback) => { const i = argv.indexOf(`--${name}`); return i < 0 ? fallback : argv[i + 1]; };
   const preset = opt('case', 'single_bay'), count = Number(opt('crew', '4'));
   const seconds = Number(opt('seconds', '900'));
@@ -157,7 +159,7 @@ export async function main(argv = process.argv.slice(2)) {
       writeFileSync(join(dir, 'browser-backend.json'), JSON.stringify(await filmBrowserBackend(page)));
       await sleep(8000);
     }
-    const result = await runJoinedBuild({participants,
+    const result = await runJoinedBuild({participants, preparationOnly,
       prepare: async () => {
         const setupEvents=[];
         const fixtureCapture={drain(){const events=capture.drain();setupEvents.push(...events);return events;}};
@@ -183,6 +185,10 @@ export async function main(argv = process.argv.slice(2)) {
         ...invariantFields(physical),landedOn:[...(log.passes?.landings??[]),...invariantFields(physical).landedOn]};
       },
     });
+    if (preparationOnly) {
+      writeFileSync(join(dir, 'preparation-only.json'), evidenceJson({...result, case: preset, planPin: selection?.pin ?? null, measurement}));
+      return 0;
+    }
     if (focus && result.pass) {
       // A real held interval stays on the same public stream; no further Soul commands.
       await sleep(10_000);

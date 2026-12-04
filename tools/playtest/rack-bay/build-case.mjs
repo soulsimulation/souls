@@ -27,10 +27,11 @@ export function judgeBuild({places, filled, unsupported = [], stuck = [], landed
   return {pass: faults.length === 0, faults, filled: places.filter(p => present.has(p)).length, of: places.length, closeness};
 }
 
-export async function runJoinedBuild({prepare, participants, observe, timeoutMs = 900_000,
+export async function runJoinedBuild({prepare, participants, observe, preparationOnly = false, timeoutMs = 900_000,
   everyMs = 1000, now = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
   record = () => {}}) {
   const setup = await prepare();
+  if (preparationOnly) return {mode: 'preparation-only', prepared: true, joins: 0, setupActors: setup.setupActors, places: setup.places};
   const names = participants.map(seat => seat.name);
   if (new Set(names).size !== names.length || names.some(name => setup.setupActors.includes(name)))
     throw new Error('setup actors and measured participants must be distinct');
