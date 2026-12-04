@@ -1932,6 +1932,142 @@ fn take_places(
 mod selection_tests {
     use super::*;
 
+    // #5955: endpoint/reach reduction only. The served case must additionally prove the
+    // admitted pickup and feed tracks, support, and the two real standing holders.
+    fn pickup_station_clearance(points: &[Vec3], load: &Load, grips: &[grips::Grip]) {
+        use crate::assembly::{Crew, Stood, out_of_reach};
+        use replica::pose::Quat;
+        let body = |n| Id::new(replica::ids::Scope([0x59; 16]), n).unwrap();
+        let turn = sim::activity::carry::yaw_toward([
+            points[0].x - points[1].x,
+            points[0].z - points[1].z,
+        ])
+        .unwrap();
+        let [w, x, y, z] = turn.parts();
+        let inside = Quat::new(w, -x, -y, -z).unwrap();
+        let middle = inside.rotate(load.middle).unwrap();
+        let slot = Vec3::new(-middle.x, 0, -middle.z);
+        let crew = Crew {
+            load,
+            grips,
+            front: Stood {
+                body: body(1),
+                feet: points[0],
+                reach: 2_060_000,
+            },
+            back: Stood {
+                body: body(2),
+                feet: points[1],
+                reach: 2_060_000,
+            },
+            sides: &[],
+        };
+        let carriers = crew.carriers((slot, inside)).unwrap();
+        let height = load.held_at(slot, inside).unwrap().carried;
+        out_of_reach(&carriers, (Vec3::new(0, height, 0), turn)).unwrap();
+        assert_eq!(
+            points[0].x + points[1].x,
+            0,
+            "take preserves the load midpoint"
+        );
+        assert_eq!(
+            points[0].z + points[1].z,
+            0,
+            "take preserves the load midpoint"
+        );
+        let ring = |x: i64, z: i64, hx: i64, hz: i64| {
+            [
+                [x - hx, z - hz],
+                [x + hx, z - hz],
+                [x + hx, z + hz],
+                [x - hx, z + hz],
+            ]
+        };
+        let beam = ring(0, 0, load.half.x, load.half.z);
+        let frame = replica::rules::json::parse(include_str!(
+            "../../../../content/kinds/construction/rack_upright_12ft.json"
+        ))
+        .unwrap();
+        let solids = frame
+            .get("geometry")
+            .unwrap()
+            .get("solids_mm")
+            .unwrap()
+            .arr()
+            .unwrap();
+        for p in points {
+            assert!(
+                !sim::ground::cut_round(&beam, [p.x, p.z], sim::ground::HUMAN_RADIUS),
+                "declared pickup station would be buried by the final beam: {p:?}"
+            );
+            // The V1 beam lies at x=-572 mm between frames at z=+/-1547 mm.
+            for z in [-1_547_000, 1_547_000] {
+                for solid in solids {
+                    let a = solid.arr().unwrap();
+                    let n = |k: usize| match a[k] {
+                        Json::Int(n) => i64::try_from(n).unwrap() * 1000,
+                        _ => panic!("solid number"),
+                    };
+                    let post = ring(n(0) + 572_000, z + n(1), n(2), n(3));
+                    assert!(
+                        !sim::ground::cut_round(&post, [p.x, p.z], sim::ground::HUMAN_RADIUS),
+                        "pickup station meets a supporting post: {p:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn declared_beam_pickup_stations_clear_the_final_part_and_posts() {
+        let entry = replica::rules::json::parse(include_str!(
+            "../../../../content/kinds/construction/deck_beam.json"
+        ));
+        let entry = entry.unwrap();
+        let load = Load::of(&entry).unwrap();
+        let grips = grips::grips_of(&entry).unwrap();
+        let span = match entry
+            .get("state")
+            .unwrap()
+            .get("member_stand_mm")
+            .unwrap()
+            .get("default")
+            .unwrap()
+        {
+            Json::Int(n) => i64::try_from(*n).unwrap() * 1000,
+            _ => panic!("declared station"),
+        };
+        let bodies = [1, 2].map(|n| Id::new(replica::ids::Scope([0x59; 16]), n).unwrap());
+        let points = take_places(
+            &load,
+            &grips,
+            (Vec3::ZERO, replica::pose::Quat::IDENTITY),
+            Some(span),
+            &bodies,
+        )
+        .unwrap();
+        pickup_station_clearance(&points, &load, &grips);
+    }
+
+    #[test]
+    fn opposite_side_pickup_station_geometry_control() {
+        let entry = replica::rules::json::parse(include_str!(
+            "../../../../content/kinds/construction/deck_beam.json"
+        ))
+        .unwrap();
+        let load = Load::of(&entry).unwrap();
+        let grips = grips::grips_of(&entry).unwrap();
+        let axis = load
+            .lies_along(replica::pose::Quat::IDENTITY)
+            .unwrap()
+            .unwrap();
+        let points = [[850_000, 450_000], [-850_000, -450_000]].map(|station| {
+            let p = Load::stand_at([0, 0], axis, station);
+            Vec3::new(p[0], 0, p[1])
+        });
+        pickup_station_clearance(&points, &load, &grips);
+    }
+
     #[test]
     fn idle_parent_clearance_uses_only_admitted_feet_and_original_join() {
         let id = |n| Id::new(replica::ids::Scope([0x53; 16]), n).unwrap();
