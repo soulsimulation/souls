@@ -109,6 +109,11 @@ move (#2050): `POST /v1/souls/:id/pair` is free while no agent is connected and 
 `soul.held-elsewhere` naming that agent (`heldBy`), unless the body says `move: true` (`--move`). Each run works inside that Soul's `runtime/`, so nothing
 collides. `list`, `default`, `adopt`, `doctor`, `export` and `import` manage the home; `import` brings a legacy folder in
 and reuses its token. Everything but `credentials.json` is safe to read or back up, apart from a god seat's relay secret below.
+`daemons` lists every Souls daemon this computer's user runs, in every home (found by their command lines in the
+process table, so no list is kept outside a home): Soul, home, pid, client version, memory, uptime and last command.
+`reap` stops the daemons nothing needs: their home, Soul folder or token gone, their Soul retired (stopped as `quit`
+stops it), or their client older than their home's; and an Away turn's process group whose dispatcher has gone. `doctor`
+reports the same and stops nothing. After an `upgrade`, Away's next dispatch restarts any daemon still on the older client.
 
 A god is a second principal. `eden-god.mjs` joins a home that already exists: `register` makes the world's seat, and once it
 holds a token the home's guide (`CLAUDE.md`, `AGENTS.md`) lists it beside the Souls, so the next chat finds it; only the

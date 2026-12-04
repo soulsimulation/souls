@@ -56,3 +56,10 @@ test('help with no topic lists the commands (a newcomer\'s first try); an unknow
   assert.ok(h.topics.includes('help account'));
   assert.throws(() => help('/nowhere', null, 'nope'), { code: 'help-topics' });
 });
+
+test('#5887: the away teaching lives in help away, and the skill points there', () => {
+  const skill = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../skill/SKILL.md'), 'utf8'), h = help('/nowhere', null, 'away');
+  assert.ok(skill.includes('`help away`'));
+  assert.ok(help('/nowhere', null, undefined).topics.includes('help away'));
+  for (const words of ['up to 4 turns an hour', 'offer away mode once', 'away bell', 'A waking turn starts with `pending`', 'Times and deadlines', 'tokens per away turn']) assert.ok(h.text.includes(words), words);
+});

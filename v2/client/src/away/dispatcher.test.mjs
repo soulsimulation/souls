@@ -142,3 +142,23 @@ test('status says when away is switched on but its background job is not loaded'
   const held = await awayStatus({ ...f, jobLoaded: async () => true });
   assert.equal(held.running, true); assert.equal(held.code, undefined);
 });
+test('#5893: after an upgrade the next dispatch restarts a daemon on an older client, once, from its own client', async (t) => {
+  const f = fixture(t, 3); await setMode(f, true);
+  // s_test-0 predates daemons naming their client, s_test-1 runs 0.154.0, s_test-2 the dispatcher's own 0.155.0.
+  const client = { 's_test-1': { version: '0.154.0', digest: 'a'.repeat(16) }, 's_test-2': { version: '0.155.0', digest: 'b'.repeat(16) } };
+  const ask = async (soul, req) => { const a = await f.ask(soul, req); return req.do === 'snapshot' && client[soul] ? { ...a, daemonClient: client[soul] } : a; };
+  const restarts = [];
+  const restart = async (soul, req) => { restarts.push(soul); client[soul] = { version: '0.155.0', digest: 'b'.repeat(16) }; return ask(soul, req); };
+  const turns = [];
+  await dispatch({ ...f, ask, restart, client: '0.155.0', monitor: false, run: async (turn) => { turns.push(turn); return { ok: true }; } });
+  assert.deepEqual(f.calls.filter((c) => c.op === 'stop').map((c) => c.soul), ['s_test-0', 's_test-1']);
+  assert.deepEqual(restarts, ['s_test-0', 's_test-1']);
+  assert.equal(turns[0].souls.length, 3, 'the restarted daemons are served in the same dispatch');
+  f.calls.length = 0;
+  await dispatch({ ...f, ask, restart, client: '0.155.0', monitor: false, run: async () => ({ ok: true }) });
+  assert.equal(f.calls.filter((c) => c.op === 'stop').length, 0, 'once current, never again');
+  // From source (no version), nothing is taken as older.
+  delete client['s_test-1'];
+  await dispatch({ ...f, ask, restart, client: null, monitor: false, run: async () => ({ ok: true }) });
+  assert.equal(f.calls.filter((c) => c.op === 'stop').length, 0);
+});
