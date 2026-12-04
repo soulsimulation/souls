@@ -1216,3 +1216,29 @@ fn snapshot_carried_offsets_require_actual_activity_and_exact_public_ride() {
         Some(&J::Bool(false))
     );
 }
+
+// The public projection stores each mover at its own latest sample time.
+fn contact_motion(state: &mut State, kinds: &Kinds, node: Id, at: i64, x: i64) {
+    use replica::pose::{HandOff, Owner};
+    let (header, _) = capture(state, kinds);
+    let mut pose = node_pose(state.nodes.get(&node).unwrap()).unwrap();
+    pose.position.x = x;
+    let part = replica::effects::Part::of_effects(
+        header.hash().to_bytes(),
+        vec![effect(state.next, node, vec![Change::Motion(HandOff {
+            node, at, from: Owner::Mover, to: Owner::Mover, pose,
+            linear: Vec3::new(1_000_000, 0, 0), angular: Vec3::ZERO,
+        })])],
+    ).unwrap();
+    state.apply(&header, &part).unwrap();
+}
+#[test]
+fn staggered_public_motion_is_temporally_unproved_not_a_grip_violation() {
+    let (mut state, entries, kinds) = contact_fixture(600_000);
+    contact_motion(&mut state, &kinds, id(3), 0, 0);
+    contact_motion(&mut state, &kinds, id(30), 50_000, 104_000);
+    let result = observe(&state, &entries, &kinds);
+    assert_eq!(result.get("proved"), Some(&J::Bool(false)), "{}", result.to_json());
+    assert!(result.to_json().contains("public physical time alignment unproved"), "{}", result.to_json());
+    assert!(!result.to_json().contains("part.grip-out-of-reach"));
+}
