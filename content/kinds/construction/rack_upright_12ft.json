@@ -19,7 +19,7 @@
    "n": 28,
    "type": "int",
    "unit": "count",
-   "default": 2,
+   "default": 1,
    "audience": {
     "rule": "everyone"
    }
@@ -50,6 +50,24 @@
    "audience": {
     "rule": "everyone"
    }
+  },
+  "member_stand_mm": {
+   "n": 62,
+   "type": "int",
+   "unit": "mm",
+   "default": 1860,
+   "audience": {
+    "rule": "everyone"
+   }
+  },
+  "member_raise_foot_mm": {
+   "n": 63,
+   "type": "int",
+   "unit": "mm",
+   "default": 60,
+   "audience": {
+    "rule": "everyone"
+   }
   }
  },
  "points": {
@@ -75,7 +93,8 @@
     0,
     319,
     0
-   ]
+   ],
+   "hand_offsets_mm": [[-100, 0, 0], [100, 0, 0]]
   },
   "grip_high": {
    "role": "grip",
@@ -83,7 +102,8 @@
     0,
     3339,
     0
-   ]
+   ],
+   "hand_offsets_mm": [[-100, 0, 0], [100, 0, 0]]
   },
   "seat_front_l_0": {
    "role": "joint",

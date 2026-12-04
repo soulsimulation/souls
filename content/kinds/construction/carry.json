@@ -87,5 +87,20 @@
   "synonyms": [
    "carry"
   ]
+ },
+ "state": {
+  "member_steps": {
+   "n": 61,
+   "type": "enum",
+   "values": [
+    "none",
+    "assembly",
+    "moves"
+   ],
+   "default": "assembly",
+   "audience": {
+    "rule": "everyone"
+   }
+  }
  }
 }

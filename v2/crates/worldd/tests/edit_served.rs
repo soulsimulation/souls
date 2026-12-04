@@ -11607,3 +11607,37 @@ fn a_frame_turned_as_the_bay_is_not_raised_into_a_slot_that_declares_a_quarter_t
         "names the slot's turn: {got:?}"
     );
 }
+
+#[path = "edit_served/member_steps.rs"]
+mod member_steps;
+
+#[path = "edit_served/member_frame.rs"]
+mod member_frame;
+
+#[path = "edit_served/member_beam.rs"]
+mod member_beam;
+
+#[path = "edit_served/member_two_by_four.rs"]
+mod member_two_by_four;
+
+#[path = "edit_served/member_sheet.rs"]
+mod member_sheet;
+
+#[path = "edit_served/member_stair.rs"]
+mod member_stair;
+
+#[path = "edit_served/member_bay.rs"]
+mod member_bay;
+
+#[path = "edit_served/member_shade.rs"]
+mod member_shade;
+
+#[path = "edit_served/member_unloaded.rs"]
+mod member_unloaded;
+
+#[path = "edit_served/ordinary_holder_leave.rs"]
+mod ordinary_holder_leave;
+#[path = "edit_served/parent_member_landing.rs"]
+mod parent_member_landing;
+#[path = "edit_served/pending_leave.rs"]
+mod pending_leave;
