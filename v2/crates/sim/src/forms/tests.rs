@@ -4104,3 +4104,114 @@ fn i5873_the_effect_lands_at_the_place_before_the_moves() {
     assert!(b.forms.ended.is_empty(), "still moving");
     assert_eq!(out, 1, "the effect is written before the moves");
 }
+
+/// A leave as the dance floor's binds (#5873 review): a rise out of the actor's own slot and an unlink of its own link.
+fn leave_own(
+    b: &mut Bench,
+    body: Id,
+    node: Id,
+    n: u64,
+) -> Result<Asked, replica::effects::Refusal> {
+    let unlink = skills::form_runner::Effect::Unlink {
+        ty: Name::new("test:dancer").expect("a name"),
+        soul: false,
+        all: false,
+    };
+    b.look();
+    let now = b.now;
+    let (mut w, forms) = b.world();
+    forms.start(
+        &mut w,
+        body,
+        node,
+        intent(body, n),
+        vec![skills::form_runner::Step::Rise],
+        vec![unlink],
+        Limits::default(),
+        now,
+    )
+}
+
+/// #5873 review: a form that only rises the actor out of its own slot and changes only its own links holds at most
+/// that slot. A body standing in its place leaves while another's turn on its own place runs (it was refused
+/// `thing-reserved` by the other's seat), and a body leaves during its own turn, which it preempts. The dance floor's
+/// leave and the DJ's stop bind that way.
+#[test]
+fn i5873_a_member_leaves_while_others_turns_run_and_during_its_own() {
+    use skills::form_runner::{Args, Step, bind_effects_args, bind_with};
+    let (mut b, floor, [s1, s2, _], [ada, bea, _, _]) = three_spots();
+    let stand = |slot| {
+        vec![Step::Sit {
+            slot,
+            lie: false,
+            stand: true,
+            on: None,
+        }]
+    };
+    b.steps(bea, floor, stand(s2), intent(bea, 0), Limits::default())
+        .expect("started");
+    b.run(5_000_000);
+    b.forms.ended.clear();
+    let slots = b.slots.as_ref().expect("slots");
+    assert_eq!(
+        slots.holder_in(floor, s2),
+        Some(bea),
+        "Bea stands in its place"
+    );
+    // Ada's turn on its own place runs; Bea leaves meanwhile
+    let turn = b.steps(
+        ada,
+        floor,
+        turn_at(s1, 6_000_000),
+        intent(ada, 0),
+        Limits::default(),
+    );
+    assert!(matches!(turn, Ok(Asked::Started(_))), "{turn:?}");
+    b.until_moving(ada, 1);
+    let left = leave_own(&mut b, bea, floor, 1);
+    println!("#5873 review: Bea leaves while Ada dances: {left:?}");
+    assert!(
+        matches!(left, Ok(Asked::Started(_))),
+        "not thing-reserved: {left:?}"
+    );
+    b.run(5_000_000);
+    let slots = b.slots.as_ref().expect("slots");
+    assert_eq!(slots.holder_in(floor, s2), None, "Bea is out of its place");
+    assert_eq!(slots.holder_in(floor, s1), Some(ada), "Ada dances on");
+    assert!(
+        b.forms.ended.iter().all(|e| e.body != ada),
+        "Ada's turn runs on: {:?}",
+        b.forms
+            .ended
+            .iter()
+            .map(|e| e.how.as_str())
+            .collect::<Vec<_>>()
+    );
+    // Ada leaves during its own turn: the leave preempts it
+    let mine = leave_own(&mut b, ada, floor, 2);
+    println!("#5873 review: Ada leaves during its own turn: {mine:?}");
+    assert!(matches!(mine, Ok(Asked::Started(_))), "{mine:?}");
+    b.run(10_000_000);
+    let hows: Vec<_> = b
+        .forms
+        .ended
+        .iter()
+        .filter(|e| e.body == ada)
+        .map(|e| e.how.as_str().to_owned())
+        .collect();
+    println!("#5873 review: Ada's runs ended {hows:?}");
+    assert_eq!(hows, ["left", "done"], "its turn left, its leave done");
+    let slots = b.slots.as_ref().expect("slots");
+    assert_eq!(slots.holder_in(floor, s1), None, "Ada is out of its place");
+    // the dance floor's own leave and stop bind to a rise and the actor's own unlink only
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let e = parse(&std::fs::read_to_string(root.join("together/dance_floor.json")).expect("read"))
+        .expect("JSON");
+    for form in ["leave_the_dance", "stop_playing"] {
+        let (e, _) = crate::reach::targets(&e, form, &Args::new()).expect("targets");
+        let steps = bind_with(&e, form, &Args::new()).expect("binds");
+        let effects = bind_effects_args(&e, form, &Args::new()).expect("binds");
+        println!("#5873 review: {form}: {steps:?} {effects:?}");
+        assert!(super::rise_out_only(&steps, &effects, false), "{form}");
+    }
+}

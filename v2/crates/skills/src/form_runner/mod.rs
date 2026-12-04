@@ -751,11 +751,6 @@ fn stand_in(entry: &Value, f: &Value, args: &Args) -> Result<Option<(usize, u64)
     Ok(None)
 }
 
-/// Where a form's standing hand-off goes when the form makes its moves at its own place (#5873): its last walk is to
-/// the standing slot its `reparent` (effect `e`) hands the actor into, and every step after that walk is a move with
-/// no point (made where the body stands) or a pause, at least one a move. The hand-off then goes right after that
-/// walk, so the body takes its place before the moves and makes them there, and the run holds only that place
-/// (`sim::forms`). The index in `bound`; `None` for any other form, whose hand-off stays after its own steps.
 /// The point a move with no `at` and no `toward` reaches (C23, #3494): the body itself, always in reach (a wave, a
 /// stretch, a bow where it stands). The world writes it into such a move before binding (`sim::reach::targets`).
 pub const AT_SELF: &str = "souls:self";
@@ -765,6 +760,11 @@ pub fn where_it_stands(at: Option<&Name>) -> bool {
     at.is_none_or(|a| a.as_str() == AT_SELF)
 }
 
+/// Where a form's standing hand-off goes when the form makes its moves at its own place (#5873): its last walk is to
+/// the standing slot its `reparent` (effect `e`) hands the actor into, and every step after that walk is a move with
+/// no point (made where the body stands) or a pause, at least one a move. The hand-off then goes right after that
+/// walk, so the body takes its place before the moves and makes them there, and the run holds only that place
+/// (`sim::forms`). The index in `bound`; `None` for any other form, whose hand-off stays after its own steps.
 fn at_spot(f: &Value, e: usize, bound: &[Step]) -> Option<usize> {
     let steps = f.get("steps").and_then(Value::arr).unwrap_or(&[]);
     let into = f.get("effects").and_then(Value::arr)?.get(e)?.get("into")?;

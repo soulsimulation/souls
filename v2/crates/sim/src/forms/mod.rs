@@ -604,6 +604,20 @@ fn only_there(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bo
             .all(|s| matches!(s, Step::WalkTo { .. } | Step::Wait(_)))
 }
 
+/// Whether a form with `steps` and `effects` only rises the actor out of its slot and changes only the actor's own
+/// links (#5873 review: a dancer's leave, a DJ's stop): every step a rise, at least one, and every effect a link or an
+/// unlink of the actor's own, or the actor left where it stands (`here`). It holds at most the slot the body is in,
+/// never the whole thing.
+fn rise_out_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bool {
+    use form_runner::Effect as E;
+    !long
+        && !steps.is_empty()
+        && steps.iter().all(|s| matches!(s, Step::Rise))
+        && effects
+            .iter()
+            .all(|e| matches!(e, E::Link { .. } | E::Unlink { all: false, .. } | E::Here))
+}
+
 /// Whether `step` changes the body's posture (a seat taken or left, a ground posture): a run in one is let finish it.
 fn posture(step: &Step) -> bool {
     matches!(step, Step::Sit { .. } | Step::Rise | Step::Settle { .. })
@@ -1613,14 +1627,29 @@ impl Forms {
                 }
             }
         }
+        // A form that only rises the actor out of its own slot of the thing and changes only the actor's own links (a
+        // dancer's leave, a DJ's stop, #5873 review) holds at most that slot, never the whole thing: a member leaves
+        // while others' turns run. Its own running turn is preempted as any is, below.
+        let own_slot = match rise_out_only(&steps, &effects, long.is_some()) {
+            true => Some(
+                w.places
+                    .as_ref()
+                    .and_then(|p| p.slots.held_place(body))
+                    .filter(|p| p.thing == node)
+                    .map(|p| (node, p.place.slot)),
+            ),
+            false => None,
+        };
         let reserves = node != body
             && !self.shared.contains(&node)
-            && !only_there(&steps, &effects, long.is_some());
+            && !only_there(&steps, &effects, long.is_some())
+            && own_slot != Some(None);
         // A form that only takes seats reserves those seats, not its whole thing (#4575): two Souls sit on one bench
         // at once, while a form that moves, carries or changes the thing holds all of it.
-        let taken = match reserves {
-            true => slots_taken(node, &steps, &effects, long.is_some()),
-            false => Vec::new(),
+        let taken = match (reserves, own_slot) {
+            (true, Some(Some(slot))) => vec![slot],
+            (true, _) => slots_taken(node, &steps, &effects, long.is_some()),
+            (false, _) => Vec::new(),
         };
         let reserved = |thing: Id, holder: Id| Refusal {
             name: "thing-reserved",

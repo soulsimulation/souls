@@ -9,6 +9,7 @@
 //               wears first (`wear <preset>`, needs `run --bodies <catalogue>`; the default body where it is refused)
 //   inTurn      (optional) each join is a turn at its own place: the next Soul joins this many ms after the last, not
 //               when its join's turn ends (a Soul with a role, the DJ, is waited for to its end)
+//   leavesEarly (optional) the name of one who leaves as soon as its own join ends, while later joins still run
 //   holdMs      how long they stay joined after every join has ended; camera {eye, at} for --film; restToleranceM: how near its walk's point a
 //               Soul at rest must read (look rounds metres)
 //
@@ -108,4 +109,7 @@ export const dance = {
   restToleranceM: 0.6,
 };
 
-export const CASES = { meal, party, game, dance };
+/** #5873 review: the dance, where the first dancer leaves as soon as its turn ends while the later ones still dance. */
+export const danceLeave = { ...dance, name: 'dance-leave', title: 'Dance floor, one leaves early', leavesEarly: 'Ash' };
+
+export const CASES = { meal, party, game, dance, 'dance-leave': danceLeave };

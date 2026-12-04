@@ -191,18 +191,18 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
     // `inTurn` (#5873): a join that is a whole turn at its own place (a dancer's) is not waited for to its end: the next
     // Soul joins `inTurn` ms after it, while the earlier ones are still dancing. Each turn holds only its own place, so
     // the world takes the next join at once; a place another took on the way is planned again by the client.
-    const joining = [];
+    const joining = [], ended = seats.map(() => false);
     for (const [i, seat] of seats.entries()) {
       const p = c.people[i], look = await seat.cli('look'), line = lineFor(look, id), cmd = commandFrom(line, p.role ?? null);
       assert(cmd, `${seat.name}: its look offers ${id} with a join command (${line})`);
       let settled = false;
       const joined = seat.cli(...cmd.split(' ')).then((answer) => {
-        settled = true;
+        settled = true; ended[i] = true;
         assert.equal(answer.ok, true, `${seat.name} ${cmd}: ${answer.code ?? answer.note ?? 'refused'}`);
         if (p.role) assert.equal(answer.role, p.role, `${seat.name} holds the ${p.role}`);
         report.seats[seat.name] = { ...report.seats[seat.name], line, command: cmd, role: answer.role, seat: answer.seat ?? null, joinedMs: Date.now() - report.start }; save();
         log(`${seat.name}: ${cmd} -> ${answer.role}${answer.seat ? ` at ${answer.seat}` : ''}`);
-      }, (error) => { settled = true; throw error; });
+      }, (error) => { settled = true; ended[i] = true; throw error; });
       joining.push(joined); joined.catch(() => {}); // its failure is thrown by Promise.all below
       if (!c.inTurn || p.role) { await joined; } else {
         for (const until = Date.now() + c.inTurn; !settled && Date.now() < until;) await sleep(250);
@@ -215,10 +215,23 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
         log(`${seat.name}: ${p.then.join(' ')} -> ${then.phase ?? 'ok'}`);
       }
     }
+    // `leavesEarly` (#5873 review): that Soul leaves as soon as its own join has ended, while later joins still run (the
+    // others still dancing), and the world lets it go
+    if (c.leavesEarly) {
+      const k = seats.findIndex((s) => s.name === c.leavesEarly);
+      assert(k >= 0, `leavesEarly names a person: ${c.leavesEarly}`);
+      await joining[k];
+      const running = ended.filter((e) => !e).length, left = await seats[k].cli('leave', id);
+      assert.equal(left.ok, true, `${seats[k].name} leave while ${running} still dance: ${left.code ?? left.note ?? 'refused'}`);
+      assert(running > 0, `${seats[k].name} left while others still danced`);
+      report.seats[seats[k].name] = { ...report.seats[seats[k].name], left: true, leftWhileRunning: running }; save();
+      log(`${seats[k].name}: leave ${id} while ${running} still dance -> left`);
+    }
     await Promise.all(joining);
     await sleep(c.holdMs);
     // each one's own leave, then its own walk away, then two reads at rest that must agree
     for (const [i, seat] of seats.entries()) {
+      if (report.seats[seat.name]?.left) continue;
       const left = await seat.cli('leave', id);
       assert.equal(left.ok, true, `${seat.name} leave: ${left.code ?? left.note ?? 'refused'}`);
       report.seats[seat.name].left = true; save();
