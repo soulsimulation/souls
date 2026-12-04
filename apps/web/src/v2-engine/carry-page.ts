@@ -2,18 +2,19 @@
 import type {CarriedParts} from './take-parts.ts';
 import {entityId} from './entity-id.ts';
 import {layerDraws} from './layer-draws.ts';
-import {worldPoint,type NativePose} from './recorded-carry.ts';
+import {worldPoint,type NativePose,type DrawingAssignment} from './recorded-carry.ts';
 import {setCarryHeading} from './carry-heading.ts';
 import type {CarryObservation} from './recorded-carry.ts';
 import type {CarryGrips} from './source/carry-record.ts';
 export type CarryHands={left:[number,number,number];right:[number,number,number]};
-export type NativeCarryBody={body:string;crew:string;load:string;grip:string;phase:string;sinceUs:number;untilUs?:number;hands:CarryHands;order:[number,number];weight:number;preparing?:boolean};
+// assignment describes the adapter's unlabelled-pair drawing choice, never a native left/right fact.
+export type NativeCarryBody={body:string;crew:string;load:string;grip:string;phase:string;sinceUs:number;untilUs?:number;hands:CarryHands;order:[number,number];weight:number;assignment:Omit<DrawingAssignment,'order'>;preparing?:boolean};
 export type CarryPageFrame={at:number;loads:Record<string,NativePose>;bodies:Record<string,NativeCarryBody>;observations:CarryObservation[];preparations:CarryGrips[];contactStates:ReturnType<CarriedParts['recorded']['contactStates']>;phaseHistory:Record<string,CarryGrips[]>;evidence:Record<string,ReturnType<CarriedParts['recorded']['evidence']>>;errors:string[]};
 let current:CarriedParts|null=null;
 let bodies:ReadonlyMap<string,string>=new Map();
 export const setNativeBodyEntities=(map:ReadonlyMap<string,string>)=>{bodies=map;};
 export const nativeBodyEntities=()=>bodies;
-export const setCarryPage=(parts:CarriedParts|null)=>{current=parts;setCarryHeading(parts?carryHeadingAt:null);};
+export const setCarryPage=(parts:CarriedParts|null)=>{if(current!==parts){current?.recorded.resetDrawingAssignments();parts?.recorded.resetDrawingAssignments();}current=parts;setCarryHeading(parts?carryHeadingAt:null);};
 /** carry-heading.ts: the heading (atan2(dz, dx), as bridge.ts reads a turn) the world has the body drawn as
  *  `entity` turned to at `at` µs while it is in an unreleased native hold, or has let go and not stepped away, else null. The live take only: a replayed past
  *  builds its chunks in the history worker, which has no carry feed, so its carriers still face their travel. */
@@ -34,25 +35,25 @@ export function carryPageAt(at:number,byBody:ReadonlyMap<string,string>,source:C
   const released=g.phase==='souls:released';
   if(!released&&!o.members){errors.push('crew-members:'+g.crew);continue;}
   if(!released&&(o.members!.length!==g.holds.length||o.members!.some(m=>!g.holds.some(h=>h.body===m.body))))errors.push('crew-contacts:'+g.crew);
-  if(!released&&g.untilUs!==undefined&&at>=g.untilUs){errors.push('expired-phase:'+g.crew);continue;}
+  if(!released&&g.untilUs!==undefined&&at>=g.untilUs){for(const h of g.holds)records.drawingAssignment(g,h.body,at);errors.push('expired-phase:'+g.crew);continue;}
   const weight=released?Math.max(0,1-(at-g.sinceUs)/300000):1;
   evidence[g.load]=records.evidence(g.load,at);
   if(!weight)continue;
-  for(const h of g.holds){const entity=byBody.get(h.body),order=records.anatomical(g,h.body);if(!entity||!order){errors.push('carrier-frame:'+h.body);continue;}
+  for(const h of g.holds){const entity=byBody.get(h.body),choice=entity?records.drawingAssignment(g,h.body,at):null,order=choice?.order;if(!entity||!order||!choice){errors.push('carrier-frame:'+h.body);continue;}
    if(!released&&!o.members?.some(m=>m.body===h.body)){errors.push('carrier-membership:'+h.body);continue;}
    const points=h.handsUm.map(p=>worldPoint(o.pose!,p));
    if(ambiguous.has(entity)||released&&bodies[entity])continue;
    if(bodies[entity]){errors.push('ambiguous-carrier:'+h.body);delete bodies[entity];ambiguous.add(entity);continue;}
-   bodies[entity]={body:h.body,crew:g.crew,load:g.load,grip:h.grip,phase:g.phase,sinceUs:g.sinceUs,...(g.untilUs!==undefined?{untilUs:g.untilUs}:{}),hands:{left:points[order[0]],right:points[order[1]]},order,weight};
+   bodies[entity]={body:h.body,crew:g.crew,load:g.load,grip:h.grip,phase:g.phase,sinceUs:g.sinceUs,...(g.untilUs!==undefined?{untilUs:g.untilUs}:{}),hands:{left:points[order[0]],right:points[order[1]]},order,assignment:{source:choice.source,chosenAt:choice.chosenAt},weight};
   }
  }
  const preparing=records.preparing(at);
  for(const{grips:g,holds}of preparing){const pose=records.pose(g.load,at);if(!pose){errors.push('prepare-load-frame:'+g.load);continue;}const n=records.nodeAt(g.load,at);if(!n){errors.push('prepare-load-node:'+g.load);continue;}
   loads[layerDraws(n)&&n.origin?n.origin:entityId(g.load)]=pose;evidence[g.load]=records.evidence(g.load,at);
-  for(const h of holds){const entity=byBody.get(h.body),existing=entity?bodies[entity]:null;if(!entity||existing&&existing.phase!=='souls:released'||ambiguous.has(entity))continue;const order=records.anatomical(g,h.body);if(!order){errors.push('prepare-carrier-frame:'+h.body);continue;}const points=h.handsUm.map(p=>worldPoint(pose,p)),release=records.releaseBefore(h.body,at),prior=release&&release.sinceUs+300000>g.sinceUs-300000?release:null,start=Math.max(g.sinceUs-300000,prior?.sinceUs??-Infinity),u=Math.max(0,Math.min(1,(at-start)/(g.sinceUs-start))),blend=u*u*(3-2*u);
+  for(const h of holds){const entity=byBody.get(h.body),existing=entity?bodies[entity]:null;if(!entity||existing&&existing.phase!=='souls:released'||ambiguous.has(entity))continue;const choice=records.drawingAssignment(g,h.body,at,false),order=choice?.order;if(!order||!choice){errors.push('prepare-carrier-frame:'+h.body);continue;}const points=h.handsUm.map(p=>worldPoint(pose,p)),release=records.releaseBefore(h.body,at),prior=release&&release.sinceUs+300000>g.sinceUs-300000?release:null,start=Math.max(g.sinceUs-300000,prior?.sinceUs??-Infinity),u=Math.max(0,Math.min(1,(at-start)/(g.sinceUs-start))),blend=u*u*(3-2*u);
    const hands:CarryHands={left:points[order[0]],right:points[order[1]]};let weight=blend;
    if(prior){const oldPose=records.pose(prior.load,at),oldOrder=records.anatomical(prior,h.body),old=prior.holds[0];if(!oldPose||!oldOrder){errors.push('prepare-release-frame:'+h.body);continue;}const oldPoints=old.handsUm.map(p=>worldPoint(oldPose,p)),releaseWeight=Math.max(0,1-(at-prior.sinceUs)/300000);weight=releaseWeight+(1-releaseWeight)*blend;for(const[side,i]of[['left',0],['right',1]]as const)hands[side]=oldPoints[oldOrder[i]].map((n,k)=>n+(hands[side][k]-n)*blend)as[number,number,number];}
-   bodies[entity]={body:h.body,crew:g.crew,load:g.load,grip:h.grip,phase:g.phase,sinceUs:g.sinceUs,hands,order,weight,preparing:true};
+   bodies[entity]={body:h.body,crew:g.crew,load:g.load,grip:h.grip,phase:g.phase,sinceUs:g.sinceUs,hands,order,assignment:{source:choice.source,chosenAt:choice.chosenAt},weight,preparing:true};
   }
  }
  const contactStates=records.contactStates(at);return{at,loads,bodies,observations,preparations:preparing.map(p=>p.grips),contactStates,phaseHistory:Object.fromEntries(contactStates.map(o=>[o.crew,records.phaseHistory(o.crew,at)])),evidence,errors};
