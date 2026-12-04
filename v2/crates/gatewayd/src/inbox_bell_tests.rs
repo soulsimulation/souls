@@ -372,12 +372,12 @@ fn only_public_addresses_are_rung_however_they_are_written() {
         "172.16.0.1",
         "192.168.1.1",
         "169.254.169.254",
-        "100.64.0.1", // scrub-guard: allow: special-use range under test
+        "100.64.0.1",      // scrub-guard: allow: special-use range under test
         "100.127.255.255", // scrub-guard: allow: special-use range under test
         "0.0.0.0",
         "224.0.0.1",
         "255.255.255.255",
-        "192.0.0.8", // scrub-guard: allow: special-use range under test
+        "192.0.0.8",  // scrub-guard: allow: special-use range under test
         "198.18.0.1", // scrub-guard: allow: special-use range under test
         "::1",
         "::",
