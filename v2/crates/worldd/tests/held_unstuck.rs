@@ -423,25 +423,57 @@ fn refused_approach_preserves_contacts_clear_walk_and_actual_release() {
     let load = tree.node(tree.handle(b.frames[0]).unwrap()).unwrap();
     assert_eq!(load.parent(), Some(b.w.ground));
     assert_eq!(load.slot(), None);
-    assert!(
-        load.place()
-            .unwrap()
-            .orientation
-            .rotate(Vec3::new(0, M, 0))
-            .unwrap()
-            .y
-            .abs()
-            < 20_000,
-        "load safely rests lying"
-    );
-    let rows = body_rows(&logged(&b.w));
     assert_eq!(
-        rows[&bodies[0]].support,
-        replica::pose::Support::Surface {
-            surface: b.w.ground,
-            height: 0
-        }
+        contacts.load, b.frames[0],
+        "released contacts retain the same load identity"
     );
+    let rest = load.place().expect("authoritative resting pose");
+    assert_eq!(
+        rest.orientation, xform.rot,
+        "ordinary SetDown preserves the held orientation"
+    );
+    let support = replica::pose::Support::Surface {
+        surface: b.w.ground,
+        height: 0,
+    };
+    assert_eq!(rest.support, support, "native load support is the ground");
+    let terrain = sim::ground::scene::Terrain::of(tree, b.w.ground).unwrap();
+    let posts = sim::ground::scene::solids_under(
+        tree,
+        tree.handle(b.frames[0]).unwrap(),
+        tree.handle(b.w.ground).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(posts.len(), 2, "both real post solids are present");
+    for post in &posts {
+        assert!(post.y1 > post.y0, "a real vertical post");
+        for [x, z] in post.ring {
+            assert_eq!(
+                post.y0,
+                sim::ground::scene::Terrain::ground(terrain.as_ref(), x, z, post.y0),
+                "each post's complete lower face meets actual ground"
+            );
+        }
+    }
+    println!("HELD_RECOVERY supported_rest={rest:?} actual_posts={posts:?}");
+    let rows = body_rows(&logged(&b.w));
+    for body in [bodies[0], helper] {
+        let pose = rows[&body];
+        assert_eq!(pose.frame.node, b.w.ground);
+        assert_eq!(
+            pose.support, support,
+            "both participating bodies keep native ground support"
+        );
+        assert_eq!(
+            pose.position.y,
+            sim::ground::scene::Terrain::ground(
+                terrain.as_ref(),
+                pose.position.x,
+                pose.position.z,
+                pose.position.y
+            )
+        );
+    }
     b.hands[0].walk_to(b.w.ground, clear);
     let retried = socket_end(&mut b.hands[0].s);
     println!("HELD_RECOVERY clear_walk_after_lawful_release={retried:?}");
