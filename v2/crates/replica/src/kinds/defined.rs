@@ -406,6 +406,12 @@ pub fn effects_checked(
 /// placed live.
 pub const F_UNDER_OPEN: u64 = 105;
 
+/// The field a thing carries when its kind can be carried ([`carried_kind`], `Uint(1)`; #5916): its boxes are never a
+/// top a body stands on (`sim::ground::scene::box_tops`), since a crew may lift it from under one, and setting it down
+/// or lifting it changes no tops. Written where [`F_UNDER_OPEN`] is: the import for a seeded thing, the place for one
+/// placed live, and worldd's resting geometry for a load given its box there.
+pub const F_CARRIED_KIND: u64 = 106;
+
 /// Whether `entry` says the ground under its slots stays open (`geometry.under: "open"`); `"boxed"`, the default, is
 /// what an entry that says nothing gets.
 pub fn under_open(entry: &Json) -> bool {

@@ -1,8 +1,9 @@
 //! A Soul always stands on top (#5916): every thing placed on the open ground, from the library or a god's kit, gets
 //! its walk box from its own entry (`replica::kinds::defined::solids_of`), and the ground reads every box by one rule.
-//! A low box (its top above 10 mm and within a step of the ground) wide enough for a body's footprint is stood on; a
-//! narrower one is walked round; a higher one blocks. No body's feet are ever below what it stands on
-//! (`walk.body-sunk`, [`Town::sunk`]): the sweep stands bodies on and about every library kind and each kit shape, walks
+//! A low box (its top above 10 mm and within a step of the ground all over it: on a slope, at its downhill side) wide
+//! enough for a body's footprint, of a thing that can't be carried, is stood on; a narrower one or a load is walked
+//! round, or stepped over when no higher than a stride (110 mm); a higher one blocks. No body's feet are ever below
+//! what it stands on (`walk.body-sunk`, [`Town::sunk`]): the sweep stands bodies on and about every library kind and each kit shape, walks
 //! them across the low ones, and finds none. `cargo test -p sim --test walkable_tops -- --nocapture` prints the counts.
 
 mod common;
@@ -10,7 +11,7 @@ mod common;
 use common::{arrived, id, walk};
 use replica::encode::Value;
 use replica::ids::Id;
-use replica::kinds::defined::solids_of;
+use replica::kinds::defined::{carried_kind, solids_of};
 use replica::pose::{Frame, Quat, Vec3};
 use replica::rules::json::{Value as Json, parse};
 use sim::host::Runner;
@@ -50,6 +51,37 @@ fn rows(v: &Value) -> String {
 
 /// The open ground over `[x0, z0, x1, z1]` mm with each of `things` standing on it, as its entry gives its boxes.
 fn yard(things: &[Placed], area: [i64; 4]) -> (Town, Id, Vec<Id>) {
+    yard_on(things, area, 0)
+}
+
+/// A load's entry (#5916): a kind with a grip point, so it can be carried (`carried_kind`). The import marks each
+/// thing of it `F_CARRIED_KIND`, as worldd's resting geometry marks a load set down.
+const LOAD: &str = r#"{"format": "souls-entry/1", "kind": "eden:load", "owner": "thing",
+    "points": {"grip": {"role": "grip", "at": [0, 0, 0]}}}"#;
+
+/// Standard base64, as the facts file writes a tile's heights.
+fn base64(b: &[u8]) -> String {
+    const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in b.chunks(3) {
+        let n = c
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (k, &v)| n | u32::from(v) << (16 - 8 * k));
+        for k in 0..4 {
+            out.push(if k <= c.len() {
+                A[(n >> (18 - 6 * k) & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
+/// [`yard`] on terrain rising `slope` mm a metre eastward (0 at x = 0), each thing standing at the terrain under its
+/// middle. A thing whose entry can be carried is a thing of [`LOAD`]'s kind.
+fn yard_on(things: &[Placed], area: [i64; 4], slope: i64) -> (Town, Id, Vec<Id>) {
     let mut ts = Vec::new();
     let mut solids = 0;
     for (k, p) in things.iter().enumerate() {
@@ -64,28 +96,41 @@ fn yard(things: &[Placed], area: [i64; 4]) -> (Town, Id, Vec<Id>) {
             None => String::new(),
         };
         let [x, z] = p.at;
+        let y = x * slope / 1000;
+        let def = if carried_kind(&p.entry) {
+            "core-load@1"
+        } else {
+            "core-thing@1"
+        };
         ts.push(format!(
-            r#"{{"id": "e_{k}", "def": "core-thing@1", "ref": "core-thing@1", "parent": null, "pose": [{x}, 0, {z}, 0],
-                "world": [{x}, 0, {z}, 0], "scale_ppm": 1000000, "name": "{}"{extra}}}"#,
+            r#"{{"id": "e_{k}", "def": "{def}", "ref": "{def}", "parent": null, "pose": [{x}, {y}, {z}, 0],
+                "world": [{x}, {y}, {z}, 0], "scale_ppm": 1000000, "name": "{}"{extra}}}"#,
             p.name
         ));
     }
     let [x0, z0, x1, z1] = area;
-    // Flat terrain at 0 under the whole area, in 64 m tiles of 2 by 2 cells: a world's ground always has terrain, and
-    // a low box's top is carried by it.
+    // Terrain under the whole area, in 64 m tiles of 2 by 2 cells, each height a row of x for each z: a world's ground
+    // always has terrain, and a low box's top is carried by it.
     let tile = |v: i64| v.div_euclid(64_000);
     let mut tiles = Vec::new();
     for tz in tile(z0)..=tile(z1) {
         for tx in tile(x0)..=tile(x1) {
+            let heights: Vec<u8> = (0..9)
+                .flat_map(|k| {
+                    (((tx * 64_000 + k % 3 * 32_000) * slope / 1000) as i32).to_le_bytes()
+                })
+                .collect();
             tiles.push(format!(
                 r#"{{"tx": {tx}, "tz": {tz}, "heights": "{}", "classes": "AAAAAA=="}}"#,
-                "A".repeat(48)
+                base64(&heights)
             ));
         }
     }
+    let loads = things.iter().filter(|p| carried_kind(&p.entry)).count();
     let text = format!(
         r#"{{"format": "souls/import-eden/1",
-  "kinds": [{{"ref": "core-thing@1", "hash": "cc", "name": "core:thing", "form": "point"}}],
+  "kinds": [{{"ref": "core-thing@1", "hash": "cc", "name": "core:thing", "form": "point"}},
+            {{"ref": "core-load@1", "hash": "cd", "name": "core:load", "form": "point"}}],
   "things": [{}],
   "doors": [],
   "places": [{{"id": "p_yard", "name": "yard", "kind": "zone", "of": "area",
@@ -93,14 +138,15 @@ fn yard(things: &[Placed], area: [i64; 4]) -> (Town, Id, Vec<Id>) {
   "ground": {{"tileM": 64, "tiles": [{}]}},
   "bake":{{"things": {}, "doors": 0, "rooms": 0, "floors": 0, "floor surfaces": 0, "solids": {solids}, "slots": 0,
            "windows": 0, "doorways": 0}},
-  "byRef": {{"core-thing@1": {}}}
+  "byRef": {{"core-thing@1": {}, "core-load@1": {loads}}}
 }}"#,
         ts.join(",\n"),
         tiles.join(", "),
         things.len(),
-        things.len()
+        things.len() - loads
     );
-    let im = import_eden::load(&text).expect("the yard loads");
+    let im =
+        import_eden::load_with(&text, &[("load".into(), LOAD.into())]).expect("the yard loads");
     let ids = (0..things.len())
         .map(|k| im.nodes[&format!("e_{k}")])
         .collect();
@@ -476,4 +522,192 @@ fn every_library_kind_is_stood_on_or_walked_round_and_never_sunk_into() {
         "{} kinds swept, {low} low walked across: {total:?}",
         entries.len()
     );
+}
+
+/// #5916, the stride: five beams lying on the ground 300 mm apart (a rack's parts laid out) are stepped over one
+/// after another at the ground, and a narrow box a stride high (110 mm) is stepped over where one a millimetre higher
+/// is walked round.
+#[test]
+fn beams_laid_out_side_by_side_are_stepped_over_and_a_stride_is_110_mm() {
+    let beams: Vec<Placed> = (0..5)
+        .map(|k| Placed {
+            name: format!("beam {k}"),
+            entry: kit_box("beam", [51, 102, 2_743]),
+            at: [k * 300 - 600, 0],
+        })
+        .collect();
+    let (mut t, ground, _) = yard(&beams, [-20_000, -20_000, 20_000, 20_000]);
+    println!("beams: {:?}", sweep(&t, ground, &beams));
+    for x in [-600, -450, 0, 150, 600] {
+        assert_eq!(
+            stood(&t, ground, id(1), x, 0).map(|b| b.pose.position.y),
+            Some(0),
+            "at the ground among the beams, x = {x} mm"
+        );
+    }
+    let row = Placed {
+        name: "the row of beams".into(),
+        entry: kit_box("row", [1_251, 102, 2_743]),
+        at: [0, 0],
+    };
+    assert_eq!(
+        across(&mut t, ground, &row),
+        Some(vec![0]),
+        "stepped over, all five, at the ground"
+    );
+    let post = |name: &str, h: i64, x: i64| Placed {
+        name: name.into(),
+        entry: kit(
+            name,
+            [300, h, 300],
+            &format!(r#"{{"kind": "cyl", "at": [0, 0, 0], "r": 150, "h": {h}}}"#),
+        ),
+        at: [x, 0],
+    };
+    let things = [post("stride", 110, -4_000), post("over_stride", 111, 4_000)];
+    let (mut t, ground, _) = yard(&things, [-20_000, -20_000, 20_000, 20_000]);
+    println!("stride: {:?}", sweep(&t, ground, &things));
+    assert_eq!(
+        stood(&t, ground, id(1), -4_000, 0).map(|b| b.pose.position.y),
+        Some(0),
+        "110 mm is stepped over"
+    );
+    assert!(
+        stood(&t, ground, id(1), 4_000, 0).is_none(),
+        "111 mm is walked round"
+    );
+    for p in &things {
+        assert_eq!(
+            across(&mut t, ground, p),
+            Some(vec![0]),
+            "{}: at the ground",
+            p.name
+        );
+    }
+}
+
+/// #5916, slopes: on terrain rising 100 mm a metre, a box is stood on only where it is low all over. A wide box
+/// 150 mm over the ground at its middle stands 250 mm over it at its downhill side: no top, it is cut, and no body
+/// stands in it. One 100 mm over at its middle (200 mm at its downhill side) is stood on, its downhill side too. No
+/// body about either is sunk, measured against the top however high over the terrain it stands.
+#[test]
+fn on_a_slope_a_box_is_stood_on_only_where_it_is_low_all_over() {
+    let things = [
+        Placed {
+            name: "steep_box".into(),
+            entry: kit_box("steep_box", [2_000, 150, 2_000]),
+            at: [-4_000, 0],
+        },
+        Placed {
+            name: "low_all_over".into(),
+            entry: kit_box("low_all_over", [2_000, 100, 2_000]),
+            at: [4_000, 0],
+        },
+    ];
+    let (mut t, ground, _) = yard_on(&things, [-20_000, -20_000, 20_000, 20_000], 100);
+    println!("slope: {:?}", sweep(&t, ground, &things));
+    for (dx, dz) in [(0, 0), (-900, 0), (-900, 900), (900, 0)] {
+        assert!(
+            stood(&t, ground, id(1), -4_000 + dx, dz).is_none(),
+            "nobody stands in the box 250 mm over its downhill side, at ({dx}, {dz}) mm from its middle"
+        );
+    }
+    for x in [4_000, 3_100, 4_900] {
+        assert_eq!(
+            stood(&t, ground, id(1), x, 0).map(|b| b.pose.position.y),
+            Some(500_000),
+            "on the low box's top at x = {x} mm"
+        );
+    }
+    for p in &things {
+        assert!(across(&mut t, ground, p).is_some(), "{}: a way", p.name);
+    }
+}
+
+/// A god's kit box that can be carried: it has a grip point ([`carried_kind`]).
+fn load_box(name: &str, [w, h, d]: [i64; 3]) -> Json {
+    parse(&format!(
+        r#"{{"format": "souls-entry/1", "kind": "kit:{name}", "owner": "thing",
+            "geometry": {{"bounds_mm": [{w}, {h}, {d}],
+                          "parts": [{{"kind": "box", "at": [0, {}, 0], "size": [{w}, {h}, {d}]}}]}},
+            "points": {{"grip": {{"role": "grip", "at": [0, {h}, 0]}}}}, "text": {{"name": "{name}"}}}}"#,
+        h / 2
+    ))
+    .unwrap()
+}
+
+/// #5916, loads, the sim's half of a carry (worldd's resting geometry gives a load set down its box and marks it
+/// `F_CARRIED_KIND`): a thing whose kind can be carried is never a top. A wide load 100 mm high set down under a
+/// standing body, or beside it, leaves it at the ground and not sunk, where a fixed box the same size is stood on and
+/// sinks the old pose; a higher load set down under it is walked round, and still sinks nobody. Lifted (no box), it
+/// leaves the body at the ground.
+#[test]
+fn a_load_set_down_or_lifted_about_a_standing_soul_never_leaves_it_sunk() {
+    let area = [-20_000, -20_000, 20_000, 20_000];
+    let (empty, ground, _) = yard(&[], area);
+    let me = stood(&empty, ground, id(1), 0, 0).expect("a body stands on the empty yard");
+    let edits = [
+        (
+            "a wide load under it",
+            load_box("sheets", [1_200, 100, 2_400]),
+            [0, 0],
+            Some(0),
+            false,
+        ),
+        (
+            "a wide load beside it",
+            load_box("sheets", [1_200, 100, 2_400]),
+            [700, 0],
+            Some(0),
+            false,
+        ),
+        (
+            "a higher load under it",
+            load_box("crate", [1_200, 200, 1_200]),
+            [0, 0],
+            None,
+            false,
+        ),
+        (
+            "a fixed box under it",
+            kit_box("sheets", [1_200, 100, 2_400]),
+            [0, 0],
+            Some(100_000),
+            true,
+        ),
+    ];
+    for (what, entry, at, y, sinks) in edits {
+        let p = Placed {
+            name: what.to_owned(),
+            entry,
+            at,
+        };
+        let (mut t, g, _) = yard(std::slice::from_ref(&p), area);
+        println!("{what}: {:?}", sweep(&t, g, std::slice::from_ref(&p)));
+        let again = t.relocate(&me).ok();
+        assert_eq!(
+            again.map(|b| b.pose.position.y),
+            y,
+            "after {what}, found again at"
+        );
+        if let Some(b) = again {
+            assert_eq!(t.sunk(&b), None, "after {what}, not sunk");
+        }
+        assert_eq!(
+            t.sunk(&me).is_some(),
+            sinks,
+            "after {what}, the old pose sunk: {:?}",
+            t.sunk(&me)
+        );
+        if y == Some(0) {
+            assert_eq!(
+                across(&mut t, g, &p),
+                Some(vec![0]),
+                "{what}: stepped over at the ground"
+            );
+        }
+    }
+    // Lifted: the load is carried, and a carried thing gives no box.
+    assert_eq!(empty.relocate(&me).ok().map(|b| b.pose.position.y), Some(0));
+    assert_eq!(empty.sunk(&me), None);
 }

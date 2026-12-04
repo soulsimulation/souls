@@ -1222,6 +1222,12 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
         .filter(replica::kinds::defined::under_open)
         .filter_map(|e| Some(plain(e.get("kind")?.str()?).to_owned()))
         .collect();
+    // #5916: the kinds that can be carried, by plain name: their things' boxes are never tops a body stands on.
+    let carried: BTreeSet<String> = (entries.iter())
+        .filter_map(|(_, e)| replica::rules::json::parse(e).ok())
+        .filter(replica::kinds::defined::carried_kind)
+        .filter_map(|e| Some(plain(e.get("kind")?.str()?).to_owned()))
+        .collect();
     let f = json::parse(text)?;
     if s(&f, "format")? != "souls/import-eden/1" {
         return Err("not a souls/import-eden/1 file".into());
@@ -1574,6 +1580,9 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
         }
         if open_under.contains(entry_name(&kind, &fields)) {
             fields.insert(replica::kinds::defined::F_UNDER_OPEN, Value::Uint(1));
+        }
+        if carried.contains(entry_name(&kind, &fields)) {
+            fields.insert(replica::kinds::defined::F_CARRIED_KIND, Value::Uint(1));
         }
         let mut pose = pose4(need(t, "pose")?)?;
         if let (Some(n), Some(p)) = (slot, t.get("parent").and_then(Json::str))

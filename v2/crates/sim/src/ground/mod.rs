@@ -35,8 +35,9 @@
 //!   under it is not cut. One narrower (a bucket, a plank), on a floor, or on a ground with no terrain is walked round,
 //!   cut away like a body-high box, unless it is no higher than a stride clears ([`scene::STRIDE`], half a step: a
 //!   beam or a board lying on the ground, a rack's parts laid out), which is stepped over. A body's feet are never
-//!   below what it stands on: `walk.body-sunk` names one that is (`crate::walk::town::Town::sunk`). A thing that can
-//!   be carried gives no low box (`replica::kinds::defined::solids_of`).
+//!   below what it stands on: `walk.body-sunk` names one that is (`crate::walk::town::Town::sunk`). A box is low only
+//!   where it is low all over (`scene::box_over_lowest`: on a slope, its downhill side). A thing that can be carried
+//!   (`replica::kinds::defined::F_CARRIED_KIND`) is never stood on: its low boxes are walked round or stepped over.
 //! - **Steps.** A floor of a building on the open ground, whose outline's edge bounds a surface within [`STEP`] of the
 //!   ground (a shop's porch, 100 mm up), steps down there: each such edge is a doorway of no depth (`Doorway::step`),
 //!   taken from neither side, whose passage is cut like any doorway's. N4 makes it a link from the floor to the
@@ -626,10 +627,19 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
             0
         };
         flat.push((r, b.y0 - lift, b.y1 - lift));
-        // A low box is stood on only where its top can carry a body: wide enough, on the open ground of a world with
-        // terrain ([`scene::box_tops`]). Elsewhere (a floor, a ground with no terrain) it is walked round.
-        let round = !(s.open && s.terrain.is_some() && scene::wide(b));
-        boxes.push((gr, b.y0 - lift, b.y1 - lift, bb, round));
+        // On the open ground a box's top is how far it stands over the ground where that lies lowest under it (#5916):
+        // on a slope its downhill side is higher than its middle, and a body there would stand inside it. A low box is
+        // stood on only where its top can carry a body: low all over, wide enough, of a thing that can't be carried, on
+        // the open ground of a world with terrain ([`scene::box_tops`]). Elsewhere (a floor, a ground with no terrain,
+        // a load) it is walked round, or stepped over when no higher than a stride.
+        let (top, stood) = if s.open {
+            let over = scene::box_over_lowest(s.terrain.as_ref(), b);
+            let stood = s.terrain.is_some() && !b.loose && scene::wide(b) && scene::low(over);
+            ((b.y1 - lift).max(over), stood)
+        } else {
+            (b.y1, false)
+        };
+        boxes.push((gr, b.y0 - lift, top, bb, !stood));
     }
     let mut never = Vec::new();
     let mut doors = Vec::new();
@@ -1494,6 +1504,7 @@ mod cut_round_tests {
                 ring: post,
                 y0: 0,
                 y1: 2_438_000,
+                loose: false,
             }],
             ..Scene::default()
         };

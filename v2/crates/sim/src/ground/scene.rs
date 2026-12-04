@@ -84,6 +84,8 @@ pub fn solids_for_entry(entry: &replica::rules::json::Value) -> Result<Option<Va
 /// A floor that is ground only while a part joined to its thing sits at its height (racks T6: a frame's standing place,
 /// there while a beam braces the frame at that level; [`braced`]). Import-eden's `F_WHILE_JOINED`.
 pub const F_WHILE_JOINED: u64 = 104;
+/// A thing whose kind can be carried (#5916): its boxes are never tops ([`box_tops`]).
+pub use replica::kinds::defined::F_CARRIED_KIND;
 /// A thing given no box under its slots ([`under_slots`]): its kind's entry says `geometry.under: "open"`.
 pub use replica::kinds::defined::F_UNDER_OPEN;
 
@@ -111,6 +113,8 @@ pub struct Solid {
     pub ring: [Xz; 4],
     pub y0: i64,
     pub y1: i64,
+    /// A box of a thing whose kind can be carried ([`F_CARRIED_KIND`], #5916): never a top a body stands on.
+    pub loose: bool,
 }
 
 /// A doorway at this node: the link, its centre, a metre along its wall (`along`) and through it (`across`), its
@@ -499,6 +503,23 @@ impl Terrain {
             .max()
     }
 
+    /// The highest top holding (x, z), µm, if any, however high over the terrain there (#5916): what a body's feet
+    /// are checked against ([`crate::walk::town::Town::sunk`]), where [`Terrain::height_at`] walks the terrain under a
+    /// top more than a step over it.
+    pub fn top_over(&self, x: i64, z: i64) -> Option<i64> {
+        let ks = self
+            .tops
+            .cells
+            .get(&(x.div_euclid(TOP_CELL), z.div_euclid(TOP_CELL)))?;
+        ks.iter()
+            .filter_map(|&k| self.tops.list.get(k as usize))
+            .filter(|(r, _, b)| {
+                b[0] <= x && x <= b[2] && b[1] <= z && z <= b[3] && inside(r, [x, z])
+            })
+            .map(|(_, y, _)| *y)
+            .max()
+    }
+
     /// The cell holding (x, z), µm. A point on a tile's far edge, with no tile beyond, is on the tile's last cell.
     fn at(&self, x: i64, z: i64) -> Option<At<'_>> {
         let key = |p: i64| p.div_euclid(self.side);
@@ -764,6 +785,9 @@ fn solids_of(tree: &Tree, h: Handle, x: &Xform, out: &mut Vec<Solid>) -> Result<
     else {
         return Ok(());
     };
+    let loose = tree
+        .node(h)
+        .is_some_and(|n| n.fields().contains_key(&F_CARRIED_KIND));
     // Each box's corners, foot and top in the thing's own frame, for the box under its slots or its top.
     let mut legs: Vec<([Xz; 4], i64, i64)> = Vec::new();
     for r in row(&v) {
@@ -786,6 +810,7 @@ fn solids_of(tree: &Tree, h: Handle, x: &Xform, out: &mut Vec<Solid>) -> Result<
             ring: [c(-hx, -hz)?, c(hx, -hz)?, c(hx, hz)?, c(-hx, hz)?],
             y0: y0 + w.pos.y,
             y1: y1 + w.pos.y,
+            loose,
         });
         let l = |u: i64, v: i64| on_plane(&b, [u, v], 0).map(|p| [p.x, p.z]);
         legs.push(([l(-hx, -hz)?, l(hx, -hz)?, l(hx, hz)?, l(-hx, hz)?], y0, y1));
@@ -797,6 +822,7 @@ fn solids_of(tree: &Tree, h: Handle, x: &Xform, out: &mut Vec<Solid>) -> Result<
             ring: [c(x0, z0)?, c(x1, z0)?, c(x1, z1)?, c(x0, z1)?],
             y0: y0 + lift,
             y1: y1 + lift,
+            loose,
         });
     }
     Ok(())
@@ -1141,6 +1167,16 @@ pub fn box_over_ground(t: Option<&Terrain>, b: &Solid) -> i64 {
     b.y1 - Terrain::ground(t, x, z, b.y0)
 }
 
+/// How far box `b` (the open ground's frame) stands above the open ground where that lies lowest under it, µm: the
+/// most of its top over the ground at its middle and at each of its corners (#5916). On a slope its downhill side
+/// stands higher than its middle does; a box is low only where it is low all over.
+pub fn box_over_lowest(t: Option<&Terrain>, b: &Solid) -> i64 {
+    b.ring
+        .iter()
+        .map(|p| b.y1 - Terrain::ground(t, p[0], p[1], b.y0))
+        .fold(box_over_ground(t, b), i64::max)
+}
+
 /// Whether box `b` is at least [`FOOTPRINT`] wide both ways (its two sides, compared squared).
 pub(crate) fn wide(b: &Solid) -> bool {
     let side = |a: Xz, c: Xz| {
@@ -1161,18 +1197,19 @@ pub fn low(over: i64) -> bool {
     over > SUNK && over <= STEP * 1000
 }
 
-/// The tops a body stands on of the open ground's boxes `solids` on the terrain `t` (#5916): each low box at least a
-/// [`FOOTPRINT`] wide both ways, its outline at its top. A body there stands on its top ([`Terrain::with_tops`]),
-/// never in it; the cut takes nothing from the ground for it, as for ground cover. Boxes come only from fixed things
-/// (carried ones are none), and a kind that can be carried gives no low box ([`replica::kinds::defined::solids_of`]).
-/// With no terrain there are none: no top carries a body there, so every low box is walked round.
+/// The tops a body stands on of the open ground's boxes `solids` on the terrain `t` (#5916): each box low all over
+/// ([`box_over_lowest`]) and at least a [`FOOTPRINT`] wide both ways, its outline at its top. A body there stands on
+/// its top ([`Terrain::with_tops`]), never in it; the cut takes nothing from the ground for it, as for ground cover.
+/// Boxes come only from fixed things (carried ones are none), and never from a thing whose kind can be carried
+/// ([`Solid::loose`]): a crew may lift it from under a body, and its set-down changes no tops. With no terrain there
+/// are none: no top carries a body there.
 pub fn box_tops(solids: &[Solid], t: Option<&Terrain>) -> Vec<Surface> {
     if t.is_none() {
         return Vec::new();
     }
     solids
         .iter()
-        .filter(|b| low(box_over_ground(t, b)) && wide(b))
+        .filter(|b| !b.loose && low(box_over_lowest(t, b)) && wide(b))
         .map(|b| Surface {
             y: b.y1,
             ring: b.ring.to_vec(),

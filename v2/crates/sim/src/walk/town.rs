@@ -2169,7 +2169,8 @@ impl Town {
 
     /// How far body `b`'s feet lie below what it stands on (#5916, [`BODY_SUNK`]), µm, when that is more than
     /// [`crate::ground::scene::SUNK`]: a body standing on the open ground below its height there, the terrain or the
-    /// top of the ground cover or low box it stands on ([`crate::ground::scene::Terrain::height_at`]). `None` for a
+    /// top of the ground cover or low box it stands in, however high over the terrain that top is there
+    /// ([`crate::ground::scene::Terrain::top_over`]: on a slope, a top's downhill side). `None` for a
     /// body that stands on no surface of the open ground (on a floor, in a seat, afloat) or where there is no terrain.
     /// A body inside a higher box stands on no ground at all, which the never-stuck ladder walks it out of.
     pub fn sunk(&self, b: &Body) -> Option<i64> {
@@ -2177,7 +2178,9 @@ impl Town {
             return None;
         }
         let t = self.basis.open.tops.as_ref()?;
-        let h = t.height_at(b.pose.position.x, b.pose.position.z)?;
+        let (x, z) = (b.pose.position.x, b.pose.position.z);
+        // Against the top however high it stands there: `height_at` walks the terrain under one more than a step up.
+        let h = t.height_at(x, z)?.max(t.top_over(x, z).unwrap_or(i64::MIN));
         let below = h - b.pose.position.y;
         (below > crate::ground::scene::SUNK).then_some(below)
     }
