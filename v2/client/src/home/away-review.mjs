@@ -3,6 +3,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { request } from '../daemon/client.mjs';
 import { projectInbox } from './inbox-review.mjs';
+import { bellView } from '../away/bell.mjs';
+import { tokenSummary } from '../away/log.mjs';
+import { settingsView } from '../away/settings.mjs';
 import { Refused, runtimeOf } from './home.mjs';
 const EVENTS = new Set(['queued', 'started', 'completed', 'failed', 'cancelled', 'resting']);
 const text = (v) => typeof v === 'string' ? v.slice(0, 2000) : null;
@@ -29,7 +32,8 @@ export async function readAwayReview(home, souls) {
       try {
         const r = JSON.parse(line);
         if (r.version !== 1 || !EVENTS.has(r.event) || !/^s_[\w-]+$/.test(r.soul) || !text(r.wakeId) || !date(r.happenedAt) || !date(r.at)) throw new Error('invalid row');
-        rows.push({ version: 1, wakeId: text(r.wakeId), intentionId: text(r.intentionId), soul: r.soul, happenedAt: r.happenedAt, at: r.at, event: r.event, reason: text(r.reason), turnId: text(r.turnId), outcome: text(r.outcome), ...evidence(r) });
+        rows.push({ version: 1, wakeId: text(r.wakeId), intentionId: text(r.intentionId), soul: r.soul, happenedAt: r.happenedAt, at: r.at, event: r.event, reason: text(r.reason), turnId: text(r.turnId), outcome: text(r.outcome), ...evidence(r),
+          ...('tokens' in r ? { tokens: Number.isFinite(r.tokens?.total) ? { total: r.tokens.total, ...(Number.isFinite(r.tokens.costUsd) ? { costUsd: r.tokens.costUsd } : {}) } : null } : {}) });
       } catch { invalid++; }
     }
   } catch (e) { if (e.code !== 'ENOENT') unreadable = true; }
@@ -37,7 +41,7 @@ export async function readAwayReview(home, souls) {
     try {
       const s = await request(runtimeOf(home, id).socket, { op: 'away', do: 'snapshot' }, 1500);
       if (!s?.ok) return { soul: id, available: false };
-      return { soul: id, available: true, inbox: projectInbox(s.inbox), connected: !!s.connected, ownerPresent: !!s.ownerPresent,
+      return { soul: id, available: true, inbox: projectInbox(s.inbox), bell: bellView(s.bell), connected: !!s.connected, ownerPresent: !!s.ownerPresent,
         discardedOutcomes: Number(s.discardedOutcomes) || 0, discardedCancellations: Number(s.discardedCancellations) || 0, restingReason: text(s.restingReason), nextAt: s.nextAt ?? null,
         intentions: (Array.isArray(s.intentions) ? s.intentions : []).map((i) => ({ intentionId: text(i.intentionId), kind: text(i.kind), reason: text(i.reason), status: text(i.status), setAt: i.setAt ?? null })),
         pending: (Array.isArray(s.pending) ? s.pending : []).map((p) => ({ wakeId: text(p.wakeId), intentionId: text(p.intentionId), kind: text(p.kind), reason: text(p.reason), happenedAt: p.happenedAt ?? null, eligible: p.eligible !== false, missed: p.missed ?? null })),
@@ -45,7 +49,9 @@ export async function readAwayReview(home, souls) {
         outcomes: (Array.isArray(s.outcomes) ? s.outcomes : []).map(evidence) };
     } catch { return { soul: id, available: false }; }
   }));
-  return { version: 1, mode, job, launchError, restingReason: text(state?.restingReason), failedStarts: state?.failedStarts ?? null, events: rows, dropped, invalid, unreadable, souls: snapshots };
+  // #5887: the same tokens per turn and per away hour that `away status` gives.
+  const tokens = tokenSummary(rows, { now: Date.now(), enabledAt: mode === 'on' ? state?.enabledAt ?? null : null });
+  return { version: 1, mode, job, launchError, restingReason: text(state?.restingReason), failedStarts: state?.failedStarts ?? null, settings: settingsView(state ?? {}), tokens, events: rows, dropped, invalid, unreadable, souls: snapshots };
 }
 export async function cancelIntention(home, soul, intentionId, souls) {
   if (!/^s_[\w-]+$/.test(soul ?? '') || !souls.some((s) => s.id === soul)) throw new Refused('no-such-soul', 'choose a resident Soul');

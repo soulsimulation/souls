@@ -9,6 +9,8 @@
 #[path = "inbox_tests.rs"]
 mod tests;
 
+#[path = "inbox_bell.rs"]
+pub mod bell;
 #[path = "inbox_runtime.rs"]
 mod runtime;
 #[path = "inbox_store.rs"]

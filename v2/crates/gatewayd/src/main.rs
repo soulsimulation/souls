@@ -184,6 +184,15 @@ async fn main() {
         ));
         match gatewayd::inbox::Runtime::open(PathBuf::from(path), profiles) {
             Ok(runtime) => {
+                // The away bell (#5864) rings only endpoints an owner registers. `--bell-loopback` is for local
+                // tests: plain http to this machine's loopback. `--bell-grace-ms` is how long a word waits first.
+                let grace = arg("--bell-grace-ms")
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(30_000);
+                runtime.bell_options(
+                    args.iter().any(|a| a == "--bell-loopback"),
+                    std::time::Duration::from_millis(grace),
+                );
                 let _ = gw.inbox.set(runtime.clone());
                 runtime.restore(&gw);
             }

@@ -1,5 +1,10 @@
 //! Authenticated capture has no hub session, presence update, intent, or wake request.
-use super::{Recipient, array, map, store::Store};
+use super::{
+    Recipient, array,
+    bell::{self, Bells},
+    map,
+    store::Store,
+};
 use crate::{Gateway, token::Grant};
 use replica::effects::Actor;
 use replica::encode::{Value, decode, encode, from_hex};
@@ -9,6 +14,7 @@ use replica::sync::wire;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{Semaphore, watch};
@@ -25,16 +31,36 @@ pub struct Runtime {
     running: Mutex<BTreeSet<String>>,
     reads: Semaphore,
     changed: watch::Sender<u64>,
+    bells: Mutex<Bells>,
+    ringing: Mutex<BTreeSet<String>>,
+    loopback: AtomicBool,
+    grace_ms: AtomicU64,
 }
 impl Runtime {
     pub fn open(path: PathBuf, profiles: PathBuf) -> io::Result<Arc<Self>> {
         Ok(Arc::new(Self {
+            bells: Mutex::new(Bells::open(path.join("bells"))?),
             store: Mutex::new(Store::open(path)?),
             profiles,
             running: Mutex::new(BTreeSet::new()),
             reads: Semaphore::new(4),
             changed: watch::channel(0).0,
+            ringing: Mutex::new(BTreeSet::new()),
+            loopback: AtomicBool::new(false),
+            grace_ms: AtomicU64::new(30_000),
         }))
+    }
+    /// `--bell-loopback` (local tests only): plain `http` to this machine's loopback may be registered. `grace`: how
+    /// long a kept word waits for the Soul's own machine before its bell rings.
+    pub fn bell_options(&self, loopback: bool, grace: Duration) {
+        self.loopback.store(loopback, Ordering::Relaxed);
+        self.grace_ms.store(
+            grace.as_millis().try_into().unwrap_or(u64::MAX),
+            Ordering::Relaxed,
+        );
+    }
+    fn bells(&self) -> std::sync::MutexGuard<'_, Bells> {
+        self.bells.lock().unwrap_or_else(|e| e.into_inner())
     }
     fn store(&self) -> std::sync::MutexGuard<'_, Store> {
         self.store.lock().unwrap_or_else(|e| e.into_inner())
@@ -117,10 +143,178 @@ impl Runtime {
         if !self.valid(gw, grant) {
             return None;
         }
-        self.store()
-            .frame(&grant.to_text(), now())
-            .ok()
-            .map(|v| v.to_json())
+        let mut frame = self.store().frame(&grant.to_text(), now()).ok()?;
+        let bell = self.bells().view(&grant.to_text(), now());
+        if let Json::Obj(top) = &mut frame
+            && let Some((_, Json::Obj(inbox))) = top.iter_mut().find(|(k, _)| k == "inbox")
+        {
+            inbox.push(("bell".into(), bell));
+        }
+        Some(frame.to_json())
+    }
+    /// The Soul's own client registers (`{"bell":{"url","key"}}`) or removes (`{"bell":null}`) its endpoint. Bound to
+    /// the socket's own grant. `None`: not a bell message. Otherwise the answer for that socket alone, at once:
+    /// `{"bellAnswer":{"bell":<view or null>}}` or `{"bellAnswer":{"refused":<reason>}}`.
+    pub fn bell(&self, gw: &Gateway, grant: Grant, raw: &str) -> Option<String> {
+        let v = json::parse(raw).ok()?;
+        let b = v.get("bell")?;
+        let answer = |r: Result<Json, &str>| {
+            Json::object([(
+                "bellAnswer",
+                match r {
+                    Ok(view) => Json::object([("bell", view)]),
+                    Err(why) => Json::object([("refused", Json::s(why))]),
+                },
+            )])
+            .to_json()
+        };
+        if !self.valid(gw, grant) {
+            return Some(answer(Err("bell-unavailable")));
+        }
+        let g = grant.to_text();
+        let mut bells = self.bells();
+        let mut refused = None;
+        if matches!(b, Json::Null) {
+            if bells.remove(&g, now()).is_err() {
+                refused = Some("bell-store-failed");
+            }
+        } else {
+            let url = b.get("url").and_then(Json::str).unwrap_or("");
+            let key = b
+                .get("key")
+                .and_then(Json::str)
+                .and_then(|k| from_hex(k).ok())
+                .and_then(|k| <[u8; 32]>::try_from(k).ok());
+            match (
+                bell::check_url(url, self.loopback.load(Ordering::Relaxed)),
+                key,
+            ) {
+                (Ok(()), Some(key)) => {
+                    if bells.set(&g, url.to_owned(), key, now()).is_err() {
+                        refused = Some("bell-store-failed");
+                    }
+                }
+                (Err(why), _) => refused = Some(why),
+                (_, None) => refused = Some("bell-key-invalid"),
+            }
+        }
+        let view = bells.view(&g, now());
+        drop(bells);
+        if let Some(why) = refused {
+            return Some(answer(Err(why)));
+        }
+        self.notify();
+        Some(answer(Ok(view)))
+    }
+    /// A word was kept. If the Soul has a bell and its own machine is away, ring once after the grace, unless a ring
+    /// is already waiting or in flight: words that arrive meanwhile join it.
+    fn ring(self: &Arc<Self>, gw: &Arc<Gateway>, grant: Grant) {
+        let g = grant.to_text();
+        if self.bells().get(&g).is_none() || gw.connected(grant) == Some(true) {
+            return;
+        }
+        if !self
+            .ringing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(g.clone())
+        {
+            return;
+        }
+        let (runtime, gw) = (self.clone(), gw.clone());
+        tokio::spawn(async move {
+            let grace = Duration::from_millis(runtime.grace_ms.load(Ordering::Relaxed));
+            let mut closing = gw.closing.subscribe();
+            let sent = tokio::select! {
+                _ = closing.changed() => None,
+                kept = async { tokio::time::sleep(grace).await; runtime.deliver(&gw, grant).await } => kept,
+            };
+            runtime
+                .ringing
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&g);
+            // Words kept after the notice was sent get their own, within the budget.
+            if let Some(sent) = sent
+                && runtime.store().kept(&g) > sent
+            {
+                runtime.ring(&gw, grant);
+            }
+        });
+    }
+    /// One notice, charged once, up to [`bell::ATTEMPTS`] attempts. Returns the count it announced.
+    async fn deliver(&self, gw: &Gateway, grant: Grant) -> Option<usize> {
+        let g = grant.to_text();
+        // The owner's own machine answered, or the Soul is no longer this gateway's to hold words for.
+        if gw.connected(grant) == Some(true) || !self.valid(gw, grant) {
+            return None;
+        }
+        let kept = self.store().kept(&g);
+        if kept == 0 {
+            return None;
+        }
+        let at = now();
+        let (url, body, signature) = {
+            let mut bells = self.bells();
+            let mut b = bells.get(&g)?.clone();
+            if !b.charge(at) {
+                b.state = "wake-budget-exhausted".into();
+                b.at = at;
+                let _ = bells.save(&g, b);
+                drop(bells);
+                self.notify();
+                return None;
+            }
+            let mut nonce = [0u8; 8];
+            let _ = getrandom::fill(&mut nonce);
+            let body = Json::object([
+                ("version", Json::Int(1)),
+                ("soul", Json::s(&g)),
+                ("kept", Json::Int(kept as i128)),
+                ("at", Json::Int(at.into())),
+                (
+                    "id",
+                    Json::s(&format!("b_{}", replica::encode::to_hex(&nonce))),
+                ),
+            ])
+            .to_json();
+            let signature = b.sign(&body);
+            let url = b.url.clone();
+            let _ = bells.save(&g, b);
+            (url, body, signature)
+        };
+        let mut state = String::from("unreachable");
+        for attempt in 0..bell::ATTEMPTS {
+            if attempt > 0 {
+                tokio::time::sleep(bell::BACKOFF[attempt - 1]).await;
+                if gw.connected(grant) == Some(true) {
+                    break;
+                }
+            }
+            let (u, b, s) = (url.clone(), body.clone(), signature.clone());
+            let loopback = self.loopback.load(Ordering::Relaxed);
+            state = tokio::task::spawn_blocking(move || bell::post(&u, &b, &s, loopback))
+                .await
+                .unwrap_or_else(|_| "unreachable".into());
+            // Only a missing or overloaded answer is tried again; a refusal is the endpoint's word.
+            let again = state == "unreachable"
+                || state == "refused 408"
+                || state == "refused 429"
+                || state.starts_with("refused 5");
+            if !again {
+                break;
+            }
+        }
+        let mut bells = self.bells();
+        // Removed or replaced while it rang: that registration's result is not this one's.
+        if let Some(mut b) = bells.get(&g).filter(|b| b.url == url).cloned() {
+            b.state = state;
+            b.at = now();
+            let _ = bells.save(&g, b);
+        }
+        drop(bells);
+        self.notify();
+        Some(kept)
     }
     pub fn ack(&self, gw: &Gateway, grant: Grant, raw: &str) -> bool {
         let Ok(v) = json::parse(raw) else {
@@ -197,7 +391,7 @@ impl Runtime {
             self.notify();
         }
     }
-    async fn capture(&self, gw: &Gateway, grant: Grant) {
+    async fn capture(self: &Arc<Self>, gw: &Arc<Gateway>, grant: Grant) {
         let mut subscription: Option<(u64, tokio::sync::mpsc::Receiver<Vec<u8>>)> = None;
         let mut recipient: Option<Recipient> = None;
         let mut subscribed_stream = None;
@@ -222,6 +416,7 @@ impl Runtime {
                     gw.views.end(n);
                 }
                 let _ = self.store().remove(&grant.to_text());
+                let _ = self.bells().forget(&grant.to_text());
                 break;
             }
             let available = matches!(profile, Profile::Available(_));
@@ -269,7 +464,7 @@ impl Runtime {
                     if let Some((checked,stream)) = fresh && checked.body == r.body && subscribed_stream == Some(stream) {
                         if let Some(item) = checked.extract(&stream,&item) {
                             let stored = self.store().put(&grant.to_text(),item,now());
-                            if stored.is_err() { self.gap(grant); }
+                            if stored.is_err() { self.gap(grant); } else { self.ring(gw,grant); }
                             self.notify();
                         }
                     } else { self.gap(grant); }
@@ -425,6 +620,10 @@ fn source_sequence(item: &[u8]) -> Option<u64> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "inbox_bell_tests.rs"]
+mod bell_tests;
 
 #[cfg(test)]
 mod retention_tests {

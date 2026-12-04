@@ -8,7 +8,7 @@
 // where each walks after leaving. The meal is the first; another activity adds its own case, nothing else.
 //
 //   node tools/playtest/join-once/join-once.mjs scene --case meal --dir .local/<fresh>      the world files only
-//   node tools/playtest/join-once/join-once.mjs run --case meal --dir .local/<fresh> [--film]
+//   node tools/playtest/join-once/join-once.mjs run --case meal --dir .local/<fresh> [--film] [--bodies <catalogue>]
 //
 // `run` starts the old page on a new-engine world (arena/new-engine/old-page.mjs: needs a built apps/web, the viewer's
 // character set, the replica package and the release programs, V2_BIN), pairs one served client per seat, and writes
@@ -120,8 +120,9 @@ async function film({ url, dir, camera, log }) {
 }
 
 /** A seat's Soul walks to `[x, z]` and puts on body preset `preset`, both through its own client; the wear's receipt is
- *  read and a refusal stops the run (as the conference's live cast dresses, stage5/real-agents.mjs). */
-async function dress(seat, preset, [x, z]) {
+ *  read (as the conference's live cast dresses, stage5/real-agents.mjs). A wear the world refuses leaves the default
+ *  body (#5848; each Soul in a different body, Gene 2 Dec), recorded. → what it wears */
+async function dress(seat, preset, [x, z], record) {
   const walked = await seat.cli('walk', `${x},${z}`, '--wait');
   assert.equal(walked.phase, 'done', `${seat.name} walk ${x},${z}: ${walked.phase ?? walked.code}`);
   const sent = await seat.cli('wear', preset);
@@ -129,8 +130,8 @@ async function dress(seat, preset, [x, z]) {
   for (const until = Date.now() + 20_000; Date.now() < until; await sleep(250)) {
     const r = await seat.cli('receipt', String(sent.sequence));
     const end = r.receipt?.answers?.find((a) => a.answer === 'receipt' || a.answer === 'refused');
-    if (end?.answer === 'receipt') return;
-    assert(!end, `${seat.name}: wear ${preset} refused: ${end?.reason ?? ''} ${end?.detail ?? ''}`);
+    if (end?.answer === 'receipt') return preset;
+    if (end) { record({ person: seat.name, words: ['wear', preset], wears: 'default', refused: end.reason ?? end.detail ?? '' }); return 'default'; }
   }
   throw new Error(`${seat.name}: wear ${preset}: no receipt in 20 s`);
 }
@@ -165,21 +166,32 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
     const id = found[0].id;
     report.thing = id; save();
     // each who wears a preset puts it on first, at its own walk's point, clear of the thing and the seats
-    for (const [i, seat] of seats.entries()) if (c.people[i].body) { await dress(seat, c.people[i].body, c.people[i].away); report.seats[seat.name] = { body: c.people[i].body }; save(); }
+    for (const [i, seat] of seats.entries()) if (c.people[i].body) { report.seats[seat.name] = { body: c.people[i].body, wears: await dress(seat, c.people[i].body, c.people[i].away, record) }; save(); }
     if (filmIt) {
       camera = await film({ url: running.page, dir, camera: c.camera, log });
       await sleep(c.settleMs ?? 15_000);
     }
     report.start = Date.now(); save();
-    // join: one command each, taken from the Soul's own look, one after another (one form runs on a thing at a time)
+    // join: one command each, taken from the Soul's own look, one after another (one form runs on a thing at a time).
+    // `inTurn` (#5873): a join that is a whole turn at its own place (a dancer's) is not waited for to its end: the next
+    // Soul joins `inTurn` ms after it, while the earlier ones are still dancing. Each turn holds only its own place, so
+    // the world takes the next join at once; a place another took on the way is planned again by the client.
+    const joining = [], ended = seats.map(() => false);
     for (const [i, seat] of seats.entries()) {
       const p = c.people[i], look = await seat.cli('look'), line = lineFor(look, id), cmd = commandFrom(line, p.role ?? null);
       assert(cmd, `${seat.name}: its look offers ${id} with a join command (${line})`);
-      const answer = await seat.cli(...cmd.split(' '));
-      assert.equal(answer.ok, true, `${seat.name} ${cmd}: ${answer.code ?? answer.note ?? 'refused'}`);
-      if (p.role) assert.equal(answer.role, p.role, `${seat.name} holds the ${p.role}`);
-      report.seats[seat.name] = { ...report.seats[seat.name], line, command: cmd, role: answer.role, seat: answer.seat ?? null }; save();
-      log(`${seat.name}: ${cmd} -> ${answer.role}${answer.seat ? ` at ${answer.seat}` : ''}`);
+      let settled = false;
+      const joined = seat.cli(...cmd.split(' ')).then((answer) => {
+        settled = true; ended[i] = true;
+        assert.equal(answer.ok, true, `${seat.name} ${cmd}: ${answer.code ?? answer.note ?? 'refused'}`);
+        if (p.role) assert.equal(answer.role, p.role, `${seat.name} holds the ${p.role}`);
+        report.seats[seat.name] = { ...report.seats[seat.name], line, command: cmd, role: answer.role, seat: answer.seat ?? null, joinedMs: Date.now() - report.start }; save();
+        log(`${seat.name}: ${cmd} -> ${answer.role}${answer.seat ? ` at ${answer.seat}` : ''}`);
+      }, (error) => { settled = true; ended[i] = true; throw error; });
+      joining.push(joined); joined.catch(() => {}); // its failure is thrown by Promise.all below
+      if (!c.inTurn || p.role) { await joined; } else {
+        for (const until = Date.now() + c.inTurn; !settled && Date.now() < until;) await sleep(250);
+      }
       // its own next command while it holds its place (a dancer's `act dance`), the client's as any agent sends it
       if (p.then) {
         const then = await seat.cli(...p.then.map((w) => w.replaceAll('{thing}', id)));
@@ -188,9 +200,23 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
         log(`${seat.name}: ${p.then.join(' ')} -> ${then.phase ?? 'ok'}`);
       }
     }
+    // `leavesEarly` (#5873 review): that Soul leaves as soon as its own join has ended, while later joins still run (the
+    // others still dancing), and the world lets it go
+    if (c.leavesEarly) {
+      const k = seats.findIndex((s) => s.name === c.leavesEarly);
+      assert(k >= 0, `leavesEarly names a person: ${c.leavesEarly}`);
+      await joining[k];
+      const running = ended.filter((e) => !e).length, left = await seats[k].cli('leave', id);
+      assert.equal(left.ok, true, `${seats[k].name} leave while ${running} still dance: ${left.code ?? left.note ?? 'refused'}`);
+      assert(running > 0, `${seats[k].name} left while others still danced`);
+      report.seats[seats[k].name] = { ...report.seats[seats[k].name], left: true, leftWhileRunning: running }; save();
+      log(`${seats[k].name}: leave ${id} while ${running} still dance -> left`);
+    }
+    await Promise.all(joining);
     await sleep(c.holdMs);
     // each one's own leave, then its own walk away, then two reads at rest that must agree
     for (const [i, seat] of seats.entries()) {
+      if (report.seats[seat.name]?.left) continue;
       const left = await seat.cli('leave', id);
       assert.equal(left.ok, true, `${seat.name} leave: ${left.code ?? left.note ?? 'refused'}`);
       report.seats[seat.name].left = true; save();

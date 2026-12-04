@@ -83,3 +83,14 @@ test('the job runs a stable launcher that survives a node or client upgrade, and
   await removeJob({ home, platform: 'linux', job: bare, exec: async () => ({ code: 0 }) });
   assert.equal(existsSync(join(home, 'away', 'launch.sh')), false); assert.equal(existsSync(join(home, 'away', 'launch-error.json')), false);
 });
+test('#5893: from a served client the job runs the home\'s installed client, never the unpacked version an upgrade keeps back', async (t) => {
+  const folder = mkdtempSync(join(root, 'served-')); t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const home = join(folder, '.souls'); mkdirSync(home);
+  const { readFileSync } = await import('node:fs');
+  const script = join(home, 'bin', 'client', `0.154.0-${'0'.repeat(16)}`, 'v2', 'client', 'src', 'cli', 'souls.mjs');
+  const job = await installJob({ home, platform: 'linux', exec: async () => ({ code: 0 }), script, env: { PATH: '' } });
+  const launch = readFileSync(join(home, 'away', 'launch.mjs'), 'utf8');
+  assert.ok(launch.includes(JSON.stringify([join(home, 'bin', 'eden.mjs'), join(folder, 'eden.mjs')])), launch);
+  assert.equal(launch.includes('0.154.0'), false);
+  await removeJob({ home, platform: 'linux', job, exec: async () => ({ code: 0 }) });
+});

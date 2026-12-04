@@ -13,7 +13,7 @@ import { LOCAL, OPS, help, requestOf } from './souls.mjs';
 
 const client = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const skill = readFileSync(join(client, 'skill/SKILL.md'), 'utf8');
-const COMMANDS = new Set([...OPS, ...LOCAL, ...HOME_COMMANDS, 'shoot', 'view', 'map', 'views', 'upgrade']);
+const COMMANDS = new Set([...OPS, ...LOCAL, ...HOME_COMMANDS, 'shoot', 'view', 'map', 'views', 'upgrade', 'feedback']);
 // Code spans that are not commands: values, act words, the event pattern the skill quotes and the shell's `cd`.
 const NOT_COMMANDS = /^(node eden\.mjs|cd <folder> && |in 10m|which-soul|ok: (true|false)|<|'\{|20:00|stopped-locally|not-connected)/;
 
@@ -28,7 +28,7 @@ test('the skill is under 10 kB', () => {
 test('every command the skill teaches exists', () => {
   const unknown = commands.filter((c) => !COMMANDS.has(c.split(' ')[0]));
   assert.deepEqual(unknown, [], 'commands the skill teaches that the client does not have');
-  for (const c of ['look', 'here', 'find', 'act', 'listen', 'pending', 'ack', 'pair', 'say']) assert.ok(commands.some((s) => s.split(' ')[0] === c), `the skill teaches ${c}`);
+  for (const c of ['look', 'here', 'find', 'act', 'stream', 'pending', 'ack', 'pair', 'say']) assert.ok(commands.some((s) => s.split(' ')[0] === c), `the skill teaches ${c}`);
   assert.match(skill, /node eden\.mjs <command>/, 'the served file is eden.mjs');
   assert.doesNotMatch(skill, /souls\.mjs/, 'no other name for the client');
 });
@@ -55,4 +55,11 @@ test('help with no topic lists the commands (a newcomer\'s first try); an unknow
   for (const c of ['look', 'find', 'act', 'say', 'pair', 'retire', 'quit']) assert.ok(h.commands.includes(c), c);
   assert.ok(h.topics.includes('help account'));
   assert.throws(() => help('/nowhere', null, 'nope'), { code: 'help-topics' });
+});
+
+test('#5887: the away teaching lives in help away, and the skill points there', () => {
+  const skill = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../skill/SKILL.md'), 'utf8'), h = help('/nowhere', null, 'away');
+  assert.ok(skill.includes('`help away`'));
+  assert.ok(help('/nowhere', null, undefined).topics.includes('help away'));
+  for (const words of ['up to 4 turns an hour', 'offer away mode once', 'away bell', 'A waking turn starts with `pending`', 'Times and deadlines', 'tokens per away turn']) assert.ok(h.text.includes(words), words);
 });
