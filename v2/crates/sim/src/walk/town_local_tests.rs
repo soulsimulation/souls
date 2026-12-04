@@ -958,7 +958,12 @@ fn numbered_again(c: &Class<'_>) -> (usize, Vec<String>) {
     let mut built = c.map.clone();
     let mut again = c.map.clone();
     let link_of = |id: Id| find_link(c.link_at, c.buildings, id).cloned();
-    for (sq, pieces) in c.basis.open.squares.iter().rev() {
+    // Column by column from the last: a square put back numbers its portals after those of the squares put back
+    // before it, so the portals of two ways round a corner, through the square beside it on x and the one beside it
+    // on z, swap their order. Row by row from the last keeps their order as built.
+    let mut order: Vec<_> = c.basis.open.squares.iter().collect();
+    order.sort_by_key(|((i, j), _)| std::cmp::Reverse((*j, *i)));
+    for (sq, pieces) in order {
         again
             .replace_squares(c.ground, 1, vec![(*sq, (**pieces).clone())], &link_of)
             .expect("the same pieces put back");
