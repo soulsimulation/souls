@@ -214,7 +214,7 @@ import { MEMBER_EVENTS, activityCard, doingLines, memberNotes, nameIn, shownEven
 import { busyIn, busyRefusal, crewLoad, fillsLast, joinPlan, memberNext, openNear, requiredRoles, servedOf, toJoinLines, wantedNear } from '../together/join.mjs';
 import { assemblyLook, holderLines, placeLine } from '../together/assembly.mjs';
 import { due, onEvent as dueOnEvent, readSchedule, removeEntry, shown as shownEntry } from '../schedule/schedule.mjs';
-import { blankAt, CALENDAR_NOTE, calendarItems, calendarList, calendarOf, nextWorldTime, whatsOn, worldDue, worldTimeOf, heldBlank, noticeBoards } from '../schedule/world.mjs';
+import { blankAt, CALENDAR_NOTE, calendarItems, calendarList, calendarOf, itemStarts, markKey, nextWorldTime, whatsOn, worldDue, worldTimeOf, heldBlank, noticeBoards } from '../schedule/world.mjs';
 import { activitiesServed, refreshEntries, refreshKindsText } from '../pair/pair.mjs';
 import { activityTry, answerParts, readableDetail } from './refusal.mjs';
 import { reconnectWait } from './reconnect.mjs';
@@ -3425,6 +3425,14 @@ function beat() {
   scheduleWorld(now, off);
 }
 
+/** #5892: the calendar items' starts, read from the copy only while an unmarked `item` entry waits, once per version. */
+let itemsRead = { version: null, starts: null };
+function itemsNow(s) {
+  if (!scheduleNow().some((e) => e.item && !s.marks[e.key])) return null;
+  if (itemsRead.version !== copyVersion || !itemsRead.starts) itemsRead = { version: copyVersion, starts: itemStarts(calendarItems(copy, kindsHeld(join(home, 'kinds'), copy))) };
+  return itemsRead.starts;
+}
+
 /**
  * One deadline on the current copy's mapping, and a refresh PREPARE_MS before it. A sync/rate change and the existing
  * file beat re-arm both; no polling.
@@ -3438,7 +3446,9 @@ function scheduleWorld(now = Date.now(), off = null) {
   worldTimer = prepareTimer = null;
   if (!signedIn) return;
   const s = state.schedule;
-  const { fire, missed, next, resolved } = worldDue(scheduleNow(), s.marks, s.targets, clockOf(copy), calendarOf(copy), now, off);
+  const { fire, missed, next, resolved, cancelled } = worldDue(scheduleNow(), s.marks, s.targets, clockOf(copy), calendarOf(copy), now, off, itemsNow(s));
+  // #5892: an entry whose calendar item is gone, or no longer posted, never fires.
+  for (const e of cancelled) { s.marks[e.key] = { at: now, cancelled: true }; log(`schedule: ${e.id} dropped: its calendar item is cancelled`); }
   for (const m of missed) {
     s.marks[m.e.key] = { at: now, missed: true };
     if (m.told) {
@@ -3449,7 +3459,7 @@ function scheduleWorld(now = Date.now(), off = null) {
       state.wake = wakes.snapshot();
     } else s.dropped++;
   }
-  if (resolved || missed.length) save(); // keep the occurrence before a restart, and before any send
+  if (resolved || missed.length || cancelled.length) save(); // keep the occurrence before a restart, and before any send
   for (const f of fire) fireEntry(f.e, now, f.late, true);
   ready.clear();
   if (next === null) return;
@@ -3457,7 +3467,8 @@ function scheduleWorld(now = Date.now(), off = null) {
   // The next moment's check, made now on a copy confirmed after its refresh, so the moment itself only sends.
   if (prepared === next && isCurrent(ageNow(), CURRENT_MS)) {
     for (const e of scheduleNow()) {
-      if (!s.marks[e.key] && s.targets[e.key]?.realMs === next && !e.wake) ready.set(e.key, { version: copyVersion, ...checkOf(e, true) });
+      const k = markKey(e, s.targets[e.key]);
+      if (!s.marks[k] && s.targets[e.key]?.realMs === next && !e.wake) ready.set(k, { version: copyVersion, ...checkOf(e, true) });
     }
   }
   const prepare = () => { prepared = next; refresh(); };
@@ -3477,7 +3488,8 @@ function atMoment(at) {
   if (signedIn) {
     const s = state.schedule;
     for (const e of scheduleNow()) {
-      if (!s.marks[e.key] && s.targets[e.key]?.realMs === at && (e.until === null || now <= e.until)) fireEntry(e, now, now - at, true);
+      const k = markKey(e, s.targets[e.key]);
+      if (!s.marks[k] && s.targets[e.key]?.realMs === at && (e.until === null || now <= e.until)) fireEntry({ ...e, key: k }, now, now - at, true);
     }
   }
   scheduleWorld();
