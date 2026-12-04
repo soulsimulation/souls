@@ -166,8 +166,8 @@ import { KeptInbox } from './inbox.mjs';
 import { randomBytes } from 'node:crypto';
 import { bellOf, bellView } from '../away/bell.mjs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { atSocket, readSeat, runtimeOf } from '../home/home.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { atSocket, clientOf, readSeat, runtimeOf } from '../home/home.mjs';
 import { BRIEF_MOST, QUOTED_NOTE, brief, changedBlock, heldBy, holdingOf as heldIn } from '../brief/brief.mjs';
 import { STATE_WORDS_NOTE, shownState } from './shown.mjs';
 import { changedBetween, decode, forgetTaken, posesOf, publicNames as toldNames, rowsOf, sequenceOf, shapesOf, takeRecords } from '../brief/copy.mjs';
@@ -289,6 +289,8 @@ wire.initSync({ module: readFileSync(join(pkg, 'replica_bg.wasm')) });
 const hex = (b) => Buffer.from(b).toString('hex');
 const unhex = (s) => new Uint8Array(Buffer.from(s, 'hex'));
 const scope = unhex(seat.grant.scope);
+// #5893: the client this daemon runs, by its own folder: `daemons` lists it, and Away restarts one older than its own.
+const CLIENT = clientOf(fileURLToPath(import.meta.url));
 
 // --- State on disk: the cursor and the sequences ------------------------------------------------------------------
 // #4978: `foreign`, the ranges of sequences another client of this Soul numbered (`[from, to]`, the newest last), whose
@@ -2128,10 +2130,11 @@ async function answer(req, conn = null) {
       else wakes.remove(req.intentionId);
       return awayControl.cancel(req.intentionId, intention.reason);
     }
-    return { ...awayControl.op(req), connected: signedIn, ...(req.do === 'snapshot' ? { intentions: intentions(), bell: bellView(state.bell) } : {}) };
+    return { ...awayControl.op(req), connected: signedIn, ...(req.do === 'snapshot' ? { intentions: intentions(), bell: bellView(state.bell), daemonClient: CLIENT } : {}) };
   }
   if (req.op === 'bell') return bellOp(req);
   if (req.op === 'presence') return awayControl.presence(req);
+  if (req.op !== 'status') lastAsked = { op: String(req.op), at: new Date().toISOString() };
   if (req.away && ['pending', 'listen', 'wait'].includes(req.op)) {
     const age = await ageAfter();
     return closing({ ok: true, connected: signedIn, ...awayControl.brief(req.away) },
@@ -2220,7 +2223,7 @@ async function answer(req, conn = null) {
         // The Soul's own body in the copy, once born (a joined body is minted, not the Soul's id): `act wave:<body>`.
         body: [...rowsOf(copy).values()].find((r) => r.soul === ME)?.id ?? null,
         ...((arrive(), arrival()) ?? { in_world: seat.grant.actor !== 'creator' }),
-        rssBytes: rss, heapBytes: heapUsed, upMs: Date.now() - since, now: state.now ?? null,
+        rssBytes: rss, heapBytes: heapUsed, upMs: Date.now() - since, now: state.now ?? null, daemonClient: CLIENT, lastCommand: lastAsked,
         beatLateMs: Math.max(beatLate.worst, beatLate.last),
       };
     }
@@ -3293,6 +3296,7 @@ async function fireEntry(e, now, late, moment = false) {
 /** Each second: the beat (a gap is the daemon off or the machine asleep), then the real times that have come. */
 /** R5: when this Soul's agent last sent a command (any but a reader's), and each idle rule's last firing. */
 let lastCommand = Date.now();
+let lastAsked = null; // #5893: the last command asked of this daemon but `status`, and when, for `daemons`
 const idleFired = new Map();
 /** R5: an idle rule (`wake add idle <minutes>`: `client:idle` with field 1 the quiet in seconds) fires once per quiet
  *  spell, checked each beat. */
