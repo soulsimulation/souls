@@ -189,12 +189,28 @@ fn fifth_prefix(c: &super::member_steps::Case, first: &[(&str, super::Id); 4], s
                 {
                     frame_holders.insert(h.load);
                 }
-                let pose = sim::ground::scene::xform_to(
-                    tree,
-                    tree.handle(load.id()).unwrap(),
-                    tree.handle(c.w.ground).unwrap(),
-                )
-                .unwrap();
+                let pose = if load.parent() == Some(*crew) {
+                    assert_eq!(load.slot(), Some(sim::activity::carry::SLOT));
+                    let held = load.place().expect("carried load placement");
+                    assert_eq!(held.support, Support::Slot);
+                    let crew_pose = sim::ground::scene::xform_to(
+                        tree,
+                        tree.handle(*crew).unwrap(),
+                        tree.handle(c.w.ground).unwrap(),
+                    )
+                    .unwrap();
+                    sim::ground::scene::Xform {
+                        pos: crew_pose.point(held.position).unwrap(),
+                        rot: crew_pose.rot.then(held.orientation).unwrap(),
+                    }
+                } else {
+                    sim::ground::scene::xform_to(
+                        tree,
+                        tree.handle(load.id()).unwrap(),
+                        tree.handle(c.w.ground).unwrap(),
+                    )
+                    .unwrap()
+                };
                 for hold in &h.holds {
                     assert!(
                         tree.links_at(*crew)
