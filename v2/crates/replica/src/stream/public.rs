@@ -428,7 +428,7 @@ fn validate(header: &Header, value: &Value) -> R<()> {
         }
     }
     for (_, v) in pair_refs(field(m, 4)?)? {
-        let f = map(&v)?;
+        let f = map(v)?;
         if f.len() != 6 {
             return bad("flight fields");
         };
@@ -454,7 +454,7 @@ fn validate(header: &Header, value: &Value) -> R<()> {
             }
         }
         for (_, v) in pair_refs(field(f, 6)?)? {
-            let l = LinkState::read(&v)?;
+            let l = LinkState::read(v)?;
             if !public(l.audience) || !ns.contains_key(&l.ends[usize::from(l.owner == End::Second)])
             {
                 return bad("private flight link or missing public owner");
@@ -479,21 +479,21 @@ fn validate(header: &Header, value: &Value) -> R<()> {
         }
     }
     for (_, v) in pair_refs(field(m, 3)?)? {
-        let l = LinkState::read(&v)?;
+        let l = LinkState::read(v)?;
         if !public(l.audience) || !nodes.contains_key(&l.ends[usize::from(l.owner == End::Second)])
         {
             return bad("private link or missing live owner");
         }
     }
     for (_, v) in pair_refs(field(m, 9)?)? {
-        let l = LinkState::read(&v)?;
+        let l = LinkState::read(v)?;
         if !public(l.audience) || !opaque.contains_key(&l.ends[usize::from(l.owner == End::Second)])
         {
             return bad("private flying link or missing public owner");
         }
     }
     for (_, v) in pair_refs(field(m, 6)?)? {
-        let t = map(&v)?;
+        let t = map(v)?;
         if t.len() != 3 || !all.contains_key(&read_id(field(t, 1)?)?) {
             return bad("timer owner");
         };
