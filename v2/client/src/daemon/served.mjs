@@ -22,11 +22,12 @@ export function noteReplaced(serving, replacedBy, sequence, verb) {
 
 /**
  * #5920: what `act ... --for <id>` says about its message: the act's end closes it, and words for the owner go while it
- * is open (`ack <id> "<words>"`), since the mailbox takes none on a closed message. Nothing without `for`.
+ * is open (`ack <id> "<words>"`); after the close, one reply within 10 minutes still shows (#5924), and more are
+ * refused `mail-closed`. Nothing without `for`.
  */
 export function closesOf(id) {
   if (id === undefined) return {};
-  return { closes: { for: id, when: 'this act ends', say: `words for your owner go while it is open: ack ${id} "<words>"; once it is closed (mail-closed) they are not delivered` } };
+  return { closes: { for: id, when: 'this act ends', say: `words for your owner go while it is open: ack ${id} "<words>"; after it closes, one reply within 10 minutes still shows, and more are refused (mail-closed)` } };
 }
 
 /**
@@ -35,6 +36,30 @@ export function closesOf(id) {
  */
 export function servedClose(kind, reason) {
   return { state: achievedOf(kind, reason) ? 'done' : 'failed', outcome: reason !== '-' ? reason : ['', 'receipt', 'refused', '', 'resolved', 'unread'][kind] || 'answered' };
+}
+
+/** #5924: how long after its close a message takes one reply (the gateway's `CLOSED_REPLY_US`). */
+export const REPLY_AFTER_CLOSE_MS = 10 * 60_000;
+/** The closes kept for a reply after them, newest. */
+const ENDS_KEPT = 200;
+
+/** #5924: a message this daemon closed: its close, when, and whether it carried a reply already. */
+export function keepEnd(ends, id, state, outcome, replied, now) {
+  ends.delete(id);
+  ends.set(id, { state, outcome, at: now, replied });
+  if (ends.size > ENDS_KEPT) ends.delete(ends.keys().next().value);
+}
+
+/**
+ * #5924: the agent's reply to message `id` after its close: the close frame again, the same state and outcome, now
+ * with the reply, which the gateway passes to the owner's page once. Null when this daemon did not close it, the
+ * close carried a reply or one was sent already, or the close is 10 minutes old.
+ */
+export function replyAfterClose(ends, id, reply, now) {
+  const c = ends.get(id);
+  if (!c || c.replied || now - c.at >= REPLY_AFTER_CLOSE_MS) return null;
+  c.replied = true;
+  return JSON.stringify({ close: { id, state: c.state, outcome: c.outcome, reply } });
 }
 
 /**

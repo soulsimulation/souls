@@ -165,12 +165,27 @@ pub fn on_text(gw: &Arc<Gateway>, grant: Grant, session: u64, text: &str) {
         {
             Some(reply) if *path != "close" => gw.post_text(&grant.key(), session, reply),
             Some(reply) if reply.contains("\"closed\":true") => {
+                if let Some(id) = close_id(&body) {
+                    gw.closed_mail(grant, id);
+                }
+                gw.tell_watchers(&grant.key(), body)
+            }
+            // #5924: the message was closed already; the agent's one reply after its close goes to the page.
+            Some(_) if close_id(&body).is_some_and(|id| gw.reply_after_close(grant, id)) => {
                 gw.tell_watchers(&grant.key(), body)
             }
             Some(_) => {}
             None => (gw.log)("a mailbox frame was not taken by the directory"),
         }
     });
+}
+
+/// The message id a close frame names first, `{"close":{"id":"<id>",…`, when it is one ([`id_like`]).
+pub fn close_id(frame: &str) -> Option<&str> {
+    let (id, _) = frame
+        .strip_prefix("{\"close\":{\"id\":\"")?
+        .split_once('"')?;
+    id_like(id).then_some(id)
 }
 
 /// An agent's interim note on an open message (#3781): `{"note":{"id":"<id>","reply":".."}}`, told as it was sent to
