@@ -27,27 +27,24 @@ test('a body in an unreleased hold is drawn at the world\'s own turn, walking; b
  assert(Math.abs(yawAt(2000000))<.002,'the feed gone: its travel again');
 });
 
-test('a raise\'s hands are placed by rule each frame: the lifter where its post is 1.9 m up or at its top, the footer 0.4 m up; carried on into its hold, re-said holds are the world\'s',()=>{
- const parts=new CarriedParts({apply:()=>{}},bundledEntries({u:{kind:'fixture:upright',points:{foot:{role:'contact',at_mm:[0,0,0]},grip_high:{role:'grip',at_mm:[0,1999,0]}},geometry:{bounds_mm:[1219,2438,76]}}}));
- const lifter=member('lifter'),footer=member('footer'),byBody=new Map([[lifter.body,'draw-lifter'],[footer.body,'draw-footer']]);
- parts.receive({t:'snapshot',s:{nodes:[n('ground',null),n('crew','ground',{slots:[[1,0,0,0]]}),n('upright','crew',{slot:1,kind:'fixture:upright'}),n(lifter.body,'ground',{kind:'souls:body',soul:lifter.soul}),n(footer.body,'ground',{kind:'souls:body',soul:footer.soul})],removed:[]}});
- const h=Math.round(Q*Math.SQRT1_2),lying:[number,number,number,number]=[h,h,0,0];
- const holds=[{body:lifter.body,grip:'point:grip_high',gripUm:[0,1999000,0]as[number,number,number],handsUm:[[572000,2338000,0],[572000,2438000,0]]as[[number,number,number],[number,number,number]]},
-  {body:footer.body,grip:'point:foot',gripUm:[0,0,0]as[number,number,number],handsUm:[[-572000,300000,0],[-572000,500000,0]]as[[number,number,number],[number,number,number]]}];
- const g=(phase:string,sinceUs:number,hs=holds):CarryGrips=>({crew:'crew',load:'upright',phase,sinceUs,holds:hs});
- const samples:SampleRec[]=[['crew','ground',null,0,0,0,0,lying],['crew','ground',null,6000000,0,0,0,I]];
- parts.receive({t:'part',p:{number:1,from:0,to:10000000,nodes:[],removed:[],samples,hash:true,carryChanges:[{at:0,node:'crew',members:[lifter,footer]},{at:0,node:'crew',grips:g('souls:raise',0)},{at:6000000,node:'crew',grips:g('souls:held',6000000)}]}as PartRec});
- const hands=(at:number,who='draw-lifter')=>{const f=carryPageAt(at,byBody,parts)!;assert.deepEqual(f.errors,[]);const b=f.bodies[who];return[b.hands.left,b.hands.right].map(p=>p[1]).sort((a,b)=>a-b);};
- const near=(a:number[],b:number[])=>assert(a.every((v,i)=>Math.abs(v-b[i])<1e-6),`${a} vs ${b}`);
- near(hands(0),[0,0]);// lying: its post's top, 2.34 to 2.44 m along it, flat on the ground
- const up=hands(6000000);near(up,[1.8,2.0]);near(hands(8000000),[1.8,2.0]);// standing, and held: where the post is 1.9 m up
- near(hands(6000000,'draw-footer'),[.3,.5]);
- // part way (the slerp's middle, 45 degrees): the post's top is 1.72 m up, lower than 1.9 m, so the hands are at its top
- const mid=hands(3000000),top=2.438*Math.SQRT1_2;near(mid,[2.338*Math.SQRT1_2,top]);
- // the world says the hold again with its own hands: those are drawn
- const own=[{...holds[0],handsUm:[[572000,1000000,0],[572000,1300000,0]]as[[number,number,number],[number,number,number]]},holds[1]];
- parts.receive({t:'part',p:{number:2,from:10000000,to:11000000,nodes:[],removed:[],samples:[],hash:true,carryChanges:[{at:10000000,node:'crew',grips:g('souls:held',10000000,own)}]}as PartRec});
- near(hands(10500000),[1.0,1.3]);
+// Native retained Raise brackets, clock and identifiers neutralized; pose is the depicted-clock load pose.
+for(const c of[
+ {name:'first retained Raise',at:9236167,a:9200000,b:9250000,ys:[1550805,1550191],x:609500,p:[0,.00074620928,-1.508],q:[.9999516732024082,-.00983113725387216,0,0]},
+ {name:'second retained Raise',at:9164196,a:9150000,b:9200000,ys:[1551830,1550797],x:-609500,p:[0,.00161537664,1.508],q:[.9997738281843548,.021267169007654248,0,0]},
+])test(c.name+' draws interpolated published contacts at the depicted clock',()=>{
+ const{parts,members,byBody,grips,feed}=fixture(),pose={p:c.p as [number,number,number],q:c.q as [number,number,number,number]};
+ const sample=(y:number):CarryGrips=>({...grips(0,2,'souls:raise'),holds:members.slice(0,2).map((m,i)=>({body:m.body,grip:i?'point:foot':'point:grip_high',gripUm:[0,0,0],handsUm:i?[[-c.x,300000,0],[-c.x,500000,0]]:[[c.x,y,0],[c.x,y+200000,0]]}))});
+ feed({from:0,to:10000000,nodes:[n('load','ground',{pos:pose.p.map(x=>x*1e6) as [number,number,number],rot:pose.q.map(x=>x*Q) as [number,number,number,number]})],carryChanges:[{at:0,node:'load',pose:{parent:'ground',slot:null,pos:pose.p.map(x=>x*1e6) as [number,number,number],rot:pose.q.map(x=>x*Q) as [number,number,number,number]}},{at:0,node:'crew',members:members.slice(0,2)},{at:c.a,node:'crew',grips:sample(c.ys[0])},{at:c.b,node:'crew',grips:sample(c.ys[1])}]});
+ const f=carryPageAt(c.at,byBody,parts)!;assert.deepEqual(f.errors,[]);const body=f.bodies['draw-body0'],y=c.ys[0]+(c.ys[1]-c.ys[0])*(c.at-c.a)/(c.b-c.a),expected=[[c.x,y,0],[c.x,y+200000,0]] as [[number,number,number],[number,number,number]];
+ for(const[side,i]of[['left',0],['right',1]] as const){const want=worldPoint(pose,expected[body.order[i]]);assert(Math.hypot(...body.hands[side].map((x,k)=>x-want[k]))<1e-12);}
+ assert.equal(body.phase,'souls:raise');assert.equal(body.sinceUs,0);assert.equal(body.weight,1);
+});
+test('settling Raise contacts remain published until the HELD endpoint, then clean held contacts stay unchanged',()=>{
+ const{parts,members,byBody,grips,feed}=fixture(),raise={...grips(0,2,'souls:raise'),untilUs:2000000},held={...grips(2000000,2,'souls:held')};
+ raise.holds[0]={...raise.holds[0],grip:'point:grip_high',handsUm:[[0,1550000,0],[0,1750000,0]]};raise.holds[1]={...raise.holds[1],grip:'point:foot'};
+ held.holds[0]={...held.holds[0],grip:'point:grip_high',handsUm:[[0,1050000,0],[0,1350000,0]]};held.holds[1]={...held.holds[1],grip:'point:foot'};
+ feed({to:3000000,carryChanges:[{at:0,node:'crew',members:members.slice(0,2)},{at:0,node:'crew',grips:{...raise,untilUs:undefined}},{at:1000000,node:'crew',grips:raise},{at:2000000,node:'crew',grips:held}]});
+ for(const at of[1000000,1500000,1999999,2000000,2500000]){const f=carryPageAt(at,byBody,parts)!;assert.deepEqual(f.errors,[]);const g=at<2000000?raise:held,b=f.bodies['draw-body0'];assert.equal(b.phase,g.phase);assert.equal(b.weight,1);assert.deepEqual([b.hands.left,b.hands.right],b.order.map(i=>worldPoint(f.observations[0].pose!,g.holds[0].handsUm[i])));}
 });
 test('a held frame seated half turned in its slot: the world\'s hold points go through its seated pose, the half turn included, onto its outer face',()=>{
  const parts=new CarriedParts({apply:()=>{}},bundledEntries({u:{kind:'fixture:upright',points:{foot:{role:'contact',at_mm:[0,0,0]}},geometry:{bounds_mm:[1219,3658,76]}}}));
