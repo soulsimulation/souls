@@ -7,8 +7,31 @@ import {v1BuildPlan} from './v1-build-plan.mjs';
 const MOVED = {frame_1: [0, -5.985], frame_2: [2, -5.389], beam_1_low_l: [-3.5, -1.448], beam_1_high_l: [-3.6, -1.448],
   sheet_1_1: [4.3, -3.66], sheet_1_2: [-4.9, .359], sheet_2_1: [-2.3, 4.136], sheet_2_2: [2.3, 4.155]};
 
+// Authored corridor piles, metres from ROW. Four separate frame piles sit west of
+// every target lay corridor; beams and joists keep separate outside rows.
+const CORRIDOR_FRAMES = {frame_1: [-6, -6.9], frame_2: [-6, -2.3],
+  frame_3: [-6, 2.3], frame_4: [-6, 6.9]};
+function corridorParts(ground) {
+  const {plan} = v1BuildPlan('corridor');
+  return Object.entries(plan.slots).map(([place, slot], i) => {
+    let at, yaw;
+    if (CORRIDOR_FRAMES[place]) {
+      at = CORRIDOR_FRAMES[place];
+      yaw = 90000;
+    } else if (place.startsWith('beam_')) {
+      const left = slot.at_mm[0] < 0, low = place.includes('_low_');
+      at = [left ? (low ? -3.5 : -3.6) : (low ? 2.4 : 3), slot.at_mm[2] / 1000];
+    } else if (place.startsWith('joist_')) {
+      at = [4.7, slot.at_mm[2] / 1000];
+    } else throw new Error('unsupported corridor stock');
+    return {place, op: {op: 'place', name: i + 1, kind: slot.kinds[0], in: ground,
+      at: [ROW[0] + at[0], 0, ROW[1] + at[1]], ...(yaw === undefined ? {} : {yaw}),
+      title: place.replaceAll('_', ' ')}};
+  });
+}
+
 export function setupParts(preset, ground) {
-  if (preset === 'corridor') throw new Error('V1 corridor staging unproved: native posed-geometry preflight required');
+  if (preset === 'corridor') return corridorParts(ground);
   if (!['single_bay', 'two_bays', 'partial_deck', 'one_wall'].includes(preset)) throw new Error('unsupported joined-build case');
   const plan = preset === 'one_wall' ? makePlan(PRESETS.one_wall) : v1BuildPlan(preset).plan;
   const slots = plan.slots;

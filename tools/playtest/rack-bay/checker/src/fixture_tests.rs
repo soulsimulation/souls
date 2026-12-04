@@ -697,6 +697,34 @@ fn staged_plan_input(setup: &J) -> J {
             BTreeMap::from([(scene::F_OUTLINE, Value::Array(ring))]),
         ),
     );
+    let mut pins = kinds
+        .admits()
+        .into_keys()
+        .map(|k| Value::Text(name(&k)))
+        .collect::<Vec<_>>();
+    pins.extend(
+        [root, ground, body, yard]
+            .into_iter()
+            .map(|k| Value::Text(name(&k))),
+    );
+    let header = Header::read(
+        &encode(&Value::Map(BTreeMap::from([
+            (
+                1,
+                Value::Bytes(Hash::of(Purpose::Fixture, b"corridor-staging-unit").to_bytes()),
+            ),
+            (2, Value::Bytes(schema_hash().to_bytes())),
+            (3, Value::Bytes(id(1).scope().0.to_vec())),
+            (4, id(1).to_value()),
+            (5, Value::Uint(0)),
+            (6, Value::Array(pins)),
+            (7, Value::Array(vec![])),
+        ])))
+        .unwrap(),
+    )
+    .unwrap();
+    let projection = replica::stream::public::project(&header, &state).unwrap();
+    let (creator_tree, _) = observe::reconstruct(&header, &projection).unwrap();
     let mut stocks = Vec::new();
     for (i, stock) in setup
         .get("parts")
@@ -735,7 +763,7 @@ fn staged_plan_input(setup: &J) -> J {
             }],
         };
         // Use the actual creator placement adapter, including its native loose-frame pose.
-        worldd::buildsafe::rest_as_kinds(&mut edit, entries, &tree(&[]), &Default::default());
+        worldd::buildsafe::rest_as_kinds(&mut edit, entries, &creator_tree, &Default::default());
         let Op::Place {
             kind, at, fields, ..
         } = edit.ops.remove(0)
@@ -756,32 +784,6 @@ fn staged_plan_input(setup: &J) -> J {
             ),
         ]));
     }
-    let mut pins = kinds
-        .admits()
-        .into_keys()
-        .map(|k| Value::Text(name(&k)))
-        .collect::<Vec<_>>();
-    pins.extend(
-        [root, ground, body, yard]
-            .into_iter()
-            .map(|k| Value::Text(name(&k))),
-    );
-    let header = Header::read(
-        &encode(&Value::Map(BTreeMap::from([
-            (
-                1,
-                Value::Bytes(Hash::of(Purpose::Fixture, b"corridor-staging-unit").to_bytes()),
-            ),
-            (2, Value::Bytes(schema_hash().to_bytes())),
-            (3, Value::Bytes(id(1).scope().0.to_vec())),
-            (4, id(1).to_value()),
-            (5, Value::Uint(0)),
-            (6, Value::Array(pins)),
-            (7, Value::Array(vec![])),
-        ])))
-        .unwrap(),
-    )
-    .unwrap();
     let baseline = replica::stream::public::baseline(&header, &state, 0).unwrap();
     let identity = |id: Id| text(replica::encode::to_hex(&encode(&id.to_value()).unwrap()));
     obj(vec![
@@ -840,5 +842,9 @@ console.log(JSON.stringify({plan,entries:Object.fromEntries(libraryKinds()),plan
         Some(&J::Bool(true)),
         "{}",
         result.to_json()
+    );
+    assert_eq!(
+        result.get("stockGeometry").unwrap().arr().unwrap().len(),
+        31
     );
 }
