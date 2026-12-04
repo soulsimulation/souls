@@ -1216,6 +1216,14 @@ impl Town {
             .index
             .recut(before, after, ids, basis.size.radius_mm(), &cut)?;
         let mut cut_open = (**open).clone();
+        // The tops of the ground cover a body walks on (#5906): a change that brings, moves or takes cover gives the
+        // open ground new ones; otherwise the terrain stays the one shared.
+        if let Some(t) = &cut_open.terrain {
+            let now = t.with_tops(&r.index.covers());
+            if !now.same_tops(t) {
+                cut_open.terrain = Some(Arc::new(now));
+            }
+        }
         // The ground's doors (S13): a building placed or removed may bring or take one.
         cut_open.doors =
             ground_doors(after, basis.index.ground()).map_err(|_| "the ground's doors")?;

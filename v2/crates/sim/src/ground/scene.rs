@@ -13,6 +13,7 @@ use replica::tree::{Handle, Tree};
 use replica::world_model::plain;
 
 use super::{BODY_HIGH, BODY_LOW, P, STEP, ccw, op};
+use std::collections::BTreeMap;
 
 pub const F_OPEN_DOOR_LINK: u64 = 7; // a door thing: the doorway link it stands in (N1's F_DOORWAY)
 pub const F_OUTLINE: u64 = 11;
@@ -231,11 +232,27 @@ fn seams_of(tree: &Tree, floor: Handle) -> Vec<(i64, [Xz; 2])> {
 ///
 /// Cheap to clone (M15, #5514): its tiles are shared, never copied, so the towns of a world and their surfaces hold one
 /// terrain.
+///
+/// **Tops** (#5906): the open ground a body walks may carry the tops of its ground cover ([`Terrain::with_tops`]): a
+/// floor within [`STEP`] of the ground (a deck, a path, a dance floor) is walked as the open ground, and a body on it
+/// stands on its top, not on the terrain under it. Only the height read ([`Terrain::height_at`]) sees them; the cut
+/// reads a terrain with none, so what is ground cover is judged against the terrain alone.
 #[derive(Clone, Default)]
 pub struct Terrain {
     pub side: i64,
     tiles: std::collections::HashMap<(i64, i64), std::sync::Arc<Tile>>,
+    tops: std::sync::Arc<Tops>,
 }
+
+/// The tops of ground cover over the terrain, found through a grid of [`TOP_CELL`] cells.
+#[derive(Default, PartialEq, Eq)]
+struct Tops {
+    list: Vec<(Vec<Xz>, i64, [i64; 4])>,
+    cells: BTreeMap<(i64, i64), Vec<u32>>,
+}
+
+/// The side of a cell of the tops' grid, µm.
+const TOP_CELL: i64 = 4_000_000;
 
 #[derive(Clone)]
 struct Tile {
@@ -353,7 +370,72 @@ impl Terrain {
             };
             tiles.insert(k, std::sync::Arc::new(tile));
         }
-        Ok(Some(Terrain { side, tiles }))
+        Ok(Some(Terrain {
+            side,
+            tiles,
+            tops: Default::default(),
+        }))
+    }
+
+    /// The same terrain with the tops of the ground cover `covers` (the open ground's frame, µm) over it: inside one,
+    /// [`Terrain::height_at`] reads the highest top there when it lies above the terrain. Its tiles stay shared.
+    pub fn with_tops(&self, covers: &[Surface]) -> Terrain {
+        let mut tops = Tops::default();
+        // In one order whatever order the covers came in, so the same covers make the same tops.
+        let mut covers: Vec<(&Surface, [i64; 4])> = covers
+            .iter()
+            .filter(|s| s.ring.len() >= 3)
+            .map(|s| {
+                let bb = s
+                    .ring
+                    .iter()
+                    .fold([i64::MAX, i64::MAX, i64::MIN, i64::MIN], |b, p| {
+                        [
+                            b[0].min(p[0]),
+                            b[1].min(p[1]),
+                            b[2].max(p[0]),
+                            b[3].max(p[1]),
+                        ]
+                    });
+                (s, bb)
+            })
+            .collect();
+        covers.sort_by(|a, b| (a.1, a.0.y, &a.0.ring).cmp(&(b.1, b.0.y, &b.0.ring)));
+        for (s, bb) in covers {
+            let k = tops.list.len() as u32;
+            let c = |v: i64| v.div_euclid(TOP_CELL);
+            for i in c(bb[0])..=c(bb[2]) {
+                for j in c(bb[1])..=c(bb[3]) {
+                    tops.cells.entry((i, j)).or_default().push(k);
+                }
+            }
+            tops.list.push((s.ring.clone(), s.y, bb));
+        }
+        Terrain {
+            side: self.side,
+            tiles: self.tiles.clone(),
+            tops: std::sync::Arc::new(tops),
+        }
+    }
+
+    /// Whether `other` carries the same tops (its tiles aside).
+    pub fn same_tops(&self, other: &Terrain) -> bool {
+        self.tops == other.tops
+    }
+
+    /// The highest top of ground cover holding (x, z), µm, if any.
+    fn top_at(&self, x: i64, z: i64) -> Option<i64> {
+        let ks = self
+            .tops
+            .cells
+            .get(&(x.div_euclid(TOP_CELL), z.div_euclid(TOP_CELL)))?;
+        ks.iter()
+            .filter_map(|&k| self.tops.list.get(k as usize))
+            .filter(|(r, _, b)| {
+                b[0] <= x && x <= b[2] && b[1] <= z && z <= b[3] && inside(r, [x, z])
+            })
+            .map(|(_, y, _)| *y)
+            .max()
     }
 
     /// The cell holding (x, z), µm. A point on a tile's far edge, with no tile beyond, is on the tile's last cell.
@@ -393,8 +475,18 @@ impl Terrain {
     }
 
     /// The ground's height at (x, z), µm: bilinear between the four samples of the cell holding it, as today's
-    /// `Terrain.sample` reads a tile, rounded to the nearest micrometre.
+    /// `Terrain.sample` reads a tile, rounded to the nearest micrometre; inside ground cover whose top lies above
+    /// that, the top ([`Terrain::with_tops`]).
     pub fn height_at(&self, x: i64, z: i64) -> Option<i64> {
+        let h = self.terrain_at(x, z)?;
+        if self.tops.list.is_empty() {
+            return Some(h);
+        }
+        Some(self.top_at(x, z).map_or(h, |t| t.max(h)))
+    }
+
+    /// The terrain's own height at (x, z), µm, its tops aside.
+    fn terrain_at(&self, x: i64, z: i64) -> Option<i64> {
         let a = self.at(x, z)?;
         let s = i128::from(self.side / a.tile.n as i64);
         let [h00, h10, h01, h11] = Self::corners(&a).map(i128::from);

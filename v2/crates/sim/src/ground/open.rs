@@ -82,6 +82,14 @@ pub struct Recut {
 }
 
 impl Index {
+    /// The ground cover of every child (#5906), for the tops a body walks on ([`Terrain::with_tops`]).
+    pub fn covers(&self) -> Vec<crate::ground::scene::Surface> {
+        self.parts
+            .values()
+            .flat_map(|p| p.scene.covers.iter().cloned())
+            .collect()
+    }
+
     /// Whether `other` is this very index (the same shared handles), for [`crate::walk::town::Basis::same`].
     pub fn same(&self, other: &Index) -> bool {
         self.ground == other.ground
