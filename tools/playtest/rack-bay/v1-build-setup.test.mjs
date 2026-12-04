@@ -15,10 +15,6 @@ for (const [preset, name, count, hash] of cases) test(`V1 ${preset} stages exact
   assert.equal(createHash('sha256').update(bytes).digest('hex'), hash);
   const plan = JSON.parse(bytes);
   assert.equal(Object.keys(plan.slots).length, count);
-  if (preset === 'corridor') {
-    assert.throws(() => setupParts(preset, 'fixture-ground'), /V1 corridor staging unproved/);
-    return;
-  }
   const parts = setupParts(preset, 'fixture-ground');
   assert.equal(parts.length, count);
   assert.deepEqual(parts.map(p => p.place).sort(), Object.keys(plan.slots).sort());

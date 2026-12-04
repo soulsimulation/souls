@@ -614,3 +614,231 @@ fn fixture_boundary_refuses_invalid_order_unknown_events_and_physical_faults() {
         Some("fixture measurement setup physical gate refused")
     );
 }
+
+// Synthetic unit fixture only. Runtime stock identities still come from creator receipts.
+fn staged_plan_input(setup: &J) -> J {
+    use replica::edit::{Edit, Op, Ref, Spot};
+    use replica::effects::{NodeState, State};
+    let entries = setup.get("entries").unwrap();
+    let plan = setup.get("plan").unwrap();
+    let kinds = observe::load_entries(entries).unwrap();
+    let pin = |plain: &str| {
+        kinds
+            .admits()
+            .into_keys()
+            .find(|n| replica::world_model::plain(n) == plain)
+            .unwrap()
+    };
+    let native = |plain: &str| format!("{plain}@1220{}", "39".repeat(32));
+    let (root, ground, body, yard) = (
+        native("souls:place"),
+        native("eden:ground"),
+        native("souls:body"),
+        native("eden:place"),
+    );
+    let mut state = State::start(id(1), name(&root));
+    let node = |kind: &str, p: Pose, fields| {
+        let Value::Map(mut place) = p.to_value() else {
+            panic!()
+        };
+        place.remove(&1);
+        NodeState {
+            kind: name(kind),
+            parent: Some(p.frame.node),
+            slot: p.frame.slot,
+            audience: Audience::Everyone,
+            fields,
+            place: Some(Value::Map(place)),
+            motion: None,
+        }
+    };
+    state
+        .nodes
+        .insert(id(2), node(&ground, pose(id(1), None), BTreeMap::new()));
+    state.nodes.insert(
+        id(3),
+        node(
+            &body,
+            Pose {
+                position: Vec3::new(-4_000_000, 0, -4_000_000),
+                ..pose(id(2), None)
+            },
+            BTreeMap::new(),
+        ),
+    );
+    state.nodes.insert(
+        id(5),
+        node(
+            &pin(plan.get("kind").unwrap().str().unwrap()),
+            Pose {
+                position: vec3(setup.get("planAt_mm").unwrap()),
+                ..pose(id(2), None)
+            },
+            BTreeMap::from([(
+                scene::F_SLOTS,
+                replica::kinds::defined::slots_of(plan).unwrap(),
+            )]),
+        ),
+    );
+    let ring = [
+        [-20000, -20000],
+        [20000, -20000],
+        [20000, 20000],
+        [-20000, 20000],
+    ]
+    .into_iter()
+    .map(|p| Value::Array(p.into_iter().map(replica::sky::int).collect()))
+    .collect();
+    state.nodes.insert(
+        id(6),
+        node(
+            &yard,
+            pose(id(2), None),
+            BTreeMap::from([(scene::F_OUTLINE, Value::Array(ring))]),
+        ),
+    );
+    let mut stocks = Vec::new();
+    for (i, stock) in setup
+        .get("parts")
+        .unwrap()
+        .arr()
+        .unwrap()
+        .iter()
+        .enumerate()
+    {
+        let op = stock.get("op").unwrap();
+        let plain = op.get("kind").unwrap().str().unwrap();
+        let entry = entries.get(plain).unwrap();
+        let mut edit = Edit {
+            intent: id(1000),
+            actor: Actor::World,
+            planned: 0,
+            claim: None,
+            ops: vec![Op::Place {
+                name: 1,
+                kind: name(&pin(plain)),
+                parent: Ref::Node(id(2)),
+                audience: Audience::Everyone,
+                at: Spot {
+                    slot: None,
+                    position: vec3(op.get("at_mm").unwrap()),
+                    orientation: Quat::from_yaw_mdeg(int(op.get("yaw"))).unwrap(),
+                    support: Support::Surface {
+                        surface: id(2),
+                        height: 0,
+                    },
+                },
+                fields: BTreeMap::from([(
+                    scene::F_SOLIDS,
+                    scene::solids_for_entry(entry).unwrap().unwrap(),
+                )]),
+            }],
+        };
+        // Use the actual creator placement adapter, including its native loose-frame pose.
+        worldd::buildsafe::rest_as_kinds(&mut edit, entries, &tree(&[]), &Default::default());
+        let Op::Place {
+            kind, at, fields, ..
+        } = edit.ops.remove(0)
+        else {
+            panic!()
+        };
+        let stock_id = id(10 + i as u64);
+        state
+            .nodes
+            .insert(stock_id, node(kind.as_str(), at.pose(id(2)), fields));
+        stocks.push(obj(vec![
+            ("place", stock.get("place").unwrap().clone()),
+            (
+                "id",
+                text(replica::encode::to_hex(
+                    &encode(&stock_id.to_value()).unwrap(),
+                )),
+            ),
+        ]));
+    }
+    let mut pins = kinds
+        .admits()
+        .into_keys()
+        .map(|k| Value::Text(name(&k)))
+        .collect::<Vec<_>>();
+    pins.extend(
+        [root, ground, body, yard]
+            .into_iter()
+            .map(|k| Value::Text(name(&k))),
+    );
+    let header = Header::read(
+        &encode(&Value::Map(BTreeMap::from([
+            (
+                1,
+                Value::Bytes(Hash::of(Purpose::Fixture, b"corridor-staging-unit").to_bytes()),
+            ),
+            (2, Value::Bytes(schema_hash().to_bytes())),
+            (3, Value::Bytes(id(1).scope().0.to_vec())),
+            (4, id(1).to_value()),
+            (5, Value::Uint(0)),
+            (6, Value::Array(pins)),
+            (7, Value::Array(vec![])),
+        ])))
+        .unwrap(),
+    )
+    .unwrap();
+    let baseline = replica::stream::public::baseline(&header, &state, 0).unwrap();
+    let identity = |id: Id| text(replica::encode::to_hex(&encode(&id.to_value()).unwrap()));
+    obj(vec![
+        ("mode", text("fixture")),
+        (
+            "configuration",
+            obj(vec![
+                ("op", text("configure")),
+                ("entries", entries.clone()),
+                ("catalogue", J::Null),
+                ("catalogueAbsent", J::Bool(true)),
+                ("entry", obj(vec![("body", identity(id(3)))])),
+            ]),
+        ),
+        (
+            "events",
+            J::Arr(vec![
+                obj(vec![
+                    ("op", text("baseline")),
+                    ("header", text(replica::encode::to_hex(header.stored()))),
+                    ("baseline", text(replica::encode::to_hex(&baseline))),
+                ]),
+                obj(vec![("op", text("measurement-start"))]),
+            ]),
+        ),
+        ("ground", identity(id(2))),
+        ("planId", identity(id(5))),
+        ("plan", plan.clone()),
+        ("stocks", J::Arr(stocks)),
+    ])
+}
+
+#[test]
+fn fixture_corridor_retains_all_31_stocks_and_native_preparation_checks() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+    let setup=std::process::Command::new("node").args(["--input-type=module","-e",r#"
+import {setupParts} from './tools/playtest/rack-bay/build-setup.mjs';
+import {v1BuildPlan} from './tools/playtest/rack-bay/v1-build-plan.mjs';
+import {libraryKinds} from './tools/entry/plan.mjs';
+import {ROW} from './tools/playtest/rack-bay/first-build.mjs';
+const plan=v1BuildPlan('corridor').plan, parts=setupParts('corridor','fixture-ground');
+for(const {op} of parts) op.at_mm=op.at.map(v=>Math.round(v*1000));
+console.log(JSON.stringify({plan,entries:Object.fromEntries(libraryKinds()),planAt_mm:[ROW[0]*1000,0,ROW[1]*1000],parts}));
+"#]).current_dir(root).output().unwrap();
+    assert!(
+        setup.status.success(),
+        "{}",
+        String::from_utf8_lossy(&setup.stderr)
+    );
+    let setup = json::parse(std::str::from_utf8(&setup.stdout).unwrap()).unwrap();
+    let input = staged_plan_input(&setup);
+    assert_eq!(input.get("stocks").unwrap().arr().unwrap().len(), 31);
+    let result = check(&input);
+    assert_eq!(
+        result.get("proved"),
+        Some(&J::Bool(true)),
+        "{}",
+        result.to_json()
+    );
+}

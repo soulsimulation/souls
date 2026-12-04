@@ -29,8 +29,10 @@ const original = {
 for (const [name, hash] of Object.entries(original)) test(`V1 ${name} preserves retained creator staging operations`, () => {
   assert.equal(createHash('sha256').update(JSON.stringify(setupParts(name, 'fixture-ground'))).digest('hex'), hash);
 });
-test('corridor refuses staging until actual posed geometry and approaches are checked', () => {
-  assert.throws(() => setupParts('corridor', 'fixture-ground'), /corridor staging unproved/);
+test('corridor stages its authoritative 31 places through ordinary creator operations', () => {
+  const parts = setupParts('corridor', 'fixture-ground');
+  assert.equal(parts.length, 31);
+  assert.deepEqual(parts.map(p => p.place).sort(), Object.keys(v1BuildPlan('corridor').plan.slots).sort());
 });
 
 test('seeding retains exact selected bytes and rejects a different launcher checkout revision', () => {
