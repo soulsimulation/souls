@@ -1194,49 +1194,15 @@ fn near_of(
     Ok(out)
 }
 
-/// The treads up onto the floor `floor` of a thing standing on the open ground (#5906), in the thing's frame
-/// (`to_ground` moves it into the ground's, on the terrain `t`). A floor that holds no room (a deck, a stage, a
-/// platform), at each edge of a surface whose top lies more than a [`STEP`] above the ground at the edge's middle and
-/// no more than two, gets a tread at half that height, [`TREAD_DEPTH`] deep, along each stretch of the edge with
-/// nothing of the thing in front of it within that depth: no other surface of the floor, no other floor or flight of
-/// the thing lower than a head over the tread, no box that meets a body standing on it (a wall, a rail), and nothing
-/// of the things about it ([`near_of`]): no box of theirs, no floor of theirs above the tread, no doorway's landing; a
-/// concave surface's own edges count as another surface's. N3 steps
-/// from the ground onto the tread ([`steps_of`]) and from the tread onto the top ([`inner_steps_of`]), as up an
-/// entrance flight of two risers. A top higher than two steps is reached only by its own stairs, ramps or ladders.
-/// Facts from the geometry alone: a floor the import gave its treads already (a mesh floor's) has them in front of its
-/// edges, and their own edges lie within a step of the ground.
-fn treads_of(
-    tree: &Tree,
-    floor: Handle,
-    ground: Handle,
-    to_ground: &Xform,
-    t: Option<&Terrain>,
-) -> Result<Vec<Surface>, String> {
-    let kids = tree.children(floor).ok_or("a node that is gone")?;
-    if kids.iter().any(|&c| kind_of(tree, c) == ROOM) {
-        return Ok(Vec::new());
-    }
-    let mut own = surfaces_of(tree, floor, &Xform::IDENTITY)?;
-    // Counter-clockwise, so that each edge's outer side is its right.
-    for s in &mut own {
-        let a2: i128 = (0..s.ring.len())
-            .map(|k| {
-                let (u, v) = (s.ring[k], s.ring[(k + 1) % s.ring.len()]);
-                i128::from(u[0]) * i128::from(v[1]) - i128::from(v[0]) * i128::from(u[1])
-            })
-            .sum();
-        if a2 < 0 {
-            s.ring.reverse();
-        }
-    }
-    if own.is_empty() {
-        return Ok(own);
-    }
-    // Lower than a head over any tread of this floor: the edge's other surfaces' points, the lowest and highest
-    // they reach, and whether only a box meeting a body counts (a solid) or anything below a head (a floor, a flight).
-    let mut out = Vec::new();
-    let mut others: Vec<(Vec<Xz>, i64, i64, bool)> = Vec::new();
+/// Another surface of a floor's thing about its treads: its points, the lowest and highest it reaches, and whether
+/// only a box meeting a body counts.
+type Other = (Vec<Xz>, i64, i64, bool);
+
+/// The floor `floor`'s other surfaces and flights, and its thing's boxes, about its treads ([`treads_of`]): each one's
+/// points, the lowest and highest it reaches, and whether only a box meeting a body counts (a solid) or anything
+/// below a head (a floor, a flight), in the thing's frame.
+fn others_of(tree: &Tree, floor: Handle) -> Result<Vec<Other>, String> {
+    let mut others: Vec<Other> = Vec::new();
     let thing = tree
         .node(floor)
         .and_then(|n| n.parent())
@@ -1289,7 +1255,52 @@ fn treads_of(
     for b in solids_under(tree, thing, thing)? {
         others.push((b.ring.to_vec(), b.y0, b.y1, true));
     }
-    // What stands about it on the ground (read once, when an edge is high enough for a tread), in the ground's frame.
+    Ok(others)
+}
+
+/// The treads up onto the floor `floor` of a thing standing on the open ground (#5906), in the thing's frame
+/// (`to_ground` moves it into the ground's, on the terrain `t`). A floor that holds no room (a deck, a stage, a
+/// platform), at each edge of a surface whose top lies more than a [`STEP`] above the ground at the edge's middle and
+/// no more than two, gets a tread at half that height, [`TREAD_DEPTH`] deep, along each stretch of the edge with
+/// nothing of the thing in front of it within that depth: no other surface of the floor, no other floor or flight of
+/// the thing lower than a head over the tread, no box that meets a body standing on it (a wall, a rail), and nothing
+/// of the things about it ([`near_of`]): no box of theirs, no floor of theirs above the tread, no doorway's landing; a
+/// concave surface's own edges count as another surface's. N3 steps
+/// from the ground onto the tread ([`steps_of`]) and from the tread onto the top ([`inner_steps_of`]), as up an
+/// entrance flight of two risers. A top higher than two steps is reached only by its own stairs, ramps or ladders.
+/// Facts from the geometry alone: a floor the import gave its treads already (a mesh floor's) has them in front of its
+/// edges, and their own edges lie within a step of the ground.
+fn treads_of(
+    tree: &Tree,
+    floor: Handle,
+    ground: Handle,
+    to_ground: &Xform,
+    t: Option<&Terrain>,
+) -> Result<Vec<Surface>, String> {
+    let kids = tree.children(floor).ok_or("a node that is gone")?;
+    if kids.iter().any(|&c| kind_of(tree, c) == ROOM) {
+        return Ok(Vec::new());
+    }
+    let mut own = surfaces_of(tree, floor, &Xform::IDENTITY)?;
+    // Counter-clockwise, so that each edge's outer side is its right.
+    for s in &mut own {
+        let a2: i128 = (0..s.ring.len())
+            .map(|k| {
+                let (u, v) = (s.ring[k], s.ring[(k + 1) % s.ring.len()]);
+                i128::from(u[0]) * i128::from(v[1]) - i128::from(v[0]) * i128::from(u[1])
+            })
+            .sum();
+        if a2 < 0 {
+            s.ring.reverse();
+        }
+    }
+    if own.is_empty() {
+        return Ok(own);
+    }
+    let mut out = Vec::new();
+    // Read once, when an edge is high enough for a tread: what of the thing (`others_of`) and about it on the
+    // ground (`near_of`, in the ground's frame) a tread keeps clear of.
+    let mut others: Option<Vec<Other>> = None;
     let mut near: Option<Vec<Nearby>> = None;
     for (p, s) in own.iter().enumerate() {
         for k in 0..s.ring.len() {
@@ -1307,6 +1318,9 @@ fn treads_of(
             }
             if near.is_none() {
                 near = Some(near_of(tree, ground, floor, to_ground, &own)?);
+            }
+            if others.is_none() {
+                others = Some(others_of(tree, floor)?);
             }
             // On whole millimetres, as every surface is (N1).
             let ty = (s.y - over / 2) / 1000 * 1000;
@@ -1374,6 +1388,7 @@ fn treads_of(
                 .chain(
                     others
                         .iter()
+                        .flatten()
                         .filter(|o| before(o.1, o.2, o.3))
                         .map(|o| o.0.clone()),
                 )
