@@ -259,10 +259,9 @@ pub fn check_url(url: &str, loopback: bool) -> Result<(), &'static str> {
     // A literal is checked here; a name (including 127.1 or 2130706433, which resolve to loopback) is checked again
     // on every attempt by the resolver, which refuses any address that is not public.
     let ip = host.parse::<IpAddr>().ok();
-    let local = host == "localhost"
-        || host.ends_with(".localhost")
-        || ip.is_some_and(|ip| !public(ip));
-    let loopback_host = host == "localhost" || ip.is_some_and(|ip| loopback_ip(ip));
+    let local =
+        host == "localhost" || host.ends_with(".localhost") || ip.is_some_and(|ip| !public(ip));
+    let loopback_host = host == "localhost" || ip.is_some_and(loopback_ip);
     match (https, local) {
         (_, true) if loopback && loopback_host => Ok(()),
         (_, true) => Err("bell-url-private"),
@@ -337,9 +336,8 @@ impl ureq::unversioned::resolver::Resolver for PublicOnly {
     ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
         let addrs = ureq::unversioned::resolver::DefaultResolver::default()
             .resolve(uri, config, timeout)?;
-        let allowed = |a: &std::net::SocketAddr| {
-            public(a.ip()) || (self.loopback && loopback_ip(a.ip()))
-        };
+        let allowed =
+            |a: &std::net::SocketAddr| public(a.ip()) || (self.loopback && loopback_ip(a.ip()));
         if addrs.is_empty() || !addrs.iter().all(allowed) {
             return Err(ureq::Error::Io(io::Error::other(PRIVATE_ADDRESS)));
         }

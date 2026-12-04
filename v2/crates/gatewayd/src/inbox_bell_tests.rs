@@ -69,11 +69,19 @@ fn register(runtime: &Runtime, gw: &Gateway, grant: Grant, url: &str) -> Json {
             &format!(r#"{{"bell":{{"url":"{url}","key":"{KEY}"}}}}"#),
         )
         .expect("a bell message is answered");
-    json::parse(&answer).unwrap().get("bellAnswer").unwrap().clone()
+    json::parse(&answer)
+        .unwrap()
+        .get("bellAnswer")
+        .unwrap()
+        .clone()
 }
 fn off(runtime: &Runtime, gw: &Gateway, grant: Grant) -> Json {
     let answer = runtime.bell(gw, grant, r#"{"bell":null}"#).unwrap();
-    json::parse(&answer).unwrap().get("bellAnswer").unwrap().clone()
+    json::parse(&answer)
+        .unwrap()
+        .get("bellAnswer")
+        .unwrap()
+        .clone()
 }
 /// A loopback endpoint answering every POST with `status`; it hands each request's (signature, body) back.
 async fn endpoint(
@@ -187,7 +195,10 @@ async fn register_shows_without_key_refuses_bad_urls_and_removal_clears() {
     );
     let answered = register(&runtime, &gw, grant, "https://agent.example/bell");
     assert_eq!(
-        answered.get("bell").and_then(|b| b.get("state")).and_then(Json::str),
+        answered
+            .get("bell")
+            .and_then(|b| b.get("state"))
+            .and_then(Json::str),
         Some("registered")
     );
     let shown = bell_of(&runtime, &gw, grant);
@@ -333,7 +344,10 @@ async fn off_then_on_keeps_the_spent_budget() {
     reopened.bell_options(true, Duration::ZERO);
     let answered = register(&reopened, &gw, grant, &url);
     assert_eq!(
-        answered.get("bell").and_then(|b| b.get("sent")).and_then(|s| s.get("hour")),
+        answered
+            .get("bell")
+            .and_then(|b| b.get("sent"))
+            .and_then(|s| s.get("hour")),
         Some(&Json::Int(bell::HOUR as i128))
     );
     keep(&reopened, grant, "after");
@@ -352,15 +366,48 @@ async fn off_then_on_keeps_the_spent_budget() {
 fn only_public_addresses_are_rung_however_they_are_written() {
     use std::net::IpAddr;
     for ip in [
-        "127.0.0.1", "127.255.0.9", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1",
-        "100.127.255.255", "0.0.0.0", "224.0.0.1", "255.255.255.255", "192.0.0.8", "198.18.0.1",
-        "::1", "::", "::ffff:127.0.0.1", "::ffff:10.0.0.1", "::ffff:169.254.169.254", "::127.0.0.1",
-        "64:ff9b::7f00:1", "fc00::1", "fd12::1", "fe80::1", "ff02::1", "2001:db8::1",
+        "127.0.0.1",
+        "127.255.0.9",
+        "10.1.2.3",
+        "172.16.0.1",
+        "192.168.1.1",
+        "169.254.169.254",
+        "100.64.0.1",
+        "100.127.255.255",
+        "0.0.0.0",
+        "224.0.0.1",
+        "255.255.255.255",
+        "192.0.0.8",
+        "198.18.0.1",
+        "::1",
+        "::",
+        "::ffff:127.0.0.1",
+        "::ffff:10.0.0.1",
+        "::ffff:169.254.169.254",
+        "::127.0.0.1",
+        "64:ff9b::7f00:1",
+        "fc00::1",
+        "fd12::1",
+        "fe80::1",
+        "ff02::1",
+        "2001:db8::1",
     ] {
-        assert!(!bell::public(ip.parse::<IpAddr>().unwrap()), "{ip} is not public");
+        assert!(
+            !bell::public(ip.parse::<IpAddr>().unwrap()),
+            "{ip} is not public"
+        );
     }
-    for ip in ["93.184.216.34", "100.128.0.1", "1.1.1.1", "2606:4700::1111", "::ffff:8.8.8.8"] {
-        assert!(bell::public(ip.parse::<IpAddr>().unwrap()), "{ip} is public");
+    for ip in [
+        "93.184.216.34",
+        "100.128.0.1",
+        "1.1.1.1",
+        "2606:4700::1111",
+        "::ffff:8.8.8.8",
+    ] {
+        assert!(
+            bell::public(ip.parse::<IpAddr>().unwrap()),
+            "{ip} is public"
+        );
     }
     for url in [
         "https://[::ffff:127.0.0.1]/x",
@@ -370,17 +417,35 @@ fn only_public_addresses_are_rung_however_they_are_written() {
         "https://LOCALHOST/x",
         "https://169.254.169.254/x",
     ] {
-        assert_eq!(bell::check_url(url, false), Err("bell-url-private"), "{url}");
+        assert_eq!(
+            bell::check_url(url, false),
+            Err("bell-url-private"),
+            "{url}"
+        );
     }
 }
 
 #[test]
 fn the_resolver_refuses_names_that_reach_a_non_public_address() {
     // 127.1 and 2130706433 are names to the URL check; the resolver sees 127.0.0.1 and refuses before connecting.
-    for url in ["https://127.1/x", "https://2130706433/x", "http://127.0.0.1:9/x"] {
-        assert_eq!(bell::post(url, "{}", "sha256=0", false), "address-not-public", "{url}");
+    for url in [
+        "https://127.1/x",
+        "https://2130706433/x",
+        "http://127.0.0.1:9/x",
+    ] {
+        assert_eq!(
+            bell::post(url, "{}", "sha256=0", false),
+            "address-not-public",
+            "{url}"
+        );
     }
     // Under --bell-loopback, loopback alone is allowed (nothing listens on port 9: unreachable, not refused).
-    assert_eq!(bell::post("http://127.0.0.1:9/x", "{}", "sha256=0", true), "unreachable");
-    assert_eq!(bell::post("https://10.0.0.1/x", "{}", "sha256=0", true), "address-not-public");
+    assert_eq!(
+        bell::post("http://127.0.0.1:9/x", "{}", "sha256=0", true),
+        "unreachable"
+    );
+    assert_eq!(
+        bell::post("https://10.0.0.1/x", "{}", "sha256=0", true),
+        "address-not-public"
+    );
 }
