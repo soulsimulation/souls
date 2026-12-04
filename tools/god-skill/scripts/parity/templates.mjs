@@ -191,7 +191,9 @@ async function marsCamp() {
         place('core/timber-pile@1', 'timber-pile', { p: centre(tp) }),
         place('core/plywood-stack@1', 'plywood-pile', { p: centre(pp) }),
         place('core/deck@1', 'lookout-bay', { shape: { area: rect(r2(bs[0] + 2), r2(bs[1] + 1.5), r2(bs[0] + 4.75), r2(bs[1] + 3.3)) }, params: { height: 2, rails: true, material: 'wood' } }),
-        place('mars-lookout-stair@1', 'lookout-stair', { p: [r2(bs[0] + 6.2), r2(bs[1] + 2.4)], r: -Math.PI / 2, params: { rise: 2, run: 2.6, width: 0.9, material: 'wood' } }),
+        // stairs/1 rises from its own +z (the foot) to -z (the top): turned +90 degrees, its foot faces east and its top
+        // lands on the deck's east edge, as the manifest has it ("foot east of the bay, ascending west"; #5952).
+        place('mars-lookout-stair@1', 'lookout-stair', { p: [r2(bs[0] + 6.2), r2(bs[1] + 2.4)], r: Math.PI / 2, params: { rise: 2, run: 2.6, width: 0.9, material: 'wood' } }),
       ] },
       { note: 'the edge of camp: solar panels, a shipping container and water totes outside the walls', group: 'edge', ops: [
         ...[0, 1, 2].map((k) => place('core/solar-panel@1', `solar-panel-${k + 1}`, { p: [26, -16 + k * 3] })),
