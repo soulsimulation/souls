@@ -179,7 +179,7 @@ async fn ready_a_crews_load_is_its_field_and_it_says_ready_once_its_places_are_h
     let off = Vec3::new(pb.x, 0, pb.z - 2 * M);
     a.send("eden:walk", ground, point(pf)).await;
     b.send("eden:walk", ground, point(off)).await;
-    a.answer().await.expect("Soul 1 walks to the beam's front");
+    let walked = a.answer().await.expect("Soul 1 walks to the beam's front");
     b.answer()
         .await
         .expect("Soul 2 walks to 2 m short of its back");
@@ -351,12 +351,13 @@ async fn ready_a_crews_load_is_its_field_and_it_says_ready_once_its_places_are_h
         "ready again after the restart, of the load its field names"
     );
     // #5496: the take after the restart. Sent again under a sequence this Soul already used (a new connection counts
-    // from 1), it is a repeat: the world answers it as it answered that sequence before the restart and writes
-    // nothing, by design (`answers.rs`, "A repeat after a restart gets the answer it had").
+    // from 1), it is a repeat: the world answers it with that sequence's kept answer, Soul 1's first walk's receipt,
+    // and writes nothing, by design (`answers.rs`, "A repeat after a restart gets the answer it had").
     let repeat = a
         .act("part:take", crew, BTreeMap::from([(1, beam.to_value())]))
         .await;
     println!("the take under a used sequence: {repeat:?}");
+    assert_eq!(repeat, Ok(walked), "the first walk's kept answer");
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(
         last_set(&dir, crew, F_LOAD),
