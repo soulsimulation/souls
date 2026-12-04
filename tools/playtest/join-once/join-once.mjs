@@ -192,6 +192,8 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
     // the world takes the next join at once; a place another took on the way is planned again by the client.
     const joining = [], ended = seats.map(() => false);
     for (const [i, seat] of seats.entries()) {
+      // #5880: a bystander never joins: it stands at its walk's point (where it was dressed) beside the activity
+      if (c.people[i].bystander) { ended[i] = true; report.seats[seat.name] ??= {}; continue; }
       const p = c.people[i], look = await seat.cli('look'), line = lineFor(look, id), cmd = commandFrom(line, p.role ?? null);
       assert(cmd, `${seat.name}: its look offers ${id} with a join command (${line})`);
       let settled = false;
@@ -240,7 +242,7 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
     }
     // each one's own leave, then its own walk away, then two reads at rest that must agree
     for (const [i, seat] of seats.entries()) {
-      if (report.seats[seat.name]?.left) continue;
+      if (report.seats[seat.name]?.left || c.people[i].bystander) continue;
       const left = await seat.cli('leave', id);
       assert.equal(left.ok, true, `${seat.name} leave: ${left.code ?? left.note ?? 'refused'}`);
       report.seats[seat.name].left = true; save();
@@ -256,6 +258,13 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
       const [ma, mb] = [metresTo(a, id), metresTo(b, id)], want = Math.hypot(c.people[i].away[0] - c.thing.p[0], c.people[i].away[1] - c.thing.p[2]);
       const free = !a.seat && !b.seat && !String(lineFor(b, id) ?? '').startsWith('you are the');
       report.seats[seat.name].rest = { metres: [ma, mb], target: Math.round(want * 100) / 100, free }; save();
+      // #5880: whether its first read at rest names the line a case says it should (or should not) have heard
+      if (c.hears && (c.people[i].beforeLeave ?? [])[0] !== "say") { // the one who says it reads no copy of its own
+        const heard = JSON.stringify(a).includes(c.hears);
+        report.seats[seat.name].heard = heard; save();
+        log(`${seat.name}: ${heard ? 'heard' : 'did not hear'} "${c.hears}"`);
+        assert.equal(heard, !c.people[i].bystander, `${seat.name}: ${c.people[i].bystander ? 'a bystander hears no member' : 'a member hears the speaker'}`);
+      }
       assert(ma !== null && ma === mb, `${seat.name}: two reads at rest agree (${ma}, ${mb})`);
       assert(Math.abs(ma - want) <= c.restToleranceM, `${seat.name}: at rest ${ma} m from the ${c.thing.name}, its walk's point is ${want.toFixed(2)} m`);
       assert(free, `${seat.name}: holds no place and no seat`);

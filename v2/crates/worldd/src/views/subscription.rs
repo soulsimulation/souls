@@ -26,15 +26,16 @@
 //!    of the hearers the entry records, and to no other; nothing is worked out again. It goes as `{1: 9, 2: entry, 3:
 //!    words}`, the words read from K16 for that subscriber's audiences, and left out when it may not read them (C6,
 //!    #3390). An entry that records no hearers (a `say` on a world whose tick does not work them out yet, C5 #3369) is
-//!    heard by the bodies within its reach in the tier's own index, the one interest sets read, except that who hears
-//!    is the activity, not distance (#5880): a public `say` by a member of an activity that holds another member is
-//!    heard by the members of its activities within `words::CIRCLE_REACH_MM` (30 m, over the floor they share) and by
-//!    no one else, however near; one in no such activity (a hail, an asker alone in its pending offer) is heard within
-//!    the say's reach as before. A turn into an activity (recorded hearers, the say's reach) is heard by those of its
+//!    heard by the bodies within its reach in the tier's own index, the one interest sets read. Who hears a public
+//!    `say` is the activity, not distance (#5880): one by a member of an activity that holds another member is heard
+//!    by the members of its activities within `words::CIRCLE_REACH_MM` (30 m, over the floor they share) and by no one
+//!    else, however near, whoever the world recorded near it at write (the sim's `speech::said_by` Talk rule, by
+//!    distance, which stays the entry's public record); one in no such activity (a hail, an asker alone in its pending
+//!    offer) is heard by the hearers recorded, or within the say's reach when none are. A turn into an activity (recorded hearers, the say's reach) is heard by those of its
 //!    hearers within the circle's reach of the speaker's floor node, so a member on another floor or farther hears it
 //!    no more. Shouts and whispers keep their reach. The record itself stays public: its entry is in the log whoever
 //!    heard it. The speaker's own copy always comes back to it, even off any floor, and counts the others who heard it
-//!    (`4: count`, [`replica::speech::HEARD_BY`]). The sim's `speech::said_by` Talk rule is not this live path. An offer goes to the
+//!    (`4: count`, [`replica::speech::HEARD_BY`]). An offer goes to the
 //!    bodies asked, its answer to the asker, and its lapse to the bodies it names too
 //!    (`replica::activity::addressed`); an activity's join, start, leave, end and carry set-down
 //!    (`replica::activity::TO_MEMBERS`, 0.135) to its members wherever they stand: those it held as the entry was
@@ -727,7 +728,7 @@ impl Hub {
         near
     }
 
-    /// Who hears a public `say` with no recorded hearers by `speaker` (#5880): when it is a member of an activity
+    /// Who hears a public `say` by `speaker` (#5880): when it is a member of an activity
     /// that holds another member, those activities' members within [`CIRCLE_REACH_MM`] and nobody else, however near;
     /// `None` when it is in no such activity (one alone in an offer it made, or in none), which hails as before.
     fn circle_of(&self, speaker: Id) -> Option<BTreeSet<Id>> {
@@ -920,20 +921,24 @@ impl Hub {
                 if ev.name.as_str() == SAID {
                     let s = Said::read(&ev.to_value(), e.envelope.audience)?;
                     let speaker = e.envelope.node;
-                    // #5880: who hears is the speaker's activity, not distance. A public say (no recorded hearers,
-                    // the say's reach) by a member of an activity with another member reaches those members within
-                    // the circle's reach alone; a turn into an activity (recorded hearers, the say's reach) its
-                    // members within that reach. A shout, a whisper and a say by one in no circle (a hail) are as
-                    // before. The speaker's own copy always comes back to it.
+                    // #5880: who hears is the speaker's activity, not distance. A public say (the say's reach) by a
+                    // member of an activity with another member reaches those members within the circle's reach
+                    // alone, whoever the world recorded near it at write (the sim's `said_by`, by distance); a say
+                    // by one in no circle (a hail) reaches the hearers recorded, or those within its reach when none
+                    // are. A turn into an activity (recorded hearers, the say's reach) reaches its members within
+                    // the circle's reach. Shouts and whispers are as before. The speaker's own copy of a say always
+                    // comes back to it.
                     let say = s.reach_mm == SAY_REACH_MM;
-                    let hearers = if s.hearers.is_empty() {
-                        let circle = (say && s.audience == Audience::Everyone)
-                            .then(|| self.circle_of(speaker))
-                            .flatten();
-                        let mut h =
-                            circle.unwrap_or_else(|| self.within_reach(speaker, s.reach_mm));
+                    let hearers = if say && s.audience == Audience::Everyone {
+                        let mut h = match self.circle_of(speaker) {
+                            Some(circle) => circle,
+                            None if s.hearers.is_empty() => self.within_reach(speaker, s.reach_mm),
+                            None => s.hearers,
+                        };
                         h.insert(speaker);
                         h
+                    } else if s.hearers.is_empty() {
+                        self.within_reach(speaker, s.reach_mm)
                     } else if say
                         && matches!(s.audience, Audience::Of(a) if !s.hearers.contains(&a))
                     {

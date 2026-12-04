@@ -864,6 +864,8 @@ enum Step {
     Leave(Id, Id),
     /// speaker, words, reach in mm, the activity it is said into (recorded hearers) or none for the public.
     Say(Id, &'static str, u64, Option<(Id, Vec<Id>)>),
+    /// A public say at the say's reach whose hearers the world recorded near it at write (the sim's `said_by`).
+    SayNear(Id, &'static str, Vec<Id>),
 }
 
 /// What each body's subscriber heard, in order: the words and, on the speaker's own copy, how many others heard it.
@@ -898,17 +900,22 @@ fn speech(steps: Vec<Step>) -> HeardLines {
                 },
             ),
             Step::Leave(link, act) => w.entry(act, Change::Unlink { link }),
-            Step::Say(by, words, reach_mm, into) => {
-                let audience = into
-                    .as_ref()
-                    .map_or(Audience::Everyone, |(a, _)| Audience::Of(*a));
+            Step::Say(..) | Step::SayNear(..) => {
+                let (by, words, reach_mm, audience, hearers) = match s {
+                    Step::Say(by, words, reach_mm, Some((a, h))) => {
+                        (by, words, reach_mm, Audience::Of(a), h)
+                    }
+                    Step::Say(by, words, reach_mm, None) => {
+                        (by, words, reach_mm, Audience::Everyone, Vec::new())
+                    }
+                    Step::SayNear(by, words, near) => (by, words, SAY, Audience::Everyone, near),
+                    _ => unreachable!("a say"),
+                };
                 let said = Said {
                     words: store.write(words.as_bytes(), audience, by).expect("kept"),
                     reach_mm,
                     audience,
-                    hearers: into
-                        .map(|(_, h)| h.into_iter().collect())
-                        .unwrap_or_default(),
+                    hearers: hearers.into_iter().collect(),
                     length: 1_000_000,
                 };
                 let mut e = w.entry(by, Change::Unlink { link: id(999) });
@@ -1051,6 +1058,39 @@ fn i5880_a_members_shout_and_whisper_keep_their_own_rules() {
         "a shout carries by its reach"
     );
     assert_eq!(words(&got[&b]), ["the bridge is out", "just us"]);
+}
+
+/// #5880 A1 on the live path: the world records who was near at write (the sim's `said_by`, 5 m); a member's say is
+/// still heard by its lecture's back row at 11 m and not by the outsider it recorded beside it, while a hail by one in
+/// no activity reaches exactly those recorded.
+#[test]
+fn i5880_a_say_with_recorded_hearers_goes_by_the_circle() {
+    let (speaker, back, outsider, stranger, lecture) = (id(10), id(12), id(13), id(14), id(50));
+    let got = speech(vec![
+        Step::Stand(speaker, 0),
+        Step::Stand(back, 11 * M),
+        Step::Stand(outsider, -2 * M),
+        Step::Stand(stranger, -4 * M),
+        Step::Join(id(60), speaker, lecture),
+        Step::Join(id(62), back, lecture),
+        Step::SayNear(
+            speaker,
+            "can the back row hear me",
+            vec![speaker, outsider, stranger],
+        ),
+        Step::SayNear(stranger, "hello there", vec![stranger, outsider]),
+    ]);
+    assert_eq!(words(&got[&back]), ["can the back row hear me"]);
+    assert_eq!(
+        words(&got[&outsider]),
+        ["hello there"],
+        "a member's say passes it by"
+    );
+    assert_eq!(
+        got[&speaker],
+        [("can the back row hear me".to_string(), Some(1))]
+    );
+    assert_eq!(got[&stranger], [("hello there".to_string(), Some(1))]);
 }
 
 /// #5880 A4: an asker alone in its pending offer is in no circle with another member: its say at 3 m is heard.
