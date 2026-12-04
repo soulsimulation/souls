@@ -1069,6 +1069,60 @@ pub fn above_ground(t: Option<&Terrain>, s: &Surface) -> i64 {
     s.y - Terrain::ground(t, x, z, s.y)
 }
 
+/// How far a body's feet may lie below the top of what it stands on or in, µm, before it is sunk (#5916,
+/// `walk.body-sunk`). A box that stands no higher than this over the ground is walked as the ground.
+pub const SUNK: i64 = 10_000;
+
+/// The least width a low box is stood on at, µm (#5916): a standard body's footprint, twice its radius. A low box
+/// narrower than this either way is walked round ([`low_and_narrow`]), never stood on.
+pub const FOOTPRINT: i64 = 2 * super::HUMAN_RADIUS * 1000;
+
+/// How far box `b` (the open ground's frame) stands above the open ground under its middle, µm, as the cut measures
+/// it ([`Terrain::ground`]).
+pub fn box_over_ground(t: Option<&Terrain>, b: &Solid) -> i64 {
+    let (x, z) = b
+        .ring
+        .iter()
+        .fold((0, 0), |(x, z), p| (x + p[0] / 4, z + p[1] / 4));
+    b.y1 - Terrain::ground(t, x, z, b.y0)
+}
+
+/// Whether box `b` is at least [`FOOTPRINT`] wide both ways (its two sides, compared squared).
+pub(crate) fn wide(b: &Solid) -> bool {
+    let side = |a: Xz, c: Xz| {
+        let (dx, dz) = (i128::from(c[0] - a[0]), i128::from(c[1] - a[1]));
+        dx * dx + dz * dz
+    };
+    let f = i128::from(FOOTPRINT) * i128::from(FOOTPRINT);
+    side(b.ring[0], b.ring[1]) >= f && side(b.ring[1], b.ring[2]) >= f
+}
+
+/// Whether a box whose top lies `over` above the floor under it is low: above [`SUNK`] and within a [`STEP`].
+pub fn low(over: i64) -> bool {
+    over > SUNK && over <= STEP * 1000
+}
+
+/// Whether box `b`, its top `over` above the floor under it, is low and too narrow to stand on (#5916): a body walks
+/// round it as round a body-high box (a bucket, a crate's lid), never onto it nor through it.
+pub fn low_and_narrow(b: &Solid, over: i64) -> bool {
+    low(over) && !wide(b)
+}
+
+/// The tops a body stands on of the open ground's boxes `solids` on the terrain `t` (#5916): each low box at least a
+/// [`FOOTPRINT`] wide both ways, its outline at its top. A body there stands on its top ([`Terrain::with_tops`]),
+/// never in it; the cut takes nothing from the ground for it, as for ground cover. Boxes come only from fixed things
+/// (carried ones are none), and a kind that can be carried gives no low box ([`replica::kinds::defined::solids_of`]).
+pub fn box_tops(solids: &[Solid], t: Option<&Terrain>) -> Vec<Surface> {
+    solids
+        .iter()
+        .filter(|b| low(box_over_ground(t, b)) && wide(b))
+        .map(|b| Surface {
+            y: b.y1,
+            ring: b.ring.to_vec(),
+        })
+        .collect()
+}
+
 /// An entrance tread's depth, µm (#5906): a body's standing clearance (360 mm) each side of it and 300 mm, the depth
 /// the import gives its mesh floors' treads (`import_eden`'s `TREAD_DEPTH`).
 pub(crate) const TREAD_DEPTH: i64 = 1_020_000;

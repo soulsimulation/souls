@@ -1223,7 +1223,7 @@ impl Town {
         // The tops of the ground cover a body walks on (#5906): a change that brings, moves or takes cover gives the
         // open ground new ones; otherwise the terrain stays the one shared.
         if let (Some(raw), Some(t)) = (&cut_open.terrain, &cut_open.tops) {
-            let now = raw.with_tops(&r.index.covers());
+            let now = raw.with_tops(&r.index.tops());
             if !now.same_tops(t) {
                 cut_open.tops = Some(Arc::new(now));
             }
@@ -1660,7 +1660,7 @@ impl Town {
         let index = Index::of(tree, ground, terrain.clone())?;
         let tops = terrain
             .as_ref()
-            .map(|t| Arc::new(t.with_tops(&index.covers())));
+            .map(|t| Arc::new(t.with_tops(&index.tops())));
         // The map and the open ground's own surface, from the same cut: on two threads when it may fan out.
         let ground_of = || {
             let (mut pieces, mut meets, mut squares) = (Vec::new(), Vec::new(), BTreeMap::new());
@@ -1858,6 +1858,21 @@ impl Town {
 
     /// `body` found again on its node's ground as it is now (its piece and triangle), where it stands, its velocity
     /// kept; refused when it stands on none (`off-ground`).
+    /// How far body `b`'s feet lie below what it stands on (#5916, [`BODY_SUNK`]), µm, when that is more than
+    /// [`crate::ground::scene::SUNK`]: a body standing on the open ground below its height there, the terrain or the
+    /// top of the ground cover or low box it stands on ([`crate::ground::scene::Terrain::height_at`]). `None` for a
+    /// body that stands on no surface of the open ground (on a floor, in a seat, afloat) or where there is no terrain.
+    /// A body inside a higher box stands on no ground at all, which the never-stuck ladder walks it out of.
+    pub fn sunk(&self, b: &Body) -> Option<i64> {
+        if b.pose.frame.node != self.ground || !matches!(b.pose.support, Support::Surface { .. }) {
+            return None;
+        }
+        let t = self.basis.open.tops.as_ref()?;
+        let h = t.height_at(b.pose.position.x, b.pose.position.z)?;
+        let below = h - b.pose.position.y;
+        (below > crate::ground::scene::SUNK).then_some(below)
+    }
+
     pub fn relocate(&self, body: &Body) -> Result<Body, Refusal> {
         let node = node_of(body);
         // On the ground it stands on (#3225): a body in the water is found again on the water's surface.
@@ -3285,6 +3300,10 @@ impl Town {
 
 /// A walk's name when no route reaches a top too high to step up onto (#5906).
 pub const TOP_TOO_HIGH: &str = "walk.top-too-high";
+
+/// The world's name for a body whose feet lie below what it stands on (#5916, [`Town::sunk`]): an invariant broken,
+/// counted per world in its health (`sunk`), never repaired by moving the body.
+pub const BODY_SUNK: &str = "walk.body-sunk";
 
 /// A route refused `no-route` to spot `to` (on the map `map` of the open ground `open`) is refused
 /// [`TOP_TOO_HIGH`] instead when `to` lies on a floor no link leads onto from anywhere else whose top there is more

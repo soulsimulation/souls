@@ -1330,7 +1330,7 @@ fn eden_building_path_and_wall_rebuild_times() {
             let mut n = 0;
             for _ in 0..5 {
                 let t1 = Instant::now();
-                let covers = t.basis.index.covers();
+                let covers = t.basis.index.tops();
                 n = covers.len();
                 std::hint::black_box(raw.with_tops(&covers));
                 times.push(t1.elapsed().as_secs_f64() * 1000.0);

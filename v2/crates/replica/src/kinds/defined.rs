@@ -418,7 +418,13 @@ pub fn under_open(entry: &Json) -> bool {
 
 /// A placed thing's solids field (N1's field 12) for a kind of this record: its walk outline, from `geometry.bounds_mm`
 /// as a boot kind's section 7 gives one ([`super::place::Geometry`]), so walkers go round it and the safety rule
-/// judges it. `None` for a record with no bounds, or a thing lower than [`super::place::FLAT`] (walked over).
+/// judges it. `None` for a record with no bounds.
+///
+/// A thing lower than [`super::place::FLAT`] (#5916) gets a box as high as what it draws ([`drawn_top_mm`]) when it
+/// can't be carried ([`carried_kind`]): the ground stands a body on its top when it is wide enough, and walks it round
+/// when it is not (`sim::ground::scene::box_tops`), so a low platform from the kit is stood on and a body is never
+/// inside it. One that can be carried (a plate, a sheet of paper), or that draws nothing measured (a place an activity
+/// marks out), gets none and is walked over, as before: setting one down rebuilds no ground.
 ///
 /// A record whose `geometry.solids_mm` lists its own boxes (`[[cx, cz, hx, hz, yaw mdeg, y0, y1]]`, mm, the thing's
 /// frame: field 12's rows, as the import writes a seeded thing's from its model) gives those instead, so a thing with
@@ -438,13 +444,80 @@ pub fn solids_of(entry: &Json) -> Option<Value> {
             _ => None,
         })
         .collect::<Option<_>>()?;
-    let bounds_mm = <[i64; 3]>::try_from(b).ok()?;
-    super::place::Geometry {
-        bounds_mm,
+    let [w, h, d] = <[i64; 3]>::try_from(b).ok()?;
+    let mut o = super::place::Geometry {
+        bounds_mm: [w, h, d],
         front: g.get("front").and_then(Json::str) != Some("none"),
     }
-    .outlines()
-    .solids()
+    .outlines();
+    if carried_kind(entry) {
+        // Never a low box (a top is stood on): one a step high blocks as one a millimetre higher.
+        if let Some(b) = &mut o.walk {
+            b[1] = b[1].max(super::place::FLAT + 1);
+        }
+    } else if o.walk.is_none() {
+        o.walk = drawn_top_mm(entry)
+            .map(|top| top.min(h))
+            .filter(|top| *top > 0)
+            .map(|top| [w / 2, top, d / 2]);
+    }
+    o.solids()
+}
+
+/// Whether a thing of this record can be carried (#5916): it has a `grip` point, a `take` form, or a crew to carry or
+/// hold it (`state.carry_crew`, `state.hold_crew`). Such a thing is walked round or over, never stood on. A `loose`
+/// section is not read so: it says how long a thing lies about, and rugs and stage floors have one.
+pub fn carried_kind(entry: &Json) -> bool {
+    let grip = entry
+        .get("points")
+        .and_then(Json::obj)
+        .unwrap_or(&[])
+        .iter()
+        .any(|(_, p)| p.get("role").and_then(Json::str) == Some("grip"));
+    let take = entry.get("forms").and_then(|f| f.get("take")).is_some();
+    let crew = entry
+        .get("state")
+        .is_some_and(|s| s.get("carry_crew").is_some() || s.get("hold_crew").is_some());
+    grip || take || crew
+}
+
+/// The top of what a thing of this record draws, mm above its origin (#5916): the highest of its shapes, a kit's
+/// `geometry.parts` or a drawn look's `looks.shape.shapes`. A box or a rounded box is centred on its `at` (its top
+/// half its `size` above it), a cylinder or a cone stands on it (its top its `h` above it), as the kit measures its
+/// bounds. `None` when it draws no shapes, or any shape is of another kind, turned off the level (`pitch`, `roll`) or
+/// scaled: a top not measured is never guessed.
+pub fn drawn_top_mm(entry: &Json) -> Option<i64> {
+    let shapes = entry
+        .get("geometry")
+        .and_then(|g| g.get("parts"))
+        .or_else(|| {
+            entry
+                .get("looks")
+                .and_then(|l| l.get("shape"))
+                .and_then(|s| s.get("shapes"))
+        })?
+        .arr()?;
+    let int = |v: &Json| match v {
+        Json::Int(n) => i64::try_from(*n).ok(),
+        _ => None,
+    };
+    let mut top: Option<i64> = None;
+    for sh in shapes {
+        let level = ["pitch", "roll"]
+            .iter()
+            .all(|k| sh.get(k).is_none_or(|v| int(v) == Some(0)));
+        if !level || sh.get("scale").is_some() {
+            return None;
+        }
+        let y = int(sh.get("at")?.arr()?.get(1)?)?;
+        let t = match sh.get("kind")?.str()? {
+            "box" | "rbox" => y + int(sh.get("size")?.arr()?.get(1)?)? / 2,
+            "cyl" | "cone" => y + int(sh.get("h")?)?,
+            _ => return None,
+        };
+        top = Some(top.map_or(t, |m| m.max(t)));
+    }
+    top
 }
 
 /// `geometry.solids_mm` as field 12's rows. Each row is seven whole mm, `[cx, cz, hx, hz, yaw mdeg, y0, y1]`, its half

@@ -530,8 +530,8 @@ fn inside_convex(r: &[P], p: P) -> bool {
 struct Grown {
     /// By surface height: the surfaces at that height (a floor) and what is taken from them.
     levels: Vec<(i64, Vec<Vec<P>>)>,
-    /// Grown boxes, each with its height span and bounds.
-    boxes: Vec<(Vec<P>, i64, i64, [i32; 4])>,
+    /// Grown boxes, each with its height span, bounds and whether it is too narrow to stand on (#5916).
+    boxes: Vec<(Vec<P>, i64, i64, [i32; 4], bool)>,
     /// Grown doorways and footprints (with their heights): never walkable.
     never: Vec<(Vec<P>, i64, [i32; 4])>,
     /// Waters, taken from the open ground before its cover is added back.
@@ -548,6 +548,13 @@ struct Grown {
 
 fn spans(y0: i64, y1: i64, floor: i64) -> bool {
     y1 > floor + BODY_LOW * 1000 && y0 < floor + BODY_HIGH * 1000
+}
+
+/// Whether a box from `y0` to `y1` blocks a body on the floor at `floor`: it spans the body ([`spans`]), or it is low
+/// there ([`scene::low`]) and `narrow`, too narrow to stand on (#5916: a bucket, a crate's lid), so it is walked round,
+/// never into. A low box wide enough is stood on ([`scene::box_tops`]).
+fn blocks(y0: i64, y1: i64, narrow: bool, floor: i64) -> bool {
+    spans(y0, y1, floor) || (narrow && y0 < y1 && scene::low(y1 - floor))
 }
 
 /// How far beyond a body's radius the walkers' ground is cut round a box, mm: [`MARGIN`] and 1 ([`prepare`]).
@@ -603,7 +610,7 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
             0
         };
         flat.push((r, b.y0 - lift, b.y1 - lift));
-        boxes.push((gr, b.y0 - lift, b.y1 - lift, bb));
+        boxes.push((gr, b.y0 - lift, b.y1 - lift, bb, !scene::wide(b)));
     }
     let mut never = Vec::new();
     let mut doors = Vec::new();
@@ -731,8 +738,8 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
 fn cut_level(g: &Grown, subj: IntShapes<i32>, y: i64, window: Option<[i32; 4]>) -> IntShapes<i32> {
     let hit = |b: &[i32; 4]| window.is_none_or(|w| meets_box(b, &w));
     let mut clip: Vec<Vec<P>> = Vec::new();
-    for (r, y0, y1, bb) in &g.boxes {
-        if spans(*y0, *y1, y) && hit(bb) {
+    for (r, y0, y1, bb, narrow) in &g.boxes {
+        if blocks(*y0, *y1, *narrow, y) && hit(bb) {
             clip.push(r.clone());
         }
     }
@@ -842,7 +849,7 @@ fn meets(
             continue;
         }
         let mut clip = Vec::new();
-        for (r, y0, y1, bb) in &g.boxes {
+        for (r, y0, y1, bb, _) in &g.boxes {
             if spans(*y0, *y1, door.y - door.ground) && meets_box(bb, &window) {
                 clip.push(r.clone());
             }

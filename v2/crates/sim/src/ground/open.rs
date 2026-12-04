@@ -82,11 +82,12 @@ pub struct Recut {
 }
 
 impl Index {
-    /// The ground cover of every child (#5906), for the tops a body walks on ([`Terrain::with_tops`]).
-    pub fn covers(&self) -> Vec<crate::ground::scene::Surface> {
+    /// The tops a body walks on ([`Terrain::with_tops`]): every child's ground cover (#5906) and the tops of its low
+    /// boxes wide enough to stand on (#5916, [`crate::ground::scene::box_tops`]).
+    pub fn tops(&self) -> Vec<crate::ground::scene::Surface> {
         self.parts
             .values()
-            .flat_map(|p| p.scene.covers.iter().cloned())
+            .flat_map(|p| p.scene.covers.iter().chain(&p.scene.tops).cloned())
             .collect()
     }
 
