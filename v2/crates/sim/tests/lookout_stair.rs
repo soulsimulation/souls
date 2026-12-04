@@ -5,7 +5,7 @@
 //! then `cargo test -p sim --test lookout_stair -- --ignored --nocapture`.
 
 use replica::world_model::show;
-use sim::links::{Doors, Kind};
+use sim::links::{Doors, Kind, floor_joins};
 use sim::walk::town::Town;
 
 #[test]
@@ -51,10 +51,29 @@ fn the_lookout_stair_lands_on_the_deck() {
         }
         for s in &b.loose {
             println!(
-                "  loose {} stair {:?}",
+                "  loose {} end {:?} across {:?} stair {:?}",
                 show(s.link),
-                s.stair.as_ref().map(|st| (st.kind, show(st.from)))
+                s.end,
+                s.across,
+                s.stair
+                    .as_ref()
+                    .map(|st| (st.kind, show(st.from), st.top, st.half))
             );
+        }
+        for (f, (_, patch)) in &b.floors {
+            for pc in &patch.pieces {
+                let xs = pc.vertices.iter().map(|v| v[0]);
+                let zs = pc.vertices.iter().map(|v| v[2]);
+                println!(
+                    "  floor {} piece x {:?}..{:?} z {:?}..{:?} y {:?}",
+                    show(*f),
+                    xs.clone().min(),
+                    xs.max(),
+                    zs.clone().min(),
+                    zs.max(),
+                    pc.vertices.first().map(|v| v[1])
+                );
+            }
         }
     }
     let floors: Vec<_> = town
@@ -63,10 +82,11 @@ fn the_lookout_stair_lands_on_the_deck() {
         .filter(|b| b.thing == deck)
         .flat_map(|b| b.floors.keys().copied())
         .collect();
-    let up = town
-        .buildings
+    // A flight that lands on another thing's floor is joined to it by the map ([`floor_joins`]), not by either.
+    let joins = floor_joins(&town.buildings.iter().collect::<Vec<_>>());
+    let up = joins
         .iter()
-        .flat_map(|b| &b.links)
+        .map(|(_, l)| l)
         .find(|l| l.kind == Kind::Stairs && floors.iter().any(|f| l.nodes.contains(f)));
     assert!(
         up.is_some_and(|l| l.blocked.is_none() && l.ends.iter().all(Option::is_some)),
