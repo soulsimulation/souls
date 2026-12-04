@@ -1167,6 +1167,8 @@ fn i5880_a_floorless_speaker_still_gets_its_own_copy() {
 /// index (expected O(members × log bodies) a line, no crowd query). Prints the measured time a line; asserts only who
 /// heard.
 #[test]
+// The test's own stopwatch, to state the measured cost; the hub never reads it.
+#[allow(clippy::disallowed_methods)]
 fn i5880_cost_of_a_say_in_a_circle_of_500() {
     let n = 500u64;
     let act = id(50);
