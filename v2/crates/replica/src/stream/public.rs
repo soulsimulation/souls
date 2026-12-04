@@ -93,6 +93,13 @@ pub fn digest(v: &Value) -> R<Vec<u8>> {
     Ok(sha256(&encoded(v)?).to_vec())
 }
 fn pairs(v: &Value) -> R<BTreeMap<Id, Value>> {
+    Ok(pair_refs(v)?
+        .into_iter()
+        .map(|(id, v)| (id, v.clone()))
+        .collect())
+}
+/// [`pairs`] with each value read in place, not copied (#6011): the same ids and the same refusals.
+fn pair_refs(v: &Value) -> R<BTreeMap<Id, &Value>> {
     let mut out = BTreeMap::new();
     for p in arr(v)? {
         let p = arr(p)?;
@@ -100,11 +107,48 @@ fn pairs(v: &Value) -> R<BTreeMap<Id, Value>> {
             return bad("expected an id/value pair");
         };
         let id = read_id(&p[0])?;
-        if out.insert(id, p[1].clone()).is_some() {
+        if out.insert(id, &p[1]).is_some() {
             return bad("duplicate id");
         }
     }
     Ok(out)
+}
+/// Whether `rows` are `[id, value]` pairs in strictly increasing id order (#6011): then they are, in order, what
+/// [`pairs`] reads from them, and can be walked in place. Any other list is left to `pairs`, which refuses it as before.
+fn in_id_order(rows: &[Value]) -> bool {
+    #[cfg(test)]
+    if legacy::on() {
+        return false;
+    }
+    let mut previous = None;
+    for row in rows {
+        let Ok((id, _)) = id_value(row) else {
+            return false;
+        };
+        if previous.is_some_and(|p| p >= id) {
+            return false;
+        }
+        previous = Some(id);
+    }
+    true
+}
+/// A row `[id, value]`, read.
+fn id_value(row: &Value) -> R<(Id, &Value)> {
+    match arr(row)? {
+        [id, v] => Ok((read_id(id)?, v)),
+        _ => bad("expected an id/value pair"),
+    }
+}
+/// Test only: `in_id_order` answers no, so every list takes the path through `pairs` the player took before #6011.
+#[cfg(test)]
+mod legacy {
+    thread_local!(static ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    pub(super) fn on() -> bool {
+        ON.with(|c| c.get())
+    }
+    pub(super) fn set(on: bool) {
+        ON.with(|c| c.set(on));
+    }
 }
 fn paired(m: BTreeMap<Id, Value>) -> Value {
     Value::Array(
@@ -112,6 +156,58 @@ fn paired(m: BTreeMap<Id, Value>) -> Value {
             .map(|(i, v)| Value::Array(vec![i.to_value(), v]))
             .collect(),
     )
+}
+/// A keyed field's rows `old` with a delta's rows for it (`[id, value]` set, `[id]` removed) applied, in id order:
+/// each row copied once (#6011). Rows `old` not in id order go through [`pairs`], as before, with the same refusals.
+fn merged(old: &Value, delta: &Value) -> R<Value> {
+    let rows = arr(old)?;
+    let ordered = in_id_order(rows);
+    let mut entries = if ordered {
+        BTreeMap::new()
+    } else {
+        pairs(old)?
+    };
+    let mut set: BTreeMap<Id, Option<&Value>> = BTreeMap::new();
+    for row in arr(delta)? {
+        let row = arr(row)?;
+        if !(1..=2).contains(&row.len()) {
+            return bad("delta row shape");
+        };
+        let id = read_id(&row[0])?;
+        if set.insert(id, row.get(1)).is_some() {
+            return bad("duplicate delta id");
+        };
+        let absent = if ordered {
+            row.len() == 1 && row_index(rows, id)?.is_none()
+        } else if row.len() == 1 {
+            entries.remove(&id).is_none()
+        } else {
+            entries.insert(id, row[1].clone());
+            false
+        };
+        if absent {
+            return bad("delta removes absent id");
+        }
+    }
+    if !ordered {
+        return Ok(paired(entries));
+    }
+    let pair = |id: Id, v: &Value| Value::Array(vec![id.to_value(), v.clone()]);
+    let mut out = Vec::with_capacity(rows.len() + set.len());
+    let mut set = set.into_iter().peekable();
+    for row in rows {
+        let (id, v) = id_value(row)?;
+        while let Some((at, made)) = set.next_if(|(at, _)| *at < id) {
+            // A row the old rows do not hold is set (a removal of one is refused above).
+            out.extend(made.map(|v| pair(at, v)));
+        }
+        match set.next_if(|(at, _)| *at == id) {
+            Some((_, to)) => out.extend(to.map(|v| pair(id, v))),
+            None => out.push(pair(id, v)),
+        }
+    }
+    out.extend(set.filter_map(|(at, made)| made.map(|v| pair(at, v))));
+    Ok(Value::Array(out))
 }
 /// Only IDs already authorized in this observation's public transfer state; no private flight ledger.
 pub fn flying_ids(state: &Value) -> R<BTreeSet<Id>> {
@@ -311,7 +407,7 @@ fn validate(header: &Header, value: &Value) -> R<()> {
         return bad("public projection fields");
     }
     uint(field(m, 1)?)?;
-    let nodes = pairs(field(m, 2)?)?;
+    let nodes = pair_refs(field(m, 2)?)?;
     if !nodes.contains_key(&header.zone) {
         return bad("public root missing");
     }
@@ -323,7 +419,7 @@ fn validate(header: &Header, value: &Value) -> R<()> {
     for (id, n) in &all {
         validate_node(header, &defined, *id, n)?;
     }
-    let opaque = pairs(field(m, 8)?)?;
+    let opaque = pair_refs(field(m, 8)?)?;
     for (id, v) in &opaque {
         let n = NodeState::read(v)?;
         validate_node(header, &defined, *id, &n)?;
@@ -331,8 +427,8 @@ fn validate(header: &Header, value: &Value) -> R<()> {
             return bad("duplicate live/flying node");
         }
     }
-    for (_, v) in pairs(field(m, 4)?)? {
-        let f = map(&v)?;
+    for (_, v) in pair_refs(field(m, 4)?)? {
+        let f = map(v)?;
         if f.len() != 6 {
             return bad("flight fields");
         };
@@ -346,7 +442,7 @@ fn validate(header: &Header, value: &Value) -> R<()> {
             name: "public-stream-record",
             detail: e.name().into(),
         })?;
-        let ns = pairs(field(f, 5)?)?;
+        let ns = pair_refs(field(f, 5)?)?;
         if !ns.contains_key(&root) {
             return bad("public flight root missing");
         };
@@ -357,8 +453,8 @@ fn validate(header: &Header, value: &Value) -> R<()> {
                 return bad("duplicate flight node");
             }
         }
-        for (_, v) in pairs(field(f, 6)?)? {
-            let l = LinkState::read(&v)?;
+        for (_, v) in pair_refs(field(f, 6)?)? {
+            let l = LinkState::read(v)?;
             if !public(l.audience) || !ns.contains_key(&l.ends[usize::from(l.owner == End::Second)])
             {
                 return bad("private flight link or missing public owner");
@@ -382,22 +478,22 @@ fn validate(header: &Header, value: &Value) -> R<()> {
             return bad("public frame depth");
         }
     }
-    for (_, v) in pairs(field(m, 3)?)? {
-        let l = LinkState::read(&v)?;
+    for (_, v) in pair_refs(field(m, 3)?)? {
+        let l = LinkState::read(v)?;
         if !public(l.audience) || !nodes.contains_key(&l.ends[usize::from(l.owner == End::Second)])
         {
             return bad("private link or missing live owner");
         }
     }
-    for (_, v) in pairs(field(m, 9)?)? {
-        let l = LinkState::read(&v)?;
+    for (_, v) in pair_refs(field(m, 9)?)? {
+        let l = LinkState::read(v)?;
         if !public(l.audience) || !opaque.contains_key(&l.ends[usize::from(l.owner == End::Second)])
         {
             return bad("private flying link or missing public owner");
         }
     }
-    for (_, v) in pairs(field(m, 6)?)? {
-        let t = map(&v)?;
+    for (_, v) in pair_refs(field(m, 6)?)? {
+        let t = map(v)?;
         if t.len() != 3 || !all.contains_key(&read_id(field(t, 1)?)?) {
             return bad("timer owner");
         };
@@ -1763,6 +1859,68 @@ impl<'a> ProjectionReader<'a> {
     }
 }
 
+/// A whole part's old node rows and next ones (#6011): in id order, walked in step; otherwise by id, as `pairs` reads
+/// them.
+enum NodeRows<'a> {
+    Ordered(&'a [Value], &'a [Value]),
+    Keyed(BTreeMap<Id, &'a Value>, BTreeMap<Id, &'a Value>),
+}
+impl NodeRows<'_> {
+    /// Whether the old rows (`old`) or the next ones hold a row for `id`.
+    fn has(&self, id: Id, old: bool) -> R<bool> {
+        match (self, old) {
+            (NodeRows::Ordered(rows, _), true) | (NodeRows::Ordered(_, rows), false) => {
+                Ok(row_index(rows, id)?.is_some())
+            }
+            (NodeRows::Keyed(nodes, _), true) | (NodeRows::Keyed(_, nodes), false) => {
+                Ok(nodes.contains_key(&id))
+            }
+        }
+    }
+    /// `f` for each id whose row is not the same in both: one made, one gone, or one changed.
+    fn each_changed(&self, mut f: impl FnMut(Id) -> R<()>) -> R<()> {
+        match self {
+            NodeRows::Keyed(old, new) => {
+                for id in old.keys().chain(new.keys()) {
+                    if old.get(id) != new.get(id) {
+                        f(*id)?;
+                    }
+                }
+            }
+            NodeRows::Ordered(old, new) => {
+                let (mut i, mut j) = (0, 0);
+                while i < old.len() || j < new.len() {
+                    let a = old.get(i).map(id_value).transpose()?;
+                    let b = new.get(j).map(id_value).transpose()?;
+                    match (a, b) {
+                        (Some((x, v)), Some((y, w))) if x == y => {
+                            if v != w {
+                                f(x)?;
+                            }
+                            i += 1;
+                            j += 1;
+                        }
+                        (Some((x, _)), Some((y, _))) if x > y => {
+                            f(y)?;
+                            j += 1;
+                        }
+                        (Some((x, _)), _) => {
+                            f(x)?;
+                            i += 1;
+                        }
+                        (None, Some((y, _))) => {
+                            f(y)?;
+                            j += 1;
+                        }
+                        (None, None) => break,
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 pub struct PublicPlayer {
     header: Header,
     baseline: Vec<u8>,
@@ -1787,19 +1945,20 @@ pub struct PublicPlayer {
 impl PublicPlayer {
     pub fn start(header: &[u8], baseline: &[u8]) -> R<Self> {
         let header = Header::read(header)?;
-        let m = read_map(baseline, "public baseline")?;
+        let mut m = read_map(baseline, "public baseline")?;
         if m.len() != 4
             || ![PLAIN_FORMAT, FORMAT].contains(&uint(field(&m, 1)?)?)
             || bytes(field(&m, 2)?)? != header.hash().to_bytes()
         {
             return bad("baseline identity");
         }
-        let state = field(&m, 3)?.clone();
+        // The state is taken out of the decoded baseline, not copied (#6011).
+        let state = m.remove(&3).ok_or_else(|| field(&m, 3).unwrap_err())?;
         validate(&header, &state)?;
         let version = uint(field(map(&state)?, 1)?)?;
-        let changed = pairs(field(map(&state)?, 2)?)?
-            .keys()
-            .map(|i| (*i, version))
+        let changed = pair_refs(field(map(&state)?, 2)?)?
+            .into_keys()
+            .map(|i| (i, version))
             .collect();
         Ok(Self {
             header,
@@ -2081,34 +2240,21 @@ impl PublicPlayer {
         }
     }
 
-    /// The next state as a whole: the delta applied to a copy, checked whole.
+    /// The next state as a whole, checked whole: the delta's fields, each keyed one merged with the old rows, and a
+    /// copy of each field it does not carry (#6011: the old state is not copied whole first).
     fn whole_next(&self, c: &BTreeMap<u64, Value>) -> R<Value> {
-        let mut next = map(&self.state)?.clone();
+        let old = map(&self.state)?;
+        let mut next = BTreeMap::new();
         for (k, v) in map(field(c, 5)?)? {
-            if [2, 3, 4, 6, 8, 9].contains(k) {
-                let mut entries = pairs(field(&next, *k)?)?;
-                let mut ids = BTreeSet::new();
-                for row in arr(v)? {
-                    let row = arr(row)?;
-                    if !(1..=2).contains(&row.len()) {
-                        return bad("delta row shape");
-                    };
-                    let id = read_id(&row[0])?;
-                    if !ids.insert(id) {
-                        return bad("duplicate delta id");
-                    };
-                    if row.len() == 1 {
-                        if entries.remove(&id).is_none() {
-                            return bad("delta removes absent id");
-                        }
-                    } else {
-                        entries.insert(id, row[1].clone());
-                    }
-                }
-                next.insert(*k, paired(entries));
+            let value = if [2, 3, 4, 6, 8, 9].contains(k) {
+                merged(field(old, *k)?, v)?
             } else {
-                next.insert(*k, v.clone());
-            }
+                v.clone()
+            };
+            next.insert(*k, value);
+        }
+        for (k, v) in old {
+            next.entry(*k).or_insert_with(|| v.clone());
         }
         let next = Value::Map(next);
         validate(&self.header, &next)?;
@@ -2139,17 +2285,30 @@ impl PublicPlayer {
         let version = uint(field(map(next)?, 1)?)?;
         // Only the state digest is deferred: samples and events still come from a fully checked public Part.
         let part = self.check_effects(sp, c, old_version, version)?;
-        // Whole: the old state and the next, by id. In place: the same ids before and after, and the swapped rows.
-        let (old_nodes, new_nodes) = match whole {
-            Some(next) => (
-                pairs(field(map(&self.state)?, 2)?)?,
-                pairs(field(map(next)?, 2)?)?,
-            ),
-            None => (BTreeMap::new(), BTreeMap::new()),
+        // Whole: the old state's node rows and the next's, walked in step in id order (#6011), or by id through
+        // `pairs` when either is not in id order. In place: the same ids before and after, and the swapped rows.
+        let both = match whole {
+            Some(next) => {
+                let old_rows = arr(field(map(&self.state)?, 2)?)?;
+                let new_rows = if in_id_order(old_rows) {
+                    Some(arr(field(map(next)?, 2)?)?).filter(|rows| in_id_order(rows))
+                } else {
+                    None
+                };
+                Some(match new_rows {
+                    Some(new_rows) => NodeRows::Ordered(old_rows, new_rows),
+                    None => NodeRows::Keyed(
+                        pair_refs(field(map(&self.state)?, 2)?)?,
+                        pair_refs(field(map(next)?, 2)?)?,
+                    ),
+                })
+            }
+            None => None,
         };
         let rows = arr(field(map(next)?, 2)?)?;
-        let has = |id: &Id, nodes: &BTreeMap<Id, Value>| match whole {
-            Some(_) => Ok(nodes.contains_key(id)),
+        let has = |id: &Id, old: bool| match &both {
+            Some(b) => b.has(*id, old),
+            None if old => Ok(false),
             None => row_index(rows, *id).map(|i| i.is_some()),
         };
         // In place, a node gone was in the old state and is not in the next.
@@ -2165,10 +2324,7 @@ impl PublicPlayer {
             };
             let id = read_id(&row[0])?;
             let v = uint(&row[1])?;
-            let (was, is) = (
-                has(&id, &old_nodes)? || gone.contains(&id),
-                has(&id, &new_nodes)?,
-            );
+            let (was, is) = (has(&id, true)? || gone.contains(&id), has(&id, false)?);
             let reenters = !was && is && flying.contains(&id);
             // Return/Settle need not touch each carried child. A checkpoint-restored flying child has
             // canonical fallback zero; a previously observed child retains its exact known version.
@@ -2181,10 +2337,14 @@ impl PublicPlayer {
                 return bad("unauthorized change version");
             }
         }
-        for id in old_nodes.keys().chain(new_nodes.keys()) {
-            if old_nodes.get(id) != new_nodes.get(id) && !changes.contains_key(id) {
-                return bad("missing changed node version");
-            }
+        if let Some(b) = &both {
+            b.each_changed(|id| {
+                if changes.contains_key(&id) {
+                    Ok(())
+                } else {
+                    bad("missing changed node version")
+                }
+            })?;
         }
         if let Some(p) = old {
             for (i, old) in &p.rows {
@@ -3533,6 +3693,276 @@ mod deferred_effect_tests {
                 .name,
             "stream-packing"
         );
+    }
+
+    fn motion(n: u64, step: u64) -> Change {
+        Change::Motion(HandOff {
+            node: id(n),
+            at: step as i64 * 500_000,
+            from: Owner::Mover,
+            to: Owner::Mover,
+            pose: pose(
+                Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap())
+                    .unwrap()
+                    .zone,
+                n,
+                step,
+            ),
+            linear: Vec3::new(0, 0, 40_000),
+            angular: Vec3::new(1000, 0, 0),
+        })
+    }
+    fn made(header: &Header, n: u64) -> Change {
+        Change::Create {
+            node: id(n),
+            kind: header.kinds[2].clone(),
+            pose: pose(header.zone, n, 0),
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        }
+    }
+    fn node_of(c: &Change) -> Id {
+        match c {
+            Change::Create { node, .. } | Change::Remove { node } => *node,
+            Change::Motion(h) => h.node,
+            _ => unreachable!(),
+        }
+    }
+    /// The parts of `steps` (step `s` at `(s + 1)` half-seconds), recorded from four bodies: one effect per change, each
+    /// context made from the projections before and after. Steps in `whole` carry the time list too (unchanged by
+    /// them), which leaves them to the whole path. From step `roll` on, the parts are a new generation's, its baseline
+    /// the state then. The header, the first baseline, the generation's, and the parts.
+    fn recorded(
+        steps: &[Vec<Change>],
+        whole: &[usize],
+        roll: usize,
+    ) -> (Header, Vec<u8>, Vec<u8>, Vec<Vec<u8>>) {
+        let header = Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
+        let mut state = State::start(header.zone, header.kinds[0].clone());
+        let creates = (1..=4).map(|n| made(&header, n)).collect();
+        let initial = Part::of_effects(
+            header.hash().to_bytes(),
+            vec![effect(0, header.zone, 0, creates, None)],
+        )
+        .unwrap();
+        state.apply(&header, &initial).unwrap();
+        let base = baseline(&header, &state, state.next).unwrap();
+        let (mut now, mut generation, mut number) = (base.clone(), Vec::new(), 0);
+        let mut parts = Vec::new();
+        for (s, changes) in steps.iter().enumerate() {
+            if s == roll {
+                generation = baseline(&header, &state, state.next).unwrap();
+                now = generation.clone();
+                number = 0;
+            }
+            let before = project(&header, &state).unwrap();
+            let start = state.next;
+            let at = (s as i64 + 1) * 500_000;
+            let effects = changes
+                .iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    // A node is made by the zone's effect; any other change is its node's.
+                    let node = match c {
+                        Change::Create { .. } => header.zone,
+                        _ => node_of(c),
+                    };
+                    effect(start + i as u64, node, at, vec![c.clone()], None)
+                })
+                .collect();
+            let part = Part::of_effects(header.hash().to_bytes(), effects).unwrap();
+            state.apply(&header, &part).unwrap();
+            let after = project(&header, &state).unwrap();
+            let changed: Vec<_> = changes
+                .iter()
+                .enumerate()
+                .map(|(i, c)| (node_of(c), start + i as u64 + 1))
+                .collect();
+            let mut delta = context_delta(&before, &after).unwrap();
+            if whole.contains(&s) {
+                let Value::Map(d) = &mut delta else {
+                    unreachable!()
+                };
+                d.insert(7, map(&after).unwrap()[&7].clone());
+            }
+            let ctx = context_with(
+                &now,
+                &digest(&before).unwrap(),
+                &digest(&after).unwrap(),
+                delta,
+                state.next,
+                &[],
+                &changed,
+            )
+            .unwrap();
+            let sp = StreamPart {
+                number,
+                from: at - 500_000,
+                to: at,
+                first: start,
+                entries: changes.len() as u64,
+                part: part.stored().to_vec(),
+                hash: Some(digest(&after).unwrap()),
+                gaps: Vec::new(),
+                carried: Vec::new(),
+            };
+            let mut wire = read_map(&sp.to_bytes().unwrap(), "fixture").unwrap();
+            wire.insert(10, Value::Bytes(ctx));
+            parts.push(encoded(&Value::Map(wire)).unwrap());
+            number += 1;
+        }
+        (header, base, generation, parts)
+    }
+    /// A part's context, and the part with its context replaced.
+    fn context_of(part: &[u8]) -> BTreeMap<u64, Value> {
+        read_context(bytes(&read_map(part, "part").unwrap()[&10]).unwrap()).unwrap()
+    }
+    fn with_context(part: &[u8], c: BTreeMap<u64, Value>) -> Vec<u8> {
+        let mut wire = read_map(part, "part").unwrap();
+        wire.insert(10, Value::Bytes(encoded(&Value::Map(c)).unwrap()));
+        encoded(&Value::Map(wire)).unwrap()
+    }
+    type Seen = (Value, Vec<u8>, BTreeMap<Id, u64>, u64, u64, bool);
+    fn seen(p: &PublicPlayer) -> Seen {
+        (
+            p.state.clone(),
+            p.digest.clone(),
+            p.changed.clone(),
+            p.next,
+            p.record,
+            p.unverified,
+        )
+    }
+
+    /// #6011 (M24.2): the same recorded parts, in place, whole (a node made, a node gone), deferred then `verify`, and
+    /// a rollover's `cross`, played through the paths before #6011 (`legacy`) and the new ones: the same state, digest,
+    /// change versions and `Played` after each part.
+    #[test]
+    fn whole_parts_play_as_the_old_paths_played_them() {
+        let header = Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
+        let steps = vec![
+            vec![motion(1, 1), motion(2, 1)],
+            vec![motion(1, 2), made(&header, 9)],
+            vec![motion(2, 3)],
+            vec![Change::Remove { node: id(3) }, motion(1, 4)],
+            vec![motion(2, 5), made(&header, 10)],
+            vec![Change::Remove { node: id(9) }, motion(1, 6)],
+            vec![motion(4, 7)],
+        ];
+        let whole = [1, 3, 4, 5];
+        let (header, base, generation, parts) = recorded(&steps, &whole, 4);
+        let deferred = [2, 3];
+        let mut players = [true, false].map(|old| {
+            legacy::set(old);
+            (old, PublicPlayer::start(header.stored(), &base).unwrap())
+        });
+        for (i, part) in parts.iter().enumerate() {
+            let state = players[1].1.state().clone();
+            assert!(in_id_order(
+                arr(field(map(&state).unwrap(), 2).unwrap()).unwrap()
+            ));
+            let plan = in_place(
+                &header,
+                &state,
+                map(&context_of(part)[&5]).unwrap(),
+                &std::cell::RefCell::new(None),
+            )
+            .unwrap();
+            assert_eq!(
+                plan.is_none(),
+                whole.contains(&i),
+                "part {i}: whole or in place"
+            );
+            if i == 4 {
+                for (old, p) in players.iter_mut() {
+                    legacy::set(*old);
+                    p.verify().unwrap();
+                    let d = p.digest().to_vec();
+                    p.cross(&sha256(&generation), &d).unwrap();
+                }
+            }
+            let played = players.each_mut().map(|(old, p)| {
+                legacy::set(*old);
+                if deferred.contains(&i) {
+                    p.play_deferred(part).unwrap()
+                } else {
+                    p.play(part).unwrap()
+                }
+            });
+            assert_eq!(played[0], played[1], "part {i}: Played");
+            assert_eq!(seen(&players[0].1), seen(&players[1].1), "part {i}");
+            assert_eq!(players[1].1.unverified, deferred.contains(&i));
+        }
+        legacy::set(false);
+        assert_eq!(players[1].1.hash().unwrap(), players[1].1.digest());
+    }
+
+    /// #6011 (M24.3): each refusal of the whole path, through the old paths and the new: the same refusal, and the
+    /// player's state as it was before the part.
+    #[test]
+    fn whole_path_refusals_are_the_old_paths_and_leave_the_state() {
+        let header = Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
+        let steps = vec![
+            vec![motion(1, 1), motion(2, 1)],
+            vec![
+                motion(1, 2),
+                made(&header, 9),
+                Change::Remove { node: id(3) },
+            ],
+        ];
+        let (header, base, _, parts) = recorded(&steps, &[1], usize::MAX);
+        let c = context_of(&parts[1]);
+        fn delta_rows(c: &mut BTreeMap<u64, Value>) -> &mut Vec<Value> {
+            let Value::Map(d) = c.get_mut(&5).unwrap() else {
+                unreachable!()
+            };
+            let Value::Array(rows) = d.get_mut(&2).unwrap() else {
+                unreachable!()
+            };
+            rows
+        }
+        fn changes(c: &mut BTreeMap<u64, Value>) -> &mut Vec<Value> {
+            let Value::Array(rows) = c.get_mut(&8).unwrap() else {
+                unreachable!()
+            };
+            rows
+        }
+        let mut absent = c.clone();
+        delta_rows(&mut absent).push(Value::Array(vec![id(77).to_value()]));
+        let mut duplicate = c.clone();
+        let row = delta_rows(&mut duplicate)[0].clone();
+        delta_rows(&mut duplicate).push(row);
+        let mut missing = c.clone();
+        changes(&mut missing).retain(|r| arr(r).unwrap()[0] != id(9).to_value());
+        let mut unauthorized = c.clone();
+        changes(&mut unauthorized).push(Value::Array(vec![id(77).to_value(), Value::Uint(5)]));
+        for (c, detail) in [
+            (absent, "delta removes absent id"),
+            (duplicate, "duplicate delta id"),
+            (missing, "missing changed node version"),
+            (unauthorized, "unauthorized change version"),
+        ] {
+            let bad = with_context(&parts[1], c);
+            for old in [true, false] {
+                legacy::set(old);
+                let mut p = PublicPlayer::start(header.stored(), &base).unwrap();
+                p.play(&parts[0]).unwrap();
+                let before = seen(&p);
+                let refused = p.play(&bad).unwrap_err();
+                assert_eq!(
+                    (refused.name, refused.detail.as_str()),
+                    ("public-stream-record", detail),
+                    "legacy {old}"
+                );
+                assert_eq!(
+                    seen(&p),
+                    before,
+                    "{detail}, legacy {old}: the state as it was"
+                );
+                p.play(&parts[1]).unwrap();
+            }
+        }
+        legacy::set(false);
     }
 }
 
