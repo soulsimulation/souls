@@ -7,3 +7,8 @@ test('joined build entrypoint reaches artifact admission without a circular top-
   assert.doesNotMatch(result.stderr, /unsettled top-level await/);
   assert.match(result.stderr, /local joined-build setup or observation failed/);
 });
+
+test('preparation and recording conflict before artifact admission or launch', async () => {
+  const {main} = await import('./build-runtime.mjs');
+  await assert.rejects(main(['--prepare-only','--record']),/recording and preparation-only cannot be combined/);
+});
