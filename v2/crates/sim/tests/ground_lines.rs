@@ -338,12 +338,15 @@ fn door_out(
 /// (its wall's outer face grown by the clearance), read from a run.
 const DOOR_OUT: i64 = 3_491;
 
-/// `end_portals` in `sim/src/routes/mod.rs`: SHOWN, fixed. A doorway's end on the open ground lying on a square's line
-/// was met only in the square beyond the line; where that square has no ground there, the end had no portal (counted
-/// in `meets_elsewhere`) and the doorway led nowhere from the open ground: a hall walled all round, its doorway facing
-/// −x onto the line x = 64 m of `steep_past_64`, was sealed. Now, when the square beyond has no ground at it, the end is
-/// met in the square before. Checked: the end on a line and 1 mm either side, facing each way, on lines below zero, at
-/// zero and above it, on flat ground (met in the square beyond, as before), and on the steep line.
+/// `end_portals` in `sim/src/routes/mod.rs`: SHOWN, fixed, on flat ground and on the steep line. A doorway's end on the
+/// open ground lying on a square's line was met only in the square beyond the line; where that square has no ground
+/// at it, the end had no portal (counted in `meets_elsewhere`) and the doorway led nowhere from the open ground. On
+/// main 7 of these 38 halls were sealed: the 6 on flat ground whose doorway faces −x or −z with its end exactly on the
+/// line at −16 m, 0 or +16 m (the square beyond, the hall's own, met no piece at the end;
+/// [`a_hall_on_flat_ground_facing_back_onto_a_line_leads_out`]), and the hall facing −x onto x = 64 m of
+/// `steep_past_64`. Now, when the square beyond has no ground at it, the end is met in the square before. Checked: the
+/// end on a line and 1 mm either side, facing each way, on lines below zero, at zero and above it, on flat ground and
+/// on the steep line: every one leads out and every end is met.
 #[test]
 fn a_doorways_end_on_a_squares_line_leads_out() {
     let mut wrong = Vec::new();
@@ -417,6 +420,31 @@ fn a_doorways_end_on_a_squares_line_leads_out() {
         wrong.len(),
         wrong.join("\n")
     );
+}
+
+/// The flat-ground fault alone (#6014's review): a hall on the empty template whose doorway faces −x or −z with its end
+/// exactly on the line at −16 m, 0 or +16 m. On main all 6 were sealed: the end met nowhere (`meets_elsewhere` 1) and
+/// no walk from the hall reached the open ground. Now each leads out.
+#[test]
+fn a_hall_on_flat_ground_facing_back_onto_a_line_leads_out() {
+    for (yaw, along_x) in [(180_000, false), (270_000, true)] {
+        for line in [-16_000, 0, 16_000] {
+            let c = line + DOOR_OUT;
+            let (x, z) = if along_x { (c, 5_300) } else { (5_300, c) };
+            let (t, nodes) = town_of(empty_with(&hall(x, z, yaw)), b"lines-door-flat");
+            let far = (line - 5_000) * 1000;
+            let outside = if along_x {
+                Vec3::new(far, 0, 5_300_000)
+            } else {
+                Vec3::new(5_300_000, 0, far)
+            };
+            let (end, met, reach) = door_out(&t, &nodes, outside);
+            assert!(
+                end.is_some() && met && reach,
+                "yaw {yaw}, line {line} mm: end {end:?}, every end met {met}, leads out {reach}"
+            );
+        }
+    }
 }
 
 /// A deck 530 mm up, 4 m square (`stair_foot`'s), its middle at (`x`, 0, `z`) mm turned `yaw` millidegrees, with a
@@ -566,11 +594,13 @@ fn fence(x: i64, z: i64, yaw: i64) -> String {
 /// How far each end of the fence's gate on the open ground lies from the fence's middle line, mm, read from a run.
 const GATE_OUT: i64 = 441;
 
-/// Gates (`end_portals`, a link of the open ground itself): RULED OUT on flat ground, as far as this run reaches: the
-/// fence's gate with one end on a line and 1 mm either side, facing each way, on lines below zero, at zero and above
-/// it, has both ends, is not blocked and every end is met on a piece. Its other side's failure, an end on a line where
-/// the square beyond has no ground, cannot be built for a gate: the square beyond holds the gate's own passage there,
-/// the open ground between its posts, so with no ground in it the gate has no way through at all.
+/// Gates (`end_portals`, a link of the open ground itself): SHOWN, fixed by the same change as doorways. On main 12 of
+/// these 72 gates had an end met nowhere (`meets_elsewhere` 1): facing each way, the gate whose middle is 441 mm past
+/// the line at −16 m, 0 or +16 m, its near end exactly on the line. Now the fence's gate with one
+/// end on a line and 1 mm either side, facing each way, on lines below zero, at zero and above it, has both ends, is
+/// not blocked and every end is met on a piece. The steep case, an end on a line where the square beyond has no ground
+/// at all, cannot be built for a gate: the square beyond holds the gate's own passage there, the open ground between
+/// its posts, so with no ground in it the gate has no way through at all.
 #[test]
 fn a_gates_end_on_a_squares_line_is_met() {
     let mut wrong = Vec::new();

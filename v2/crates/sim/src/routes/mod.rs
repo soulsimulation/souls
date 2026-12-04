@@ -1203,7 +1203,12 @@ impl Map {
                 let m2 = [(pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2];
                 // A part on the square's near line belongs to the square before it too, which reaches the line: met
                 // there when this square has no ground at it, or is not cut (#5603, as `squares_at`).
-                let (on_x, on_z) = (pa[0] == x && pb[0] == x, pa[1] == z && pb[1] == z);
+                // A part that only touches the line (one point) lies in the square before already: no second portal.
+                let line = pa != pb;
+                let (on_x, on_z) = (
+                    line && pa[0] == x && pb[0] == x,
+                    line && pa[1] == z && pb[1] == z,
+                );
                 if own.is_none() && !on_x && !on_z {
                     continue;
                 }
