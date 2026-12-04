@@ -1,0 +1,146 @@
+//! #5735: kill ordinary `worldd serve` after native landing map preparation, before its commit.
+//! The debug-only rendezvous is absent from release builds; reopen has no rendezvous configured.
+#![allow(clippy::disallowed_methods, dead_code)]
+
+include!("walk_map/support.rs");
+include!("walk_map/positions.rs");
+include!("pending_lift_callback/daemon_fixture.rs");
+
+use replica::effects::Part;
+use replica::pose::Support;
+
+fn distance(a: Vec3, b: Vec3) -> i64 {
+    (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
+}
+
+fn wait_for<T>(what: &str, mut read: impl FnMut() -> Option<T>) -> T {
+    let until = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(value) = read() {
+            return value;
+        }
+        assert!(Instant::now() < until, "{what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn records(w: &Seeded) -> Vec<Vec<u8>> {
+    sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
+        .unwrap()
+        .records
+}
+
+fn all_bodies(w: &Seeded) -> worldd::bodies::Placed {
+    let mut bodies = BTreeMap::new();
+    for part in logged(w) {
+        if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            for (id, pose, stance) in rows.iter().filter_map(worldd::bodies::read_row) {
+                assert!(!rows.iter().any(worldd::bodies::on_link), "flat supported fixture");
+                bodies.insert(id, (pose, stance));
+            }
+        }
+    }
+    bodies
+}
+
+fn final_answers(w: &Seeded, intent: Id) -> Vec<Vec<u8>> {
+    logged(w)
+        .iter()
+        .flat_map(|part| match part.rest.get(&answers::ANSWERED) {
+            Some(Value::Array(rows)) => rows.clone(),
+            _ => Vec::new(),
+        })
+        .filter_map(|row| {
+            let Value::Map(row) = row else { return None };
+            if row.get(&3) != Some(&intent.to_value()) {
+                return None;
+            }
+            match row.get(&4) {
+                Some(Value::Bytes(frame)) if !answers::is_progress(frame) => Some(frame.clone()),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn pending_landing_kill_reopens_the_actual_durable_world() {
+    let mut c = Case::new("pending");
+    let load = c.nodes["crate"];
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(3 * M, 0, 0));
+    let barrier = c.w.dir.parent().unwrap().join("barrier");
+    let actor_body = body_of(&c.w, c.w.souls[1]);
+    let before_input = records(&c.w).len();
+    c.hands[1].send("carry:set-down", crew, BTreeMap::new());
+    let requested = wait_for("the exact set-down is durable", || {
+        records(&c.w).into_iter().skip(before_input).find_map(|record| {
+            sim::recorder::read(&record).ok()?.1.into_iter().find_map(|input| match input {
+                sim::recorder::Input::Intent { id, soul, verb, .. }
+                    if soul == actor_body && verb.as_str() == "carry:set-down" => Some(id),
+                _ => None,
+            })
+        })
+    });
+    let request = Value::Array(vec![crew.to_value(), requested.to_value(), c.w.souls[1].to_value()]);
+    let request_bytes = encode(&request).unwrap();
+    std::fs::write(barrier.join("request.tmp"), &request_bytes).unwrap();
+    std::fs::rename(barrier.join("request.tmp"), barrier.join("request")).unwrap();
+    let ack = wait_for("successful exact GenericLanding preparation is held", || {
+        std::fs::read(barrier.join("prepared")).ok()
+    });
+    assert_eq!(decode(&ack).unwrap().value, request, "acknowledges activity, intent and actor");
+    assert!(c.process.as_mut().unwrap().child.try_wait().unwrap().is_none());
+    assert!(final_answers(&c.w, requested).is_empty(), "no final answer before interruption");
+    let held = served_copy(&c.w).0;
+    let node = held.tree().node(held.tree().handle(load).unwrap()).unwrap();
+    assert_eq!((node.parent(), node.slot()), (Some(crew), Some(1)), "prepared transfer is uncommitted");
+    let held_place = node.place();
+    let grips = held.tree().node(held.tree().handle(crew).unwrap()).unwrap().fields()
+        .get(&sim::activity::carry::grips::F_GRIPS).cloned();
+    assert!(grips.is_some(), "real canonical holders remain");
+    let bodies = all_bodies(&c.w);
+    assert_eq!(bodies.len(), c.w.souls.len(), "every admitted body is durable");
+    let ids: Vec<_> = bodies.keys().copied().collect();
+    for (&id, (pose, _)) in &bodies {
+        assert!(matches!(pose.support, Support::Surface { surface, .. } if surface == c.w.ground));
+        assert_eq!(live(&c.socket, &ids)[&id].0, pose.position, "live body matches its durable row");
+    }
+    // The callback never releases: dropping Served sends SIGKILL, with no graceful flush.
+    c.hands.clear();
+    c.process.take();
+    let cut = records(&c.w).len();
+    let stopped = served_copy(&c.w).0;
+    assert_eq!(stopped.tree().node(stopped.tree().handle(load).unwrap()).unwrap().place(), held_place);
+    assert_eq!(all_bodies(&c.w), bodies);
+    assert!(final_answers(&c.w, requested).is_empty());
+    assert!(!barrier.join("release").exists());
+    // No env bridge on restart: this is serve's normal durable-town/body reconstruction and recovery.
+    let process = serve_with(&c.w, &c.socket, None);
+    process.line("listening ", 120);
+    c.process = Some(process);
+    let ended = wait_for("the interrupted held load safely completes or names its pause", || {
+        let (replica, _) = served_copy(&c.w);
+        let n = replica.tree().node(replica.tree().handle(load)?)?;
+        (n.parent() == Some(c.w.ground)).then_some(replica)
+    });
+    assert_eq!(all_bodies(&c.w), bodies, "normal restart moves no logged body");
+    for (&id, (pose, _)) in &bodies {
+        assert_eq!(live(&c.socket, &ids)[&id].0, pose.position, "actual restored body position");
+    }
+    let t = ended.tree();
+    let n = t.node(t.handle(load).unwrap()).unwrap();
+    assert_eq!(n.slot(), None);
+    assert!(matches!(n.place().unwrap().support, Support::Surface { surface, .. } if surface == c.w.ground));
+    let mut history = stopped;
+    let mut transitions = 0;
+    for record in records(&c.w).into_iter().skip(cut) {
+        if sim::recorder::is_input(&record) { continue; }
+        let before = history.tree().node(history.tree().handle(load).unwrap()).unwrap().parent();
+        history.apply(&Part::read(&record).unwrap()).unwrap();
+        let after = history.tree().node(history.tree().handle(load).unwrap()).unwrap().parent();
+        if before != after { transitions += 1; }
+    }
+    assert_eq!(transitions, 1, "one recovery transfer, no duplicated part");
+    assert!(final_answers(&c.w, requested).len() <= 1, "never duplicate the interrupted answer");
+}
