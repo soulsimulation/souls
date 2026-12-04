@@ -700,7 +700,12 @@ impl Table {
     /// A clear target's own place, its first, when it is free, not kept for another body's room and may be reached
     /// (#5592): its cost (µm) by the asker's walk, or `Some(None)` when that walk finds no way; `None` when it is not
     /// asked so. One walk measured at most.
-    fn itself(&self, g: &mut dyn Ground, ask: &Ask, blocked: &BTreeSet<usize>) -> Option<Option<i64>> {
+    fn itself(
+        &self,
+        g: &mut dyn Ground,
+        ask: &Ask,
+        blocked: &BTreeSet<usize>,
+    ) -> Option<Option<i64>> {
         let own = self.places.first()?;
         (self.clear
             && (own.ring, own.k) == (0, 0)
@@ -1343,9 +1348,10 @@ impl Spots {
             // A new order to the target it holds a place beside (#5592): the target's own place is checked once, as a
             // new ask's is, and the hold moves there if it passes; else it keeps its place. The engine's own resends
             // keep their order, so they keep their place.
-            let moving = self.held.get(&a.who).is_some_and(|h| {
-                h.order != a.order && h.overflow.is_none() && h.place != (0, 0)
-            });
+            let moving = self
+                .held
+                .get(&a.who)
+                .is_some_and(|h| h.order != a.order && h.overflow.is_none() && h.place != (0, 0));
             if (self.held.contains_key(&a.who) && !moving) || self.refused.contains_key(&a.who) {
                 continue;
             }

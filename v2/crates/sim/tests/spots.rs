@@ -1377,7 +1377,10 @@ fn freed_point(engine_resend_first: bool) -> Vec<Entry> {
     c.tick(&mut t).unwrap();
     assert_eq!(c.granted[&id(1)], to, "body 1 holds the point");
     let beside = c.granted[&id(2)];
-    assert!((600_000..=701_000).contains(&flat(beside, to)), "{beside:?}");
+    assert!(
+        (600_000..=701_000).contains(&flat(beside, to)),
+        "{beside:?}"
+    );
     until_arrived(&mut c, &mut t, &[1, 2]);
     // A new order while the point is held: body 2 keeps its place, and body 1 keeps the point.
     send_again(&mut c, 2, to, 9_001, ground);
@@ -1409,7 +1412,9 @@ fn freed_point(engine_resend_first: bool) -> Vec<Entry> {
         .spots
         .record
         .iter()
-        .filter(|e| matches!(e, Entry::Grant { who, .. } | Entry::Release { who, .. } if *who == id(2)))
+        .filter(
+            |e| matches!(e, Entry::Grant { who, .. } | Entry::Release { who, .. } if *who == id(2)),
+        )
         .collect();
     assert!(
         matches!(
@@ -1451,12 +1456,19 @@ fn a_new_order_never_loses_a_place() {
     for _ in 0..5 {
         c.tick(&mut t).unwrap();
     }
-    assert_eq!((c.granted[&id(1)], c.granted[&id(2)]), (a, b), "each keeps its place");
+    assert_eq!(
+        (c.granted[&id(1)], c.granted[&id(2)]),
+        (a, b),
+        "each keeps its place"
+    );
     assert!(
-        !t.spots
-            .record
-            .iter()
-            .any(|e| matches!(e, Entry::Release { why: "spot-moved", .. })),
+        !t.spots.record.iter().any(|e| matches!(
+            e,
+            Entry::Release {
+                why: "spot-moved",
+                ..
+            }
+        )),
         "nothing moved"
     );
 }
