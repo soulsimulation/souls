@@ -1120,8 +1120,7 @@ fn n5886_every_body_is_a_soul_search_lists_asleep_or_awake_and_a_retire_takes_bo
             .iter()
             .flat_map(|p| p.effects.iter())
             .filter_map(skills::wind_down::read)
-            .filter(|(b, _)| *b == body)
-            .next_back()
+            .rfind(|(b, _)| *b == body)
             .map(|(_, s)| s.word())
     };
     // at most 300 looks, 200 ms apart (no clock reads, even in tests)
