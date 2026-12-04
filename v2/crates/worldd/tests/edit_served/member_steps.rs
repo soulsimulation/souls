@@ -82,6 +82,24 @@ impl Case {
         )
     }
 
+    /// One loose target in an otherwise authored, genuinely joined static assembly.
+    pub fn exact_plan_one_with_preparation(
+        tag: &str,
+        bytes: &str,
+        preparation: &str,
+        target: &str,
+        souls: u64,
+    ) -> Self {
+        Self::build_plan(
+            tag,
+            "member-single-v1",
+            Some(target),
+            souls,
+            Some(bytes),
+            Some(preparation),
+        )
+    }
+
     fn build_plan(
         tag: &str,
         plan: &str,

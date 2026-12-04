@@ -343,6 +343,57 @@ fn a1_v1_thirteen_places_with_high_first_plan_after_four_joins() {
     c.replay();
 }
 
+/// Final-sheet reduction: twelve authored real parts/joints, including the first sheet.
+/// The full high-first 12/13 RED remains at f8074bb0e45cc886e592204d32783bbdcbbafbf3.
+#[test]
+fn a1_v1_last_sheet_with_original_preparation_after_four_joins() {
+    use super::*;
+    const PLAN: &str = include_str!("member_bay_single_high_first_v1.json");
+    const PREPARATION: &str = include_str!("member_bay_preparation_high_left_v1.json");
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PLAN.as_bytes())),
+        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f"
+    );
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PREPARATION.as_bytes())),
+        "8795fa4c277867dcd28ab4459cc43887f21fbbf5a360347f5e066ee8837aeba6"
+    );
+    let mut c = super::member_steps::Case::exact_plan_one_with_preparation(
+        "ms-v1-last-sheet",
+        PLAN,
+        PREPARATION,
+        "sheet_1_2",
+        4,
+    );
+    assert_eq!(c.places.len(), 13);
+    assert_eq!(c.parts.len(), 13);
+    let (copy, _) = served_copy(&c.w);
+    for p in &c.places {
+        assert_eq!(
+            worldd::assembly::in_slot(copy.tree(), c.site, p.number),
+            (p.name != "sheet_1_2").then_some(c.parts[&p.name]),
+            "exact authored static fixture: {}",
+            p.name
+        );
+    }
+    c.join();
+    let joins = c.joins.clone();
+    assert_eq!(joins.len(), 4);
+    high_first_audit_from(&c, 90, true, Some("sheet_1_2"));
+    let (copy, _) = served_copy(&c.w);
+    let target = c.places.iter().find(|p| p.name == "sheet_1_2").unwrap();
+    assert_eq!(
+        worldd::assembly::in_slot(copy.tree(), c.site, target.number),
+        Some(c.parts["sheet_1_2"]),
+        "final seat uses the exact loose stock"
+    );
+    assert_eq!(c.joins, joins);
+    assert!(c.hands.iter().all(|h| h.sequence == 1));
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    c.replay();
+}
+
 /// Observe two native frame seats and the first high-left seat or named refusal.
 /// Reuses the fifth-place audit with no low-beam prefix or placement commands.
 fn high_first_prefix(c: &super::member_steps::Case, seconds: u64) {
@@ -351,6 +402,16 @@ fn high_first_prefix(c: &super::member_steps::Case, seconds: u64) {
 
 // Same recipe and native audit, with the full case continuing after the third seat.
 fn high_first_audit(c: &super::member_steps::Case, seconds: u64, all: bool) {
+    high_first_audit_from(c, seconds, all, None);
+}
+
+// The optional target identifies an authored static fixture, never a restored checkpoint.
+fn high_first_audit_from(
+    c: &super::member_steps::Case,
+    seconds: u64,
+    all: bool,
+    only: Option<&str>,
+) {
     use super::*;
     use sim::activity::carry::grips::{self, Holds};
     use std::collections::BTreeSet;
@@ -372,7 +433,7 @@ fn high_first_audit(c: &super::member_steps::Case, seconds: u64, all: bool) {
     let mut holds = BTreeMap::<Id, Holds>::new();
     let mut consumed = 0;
     let mut selected = None;
-    let mut high_seen = false;
+    let mut high_seen = only.is_some();
     let mut selected_stocks = BTreeSet::new();
     let mut current_selected = None;
     let mut seated = BTreeMap::new();
@@ -522,14 +583,29 @@ fn high_first_audit(c: &super::member_steps::Case, seconds: u64, all: bool) {
                             p.name
                         );
                     } else {
-                        assert!(
-                            selected_stocks.contains(&stock),
-                            "seat lacks native stock selection"
-                        );
+                        if only.is_some_and(|target| target != p.name) {
+                            assert_eq!(stock, c.parts[&p.name], "authored static stock");
+                            assert!(
+                                c.joins.values().all(|join| !part
+                                    .effects
+                                    .iter()
+                                    .any(|e| e.envelope.cause
+                                        == replica::effects::Cause::Intent(*join))),
+                                "static fixture must precede participant work"
+                            );
+                        } else {
+                            assert!(
+                                selected_stocks.contains(&stock),
+                                "seat lacks native stock selection"
+                            );
+                            if only.is_some() {
+                                assert_eq!(stock, c.parts[&p.name], "exact loose target stock");
+                            }
+                            assert!(part.effects.iter().any(|e| matches!(e.envelope.cause,
+                                replica::effects::Cause::Intent(id) if c.joins.values().any(|join| *join == id)
+                            )), "seating has no original join authority: {}", p.name);
+                        }
                         assert!(!seated.values().any(|id| *id == stock), "stock used twice");
-                        assert!(part.effects.iter().any(|e| matches!(e.envelope.cause,
-                            replica::effects::Cause::Intent(id) if c.joins.values().any(|join| *join == id)
-                        )), "seating has no original join authority: {}", p.name);
                         eprintln!(
                             "high-first seated {} using actual stock {}",
                             p.name,
@@ -540,7 +616,15 @@ fn high_first_audit(c: &super::member_steps::Case, seconds: u64, all: bool) {
                         deadline = Instant::now() + Duration::from_secs(seconds);
                         current_selected = None;
                     }
-                    for other_slot in structure.plan_joins(&plan_kind, p.number) {
+                    let authored_joins = structure.plan_joins(&plan_kind, p.number);
+                    if only == Some(p.name.as_str()) {
+                        assert_eq!(
+                            authored_joins.len(),
+                            3,
+                            "all three final-sheet joist joints"
+                        );
+                    }
+                    for other_slot in authored_joins {
                         if let Some(other) = worldd::assembly::in_slot(tree, c.site, other_slot) {
                             assert!(
                                 tree.links_at(stock)
@@ -663,7 +747,10 @@ fn high_first_audit(c: &super::member_steps::Case, seconds: u64, all: bool) {
                             );
                             continue;
                         }
-                        if all && frames.len() < 2 && code.as_slice() == b"member.crew-missing" {
+                        if all
+                            && (frames.len() < 2 || only.is_some())
+                            && code.as_slice() == b"member.crew-missing"
+                        {
                             let activity =
                                 replica::effects::read_id(event.fields.get(&1).unwrap()).unwrap();
                             // Sequential joins may briefly publish insufficient-crew waits.
