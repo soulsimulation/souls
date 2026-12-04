@@ -1367,10 +1367,9 @@ pub struct PublicWriter<S> {
     player: PublicPlayer,
     /// The current generation's baseline as the writer reads it once written (#6012): its SHA-256, the generation's
     /// id, and its format ([`baseline_identity`]). Its bytes are in its file and the recovery seed, not held here.
-    #[cfg_attr(test, allow(dead_code))]
     baseline_id: ([u8; 32], Option<u64>),
-    /// In tests only, the baseline's bytes, which they compare with the files and may set to stand for an older
-    /// writer's ([`PublicWriter::baseline_id`]).
+    /// In tests only, a copy of the baseline's bytes ([`PublicWriter::set_baseline`] writes it), which they compare
+    /// with the files.
     #[cfg(test)]
     baseline: Vec<u8>,
     seed: Vec<u8>,
@@ -3092,14 +3091,8 @@ impl<S: ObjectStore> PublicWriter<S> {
             .join(replica::encode::to_hex(&self.baseline_id().0))
     }
     /// The current generation's baseline's SHA-256 and format ([`baseline_identity`]).
-    #[cfg(not(test))]
     fn baseline_id(&self) -> ([u8; 32], Option<u64>) {
         self.baseline_id
-    }
-    /// In tests, those of the baseline's bytes, which a test may set to stand for an older writer's.
-    #[cfg(test)]
-    fn baseline_id(&self) -> ([u8; 32], Option<u64>) {
-        baseline_identity(&self.baseline)
     }
     /// Makes `bytes` the current generation's baseline: the writer keeps what it reads of them, not them (#6012).
     fn set_baseline(&mut self, bytes: &[u8]) {

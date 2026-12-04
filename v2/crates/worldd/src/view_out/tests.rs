@@ -3847,7 +3847,7 @@ fn t3_a_baseline_format_change_has_no_hand_off() {
     // As a writer before this change wrote it: the generation's baseline names format 1.
     let mut old = object_map(&out.baseline).unwrap();
     old.insert(1, Value::Uint(PLAIN_FORMAT));
-    out.baseline = wire(Value::Map(old)).unwrap();
+    out.set_baseline(&wire(Value::Map(old)).unwrap());
     out.player = PublicPlayer::start(h.stored(), &out.baseline).unwrap();
     let first = out.baseline.clone();
     out.generation_parts = 1;
