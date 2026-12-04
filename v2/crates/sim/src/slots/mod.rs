@@ -1095,6 +1095,16 @@ impl Slots {
             .map(|(_, k)| k)
     }
 
+    /// Where `body` stands to be handed standing into the seat of `thing` in `slot` when it has several places (#5883):
+    /// the stand point of the free place it would take ([`Slots::take`]: the one nearest it), the seat's stand point
+    /// moved by that place's offset, as a walk to it aims. None for a seat of one place, or with no place free.
+    pub fn place_stand(&self, c: &Controller, body: Id, thing: Id, slot: u64) -> Option<Vec3> {
+        let at = self.places.get(&(thing, slot)).filter(|p| p.most() > 1)?;
+        let k = self.nearest_free_spot((thing, slot), at, c, body)?;
+        let (stand, d) = (at.stand().ok()?, at.facing.rotate(at.spot(k)).ok()?);
+        Some(Vec3::new(stand.x + d.x, stand.y, stand.z + d.z))
+    }
+
     /// The free slot of `thing` whose stand point is nearest where `body` stands (x and z), ties by slot number: the
     /// one a request naming only the thing takes (C19, #3457). None when every slot is held or it has none.
     pub fn free(&self, c: &Controller, body: Id, thing: Id) -> Option<u64> {

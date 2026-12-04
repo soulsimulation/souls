@@ -4105,6 +4105,79 @@ fn i5873_the_effect_lands_at_the_place_before_the_moves() {
     assert_eq!(out, 1, "the effect is written before the moves");
 }
 
+/// #5883: a standing seat of several places (a dance floor's) is reached at the place a body takes, not the seat's
+/// middle. One body stands at the first place and is handed in there; a second stands at the second place, 800 mm
+/// away (beyond a hand-off's reach of the first), and is handed in at its own place, not refused `out-of-reach`.
+#[test]
+fn i5883_a_standing_seat_of_several_places_is_reached_at_each_bodys_own_place() {
+    let (mut b, floor, [s1, s2, s3], [_, _, cy, dee]) = three_spots();
+    let slots = b.slots.as_mut().expect("slots");
+    let mut places: Vec<_> = [s1, s2, s3]
+        .iter()
+        .map(|&s| slots.place_in(floor, s).expect("a place").clone())
+        .collect();
+    places[2].more = vec![Vec3::new(800_000, 0, 0)];
+    let many = places[2].clone();
+    slots.replace(floor, places).expect("unoccupied");
+    // Dee stands at the second place's own stand point
+    let (stand, d) = (
+        many.stand().expect("a stand point"),
+        many.facing.rotate(many.spot(1)).expect("an offset"),
+    );
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    assert!(b.c.remove(dee), "Dee leaves to stand again");
+    let placed = b.surfaces[&fixture(1)]
+        .place(
+            dee,
+            frame,
+            Vec3::new(stand.x + d.x, stand.y, stand.z + d.z),
+            Quat::IDENTITY,
+        )
+        .expect("placed");
+    b.c.add(family(), placed).expect("added");
+    let stand_in = |slot| {
+        vec![skills::form_runner::Step::Sit {
+            slot,
+            lie: false,
+            stand: true,
+            on: None,
+        }]
+    };
+    for (n, body) in [cy, dee].into_iter().enumerate() {
+        b.steps(
+            body,
+            floor,
+            stand_in(s3),
+            intent(body, n as u64),
+            Limits::default(),
+        )
+        .expect("started");
+        b.run(5_000_000);
+    }
+    let ended: Vec<_> = b
+        .forms
+        .ended
+        .iter()
+        .map(|e| e.how.as_str().to_owned())
+        .collect();
+    println!("#5883: {ended:?}");
+    let slots = b.slots.as_ref().expect("slots");
+    assert_eq!(
+        slots.spot_of(cy),
+        Some((floor, s3, 0)),
+        "Cy at the first place"
+    );
+    assert_eq!(
+        slots.spot_of(dee),
+        Some((floor, s3, 1)),
+        "Dee at its own place, not out of reach"
+    );
+    assert!(ended.iter().all(|h| h == "done"), "{ended:?}");
+}
+
 /// A leave as the dance floor's binds (#5873 review): a rise out of the actor's own slot and an unlink of its own link.
 fn leave_own(
     b: &mut Bench,

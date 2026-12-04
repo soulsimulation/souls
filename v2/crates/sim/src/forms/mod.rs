@@ -2231,7 +2231,17 @@ impl Forms {
                 if place.is_none() {
                     return self.wake(w, run, Woke::Moved(name("place-unknown")), now);
                 }
-                let geo = seat_reach(w.reach, w.controller, places.slots, body, place);
+                let mut geo = seat_reach(w.reach, w.controller, places.slots, body, place);
+                // #5883: a standing seat of several places is reached at the place the body takes, not the seat's
+                // middle, so each dancer is handed in at its own place.
+                if stand
+                    && let (Some(to), Some(p)) = (
+                        places.slots.place_stand(w.controller, body, node, slot),
+                        geo.place.as_mut(),
+                    )
+                {
+                    p.1 = to;
+                }
                 let request = Request {
                     body,
                     thing: node,
