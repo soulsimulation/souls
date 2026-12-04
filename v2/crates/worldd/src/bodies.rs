@@ -1869,32 +1869,37 @@ impl Bodies {
                             .is_some_and(|m| m.pose.frame.node == node))
             })
             .map(|(b, g)| (*b, *g));
-        // A body at rest counts on any node within `LEVEL` of the level, as the spot tables count one (#5830: a Soul
-        // on a deck beside the point): its position read in the point's frame by the poses between. The level is
-        // the walker's own height where it stands on the point's node, else the point's.
-        let tree = &self.town.tree;
-        let level = self
-            .pose(body)
-            .filter(|(f, _)| *f == node)
-            .map_or(p.y, |(_, at)| at.y);
-        let still = self
-            .runner
+        // The bodies at rest the spot tables count (#5617, `sim::walk::town`'s `others`; #5830): no skill moves it,
+        // not held off the ground, in no crew, asking for no place (none granted), neither carried nor crossing, and
+        // standing on ground a walk may leave from. Each counts on any node within `LEVEL` of the point's stand height,
+        // as the tables compare one with a place's (`sim::spots`): both read in the ground's frame on the walk map. A
+        // point that is no ground to stand on is taken by holders alone.
+        let map = &self.town.map;
+        let world = |s: sim::routes::Spot| {
+            let w = map.world(s.piece, s.at);
+            Vec3::new(w[0] * 1000, w[1] * 1000, w[2] * 1000)
+        };
+        let at = map.spot(node, p).map(world);
+        let (runner, held) = (&self.runner, &replica::host::F_HELD);
+        let still = runner
             .controller
             .bodies()
             .filter(|m| {
-                m.id != body && !moving.contains(&m.id) && !self.runner.controller.carried(m.id)
+                m.id != body
+                    && !moving.contains(&m.id)
+                    && !runner.fields.get(&m.id).is_some_and(|f| f.contains_key(held))
+                    && !runner.in_crew(m.id)
+                    && !(runner.asks.contains_key(&m.id) && runner.granted.contains_key(&m.id))
+                    && !runner.controller.carried(m.id)
+                    && runner.controller.carrying(m.id).is_none()
             })
             .filter_map(|m| {
-                let q = if m.pose.frame.node == node {
-                    m.pose.position
-                } else {
-                    let (from, to) = (tree.handle(m.pose.frame.node)?, tree.handle(node)?);
-                    sim::ground::scene::xform_to(tree, from, to)
-                        .ok()?
-                        .point(m.pose.position)
-                        .ok()?
-                };
-                ((q.y - level).abs() < skills::route::LEVEL).then_some((m.id, q))
+                let at = at?;
+                // Where its walk would leave from: the walk map's `AT_EDGE` (20 mm, `sim::walk::town`).
+                let w = world(map.spot_near(m.pose.frame.node, m.pose.position, 20)?);
+                // Its place on the plan, as far from the point as it stands from the point's stand.
+                ((w.y - at.y).abs() < skills::route::LEVEL)
+                    .then(|| (m.id, Vec3::new(p.x + w.x - at.x, p.y, p.z + w.z - at.z)))
             });
         holders
             .chain(still)
@@ -3947,5 +3952,66 @@ mod taken_tests {
                 "at rest on a deck {y} mm up"
             );
         }
+    }
+
+    /// #5830 N2: a walk to the point beside a deck, held off it by a Soul at rest on the deck, stepped to its end: done
+    /// as near as the crowd allows (`short`, the word `done.as-near-as-the-crowd-allows`), not moved off a passage
+    /// nor stopped short, and the deck Soul is the body that held it off (field 11). On a deck 0.24 m up and a stage
+    /// 0.6 m up, both within `LEVEL`.
+    #[test]
+    fn a_walk_held_off_by_a_soul_on_a_deck_is_done_as_near_as_the_crowd_allows() {
+        let (walker, other, walk) = (id(1), id(2), id(100));
+        let p = Vec3::new(0, 0, 30 * M);
+        let mut failed = Vec::new();
+        for y in [240, 600] {
+            let (town, ground, deck) = with_deck(y);
+            let place = |node: Id, b: Id, at: Vec3| {
+                town.surfaces[&node]
+                    .place(b, Frame { node, slot: None }, at, Quat::IDENTITY)
+                    .expect("placed")
+            };
+            let w = place(ground, walker, Vec3::new(0, 0, 34 * M));
+            let o = place(deck, other, Vec3::new(500_000, y * 1000, 30 * M));
+            let mut b = Bodies::new(town, 50_000).expect("the bodies");
+            b.add_body(humanoid(), w).expect("added");
+            b.add_body(humanoid(), o).expect("added");
+            let asked = Asked {
+                body: walker,
+                actor: Actor::Soul(walker),
+                ask: Ask::Walk {
+                    node: ground,
+                    point: Some(p),
+                    gait: None,
+                },
+                fallbacks: Vec::new(),
+            };
+            let started = b.start(vec![(walk, asked)]);
+            assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+            let (mut now, mut done) = (b.runner.now, None);
+            for _ in 0..1200 {
+                now += 50_000;
+                if let Some((_, r)) = b.step(now).into_iter().find(|(i, _)| *i == walk) {
+                    done = Some(r);
+                    break;
+                }
+            }
+            let why = format!(
+                "deck {y} mm up: {done:?}, short {}, stopped {:?}, moved {:?}, held off by {:?}, at {:?}",
+                b.short.contains(&walk),
+                b.stopped_short.get(&walk),
+                b.goal_moved.get(&walk),
+                b.held_off_by.get(&walk),
+                b.pose(walker),
+            );
+            println!("#5830 N2 {why}");
+            if done != Some(Ok(()))
+                || !b.short.contains(&walk)
+                || b.goal_moved.contains_key(&walk)
+                || b.held_off_by.get(&walk) != Some(&other)
+            {
+                failed.push(why);
+            }
+        }
+        assert!(failed.is_empty(), "{failed:#?}");
     }
 }
