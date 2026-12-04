@@ -105,6 +105,55 @@
           "event": "wiped"
         }
       ]
+    },
+    "show": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "words": {
+          "type": "text"
+        }
+      },
+      "needs": [],
+      "steps": [
+        {
+          "step": "move",
+          "move": "point",
+          "at": "face",
+          "from": "here"
+        }
+      ],
+      "effects": [
+        {
+          "change": "set",
+          "field": "words",
+          "to": {
+            "arg": "words"
+          },
+          "event": "shown"
+        }
+      ]
+    },
+    "clear": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [],
+      "steps": [
+        {
+          "step": "move",
+          "move": "point",
+          "at": "face",
+          "from": "here"
+        }
+      ],
+      "effects": [
+        {
+          "change": "set",
+          "field": "words",
+          "to": null,
+          "event": "cleared"
+        }
+      ]
     }
   },
   "motion": {
@@ -236,6 +285,22 @@
         "furniture",
         "work",
         "school"
+      ],
+      "faces": [
+        {
+          "shows": "words",
+          "at": [
+            0,
+            1500,
+            30
+          ],
+          "width": 2300,
+          "height": 1100,
+          "lit": false,
+          "bg": "#f6f7f6",
+          "ink": "#1d2a3a",
+          "off": "#f6f7f6"
+        }
       ]
     }
   },
@@ -244,7 +309,8 @@
     "work": "work",
     "whiteboard": "whiteboard",
     "classroom_board": "classroom board",
-    "howto_rewrite": "Wipe the board clean, then write the new words."
+    "howto_rewrite": "Wipe the board clean, then write the new words.",
+    "howto_present": "From where you stand, show words on the board for everyone, then clear it."
   },
   "card": {
     "text": "card",
@@ -263,6 +329,17 @@
         },
         {
           "form": "write"
+        }
+      ]
+    },
+    "present": {
+      "text": "howto_present",
+      "steps": [
+        {
+          "form": "show"
+        },
+        {
+          "form": "clear"
         }
       ]
     }

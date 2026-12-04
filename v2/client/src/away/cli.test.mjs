@@ -57,3 +57,14 @@ test('cancellation routes to owner-only daemon operation and confirmation passes
     { op: 'away', do: 'confirm', turnId: 't', generation: 'g', wakeIds: ['w_a'], receipt: 7, outcome: 'arrived' });
   assert.equal(requestOf(['away', 'confirm', 'w_a', '--receipt', 'bad'], env).refused, 'away-confirm-evidence');
 });
+test('#5923: quit says when the away job still serves other Souls in this folder', async (t) => {
+  const home = mkdtempSync(join(root, 'quit-')); t.after(() => rmSync(home, { recursive: true, force: true }));
+  const server = createServer((socket) => socket.on('data', () => socket.end(JSON.stringify({ ok: true, soul: 's_cli' }) + '\n')));
+  await new Promise((ok) => atSocket(runtimeOf(home, 's_cli').socket, (path) => server.listen(path, ok))); t.after(() => new Promise((ok) => server.close(ok)));
+  writeFileSync(join(home, 'credentials.json'), JSON.stringify({ souls: { s_cli: { w: { token: 'test-token' } }, s_two: { w: { token: 'test-token' } } } }));
+  const quit = async () => { const r = await invoke(home, ['quit', '--soul', 's_cli']); assert.equal(r.code, 0, r.out + r.err); return JSON.parse(r.out.trim().split('\n').at(-1)); };
+  assert.equal((await quit()).away, undefined, 'away off: nothing to say');
+  mkdirSync(join(home, 'away'), { recursive: true }); writeFileSync(join(home, 'away', 'state.json'), JSON.stringify({ enabled: true, generation: 'g', failedStarts: 0 }));
+  const away = (await quit()).away;
+  assert.deepEqual(away.servesOthers, ['s_two']); assert.match(away.say, /still serves s_two\. away off removes its job/);
+});

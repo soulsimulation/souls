@@ -4299,6 +4299,13 @@ fn serve(args: &[String]) -> R<()> {
     // body, ownership and activity membership indexes before the answers thread can hand it any live part.
     let mut hub = worldd::views::subscription::Hub::with_words(text);
     hub.closed(&closed_kinds);
+    hub.roles(
+        built
+            .activities
+            .iter()
+            .flat_map(|k| &k.roles)
+            .filter_map(|r| r.link.as_ref()),
+    );
     hub.seed(resumed.as_ref().map_or(initial.tree(), |(at, _)| at.tree()));
     let feed = worldd::views::served::start_with(hub).map_err(refusal)?;
     for bytes in found.after(base_record) {

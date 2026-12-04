@@ -74,9 +74,16 @@ fn int(v: &Cbor) -> Option<i128> {
     }
 }
 
-/// A stored field as R2 reads it, by the entry's type for it; `None` for what R2 does not read (words).
+/// A stored field as R2 reads it, by the entry's type for it. Words are never read: a text field reads as its words'
+/// reference once written (`{21: id}`, K16) and null once cleared (`{}`), as the candidate checker reads it (#3911), so
+/// a need on `not: null` tells set from empty on the world as on the client (#5964).
 fn field(def: &Value, v: &Cbor, now: Micros) -> Option<Value> {
     match (def.get("type").and_then(Value::str), v) {
+        (Some("text"), Cbor::Map(m)) => Some(
+            m.get(&replica::audience::REFERENCE)
+                .and_then(|r| replica::effects::read_id(r).ok())
+                .map_or(Value::Null, |id| Value::s(&replica::world_model::show(id))),
+        ),
         (Some("bool"), v) => int(v).map(|n| Value::Bool(n != 0)),
         (Some("enum"), Cbor::Text(n)) => {
             let s = n.as_str();
