@@ -135,7 +135,7 @@ fn a1_v1_right_low_beam_with_eastern_preparation_after_four_joins() {
     c.replay();
 }
 
-/// Observe native commits from the first replayed setup through lawful holder release.
+/// Observe native commits through the fourth seat and release of its working beam crew.
 /// This sends no command and stops on the first identity, support or contact discrepancy.
 fn eastern_prefix(c: &super::member_steps::Case, expected: &[(&str, super::Id); 4], seconds: u64) {
     use super::*;
@@ -158,6 +158,7 @@ fn eastern_prefix(c: &super::member_steps::Case, expected: &[(&str, super::Id); 
     let mut consumed = 0;
     let mut bodies = BTreeMap::new();
     let mut holds = BTreeMap::<Id, Holds>::new();
+    let mut right_crew = None;
     let beam_stock: BTreeSet<_> = c
         .places
         .iter()
@@ -246,6 +247,9 @@ fn eastern_prefix(c: &super::member_steps::Case, expected: &[(&str, super::Id); 
                         };
                         assert_eq!(h.load, stock, "first wrong selected beam stock");
                     }
+                    if h.load == expected[3].1 && loose && h.phase != grips::RELEASED {
+                        right_crew = Some(crew);
+                    }
                     holds.insert(crew, h);
                 }
             }
@@ -265,6 +269,7 @@ fn eastern_prefix(c: &super::member_steps::Case, expected: &[(&str, super::Id); 
                 }
             }
             let braced = structure.braced(tree, c.site).unwrap_or_default();
+            let mut supported_frames = BTreeSet::new();
             for frame in frames {
                 let Some(node) = tree.handle(frame).and_then(|h| tree.node(h)) else {
                     continue;
@@ -325,6 +330,9 @@ fn eastern_prefix(c: &super::member_steps::Case, expected: &[(&str, super::Id); 
                         real_holders += 1;
                     }
                 }
+                if real_holders > 0 {
+                    supported_frames.insert(frame);
+                }
                 if !braced.contains(&node.slot().unwrap()) {
                     assert!(
                         real_holders > 0,
@@ -354,44 +362,41 @@ fn eastern_prefix(c: &super::member_steps::Case, expected: &[(&str, super::Id); 
                 );
                 fourth_commit = true;
             }
-            if fourth_commit && braced.contains(&1) && braced.contains(&2) {
-                let released = frames.iter().all(|frame| {
-                    tree.children(tree.handle(*frame).unwrap())
-                        .unwrap()
-                        .iter()
-                        .all(|child| {
-                            tree.links_at(tree.node(*child).unwrap().id())
-                                .iter()
-                                .all(|link| tree.ty(link).as_str() != replica::activity::MEMBER)
-                        })
-                });
-                if released {
-                    for p in &c.places {
-                        let node = tree
-                            .node(
-                                tree.handle(c.parts[&p.name])
-                                    .expect("all original stock retained"),
-                            )
-                            .unwrap();
-                        assert_eq!(replica::world_model::plain(node.kind().as_str()), p.kind);
-                    }
-                    // The first beam keeps both real joints after the fourth commit and holder release.
-                    for frame in frames {
-                        assert!(
-                            tree.links_at(expected[2].1)
-                                .iter()
-                                .any(|link| tree.ty(link).as_str() == "mars:joint"
-                                    && link.other == frame)
-                        );
-                    }
-                    return;
+            let beam_released = right_crew
+                .and_then(|crew| holds.get(&crew))
+                .is_some_and(|h| h.phase == grips::RELEASED);
+            if fourth_commit && beam_released {
+                // Low beams supply one brace height; the two-height frames still need their holders.
+                assert_eq!(
+                    supported_frames.len(),
+                    2,
+                    "both real frame holders remain in support"
+                );
+                for p in &c.places {
+                    let node = tree
+                        .node(
+                            tree.handle(c.parts[&p.name])
+                                .expect("all original stock retained"),
+                        )
+                        .unwrap();
+                    assert_eq!(replica::world_model::plain(node.kind().as_str()), p.kind);
                 }
+                // The first beam keeps both real joints at this supported four-place checkpoint.
+                for frame in frames {
+                    assert!(
+                        tree.links_at(expected[2].1)
+                            .iter()
+                            .any(|link| tree.ty(link).as_str() == "mars:joint"
+                                && link.other == frame)
+                    );
+                }
+                return;
             }
         }
         consumed = records.len();
         assert!(
             Instant::now() < deadline,
-            "native fourth commit and lawful holder release not observed"
+            "supported fourth commit and working beam crew release not observed"
         );
         std::thread::sleep(Duration::from_millis(50));
     }
