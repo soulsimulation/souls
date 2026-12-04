@@ -3789,15 +3789,6 @@ fn i5983_a_carried_load_is_no_top_at_start_or_after_a_checkpoint_restart() {
         std::fs::write(&path, facts.to_json()).expect("facts");
         let im = import_eden::load(&std::fs::read_to_string(&path).unwrap()).expect("loads");
         let (root, ground) = (im.nodes["world"], im.nodes["ground"]);
-        // Diagnostic (#5983 review): the open ground's boxes and tops near the load, as the import's tree reads them.
-        let near = |r: &[[i64; 2]]| r.iter().any(|q| (q[0] + 37_000_000).abs() < 3_000_000 && (q[1] - 30_000_000).abs() < 3_000_000);
-        let sc = sim::ground::scene::Scene::of(&im.tree, ground).expect("the ground's scene");
-        println!(
-            "DIAG import (entries never given): terrain {}, solids near {:?}, tops near {:?}",
-            sc.terrain.is_some(),
-            sc.solids.iter().filter(|b| near(&b.ring)).collect::<Vec<_>>(),
-            sc.tops.iter().filter(|s| near(&s.ring)).collect::<Vec<_>>()
-        );
         let entries = d.join("entries");
         std::fs::create_dir_all(&entries).unwrap();
         let doors =
@@ -3847,7 +3838,6 @@ fn i5983_a_carried_load_is_no_top_at_start_or_after_a_checkpoint_restart() {
                 if let Some((p, false)) = at
                     && (p.x + 37_000_000).abs() < 300_000
                 {
-                    println!("DIAG at rest: {p:?}");
                     break p.y / 1000;
                 }
                 assert!(Instant::now() < end, "not at rest on the load: {at:?}");
