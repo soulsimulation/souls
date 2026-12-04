@@ -34,6 +34,7 @@ export class RecordedCarry{
  private drawingBarriers=new Map<string,Timed<number>[]>();
  private drawingSerial=0;
  private drawingTo:number|null=null;
+ private drawingGaps:{from:number;to:number}[]=[];
  private breakDrawing(id:string,time:number){if(!Number.isFinite(time))return;const h=this.drawingBarriers.get(id)??[];put(h,time,++this.drawingSerial);this.drawingBarriers.set(id,h);}
  private changedMembers(crew:string,members:CrewMember[],time:number){for(const m of at(this.members.get(crew),time)??[])if(!members.some(n=>n.body===m.body&&same(n,m)))this.breakDrawing(m.body,time);}
  /** A page source handoff discards cosmetic choices; recorded native history remains separate. */
@@ -60,10 +61,10 @@ export class RecordedCarry{
  reindex(){this.loadIds.clear();for(const r of this.records.values())for(const x of r)if(x.value)this.index(x.value);}
  receive(m:{t:'part';p:PartRec}|{t:'snapshot';s:SnapshotRec}|{t:string}){
   if(m.t!=='part'&&m.t!=='snapshot')return;
-  if(m.t==='snapshot'){this.drawingOrders=new WeakMap();this.drawingBarriers.clear();this.drawingTo=null;this.error=null;this.floor=-Infinity;this.orders=new WeakMap();this.sampledFrom=new WeakMap();this.poseStarts=new WeakMap();this.kept.clear();this.nodes.clear();this.records.clear();this.loadIds.clear();this.samples.clear();this.members.clear();this.grips.clear();}
+  if(m.t==='snapshot'){this.drawingOrders=new WeakMap();this.drawingBarriers.clear();this.drawingGaps=[];this.drawingTo=null;this.error=null;this.floor=-Infinity;this.orders=new WeakMap();this.sampledFrom=new WeakMap();this.poseStarts=new WeakMap();this.kept.clear();this.nodes.clear();this.records.clear();this.loadIds.clear();this.samples.clear();this.members.clear();this.grips.clear();}
   const p='p'in m?m.p as PartRec:null,s='s'in m?m.s as SnapshotRec:p!;
   const time=p?.from??-Infinity;
-  if(p){if(this.drawingTo!==null&&p.from>this.drawingTo)this.breakDrawing('*',p.from);this.drawingTo=Math.max(this.drawingTo??p.to,p.to);}
+  if(p){if(this.drawingTo!==null&&p.from>this.drawingTo){this.drawingGaps.push({from:this.drawingTo,to:p.from});this.breakDrawing('*',p.from);}this.drawingTo=Math.max(this.drawingTo??p.to,p.to);}
   else for(const n of s.nodes)if(n.at!==null&&Number.isFinite(n.at))this.drawingTo=Math.max(this.drawingTo??n.at,n.at);
 
   // #5584: a removed frame is gone from the part's start, but its last record and samples are kept for each thing that
@@ -218,7 +219,10 @@ export class RecordedCarry{
   }
   const ids=new Set(['*',body,g.load,g.crew,...(this.evidence(body,time)?.frames.map(f=>f.id)??[]),...(this.evidence(g.load,time)?.frames.map(f=>f.id)??[])]);
   let barrier=0,broken=false;for(const id of ids){const h=this.drawingBarriers.get(id),b=h&&h.findLast(r=>r.at<=time);if(b){barrier=Math.max(barrier,b.value);if(b.at>=firstAt)broken=true;}}
-  const historical=!broken&&historicalFirst===first?this.anatomical(g,body):null;
+  // An explicit release fade may retain its historical drawing choice across the membership loss that caused it.
+  // This grants neither active ownership nor access to a cosmetic choice after release.
+  const releaseFade=g.phase==='souls:released'&&g.sinceUs<=time&&time<g.sinceUs+300000;
+  const historical=(releaseFade||!broken&&historicalFirst===first)?this.anatomical(g,body):null;
   if(!allowCurrent||g.phase==='souls:released')return historical?{order:historical,source:'historical-boundary',chosenAt:firstAt}:null;
   if(this.error)return null;
   const active=this.sampledGrips(history,time),members=at(this.members.get(g.crew),time);
@@ -228,6 +232,7 @@ export class RecordedCarry{
   const pose=this.pose(g.load,time),person=this.pose(body,time);
   if(!valid||!pose||!person||[...pose.p,...pose.q,...person.p,...person.q].some(x=>!Number.isFinite(x))){this.breakDrawing(body,time);return null;}
   if(historical)return{order:historical,source:'historical-boundary',chosenAt:firstAt};
+  if(this.drawingGaps.some(gap=>gap.from<time&&time<gap.to))return null;
   let byBody=this.drawingOrders.get(first);if(!byBody)this.drawingOrders.set(first,byBody=new Map());
   let choices=byBody.get(body);if(!choices)byBody.set(body,choices=new Map());
   const prior=choices.get(barrier);if(prior)return time<prior.chosenAt?null:prior;
@@ -243,6 +248,7 @@ export class RecordedCarry{
   for(const[id,h]of this.records){trim(h);if(h.length===1&&h[0].value===null&&h[0].at<floor){this.records.delete(id);this.loadIds.delete(id);this.samples.delete(id);this.members.delete(id);this.grips.delete(id);}}
   for(const[id,k]of this.kept)if(k.until<floor)this.kept.delete(id);
   for(const h of this.samples.values()){let k=0;while(k+1<h.length&&h[k+1][3]<=floor)k++;if(k)h.splice(0,k);}
+  this.drawingGaps=this.drawingGaps.filter(gap=>gap.to>=floor);
   for(const h of this.drawingBarriers.values())trim(h);
   for(const h of this.members.values())trim(h);for(const h of this.grips.values())if(h.at(-1)?.value.phase==='souls:released'&&h.at(-1)!.at<floor)h.splice(0,h.length-1);this.floor=floor;
  }
