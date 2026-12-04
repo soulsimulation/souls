@@ -1788,6 +1788,7 @@ impl Engine {
                 .map_or(&[], Vec::as_slice),
             (x.pos, x.rot),
             span,
+            member_across(self.step_entry(kind.as_str()))?,
             &pair,
         )?;
         let mut walks = Vec::new();
@@ -1854,11 +1855,39 @@ fn select_candidate<T>(
     Ok(None)
 }
 
+fn member_across(entry: Option<&Json>) -> R<i64> {
+    let Some(field) = entry
+        .and_then(|e| e.get("state"))
+        .and_then(|s| s.get("member_across_mm"))
+    else {
+        return Ok(0);
+    };
+    let invalid = || {
+        refusal(
+            "member.stance-invalid",
+            "member_across_mm must be an int in mm with a representable default",
+        )
+    };
+    if field.get("type").and_then(Json::str) != Some("int")
+        || field.get("unit").and_then(Json::str) != Some("mm")
+    {
+        return Err(invalid());
+    }
+    let Some(Json::Int(n)) = field.get("default") else {
+        return Err(invalid());
+    };
+    i64::try_from(*n)
+        .ok()
+        .and_then(|n| n.checked_mul(1000))
+        .ok_or_else(invalid)
+}
+
 fn take_places(
     load: &Load,
     grips: &[grips::Grip],
     (origin, turn): (Vec3, replica::pose::Quat),
     span: Option<i64>,
+    across: i64,
     bodies: &[Id],
 ) -> R<Vec<Vec3>> {
     if bodies.len() < 2 || bodies.len() > load.most() {
@@ -1918,7 +1947,7 @@ fn take_places(
         .and_then(|p| origin.plus(p))
         .map_err(|e| refusal("member.pose", format!("{e:?}")))?;
     let [back, front] = span.map_or_else(|| load.places(), |s| [-s, s]);
-    Ok([[front, 0], [back, 0]]
+    Ok([[front, across], [back, -across]]
         .into_iter()
         .chain(load.side_places().into_iter().take(bodies.len() - 2))
         .map(|place| {
@@ -2043,6 +2072,7 @@ mod selection_tests {
             &grips,
             (Vec3::ZERO, replica::pose::Quat::IDENTITY),
             Some(span),
+            member_across(Some(&entry)).unwrap(),
             &bodies,
         )
         .unwrap();
@@ -2066,6 +2096,105 @@ mod selection_tests {
             Vec3::new(p[0], 0, p[1])
         });
         pickup_station_clearance(&points, &load, &grips);
+    }
+
+    #[test]
+    fn pickup_station_field_is_optional_signed_and_checked() {
+        let entry = |field: &str| {
+            replica::rules::json::parse(&format!(r#"{{"state":{{"member_across_mm":{field}}}}}"#))
+                .unwrap()
+        };
+        assert_eq!(member_across(None).unwrap(), 0);
+        assert_eq!(member_across(Some(&Json::Null)).unwrap(), 0);
+        let wrong = replica::rules::json::parse(
+            r#"{"state":{"member_across_m":{"type":"int","unit":"mm","default":450}}}"#,
+        )
+        .unwrap();
+        assert_eq!(member_across(Some(&wrong)).unwrap(), 0);
+        for n in [-450, 0, 450] {
+            let field = format!(r#"{{"type":"int","unit":"mm","default":{n}}}"#);
+            assert_eq!(member_across(Some(&entry(&field))).unwrap(), n * 1000);
+        }
+        for field in [
+            "null",
+            "{}",
+            r#"{"type":"int","unit":"mm","default":"450"}"#,
+            r#"{"type":"text","unit":"mm","default":450}"#,
+            r#"{"type":"int","unit":"m","default":450}"#,
+            r#"{"type":"int","unit":"mm","default":9223372036854775808}"#,
+            r#"{"type":"int","unit":"mm","default":9223372036854775807}"#,
+            r#"{"type":"int","unit":"mm","default":-9223372036854775808}"#,
+        ] {
+            let error = member_across(Some(&entry(field))).unwrap_err();
+            assert_eq!(error.name, "member.stance-invalid");
+            assert!(error.detail.contains("member_across_mm"));
+        }
+    }
+
+    #[test]
+    fn pickup_station_coordinate_overflow_is_a_named_refusal() {
+        let entry = replica::rules::json::parse(include_str!(
+            "../../../../content/kinds/construction/deck_beam.json"
+        ))
+        .unwrap();
+        let load = Load::of(&entry).unwrap();
+        let grips = grips::grips_of(&entry).unwrap();
+        let field = replica::rules::json::parse(r#"{"state":{"member_across_mm":{"type":"int","unit":"mm","default":9223372036854775}}}"#).unwrap();
+        let across = member_across(Some(&field)).unwrap();
+        let bodies = [1, 2].map(|n| Id::new(replica::ids::Scope([0x59; 16]), n).unwrap());
+        let refused = take_places(
+            &load,
+            &grips,
+            (
+                Vec3::new(-1_000_000_000, 0, 0),
+                replica::pose::Quat::IDENTITY,
+            ),
+            Some(850_000),
+            across,
+            &bodies,
+        )
+        .unwrap_err();
+        assert_eq!(refused.name, "member.stance-invalid");
+        assert!(refused.detail.contains("member_across_mm"));
+    }
+
+    #[test]
+    fn pickup_stations_rotate_signed_across_and_keep_extra_carriers() {
+        use replica::pose::Quat;
+        let entry = replica::rules::json::parse(include_str!(
+            "../../../../content/kinds/carpentry/shade_cloth.json"
+        ))
+        .unwrap();
+        let load = Load::of(&entry).unwrap();
+        let grips = grips::grips_of(&entry).unwrap();
+        let bodies = [1, 2, 3, 4].map(|n| Id::new(replica::ids::Scope([0x59; 16]), n).unwrap());
+        for yaw in [0, 90000, 180000, 270000] {
+            let turn = Quat::from_yaw_mdeg(yaw).unwrap();
+            let origin = Vec3::new(3_000_000, 0, -2_000_000);
+            let zero =
+                take_places(&load, &grips, (origin, turn), Some(850_000), 0, &bodies).unwrap();
+            for across in [-450_000, 450_000] {
+                let points = take_places(
+                    &load,
+                    &grips,
+                    (origin, turn),
+                    Some(850_000),
+                    across,
+                    &bodies,
+                )
+                .unwrap();
+                assert_eq!(points[0].x + points[1].x, zero[0].x + zero[1].x);
+                assert_eq!(points[0].z + points[1].z, zero[0].z + zero[1].z);
+                assert_eq!(&points[2..], &zero[2..]);
+                let axis = load.lies_along(turn).unwrap().unwrap();
+                let middle = turn.rotate(load.middle).unwrap().plus(origin).unwrap();
+                for (point, station) in points.iter().zip([[850_000, across], [-850_000, -across]])
+                {
+                    let p = Load::stand_at([middle.x, middle.z], axis, station);
+                    assert_eq!(*point, Vec3::new(p[0], 0, p[1]));
+                }
+            }
+        }
     }
 
     #[test]
@@ -2128,6 +2257,7 @@ mod selection_tests {
             &grips,
             (Vec3::ZERO, replica::pose::Quat::IDENTITY),
             None,
+            0,
             &bodies,
         )
         .unwrap();
@@ -2163,6 +2293,7 @@ mod selection_tests {
             &grips,
             (Vec3::new(4_700_000, 0, 0), Quat::IDENTITY),
             None,
+            0,
             &bodies,
         )
         .unwrap();
@@ -2235,8 +2366,15 @@ mod selection_tests {
         let previous_turn = Quat::new(743_926_663, 0, -774_270_382, 0).unwrap();
         let previous_inside = Quat::new(757_678_209, 0, 760_818_793, 0).unwrap();
         let part_turn = previous_turn.then(previous_inside).unwrap();
-        let previous =
-            take_places(&load, &grips, (origin, part_turn), Some(800_000), &bodies).unwrap();
+        let previous = take_places(
+            &load,
+            &grips,
+            (origin, part_turn),
+            Some(800_000),
+            0,
+            &bodies,
+        )
+        .unwrap();
         let actual = [
             Vec3::new(69_203_413, 0, -23_206_325),
             Vec3::new(69_267_117, 0, -24_799_669),
@@ -2320,7 +2458,7 @@ mod selection_tests {
         };
         let admit = |span| {
             let points =
-                take_places(&load, &grips, (origin, part_turn), Some(span), &bodies).unwrap();
+                take_places(&load, &grips, (origin, part_turn), Some(span), 0, &bodies).unwrap();
             let feet: Vec<_> = points
                 .iter()
                 .zip(&errors)
@@ -2502,8 +2640,15 @@ mod selection_tests {
             (Vec3::new(0, STAND_LIFT, 0), Quat::IDENTITY),
         )
         .expect("existing standing contact admission supports four carriers");
-        let offered = take_places(&load, &grips, (Vec3::ZERO, Quat::IDENTITY), None, &bodies)
-            .expect("member runner must approach every supported standing holder");
+        let offered = take_places(
+            &load,
+            &grips,
+            (Vec3::ZERO, Quat::IDENTITY),
+            None,
+            450_000,
+            &bodies,
+        )
+        .expect("member runner must approach every supported standing holder");
         assert_eq!(offered, feet);
     }
 
@@ -2521,6 +2666,7 @@ mod selection_tests {
             &grips,
             (Vec3::ZERO, replica::pose::Quat::IDENTITY),
             None,
+            0,
             &bodies,
         )
         .expect("a standing bent can be taken without a raise");
