@@ -27,9 +27,14 @@ pub const VERSION: u32 = 1;
 /// Two steps of 220 mm (`sim::ground::STEP`): the highest top a body steps onto from the ground.
 pub const STEP_UP_MM: i64 = 440;
 
-/// The most triangles read from one model, and the most bytes one meshopt stream decodes to.
+/// The most triangles read from one model, and the most bytes of buffer views one read holds, copied or decoded.
 pub const MAX_TRIANGLES: usize = 4_000_000;
 pub const MAX_DECODED_BYTES: usize = 256 << 20;
+/// The most (triangle, metre cell) pairs filed for the headroom test: four a triangle at [`MAX_TRIANGLES`].
+pub const MAX_BUCKET_ENTRIES: usize = 4 * MAX_TRIANGLES;
+/// The farthest a measured coordinate lies from the model's origin, in metres (1000 km), so cell indices stay far
+/// inside `i64`.
+pub const MAX_REACH_M: f64 = 1.0e6;
 
 /// `extractFloorPatches`' options: cell size and headroom in metres, least patch area in m², and the bound on cells
 /// examined over every band.
@@ -135,6 +140,12 @@ pub fn model_triangles(glb: &[u8], fit: Option<[f64; 3]>) -> Result<Vec<Tri>, Re
             }
         }
     }
+    if min.iter().chain(&max).any(|v| !v.is_finite()) && !tris.is_empty() {
+        return inv("a position or node transform is not a finite number");
+    }
+    if fit.is_some_and(|b| b.iter().any(|v| !(v.is_finite() && *v > 0.0))) {
+        return inv("the fit box is not three finite sizes over zero");
+    }
     if tris.is_empty() {
         return Ok(tris);
     }
@@ -150,6 +161,9 @@ pub fn model_triangles(glb: &[u8], fit: Option<[f64; 3]>) -> Result<Vec<Tri>, Re
         for p in t.iter_mut() {
             for j in 0..3 {
                 p[j] = (p[j] - origin[j]) * scale;
+                if !p[j].is_finite() {
+                    return inv("a fitted position is not a finite number");
+                }
             }
         }
     }
@@ -160,6 +174,8 @@ struct Gltf<'a> {
     json: Json,
     bin: Option<&'a [u8]>,
     views: Vec<Option<Vec<u8>>>,
+    /// Bytes held in `views`, copied or decoded, against [`MAX_DECODED_BYTES`].
+    held: usize,
 }
 
 fn le32(b: &[u8], p: usize) -> usize {
@@ -287,7 +303,12 @@ impl<'a> Gltf<'a> {
                 .and_then(Json::arr)
                 .map_or(0, <[Json]>::len)
         ];
-        Ok(Gltf { json, bin, views })
+        Ok(Gltf {
+            json,
+            bin,
+            views,
+            held: 0,
+        })
     }
 
     fn list(&self, key: &str) -> &[Json] {
@@ -321,10 +342,14 @@ impl<'a> Gltf<'a> {
         let Some(v) = self.list("bufferViews").get(i) else {
             return inv(format!("bufferViews.{i} is missing"));
         };
-        let bytes = if let Some(m) = v.get("extensions").and_then(|e| {
-            e.get("EXT_meshopt_compression")
-                .or(e.get("KHR_meshopt_compression"))
-        }) {
+        let ext = v.get("extensions");
+        if ext.is_some_and(|e| e.get("KHR_meshopt_compression").is_some()) {
+            return bad(
+                "tops.unsupported",
+                format!("GLB: bufferViews.{i}: KHR_meshopt_compression"),
+            );
+        }
+        let bytes = if let Some(m) = ext.and_then(|e| e.get("EXT_meshopt_compression")) {
             let (Some(buffer), Some(len), Some(count), Some(stride)) = (
                 uint(m.get("buffer")),
                 uint(m.get("byteLength")),
@@ -342,9 +367,9 @@ impl<'a> Gltf<'a> {
                     format!("GLB: bufferViews.{i}: meshopt filter {filter}"),
                 );
             }
-            let out = count.saturating_mul(stride);
+            let out = count.saturating_mul(stride).saturating_add(self.held);
             if out > MAX_DECODED_BYTES {
-                return too_large(out, MAX_DECODED_BYTES, "bytes in one meshopt view");
+                return too_large(out, MAX_DECODED_BYTES, "bytes of views read");
             }
             let src = self.slice(buffer, uint(m.get("byteOffset")).unwrap_or(0), len)?;
             let decoded = match m.get("mode").and_then(Json::str) {
@@ -363,9 +388,17 @@ impl<'a> Gltf<'a> {
             else {
                 return inv(format!("bufferViews.{i} lacks buffer or byteLength"));
             };
+            if len.saturating_add(self.held) > MAX_DECODED_BYTES {
+                return too_large(
+                    len.saturating_add(self.held),
+                    MAX_DECODED_BYTES,
+                    "bytes of views read",
+                );
+            }
             self.slice(buffer, uint(v.get("byteOffset")).unwrap_or(0), len)?
                 .to_vec()
         };
+        self.held += bytes.len();
         self.views[i] = Some(bytes);
         Ok(self.views[i].as_deref().unwrap_or(&[]))
     }
@@ -399,11 +432,22 @@ impl<'a> Gltf<'a> {
             5125 | 5126 => 4,
             _ => return inv(format!("accessors.{i}: componentType {ty}")),
         };
-        let stride = self
+        let element = size * components;
+        let stride = match self
             .list("bufferViews")
             .get(view)
-            .and_then(|v| uint(v.get("byteStride")))
-            .unwrap_or(size * components);
+            .map(|v| v.get("byteStride"))
+        {
+            Some(Some(s)) => match uint(Some(s)) {
+                Some(s) if s.is_multiple_of(4) && (4..=252).contains(&s) && s >= element => s,
+                _ => {
+                    return inv(format!(
+                        "bufferViews.{view}: byteStride is not a multiple of 4 from 4 to 252 holding accessors.{i}'s element"
+                    ));
+                }
+            },
+            _ => element,
+        };
         let acc = Accessor {
             view,
             offset: uint(a.get("byteOffset")).unwrap_or(0),
@@ -430,7 +474,8 @@ impl<'a> Gltf<'a> {
         } else {
             (a.count - 1)
                 .checked_mul(stride)
-                .and_then(|n| n.checked_add(a.offset + a.components * size))
+                .and_then(|n| n.checked_add(a.offset))
+                .and_then(|n| n.checked_add(a.components * size))
                 .unwrap_or(usize::MAX)
         };
         if need > data.len() {
@@ -547,8 +592,25 @@ impl<'a> Gltf<'a> {
                 let Some(pos) = uint(p.get("attributes").and_then(|a| a.get("POSITION"))) else {
                     continue;
                 };
+                let ty = |i: usize, key: &str| {
+                    self.list("accessors")
+                        .get(i)
+                        .and_then(|a| a.get(key))
+                        .cloned()
+                };
+                if ty(pos, "type") != Some(Json::s("VEC3")) {
+                    return inv(format!("accessors.{pos}: POSITION is not VEC3"));
+                }
+                let index = uint(p.get("indices"));
+                if let Some(i) = index {
+                    let ok = matches!(ty(i, "componentType"), Some(Json::Int(5121 | 5123 | 5125)))
+                        && ty(i, "type") == Some(Json::s("SCALAR"));
+                    if !ok {
+                        return inv(format!("accessors.{i}: indices are not unsigned SCALAR"));
+                    }
+                }
                 let positions = self.read_accessor(pos)?;
-                let indices = match uint(p.get("indices")) {
+                let indices = match index {
                     Some(i) => Some(self.read_accessor(i)?),
                     None => None,
                 };
@@ -561,7 +623,8 @@ impl<'a> Gltf<'a> {
                     let mut t = [[0.0; 3]; 3];
                     for (j, point) in t.iter_mut().enumerate() {
                         let v = indices.as_ref().map_or(k + j, |ix| ix[k + j] as usize);
-                        let Some(xyz) = positions.get(v * 3..v * 3 + 3) else {
+                        let at = v.checked_mul(3).and_then(|s| Some(s..s.checked_add(3)?));
+                        let Some(xyz) = at.and_then(|r| positions.get(r)) else {
                             return inv(format!("meshes.{n}: an index past its positions"));
                         };
                         *point = transform(&world[n], [xyz[0], xyz[1], xyz[2]]);
@@ -900,15 +963,16 @@ fn cuts(a: &[f64; 3], b: &[f64; 3], x: f64, z: f64, cell: f64) -> bool {
 
 /// The 1 m buckets a triangle's footprint touches (`Math.floor` of its extent).
 fn metre_buckets(t: &Tri) -> impl Iterator<Item = Key> {
-    let (x0, x1) = (
-        t[0][0].min(t[1][0]).min(t[2][0]).floor() as i64,
-        t[0][0].max(t[1][0]).max(t[2][0]).floor() as i64,
-    );
-    let (z0, z1) = (
-        t[0][2].min(t[1][2]).min(t[2][2]).floor() as i64,
-        t[0][2].max(t[1][2]).max(t[2][2]).floor() as i64,
-    );
+    let ([x0, x1], [z0, z1]) = (span(t, 0), span(t, 2));
     (x0..=x1).flat_map(move |x| (z0..=z1).map(move |z| (x, z)))
+}
+
+/// The whole metres a triangle spans on axis `j`, by `Math.floor` (saturating; NaN reads as 0).
+fn span(t: &Tri, j: usize) -> [i64; 2] {
+    [
+        t[0][j].min(t[1][j]).min(t[2][j]).floor() as i64,
+        t[0][j].max(t[1][j]).max(t[2][j]).floor() as i64,
+    ]
 }
 
 /// One connected flat patch: its height in metres (to the mm), area in m², and the disjoint rectangles of its cells
@@ -943,6 +1007,31 @@ pub fn floor_patches(tris: &[Tri], opts: &Opts) -> Result<Vec<Patch>, Refused> {
         headroom,
         max_cells,
     } = *opts;
+    // Each triangle is filed under every metre it spans; bounded before any is filed, so a vast or non-finite
+    // triangle is refused rather than walked.
+    let mut entries = 0i128;
+    for t in tris {
+        if t.iter()
+            .flatten()
+            .any(|v| !v.is_finite() || v.abs() > MAX_REACH_M)
+        {
+            return bad(
+                "tops.invalid",
+                format!("a coordinate is not a finite number within {MAX_REACH_M} m"),
+            );
+        }
+        let ([x0, x1], [z0, z1]) = (span(t, 0), span(t, 2));
+        let cells = (i128::from(x1) - i128::from(x0) + 1) * (i128::from(z1) - i128::from(z0) + 1);
+        entries = entries.saturating_add(cells);
+        if entries > MAX_BUCKET_ENTRIES as i128 {
+            return Err(Refused {
+                code: "tops.too-many-cells",
+                measured: None,
+                limit: Some(MAX_BUCKET_ENTRIES as u64),
+                detail: format!("triangles span more than {MAX_BUCKET_ENTRIES} metre cells"),
+            });
+        }
+    }
     let mut overhead: BTreeMap<Key, Vec<usize>> = BTreeMap::new();
     for (i, t) in tris.iter().enumerate() {
         for k in metre_buckets(t) {
@@ -960,7 +1049,7 @@ pub fn floor_patches(tris: &[Tri], opts: &Opts) -> Result<Vec<Patch>, Refused> {
             u[2] * v[0] - u[0] * v[2],
             u[0] * v[1] - u[1] * v[0],
         ];
-        let len = n[0].hypot(n[1]).hypot(n[2]);
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
         let (ymax, ymin) = (a[1].max(b[1]).max(c[1]), a[1].min(b[1]).min(c[1]));
         // Horizontal support only: sloped ramps keep their authored link or override.
         if len < 1e-8 || n[1] / len < 0.9999 || ymax - ymin > 0.01 {
