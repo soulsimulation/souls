@@ -164,7 +164,7 @@ import { ADDS, findHome, namedHome, runtimeOf, soulsWithTokens } from '../home/h
 import { chooseCommandSoul, chooseSoul, HOME_COMMANDS, homeCommand, listSouls } from '../home/commands.mjs';
 import { consolidateIn, digestOf, rememberIn, searchIn, soulDirOf } from '../memory/memory.mjs';
 import { addEntry, listed, readSchedule, removeEntry, shown } from '../schedule/schedule.mjs';
-import { runShoot } from '../shoot/shoot.mjs';
+import { CAMERAS, runShoot } from '../shoot/shoot.mjs';
 import { runView } from '../view/view.mjs';
 import { accountPair, hasAccount, soulProfile } from '../account/account.mjs';
 import { feedDue, mention } from '../home/news.mjs';
@@ -825,7 +825,7 @@ export async function runViews(args, shootOne) {
 }
 
 /** `help <topic>`'s topics. */
-export const HELP_TOPICS = ['schedule-wake', 'safety', 'account', 'carry', 'build'];
+export const HELP_TOPICS = ['schedule-wake', 'safety', 'account', 'carry', 'build', 'pictures'];
 /** First day (26 Nov): `help` with no topic lists the commands, as a newcomer expects; it had answered an error. */
 export function help(home, named, topic) {
   if (topic === undefined) return { ok: true, commands: [...new Set([...OPS, ...LOCAL, ...HOME_COMMANDS, 'shoot', 'view', 'views', 'map', 'upgrade'])].sort(), topics: HELP_TOPICS.map((t) => `help ${t}`),
@@ -833,6 +833,10 @@ export function help(home, named, topic) {
     note: 'Each command is taught in the souls skill (.souls/bin/skill.md).' };
   if (topic === 'account') return { ok: true, commands: ['login <world URL> [--as alias]', 'login --wait [--as alias]', 'accounts [--use alias]', 'list --account [--as alias]', 'adopt <id or name> [world URL] [--as alias] [--move]', 'pair <world URL> [--as alias]', 'logout [--as alias]', 'profile [name "Name" | description "Text" | photo <file.png|auto>] [--soul <id>]', 'retire <name|id> [--as alias] | retire wait', 'revoke <name|id> [--as alias]'], memory: 'Adoption moves credentials only. Use export/import to move memory; logout leaves Soul tokens and memory unchanged.' };
   if (topic === 'carry') return { ok: true, commands: CARRY_HELP, note: CARRY_NOTE };
+  // #5934: which camera each picture is, and the browser it needs.
+  if (topic === 'pictures') return { ok: true, commands: ['shoot <place|soul|thing> [--out f.png]: a camera aimed at it from outside (camera.mode "aimed")', 'shoot <soul> --eyes: what that Soul sees, from its head ("eyes")', 'view [--out f.jpg]: this Soul\'s own eyes, in words and a picture ("eyes")', 'map [--out f.jpg]: straight down over this Soul ("overhead")'],
+    cameras: CAMERAS, browser: 'Playwright\'s Chromium, drawn here: npm i -g playwright && npx playwright install chromium (or SOULS_PLAYWRIGHT=<folder with node_modules/playwright>). An --only-shell install also draws, in software; the answer\'s "browser" says which drew.',
+    note: 'A world page with no capture hook (an older page) is still drawn, with its own camera ("page"), and the answer says so; --eyes needs the hook and is refused there (eyes-need-capture).' };
   if (topic === 'build') return { ok: true, steps: BUILD_HELP, note: BUILD_NOTE };
   // T6 of #5269: any other word is an activity's or a kind's name, and its entry's own how-to answers it.
   const howto = topic === 'schedule-wake' ? null : activityHelp(home, topic);
