@@ -186,9 +186,11 @@ type R<T> = Result<T, Refusal>;
 
 /// The entries of `samples` (#3799), numbered from `first`: per body, its leave and its arrive at its new parent when
 /// its frame changed (the transfer named from the leave's own number, which a zone gives once), then its sample.
+/// Envelopes use this tick's publication time; each Motion retains its actual, possibly earlier, sample time.
 fn motion_effects(
     header: &replica::effects::Header,
     first: u64,
+    published_at: Micros,
     samples: &[bodies::Sample],
 ) -> Vec<Effect> {
     let h = replica::ids::sha256(
@@ -203,7 +205,7 @@ fn motion_effects(
     let entry = |node: Id, s: &bodies::Sample, body: Body| Effect {
         envelope: Envelope {
             sequence: 0,
-            at: s.handoff.at,
+            at: published_at,
             cause: Cause::World,
             actor: Actor::World,
             audience: s.audience,
@@ -3246,6 +3248,8 @@ impl Clock {
                         crate::assembly::waits_at_commit(replica, structure, r.effects.clone());
                     for (k, e) in effects.iter_mut().enumerate() {
                         e.envelope.sequence = replica.version() + k as u64;
+                        // Preparation may predate intervening ticks; the authoritative effect happens at commit.
+                        e.envelope.at = now;
                     }
                     // The log takes the whole part; the walkers' and the planner's maps the part they were prepared from.
                     let mut real = None;
@@ -4647,7 +4651,7 @@ impl Clock {
     /// The bodies' motion on their nodes, at step 3 (#3799): each sample [`Bodies::motion`] gives, world-caused, in the node's
     /// audience, after a change of parent (T1's leave and arrive inside the zone) when its frame changed. One part for
     /// the tick; when the world refuses it, each body's in a part of its own, a refused one named.
-    fn write_motion(&mut self) {
+    fn write_motion(&mut self, now: Micros) {
         let Some(b) = self.bodies.as_mut() else {
             return;
         };
@@ -4655,7 +4659,7 @@ impl Clock {
         if samples.is_empty() {
             return;
         }
-        let all = motion_effects(self.replica.header(), self.replica.version(), &samples);
+        let all = motion_effects(self.replica.header(), self.replica.version(), now, &samples);
         if self.try_own_motion(all).is_ok() {
             return;
         }
@@ -4663,6 +4667,7 @@ impl Clock {
             let one = motion_effects(
                 self.replica.header(),
                 self.replica.version(),
+                now,
                 std::slice::from_ref(&s),
             );
             if let Err(r) = self.try_own_motion(one) {
@@ -6402,7 +6407,7 @@ impl Clock {
         at[3] = mark();
         // 1-3. The bodies' own timers, skills through the host, the controller; then their motion on their nodes.
         self.step_bodies(now);
-        self.write_motion();
+        self.write_motion(now);
         at[4] = mark();
         // 4. Committed acts: the checks back since the last tick, then the moves taken.
         for (mut act, checks) in std::mem::take(&mut self.checked) {
@@ -8292,6 +8297,70 @@ pub fn start<S: Storage + 'static>(
     })
 }
 
+/// A physical load's resting geometry belongs to the creator's edit, before its map and body guard.
+/// Resolve exact stored or same-batch definitions first; catalogue entries are only for admitted boot kinds.
+/// `edit::check` still admits the definitions and the complete enriched batch together.
+fn creator_resting_solids(
+    edit: &mut edit::Edit,
+    copy: &Replica,
+    world: &edit::World,
+    entries: &replica::rules::json::Value,
+    parts: &BTreeSet<u64>,
+) -> Result<(), Refused> {
+    use replica::kinds::defined;
+    use replica::rules::json::Value as Json;
+    use sim::ground::scene::{F_SOLIDS, solids_for_entry};
+
+    let boot = defined::namespaces(copy.header().kinds.iter().map(Name::as_str));
+    let mut made = BTreeMap::new();
+    for op in &edit.ops {
+        if let edit::Op::Place { kind, fields, .. } = op
+            && defined::is_definition(kind.as_str())
+            && let Some(Value::Bytes(sent)) = fields.get(&defined::ENTRY)
+            && let Ok(d) = defined::read(sent, &|ns| boot.contains(ns))
+        {
+            made.insert(d.full, d.entry);
+        }
+    }
+    for (i, op) in edit.ops.iter_mut().enumerate() {
+        let edit::Op::Place {
+            name, kind, fields, ..
+        } = op
+        else {
+            continue;
+        };
+        if fields.contains_key(&F_SOLIDS) || parts.contains(name) {
+            continue;
+        }
+        let exact = made
+            .get(kind.as_str())
+            .cloned()
+            .or_else(|| defined::entry_named(copy.tree(), kind.as_str()));
+        let entry = exact.as_ref().or_else(|| {
+            world.kinds.get(kind.as_str())?;
+            entries.obj()?.iter().find_map(|(_, e)| {
+                (e.get("kind").and_then(Json::str)
+                    == Some(replica::world_model::plain(kind.as_str())))
+                .then_some(e)
+            })
+        });
+        let Some(entry) = entry else { continue };
+        // Ordinary ways and building plans retain their existing normalization. Physical carry loads,
+        // including loads which also declare a floor way, use the same geometry as startup.
+        if sim::activity::carry::Load::of(entry).is_err() {
+            continue;
+        }
+        if let Some(solids) = solids_for_entry(entry).map_err(|detail| Refused {
+            op: Some(i),
+            name: "part.geometry",
+            detail,
+        })? {
+            fields.insert(F_SOLIDS, solids);
+        }
+    }
+    Ok(())
+}
+
 /// A creator's definitions' forms (#3697) pass the entry checker content entries pass: the import check, and each form
 /// that takes no arguments binds, its steps and its effects. Refused `kind.invalid`, naming the form.
 fn definitions_form_checked(c: &edit::Checked) -> Result<(), Refused> {
@@ -8726,6 +8795,7 @@ fn edit_checker(
                                     crate::edit_joins::with_joins(
                                         &mut e, &copy, world, &structure,
                                     )?;
+                                    creator_resting_solids(&mut e, &copy, world, &entries, &parts)?;
                                     edit::check(e, &copy, world)
                                 })
                                 .and_then(|c| definitions_form_checked(&c).map(|()| c))
@@ -9141,11 +9211,11 @@ mod tests {
         let own = |samples: &[bodies::Sample]| {
             Part::of_effects(
                 header.hash().to_bytes(),
-                motion_effects(&header, 0, samples),
+                motion_effects(&header, 0, 100_000, samples),
             )
         };
         let read = |samples: &[bodies::Sample]| {
-            let effects = motion_effects(&header, 0, samples);
+            let effects = motion_effects(&header, 0, 100_000, samples);
             let v = Value::Map(BTreeMap::from([
                 (1, Value::Bytes(header.hash().to_bytes())),
                 (
@@ -9168,7 +9238,42 @@ mod tests {
             own(std::slice::from_ref(&good)),
             read(std::slice::from_ref(&good))
         );
-        assert!(own(std::slice::from_ref(&good)).is_ok());
+        let fallback = own(std::slice::from_ref(&good)).unwrap();
+        assert!(
+            fallback
+                .effects
+                .iter()
+                .all(|effect| effect.envelope.at == 100_000)
+        );
+        let Body::Changes(changes) = &fallback.effects[0].body else {
+            panic!("motion changes");
+        };
+        let Change::Motion(handoff) = &changes[0].change else {
+            panic!("the original motion sample");
+        };
+        assert_eq!(*handoff, good.handoff);
+        assert_eq!(handoff.at, 50_000);
+        let mut crossing = good.clone();
+        crossing.to = Some(good.handoff.pose);
+        let transfer = own(&[crossing]).unwrap();
+        assert!(
+            transfer
+                .effects
+                .iter()
+                .all(|effect| effect.envelope.at == 100_000)
+        );
+        assert!(matches!(
+            transfer.effects[0].body,
+            Body::Transfer(TransferRec::Leave { .. })
+        ));
+        assert!(matches!(
+            transfer.effects[1].body,
+            Body::Transfer(TransferRec::Arrive { .. })
+        ));
+        let Body::Changes(changes) = &transfer.effects[2].body else {
+            panic!("sample follows the unchanged leave/arrive order");
+        };
+        assert!(matches!(&changes[0].change, Change::Motion(handoff) if *handoff == good.handoff));
         assert_eq!(
             own(std::slice::from_ref(&bad)).unwrap_err().name,
             "support-not-slot"

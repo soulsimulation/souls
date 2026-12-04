@@ -60,7 +60,7 @@ mod shade_tests;
 mod tests;
 
 use replica::activity::{F_STATE, MEMBER};
-use replica::effects::{Body, Change, Effect, Refusal, TransferRec};
+use replica::effects::{Actor, Body, Change, Effect, Refusal, TransferRec};
 use replica::encode::Value;
 use replica::ids::Id;
 use replica::kinds::Kinds;
@@ -553,10 +553,23 @@ impl Structure {
         // when it leaves.
         let mut made: BTreeMap<Id, (Id, String)> = BTreeMap::new();
         let mut changes: Vec<Change> = Vec::new();
+        let mut geometry = BTreeSet::new();
         for e in effects {
             match &e.body {
                 Body::Changes(cs) => {
                     for c in cs {
+                        if matches!(e.envelope.actor, Actor::Creator(_))
+                            && let Change::Set {
+                                node, field, to, ..
+                            } = &c.change
+                            && matches!(*field, 12 | replica::kinds::solid::F_HELD_BOX)
+                            && tree
+                                .handle(*node)
+                                .and_then(|h| tree.node(h))
+                                .is_some_and(|n| n.fields().get(field) != Some(to))
+                        {
+                            geometry.insert(*node);
+                        }
                         if let Change::Create {
                             node, kind, pose, ..
                         } = &c.change
@@ -613,6 +626,17 @@ impl Structure {
         for at in assemblies {
             self.checks.fetch_add(1, Relaxed);
             let mut a = self.read(tree, at);
+            // Judge the existing supporting crew before laying this batch over it. Removing memberships
+            // in the same creator edit cannot permit changing the geometry beneath those holders.
+            if let Some(part) = geometry.iter().find(|part| a.holders(**part) > 0) {
+                return Err(Refusal {
+                    name: replica::edit::IN_USE,
+                    detail: format!(
+                        "{} is held by its crew; leave its geometry unchanged until released",
+                        a.name(self, *part)
+                    ),
+                });
+            }
             for c in &changes {
                 self.lay(tree, &mut a, at, c);
             }

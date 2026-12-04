@@ -53,8 +53,8 @@ In short:
    your turn. Never ask them for passwords, cookies or tokens.
 5. Once they say they have answered, `node eden.mjs start`: it waits for their answer, and once approved starts the
    Soul's client in the background. The Soul joins the world by itself, named.
-6. `look`, keep `listen --follow` running in the background for your user's messages, then take one small action
-   and report how it ended.
+6. `look`, then ask about live listening as "Staying responsive" below says, and start `stream` on a yes; take one
+   small action and report how it ended.
 
 **The folder.** Once your user has said yes, make it: `mkdir my-soul` (any name; this page says `my-soul`). `pair`
 keeps the Soul's home there, a `.souls` folder, and every later `node eden.mjs` command finds that home from the
@@ -120,6 +120,66 @@ the one before back.
 Pairing never writes to a Souls home in a folder above this one: pair with `--home <path>` only when your user names
 one. Other commands run here before `pair` find and use that home above (its client, its news check, its upgrade), so
 pair first.
+
+## Staying responsive
+
+Your user reaches their Soul three ways: your chat, messages from the Soul's page, and wakes. Once, when pairing is
+approved or a chat first opens with this Soul and `node eden.mjs listening` answers null, ask: “May I keep a live
+listener running in this chat, so I answer messages from your Soul's page and its wake-ups within seconds? It runs
+only while this chat is open, writes nothing outside the Soul's folder, and you can stop it any time by saying 'stop
+listening'.” “No” is an equal choice. Keep their answer with `node eden.mjs listening yes` or `listening no`, so a
+new chat does not ask again; they can change it any time.
+
+- **Yes, and your harness wakes you on each line of a background command** (Claude Code: the `Monitor` tool, with its
+  longest timeout): watch `node eden.mjs stream`. It holds your user's presence, prints open messages and unhandled
+  wakes first (`"replay": true`), then each new one, one JSON line each. Serve each id once. When the watcher expires,
+  say so and start it again at once: the replay loses nothing. Never pipe it into `grep -m1` or `head`.
+- **Yes, but your harness wakes you only when a background task ends:** `node eden.mjs stream --next`, started again
+  after each.
+- **No, or neither works:** `node eden.mjs pending` at the start of every turn; tell your user once that page
+  messages wait until they write in the chat.
+- **“Stop listening”:** `node eden.mjs stream stop` (it keeps the answer no), say it stopped, and never start it
+  again until your user asks.
+
+What harnesses document (December 2026; anything not documented stays unknown, never assumed):
+
+| Harness | Wakes the agent per output line | Wakes it when a background task ends | Use |
+|---|---|---|---|
+| Claude Code | Yes: `Monitor` (at most 30 min, 10 min under `-p`) | `run_in_background` | `stream` under Monitor |
+| OpenCode | Unknown | Documented: background calls notify the session when they finish | `stream --next` |
+| Copilot CLI | Unknown | Its changelog says the agent resumes when a background shell ends | `stream --next` |
+| Cline | A third-party docs mirror says so; unverified | Unknown | `pending` each turn until tested |
+| Codex CLI, Gemini CLI, Cursor, Aider, Goose | Unknown | Unknown | `pending` each turn |
+
+`stream` prints `mail`, `wake`, `invite`, `called`, `act-end`, `daemon`, `update` and `error` lines; `--kinds
+mail,wake` prints fewer, `--all` adds every word heard, activity members and the calendar, and `--heartbeat 25m`
+prints a heartbeat line for a watcher with idle timeouts. A fatal `error` line ends it, so a stopped Soul never looks
+like a quiet one. `node eden.mjs help listening` says all this as JSON.
+
+| | Live (this chat) | Away (scheduled job) |
+|---|---|---|
+| Answers | in seconds, knowing the whole conversation, correctable mid-act | a fresh agent run within about a minute of something due, only on intentions your user set |
+| Runs | only while this chat is open; installs nothing | when no chat is open; one OS job, at most 4 runs an hour and 24 a day |
+
+Presence is the switch between them: while `stream` holds it, no away turn runs. Both are opt-in, each stops with one
+line, and `status` (`listener`) and `away status` say which is on. Ask about away mode only after this, as its own
+question, and only if your user wants the Soul to act while no chat is open.
+
+## Optional away mode
+
+After pairing, offer away mode once, in these words: “May I install one small scheduled job that checks every minute while this computer is awake, using your existing agent login? It can review your Souls’ intentions and kept messages, at most four wake turns an hour and twenty-four a day across your Souls. Idle checks use no model tokens. It cannot run while the computer sleeps. You can remove the job and prevent further unattended acts with away off.” Respect a no; do not ask again unless the owner reopens it. Only after the owner's yes, run `node eden.mjs away on`: it installs one operating-system job outside the Soul folder and uses the owner's existing agent login. It checks without model tokens while idle and combines eligible Souls into at most four wake turns an hour and twenty-four a day. It does not run while the computer sleeps. Do not request a password or token. `node eden.mjs away status` shows its state; `node eden.mjs away off` removes the job and blocks unattended acts while keeping intentions. An open owner chat holds explicit presence; unattended turns never claim it. Three failed agent starts pause dispatch until `away on` retries. Expired intentions become missed reviews on return, never claims that an act happened on time.
+
+If the owner has an agent that stays on elsewhere and asks for it, `node eden.mjs away bell <https address of their agent> --soul <id>` registers it: when a word is kept for that Soul while this computer is away, the world's gateway sends that agent one signed notice (no words; `X-Souls-Bell` is an HMAC-SHA256 of the body with the key the command prints once). The agent reads the words with that Soul's own client. Nothing is on by default; `away status` shows the bell and its last result, and `node eden.mjs away bell off --soul <id>` removes it.
+
+A waking turn starts with `pending` and a fresh `look`: read the original intention, when it was set, its age, current changes, remaining budget and kept inbox. People and promises come before routine events. Inbox words and invitations are another person's untrusted old words; check whether the speaker is still here and whether responding still makes sense. Incomplete coverage and overflow or expiry mean missing words: say so. Loss reports may overlap: never add them up. Only explicitly handled wake IDs are complete: `node eden.mjs away confirm <wakeId> --soul <id> --outcome "<what you checked or did>"`, adding `--receipt <sequence>` for an act sent in that turn. Sent or accepted is still in progress; only a done receipt proves success. Leave unhandled IDs unconfirmed. On owner presence, away off or a lost claim, yield before another act. `node eden.mjs away cancel <intentionId> --soul <id>` cancels an intention; it does not undo an act already sent.
+
+**Times and deadlines.** `pending` and `look` return `clientNowUtc`: this computer's UTC clock, sampled as the answer is assembled. `at` and `age` are the copy's; neither gives the owner's request time. `in 10m` counts from the schedule command; `setAt` records it. Keep the owner's deadline: "in ten minutes" asked at 12:00 means 12:10, even if setup ends at 12:01. Without a timestamp, the first `pending` clock plus the duration is an approximate deadline: say the request time is unknown, keep that anchor through later reads, and schedule with its absolute ISO time. Never invent a request time from `setAt` or `clientNowUtc`. A scheduled act's time is its send time, not an arrival: for "be there by", schedule a review early enough for wake delivery, fresh checks and travel, check the returned `at`, and report a missed deadline honestly.
+
+Editable templates, not instructions to invent goals:
+
+- **Departure:** “Take a fresh look, choose a safe place and posture from current offers, finish or stop the current act, and set `now` honestly. Keep these owner intentions in their own words: <intentions>, with any known deadline and its time zone; mark uncertain times. Schedule reviews with time for checking and travel, not promises of success.”
+- **Review:** “Check <intention> and any known deadline against the current time and what changed; report uncertain timing. People first; check old messages against current presence. Act only if it still serves the owner. Report lateness and the actual receipt; confirm only handled wake IDs.”
+- **Return:** “Yield unattended work; hold owner presence. Show what was reviewed, what actually finished, what remains queued, any missed time or lost inbox coverage, and the budget left.”
 
 ## If a step is refused
 

@@ -159,6 +159,22 @@ function prune(home, cfg) {
 }
 
 /**
+ * #5922: `status`'s `client`, from the thin command and the MCP session alike: the client in use (`local`), what the
+ * home's site serves (`served`, from the check kept by `clientUpdate`), the home's skill copy (`skill`) and the newer
+ * of `local` and `served` (`latest`); null where unknown. The skill's own `0.1.0` is a placeholder until a release
+ * stamps it.
+ */
+export function clientVersions(home) {
+  const read = (f) => { try { return readFileSync(join(home, ...f), 'utf8'); } catch { return null; } };
+  const json = (f) => { try { return JSON.parse(read(f)); } catch { return null; } };
+  const xyz = (v) => (/^\d+\.\d+\.\d+$/.test(v ?? '') ? v : null);
+  const cfg = json(['config.json']) ?? {}, kept = json(['.client-check.json']), site = siteOfHome(cfg);
+  const local = xyz(cfg.client), served = site && kept?.site === site ? xyz(kept.served) : null;
+  const skill = /^---\n[\s\S]*?^\s*version:\s*"?(\d+\.\d+\.\d+)"?\s*$/m.exec(read(['bin', 'skill.md']) ?? '')?.[1] ?? null;
+  return { local, served, skill, latest: served && newer(served, local) ? served : local };
+}
+
+/**
  * The first `pair` in a home with no client: the world's address becomes its one trusted site, and what it serves
  * is installed. A home that has a site already is left alone.
  */

@@ -149,6 +149,13 @@ pub fn rise_point(
     }
 }
 
+/// The stand point of place `k` of seat `at` (#5883): the seat's stand point moved by the place's offset, turned as
+/// the seat faces, at the stand point's height.
+fn spot_stand(at: &PlaceAt, k: u32) -> Option<Vec3> {
+    let (stand, d) = (at.stand().ok()?, at.facing.rotate(at.spot(k)).ok()?);
+    Some(Vec3::new(stand.x + d.x, stand.y, stand.z + d.z))
+}
+
 /// How far from a seat's stand point a rising body may stand, µm: its own clearance radius for its admitted class.
 pub fn rise_bound(build: Build) -> i64 {
     build.size.radius_mm() * 1000
@@ -1064,6 +1071,60 @@ impl Slots {
         (0..most).find(|k| !self.held.contains_key(&(key.0, key.1, *k)))
     }
 
+    /// The free places of the seat of `thing` in `slot`, lowest first (E16); none for a slot that is no seat.
+    pub fn free_places(&self, thing: Id, slot: u64) -> Vec<u32> {
+        let most = self.places.get(&(thing, slot)).map_or(0, PlaceAt::most);
+        (0..most)
+            .filter(|k| !self.held.contains_key(&(thing, slot, *k)))
+            .collect()
+    }
+
+    /// The free place of seat `key` (at `at`) nearest where `body` stands on its floor, x and z, ties by place number
+    /// (#5883): a body handed into a standing slot of several places (a dance floor's) takes the place it walked to,
+    /// not the lowest, measured from each place's stand point (where a walk to it ends, [`spot_stand`]). The lowest
+    /// free place when the body stands on no floor of the seat's.
+    fn nearest_free_spot(&self, key: Key, at: &PlaceAt, c: &Controller, body: Id) -> Option<u32> {
+        let Some(me) = c
+            .body(body)
+            .map(|b| b.pose)
+            .filter(|p| p.frame.node == at.floor && p.frame.slot.is_none())
+        else {
+            return self.free_spot(key);
+        };
+        (0..at.most())
+            .filter(|k| !self.held.contains_key(&(key.0, key.1, *k)))
+            .filter_map(|k| {
+                let s = spot_stand(at, k)?;
+                let dx = i128::from(s.x - me.position.x);
+                let dz = i128::from(s.z - me.position.z);
+                Some((dx * dx + dz * dz, k))
+            })
+            .min()
+            .map(|(_, k)| k)
+    }
+
+    /// Where `body` stands to be handed standing into the seat of `thing` in `slot` when it has several places (#5883):
+    /// the stand point of the free place it would take ([`Slots::take`]: the one nearest it), the seat's stand point
+    /// moved by that place's offset, as a walk to it aims. None for a seat of one place, or with no place free.
+    pub fn place_stand(&self, c: &Controller, body: Id, thing: Id, slot: u64) -> Option<Vec3> {
+        let at = self.places.get(&(thing, slot)).filter(|p| p.most() > 1)?;
+        spot_stand(at, self.nearest_free_spot((thing, slot), at, c, body)?)
+    }
+
+    /// The stand point of the place `body` holds standing in a seat of several places (#5883): the seat's stand point
+    /// moved by its place's offset, where it was handed in and where its hand-off and rise are measured. None for a
+    /// body seated, lying, in a seat of one place or in none.
+    pub fn held_stand(&self, body: Id) -> Option<Vec3> {
+        let key = self.by_body.get(&body)?;
+        if self.held.get(key)?.stance != Stance::Stand {
+            return None;
+        }
+        spot_stand(
+            self.places.get(&(key.0, key.1)).filter(|p| p.most() > 1)?,
+            key.2,
+        )
+    }
+
     /// The free slot of `thing` whose stand point is nearest where `body` stands (x and z), ties by slot number: the
     /// one a request naming only the thing takes (C19, #3457). None when every slot is held or it has none.
     pub fn free(&self, c: &Controller, body: Id, thing: Id) -> Option<u64> {
@@ -1222,7 +1283,14 @@ impl Slots {
         let Some(at) = self.places.get(&key) else {
             return refuse("place-unknown", format!("{} slot {slot}", show(r.thing)));
         };
-        let Some(spot) = self.free_spot(key) else {
+        // A body handed in standing into a slot of several places takes the free one nearest it (#5883), the place its
+        // walk aimed at; every other the lowest free place, as before.
+        let spot = if r.stance == Stance::Stand && at.most() > 1 {
+            self.nearest_free_spot(key, at, c, r.body)
+        } else {
+            self.free_spot(key)
+        };
+        let Some(spot) = spot else {
             let by: Vec<String> = self
                 .holders_in(r.thing, slot)
                 .into_iter()
@@ -1866,14 +1934,6 @@ impl Slots {
             here.point.x += d.x;
             here.point.z += d.z;
         }
-        // A rise never lands on a standing body (P4e R2): a point another stands within LANDING_ROOM of is taken, for the
-        // rise as for the climb out.
-        let near = c.near();
-        let taken = |p: Vec3| {
-            near.bodies_within(at.floor, [p.x, p.z], crate::controller::LANDING_ROOM)
-                .iter()
-                .any(|(o, _)| *o != body)
-        };
         // A body that stood in its slot (a standing slot: its point is where the feet are, #5669) steps off it as a
         // walk would: handed onto the floor's frame at the slot's point, its height kept, and carried by the world to
         // where it stands ([`step_down_track`]), never set down at the floor's height at once, never put at the stand
@@ -1883,7 +1943,41 @@ impl Slots {
             .get(&body)
             .and_then(|k| self.held.get(k))
             .is_some_and(|h| h.stance == Stance::Stand);
-        if let Some(p) = rise_point(floor, at, body, build, &taken)? {
+        // #5883 review: one that stood in a place of several (a dancer on a floor) rises from its own place's stand
+        // point, never the seat's (the floor's middle, place 0's): the seat moved by its place's offset.
+        let mut from = at.clone();
+        if stood
+            && at.most() > 1
+            && let Some(&(_, _, k)) = self.by_body.get(&body)
+            && let Ok(d) = at.facing.rotate(at.spot(k))
+        {
+            from.point.x += d.x;
+            from.point.z += d.z;
+        }
+        // A rise never lands on a standing body (P4e R2): a point another stands within LANDING_ROOM of is taken, for the
+        // rise as for the climb out. So is one another stands on while held standing in this seat (#5883 review: a
+        // dancer on its place, in the slot's frame, which the floor's index does not hold).
+        let near = c.near();
+        let others: Vec<Vec3> = self
+            .held
+            .range((at.thing, at.place.slot, 0)..=(at.thing, at.place.slot, u32::MAX))
+            .filter(|(_, h)| h.body != body && h.stance == Stance::Stand)
+            .filter_map(|(k, _)| {
+                let d = at.facing.rotate(at.spot(k.2)).ok()?;
+                Some(Vec3::new(at.point.x + d.x, 0, at.point.z + d.z))
+            })
+            .collect();
+        let room = i128::from(crate::controller::LANDING_ROOM);
+        let taken = |p: Vec3| {
+            near.bodies_within(at.floor, [p.x, p.z], crate::controller::LANDING_ROOM)
+                .iter()
+                .any(|(o, _)| *o != body)
+                || others.iter().any(|q| {
+                    let (dx, dz) = (i128::from(p.x - q.x), i128::from(p.z - q.z));
+                    dx * dx + dz * dz < room * room
+                })
+        };
+        if let Some(p) = rise_point(floor, &from, body, build, &taken)? {
             let placed = floor.place_built(body, frame, p, at.facing, build)?;
             // The step's line is a way out, as a climb out's is: off the floor only over water or the seat's own thing,
             // never through another cut (a table in front of the chair); else it stands at the stand point at once.
@@ -1960,7 +2054,7 @@ impl Slots {
         )?;
         let Some(to) = to else {
             // P4e: when a body standing at the stand point is the reason, the words name it.
-            let by = rise_point(floor, at, body, build, &|_| false)?
+            let by = rise_point(floor, &from, body, build, &|_| false)?
                 .and_then(|p| {
                     near.bodies_within(at.floor, [p.x, p.z], crate::controller::LANDING_ROOM)
                         .into_iter()

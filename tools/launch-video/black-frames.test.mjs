@@ -28,3 +28,10 @@ test('a clip with every frame drawn has none', { skip: !ffmpeg && 'no ffmpeg' },
   const dir = mkdtempSync(join(tmpdir(), 'black-frames-'));
   assert.deepEqual(blackFrames(clip(dir, [])), { frames: 48, black: 0, at: [] });
 });
+
+test('a take whose lit test was off has its few black frames held: the frame before stands in, the length is kept', { skip: !ffmpeg && 'no ffmpeg' }, async () => {
+  const { holdFrames } = await import('./capture.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'black-frames-')), out = clip(dir, [10, 30]);
+  assert.equal(holdFrames(out, [10, 30], 24, 'veryfast').status, 0);
+  assert.deepEqual(blackFrames(out), { frames: 48, black: 0, at: [] });
+});

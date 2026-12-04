@@ -566,6 +566,7 @@ pub struct Engine {
     line: Timeline,
     /// The loads the world's entries state, by plain kind (0.135 C2, [`Engine::with_loads`]).
     loads: BTreeMap<String, Load>,
+    held_boxes: BTreeSet<String>,
     /// Each load's grips by its entry's point names, by plain kind (#5067, [`grips::grips_of`]).
     grips: BTreeMap<String, Vec<Grip>>,
     /// The parts that are raised about a foot, by plain kind (#5067, `sim::activity::carry::raise::Spec`), and each
@@ -1295,6 +1296,7 @@ impl Engine {
     /// entries are kept, so a touch reaches a seated body at its seat (0.135 E21, [`feet_of`]).
     pub fn with_loads(mut self, entries: &Arc<Json>) -> Engine {
         self.entries = Arc::clone(entries);
+        self.held_boxes = crate::assembly::held_box_kinds(entries);
         for (_, e) in entries.obj().unwrap_or(&[]) {
             if let (Some(kind), Some(spec)) = (
                 e.get("kind").and_then(Json::str),
@@ -1403,6 +1405,7 @@ impl Engine {
             )
             .expect("a line from zero"),
             loads: BTreeMap::new(),
+            held_boxes: BTreeSet::new(),
             grips: BTreeMap::new(),
             set_sides: BTreeMap::new(),
             walk_back: Vec::new(),
@@ -1555,6 +1558,7 @@ impl Engine {
             self.rules.clone(),
             structure(entries),
         );
+        asm.held_boxes = crate::assembly::held_box_kinds(entries);
         asm.symmetric = crate::assembly::symmetric_kinds(entries);
         asm.slot_turns = crate::assembly::slot_turns(entries);
         if asm.any() {
@@ -1736,6 +1740,55 @@ impl Engine {
             }
             self.out.push(e);
             return Ok(());
+        }
+        // #5521: no custom held-box kind may enter an unchecked track. Existing releases stay executable.
+        if let Some(activity) = a.target
+            && matches!(
+                a.verb,
+                Verb::Take
+                    | Verb::Unseat
+                    | Verb::Lift
+                    | Verb::Put
+                    | Verb::Turn
+                    | Verb::Raise
+                    | Verb::Lower
+            )
+            && self
+                .activities
+                .members(activity)
+                .is_some_and(|ms| ms.iter().any(|m| m.body == a.body))
+        {
+            let held = crate::assembly::in_slot(live, activity, sim::activity::carry::SLOT);
+            let part = match a.verb {
+                Verb::Take | Verb::Unseat | Verb::Lift | Verb::Raise | Verb::Lower => a
+                    .params
+                    .get(&1)
+                    .and_then(|v| read_id(v).ok())
+                    .or(held)
+                    .or_else(|| holds_on(live, activity).map(|h| h.load)),
+                _ => held,
+            };
+            if let Some(part) = part.filter(|p| {
+                live.handle(*p)
+                    .and_then(|h| live.node(h))
+                    .is_some_and(|n| self.held_boxes.contains(plain(n.kind().as_str())))
+                    || crate::assembly::stored_held_box(live, *p)
+            }) {
+                let standing = self
+                    .asm
+                    .as_ref()
+                    .is_some_and(|s| s.standing_release(live, activity, part))
+                    .then_some(part);
+                if !(a.verb == Verb::Unseat && standing.is_some()) {
+                    return Err(crate::assembly::held_part_unproven(
+                        live,
+                        activity,
+                        part,
+                        held.is_some(),
+                        standing,
+                    ));
+                }
+            }
         }
         let mut tree = live.frozen();
         self.unmark(&mut tree, a, now);
@@ -2014,6 +2067,7 @@ impl Engine {
                     // Its transfer has not committed: the part still rests on the ground. Cancel the
                     // candidate before freeing this member; an already checked Ready cannot revive it.
                     self.carry_commits.remove(&activity);
+                    self.unhold(activity);
                 }
                 // 0.135 A2: while a crew's part is on its way in or back, or its take or seating waits for its commit,
                 // the crew is not left; at any other time a leave breaks its carry off, as any carry's.
@@ -2661,15 +2715,6 @@ impl Engine {
                         .collect::<R<Vec<_>>>()?;
                     let board = param_id(&a.params, 1, "lift-needs-a-thing")?;
                     let to = param_point(&a.params, 2, "lift-destination")?;
-                    let fixed = match to {
-                        Some(_) => Some(
-                            // #5571: the parts seated on the ground are in the load's way too.
-                            fixed_seated(&tree, &self.loads, ground)
-                                .map_err(|e| refusal("carry-geometry", e))?
-                                .0,
-                        ),
-                        None => None,
-                    };
                     // #5412: the lift's own checks, by which a crew's `ready` is judged too.
                     let (load, lay, facing) = self.lift_check(
                         &tree,
@@ -2680,6 +2725,35 @@ impl Engine {
                         crew,
                         board,
                     )?;
+                    let audience = tree
+                        .handle(activity)
+                        .and_then(|h| tree.node(h))
+                        .map(|n| n.audience())
+                        .ok_or_else(|| refusal("activity-missing", show(activity)))?;
+                    let fixed = match to {
+                        Some(_) => {
+                            // Check the ordinary lift transfer on a private copy before reading its way. The
+                            // native scene omits that carried subtree, while every unrelated obstacle remains.
+                            // Neither these effects nor the temporary carry's track enter the live engine.
+                            let mut projected = tree.frozen();
+                            let mut preview = Carry::new(
+                                activity,
+                                board,
+                                ground,
+                                audience,
+                                self.header.clone(),
+                                self.rules.clone(),
+                            );
+                            preview.load = load;
+                            preview.lift(&mut projected, now, f, k, lay, transfer)?;
+                            Some(
+                                fixed_seated(&projected, &self.loads, ground)
+                                    .map_err(|e| refusal("carry-geometry", e))?
+                                    .0,
+                            )
+                        }
+                        None => None,
+                    };
                     let xz = |v: Vec3| [v.x, v.z];
                     // 0.135 R2, off the clock: the way to a destination is swept, and when the straight way clips one
                     // that turns the load is searched, on the way thread; the lift waits for it, nothing written, and
@@ -2706,11 +2780,6 @@ impl Engine {
                         }
                         _ => None,
                     };
-                    let audience = tree
-                        .handle(activity)
-                        .and_then(|h| tree.node(h))
-                        .map(|n| n.audience())
-                        .ok_or_else(|| refusal("activity-missing", show(activity)))?;
                     let mut carry = Carry::new(
                         activity,
                         board,
@@ -4904,6 +4973,11 @@ impl Engine {
             .and_then(|h| tree.node(h))
             .map(|n| plain(n.kind().as_str()).to_owned())
             .ok_or_else(|| refusal("crew.no-load", show(load)))?;
+        if self.held_boxes.contains(&kind) || crate::assembly::stored_held_box(tree, load) {
+            return Err(crate::assembly::held_part_unproven(
+                tree, activity, load, false, None,
+            ));
+        }
         let Some(asm) = self.asm.as_ref().filter(|s| s.is_part(&kind)) else {
             self.lift_check(
                 tree,
@@ -6052,6 +6126,9 @@ impl Engine {
             return;
         }
         if r.step == crate::assembly::Step::GenericLift {
+            if self.ready_current(r).is_err() {
+                return;
+            }
             self.retried.remove(&r.activity);
             let Some((mut carry, by)) = self.carry_commits.remove(&r.activity) else {
                 return;

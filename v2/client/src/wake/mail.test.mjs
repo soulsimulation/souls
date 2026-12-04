@@ -87,6 +87,7 @@ after(async () => {
 
 test('A1 (the daemon\'s half): a rule fires and the open reader returns its wake within 5 s', async () => {
   await ask({ op: 'wait', seconds: 0 }); // what happened at sign-in, taken
+  await ask({ op: 'wake', do: 'budget', hour: 6 }); // this latency fixture deliberately exercises five deliveries
   const added = await ask({ op: 'wake', do: 'add', rule: { when: { event: 'eden:say', toMe: true }, why: 'someone spoke to you' } });
   assert.equal(added.added, 'w1');
   const ms = [];

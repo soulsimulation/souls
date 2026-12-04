@@ -231,16 +231,129 @@ fn a_request_is_approved_once() {
     let (p, _) = store();
     let (secret, code) = ask(&p, "studio laptop", None, false, T0);
     assert!(p.approve("acct_owner", &code, T0).is_ok());
-    // A second approval finds no pending request and changes nothing.
+    // A second approval finds no pending request, changes nothing, and says it was approved (#5914).
     assert_eq!(
         p.approve("acct_owner", &code, T0),
-        Err(("unknown-code", None))
+        Err(("already-approved", None))
     );
     assert!(matches!(p.poll(&secret, T0 + INTERVAL), Poll::Token { .. }));
     assert_eq!(
         p.poll(&secret, T0 + 2 * INTERVAL),
         Poll::Refused("delivered".into(), None)
     );
+}
+
+/// #5914: an answered code is a tombstone for a day: reopened, it shows how it was answered; it is never approved again;
+/// a code never issued, or one answered over a day ago, is `unknown-code`. Reopening a tombstone is no wrong guess.
+#[test]
+fn t5914_an_answered_code_shows_its_answer_for_a_day_and_is_never_approved_again() {
+    let (p, _) = store();
+    // Approve, collect, reopen: already approved, and connected.
+    let (secret, code) = ask(&p, "studio laptop", None, false, T0);
+    let grant = p.approve("acct_owner", &code, T0 + 5).expect("approved");
+    assert!(matches!(p.poll(&secret, T0 + 6), Poll::Token { .. }));
+    let Ok(Shown::Answered(a)) = p.shown("acct_owner", &code, T0 + 60) else {
+        panic!("a tombstone")
+    };
+    assert_eq!(
+        (
+            a.state,
+            a.already(),
+            a.device.as_str(),
+            a.label.as_str(),
+            a.scope.as_str(),
+            a.connected,
+            a.at
+        ),
+        (
+            "approved",
+            "already-approved",
+            "studio laptop",
+            "test agent",
+            "soul",
+            true,
+            T0 + 5
+        )
+    );
+    // Never approved twice, by the owner or by another account holding the code; the one Soul stays the one.
+    for who in ["acct_owner", "acct_other"] {
+        assert_eq!(
+            p.approve(who, &code, T0 + 70),
+            Err(("already-approved", None)),
+            "{who}"
+        );
+    }
+    assert_eq!(p.souls("acct_owner").expect("souls").len(), 1);
+    assert_eq!(p.souls("acct_other").expect("souls").len(), 0);
+    assert!(
+        p.souls("acct_owner")
+            .expect("souls")
+            .iter()
+            .any(|(g, _)| *g == grant)
+    );
+    // Decline, reopen: already declined, and never approved after.
+    let (_, declined) = ask(&p, "desk", None, false, T0);
+    assert_eq!(
+        p.decline("acct_owner", &declined, T0 + 10),
+        Ok(Declined::Done)
+    );
+    let Ok(Shown::Answered(d)) = p.shown("acct_owner", &declined, T0 + 60) else {
+        panic!("a tombstone")
+    };
+    assert_eq!(
+        (d.state, d.already(), d.connected),
+        ("declined", "already-declined", false)
+    );
+    assert_eq!(
+        p.approve("acct_owner", &declined, T0 + 70),
+        Err(("already-declined", None))
+    );
+    // Refused for another reason: said by name.
+    let (_, unknown) = ask(
+        &p,
+        "desk",
+        Some(&format!("soul-{}-0", "ab".repeat(16))),
+        false,
+        T0,
+    );
+    assert_eq!(
+        p.approve("acct_owner", &unknown, T0 + 20),
+        Err(("unknown-soul", None))
+    );
+    let Ok(Shown::Answered(u)) = p.shown("acct_owner", &unknown, T0 + 60) else {
+        panic!("a tombstone")
+    };
+    assert_eq!(
+        (u.state, u.refusal.as_deref(), u.already()),
+        ("refused", Some("unknown-soul"), "already-refused")
+    );
+    // Reopening a tombstone is no wrong guess: more reopenings than the guess limit all show it.
+    for k in 0..=GUESSES_MOST as u64 {
+        assert!(matches!(
+            p.shown("acct_reopener", &code, T0 + 100 + k),
+            Ok(Shown::Answered(_))
+        ));
+    }
+    // A code never issued: unknown-code.
+    let never = if code == "BCDF-GHJK" {
+        "BCDF-GHJL"
+    } else {
+        "BCDF-GHJK"
+    };
+    assert_eq!(
+        p.shown("acct_stranger", never, T0 + 60),
+        Err("unknown-code")
+    );
+    // A day after its answer the tombstone is gone: unknown-code, and still never approved.
+    assert_eq!(
+        p.shown("acct_late", &code, T0 + 5 + TOMBSTONE),
+        Err("unknown-code")
+    );
+    assert_eq!(
+        p.approve("acct_late", &code, T0 + 5 + TOMBSTONE),
+        Err(("unknown-code", None))
+    );
+    assert_eq!(p.souls("acct_late").expect("souls").len(), 0);
 }
 
 /// G7b (#3477): the world's creator account pairs its creator grant with nothing registered beforehand: the approval
@@ -2631,7 +2744,11 @@ fn first_day_a_declined_request_ends_its_agents_wait_and_leaves_the_page() {
             json!({"test_person": "Ada", "code": code, "confirm": true}),
         )
     };
-    assert_eq!(approve(&code).0, 404);
+    // #5914: it says so for a day, not unknown-code
+    assert_eq!(
+        approve(&code),
+        (409, json!({"refused": "already-declined", "device": null}))
+    );
     // Approved first: a decline leaves it as it is, and the token is handed over.
     let (secret, code) = request(2);
     assert_eq!(approve(&code).0, 200);
@@ -2675,5 +2792,244 @@ fn first_day_a_decline_after_another_refusal_says_that_refusal() {
     assert_eq!(
         p.poll(&secret, T0 + INTERVAL),
         Poll::Refused("unknown-soul".into(), None)
+    );
+}
+
+/// #5949 A2, A3 and A5: feedback and reports are authorized by the Soul's token alone; list and delete cover the token's
+/// whole account and never another's; the developers' queue answers only a direct request.
+#[test]
+fn a5949_feedback_and_reports_ride_the_souls_token() {
+    use crate::accounts::feedback::route as fb;
+    use crate::accounts::serve::App;
+    use serde_json::{Value, json};
+    let (pairing, _) = store();
+    let Poll::Token { token, grant } =
+        pair(&pairing, "acct_owner", "studio laptop", None, false, T0)
+    else {
+        panic!("paired");
+    };
+    let Poll::Token { token: other, .. } =
+        pair(&pairing, "acct_else", "other laptop", None, false, T0)
+    else {
+        panic!("paired");
+    };
+    let app = App {
+        store: crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        verifier: None,
+        test_sign_in: false,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    };
+    let post = |path: &str, body: Value, direct: bool| -> (u16, Value) {
+        let (status, _, text, _) = fb(
+            &app,
+            "POST",
+            path,
+            None,
+            body.to_string().as_bytes(),
+            direct,
+        )
+        .expect("a feedback path");
+        (status, serde_json::from_str(&text).unwrap_or_default())
+    };
+    // Unknown and missing tokens are refused; nothing is kept.
+    assert_eq!(
+        post(
+            "/v1/agent/feedback",
+            json!({"token": "nope", "text": "x"}),
+            false
+        )
+        .0,
+        401
+    );
+    assert_eq!(
+        post("/v1/agent/feedback", json!({"text": "x"}), false).0,
+        400
+    );
+    let (status, sent) = post(
+        "/v1/agent/feedback",
+        json!({"token": token, "text": "walk stops at the gate", "kind": "bug", "about": "walk",
+               "client": {"version": "0.155.0", "build": "b", "harness": "claude-code", "os": "darwin"},
+               "recent": [{"op": "walk", "code": "walk.blocked"}]}),
+        false,
+    );
+    assert_eq!(status, 200, "{sent}");
+    let note = sent["id"].as_str().unwrap().to_owned();
+    assert_eq!(sent, json!({"ok": true, "id": note}));
+    let (status, refused) = post(
+        "/v1/agent/reports",
+        json!({"token": token, "title": "t", "excerpt": "e", "analysis": "a", "world": "eden"}),
+        false,
+    );
+    assert_eq!(
+        (status, refused),
+        (400, json!({"refused": "consent-required"}))
+    );
+    let (status, sent) = post(
+        "/v1/agent/reports",
+        json!({"token": token, "title": "stuck at the gate", "excerpt": "> walk\nrefused", "analysis": "a",
+               "world": "eden", "soul": "whatever", "consent": {"hash": "c".repeat(64), "at": T0}}),
+        false,
+    );
+    assert_eq!(status, 200, "{sent}");
+    let report = sent["id"].as_str().unwrap().to_owned();
+    assert!(sent["keptUntil"].as_u64().is_some());
+    // The list is the token's account's; the Soul is the token's, whatever the body said.
+    let (_, list) = post("/v1/agent/reports/list", json!({"token": token}), false);
+    assert_eq!(list["reports"][0]["soul"], json!(grant));
+    assert_eq!(
+        post("/v1/agent/feedback/list", json!({"token": other}), false).1,
+        json!({"feedback": []})
+    );
+    assert_eq!(
+        post(
+            "/v1/agent/feedback/delete",
+            json!({"token": other, "id": note}),
+            false
+        ),
+        (404, json!({"refused": "unknown-id"})),
+        "never another account's"
+    );
+    assert_eq!(
+        post(
+            "/v1/agent/feedback/delete",
+            json!({"token": token, "id": report}),
+            false
+        )
+        .0,
+        404,
+        "a report is deleted through its own path"
+    );
+    // The developers' queue: direct only.
+    assert_eq!(
+        post("/v1/dev/queue/list", json!({}), false),
+        (403, json!({"refused": "operator.direct-only"}))
+    );
+    let (_, queue) = post("/v1/dev/queue/list", json!({}), true);
+    assert_eq!(queue["queue"].as_array().unwrap().len(), 2);
+    assert!(!queue.to_string().contains("acct_owner"));
+    assert_eq!(post("/v1/dev/queue/take", json!({"id": note}), true).0, 200);
+    assert_eq!(
+        post(
+            "/v1/dev/queue/close",
+            json!({"id": report, "outcome": "fixed"}),
+            true
+        )
+        .0,
+        200
+    );
+    assert_eq!(
+        post("/v1/dev/queue/list", json!({}), true).1["queue"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    // The owner's delete is immediate.
+    assert_eq!(
+        post(
+            "/v1/agent/feedback/delete",
+            json!({"token": token, "id": note}),
+            false
+        ),
+        (200, json!({"deleted": true, "id": note}))
+    );
+    assert_eq!(
+        post(
+            "/v1/agent/reports/delete",
+            json!({"token": token, "id": report}),
+            false
+        )
+        .0,
+        200
+    );
+    assert_eq!(
+        post("/v1/dev/queue/list", json!({}), true).1,
+        json!({"queue": []})
+    );
+    // A send that carries its own token is refused, and nothing is kept.
+    assert_eq!(
+        post(
+            "/v1/agent/feedback",
+            json!({"token": token, "text": format!("my token is {token}")}),
+            false
+        ),
+        (400, json!({"refused": "token-in-body"}))
+    );
+}
+
+/// #5958: the owner lists and deletes with the account's own sign-in, no Soul's token, so what was sent stays theirs
+/// after the Soul retires; a send still needs the token, and with neither the list is refused.
+#[test]
+fn a5958_the_owner_lists_and_deletes_by_sign_in() {
+    use crate::accounts::feedback::route as fb;
+    use crate::accounts::serve::App;
+    use serde_json::{Value, json};
+    let accounts = crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap();
+    let owner = accounts
+        .sign_in(crate::accounts::start::TEST_ISSUER, "owner", T0)
+        .unwrap()
+        .account;
+    let (pairing, _) = store();
+    let Poll::Token { token, .. } = pair(&pairing, &owner, "studio laptop", None, false, T0) else {
+        panic!("paired");
+    };
+    let app = App {
+        store: accounts,
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    };
+    let post = |path: &str, body: Value| -> (u16, Value) {
+        let (status, _, text, _) =
+            fb(&app, "POST", path, None, body.to_string().as_bytes(), false).expect("a path");
+        (status, serde_json::from_str(&text).unwrap_or_default())
+    };
+    let (_, sent) = post(
+        "/v1/agent/feedback",
+        json!({"token": token, "text": "the gate"}),
+    );
+    let id = sent["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        post(
+            "/v1/agent/feedback",
+            json!({"test_person": "owner", "text": "x"})
+        )
+        .0,
+        400,
+        "a send needs the Soul's token"
+    );
+    assert_eq!(
+        post("/v1/agent/feedback/list", json!({})),
+        (401, json!({"refused": "signed-out"}))
+    );
+    assert_eq!(
+        post(
+            "/v1/agent/feedback/list",
+            json!({"test_person": "someone else"})
+        )
+        .1,
+        json!({"feedback": []})
+    );
+    let (status, list) = post("/v1/agent/feedback/list", json!({"test_person": "owner"}));
+    assert_eq!(
+        (status, list["feedback"][0]["id"].clone()),
+        (200, json!(id))
+    );
+    assert_eq!(
+        post(
+            "/v1/agent/feedback/delete",
+            json!({"test_person": "owner", "id": id})
+        ),
+        (200, json!({"deleted": true, "id": id}))
     );
 }
