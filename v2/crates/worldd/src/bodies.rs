@@ -1186,11 +1186,13 @@ impl Bodies {
     /// from where the log had it to where it is placed or carried.
     fn restarted_as(&mut self, body: Id, how: &'static str, node: Id, from: Vec3, to: Vec3) {
         eprintln!(
-            "worldd: restart: {} {how}: from ({}, {}) to ({}, {}) µm",
+            "worldd: restart: {} {how}: from ({}, {}, {}) to ({}, {}, {}) µm",
             replica::world_model::show(body),
             from.x,
+            from.y,
             from.z,
             to.x,
+            to.y,
             to.z
         );
         self.resumed.push((body, how));
