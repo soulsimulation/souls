@@ -21,7 +21,7 @@ import {setupParts} from './build-setup.mjs';
 import {fixtureReaderPin, checkPreparedFixture} from './fixture-preparation.mjs';
 import {makePlan, PRESETS} from './make-plan.mjs';
 import {V1_BUILD_CASES, v1BuildPlan, seedV1BuildPlan} from './v1-build-plan.mjs';
-import {TEMPLATE, FACTS, ROW, CAMERAS, preserveBuildFailure, safeBuildFailure} from './first-build.mjs';
+import {TEMPLATE, FACTS, ROW, CAMERAS, preserveBuildFailure, safeBuildFailure, waitForBuildViewer} from './first-build.mjs';
 import {pairCreator, groundOf} from './rack-bay.mjs';
 import {holdersOf} from './holders.mjs';
 import {readWorldLog} from './world-log.mjs';
@@ -108,8 +108,8 @@ export async function main(argv = process.argv.slice(2)) {
       if (bodies) {
         const body = bodies[seats.length - 1];
         requireOk(await seat.cli('wear', body.preset));
-        if (!await viewer.until(() => verifyFilmBody(viewer.nodes.get(pageKey(birth.body)), body)))
-          throw Error('film BODY revision missing from public stream');
+        await waitForBuildViewer(viewer, () => verifyFilmBody(viewer.nodes.get(pageKey(birth.body)), body),
+          'film BODY revision missing from public stream');
       }
       seat.act = req => sendBuildAct(seat, req);
       return seat;
@@ -131,11 +131,11 @@ export async function main(argv = process.argv.slice(2)) {
       const before = new Set(viewer.nodes.keys());
       requireOk(await god('batch', JSON.stringify([{...op, name: 1}])));
       let created;
-      if (!await viewer.until(() => {
+      await waitForBuildViewer(viewer, () => {
         const fresh = [...viewer.nodes.values()].filter(n => !before.has(n.id) && plain(n.kind) === op.kind);
         if (fresh.length === 1) created = fresh[0].id;
         return !!created;
-      })) throw new Error('creator placement missing from public stream');
+      }, 'creator placement missing from public stream');
       return created;
     };
     const planId = await place({op: 'place', kind: plan.kind, in: ground, at: [ROW[0], 0, ROW[1]], title: 'joined build'});
@@ -144,10 +144,10 @@ export async function main(argv = process.argv.slice(2)) {
     await god.quit(); god = null;
     await proposer.act({op: 'act', verb: 'activity:propose', target: clientKey(planId), params: {1: await carryKind(viewer, pkg)}});
     let activity;
-    if (!await viewer.until(() => {
+    await waitForBuildViewer(viewer, () => {
       activity = [...viewer.nodes.values()].find(n => n.parent === planId && plain(n.kind) === 'mars:carry_activity')?.id;
       return !!activity;
-    })) throw new Error('proposed build missing from public stream');
+    }, 'proposed build missing from public stream');
     observer = startPublicObserver({root: REPO_ROOT, executable, worldDir: join(run.world.dir, 'world'), output: dir, anchorBody: proposer.info().body, env});
     if (recording) {
       browser = await launchFilmBrowser(REPO_ROOT, opt('browser-cache'));

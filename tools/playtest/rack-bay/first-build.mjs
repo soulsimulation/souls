@@ -70,7 +70,23 @@ export function safeBuildFailure(error, {root = REPO_ROOT} = {}) {
       signal: signals.has(c.signal) ? c.signal : null, stderrBytes: Number.isSafeInteger(c.stderrBytes) && c.stderrBytes >= 0 ? c.stderrBytes : 0,
       spawnCode: codes.has(c.spawnCode) ? c.spawnCode : null};
   }
+  if (error?.viewerWait?.reason === 'deadline') out.viewerWait = {reason: 'deadline'};
+  else if (error?.viewerWait?.reason === 'viewer-error') {
+    const first = error.viewerWait.error;
+    const {code, source} = safeBuildFailure({code: first?.code, stack: typeof first === 'string' ? first : first?.stack}, {root});
+    out.viewerWait = {reason: 'viewer-error', diagnostic: {code, source}};
+  }
   return out;
+}
+
+/** Keep the viewer's unchanged predicate and default deadline, retaining why its wait returned false. */
+export async function waitForBuildViewer(viewer, predicate, message) {
+  if (await viewer.until(predicate)) return;
+  const error = new Error(message);
+  // Raw worker stack strings stay non-enumerable and only pass through the safe parser for evidence.
+  Object.defineProperty(error, 'viewerWait', {value: viewer.errors.length
+    ? {reason: 'viewer-error', error: viewer.errors[0]} : {reason: 'deadline'}});
+  throw error;
 }
 
 /** The run's first exception wins. Record it before cleanup, and still attempt every owned cleanup. */
