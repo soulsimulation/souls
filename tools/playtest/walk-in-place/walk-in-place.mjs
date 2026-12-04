@@ -31,25 +31,32 @@ try {
   note('join', await seat.join());
   const found = note('find lookout', await seat.cli('find', 'lookout'));
   const stairs = note('find stair', await seat.cli('find', 'stair'));
-  const lookout = found.found?.find((f) => /lookout-bay|lookout/i.test(f.name ?? '')) ?? found.found?.[0];
-  if (!lookout) throw new Error('no lookout in the copy');
+  // The lookout's deck (`core/deck`, imported as `eden:deck`), and what it holds: its floor nodes.
+  const lookout = found.found?.find((f) => /:deck$/.test(f.kind ?? ''));
+  if (!lookout) throw new Error('no lookout deck in the copy');
   note('object lookout', await seat.cli('object', lookout.id));
-  const inside = note('in lookout', await seat.cli('query', JSON.stringify({ in: lookout.id })));
-  for (const s of (stairs.found ?? []).slice(0, 2)) note(`object ${s.id}`, await seat.cli('object', s.id));
-  // The deck's floor: a raised floor node of the lookout (its places, else its children that are floors).
-  const kids = inside.things ?? inside.inside ?? inside.rows ?? [];
-  const floor = kids.find((k) => /floor/.test(String(k.kind ?? k.id)) && !/floor-0$/.test(String(k.id))) ?? kids[0] ?? lookout;
-  const target = floor.id ?? lookout.id;
-  note('look before', await seat.cli('look'));
-  const walked = note(`act ${target}`, await seat.cli('act', target, '--wait'));
-  note('look after', await seat.cli('look'));
-  note('status after', await seat.cli('status'));
-  const tried = walked?.receipt?.try;
-  if (typeof tried === 'string' && tried.startsWith('act ')) {
-    note(tried, await seat.cli(...tried.split(' ').filter(Boolean), '--wait'));
-    note(`act ${target} again`, await seat.cli('act', target, '--wait'));
-    note('look at the end', await seat.cli('look'));
+  const floorsOf = (answer) => (answer.answers?.[0]?.inside ?? []).filter((k) => /:floor$/.test(String(k.kind ?? '')));
+  const deckFloors = floorsOf(note('place lookout', await seat.cli('query', JSON.stringify([{ place: lookout.id, depth: 2 }]))));
+  const stairFloors = [];
+  for (const s of (stairs.found ?? []).filter((f) => /lookout/.test(f.name ?? ''))) {
+    note(`object ${s.id}`, await seat.cli('object', s.id));
+    stairFloors.push(...floorsOf(note(`place ${s.id}`, await seat.cli('query', JSON.stringify([{ place: s.id, depth: 2 }])))));
   }
+  const walk = async (id, label = `act ${id}`) => {
+    const r = note(label, await seat.cli('act', id, '--wait'));
+    note(`look after ${label}`, await seat.cli('look'));
+    return r;
+  };
+  // From the ground: the deck, then its floor. Each receipt says whether the Soul is in it (`in_place`), and its way
+  // up (`try`: acts, in order) or why none.
+  note('look before', await seat.cli('look'));
+  await walk(lookout.id);
+  const floor = deckFloors[0]?.id ?? lookout.id;
+  const walked = await walk(floor);
+  // The way the receipt names, then the floor again; with none named, the stair's floors from the top down, then the floor.
+  const named = [...String(walked?.receipt?.try ?? '').matchAll(/act (\S+)/g)].map((m) => m[1]).filter((id) => id !== floor);
+  for (const id of named.length ? named : stairFloors.map((f) => f.id).reverse()) await walk(id, `act ${id} (${named.length ? 'the receipt\'s way up' : 'a stair floor'})`);
+  await walk(floor, `act ${floor} again`);
 } catch (e) {
   note('error', { message: String(e?.message ?? e) });
   process.exitCode = 1;

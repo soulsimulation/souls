@@ -705,10 +705,13 @@ export async function actEnd(ask, sent, { ms = ACT_WAIT_MS, every = 200, mail = 
           ...(r?.receipt?.sat_in ? { sat_in: r.receipt.sat_in } : {}),
           // First-day round 4: aboard a balloon, when it takes off (done) or when this Soul can get off (refused).
           ...(r?.receipt?.aboard ? { aboard: r.receipt.aboard } : {}),
-          // R1b: refused, one offer of the same thing that would work instead.
-          ...(phase === 'refused' && r?.receipt?.try ? { try: r.receipt.try } : {}),
-          // A walk that could not get there: what it waited for, as the world's ladder named it (daemon stuck.mjs).
-          ...(phase === 'refused' && r?.receipt?.why ? { why: r.receipt.why } : {}) };
+          // #5946: a walk to a place, whether this Soul is in it now
+          ...(typeof r?.receipt?.in_place === 'boolean' ? { in_place: r.receipt.in_place } : {}),
+          // R1b: refused, one offer of the same thing that would work instead; #5946: not in a raised place, its way up.
+          ...((phase === 'refused' || r?.receipt?.in_place === false) && r?.receipt?.try ? { try: r.receipt.try } : {}),
+          // A walk that could not get there: what it waited for, as the world's ladder named it (daemon stuck.mjs);
+          // #5946: or why a raised place has no way up on foot.
+          ...((phase === 'refused' || r?.receipt?.in_place === false) && r?.receipt?.why ? { why: r.receipt.why } : {}) };
       }
       if (message) {
         return { ...sent, ...(r?.ok ? r : {}), phase: 'running', stillRunning: true, message: { id: message.id, text: String(message.text), at: message.at },
