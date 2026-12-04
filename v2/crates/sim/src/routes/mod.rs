@@ -1204,7 +1204,8 @@ impl Map {
                 // A part on the square's near line belongs to the square before it too, which reaches the line: met
                 // there when this square has no ground at it, or is not cut (#5603, as `squares_at`).
                 // A part that only touches the line (one point) lies in the square before already: no second portal.
-                let line = pa != pb;
+                // A whole end that is one point (a link narrower than the clearance) is visited in this square only.
+                let line = pa != pb || a == b2;
                 let (on_x, on_z) = (
                     line && pa[0] == x && pb[0] == x,
                     line && pa[1] == z && pb[1] == z,

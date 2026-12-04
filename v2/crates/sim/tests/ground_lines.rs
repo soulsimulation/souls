@@ -577,6 +577,34 @@ fn a_flights_foot_beside_a_squares_line_is_found() {
     );
 }
 
+/// A ladder narrower than a body's clearance (600 mm: its ends are single points) whose foot is exactly on the line
+/// x = 64 m, the ground past it a 2 m steep band: the foot's one point lies on square 4's near line, where only square
+/// 3 has ground, and is met there (`end_portals`). Fails if a single-point end is taken for a part that only touches
+/// the line (fb3e22734): met nowhere, the deck cut off.
+#[test]
+fn a_narrow_ladders_point_foot_on_a_steep_line_is_met() {
+    let ladder =
+        deck(64_000 - 4_000, 5_300, 0, "ladder").replace(r#""width": 1200"#, r#""width": 600"#);
+    let (t, nodes) = town_of(steep_with(&ladder, 2), b"lines-ladder-point");
+    let foot = t
+        .buildings
+        .iter()
+        .find(|b| b.thing == nodes["e_deck"])
+        .and_then(|b| b.links.iter().find(|l| l.kind == sim::links::Kind::Ladder))
+        .and_then(|l| l.ends[0])
+        .expect("the ladder's foot");
+    assert_eq!(
+        (foot.a, foot.a.x),
+        (foot.b, 64 * M),
+        "a single point on the line"
+    );
+    let (what, met, reach) = flight_out(&t, &nodes, Vec3::new(56 * M, 0, 5_300_000));
+    assert!(
+        met && reach,
+        "{what}, every end met {met}, leads out {reach}"
+    );
+}
+
 /// A fence 13 m long at (`x`, 0, `z`) mm turned `yaw` millidegrees, along its own x, 100 mm thick, with a 1 m gate in
 /// its middle: a doorway the open ground holds both ends of, a link of the open ground itself.
 fn fence(x: i64, z: i64, yaw: i64) -> String {
