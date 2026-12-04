@@ -34,6 +34,10 @@
 //!   stretch of edge and lie within [`STEP`] of each other in height (a bridge's deck, quads 100 to 145 mm apart) are
 //!   cut as two heights, each shrunk at that edge like any other; the stretch is a step too, at the height between
 //!   them, which N4 makes a link from the floor to itself (#3224). Surfaces further apart are joined only by a stair.
+//!   A floor with no room on the open ground (a deck, a stage, a platform) whose top at an open edge lies more than a
+//!   step above the ground and no more than two gets a tread at half that height along that edge, so it is stepped
+//!   up onto as an entrance flight of two risers; a higher top is reached only by its own stairs, ramps or ladders,
+//!   and a walk onto one with none is refused `walk.top-too-high` (#5906, `scene::treads_of`).
 //!   Boxes overlap and cross the floor's edge, so they are a union taken away, never a list of holes; a floor may
 //!   fall into several pieces, and each piece is cut into triangles that keep its edges (`i_triangle`, then
 //!   Delaunay flips).

@@ -175,6 +175,15 @@ fn on_the_placed_west_racks_a_soul_stands_on_the_decks_top() {
     let set_out = me.pose.position.y;
     // Onto the deck (the open ground over it), across it, and off it.
     let (a, b) = (on_plan(&place, 8_500, 4_000), on_plan(&place, 9_000, 0));
+    println!(
+        "on the deck at x={} z={} mm and x={} z={} mm; off it at x={} z={} mm (the open ground's frame)",
+        a.x / 1000,
+        a.z / 1000,
+        b.x / 1000,
+        b.z / 1000,
+        start[0],
+        start[2]
+    );
     walk(&mut c, &mut t, me, SPEED, ground, a)
         .unwrap_or_else(|e| panic!("{}: {}", e.name, e.detail));
     let (on, ..) = run(&mut c, &mut t, id(1));

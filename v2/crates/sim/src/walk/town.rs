@@ -3272,6 +3272,44 @@ impl Town {
     }
 }
 
+/// A walk's name when no route reaches a top too high to step up onto (#5906).
+pub const TOP_TOO_HIGH: &str = "walk.top-too-high";
+
+/// A route refused `no-route` to spot `to` (on the map `map` of the open ground `open`) is refused
+/// [`TOP_TOO_HIGH`] instead when `to` lies on a floor no link leads onto from anywhere else whose top there is more
+/// than two steps ([`crate::ground::STEP`]) above the open ground under it: a stair, a ramp or a ladder reaches such a
+/// top, never a step up (N3 gives a tread only up to two steps).
+fn too_high(map: &Map, tree: &Tree, open: Id, to: Spot, e: Refusal) -> Refusal {
+    if e.name != "no-route" {
+        return e;
+    }
+    let node = map.patch_of(to.piece).node;
+    if node == open || map.ways_off(node) {
+        return e;
+    }
+    let w = map.world(to.piece, to.at);
+    let (x, y, z) = (w[0] * 1000, w[1] * 1000, w[2] * 1000);
+    let r = 2_000_000;
+    let t = crate::ground::scene::Terrain::within(tree, open, [x - r, z - r, x + r, z + r])
+        .ok()
+        .flatten();
+    let over = y - crate::ground::scene::Terrain::ground(t.as_ref(), x, z, y);
+    let most = 2 * crate::ground::STEP * 1000;
+    if over <= most {
+        return e;
+    }
+    refusal(
+        TOP_TOO_HIGH,
+        format!(
+            "the top of {} is {} mm over the ground there, more than a step up ({} mm), and no stair, ramp or \
+             ladder leads onto it; next: walk to the ground beside it",
+            show(node),
+            over / 1000,
+            most / 1000
+        ),
+    )
+}
+
 /// The ground a route crosses, each node with its version then (G3).
 type Crossed = Vec<(Id, u64)>;
 /// The open ground's squares a route crosses, in order (N17b).
@@ -3300,7 +3338,9 @@ fn plan_on(
         .get()
         .spot_for(node, goal, has)
         .ok_or_else(|| refusal("destination-gone", show(node)))?;
-    let route = map.route(tree, from, to, has)?;
+    let route = map
+        .route(tree, from, to, has)
+        .map_err(|e| too_high(map.get(), tree, open, to, e))?;
     let mut ground: Vec<(Id, u64)> = Vec::new();
     let mut squares: Vec<(i32, i32)> = Vec::new();
     for p in route.patches() {

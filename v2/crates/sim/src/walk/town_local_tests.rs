@@ -917,9 +917,10 @@ fn a_deck_whose_one_floor_is_removed_is_cut_alone_and_equals_the_whole() {
         "the floor's removal is rebuilt locally, not whole ({:?})",
         r.why
     );
-    // The work is the deck's own squares (it lies within one or two, with its clearance), not the world's.
+    // The work is the deck's own squares (it lies within one or two, with its clearance), not the world's: the deck
+    // read alone, and the gates, as the steps up onto it (#5906) were links the open ground held.
     assert!(
-        (1..=4).contains(&r.squares()) && r.squares() < squares && r.buildings() == 1,
+        (1..=4).contains(&r.squares()) && r.squares() < squares && r.buildings() <= 2,
         "{} of {squares} squares cut again, {} buildings read",
         r.squares(),
         r.buildings()

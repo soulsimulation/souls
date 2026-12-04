@@ -1062,6 +1062,185 @@ pub fn above_ground(t: Option<&Terrain>, s: &Surface) -> i64 {
     s.y - Terrain::ground(t, x, z, s.y)
 }
 
+/// An entrance tread's depth, µm (#5906): a body's standing clearance (360 mm) each side of it and 300 mm, the depth
+/// the import gives its mesh floors' treads (`import_eden`'s `TREAD_DEPTH`).
+const TREAD_DEPTH: i64 = 1_020_000;
+
+/// Surface `s` moved by `x`.
+fn moved(x: &Xform, s: &Surface) -> Result<Surface, String> {
+    Ok(Surface {
+        y: on_plane(x, [0, 0], s.y)?.y,
+        ring: s
+            .ring
+            .iter()
+            .map(|&p| on_plane(x, p, s.y).map(|q| [q.x, q.z]))
+            .collect::<Result<_, _>>()?,
+    })
+}
+
+/// The treads up onto the floor `floor` of a thing standing on the open ground (#5906), in the thing's frame
+/// (`to_ground` moves it into the ground's, on the terrain `t`). A floor that holds no room (a deck, a stage, a
+/// platform), at each edge of a surface whose top lies more than a [`STEP`] above the ground at the edge's middle and
+/// no more than two, gets a tread at half that height, [`TREAD_DEPTH`] deep, along each stretch of the edge with
+/// nothing of the thing in front of it within that depth: no other surface of the floor, no other floor or flight of
+/// the thing lower than a head over the tread, no box that meets a body standing on it (a wall, a rail). N3 steps
+/// from the ground onto the tread ([`steps_of`]) and from the tread onto the top ([`inner_steps_of`]), as up an
+/// entrance flight of two risers. A top higher than two steps is reached only by its own stairs, ramps or ladders.
+/// Facts from the geometry alone: a floor the import gave its treads already (a mesh floor's) has them in front of its
+/// edges, and their own edges lie within a step of the ground.
+fn treads_of(
+    tree: &Tree,
+    floor: Handle,
+    to_ground: &Xform,
+    t: Option<&Terrain>,
+) -> Result<Vec<Surface>, String> {
+    let kids = tree.children(floor).ok_or("a node that is gone")?;
+    if kids.iter().any(|&c| kind_of(tree, c) == ROOM) {
+        return Ok(Vec::new());
+    }
+    let mut own = surfaces_of(tree, floor, &Xform::IDENTITY)?;
+    // Counter-clockwise, so that each edge's outer side is its right.
+    for s in &mut own {
+        let a2: i128 = (0..s.ring.len())
+            .map(|k| {
+                let (u, v) = (s.ring[k], s.ring[(k + 1) % s.ring.len()]);
+                i128::from(u[0]) * i128::from(v[1]) - i128::from(v[0]) * i128::from(u[1])
+            })
+            .sum();
+        if a2 < 0 {
+            s.ring.reverse();
+        }
+    }
+    if own.is_empty() {
+        return Ok(own);
+    }
+    // Lower than a head over any tread of this floor: the edge's other surfaces' points, the lowest and highest
+    // they reach, and whether only a box meeting a body counts (a solid) or anything below a head (a floor, a flight).
+    let mut out = Vec::new();
+    let mut others: Vec<(Vec<Xz>, i64, i64, bool)> = Vec::new();
+    let thing = tree
+        .node(floor)
+        .and_then(|n| n.parent())
+        .and_then(|p| tree.handle(p))
+        .ok_or("a floor")?;
+    for &c in tree.children(thing).ok_or("a node that is gone")? {
+        if kind_of(tree, c) != FLOOR {
+            continue;
+        }
+        if c != floor {
+            for s in surfaces_of(tree, c, &Xform::IDENTITY)? {
+                others.push((s.ring, s.y, s.y, false));
+            }
+        }
+        let n = tree.node(c).ok_or("a node that is gone")?;
+        for r in n
+            .fields()
+            .get(&crate::links::F_STAIRS)
+            .map(row)
+            .unwrap_or(&[])
+        {
+            let r = row(r);
+            let n = |k: usize| r.get(k).and_then(int).map(|v| v * 1000);
+            let (Some(width), Some(y0), Some(y1)) = (n(3), n(4), n(5)) else {
+                continue;
+            };
+            let path: Vec<Xz> = r
+                .get(6)
+                .map(row)
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(|p| match row(p) {
+                    [x, z, ..] => Some([int(x)? * 1000, int(z)? * 1000]),
+                    _ => None,
+                })
+                .collect();
+            let half = i128::from(width / 2);
+            for w in path.windows(2) {
+                let (dx, dz) = (i128::from(w[1][0] - w[0][0]), i128::from(w[1][1] - w[0][1]));
+                let l = (dx * dx + dz * dz).isqrt().max(1);
+                let (nx, nz) = ((-dz * half / l) as i64, (dx * half / l) as i64);
+                let pts = [w[0], w[1]]
+                    .iter()
+                    .flat_map(|p| [[p[0] + nx, p[1] + nz], [p[0] - nx, p[1] - nz]])
+                    .collect();
+                others.push((pts, y0.min(y1), y0.max(y1), false));
+            }
+        }
+    }
+    for b in solids_under(tree, thing, thing)? {
+        others.push((b.ring.to_vec(), b.y0, b.y1, true));
+    }
+    for (p, s) in own.iter().enumerate() {
+        for k in 0..s.ring.len() {
+            let (a, b) = (s.ring[k], s.ring[(k + 1) % s.ring.len()]);
+            let e = [i128::from(b[0] - a[0]), i128::from(b[1] - a[1])];
+            let len = (e[0] * e[0] + e[1] * e[1]).isqrt();
+            if len == 0 {
+                continue;
+            }
+            let mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+            let g = on_plane(to_ground, mid, s.y)?;
+            let over = g.y - Terrain::ground(t, g.x, g.z, g.y);
+            if over <= STEP * 1000 || over > 2 * STEP * 1000 {
+                continue;
+            }
+            // On whole millimetres, as every surface is (N1).
+            let ty = (s.y - over / 2) / 1000 * 1000;
+            // Along the edge from a, and out of the surface, µm.
+            let along =
+                |q: Xz| (e[0] * i128::from(q[0] - a[0]) + e[1] * i128::from(q[1] - a[1])) / len;
+            let off =
+                |q: Xz| (e[1] * i128::from(q[0] - a[0]) - e[0] * i128::from(q[1] - a[1])) / len;
+            let at = |u: i128, d: i128| {
+                let mm = |v: i128| (v / 1000) as i64 * 1000;
+                [
+                    a[0] + mm((e[0] * u + e[1] * d) / len),
+                    a[1] + mm((e[1] * u - e[0] * d) / len),
+                ]
+            };
+            let depth = i128::from(TREAD_DEPTH);
+            let before = |lo: i64, hi: i64, solid: bool| {
+                if solid {
+                    hi > ty + BODY_LOW * 1000 && lo < ty + BODY_HIGH * 1000
+                } else {
+                    lo < ty + BODY_HIGH * 1000
+                }
+            };
+            let mut faced: Vec<(i128, i128)> = own
+                .iter()
+                .enumerate()
+                .filter(|(q, _)| *q != p)
+                .map(|(_, r)| &r.ring)
+                .chain(
+                    others
+                        .iter()
+                        .filter(|o| before(o.1, o.2, o.3))
+                        .map(|o| &o.0),
+                )
+                .filter_map(|pts| {
+                    let (u, o): (Vec<i128>, Vec<i128>) =
+                        pts.iter().map(|&q| (along(q), off(q))).unzip();
+                    let (u0, u1) = (*u.iter().min()?, *u.iter().max()?);
+                    let (o0, o1) = (*o.iter().min()?, *o.iter().max()?);
+                    (o1 > 0 && o0 < depth && u1 > 0 && u0 < len).then_some((u0.max(0), u1.min(len)))
+                })
+                .collect();
+            faced.sort_unstable();
+            let mut from = 0;
+            for (lo, hi) in faced.into_iter().chain([(len, len)]) {
+                if lo - from >= 10_000 {
+                    out.push(Surface {
+                        y: ty,
+                        ring: vec![at(from, 0), at(from, depth), at(lo, depth), at(lo, 0)],
+                    });
+                }
+                from = from.max(hi);
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Ground cover: the floor `floor` holds no room (no walls bound it) and every surface of it lies within [`STEP`] of
 /// the ground under it, read in `frame` (the open ground's, on its terrain `t`). Its surfaces in `frame` when it is;
 /// `None` when it is a floor of its own.
@@ -1128,6 +1307,9 @@ fn things_below_on(
                     let thing = n.parent().and_then(|p| tree.handle(p)).ok_or("a floor")?;
                     let x = xform_to(tree, thing, frame)?;
                     f.extend(surfaces_of(tree, h, &x)?);
+                    for s in treads_of(tree, h, &x, t)? {
+                        f.push(moved(&x, &s)?);
+                    }
                     let steps = steps_of(tree, h, &x, &x, t)?;
                     s.doorways.extend(steps);
                 }
@@ -1439,7 +1621,8 @@ fn steps_of(
     t: Option<&Terrain>,
 ) -> Result<Vec<Doorway>, String> {
     let id = tree.node(floor).ok_or("a node that is gone")?.id();
-    let own = surfaces_of(tree, floor, &Xform::IDENTITY)?;
+    let mut own = surfaces_of(tree, floor, &Xform::IDENTITY)?;
+    own.extend(treads_of(tree, floor, to_ground, t)?);
     // The surfaces are whole millimetres (N1), so the grid holds them exactly.
     let grid = |p: &Xz| P::new((p[0] / 1000) as i32, (p[1] / 1000) as i32);
     let rings: Vec<Vec<P>> = own
@@ -1678,6 +1861,9 @@ impl Scene {
                                 ];
                             }
                             let g = tree.node(a).ok_or("the ground")?.id();
+                            // And under its treads, a tread's depth beyond (#5906).
+                            let d = 2 * TREAD_DEPTH;
+                            let bb = [bb[0] - d, bb[1] - d, bb[2] + d, bb[3] + d];
                             s.terrain = Terrain::within(tree, g, bb)?;
                             if cover_of(tree, h, a, s.terrain.as_ref())?.is_some() {
                                 return Err("ground-cover: walked as the open ground".into());
@@ -1696,6 +1882,11 @@ impl Scene {
                 s.surfaces = surfaces_of(tree, h, &Xform::IDENTITY)?;
                 if s.surfaces.is_empty() {
                     return Err("a floor with no surfaces".into());
+                }
+                if let Some(g) = on_ground {
+                    let to_ground = xform_to(tree, thing, g)?;
+                    let treads = treads_of(tree, h, &to_ground, s.terrain.as_ref())?;
+                    s.surfaces.extend(treads);
                 }
                 s.seams = seams_of(tree, h);
                 s.doorways.extend(seam_steps(id, &s.seams));
