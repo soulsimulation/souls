@@ -37,11 +37,13 @@ export function taggedRequest(req, env = process.env) {
 /** The turn's harness arguments. Claude may run only this client, exactly as the prompt writes it (`node "<client>"
  * ...`), never `node -e` or any other script. */
 export const soulsCommand = (script) => `node ${JSON.stringify(script)}`;
-export function harnessArgs(harness, prompt, script, custom) {
+export function harnessArgs(harness, prompt, script, model = null, custom) {
   if (harness === 'custom') return fillTemplate(custom.args, { prompt, cli: soulsCommand(script), mcp: custom.mcp });
+  // #5889: the owner's model for this harness, when set (`away model`); else the harness's own default.
+  const pick = model ? (harness === 'claude' ? ['--model', model] : ['-m', model]) : [];
   // #5887: each harness's machine-readable output, for the tokens it reports (Claude's one JSON result, Codex's events).
-  return harness === 'claude' ? ['-p', prompt, '--output-format', 'json', '--allowedTools', `Bash(${soulsCommand(script)}:*)`]
-    : ['exec', '--json', '--skip-git-repo-check', '--sandbox', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=true', prompt];
+  return harness === 'claude' ? ['-p', prompt, '--output-format', 'json', ...pick, '--allowedTools', `Bash(${soulsCommand(script)}:*)`]
+    : ['exec', '--json', ...pick, '--skip-git-repo-check', '--sandbox', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=true', prompt];
 }
 const count = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
 /**
@@ -84,9 +86,9 @@ function usageLines(stream, most = 4_000_000) {
 /** One away turn may run this long. A turn still running then is stopped, logged `away-turn-time-limit` and counted
  * as a failed start, so three in a row rest away with `three-failed-starts`. */
 export const TURN_LIMIT_MS = 20 * 60_000;
-export function runAgent({ home, script, command, harness, template, turn, env = process.env, spawnAgent = spawn, limitMs = TURN_LIMIT_MS }) {
+export function runAgent({ home, script, command, harness, template, turn, env = process.env, spawnAgent = spawn, limitMs = TURN_LIMIT_MS, model = null }) {
   // #5890: a custom harness's template, filled with this turn's prompt, its one command and its MCP server.
-  const args = harnessArgs(harness, turnPrompt(turn, script), script, harness === 'custom' ? { args: template ?? [], mcp: mcpConfig({ script, home, turn }) } : undefined);
+  const args = harnessArgs(harness, turnPrompt(turn, script), script, model, harness === 'custom' ? { args: template ?? [], mcp: mcpConfig({ script, home, turn }) } : undefined);
   const clean = Object.fromEntries(['PATH', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'SYSTEMROOT', 'SystemRoot', 'TEMP', 'TMP'].filter((k) => env[k]).map((k) => [k, env[k]]));
   return new Promise((ok) => {
     const mode = readState(home);

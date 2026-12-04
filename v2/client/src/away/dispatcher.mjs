@@ -7,6 +7,7 @@ import { clientOf, outdated, runtimeOf, soulsWithTokens } from '../home/home.mjs
 import { jobLoaded, launchError } from './install.mjs';
 import { lock, readState, writeState, withControl } from './state.mjs';
 import { ownerBudget } from './budget.mjs';
+import { settingsView } from './settings.mjs';
 import { droppedLogRows, logWake, plainRow, readLog, tokenSummary } from './log.mjs';
 /** Only Souls holding a token can be served. Off and status ask running daemons alone, and never start one. The owner's
  * `quit` leaves a marker in the Soul's runtime folder (its next start removes it): dispatch restarts, once per dispatch,
@@ -83,7 +84,7 @@ export async function awayStatus(options) {
     ...(missing ? { code: 'away-job-not-loaded', say: 'Away is switched on, but its background job is not loaded, so no away turn can start. Run away on again.' }
       : launch ? { code: launch.reason, say: 'Away is switched on, but its job could not find node or the Souls client (moved or upgraded), so no away turn can start. Run away on again.' } : {}),
     restingReason: launch?.reason ?? state.restingReason ?? ownerBudget(state, o.now()).restingReason, failedStarts: state.failedStarts ?? 0,
-    budget: ownerBudget(state, o.now()), tokens: tokenSummary(readLog(o.home), { now: o.now(), enabledAt: state.enabled ? state.enabledAt ?? null : null }),
+    budget: ownerBudget(state, o.now()), settings: settingsView(state), tokens: tokenSummary(readLog(o.home), { now: o.now(), enabledAt: state.enabled ? state.enabledAt ?? null : null }),
     souls, recent, lines: recent.map(plainRow), discardedLogRows: droppedLogRows(o.home),
     note: 'This computer must stay awake. A closed or sleeping computer cannot run its Souls. The local log keeps the newest 1000 rows.' };
 }
@@ -101,7 +102,10 @@ export async function dispatch(options) {
   try {
     // Re-read after the atomic lock: another setup/off may have run while this process waited.
     if (!matches(o.home, generation)) return { ok: true, reason: 'off' };
+    // #5889: a Soul the owner skipped is left out of away turns; status still lists it.
+    const skipped = new Set(state.skip ?? []);
     for (const soul of o.souls) {
+      if (skipped.has(soul)) continue;
       let snap;
       try { snap = await o.ask(soul, { op: 'away', do: 'snapshot' }); }
       catch (e) { if (!notRunning(e) || !(snap = await restarted(o, soul, generation))) continue; }
