@@ -1129,7 +1129,7 @@ fn beside_a_door() -> Option<(Town, crate::ground::scene::Doorway, [i64; 2], Par
     use crate::ground::scene::Scene;
     let w = testworld::generate(1, 0).ok()?;
     let (x, z) = clear_row(&town_of(&w.text));
-    let text = with_yard(&w.text, [-20_000, 25_000, 20_000, 41_000]);
+    let text = with_yard(&w.text, [-32_000, 24_000, 32_000, 96_000]);
     let text = with_deck_at(&text, (x + 4, z + 3), 400);
     let deck = import_eden::load(&text).ok()?.nodes["fixture-deck"];
     let t = town_of(&text);
