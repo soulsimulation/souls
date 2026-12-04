@@ -15,6 +15,15 @@ use replica::world_model::plain;
 use super::{BODY_HIGH, BODY_LOW, P, STEP, ccw, op};
 use std::collections::BTreeMap;
 
+/// Probe: near_of, treads_of, others_of: calls and ns each.
+pub static PROBE: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+
+fn probe(k: usize, t0: std::time::Instant) {
+    use std::sync::atomic::Ordering::Relaxed;
+    PROBE[k].fetch_add(1, Relaxed);
+    PROBE[k + 1].fetch_add(t0.elapsed().as_nanos() as u64, Relaxed);
+}
+
 pub const F_OPEN_DOOR_LINK: u64 = 7; // a door thing: the doorway link it stands in (N1's F_DOORWAY)
 pub const F_OUTLINE: u64 = 11;
 pub const F_SOLIDS: u64 = 12;
@@ -1107,6 +1116,19 @@ fn near_of(
     to_ground: &Xform,
     own: &[Surface],
 ) -> Result<Vec<Nearby>, String> {
+    let t0 = std::time::Instant::now();
+    let r = near_of_(tree, ground, floor, to_ground, own);
+    probe(0, t0);
+    r
+}
+
+fn near_of_(
+    tree: &Tree,
+    ground: Handle,
+    floor: Handle,
+    to_ground: &Xform,
+    own: &[Surface],
+) -> Result<Vec<Nearby>, String> {
     let thing = tree
         .node(floor)
         .and_then(|n| n.parent())
@@ -1202,6 +1224,13 @@ type Other = (Vec<Xz>, i64, i64, bool);
 /// points, the lowest and highest it reaches, and whether only a box meeting a body counts (a solid) or anything
 /// below a head (a floor, a flight), in the thing's frame.
 fn others_of(tree: &Tree, floor: Handle) -> Result<Vec<Other>, String> {
+    let t0 = std::time::Instant::now();
+    let r = others_of_(tree, floor);
+    probe(4, t0);
+    r
+}
+
+fn others_of_(tree: &Tree, floor: Handle) -> Result<Vec<Other>, String> {
     let mut others: Vec<Other> = Vec::new();
     let thing = tree
         .node(floor)
@@ -1271,6 +1300,19 @@ fn others_of(tree: &Tree, floor: Handle) -> Result<Vec<Other>, String> {
 /// Facts from the geometry alone: a floor the import gave its treads already (a mesh floor's) has them in front of its
 /// edges, and their own edges lie within a step of the ground.
 fn treads_of(
+    tree: &Tree,
+    floor: Handle,
+    ground: Handle,
+    to_ground: &Xform,
+    t: Option<&Terrain>,
+) -> Result<Vec<Surface>, String> {
+    let t0 = std::time::Instant::now();
+    let r = treads_of_(tree, floor, ground, to_ground, t);
+    probe(2, t0);
+    r
+}
+
+fn treads_of_(
     tree: &Tree,
     floor: Handle,
     ground: Handle,
