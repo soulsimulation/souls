@@ -138,6 +138,10 @@ fn fixture_clear_nonoverlapping_stocks_are_not_rejected() {
 }
 
 fn public_input() -> J {
+    public_input_with_body_at(Vec3::new(-4_000_000, 0, -4_000_000))
+}
+
+fn public_input_with_body_at(body_at: Vec3) -> J {
     use replica::effects::{NodeState, State};
     let entry=json::parse(r#"{"format":"souls-entry/1","kind":"test:load","owner":"thing","points":{"a":{"role":"grip","at_mm":[0,300,-1000]},"b":{"role":"grip","at_mm":[0,300,1000]}},"geometry":{"bounds_mm":[600,600,2000]},"motion":{"how":"two_hands"}}"#).unwrap();
     let plan=json::parse(r#"{"format":"souls-entry/1","kind":"test:plan","owner":"thing","slots":{"part":{"admits":"thing","kinds":["test:load"],"most":1,"at_mm":[0,0,0]}}}"#).unwrap();
@@ -178,15 +182,9 @@ fn public_input() -> J {
     state
         .nodes
         .insert(id(2), node(&ground, id(1), Vec3::ZERO, BTreeMap::new()));
-    state.nodes.insert(
-        id(3),
-        node(
-            &body,
-            id(2),
-            Vec3::new(-4_000_000, 0, -4_000_000),
-            BTreeMap::new(),
-        ),
-    );
+    state
+        .nodes
+        .insert(id(3), node(&body, id(2), body_at, BTreeMap::new()));
     state.nodes.insert(
         id(4),
         node(
@@ -357,5 +355,40 @@ fn fixture_accepts_the_exact_runtime_measurement_boundary() {
         Some(&J::Bool(true)),
         "{}",
         result.to_json()
+    );
+}
+
+#[test]
+fn fixture_boundary_refuses_invalid_order_unknown_events_and_physical_faults() {
+    let marker = || obj(vec![("op", text("measurement-start"))]);
+    let mut duplicate = public_input();
+    append_event(&mut duplicate, marker());
+    append_event(&mut duplicate, marker());
+    assert_eq!(check(&duplicate).get("proved"), Some(&J::Bool(false)));
+    let mut early = public_input();
+    let J::Obj(fields) = &mut early else { panic!() };
+    let (_, J::Arr(events)) = fields.iter_mut().find(|(k, _)| k == "events").unwrap() else {
+        panic!()
+    };
+    events.insert(0, marker());
+    assert_eq!(check(&early).get("proved"), Some(&J::Bool(false)));
+    for event in [
+        obj(vec![("op", text("unknown"))]),
+        obj(vec![
+            ("op", text("measurement-start")),
+            ("bytes", text("00")),
+        ]),
+    ] {
+        let mut bad = public_input();
+        append_event(&mut bad, event);
+        assert_eq!(check(&bad).get("proved"), Some(&J::Bool(false)));
+    }
+    let mut occupied = public_input_with_body_at(Vec3::new(5_000_000, 0, 0));
+    append_event(&mut occupied, marker());
+    let result = check(&occupied);
+    assert_eq!(result.get("proved"), Some(&J::Bool(false)));
+    assert_eq!(
+        result.get("unproved").and_then(J::str),
+        Some("fixture measurement setup physical gate refused")
     );
 }

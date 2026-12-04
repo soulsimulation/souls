@@ -96,8 +96,27 @@ fn prepared(input: &J) -> R<J> {
     if events.is_empty() {
         return Err("fixture capture empty".into());
     }
+    let mut measuring = false;
     for event in events {
-        session.command(event)?;
+        if event.get("op").and_then(J::str) == Some("measurement-start") {
+            // Driver metadata, handled as in physical-observer.mjs; never a public Part.
+            if session.header.is_none() || measuring || event.obj().is_none_or(|v| v.len() != 1) {
+                return Err("fixture measurement boundary requires configured setup".into());
+            }
+            let gate = session.command(&obj(vec![("op", text("inspect"))]))?;
+            if gate.get("proved") != Some(&J::Bool(true))
+                || gate
+                    .get("faults")
+                    .and_then(J::arr)
+                    .is_none_or(|v| !v.is_empty())
+            {
+                return Err("fixture measurement setup physical gate refused".into());
+            }
+            measuring = true;
+        } else {
+            // Unknown operations still reach the unchanged strict reader and refuse.
+            session.command(event)?;
+        }
     }
     let inspection = session.command(&obj(vec![("op", text("inspect"))]))?;
     if inspection.get("proved") != Some(&J::Bool(true))
