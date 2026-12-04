@@ -54,7 +54,7 @@ import { seatHeight } from './fixtures.ts';
 import {blendWaterFoot} from './water-foot-blend.ts';
 import { BODY_MODEL, UP, ankleLocal, armLen, armTo, armsOf, clamp01, contact, curlHand, legTo, legsOf, palm, place, setWorldQuat, smooth, spineOf, swing, turn, type Arm, type Leg, type Spine } from './rig.ts';
 import { BEND_SHARE, KNEE_Y, KNEEL_SIDE, NEUTRAL, approach, kneelDrop, shoulderAt, solvePosture, styleFor, type Dims, type Posture, type Target } from './posture.ts';
-import { groundFootLift } from './ground-foot-fit.ts';
+import { rootFootLift } from './ground-foot-fit.ts';
 import { flightOf, gaitAt, stairFootTarget, type Flight, type Gait } from './stair-gait.ts';
 import {measureStairRigContact,stairContactEnvelope,stairBearingRotation,type StairRigContact} from './stair-rig-contact.ts';
 import {stairSoleFit} from './stair-sole.ts';
@@ -1267,9 +1267,7 @@ export class HumanViews {
       // whole body on the ground along the heading: on the back (head behind the body point, hips over it) or face down
       // in a plank (feet at the body point); only the arms and the torso raise are layered on top
       const hip = v.dims?.hipH ?? 0.9, c = Math.cos(yaw), s = Math.sin(yaw);
-      if (act.lying.face === 'back') { h.rotation.z = Math.PI / 2; h.position.x += c * hip; h.position.z += s * hip; const fit = lyingFloor(h.position.y, h.position.x, h.position.z, c, s); lieFloor = fit.y + (v.bench ?? 0); h.position.y = lieFloor + 0.1;
-        // on a slope the whole body lies along the ground (head uphill or down), not level above its highest point
-        if (fit.k !== 0 && !v.bench) h.quaternion.premultiply(_tilt.setFromAxisAngle(_axis.set(-s, 0, c), Math.atan(fit.k))); }
+      if (act.lying.face === 'back') { h.rotation.z = Math.PI / 2; h.position.x += c * hip; h.position.z += s * hip; lieFloor = h.position.y + (v.bench ?? 0); h.position.y = lieFloor + 0.1; }
       else { h.rotation.z = -(Math.PI / 2 - act.lying.raise) * tilt; h.position.y += 0.06 * tilt; }
     } else if (act && act.hop > 0 && b.sitW === 0) h.position.y += act.hop;
     // leisure: a rider moves with the swing or the see-saw plank they sit on (play-motion.ts); the scenery seat follows
@@ -1743,7 +1741,7 @@ export class HumanViews {
       if (act.lying?.face === 'front') v.arms.forEach((arm, i) => {
         const target = targets[i]; if (!target) return;
         curlHand(arm, 0);
-        const support = groundUnder(target.x, target.z, lieFloor);
+        const support = lieFloor;
         target.y = Math.max(target.y, support + .04);
         for (let n = 0; n < 3; n++) {
           flatHand(v, arm, target, support, tilt, V().copy(_right).multiplyScalar(-arm.side * .6).addScaledVector(UP, -.5).addScaledVector(_fwd, -.2));
@@ -2230,11 +2228,8 @@ export class HumanViews {
         const reach = sleeper ? 0.24 : 0;
         const ox = p0.hip.x * c - p0.hip.z * s - Math.cos(yaw) * reach, oz = p0.hip.x * s + p0.hip.z * c - Math.sin(yaw) * reach;
         h.position.x -= ox * k; h.position.z -= oz * k;
-        const ec = Math.cos(yaw), es = Math.sin(yaw);
-        const fit = lyingFloor(h.position.y, h.position.x + ox, h.position.z + oz, ec, es), bench = v.bench ?? 0, floor = fit.y + bench;
+        const bench = v.bench ?? 0, floor = h.position.y + bench;
         const rest = smooth(1 - frac / 0.35) * wgt;
-        // on a slope the body lies along the ground (as the procedural lying layout, WN3-3b)
-        if (fit.k !== 0 && !bench && rest > 0) h.quaternion.premultiply(_tilt.setFromAxisAngle(_axis.set(-es, 0, ec), Math.atan(fit.k) * rest));
         h.updateMatrixWorld(true);
         // the back / head rest on the ground under each part of them
         let need = -Infinity;
@@ -2655,11 +2650,11 @@ function surfaceRefs(rig: Rig, limbSides: ReadonlyMap<THREE.Object3D, number>) {
  *  those (in 8 frames breathing moves a back by well under a millimetre, so the lowest sample stays among them). */
 const REST_KEEP = 48, REST_FULL_EVERY = 8;
 export function restNeed(v: View, layout: string, bench: number, floor: number): number {
-  const h = v.rig.holder, key = `${layout}|${bench}|${Math.round(h.position.x * 20)}|${Math.round(h.position.z * 20)}|${Math.round(h.rotation.y * 100)}`, c = v.restCache, under = (x: number, z: number) => (bench ? floor : groundUnder(x, z, floor)) + 0.012;
+  const h = v.rig.holder, key = `${layout}|${bench}|${Math.round(h.position.x * 20)}|${Math.round(h.position.z * 20)}|${Math.round(h.rotation.y * 100)}`, c = v.restCache, support = floor + 0.012;
   let need = -Infinity;
-  if (c && c.key === key && ++c.n < REST_FULL_EVERY) { eachSkinnedWorld(c.refs, _vp, (p) => { need = Math.max(need, under(p.x, p.z) - p.y); }); return need; }
+  if (c && c.key === key && ++c.n < REST_FULL_EVERY) { eachSkinnedWorld(c.refs, _vp, (p) => { need = Math.max(need, support - p.y); }); return need; }
   const scored: { mesh: THREE.SkinnedMesh; i: number; n: number }[] = [];
-  for (const r of v.surf.body ?? []) { let k = 0; eachSkinnedWorld([r], _vp, (p) => { const n = under(p.x, p.z) - p.y; scored.push({ mesh: r.mesh, i: r.idx[k++], n }); if (n > need) need = n; }); }
+  for (const r of v.surf.body ?? []) { let k = 0; eachSkinnedWorld([r], _vp, (p) => { const n = support - p.y; scored.push({ mesh: r.mesh, i: r.idx[k++], n }); if (n > need) need = n; }); }
   scored.sort((a, b) => b.n - a.n);
   const refs: VertexRefs = [];
   for (const s of scored.slice(0, REST_KEEP)) { let r = refs.find((q) => q.mesh === s.mesh); if (!r) refs.push((r = { mesh: s.mesh, idx: [] })); r.idx.push(s.i); }
@@ -2797,25 +2792,6 @@ function waterLegs(v:View,motion:WaterMotion){
 const _inv = new THREE.Matrix4();
 /** Lying on the back: each leg nearly straight from its hip along the body, a hand's width apart, the knee toward
  * the sky, the heel resting on the ground at `floor` (the foot keeps its clip angle, so the toes point up). */
-/** The ground a body lying along heading (c, s) from its hips at (x, z) rests on: the highest of the ground under
- * its head, back, hips and knees (so nothing sinks on a slope), never below the engine's own height. */
-const _tilt = new THREE.Quaternion(), _axis = new THREE.Vector3();
-/** The ground a body lying along heading (c, s) from its hips at (x, z) rests on: a straight-line fit of the visual
- * ground under its head, back, hips and knees — height at the hips (never below the engine's own) and rise per metre
- * along the heading (0 on flat ground or without a ground sampler). */
-function lyingFloor(y: number, x: number, z: number, c: number, s: number) {
-  const humanGround = humanGroundSampler();
-  if (!humanGround) return { y, k: 0 };
-  const pts: [number, number][] = [];
-  for (const d of [-1.45, -0.9, -0.4, 0, 0.5]) { const g = humanGround(x + c * d, z + s * d); if (g !== null && Number.isFinite(g) && Math.abs(g - y) < 0.8) pts.push([d, g]); }
-  if (pts.length < 2) return { y, k: 0 };
-  const md = pts.reduce((a, p) => a + p[0], 0) / pts.length, mg = pts.reduce((a, p) => a + p[1], 0) / pts.length;
-  let num = 0, den = 0; for (const [d, g] of pts) { num += (d - md) * (g - mg); den += (d - md) * (d - md); }
-  const k = Math.max(-0.45, Math.min(0.45, den > 0 ? num / den : 0));
-  return { y: Math.max(y, mg - k * md), k: Math.abs(k) < 0.01 ? 0 : k };
-}
-/** Ground under a point (the viewer's visual ground where known, else the given floor). */
-const groundUnder = (x: number, z: number, floor: number) => { const g = humanGroundSampler()?.(x, z); return g !== null && g !== undefined && Number.isFinite(g) && Math.abs(g - floor) < 0.8 ? g : floor; };
 /** Lift (or lower) a body lying on its back so its torso / head rests just on the ground under each part of it. */
 function restOnGround(v: View, h: THREE.Object3D, floor: number, bench = 0) {
   h.updateMatrixWorld(true);
@@ -2841,12 +2817,12 @@ function lyingLegs(v: View, floor: number, bench = 0) {
     // on a bench: knees bent over its end, feet planted on the ground either side; on the ground: legs out long
     const goal = bench > 0 ? hips[i].clone().addScaledVector(down, len * 0.55).addScaledVector(across, side * 0.24).setY(floor - bench + 0.1)
       : hips[i].clone().addScaledVector(down, len * 0.96).addScaledVector(across, side * 0.06);
-    if (!bench) goal.setY(groundUnder(goal.x, goal.z, floor) + 0.1);
+    if (!bench) goal.setY(floor + 0.1);
     legTo(l, v.ankle[i], goal, V().copy(UP).addScaledVector(across, side * 0.25), 0.999, q);
     l.foot.updateMatrixWorld(true);
     // rest the heel on the ground: lift (or lower) by the shoe's lowest point
     const low = lowestY(v.surf.foot.get(l.side));
-    const sole = bench > 0 ? floor - bench : groundUnder(goal.x, goal.z, floor);
+    const sole = bench > 0 ? floor - bench : floor;
     if (Number.isFinite(low) && Math.abs(low - (sole + 0.01)) > 0.005) legTo(l, v.ankle[i], goal.setY(goal.y + sole + 0.01 - low), V().copy(UP).addScaledVector(across, side * 0.25), 0.999, q);
   });
 }
@@ -2859,7 +2835,7 @@ function frontLegs(v: View, h: THREE.Object3D, floor: number, weight: number) {
   const yaw = h.rotation.y, q = new THREE.Quaternion().setFromAxisAngle(UP, yaw);
   v.legs.forEach((leg, i) => {
     const goal = new THREE.Vector3(0, 0, v.footLat[i]).applyQuaternion(q).add(h.position);
-    goal.y = groundUnder(goal.x, goal.z, floor) + v.dims!.ankleH;
+    goal.y = floor + v.dims!.ankleH;
     const original = leg.foot.getWorldPosition(V()), originalRotation = leg.foot.getWorldQuaternion(new THREE.Quaternion());
     goal.lerp(original, 1 - weight);
     const rotation = originalRotation.slerp(q.clone().multiply(v.footRest[i]), weight);
@@ -2868,7 +2844,7 @@ function frontLegs(v: View, h: THREE.Object3D, floor: number, weight: number) {
       h.updateMatrixWorld(true);
       const low = lowestY(v.surf.foot.get(leg.side));
       if (!Number.isFinite(low)) break;
-      const delta = groundUnder(goal.x, goal.z, floor) + .003 - low;
+      const delta = floor + .003 - low;
       if (Math.abs(delta) < .001) break;
       goal.y += delta > 0 ? delta : delta * weight;
     }
@@ -2888,7 +2864,7 @@ function fitFreeGround(v: View, h: THREE.Object3D, floor: number) {
       v.legs.forEach((leg,i)=>legTo(leg,v.ankle[i],feet[i].p,feet[i].pole,.999,feet[i].q));
     }
     v.legs.forEach((leg, i) => {
-      const at = leg.foot.getWorldPosition(V()), support = Math.max(floor, groundUnder(at.x, at.z, floor));
+      const at = leg.foot.getWorldPosition(V()), support = floor;
       const footLow = lowestY(v.surf.foot.get(leg.side)), legLow = lowestY(v.surf.leg?.get(leg.side));
       const low = Math.min(footLow, legLow);
       if (low >= support + .002 || !Number.isFinite(low)) return;
@@ -2898,7 +2874,7 @@ function fitFreeGround(v: View, h: THREE.Object3D, floor: number) {
     });
     h.updateMatrixWorld(true);
     v.arms.forEach(arm => {
-      const at = palm(arm, V()), support = Math.max(floor, groundUnder(at.x, at.z, floor));
+      const at = palm(arm, V()), support = floor;
       const low = lowestY(v.surf.hand.get(arm.side));
       if (low >= support + .002 || !Number.isFinite(low)) return;
       const q = arm.hand.getWorldQuaternion(new THREE.Quaternion());
@@ -3090,7 +3066,7 @@ function fitGroundFeet(v: View, holder: THREE.Object3D, fullSkinWeight?: number)
   for (const [i, leg] of v.legs.entries()) {
     const ankle = leg.foot.getWorldPosition(V());
     if (fullSkinWeight === undefined) {
-      const lift = groundFootLift(holder.position.y, lowestY(v.surf.foot.get(leg.side)), humanGroundSampler()?.(ankle.x, ankle.z));
+      const lift = rootFootLift(holder.position.y, lowestY(v.surf.foot.get(leg.side)));
       if (lift < .001) continue;
       const pole = leg.lower.getWorldPosition(V()).sub(leg.upper.getWorldPosition(V()));
       legTo(leg, v.ankle[i], ankle.setY(ankle.y + lift), pole, .999, leg.foot.getWorldQuaternion(new THREE.Quaternion()));
@@ -3107,7 +3083,7 @@ function fitGroundFeet(v: View, holder: THREE.Object3D, fullSkinWeight?: number)
     // skin with the same fixed-length IK, keeping the original 8 cm total bound.
     for (let pass = 0; pass < 4; pass++) {
       const low = Math.min(lowestY(v.surf.foot.get(leg.side)), lowestY(v.surf.leg?.get(leg.side)));
-      const lift = Math.min(.08 - (ankle.y - originY), groundFootLift(holder.position.y, low, humanGroundSampler()?.(ankle.x, ankle.z)));
+      const lift = Math.min(.08 - (ankle.y - originY), rootFootLift(holder.position.y, low));
       if (lift < .0001) break;
       legTo(leg, v.ankle[i], ankle.setY(ankle.y + lift), pole, .999, rotation);
       corrected = true;
