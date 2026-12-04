@@ -6,15 +6,13 @@ pub(super) fn filled<K: Ord + Copy>(
     stock: &BTreeMap<K, String>,
     occupied: &[Option<(K, String)>],
 ) -> usize {
+    let mut used = std::collections::BTreeSet::new();
     required
         .iter()
         .zip(occupied)
-        .enumerate()
-        .filter(|(i, (kind, actual))| {
+        .filter(|(kind, actual)| {
             actual.as_ref().is_some_and(|(id, actual_kind)| {
-                stock.keys().nth(*i) == Some(id)
-                    && actual_kind == *kind
-                    && stock.get(id) == Some(actual_kind)
+                actual_kind == *kind && stock.get(id) == Some(actual_kind) && used.insert(*id)
             })
         })
         .count()

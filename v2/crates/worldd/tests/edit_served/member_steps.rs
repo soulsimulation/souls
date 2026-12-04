@@ -49,6 +49,7 @@ pub(super) struct Case {
     pub parts: BTreeMap<String, Id>,
     pub joins: BTreeMap<Id, Id>,
     holders: Vec<Hand>,
+    exact: bool,
     /// A fake setup actor, recorded separately from the measured join-only participants.
     setup: Hand,
 }
@@ -300,6 +301,19 @@ impl Case {
                     Some(p.number),
                     Support::Slot,
                 )
+            } else if exact.is_some() {
+                let (position, orientation) =
+                    super::member_bay::canonical_preparation(&p.name, &p.kind);
+                (
+                    w.ground,
+                    position,
+                    orientation,
+                    None,
+                    Support::Surface {
+                        surface: w.ground,
+                        height: 0,
+                    },
+                )
             } else {
                 let raise = p.kind == "mars:rack_upright_12ft";
                 let dir = if only == Some("beam_low_l") && p.name == "upright_b" {
@@ -427,6 +441,7 @@ impl Case {
             parts,
             joins: BTreeMap::new(),
             holders: Vec::new(),
+            exact: exact.is_some(),
             setup,
         };
         if only == Some("beam_low_l") {
@@ -559,22 +574,63 @@ impl Case {
     }
 
     pub fn filled(&self, seconds: u64) {
+        self.filled_places(&[], seconds);
+    }
+
+    /// A physical prefix check: keep the complete plan and staging, observe only these required places.
+    pub fn filled_places(&self, names: &[&str], seconds: u64) {
+        let required: Vec<_> = self
+            .places
+            .iter()
+            .filter(|p| names.is_empty() || names.contains(&p.name.as_str()))
+            .collect();
+        let stock: BTreeMap<_, _> = self
+            .places
+            .iter()
+            .map(|p| (self.parts[&p.name], p.kind.clone()))
+            .collect();
+        let kinds: Vec<_> = required.iter().map(|p| p.kind.clone()).collect();
         let until = Instant::now() + Duration::from_secs(seconds);
         loop {
             let (copy, _) = served_copy(&self.w);
             let tree = copy.tree();
-            let missing: Vec<&str> = self
-                .places
+            let occupied: Vec<_> = required
                 .iter()
-                .filter(|p| {
-                    worldd::assembly::in_slot(tree, self.site, p.number)
-                        != Some(self.parts[&p.name])
+                .map(|p| {
+                    let id = worldd::assembly::in_slot(tree, self.site, p.number)?;
+                    let node = tree.node(tree.handle(id)?)?;
+                    Some((
+                        id,
+                        replica::world_model::plain(node.kind().as_str()).to_owned(),
+                    ))
                 })
-                .map(|p| p.name.as_str())
                 .collect();
-            if missing.is_empty() {
+            let filled = if self.exact {
+                super::member_bay::v1_stock::filled(&kinds, &stock, &occupied)
+            } else {
+                required
+                    .iter()
+                    .zip(&occupied)
+                    .filter(|(p, actual)| {
+                        actual
+                            .as_ref()
+                            .is_some_and(|(id, _)| *id == self.parts[&p.name])
+                    })
+                    .count()
+            };
+            if filled == required.len() {
                 return;
             }
+            let missing: Vec<_> = required
+                .iter()
+                .zip(&occupied)
+                .filter(|(p, actual)| {
+                    actual
+                        .as_ref()
+                        .is_none_or(|(id, kind)| kind != &p.kind || !stock.contains_key(id))
+                })
+                .map(|(p, _)| p.name.as_str())
+                .collect();
             if Instant::now() >= until {
                 let why: Vec<String> = self
                     .server
@@ -590,8 +646,8 @@ impl Case {
                     .collect();
                 panic!(
                     "joined members filled {}/{}; missing={missing:?}; waits={waits:?}; {why:?}",
-                    self.places.len() - missing.len(),
-                    self.places.len()
+                    filled,
+                    required.len()
                 );
             }
             std::thread::sleep(Duration::from_millis(50));
