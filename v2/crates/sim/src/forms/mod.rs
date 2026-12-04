@@ -371,6 +371,8 @@ struct FormRun {
     due: Micros,
     /// A long form's stages, and the one in progress (F11).
     long: Option<Long>,
+    /// Its form needs a thing in the actor's hand (#5608): its moves use what that hand holds and are given no other.
+    uses_held: bool,
 }
 
 /// One stage of a long form, bound (F11): its steps, and the effects written with its end.
@@ -484,6 +486,7 @@ struct Waiting {
     effects: Vec<form_runner::Effect>,
     long: Option<Long>,
     limits: Limits,
+    uses_held: bool,
 }
 
 /// 0.135: the facing a run's body takes when its walk step is done, by [`crate::controller::facing_toward`] (the one
@@ -682,6 +685,11 @@ pub struct Forms {
     /// The number of each kind's `posture` field, by the kind's full name: a seat a thing's form takes or leaves
     /// writes it on the body ([`Forms::seat_posture`]).
     postures: BTreeMap<String, u64>,
+    /// The kinds as B4 reads what a held thing occupies, one hand or two (#5608): a move a form starts is given an
+    /// empty hand ([`crate::slots::hands::free_hands`], [`Moves::start_with_empty`]).
+    hand_rules: replica::tree::Rules,
+    /// Acts whose form needs a thing in the actor's hand ([`Forms::needs_held`], #5608), until their run opens.
+    held_use: BTreeSet<Id>,
     /// Runs whose rise ended while the world still carries their body out of the seat (E11d, a climb out): each is
     /// woken by how its move ended once the body stands on the floor ([`Forms::tick`]).
     landing: BTreeMap<RunId, Name>,
@@ -1341,6 +1349,7 @@ impl Forms {
         limits: Limits,
         now: Micros,
     ) -> Result<Asked, replica::effects::Refusal> {
+        let uses_held = self.held_use.remove(&intent.id);
         let refuse = |name| {
             Err(replica::effects::Refusal {
                 name,
@@ -1371,7 +1380,7 @@ impl Forms {
             };
         }
         self.open(
-            w, body, node, intent, steps, effects, None, limits, now, None,
+            w, body, node, intent, steps, effects, None, limits, now, None, uses_held,
         )
     }
 
@@ -1390,6 +1399,7 @@ impl Forms {
         limits: Limits,
         now: Micros,
     ) -> Result<Asked, Refusal> {
+        let uses_held = self.held_use.remove(&intent.id);
         let refuse = |name| {
             Err(Refusal {
                 name,
@@ -1443,6 +1453,7 @@ impl Forms {
             limits,
             now,
             None,
+            uses_held,
         )
     }
 
@@ -1469,6 +1480,7 @@ impl Forms {
         limits: Limits,
         now: Micros,
         given: Option<RunId>,
+        uses_held: bool,
     ) -> Result<Asked, Refusal> {
         if let Some(p) = self.waiting.get(&body)
             && p.intent.id == intent.id
@@ -1740,6 +1752,7 @@ impl Forms {
                     effects,
                     long,
                     limits,
+                    uses_held,
                 };
                 if let Some(p) = self.waiting.insert(body, waiting) {
                     self.ended.push(Ended {
@@ -1814,6 +1827,7 @@ impl Forms {
                 slots_held: taken,
                 long,
                 due,
+                uses_held,
             },
         );
         self.by_body.insert(body, run);
@@ -1878,9 +1892,30 @@ impl Forms {
             self.may_or_linking(w.tree, audiences, names, body, node, entry, form)?;
             other_slots(w, &self.slots_of, body, entry, form, args)?;
         }
+        self.needs_held(intent.id, entry, form);
         match bound {
             Ok((steps, effects)) => self.start(w, body, node, intent, steps, effects, limits, now),
             Err(stages) => self.start_stages(w, body, node, intent, stages, limits, now),
+        }
+    }
+
+    /// #5608: marks act `intent` as one whose form `form` of `entry` needs a thing in the actor's hand (a `hand` need
+    /// that `holds` a kind, or `held_by_actor`), before [`Forms::start`]: its run's moves use what that hand holds and
+    /// are given no empty hand. The run takes the mark as it opens; a start that does not open drops it.
+    pub fn needs_held(&mut self, intent: Id, entry: &replica::rules::json::Value, form: &str) {
+        let needs = entry
+            .get("forms")
+            .and_then(|f| f.get(form))
+            .and_then(|f| f.get("needs"))
+            .and_then(replica::rules::json::Value::arr)
+            .unwrap_or(&[]);
+        let held = needs.iter().any(|n| match n.get("need").and_then(replica::rules::json::Value::str) {
+            Some("hand") => n.get("holds").is_some(),
+            Some("held_by_actor") => true,
+            _ => false,
+        });
+        if held {
+            self.held_use.insert(intent);
         }
     }
 
@@ -1903,6 +1938,10 @@ impl Forms {
     pub fn kinds(&mut self, kinds: &replica::kinds::Kinds) {
         self.limits = amounts::limits(kinds);
         self.defs = amounts::defs(kinds);
+        self.hand_rules = replica::tree::Rules {
+            kinds: kinds.admits(),
+            ..Default::default()
+        };
         self.postures = kinds
             .admits()
             .keys()
@@ -2401,7 +2440,34 @@ impl Forms {
                     });
                     found.blocks.retain(|c| *c != Class::Locomotion);
                 }
-                match w.moves.start(
+                // #5608: the body's hands that hold nothing, as the tree stands at the tick's start, so a one-hand move
+                // is given one of them. A move whose form needs a thing in the hand (a planter's `pour` from the can
+                // held, a book slid back onto its shelf) or at a thing the body holds (a `consume`) uses what its hand
+                // holds: it is given none.
+                let empty: Vec<Name> = w
+                    .controller
+                    .claims(body)
+                    .map(|b| {
+                        let all = hands::hands(b.family());
+                        let in_hand = |t: Id| {
+                            let n = w.tree.handle(t).and_then(|h| w.tree.node(h));
+                            n.is_some_and(|n| {
+                                n.parent() == Some(body)
+                                    && all.iter().any(|h| n.slot() == Some(h.slot))
+                            })
+                        };
+                        let at = w.reach.aimed(body, &found.contact).unwrap_or(node);
+                        if fr.uses_held || in_hand(node) || in_hand(at) {
+                            Vec::new()
+                        } else {
+                            hands::free_hands(w.tree, &self.hand_rules, body, &all)
+                        }
+                    })
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|h| h.resource)
+                    .collect();
+                match w.moves.start_with_empty(
                     w.controller,
                     w.due,
                     w.mint,
@@ -2410,6 +2476,7 @@ impl Forms {
                     &found,
                     node,
                     now,
+                    &empty,
                 ) {
                     Ok(n) => {
                         fr.mv = Some(n);
@@ -2629,6 +2696,7 @@ impl Forms {
                 p.limits,
                 now,
                 Some(run),
+                p.uses_held,
             );
             match opened {
                 Ok(_) => self.late.push(run),

@@ -377,6 +377,7 @@ fn entries() -> Json {
         &r#"{ "format": "souls-entry/1", "kind": "test:vessel", "owner": "thing",
       "points": { "grip": { "role": "grip", "at_mm": [0, 100, 0] } },
       "forms": { "take": { "who": "anyone", "steps": [{ "step": "take", "move": "press", "at": "grip" }] },
+        "sip": { "who": "anyone", "steps": [{ "step": "move", "move": "consume", "at": "grip" }] },
         "chime": { "who": "anyone", "starts": "act", "steps": [],
           "effects": [{ "change": "timer", "form": "hum", "after_us": 2000000, "event": "will_hum" }] },
         "hum": { "who": "world", "starts": "timer", "steps": [], "effects": [] },
@@ -403,6 +404,8 @@ fn entries() -> Json {
             { "step": "move", "move": "press", "at": "edge" }],
           "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" },
             { "change": "timer", "form": "fade", "after_us": 1000000, "event": "will_fade" }] },
+        "ring_holding": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "holds": "test:vessel" }],
+          "steps": [{ "step": "move", "move": "press", "at": "edge" }], "effects": [] },
         "ring": { "who": "anyone", "starts": "act", "steps": [],
           "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" },
             { "change": "timer", "form": "fade", "after_us": 2000000, "event": "will_fade" }] },
@@ -2032,6 +2035,83 @@ fn a_walk_a_whole_body_gesture_takes_the_legs_from_ends_claim_taken() {
         "the walk is replaced"
     );
     run.world.stop();
+}
+
+/// #5608 through the gateway: a Soul with a thing in its left hand waves with its right, and with the thing in its
+/// right hand, with its left. Before, it waved with its left either way (the first hand no running move holds). The
+/// first wave is made with the vessel taken into the left hand; the second once the near can is taken into the right
+/// and the vessel put on the rack, the world restarted from its log between the take and the first wave. A move at
+/// the thing the body holds (a `consume`), and one whose form needs a thing in hand, keep the hand that holds it.
+#[test]
+fn i5608_a_wave_with_a_thing_in_one_hand_names_the_other_hand() {
+    let store = Mem::with(Vec::new());
+    let (run, mut a, _) = serve_on("i5608a", store.clone());
+    let none = BTreeMap::new;
+    // The newest record of move `mv`, waited for on the world: the log is written after the answer.
+    let moved = |run: &Run, mv: &str, seen: usize| -> Vec<String> {
+        let records = || -> Vec<Value> {
+            said(run, "souls:form-move")
+                .iter()
+                .filter_map(|f| f.get(&3).cloned())
+                .filter(|r| matches!(r, Value::Map(m) if m.get(&2) == Some(&Value::Bytes(mv.as_bytes().to_vec()))))
+                .collect()
+        };
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while records().len() <= seen && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let last = records().into_iter().nth(seen).expect("its record");
+        let Value::Map(m) = last else { panic!("a map") };
+        let Some(Value::Array(limbs)) = m.get(&4) else {
+            panic!("its limbs")
+        };
+        limbs
+            .iter()
+            .filter_map(|l| match l {
+                Value::Bytes(b) => String::from_utf8(b.clone()).ok(),
+                _ => None,
+            })
+            .collect()
+    };
+    a.act("test:take", Some(vessel()), none()).expect("the vessel taken");
+    assert_eq!(parent(&run.replay(), vessel()), (Some(w1()), Some(1)), "in the left hand");
+    // Restarted from the log, the world gives the same hand.
+    run.stop();
+    let (run, mut a, _) = serve_on("i5608b", store);
+    // The Soul goes on from its last intent's sequence (the take's), as its gateway does.
+    a.2 = 1;
+    assert_eq!(parent(&run.replay(), vessel()), (Some(w1()), Some(1)), "still in the left hand");
+    a.act("test:wave", Some(w1()), none()).expect("the wave lands");
+    let first = moved(&run, "souls:wave", 0);
+    println!("#5608 the vessel in the left hand: the wave names {first:?}");
+    assert_eq!(first, ["souls:hand-right"], "the empty right hand");
+    // A move at the thing it holds (a held point) uses the hand that holds it, as before.
+    a.act("test:sip", Some(vessel()), none()).expect("the sip lands");
+    let sip = moved(&run, "souls:consume", 0);
+    println!("#5608 the vessel in the left hand: a consume at it names {sip:?}");
+    assert!(sip.contains(&"souls:hand-left".to_owned()), "the hand that holds it");
+    // A press at the rack (the take's own press was the first) takes the empty hand; one whose form needs the vessel
+    // in hand uses the hand that holds it.
+    a.act("test:ring_by_hand", Some(rack()), none()).expect("the ring lands");
+    let press = moved(&run, "souls:press", 1);
+    println!("#5608 the vessel in the left hand: a press at the rack names {press:?}");
+    assert_eq!(press, ["souls:hand-right"], "the empty right hand");
+    a.act("test:ring_holding", Some(rack()), none()).expect("the ring lands");
+    let holding = moved(&run, "souls:press", 2);
+    println!("#5608 the vessel in the left hand: a press that needs it held names {holding:?}");
+    assert_eq!(holding, ["souls:hand-left"], "the hand that holds it");
+    a.act("test:take", Some(near_can()), none()).expect("the can taken");
+    assert_eq!(parent(&run.replay(), near_can()), (Some(w1()), Some(2)), "in the right hand");
+    let item = Value::Array(vec![Value::Array(vec![
+        Value::Bytes(b"item".to_vec()),
+        vessel().to_value(),
+    ])]);
+    a.act("test:put", Some(rack()), p(&[(1, item)])).expect("the vessel put down");
+    a.act("test:wave", Some(w1()), none()).expect("the wave lands");
+    let second = moved(&run, "souls:wave", 1);
+    println!("#5608 the can in the right hand: the wave names {second:?}");
+    assert_eq!(second, ["souls:hand-left"], "the empty left hand");
+    run.stop();
 }
 
 /// An act's final answer: its sequence, and its receipt's entries or its refusal's name.
