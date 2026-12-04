@@ -1885,7 +1885,19 @@ fn member_across(entry: Option<&Json>) -> R<i64> {
 }
 
 fn pickup_delta(from: Vec3, station: Vec3) -> R<[i64; 2]> {
-    Ok([from.x - station.x, from.z - station.z])
+    let invalid = || {
+        refusal(
+            "member.stance-invalid",
+            "member_across_mm gives an unrepresentable pickup delta",
+        )
+    };
+    let dx = from.x.checked_sub(station.x).ok_or_else(invalid)?;
+    let dz = from.z.checked_sub(station.z).ok_or_else(invalid)?;
+    i128::from(dx)
+        .pow(2)
+        .checked_add(i128::from(dz).pow(2))
+        .ok_or_else(invalid)?;
+    Ok([dx, dz])
 }
 
 fn take_places(
@@ -1957,9 +1969,11 @@ fn take_places(
         .into_iter()
         .chain(load.side_places().into_iter().take(bodies.len() - 2))
         .map(|place| {
-            let p = Load::stand_at([0, 0], axis, place);
-            Vec3::new(middle.x, 0, middle.z)
-                .plus(Vec3::new(p[0], 0, p[1]))
+            let a = Load::stand_at([0, 0], axis, [place[0], 0]);
+            let b = Load::stand_at([0, 0], axis, [0, place[1]]);
+            Vec3::new(a[0], 0, a[1])
+                .plus(Vec3::new(b[0], 0, b[1]))
+                .and_then(|p| Vec3::new(middle.x, 0, middle.z).plus(p))
                 .map_err(|_| {
                     refusal(
                         "member.stance-invalid",
