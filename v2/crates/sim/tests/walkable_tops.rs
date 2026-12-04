@@ -71,6 +71,18 @@ fn yard(things: &[Placed], area: [i64; 4]) -> (Town, Id, Vec<Id>) {
         ));
     }
     let [x0, z0, x1, z1] = area;
+    // Flat terrain at 0 under the whole area, in 64 m tiles of 2 by 2 cells: a world's ground always has terrain, and
+    // a low box's top is carried by it.
+    let tile = |v: i64| v.div_euclid(64_000);
+    let mut tiles = Vec::new();
+    for tz in tile(z0)..=tile(z1) {
+        for tx in tile(x0)..=tile(x1) {
+            tiles.push(format!(
+                r#"{{"tx": {tx}, "tz": {tz}, "heights": "{}", "classes": "AAAAAA=="}}"#,
+                "A".repeat(48)
+            ));
+        }
+    }
     let text = format!(
         r#"{{"format": "souls/import-eden/1",
   "kinds": [{{"ref": "core-thing@1", "hash": "cc", "name": "core:thing", "form": "point"}}],
@@ -78,11 +90,13 @@ fn yard(things: &[Placed], area: [i64; 4]) -> (Town, Id, Vec<Id>) {
   "doors": [],
   "places": [{{"id": "p_yard", "name": "yard", "kind": "zone", "of": "area",
               "polygon": [[{x0}, {z0}], [{x1}, {z0}], [{x1}, {z1}], [{x0}, {z1}]]}}],
-  "bake": {{"things": {}, "doors": 0, "rooms": 0, "floors": 0, "floor surfaces": 0, "solids": {solids}, "slots": 0,
+  "ground": {{"tileM": 64, "tiles": [{}]}},
+  "bake":{{"things": {}, "doors": 0, "rooms": 0, "floors": 0, "floor surfaces": 0, "solids": {solids}, "slots": 0,
            "windows": 0, "doorways": 0}},
   "byRef": {{"core-thing@1": {}}}
 }}"#,
         ts.join(",\n"),
+        tiles.join(", "),
         things.len(),
         things.len()
     );
@@ -356,7 +370,7 @@ fn god_edits_about_a_standing_soul_never_leave_it_sunk() {
             entry,
             at,
         };
-        let (t, ground, _) = yard(&[p], [-20_000, -20_000, 20_000, 20_000]);
+        let (t, _, _) = yard(&[p], [-20_000, -20_000, 20_000, 20_000]);
         let again = t.relocate(&me).ok();
         assert_eq!(
             again.map(|b| b.pose.position.y),

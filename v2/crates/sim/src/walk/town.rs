@@ -1856,8 +1856,6 @@ impl Town {
         Some((held, dry.len()))
     }
 
-    /// `body` found again on its node's ground as it is now (its piece and triangle), where it stands, its velocity
-    /// kept; refused when it stands on none (`off-ground`).
     /// How far body `b`'s feet lie below what it stands on (#5916, [`BODY_SUNK`]), µm, when that is more than
     /// [`crate::ground::scene::SUNK`]: a body standing on the open ground below its height there, the terrain or the
     /// top of the ground cover or low box it stands on ([`crate::ground::scene::Terrain::height_at`]). `None` for a
@@ -1873,6 +1871,8 @@ impl Town {
         (below > crate::ground::scene::SUNK).then_some(below)
     }
 
+    /// `body` found again on its node's ground as it is now (its piece and triangle), where it stands, its velocity
+    /// kept; refused when it stands on none (`off-ground`).
     pub fn relocate(&self, body: &Body) -> Result<Body, Refusal> {
         let node = node_of(body);
         // On the ground it stands on (#3225): a body in the water is found again on the water's surface.

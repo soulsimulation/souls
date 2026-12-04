@@ -1074,7 +1074,7 @@ pub fn above_ground(t: Option<&Terrain>, s: &Surface) -> i64 {
 pub const SUNK: i64 = 10_000;
 
 /// The least width a low box is stood on at, µm (#5916): a standard body's footprint, twice its radius. A low box
-/// narrower than this either way is walked round ([`low_and_narrow`]), never stood on.
+/// narrower than this either way is walked round (the cut's `blocks`), never stood on.
 pub const FOOTPRINT: i64 = 2 * super::HUMAN_RADIUS * 1000;
 
 /// How far box `b` (the open ground's frame) stands above the open ground under its middle, µm, as the cut measures
@@ -1102,17 +1102,15 @@ pub fn low(over: i64) -> bool {
     over > SUNK && over <= STEP * 1000
 }
 
-/// Whether box `b`, its top `over` above the floor under it, is low and too narrow to stand on (#5916): a body walks
-/// round it as round a body-high box (a bucket, a crate's lid), never onto it nor through it.
-pub fn low_and_narrow(b: &Solid, over: i64) -> bool {
-    low(over) && !wide(b)
-}
-
 /// The tops a body stands on of the open ground's boxes `solids` on the terrain `t` (#5916): each low box at least a
 /// [`FOOTPRINT`] wide both ways, its outline at its top. A body there stands on its top ([`Terrain::with_tops`]),
 /// never in it; the cut takes nothing from the ground for it, as for ground cover. Boxes come only from fixed things
 /// (carried ones are none), and a kind that can be carried gives no low box ([`replica::kinds::defined::solids_of`]).
+/// With no terrain there are none: no top carries a body there, so every low box is walked round.
 pub fn box_tops(solids: &[Solid], t: Option<&Terrain>) -> Vec<Surface> {
+    if t.is_none() {
+        return Vec::new();
+    }
     solids
         .iter()
         .filter(|b| low(box_over_ground(t, b)) && wide(b))

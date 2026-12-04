@@ -31,8 +31,9 @@
 //!   has no ground of its own (`ground-cover`).
 //! - **Low boxes** (#5916). A box whose top lies more than 10 mm ([`scene::SUNK`]) and no more than a [`STEP`] above
 //!   the floor under it is low. One at least a body's footprint ([`scene::FOOTPRINT`]) wide both ways is stood on:
-//!   on the open ground its top joins the covers' tops (`scene::box_tops`), and the ground under it is not cut. One
-//!   narrower (a bucket, a plank) is walked round, cut away like a body-high box. A body's feet are never below what
+//!   on the open ground of a world with terrain: its top joins the covers' tops (`scene::box_tops`), and the ground
+//!   under it is not cut. One narrower (a bucket, a plank), on a floor, or on a ground with no terrain is walked round,
+//!   cut away like a body-high box. A body's feet are never below what
 //!   it stands on: `walk.body-sunk` names one that is (`crate::walk::town::Town::sunk`). A thing that can be carried
 //!   gives no low box (`replica::kinds::defined::solids_of`).
 //! - **Steps.** A floor of a building on the open ground, whose outline's edge bounds a surface within [`STEP`] of the
@@ -536,7 +537,7 @@ fn inside_convex(r: &[P], p: P) -> bool {
 struct Grown {
     /// By surface height: the surfaces at that height (a floor) and what is taken from them.
     levels: Vec<(i64, Vec<Vec<P>>)>,
-    /// Grown boxes, each with its height span, bounds and whether it is too narrow to stand on (#5916).
+    /// Grown boxes, each with its height span, bounds and whether, when low, it is walked round, not stood on (#5916).
     boxes: Vec<(Vec<P>, i64, i64, [i32; 4], bool)>,
     /// Grown doorways and footprints (with their heights): never walkable.
     never: Vec<(Vec<P>, i64, [i32; 4])>,
@@ -557,10 +558,10 @@ fn spans(y0: i64, y1: i64, floor: i64) -> bool {
 }
 
 /// Whether a box from `y0` to `y1` blocks a body on the floor at `floor`: it spans the body ([`spans`]), or it is low
-/// there ([`scene::low`]) and `narrow`, too narrow to stand on (#5916: a bucket, a crate's lid), so it is walked round,
-/// never into. A low box wide enough is stood on ([`scene::box_tops`]).
-fn blocks(y0: i64, y1: i64, narrow: bool, floor: i64) -> bool {
-    spans(y0, y1, floor) || (narrow && y0 < y1 && scene::low(y1 - floor))
+/// there ([`scene::low`]) and walked `round` (#5916: a bucket, a crate's lid, or any low box no top carries), never
+/// into. A low box wide enough on the open ground is stood on ([`scene::box_tops`]).
+fn blocks(y0: i64, y1: i64, round: bool, floor: i64) -> bool {
+    spans(y0, y1, floor) || (round && y0 < y1 && scene::low(y1 - floor))
 }
 
 /// How far beyond a body's radius the walkers' ground is cut round a box, mm: [`MARGIN`] and 1 ([`prepare`]).
@@ -616,7 +617,10 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
             0
         };
         flat.push((r, b.y0 - lift, b.y1 - lift));
-        boxes.push((gr, b.y0 - lift, b.y1 - lift, bb, !scene::wide(b)));
+        // A low box is stood on only where its top can carry a body: wide enough, on the open ground of a world with
+        // terrain ([`scene::box_tops`]). Elsewhere (a floor, a ground with no terrain) it is walked round.
+        let round = !(s.open && s.terrain.is_some() && scene::wide(b));
+        boxes.push((gr, b.y0 - lift, b.y1 - lift, bb, round));
     }
     let mut never = Vec::new();
     let mut doors = Vec::new();
@@ -744,8 +748,8 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
 fn cut_level(g: &Grown, subj: IntShapes<i32>, y: i64, window: Option<[i32; 4]>) -> IntShapes<i32> {
     let hit = |b: &[i32; 4]| window.is_none_or(|w| meets_box(b, &w));
     let mut clip: Vec<Vec<P>> = Vec::new();
-    for (r, y0, y1, bb, narrow) in &g.boxes {
-        if blocks(*y0, *y1, *narrow, y) && hit(bb) {
+    for (r, y0, y1, bb, round) in &g.boxes {
+        if blocks(*y0, *y1, *round, y) && hit(bb) {
             clip.push(r.clone());
         }
     }
