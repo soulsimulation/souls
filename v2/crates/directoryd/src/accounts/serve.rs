@@ -174,6 +174,10 @@ fn read(stream: &TcpStream) -> Option<(Request, bool, Option<std::net::IpAddr>)>
         PICTURE_BODY_MOST
     } else if path == "/v1/mailbox/pray" || path == "/v1/mailbox/answer" {
         PRAYER_BODY_MOST
+    } else if path == "/v1/reports" {
+        super::feedback::REPORT_BODY_MOST
+    } else if path == "/v1/feedback" {
+        super::feedback::FEEDBACK_BODY_MOST
     } else {
         BODY_MOST
     };
@@ -308,7 +312,10 @@ fn handle(mut stream: TcpStream, app: &App) {
         }
     }
     let (status, kind, body, note) =
-        crate::pairing::operator::route(app, &req.method, &req.path, &req.body, direct)
+        super::feedback::route(app, &req.method, &req.path, &req.body, direct)
+            .or_else(|| {
+                crate::pairing::operator::route(app, &req.method, &req.path, &req.body, direct)
+            })
             .or_else(|| {
                 crate::pairing::route::route(
                     app,
@@ -813,6 +820,73 @@ fn respond_as(
 #[cfg(test)]
 mod operator_transport_tests {
     use super::*;
+
+    /// #5949 A5 and the caps: the developers' queue answers a direct request and refuses one through the proxy; a
+    /// report and a note read past the 4,096-byte default.
+    #[test]
+    fn a5_5949_actual_http_queue_is_direct_only_and_bodies_have_their_caps() {
+        let pairing = crate::pairing::Pairing::open(
+            std::path::Path::new(":memory:"),
+            None,
+            "https://example.invalid",
+        )
+        .unwrap();
+        let app = App {
+            store: Store::open(std::path::Path::new(":memory:")).unwrap(),
+            verifier: None,
+            test_sign_in: false,
+            view_key: None,
+            origin: None,
+            mailbox_key: None,
+            pairing: Some(pairing),
+            log: Mutex::new(Box::new(std::io::sink())),
+            worlds: None,
+        };
+        let padded = |most: usize| json!({"token": "x", "pad": "p".repeat(most)}).to_string();
+        for (path, header, body, expected, contains) in [
+            (
+                "/v1/dev/queue/list",
+                "",
+                "{}".to_string(),
+                200,
+                "\"queue\":[]",
+            ),
+            (
+                "/v1/dev/queue/list",
+                "X-Forwarded-For: 192.0.2.9\r\n",
+                "{}".to_string(),
+                403,
+                "operator.direct-only",
+            ),
+            (
+                "/v1/dev/queue/close",
+                "Via: 1.1 proxy\r\n",
+                "{}".to_string(),
+                403,
+                "operator.direct-only",
+            ),
+            ("/v1/reports", "", padded(90_000), 401, "unknown-token"),
+            ("/v1/feedback", "", padded(8_000), 401, "unknown-token"),
+        ] {
+            let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (server, _) = listener.accept().unwrap();
+            write!(
+                client,
+                "POST {path} HTTP/1.1\r\nContent-Length: {}\r\n{header}\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            handle(server, &app);
+            let mut answer = String::new();
+            client.read_to_string(&mut answer).unwrap();
+            assert!(
+                answer.starts_with(&format!("HTTP/1.1 {expected}")),
+                "{path}: {answer}"
+            );
+            assert!(answer.contains(contains), "{path}: {answer}");
+        }
+    }
 
     #[test]
     fn o24_actual_http_refuses_indirect_operator_and_public_status_hides_ordinary_existence() {

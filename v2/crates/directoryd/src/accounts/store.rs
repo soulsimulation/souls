@@ -85,6 +85,7 @@ impl Store {
         )
         .map_err(owned)?;
         db.execute_batch(super::now::SCHEMA).map_err(owned)?;
+        db.execute_batch(super::feedback::SCHEMA).map_err(owned)?;
         Ok(Store { db: Mutex::new(db) })
     }
 

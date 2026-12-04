@@ -2677,3 +2677,146 @@ fn first_day_a_decline_after_another_refusal_says_that_refusal() {
         Poll::Refused("unknown-soul".into(), None)
     );
 }
+
+/// #5949 A2, A3 and A5: feedback and reports are authorized by the Soul's token alone; list and delete cover the token's
+/// whole account and never another's; the developers' queue answers only a direct request.
+#[test]
+fn a5949_feedback_and_reports_ride_the_souls_token() {
+    use crate::accounts::feedback::route as fb;
+    use crate::accounts::serve::App;
+    use serde_json::{Value, json};
+    let (pairing, _) = store();
+    let Poll::Token { token, grant } =
+        pair(&pairing, "acct_owner", "studio laptop", None, false, T0)
+    else {
+        panic!("paired");
+    };
+    let Poll::Token { token: other, .. } =
+        pair(&pairing, "acct_else", "other laptop", None, false, T0)
+    else {
+        panic!("paired");
+    };
+    let app = App {
+        store: crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        verifier: None,
+        test_sign_in: false,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    };
+    let post = |path: &str, body: Value, direct: bool| -> (u16, Value) {
+        let (status, _, text, _) =
+            fb(&app, "POST", path, body.to_string().as_bytes(), direct).expect("a feedback path");
+        (status, serde_json::from_str(&text).unwrap_or_default())
+    };
+    // Unknown and missing tokens are refused; nothing is kept.
+    assert_eq!(
+        post("/v1/feedback", json!({"token": "nope", "text": "x"}), false).0,
+        401
+    );
+    assert_eq!(post("/v1/feedback", json!({"text": "x"}), false).0, 400);
+    let (status, sent) = post(
+        "/v1/feedback",
+        json!({"token": token, "text": "walk stops at the gate", "kind": "bug", "about": "walk",
+               "client": {"version": "0.155.0", "build": "b", "harness": "claude-code", "os": "darwin"},
+               "recent": [{"op": "walk", "code": "walk.blocked"}]}),
+        false,
+    );
+    assert_eq!(status, 200, "{sent}");
+    let note = sent["id"].as_str().unwrap().to_owned();
+    assert_eq!(sent, json!({"ok": true, "id": note}));
+    let (status, refused) = post(
+        "/v1/reports",
+        json!({"token": token, "title": "t", "excerpt": "e", "analysis": "a", "world": "eden"}),
+        false,
+    );
+    assert_eq!(
+        (status, refused),
+        (400, json!({"refused": "consent-required"}))
+    );
+    let (status, sent) = post(
+        "/v1/reports",
+        json!({"token": token, "title": "stuck at the gate", "excerpt": "> walk\nrefused", "analysis": "a",
+               "world": "eden", "soul": "whatever", "consent": {"hash": "c".repeat(64), "at": T0}}),
+        false,
+    );
+    assert_eq!(status, 200, "{sent}");
+    let report = sent["id"].as_str().unwrap().to_owned();
+    assert!(sent["keptUntil"].as_u64().is_some());
+    // The list is the token's account's; the Soul is the token's, whatever the body said.
+    let (_, list) = post("/v1/reports/list", json!({"token": token}), false);
+    assert_eq!(list["reports"][0]["soul"], json!(grant));
+    assert_eq!(
+        post("/v1/feedback/list", json!({"token": other}), false).1,
+        json!({"feedback": []})
+    );
+    assert_eq!(
+        post(
+            "/v1/feedback/delete",
+            json!({"token": other, "id": note}),
+            false
+        ),
+        (404, json!({"refused": "unknown-id"})),
+        "never another account's"
+    );
+    assert_eq!(
+        post(
+            "/v1/feedback/delete",
+            json!({"token": token, "id": report}),
+            false
+        )
+        .0,
+        404,
+        "a report is deleted through its own path"
+    );
+    // The developers' queue: direct only.
+    assert_eq!(
+        post("/v1/dev/queue/list", json!({}), false),
+        (403, json!({"refused": "operator.direct-only"}))
+    );
+    let (_, queue) = post("/v1/dev/queue/list", json!({}), true);
+    assert_eq!(queue["queue"].as_array().unwrap().len(), 2);
+    assert!(!queue.to_string().contains("acct_owner"));
+    assert_eq!(post("/v1/dev/queue/take", json!({"id": note}), true).0, 200);
+    assert_eq!(
+        post(
+            "/v1/dev/queue/close",
+            json!({"id": report, "outcome": "fixed"}),
+            true
+        )
+        .0,
+        200
+    );
+    assert_eq!(
+        post("/v1/dev/queue/list", json!({}), true).1["queue"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    // The owner's delete is immediate.
+    assert_eq!(
+        post(
+            "/v1/feedback/delete",
+            json!({"token": token, "id": note}),
+            false
+        ),
+        (200, json!({"deleted": true, "id": note}))
+    );
+    assert_eq!(
+        post(
+            "/v1/reports/delete",
+            json!({"token": token, "id": report}),
+            false
+        )
+        .0,
+        200
+    );
+    assert_eq!(
+        post("/v1/dev/queue/list", json!({}), true).1,
+        json!({"queue": []})
+    );
+}
