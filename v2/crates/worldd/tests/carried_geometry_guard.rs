@@ -472,6 +472,18 @@ impl Commands {
             self.serial as i64 * 1000,
         );
         self.flush();
+        if result.is_ok() && verb == Verb::Lift {
+            let (ready, refused) = self.engine.assembled();
+            assert!(refused.is_empty(), "lift preparation refused: {refused:?}");
+            for ready in ready {
+                assert_eq!(ready.step, worldd::assembly::Step::GenericLift);
+                self.engine.ready_current(&ready).unwrap();
+                self.commit(ready.effects.clone());
+                self.engine
+                    .part_written(&ready, true, self.serial as i64 * 1000, &self.tree);
+                self.flush();
+            }
+        }
         result
     }
     fn flush(&mut self) {

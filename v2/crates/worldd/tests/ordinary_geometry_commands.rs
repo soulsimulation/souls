@@ -502,9 +502,6 @@ impl World {
     }
     fn flush(&mut self) {
         self.drain();
-        if !self.assembly {
-            return;
-        }
         for _ in 0..20 {
             let (ready, refused) = self.engine.assembled();
             assert!(refused.is_empty(), "assembly commit refused: {refused:?}");
@@ -512,10 +509,15 @@ impl World {
                 return;
             }
             for r in ready {
-                // Use the existing test commit callback boundary, retaining the real support rule.
-                sim::structure::Structure::from_entries(&self.entries)
-                    .check(&self.tree, &r.effects)
-                    .unwrap();
+                self.engine.ready_current(&r).unwrap();
+                // Assembly keeps its existing support check; ordinary Lift uses the same paired callback.
+                if self.assembly {
+                    sim::structure::Structure::from_entries(&self.entries)
+                        .check(&self.tree, &r.effects)
+                        .unwrap();
+                } else {
+                    assert_eq!(r.step, worldd::assembly::Step::GenericLift);
+                }
                 let part =
                     Part::of_effects(self.header.hash().to_bytes(), r.effects.clone()).unwrap();
                 self.tree.commit(&self.header, &part, &self.rules).unwrap();
