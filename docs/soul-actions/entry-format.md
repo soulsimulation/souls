@@ -50,7 +50,7 @@ and are covered by its hash; 20 and up sit beside it under their own hash.
 | 3 | `state` | Fields: `n` (a stable number), `type` (`bool`, `enum` with `values`, `int` with `unit`, `duration` in µs, `text` by reference, `list`, `schedule`, `timed`), `default`, `audience` (a rule); an `int` or `timed` value may have `min` / `max` (below) |
 | 4 | `links` | Link types this kind takes part in: `n`, `from` (`soul`, `body`, `thing`, `place` or a kind), `most`, `most_per`, `per`, `audience` (below). A body's family declares `soul`, its link to its Soul |
 | 5 | `points` | Named places in the thing's own frame: `role` (`stand`, `grip`, `contact`, `outlet`, `joint`), `at_mm`, `yaw_mdeg`; a `grip` may name `hand_offsets_mm` (below); a `joint` point's `connector`, `mates` and `brace` (below) |
-| 6 | `slots` | The children it admits: `admits` (`body`, `thing`), `kinds` (the kinds a thing slot takes; none listed takes any), `posture` (`sit`, `lie`), `most`, `at_mm`, `yaw_mdeg` (the way a body in it faces, the thing's +z turned by it; a thing placed live gets its slot rows from these), `turn_mdeg` (a part's turn about the vertical in it: a put, a raise into it and a creator's place into it seat the part at the slot's point turned so, the set-in track turning to it; a kind the same either way, `symmetry` `front_back`, at it or a half turn from it, the nearer; none: a put and a raise seat it unturned, a creator's place as the creator turned it), `joins` (the joins a plan's place makes: below, "Plans: joins and braces"), `stand` (a stand point), `board_mm` (a body's slot: when no body can stand at or near its stand point, as by a boat afloat, how far from the slot the clear ground it is got onto from may be; the step onto the slot crosses no other solid), `fits_mm`, and for a row of places `row`, `place`, `end` (below) |
+| 6 | `slots` | The children it admits: `admits` (`body`, `thing`), `kinds` (the kinds a thing slot takes; none listed takes any), `posture` (`sit`, `lie`), `most`, `at_mm`, `yaw_mdeg` (the way a body in it faces, the thing's +z turned by it; a thing placed live gets its slot rows from these), `turn_mdeg` (a part's turn about the vertical in it: a put, a raise into it and a creator's place into it seat the part at the slot's point turned so, the set-in track turning to it; a kind the same either way, `symmetry` `front_back`, at it or a half turn from it, the nearer; none: a put and a raise seat it unturned, a creator's place as the creator turned it), `joins` (the joins a plan's place makes: below, "Plans: joins and braces"), `stand` (a stand point), `board_mm` (a body's slot: when no body can stand at or near its stand point, as by a boat afloat, how far from the slot the clear ground it is got onto from may be; the step onto the slot crosses no other solid), `fits_mm`, `apart_mm` (a body's slot whose `most` is above one: how far apart its places are on their grid round its point, never nearer than a body's clearance diameter, 560 mm; a body handed into such a slot standing takes the free place nearest it, and a form's walk to it goes to the walker's own place, #5883), and for a row of places `row`, `place`, `end` (below) |
 | 7 | `geometry` | `bounds_mm`: [width, height, depth], the box every point and slot lies in (below); `solids_mm` (optional): the thing's own walk boxes, `[[cx, cz, hx, hz, yaw_mdeg, y0, y1]]` in its frame, given to what is placed of it in place of one box its bounds' size, so a thing with gaps (a rack frame's two posts) is walked through as one seeded from a model is; a kind with `floors`, `stairs` or `ladders` and no `solids_mm` gets no box, as a seeded one has none (its ways are how it is walked); `floors`, `stairs`, `ladders` (optional): what a thing of it is walked on and up (below); `under` (optional, E107): `"boxed"`, the default, gives a thing with a seat, a surface or a bunk slot between a step and a body's height one more walk box, its legs' whole span up to that slot, so nobody stands inside a bench or a table; `"open"` never gives it one, for a thing whose slots hold parts that bodies work among (a rack's bay, frames and beams, a frame stand). The ground reads it from the thing (engine field 105, written where its solids and slots are), never from its kind's name |
 | 8 | `forms` | What can be done with it (below) |
 | 9 | `closed` | The fields and children that take the container's audience until it is opened (SA-F8, [#2849](https://github.com/soulsimulation/souls/issues/2849)) |
@@ -170,6 +170,25 @@ many lifts at once never make a tick late: a lift that names a destination is an
 the next tick when the search is quick), and one whose way has not come back by the act's deadline is refused
 `carry-way-late`. A way found is said to the carry's audience at the lift (`souls:carry-way`, each pose where the front
 and the back carriers stand), and the carriers walk it.
+
+Joined members' pickup stations ([`worldd`'s `steps.rs`](../../v2/crates/worldd/src/steps.rs)) may be declared
+with `state.member_across_mm`: an optional signed `int` field with `unit: "mm"`. The runtime reads its `default`;
+omitting the field means 0 and keeps the existing stations. For a lying load, the first two carriers' stations are
+`[front, across]` and `[back, -across]` relative to the load's middle, where the coordinates mean along and across
+its horizontal length axis (`Load::stand_at`). Positive across follows the perpendicular `[-axis.z, axis.x]`;
+a negative default swaps the sides. `member_stand_mm`, when present, gives `front = default` and `back = -default`;
+otherwise the load's existing end places supply them. The stations turn with the load's current yaw and preserve
+their center; the lateral field does not move or turn the load. Additional carriers keep their existing side places,
+and an already-standing load keeps its existing grip-based stations.
+
+The [deck beam](../../content/kinds/construction/deck_beam.json) declares
+`"member_across_mm": {"n": 64, "type": "int", "unit": "mm", "default": 450, "audience": {"rule": "everyone"}}`
+and `member_stand_mm` 850: its end stations are `[850, 450]` and `[-850, -450]` mm in that along/across frame.
+A present field with the wrong type or unit, a missing or noninteger default, or a default that cannot convert to
+signed micrometres is refused as `member.stance-invalid`. Unrepresentable pickup station coordinates or pickup
+distance arithmetic are refused by the same name. These declarations still use ordinary walk, grip reach, support
+and collision admission; a declared station is not proof that a served pickup can complete.
+
 Who holds which grip ([#5067](https://github.com/soulsimulation/souls/issues/5067)) is the carry's own rule: the two
 outermost grips go to the front and the back (the back the one at the carry's back as the load is held); each side
 carrier holds the free grip between them that it stands nearest along the load, in join order, ties to the lower number
