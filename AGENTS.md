@@ -61,6 +61,14 @@ edge, god mode for world creators, and a vendored deterministic engine under `ma
   zod as its only dependency, named diagnostics. Kernel changes apply or are refused with a reason.
 - Never bypass support, ownership or admission; never move through forbidden geometry, teleport or silently respawn.
   Renderers, pose adapters and cameras observe state and never own a second movement path.
+- **Taking part is a fifth order.** A Soul that joins a started activity asks for that activity's moves until it
+  leaves. Each move the world gives it names its join as the cause. Leave is always accepted and leaves the Soul
+  free where it stands, with any load supported. If it is the last physical holder of an unbraced standing part or carried load
+  and nobody can take over, leave safely lowers the part first, then frees the Soul automatically. If lowering
+  cannot proceed, the world publishes why; it never invents a remaining holder.
+- **Joined-build V1:** [the approved scope](docs/architecture/group-builds-v1.md) requires actual-state progress,
+  safe recoverable pauses and consistent restart of physical work. It narrows completion scenarios, not safety;
+  the specification is acceptance, not evidence that a runner has landed or passed.
 - A local failure never stops the clock, the UI or unrelated actors; invariant corruption stays visible and contained.
 - Skipped, `FIXME` and `TODO` checks count as unproved. Golden baselines change only with proof of an intended change.
 - **No mechanism for one family.** Engine code names no kind and no part's role; what a kind needs, its entry says.
