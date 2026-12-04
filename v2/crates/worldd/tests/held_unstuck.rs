@@ -883,3 +883,148 @@ impl Bay {
         self.hands[k].act("part:put", c, p)
     }
 }
+
+// Ground geometry deliberately reads F_SLOTS only. A carried rider's published frame uses F_RIDES instead.
+fn carried_pose(
+    tree: &replica::tree::Tree,
+    load: Id,
+    ground: Id,
+) -> Result<sim::ground::scene::Xform, String> {
+    sim::ground::scene::xform_to(
+        tree,
+        tree.handle(load).ok_or("missing load")?,
+        tree.handle(ground).ok_or("missing ground")?,
+    )
+}
+
+fn carried_pose_fixture(rides: Option<Value>) -> (replica::tree::Tree, Id, Id) {
+    use replica::effects::{Body, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
+    use replica::pose::{Frame, Pose, Quat, Support};
+    use replica::world_model::Audience;
+    let mut imported = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+    let ground = imported.nodes["ground"];
+    let id = |n| Id::new(Scope([0x4f; 16]), n).unwrap();
+    let (crew, load) = (id(1), id(2));
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let full = |s: &str| Name::new(&format!("test:{s}@1220{}", "4f".repeat(32))).unwrap();
+    let changes = vec![
+        Change::Create {
+            node: crew,
+            kind: full("crew"),
+            pose: Pose {
+                frame: Frame {
+                    node: ground,
+                    slot: None,
+                },
+                position: Vec3::new(M, 2 * M, 3 * M),
+                orientation: Quat::new(0, 0, 1 << 30, 0).unwrap(),
+                support: Support::Surface {
+                    surface: ground,
+                    height: 0,
+                },
+            },
+            audience: Audience::Everyone,
+            fields: rides
+                .map(|v| BTreeMap::from([(replica::activity::F_RIDES, v)]))
+                .unwrap_or_default(),
+        },
+        Change::Create {
+            node: load,
+            kind: full("load"),
+            pose: Pose {
+                frame: Frame {
+                    node: crew,
+                    slot: Some(sim::activity::carry::SLOT),
+                },
+                position: Vec3::new(200_000, 400_000, -600_000),
+                orientation: Quat::IDENTITY,
+                support: Support::Slot,
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        },
+    ];
+    let effect = Effect {
+        envelope: Envelope {
+            sequence: imported.tree.next(),
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node: ground,
+        },
+        body: Body::Changes(
+            changes
+                .into_iter()
+                .map(|change| ChangeRec {
+                    change,
+                    rest: Rest::new(),
+                })
+                .collect(),
+        ),
+        events: None,
+        rest: Rest::new(),
+    };
+    let bytes = encode(&Value::Map(BTreeMap::from([
+        (1, Value::Bytes(header.hash().to_bytes())),
+        (2, Value::Array(vec![effect.to_value()])),
+    ])))
+    .unwrap();
+    imported
+        .tree
+        .apply(&header, &Part::read(&bytes).unwrap())
+        .unwrap();
+    (imported.tree, ground, load)
+}
+
+#[test]
+fn carried_pose_uses_published_rider_points_and_the_stored_load_offset() {
+    let rides = replica::activity::rides([sim::activity::carry::SLOT].into_iter());
+    let (tree, ground, load) = carried_pose_fixture(rides);
+    let old = sim::ground::scene::xform_to(
+        &tree,
+        tree.handle(load).unwrap(),
+        tree.handle(ground).unwrap(),
+    );
+    assert_eq!(old.unwrap_err(), "a slot its parent does not have");
+    let pose = carried_pose(&tree, load, ground)
+        .expect("published rider points give the carried world pose");
+    assert_eq!(pose.pos, Vec3::new(800_000, 2_400_000, 3_600_000));
+    assert_eq!(
+        pose.rot,
+        replica::pose::Quat::new(0, 0, 1 << 30, 0).unwrap()
+    );
+}
+
+#[test]
+fn carried_pose_refuses_missing_malformed_and_duplicate_riders() {
+    let Value::Array(rows) =
+        replica::activity::rides([sim::activity::carry::SLOT].into_iter()).unwrap()
+    else {
+        unreachable!()
+    };
+    let mut malformed = rows.clone();
+    let Value::Array(row) = &mut malformed[0] else {
+        unreachable!()
+    };
+    row[1] = Value::Text(Name::new("test:invalid").unwrap());
+    let mut overflow = rows.clone();
+    let Value::Array(row) = &mut overflow[0] else {
+        unreachable!()
+    };
+    row[1] = Value::Uint(u64::MAX);
+    for rides in [
+        None,
+        Some(Value::Array(Vec::new())),
+        Some(Value::Uint(1)),
+        Some(Value::Array(malformed)),
+        Some(Value::Array(overflow)),
+        Some(Value::Array(rows.iter().chain(&rows).cloned().collect())),
+    ] {
+        let (tree, ground, load) = carried_pose_fixture(rides);
+        assert!(
+            carried_pose(&tree, load, ground).is_err(),
+            "missing, invalid or ambiguous rider data is refused"
+        );
+    }
+}
