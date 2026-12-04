@@ -3189,9 +3189,10 @@ const server = createServer((c) => {
             if (changed !== undefined) out.changed = changed;
           }
 
-          // Every answer carries its age (R10); each but stats's is traced with the bytes it prints.
+          // Every answer carries its age (R10); each but stats's is traced with the bytes it prints, and a refusal's
+          // code (#5950: `feedback` sends the last few ops and codes, never their words).
           const said = JSON.stringify('age' in out ? out : { ...out, ...ageNow() }) + '\n';
-          if (op !== 'stats' && !check) trace.write({ k: 'cmd', op, bytes: Buffer.byteLength(said) });
+          if (op !== 'stats' && !check) trace.write({ k: 'cmd', op, bytes: Buffer.byteLength(said), ...(out?.ok === false && typeof out.code === 'string' ? { code: out.code.slice(0, 60) } : {}) });
           if (creatorTrace && asked && !UNTRACED.has(asked.op)) creatorTrace.add(rowOf(asked, out));
           if (op === 'stop') stop(c, said, asked?.quit === true);
           else if (!c.destroyed) c.write(said);
