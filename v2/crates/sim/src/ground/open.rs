@@ -20,7 +20,7 @@
 //!   changed square lies outside the squares cut so far.
 
 use super::Turn;
-use super::scene::{Doorway, Scene, Terrain, Xz};
+use super::scene::{Doorway, Scene, TREAD_DEPTH, Terrain, Xz};
 use super::{Meet, OpenGround, Piece, SQUARE, prepare};
 use replica::ids::Id;
 use replica::tree::{Handle, Tree};
@@ -356,6 +356,43 @@ impl Index {
             if let Some(p) = new {
                 parts.insert(k, p);
             }
+        }
+        // A floor's treads keep clear of the things about it (#5906, `scene::near_of`): the children near a change,
+        // within two treads' depth, are read again, and cut again with it where they read otherwise.
+        let reach = 2 * TREAD_DEPTH;
+        let near: Vec<Id> = parts
+            .iter()
+            .filter(|(k, p)| {
+                !kids.contains(k)
+                    && p.bb
+                        .is_some_and(|b| changed_bbs.iter().any(|c| meets(&grow(b, reach), c)))
+                    && p.scene.waters.is_empty()
+                    && p.scene.areas.is_empty()
+                    && p.scene.covers.is_empty()
+            })
+            .map(|(k, _)| *k)
+            .collect();
+        for k in near {
+            let h = after.handle(k).ok_or("a child that cannot be read")?;
+            let scene = Scene::of_child(after, gh, h, self.terrain.as_deref())
+                .map_err(|_| "a child that cannot be read")?;
+            let old = &parts[&k];
+            if format!("{scene:?}") == format!("{:?}", old.scene) {
+                continue;
+            }
+            if !scene.waters.is_empty() || !scene.areas.is_empty() || !scene.covers.is_empty() {
+                return Err("a water, a place's outline or ground cover");
+            }
+            let bb = bounds(&scene);
+            changed_bbs.extend(old.bb);
+            changed_bbs.extend(bb);
+            parts.insert(
+                k,
+                Part {
+                    scene: Arc::new(scene),
+                    bb,
+                },
+            );
         }
         // The ground's doorways are placed by the buildings they lead into (`Scene::ground_doorways`): read again, and
         // where one changed, the squares about it before and after are cut again with the change (S13).

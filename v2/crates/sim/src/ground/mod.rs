@@ -24,7 +24,9 @@
 //!   (Eden's footpaths, lawns, garden beds, shores, piers) is not a node of its own to walk: it is open ground, added
 //!   back over any water it lies on, so a pier reaches out over the sea. A body on it stays on the open ground (its
 //!   support, T4 rule 6) and stands on the cover's top, never inside it on the terrain under it (#5906: the heights
-//!   the mover reads carry the covers' tops, `scene::Terrain::with_tops`), crossing its edge is no hop and no transfer, and a named place
+//!   the mover reads carry the covers' tops, `scene::Terrain::with_tops`, where a top lies no more than a [`STEP`]
+//!   over the terrain; the cut, the index and the buildings read the terrain alone), crossing its edge is no hop and no
+//!   transfer, and a named place
 //!   holds nobody (T2). Its thing's boxes (a pier's rails, a court's posts) are cut like any other. Its floor node
 //!   has no ground of its own (`ground-cover`).
 //! - **Steps.** A floor of a building on the open ground, whose outline's edge bounds a surface within [`STEP`] of the
@@ -37,7 +39,9 @@
 //!   A floor with no room on the open ground (a deck, a stage, a platform) whose top at an open edge lies more than a
 //!   step above the ground and no more than two gets a tread at half that height along that edge, so it is stepped
 //!   up onto as an entrance flight of two risers; a higher top is reached only by its own stairs, ramps or ladders,
-//!   and a walk onto one with none is refused `walk.top-too-high` (#5906, `scene::treads_of`).
+//!   and a walk onto one with none is refused `walk.top-too-high` (#5906, `scene::treads_of`). A tread keeps clear of
+//!   the things about it: another thing's boxes and its floors above the tread, and the landing before a doorway onto
+//!   the ground; a local edit reads the things within two treads' depth of it again (`open::Index::recut`).
 //!   Boxes overlap and cross the floor's edge, so they are a union taken away, never a list of holes; a floor may
 //!   fall into several pieces, and each piece is cut into triangles that keep its edges (`i_triangle`, then
 //!   Delaunay flips).
@@ -983,8 +987,7 @@ impl OpenGround {
     pub fn of(tree: &Tree, ground: Id, radius: i64) -> Result<OpenGround, String> {
         let s = Scene::of(tree, ground)?;
         let mut o = OpenGround::prepare(&s, radius)?;
-        // A body on ground cover stands on its top (#5906).
-        o.1 = s.terrain.map(|t| t.with_tops(&s.covers));
+        o.1 = s.terrain;
         Ok(o)
     }
 

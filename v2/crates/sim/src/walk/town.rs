@@ -234,7 +234,11 @@ struct OpenCut {
     squares: BTreeMap<(i32, i32), Arc<Vec<Piece>>>,
     meets: Vec<SquareMeet>,
     doors: BTreeMap<Id, Id>,
+    /// The terrain, as the cut, the index and the buildings read it: no tops.
     terrain: Option<Arc<Terrain>>,
+    /// The same terrain with the tops of the ground cover over it (#5906): only the height a body on the open ground
+    /// stands at reads them ([`Terrain::with_tops`]).
+    tops: Option<Arc<Terrain>>,
 }
 
 impl Basis {
@@ -303,7 +307,7 @@ impl Basis {
             }
         }
         let mut surface = Surface::new(ground, pieces);
-        if let Some(t) = &basis.open.terrain {
+        if let Some(t) = &basis.open.tops {
             surface = surface.on_terrain_shared(Arc::clone(t), flags);
         }
         Ok(surface)
@@ -462,7 +466,7 @@ impl Rebuilt {
                                 .flat_map(|(_, pcs, _)| pcs.iter().cloned())
                                 .collect(),
                         );
-                        if let Some(t) = &basis.open.terrain {
+                        if let Some(t) = &basis.open.tops {
                             surface = surface.on_terrain_shared(
                                 Arc::clone(t),
                                 sq.iter()
@@ -1218,10 +1222,10 @@ impl Town {
         let mut cut_open = (**open).clone();
         // The tops of the ground cover a body walks on (#5906): a change that brings, moves or takes cover gives the
         // open ground new ones; otherwise the terrain stays the one shared.
-        if let Some(t) = &cut_open.terrain {
-            let now = t.with_tops(&r.index.covers());
+        if let (Some(raw), Some(t)) = (&cut_open.terrain, &cut_open.tops) {
+            let now = raw.with_tops(&r.index.covers());
             if !now.same_tops(t) {
-                cut_open.terrain = Some(Arc::new(now));
+                cut_open.tops = Some(Arc::new(now));
             }
         }
         // The ground's doors (S13): a building placed or removed may bring or take one.
@@ -1651,6 +1655,12 @@ impl Town {
         let cuts = open.cut_all(threads);
         // The terrain, read once: the surface, the basis and the index share it (M15, #5514).
         let terrain = open.terrain().cloned().map(Arc::new);
+        // The index of the open ground's children reads the terrain alone; the tops a body walks on come from the
+        // ground cover it finds, as a local edit's do ([`Town::recut`]).
+        let index = Index::of(tree, ground, terrain.clone())?;
+        let tops = terrain
+            .as_ref()
+            .map(|t| Arc::new(t.with_tops(&index.covers())));
         // The map and the open ground's own surface, from the same cut: on two threads when it may fan out.
         let ground_of = || {
             let (mut pieces, mut meets, mut squares) = (Vec::new(), Vec::new(), BTreeMap::new());
@@ -1667,7 +1677,7 @@ impl Town {
             }
             let on = open.on_terrain(&pieces);
             let mut surface = Surface::new(ground, pieces);
-            if let Some(t) = &terrain {
+            if let Some(t) = &tops {
                 surface = surface.on_terrain_shared(Arc::clone(t), on);
             }
             (surface, meets, squares, square_pieces, square_flags)
@@ -1745,12 +1755,13 @@ impl Town {
             ),
             size,
             classes: BTreeMap::new(),
-            index: Index::of(tree, ground, terrain.clone())?,
+            index,
             open: Arc::new(OpenCut {
                 squares,
                 meets,
                 doors: gdoors,
                 terrain,
+                tops,
             }),
             known: Arc::new(known),
             reach: Arc::new(reach),

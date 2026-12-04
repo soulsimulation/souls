@@ -108,7 +108,7 @@ async fn i5216_a_decks_floor_removed_is_checked_on_its_own_squares_not_the_whole
     // were links the open ground held.
     cut_alone(&e, 4);
     assert!(
-        gauge(&e, &["last_ground", "buildings"]) <= 2,
+        gauge(&e, &["last_ground", "buildings"]) == 2,
         "{}",
         e.to_json()
     );

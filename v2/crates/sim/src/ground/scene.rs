@@ -423,8 +423,10 @@ impl Terrain {
         self.tops == other.tops
     }
 
-    /// The highest top of ground cover holding (x, z), µm, if any.
-    fn top_at(&self, x: i64, z: i64) -> Option<i64> {
+    /// The highest top of ground cover holding (x, z), µm, if any, of those no more than a [`STEP`] over the terrain
+    /// there (`h`): a flat cover on a slope is judged at its middle, so its low end can lie higher, and there a body
+    /// walks the terrain, not the top, and never rises more than a step at once.
+    fn top_at(&self, x: i64, z: i64, h: i64) -> Option<i64> {
         let ks = self
             .tops
             .cells
@@ -435,6 +437,7 @@ impl Terrain {
                 b[0] <= x && x <= b[2] && b[1] <= z && z <= b[3] && inside(r, [x, z])
             })
             .map(|(_, y, _)| *y)
+            .filter(|y| y - h <= STEP * 1000)
             .max()
     }
 
@@ -476,13 +479,13 @@ impl Terrain {
 
     /// The ground's height at (x, z), µm: bilinear between the four samples of the cell holding it, as today's
     /// `Terrain.sample` reads a tile, rounded to the nearest micrometre; inside ground cover whose top lies above
-    /// that, the top ([`Terrain::with_tops`]).
+    /// that, by no more than a [`STEP`], the top ([`Terrain::with_tops`]).
     pub fn height_at(&self, x: i64, z: i64) -> Option<i64> {
         let h = self.terrain_at(x, z)?;
         if self.tops.list.is_empty() {
             return Some(h);
         }
-        Some(self.top_at(x, z).map_or(h, |t| t.max(h)))
+        Some(self.top_at(x, z, h).map_or(h, |t| t.max(h)))
     }
 
     /// The terrain's own height at (x, z), µm, its tops aside.
@@ -1064,7 +1067,7 @@ pub fn above_ground(t: Option<&Terrain>, s: &Surface) -> i64 {
 
 /// An entrance tread's depth, µm (#5906): a body's standing clearance (360 mm) each side of it and 300 mm, the depth
 /// the import gives its mesh floors' treads (`import_eden`'s `TREAD_DEPTH`).
-const TREAD_DEPTH: i64 = 1_020_000;
+pub(crate) const TREAD_DEPTH: i64 = 1_020_000;
 
 /// Surface `s` moved by `x`.
 fn moved(x: &Xform, s: &Surface) -> Result<Surface, String> {
@@ -1078,12 +1081,103 @@ fn moved(x: &Xform, s: &Surface) -> Result<Surface, String> {
     })
 }
 
+/// What another thing on the ground about a floor's treads is to them (#5906).
+#[derive(Clone, Copy)]
+enum Near {
+    /// A box (a wall, a post, a rack's upright).
+    Box,
+    /// A surface of a floor.
+    Floor,
+    /// The landing before a doorway onto the ground: [`TREAD_DEPTH`] each side of it, its width.
+    Landing,
+}
+
+/// Another thing's geometry about a floor's treads: its points, the lowest and highest it reaches, and what it is.
+type Nearby = (Vec<Xz>, i64, i64, Near);
+
+/// How far beyond a floor's surfaces, µm, the origin of another thing on the ground may lie for it to be read about
+/// the floor's treads ([`near_of`]): a thing reaching further than this from its origin is read only when its origin
+/// is near.
+const NEAR_THING: i64 = 64_000_000;
+
+/// What stands about the floors of `thing` (its surfaces `own`, in its frame; `to_ground` moves them into its parent's,
+/// the ground's) that a tread before them keeps clear of: the other things' boxes and floors' surfaces, and the
+/// landings before the ground's doorways, in the ground's frame (#5906).
+fn near_of(
+    tree: &Tree,
+    thing: Handle,
+    to_ground: &Xform,
+    own: &[Surface],
+) -> Result<Vec<Nearby>, String> {
+    let Some(gh) = tree
+        .node(thing)
+        .and_then(|n| n.parent())
+        .and_then(|p| tree.handle(p))
+    else {
+        return Ok(Vec::new());
+    };
+    let mut bb = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
+    for s in own {
+        for &q in &s.ring {
+            let g = on_plane(to_ground, q, s.y)?;
+            bb = [
+                bb[0].min(g.x),
+                bb[1].min(g.z),
+                bb[2].max(g.x),
+                bb[3].max(g.z),
+            ];
+        }
+    }
+    let r = NEAR_THING + 2 * TREAD_DEPTH;
+    let mut out = Vec::new();
+    for &c in tree.children(gh).ok_or("a node that is gone")? {
+        if c == thing {
+            continue;
+        }
+        let x = xform_to(tree, c, gh)?;
+        if x.pos.x < bb[0] - r || x.pos.x > bb[2] + r || x.pos.z < bb[1] - r || x.pos.z > bb[3] + r
+        {
+            continue;
+        }
+        for b in solids_under(tree, c, gh)? {
+            out.push((b.ring.to_vec(), b.y0, b.y1, Near::Box));
+        }
+        for &f in tree.children(c).ok_or("a node that is gone")? {
+            if kind_of(tree, f) == FLOOR {
+                for s in surfaces_of(tree, f, &x)? {
+                    out.push((s.ring, s.y, s.y, Near::Floor));
+                }
+            }
+        }
+    }
+    for d in Scene::ground_doorways(tree, gh)? {
+        let w = i128::from(d.width / 2);
+        let m = 1_000_000;
+        let pt = |u: i128, v: i128| {
+            [
+                d.at[0] + ((i128::from(d.along[0]) * u + i128::from(d.across[0]) * v) / m) as i64,
+                d.at[1] + ((i128::from(d.along[1]) * u + i128::from(d.across[1]) * v) / m) as i64,
+            ]
+        };
+        let v = i128::from(TREAD_DEPTH);
+        out.push((
+            vec![pt(-w, -v), pt(w, -v), pt(w, v), pt(-w, v)],
+            d.y,
+            d.y,
+            Near::Landing,
+        ));
+    }
+    Ok(out)
+}
+
 /// The treads up onto the floor `floor` of a thing standing on the open ground (#5906), in the thing's frame
 /// (`to_ground` moves it into the ground's, on the terrain `t`). A floor that holds no room (a deck, a stage, a
 /// platform), at each edge of a surface whose top lies more than a [`STEP`] above the ground at the edge's middle and
 /// no more than two, gets a tread at half that height, [`TREAD_DEPTH`] deep, along each stretch of the edge with
 /// nothing of the thing in front of it within that depth: no other surface of the floor, no other floor or flight of
-/// the thing lower than a head over the tread, no box that meets a body standing on it (a wall, a rail). N3 steps
+/// the thing lower than a head over the tread, no box that meets a body standing on it (a wall, a rail), and nothing
+/// of the things about it ([`near_of`]): no box of theirs, no floor of theirs above the tread, no doorway's landing; a
+/// concave surface's own edges count as another surface's. N3 steps
 /// from the ground onto the tread ([`steps_of`]) and from the tread onto the top ([`inner_steps_of`]), as up an
 /// entrance flight of two risers. A top higher than two steps is reached only by its own stairs, ramps or ladders.
 /// Facts from the geometry alone: a floor the import gave its treads already (a mesh floor's) has them in front of its
@@ -1170,6 +1264,8 @@ fn treads_of(
     for b in solids_under(tree, thing, thing)? {
         others.push((b.ring.to_vec(), b.y0, b.y1, true));
     }
+    // What stands about it on the ground (read once, when an edge is high enough for a tread), in the ground's frame.
+    let mut near: Option<Vec<Nearby>> = None;
     for (p, s) in own.iter().enumerate() {
         for k in 0..s.ring.len() {
             let (a, b) = (s.ring[k], s.ring[(k + 1) % s.ring.len()]);
@@ -1184,13 +1280,27 @@ fn treads_of(
             if over <= STEP * 1000 || over > 2 * STEP * 1000 {
                 continue;
             }
+            if near.is_none() {
+                near = Some(near_of(tree, thing, to_ground, &own)?);
+            }
             // On whole millimetres, as every surface is (N1).
             let ty = (s.y - over / 2) / 1000 * 1000;
-            // Along the edge from a, and out of the surface, µm.
-            let along =
-                |q: Xz| (e[0] * i128::from(q[0] - a[0]) + e[1] * i128::from(q[1] - a[1])) / len;
-            let off =
-                |q: Xz| (e[1] * i128::from(q[0] - a[0]) - e[0] * i128::from(q[1] - a[1])) / len;
+            let gy = g.y - (s.y - ty);
+            // Along the edge from a, and out of the surface, µm: in the thing's frame, and in the ground's (from the
+            // edge's ends there) for what stands about it.
+            let span = |a: Xz, e: [i128; 2]| {
+                let len = (e[0] * e[0] + e[1] * e[1]).isqrt().max(1);
+                move |q: Xz| {
+                    let (dx, dz) = (i128::from(q[0] - a[0]), i128::from(q[1] - a[1]));
+                    ((e[0] * dx + e[1] * dz) / len, (e[1] * dx - e[0] * dz) / len)
+                }
+            };
+            let (ga, gb) = (on_plane(to_ground, a, s.y)?, on_plane(to_ground, b, s.y)?);
+            let local = span(a, e);
+            let ground = span(
+                [ga.x, ga.z],
+                [i128::from(gb.x - ga.x), i128::from(gb.z - ga.z)],
+            );
             let at = |u: i128, d: i128| {
                 let mm = |v: i128| (v / 1000) as i64 * 1000;
                 [
@@ -1206,24 +1316,49 @@ fn treads_of(
                     lo < ty + BODY_HIGH * 1000
                 }
             };
+            // Another thing's: a box meeting a body on the tread, a floor above the tread and below a head over it
+            // (a neighbour's deck; one at the tread's height or lower is walked), a doorway's landing.
+            let about = |lo: i64, hi: i64, n: Near| match n {
+                Near::Box => hi > gy + BODY_LOW * 1000 && lo < gy + BODY_HIGH * 1000,
+                Near::Floor => lo > gy && lo < gy + BODY_HIGH * 1000,
+                Near::Landing => true,
+            };
+            let in_front = |pts: &[Xz], f: &dyn Fn(Xz) -> (i128, i128)| {
+                let (u, o): (Vec<i128>, Vec<i128>) = pts.iter().map(|&q| f(q)).unzip();
+                let (u0, u1) = (*u.iter().min()?, *u.iter().max()?);
+                let (o0, o1) = (*o.iter().min()?, *o.iter().max()?);
+                (o1 > 0 && o0 < depth && u1 > 0 && u0 < len).then_some((u0.max(0), u1.min(len)))
+            };
+            // The floor's other surfaces, and its own surface's other edges (a concave ring faces itself).
+            let edges = |r: &[Xz]| -> Vec<Vec<Xz>> {
+                (0..r.len())
+                    .filter(|&j| j != k)
+                    .map(|j| vec![r[j], r[(j + 1) % r.len()]])
+                    .collect()
+            };
             let mut faced: Vec<(i128, i128)> = own
                 .iter()
                 .enumerate()
-                .filter(|(q, _)| *q != p)
-                .map(|(_, r)| &r.ring)
+                .flat_map(|(q, r)| {
+                    if q == p {
+                        edges(&r.ring)
+                    } else {
+                        vec![r.ring.clone()]
+                    }
+                })
                 .chain(
                     others
                         .iter()
                         .filter(|o| before(o.1, o.2, o.3))
-                        .map(|o| &o.0),
+                        .map(|o| o.0.clone()),
                 )
-                .filter_map(|pts| {
-                    let (u, o): (Vec<i128>, Vec<i128>) =
-                        pts.iter().map(|&q| (along(q), off(q))).unzip();
-                    let (u0, u1) = (*u.iter().min()?, *u.iter().max()?);
-                    let (o0, o1) = (*o.iter().min()?, *o.iter().max()?);
-                    (o1 > 0 && o0 < depth && u1 > 0 && u0 < len).then_some((u0.max(0), u1.min(len)))
-                })
+                .filter_map(|pts| in_front(&pts, &local))
+                .chain(
+                    near.iter()
+                        .flatten()
+                        .filter(|o| about(o.1, o.2, o.3))
+                        .filter_map(|o| in_front(&o.0, &ground)),
+                )
                 .collect();
             faced.sort_unstable();
             let mut from = 0;

@@ -155,3 +155,52 @@ fn a_stage_is_walked_up_by_its_own_steps_and_refused_without_them() {
     println!("{}: {}", e.name, e.detail);
     assert_eq!(e.name, TOP_TOO_HIGH, "the same rule: no steps, no way up");
 }
+
+/// A flat floor 10 m long on ground that rises 5% along x (50 mm a metre), level with the ground at its middle: its
+/// low end lies 250 mm over the terrain, more than a step.
+const SLOPE: &str = r#"{
+  "format": "souls/import-eden/1",
+  "kinds": [{"ref": "core-deck@1", "hash": "aa", "name": "core:deck", "form": "point"}],
+  "things": [
+    {"id": "e_deck", "def": "core-deck@1", "ref": "core-deck@1", "parent": null, "pose": [0, 0, 0, 0],
+     "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "test-deck",
+     "floors": [{"level": 1, "y": 0, "polygon": [[-5000, -1000], [5000, -1000], [5000, 1000], [-5000, 1000]]}]}
+  ],
+  "doors": [],
+  "places": [{"id": "p_yard", "name": "yard", "kind": "zone", "of": "area",
+              "polygon": [[-18000, -18000], [18000, -18000], [18000, 18000], [-18000, 18000]]}],
+  "ground": {"tileM": 20, "tiles": [
+    {"tx":-1,"tz":-1,"heights":"GPz//wz+//8AAAAAGPz//wz+//8AAAAAGPz//wz+//8AAAAA","classes":"AAAAAA=="},
+    {"tx":-1,"tz":0,"heights":"GPz//wz+//8AAAAAGPz//wz+//8AAAAAGPz//wz+//8AAAAA","classes":"AAAAAA=="},
+    {"tx":0,"tz":-1,"heights":"AAAAAPQBAADoAwAAAAAAAPQBAADoAwAAAAAAAPQBAADoAwAA","classes":"AAAAAA=="},
+    {"tx":0,"tz":0,"heights":"AAAAAPQBAADoAwAAAAAAAPQBAADoAwAAAAAAAPQBAADoAwAA","classes":"AAAAAA=="}]},
+  "bake": {"things": 1, "doors": 0, "rooms": 0, "floors": 1, "floor surfaces": 1, "solids": 0, "slots": 0, "windows": 0, "doorways": 0, "stairs:stairs": 0},
+  "byRef": {"core-deck@1": 1}
+}"#;
+
+#[test]
+fn a_flat_floor_on_a_slope_never_lifts_a_body_more_than_a_step_in_a_tick() {
+    let im = import_eden::load(SLOPE).expect("the slope loads");
+    let (mut t, nodes) = common::town_of(im, b"souls/raised-floors-test/4");
+    let ground = nodes["ground"];
+    let me = stand(&t, id(1), ground, mm(-4_800, -240, -4_000));
+    let mut c = Runner::new(TICK);
+    walk(&mut c, &mut t, me, SPEED, ground, mm(-4_800, -240, 4_000))
+        .unwrap_or_else(|e| panic!("no way across: {}: {}", e.name, e.detail));
+    let (_, ys) = run(&mut c, &mut t, id(1));
+    let jump = ys
+        .windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .max()
+        .unwrap_or(0);
+    println!(
+        "across: {} heights from {:?} to {:?}, the largest change {jump} µm",
+        ys.len(),
+        ys.first(),
+        ys.last()
+    );
+    assert!(
+        jump <= sim::ground::STEP * 1000,
+        "no change of height over a step from one tick to the next: {jump} µm"
+    );
+}
