@@ -3,7 +3,8 @@ import {partsBatch, frameBatch, sheetsBatch, ROW} from './first-build.mjs';
 import {makePlan, PRESETS} from './make-plan.mjs';
 import {v1BuildPlan} from './v1-build-plan.mjs';
 
-const MOVED = {frame_2: [2, -5.389], beam_1_low_l: [-3.5, -1.448], beam_1_high_l: [-3.6, -1.448],
+// Move only the first frame's pile south: its two posts must clear the second frame's lying approach.
+const MOVED = {frame_1: [0, -5.985], frame_2: [2, -5.389], beam_1_low_l: [-3.5, -1.448], beam_1_high_l: [-3.6, -1.448],
   sheet_1_1: [4.3, -3.66], sheet_1_2: [-4.9, .359], sheet_2_1: [-2.3, 4.136], sheet_2_2: [2.3, 4.155]};
 
 export function setupParts(preset, ground) {
