@@ -513,18 +513,9 @@ fn a_walk_along_a_square_line_passes_the_corner_of_four_squares() {
     assert!(stuck.is_empty(), "stalled at or off the corner: {stuck:?}");
 }
 
-// #5858: this helper deliberately reproduces the existing endpoint-only preflight until
-// the continuous certificate lands. Its failing witnesses are committed before repair.
+// #5858: the same witnesses now call the read-only continuous certificate.
 fn level_chord(s: &Surface, body: &Body, end: Vec3) -> bool {
-    let mut probe = *body;
-    s.step(
-        &mut probe,
-        walk([end.x - body.pose.position.x, end.z - body.pose.position.z]),
-        1_000_000,
-        1_000_000,
-    )
-    .is_ok()
-        && probe.pose.position == end
+    s.check_level_chord(body, end).is_ok()
 }
 
 fn chord_body(s: &Surface, at: Vec3) -> Body {
@@ -698,4 +689,96 @@ fn level_chord_preserves_ground_cover_tops() {
         !level_chord(&s, &b, Vec3::new(2_000_000, 100_000, 500_000)),
         "top ends before chord"
     );
+}
+
+#[test]
+fn level_chord_checks_cells_at_boundaries_and_missing_terrain() {
+    let s = chord_terrain_surface(chord_terrain(true));
+    let b = chord_body(&s, Vec3::new(0, 0, 100_000));
+    assert_eq!(
+        chord_body(&s, Vec3::new(0, 0, 1_900_000)).pose.position.y,
+        0
+    );
+    assert!(
+        !level_chord(&s, &b, Vec3::new(0, 0, 1_900_000)),
+        "level contour in nonflat cells conservatively refuses"
+    );
+    let s = Surface::new(fixture(2), vec![rect(0, 0, 5000, 2000, 0)])
+        .on_terrain(chord_terrain(false), vec![vec![true; 2]]);
+    let b = chord_body(&s, Vec3::new(3_500_000, 0, 500_000));
+    assert_eq!(
+        chord_body(&s, Vec3::new(4_500_000, 0, 500_000))
+            .pose
+            .position
+            .y,
+        0
+    );
+    assert!(
+        !level_chord(&s, &b, Vec3::new(4_500_000, 0, 500_000)),
+        "mesh fallback does not certify absent terrain cells"
+    );
+}
+
+#[test]
+fn level_chord_checks_top_seams_highest_top_and_step_eligibility() {
+    let top = |x0, x1, y| sim::ground::scene::Surface {
+        y,
+        ring: vec![[x0, 0], [x1, 0], [x1, 2_000_000], [x0, 2_000_000]],
+    };
+    let covers = [
+        top(0, 1_000_000, 100_000),
+        top(1_000_000, 2_000_000, 100_000),
+    ];
+    let s = chord_terrain_surface(chord_terrain(false).with_tops(&covers));
+    let b = chord_body(&s, Vec3::new(500_000, 0, 500_000));
+    assert!(
+        level_chord(&s, &b, Vec3::new(1_500_000, 100_000, 500_000)),
+        "matching cover seam"
+    );
+    let covers = [
+        covers[0].clone(),
+        covers[1].clone(),
+        top(900_000, 1_100_000, 150_000),
+    ];
+    let s = chord_terrain_surface(chord_terrain(false).with_tops(&covers));
+    assert!(
+        !level_chord(&s, &b, Vec3::new(1_500_000, 100_000, 500_000)),
+        "higher eligible interior top"
+    );
+    let s = chord_terrain_surface(
+        chord_terrain(false).with_tops(&[top(900_000, 1_100_000, 1_000_000)]),
+    );
+    let b = chord_body(&s, Vec3::new(500_000, 0, 500_000));
+    assert!(
+        level_chord(&s, &b, Vec3::new(1_500_000, 0, 500_000)),
+        "top beyond the existing step rule never replaces terrain"
+    );
+}
+
+#[test]
+fn level_chord_checks_diagonal_seams_and_stale_triangle_without_mutation() {
+    let s = Surface::new(
+        fixture(2),
+        vec![rect(0, 0, 16000, 16000, 0), rect(16000, 0, 32000, 16000, 0)],
+    );
+    let b = chord_body(&s, Vec3::new(15_999_999, 0, 500_000));
+    assert!(
+        level_chord(&s, &b, Vec3::new(16_000_002, 0, 500_001)),
+        "fractional seam crossing remains level"
+    );
+    assert!(
+        !level_chord(&s, &b, Vec3::new(i64::MAX, 0, i64::MIN)),
+        "uncontained endpoint refuses"
+    );
+    for bad in 0..3 {
+        let mut b = b;
+        match bad {
+            0 => b.piece = u32::MAX,
+            1 => b.tri = u32::MAX,
+            _ => b.pose.support = Support::None,
+        };
+        let before = b;
+        assert!(!level_chord(&s, &b, Vec3::new(16_000_002, 0, 500_001)));
+        assert_eq!(b, before);
+    }
 }
