@@ -1341,3 +1341,110 @@ fn angular_motion_and_moving_ancestor_times_are_not_ignored() {
             .contains("public physical time alignment unproved")
     );
 }
+
+fn public_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+fn public_session_at(state: &State, entries: &J, kinds: &Kinds) -> (Session, Header, Vec<u8>) {
+    let (header, _) = capture(state, kinds);
+    let base = baseline(&header, state, 0).unwrap();
+    let mut session = Session::new(
+        entries.clone(),
+        Some(CATALOGUE.into()),
+        (id(2), Vec3::new(-4_000_000, 0, -4_000_000)),
+        false,
+    );
+    session
+        .command(&obj(vec![
+            ("op", text("baseline")),
+            ("header", text(public_hex(header.stored()))),
+            ("baseline", text(public_hex(&base))),
+        ]))
+        .unwrap();
+    (session, header, base)
+}
+fn public_contact_part(
+    state: &mut State,
+    header: &Header,
+    base: &[u8],
+    number: u64,
+    from: i64,
+    to: i64,
+) -> Vec<u8> {
+    use replica::stream::StreamPart;
+    use replica::stream::public::{context, digest, project};
+    let before = project(header, state).unwrap();
+    let field = state.nodes[&id(31)].fields[&6].clone();
+    let part = replica::effects::Part::of_effects(
+        header.hash().to_bytes(),
+        vec![effect(
+            state.next,
+            id(31),
+            vec![Change::Set {
+                node: id(31),
+                field: 6,
+                to: field,
+                by: None,
+            }],
+        )],
+    )
+    .unwrap();
+    state.apply(header, &part).unwrap();
+    let after = project(header, state).unwrap();
+    let ctx = context(
+        base,
+        &before,
+        &after,
+        state.next,
+        &[],
+        &[(id(31), state.next)],
+    )
+    .unwrap();
+    let wire = StreamPart {
+        number,
+        from,
+        to,
+        first: state.next - 1,
+        entries: 1,
+        part: part.stored().to_vec(),
+        hash: Some(digest(&after).unwrap()),
+        gaps: vec![],
+        carried: vec![],
+    };
+    let Value::Map(mut encoded) = replica::encode::decode(&wire.to_bytes().unwrap())
+        .unwrap()
+        .value
+    else {
+        panic!()
+    };
+    encoded.insert(10, Value::Bytes(ctx));
+    encode(&Value::Map(encoded)).unwrap()
+}
+#[test]
+fn aligned_but_stale_moving_poses_do_not_prove_later_contact_state() {
+    let (mut state, entries, kinds) = contact_fixture(600_000);
+    contact_motion(&mut state, &kinds, id(3), 50_000, 50_000);
+    contact_motion(&mut state, &kinds, id(30), 50_000, 104_000);
+    let (mut session, header, base) = public_session_at(&state, &entries, &kinds);
+    let part = public_contact_part(&mut state, &header, &base, 0, 50_000, 100_000);
+    session
+        .command(&obj(vec![
+            ("op", text("part")),
+            ("bytes", text(public_hex(&part))),
+        ]))
+        .unwrap();
+    let result = session
+        .command(&obj(vec![("op", text("inspect"))]))
+        .unwrap();
+    assert_eq!(
+        result.get("proved"),
+        Some(&J::Bool(false)),
+        "{}",
+        result.to_json()
+    );
+    assert!(
+        result
+            .to_json()
+            .contains("public physical time alignment unproved")
+    );
+}
