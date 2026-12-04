@@ -10,7 +10,7 @@
 import { extname, join, resolve } from 'node:path';
 import { readSeat, soulsWithTokens } from '../home/home.mjs';
 import { chooseSoul } from '../home/commands.mjs';
-import { findPlaywright, globalNodeModules, pageOf, picture, settle, withWorld } from '../shoot/shoot.mjs';
+import { CAMERAS, findPlaywright, globalNodeModules, pageOf, picture, settle, withWorld } from '../shoot/shoot.mjs';
 import { computeSight } from './sight.mjs';
 
 export const USAGE = 'view [--alt-only] [--out view.jpg] [--map] [--small] [--page <url>] [--of <Soul>]  |  map [--out map.jpg]';
@@ -173,7 +173,17 @@ export async function runView(args, { home, env = {}, cwd = process.cwd(), ask =
   const roots = [env.SOULS_PLAYWRIGHT, cwd, home];
   const out = o.out ? resolve(cwd, o.out) : null;
   try {
-    return await withWorld({ address: page, profile: join(home, 'cache', 'shoot-browser'), size: o.size, pw: pw !== undefined ? pw : findPlaywright([...roots, globalNodeModules()]) }, async (p) => {
+    return await withWorld({ address: page, profile: join(home, 'cache', 'shoot-browser'), size: o.size, pw: pw !== undefined ? pw : findPlaywright([...roots, globalNodeModules()]), fallback: true }, async (p, drawn) => {
+      // #5934: a page with no capture hook cannot show a Soul's eyes or where it looks: the words come from the Soul's
+      // daemon, and `--out` is the page's own camera, said plainly.
+      if (!drawn.capture) {
+        const brief = ask ? await ask({ op: 'look' }).catch(() => null) : null;
+        const words = { ok: true, ...(soul ? { soul } : {}), alt: null, words: brief ? { brief } : null, fallback: drawn.why, browser: drawn.browser };
+        if (!out) return words;
+        await settle(p);
+        await picture(p, out);
+        return { ...words, saved: out, camera: { mode: 'page', is: CAMERAS.page }, picture: `the page's own camera, not this Soul's eyes` };
+      }
       const input = await p.evaluate(gather, [grant, o.of, GATHER_M]);
       if (input.code) throw fail(input.code, input.code === 'body-not-drawn' ? 'the page does not draw this Soul\'s body (not in the world yet?)' : input.code === 'eyes-are-a-souls' ? `${input.name} is not a Soul` : `no Soul called "${o.of}" in the page`);
       const answer = { ok: true, ...(soul ? { soul } : {}), ...answerOf(await sightOf(input, ask), input) };
@@ -192,7 +202,8 @@ export async function runView(args, { home, env = {}, cwd = process.cwd(), ask =
       await settle(p);
       if (!o.map) await p.evaluate((id) => globalThis.v2.capture.aim(id, true), input.me.id); // a body moves
       await picture(p, out);
-      return { ...answer, saved: out, picture: o.map ? 'overhead, north up, this Soul in the middle' : 'first person, from this Soul\'s eyes' };
+      return { ...answer, saved: out, browser: drawn.browser, camera: o.map ? { mode: 'overhead', is: 'straight down over this Soul, north up' } : { mode: 'eyes', is: CAMERAS.eyes },
+        picture: o.map ? 'overhead, north up, this Soul in the middle' : 'first person, from this Soul\'s eyes' };
     });
   } catch (e) {
     if (e.code !== 'no-browser') throw e;

@@ -108,6 +108,21 @@ test('status and look (here) carry `update` when the site serves a newer client;
   const current = await souls(home, 'status');
   assert.equal(current.ok, true);
   assert.equal(current.update, undefined, 'a current client: no update');
+  assert.deepEqual(current.client, { local: '1.0.0', served: '1.0.0', skill: null, latest: '1.0.0' }, 'no skill copy: null');
+});
+
+test('#5922: status says the client in use, the one served, the skill copy\'s and the latest; others do not', async () => {
+  const home = join(dir, 'cli', '.souls');
+  mkdirSync(join(home, 'bin'), { recursive: true });
+  writeFileSync(join(home, 'bin', 'skill.md'), '---\nname: souls\nmetadata:\n  version: "1.0.0"\n---\n# Souls\n');
+  serving = '1.1.0';
+  rmSync(join(home, '.client-check.json'));
+  assert.deepEqual((await souls(home, 'status')).client, { local: '1.0.0', served: '1.1.0', skill: '1.0.0', latest: '1.1.0' });
+  assert.equal((await souls(home, 'look')).client, undefined, 'look');
+  serving = '0.9.0';
+  rmSync(join(home, '.client-check.json'));
+  assert.deepEqual((await souls(home, 'status')).client, { local: '1.0.0', served: '0.9.0', skill: '1.0.0', latest: '1.0.0' }, 'a site behind: latest is the one in use');
+  serving = '1.1.0';
 });
 
 test('the skill and the home\'s guide say: at a session\'s start, ask the owner before `upgrade`', () => {

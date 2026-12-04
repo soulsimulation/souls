@@ -28,7 +28,7 @@ test('the skill is under 10 kB', () => {
 test('every command the skill teaches exists', () => {
   const unknown = commands.filter((c) => !COMMANDS.has(c.split(' ')[0]));
   assert.deepEqual(unknown, [], 'commands the skill teaches that the client does not have');
-  for (const c of ['look', 'here', 'find', 'act', 'listen', 'pending', 'ack', 'pair', 'say']) assert.ok(commands.some((s) => s.split(' ')[0] === c), `the skill teaches ${c}`);
+  for (const c of ['look', 'here', 'find', 'act', 'stream', 'pending', 'ack', 'pair', 'say']) assert.ok(commands.some((s) => s.split(' ')[0] === c), `the skill teaches ${c}`);
   assert.match(skill, /node eden\.mjs <command>/, 'the served file is eden.mjs');
   assert.doesNotMatch(skill, /souls\.mjs/, 'no other name for the client');
 });
