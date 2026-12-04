@@ -507,44 +507,88 @@ fn lines_on_pieces_with_holes_timed() {
     assert!(now <= 8 * main, "at most 8 times main's");
 }
 
-/// The design note's stop rule (more than 128 turning corners on a piece of Eden is option d, a new decision): each
-/// piece of Eden with more, its triangles and rings, and the mean time of a line on it against main's, over 200
-/// seeded pairs. Needs the exported Eden facts; run in release.
+/// The coordinator's bars on Eden (#5595): on every piece with a hole, the one-time build of its corners and which
+/// see each other (time, and its memory as counted), and the mean time of a line against main's over 200 seeded
+/// pairs, back to back, twice. Prints the pieces over 8 times main's or 5 ms to build, and those over 128 corners.
+/// Needs the exported Eden facts; run in release.
 #[test]
 #[ignore = "a measurement: needs the exported Eden facts file; run with --release -- --ignored --nocapture"]
 // The wall clock times the test, never the engine (as `tests/sizes.rs`).
 #[allow(clippy::disallowed_methods)]
-fn eden_pieces_over_128_corners_printed() {
+fn eden_lines_on_pieces_with_holes_timed() {
     let mut t = eden().unwrap();
-    let mut big = Vec::new();
+    let (mut rows, mut bytes, mut totals) = (Vec::new(), 0usize, [0u128; 2]);
     for q in 0..t.map.counts().0 as u32 {
         let pc = t.map.piece(q).clone();
-        if pc.outline.len() < 2 {
+        if pc.outline.len() < 2 || pc.triangles.len() < 2 {
             continue;
         }
         let mut rng = Rng(u64::from(q) * 7919 + 1);
         let pairs: Vec<(P, P)> = (0..200)
             .map(|_| (point_on(&pc, &mut rng), point_on(&pc, &mut rng)))
             .collect();
-        let mut most = 0;
+        // The triangles' neighbours first (main's too), then the corners alone.
+        t.map.line_by_chain(q, pairs[0].0, pairs[0].1);
+        let clock = std::time::Instant::now();
+        let (corners, seen) = t.map.corner_counts(q);
+        let build = clock.elapsed().as_nanos();
+        // A corner: its point, its triangles (about six), its turn, its list's header; a pair seen: twice (u32, i64).
+        bytes += corners * (16 + 24 + 6 * 4 + 40 + 24) + seen * 2 * 16;
         for &(s, e) in &pairs {
-            most = most.max(t.map.line_probe(q, s, e).corners);
+            t.map.line(q, s, e);
         }
-        if most > 128 {
+        let mut ns = [0u128; 2];
+        for _ in 0..2 {
             let clock = std::time::Instant::now();
             for &(s, e) in &pairs {
                 std::hint::black_box(t.map.line_by_chain(q, s, e));
             }
-            let main = clock.elapsed().as_nanos() / 200;
+            ns[0] += clock.elapsed().as_nanos();
             let clock = std::time::Instant::now();
             for &(s, e) in &pairs {
                 std::hint::black_box(t.map.line(q, s, e));
             }
-            let now = clock.elapsed().as_nanos() / 200;
-            big.push((q, most, pc.triangles.len(), pc.outline.len(), main, now));
+            ns[1] += clock.elapsed().as_nanos();
         }
+        totals[0] += ns[0];
+        totals[1] += ns[1];
+        let (main, now) = (ns[0] / 400, ns[1] / 400);
+        rows.push((q, corners, seen, build, main, now));
     }
+    let n = 400 * rows.len() as u128;
     println!(
-        "pieces over 128 corners (piece, corners, triangles, rings, main ns, now ns): {big:?}"
+        "Eden: {} pieces with holes; a line: main's {} ns, now {} ns, on the mean; corners and sight kept: about {} KB",
+        rows.len(),
+        totals[0] / n,
+        totals[1] / n,
+        bytes / 1024
     );
+    let builds: Vec<u128> = rows.iter().map(|r| r.3).collect();
+    println!(
+        "  one-time build: most {} µs, total {} µs",
+        builds.iter().max().unwrap() / 1000,
+        builds.iter().sum::<u128>() / 1000
+    );
+    let show = |r: &(u32, usize, usize, u128, u128, u128)| {
+        format!(
+            "piece {}: {} corners, {} pairs seen, build {} µs, main {} ns, now {} ns ({:.1} times)",
+            r.0,
+            r.1,
+            r.2,
+            r.3 / 1000,
+            r.4,
+            r.5,
+            r.5 as f64 / r.4.max(1) as f64
+        )
+    };
+    rows.sort_by_key(|r| std::cmp::Reverse(r.5 * 1000 / r.4.max(1)));
+    for r in rows.iter().take(8) {
+        println!("  slowest against main: {}", show(r));
+    }
+    for r in rows.iter().filter(|r| r.5 > 8 * r.4 || r.3 > 5_000_000) {
+        println!("  over a bar: {}", show(r));
+    }
+    for r in rows.iter().filter(|r| r.1 > 128) {
+        println!("  over 128 corners: {}", show(r));
+    }
 }
