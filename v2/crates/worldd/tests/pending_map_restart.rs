@@ -1,5 +1,6 @@
 //! #5735: kill ordinary `worldd serve` after native landing map preparation, before its commit.
 //! The debug-only rendezvous is absent from release builds; reopen has no rendezvous configured.
+#![cfg(debug_assertions)]
 #![allow(clippy::disallowed_methods, dead_code)]
 
 include!("walk_map/support.rs");
@@ -310,6 +311,38 @@ fn interrupted_pending_landing() -> (Case, Id, Vec<u8>) {
 #[test]
 fn pending_landing_kill_reopens_the_actual_durable_world() {
     interrupted_pending_landing();
+}
+
+#[test]
+fn pending_landing_exact_request_is_not_readmitted_after_restart() {
+    let (c, requested, exact_request) = interrupted_pending_landing();
+    let mut retry = connect_socket(&c.socket);
+    retry
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    send_exact(&mut retry, &exact_request);
+    let got = socket_end(&mut retry);
+    assert_eq!(
+        got.kind, 1,
+        "exact retry must recover the interrupted successful operation's receipt, not accept a new failing command: {got:?}"
+    );
+    assert_eq!(
+        final_answers(&c.w, requested).len(),
+        1,
+        "the original interrupted request needs one stored terminal answer; exact retry returned {got:?}"
+    );
+    let accepted = records(&c.w)
+        .into_iter()
+        .filter_map(|r| sim::recorder::read(&r).ok())
+        .flat_map(|(_, inputs)| inputs)
+        .filter(
+            |input| matches!(input, sim::recorder::Input::Intent { id, .. } if *id == requested),
+        )
+        .count();
+    assert_eq!(
+        accepted, 1,
+        "retry may not mint/reaccept the interrupted intent id"
+    );
 }
 
 fn send_exact(socket: &mut UnixStream, bytes: &[u8]) {
