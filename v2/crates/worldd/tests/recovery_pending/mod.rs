@@ -375,15 +375,20 @@ fn config() -> Config {
 
 #[test]
 fn pending_recovery_departure_preserves_old_marker_and_remaining_actual_hold() {
-    pending_recovery(false);
+    pending_recovery(false, false);
 }
 
 #[test]
 fn pending_recovery_replay_keeps_the_original_request_authority() {
-    pending_recovery(true);
+    pending_recovery(true, false);
 }
 
-fn pending_recovery(interrupt: bool) {
+#[test]
+fn pending_recovery_queues_set_down_until_its_lift_settles() {
+    pending_recovery(false, true);
+}
+
+fn pending_recovery(interrupt: bool, queue_down: bool) {
     let store = Mem::with(Vec::new());
     let (prepared, ready) = std::sync::mpsc::channel();
     let (resume, released) = std::sync::mpsc::channel();
@@ -492,6 +497,75 @@ fn pending_recovery(interrupt: bool) {
         crate::engine::holds_on(prepared.tree(), carry).unwrap(),
         holds
     );
+    if queue_down {
+        let down = ask(w1(), "carry:set-down", Some(carry), BTreeMap::new());
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let accepted = recover(&store.0.lock().unwrap().bytes)
+                .unwrap()
+                .records
+                .iter()
+                .filter_map(|record| sim::recorder::read(record).ok())
+                .flat_map(|(_, inputs)| inputs)
+                .filter(|input| {
+                    matches!(input, sim::recorder::Input::Intent { verb, .. }
+                    if verb.as_str() == "carry:set-down")
+                })
+                .count();
+            if accepted == 2 {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < until,
+                "queued set-down accepted"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        resume.send(()).unwrap();
+        terminal(&lift).expect("prepared recovery commits before queued set-down");
+        assert_eq!(terminal(&down).unwrap_err(), "edit.would-bury");
+        live.stop();
+        let lifted = recover(&store.0.lock().unwrap().bytes)
+            .unwrap()
+            .records
+            .iter()
+            .filter(|record| !sim::recorder::is_input(record))
+            .flat_map(|record| Part::read(record).unwrap().effects)
+            .flat_map(|effect| effect.events.unwrap_or_default())
+            .filter(|event| {
+                event.name.as_str() == "souls:carry-track"
+                    && event.fields.get(&1) == Some(&carry.to_value())
+                    && event.fields.get(&3) == Some(&Value::Text(name("souls:lifted")))
+            })
+            .count();
+        assert_eq!(
+            lifted, 2,
+            "the fresh recovery actually settles before queued set-down ends"
+        );
+        let after = replay(&store);
+        let node = after
+            .tree()
+            .node(after.tree().handle(carry).unwrap())
+            .unwrap();
+        let Value::Array(marker) = &node.fields()[&156] else {
+            panic!("landing refusal marker")
+        };
+        assert_eq!(
+            marker[0],
+            Value::Uint(1),
+            "queued lowering owns the final refusal"
+        );
+        assert_eq!(
+            node.place().unwrap().position.y,
+            350_000,
+            "queued set-down follows the completed lift down to the actual refusal sample"
+        );
+        assert_eq!(
+            crate::engine::holds_on(after.tree(), carry).unwrap().holds,
+            holds.holds
+        );
+        return;
+    }
     if interrupt {
         // Snapshot the durable prefix while the checked candidate has not committed.
         let interrupted = Mem::with(store.0.lock().unwrap().bytes.clone());
@@ -506,7 +580,7 @@ fn pending_recovery(interrupt: bool) {
                 sim::recorder::Input::Intent { id, .. } => Some(id),
                 _ => None,
             })
-            .last()
+            .next_back()
             .expect("original accepted intent");
         let request_sequence = Intent::read(&exact_request).unwrap().sequence;
         resume.send(()).unwrap();
