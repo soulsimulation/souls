@@ -14,7 +14,7 @@ use replica::sync::{self, Copy, wire};
 
 /// A whole sync by frames alone (R5b, as `tests/sync.rs` has it): the place's hashes, then every record not held.
 fn synced(door: &answers::Door, copy: &mut Copy) {
-    let mut ask = |m: BTreeMap<u64, Value>| {
+    let ask = |m: BTreeMap<u64, Value>| {
         let (reply, rx) = channel();
         assert!(door.arrive(encode(&Value::Map(m)).unwrap(), reply));
         match decode(
