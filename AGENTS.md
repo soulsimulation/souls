@@ -62,10 +62,13 @@ edge, god mode for world creators, and a vendored deterministic engine under `ma
 - Never bypass support, ownership or admission; never move through forbidden geometry, teleport or silently respawn.
   Renderers, pose adapters and cameras observe state and never own a second movement path.
 - **Taking part is a fifth order.** A Soul that joins a started activity asks for that activity's moves until it
-  leaves. Each move the world gives it names its join as the cause. Leave is always accepted and leaves the Soul
-  free where it stands, with any load supported. If it is the last physical holder of an unbraced standing part or carried load
-  and nobody can take over, leave safely lowers the part first, then frees the Soul automatically. If lowering
-  cannot proceed, the world publishes why; it never invents a remaining holder.
+  leaves. Each move the world gives it names its join as the cause. Leave is always accepted. Joined construction
+  may keep it pending until the next physically safe operation checkpoint through general activity/entry
+  semantics, not until the whole building finishes or merely an animation ends while support still needs the
+  member. A stalled operation needs tested safe recovery or abort. Specify the concrete boundary before code;
+  this contract adds no policy field or API. Ordinary carry and unrelated activities and commands keep their
+  existing leave semantics, including final-holder safe lowering and a visible reason if lowering is blocked.
+  Never invent a remaining holder. See [V1](docs/architecture/group-builds-v1.md).
 - **Joined-build V1:** [the approved scope](docs/architecture/group-builds-v1.md) requires actual-state progress,
   safe recoverable pauses and consistent restart of physical work. It narrows completion scenarios, not safety;
   the specification is acceptance, not evidence that a runner has landed or passed.
