@@ -894,31 +894,45 @@ fn with_deck(text: &str, (x, z): (i64, i64)) -> String {
 }
 
 /// #5963: a route search breaks ties between ways of one cost by where its portals are, never by their numbers. Each
-/// square of the test world's open ground is put back on its route map with the same pieces, as a local rebuild puts
-/// back the squares it cuts again, which numbers those pieces and their portals anew. Every route sampled between
-/// standing spots is the same as on the map as built.
+/// square of the open ground is put back on its route map with the same pieces, as a local rebuild puts back the
+/// squares it cuts again, which numbers those pieces and their portals anew. Every route sampled between standing
+/// spots, and from each square's middle to each diagonal neighbour's (two ways of one cost, through either square
+/// beside them), is the same as on the map as built: in an empty yard of 4 by 4 squares, and in the test world in
+/// each class.
 #[test]
 fn a_map_whose_portals_are_numbered_again_chooses_the_same_routes() {
+    let yard = r#"{"format": "souls/import-eden/1",
+  "kinds": [], "things": [], "doors": [],
+  "places": [{"id": "p_yard", "name": "yard", "kind": "zone", "of": "area",
+              "polygon": [[-32000, -32000], [32000, -32000], [32000, 32000], [-32000, 32000]]}],
+  "bake": {"things": 0, "doors": 0, "rooms": 0, "floors": 0, "floor surfaces": 0, "solids": 0, "slots": 0,
+           "windows": 0, "doorways": 0},
+  "byRef": {}
+}"#
+    .to_owned();
     let w = testworld::generate(1, 0).expect("the test world");
-    let mut t = town_of(&w.text);
-    t.prepare_classes(CLASSES).unwrap();
-    let sizes: Vec<Size> = std::iter::once(Size::Standard)
-        .chain(t.classes.keys().copied())
-        .collect();
-    for size in sizes {
-        let c = class_of(&mut t, size);
-        let differ = numbered_again(&c);
-        assert!(
-            differ.is_empty(),
-            "{size:?}: {} of 1000 routes differ; the first: {}",
-            differ.len(),
-            differ[0]
-        );
+    for (what, text) in [("the empty yard", yard), ("the test world", w.text)] {
+        let mut t = town_of(&text);
+        t.prepare_classes(CLASSES).unwrap();
+        let sizes: Vec<Size> = std::iter::once(Size::Standard)
+            .chain(t.classes.keys().copied())
+            .collect();
+        for size in sizes {
+            let c = class_of(&mut t, size);
+            let (n, differ) = numbered_again(&c);
+            assert!(
+                differ.is_empty(),
+                "{what}, {size:?}: {} of {n} routes differ; the first: {}",
+                differ.len(),
+                differ[0]
+            );
+        }
     }
 }
 
-/// Routes on class `c`'s map as built and on the same map with every square put back in turn, where they differ.
-fn numbered_again(c: &Class<'_>) -> Vec<String> {
+/// Routes on class `c`'s map as built and on the same map with every square put back in turn: how many were compared,
+/// and where they differ.
+fn numbered_again(c: &Class<'_>) -> (usize, Vec<String>) {
     let mut built = c.map.clone();
     let mut again = c.map.clone();
     let link_of = |id: Id| find_link(c.link_at, c.buildings, id).cloned();
@@ -950,15 +964,30 @@ fn numbered_again(c: &Class<'_>) -> Vec<String> {
             .wrapping_add(1_442_695_040_888_963_407);
         (seed >> 33) as usize
     };
+    let mut pairs: Vec<((Id, Vec3), (Id, Vec3))> = (0..1_000)
+        .map(|_| (spots[next() % spots.len()], spots[next() % spots.len()]))
+        .collect();
+    let squares = &c.basis.open.squares;
+    let middle = |(i, j): (i32, i32)| {
+        let sq = crate::ground::SQUARE;
+        let at = |k: i32| (i64::from(k) * sq + sq / 2) * 1000;
+        (c.ground, Vec3::new(at(i), 0, at(j)))
+    };
+    for &(i, j) in squares.keys() {
+        for d in [(1, 1), (1, -1)] {
+            if squares.contains_key(&(i + d.0, j + d.1)) {
+                pairs.push((middle((i, j)), middle((i + d.0, j + d.1))));
+            }
+        }
+    }
     let mut differ = Vec::new();
-    for _ in 0..1_000 {
-        let (a, b) = (spots[next() % spots.len()], spots[next() % spots.len()]);
+    for &(a, b) in &pairs {
         let (one, two) = (go(&mut built, a, b), go(&mut again, a, b));
         if one != two {
             differ.push(format!("{a:?} to {b:?}: {one} / numbered again {two}"));
         }
     }
-    differ
+    (pairs.len(), differ)
 }
 
 /// #5216: a deck's one floor removed (Eden's commons deck, 27 Nov) left a thing with no floor, which no rebuild read
