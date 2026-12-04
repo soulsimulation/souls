@@ -19,12 +19,12 @@ test('unknown V1 case cannot select a default plan', () => {
   for (const name of ['toString', 'two_bay', '', 'stack']) assert.throws(() => v1BuildPlan(name), /unknown V1/);
 });
 
-// Obtained from unchanged #5870 setupParts at 102127b9dc, filtered only by
-// each selected entry's places. Pins prove fixture preservation, not geometry safety.
+// The first-frame pile moves 1200 mm south to clear the witnessed second-frame lay.
+// All other #5870 setup operations are unchanged. Pins prove bytes, not geometry safety.
 const original = {
-  single_bay: '34031ee49d3a02a52ebd27010ecfdd0354be9893bea42e7d663f53f4a67d6993',
-  two_bays: '2cf5d04613f9afc81474bad8d19f21e2f12dadcbfe0e41030d4e2cfd13ad730b',
-  partial_deck: '7361fdebcc65368e22db39d391dcb8541045eb84e6eb27501fc5c134147ccc75',
+  single_bay: 'd7ea20c5aa184c267a1b6364d7cdb2c0384513efd01a6723ad700049061411f6',
+  two_bays: 'eb911e74bfab0d3c6ec093d5fe0665cf4371723ba1d093314f3f2b4c70d98f54',
+  partial_deck: '0288734796f5113b10dc695209b81c6713f4b2cbdec3af163e1bf9b6172a2f8a',
 };
 for (const [name, hash] of Object.entries(original)) test(`V1 ${name} preserves retained creator staging operations`, () => {
   assert.equal(createHash('sha256').update(JSON.stringify(setupParts(name, 'fixture-ground'))).digest('hex'), hash);
