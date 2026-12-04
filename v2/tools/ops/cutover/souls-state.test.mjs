@@ -79,10 +79,12 @@ test('#5886: a wipe refuses while a Soul its owner has not retired keeps a body,
   const p = new DatabaseSync(f.pairing);
   p.exec(`CREATE TABLE soul_profiles_v1(grant_text TEXT PRIMARY KEY, world TEXT, name TEXT, description TEXT,
       retire_asked INTEGER NOT NULL DEFAULT 0, retired_at INTEGER);
-    INSERT INTO soul_profiles_v1(grant_text, world, retired_at) VALUES ('soul:s1', 'eden', 1795000200), ('soul:s2', 'eden', NULL);`);
+    INSERT INTO soul_profiles_v1(grant_text, world, retired_at) VALUES ('soul:s1', 'eden', 1795000200), ('soul:s2', 'eden', NULL);
+    INSERT INTO paired_souls_v1(grant_text, account) VALUES ('creator-${'ab'.repeat(16)}-0', 'acct_a');`);
   p.close();
   save({ world: f.world, out, args: f.args });
-  // s2 (eden) and s3 (no world recorded) are not retired: their bodies would stand with no owner.
+  // s2 (eden) and s3 (no world recorded) are not retired: their bodies would stand with no owner. The world's god
+  // (a creator grant, never retired, with no body) is not counted.
   assert.throws(() => wipe({ saved: out, args: f.args }), /souls-state.souls-living: 2 Soul\(s\) .* in eden, unknown/);
   assert.ok(existsSync(f.accounts) && existsSync(f.pairing), 'a refused wipe renames nothing');
   // Their owners retire them: nothing is left to keep a body, and the wipe needs no reseed.

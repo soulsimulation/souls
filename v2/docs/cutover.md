@@ -303,8 +303,8 @@ the import is keyed by). Root on the host, `W=/var/lib/souls/worlds/worlds/$(sed
 A second `--apply` changes nothing. `--apply` refuses while the world may still hold the residents' old figures
 (#5886): unless its folder has a store generation (step 1 ran), or `--figures-removed` says a creator edit removed
 them; brought back beside them, each resident would stand twice, once as an orphan. A resident already brought by
-`keep-souls.mjs` keeps its id and gets its look. A resident whose owner has no sign-in in the old registry is listed and never brought. Output names Souls, never people.
-Tested on a fake host (`eden-residents.test.mjs`).
+`keep-souls.mjs` keeps its id and gets its look. A resident whose owner has no sign-in in the old registry is listed
+and never brought. Output names Souls, never people. Tested on a fake host (`eden-residents.test.mjs`).
 
 ## One writer
 

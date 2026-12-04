@@ -113,10 +113,12 @@ export function livingSouls(pairing) {
   try {
     const has = (t) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
     if (!has('paired_souls_v1')) return {};
+    // a world's god (`creator-…`, as directoryd's authority pairs one) has no body and is never retired: not counted
     const rows = has('soul_profiles_v1')
       ? db.prepare(`SELECT p.grant_text AS grant, s.world AS world FROM paired_souls_v1 p
-          LEFT JOIN soul_profiles_v1 s ON s.grant_text = p.grant_text WHERE s.retired_at IS NULL ORDER BY 1`).all()
-      : db.prepare('SELECT grant_text AS grant, NULL AS world FROM paired_souls_v1 ORDER BY 1').all();
+          LEFT JOIN soul_profiles_v1 s ON s.grant_text = p.grant_text
+          WHERE s.retired_at IS NULL AND p.grant_text NOT LIKE 'creator-%' ORDER BY 1`).all()
+      : db.prepare("SELECT grant_text AS grant, NULL AS world FROM paired_souls_v1 WHERE grant_text NOT LIKE 'creator-%' ORDER BY 1").all();
     const out = {};
     for (const r of rows) (out[r.world ?? 'unknown'] ??= []).push(r.grant);
     return out;
