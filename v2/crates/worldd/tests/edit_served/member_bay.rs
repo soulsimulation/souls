@@ -98,7 +98,6 @@ fn a1_v1_right_low_beam_four_place_prefix_after_four_joins() {
 /// Controlled staging hypothesis only; the retained four-place RED above stays unchanged.
 #[test]
 fn a1_v1_right_low_beam_with_eastern_preparation_after_four_joins() {
-    use super::*;
     const PLAN: &str = include_str!("member_bay_single_v1.json");
     const ORIGINAL: &str = include_str!("member_bay_preparation_v1.json");
     const EASTERN: &str = include_str!("member_bay_preparation_eastern_v1.json");
