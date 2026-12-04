@@ -3903,7 +3903,7 @@ mod taken_tests {
         (town, ground, deck)
     }
 
-    /// #5830: a body at rest on a deck beside the point (a floor of its own, 0.24 m up), 400 mm from it, takes the
+    /// #5830: a body at rest on a deck beside the point (a floor of its own, 0.24 m up), 500 mm from it, takes the
     /// point, as the spot tables count a body at rest on any node within `LEVEL` of a place's height; on a deck 2.5 m
     /// up, past `LEVEL`, it does not.
     #[test]
@@ -3918,7 +3918,8 @@ mod taken_tests {
                     .expect("placed")
             };
             let w = place(ground, walker, Vec3::new(0, 0, 34 * M));
-            let o = place(deck, other, Vec3::new(400_000, y * 1000, 30 * M));
+            // 500 mm from the point, 400 mm in from the deck's edge: a floor is shrunk by a standing body's 360 mm.
+            let o = place(deck, other, Vec3::new(500_000, y * 1000, 30 * M));
             let mut b = Bodies::new(town, 50_000).expect("the bodies");
             b.add_body(humanoid(), w).expect("added");
             b.add_body(humanoid(), o).expect("added");
