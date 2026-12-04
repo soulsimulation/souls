@@ -796,6 +796,15 @@ impl<'a> View<'a> {
     fn shape(&self, id: Id) -> R<Shape> {
         let x = self.to_root(id)?;
         let f = self.fields(id)?;
+        if crate::kinds::solid::tilted(x.rot).map_err(pose_err)? {
+            let boxes = crate::kinds::solid::now(f, x.pos, x.rot).map_err(pose_err)?;
+            if !boxes.is_empty() {
+                // Rings are already in the root frame; do not flatten the physical boxes a second time.
+                return Ok(Shape::Area(hull(
+                    boxes.iter().flat_map(|s| s.ring).collect(),
+                )));
+            }
+        }
         if let Some(v) = f.get(&F_OUTLINE) {
             return Ok(Shape::Area(self.points(v, &x)?));
         }
@@ -907,6 +916,35 @@ impl<'a> View<'a> {
             Among::Slots => Answer::Slot { thing, slot, at },
         })
     }
+}
+
+/// The plan enclosing the physical boxes in their reader frame.
+fn hull(mut points: Vec<Xz>) -> Vec<Xz> {
+    points.sort_unstable();
+    points.dedup();
+    if points.len() <= 2 {
+        return points;
+    }
+    let cross = |a: Xz, b: Xz, c: Xz| {
+        (i128::from(b[0]) - i128::from(a[0])) * (i128::from(c[1]) - i128::from(a[1]))
+            - (i128::from(b[1]) - i128::from(a[1])) * (i128::from(c[0]) - i128::from(a[0]))
+    };
+    let mut lower = Vec::new();
+    let mut upper = Vec::new();
+    for (into, points) in [
+        (&mut lower, points.clone()),
+        (&mut upper, points.into_iter().rev().collect()),
+    ] {
+        for p in points {
+            while into.len() >= 2 && cross(into[into.len() - 2], into[into.len() - 1], p) <= 0 {
+                into.pop();
+            }
+            into.push(p);
+        }
+        into.pop();
+    }
+    lower.extend(upper);
+    lower
 }
 
 #[cfg(test)]
