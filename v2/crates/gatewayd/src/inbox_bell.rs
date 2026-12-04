@@ -11,7 +11,7 @@ use replica::rules::json::{self, Value as Json};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -111,9 +111,8 @@ impl Bell {
 
 pub struct Bells {
     dir: PathBuf,
+    /// A removed bell stays as a record with an empty URL, so its spent budget outlives off then on.
     map: BTreeMap<String, Bell>,
-    /// A refused registration, told once to the Soul that asked; never stored.
-    refused: BTreeMap<String, &'static str>,
 }
 impl Bells {
     /// One file per Soul under `bells/` beside the kept inbox. An unreadable file rings nothing; it never stops the
@@ -142,17 +141,11 @@ impl Bells {
                 map.insert(grant, bell);
             }
         }
-        Ok(Self {
-            dir,
-            map,
-            refused: BTreeMap::new(),
-        })
+        Ok(Self { dir, map })
     }
+    /// The Soul's registered bell; a removed one (its budget record only) is none.
     pub fn get(&self, grant: &str) -> Option<&Bell> {
-        self.map.get(grant)
-    }
-    pub fn get_mut(&mut self, grant: &str) -> Option<&mut Bell> {
-        self.map.get_mut(grant)
+        self.map.get(grant).filter(|b| !b.url.is_empty())
     }
     pub fn set(&mut self, grant: &str, url: String, key: [u8; 32], now: i64) -> io::Result<()> {
         // A new endpoint keeps the Soul's spent budget: re-registering never buys more notices.
@@ -168,11 +161,7 @@ impl Bells {
             state: "registered".into(),
             at: now,
         };
-        self.refused.remove(grant);
         self.save(grant, bell)
-    }
-    pub fn refuse(&mut self, grant: &str, why: &'static str) {
-        self.refused.insert(grant.to_owned(), why);
     }
     pub fn save(&mut self, grant: &str, bell: Bell) -> io::Result<()> {
         let raw = bell.json(grant).to_json();
@@ -190,7 +179,27 @@ impl Bells {
         self.map.insert(grant.to_owned(), bell);
         Ok(())
     }
-    pub fn remove(&mut self, grant: &str) -> io::Result<()> {
+    /// The owner's `away bell off`: nothing rings, but the notices already sent still count against the budget.
+    pub fn remove(&mut self, grant: &str, now: i64) -> io::Result<()> {
+        let Some(old) = self.map.get(grant).cloned() else {
+            return Ok(());
+        };
+        let mut sent = old.sent;
+        sent.retain(|t| now - *t < DAY_MS);
+        if sent.is_empty() {
+            return self.forget(grant);
+        }
+        let record = Bell {
+            url: String::new(),
+            key: [0; 32],
+            sent,
+            state: "removed".into(),
+            at: now,
+        };
+        self.save(grant, record)
+    }
+    /// The Soul is no longer this gateway's to hold words for (token revoked, Soul retired): drop everything.
+    pub fn forget(&mut self, grant: &str) -> io::Result<()> {
         self.map.remove(grant);
         match fs::remove_file(file_of(&self.dir, grant)) {
             Ok(()) => Ok(()),
@@ -198,15 +207,9 @@ impl Bells {
             Err(e) => Err(e),
         }
     }
-    /// The frame's `bell`: the registration and its last result, a refusal once, or null.
-    pub fn view(&mut self, grant: &str, now: i64) -> Json {
-        if let Some(b) = self.map.get(grant) {
-            return b.view(now);
-        }
-        match self.refused.remove(grant) {
-            Some(why) => Json::object([("refused", Json::s(why))]),
-            None => Json::Null,
-        }
+    /// The frame's `bell`: the registration and its last result, or null.
+    pub fn view(&self, grant: &str, now: i64) -> Json {
+        self.get(grant).map_or(Json::Null, |b| b.view(now))
     }
 }
 fn file_of(dir: &std::path::Path, grant: &str) -> PathBuf {
@@ -252,20 +255,14 @@ pub fn check_url(url: &str, loopback: bool) -> Result<(), &'static str> {
         authority.split(':').next().unwrap_or("")
     };
     let host = host.to_ascii_lowercase();
+    let host = host.strip_suffix('.').unwrap_or(&host);
+    // A literal is checked here; a name (including 127.1 or 2130706433, which resolve to loopback) is checked again
+    // on every attempt by the resolver, which refuses any address that is not public.
+    let ip = host.parse::<IpAddr>().ok();
     let local = host == "localhost"
         || host.ends_with(".localhost")
-        || host.parse::<IpAddr>().is_ok_and(|ip| match ip {
-            IpAddr::V4(v4) => {
-                v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified()
-            }
-            IpAddr::V6(v6) => {
-                v6.is_loopback()
-                    || v6.is_unspecified()
-                    || (v6.segments()[0] & 0xfe00) == 0xfc00
-                    || (v6.segments()[0] & 0xffc0) == 0xfe80
-            }
-        });
-    let loopback_host = host == "127.0.0.1" || host == "localhost" || host == "::1";
+        || ip.is_some_and(|ip| !public(ip));
+    let loopback_host = host == "localhost" || ip.is_some_and(|ip| loopback_ip(ip));
     match (https, local) {
         (_, true) if loopback && loopback_host => Ok(()),
         (_, true) => Err("bell-url-private"),
@@ -274,14 +271,94 @@ pub fn check_url(url: &str, loopback: bool) -> Result<(), &'static str> {
     }
 }
 
-/// One POST, on a blocking thread, bounded by [`TIMEOUT`]; no redirects. The plain result.
-pub fn post(url: &str, body: &str, signature: &str) -> String {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+fn mapped(v6: Ipv6Addr) -> Option<Ipv4Addr> {
+    let s = v6.segments();
+    // ::ffff:a.b.c.d (mapped), ::a.b.c.d (compatible) and 64:ff9b::a.b.c.d (NAT64) all reach an IPv4 address.
+    let v4 = || Ipv4Addr::from(((s[6] as u32) << 16) | s[7] as u32);
+    match s {
+        [0, 0, 0, 0, 0, 0xffff, _, _] | [0x64, 0xff9b, 0, 0, 0, 0, _, _] => Some(v4()),
+        [0, 0, 0, 0, 0, 0, _, _] if !(s[6] == 0 && s[7] <= 1) => Some(v4()),
+        _ => None,
+    }
+}
+fn loopback_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback(),
+        IpAddr::V6(v6) => v6.is_loopback() || mapped(v6).is_some_and(|v4| v4.is_loopback()),
+    }
+}
+/// An address on the public internet: not loopback, private, shared (100.64/10), link-local, multicast, reserved,
+/// documentation or unspecified, however it is written.
+pub fn public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, c, _] = v4.octets();
+            !(a == 0
+                || a == 10
+                || a == 127
+                || a >= 224
+                || (a == 100 && (64..128).contains(&b))
+                || (a == 169 && b == 254)
+                || (a == 172 && (16..32).contains(&b))
+                || (a == 192 && b == 168)
+                || (a == 192 && b == 0 && (c == 0 || c == 2))
+                || (a == 198 && (18..20).contains(&b))
+                || (a == 198 && b == 51 && c == 100)
+                || (a == 203 && b == 0 && c == 113))
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = mapped(v6) {
+                return public(IpAddr::V4(v4));
+            }
+            let s = v6.segments();
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || (s[0] & 0xfe00) == 0xfc00
+                || (s[0] & 0xffc0) == 0xfe80
+                || (s[0] & 0xff00) == 0xff00
+                || (s[0] == 0x2001 && s[1] == 0x0db8))
+        }
+    }
+}
+
+/// Resolves as ureq does, then refuses the whole answer if any address is not public (loopback alone is allowed
+/// under `--bell-loopback`). Runs on every attempt, so a name cannot pass the check and then resolve elsewhere.
+#[derive(Debug)]
+struct PublicOnly {
+    loopback: bool,
+}
+const PRIVATE_ADDRESS: &str = "bell-address-not-public";
+impl ureq::unversioned::resolver::Resolver for PublicOnly {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        let addrs = ureq::unversioned::resolver::DefaultResolver::default()
+            .resolve(uri, config, timeout)?;
+        let allowed = |a: &std::net::SocketAddr| {
+            public(a.ip()) || (self.loopback && loopback_ip(a.ip()))
+        };
+        if addrs.is_empty() || !addrs.iter().all(allowed) {
+            return Err(ureq::Error::Io(io::Error::other(PRIVATE_ADDRESS)));
+        }
+        Ok(addrs)
+    }
+}
+
+/// One POST, on a blocking thread, bounded by [`TIMEOUT`]; no redirects; only to public addresses. The plain result.
+pub fn post(url: &str, body: &str, signature: &str, loopback: bool) -> String {
+    let config = ureq::Agent::config_builder()
         .timeout_global(Some(TIMEOUT))
         .max_redirects(0)
         .http_status_as_error(false)
-        .build()
-        .into();
+        .build();
+    let agent = ureq::Agent::with_parts(
+        config,
+        ureq::unversioned::transport::DefaultConnector::default(),
+        PublicOnly { loopback },
+    );
     match agent
         .post(url)
         .header("content-type", "application/json")
@@ -290,6 +367,7 @@ pub fn post(url: &str, body: &str, signature: &str) -> String {
     {
         Ok(r) if r.status().is_success() => "ok".into(),
         Ok(r) => format!("refused {}", r.status().as_u16()),
+        Err(e) if e.to_string().contains(PRIVATE_ADDRESS) => "address-not-public".into(),
         Err(_) => "unreachable".into(),
     }
 }

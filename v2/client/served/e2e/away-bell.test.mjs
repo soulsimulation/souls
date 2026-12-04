@@ -134,6 +134,9 @@ test('away bell: an offline owner\'s registered agent is notified and reads the 
 
   // Nothing is registered by default; one command registers the agent and shows it in away status.
   assert.equal((await souls(A.home, 'away', 'status')).souls.find((x) => x.soul === A.soul).bell, null, 'no bell by default');
+  const refused = await souls(A.home, 'away', 'bell', 'https://10.0.0.1/bell', '--soul', A.soul);
+  assert.deepEqual([refused.ok, refused.code], [false, 'bell-url-private'], `the gateway's reason, at once: ${JSON.stringify(refused)}`);
+  stage(`a private address is refused with the gateway's reason: ${refused.code}`);
   const on = await souls(A.home, 'away', 'bell', endpoint, '--soul', A.soul);
   assert.equal(on.ok, true, JSON.stringify(on));
   key = on.key;

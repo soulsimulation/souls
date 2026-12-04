@@ -668,12 +668,14 @@ function onText(text, sock) {
   try { f = JSON.parse(text); } catch { return; }
   if (f.inbox) {
     // #5864: the gateway's word on this Soul's bell rides in the inbox frame; kept with the next durable save.
-    if ('bell' in f.inbox) { state.bell = bellOf(f.inbox.bell); for (const w of [...bellWaiters]) w(f.inbox.bell); }
+    if ('bell' in f.inbox) state.bell = bellOf(f.inbox.bell);
     try {
       if (inbox.receive(f.inbox, ack => sock.send(JSON.stringify(ack)))) for (const w of wakers.splice(0)) w();
     } catch { log('inbox durable save or acknowledgment failed; frame remains replayable'); }
     return;
   }
+  // #5864: the gateway's answer to this client's own bell change, on this socket alone.
+  if (f.bellAnswer) { for (const w of [...bellWaiters]) w(f.bellAnswer); return; }
   if (onPrayerText(f)) return;
   // #4978: another client took the Soul; the gateway read this socket's intents up to `read`. One sent after never
   // reached the world: refused here by name, as the gateway refuses one it reads then.
@@ -2083,6 +2085,14 @@ function withFree(gateway) {
 /** #5864: the owner registers (`url`) or removes (`url: null`) this Soul's bell at its gateway, over its own socket.
  * The key is made here, sent once, and returned once for the owner's agent; the daemon keeps only the URL and result. */
 const bellWaiters = new Set();
+const BELL_REFUSED = {
+  'bell-url-not-https': 'The gateway takes only an https address.',
+  'bell-url-private': 'The gateway refused that address: it must be a public one, not this machine or a private network.',
+  'bell-url-invalid': 'The gateway refused that address: give a plain https address with no name or password in it.',
+  'bell-key-invalid': 'The bell key was malformed; nothing was changed. Try again.',
+  'bell-store-failed': 'The gateway could not save the bell; nothing was changed. Try again later.',
+  'bell-unavailable': 'The gateway is not keeping words for this Soul right now, so it took no bell. Try again when the Soul is connected.',
+};
 async function bellOp(req) {
   const off = req.url === null;
   if (!off && (typeof req.url !== 'string' || req.url.length > 512)) return { ok: false, code: 'bell-url-invalid' };
@@ -2091,14 +2101,15 @@ async function bellOp(req) {
   const key = off ? null : randomBytes(32).toString('hex');
   const answered = new Promise((resolve) => {
     const timer = setTimeout(() => { bellWaiters.delete(w); resolve(undefined); }, 5000);
-    const w = (b) => { if (off ? b === null : b?.refused || b?.url === req.url) { clearTimeout(timer); bellWaiters.delete(w); resolve(b); } };
+    const w = (a) => { clearTimeout(timer); bellWaiters.delete(w); resolve(a); };
     bellWaiters.add(w);
   });
   ws.send(JSON.stringify({ bell: off ? null : { url: req.url, key } }));
-  const b = await answered;
-  if (b === undefined) return { ok: false, code: 'bell-unconfirmed', say: 'The world\'s gateway did not confirm the bell. It may not keep words for offline Souls; nothing was changed.' };
-  if (b?.refused) return { ok: false, code: b.refused, say: b.refused === 'bell-url-not-https' ? 'The gateway takes only an https address.' : 'The gateway refused that address (no private or local addresses, no credentials in it).' };
-  return { ok: true, bell: b, ...(key ? { key } : {}) };
+  const a = await answered;
+  if (a === undefined) return { ok: false, code: 'bell-unconfirmed', say: 'The world\'s gateway did not answer: it does not keep words for offline Souls, so it has no bell. Nothing was changed.' };
+  if (typeof a.refused === 'string') return { ok: false, code: a.refused.slice(0, 64), say: BELL_REFUSED[a.refused] ?? `The gateway refused the bell: ${a.refused.slice(0, 64)}.` };
+  state.bell = bellOf(a.bell); save();
+  return { ok: true, bell: a.bell ?? null, ...(key ? { key } : {}) };
 }
 
 async function answer(req, conn = null) {

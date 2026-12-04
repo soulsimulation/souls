@@ -153,21 +153,31 @@ impl Runtime {
         Some(frame.to_json())
     }
     /// The Soul's own client registers (`{"bell":{"url","key"}}`) or removes (`{"bell":null}`) its endpoint. Bound to
-    /// the socket's own grant. The answer is the next inbox frame's `bell`.
-    pub fn bell(&self, gw: &Gateway, grant: Grant, raw: &str) -> bool {
-        let Ok(v) = json::parse(raw) else {
-            return false;
-        };
-        let Some(b) = v.get("bell") else {
-            return false;
+    /// the socket's own grant. `None`: not a bell message. Otherwise the answer for that socket alone, at once:
+    /// `{"bellAnswer":{"bell":<view or null>}}` or `{"bellAnswer":{"refused":<reason>}}`.
+    pub fn bell(&self, gw: &Gateway, grant: Grant, raw: &str) -> Option<String> {
+        let v = json::parse(raw).ok()?;
+        let b = v.get("bell")?;
+        let answer = |r: Result<Json, &str>| {
+            Json::object([(
+                "bellAnswer",
+                match r {
+                    Ok(view) => Json::object([("bell", view)]),
+                    Err(why) => Json::object([("refused", Json::s(why))]),
+                },
+            )])
+            .to_json()
         };
         if !self.valid(gw, grant) {
-            return true;
+            return Some(answer(Err("bell-unavailable")));
         }
         let g = grant.to_text();
         let mut bells = self.bells();
+        let mut refused = None;
         if matches!(b, Json::Null) {
-            let _ = bells.remove(&g);
+            if bells.remove(&g, now()).is_err() {
+                refused = Some("bell-store-failed");
+            }
         } else {
             let url = b.get("url").and_then(Json::str).unwrap_or("");
             let key = b
@@ -181,16 +191,20 @@ impl Runtime {
             ) {
                 (Ok(()), Some(key)) => {
                     if bells.set(&g, url.to_owned(), key, now()).is_err() {
-                        bells.refuse(&g, "bell-store-failed");
+                        refused = Some("bell-store-failed");
                     }
                 }
-                (Err(why), _) => bells.refuse(&g, why),
-                (_, None) => bells.refuse(&g, "bell-key-invalid"),
+                (Err(why), _) => refused = Some(why),
+                (_, None) => refused = Some("bell-key-invalid"),
             }
         }
+        let view = bells.view(&g, now());
         drop(bells);
+        if let Some(why) = refused {
+            return Some(answer(Err(why)));
+        }
         self.notify();
-        true
+        Some(answer(Ok(view)))
     }
     /// A word was kept. If the Soul has a bell and its own machine is away, ring once after the grace, unless a ring
     /// is already waiting or in flight: words that arrive meanwhile join it.
@@ -278,7 +292,8 @@ impl Runtime {
                 }
             }
             let (u, b, s) = (url.clone(), body.clone(), signature.clone());
-            state = tokio::task::spawn_blocking(move || bell::post(&u, &b, &s))
+            let loopback = self.loopback.load(Ordering::Relaxed);
+            state = tokio::task::spawn_blocking(move || bell::post(&u, &b, &s, loopback))
                 .await
                 .unwrap_or_else(|_| "unreachable".into());
             // Only a missing or overloaded answer is tried again; a refusal is the endpoint's word.
@@ -401,7 +416,7 @@ impl Runtime {
                     gw.views.end(n);
                 }
                 let _ = self.store().remove(&grant.to_text());
-                let _ = self.bells().remove(&grant.to_text());
+                let _ = self.bells().forget(&grant.to_text());
                 break;
             }
             let available = matches!(profile, Profile::Available(_));

@@ -60,12 +60,20 @@ fn state(runtime: &Runtime, gw: &Gateway, grant: Grant) -> String {
         .unwrap_or("")
         .to_owned()
 }
-fn register(runtime: &Runtime, gw: &Gateway, grant: Grant, url: &str) {
-    assert!(runtime.bell(
-        gw,
-        grant,
-        &format!(r#"{{"bell":{{"url":"{url}","key":"{KEY}"}}}}"#)
-    ));
+/// The gateway's direct answer to a registration: `{"bell": view}` or `{"refused": reason}`.
+fn register(runtime: &Runtime, gw: &Gateway, grant: Grant, url: &str) -> Json {
+    let answer = runtime
+        .bell(
+            gw,
+            grant,
+            &format!(r#"{{"bell":{{"url":"{url}","key":"{KEY}"}}}}"#),
+        )
+        .expect("a bell message is answered");
+    json::parse(&answer).unwrap().get("bellAnswer").unwrap().clone()
+}
+fn off(runtime: &Runtime, gw: &Gateway, grant: Grant) -> Json {
+    let answer = runtime.bell(gw, grant, r#"{"bell":null}"#).unwrap();
+    json::parse(&answer).unwrap().get("bellAnswer").unwrap().clone()
 }
 /// A loopback endpoint answering every POST with `status`; it hands each request's (signature, body) back.
 async fn endpoint(
@@ -165,19 +173,23 @@ async fn register_shows_without_key_refuses_bad_urls_and_removal_clears() {
         "nothing is registered by default"
     );
     runtime.bell_options(false, Duration::ZERO);
-    register(&runtime, &gw, grant, "http://127.0.0.1:9/x");
+    let refused = register(&runtime, &gw, grant, "http://127.0.0.1:9/x");
     assert_eq!(
-        bell_of(&runtime, &gw, grant)
-            .get("refused")
-            .and_then(Json::str),
-        Some("bell-url-private")
+        refused.get("refused").and_then(Json::str),
+        Some("bell-url-private"),
+        "a refusal is answered at once with its reason"
     );
+    assert_eq!(bell_of(&runtime, &gw, grant), Json::Null);
     assert_eq!(
-        bell_of(&runtime, &gw, grant),
-        Json::Null,
-        "a refusal is told once"
+        runtime.bell(&gw, grant, r#"{"inboxAck":{"ids":[]}}"#),
+        None,
+        "other messages are not the bell's"
     );
-    register(&runtime, &gw, grant, "https://agent.example/bell");
+    let answered = register(&runtime, &gw, grant, "https://agent.example/bell");
+    assert_eq!(
+        answered.get("bell").and_then(|b| b.get("state")).and_then(Json::str),
+        Some("registered")
+    );
     let shown = bell_of(&runtime, &gw, grant);
     assert_eq!(
         shown.get("url").and_then(Json::str),
@@ -191,7 +203,7 @@ async fn register_shows_without_key_refuses_bad_urls_and_removal_clears() {
     // It survives a restart.
     let reopened = Runtime::open(path.join("inbox"), path.join("profiles")).unwrap();
     assert_eq!(state(&reopened, &gw, grant), "registered");
-    assert!(runtime.bell(&gw, grant, r#"{"bell":null}"#));
+    assert_eq!(off(&runtime, &gw, grant).get("bell"), Some(&Json::Null));
     assert_eq!(bell_of(&runtime, &gw, grant), Json::Null);
     let reopened = Runtime::open(path.join("inbox"), path.join("profiles")).unwrap();
     assert_eq!(
@@ -252,21 +264,28 @@ async fn an_unreachable_or_refusing_endpoint_is_a_plain_result_and_words_wait() 
         got.try_recv().is_ok() && got.try_recv().is_err(),
         "a refusal is not retried"
     );
-    // Nothing listens: three attempts, then a plain reason. The words wait.
+    // An overloaded agent (503) is tried exactly three times, then the plain reason. The words wait.
+    let (busy, mut tries) = endpoint(503).await;
+    register(&runtime, &gw, grant, &busy);
+    keep(&runtime, grant, "w2");
+    runtime.ring(&gw, grant);
+    rung(&runtime).await;
+    assert_eq!(state(&runtime, &gw, grant), "refused 503");
+    let mut attempts = 0;
+    while tries.try_recv().is_ok() {
+        attempts += 1;
+    }
+    assert_eq!(attempts, bell::ATTEMPTS, "bounded retries");
+    // Nothing listens: the same bounded attempts, then a plain reason.
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let dead = format!("http://{}/bell", closed.local_addr().unwrap());
     drop(closed);
     register(&runtime, &gw, grant, &dead);
-    let started = std::time::Instant::now();
-    keep(&runtime, grant, "w2");
+    keep(&runtime, grant, "w3");
     runtime.ring(&gw, grant);
     rung(&runtime).await;
     assert_eq!(state(&runtime, &gw, grant), "unreachable");
-    assert!(
-        started.elapsed() >= Duration::from_secs(10),
-        "bounded retries with backoff"
-    );
-    assert_eq!(runtime.store().kept(&grant.to_text()), 2);
+    assert_eq!(runtime.store().kept(&grant.to_text()), 3);
     std::fs::remove_dir_all(path).unwrap();
 }
 
@@ -296,4 +315,72 @@ async fn notices_never_exceed_the_wake_budget() {
     assert!(got.try_recv().is_err());
     assert_eq!(state(&runtime, &gw, grant), "wake-budget-exhausted");
     std::fs::remove_dir_all(path).unwrap();
+}
+
+#[tokio::test]
+async fn off_then_on_keeps_the_spent_budget() {
+    let (path, runtime, gw, grant) = fixture("off-on");
+    let (url, mut got) = endpoint(200).await;
+    register(&runtime, &gw, grant, &url);
+    for n in 0..bell::HOUR {
+        keep(&runtime, grant, &format!("w{n}"));
+        runtime.ring(&gw, grant);
+        rung(&runtime).await;
+    }
+    off(&runtime, &gw, grant);
+    // Off, then on again, also across a restart: the four notices this hour still count.
+    let reopened = Runtime::open(path.join("inbox"), path.join("profiles")).unwrap();
+    reopened.bell_options(true, Duration::ZERO);
+    let answered = register(&reopened, &gw, grant, &url);
+    assert_eq!(
+        answered.get("bell").and_then(|b| b.get("sent")).and_then(|s| s.get("hour")),
+        Some(&Json::Int(bell::HOUR as i128))
+    );
+    keep(&reopened, grant, "after");
+    reopened.ring(&gw, grant);
+    rung(&reopened).await;
+    let mut count = 0;
+    while got.try_recv().is_ok() {
+        count += 1;
+    }
+    assert_eq!(count, bell::HOUR, "off then on buys no more notices");
+    assert_eq!(state(&reopened, &gw, grant), "wake-budget-exhausted");
+    std::fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn only_public_addresses_are_rung_however_they_are_written() {
+    use std::net::IpAddr;
+    for ip in [
+        "127.0.0.1", "127.255.0.9", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1",
+        "100.127.255.255", "0.0.0.0", "224.0.0.1", "255.255.255.255", "192.0.0.8", "198.18.0.1",
+        "::1", "::", "::ffff:127.0.0.1", "::ffff:10.0.0.1", "::ffff:169.254.169.254", "::127.0.0.1",
+        "64:ff9b::7f00:1", "fc00::1", "fd12::1", "fe80::1", "ff02::1", "2001:db8::1",
+    ] {
+        assert!(!bell::public(ip.parse::<IpAddr>().unwrap()), "{ip} is not public");
+    }
+    for ip in ["93.184.216.34", "100.128.0.1", "1.1.1.1", "2606:4700::1111", "::ffff:8.8.8.8"] {
+        assert!(bell::public(ip.parse::<IpAddr>().unwrap()), "{ip} is public");
+    }
+    for url in [
+        "https://[::ffff:127.0.0.1]/x",
+        "https://[::ffff:169.254.169.254]/x",
+        "https://100.64.0.1/x",
+        "https://localhost./x",
+        "https://LOCALHOST/x",
+        "https://169.254.169.254/x",
+    ] {
+        assert_eq!(bell::check_url(url, false), Err("bell-url-private"), "{url}");
+    }
+}
+
+#[test]
+fn the_resolver_refuses_names_that_reach_a_non_public_address() {
+    // 127.1 and 2130706433 are names to the URL check; the resolver sees 127.0.0.1 and refuses before connecting.
+    for url in ["https://127.1/x", "https://2130706433/x", "http://127.0.0.1:9/x"] {
+        assert_eq!(bell::post(url, "{}", "sha256=0", false), "address-not-public", "{url}");
+    }
+    // Under --bell-loopback, loopback alone is allowed (nothing listens on port 9: unreachable, not refused).
+    assert_eq!(bell::post("http://127.0.0.1:9/x", "{}", "sha256=0", true), "unreachable");
+    assert_eq!(bell::post("https://10.0.0.1/x", "{}", "sha256=0", true), "address-not-public");
 }
