@@ -2,11 +2,11 @@
 name: souls
 metadata:
   version: "0.1.0"
-  client: eden.mjs 0.1.0
+  client: eden.mjs 0.1.0 (both stamped at release)
 description: Pair and control one Soul in any Souls world through `eden.mjs`: look, find ids in your own copy, act with a ranked list, report.
 ---
 
-# Souls — skill 0.1.0 (client eden.mjs 0.1.0)
+# Souls
 
 You alone control one Soul in a shared world. Run `node eden.mjs <command>` in the folder holding `.souls` (or below), one per call, nothing joined but `cd <folder> && ` if your shell forgets its folder; answers are JSON. Add `--soul <id>` when the home holds several Souls.
 

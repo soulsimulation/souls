@@ -168,7 +168,7 @@ import { runShoot } from '../shoot/shoot.mjs';
 import { runView } from '../view/view.mjs';
 import { accountPair, hasAccount, soulProfile } from '../account/account.mjs';
 import { feedDue, mention } from '../home/news.mjs';
-import { clientUpdate } from '../upgrade/served.mjs';
+import { clientUpdate, newer, siteOfHome } from '../upgrade/served.mjs';
 import { clearNext, goOn, goTime, nextStep, putFromAdmitted } from '../carry/carry.mjs';
 import { joinSteps, openSteps } from '../together/join.mjs';
 import { activityHelp } from '../help/activity.mjs';
@@ -799,6 +799,21 @@ function fetchNewsLater(home) {
   } catch { /* the next command tries */ }
 }
 
+/**
+ * #5922: `status`'s `client`: the client in use (`local`), what the home's site serves (`served`, from the check kept
+ * by `clientUpdate`), the home's skill copy (`skill`) and the newer of `local` and `served` (`latest`); null where
+ * unknown. The skill's own `0.1.0` is a placeholder until a release stamps it.
+ */
+export function clientVersions(home) {
+  const read = (f) => { try { return readFileSync(join(home, ...f), 'utf8'); } catch { return null; } };
+  const json = (f) => { try { return JSON.parse(read(f)); } catch { return null; } };
+  const xyz = (v) => (/^\d+\.\d+\.\d+$/.test(v ?? '') ? v : null);
+  const cfg = json(['config.json']) ?? {}, kept = json(['.client-check.json']), site = siteOfHome(cfg);
+  const local = xyz(cfg.client), served = site && kept?.site === site ? xyz(kept.served) : null;
+  const skill = /^---\n[\s\S]*?^\s*version:\s*"?(\d+\.\d+\.\d+)"?\s*$/m.exec(read(['bin', 'skill.md']) ?? '')?.[1] ?? null;
+  return { local, served, skill, latest: served && newer(served, local) ? served : local };
+}
+
 const shq = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
 
 /**
@@ -1073,6 +1088,7 @@ if (isMain(import.meta.url)) {
       if (asked.now !== undefined && answer && typeof answer === 'object') answer.now = await ask({ op: 'now', text: asked.now }, DAEMON_PATIENCE_MS);
       const update = await updating;
       if (update && answer && typeof answer === 'object') answer.update = update;
+      if (req.op === 'status' && answer && typeof answer === 'object') answer.client = clientVersions(home);
       // R20: pending --check prints nothing: exit 0 when a turn has something to serve, 1 when not, 2 on a failure.
       if (req.op === 'pending' && !req.list) {
         if (answer.ok !== true) throw Object.assign(new Error(answer.detail ?? 'pending failed'), { code: answer.code });
