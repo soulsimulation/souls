@@ -6457,11 +6457,12 @@ impl Engine {
             let Some(carry) = self.carry_landings.remove(&r.activity) else {
                 return;
             };
+            let was_recovery = self.recovery_members.remove(&r.activity).is_some();
             self.answering.remove(&r.activity);
             if written {
                 self.landed.insert(r.activity);
                 self.unhold(r.activity);
-            } else if r.by.is_some() || self.recovery_members.remove(&r.activity).is_some() {
+            } else if r.by.is_some() || was_recovery {
                 self.carry_refused.insert(r.activity, carry);
             } else {
                 self.carries.insert(r.activity, carry);
