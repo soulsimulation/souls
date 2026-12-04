@@ -204,3 +204,66 @@ fn a_flat_floor_on_a_slope_never_lifts_a_body_more_than_a_step_in_a_tick() {
         "no change of height over a step from one tick to the next: {jump} µm"
     );
 }
+
+/// A deck part seated in a bay's slot (racks T9), its top 400 mm up, and a box on the open ground half a metre east of
+/// its east edge, 1.2 m tall: the deck's floor lies under the bay, not under the ground, and its treads are read
+/// against what stands on the ground about it.
+const SEATED: &str = r#"{
+  "format": "souls/import-eden/1",
+  "kinds": [{"ref": "core-bay@1", "hash": "aa", "name": "core:bay", "form": "point"},
+            {"ref": "core-deck@1", "hash": "bb", "name": "core:deck", "form": "point"},
+            {"ref": "core-crate@1", "hash": "cc", "name": "core:crate", "form": "point"}],
+  "things": [
+    {"id": "e_bay", "def": "core-bay@1", "ref": "core-bay@1", "parent": null, "pose": [0, 0, 0, 0],
+     "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "test-bay",
+     "slots": [{"n": 1, "at": [0, 0, 0], "yaw": 0, "capacity": 1}]},
+    {"id": "e_part", "def": "core-deck@1", "ref": "core-deck@1", "parent": "e_bay", "slot": {"n": 1},
+     "pose": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "test-deck-part",
+     "floors": [{"level": 1, "y": 400, "polygon": [[-1500, -1000], [1500, -1000], [1500, 1000], [-1500, 1000]]}]},
+    {"id": "e_box", "def": "core-crate@1", "ref": "core-crate@1", "parent": null, "pose": [2250, 0, 0, 0],
+     "world": [2250, 0, 0, 0], "scale_ppm": 1000000, "name": "test-crate",
+     "solids": [[0, 0, 250, 1000, 0, 0, 1200, 1, 0]]}
+  ],
+  "doors": [],
+  "places": [{"id": "p_yard", "name": "yard", "kind": "zone", "of": "area",
+              "polygon": [[-18000, -18000], [18000, -18000], [18000, 18000], [-18000, 18000]]}],
+  "bake": {"things": 3, "doors": 0, "rooms": 0, "floors": 1, "floor surfaces": 1, "solids": 1, "slots": 1, "windows": 0, "doorways": 0, "stairs:stairs": 0},
+  "byRef": {"core-bay@1": 1, "core-deck@1": 1, "core-crate@1": 1}
+}"#;
+
+#[test]
+fn a_deck_seated_in_a_bay_keeps_its_treads_clear_of_a_box_on_the_ground() {
+    let im = import_eden::load(SEATED).expect("the seated deck loads");
+    let t = &im.tree;
+    let floor = t
+        .children(t.handle(im.nodes["e_part"]).unwrap())
+        .unwrap()
+        .iter()
+        .filter_map(|&c| t.node(c))
+        .find(|n| plain(n.kind().as_str()) == FLOOR && n.fields().contains_key(&F_SURFACES))
+        .map(|n| n.id())
+        .expect("the deck's floor");
+    let (town, _) = common::town_of(im, b"souls/raised-floors-test/5");
+    let s = sim::ground::scene::Scene::of(&town.tree, floor).expect("the deck's scene");
+    let xs: Vec<i64> = s
+        .surfaces
+        .iter()
+        .filter(|s| s.y < 400_000)
+        .flat_map(|s| s.ring.iter().map(|p| p[0]))
+        .collect();
+    println!(
+        "treads reach x {:?} to {:?} µm",
+        xs.iter().min(),
+        xs.iter().max()
+    );
+    assert_eq!(
+        xs.iter().min(),
+        Some(&-2_520_000),
+        "a tread along its west edge"
+    );
+    assert_eq!(
+        xs.iter().max(),
+        Some(&1_500_000),
+        "none along its east edge, which faces the box"
+    );
+}

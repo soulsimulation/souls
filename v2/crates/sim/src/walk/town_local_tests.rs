@@ -1097,19 +1097,18 @@ fn a_platform_set_half_a_metre_from_another_cuts_its_treads_back_and_equals_the_
     assert!(d.is_empty(), "the local rebuild equals the whole: {d:?}");
 }
 
-/// #5906 review: no tread lies on the landing before a building's door (its width, a tread's depth each side). A
-/// 400 mm platform set beside a front door, its edge half a metre from the doorway's side, has its tread there cut
-/// back; the town equals the whole.
-#[test]
-fn a_platform_beside_a_door_keeps_its_treads_off_the_landing_and_equals_the_whole() {
+/// The test world of `seed` with a deck in its clear row (for its kind, a thing that holds a floor), a front door
+/// square to the axes, and a creator's 2 m square platform 400 mm up beside it: its middle 1.5 m out from the wall and
+/// 1.5 m past the doorway's side, so its edge lies half a metre from it, on clear ground and away from the world's
+/// edge, where it is cut alone. `None` when the world has no such door.
+fn beside_a_door(seed: u64) -> Option<(Town, crate::ground::scene::Doorway, [i64; 2], Part)> {
     use crate::ground::scene::Scene;
-    let w = testworld::generate(1, 0).expect("the test world");
-    // A deck in the clear row, for its kind (a thing that holds a floor).
+    let w = testworld::generate(seed, 0).ok()?;
     let (x, z) = clear_row(&town_of(&w.text));
     let text = with_deck_at(&w.text, (x + 4, z + 3), 400);
-    let deck = import_eden::load(&text).expect("the world loads").nodes["fixture-deck"];
-    let mut t = town_of(&text);
-    let gh = t.tree.handle(t.ground).unwrap();
+    let deck = import_eden::load(&text).ok()?.nodes["fixture-deck"];
+    let t = town_of(&text);
+    let gh = t.tree.handle(t.ground)?;
     let surface = &t.surfaces[&t.ground];
     let frame = Frame {
         node: t.ground,
@@ -1121,48 +1120,59 @@ fn a_platform_beside_a_door_keeps_its_treads_off_the_landing_and_equals_the_whol
             .place(who, frame, Vec3::new(p[0], 0, p[1]), Quat::IDENTITY)
             .is_ok()
     };
-    const D: i64 = 1_020_000;
-    // A door square to the axes with clear ground beside its landing for a 2 m square platform: its middle 1.5 m out
-    // from the wall and 1.5 m past the doorway's side, so its edge lies half a metre from it.
-    let (door, at) = Scene::ground_doorways(&t.tree, gh)
-        .unwrap()
+    let kind = t.tree.node(t.tree.handle(deck)?)?.kind().clone();
+    let doors = Scene::ground_doorways(&t.tree, gh).ok()?;
+    for d in doors
         .into_iter()
         .filter(|d| d.along[0] == 0 || d.along[1] == 0)
-        .find_map(|d| {
-            for out in [1, -1] {
-                let ac = [d.across[0] * out, d.across[1] * out];
-                let pt = |u: i64, v: i64| {
-                    [
-                        d.at[0] + (d.along[0] * u + ac[0] * v) / 1_000_000,
-                        d.at[1] + (d.along[1] * u + ac[1] * v) / 1_000_000,
-                    ]
-                };
-                let u = d.width / 2 + 500_000 + 1_000_000;
-                let mid = pt(u, 1_500_000);
-                let corners = [
-                    pt(u - 1_000_000, 500_000),
-                    pt(u + 1_000_000, 500_000),
-                    pt(u - 1_000_000, 2_500_000),
-                    pt(u + 1_000_000, 2_500_000),
-                    mid,
-                ];
-                if corners.iter().all(|&c| clear(c)) {
-                    return Some((d, mid));
-                }
+    {
+        for out in [1, -1] {
+            let ac = [d.across[0] * out, d.across[1] * out];
+            let pt = |u: i64, v: i64| {
+                [
+                    d.at[0] + (d.along[0] * u + ac[0] * v) / 1_000_000,
+                    d.at[1] + (d.along[1] * u + ac[1] * v) / 1_000_000,
+                ]
+            };
+            let u = d.width / 2 + 500_000 + 1_000_000;
+            let mid = pt(u, 1_500_000);
+            let corners = [
+                pt(u - 1_000_000, 500_000),
+                pt(u + 1_000_000, 500_000),
+                pt(u - 1_000_000, 2_500_000),
+                pt(u + 1_000_000, 2_500_000),
+                mid,
+            ];
+            if !corners.iter().all(|&c| clear(c)) {
+                continue;
             }
-            None
-        })
-        .expect("a front door with clear ground beside it");
-    let kind = t
-        .tree
-        .node(t.tree.handle(deck).unwrap())
-        .unwrap()
-        .kind()
-        .clone();
-    // Locally or whole, as where the door stands asks (a door at the world's edge is cut whole).
-    let p = platform(&t, &kind, Vec3::new(at[0], 0, at[1]), (1000, 1000), 400, 20);
+            let p = platform(
+                &t,
+                &kind,
+                Vec3::new(mid[0], 0, mid[1]),
+                (1000, 1000),
+                400,
+                20,
+            );
+            if !rebuilt(&t, &p).0.whole() {
+                return Some((t, d, mid, p));
+            }
+        }
+    }
+    None
+}
+
+/// #5906 review: no tread lies on the landing before a building's door (its width, a tread's depth each side). A
+/// 400 mm platform set beside a front door ([`beside_a_door`]) has its tread there cut back; it is cut alone, and the
+/// town equals the whole.
+#[test]
+fn a_platform_beside_a_door_keeps_its_treads_off_the_landing_and_equals_the_whole() {
+    const D: i64 = 1_020_000;
+    let (mut t, door, at, p) = (1..=12)
+        .find_map(beside_a_door)
+        .expect("a test world with a front door with clear ground beside it, away from its edge");
     let (whole, why, _) = apply(&mut t, &p);
-    println!("rebuilt whole {whole} ({why:?})");
+    assert!(!whole, "the platform is rebuilt locally ({why:?})");
     let floor = new_id(&t, 21);
     let rings = treads(&t, floor, 400_000);
     assert!(!rings.is_empty(), "the platform has treads");

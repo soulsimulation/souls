@@ -358,7 +358,8 @@ impl Index {
             }
         }
         // A floor's treads keep clear of the things about it (#5906, `scene::near_of`): the children near a change,
-        // within two treads' depth, are read again, and cut again with it where they read otherwise.
+        // within two treads' depth, are read again, and cut again with it where they read otherwise (one that holds
+        // water, a place's outline or ground cover and reads otherwise is built whole, as a change to it is).
         let reach = 2 * TREAD_DEPTH;
         let near: Vec<Id> = parts
             .iter()
@@ -366,9 +367,6 @@ impl Index {
                 !kids.contains(k)
                     && p.bb
                         .is_some_and(|b| changed_bbs.iter().any(|c| meets(&grow(b, reach), c)))
-                    && p.scene.waters.is_empty()
-                    && p.scene.areas.is_empty()
-                    && p.scene.covers.is_empty()
             })
             .map(|(k, _)| *k)
             .collect();
@@ -380,8 +378,10 @@ impl Index {
             if format!("{scene:?}") == format!("{:?}", old.scene) {
                 continue;
             }
-            if !scene.waters.is_empty() || !scene.areas.is_empty() || !scene.covers.is_empty() {
-                return Err("a water, a place's outline or ground cover");
+            for x in [&scene, &*old.scene] {
+                if !x.waters.is_empty() || !x.areas.is_empty() || !x.covers.is_empty() {
+                    return Err("a water, a place's outline or ground cover");
+                }
             }
             let bb = bounds(&scene);
             changed_bbs.extend(old.bb);

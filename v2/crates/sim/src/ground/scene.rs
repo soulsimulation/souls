@@ -1095,27 +1095,23 @@ enum Near {
 /// Another thing's geometry about a floor's treads: its points, the lowest and highest it reaches, and what it is.
 type Nearby = (Vec<Xz>, i64, i64, Near);
 
-/// How far beyond a floor's surfaces, µm, the origin of another thing on the ground may lie for it to be read about
-/// the floor's treads ([`near_of`]): a thing reaching further than this from its origin is read only when its origin
-/// is near.
-const NEAR_THING: i64 = 64_000_000;
-
-/// What stands about the floors of `thing` (its surfaces `own`, in its frame; `to_ground` moves them into its parent's,
-/// the ground's) that a tread before them keeps clear of: the other things' boxes and floors' surfaces, and the
-/// landings before the ground's doorways, in the ground's frame (#5906).
+/// What stands on the ground `ground` about the floor `floor` (its surfaces `own`, in its thing's frame; `to_ground`
+/// moves them into the ground's) that a tread before them keeps clear of, in the ground's frame (#5906): the boxes and
+/// floors' surfaces of every fixed thing on the ground but the floor's own (a carried thing and what it holds are no
+/// fixed geometry, as the cut reads them, [`carried`]), and the landings before the ground's doorways. Only what lies
+/// within two treads' depth of the floor's surfaces.
 fn near_of(
     tree: &Tree,
-    thing: Handle,
+    ground: Handle,
+    floor: Handle,
     to_ground: &Xform,
     own: &[Surface],
 ) -> Result<Vec<Nearby>, String> {
-    let Some(gh) = tree
-        .node(thing)
+    let thing = tree
+        .node(floor)
         .and_then(|n| n.parent())
         .and_then(|p| tree.handle(p))
-    else {
-        return Ok(Vec::new());
-    };
+        .ok_or("a floor")?;
     let mut bb = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
     for s in own {
         for &q in &s.ring {
@@ -1128,29 +1124,59 @@ fn near_of(
             ];
         }
     }
-    let r = NEAR_THING + 2 * TREAD_DEPTH;
+    let d = 2 * TREAD_DEPTH;
+    let bb = [bb[0] - d, bb[1] - d, bb[2] + d, bb[3] + d];
+    // Its bounds meet the floor's, grown.
+    let near = |pts: &[Xz]| {
+        pts.iter().map(|p| p[0]).min().is_some_and(|x| x <= bb[2])
+            && pts.iter().map(|p| p[0]).max().is_some_and(|x| x >= bb[0])
+            && pts.iter().map(|p| p[1]).min().is_some_and(|z| z <= bb[3])
+            && pts.iter().map(|p| p[1]).max().is_some_and(|z| z >= bb[1])
+    };
     let mut out = Vec::new();
-    for &c in tree.children(gh).ok_or("a node that is gone")? {
-        if c == thing {
+    let mut stack: Vec<Handle> = tree.children(ground).ok_or("a node that is gone")?.to_vec();
+    while let Some(h) = stack.pop() {
+        if h == thing || carried(tree, h) {
             continue;
         }
-        let x = xform_to(tree, c, gh)?;
-        if x.pos.x < bb[0] - r || x.pos.x > bb[2] + r || x.pos.z < bb[1] - r || x.pos.z > bb[3] + r
-        {
-            continue;
-        }
-        for b in solids_under(tree, c, gh)? {
-            out.push((b.ring.to_vec(), b.y0, b.y1, Near::Box));
-        }
-        for &f in tree.children(c).ok_or("a node that is gone")? {
-            if kind_of(tree, f) == FLOOR {
-                for s in surfaces_of(tree, f, &x)? {
+        let n = tree.node(h).ok_or("a node that is gone")?;
+        let k = plain(n.kind().as_str());
+        if k == FLOOR {
+            let of = n.parent().and_then(|p| tree.handle(p)).ok_or("a floor")?;
+            for s in surfaces_of(tree, h, &xform_to(tree, of, ground)?)? {
+                if near(&s.ring) {
                     out.push((s.ring, s.y, s.y, Near::Floor));
                 }
             }
+        } else if k != ROOM
+            && k != WINDOW
+            && k != PLACE
+            && !n.fields().contains_key(&F_OPEN_DOOR_LINK)
+        {
+            // A path or area thing on the ground carries world-frame geometry (N1's export), as the cut reads it.
+            let shaped = n.fields().contains_key(&F_OUTLINE) || n.fields().contains_key(&F_LINE);
+            let top = n.parent().and_then(|p| tree.handle(p)) == Some(ground);
+            let x = if shaped && top {
+                Xform::IDENTITY
+            } else {
+                xform_to(tree, h, ground)?
+            };
+            let mut boxes = Vec::new();
+            solids_of(tree, h, &x, &mut boxes)?;
+            for b in boxes {
+                if near(&b.ring) {
+                    out.push((b.ring.to_vec(), b.y0, b.y1, Near::Box));
+                }
+            }
         }
+        stack.extend(
+            tree.children(h)
+                .ok_or("a node that is gone")?
+                .iter()
+                .copied(),
+        );
     }
-    for d in Scene::ground_doorways(tree, gh)? {
+    for d in Scene::ground_doorways(tree, ground)? {
         let w = i128::from(d.width / 2);
         let m = 1_000_000;
         let pt = |u: i128, v: i128| {
@@ -1160,12 +1186,10 @@ fn near_of(
             ]
         };
         let v = i128::from(TREAD_DEPTH);
-        out.push((
-            vec![pt(-w, -v), pt(w, -v), pt(w, v), pt(-w, v)],
-            d.y,
-            d.y,
-            Near::Landing,
-        ));
+        let ring = vec![pt(-w, -v), pt(w, -v), pt(w, v), pt(-w, v)];
+        if near(&ring) {
+            out.push((ring, d.y, d.y, Near::Landing));
+        }
     }
     Ok(out)
 }
@@ -1185,6 +1209,7 @@ fn near_of(
 fn treads_of(
     tree: &Tree,
     floor: Handle,
+    ground: Handle,
     to_ground: &Xform,
     t: Option<&Terrain>,
 ) -> Result<Vec<Surface>, String> {
@@ -1281,7 +1306,7 @@ fn treads_of(
                 continue;
             }
             if near.is_none() {
-                near = Some(near_of(tree, thing, to_ground, &own)?);
+                near = Some(near_of(tree, ground, floor, to_ground, &own)?);
             }
             // On whole millimetres, as every surface is (N1).
             let ty = (s.y - over / 2) / 1000 * 1000;
@@ -1442,10 +1467,10 @@ fn things_below_on(
                     let thing = n.parent().and_then(|p| tree.handle(p)).ok_or("a floor")?;
                     let x = xform_to(tree, thing, frame)?;
                     f.extend(surfaces_of(tree, h, &x)?);
-                    for s in treads_of(tree, h, &x, t)? {
+                    for s in treads_of(tree, h, frame, &x, t)? {
                         f.push(moved(&x, &s)?);
                     }
-                    let steps = steps_of(tree, h, &x, &x, t)?;
+                    let steps = steps_of(tree, h, frame, &x, &x, t)?;
                     s.doorways.extend(steps);
                 }
             }
@@ -1751,13 +1776,14 @@ fn inside(r: &[Xz], p: Xz) -> bool {
 fn steps_of(
     tree: &Tree,
     floor: Handle,
+    ground: Handle,
     x: &Xform,
     to_ground: &Xform,
     t: Option<&Terrain>,
 ) -> Result<Vec<Doorway>, String> {
     let id = tree.node(floor).ok_or("a node that is gone")?.id();
     let mut own = surfaces_of(tree, floor, &Xform::IDENTITY)?;
-    own.extend(treads_of(tree, floor, to_ground, t)?);
+    own.extend(treads_of(tree, floor, ground, to_ground, t)?);
     // The surfaces are whole millimetres (N1), so the grid holds them exactly.
     let grid = |p: &Xz| P::new((p[0] / 1000) as i32, (p[1] / 1000) as i32);
     let rings: Vec<Vec<P>> = own
@@ -2020,7 +2046,7 @@ impl Scene {
                 }
                 if let Some(g) = on_ground {
                     let to_ground = xform_to(tree, thing, g)?;
-                    let treads = treads_of(tree, h, &to_ground, s.terrain.as_ref())?;
+                    let treads = treads_of(tree, h, g, &to_ground, s.terrain.as_ref())?;
                     s.surfaces.extend(treads);
                 }
                 s.seams = seams_of(tree, h);
@@ -2033,7 +2059,7 @@ impl Scene {
                 if let Some(g) = on_ground {
                     let to_ground = xform_to(tree, thing, g)?;
                     let steps =
-                        steps_of(tree, h, &Xform::IDENTITY, &to_ground, s.terrain.as_ref())?;
+                        steps_of(tree, h, g, &Xform::IDENTITY, &to_ground, s.terrain.as_ref())?;
                     s.doorways.extend(steps);
                 }
             }
