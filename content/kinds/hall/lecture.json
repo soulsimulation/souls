@@ -33,7 +33,7 @@
           "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }
         }
       },
-      "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
+      "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }, { "need": "unlinked", "link": "listener", "end": "actor" }],
       "steps": [{ "step": "walk_to", "point": { "arg": "place" } }],
       "effects": [
         { "change": "link", "link": "speaker", "from": "actor", "event": "took_the_lectern" },
@@ -50,7 +50,7 @@
           "select": { "of": "free_slots", "in": "parent", "anchor": "this", "order": "nearest", "rank": 1 }
         }
       },
-      "needs": [{ "need": "slot_free", "slot": { "arg": "seat" } }],
+      "needs": [{ "need": "slot_free", "slot": { "arg": "seat" } }, { "need": "unlinked", "link": "speaker", "end": "actor" }],
       "steps": [
         { "step": "walk_to", "point": { "arg": "seat" } },
         { "step": "sit", "slot": { "arg": "seat" } }

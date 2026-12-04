@@ -39,6 +39,10 @@ async function refresh() {
         const state = node('p', snapshot.ownerPresent ? 'Owner chat is present.' : snapshot.restingReason ? `Resting: ${reasonWords(snapshot.restingReason)}.` : snapshot.connected ? 'Client connected.' : 'Client disconnected.');
         if (snapshot.restingReason) state.title = snapshot.restingReason;
         section.append(state);
+        // #5864: the owner's own agent, rung when a word is kept while this computer is away.
+        const bell = node('p', snapshot.bell ? `Bell: ${snapshot.bell.url} · ${snapshot.bell.say}` : 'Bell: off. Run away bell <https url> --soul <id> to notify your own agent.', snapshot.bell?.reason ? 'warning' : 'muted');
+        if (snapshot.bell?.reason) bell.title = snapshot.bell.reason;
+        section.append(bell);
         if (snapshot.pending.length) {
           section.append(node('h3', 'Waiting for review'));
           for (const p of snapshot.pending) {
