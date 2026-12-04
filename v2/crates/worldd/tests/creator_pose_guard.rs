@@ -809,4 +809,3 @@ fn creator_pose_guard_preserves_world_and_soul_movement_and_removal_authority() 
         }
     }
 }
-
