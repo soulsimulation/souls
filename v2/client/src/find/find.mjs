@@ -155,7 +155,7 @@ export function find(rows, words, { limit = 8, within, metres, kinds, kindRows =
     else if (s) out.push({ s, row, m: metres?.(row) ?? Infinity });
   }
   out.sort((a, b) => b.s - a.s || a.m - b.m || byName(String(a.row.name), String(b.row.name)));
-  const found = out.slice(0, limit).map(({ row, m }) => ({ id: row.id, name: row.name, kind: row.kind, ...(row.soul ? { soul: row.soul, parent: row.parent } : {}), ...(row.path?.length ? { in: placeName(row.path) } : {}), ...(Number.isFinite(m) ? { metres: Math.round(m) } : {}) }));
+  const found = out.slice(0, limit).map(({ row, m }) => ({ id: row.id, name: row.name, ...(row.page ? { page: row.page } : {}), kind: row.kind, ...(row.soul ? { soul: row.soul, parent: row.parent } : {}), ...(row.path?.length ? { in: placeName(row.path) } : {}), ...(Number.isFinite(m) ? { metres: Math.round(m) } : {}) }));
   return { found, ...(out.length > limit ? { more: out.length - limit } : {}), ...(hidden ? { hidden: { kinds: hidden, show: '--kinds' } } : {}) };
 }
 

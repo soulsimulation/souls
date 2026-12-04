@@ -227,6 +227,8 @@ export const F_BODY_NAME = 30;
 export const F_OUTLINE = 11;
 /** A place's aliases (#3699): a creator's words (`{21: id}`), one alias a line; `find` scores them. */
 export const F_ALIASES = 101;
+/** #5940: an imported thing's old id (import-eden `F_ORIGIN`), bytes. */
+export const F_ORIGIN = 1;
 export const plainKind = (k) => String(k).replace(/@.*$/, '');
 /** A bay's field (sim `structure::F_WAITS`, #5374): what each of its empty slots waits on. */
 export const F_WAITS = 147;
@@ -388,6 +390,10 @@ function nodeOf(copy, d, path, own) {
   row.own = d.own;
   // First-day round 4: its course as the record holds it, for `check/aboard.mjs` (not enumerable: never printed)
   if (moving) Object.defineProperty(row, 'course', { value: fields.get(F_COURSE) ?? fields.get(BigInt(F_COURSE)) });
+  // #5940: an imported thing's old id (import-eden F_ORIGIN, field 1), which the world page's Explore names it by
+  // (`find/page-names.mjs`; not enumerable: never printed)
+  const origin = fields.get(F_ORIGIN) ?? fields.get(BigInt(F_ORIGIN));
+  if (origin instanceof Uint8Array && origin.length <= 200) Object.defineProperty(row, 'origin', { value: Buffer.from(origin).toString('utf8') });
   // A room's outline ([[x, z] mm, ...], its own frame), for `brief.mjs` `whereOf`: a standing body's node is its
   // floor's, so the room it stands in is found by it (not enumerable: never printed)
   const outline = /:room$/.test(kind) ? fields.get(F_OUTLINE) ?? fields.get(BigInt(F_OUTLINE)) : null;
