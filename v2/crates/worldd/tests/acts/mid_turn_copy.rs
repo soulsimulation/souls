@@ -91,6 +91,7 @@ fn logged(run: &Run, thing: Id, body: Id) -> bool {
 }
 
 #[test]
+#[allow(clippy::disallowed_methods)] // a real world on the real clock: the stages are timed in real time
 fn i5897_another_copy_shows_a_dancer_in_its_place_before_its_turn_ends() {
     let (run, mut a, _b) = serve("i5897");
     let door = run.world.door();
