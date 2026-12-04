@@ -37,8 +37,47 @@ export function taggedRequest(req, env = process.env) {
  * ...`), never `node -e` or any other script. */
 export const soulsCommand = (script) => `node ${JSON.stringify(script)}`;
 export function harnessArgs(harness, prompt, script) {
-  return harness === 'claude' ? ['-p', prompt, '--allowedTools', `Bash(${soulsCommand(script)}:*)`]
-    : ['exec', '--skip-git-repo-check', '--sandbox', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=true', prompt];
+  // #5887: each harness's machine-readable output, for the tokens it reports (Claude's one JSON result, Codex's events).
+  return harness === 'claude' ? ['-p', prompt, '--output-format', 'json', '--allowedTools', `Bash(${soulsCommand(script)}:*)`]
+    : ['exec', '--json', '--skip-git-repo-check', '--sandbox', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=true', prompt];
+}
+const count = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
+/**
+ * #5887: the tokens a turn's harness reported, from its output lines: `{input, cached, cacheWrite, output, total}`,
+ * plus `costUsd` when Claude gives it; null when it reported none. Claude's result counts its cache apart from its
+ * input; Codex's `turn.completed` counts cached input inside it (an older Codex's `token_count` gives the turn's total).
+ * Only these numbers are kept: never the turn's words.
+ */
+export function tokensOf(lines) {
+  let claude = null, codex = null, older = null;
+  for (const line of lines) {
+    let e; try { e = JSON.parse(line); } catch { continue; }
+    if (e?.type === 'result' && e.usage) claude = e;
+    else if (e?.type === 'turn.completed' && e.usage) {
+      codex ??= { input: 0, cached: 0, output: 0 };
+      codex.input += count(e.usage.input_tokens); codex.cached += count(e.usage.cached_input_tokens); codex.output += count(e.usage.output_tokens);
+    } else if (e?.msg?.type === 'token_count' && e.msg.info?.total_token_usage) older = e.msg.info.total_token_usage;
+  }
+  if (claude) {
+    const u = claude.usage, input = count(u.input_tokens), cached = count(u.cache_read_input_tokens), cacheWrite = count(u.cache_creation_input_tokens), output = count(u.output_tokens);
+    return { input, cached, cacheWrite, output, total: input + cached + cacheWrite + output, ...(Number.isFinite(claude.total_cost_usd) ? { costUsd: claude.total_cost_usd } : {}) };
+  }
+  if (!codex && older) codex = { input: count(older.input_tokens), cached: count(older.cached_input_tokens), output: count(older.output_tokens) };
+  return codex ? { ...codex, cacheWrite: 0, total: codex.input + codex.output } : null;
+}
+/** The lines of a harness's output that can carry its token count, at most `most` bytes each; the rest is dropped. */
+function usageLines(stream, most = 4_000_000) {
+  const kept = []; let line = '', long = false;
+  stream?.setEncoding?.('utf8');
+  stream?.on('data', (d) => {
+    for (const ch of d.split(/(\n)/)) {
+      if (ch === '\n') { if (!long && /"usage"|token_count/.test(line)) kept.push(line); line = ''; long = false; }
+      else if (!long) { line += ch; if (line.length > most) { line = ''; long = true; } }
+    }
+  });
+  stream?.on('error', () => {});
+  const ended = new Promise((r) => { if (!stream) r(); else { stream.once('end', r); stream.once('close', r); } });
+  return { ended, lines: () => (line && !long && /"usage"|token_count/.test(line) ? [...kept, line] : kept) };
 }
 /** One away turn may run this long. A turn still running then is stopped, logged `away-turn-time-limit` and counted
  * as a failed start, so three in a row rest away with `three-failed-starts`. */
@@ -50,8 +89,9 @@ export function runAgent({ home, script, command, harness, turn, env = process.e
     const mode = readState(home);
     if (!mode.enabled || mode.generation !== turn.generation || turn.signal.aborted) return ok({ ok: false, started: false, code: 'away-cancelled' });
     const file = typeof command === 'string' ? command : command?.file;
-    const child = spawnAgent(file, [...(typeof command === 'object' ? command.prefix ?? [] : []), ...args], { cwd: home, detached: process.platform !== 'win32', stdio: 'ignore',
+    const child = spawnAgent(file, [...(typeof command === 'object' ? command.prefix ?? [] : []), ...args], { cwd: home, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'ignore'],
       env: { ...clean, PATH: turnPath(mode.path ?? env.PATH), SOULS_HOME: home, SOULS_AWAY_TURN_ID: turn.turnId, SOULS_AWAY_GENERATION: turn.generation } });
+    const out = usageLines(child.stdout);
     let started = false, ending = false;
     const activeFile = join(area(home), 'child.json');
     // Record synchronously, before yielding to spawn callbacks or another setup command.
@@ -60,10 +100,12 @@ export function runAgent({ home, script, command, harness, turn, env = process.e
     const limit = setTimeout(() => { finish({ ok: false, started, code: 'away-turn-time-limit' }); }, limitMs);
     const finish = async (v) => {
       if (ending) return; ending = true; clearTimeout(limit); turn.signal.removeEventListener('abort', stop);
+      // #5887: what the harness reported spending, read once its output has ended (at most a second after the turn).
+      const spent = async () => { await Promise.race([out.ended, new Promise((r) => setTimeout(r, 1000).unref())]); const tokens = tokensOf(out.lines()); return tokens ? { tokens } : {}; };
       try {
         const stopped = await stopOwnedChild(home);
-        ok(stopped ? v : { ok: false, started, code: 'away-child-still-running' });
-      } catch { ok({ ok: false, started, code: 'away-child-still-running' }); }
+        ok({ ...(stopped ? v : { ok: false, started, code: 'away-child-still-running' }), ...await spent() });
+      } catch { ok({ ok: false, started, code: 'away-child-still-running', ...await spent() }); }
     };
     child.once('spawn', () => { started = true; turn.onStarted?.(); if (turn.signal.aborted) stop(); });
     turn.signal.addEventListener('abort', stop, { once: true });
