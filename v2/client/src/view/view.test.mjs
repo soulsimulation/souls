@@ -146,3 +146,22 @@ test('with no browser: the brief and why', async () => {
   assert.match(r.why, /No headless browser/);
   assert.deepEqual(r.words.brief, { room: { name: 'room 1' } });
 });
+
+test('#5934: a page with no capture hook gives the words from the daemon, and --out is the page\'s own camera, said so', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'view-')), shots = [];
+  const page = {
+    goto: async () => {}, evaluate: async (fn) => (String(fn).includes('webgl2') ? true : null),
+    waitForFunction: async () => ({ jsonValue: async () => 'shot-ready' }),
+    screenshot: async (o) => { shots.push(o.path); return Buffer.alloc(1); },
+  };
+  const pw = { chromium: { launchPersistentContext: async () => ({ pages: () => [page], clearCookies: async () => {}, close: async () => {} }) } };
+  const ask = async () => ({ room: { name: 'room 1' } });
+  const who = { soul: 'oriel', grant: 'soul-ab-7' };
+  const words = await runView(['--page', 'https://soul.example/w/x/'], { home, pw, who, ask, cwd: home });
+  assert.deepEqual([words.ok, words.alt, words.words.brief], [true, null, { room: { name: 'room 1' } }]);
+  assert.match(words.fallback, /no capture hook/);
+  const out = join(home, 'v.png');
+  const shot = await runView(['--page', 'https://soul.example/w/x/', '--out', out], { home, pw, who, ask, cwd: home });
+  assert.deepEqual([shot.saved, shot.camera.mode, shots.at(-1)], [out, 'page', out]);
+  assert.match(shot.picture, /not this Soul's eyes/);
+});

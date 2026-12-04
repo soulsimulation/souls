@@ -491,7 +491,14 @@ async fn serve(
                         if token.as_ref().and_then(|t| gw.tokens.read().unwrap_or_else(|e| e.into_inner()).check(t)).is_none() {
                             let _=send(&mut socket,control(token::REFUSED)).await;break;
                         }
-                        if !gw.replaced(grant,attached.session) && gw.inbox.get().is_some_and(|inbox| inbox.ack(&gw,grant,t.as_str())) { continue; }
+                        if !gw.replaced(grant,attached.session) && let Some(inbox) = gw.inbox.get() {
+                            if inbox.ack(&gw,grant,t.as_str()) { continue; }
+                            // #5864: a bell change is answered on this socket alone, at once.
+                            if let Some(answer) = inbox.bell(&gw,grant,t.as_str()) {
+                                ok = send_agent(&mut socket, Message::Text(answer.into()), &behind, &mut let_go).await;
+                                continue;
+                            }
+                        }
                         crate::mailbox::on_text(&gw, grant, attached.session, t.as_str());
                         continue;
                     }

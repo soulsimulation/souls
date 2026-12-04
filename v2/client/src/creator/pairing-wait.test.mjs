@@ -33,6 +33,11 @@ async function directory() {
       if (req.url === '/v1/pair/request') { state.requests.push(JSON.parse(body)); return res.end(JSON.stringify({ code: `BCDF-GHJ${state.requests.length}`, link: `/pair?code=${state.requests.length}`, interval: 1 })); }
       if (req.url === '/v1/pair/poll') {
         state.polls++;
+        // A grant connected on another device (`state.connected`): the directory approves a new device only when its
+        // request was forced, and then revokes the other's token (directoryd's a4), as W2 does.
+        const forced = state.requests.at(-1)?.force === true;
+        if (state.answer === 'approved' && state.connected && !forced) return res.end(JSON.stringify({ refused: 'soul-connected', device: state.connected }));
+        if (state.answer === 'approved' && state.connected) { state.revoked = state.connected; state.connected = null; }
         const a = state.answer;
         return res.end(JSON.stringify(a === 'pending' ? { pending: 'authorization_pending' } : a === 'approved' ? { token: `${GRANT}.${'cd'.repeat(32)}`, grant: GRANT } : { refused: a }));
       }
@@ -89,6 +94,27 @@ test('god start: declined or refused ends with exit 1; no answer within its boun
   const refused = await god(home, 'start');
   assert.deepEqual([refused.status, refused.step, refused.code], [1, 'refused', 'not-the-creator']);
   assert.match(refused.say, /`node eden\.mjs god pair <world> --creator <grant>` asks again/);
+});
+
+test('#5915: a creator grant held on another device: refused naming --force; god pair --force takes it over', async () => {
+  const d = await directory(), home = join(root, 'force', '.souls');
+  d.state.connected = 'studio laptop';
+  d.state.answer = 'approved';
+  assert.equal((await god(home, 'pair', d.url, '--creator', GRANT)).status, 0);
+  assert.equal(d.state.requests[0].force, false, 'not forced unless asked');
+  const refused = await god(home, 'start', '--within', '30');
+  assert.deepEqual([refused.status, refused.code, refused.device], [1, 'soul-connected', 'studio laptop'], JSON.stringify(refused));
+  assert.match(refused.fix, /--force/);
+  assert.equal(d.state.revoked, undefined, 'the other device keeps it');
+  // --force (before or after the creator) asks afresh with force, kept in pairing.json, and god start resumes it.
+  const asked = await god(home, 'pair', d.url, '--force', '--creator', GRANT);
+  assert.deepEqual([asked.status, asked.code], [0, 'BCDF-GHJ2'], JSON.stringify(asked));
+  assert.equal(d.state.requests[1].force, true);
+  assert.equal(JSON.parse(readFileSync(join(home, 'pairing.json'), 'utf8')).force, true);
+  const started = await god(home, 'start', '--within', '30');
+  assert.deepEqual([started.status, started.step], [0, 'approved'], JSON.stringify(started));
+  assert.equal(d.state.revoked, 'studio laptop', 'the other device\'s token is revoked');
+  assert.match(readFileSync(join(home, 'credentials.json'), 'utf8'), /"c_/);
 });
 
 test('with no request and no creator, a verb or god start is refused pairing-none, saying to pair first', async () => {

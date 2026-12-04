@@ -126,6 +126,38 @@ test('listen --follow prints each owner message as it arrives, once, and takes n
   assert.deepEqual(once.stdout.trim().split('\n').map((l) => JSON.parse(l).id), [open.id, ...ids], 'listen alone prints what is open and returns');
 });
 
+test('#5921: stream replays what is open, prints each new message live, holds presence while it runs, and ends on stream stop', async () => {
+  const open = await mailbox('put', { soul: GRANT, text: 'stream: already waiting' });
+  await waitFor(async () => (await ask({ op: 'pending', list: true })).open?.some((m) => m.id === open.id));
+  const p = spawn(process.execPath, [CLI, 'stream'], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  procs.push(p);
+  const lines = [];
+  let buf = '';
+  p.stdout.on('data', (d) => { buf += d; const k = buf.lastIndexOf('\n'); if (k >= 0) { lines.push(...buf.slice(0, k).split('\n').map((l) => JSON.parse(l))); buf = buf.slice(k + 1); } });
+  await waitFor(() => lines.some((l) => l.id === open.id));
+  const first = lines.find((l) => l.id === open.id);
+  assert.deepEqual([first.v, first.kind, first.soul, first.replay, first.text], [1, 'mail', SOUL, true, 'stream: already waiting'], JSON.stringify(first));
+  const t0 = Date.now(), live = (await mailbox('put', { soul: GRANT, text: 'stream: walk' })).id;
+  await waitFor(() => lines.some((l) => l.id === live));
+  assert.ok(Date.now() - t0 < 5000, `printed within seconds of arriving: ${Date.now() - t0} ms`);
+  const got = lines.find((l) => l.id === live);
+  assert.deepEqual([got.replay, typeof got.n, typeof got.clientNowUtc], [undefined, 'number', 'string'], JSON.stringify(got));
+  const s = await ask({ op: 'status' });
+  assert.deepEqual([s.listener.streams, s.listener.presence], [1, 'held'], JSON.stringify(s.listener));
+  // The owner says stop: the stream ends at once, its presence goes, and it is not started again until they ask.
+  const stopped = souls('stream', 'stop');
+  assert.deepEqual([stopped.ok, stopped.stopped, stopped.answer], [true, 1, 'no'], JSON.stringify(stopped));
+  await waitFor(() => p.exitCode !== null);
+  assert.deepEqual([p.exitCode, lines.at(-1).kind], [0, 'stopped']);
+  await waitFor(async () => (await ask({ op: 'status' })).listener.presence === 'none');
+  assert.equal(souls('stream').code, 'listening-off');
+  assert.equal(souls('listening', 'yes').answer, 'yes');
+  // --next: what is open, then it exits.
+  const next = spawnSync(process.execPath, [CLI, 'stream', '--next', '--no-hold'], { cwd: dir, env, encoding: 'utf8', timeout: 20_000 });
+  assert.equal(next.status, 0, next.stderr);
+  assert.ok(next.stdout.trim().split('\n').map((l) => JSON.parse(l)).some((l) => l.id === open.id && l.replay), next.stdout);
+});
+
 test('listen --follow keeps going across a daemon restart and misses nothing', async () => {
   const printed = [];
   let t = 0;
@@ -137,9 +169,18 @@ test('listen --follow keeps going across a daemon restart and misses nothing', a
   ];
   const asked = [];
   await listen(async (r) => { asked.push(r.since); if (++t > answers.length) throw Object.assign(new Error('done'), { code: 'end' }); return answers[t - 1]; },
-    (v) => { if (v.code === 'end') throw v; printed.push(v.id); }, { follow: true, pause: async () => { if (t > answers.length) throw new Error('end'); } }).catch(() => {});
-  assert.deepEqual(printed, ['m1', 'm2', 'm3']);
+    (v) => { if (v.code === 'end') throw v; printed.push(v.kind === 'error' ? `error:${v.code}` : v.id); }, { follow: true, pause: async () => { if (t > answers.length) throw new Error('end'); } }).catch(() => {});
+  // #5921: the failure is a line, once, not a silent retry.
+  assert.deepEqual(printed, ['m1', 'error:daemon-unreachable', 'm2', 'm3']);
   assert.deepEqual(asked.slice(0, 4), [undefined, 4, undefined, 2], 'after a failure, from the open messages again');
+});
+
+test('#5921: listen --follow says each failure once per code, and a fatal one ends it', async () => {
+  const printed = [], answers = [{ ok: false, code: 'daemon-not-answering' }, { ok: false, code: 'daemon-not-answering' }, { ok: false, code: 'token-refused' }];
+  let t = 0;
+  await listen(async () => answers[t++] ?? { ok: false, code: 'never' }, (v) => printed.push(v), { follow: true, pause: async () => {} });
+  assert.deepEqual(printed.map((v) => [v.kind, v.code, v.fatal]), [['error', 'daemon-not-answering', false], ['error', 'token-refused', true]]);
+  assert.equal(t, 3, 'it ended at the fatal one');
 });
 
 /** A `listen --follow` started now: its JSON lines as they come, and a stop. */

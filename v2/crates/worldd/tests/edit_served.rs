@@ -6537,6 +6537,33 @@ fn a_frame_is_raised_into_its_bays_upright_slot_and_held_from_outside_the_bay() 
     // The holders walk round beside its ends: each 0.35 m beyond its end, in its plane.
     at_stances(&w, crew, frame, "upright_a's holders");
     hands_on_the_end_held_from(&w, crew, frame);
+    // #5803: seating is checked off the clock while bystanders keep publishing Motion. Its checked effects
+    // must enter the canonical journal at commit time, without rewriting the historical Motion samples.
+    let parts = logged(&w);
+    let effects: Vec<_> = parts.iter().flat_map(|p| &p.effects).collect();
+    let history: Vec<_> = effects
+        .iter()
+        .map(|e| (e.envelope.sequence, e.envelope.at))
+        .collect();
+    assert!(
+        history.windows(2).all(|p| p[0].0 < p[1].0),
+        "canonical sequence order: {history:?}"
+    );
+    let earlier_samples = effects
+        .iter()
+        .filter_map(|e| match &e.body {
+            Body::Changes(cs) => Some((e, cs)),
+            _ => None,
+        })
+        .flat_map(|(e, cs)| cs.iter().map(move |c| (e, c)))
+        .filter(|(e, c)| matches!(&c.change, Change::Motion(h) if h.at < e.envelope.at))
+        .count();
+    assert!(earlier_samples > 0, "historical Motion sample times remain");
+    let reversal = history.windows(2).find(|p| p[0].1 > p[1].1);
+    assert!(
+        reversal.is_none(),
+        "delayed seating must not reverse canonical effect time: {reversal:?}"
+    );
 }
 
 /// FOR-FABLE 15 (#5067, `edit.body-stale`): a raise into a slot is never turned back by another body's change. Crew A

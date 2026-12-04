@@ -655,6 +655,104 @@ fn c33_a_standing_slot_binds_to_the_hand_off_and_a_seat_stays_refused() {
     assert_eq!(ended(&end), Some("done"));
 }
 
+/// #5873: a form that walks to the standing slot it hands the actor into and then only makes moves where the body
+/// stands (and pauses) binds the hand-off right after that walk: the body takes its place, then makes the moves there.
+/// The effect's instant is the hand-off's contact, so a leave during the moves keeps it. A walk only, a move at a point,
+/// or a walk to another point keeps the hand-off after the form's own steps, its instant as before.
+#[test]
+fn a_form_that_moves_at_its_own_standing_place_takes_it_first() {
+    let entry = parse(
+        r#"{"format":"souls-entry/1","kind":"t:x",
+        "points":{"by_a":{"role":"stand","at_mm":[0,0,900]},"by_b":{"role":"stand","at_mm":[900,0,900]},
+                  "knob":{"role":"grip","at_mm":[0,900,0]}},
+        "slots":{"a":{"admits":"body","most":1,"at_mm":[0,0,900],"stand":"by_a"},
+                 "b":{"admits":"body","most":1,"at_mm":[900,0,900],"stand":"by_b"}},
+        "forms":{
+          "turn":{"takes":{"spot":{"type":"slot"}},
+                  "steps":[{"step":"walk_to","point":{"arg":"spot"}},{"step":"move","move":"hop","for_s":5},
+                           {"step":"wait","us":100000},{"step":"move","move":"clap"}],
+                  "effects":[{"change":"reparent","what":"actor","into":{"arg":"spot"}}]},
+          "walk_in":{"takes":{"spot":{"type":"slot"}},"steps":[{"step":"walk_to","point":{"arg":"spot"}}],
+                     "effects":[{"change":"reparent","what":"actor","into":{"arg":"spot"}}]},
+          "knob_in":{"takes":{"spot":{"type":"slot"}},
+                     "steps":[{"step":"walk_to","point":{"arg":"spot"}},{"step":"move","move":"press","at":"knob"}],
+                     "effects":[{"change":"reparent","what":"actor","into":{"arg":"spot"}}]},
+          "elsewhere":{"steps":[{"step":"walk_to","point":"by_b"},{"step":"move","move":"hop"}],
+                       "effects":[{"change":"reparent","what":"actor","into":"a"}]}}}"#,
+    )
+    .expect("JSON");
+    let a = BTreeMap::from([("spot".to_owned(), 1u64)]);
+    let bind_a =
+        |form| skills::form_runner::bind_in(&entry, form, &BTreeMap::new(), &a).expect("binds");
+    let stand = Step::Sit {
+        slot: 1,
+        lie: false,
+        stand: true,
+        on: None,
+    };
+    let kinds = |steps: &[Step]| -> Vec<&'static str> {
+        steps
+            .iter()
+            .map(|s| match s {
+                Step::Rise => "rise",
+                Step::WalkTo { .. } => "walk",
+                Step::Sit { stand: true, .. } => "stand",
+                Step::Move { at: None, .. } => "move",
+                Step::Move { .. } => "move-at",
+                Step::Wait(_) => "wait",
+                _ => "other",
+            })
+            .collect()
+    };
+    let turn = bind_a("turn");
+    assert_eq!(
+        kinds(&turn),
+        ["rise", "walk", "stand", "move", "wait", "move"]
+    );
+    assert_eq!(turn[2], stand);
+    // as before: the hand-off after the form's own steps
+    assert_eq!(kinds(&bind_a("walk_in")), ["rise", "walk", "stand"]);
+    assert_eq!(
+        kinds(&bind_a("knob_in")),
+        ["rise", "walk", "move-at", "stand"]
+    );
+    assert_eq!(
+        kinds(&bind(&entry, "elsewhere").expect("binds")),
+        ["rise", "walk", "move", "stand"]
+    );
+
+    // The run: the hand-off's contact is the effect's instant, before the moves; a leave mid-move keeps it.
+    let done = || Woke::Moved(Name::new("done").unwrap());
+    let mut h = Fake::default();
+    let mut r = Runner::new(turn[2..].to_vec(), node(), Limits::default());
+    assert!(matches!(
+        r.wake(&mut h, Woke::Start),
+        Next::Sit {
+            slot: 1,
+            stand: true,
+            ..
+        }
+    ));
+    r.wake(&mut h, Woke::Contact);
+    assert!(r.take_effect(), "the instant is the hand-off's contact");
+    assert!(matches!(
+        r.wake(&mut h, done()),
+        Next::Move { at: None, .. }
+    ));
+    r.wake(&mut h, Woke::Contact);
+    assert!(!r.take_effect(), "once only");
+    r.wake(&mut h, Woke::Leave);
+    let end = r.wake(&mut h, done());
+    assert_eq!(ended(&end), Some("left"));
+    assert!(!r.take_effect());
+    // A move at a point keeps its own contact as the instant (as before): the hand-off after it is the last step.
+    let knob = bind_a("knob_in");
+    let mut r = Runner::new(knob[2..].to_vec(), node(), Limits::default());
+    assert!(matches!(r.wake(&mut h, Woke::Start), Next::Move { .. }));
+    r.wake(&mut h, Woke::Contact);
+    assert!(!r.take_effect(), "not at the move");
+}
+
 /// C34 (#3599): a move at a point right after a walk to an area first walks, within that area, to the point (the
 /// planner stops within the move's reach), as today's game approaches the hand's point before it acts: a greenhouse's
 /// `open_vent` from across the room or outside reaches its vent pole. A move after a walk to a point is bound as before.

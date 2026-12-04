@@ -289,7 +289,14 @@ within it behind or beside the seat's place is in the way too. No timeout is add
   (`seated` in `content/moves`: a stretch, a slump) by a body in a slot leaves the legs to the slot: it neither claims
   nor blocks them, so the seat's hold never refuses it `resource-held` (#4143). A body the slot holds standing
   (handed in on its feet, `Stance::Stand`, once it is in the slot) makes any move so (a move changes no place and no support): its legs stay the slot's, so it
-  stays on its point and standing (#5430: a speaker at a lectern gestures, a Soul on a floor's place dances). This is
+  stays on its point and standing (#5430: a speaker at a lectern gestures, a Soul on a floor's place dances). A form
+  whose last walk is to the standing slot it hands the actor into, followed only by moves with no point and pauses,
+  is handed in right after that walk, before its moves; its effect lands at that hand-off, and its run holds only that
+  slot, not the whole thing (#5873: each dancer's turn holds its own spot, so several dance at once). A standing slot
+  of several places (E16, its `most` above one, its places a grid `apart_mm` apart: a dance floor's one slot of 120)
+  is taken where the body walked to: a form's walk to it aims at the walker's own place (the slot's free places, lowest
+  first, to its walkers by body id, `worldd` `Acts::with`), and the hand-off takes the free place nearest the body
+  (`sim::slots` `take`, #5883); a seat or bed of several places keeps the lowest free one. This is
   wider on purpose: a ground move (push-ups, yoga) is made there too, and the page drawing it lying down at the slot's
   point is a known stand-in until moves say in their data which ones lie on the ground. Every
   other move that claims the legs (a jump, a bow) by a body held sitting or lying is still refused `resource-held`
