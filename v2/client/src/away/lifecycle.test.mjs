@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { once } from 'node:events';
 import { dispatch, setMode, awayStatus } from './dispatcher.mjs';
-import { awayCommand } from './away.mjs';
+import { awayCommand, awayServesOthers } from './away.mjs';
 import { runAgent, taggedRequest } from './runner.mjs';
 import { holdPresence } from './presence.mjs';
 import { logWake, readLog, droppedLogRows } from './log.mjs';
@@ -112,6 +112,37 @@ test('off kills a launched stand-in and waits for dispatcher ownership to end', 
   assert.equal(readState(f.home).failedStarts, 0);
   assert.equal(readState(f.home).restingReason, null);
   assert.equal(readLog(f.home).at(-1).event, 'cancelled');
+});
+test('#5923: away status shows the job and its file, last and next turn, budget left, presence and bell; off says what it removed; others served are named', async (t) => {
+  const f = fixture(t); let time = 10_000_000;
+  const ask = async (_, req) => req.do === 'snapshot' ? { ok: true, ownerPresent: true, pending: [], bell: { url: 'https://agent.example/bell', state: 'registered', say: 'Registered. It rings https://agent.example/bell when a word is kept while this computer is away.' } } : { ok: true };
+  const o = { ...f, ask, now: () => time, jobLoaded: async () => true };
+  const off = await awayStatus(o);
+  assert.deepEqual(off.job, { installed: false, platform: null, loaded: false });
+  assert.equal(off.runs.say, 'none: away is off.');
+  assert.equal(off.summary[0], 'Installed: nothing. away on installs one job.');
+  await setMode(o, true);
+  writeState(f.home, { ...readState(f.home), job: { id: 'game.soul.away.x', platform: 'darwin', file: join(f.home, 'LaunchAgents', 'game.soul.away.x.plist') }, delivered: [time - 1000] });
+  logWake(f.home, { wakeId: 'w_1', reason: 'appointment', happenedAt: 0 }, 'started', { soul: 's_a', turnId: 't1', now: time - 1000 });
+  logWake(f.home, { wakeId: 'w_1', reason: 'appointment', happenedAt: 0 }, 'completed', { soul: 's_a', turnId: 't1', outcome: 'checked the stall', now: time - 500 });
+  const on = await awayStatus(o);
+  assert.deepEqual(on.job, { installed: true, id: 'game.soul.away.x', platform: 'darwin', scheduler: 'launchd', file: join(f.home, 'LaunchAgents', 'game.soul.away.x.plist'), loaded: true });
+  assert.deepEqual({ hourLeft: on.budget.hourLeft, dayLeft: on.budget.dayLeft }, { hourLeft: 3, dayLeft: 23 });
+  assert.deepEqual(on.runs, { last: new Date(time - 1000).toISOString(), lastOutcome: 'completed: checked the stall', next: null, say: 'the job checks each minute and starts a turn only when work waits.' });
+  assert.match(on.summary[0], /^Installed: the launchd job game\.soul\.away\.x at .*game\.soul\.away\.x\.plist, loaded\.$/);
+  assert.equal(on.summary[3], 'Budget left: 3 of 4 wake turns this hour, 23 of 24 today; owner messages are outside it.');
+  assert.equal(on.summary[4], 's_a: owner present, so no away turn starts; bell on: Registered. It rings https://agent.example/bell when a word is kept while this computer is away.');
+  // The hour's budget spent: the next wake turn waits until the oldest of the hour's four is an hour old.
+  writeState(f.home, { ...readState(f.home), delivered: [4, 3, 2, 1].map((k) => time - k * 1000) });
+  assert.equal((await awayStatus(o)).runs.next, new Date(time - 4000 + 3_600_000).toISOString());
+  // Retire and quit name the other Souls the job still serves; none, or away off, says nothing.
+  assert.deepEqual(awayServesOthers(f.home, 's_a', ['s_a', 's_b']).servesOthers, ['s_b']);
+  assert.equal(awayServesOthers(f.home, 's_a', ['s_a']), null);
+  const result = await awayCommand(['off'], { ...o, remove: async () => ({ ok: true, removed: true, id: 'game.soul.away.x', platform: 'darwin', files: ['/example/game.soul.away.x.plist', '/example/launch.sh'] }) });
+  assert.deepEqual(result.removedJob, { id: 'game.soul.away.x', platform: 'darwin' });
+  assert.deepEqual(result.removedFiles, ['/example/game.soul.away.x.plist', '/example/launch.sh']);
+  assert.match(result.say, /Removed: the job game\.soul\.away\.x from this computer's scheduler, and \/example\/game\.soul\.away\.x\.plist, \/example\/launch\.sh\.$/);
+  assert.equal(awayServesOthers(f.home, 's_a', ['s_a', 's_b']), null, 'away off: nothing to say');
 });
 test('independent dispatcher processes share an atomic owner lock', async (t) => {
   const h = home(t); await setMode({ home: h, souls: [], ask: async () => ({ ok: true }) }, true);

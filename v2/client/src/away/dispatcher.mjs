@@ -63,18 +63,49 @@ export async function awayStatus(options) {
         ...(failed ? { restartFailed: failed } : {}) });
     }
   }
-  const recent = readLog(o.home).slice(-20);
+  const log = readLog(o.home), recent = log.slice(-20);
   // `enabled` is the saved switch; `job.loaded` is what the OS scheduler holds now (null: it could not say).
   const loaded = state.job ? await (o.jobLoaded ?? jobLoaded)({ ...o, job: state.job }) : false;
-  const job = { platform: state.job?.platform ?? null, loaded };
   const missing = state.enabled && loaded === false, launch = state.enabled ? launchError(o.home) : null;
-  return { ok: true, enabled: state.enabled, running: state.enabled && loaded === true && !launch, job,
+  const running = state.enabled && loaded === true && !launch, b = ownerBudget(state, o.now());
+  const budget = { ...b, hourLeft: Math.max(0, b.hour - b.deliveredLastHour), dayLeft: Math.max(0, b.day - b.deliveredLast24h) };
+  const restingReason = launch?.reason ?? state.restingReason ?? b.restingReason;
+  const view = awayView(state, { log, budget, souls, loaded, running, restingReason });
+  return { ok: true, enabled: state.enabled, running, job: view.job,
     ...(missing ? { code: 'away-job-not-loaded', say: 'Away is switched on, but its background job is not loaded, so no away turn can start. Run away on again.' }
       : launch ? { code: launch.reason, say: 'Away is switched on, but its job could not find node or the Souls client (moved or upgraded), so no away turn can start. Run away on again.' } : {}),
-    restingReason: launch?.reason ?? state.restingReason ?? ownerBudget(state, o.now()).restingReason, failedStarts: state.failedStarts ?? 0,
-    budget: ownerBudget(state, o.now()), tokens: tokenSummary(readLog(o.home), { now: o.now(), enabledAt: state.enabled ? state.enabledAt ?? null : null }),
-    souls, recent, lines: recent.map(plainRow), discardedLogRows: droppedLogRows(o.home),
+    restingReason, failedStarts: state.failedStarts ?? 0,
+    budget, runs: view.runs, tokens: tokenSummary(log, { now: o.now(), enabledAt: state.enabled ? state.enabledAt ?? null : null }),
+    souls, summary: view.summary, recent, lines: recent.map(plainRow), discardedLogRows: droppedLogRows(o.home),
     note: 'This computer must stay awake. A closed or sleeping computer cannot run its Souls. The local log keeps the newest 1000 rows.' };
+}
+const SCHEDULER = { darwin: 'launchd', linux: 'systemd user timer', win32: 'Task Scheduler' };
+/**
+ * #5923: what away installed and where, its last turn and when the next can start, the budget left, and each Soul's
+ * presence and bell, as fields and as plain lines for the owner.
+ */
+export function awayView(state, { log = [], budget, souls = [], loaded = false, running = false, restingReason = null }) {
+  const j = state.job;
+  const job = j ? { installed: true, id: j.id ?? null, platform: j.platform ?? null, scheduler: SCHEDULER[j.platform] ?? null, file: j.file ?? null, ...(j.service ? { service: j.service } : {}), loaded }
+    : { installed: false, platform: null, loaded: false };
+  const started = log.findLast((r) => r.event === 'started');
+  const ended = started && log.findLast((r) => r.turnId === started.turnId && ['completed', 'failed', 'cancelled'].includes(r.event));
+  const next = state.enabled && running && budget.nextAt ? new Date(budget.nextAt).toISOString() : null;
+  const nextSay = !state.enabled ? 'none: away is off.'
+    : !running ? `none: ${restingReason ?? (loaded === null ? 'the scheduler could not say whether the job is loaded' : 'the job is not loaded')}; run away on again.`
+      : restingReason && restingReason !== 'wake-budget-exhausted' ? `none: resting (${restingReason}); run away on to retry.`
+        : next ? `wake turns wait until ${next}; owner messages are served at the next check.`
+          : 'the job checks each minute and starts a turn only when work waits.';
+  const runs = { last: started?.at ?? null, lastOutcome: ended ? `${ended.event}: ${ended.outcome ?? 'no outcome'}` : started ? 'still running or unknown' : null, next, say: nextSay };
+  const where = j?.file ? ` at ${j.file}${j.service ? ` and ${j.service}` : ''}` : '';
+  const summary = [
+    job.installed ? `Installed: the ${job.scheduler ?? job.platform} job ${job.id}${where}, ${loaded === true ? 'loaded' : loaded === false ? 'not loaded' : 'load state unknown'}.` : 'Installed: nothing. away on installs one job.',
+    `Last turn: ${runs.last ?? 'none yet'}${runs.lastOutcome ? ` (${runs.lastOutcome})` : ''}.`,
+    `Next turn: ${nextSay}`,
+    `Budget left: ${budget.hourLeft} of ${budget.hour} wake turns this hour, ${budget.dayLeft} of ${budget.day} today; owner messages are outside it.`,
+    ...souls.map((s) => `${s.soul}: ${s.code ? `client not answering (${s.code})` : `${s.connected === false ? 'not connected to its world, ' : ''}${s.ownerPresent ? 'owner present, so no away turn starts' : 'owner away'}`}; bell ${s.bell ? `on: ${String(s.bell.say).replace(/\.$/, '')}` : 'off'}.`),
+  ];
+  return { job, runs, summary };
 }
 export async function dispatch(options) {
   const o = defaults(options), state = readState(o.home);

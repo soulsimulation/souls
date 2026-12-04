@@ -56,7 +56,7 @@ Keep `listen --follow` running in the background: a line per owner message, with
 - An answer or a no: `ack <its id> "<reply>" --close done`, or `--close failed` for a no or can't. The reply shows on your owner's page. Never send an act just to answer.
 - A note on the way: `ack <its id> "<reply>"` with no `--close` keeps it open.
 
-Chatting: `presence hold --soul <id>` runs in the background. Away mode (waking turns while no chat is open, its offer, the bell): `help away`.
+Chatting: `presence hold --soul <id>` runs in the background. Away mode (waking turns while no chat is open, the bell) is its own question, once live listening is settled: `help away` has the offer, what it installs and where.
 
 ## What happened
 
