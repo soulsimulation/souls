@@ -315,16 +315,21 @@ fn pending_landing_kill_reopens_the_actual_durable_world() {
 
 #[test]
 fn pending_landing_exact_request_is_not_readmitted_after_restart() {
-    let (c, requested, exact_request) = interrupted_pending_landing();
+    let (mut c, requested, exact_request) = interrupted_pending_landing();
     let mut retry = connect_socket(&c.socket);
     retry
         .set_read_timeout(Some(Duration::from_secs(20)))
         .unwrap();
     send_exact(&mut retry, &exact_request);
-    let got = socket_end(&mut retry);
+    let saved = terminal_bytes(&mut retry);
+    let got = read_answer(&decode(&saved).unwrap().value);
     assert_eq!(
-        got.kind, 1,
-        "exact retry must recover the interrupted successful operation's receipt, not accept a new failing command: {got:?}"
+        got.kind, 2,
+        "the accepted command was interrupted, not rolled back or completed: {got:?}"
+    );
+    assert!(
+        got.why.starts_with("act.interrupted "),
+        "named truthful interruption: {got:?}"
     );
     let Value::Map(request) = decode(&exact_request).unwrap().value else {
         panic!("the original request");
@@ -346,6 +351,10 @@ fn pending_landing_exact_request_is_not_readmitted_after_restart() {
         1,
         "the original actor, user sequence and internal intent need one stored terminal answer together; exact retry returned {got:?}"
     );
+    assert_eq!(
+        continued[0], saved,
+        "the delivered terminal is the exact saved durable answer"
+    );
     let accepted = records(&c.w)
         .into_iter()
         .filter_map(|r| sim::recorder::read(&r).ok())
@@ -358,6 +367,40 @@ fn pending_landing_exact_request_is_not_readmitted_after_restart() {
         accepted, 1,
         "no post-restart command may reuse the interrupted intent id"
     );
+    send_exact(&mut retry, &exact_request);
+    assert_eq!(
+        terminal_bytes(&mut retry),
+        saved,
+        "same terminal bytes on an exact retry"
+    );
+    let cut = records(&c.w).len();
+    drop(retry);
+    c.hands.clear();
+    c.process.take();
+    let process = serve_with(&c.w, &c.socket, None);
+    process.line("listening ", 120);
+    c.process = Some(process);
+    let mut retry = connect_socket(&c.socket);
+    send_exact(&mut retry, &exact_request);
+    assert_eq!(
+        terminal_bytes(&mut retry),
+        saved,
+        "same terminal after another ordinary restart"
+    );
+    assert!(
+        records(&c.w)
+            .into_iter()
+            .skip(cut)
+            .filter_map(|r| sim::recorder::read(&r).ok())
+            .flat_map(|(_, inputs)| inputs)
+            .all(|i| !matches!(i, sim::recorder::Input::Intent { id, .. } if id==requested)),
+        "no readmission across another restart"
+    );
+    assert_eq!(
+        final_answers(&c.w, requested).len(),
+        1,
+        "one durable terminal outcome"
+    );
 }
 
 fn send_exact(socket: &mut UnixStream, bytes: &[u8]) {
@@ -365,4 +408,22 @@ fn send_exact(socket: &mut UnixStream, bytes: &[u8]) {
         .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
         .unwrap();
     socket.write_all(bytes).unwrap();
+}
+
+fn terminal_bytes(socket: &mut UnixStream) -> Vec<u8> {
+    loop {
+        let mut len = [0; 4];
+        socket.read_exact(&mut len).unwrap();
+        let mut frame = vec![0; u32::from_be_bytes(len) as usize];
+        socket.read_exact(&mut frame).unwrap();
+        if !answers::is_progress(&frame) {
+            // O4 adds per-delivery timing at key 3 after sync (measures::with_block).
+            // Compare the exact durable answer, including its original version and identity.
+            let Value::Map(mut durable) = decode(&frame).unwrap().value else {
+                panic!("answer frame")
+            };
+            durable.remove(&3);
+            return encode(&Value::Map(durable)).unwrap();
+        }
+    }
 }
