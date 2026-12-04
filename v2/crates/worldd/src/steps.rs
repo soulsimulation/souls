@@ -2605,6 +2605,11 @@ mod leave_tests {
     }
 
     #[test]
+    fn seated_holder_leave_cancels_its_stance_after_same_controller_restore() {
+        leave_child(LeaveCase::Stance(StanceTrack::Restored));
+    }
+
+    #[test]
     fn seated_holder_leave_preserves_an_unregistered_track() {
         leave_child(LeaveCase::Stance(StanceTrack::Unregistered));
     }
@@ -2619,9 +2624,22 @@ mod leave_tests {
         leave_child(LeaveCase::Stance(StanceTrack::NewerIdentical));
     }
 
+    #[test]
+    fn seated_holder_stance_survives_deferred_leave() {
+        leave_child(LeaveCase::Stance(StanceTrack::Deferred));
+    }
+
+    #[test]
+    fn seated_holder_cancel_refusal_preserves_membership_and_holds() {
+        leave_child(LeaveCase::Stance(StanceTrack::InvalidGround));
+    }
+
     #[derive(Clone, Copy)]
     enum StanceTrack {
         Owned,
+        Restored,
+        Deferred,
+        InvalidGround,
         Unregistered,
         NewerDifferent,
         NewerIdentical,
@@ -3969,7 +3987,7 @@ mod leave_tests {
                 !c.carried(body),
                 "no pre-existing body track supplies the positive case"
             );
-            let town = Town::new(
+            let mut town = Town::new(
                 tree.frozen(),
                 ground,
                 Doors::new(header.clone(), e.rules.clone(), tree.next()),
@@ -3999,7 +4017,10 @@ mod leave_tests {
             assert_eq!(c.lands_at(body), Some((ground, destination)));
             let mut now = seated + 2;
             let replacement = match track_case {
-                StanceTrack::Owned => None,
+                StanceTrack::Owned
+                | StanceTrack::Restored
+                | StanceTrack::Deferred
+                | StanceTrack::InvalidGround => None,
                 StanceTrack::Unregistered => {
                     // Let the real route finish normally; its facing record is retired
                     // by the production tick before another caller installs a track.
@@ -4026,6 +4047,15 @@ mod leave_tests {
                 // the former stance bytes must not confer activity ownership.
                 c.carry_on(body, track.clone()).unwrap();
             }
+            if matches!(track_case, StanceTrack::Restored) {
+                for (b, _) in &bodies {
+                    let drivers: Vec<_> = c.claims(*b).unwrap().running().keys().copied().collect();
+                    for driver in drivers {
+                        c.release(*b, driver).unwrap();
+                    }
+                }
+                e.restore(&tree, &mut c, &mut slots).unwrap();
+            }
             let body_before = c.body(body).unwrap().pose;
             let load_before = tree.node(tree.handle(load).unwrap()).unwrap().place();
             let leave = Act {
@@ -4036,6 +4066,34 @@ mod leave_tests {
                 target: Some(child),
                 params: BTreeMap::new(),
             };
+            if matches!(
+                track_case,
+                StanceTrack::Deferred | StanceTrack::InvalidGround
+            ) {
+                if matches!(track_case, StanceTrack::Deferred) {
+                    e.carry_invalid.insert(child);
+                    e.act(&tree, &mut c, &mut slots, &town, &leave, now)
+                        .unwrap();
+                    e.carry_invalid.remove(&child);
+                    flush(&mut e, &mut tree);
+                } else {
+                    let surface = town.surfaces.remove(&ground).unwrap();
+                    assert_eq!(
+                        e.act(&tree, &mut c, &mut slots, &town, &leave, now)
+                            .unwrap_err()
+                            .name,
+                        "no-surface"
+                    );
+                    town.surfaces.insert(ground, surface);
+                }
+                assert!(c.carried(body));
+                assert_eq!(c.body(body).unwrap().pose, body_before);
+                assert_eq!(e.activities.members(child).unwrap().len(), 2);
+                assert_eq!(holds_on(&tree, child).unwrap().holds.len(), 2);
+                if matches!(track_case, StanceTrack::Deferred) {
+                    return;
+                }
+            }
             e.act(&tree, &mut c, &mut slots, &town, &leave, now + 1)
                 .unwrap();
             flush(&mut e, &mut tree);
