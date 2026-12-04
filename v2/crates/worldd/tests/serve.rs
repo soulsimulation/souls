@@ -3816,17 +3816,19 @@ fn i5983_a_carried_load_is_no_top_at_start_or_after_a_checkpoint_restart() {
             .unwrap()
             .try_into()
             .unwrap();
-        let body = Id::new(Scope(scope), 1).unwrap();
+        let soul = Id::new(Scope(scope), 1).unwrap();
         let socket = d.join("s");
-        // Where the Soul stands once its walk onto the load's middle has ended, mm up, from the log's body rows.
+        // Where the Soul stands once its walk onto the load's middle has ended, mm up.
         let onto = |s: &mut UnixStream, sequence: u64| {
-            walk(s, body, root.scope(), ground, sequence, -37, 30);
+            walk(s, soul, root.scope(), ground, sequence, -37, 30);
             let (kind, why) = answer(s);
             assert_eq!(
                 (kind, why.as_str()),
                 (1, ""),
                 "the walk onto the load ends in a receipt"
             );
+            // The sync's records name the Soul's body node, born by its first intent, not the Soul.
+            let body = body_in_log(&dir, soul);
             // Where the running world holds it once it stands still on the load, by a whole sync over its socket.
             let end = Instant::now() + Duration::from_secs(30);
             loop {
@@ -3844,7 +3846,7 @@ fn i5983_a_carried_load_is_no_top_at_start_or_after_a_checkpoint_restart() {
         w.line("worldd: started at tick");
         let mut s = connect(&socket);
         let first = onto(&mut s, 1);
-        walk(&mut s, body, root.scope(), ground, 2, -40, 30);
+        walk(&mut s, soul, root.scope(), ground, 2, -40, 30);
         assert_eq!(answer(&mut s).0, 1, "the walk off it");
         std::thread::sleep(Duration::from_millis(1500));
         w.kill();
@@ -3870,6 +3872,37 @@ fn i5983_a_carried_load_is_no_top_at_start_or_after_a_checkpoint_restart() {
         );
         w.kill();
         let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+/// The body born for `soul`, as `born_body` reads it but from the log's file while the world runs (no writer lock),
+/// within 20 s.
+#[allow(clippy::disallowed_methods)] // a test's wall-clock deadline
+fn body_in_log(dir: &Path, soul: Id) -> Id {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let found = sim::log::recover(&std::fs::read(dir.join("log")).expect("the log"))
+            .expect("recovers")
+            .records
+            .iter()
+            .filter(|r| !sim::recorder::is_input(r))
+            .flat_map(|r| Part::read(r).expect("a part").effects)
+            .filter_map(|e| match e.body {
+                Body::Changes(c) => Some(c),
+                _ => None,
+            })
+            .flatten()
+            .find_map(|c| match c.change {
+                Change::Link {
+                    ty, ends: [b, s], ..
+                } if ty.as_str() == "souls:body-of" && s == soul => Some(b),
+                _ => None,
+            });
+        if let Some(b) = found {
+            return b;
+        }
+        assert!(Instant::now() < end, "no body born for the Soul in the log");
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
