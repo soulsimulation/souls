@@ -17,6 +17,8 @@
 //               first one's id is `{aid}` in a person's commands
 //   beforeLeave (optional, per person) one command it sends after the hold, before anyone leaves (a speaker clearing its
 //               aid); clearedMs: how long the next waits after it (default 4 s)
+//   bystander   (optional, per person) it never joins, and stands at its walk's point throughout; with `hears` (the
+//               words a speaker says): every member's first read at rest names them and a bystander's does not (#5880)
 //
 // To add an activity: its entry, then one case here with the same fields.
 
@@ -202,5 +204,26 @@ export const lectureProjector = lecture('lecture-projector', 'Lecture with a pro
   { entry: 'content/kinds/signage/projector_screen.json', name: 'projector', p: [-3.0, 0, 2.0] }, // its 3.6 m from screen to stand kept clear of the west bench's way in
   ['nyx', 'kweku', 'verdelis'], { eye: [4.5, 3.0, 9.5], at: [-0.8, 1.2, 2.8] });
 
+/** #5880: who hears is the activity, not distance. A speaker at the lectern, a listener on the front bench (3.3 m), one
+ *  on a back bench about 11 m away (the issue's back row at 10 to 12 m, beyond a say's 5 m), and a bystander standing 2 m beside the lectern who never joins. Before
+ *  anyone leaves the speaker says one line: both listeners hear it, the bystander does not. */
+const HEARD = 'Can the back row hear me';
+export const lectureHearing = {
+  ...lecture('lecture-hearing', 'Lecture heard by its members', 'A lectern, a bench near it and one far back.', null, [], null),
+  seats: [
+    { def: 'core/bench@1', name: 'bench-front', p: [0, 0, 5.8], r: facingLecture(0, 5.8) },
+    { def: 'core/bench@1', name: 'bench-back', p: [0, 0, 14.0], r: facingLecture(0, 14.0) },
+  ],
+  people: [
+    { name: 'Speaker', role: 'speaker', away: [5, 0], beforeLeave: ['say', HEARD] },
+    { name: 'Ash', away: [-5, 5], body: 'pip' },
+    { name: 'Bay', away: [5, 15], body: 'kweku' },
+    { name: 'Elm', away: [2, 2.5], body: 'ghost', bystander: true },
+  ],
+  hears: HEARD,
+  camera: { eye: [9.5, 5.5, 17], at: [0, 0.8, 8] },
+};
+
 export const CASES = { meal, party, game, dance, 'dance-leave': danceLeave, 'dance-twelve': danceTwelve, conference,
-  lecture: lectureBare, 'lecture-whiteboard': lectureWhiteboard, 'lecture-tv': lectureTv, 'lecture-projector': lectureProjector };
+  lecture: lectureBare, 'lecture-whiteboard': lectureWhiteboard, 'lecture-tv': lectureTv, 'lecture-projector': lectureProjector,
+  'lecture-hearing': lectureHearing };

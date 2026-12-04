@@ -18,8 +18,10 @@
 //!   when and among whom, never the words); a `describe` sets the body's public name ([`NAME`], parameter 1) and
 //!   one-line description ([`DESCRIPTION`], parameter 2) as references on its node, as a Soul does when it joins.
 //!
-//! Not here: who else hears ordinary talk (the bodies' interest sets, `sim::speech`, need the controller's index, so a
-//! `say` lists no hearers yet), the voice resource, drawing the words (W4), removal (W7).
+//! Not here: who else hears ordinary talk (the view tier works it out, `views::subscription`: a member of an activity
+//! is heard by that activity's members within [`CIRCLE_REACH_MM`] and nobody else, one in none within a say's reach,
+//! #5880; a turn into an activity reaches the members it records within the same reach, while its public record
+//! still names every member), the voice resource, drawing the words (W4), removal (W7).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -50,6 +52,10 @@ pub const SAY_REACH_MM: u64 = (sim::speech::LEAVE / 1_000) as u64;
 pub const WHISPER_REACH_MM: u64 = 1_000;
 /// How far a shout carries, mm: a raised voice's reach (`replica::speech::Radii::loud`), farther than talk's.
 pub const SHOUT_REACH_MM: u64 = 12_000;
+/// How far an activity's members hear each other, mm, measured over the floor (#5880): a lecture's back row sits up
+/// to 12 m from the lectern and a large hall is about 30 m across, so the whole of one room converses; farther than
+/// that, Souls far apart cannot converse at will. Inclusive.
+pub const CIRCLE_REACH_MM: u64 = 30_000;
 
 /// The text store's scope for a world of `lineage`: its own, so a reference is never a world id.
 pub fn scope(lineage: Scope) -> Scope {
