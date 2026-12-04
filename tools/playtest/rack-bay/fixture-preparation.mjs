@@ -3,6 +3,7 @@ import {readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 import {decode, encode} from '../../../apps/web/src/v2-engine/source/profile.ts';
 import {localOutputPath} from './input-path.mjs';
 import {verifyPublicSupport, publicEntryName} from './public-support.mjs';
@@ -30,13 +31,17 @@ export function fixtureCaptureInput({events, boot, facts, entries, catalogue, de
   const header = decode(Buffer.from(events[0].header,'hex'));
   const support = verifyPublicSupport({header,boot,facts,entries,catalogue});
   const {pin,plan} = selection;
-  const selected = [...entries.values()].filter(bytes => JSON.parse(Buffer.from(bytes).toString('utf8')).kind === pin.kind);
-  if (selected.length !== 1 || sha(selected[0]) !== pin.sha256 || JSON.stringify(support.entries[pin.kind]) !== JSON.stringify(plan)
+  const selected = [...entries].filter(([,bytes]) => JSON.parse(Buffer.from(bytes).toString('utf8')).kind === pin.kind);
+  if (sha(selection.bytes) !== pin.sha256 || !isDeepStrictEqual(JSON.parse(Buffer.from(selection.bytes).toString('utf8')),plan)
+      || selected.length !== 1 || !isDeepStrictEqual(support.entries[pin.kind],plan)
       || Object.keys(plan.slots).length !== pin.count)
     throw Error('fixture public plan differs from exact selected revision');
+  // Seeding serializes the entry again. Bind the authored bytes separately from
+  // the exact native bytes already verified against the captured public boot.
+  const planProvenance={authoredSha256:pin.sha256,publishedSha256:sha(selected[0][1]),publishedEntry:selected[0][0]};
   if (typeof descriptors !== 'string' || !descriptors.trim()) throw Error('fixture public descriptors missing');
   return {mode:'fixture',configuration:{op:'configure',...support,catalogueAbsent:catalogue==null,descriptors,entry:{body:id(anchorBody)}},
-    events,ground:id(ground),planId:id(planId),plan,stocks:stocks.map(([place,node])=>({place,id:id(node)}))};
+    events,ground:id(ground),planId:id(planId),plan,planProvenance,stocks:stocks.map(([place,node])=>({place,id:id(node)}))};
 }
 export function fixtureReceipt(result, pin) {
   if (JSON.stringify(result?.geometrySources) !== JSON.stringify(pin.geometrySources)) throw Error('fixture executable geometry source mismatch');
@@ -56,7 +61,7 @@ export function checkPreparedFixture({root,executable,pin,worldDir,output,events
   writeFileSync(localOutputPath(root,join(output,'fixture-input.json')),JSON.stringify(input));
   if (sha(readFileSync(localOutputPath(root,executable))) !== pin.sha256) throw Error('fixture reader changed after startup pin');
   const result=JSON.parse(execFileSync(executable,[],{cwd:root,env,input:JSON.stringify(input),encoding:'utf8',timeout:30_000,maxBuffer:64*1024*1024}));
-  const receipt={...fixtureReceipt(result,pin),planPin:selection.pin,
+  const receipt={...fixtureReceipt(result,pin),planPin:selection.pin,planProvenance:input.planProvenance,
     publicSupport:{boot:sha(read('boot')),facts:sha(read('facts.json')),descriptors:sha(read('world.kinds')),
       entries:Object.fromEntries([...entries].map(([name,bytes])=>[name,sha(bytes)]))}};
   writeFileSync(localOutputPath(root,join(output,'fixture-preparation.json')),JSON.stringify(receipt,null,2));
