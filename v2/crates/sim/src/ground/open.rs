@@ -20,7 +20,7 @@
 //!   changed square lies outside the squares cut so far.
 
 use super::Turn;
-use super::scene::{Doorway, Scene, Terrain, Xz};
+use super::scene::{Doorway, Scene, TREAD_DEPTH, Terrain, Xz};
 use super::{Meet, OpenGround, Piece, SQUARE, prepare};
 use replica::ids::Id;
 use replica::tree::{Handle, Tree};
@@ -82,6 +82,15 @@ pub struct Recut {
 }
 
 impl Index {
+    /// The tops a body walks on ([`Terrain::with_tops`]): every child's ground cover (#5906) and the tops of its low
+    /// boxes wide enough to stand on (#5916, [`crate::ground::scene::box_tops`]).
+    pub fn tops(&self) -> Vec<crate::ground::scene::Surface> {
+        self.parts
+            .values()
+            .flat_map(|p| p.scene.covers.iter().chain(&p.scene.tops).cloned())
+            .collect()
+    }
+
     /// Whether `other` is this very index (the same shared handles), for [`crate::walk::town::Basis::same`].
     pub fn same(&self, other: &Index) -> bool {
         self.ground == other.ground
@@ -348,6 +357,43 @@ impl Index {
             if let Some(p) = new {
                 parts.insert(k, p);
             }
+        }
+        // A floor's treads keep clear of the things about it (#5906, `scene::near_of`): the children near a change,
+        // within two treads' depth, are read again, and cut again with it where they read otherwise (one that holds
+        // water, a place's outline or ground cover and reads otherwise is built whole, as a change to it is).
+        let reach = 2 * TREAD_DEPTH;
+        let near: Vec<Id> = parts
+            .iter()
+            .filter(|(k, p)| {
+                !kids.contains(k)
+                    && p.bb
+                        .is_some_and(|b| changed_bbs.iter().any(|c| meets(&grow(b, reach), c)))
+            })
+            .map(|(k, _)| *k)
+            .collect();
+        for k in near {
+            let h = after.handle(k).ok_or("a child that cannot be read")?;
+            let scene = Scene::of_child(after, gh, h, self.terrain.as_deref())
+                .map_err(|_| "a child that cannot be read")?;
+            let old = &parts[&k];
+            if format!("{scene:?}") == format!("{:?}", old.scene) {
+                continue;
+            }
+            for x in [&scene, &*old.scene] {
+                if !x.waters.is_empty() || !x.areas.is_empty() || !x.covers.is_empty() {
+                    return Err("a water, a place's outline or ground cover");
+                }
+            }
+            let bb = bounds(&scene);
+            changed_bbs.extend(old.bb);
+            changed_bbs.extend(bb);
+            parts.insert(
+                k,
+                Part {
+                    scene: Arc::new(scene),
+                    bb,
+                },
+            );
         }
         // The ground's doorways are placed by the buildings they lead into (`Scene::ground_doorways`): read again, and
         // where one changed, the squares about it before and after are cut again with the change (S13).

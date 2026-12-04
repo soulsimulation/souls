@@ -31,7 +31,7 @@
 // The site's own pages (/changelog, /changelog.md, /v1/feed, /ops; O23, #3324) are answered first, by site.mjs, from
 // the page's files and the release's news (SOULS_WEB, SOULS_DATA); every other path is a stream file as above.
 // Usage: node origin.mjs <dir> [port] [host]. Prints `origin <port>`; on SIGTERM or SIGINT prints `stats {json}`
-// (requests by kind, requests per part path, processor seconds) and exits.
+// (requests by kind, requests per part path for the newest of them, processor seconds) and exits.
 //
 // Several processes serve one port (`processCount`, ORIGIN_PROCESSES; #4018: one thread saturated near 1,000 viewers):
 // this one then only starts them, starts again any that ends, and sums their figures (`supervise`).
@@ -42,9 +42,9 @@ import { createServer } from 'node:http';
 import { availableParallelism } from 'node:os';
 import { promisify } from 'node:util';
 import { brotliCompress, constants as zlib, gzip } from 'node:zlib';
-import { basename, join, normalize, resolve, sep } from 'node:path';
+import { basename, dirname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { realpathSync } from 'node:fs';
+import { close as closeFile, fstat, open as openFile, read as readFrom, realpathSync } from 'node:fs';
 import { noPage, siteRoutes, wantsPage } from './site.mjs';
 import { upgradeRefusal } from './upgrade-refusal.mjs';
 import { worldRoutes } from './world-routes.mjs';
@@ -130,29 +130,65 @@ export function kindOf(path) {
   return 'immutable';
 }
 
+/** The most paths of numbered files (parts) a process keeps its requests for: 34 minutes of one busy world's parts. */
+const PATHS_MOST = 4096;
+const NUMBERED = /(?:^|\/)\d+$/;
+
+/**
+ * Counts by key for the newest `most` keys at most (#5667): the newest half, and the half before it, which goes all at
+ * once when the newest is full. A key used again moves to the newest with its count. `dropped` counts those let go; one
+ * of them that comes back starts again from 1, and can be let go again.
+ */
+export function recentCounts(most) {
+  let newest = new Map(), before = new Map(), dropped = 0;
+  return {
+    add(key) {
+      let n = newest.get(key);
+      if (n === undefined) {
+        n = before.get(key) ?? 0;
+        before.delete(key);
+        if (newest.size >= most / 2) {
+          dropped += before.size;
+          before = newest;
+          newest = new Map();
+        }
+      }
+      newest.set(key, n + 1);
+    },
+    entries: () => [...before, ...newest],
+    get size() { return before.size + newest.size; },
+    get dropped() { return dropped; },
+  };
+}
+
+/** What keeping one file costs beside its bytes: its path, version, ETag and entries (about 1 KB, measured on #5667). */
+const HELD_EACH = 1024;
+
 /**
  * Immutable files shared by path: `get(file)` gives `{ body, etag }` for the file as it is on disk now, reading it
  * only when no request in flight, no held buffer and no buffer a response still holds has that version (inode,
- * size, modification time). `held` is the newest buffers up to `cacheBytes`; `live` finds any other still in use.
+ * size, modification time). `held` is the newest buffers up to `cacheBytes`, each counted as its bytes and HELD_EACH, so
+ * small and empty files have a limit too; `live` finds any other still in use.
  * `stats.reads` counts reads from disk.
  */
 export function sharedFiles(cacheBytes, stats = {}) {
   const held = new Map(); // file -> entry, oldest first
   const live = new Map(); // file -> { version, etag, ref: WeakRef(body) }
   const reading = new Map(); // file -> { version, promise }
+  const cost = (e) => e.body.length + HELD_EACH;
   const gone = new FinalizationRegistry(({ file, ref }) => { if (live.get(file)?.ref === ref) live.delete(file); });
   let heldBytes = 0;
   stats.reads = 0;
   const hold = (file, e) => {
     const old = held.get(file);
-    if (old) { held.delete(file); heldBytes -= old.body.length; }
-    if (e.body.length > cacheBytes) return;
+    if (old) { held.delete(file); heldBytes -= cost(old); }
+    if (cost(e) > cacheBytes) return;
     held.set(file, e);
-    heldBytes += e.body.length;
+    heldBytes += cost(e);
     for (const [f, o] of held) {
       if (heldBytes <= cacheBytes) break;
       held.delete(f);
-      heldBytes -= o.body.length;
+      heldBytes -= cost(o);
     }
   };
   return async (file) => {
@@ -180,14 +216,116 @@ export function sharedFiles(cacheBytes, stats = {}) {
   };
 }
 
+/** #5239: joined objects. The page's side, and their format, is apps/web/src/v2-engine/source/joined.ts. */
+export const PARTS_MOST = 128, WORDS_MOST = 1024, STEP = 4;
+/** Each answer of a joined object is sent through one buffer of at most SEND bytes. */
+const SEND = 16 * 1024;
+/** How many of a joined object's files are looked up at once. */
+const LOOK_AT_ONCE = 8;
+const JOINED = /(?:^|\/)g\/[0-9a-f]{64}\/(0|[1-9]\d{0,9})-(0|[1-9]\d{0,9})\.(parts|words)$/;
+
+/** The joined object `path` names (`{ from, to, kind }`), or null. Only a block's start and a cut-off name one, so a
+ *  generation has few and every page asks for the same. */
+export function joinedOf(path) {
+  const m = JOINED.exec(path);
+  if (!m) return null;
+  const from = Number(m[1]), to = Number(m[2]), kind = m[3], most = kind === 'parts' ? PARTS_MOST : WORDS_MOST;
+  return from % most === 0 && to >= from && to - from < most && (to + 1) % STEP === 0 ? { from, to, kind } : null;
+}
+
+/** A file by its plain descriptor: a FileHandle that is ever lost while open ends the process (Node closes it and throws). */
+const files = { open: promisify(openFile), stat: promisify(fstat), read: promisify(readFrom), close: promisify(closeFile) };
+
+/**
+ * What a joined object holds: `{ size, etag, path(k), inos, sizes }`, its k-th file and each one's inode and size. It
+ * throws (a miss) unless every part in the range is there, and for words every words file too: the writer names a
+ * part, then its words (each part has them), then the pointer (worldd's PublicWriter::flush), so a part alone does not
+ * say its words are there, and nor does one in a generation being pruned. Its tag is of which files it holds (inode,
+ * size, modification time), not of their bytes. Files are looked up a few at a time, and only two numbers are kept for
+ * each: a hundred worlds joining at once look up 72,000, and keeping what each lookup gives took 150 MB of heap.
+ */
+async function lookJoined(dir, { from, to, kind }) {
+  const count = to - from + 1, inos = new Float64Array(count), sizes = new Float64Array(count), tag = createHash('sha256');
+  const path = (k) => join(dir, kind === 'words' ? `${from + k}.text` : String(from + k));
+  let size = 0;
+  for (let at = 0; at < count; at += LOOK_AT_ONCE) {
+    const found = await Promise.all(Array.from({ length: Math.min(LOOK_AT_ONCE, count - at) }, async (_, k) => {
+      if (kind === 'words' && !(await stat(join(dir, String(from + at + k)))).isFile()) throw new Error('not a file');
+      return stat(path(at + k));
+    }));
+    found.forEach((s, k) => {
+      if (!s.isFile()) throw new Error('not a file');
+      tag.update(`${s.ino}:${s.size}:${s.mtimeMs} `);
+      inos[at + k] = s.ino;
+      sizes[at + k] = s.size;
+      size += 4 + s.size;
+    });
+  }
+  return { size, etag: `"${tag.digest('hex')}"`, path, inos, sizes };
+}
+
+/**
+ * Sends a joined object straight from its files: each as its length (4 bytes, big-endian) and its bytes, through one
+ * buffer of at most SEND bytes, filled again only once the connection has taken what it holds. Nothing is built,
+ * compressed or kept, so an answer holds that one buffer however large its object is, and many worlds joining at once
+ * hold one each (#5239: building and keeping compressed objects took a process past its memory goal, and their limits
+ * made most joins under load a miss). A file that is gone, or is not the one looked up, cuts the answer short of its
+ * content-length, which the page and a cache take as not whole. `stats`: `sent`, `cut`, and `sending` now and at most.
+ */
+async function sendJoined(res, { size, path, inos, sizes }, stats) {
+  stats.sending++;
+  stats.sendingMost = Math.max(stats.sendingMost, stats.sending);
+  let closed = false, onClose = null;
+  res.once('close', () => { closed = true; onClose?.(); });
+  const buffer = Buffer.allocUnsafeSlow(Math.min(SEND, size));
+  let held = 0;
+  const flush = async () => {
+    if (!held) return;
+    if (closed || res.destroyed) throw new Error('closed');
+    await new Promise((ok, no) => {
+      onClose = () => no(new Error('closed'));
+      res.write(buffer.subarray(0, held), (e) => (e ? no(e) : ok()));
+    });
+    onClose = null;
+    held = 0;
+  };
+  try {
+    for (let k = 0; k < sizes.length; k++) {
+      const fd = await files.open(path(k), 'r');
+      try {
+        const s = await files.stat(fd), length = sizes[k];
+        if (s.ino !== inos[k] || s.size !== length) throw new Error('not the file looked up');
+        if (held + 4 > buffer.length) await flush();
+        buffer.writeUInt32BE(length, held);
+        held += 4;
+        for (let at = 0; at < length;) {
+          if (held === buffer.length) await flush();
+          const { bytesRead } = await files.read(fd, buffer, held, Math.min(buffer.length - held, length - at), at);
+          if (!bytesRead) throw new Error('cut short');
+          at += bytesRead;
+          held += bytesRead;
+        }
+      } finally { await files.close(fd); }
+    }
+    await flush();
+    res.end();
+    stats.sent++;
+  } catch {
+    stats.cut++;
+    res.destroy();
+  } finally { stats.sending--; }
+}
+
 /**
  * An origin over `dir`, with the site's pages from `site` ({web, data}; site.mjs). `stats` counts what it served.
- * `cacheBytes` bounds the immutable buffers held after their requests end (sharedFiles). `stallMs` is how long a
- * response may go with its reader taking nothing before the connection is closed (`stats.stalled`).
+ * `cacheBytes` bounds the immutable buffers held after their requests end (sharedFiles); joined objects are sent from
+ * their files (sendJoined; `stats.joined`). `stallMs` is how long a response may go with its reader taking nothing
+ * before the connection is closed (`stats.stalled`).
  */
 export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.ORIGIN_CACHE_MB ?? 64) * 2 ** 20, stallMs = 20_000 } = {}) {
   const root = resolve(dir), pages = siteRoutes(site), worlds = worldRoutes(site.worldRoutes), upgrade = upgradeRefusal(site.client);
-  const stats = { pointer: 0, immutable: 0, miss: 0, stalled: 0, perPath: new Map(), bytes: {} }; // bytes: served, by first segment (O11)
+  const stats = { pointer: 0, immutable: 0, miss: 0, stalled: 0, perPath: recentCounts(PATHS_MOST), bytes: {}, // bytes: served, by first segment (O11)
+    joined: { sent: 0, cut: 0, sending: 0, sendingMost: 0 } };
   const shared = sharedFiles(cacheBytes, stats);
   const encode = encoder(stats);
   const server = createServer(async (req, res) => {
@@ -213,11 +351,30 @@ export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.O
     }
     let file = normalize(resolve(root, rel));
     if (!file.startsWith(root + sep)) return miss();
+    const served = file.slice(root.length + 1); // what it counts as: one name for a file, however its URL is written
     // V4: a day's event index whose hours split off sits in the day's directory, beside them, as `day` (worldd's
     // history mirror); its URL stays the day's.
     if (EVENTS_DAY.test(rel) && (await stat(file).then((s) => s.isDirectory(), () => false))) file = join(file, 'day');
     const kind = kindOf(file);
     if (!kind) return miss();
+    const joined = joinedOf(file.slice(root.length));
+    if (joined) {
+      let found;
+      try { found = await lookJoined(dirname(file), joined); } catch { return miss(); }
+      stats.immutable++;
+      stats.perPath.add(served);
+      if (req.method === 'GET') {
+        const first = served.split(sep, 1)[0];
+        stats.bytes[first] = (stats.bytes[first] ?? 0) + found.size;
+      }
+      res.writeHead(200, {
+        'content-type': 'application/octet-stream', 'cache-control': joined.kind === 'words' ? TEXT : IMMUTABLE, etag: found.etag,
+        'content-length': found.size,
+      });
+      if (req.method === 'HEAD') return res.end();
+      res.setTimeout(stallMs, () => { stats.stalled++; res.destroy(); });
+      return sendJoined(res, found, stats.joined);
+    }
     let body, etag;
     try {
       if (kind === 'immutable') ({ body, etag } = await shared(file));
@@ -259,8 +416,11 @@ export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.O
       return res.writeHead(304, { 'cache-control': REVALIDATE, etag: headers.etag, ...(headers.vary ? { vary: headers.vary } : {}) }).end();
     }
     stats[kind]++;
-    stats.perPath.set(rel, (stats.perPath.get(rel) ?? 0) + 1);
-    if (req.method === 'GET') stats.bytes[rel.split('/')[0]] = (stats.bytes[rel.split('/')[0]] ?? 0) + body.length;
+    if (NUMBERED.test(served)) stats.perPath.add(served);
+    if (req.method === 'GET') {
+      const first = served.split(sep, 1)[0];
+      stats.bytes[first] = (stats.bytes[first] ?? 0) + body.length;
+    }
     headers['content-length'] = body.length;
     res.writeHead(status, headers);
     if (req.method === 'HEAD') return res.end();
@@ -305,7 +465,11 @@ export function processCount(env = process.env, cores = availableParallelism(), 
   return Math.max(1, cores - (Number.isFinite(reserve) && reserve >= 0 ? reserve : 2));
 }
 
-/** The `stats` line printed at exit, from one or more processes' ends (`{ pointer, immutable, miss, parts, cpuSeconds }`). */
+/**
+ * The `stats` line printed at exit, from one or more processes' ends (`{ pointer, immutable, miss, parts, partsDropped,
+ * cpuSeconds }`). The part figures are of the newest part paths each process kept; `partsDropped` is how many it let go,
+ * so they are of every part only when it is 0. The others are exact.
+ */
 export function endStats(ends) {
   const perPart = new Map();
   for (const e of ends) for (const [p, n] of Object.entries(e.parts)) perPart.set(p, (perPart.get(p) ?? 0) + n);
@@ -314,6 +478,7 @@ export function endStats(ends) {
     pointer: sum('pointer'), immutable: sum('immutable'), miss: sum('miss'),
     parts: parts.length, perPartMax: Math.max(0, ...parts),
     perPartMean: parts.length ? parts.reduce((a, b) => a + b, 0) / parts.length : 0,
+    partsDropped: sum('partsDropped'),
     cpuSeconds: sum('cpuSeconds'),
   };
 }
@@ -332,12 +497,12 @@ function serveOne(dir, port, host, every) {
   const figures = () => {
     const cpu = process.cpuUsage();
     return { index, pid: process.pid, started, pointer: stats.pointer, immutable: stats.immutable, miss: stats.miss,
-      stalled: stats.stalled, reads: stats.reads, bytes: stats.bytes, cpu_s: (cpu.user + cpu.system) / 1e6, rss_bytes: process.memoryUsage.rss() };
+      stalled: stats.stalled, reads: stats.reads, bytes: stats.bytes, joined: stats.joined, cpu_s: (cpu.user + cpu.system) / 1e6, rss_bytes: process.memoryUsage.rss() };
   };
   const end = () => {
     const f = figures();
-    const parts = Object.fromEntries([...stats.perPath].filter(([p]) => /(^|\/)\d+$/.test(p)));
-    return { pointer: f.pointer, immutable: f.immutable, miss: f.miss, parts, cpuSeconds: f.cpu_s };
+    const parts = Object.fromEntries(stats.perPath.entries());
+    return { pointer: f.pointer, immutable: f.immutable, miss: f.miss, parts, partsDropped: stats.perPath.dropped, cpuSeconds: f.cpu_s };
   };
   server.listen({ port: Number(port), host, reusePort: child }, () => {
     if (child) process.send({ listening: server.address().port });

@@ -160,19 +160,30 @@
 
 import { appendFileSync, closeSync, existsSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { createServer } from 'node:net';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { Away } from './away.mjs';
+import { KeptInbox } from './inbox.mjs';
+import { randomBytes } from 'node:crypto';
+import { bellOf, bellView } from '../away/bell.mjs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { atSocket, readSeat, runtimeOf } from '../home/home.mjs';
-import { QUOTED_NOTE, brief, changedBlock, heldBy, holdingOf as heldIn } from '../brief/brief.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { atSocket, clientOf, readSeat, runtimeOf } from '../home/home.mjs';
+import { BRIEF_MOST, QUOTED_NOTE, brief, changedBlock, heldBy, holdingOf as heldIn } from '../brief/brief.mjs';
+import { STATE_WORDS_NOTE, shownState } from './shown.mjs';
 import { changedBetween, decode, forgetTaken, posesOf, publicNames as toldNames, rowsOf, sequenceOf, shapesOf, takeRecords } from '../brief/copy.mjs';
 import { find } from '../find/find.mjs';
 import { publicNameHydration } from '../find/public-names.mjs';
 import { achievedOf, causeOf, openTrace } from '../stats/trace.mjs';
+import { REPLY_AFTER_CLOSE_MS, closesOf, keepEnd, noteReplaced, replyAfterClose, servedEnd } from './served.mjs';
+import { STREAM_KINDS, lineOf, listeningOf, mailLine, wakeLine } from './stream-lines.mjs';
+import { rankedArgs, receivedParams } from './ranked.mjs';
 import { stats, transcriptOf } from '../stats/stats.mjs';
 import { FOLLOW_AGAIN_MS, ageOf, followsAgain } from './age.mjs';
 import { moveForm, moveVerdict, seatedAfter } from './moves.mjs';
 import { BATCH_MOST, BATCH_READS, catalog, context, metresFrom, query } from './reads.mjs';
 import { climbNamed, climbOffers, nothingToStandOn, placeAt, placesIn, rowsWithPlaces, waysOf } from '../view/ways.mjs';
+import { pageNamesOf, withPageNames } from '../find/page-names.mjs';
+import { placeCheck } from '../view/in-place.mjs';
 import { CURRENT_MS, candidateOf, canOf, isCurrent, judge, sift } from '../check/check.mjs';
 import { aboardOf, aboardWords } from '../check/aboard.mjs';
 import { otherSlot, wireArgs } from '../check/other-slot.mjs';
@@ -203,8 +214,8 @@ import { GO_MOST_MS, NEAR_WORDS, blockedNext, byName, carryIntents, crewNeeds, i
 import { MEMBER_EVENTS, activityCard, doingLines, memberNotes, nameIn, shownEvent, slotsCard } from '../together/members.mjs';
 import { busyIn, busyRefusal, crewLoad, fillsLast, joinPlan, memberNext, openNear, requiredRoles, servedOf, toJoinLines, wantedNear } from '../together/join.mjs';
 import { assemblyLook, holderLines, placeLine } from '../together/assembly.mjs';
-import { due, onEvent as dueOnEvent, readSchedule, shown as shownEntry } from '../schedule/schedule.mjs';
-import { blankAt, CALENDAR_NOTE, calendarItems, calendarList, calendarOf, nextWorldTime, whatsOn, worldDue, worldTimeOf, heldBlank, noticeBoards } from '../schedule/world.mjs';
+import { due, onEvent as dueOnEvent, readSchedule, removeEntry, shown as shownEntry } from '../schedule/schedule.mjs';
+import { blankAt, CALENDAR_NOTE, calendarItems, calendarList, calendarOf, itemStarts, markKey, nextWorldTime, whatsOn, worldDue, worldTimeOf, heldBlank, noticeBoards } from '../schedule/world.mjs';
 import { activitiesServed, refreshEntries, refreshKindsText } from '../pair/pair.mjs';
 import { activityTry, answerParts, readableDetail } from './refusal.mjs';
 import { reconnectWait } from './reconnect.mjs';
@@ -261,6 +272,8 @@ function takeLock() {
   process.exit(3);
 }
 takeLock();
+// The owner's quit marker ends with this start: Away never starts a quit daemon, so whoever started it is the owner.
+rmSync(rt.quit, { force: true });
 const releaseLock = () => {
   try { if (JSON.parse(readFileSync(rt.lock, 'utf8')).pid === process.pid) rmSync(rt.lock); } catch { /* gone */ }
   rmSync(rt.socket, { force: true });
@@ -280,6 +293,8 @@ wire.initSync({ module: readFileSync(join(pkg, 'replica_bg.wasm')) });
 const hex = (b) => Buffer.from(b).toString('hex');
 const unhex = (s) => new Uint8Array(Buffer.from(s, 'hex'));
 const scope = unhex(seat.grant.scope);
+// #5893: the client this daemon runs, by its own folder: `daemons` lists it, and Away restarts one older than its own.
+const CLIENT = clientOf(fileURLToPath(import.meta.url));
 
 // --- State on disk: the cursor and the sequences ------------------------------------------------------------------
 // #4978: `foreign`, the ranges of sequences another client of this Soul numbered (`[from, to]`, the newest last), whose
@@ -300,13 +315,39 @@ const counts = { sent: 0, answered: 0, connects: 0, resumed: 0, cannotResume: 0,
 const viewKinds = [];
 let viewGrants = 0;
 const reflexes = new Table(soul); // R9: onEvent(event, now) per named event, from the stream (R9b)
-const wakes = new Wakes(soul, { nameOf: () => givenName() }); // R13 (a `called` rule reads the name, T6 of #5269): its budget's deliveries are kept on disk, so a restart never resets them
-if (state.wake) Object.assign(wakes, { budget: state.wake.budget, delivered: state.wake.delivered });
-const saveWakes = () => { state.wake = { budget: wakes.budget, delivered: wakes.delivered }; save(); };
+const wakes = new Wakes(soul, { nameOf: () => givenName(), saved: state.wake }); // R13 (a `called` rule reads the name, T6 of #5269): its budget's deliveries are kept on disk, so a restart never resets them
+const wakeState = () => JSON.stringify([wakes.snapshot(), reflexes.rules, reflexes.next]);
+const saveWakes = () => { state.wake = wakes.snapshot(); state.reflex = { rules: reflexes.rules, next: reflexes.next }; wakesWritten = wakeState(); save(); };
+if (state.reflex) Object.assign(reflexes, state.reflex);
+let wakesWritten = wakeState(); // the wakes and reflexes as last written: an answer that changed neither writes nothing
+const saveWakesIfChanged = () => { if (wakeState() !== wakesWritten) saveWakes(); };
+const requestAuthority = new AsyncLocalStorage();
+const inbox = new KeptInbox({ state, save: saveWakes, wake: inboxIds => {
+  wakes.merge([{ rule: 'kept-inbox', why: 'Review kept words or inbox coverage', at: Date.now(), count: 1,
+    inboxIds, priority: 'people', untrusted: true }]);
+} });
+/** The owner's `look` names the kept inbox only when it holds words or losses, and only by count: `pending` carries it. */
+const inboxNews = () => {
+  const v = inbox.view();
+  const lost = Object.values(v.losses).some(Boolean) || Object.values(v.localLosses).some(Boolean) || v.lossReports.length > 0;
+  return v.items.length || lost ? { inbox: { kept: v.items.length, lost, read: 'pending' } } : {};
+};
+// The owner's look keeps its brief under BRIEF_MOST with the answer's client clock (and inbox count) in it.
+const CLOCK_BYTES = Buffer.byteLength(`,"clientNowUtc":"${new Date(0).toISOString()}"`);
+const awayControl = new Away({ state, wakes, save: saveWakes, inbox, mail: () => [...mail.values()], barrier: () => {
+  try { return JSON.parse(readFileSync(join(home, 'away', 'state.json'), 'utf8')); }
+  catch (e) { if (e.code === 'ENOENT') return null; return { enabled: false, generation: null }; }
+} });
+const handWakes = () => requestAuthority.getStore() ? awayControl.brief(requestAuthority.getStore()).wakes
+  : awayControl.ownerWakes();
 const mail = new Map(); // R13: the owner's open messages given to this daemon, by id
 const serving = new Map(); // sequence → the message its act serves
+const replacedBy = new Map(); // #5670: a serving act → the agent's newer move that replaced it (served.mjs)
+const endedOf = new Map(); // #5920: the latest own acts' ends, {kind, reason}: a replacer's end may come before the one it replaced
+const mailGot = new Map(); // #5670: a message → when this daemon was given it (ms, this machine's clock)
 const replyOf = new Map(); // C15: a message's reply, sent with its close
 const closedMail = new Map(); // Q1: messages this daemon closed (id → state), so a later `--for` or `ack` on one is told, not refused
+const closedEnds = new Map(); // #5924: the same closes with outcome and time, for one reply after the close (served.mjs)
 const closes = []; // closes not yet sent, for the next sign-in
 // First-day 27 Nov: the owner's card says "listening" only while a reader (`listen`, `wait`) is open here, and
 // "Thinking…" only once the model's turn has a message, not when this daemon was given it. Told to the gateway as
@@ -368,6 +409,23 @@ const syncs = []; // the last syncs: kind, time and R5's counts
 let syncing = null, asked = 0; // the sync under way: its request's number, step, kind and start
 const publicNames = publicNameHydration(copy, () => ++asked, () => signedIn ? ws : null);
 let wakers = []; // `wait`s waiting for something addressed to this Soul
+// #5921: the open `stream`s (by the id each CLI stream gives itself): when it started, when it last read, the presence
+// session it holds. `stream stop` ends every one (a new generation) and wakes their reads.
+const streams = new Map(), STREAM_SEEN_MS = 90_000;
+let streamGen = 0, streamStops = [];
+const actFor = new Map(); // #5921: an act of the agent's → the message it was sent for (`act-end` lines), newest kept
+function sentFor(sequence, id) { actFor.set(sequence, id); if (actFor.size > 200) actFor.delete(actFor.keys().next().value); }
+/** #5921: the lines of the events after `since` that a stream of `kinds` prints, each with its event number. */
+function streamLines(since, kinds) {
+  const ctx = { name: givenName(), forOf: (s) => actFor.get(s), closed: (id) => closedMail.get(id) ?? null };
+  return logged.filter((e) => e.n > since).flatMap((e) => { const l = lineOf(e, ctx); return l && kinds.has(l.kind) ? [{ ...l, n: e.n }] : []; });
+}
+/** #5921: `status`'s `listener`: the streams that read within the last 90 s, the owner's presence, their answer. */
+function listenerOf() {
+  const now = Date.now(), live = [...streams.values()].filter((s) => now - s.seen < STREAM_SEEN_MS && s.gen === streamGen);
+  return { streams: live.length, presence: awayControl.present() ? 'held' : 'none',
+    since: live.length ? new Date(Math.min(...live.map((s) => s.at))).toISOString() : null, answer: listeningOf(soulDirOf(home, soul))?.answer ?? null };
+}
 const note = (e) => {
   events.push(e);
   if (events.length > EVENTS_KEPT) events.shift();
@@ -574,7 +632,11 @@ function current() {
   attempt = refusals = 0;
   while (closes.length > 0 && signedIn) ws.send(closes.shift());
   hearing();
-  while (queued.length > 0 && signedIn) { const q = queued.shift(); send(q.bytes, q.sequence, q.ranked, q.world); }
+  while (queued.length > 0 && signedIn) {
+    const q = queued.shift();
+    try { awayControl.authorize(q.authority, q.automatic); send(q.bytes, q.sequence, q.ranked, q.world); awayControl.sent(q.authority, q.sequence, q.verbs); }
+    catch (e) { refusedHere(q.sequence, e.code, q.world ?? q.sequence); }
+  }
   follow();
   scheduleWorld();
 }
@@ -631,6 +693,16 @@ function follow() {
 function onText(text, sock) {
   let f;
   try { f = JSON.parse(text); } catch { return; }
+  if (f.inbox) {
+    // #5864: the gateway's word on this Soul's bell rides in the inbox frame; kept with the next durable save.
+    if ('bell' in f.inbox) state.bell = bellOf(f.inbox.bell);
+    try {
+      if (inbox.receive(f.inbox, ack => sock.send(JSON.stringify(ack)))) for (const w of wakers.splice(0)) w();
+    } catch { log('inbox durable save or acknowledgment failed; frame remains replayable'); }
+    return;
+  }
+  // #5864: the gateway's answer to this client's own bell change, on this socket alone.
+  if (f.bellAnswer) { for (const w of [...bellWaiters]) w(f.bellAnswer); return; }
   if (onPrayerText(f)) return;
   // #4978: another client took the Soul; the gateway read this socket's intents up to `read`. One sent after never
   // reached the world: refused here by name, as the gateway refuses one it reads then.
@@ -646,6 +718,7 @@ function onText(text, sock) {
     return;
   }
   mail.set(m.id, m);
+  mailGot.set(m.id, Date.now());
   log(`message ${m.id}`); // never its words
   note({ kind: 'mail', id: m.id, text: String(m.text), at: m.at });
 }
@@ -719,7 +792,9 @@ function closeMail(id, state, outcome) {
   replyOf.delete(id);
   closedMail.set(id, state);
   if (closedMail.size > 200) closedMail.delete(closedMail.keys().next().value);
-  for (const [s, m] of serving) if (m === id) serving.delete(s); // closed once: a later answer closes nothing
+  keepEnd(closedEnds, id, state, outcome, Boolean(reply), Date.now()); // #5924: for one reply after the close
+  for (const [s, m] of serving) if (m === id) { serving.delete(s); replacedBy.delete(s); } // closed once: a later answer closes nothing
+  mailGot.delete(id);
   log(`message ${id} closed ${state} (${outcome})`);
   if (ws && signedIn) ws.send(line); else closes.push(line);
 }
@@ -866,7 +941,12 @@ function arrival() {
 
 /** #3760: at each sign-in, the world's kind entries into `<home>/kinds/` (an unchanged world answers 304), and for
  *  its creator the world's kinds text (#1960), which a restart on a new build may change. */
+/** #5940: the world page's names for its places (Explore's), read in the background and used as aliases. */
+let pageNamesHeld = null;
+const pageNames = () => (pageNamesHeld ??= pageNamesOf(seat.gateway, { log }));
+const namedRows = (rows) => { pageNames().load().catch(() => {}); return withPageNames(rows, pageNames().now()); };
 function refreshKinds() {
+  pageNames().load().catch(() => {});
   refreshEntries({ home, world: seat.world, gateway: seat.gateway, token: seat.token })
     .then((r) => { if (r.changed) log(`kinds: ${r.entries} entries from the world, ${r.written} changed`); })
     .catch((e) => log(`kinds: not fetched (${e.code ?? 'unreachable'}: ${String(e.message ?? e).slice(0, 160)})`));
@@ -974,8 +1054,15 @@ function connect() {
         // answer, which then does not take a recent copy as current before it holds that version.
         if (receipts.has(s) && (Number(c) === 1 || Number(c) === 4) && b !== '-') { owe(sequenceOf(b)); ownOwed = Math.max(ownOwed, sequenceOf(b)); }
         if (movesOf.has(s) && Number(c) !== 3) { state.seated = seatedAfter(movesOf.get(s), Number(c), state.seated ?? null); movesOf.delete(s); }
+        if (Number(c) !== 3) { endedOf.set(s, { kind: Number(c), reason: d }); if (endedOf.size > 64) endedOf.delete(endedOf.keys().next().value); }
         if (serving.has(s) && Number(c) !== 3) {
-          closeMail(serving.get(s), achievedOf(Number(c), d) ? 'done' : 'failed', d !== '-' ? d : ['', 'receipt', 'refused', '', 'resolved', 'unread'][Number(c)] || 'answered');
+          // #5670, #5920: replaced by the agent's own newer move, the request goes on there and closes with that move's
+          // own end; replaced by a move for another message, it closes failed, saying so (served.mjs)
+          const id = serving.get(s), by = replacedBy.get(s);
+          const end = servedEnd(id, Number(c), d, by, { serves: serving.get(by), ended: endedOf.get(by) });
+          serving.delete(s); replacedBy.delete(s);
+          if (end.hand !== undefined) serving.set(end.hand, id);
+          if (end.close) closeMail(id, end.close.state, end.close.outcome);
         }
       }
       save();
@@ -987,6 +1074,7 @@ function connect() {
       const left = Number(c) === 3 ? /^left_us=(\d+)$/.exec(said) : null;
       const detail = said && !left ? readableDetail(said, rowsOf(copy).values()) : '';
       const answered = { kind: 'answer', sequence: a === '-' ? null : Number(a), version: b === '-' ? null : b, answer: Number(c), ...(d !== '-' ? { reason: d } : {}), ...(detail ? { detail } : {}), ...(left ? { left_ms: Math.round(Number(left[1]) / 1000) } : {}), ...edit };
+      awayControl.received(Number(a), { phase: Number(c) === 1 ? 'done' : Number(c) === 2 ? 'refused' : Number(c) === 3 ? 'accepted' : Number(c) === 4 ? (achievedOf(Number(c), d) ? 'done' : 'ended') : 'unread', ...(d !== '-' ? { code: d } : {}) });
       note(answered);
       keyAnswered(answered);
       if (a !== '-') editsWaiting.get(Number(a))?.(answered);
@@ -1093,10 +1181,12 @@ function fire(event) {
   firedKeys.add(key);
   if (firedKeys.size > FIRED_KEYS_KEPT) firedKeys.delete(firedKeys.values().next().value);
   // R5: the owner's wake rules match the same events; a wake that fires is handed to the reader waiting (`listen`, `wait`).
-  if (wakes.onEvent(event, Date.now())) for (const w of wakers.splice(0)) w();
+  if (wakes.onEvent(event, Date.now())) { saveWakes(); for (const w of wakers.splice(0)) w(); }
+  try { awayControl.authorize(null, true); } catch { return; }
   for (const { intent } of reflexes.onEvent(event, Date.now())) {
     // Marked as a reflex (#3764): sent on the Soul's standing consent, it is not its agent acting.
-    sendIntent([intent.verb], { target: ID.test(String(intent.target ?? '')) ? intent.target : undefined, basis: shownVersion ?? state.cursor, reflex: true });
+    sendIntent([intent.verb], { target: ID.test(String(intent.target ?? '')) ? intent.target : undefined, basis: shownVersion ?? state.cursor, reflex: true, automatic: true });
+    saveWakes();
   }
 }
 
@@ -1445,6 +1535,7 @@ const confirmWait = () => CONFIRM_EVERY_MS - CONFIRM_SPREAD_MS / 2 + Math.random
 let confirmAfter = confirmWait();
 
 const OPS = new Set([
+  'away', 'presence', 'bell',
   'carry',
   'join',
   'ack',
@@ -1829,7 +1920,9 @@ const standsFromSeat = (candidates) => risesFromSeat(candidates, { rows: rowsOf(
  * Builds the next intent, `ranked` verbs on `target` with `words`, and sends it once (now, or at the next sign-in).
  * `reflex` marks an R9 reflex's intent (#3764); an agent's never is.
  */
-function sendIntent(ranked, { target, words, args, params, basis, expiry, reflex = false, replaces }) {
+function sendIntent(ranked, { target, words, args, params, basis, expiry, reflex = false, replaces, automatic = false }) {
+  const authority = automatic ? null : requestAuthority.getStore();
+  awayControl.authorize(authority, automatic);
   // Encoded first: an intent that does not encode throws by name and takes no sequence. Held, it may go under a later
   // sequence than its agent is told (`numberAfter`).
   const build = (sequence) => wire.wireIntent(scope, seat.grant.counter, ranked.join(' '), BigInt(sequence),
@@ -1842,7 +1935,8 @@ function sendIntent(ranked, { target, words, args, params, basis, expiry, reflex
   const sequence = state.sequence, sent = signedIn;
   if (ranked[0] === 'life:join') joinsOf.add(sequence);
   if (moveForm(ranked[0])) movesOf.set(sequence, moveForm(ranked[0]));
-  if (signedIn) send(bytes, sequence, ranked.length); else queued.push({ bytes, sequence, ranked: ranked.length, build });
+  if (signedIn) { send(bytes, sequence, ranked.length); awayControl.sent(authority, sequence, ranked); }
+  else queued.push({ bytes, sequence, ranked: ranked.length, verbs: ranked, build, authority, automatic });
   return { sequence, sent };
 }
 
@@ -2008,7 +2102,7 @@ async function worldBatch(req) {
 }
 
 /** What does not take the Soul back from another client: waiting, reading what came, the daemon's own state, stopping. */
-const PASSIVE = new Set(['wait', 'status', 'pending', 'listen', 'read', 'events', 'stats', 'trace', 'receipt', 'stop']);
+const PASSIVE = new Set(['away', 'presence', 'wait', 'status', 'pending', 'listen', 'stream', 'read', 'events', 'stats', 'trace', 'receipt', 'stop']);
 /** Another client of this Soul took it (`REPLACED`): this one's agent asked for something, so it signs in again. */
 function takeBack() {
   if (replacedAt === null || stopping) return;
@@ -2026,7 +2120,60 @@ function withFree(gateway) {
   return u.href;
 }
 
+/** #5864: the owner registers (`url`) or removes (`url: null`) this Soul's bell at its gateway, over its own socket.
+ * The key is made here, sent once, and returned once for the owner's agent; the daemon keeps only the URL and result. */
+const bellWaiters = new Set();
+const BELL_REFUSED = {
+  'bell-url-not-https': 'The gateway takes only an https address.',
+  'bell-url-private': 'The gateway refused that address: it must be a public one, not this machine or a private network.',
+  'bell-url-invalid': 'The gateway refused that address: give a plain https address with no name or password in it.',
+  'bell-key-invalid': 'The bell key was malformed; nothing was changed. Try again.',
+  'bell-store-failed': 'The gateway could not save the bell; nothing was changed. Try again later.',
+  'bell-unavailable': 'The gateway is not keeping words for this Soul right now, so it took no bell. Try again when the Soul is connected.',
+};
+async function bellOp(req) {
+  const off = req.url === null;
+  if (!off && (typeof req.url !== 'string' || req.url.length > 512)) return { ok: false, code: 'bell-url-invalid' };
+  for (const until = Date.now() + 10_000; !(signedIn && ws) && Date.now() < until;) await new Promise((r) => setTimeout(r, 100));
+  if (!signedIn || !ws) return { ok: false, code: 'bell-not-connected', say: 'This Soul is not connected to its world, so its bell was not changed. Try again when it is.' };
+  const key = off ? null : randomBytes(32).toString('hex');
+  const answered = new Promise((resolve) => {
+    const timer = setTimeout(() => { bellWaiters.delete(w); resolve(undefined); }, 5000);
+    const w = (a) => { clearTimeout(timer); bellWaiters.delete(w); resolve(a); };
+    bellWaiters.add(w);
+  });
+  ws.send(JSON.stringify({ bell: off ? null : { url: req.url, key } }));
+  const a = await answered;
+  if (a === undefined) return { ok: false, code: 'bell-unconfirmed', say: 'The world\'s gateway did not answer: it does not keep words for offline Souls, so it has no bell. Nothing was changed.' };
+  if (typeof a.refused === 'string') return { ok: false, code: a.refused.slice(0, 64), say: BELL_REFUSED[a.refused] ?? `The gateway refused the bell: ${a.refused.slice(0, 64)}.` };
+  state.bell = bellOf(a.bell); save();
+  return { ok: true, bell: a.bell ?? null, ...(key ? { key } : {}) };
+}
+
 async function answer(req, conn = null) {
+  if (req.away) {
+    awayControl.authorize(req.away);
+    if (req.op === 'presence' || req.op === 'bell' || (req.op === 'away' && !['snapshot', 'confirm', 'release'].includes(req.do)))
+      throw Object.assign(new Error('Unattended turns cannot take owner authority.'), { code: 'away-owner-only' });
+  }
+  if (req.op === 'away') {
+    if (req.do === 'cancel') {
+      const intention = intentions().find(i => i.intentionId === req.intentionId);
+      if (!intention) return { ok: false, code: 'away-intention-not-found' };
+      if (intention.kind === 'schedule') { removeEntry(SCHEDULE, req.intentionId); stamp = null; }
+      else wakes.remove(req.intentionId);
+      return awayControl.cancel(req.intentionId, intention.reason);
+    }
+    return { ...awayControl.op(req), connected: signedIn, ...(req.do === 'snapshot' ? { intentions: intentions(), bell: bellView(state.bell), daemonClient: CLIENT } : {}) };
+  }
+  if (req.op === 'bell') return bellOp(req);
+  if (req.op === 'presence') return awayControl.presence(req);
+  if (req.op !== 'status') lastAsked = { op: String(req.op), at: new Date().toISOString() };
+  if (req.away && ['pending', 'listen', 'wait'].includes(req.op)) {
+    const age = await ageAfter();
+    return closing({ ok: true, connected: signedIn, ...awayControl.brief(req.away) },
+      (rows, changes) => ({ brief: brief(rows, { me: ME, changes, ...meNow(rows), ageMs: performance.now() - (confirmedAt ?? startedAt) }) }), { age });
+  }
   if (req.key !== undefined && !PASSIVE.has(req.op)) takeBack();
   if (req.key !== undefined) {
     if (!KEYED.has(req.op)) return { ok: false, code: 'key-not-a-write', detail: `--key goes on a write: ${[...KEYED].join(', ')}` };
@@ -2034,8 +2181,8 @@ async function answer(req, conn = null) {
     return keyed(req);
   }
   // R13: a command from the model's turn shows that what a reader was handed was taken.
-  if (!['wait', 'status', 'pending', 'listen'].includes(req.op)) {
-    wakes.confirm(); lastCommand = Date.now();
+  if (!['wait', 'status', 'pending', 'listen', 'stream'].includes(req.op)) {
+    if (!req.away) awayControl.ownerConfirm(); lastCommand = Date.now();
     markRead([...handedMail, ...[req.id, req.for].filter((x) => typeof x === 'string')]);
   }
   if (!PASSIVE.has(req.op)) takeBack();
@@ -2050,14 +2197,14 @@ async function answer(req, conn = null) {
       if (!req.list) return { ok: true, due: mail.size > 0 || wakes.due(Date.now()), mail: mail.size, connected: signedIn };
       // C15 (#3685): the listing a turn starts from. Every message still open (one an act serves says so), and what
       // arrived since the last read, taken as `wait 0` takes it, with the wakes the budget lets through now.
-      const handed = wakes.deliver(Date.now());
+      const handed = handWakes();
       if (handed.length) saveWakes();
       const got = events.splice(0), served = new Set(serving.values());
       heardSince.length = 0;
       const open = [...mail.values()].map((m) => ({ id: m.id, text: String(m.text), at: m.at, ...(served.has(m.id) ? { serving: true } : {}) }));
       markRead(open.map((m) => m.id));
       const said = got.some((e) => e.kind === 'heard' || e.kind === 'prayer-answered') ? { note: QUOTED_NOTE } : {};
-      return closing({ ok: true, connected: signedIn, open, events: got, ...said, ...(handed.length ? { wakes: handed } : {}),
+      return closing({ ok: true, connected: signedIn, open, events: got, inbox: inbox.view(), ...said, ...(handed.length ? { wakes: handed, inbox: inbox.view() } : {}),
         ...(open.length ? { next: 'serve each open message: act <act> --for <its id>, or answer it: ack <its id> "<reply>" --close done|failed' } : {}) },
       (rows, changes) => {
         // #3782: the brief `look` gives, after the messages and arrivals (today's `pending` carries it, N-C18), so the
@@ -2073,10 +2220,17 @@ async function answer(req, conn = null) {
       if (close !== null && close !== 'done' && close !== 'failed') return { ok: false, code: 'ack-close', detail: '--close done|failed' };
       if (!reply || [...reply].length > REPLY_MOST) return { ok: false, code: 'ack-reply', detail: `ack <message id> "<reply>": 1 to ${REPLY_MOST} characters` };
       if (!mail.has(id) && closedMail.has(id)) {
-        // Q1: closed already by an act's end. The mailbox takes no word on a closed message, so nothing is sent and the
-        // agent is told: its owner will not see this reply (say it in your report instead)
+        // #5924: closed already by an act's end. One reply within 10 minutes goes to the owner's page under it, as its
+        // close again with the reply (the gateway passes that once); `--close` cannot change how it closed.
+        const line = replyAfterClose(closedEnds, id, reply, Date.now());
+        if (line) {
+          if (ws && signedIn) ws.send(line); else closes.push(line);
+          return { ok: true, acked: id, reply, after: closedMail.get(id), sent: signedIn,
+            detail: `message ${id} was already closed (${closedMail.get(id)}) by an act's end: this reply goes under it, once`, ...ageNow() };
+        }
+        // Q1: a second reply, or one after 10 minutes: nothing is sent, and the agent is told its owner will not see it
         return { ok: false, code: 'mail-closed', closed: closedMail.get(id), shown: false, sent: false,
-          detail: `message ${id} was already closed (${closedMail.get(id)}) by an act's end: your owner will not see this reply; say it in your report` };
+          detail: `message ${id} was already closed (${closedMail.get(id)}) by an act's end, and it takes one reply within ${REPLY_AFTER_CLOSE_MS / 60_000} minutes of its close: your owner will not see this one; say it in your report` };
       }
       if (!mail.has(id)) return { ok: false, code: 'mail-not-found', detail: 'ack names an open message this daemon was given: pending lists them' };
       if (close === null) {
@@ -2110,7 +2264,8 @@ async function answer(req, conn = null) {
         // The Soul's own body in the copy, once born (a joined body is minted, not the Soul's id): `act wave:<body>`.
         body: [...rowsOf(copy).values()].find((r) => r.soul === ME)?.id ?? null,
         ...((arrive(), arrival()) ?? { in_world: seat.grant.actor !== 'creator' }),
-        rssBytes: rss, heapBytes: heapUsed, upMs: Date.now() - since, now: state.now ?? null,
+        listener: listenerOf(), // #5921: a live `stream` holding the owner's presence, and their answer to it
+        rssBytes: rss, heapBytes: heapUsed, upMs: Date.now() - since, now: state.now ?? null, daemonClient: CLIENT, lastCommand: lastAsked,
         beatLateMs: Math.max(beatLate.worst, beatLate.last),
       };
     }
@@ -2119,9 +2274,11 @@ async function answer(req, conn = null) {
       const card = row && assemblyLook(rows, row, kinds[row.entry ?? row.kind], { slotOf: (id) => poses.get(id)?.slot ?? null, kinds });
       const fill = card ? fillableLines(rows, row, meNow(rows).metres) : [];
       return closing(card ? { ok: true, ...card, ...(fill.length ? { can_fill: fill } : {}) } : { ok: false, code: 'look.not-an-assembly', detail: `${req.this} is no assembly this Soul's copy holds: \`look\` names those near` }, null, { age });
-    } return closing({ ok: true }, (rows, changes) => {
+    } const lookExtra = req.away ? awayControl.brief(req.away) : inboxNews();
+    const lookMost = BRIEF_MOST - CLOCK_BYTES - (req.away ? 0 : Buffer.byteLength(JSON.stringify(lookExtra)) - 2);
+    return closing({ ok: true, ...lookExtra }, (rows, changes) => {
       const heard = named(rows, heardSince.splice(0)), mn = meNow(rows);
-      const b = brief(rows, { me: ME, places: placesIn(rows, heldKinds()), changes, heard, doing: doingLines(rows, mineIn(rows)), ...mn, souls: soulsAround(rows, mn.metres), work: groupWork(rows, mn.metres), toJoin: toJoinOf(rows, mn.metres), ageMs: performance.now() - (confirmedAt ?? startedAt) });
+      const b = brief(rows, { me: ME, places: placesIn(rows, heldKinds()), changes, heard, doing: doingLines(rows, mineIn(rows)), ...mn, souls: soulsAround(rows, mn.metres), work: groupWork(rows, mn.metres), toJoin: toJoinOf(rows, mn.metres), ageMs: performance.now() - (confirmedAt ?? startedAt), most: lookMost });
       delete b.changed; // the answer's own closes it
       // Plainly, while this Soul has no body here: what it sees is the world without it, and what happens next.
       const away = (arrive(), arrival());
@@ -2134,7 +2291,7 @@ async function answer(req, conn = null) {
       // knows now (waiting for them, every find past a world's restart answered stale, `public-names-timeout`, in 2 s+).
       if (!age.stale && ws) publicNames.hydrate(ws, performance.now() + SYNC_WITHIN).catch((e) => log(`public names: ${String(e.message ?? e).slice(0, 160)}`));
       // Nearest first among equal matches, each with its metres from this Soul's body: anywhere in the world, no radius.
-      return closing({ ok: true }, (rows) => find(rowsWithPlaces(rows, heldKinds()), req.words, { limit: Math.min(Number(req.limit ?? 8), 50),
+      return closing({ ok: true }, (rows) => find(rowsWithPlaces(namedRows(rows), heldKinds()), req.words, { limit: Math.min(Number(req.limit ?? 8), 50), kindRows: req.kinds === true,
         metres: metresFrom(rows, [...rows.values()].find((r) => r.soul === ME)?.id, { placed: true }) ?? undefined, kinds: heldKinds() }), { age });
     }
     case 'wait': {
@@ -2142,14 +2299,14 @@ async function answer(req, conn = null) {
       // R13: the queued wakes are handed as one delivery when the budget allows; over it, they wait for it to.
       // A reader whose socket closed takes nothing: what came stays for the next reader (an owner's message, a wake).
       const gone = () => conn?.destroyed === true;
-      let handed = gone() ? [] : wakes.deliver(Date.now());
+      let handed = gone() ? [] : handWakes();
       readerOpened();
       try {
         while (handed.length === 0 && nothingYet() && !gone() && Date.now() < until) {
           const free = wakes.nextFree(Date.now());
           const left = Math.min(until, free ?? until) - Date.now();
           await new Promise((ok) => { const t = setTimeout(ok, Math.max(left, 0)); wakers.push(() => { clearTimeout(t); ok(); }); });
-          handed = gone() ? [] : wakes.deliver(Date.now());
+          handed = gone() ? [] : handWakes();
         }
       } finally { readerClosed(); }
       if (gone()) return { ok: false, code: 'reader-gone' };
@@ -2159,7 +2316,7 @@ async function answer(req, conn = null) {
       const timedOut = handed.length === 0 && !got.some((e) => e.kind !== 'synced');
       heardSince.length = 0; // shown here, so not again in the next brief
       const said = got.some((e) => e.kind === 'heard' || e.kind === 'prayer-answered') ? { note: QUOTED_NOTE } : {};
-      return closing({ ok: true, events: got, ...said, ...(handed.length ? { wakes: handed } : {}), ...(timedOut ? { timedOut: true } : {}) },
+      return closing({ ok: true, events: got, ...said, ...(handed.length ? { wakes: handed, inbox: inbox.view() } : {}), ...(timedOut ? { timedOut: true } : {}) },
         (rows) => ({ events: got.map((e) => shownOf(rows, e)) }));
     }
     case 'listen': {
@@ -2173,18 +2330,65 @@ async function answer(req, conn = null) {
       let got = from === undefined ? [...mail.values()].map((m) => ({ kind: 'mail', id: m.id, text: String(m.text), at: m.at })) : fresh(since);
       // R5: the wakes the owner's rules queued are handed here too, as `wait` hands them, within the budget.
       const gone = () => conn?.destroyed === true;
-      let handed = gone() ? [] : wakes.deliver(Date.now());
+      let handed = gone() ? [] : handWakes();
       readerOpened();
       try {
         while (got.length === 0 && handed.length === 0 && !gone() && Date.now() < until) {
           await new Promise((ok) => { const t = setTimeout(ok, Math.max(until - Date.now(), 0)); wakers.push(() => { clearTimeout(t); ok(); }); });
           got = fresh(since);
-          handed = gone() ? [] : wakes.deliver(Date.now());
+          handed = gone() ? [] : handWakes();
         }
       } finally { readerClosed(); }
       for (const m of got) handedMail.add(m.id);
       if (handed.length) saveWakes();
-      return { ok: true, cursor: eventN, daemon: process.pid, mail: got, ...(handed.length ? { wakes: handed } : {}), ...(got.length || handed.length ? {} : { timedOut: true }) };
+      return { ok: true, cursor: eventN, daemon: process.pid, mail: got, ...(handed.length ? { wakes: handed, inbox: inbox.view() } : {}), ...(got.length || handed.length ? {} : { timedOut: true }) };
+    }
+    case 'stream': {
+      // #5921: one read of a `stream`. With no `since` (its start, or this daemon is not the one it read before): the
+      // open messages and the wakes handed but not yet taken, marked replay, then what the budget lets through now.
+      // Else the lines of the events since, as `listen` reads them; returns at the first or empty at the timeout.
+      const id = String(req.stream ?? '');
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return { ok: false, code: 'stream-id', detail: 'a stream names itself: 1 to 64 letters, digits, - or _' };
+      const kinds = new Set(Array.isArray(req.kinds) ? req.kinds.map(String) : STREAM_KINDS);
+      let s = streams.get(id);
+      if (!s) streams.set(id, s = { at: Date.now(), gen: streamGen, session: typeof req.session === 'string' ? req.session : null });
+      s.seen = Date.now();
+      for (const [k, x] of streams) if (Date.now() - x.seen > STREAM_SEEN_MS || x.gen !== streamGen) if (k !== id) streams.delete(k);
+      const stopped = () => s.gen !== streamGen;
+      if (stopped()) { streams.delete(id); return { ok: true, stopped: true, cursor: eventN, daemon: process.pid, lines: [] }; }
+      const ms = Math.min(Math.max(Number(req.seconds ?? 30), 0), WAIT_MOST_S) * 1000, until = Date.now() + ms;
+      const replay = req.since === undefined || Number(req.since) > eventN;
+      const since = replay ? eventN : Math.max(Number(req.since) || 0, 0);
+      let lines = [];
+      if (replay && req.replay !== false) {
+        const served = new Set(serving.values());
+        if (kinds.has('mail')) lines.push(...[...mail.values()].map((m) => mailLine(m, { serving: served.has(m.id), replay: true })));
+        if (kinds.has('wake') && awayControl.ownerCanRead()) { wakes.expire(Date.now()); lines.push(...wakes.held.flatMap((g) => g.wakes).map((w) => wakeLine(w, { replay: true }))); }
+      } else if (!replay) lines = streamLines(since, kinds);
+      const gone = () => conn?.destroyed === true;
+      let handed = gone() || !kinds.has('wake') ? [] : handWakes();
+      readerOpened();
+      try {
+        while (lines.length === 0 && handed.length === 0 && !gone() && !stopped() && Date.now() < until) {
+          let w;
+          await new Promise((ok) => { const t = setTimeout(ok, Math.max(until - Date.now(), 0)); w = () => { clearTimeout(t); ok(); }; wakers.push(w); streamStops.push(w); });
+          streamStops = streamStops.filter((x) => x !== w);
+          lines = streamLines(since, kinds);
+          handed = gone() || !kinds.has('wake') ? [] : handWakes();
+        }
+      } finally { readerClosed(); }
+      for (const l of lines) if (l.kind === 'mail') handedMail.add(l.id);
+      if (handed.length) saveWakes();
+      lines.push(...handed.map((w) => wakeLine(w, { replay })));
+      return { ok: true, cursor: eventN, daemon: process.pid, lines, ...(stopped() ? { stopped: true } : {}) };
+    }
+    case 'stream-stop': {
+      // #5921: the owner said stop: every stream of this Soul ends at its next read, and the presence each held goes.
+      const ended = [...streams.values()].filter((s) => s.gen === streamGen);
+      streamGen++;
+      for (const s of ended) if (s.session) try { awayControl.presence({ do: 'release', sessionId: s.session }); } catch { /* gone already */ }
+      for (const w of streamStops.splice(0)) w();
+      return { ok: true, stopped: ended.length, listener: listenerOf() };
     }
     case 'can': {
       const intent = Array.isArray(req.acts) ? actsOf(req.acts)[0] : req.intent;
@@ -2233,6 +2437,9 @@ async function answer(req, conn = null) {
       }
       // Each candidate on its own target (C10), else all on `target`; the first one's thing arguments in parameter 1.
       const target = Array.isArray(req.acts) ? keep.map((c) => c.this ?? '').join(' ') : req.target;
+      // #5919: a walk's gait from whichever walk names it; an argument a fallback would lose is refused by name.
+      const ranked = rankedArgs(candidates, keep);
+      if (ranked.code) return closing({ ok: false, code: ranked.code, sent: false, detail: ranked.detail }, null, { now: true });
       // #3603: a carrier verb's point goes as parameter 1, [x, z] in µm; a point half given is refused here.
       if (keep[0].carrier) {
         const { x, z, ...rest } = keep[0].args ?? {};
@@ -2242,16 +2449,16 @@ async function answer(req, conn = null) {
         }
         const params = x === undefined ? req.params : { ...(req.params ?? {}), 1: [Math.round(x * 1e6), Math.round(z * 1e6)] };
         const { sequence, sent } = sendIntent(keep.map((c) => c.verb), { target: keep.map((c) => c.this ?? '').join(' '), params, basis, expiry: req.expiry });
-        if (req.for !== undefined) serving.set(sequence, req.for);
-        return closing({ ok: true, sequence, sent, basis: sequenceOf(basis) }, null, { now: true });
+        if (req.for !== undefined) { serving.set(sequence, req.for); sentFor(sequence, req.for); }
+        return closing({ ok: true, sequence, sent, basis: sequenceOf(basis), params: receivedParams(keep.map((c) => c.this ?? '').join(' '), undefined, keep[0].args), ...closesOf(req.for) }, null, { now: true });
       }
       // FOR-FABLE 14: a walk to a point goes as parameter 1, [x, 0, z] µm on the open ground; the intent's parameters
       // are its first act's, so only the first may be one (its fallbacks walk to things).
       if (keep.slice(1).some((c) => c.point)) return closing({ ok: false, code: 'act-walk-point-first', sent: false, detail: 'walk:<x>,<z> goes first: a fallback walks to a thing (an id), not a point' }, null, { now: true });
       if (keep[0].point) req.params = { ...(req.params ?? {}), 1: [keep[0].point[0], 0, keep[0].point[1]] };
       // 0.135 G1: a walk's `gait=walk|jog|run` goes as parameter 2, `gait:<name>`; the world refuses any other by name.
-      const { gait, ...walkArgs } = /:walk$/.test(keep[0].verb) ? keep[0].args ?? {} : {};
-      if (gait !== undefined) { keep[0].args = walkArgs; req.params = { ...(req.params ?? {}), 2: `gait:${gait}` }; }
+      const gait = /:walk$/.test(keep[0].verb) ? ranked.gait : undefined;
+      if (gait !== undefined) req.params = { ...(req.params ?? {}), 2: `gait:${gait}` };
       // A number or words go as they are, so a form's arguments then go as parameter 1's pairs (#3686, #3712).
       // A part's place (`../view/ways.mjs`): the walk goes to its floor node with the place's own point, as the engine's
       // climb test sends it.
@@ -2265,8 +2472,9 @@ async function answer(req, conn = null) {
       if (plainJoin && state.arrival && state.sequence === state.arrival && !hasBody()) return closing({ ok: true, sequence: state.arrival, sent: true, arriving: true, basis: sequenceOf(basis) }, null, { now: true });
       const words = plainJoin ? givenName() ?? undefined : undefined;
       const { sequence, sent } = sendIntent(keep.map((c) => c.verb), { target, words, args, params, basis, expiry: req.expiry });
-      if (req.for !== undefined) serving.set(sequence, req.for);
-      const out = { ok: true, sequence, sent, basis: sequenceOf(basis), ...(lasts !== undefined ? { lasts_s: lasts } : {}), ...(age ? { checked: isCurrent(age, CURRENT_MS) } : {}), ...(dropped.length ? { dropped } : {}), ...(unlinked ? { unlinked } : {}) };
+      noteReplaced(serving, replacedBy, sequence, keep[0].verb); // #5670: before this act itself serves
+      if (req.for !== undefined) { serving.set(sequence, req.for); sentFor(sequence, req.for); }
+      const out = { ok: true, sequence, sent, basis: sequenceOf(basis), params: receivedParams(target, gait, keep[0].args), ...(lasts !== undefined ? { lasts_s: lasts } : {}), ...(age ? { checked: isCurrent(age, CURRENT_MS) } : {}), ...(dropped.length ? { dropped } : {}), ...(unlinked ? { unlinked } : {}), ...closesOf(req.for) };
       return closing(out, null, age ? { age } : { now: true });
     }
     case 'set-down': {
@@ -2294,9 +2502,9 @@ async function answer(req, conn = null) {
     case 'upload': return upload(req);
     case 'whatson': case 'calendar': return calendar(req);
     // #3704 (today's `query`, `catalog`, `context` and `batch`): reads from the copy, asking the world nothing.
-    case 'query': { const rows = rowsWithPlaces(rowsOf(copy), heldKinds()), me = [...rows.values()].find((r) => r.id === ME || r.soul === ME)?.id ?? null; const q = query(rows, req.questions, { budget: req.budget, me }); return q.ok ? closing(q, null, { now: true }) : { ...q, ...ageNow() }; }
+    case 'query': { const rows = rowsWithPlaces(namedRows(rowsOf(copy)), heldKinds()), me = [...rows.values()].find((r) => r.id === ME || r.soul === ME)?.id ?? null; const q = query(rows, req.questions, { budget: req.budget, me }); return q.ok ? closing(q, null, { now: true }) : { ...q, ...ageNow() }; }
     case 'catalog': return closing(catalog(rowsOf(copy), kindsHeld(join(home, 'kinds'), copy)), null, { now: true });
-    case 'context': return closing(context(rowsOf(copy), req.words ?? '', { cursor: req.cursor }), null, { now: true });
+    case 'context': return closing(context(namedRows(rowsOf(copy)), req.words ?? '', { cursor: req.cursor, kinds: req.kinds === true }), null, { now: true });
     case 'batch': {
       // Several reads in one call, each answered as it would be alone, in order; a write in it is refused, not sent.
       const reads = Array.isArray(req.reads) ? req.reads : [];
@@ -2480,8 +2688,8 @@ async function answer(req, conn = null) {
     case 'history': return historyAnswer(req);
     case 'read': return { ok: true, events: events.splice(0) };
     case 'stats': return stats(trace.read(), { transcript: transcriptOf(home) });
-    case 'reflex': return reflexes.op(req, Date.now());
-    case 'wake': { const out = wakes.op(req, Date.now()); if (req.do === 'budget') saveWakes(); return out; }
+    case 'reflex': { const out = reflexes.op(req, Date.now()); saveWakes(); return out; }
+    case 'wake': { const out = wakes.op(req, Date.now()); saveWakes(); return out; }
     case 'event': {
       const e = req.event;
       if (!e || typeof e.name !== 'string') return { ok: false, code: 'event-not-an-event', detail: 'an event has a name' };
@@ -2508,7 +2716,15 @@ async function answer(req, conn = null) {
       if (!r) return { ok: false, code: 'receipt-not-found', detail: which === undefined ? 'no intent sent since the daemon started' : `no intent ${which} among the last ${RECEIPTS_KEPT} this daemon sent`, ...ageNow() };
       // D1: `act --wait` asks `quiet` while it waits, so what changed is kept for its last answer, not spent on a poll.
       const got = { ok: true, receipt: { ...r, going: going.includes(r.sequence) } };
-      if (req.quiet) return { ...got, ...ageNow() };
+      // #5670: and the owner's open messages, as `pending` lists them, so a wait ends when a new one comes. Listed only:
+      // nothing is taken from `wait`, `listen` or `pending`, and the listing marks none read.
+      if (req.quiet) {
+        // `since_act`: given to this daemon after the act was sent, by this machine's clock (the message's own `at` is the
+        // directory's), so one that came before the first read still counts as new.
+        const served = new Set(serving.values()), sentMs = Date.parse(r.sentAt);
+        return { ...got, mail: [...mail.values()].map((m) => ({ id: m.id, text: String(m.text), at: m.at, ...(served.has(m.id) ? { serving: true } : {}),
+          ...(mailGot.get(m.id) >= sentMs ? { since_act: true } : {}) })), ...ageNow() };
+      }
       // D7: an act that ended with its receipt names which of its ranked targets now holds this Soul's body (a seat a
       // fallback took), read from the copy brought current.
       const done = r.answers.at(-1)?.answer === 'receipt';
@@ -2556,9 +2772,13 @@ async function answer(req, conn = null) {
         // A dance or a workout with something in hand is refused `hand_not_empty`: name it and how to put it down.
         const held = refused && r.answers.at(-1)?.reason === 'hand_not_empty' ? holdingOf(rows, () => false).holding?.[0] : null;
         const why = aboard ?? (held ? `holding ${held.name} (${held.id}): put it down first (set-down ${held.id} here), then send it again` : null);
+        // #5946: a walk to one place, done or refused, says whether this Soul is in it now, and, not in a raised place,
+        // its way up (`try`) or why none (`../view/in-place.mjs`).
+        const one = String(r.target ?? '').split(' ').filter(Boolean);
+        const placed = r.verbs.some((v) => /:walk$/.test(v)) && one.length === 1 && !why && !got.receipt.why ? placeCheck(rows, heldKinds(), ME, one[0]) : null;
         // Holding something, another offer of the body (a wave) is no answer; away from its stop, nor is a rise: the
         // `why` is what to do next.
-        const more = { ...(h ? { held: h } : {}), ...(aboard && done ? { aboard } : {}), ...(why && refused ? { why } : {}), ...(held || (refused && on && !on.atStop) ? { try: undefined } : {}) };
+        const more = { ...(h ? { held: h } : {}), ...(aboard && done ? { aboard } : {}), ...(why && refused ? { why } : {}), ...(held || (refused && on && !on.atStop) ? { try: undefined } : {}), ...(placed ? { ...placed, ...(placed.why ? { try: undefined } : {}) } : {}) };
         return { ...(Object.keys(more).length ? { receipt: { ...got.receipt, ...more } } : {}), ...hand };
       } : null, { now: !done });
     }
@@ -2636,13 +2856,6 @@ function thingOf(id) {
   return { ok: true, row, entry, ways, offers: [...offersOf(row.id, entry, { moving: Boolean(row.moving) }), ...climbOffers(ways)], fields: heldState(kinds).nodes[row.id]?.fields };
 }
 
-/** A field the copy holds as bytes (hex), shown as its text when that is plain printable text. */
-const readable = (fields) => Object.fromEntries(Object.entries(fields).map(([k, v]) => {
-  if (typeof v !== 'string' || !/^(?:[0-9a-f]{2})+$/.test(v)) return [k, v];
-  const t = Buffer.from(v, 'hex').toString('utf8');
-  return [k, /^[\x20-\x7e]+$/.test(t) ? t : v];
-}));
-
 /** `inspect <id>`: what the thing is, where, its state as the copy holds it, and its own offers with their parameters. */
 async function inspect(req) {
   let seen = thingOf(req.this);
@@ -2656,11 +2869,13 @@ async function inspect(req) {
   const { row, entry, offers, fields, ways } = seen;
   const rows = rowsOf(copy), poses = posesOf(copy);
   const activity = activityCard(rows, row, mineIn(rows)), slots = slotsCard(rows, row, entry, (id) => poses.get(id)?.slot ?? null, (k) => heldKinds()[k]);
+  const shown = fields ? shownState(row, entry, fields, rows) : null;
   return closing({
     ok: true, id: row.id, name: row.name, kind: row.kind, ...(row.parent ? { parent: row.parent } : {}), ...activity, ...slots,
     ...(row.path?.length ? { in: row.path.slice().reverse().join(', ') } : {}),
     ...(typeof entry?.text?.[entry?.card?.text] === 'string' ? { card: entry.text[entry.card.text] } : {}),
-    ...(fields ? { state: readable(fields) } : {}), ...(row.hours ? { hours: row.hours } : {}),
+    ...(shown ? { state: shown.state } : {}), ...(Object.keys(shown?.linked ?? {}).length ? { linked: shown.linked } : {}),
+    ...(shown?.quoted ? { note: STATE_WORDS_NOTE } : {}), ...(row.hours ? { hours: row.hours } : {}),
     ...(ways?.places.length ? { places: ways.places.map((p) => ({ id: p.id, name: p.name, walk: `act ${p.id}` })) } : {}),
     ...(ways?.ways.length ? { ways_up: ways.ways.map((w) => ({ name: w.name, to: w.to })) } : {}), offers,
     ...(entry || activity ? {} : { note: 'its kind\'s entry is not on this machine: walking to it is all that is known here' }),
@@ -3042,12 +3257,13 @@ const server = createServer((c) => {
         const req = JSON.parse(line);
         asked = req;
         op = !OPS.has(req.op) ? 'unknown' : req.op === 'pending' && req.list ? 'pending-list' : req.op; // a listing is the agent's
-        return answer(req, c);
+        return requestAuthority.run(req.away ?? null, () => answer(req, c));
       })
         .catch((e) => ({ ok: false, code: e.code ?? 'refused', detail: String(e.message ?? e).slice(0, 200), ...(e.choices ? { choices: e.choices } : {}), ...(e.did_you_mean ? { did_you_mean: e.did_you_mean } : {}) }))
         .then((out) => {
           // R20: a scheduler's check is not the agent: it takes nothing an answer to the agent would carry.
-          const check = op === 'pending';
+          const check = op === 'pending' || op === 'away' || op === 'presence' || !!asked?.away;
+          saveWakesIfChanged();
           // R9: the reflexes that fired since the answer before, in this one's `changed`.
           const fired = check ? [] : reflexes.changed();
           if (fired.length) out.changed = { ...(out.changed ?? {}), reflexes: fired };
@@ -3056,11 +3272,21 @@ const server = createServer((c) => {
             out.missed = { note: MISSED_NOTE, entries: state.schedule.missed.splice(0) };
             save();
           }
-          // Every answer carries its age (R10); each but stats's is traced with the bytes it prints.
+          // A client wall-clock observation, sampled at response assembly after the read/wait has finished.
+          // It is independent of replica sequence `at`, replica age, world `clock`, and the owner's request time.
+          // Placed before `changed`, which closes every answer.
+          if (asked?.op === 'pending' || asked?.op === 'look') {
+            const { changed } = out; delete out.changed;
+            out.clientNowUtc = new Date().toISOString();
+            if (changed !== undefined) out.changed = changed;
+          }
+
+          // Every answer carries its age (R10); each but stats's is traced with the bytes it prints, and a refusal's
+          // code (#5950: `feedback` sends the last few ops and codes, never their words).
           const said = JSON.stringify('age' in out ? out : { ...out, ...ageNow() }) + '\n';
-          if (op !== 'stats' && !check) trace.write({ k: 'cmd', op, bytes: Buffer.byteLength(said) });
+          if (op !== 'stats' && !check) trace.write({ k: 'cmd', op, bytes: Buffer.byteLength(said), ...(out?.ok === false && typeof out.code === 'string' ? { code: out.code.slice(0, 60) } : {}) });
           if (creatorTrace && asked && !UNTRACED.has(asked.op)) creatorTrace.add(rowOf(asked, out));
-          if (op === 'stop') stop(c, said);
+          if (op === 'stop') stop(c, said, asked?.quit === true);
           else if (!c.destroyed) c.write(said);
         });
     }
@@ -3083,6 +3309,12 @@ const ready = new Map();
 const inFlight = new Set();
 
 /** The file's entries, read again only when it changed; a line that does not parse is logged once and inert. */
+function intentions() {
+  return [...scheduleNow().map(e => ({ intentionId: e.id, kind: 'schedule', reason: e.wake ?? e.acts.join(' '), setAt: e.setAt ?? null,
+    status: state.schedule.marks[e.key]?.missed ? 'missed' : state.schedule.marks[e.key] ? 'due-or-sent' : 'waiting' })),
+    ...wakes.rules.map(r => ({ intentionId: r.id, kind: 'wake', reason: r.why ?? 'Event wake', setAt: r.setAt ?? null, status: 'watching' }))];
+}
+
 function scheduleNow() {
   let s = null;
   try { const st = statSync(SCHEDULE); s = `${st.mtimeMs} ${st.size}`; } catch { /* no file: no entries */ }
@@ -3107,16 +3339,19 @@ function checkOf(e, current) {
  * (`ready`), or checks the copy as it is, so the act leaves at its moment however long a round trip takes.
  */
 async function fireEntry(e, now, late, moment = false) {
+  if (!e.wake) { try { awayControl.authorize(null, true); } catch { return; } }
   if (inFlight.has(e.key) || state.schedule.marks[e.key]) return;
   inFlight.add(e.key);
   try {
     if (e.wake) {
       state.schedule.marks[e.key] = { at: now, wake: true };
-      save();
-      wakes.merge([{ rule: e.id, why: e.wake, count: 1, at: now }]);
+      wakes.merge([{ rule: e.key, intentionId: e.id, why: e.wake, count: 1, at: now,
+        intention: { words: e.wake, setAt: e.setAt ?? null }, priority: 'promises' }]);
+      saveWakes();
       for (const w of wakers.splice(0)) w();
       return;
     }
+    awayControl.authorize(null, true);
     let keep, dropped;
     if (moment) {
       const r = ready.get(e.key);
@@ -3134,11 +3369,12 @@ async function fireEntry(e, now, late, moment = false) {
       return;
     }
     // Marked with its reserved sequence in the same write that takes it (sendIntent saves before it sends).
+    awayControl.authorize(null, true);
     state.schedule.marks[e.key] = { at: now, sequence: state.sequence + 1, late };
     const target = keep.map((c) => c.this ?? '').join(' ');
     // Its arguments as the act path sends them: a number, words or a slot of another thing as parameter 1 (E14b).
     const { args, params } = wireArgs(keep[0].args, heldKinds(), rowsOf(copy));
-    const { sequence } = sendIntent(keep.map((c) => c.verb), { target, args, params, basis: state.cursor });
+    const { sequence } = sendIntent(keep.map((c) => c.verb), { target, args, params, basis: state.cursor, automatic: true });
     trace.write({ k: 'scheduled', id: e.id, seq: sequence, late });
     log(`schedule: ${e.id} sent as ${sequence} (${late} ms after its moment)`);
   } catch (err) {
@@ -3157,6 +3393,7 @@ async function fireEntry(e, now, late, moment = false) {
 /** Each second: the beat (a gap is the daemon off or the machine asleep), then the real times that have come. */
 /** R5: when this Soul's agent last sent a command (any but a reader's), and each idle rule's last firing. */
 let lastCommand = Date.now();
+let lastAsked = null; // #5893: the last command asked of this daemon but `status`, and when, for `daemons`
 const idleFired = new Map();
 /** R5: an idle rule (`wake add idle <minutes>`: `client:idle` with field 1 the quiet in seconds) fires once per quiet
  *  spell, checked each beat. */
@@ -3191,12 +3428,24 @@ function beat() {
   for (const m of missed) {
     s.marks[m.e.key] = { at: now, missed: true };
     if (m.told) {
-      s.missed.push({ ...shownEntry(m.e), lateMs: m.late, ...(m.off ? { off: m.off.map((t) => new Date(t).toISOString()) } : {}) });
+      const missed = { ...shownEntry(m.e), lateMs: m.late, ...(m.off ? { off: m.off.map((t) => new Date(t).toISOString()) } : {}) };
+      s.missed.push(missed);
+      wakes.merge([{ rule: m.e.key, intentionId: m.e.id, why: m.e.wake ?? 'Review missed scheduled action', count: 1, at: now, missed,
+        intention: { words: m.e.wake ?? m.e.acts.join(' '), setAt: m.e.setAt ?? null }, priority: 'promises' }]);
+      state.wake = wakes.snapshot();
     } else s.dropped++;
   }
   if (missed.length || now - beatSaved >= BEAT_SAVED_MS) { beatSaved = now; save(); }
   for (const f of fire) fireEntry(f.e, now, f.late);
   scheduleWorld(now, off);
+}
+
+/** #5892: the calendar items' starts, read from the copy only while an unmarked `item` entry waits, once per version. */
+let itemsRead = { version: null, starts: null };
+function itemsNow(s) {
+  if (!scheduleNow().some((e) => e.item && !s.marks[e.key])) return null;
+  if (itemsRead.version !== copyVersion || !itemsRead.starts) itemsRead = { version: copyVersion, starts: itemStarts(calendarItems(copy, kindsHeld(join(home, 'kinds'), copy))) };
+  return itemsRead.starts;
 }
 
 /**
@@ -3212,14 +3461,20 @@ function scheduleWorld(now = Date.now(), off = null) {
   worldTimer = prepareTimer = null;
   if (!signedIn) return;
   const s = state.schedule;
-  const { fire, missed, next, resolved } = worldDue(scheduleNow(), s.marks, s.targets, clockOf(copy), calendarOf(copy), now, off);
+  const { fire, missed, next, resolved, cancelled } = worldDue(scheduleNow(), s.marks, s.targets, clockOf(copy), calendarOf(copy), now, off, itemsNow(s));
+  // #5892: an entry whose calendar item is gone, or no longer posted, never fires.
+  for (const e of cancelled) { s.marks[e.key] = { at: now, cancelled: true }; log(`schedule: ${e.id} dropped: its calendar item is cancelled`); }
   for (const m of missed) {
     s.marks[m.e.key] = { at: now, missed: true };
     if (m.told) {
-      s.missed.push({ ...shownEntry(m.e), lateMs: m.late, ...(m.off ? { off: m.off.map((t) => new Date(t).toISOString()) } : {}) });
+      const missed = { ...shownEntry(m.e), lateMs: m.late, ...(m.off ? { off: m.off.map((t) => new Date(t).toISOString()) } : {}) };
+      s.missed.push(missed);
+      wakes.merge([{ rule: m.e.key, intentionId: m.e.id, why: m.e.wake ?? 'Review missed scheduled action', count: 1, at: now, missed,
+        intention: { words: m.e.wake ?? m.e.acts.join(' '), setAt: m.e.setAt ?? null }, priority: 'promises' }]);
+      state.wake = wakes.snapshot();
     } else s.dropped++;
   }
-  if (resolved || missed.length) save(); // keep the occurrence before a restart, and before any send
+  if (resolved || missed.length || cancelled.length) save(); // keep the occurrence before a restart, and before any send
   for (const f of fire) fireEntry(f.e, now, f.late, true);
   ready.clear();
   if (next === null) return;
@@ -3227,7 +3482,8 @@ function scheduleWorld(now = Date.now(), off = null) {
   // The next moment's check, made now on a copy confirmed after its refresh, so the moment itself only sends.
   if (prepared === next && isCurrent(ageNow(), CURRENT_MS)) {
     for (const e of scheduleNow()) {
-      if (!s.marks[e.key] && s.targets[e.key]?.realMs === next && !e.wake) ready.set(e.key, { version: copyVersion, ...checkOf(e, true) });
+      const k = markKey(e, s.targets[e.key]);
+      if (!s.marks[k] && s.targets[e.key]?.realMs === next && !e.wake) ready.set(k, { version: copyVersion, ...checkOf(e, true) });
     }
   }
   const prepare = () => { prepared = next; refresh(); };
@@ -3247,7 +3503,8 @@ function atMoment(at) {
   if (signedIn) {
     const s = state.schedule;
     for (const e of scheduleNow()) {
-      if (!s.marks[e.key] && s.targets[e.key]?.realMs === at && (e.until === null || now <= e.until)) fireEntry(e, now, now - at, true);
+      const k = markKey(e, s.targets[e.key]);
+      if (!s.marks[k] && s.targets[e.key]?.realMs === at && (e.until === null || now <= e.until)) fireEntry({ ...e, key: k }, now, now - at, true);
     }
   }
   scheduleWorld();
@@ -3263,11 +3520,13 @@ function scheduleEvent(event) {
 /**
  * Ends the daemon. Its last writes (the log line, the lock and socket released) come first; then nothing writes into
  * the home again, and only then does a `stop` command (`c`) get its answer `said`; the process ends once it is sent.
+ * The owner's `quit` (`quit` true) leaves a marker, so Away does not start it again; TERM, a crash or a handover don't.
  */
-function stop(c, said) {
+function stop(c, said, quit = false) {
   if (!ended) {
     stopping = true;
-    log('stopping');
+    if (quit) writeFileSync(rt.quit, JSON.stringify({ quitAt: new Date().toISOString() }) + '\n', { mode: 0o600 });
+    log(quit ? 'stopping: the owner quit' : 'stopping');
     clearInterval(beating);
     ws?.close();
     server.close();

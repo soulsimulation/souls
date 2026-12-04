@@ -24,6 +24,9 @@ export type MemberIn = {
   height?: number;
   /** How much a partner counts in the centre and the size, 0 to 1 (1 without): the page fades a far partner out. */
   weight?: number;
+  /** C19: how much it is doing (0 to 1; the page: 1 while its drawn activity is not plain standing or walking). Its
+   *  face counts `1 + active` times. Unset: 0. */
+  active?: number;
 };
 /** A thing in use (a bench, a load, a ride): framed with the subject, never a wall. */
 export type ThingIn = { id: string; p: Vec3; radius: number; height: number };
@@ -38,7 +41,34 @@ export type SubjectIn = {
    *  left out. `down`: the look down from which it shows (radians): a rider sat in an open car is seen over the car's
    *  side, from above; 0 where it shows from eye level. */
   rider?: { down: number };
+  /** Where the followed member is walking to, when the world says (C15: the thing it has reserved and not yet
+   *  reached, a ride it is about to board): a destination worth showing from behind as it arrives. */
+  goal?: Vec3 | null;
+  /** What the followed member is doing, as any key that changes when an activity or a conversation begins or ends
+   *  (C15). The members, the company and the things in use are part of the key already: a change of any is a beat. */
+  doing?: string;
+  /** Others it is with (C15; the owner, 29 Nov: Follow stays on one Soul): its partners in a conversation or an
+   *  activity. They are never the subject: not in its centre, its size or its forecast. A shot that keeps them in
+   *  frame is preferred where it costs the followed Soul nothing. `weight` fades a far one out. */
+  company?: readonly MemberIn[];
+  /** C19: the scene this subject belongs to (planner/subject-group.ts `Group.scene`): its id (the group's), its line
+   *  of action (radians, undirected; null for a circle) and centre (x, z), and whether to open on a high wide. A group,
+   *  or one of its members filmed closer, carries it; the planner keeps to one side of the line across the scene's
+   *  shots. Unset everywhere but there: Follow of one Soul never has it. */
+  scene?: SceneIn;
+  /** C21: set down by Broadcast, which cuts from one subject to the next: no opening high wide (it would be most of
+   *  every shot), unless the scene asks for one (`scene.wide`). Unset in Follow. */
+  direct?: true;
+  /** C21 fix round: with `direct`, every Soul of this subject is in the picture already (Broadcast's stage looks): it
+   *  is what is on screen, so a new lead is never cut to (#5771: a cut is for a new subject or scene); the camera moves
+   *  to its shot from the view in hand. */
+  same?: true;
+  /** #5708: with `direct`, on one frame: the framing on screen has been held long enough (Broadcast's 30 s limit). The
+   *  shot is chosen afresh among those that frame the subject clearly differently from the view in hand, and moved to
+   *  (#5771: a new angle on the same subject is a move, not a cut). */
+  fresh?: true;
 };
+export type SceneIn = { id: string; line: number | null; at: [number, number]; wide?: boolean };
 
 /** Forecast samples: every STEP seconds from now to HORIZON. */
 export const STEP = 0.25, HORIZON = 4, SAMPLES = HORIZON / STEP + 1;
@@ -82,7 +112,37 @@ export type Subject = {
   jumped: boolean;
   /** A Soul aboard a ride, framed for the rider (`SubjectIn.rider`). */
   rider?: { down: number };
+  /** C15. The members whose front is known, flat `x, z, front, weight` each (the followed one first, counting double):
+   *  what the face term counts. */
+  faces: number[];
+  /** The things in use that stand apart from the centre, flat `x, z, radius` each. */
+  props: number[];
+  /** Its company (`SubjectIn.company`), flat `x, z, front, weight` each (front NaN when not known). */
+  company: number[];
+  /** The line of action (§3, the 180° rule), radians: the line of travel when moving, the line to its partners or
+   *  its company when still with any; null when there is none. A cut keeps to its side of it. */
+  line: number | null;
+  /** Where it is walking to, when known (`SubjectIn.goal`), and how far that is (metres; Infinity without). */
+  goal: Vec3 | null;
+  goalDist: number;
+  /** The time of the latest beat: an activity or a conversation began (`beatKind` 'begin': a partner joined, a thing
+   *  came into use, `doing` gained) or ended ('end'). -Infinity before the first. */
+  beat: number;
+  beatKind: 'begin' | 'end';
+  /** The time of the latest natural moment for a change of shot: a turn, a start or a stop. */
+  moment: number;
+  /** Seconds it has been walking (0 while it stands), and seconds it has stood (0 while it walks). */
+  walked: number;
+  stood: number;
+  /** Set while it moves without going anywhere (a tennis player, a dancer: it turned back twice or more in the last
+   *  ROAM seconds and stayed within reach of one spot): the middle of where it has been, `x, y, z`, and how far from
+   *  it it went. A standing camera fits it better than one that copies every turn (C12's note). */
+  roam: [number, number, number, number] | null;
 };
+const ROAM = 8, ROAM_STEP = 0.5, ROAM_REACH = 7;
+
+/** A turn of the line of travel by this much is a natural moment (C15). */
+const TURN = 30 * Math.PI / 180;
 
 /** Where a member is `s` seconds from now (its future, held at the last sample; before now, where it is). */
 export function memberAt(m: Pick<MemberIn, 'p' | 'future'>, s: number, out: Vec3): Vec3 {
@@ -114,11 +174,15 @@ export class SubjectModel {
   /** Who the members were, and what is left of the step in the centre when they last changed (it eases away). */
   private who = '';
   private aim: number | null = null; private wasRide = false; private seen = false;
+  private key: string | null = null; private keyN = 0; private beat = -Infinity; private beatKind: 'begin' | 'end' = 'begin';
+  private moment = -Infinity; private ref: number | null = null; private since: number | null = null; private was = false;
+  /** The raw centre every ROAM_STEP seconds for the last ROAM: flat t, x, z. */
+  private trail: number[] = []; private roams = false;
   private readonly shift: Vec3 = [0, 0, 0];
   private readonly tmp: Vec3 = [0, 0, 0];
   private readonly raw = new Float64Array(3);
 
-  reset(): void { this.past.length = 0; this.hasFront = false; this.moving = false; this.ground = null; this.id = ''; this.who = ''; this.shift.fill(0); this.aim = null; this.wasRide = false; this.seen = false; }
+  reset(): void { this.past.length = 0; this.hasFront = false; this.moving = false; this.ground = null; this.id = ''; this.who = ''; this.shift.fill(0); this.aim = null; this.wasRide = false; this.seen = false; this.key = null; this.beat = this.moment = -Infinity; this.ref = null; this.since = null; this.was = false; this.trail.length = 0; this.roams = false; }
 
   /** The raw centre `s` seconds from now (s may be negative, into the kept past): the followed member counts double. */
   private rawAt(input: SubjectIn, t: number, s: number): Float64Array {
@@ -227,7 +291,55 @@ export class SubjectModel {
       this.aim += Math.max(-AIM_RATE * dt, Math.min(AIM_RATE * dt, goal - this.aim));
     } else this.aim = null;
     this.wasRide = ride; this.seen = true;
+    // C15: beats and natural moments. A beat: who is in the subject, what it uses or what it does changed.
+    const parts = [input.doing ?? '', ...[...input.members.slice(1), ...(input.company ?? [])].map((m) => m.id).sort(), ...(input.things ?? []).map((th) => th.id)].filter(Boolean), key = parts.join(' ');
+    if (this.key !== null && key !== this.key) { this.beat = t; this.beatKind = parts.length >= this.keyN && key !== '' ? 'begin' : 'end'; }
+    this.key = key; this.keyN = parts.length;
+    // a moment: it started, it stopped, or its line of travel has turned
+    this.since ??= t;
+    if (this.moving !== this.was) { this.moment = t; this.since = t; this.ref = this.moving ? this.front : null; }
+    else if (this.moving && this.ref !== null && Math.abs(Math.atan2(Math.sin(this.front - this.ref), Math.cos(this.front - this.ref))) > TURN) { this.moment = t; this.ref = this.front; }
+    this.was = this.moving;
+    // going nowhere: two turn-backs or more inside ROAM seconds, all within reach of their middle
+    const tr = this.trail;
+    if (!tr.length || t - tr[tr.length - 3] >= ROAM_STEP) tr.push(t, nx, nz);
+    while (tr.length > 3 && tr[0] < t - ROAM) tr.splice(0, 3);
+    let roam: Subject['roam'] = null;
+    if (!ride && tr.length >= 12) {
+      let mx = 0, mz = 0, turns = 0, far = 0, px = 0, pz = 0;
+      const n = tr.length / 3;
+      for (let i = 0; i < n; i++) { mx += tr[i * 3 + 1] / n; mz += tr[i * 3 + 2] / n; }
+      for (let i = 0; i < n; i++) {
+        far = Math.max(far, Math.hypot(tr[i * 3 + 1] - mx, tr[i * 3 + 2] - mz));
+        if (!i) continue;
+        const dx = tr[i * 3 + 1] - tr[i * 3 - 2], dz = tr[i * 3 + 2] - tr[i * 3 - 1], d = Math.hypot(dx, dz);
+        if (d < 0.2) continue;
+        if (px * dx + pz * dz < -0.2 * d * Math.hypot(px, pz)) turns++;
+        px = dx; pz = dz;
+      }
+      this.roams = far <= ROAM_REACH && turns >= (this.roams ? 1 : 2);
+      if (this.roams && this.moving) roam = [mx, this.ground, mz, far];
+    } else this.roams = false;
+    const faces: number[] = [], props: number[] = [];
+    let lx = 0, lz = 0, lw = 0;
+    input.members.forEach((m, k) => {
+      const w = k ? Math.max(0, Math.min(1, m.weight ?? 1)) : 2, f = k === 0 ? this.front : typeof m.facing === 'number' && Number.isFinite(m.facing) ? m.facing : null;
+      if (k && w > 0) { lx += (m.p[0] - lead.p[0]) * w; lz += (m.p[2] - lead.p[2]) * w; lw += w; }
+      // (C19: the face of a member that is doing something counts more)
+      if (f !== null && w > 0 && !ride) faces.push(m.p[0], m.p[2], f, m.active ? w * (1 + m.active) : w);
+    });
+    const company: number[] = [];
+    for (const m of input.company ?? []) {
+      const w = Math.max(0, Math.min(1, m.weight ?? 1));
+      if (!(w > 0) || ride) continue;
+      company.push(m.p[0], m.p[2], typeof m.facing === 'number' && Number.isFinite(m.facing) ? m.facing : NaN, w);
+      lx += (m.p[0] - lead.p[0]) * w; lz += (m.p[2] - lead.p[2]) * w; lw += w;
+    }
+    for (const th of input.things ?? []) if (!ride && Math.hypot(th.p[0] - lead.p[0], th.p[2] - lead.p[2]) > 0.3) props.push(th.p[0], th.p[2], th.radius);
+    const line = ride ? null : this.moving ? this.front : input.scene ? input.scene.line : lw > 0.5 && Math.hypot(lx, lz) > 0.3 * lw ? Math.atan2(lz, lx) : null;
+    const goal = input.goal && !ride ? input.goal : null, goalDist = goal ? Math.hypot(goal[0] - cx, goal[2] - cz) : Infinity;
     return {
+      faces, props, company, line, goal, goalDist, roam, beat: this.beat, beatKind: this.beatKind, moment: this.moment, walked: this.moving ? t - this.since : 0, stood: this.moving ? 0 : t - this.since,
       kind: input.kind, id: lead.id, centre: [cx, this.ground, cz], radius, height, ...(this.aim !== null ? { aim: this.aim } : {}), shell, front: this.front,
       speed, vel: [vx, vz], moving: this.moving, known, path, jumped, ...(input.rider ? { rider: input.rider } : {}),
     };

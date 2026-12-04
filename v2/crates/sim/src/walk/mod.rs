@@ -50,6 +50,15 @@ pub struct Mark {
     pub carried: bool,
     pub staying: bool,
     pub spot: Option<(Target, Id)>,
+    /// It stands on a floor's ground with no skill running on it: at rest, neither seated nor on its way somewhere.
+    /// Such a body keeps both radii from the spot tables' places though it asks for no place (#5617).
+    pub rests: bool,
+    /// It is a member of a crew (a carry's or a hold's): the world moves it with the crew's load or keeps it at its
+    /// grip, so a place it holds keeps no rest room from another target's places (#5605).
+    pub crew: bool,
+    /// The thing whose place its walk is to (a loose load's stand place, as the world reads it), if any: two places of
+    /// one thing keep no rest room from each other, as the thing's def spaced them (#5605).
+    pub place_of: Option<Id>,
 }
 
 /// One leg of a walk: walk to `to` (µm, in the frame of the node the body stands on), then cross `link`, or arrive.

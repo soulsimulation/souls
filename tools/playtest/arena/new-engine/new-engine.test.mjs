@@ -2,11 +2,11 @@
 // smoke.mjs (`node tools/playtest/arena/new-engine/smoke.mjs`).
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { addresses, runArgs, WORLD } from './world.mjs';
+import { addresses, runArgs, stopWorld, WORLD } from './world.mjs';
 import { lastJson, pairArgs, seatEnv } from './seat.mjs';
 import { noOldServer } from './smoke.mjs';
 import { frontDoor, genesisFor, templateName, withRoute, bindCanonicalAppearance, canonicalAppearanceNamed } from './old-page.mjs';
-import { mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -17,6 +17,17 @@ test("a scene's own genesis, or a template with things added, is the run's own t
     const g = genesisFor({ template: 'worlds/templates/hello-hamlet.json', add: [{ op: 'place', def: 'core:bench' }], dir });
     assert.equal(g.name, 'hello-hamlet'); assert.equal(g.templatesDir, join(dir, 'templates'));
     assert.deepEqual(JSON.parse(readFileSync(g.template, 'utf8')).batches.at(-1).ops, [{ op: 'place', def: 'core:bench' }]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("stopping a world removes its short socket link, never what it points to", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'souls-link-')), world = join(dir, 'world'), link = join(dir, 'w');
+  try {
+    mkdirSync(world); writeFileSync(join(world, 'kept'), 'x'); symlinkSync(world, link);
+    assert.ok(lstatSync(link).isSymbolicLink());
+    await stopWorld({ pid: null, link });
+    assert.equal(existsSync(link), false, 'the link is gone');
+    assert.equal(readFileSync(join(world, 'kept'), 'utf8'), 'x', 'the world folder is untouched');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

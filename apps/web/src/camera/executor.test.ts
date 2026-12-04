@@ -15,7 +15,8 @@ const PHONE: Lens = { fov: 45, aspect: 390 / 844, safe: safeArea(390, 844, { bot
 
 /** A subject at `x` on the x axis, walking along it at `speed`. */
 function subject(x: number, speed = 0): Subject {
-  return { kind: 'soul', id: 'a', centre: [x, 0, 0], radius: 0.45, height: 1.75, shell: 0.35, front: 0, speed, vel: [speed, 0], moving: speed > 0.2, known: 1, path: new Float64Array(0), jumped: false };
+  return { kind: 'soul', id: 'a', centre: [x, 0, 0], radius: 0.45, height: 1.75, shell: 0.35, front: 0, speed, vel: [speed, 0], moving: speed > 0.2, known: 1, path: new Float64Array(0), jumped: false,
+    faces: [], props: [], company: [], line: null, goal: null, goalDist: Infinity, roam: null, beat: -Infinity, beatKind: 'begin', moment: -Infinity, walked: 0, stood: 0 };
 }
 const shot = (azDeg: number, dist = 6, height = 2.1): Shot => ({ kind: 'track', az: azDeg * DEG, frame: 0, dist, height, fov: 45, anchor: null });
 /** Where a point shows in the frame of a camera at `eye` looking at `look`: across and up, -1 to 1. */
@@ -125,4 +126,41 @@ test('the safe area: in landscape and on an upright phone with the Soul card, th
     // the body is composed round the middle of the safe area, not of the frame
     assert.ok(Math.abs(middle / frames.length - (safe.top + safe.bottom) / 2) < 0.12, `middle ${middle / frames.length}`);
   }
+});
+
+// --- C15 (#5355) -----------------------------------------------------------------------------------------------------
+
+test('lead room: a subject crossing the frame sits back from its middle, on the side it comes from', () => {
+  // walking along +x, filmed from its side
+  const { frames } = run(12, (t) => ({ shot: SIDE, x: 1.4 * t, speed: 1.4 }));
+  const f = frames.at(-1)!, mid: Vec3 = [f.feet[0], 1, 0], x = shows(f.eye, f.look, mid, LAND)[0], ahead = shows(f.eye, f.look, [mid[0] + 1, 1, 0], LAND)[0];
+  assert.ok(Math.abs(x) > 0.1 && Math.abs(x) < 0.3, `off the middle by ${x}`);
+  assert.ok(Math.sign(ahead - x) === -Math.sign(x), 'the room is ahead of it');
+  // standing, it comes back to the middle
+  const stood = run(8, () => ({ shot: SIDE, x: 0 })).frames.at(-1)!;
+  assert.ok(Math.abs(shows(stood.eye, stood.look, [0, 1, 0], LAND)[0]) < 0.05);
+});
+const SIDE = shot(90);
+
+test('a shot may sit its subject low in the frame: the horizon goes off-centre under a big sky', () => {
+  const low: Shot = { ...shot(90, 10, 1.5), drop: -0.42 }, plain = shot(90, 10, 1.5);
+  const y = (sh: Shot) => { const f = run(6, () => ({ shot: sh, x: 0 })).frames.at(-1)!; return { body: shows(f.eye, f.look, [0, 1, 0], LAND)[1], horizon: shows(f.eye, f.look, [0, f.eye[1], -1000], LAND)[1] }; };
+  assert.ok(y(low).body < -0.3 && y(low).horizon < -0.15, JSON.stringify(y(low)));
+  assert.ok(Math.abs(y(plain).body) < 0.12);
+});
+
+test('a slow move of the shot\'s own takes its time, and a cut of the executor\'s own does not cross the line of action', () => {
+  // a far change with a cut to be had is a cut; told to take 7 s (an arc), it is a move of 7 s
+  const near = shot(80), far = shot(-25), slow: Shot = { ...shot(-25), over: 7, move: 'arc' };
+  const cut = run(3, (t) => ({ shot: t < 1 ? near : far, x: 0 }));
+  assert.ok(cut.frames.some((f) => f.t >= 1 && f.change === 'cut'));
+  const arc = run(10, (t) => ({ shot: t < 1 ? near : slow, x: 0 }));
+  assert.ok(!arc.frames.some((f) => f.t >= 1 && f.change === 'cut'));
+  const at = (t: number) => arc.frames[Math.round(t * 60)].eye, end = arc.frames.at(-1)!.eye;
+  assert.ok(Math.hypot(at(3.5)[0] - end[0], at(3.5)[2] - end[2]) > 1.5, 'still on its way after 2.5 s');
+  assert.ok(Math.hypot(at(8.5)[0] - end[0], at(8.5)[2] - end[2]) < 0.05, 'there after 7 s');
+  assert.ok(jolt(arc.frames) < 0.35);
+  // with a line of action along x (the subject's own), the same far change crosses it: the executor does not cut
+  const rig = new Rig(); rig.line = 0;
+  assert.ok(!run(3, (t) => ({ shot: t < 1 ? near : far, x: 0 }), { rig }).frames.some((f) => f.t >= 1 && f.change === 'cut'));
 });

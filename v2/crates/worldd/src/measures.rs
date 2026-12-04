@@ -234,6 +234,8 @@ pub struct Measures {
     /// The Souls embodied in the world as the last tick left them, plus one; 0 before a tick has set it (or in a world
     /// with no joins). `souls` in `health.json`: the number a world's card on the home page shows (26 Nov).
     souls: AtomicU64,
+    /// The ticks handed to the log and not yet answered.
+    pub log_waiting: LogWaiting,
 }
 
 impl Measures {
@@ -361,12 +363,15 @@ impl Measures {
         }
         o.push_str("},\"stalled\":");
         STALLS.json(&mut o);
+        self.log_waiting.json(&mut o);
         clock_json(&mut o);
         DISK.json(&mut o);
         o.push_str(",\"sync\":");
         SYNCS.json(&mut o);
         o.push_str(",\"audit\":");
         AUDIT.json(&mut o);
+        o.push_str(",\"sunk\":");
+        SUNK.json(&mut o);
         STREAM.json("stream", &mut o);
         let _ = write!(o, ",\"stream_queue\":{{{}}}", STREAM_QUEUE.fields());
         let shown = STREAM_SHOWN_WALL_MS.load(Ordering::Relaxed);
@@ -383,6 +388,13 @@ impl Measures {
         let _ = write!(
             o,
             ",\"stream_io\":{{\"parts\":{parts},\"part_syncs\":{part_syncs},\"part_waits\":{part_waits},\"syncs\":{syncs},\"waits\":{waits},\"bytes\":{bytes}}}"
+        );
+        // The part writer's thread beside the stream's: what waits for it, what it has done and its busy time.
+        let [queued, queued_bytes, done, busy_ns] = crate::view_out::io::files();
+        let _ = write!(
+            o,
+            ",\"stream_files\":{{\"queued\":{queued},\"queued_bytes\":{queued_bytes},\"done\":{done},\"busy_ms\":{}}}",
+            busy_ns / 1_000_000
         );
         BACKUP.json("stream_backup", &mut o);
         CLEANUP.json(&mut o);
@@ -561,6 +573,57 @@ impl Stalls {
     }
 }
 
+/// The ticks handed to the log and not yet answered: while the disk is behind they wait here, and this is what they
+/// hold (`log_waiting` in `health.json`): how many, their bytes (records, inputs, parts' stored bytes and answers),
+/// and the most bytes that ever waited.
+#[derive(Default)]
+pub struct LogWaiting {
+    ticks: AtomicU64,
+    bytes: AtomicU64,
+    most: AtomicU64,
+}
+
+impl LogWaiting {
+    /// Clock thread: a tick of `bytes` handed to the log.
+    pub fn handed(&self, bytes: u64) {
+        self.ticks.fetch_add(1, Ordering::Relaxed);
+        let now = self.bytes.fetch_add(bytes, Ordering::Relaxed) + bytes;
+        self.most.fetch_max(now, Ordering::Relaxed);
+    }
+
+    /// Answers thread: a tick of `bytes` on the disk and answered.
+    pub fn answered(&self, bytes: u64) {
+        self.ticks.fetch_sub(1, Ordering::Relaxed);
+        self.bytes.fetch_sub(bytes, Ordering::Relaxed);
+    }
+
+    /// The ticks waiting now.
+    pub fn ticks(&self) -> u64 {
+        self.ticks.load(Ordering::Relaxed)
+    }
+
+    /// The bytes waiting now.
+    pub fn bytes(&self) -> u64 {
+        self.bytes.load(Ordering::Relaxed)
+    }
+
+    /// The most bytes that ever waited.
+    pub fn most(&self) -> u64 {
+        self.most.load(Ordering::Relaxed)
+    }
+
+    /// `,"log_waiting":{"ticks":n,"bytes":n,"most_bytes":n}`.
+    pub fn json(&self, o: &mut String) {
+        let _ = write!(
+            o,
+            ",\"log_waiting\":{{\"ticks\":{},\"bytes\":{},\"most_bytes\":{}}}",
+            self.ticks.load(Ordering::Relaxed),
+            self.bytes.load(Ordering::Relaxed),
+            self.most.load(Ordering::Relaxed)
+        );
+    }
+}
+
 /// The edit checker's stages (#5216), in order: the bodies and the published copy it waits for (`basis`), the edit's
 /// check, the checker's town brought up to the copy, the plan with G2's guard (BUILDSAFE), the places and the Souls
 /// judged, and the walkers' maps.
@@ -730,6 +793,37 @@ pub struct Audit {
     dropped: AtomicU64,
 }
 
+/// The bodies whose feet lie below what they stand on (#5916, `walk.body-sunk`): how many are so after the last tick,
+/// and how many times a body became so. One per process, written by the clock thread after each tick.
+pub struct Sunk {
+    now: AtomicU64,
+    total: AtomicU64,
+}
+
+/// This process's sunk bodies.
+pub static SUNK: Sunk = Sunk {
+    now: AtomicU64::new(0),
+    total: AtomicU64::new(0),
+};
+
+impl Sunk {
+    /// Clock thread: `now` bodies sunk after a tick, `began` of them newly so.
+    pub fn saw(&self, now: u64, began: u64) {
+        self.now.store(now, Ordering::Relaxed);
+        self.total.fetch_add(began, Ordering::Relaxed);
+    }
+
+    /// `{"now":n,"total":n}`: `now` over 0 while a body stands below what it stands on.
+    pub fn json(&self, o: &mut String) {
+        let _ = write!(
+            o,
+            "{{\"now\":{},\"total\":{}}}",
+            self.now.load(Ordering::Relaxed),
+            self.total.load(Ordering::Relaxed)
+        );
+    }
+}
+
 /// This process's auditor.
 pub static AUDIT: Audit = Audit {
     passes: AtomicU64::new(0),
@@ -786,10 +880,12 @@ impl Audit {
 
 /// The sync thread's copy (`crate::syncs`, #1960): its seals, the records requests refused `sync-unknown-hash` (a
 /// record replaced longer ago than its window), and how far back each window of replaced records reached at the last
-/// seal, in seals and ms (`replica::sync::Records::windows`). One per process, written by the sync thread.
+/// seal, in seals and ms (`replica::sync::Records::windows`), and the parts it could not read back (#5707: the copy
+/// falls behind by each one, so it is counted, not only printed). One per process, written by the sync thread.
 pub struct Syncs {
     seals: AtomicU64,
     unknown_hash: AtomicU64,
+    unread_parts: AtomicU64,
     small_seals: AtomicU64,
     small_ms: AtomicU64,
     big_seals: AtomicU64,
@@ -800,6 +896,7 @@ pub struct Syncs {
 pub static SYNCS: Syncs = Syncs {
     seals: AtomicU64::new(0),
     unknown_hash: AtomicU64::new(0),
+    unread_parts: AtomicU64::new(0),
     small_seals: AtomicU64::new(0),
     small_ms: AtomicU64::new(0),
     big_seals: AtomicU64::new(0),
@@ -822,14 +919,20 @@ impl Syncs {
         self.unknown_hash.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// `{"seals":n,"unknown_hash":n,"small_window":{"seals":n,"ms":n},"big_window":{"seals":n,"ms":n}}`.
+    /// A part the sync thread could not read back from its stored bytes, left out of the copy.
+    pub fn unread_part(&self) {
+        self.unread_parts.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// `{"seals":n,"unknown_hash":n,"unread_parts":n,"small_window":{"seals":n,"ms":n},"big_window":{"seals":n,"ms":n}}`.
     pub fn json(&self, o: &mut String) {
         let l = |a: &AtomicU64| a.load(Ordering::Relaxed);
         let _ = write!(
             o,
-            "{{\"seals\":{},\"unknown_hash\":{},\"small_window\":{{\"seals\":{},\"ms\":{}}},\"big_window\":{{\"seals\":{},\"ms\":{}}}}}",
+            "{{\"seals\":{},\"unknown_hash\":{},\"unread_parts\":{},\"small_window\":{{\"seals\":{},\"ms\":{}}},\"big_window\":{{\"seals\":{},\"ms\":{}}}}}",
             l(&self.seals),
             l(&self.unknown_hash),
+            l(&self.unread_parts),
             l(&self.small_seals),
             l(&self.small_ms),
             l(&self.big_seals),

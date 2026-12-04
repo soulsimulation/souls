@@ -97,6 +97,10 @@ struct Snap {
     aimed: Option<Id>,
     /// Every thing is within a hand's reach of every body, when set (worldd's `Sight::within_reach`).
     within: bool,
+    /// Where seated bodies are, for the reach (the controller rests them apart from `bodies`, #5796).
+    seated: BTreeMap<Id, Vec3>,
+    /// No distance is known, when set (#5796: an approach is kept when the reach is unknown).
+    unknown: bool,
 }
 
 impl Geometry for Snap {
@@ -146,7 +150,10 @@ impl Reach for Snap {
         if self.far {
             return Some(5_000_000);
         }
-        let b = self.bodies.get(&body)?;
+        if self.unknown {
+            return None;
+        }
+        let b = self.bodies.get(&body).or_else(|| self.seated.get(&body))?;
         let (t, points) = self.things.get(&target)?;
         let p = points.get(point.as_str())?;
         let d = [
@@ -1359,10 +1366,13 @@ fn s11_an_approach_with_no_way_moves_and_a_souls_walk_leaves_it_at_the_phase_end
         Some(skills::form_runner::Step::WalkTo { approach: true, .. })
     ));
     let mut b = Bench::new();
-    // Within reach of the button: the move needs no walk.
+    // Within reach of the button: the move needs no walk. The reach is not known when the run starts, so the approach
+    // stays (#5796 drops it only for a move known to reach), and the move measures its own reach.
     let (body, node) = b.add(&entry, Vec3::new(0, 0, -400_000), Vec3::ZERO);
     b.snap.defer_walk = true;
+    b.snap.unknown = true;
     b.start(body, node, &entry, &form, Limits::default());
+    b.snap.unknown = false;
     let run = b.forms.by_body[&body];
     assert!(
         b.forms.runs[&run].walk.is_some(),
@@ -1709,6 +1719,89 @@ fn a_seated_stretch_is_made_from_the_seat_never_refused_resource_held() {
     }
 }
 
+/// #5430: a body a slot holds standing (handed in on its feet: a lectern, a place on a floor) makes any move where it
+/// stands, its legs left to the slot as a seated move's are: the slot keeps it on its place, so the move never walks it
+/// off, and it stays standing. A move that claims the legs and is not marked `seated` (a jump) was refused
+/// `resource-held` by the slot's hold; it plays, the body still held in that slot at the same point. A seated body's
+/// jump is still refused (the test above).
+#[test]
+fn a_body_held_standing_in_a_slot_makes_a_move_that_claims_the_legs_where_it_stands() {
+    use replica::bodies::Want;
+    use skills::form_runner::Step;
+    let (mut b, body, chair, slot, _) = seat_bench();
+    let stand = Step::Sit {
+        slot,
+        lie: false,
+        stand: true,
+        on: None,
+    };
+    b.steps(body, chair, vec![stand], intent(body, 0), Limits::default())
+        .expect("started");
+    b.run(30_000_000);
+    assert_eq!(
+        b.forms.ended.pop().map(|e| e.how.as_str().to_owned()),
+        Some("done".into())
+    );
+    assert_eq!(
+        b.slots.as_ref().and_then(|s| s.stance(body)),
+        Some(crate::controller::Stance::Stand),
+        "held standing"
+    );
+    // What holds the body before: the slot's driver, holding its legs. A move made there leaves it as it is.
+    let hold = b.c.claims(body).expect("claims").running().clone();
+    let press = b
+        .library
+        .iter()
+        .find(|m| m.name.as_str() == "souls:press")
+        .expect("press")
+        .clone();
+    // A move that claims only the legs (as a jump does), and one that claims the legs and a hand.
+    for (n, legs_only) in [("test:hop", true), ("test:twirl", false)] {
+        let mut mv = press.clone();
+        mv.name = Name::new(n).expect("a name");
+        if legs_only {
+            mv.claims = vec![Want::All(Class::Locomotion)];
+            mv.blocks = vec![Class::Locomotion];
+        } else {
+            mv.claims.push(Want::All(Class::Locomotion));
+            mv.blocks.push(Class::Locomotion);
+        }
+        mv.reach = 20_000_000;
+        b.library.push(mv);
+    }
+    b.snap.far = true;
+    for (k, n) in ["test:hop", "test:twirl"].into_iter().enumerate() {
+        let mv = Step::Move {
+            name: Name::new(n).expect("a name"),
+            at: None,
+            on: None,
+            repeat: None,
+        };
+        let i = intent(body, 1 + k as u64);
+        b.steps(body, body, vec![mv], i, Limits::default())
+            .expect("started");
+        b.run(30_000_000);
+        let e = b.forms.ended.pop().expect("ended");
+        let held = b.slots.as_ref().and_then(|s| s.held_by(body));
+        println!(
+            "#5430: standing in a slot, {n} ended {}, body in {held:?}",
+            e.how.as_str()
+        );
+        assert_eq!(e.how.as_str(), "done", "{n}: not resource-held");
+        assert_eq!(held, Some(chair), "{n}: still held in its slot");
+        assert_eq!(
+            b.slots.as_ref().and_then(|s| s.stance(body)),
+            Some(crate::controller::Stance::Stand),
+            "{n}: still standing"
+        );
+        assert_eq!(
+            b.c.claims(body).expect("claims").running(),
+            &hold,
+            "{n}: the slot's driver still holds the legs, and nothing else is left running"
+        );
+    }
+}
+
 /// 0.135 E17: a form's own `walk_to` while the body is in a slot of the thing. A form that leaves the body there (a
 /// phone box's `open` from inside: no rise, no sit) is done from inside: its own walk is dropped and the run ends
 /// `done` with the body still in the slot, never refused `resource-held`. A form that moves the actor starts with the
@@ -1940,6 +2033,110 @@ fn a_seated_body_takes_a_thing_within_reach_from_its_seat() {
         b.slots.as_ref().and_then(|s| s.held_by(body)),
         Some(chair),
         "taken without rising, still in the chair"
+    );
+}
+
+/// A body seated in `b`'s chair, and a thing with a `button` point `off` µm east of the body's effector.
+fn seated_by_a_button(off: i64) -> (Bench, Id, Id, Id) {
+    use skills::form_runner::Step;
+    let (mut b, body, chair, slot, _) = seat_bench();
+    let sit = Step::Sit {
+        slot,
+        lie: false,
+        stand: false,
+        on: None,
+    };
+    b.steps(body, chair, vec![sit], intent(body, 0), Limits::default())
+        .expect("started");
+    b.run(30_000_000);
+    assert_eq!(
+        b.forms.ended.pop().map(|e| e.how.as_str().to_owned()),
+        Some("done".into())
+    );
+    let at = b.c.body(body).expect("a body").pose.position;
+    b.snap.seated.insert(body, at);
+    let thing = b.mint.mint().expect("id");
+    b.snap.things.insert(
+        thing,
+        (
+            Vec3::new(at.x + off, at.y + SHOULDER, at.z),
+            BTreeMap::from([("button".to_owned(), Vec3::ZERO)]),
+        ),
+    );
+    (b, body, chair, thing)
+}
+
+/// #5796 P1: a press at a point of another thing that the press reaches from the seat (300 mm, its reach 600 mm) is
+/// made from the seat: the approach the binding put before it is dropped, so the body is not stood up, and it ends
+/// done still in its chair. Before, any walk stood it up first (`rises_elsewhere`).
+#[test]
+fn i5796_a_seated_body_presses_a_point_within_reach_without_rising() {
+    use skills::form_runner::Step;
+    let (mut b, body, chair, thing) = seated_by_a_button(300_000);
+    let button = Name::new("button").expect("a name");
+    let approach = Step::WalkTo {
+        point: button.clone(),
+        at: Vec3::ZERO,
+        on: None,
+        approach: true,
+        face: None,
+    };
+    let press = Step::Move {
+        name: Name::new("souls:press").expect("a name"),
+        at: Some(button),
+        on: None,
+        repeat: None,
+    };
+    let before = b.c.body(body).expect("a body").pose;
+    b.steps(
+        body,
+        thing,
+        vec![approach, press],
+        intent(body, 1),
+        Limits::default(),
+    )
+    .expect("started");
+    b.run(30_000_000);
+    let e = b.forms.ended.pop().expect("ended");
+    assert_eq!(e.how.as_str(), "done");
+    assert_eq!(
+        b.slots.as_ref().and_then(|s| s.held_by(body)),
+        Some(chair),
+        "pressed without rising, still in the chair"
+    );
+    assert_eq!(b.c.body(body).expect("a body").pose, before, "never moved");
+}
+
+/// #5796 P3: a form whose press is written `"from": "here"` (the question stand's post) binds no walk; asked of a
+/// seated body 3 m off (beyond the press's 600 mm), it is refused `out-of-reach` by the move at its start: nothing
+/// rose or walked, the body is still in its chair where it sat. Before, the binding walked to the point, which stood
+/// the body up first.
+#[test]
+fn i5796_a_seated_body_out_of_reach_of_a_move_from_here_is_refused_and_stays() {
+    let (mut b, body, chair, thing) = seated_by_a_button(3_000_000);
+    let entry = parse(
+        r#"{"format": "souls-entry/1", "kind": "test:stand", "owner": "thing",
+          "points": {"button": {"role": "contact", "at_mm": [0, 0, 0]}},
+          "forms": {"post": {"who": "anyone", "starts": "act",
+            "steps": [{"step": "move", "move": "press", "at": "button", "from": "here"}], "effects": []}}}"#,
+    )
+    .expect("JSON");
+    let steps = bind(&entry, "post").expect("bound");
+    let before = b.c.body(body).expect("a body").pose;
+    b.steps(body, thing, steps, intent(body, 1), Limits::default())
+        .expect("started");
+    b.run(30_000_000);
+    let e = b.forms.ended.pop().expect("ended");
+    assert_eq!(e.how.as_str(), "out-of-reach");
+    assert_eq!(
+        b.slots.as_ref().and_then(|s| s.held_by(body)),
+        Some(chair),
+        "refused in the chair: no rise"
+    );
+    assert_eq!(
+        b.c.body(body).expect("a body").pose,
+        before,
+        "no walk, no move"
     );
 }
 
@@ -3662,5 +3859,432 @@ fn p4e_a_held_sit_left_or_replaced_never_seats_the_body() {
             replica::pose::Support::Slot,
             "{then}: never seated"
         );
+    }
+}
+
+/// Three standing places on one thing (the two-seat bench's and one more), a body standing by each, and a fourth body
+/// standing by none; a legs-only test move, `test:hop`, reachable from anywhere.
+fn three_spots() -> (Bench, Id, [u64; 3], [Id; 4]) {
+    use replica::bodies::Want;
+    let (mut b, bench, [left, right], ada, bea) = two_seat_bench();
+    let second = b
+        .slots
+        .as_ref()
+        .and_then(|s| s.place_in(bench, right))
+        .expect("the second place")
+        .clone();
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let mut bodies = vec![ada, bea];
+    for (slot, dx) in [(right + 1, 800_000), (right + 2, 1_600_000)] {
+        let mut place = second.clone();
+        place.place.slot = slot;
+        place.point = Vec3::new(second.point.x + dx, second.point.y, second.point.z);
+        let stand = place.stand().expect("a stand point");
+        // the fourth body stands where a fourth place would be, which the thing does not have
+        if slot == right + 1 {
+            b.slots
+                .as_mut()
+                .expect("slots")
+                .add(place)
+                .expect("a place");
+        }
+        let id = b.mint.mint().expect("id");
+        let placed = b.surfaces[&fixture(1)]
+            .place(id, frame, stand, Quat::IDENTITY)
+            .expect("placed");
+        b.c.add(family(), placed).expect("added");
+        bodies.push(id);
+    }
+    let mut hop = b
+        .library
+        .iter()
+        .find(|m| m.name.as_str() == "souls:press")
+        .expect("press")
+        .clone();
+    hop.name = Name::new("test:hop").expect("a name");
+    hop.claims = vec![Want::All(Class::Locomotion)];
+    hop.blocks = vec![Class::Locomotion];
+    hop.reach = 20_000_000;
+    b.library.push(hop);
+    b.snap.far = true;
+    (
+        b,
+        bench,
+        [left, right, right + 1],
+        [bodies[0], bodies[1], bodies[2], bodies[3]],
+    )
+}
+
+/// A turn at a standing place: handed in on its feet, then a move made where it stands, again and again for `us`.
+fn turn_at(slot: u64, us: Micros) -> Vec<skills::form_runner::Step> {
+    use skills::form_runner::Step;
+    vec![
+        Step::Sit {
+            slot,
+            lie: false,
+            stand: true,
+            on: None,
+        },
+        Step::Move {
+            name: Name::new("test:hop").expect("a name"),
+            at: None,
+            on: None,
+            repeat: Some(us),
+        },
+    ]
+}
+
+/// #5873: a run that takes one standing place of its thing and makes its moves only there holds that place, not the
+/// whole thing. Two bodies move at once on their own places; a third that asks while they move gets in; a fourth that
+/// asks for a place another holds is refused `place-taken` naming the holder; each is in its place before its moves
+/// and still in it after, standing. A move at the thing itself still holds the whole thing (`thing-reserved`).
+#[test]
+fn i5873_moves_at_a_standing_place_hold_that_place_so_several_move_at_once() {
+    use skills::form_runner::Step;
+    let (mut b, floor, [s1, s2, s3], [ada, bea, cy, dee]) = three_spots();
+    let limits = Limits::default();
+    let first = b.steps(ada, floor, turn_at(s1, 4_000_000), intent(ada, 0), limits);
+    let second = b.steps(bea, floor, turn_at(s2, 4_000_000), intent(bea, 0), limits);
+    println!("#5873 at once: Ada {first:?}, Bea {second:?}");
+    assert!(matches!(first, Ok(Asked::Started(_))), "{first:?}");
+    // the second starts while the first runs: the first holds only its place (the log's reservation link is the same)
+    assert!(matches!(second, Ok(Asked::Started(_))), "{second:?}");
+    assert_eq!(b.forms.seat_holders(floor, s1), vec![ada]);
+    assert_eq!(b.forms.seat_holders(floor, s2), vec![bea]);
+    // mid-turn: both are in their places and both are moving; a third joins
+    b.run(2_000_000);
+    assert!(b.forms.ended.is_empty(), "{:?}", b.forms.ended);
+    let slots = b.slots.as_ref().expect("slots");
+    assert_eq!(
+        (slots.holder_in(floor, s1), slots.holder_in(floor, s2)),
+        (Some(ada), Some(bea))
+    );
+    for body in [ada, bea] {
+        let running = b.c.claims(body).expect("claims").running().len();
+        println!(
+            "#5873 mid-turn: {} has {running} claims running",
+            replica::world_model::show(body)
+        );
+        assert!(running >= 2, "the place's hold and the move");
+    }
+    let third = b.steps(cy, floor, turn_at(s3, 2_000_000), intent(cy, 0), limits);
+    assert!(
+        matches!(third, Ok(Asked::Started(_))),
+        "joins mid-turn: {third:?}"
+    );
+    // the place another holds: refused by name, naming the holder
+    let full = b
+        .steps(dee, floor, turn_at(s1, 2_000_000), intent(dee, 0), limits)
+        .expect_err("refused");
+    println!("#5873 full: {}: {}", full.name, full.detail);
+    assert_eq!(full.name, "place-taken");
+    assert!(full.detail.contains(&replica::world_model::show(ada)));
+    // a move at the thing itself, not at a place, still holds all of it
+    let whole = b.steps(
+        dee,
+        floor,
+        vec![Step::Move {
+            name: Name::new("test:hop").expect("a name"),
+            at: None,
+            on: None,
+            repeat: None,
+        }],
+        intent(dee, 1),
+        limits,
+    );
+    println!("#5873 whole: {whole:?}");
+    assert_eq!(
+        whole.map(|_| ()).expect_err("refused").name,
+        "thing-reserved"
+    );
+    b.run(30_000_000);
+    let hows: Vec<_> = b
+        .forms
+        .ended
+        .iter()
+        .filter(|e| e.body != dee)
+        .map(|e| (e.body, e.how.as_str().to_owned()))
+        .collect();
+    println!("#5873 ended {hows:?}");
+    assert_eq!(hows.len(), 3);
+    assert!(hows.iter().all(|(_, how)| how == "done"), "{hows:?}");
+    let slots = b.slots.as_ref().expect("slots");
+    for (body, slot) in [(ada, s1), (bea, s2), (cy, s3)] {
+        assert_eq!(
+            slots.holder_in(floor, slot),
+            Some(body),
+            "still in its place"
+        );
+        assert_eq!(
+            slots.stance(body),
+            Some(crate::controller::Stance::Stand),
+            "standing"
+        );
+    }
+    assert_eq!(b.forms.holder(floor), None, "nothing reserved after");
+}
+
+/// #5873: the dance floor's join, bound from its entry with a spot, holds that spot only, and the DJ's walk-only join
+/// its own as before: neither holds the whole floor.
+#[test]
+fn i5873_the_dance_floors_joins_hold_their_own_places() {
+    use skills::form_runner::{Arg, Args, bind_effects_args, bind_with};
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let e = parse(&std::fs::read_to_string(root.join("together/dance_floor.json")).expect("read"))
+        .expect("JSON");
+    let node = fixture(7);
+    for (form, args) in [
+        (
+            "join_the_dance",
+            Args::from([("spot".to_owned(), Arg::Name("on_the_floor".to_owned()))]),
+        ),
+        ("play_the_deck", Args::new()),
+    ] {
+        // as the world binds it: each move with no point made at the body itself (`reach::targets`, AT_SELF)
+        let (e, _) = crate::reach::targets(&e, form, &args).expect("targets");
+        let steps = bind_with(&e, form, &args).expect("binds");
+        let effects = bind_effects_args(&e, form, &args).expect("binds");
+        let taken = super::slots_taken(node, &steps, &effects, false);
+        println!("#5873 {form}: {steps:?} holds {taken:?}");
+        assert_eq!(taken.len(), 1, "{form}: its one place, not the whole floor");
+    }
+}
+
+/// #5873: a run that moves at its own standing place hands in its effect when it reaches the place, before its moves:
+/// mid-move its effect is already written, so others see the member in its place while it dances.
+#[test]
+fn i5873_the_effect_lands_at_the_place_before_the_moves() {
+    let (mut b, floor, [s1, _, _], [ada, _, _, _]) = three_spots();
+    let link = skills::form_runner::Effect::Link {
+        ty: Name::new("test:dancer").expect("a name"),
+        soul: false,
+        most: Some(3),
+    };
+    b.look();
+    let now = b.now;
+    let (mut w, forms) = b.world();
+    let started = forms.start(
+        &mut w,
+        ada,
+        floor,
+        intent(ada, 0),
+        // its move at the body itself, as the world resolves a move with no point (`reach::targets`)
+        turn_at(s1, 4_000_000)
+            .into_iter()
+            .map(|s| match s {
+                skills::form_runner::Step::Move {
+                    name, on, repeat, ..
+                } => skills::form_runner::Step::Move {
+                    name,
+                    at: Some(Name::new(crate::reach::AT_SELF).expect("a name")),
+                    on,
+                    repeat,
+                },
+                other => other,
+            })
+            .collect(),
+        vec![link],
+        Limits::default(),
+        now,
+    );
+    assert!(matches!(started, Ok(Asked::Started(_))), "{started:?}");
+    b.until_moving(ada, 1);
+    let out = effect_entries(&b.forms.out).len();
+    println!(
+        "#5873: in its move: {out} effects written, ended {:?}",
+        b.forms
+            .ended
+            .iter()
+            .map(|e| e.how.as_str())
+            .collect::<Vec<_>>()
+    );
+    assert!(b.forms.ended.is_empty(), "still moving");
+    assert_eq!(out, 1, "the effect is written before the moves");
+}
+
+/// #5883: a standing seat of several places (a dance floor's) is reached at the place a body takes, not the seat's
+/// middle. One body stands at the first place and is handed in there; a second stands at the second place, 800 mm
+/// away (beyond a hand-off's reach of the first), and is handed in at its own place, not refused `out-of-reach`.
+#[test]
+fn i5883_a_standing_seat_of_several_places_is_reached_at_each_bodys_own_place() {
+    let (mut b, floor, [s1, s2, s3], [_, _, cy, dee]) = three_spots();
+    let slots = b.slots.as_mut().expect("slots");
+    let mut places: Vec<_> = [s1, s2, s3]
+        .iter()
+        .map(|&s| slots.place_in(floor, s).expect("a place").clone())
+        .collect();
+    places[2].more = vec![Vec3::new(800_000, 0, 0)];
+    let many = places[2].clone();
+    slots.replace(floor, places).expect("unoccupied");
+    // Dee stands at the second place's own stand point
+    let (stand, d) = (
+        many.stand().expect("a stand point"),
+        many.facing.rotate(many.spot(1)).expect("an offset"),
+    );
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    assert!(b.c.remove(dee), "Dee leaves to stand again");
+    let placed = b.surfaces[&fixture(1)]
+        .place(
+            dee,
+            frame,
+            Vec3::new(stand.x + d.x, stand.y, stand.z + d.z),
+            Quat::IDENTITY,
+        )
+        .expect("placed");
+    b.c.add(family(), placed).expect("added");
+    let stand_in = |slot| {
+        vec![skills::form_runner::Step::Sit {
+            slot,
+            lie: false,
+            stand: true,
+            on: None,
+        }]
+    };
+    for (n, body) in [cy, dee].into_iter().enumerate() {
+        b.steps(
+            body,
+            floor,
+            stand_in(s3),
+            intent(body, n as u64),
+            Limits::default(),
+        )
+        .expect("started");
+        b.run(5_000_000);
+    }
+    let ended: Vec<_> = b
+        .forms
+        .ended
+        .iter()
+        .map(|e| e.how.as_str().to_owned())
+        .collect();
+    println!("#5883: {ended:?}");
+    let slots = b.slots.as_ref().expect("slots");
+    assert_eq!(
+        slots.spot_of(cy),
+        Some((floor, s3, 0)),
+        "Cy at the first place"
+    );
+    assert_eq!(
+        slots.spot_of(dee),
+        Some((floor, s3, 1)),
+        "Dee at its own place, not out of reach"
+    );
+    assert!(ended.iter().all(|h| h == "done"), "{ended:?}");
+}
+
+/// A leave as the dance floor's binds (#5873 review): a rise out of the actor's own slot and an unlink of its own link.
+fn leave_own(
+    b: &mut Bench,
+    body: Id,
+    node: Id,
+    n: u64,
+) -> Result<Asked, replica::effects::Refusal> {
+    let unlink = skills::form_runner::Effect::Unlink {
+        ty: Name::new("test:dancer").expect("a name"),
+        soul: false,
+        all: false,
+    };
+    b.look();
+    let now = b.now;
+    let (mut w, forms) = b.world();
+    forms.start(
+        &mut w,
+        body,
+        node,
+        intent(body, n),
+        vec![skills::form_runner::Step::Rise],
+        vec![unlink],
+        Limits::default(),
+        now,
+    )
+}
+
+/// #5873 review: a form that only rises the actor out of its own slot and changes only its own links holds at most
+/// that slot. A body standing in its place leaves while another's turn on its own place runs (it was refused
+/// `thing-reserved` by the other's seat), and a body leaves during its own turn, which it preempts. The dance floor's
+/// leave and the DJ's stop bind that way.
+#[test]
+fn i5873_a_member_leaves_while_others_turns_run_and_during_its_own() {
+    use skills::form_runner::{Args, Step, bind_effects_args, bind_with};
+    let (mut b, floor, [s1, s2, _], [ada, bea, _, _]) = three_spots();
+    let stand = |slot| {
+        vec![Step::Sit {
+            slot,
+            lie: false,
+            stand: true,
+            on: None,
+        }]
+    };
+    b.steps(bea, floor, stand(s2), intent(bea, 0), Limits::default())
+        .expect("started");
+    b.run(5_000_000);
+    b.forms.ended.clear();
+    let slots = b.slots.as_ref().expect("slots");
+    assert_eq!(
+        slots.holder_in(floor, s2),
+        Some(bea),
+        "Bea stands in its place"
+    );
+    // Ada's turn on its own place runs; Bea leaves meanwhile
+    let turn = b.steps(
+        ada,
+        floor,
+        turn_at(s1, 6_000_000),
+        intent(ada, 0),
+        Limits::default(),
+    );
+    assert!(matches!(turn, Ok(Asked::Started(_))), "{turn:?}");
+    b.until_moving(ada, 1);
+    let left = leave_own(&mut b, bea, floor, 1);
+    println!("#5873 review: Bea leaves while Ada dances: {left:?}");
+    assert!(
+        matches!(left, Ok(Asked::Started(_))),
+        "not thing-reserved: {left:?}"
+    );
+    b.run(5_000_000);
+    let slots = b.slots.as_ref().expect("slots");
+    assert_eq!(slots.holder_in(floor, s2), None, "Bea is out of its place");
+    assert_eq!(slots.holder_in(floor, s1), Some(ada), "Ada dances on");
+    assert!(
+        b.forms.ended.iter().all(|e| e.body != ada),
+        "Ada's turn runs on: {:?}",
+        b.forms
+            .ended
+            .iter()
+            .map(|e| e.how.as_str())
+            .collect::<Vec<_>>()
+    );
+    // Ada leaves during its own turn: the leave preempts it
+    let mine = leave_own(&mut b, ada, floor, 2);
+    println!("#5873 review: Ada leaves during its own turn: {mine:?}");
+    assert!(matches!(mine, Ok(Asked::Started(_))), "{mine:?}");
+    b.run(10_000_000);
+    let hows: Vec<_> = b
+        .forms
+        .ended
+        .iter()
+        .filter(|e| e.body == ada)
+        .map(|e| e.how.as_str().to_owned())
+        .collect();
+    println!("#5873 review: Ada's runs ended {hows:?}");
+    assert_eq!(hows, ["left", "done"], "its turn left, its leave done");
+    let slots = b.slots.as_ref().expect("slots");
+    assert_eq!(slots.holder_in(floor, s1), None, "Ada is out of its place");
+    // the dance floor's own leave and stop bind to a rise and the actor's own unlink only
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let e = parse(&std::fs::read_to_string(root.join("together/dance_floor.json")).expect("read"))
+        .expect("JSON");
+    for form in ["leave_the_dance", "stop_playing"] {
+        let (e, _) = crate::reach::targets(&e, form, &Args::new()).expect("targets");
+        let steps = bind_with(&e, form, &Args::new()).expect("binds");
+        let effects = bind_effects_args(&e, form, &Args::new()).expect("binds");
+        println!("#5873 review: {form}: {steps:?} {effects:?}");
+        assert!(super::rise_out_only(&steps, &effects, false), "{form}");
     }
 }

@@ -647,6 +647,14 @@ pub struct Runner {
     /// The loads being carried, as the world last sampled them ([`Carried`]): a walker keeps apart from each as from
     /// bodies standing in a row, unless it carries it. Set by the world each tick ([`Runner::carrying`]).
     carried: Vec<Carried>,
+    /// The bodies in a crew, as the world last read them (#5605): their marks say so to the spot tables. Set by the
+    /// world each tick ([`Runner::crews`]).
+    crews: BTreeSet<Id>,
+    /// All current activity memberships by body, supplied by the authoritative world each tick.
+    activity_memberships: BTreeMap<Id, BTreeSet<Id>>,
+    /// Per walk's order, the thing whose place it walks to, as the world read it at the walk's start (#5605): its mark
+    /// says so to the spot tables. Set by the world ([`Runner::places_of`]); an order whose ask has ended is dropped.
+    places_of: BTreeMap<Id, Id>,
 }
 
 /// A load being carried (moving-group rule 3: a carry's rider), as a walker's `Ask::Near` sees it: the walkers' map
@@ -1076,6 +1084,9 @@ impl Runner {
             out_places: BTreeMap::new(),
             out_lines: BTreeMap::new(),
             carried: Vec::new(),
+            crews: BTreeSet::new(),
+            activity_memberships: BTreeMap::new(),
+            places_of: BTreeMap::new(),
         }
     }
 
@@ -1198,9 +1209,17 @@ impl Runner {
     /// Every body's mark as it stands now, for the turns and the spot tables. Read on the runner's threads (N17b):
     /// each mark reads one body alone.
     fn marks(&self) -> Vec<Mark> {
-        let (controller, fields, staying, asks) =
-            (&self.controller, &self.fields, &self.staying, &self.asks);
+        let (controller, fields, staying, asks, granted, crews, places_of) = (
+            &self.controller,
+            &self.fields,
+            &self.staying,
+            &self.asks,
+            &self.granted,
+            &self.crews,
+            &self.places_of,
+        );
         let bodies: Vec<&Moved> = controller.bodies().collect();
+        let running = self.running_bodies();
         crate::par::map(&bodies, self.threads, CHUNK * 4, |b| Mark {
             who: b.id,
             node: node_of(b),
@@ -1209,10 +1228,22 @@ impl Runner {
             crossing: controller.carrying(b.id),
             carried: controller.carried(b.id),
             staying: staying.contains(&b.id),
-            // An ask stands while its order lasts and the body is not held (walked out by the world).
+            // An ask stands while its order lasts and the body is not held (walked out by the world), and only while its
+            // walk runs or holds its granted place (#5760): a body at rest whose place a change of the ground took away
+            // walks nowhere, so a place granted it afresh would keep others off a spot it never stands on. It keeps its
+            // room where it stands, as any body at rest does.
             spot: asks
                 .get(&b.id)
                 .filter(|_| !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD)))
+                .filter(|_| running.contains(&b.id) || granted.contains_key(&b.id))
+                .copied(),
+            // Held off the ground or moved by a skill, it is not at rest.
+            rests: !running.contains(&b.id)
+                && !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD)),
+            crew: crews.contains(&b.id),
+            place_of: asks
+                .get(&b.id)
+                .and_then(|(_, order)| places_of.get(order))
                 .copied(),
         })
     }
@@ -1312,6 +1343,53 @@ impl Runner {
     /// next tick's walkers keep apart from, besides each other.
     pub fn carrying(&mut self, carried: Vec<Carried>) {
         self.carried = carried;
+    }
+
+    /// The bodies in a crew now (#5605): a place one of them holds keeps no rest room from another target's places.
+    pub fn crews(&mut self, bodies: BTreeSet<Id>) {
+        self.crews = bodies;
+    }
+
+    /// Replace live memberships, retaining every activity a body belongs to. The walk-map tree can predate a
+    /// join or leave; only a shared current activity exempts a pair from follower clearance.
+    pub fn activity_memberships(&mut self, memberships: BTreeMap<Id, BTreeSet<Id>>) {
+        self.activity_memberships = memberships;
+    }
+
+    /// Guard standing Follow orders before their inputs are handed on and logged. These skills belong to
+    /// `Orders`, not `Runner::runs`, but use the same live memberships and physical mover checks.
+    pub fn guard_order_inputs(
+        &mut self,
+        town: &mut Town,
+        followers: &BTreeSet<Id>,
+        staged: &mut Staged,
+    ) -> Vec<(Id, Refusal)> {
+        town.guard_followers(
+            &self.controller,
+            followers,
+            &self.activity_memberships,
+            &mut staged.controls,
+            self.tick,
+        )
+    }
+
+    /// Whether `body` is in a crew now, as the world last said ([`Runner::crews`]).
+    pub fn in_crew(&self, body: Id) -> bool {
+        self.crews.contains(&body)
+    }
+
+    /// The thing whose place `body`'s walk goes to, while its ask lasts ([`Runner::places_of`]).
+    pub fn thing_of(&self, body: Id) -> Option<Id> {
+        let (_, order) = self.asks.get(&body)?;
+        self.places_of.get(order).copied()
+    }
+
+    /// The walks just started that are to a place of a thing, each `(order, thing)` (#5605): two places of one thing
+    /// keep no rest room from each other. Orders whose ask has ended are dropped here.
+    pub fn places_of(&mut self, started: impl IntoIterator<Item = (Id, Id)>) {
+        let live: BTreeSet<Id> = self.asks.values().map(|(_, order)| *order).collect();
+        self.places_of.retain(|order, _| live.contains(order));
+        self.places_of.extend(started);
     }
 
     /// The paired edit already rebound these exact bodies off-clock; ordinary reground remains for other callers.
@@ -1513,7 +1591,7 @@ impl Runner {
             .collect();
         let drivers: BTreeMap<Id, Driver> = self.runs.iter().map(|r| (r.body, r.driver)).collect();
         // Each skill's step is a unit in K11's wrapper (K18 #3160): one that panics ends its own run by name.
-        let staged = beside::step(
+        let mut staged = beside::step(
             town.split(self.threads),
             beside::Reads {
                 controller: &self.controller,
@@ -1549,7 +1627,20 @@ impl Runner {
             wants.at = at;
             wants.marks = Some(marks);
         }
-        let mut refused = hand_on_threads(&staged, &mut self.controller, self.threads);
+        let followers = self
+            .runs
+            .iter()
+            .filter(|r| r.skill.shape().name.as_str() == skills::orders::FOLLOW)
+            .map(|r| r.body)
+            .collect();
+        let mut refused = town.guard_followers(
+            &self.controller,
+            &followers,
+            &self.activity_memberships,
+            &mut staged.controls,
+            self.tick,
+        );
+        refused.extend(hand_on_threads(&staged, &mut self.controller, self.threads));
         // Those waiting at a narrow place stand in its queue; its owner's turns keep its far end clear (N8). A body
         // staying by its own order is passed (N10).
         let mut queued: BTreeSet<Id> = self

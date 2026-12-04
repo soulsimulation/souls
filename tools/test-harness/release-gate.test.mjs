@@ -6,7 +6,7 @@ import { tmpdir, homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { CI_COVERED, CI_EVENTS, ciEvidence, ciLogSkips, cacheAdd, cacheKey, COMPARISON_ONLY, compareRuns, lookupCache, prepareBundleBaselineCarry, readSuiteRun, suiteTree, DRIVER_ONLY, main, parseArgs, parseTap, readRun, scopeFor, storeCache, validateQuarantine, validateRenames, REQUIRED_PACKAGES, REQUIRED_STEPS } from './release-gate.mjs';
+import { CI_COVERED, CI_EVENTS, ciEvidence, ciLogSkips, cacheAdd, cacheKey, COMPARISON_ONLY, compareRuns, lookupCache, prepareBundleBaselineCarry, readSuiteRun, suiteTree, DRIVER_ONLY, main, newFailureOutput, parseArgs, parseTap, readRun, scopeFor, storeCache, validateQuarantine, validateRenames, REQUIRED_PACKAGES, REQUIRED_STEPS } from './release-gate.mjs';
 import { combineReceipts, publicReceipt } from './ship-receipt.mjs';
 import { receiptProblems, releaseReceiptProblems } from '../world-launcher/deploy/ship/root-release.mjs';
 import { JOBS } from '../../.github/scripts/ci-scope.mjs';
@@ -187,6 +187,24 @@ test('duplicate assertion names keep separate identities', () => {
   const after = [{ name: 'same', status: 'fail' }, { name: 'same', status: 'fail' }];
   const r = pair(before, after, [entry('same')]);
   assert.equal(r.status, 'blocked'); assert.equal(r.newFailures[0].id, 'same [duplicate 2]');
+});
+test('a new failure keeps its own TAP block, Modal URLs removed; a step without TAP gets the log lines around it (#5817)', () => {
+  const before = [{ name: 'ledger.test.ts', suite: true, children: [{ name: 'hug' }, { name: 'wave' }] }];
+  const after = [{ name: 'ledger.test.ts', suite: true, status: 'fail', children: [{ name: 'hug', status: 'fail' }, { name: 'wave' }] }];
+  const raw = tap(after).replace("error: 'fixture assertion failed'", "error: 'see https://modal.com/apps/ws/main/ap-123 for logs'");
+  const candidate = run(raw), r = compareRuns(run(tap(before)), candidate, manifest());
+  assert.deepEqual(r.newFailures.map(f => f.id), ['ledger.test.ts > hug']);
+  const logs = { '/run/V4-web.log': raw, '/run/V6-a.log': 'boot\nscenario rack-bay: step 3 lifted nothing\nend\n' };
+  const receipt = { ...r, newFailures: [...r.newFailures, { step: 'V6-a', id: 'rack-bay' }, { step: 'V5-server-full', id: 'gone' }],
+    runs: { candidate: { steps: { 'V4-web': { log: '/run/V4-web.log' }, 'V6-a': { log: '/run/V6-a.log' } } } } };
+  const text = newFailureOutput(receipt, path => logs[path]);
+  const hug = text.split('\n\n')[0];
+  assert.match(hug, /^=== V4-web \| ledger\.test\.ts > hug\n\(TAP block\)\n {4}# Subtest: hug\n/);
+  assert.match(hug, /not ok 1 - hug/); assert.match(hug, /see <modal-url> for logs/); assert.match(hug, /\.\.\.$/);
+  assert.doesNotMatch(text, /modal\.com|wave/);
+  assert.match(text, /=== V6-a \| rack-bay\n\(step log lines around its name\)\nboot\nscenario rack-bay: step 3 lifted nothing/);
+  assert.match(text, /=== V5-server-full \| gone\n\(no output: no step log\)/);
+  assert.deepEqual(Object.keys(r).sort(), Object.keys(compareRuns(run(tap(before)), run(tap(after)), manifest())).sort(), 'no new receipt field');
 });
 test('package names prevent equal test names in different packages from colliding', () => {
   const p = parseTap(tap([{ name: 'same', status: 'fail' }], { prefix: '## engine-mars' }) + '## engine-mars exit=1\n' + tap([{ name: 'same' }], { prefix: '## kernel' }) + '## kernel exit=0\n');
@@ -577,6 +595,26 @@ test('baseline reuse: a miss runs main once and caches it; the next gate on the 
   assert.equal(r2.runs.baseline.metadata.harnessRef, c1); assert.notEqual(r2.runs.baseline.metadata.harnessArchiveSha256, r2.harness.archiveSha256);
   assert.deepEqual(r2.cache.stored.map(s => s.label), ['candidate']); assert.equal(r2.status, 'pass');
   assert.ok(existsSync(join(cache, `${c2}-${r2.harness.suiteTree}-node22/CACHE.json`)));
+});
+test('a blocked gate still caches its fresh baseline and writes each new failure\'s output beside the receipt (#5817)', async t => {
+  const repo = gateRepo(t), cache = mkdtempSync(join(dirname(repo.dir), 'souls-gate-cache-')); t.after(() => retireFixture(cache));
+  const c1 = repo.commit('apps/web/src/a.ts', 'one\n'), calls = [], out = join(repo.dir, '.lane/blocked'), modal = fakeModal(calls);
+  const failing = async (dir, sourceSha, ...rest) => {
+    const d = await modal(dir, sourceSha, ...rest);
+    if (sourceSha === c1) {
+      writeFileSync(join(dir, 'out/suite/V5-server-full.log'), tap([{ name: 'works', status: 'fail', source: 'apps/web/src/widget.test.ts' }]).replace("'fixture assertion failed'", "'hug lost, see https://ws--app.modal.run/x'"));
+      const summary = join(dir, 'out/suite/SUMMARY.tsv');
+      writeFileSync(summary, readFileSync(summary, 'utf8').replace('V5-server-full\t0\t', 'V5-server-full\t1\t'));
+    }
+    return d;
+  };
+  const r = await gate(repo, [c1, '--baseline', repo.base, '--out', out, '--cache', cache], failing);
+  const receipt = receiptOf(out);
+  assert.equal(r.rc, 1); assert.equal(receipt.status, 'blocked'); assert.deepEqual(receipt.newFailures.map(f => `${f.step} ${f.id}`), ['V5-server-full works']);
+  assert.deepEqual(receipt.cache.stored.map(s => s.label), ['baseline'], 'the fresh baseline is cached although the candidate is blocked');
+  const text = readFileSync(join(out, 'new-failures.txt'), 'utf8');
+  assert.match(text, /^=== V5-server-full \| works \| apps\/web\/src\/widget\.test\.ts\n\(TAP block\)\n# Subtest: works\nnot ok 1 - works\n/);
+  assert.match(text, /hug lost, see <modal-url>/); assert.doesNotMatch(text, /modal\.run/);
 });
 test('the receipt hashes the harness rename list, and an invalid list stops the gate before Modal', async t => {
   const repo = gateRepo(t), list = JSON.stringify({ schemaVersion: 1, entries: [{ step: 'V4-web', from: 'gone', to: 'works', reason: 'fixture rename', pr: '#2' }] }) + '\n';
@@ -1068,6 +1106,7 @@ function writeCarryRun(out, meta, budget, current, nodeVersion = 'v22.23.0') {
 function carryFixture(t) {
   const repo = gateRepo(t), prefix = 'tools/test-harness/bundle-budget/';
   for (const name of ['budget.mjs', 'bundle-gate.test.mjs']) repo.commit(prefix + name, readFileSync(new URL('./bundle-budget/' + name, import.meta.url), 'utf8'));
+  repo.commit('tools/lib/is-main.mjs', readFileSync(new URL('../lib/is-main.mjs', import.meta.url), 'utf8'));   // budget.mjs imports it
   const before = carryOldBudget(), source = repo.commit(prefix + 'baseline.json', JSON.stringify(before));
   const originalGate = join(repo.dir, '.lane/original-gate'), originalOut = join(originalGate, 'candidate');
   const meta = { schemaVersion: 1, sourceSha: source, harnessRef: source,

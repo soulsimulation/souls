@@ -47,7 +47,7 @@ for(let i=0;i<8;i++)put('lamp-post',`north-avenue-lamp-${i}`,[-96+i*28,-73]);
 put('stage','festival-stage',[265,34]);
 put('balloon','festival-balloon',[290,65],{params:{env:'#678b9a',stripe:'#eee2b0'}});
 ops.push({op:'place',def:'core/football-pitch@1',name:'sports-football',shape:{area:rect(61,112,50,30)},params:{fence:false}});
-for(let i=0;i<2;i++)ops.push({op:'place',def:'core/tennis-court@1',name:`sports-tennis-${i+1}`,shape:{area:rect(99.5,103.5+i*19,12,18)}});
+for(let i=0;i<2;i++)ops.push({op:'place',def:'core/tennis-court@2',name:`sports-tennis-${i+1}`,shape:{area:rect(99.5,103.5+i*19,12,18)}});
 put('picnic-table','park-picnic-west',[-30,123]);
 put('picnic-table','park-picnic-east',[22,122]);
 put('drinking-fountain','park-drinking-water',[19,99]);

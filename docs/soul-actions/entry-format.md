@@ -50,8 +50,8 @@ and are covered by its hash; 20 and up sit beside it under their own hash.
 | 3 | `state` | Fields: `n` (a stable number), `type` (`bool`, `enum` with `values`, `int` with `unit`, `duration` in µs, `text` by reference, `list`, `schedule`, `timed`), `default`, `audience` (a rule); an `int` or `timed` value may have `min` / `max` (below) |
 | 4 | `links` | Link types this kind takes part in: `n`, `from` (`soul`, `body`, `thing`, `place` or a kind), `most`, `most_per`, `per`, `audience` (below). A body's family declares `soul`, its link to its Soul |
 | 5 | `points` | Named places in the thing's own frame: `role` (`stand`, `grip`, `contact`, `outlet`, `joint`), `at_mm`, `yaw_mdeg`; a `joint` point's `connector`, `mates` and `brace` (below) |
-| 6 | `slots` | The children it admits: `admits` (`body`, `thing`), `kinds` (the kinds a thing slot takes; none listed takes any), `posture` (`sit`, `lie`), `most`, `at_mm`, `yaw_mdeg` (the way a body in it faces, the thing's +z turned by it; a thing placed live gets its slot rows from these), `turn_mdeg` (a part's turn about the vertical in it: a put, a raise into it and a creator's place into it seat the part at the slot's point turned so, the set-in track turning to it; a kind the same either way, `symmetry` `front_back`, at it or a half turn from it, the nearer; none: a put and a raise seat it unturned, a creator's place as the creator turned it), `joins` (the joins a plan's place makes: below, "Plans: joins and braces"), `stand` (a stand point), `board_mm` (a body's slot: when no body can stand at or near its stand point, as by a boat afloat, how far from the slot the clear ground it is got onto from may be; the step onto the slot crosses no other solid), `fits_mm`, and for a row of places `row`, `place`, `end` (below) |
-| 7 | `geometry` | `bounds_mm`: [width, height, depth], the box every point and slot lies in (below); `solids_mm` (optional): the thing's own walk boxes, `[[cx, cz, hx, hz, yaw_mdeg, y0, y1]]` in its frame, given to what is placed of it in place of one box its bounds' size, so a thing with gaps (a rack frame's two posts) is walked through as one seeded from a model is; a kind with `floors`, `stairs` or `ladders` and no `solids_mm` gets no box, as a seeded one has none (its ways are how it is walked); `floors`, `stairs`, `ladders` (optional): what a thing of it is walked on and up (below); `under` (optional, E107): `"boxed"`, the default, gives a thing with a seat, a surface or a bunk slot between a step and a body's height one more walk box, its legs' whole span up to that slot, so nobody stands inside a bench or a table; `"open"` never gives it one, for a thing whose slots hold parts that bodies work among (a rack's bay, frames and beams, a frame stand). The ground reads it from the thing (engine field 105, written where its solids and slots are), never from its kind's name |
+| 6 | `slots` | The children it admits: `admits` (`body`, `thing`), `kinds` (the kinds a thing slot takes; none listed takes any), `posture` (`sit`, `lie`), `most`, `at_mm`, `yaw_mdeg` (the way a body in it faces, the thing's +z turned by it; a thing placed live gets its slot rows from these), `turn_mdeg` (a part's turn about the vertical in it: a put, a raise into it and a creator's place into it seat the part at the slot's point turned so, the set-in track turning to it; a kind the same either way, `symmetry` `front_back`, at it or a half turn from it, the nearer; none: a put and a raise seat it unturned, a creator's place as the creator turned it), `joins` (the joins a plan's place makes: below, "Plans: joins and braces"), `stand` (a stand point), `board_mm` (a body's slot: when no body can stand at or near its stand point, as by a boat afloat, how far from the slot the clear ground it is got onto from may be; the step onto the slot crosses no other solid), `fits_mm`, `apart_mm` (a body's slot whose `most` is above one: how far apart its places are on their grid round its point, never nearer than a body's clearance diameter, 560 mm; a body handed into such a slot standing takes the free place nearest it, and a form's walk to it goes to the walker's own place, #5883), and for a row of places `row`, `place`, `end` (below) |
+| 7 | `geometry` | `bounds_mm`: [width, height, depth], the box every point and slot lies in (below); `solids_mm` (optional): the thing's own walk boxes, `[[cx, cz, hx, hz, yaw_mdeg, y0, y1]]` in its frame, given to what is placed of it in place of one box its bounds' size, so a thing with gaps (a rack frame's two posts) is walked through as one seeded from a model is; a kind with `stairs` and no `solids_mm` gets no box, as a seeded one has none (its ways are how it is walked); one with `floors` or `ladders` and no stair keeps its bounds box where its floors do not cover it from above; `floors`, `stairs`, `ladders` (optional): what a thing of it is walked on and up (below); `under` (optional, E107): `"boxed"`, the default, gives a thing with a seat, a surface or a bunk slot between a step and a body's height one more walk box, its legs' whole span up to that slot, so nobody stands inside a bench or a table; `"open"` never gives it one, for a thing whose slots hold parts that bodies work among (a rack's bay, frames and beams, a frame stand). The ground reads it from the thing (engine field 105, written where its solids and slots are), never from its kind's name |
 | 8 | `forms` | What can be done with it (below) |
 | 9 | `closed` | The fields and children that take the container's audience until it is opened (SA-F8, [#2849](https://github.com/soulsimulation/souls/issues/2849)) |
 | 10 | (referenced kinds) | Engine v2 T3's table of the kinds this one names, written by the encoder, never in the file |
@@ -217,9 +217,18 @@ standing reach above its feet. No carrier is exempt, at any step:
   its place in the crew (the front half the span ahead of the load's middle, the back half behind, a side where it
   stood at the take), and within reach from that place, is walked from where it stands to its place as the part is
   set in. The crew's own carriers never count as standing where the part goes: one that would stand there (within
-  the 0.34 m the walkers' ground keeps a body from a box, as BUILDSAFE judges a burial) is walked to its place too,
-  and one whose place is there as well, or that cannot walk there, refuses the put `site.occupied`
-  by name with its place and `next: carry to …, then part put …`. Any other body there refuses it `site.occupied`,
+  the 0.34 m the walkers' ground keeps a body from a box, as BUILDSAFE judges a burial) is walked to its place too.
+  One whose place is there as well (a crew's span is kept from its take), or that cannot walk there, is stepped, as
+  the part is set in, to the first point clear of it, every 10 mm out from its place (else from where it would stand)
+  along the line from the part's middle and at most 0.1 m beyond it, where it reaches its hold (#5612). Its whole walk
+  there is judged when the put is made: over ground it can stand on, at least two body radii from every other body on
+  that ground at whatever height (one lying, seated or riding counts with its whole length; a carrier that starts
+  nearer may only go away) and from the crew's other carriers at every moment, and through no box at a body's height.
+  A step is taken on the open ground only, and none is taken there while any body on it cannot be placed or read. The
+  put's answer does not say who was stepped. When one of them has no such point, the put is refused before anyone
+  moves, `site.occupied`, naming the first in the crew's order who has none, with its place, and
+  `next: carry to …, then part put …`: that next can repeat with nobody moving (a place more than 0.1 m inside, a
+  blocked way). Any other body there refuses it `site.occupied`,
   `next: part put … when it has stepped out`; one that cannot walk to its place refuses `part.grip-out-of-reach`, saying
   why, with the same `next`. On the track each
   carrier stands or walks beside the part, keeping its place at its grip: the world carries its body along the track's
@@ -520,7 +529,12 @@ back row" resolve (Engine v2 E2, #2709). A middle place names no end. Cases are 
 `looks.shape` is the parts of the thing the look gate draws (`node tools/entry/look.mjs`): `shapes`, `round`, `palette`,
 `tags`, in whole millimetres (a polygon's points too), with an angle in whole millidegrees and a part's `scale` and
 `glow` in permille. The format has no floating-point number and `look.mjs` converts to metres and fractions only when it
-draws; a text, list or schedule field changes no part, so it is not drawn.
+draws; a text, list or schedule field changes no part, so it is not drawn. One exception (#5766): `faces`, a list
+beside `shapes`, each a flat face that shows one text field as a slide (the first line its title, up to five short lines
+below, a line ending at a line break or a `|`, plain text only, capped on the page): `{"shows": "<text field>", "at": [x, y, z], "width", "height"}` in mm, its
+centre and size, with optional `pitch`/`yaw` (millidegrees), `lit` (it glows while it shows words), `bg`/`ink` while it
+does and `off`, its colour while the field is empty. The page draws it with the sign mesh; a change of words redraws the
+face alone, never the thing. The lecture's screen (`slide`) and the hall board's page (`page`) are the first.
 
 **The code hatch** (SA-F9, [#2850](https://github.com/soulsimulation/souls/issues/2850); Engine v2 F8
 [#2823](https://github.com/soulsimulation/souls/issues/2823), T9 [#2663](https://github.com/soulsimulation/souls/issues/2663)).
@@ -623,7 +637,10 @@ two known uses are data (`tools/entry/cases/hatch.json`). No function is written
   no pause, for whole seconds from 1 to 3600, written out or `{"arg": <a count it takes>, "default": <seconds>}`
   (with no default, a move the act gives no such count is done once: a wave, unless asked to keep waving): the
   humanoid's `dance for=60` dances a minute, `dance` alone (default 3600) until the Soul's next act or `stop` (a
-  stop or a walk ends it at the move's next phase, another form at once); its held activities and gestures are listed in `content/kinds/body/humanoid.json`;
+  stop or a walk ends it at the move's next phase, another form at once); its held activities and gestures are listed in `content/kinds/body/humanoid.json`.
+  A first move `at` a point of the thing is walked to first, unless it already reaches that point from where the body
+  is (seated or standing: no walk and no rise, #5796); `"from": "here"` makes it only from where the body is, never
+  walked to, and out of the move's reach it is refused `out-of-reach` (the question stand's `post_question`);
   the log holds a
   record of it for viewers at its start and every 15 s (a viewer who comes in mid-dance draws it from the next), each
   planned to the latest it can end, and the run's end says where it stopped), `take`, `put`, `use_held`,

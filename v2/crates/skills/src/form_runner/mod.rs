@@ -20,7 +20,8 @@
 //!
 //! - **The effect's instant** (F2, #2767). The effect lands once, at the contact instant of the form's hand step (its
 //!   last step, when that is a `move`, `take`, `put`, `sit` or `use_held` step, or a `sit` or `lie` followed only by
-//!   waits, whose posture outlives the run: the world wakes the runner with [`Woke::Contact`] when that move's
+//!   waits, whose posture outlives the run, or a standing place taken and then only moved in where the body stands
+//!   (#5873, a dancer's spot): the world wakes the runner with [`Woke::Contact`] when that move's
 //!   start-up ends), or, in any other form whose last step is not a hand step (a move then a wait, a repeated move
 //!   then a rise), when the last step ends (E7). The runner only says when
 //!   ([`Runner::take_effect`]); the world writes the effect, keyed by intent, and never twice (`sim::forms`). Stopped
@@ -182,6 +183,10 @@ pub const APPROACH_SHORT: i64 = 500_000;
 /// The point an approach before a bare `take` walks to ([`approach`], #4086): the thing's own origin, named apart from
 /// any point an entry declares.
 pub const TO_THING: &str = "souls:to-thing";
+
+/// A move step's `from` that makes it where the body is (#5796): [`approach`] binds no walk before it, and the move
+/// measures its own reach at its start, so a body beyond it is refused `out-of-reach` and nothing walks or rises.
+pub const FROM_HERE: &str = "here";
 
 /// How far from its thing the place that approach goes to may be, µm: a cup in the middle of a counter or a table is
 /// out of an arm's reach of every place a body may stand. With the approach's aim up to [`APPROACH_SHORT`] short of
@@ -440,7 +445,8 @@ pub fn bind(entry: &Value, form: &str) -> Result<Vec<Step>, Refusal> {
 ///
 /// Standing slots (C33, #3598): a form's `reparent` of the actor into a standing slot ([`standing`]) that no `sit`
 /// or `lie` step carries is the body's hand-off into that slot on its feet, a [`Step::Sit`] with `stand` after the
-/// form's own steps; a `reparent` of the actor `here` with no `rise` step is a [`Step::Rise`] before them, so a body
+/// form's own steps, or right after its walk to that slot when only moves made where it stands and pauses follow
+/// ([`at_spot`], #5873); a `reparent` of the actor `here` with no `rise` step is a [`Step::Rise`] before them, so a body
 /// in a slot is handed out by B3's rise (at once for a body standing free). Into a seat (a slot with a posture) it
 /// stays refused `body-moves-by-step` ([`bind_effects_args`]).
 /// Refused: `form-unknown`, `step-unknown`, `step-malformed`, `point-unknown`, `arg-missing`.
@@ -516,6 +522,9 @@ pub fn bind_with(entry: &Value, form: &str, args: &Args) -> Result<Vec<Step>, Re
                     })
                 }
                 "move" | "take" | "put" => {
+                    if s.get("from").is_some_and(|v| v.str() != Some(FROM_HERE)) {
+                        return refuse("step-malformed", "move.from: \"here\" or left out");
+                    }
                     let (at, on) = match s.get("at") {
                         Some(v) => {
                             let (at, _, on) = aim(entry, v, args, "move.at")?;
@@ -557,13 +566,17 @@ pub fn bind_with(entry: &Value, form: &str, args: &Args) -> Result<Vec<Step>, Re
     approach(entry, f, &mut bound)?;
     approach_in_areas(entry, &mut bound)?;
     let into = stand_in(entry, f, args)?;
-    if let Some((_, slot)) = into {
-        bound.push(Step::Sit {
+    if let Some((e, slot)) = into {
+        let hand_off = Step::Sit {
             slot,
             lie: false,
             stand: true,
             on: None,
-        });
+        };
+        match at_spot(f, e, &bound) {
+            Some(k) => bound.insert(k, hand_off),
+            None => bound.push(hand_off),
+        }
     }
     if rises_out(f, into.is_some()) {
         bound.insert(0, Step::Rise);
@@ -577,7 +590,9 @@ pub fn bind_with(entry: &Value, form: &str, args: &Args) -> Result<Vec<Step>, Re
 /// the nearest clear ground, before it acts (0.131 parity, #3688); one that starts with a bare `take` walks to the
 /// thing itself ([`TO_THING`], #4086). A form whose thing is in the actor's hand
 /// (`held_by_actor` with no `thing`: a cup's sip, a kettle's pour) does not walk; one that needs a thing argument in
-/// the hand (a sink's `wash` of a held bowl) still walks to its own point (0.135 E20).
+/// the hand (a sink's `wash` of a held bowl) still walks to its own point (0.135 E20). Nor does a move written
+/// `"from": "here"` ([`FROM_HERE`], #5796: the question stand's post from a seat). An approach that is bound is dropped
+/// when the run starts if the move already reaches its point from where the body is (sim's `forms`).
 fn approach(entry: &Value, f: &Value, bound: &mut Vec<Step>) -> Result<(), Refusal> {
     let held = f
         .get("needs")
@@ -593,13 +608,12 @@ fn approach(entry: &Value, f: &Value, bound: &mut Vec<Step>) -> Result<(), Refus
     // A form that starts with a bare `take` (a hand step with no move: a cup's take) first walks to its thing, as
     // today's game walks to a thing before it picks it up (#4086, #4118): no take at a distance. The runner skips the
     // walk for a body already within reach, and measures the reach again at the hand step's contact.
-    let bare_take = f
-        .get("steps")
-        .and_then(Value::arr)
-        .and_then(|s| s.get(k))
-        .and_then(|s| s.get("step"))
-        .and_then(Value::str)
-        == Some("take");
+    let first = f.get("steps").and_then(Value::arr).and_then(|s| s.get(k));
+    let bare_take = first.and_then(|s| s.get("step")).and_then(Value::str) == Some("take");
+    // A move written to be made from where the body is (`"from": "here"`, #5796): no walk to its point.
+    if first.and_then(|s| s.get("from")).and_then(Value::str) == Some(FROM_HERE) {
+        return Ok(());
+    }
     if matches!(bound[k], Step::Hand) && bare_take && !held {
         let step = Step::WalkTo {
             point: name(TO_THING),
@@ -735,6 +749,41 @@ fn stand_in(entry: &Value, f: &Value, args: &Args) -> Result<Option<(usize, u64)
         }
     }
     Ok(None)
+}
+
+/// The point a move with no `at` and no `toward` reaches (C23, #3494): the body itself, always in reach (a wave, a
+/// stretch, a bow where it stands). The world writes it into such a move before binding (`sim::reach::targets`).
+pub const AT_SELF: &str = "souls:self";
+
+/// Whether a move at `at` is made where the body stands: no point, or [`AT_SELF`] as the world resolves one (#5873).
+pub fn where_it_stands(at: Option<&Name>) -> bool {
+    at.is_none_or(|a| a.as_str() == AT_SELF)
+}
+
+/// Where a form's standing hand-off goes when the form makes its moves at its own place (#5873): its last walk is to
+/// the standing slot its `reparent` (effect `e`) hands the actor into, and every step after that walk is a move with
+/// no point (made where the body stands) or a pause, at least one a move. The hand-off then goes right after that
+/// walk, so the body takes its place before the moves and makes them there, and the run holds only that place
+/// (`sim::forms`). The index in `bound`; `None` for any other form, whose hand-off stays after its own steps.
+fn at_spot(f: &Value, e: usize, bound: &[Step]) -> Option<usize> {
+    let steps = f.get("steps").and_then(Value::arr).unwrap_or(&[]);
+    let into = f.get("effects").and_then(Value::arr)?.get(e)?.get("into")?;
+    fn step(s: &Value) -> Option<&str> {
+        s.get("step").and_then(Value::str)
+    }
+    let k = steps.iter().rposition(|s| step(s) == Some("walk_to"))?;
+    let rest = &steps[k + 1..];
+    let here = rest.iter().all(|s| match step(s) {
+        Some("wait") => true,
+        Some("move") => s.get("at").is_none_or(|a| Value::str(a) == Some(AT_SELF)),
+        _ => false,
+    });
+    if steps[k].get("point") != Some(into) || !here || !rest.iter().any(|s| step(s) == Some("move"))
+    {
+        return None;
+    }
+    let j = bound.len().checked_sub(rest.len())?;
+    matches!(bound.get(j.checked_sub(1)?), Some(Step::WalkTo { .. })).then_some(j)
 }
 
 /// Whether form `f` hands the actor out of its slot (C33, #3598): it reparents the actor `here`, or into a standing
@@ -1993,20 +2042,36 @@ impl Runner {
         // The last step's contact: a hand step with a step after it (a wait, the next of repeated moves, a rise)
         // would land the effect before the run is done, so a Soul that leaves then would keep it (E7). A seat taken
         // and then only waited in is the one exception: the posture outlives the run, so its contact stays the
-        // effect's instant (a swing's link to its swinger), and a leave during the waits keeps it (rule 10).
-        let hand = steps
+        // effect's instant (a swing's link to its swinger), and a leave during the waits keeps it (rule 10). So is a
+        // standing place taken and then only moved in where the body stands (#5873, `at_spot`: a dancer's spot): the
+        // hand-off's contact is the instant, and a leave during the moves keeps it.
+        let at_spot = steps
             .iter()
-            .rposition(|s| {
-                matches!(
-                    s,
-                    Step::Move { .. } | Step::Hand | Step::Sit { .. } | Step::UseHeld
-                )
-            })
+            .position(|s| matches!(s, Step::Sit { stand: true, .. }))
             .filter(|&i| {
-                i + 1 == steps.len()
-                    || matches!(steps[i], Step::Sit { .. })
-                        && steps[i + 1..].iter().all(|s| matches!(s, Step::Wait(_)))
+                let rest = &steps[i + 1..];
+                rest.iter().any(|s| matches!(s, Step::Move { .. }))
+                    && rest.iter().all(|s| match s {
+                        Step::Wait(_) => true,
+                        Step::Move { at, on: None, .. } => where_it_stands(at.as_ref()),
+                        _ => false,
+                    })
             });
+        let hand = at_spot.or_else(|| {
+            steps
+                .iter()
+                .rposition(|s| {
+                    matches!(
+                        s,
+                        Step::Move { .. } | Step::Hand | Step::Sit { .. } | Step::UseHeld
+                    )
+                })
+                .filter(|&i| {
+                    i + 1 == steps.len()
+                        || matches!(steps[i], Step::Sit { .. })
+                            && steps[i + 1..].iter().all(|s| matches!(s, Step::Wait(_)))
+                })
+        });
         Runner {
             steps,
             node,

@@ -20,6 +20,11 @@ use replica::intents::{Intent, Target};
 use replica::rules::json;
 use worldd::answers;
 
+mod full_pipe;
+mod world_child;
+use full_pipe::fill;
+use world_child::SpawnWorld;
+
 fn worldd() -> Command {
     Command::new(env!("CARGO_BIN_EXE_worldd"))
 }
@@ -93,7 +98,13 @@ fn run(mut c: Command) -> Run {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
-    let mut child = c.spawn().expect("it starts");
+    // A world started through a namespace and its shell is theirs, as before.
+    let mut child = if c.get_program() == env!("CARGO_BIN_EXE_worldd") {
+        c.spawn_world()
+    } else {
+        c.spawn()
+    }
+    .expect("it starts");
     let (tx, lines) = channel();
     let all = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let began = Instant::now();
@@ -592,6 +603,145 @@ while :; do "$3" serve --dir "$1/w" --socket "$4" --checkpoint-every 2048; echo 
         "accepted within 5 s of the clear: {back:?}"
     );
     drop(world);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A shell's process group, ended whole (the shell and the world it runs) whatever happens to the test.
+struct Group(Child);
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        let _ = Command::new("kill")
+            .args(["-9", &format!("-{}", self.0.id())])
+            .status();
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// #5634: a world whose disk fills ends with `disk-failed` (exit 87), so its supervisor starts it again from its log,
+/// whether its stderr is read (the control), has no reader, or is a full pipe nothing reads. Before, the answers
+/// thread said the fault first: with no reader that panicked it, and a full pipe never returned, so the world ran on
+/// answering nothing. A 64 MB tmpfs filled under the world, in a user and mount namespace of its own (Linux only:
+/// elsewhere, or with no such namespace, it says so and ends). Its stdout is read throughout.
+// A real process on the real clock: the fill and the waits are real time.
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn w5634_a_full_disk_ends_the_world_whatever_stderr_is() {
+    use std::os::unix::process::CommandExt;
+    if !cfg!(target_os = "linux") {
+        println!("5634: a tmpfs of its own needs Linux");
+        return;
+    }
+    let d = scratch("5634d");
+    let (seed, body, root, ground) = seeded(&d);
+    let w = Walker { body, root, ground };
+    let mut wrong = Vec::new();
+    for case in ["open", "closed", "full"] {
+        let socket = d.join(format!("s-{case}"));
+        let mnt = d.join(format!("m-{case}"));
+        std::fs::create_dir_all(&mnt).unwrap();
+        // One run, and the code it ended with.
+        let script = r#"mount -t tmpfs -o size=64m tmpfs "$1" || exit 97
+cp -a "$2" "$1/w" || exit 98
+"$3" serve --dir "$1/w" --socket "$4" --checkpoint-every 2048
+echo "o10: exited $?""#;
+        let (said, pipe) = std::io::pipe().expect("a pipe");
+        let mut c = Command::new("unshare");
+        c.args([
+            "--user",
+            "--map-root-user",
+            "--mount",
+            "sh",
+            "-c",
+            script,
+            "sh",
+        ])
+        .arg(&mnt)
+        .arg(&seed)
+        .arg(env!("CARGO_BIN_EXE_worldd"))
+        .arg(&socket)
+        .env_remove("SOULS_BACKUP_URL")
+        .env_remove("SOULS_BACKUP_KEY_FILE")
+        .stdout(Stdio::piped())
+        .stderr(pipe.try_clone().expect("its stderr"))
+        .process_group(0);
+        // A world a shell starts is the shell's: its group is ended as it is dropped.
+        let mut group = Group(c.spawn().expect("it starts"));
+        // It holds a copy of the pipe's write end: kept, the world's stderr would never end.
+        drop(c);
+        let out = group.0.stdout.take().expect("its stdout");
+        let (tx, lines) = channel();
+        std::thread::spawn(move || {
+            for l in BufReader::new(out).lines().map_while(Result::ok) {
+                let _ = tx.send(l);
+            }
+        });
+        let next = |part: &str, within: Duration| {
+            let until = Instant::now() + within;
+            loop {
+                match lines.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                    Ok(l) if l.contains(part) => return Some(l),
+                    Ok(_) => {}
+                    Err(_) => return None,
+                }
+            }
+        };
+        if next("listening", Duration::from_secs(60)).is_none() {
+            println!("5634 {case}: no tmpfs of its own here (unprivileged namespaces off?)");
+            return;
+        }
+        let said = match case {
+            "open" => {
+                drop(pipe);
+                Some(said)
+            }
+            "closed" => {
+                drop(pipe);
+                drop(said);
+                None
+            }
+            _ => {
+                fill(pipe);
+                // Kept open and unread until it has ended.
+                Some(said)
+            }
+        };
+        let inside = PathBuf::from(format!("/proc/{}/root", group.0.id()))
+            .join(mnt.strip_prefix("/").unwrap());
+        {
+            let mut f = std::fs::File::create(inside.join("fill")).expect("the fill");
+            let mb = vec![7u8; 1 << 20];
+            while f.write_all(&mb).is_ok() {}
+            let _ = f.sync_all();
+        }
+        // Walks, so the log has records to write; then its end.
+        let mut s = None;
+        for seq in 1..=5 {
+            let _ = ask(&socket, &mut s, &w, seq, Duration::from_secs(2));
+        }
+        let ended = next("o10: exited", Duration::from_secs(30));
+        println!("5634 {case}: {ended:?}");
+        if ended.as_deref() != Some("o10: exited 87") {
+            wrong.push(format!("{case}: {ended:?}"));
+        }
+        drop(s);
+        drop(group);
+        if let (Some(mut said), "open") = (said, case) {
+            let (tx, read) = channel();
+            std::thread::spawn(move || {
+                let mut err = String::new();
+                let _ = tx.send(said.read_to_string(&mut err).map(|_| err));
+            });
+            let err = read
+                .recv_timeout(Duration::from_secs(10))
+                .expect("its stderr ends");
+            if !err.is_ok_and(|e| e.contains("worldd: disk-failed: ")) {
+                wrong.push(format!("{case}: disk-failed is not said"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     let _ = std::fs::remove_dir_all(&d);
 }
 

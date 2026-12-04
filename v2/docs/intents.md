@@ -52,12 +52,26 @@ B7) and plans and schedules (the client's: I9, R15) are not here.
 
 ## Orders, and what the engine never holds
 
-5. **The orders are a closed list of four:** ranked fallbacks (any act's field 9), a held stance (`souls:hold`, its
+Taking part below records the approved contract; implementation evidence remains on the task issues.
+[Joined-build V1](../../docs/architecture/group-builds-v1.md) requires progress from actual world state and
+consistent restoration of geometry, walk map, parts, connections, bodies, holds and pending commands. A named
+safe pause needs a demonstrated recovery through supported actions after prerequisites are restored, without
+duplicate effects, lost material or an unexplained permanent body lock. Automatic completion after arbitrary
+interruption is not required; restarting repeatedly is not a recovery action. Clean-restart evidence does not
+prove interrupted pending operations or crash replay.
+
+5. **The orders are a closed list of five:** ranked fallbacks (any act's field 9), a held stance (`souls:hold`, its
    stance a parameter), follow (`souls:follow`, its target; a band behind it, a place beside it, or a place at an offset from it on the
    plan, `[x, z]` µm, parameter 4, as a carry's crew keeps its places from its front, turning toward the offset at the
    leader's goal as it nears it, `[goal x, goal z, x, z]`, parameter 5; a place at most 20 m away) and standing in a queue (`souls:queue`, its target, and
-   the act taken at its head as a parameter: "queue for this seat and sit"). Each expires, can be cancelled, and is
-   recorded as the agent's; an order is in the log, so it survives a restart.
+   the act taken at its head as a parameter: "queue for this seat and sit"), and taking part in an activity.
+   A Soul that joins a started activity asks for that activity's moves until it leaves. Each move the world gives
+   it names its join as the cause. Leave is always accepted and leaves the Soul free where it stands, with a load
+   it held supported by the others or safely set down. If it is the last physical holder of an unbraced standing
+   part or carried load and nobody can take over, leave safely lowers it first with support and hand contacts maintained, then
+   frees the Soul automatically without another command. If lowering cannot proceed, the world publishes why.
+   The first four expire and can be cancelled; taking part
+   lasts until leave. Each is recorded as the agent's; an order is in the log, so it survives a restart.
 6. **Fallbacks are ranked and bounded:** at most 4, each another act `{2: verb, 3: target, 4: parameters, 8:
    resources}`, carried by an act only and tried by the engine, in order, when the one before is refused at commit
    (`fallbacks-too-many`, `fallback-not-an-act`, `fallbacks-not-on-an-act`). A client's own retries (SA-C8, #2989,
@@ -131,6 +145,10 @@ written in the same entry to field 149, `[load]`, and set to `[]` with the goal 
 refused `goal.load-unknown` for a thing not in the world and `goal.load-not-the-crews` when the crew holds or was
 opened on another. The crew's load is the part it holds, else the part or load it was opened on, else field 149; with
 none known, only a filled slot is refused.
+After a restart sets a crew's load down (#5665), its node's field 151 is `[load, why]` until the crew holds anything
+again or its own lift, take, put or set-down runs: a walk that still names the crew is refused, never walked as its
+Soul's own, `in-a-crew` while the load goes down and `crew.load-set-down` once it is down, each saying the load was set
+down by the world (`souls:world-restarted`), with `try: activity:leave <crew>`.
 
 A crew says `souls:activity-ready`, `{1: crew, 2: load, 3: the step}`, to its members wherever they stand, once its
 load's next step passes that step's own checks as its members stand (#5412): `part:take` for a part, judged by the
@@ -148,6 +166,22 @@ would drop a part its crew holds up, its share of the hold is kept on the crew's
 holder it stays in the crew holding it. Either way the world says `souls:hold-kept`, `{1: crew, 2: part, 3:
 souls:member-gone, 4: the Soul missing}`. An activity whose last member goes ends, so none outlives two minutes with
 nobody connected.
+
+A body its form seated on another thing's seat and linked from it (a lecture's listener on a bench, #5759) is not a
+member of an activity: at the same two minutes it stands up by the world's rise, the one the idle wind-down uses (B3's
+rise to the seat's stand point), and the form's links end as the seat is left, as at any rise. Its seat is then free. A
+seat of the form's own thing (a sleeper in its tent) and a plain sit or lie, which links nothing, are left to the
+wind-down, so a Soul asleep in its tent or its bed stays asleep. A body its form handed into a standing slot and linked
+(#5774: a speaker at a lectern, a dealer at a card game's deck, a player at a pool table's side, a Soul on a stage spot)
+steps off it the same way at the same two minutes, by the slot's own step down (#5669), and its links end with the hold.
+Only this step off ends them: a present player walking off its place in one of the thing's own forms (a pool table's
+`rack`, a pétanque `gather`) keeps its links. In a slot of several places (a pétanque circle) only the away body leaves.
+Once off, the world walks the body about 1 m on, away from the slot's thing (else to its left or right, else it stays),
+by the walk every walk intent takes, so it is not left where the next Soul stands to take the slot (a lectern's or a
+card game's deck's stand point is the slot's own point). A Soul that acts again before that walk starts keeps control and is not
+walked. A gone speaker no longer keeps the lectern, and the lecture can pass to another speaker or lapse. The hold is
+read back from the world after a restart too; a restart between the step off and the walk on leaves the body standing
+where it stepped off.
 
 ## Versions and the checker
 
@@ -211,8 +245,9 @@ nobody connected.
     guard) as one transfer under the intent: one receipt, or a refusal by name (`not-held`, `setdown.no-room`,
     `edit.would-bury`, ...). Code: `worldd::setdown`; the daemon's `set-down` command sends it.
 
-**Step 0.** TRUNK's four orders are ranked fallbacks, a held stance, follow and standing in a queue: this page needs
-no fifth, and no field for a start time or a condition.
+**Step 0.** The five orders are ranked fallbacks, a held stance, follow, standing in a queue and taking part.
+Taking part runs only the activity entry's listed work under the member's join; it adds no start-time or
+condition language.
 
 ## What would quietly break this
 

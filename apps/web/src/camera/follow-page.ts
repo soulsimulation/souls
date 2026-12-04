@@ -29,13 +29,29 @@ import { safeArea } from './executor.ts';
 import { Interior } from './interior.ts';
 import { FollowPlanner, type Pose } from './planner/planner.ts';
 import type { MemberIn, SubjectIn, ThingIn, Vec3 } from './planner/subject.ts';
+import type { GroupActivity, GroupIn } from './planner/subject-group.ts';
 import { Carried, OwnSpace, RideClock, RidePlaces, rideSight, rideSpeed, rideSubject, type Own } from './rides.ts';
+import { ViewRoses } from './space-map/rose.ts';
+import { rotate } from './space-map/inputs.ts';
+import type { Box, Pose as Placed } from './world-facts.ts';
 
-type Entity = { p: readonly number[]; yaw?: number };
+export type Entity = { p: readonly number[]; yaw?: number; activity?: unknown };
+/** What a body is drawn doing that is no beat: standing and getting about. */
+const PLAIN = /^(idle|stand|walk|jog|run|turn)/;
+/** A thing counts as in use within this far of the body (metres); farther, a reserved thing is where it is going. */
+const IN_USE = 2.5;
+/** Where a thing's middle stands in the world, from its pose and its box (mm in its own frame). */
+function middle(pose: Placed | null, box: Box | null): Vec3 | null {
+  if (!pose) return null;
+  const r = box ? rotate(pose.q, [box.cx / 1000, 0, box.cz / 1000]) : [0, 0, 0];
+  return [pose.p[0] + r[0], pose.p[1], pose.p[2] + r[2]];
+}
+/** A seed from text (the reel films a scene alike twice: the same world and seed break ties the same way). */
+function seedOf(text: string): number { let h = 2166136261; for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619); return h | 0; }
 /** Seconds over which a travelling ride's place from its rider follows what its course says (C12). */
 const RIDE_EASE = 1.5;
 /** A chunk as the page keeps it: ticks, and a take whose tracks hold `[tick from the take's start, x mm, y mm, z mm, …]`. */
-type ChunkLike = { fromTick: number; toTick: number; take: { startTick: number; tracks: Record<string, number[][]> } };
+export type ChunkLike = { fromTick: number; toTick: number; take: { startTick: number; tracks: Record<string, number[][]> } };
 export type FollowFrame = {
   /** The followed body's entity id, and every entity drawn this frame. */
   id: string;
@@ -51,10 +67,14 @@ export type FollowFrame = {
   box?: { width: number; height: number; insets?: { top?: number; right?: number; bottom?: number; left?: number } };
   roots: readonly THREE.Object3D[];
 };
+/** What `plan` needs of a frame: all but the camera, which the caller sets (C21: Broadcast sets its own). */
+export type PlanFrame = Omit<FollowFrame, 'camera' | 'target'>;
 
 /** A partner counts fully within NEAR metres of the followed body and not at all past FAR. */
 const NEAR = 3, FAR = 6;
 const FUTURE_STEP = 0.1, FUTURE_MOST = 1.5;
+/** Bodies within FUTURE_NEAR metres of the place a group finder is told of are given their future (`groupsIn`). */
+const FUTURE_NEAR = 12;
 
 /** Where `entity` is at `tick`, from the chunk that holds it; null when no chunk does. */
 function trackAt(chunks: readonly ChunkLike[], entity: string, tick: number, out: Vec3): Vec3 | null {
@@ -85,7 +105,7 @@ export function futureOf(chunks: readonly ChunkLike[], entity: string, tick: num
 }
 
 /** What the stream has said, kept for the page's life (a remounted view finds it as it left it). */
-type Shared = { facts: WorldFacts; space: SpaceMapClient; nodeOf: Map<string, string>; places: RidePlaces };
+export type Shared = { facts: WorldFacts; space: SpaceMapClient; nodeOf: Map<string, string>; places: RidePlaces };
 let shared: Shared | null = null;
 function world(): Shared {
   if (shared) return shared;
@@ -123,6 +143,21 @@ function entityFor(entities: Record<string, Entity | undefined>, node: string): 
   return null;
 }
 
+/** C19, C21: what a group finder (planner/subject-group.ts) is given of the drawn world: the bodies the stream knows as
+ *  bodies, by entity id (`active` when drawn doing something), those within FUTURE_NEAR of `near` with their future;
+ *  and the published activities, their members put in the page's entity ids (the world names bodies by node). */
+export function groupsIn(w: Shared, entities: Record<string, Entity | undefined>, chunks: readonly ChunkLike[], tick: number, dt: number, near: readonly number[] | null): GroupIn {
+  const bodies: MemberIn[] = [], acts = new Map<string, GroupActivity>();
+  for (const id in entities) {
+    const e = entities[id], node = e ? nodeFor(w, id) : null;
+    if (!e || !node) continue;
+    const close = !!near && Math.hypot(e.p[0] - near[0], e.p[2] - near[2]) <= FUTURE_NEAR;
+    bodies.push({ id, p: [e.p[0], e.p[1], e.p[2]], facing: e.yaw ?? null, ...(typeof e.activity === 'string' && !PLAIN.test(e.activity) ? { active: 1 } : {}), ...(close ? { future: futureOf(chunks, id, tick, dt) } : {}) });
+    for (const a of w.facts.of(node)?.activities ?? []) if (!acts.has(a.id)) acts.set(a.id, { id: a.id, name: a.name, started: a.started, members: a.members.map((m) => ({ body: entityFor(entities, m.body) ?? '', role: m.role })).filter((m) => m.body) });
+  }
+  return { bodies, activities: [...acts.values()] };
+}
+
 export class NewFollow {
   readonly world = world();
   readonly planner: FollowPlanner;
@@ -143,6 +178,22 @@ export class NewFollow {
   /** This frame's step on the world's clock (rides.ts RideClock). */
   private played = 0;
   private id = '';
+  /** The scene's sun (the light that casts shadows), looked for once a second: toward it, a unit vector. */
+  private sunLight: THREE.Object3D | null = null; private sunAt = -Infinity; private readonly sun: Vec3 = [0, 0, 0];
+  private sunDir(): Vec3 | null {
+    if (this.t - this.sunAt >= 1) {
+      this.sunAt = this.t;
+      let top: THREE.Object3D | null = this.roots[0] ?? null;
+      while (top?.parent) top = top.parent;
+      this.sunLight = top?.children.find((c) => (c as THREE.DirectionalLight).isDirectionalLight && c.castShadow) ?? null;
+    }
+    const l = this.sunLight as THREE.DirectionalLight | null;
+    if (!l || !(l.intensity > 0.05)) return null;
+    const dx = l.position.x - l.target.position.x, dy = l.position.y - l.target.position.y, dz = l.position.z - l.target.position.z, len = Math.hypot(dx, dy, dz);
+    if (!(len > 1e-6)) return null;
+    this.sun[0] = dx / len; this.sun[1] = dy / len; this.sun[2] = dz / len;
+    return this.sun;
+  }
   /** The planner's own time: ms in all, frames, and the worst frame. */
   private spent = 0; private frames = 0; private worst = 0;
 
@@ -150,10 +201,12 @@ export class NewFollow {
   readonly interior: Interior;
 
   constructor() {
-    this.space = new OwnSpace(this.world.space.map);
+    this.space = new OwnSpace(this.world.space.map, new ViewRoses(this.world.space.map));
     this.interior = new Interior(this.world.space.map);
     // C16: the small-room fallbacks' order, for the reel (`?camera-small=high` puts the high view first)
     if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('camera-small') === 'high') this.interior.small = ['high', 'doorway'];
+    // ties are broken by a seed (C15): the world's address, or `?camera-seed=` to film another way
+    const seed = seedOf(new URLSearchParams(location.search).get('camera-seed') ?? location.pathname);
     this.planner = new FollowPlanner(this.space, (ax, ay, az, bx, by, bz) => {
       try {
         // the drawn scene's list of meshes is gathered at most once a second (it walks the whole scene)
@@ -161,30 +214,38 @@ export class NewFollow {
         // the ride itself never blocks (rides.ts): all of it, or at rest what is at the rider's own place and what is thin
         return rideSight((a, b) => this.visibility.reach(a, b), this.own, this.through, [ax, ay, az], [bx, by, bz]);
       } catch { return true; }
-    }, this.interior);
-    (window as unknown as { __soulsNewFollow?: unknown }).__soulsNewFollow = this;
+    }, this.interior, seed);
+    // (C21: Broadcast makes a second one; the readout stays Follow's)
+    const g = window as unknown as { __soulsNewFollow?: unknown };
+    g.__soulsNewFollow ??= this;
   }
 
   /** The viewer took the camera, or Follow ended: the next `frame` starts again from the view it finds. */
   release(): void { if (this.live) { this.live = false; this.planner.reset(); this.pose = null; this.clock.reset(); } }
 
   /** The subject: the followed body, its near partners, and what it rides or uses (world-facts.ts). */
-  subject(f: FollowFrame): SubjectIn | null {
+  subject(f: PlanFrame): SubjectIn | null {
     const me = f.entities[f.id];
     if (!me) return null;
     const lead: MemberIn = { id: f.id, p: [me.p[0], me.p[1], me.p[2]], facing: me.yaw ?? null, future: futureOf(f.chunks, f.id, f.tick, f.dt) };
-    const members: MemberIn[] = [lead], things: ThingIn[] = [];
+    // (C15, the owner on 29 Nov: Follow stays on one Soul. Its partners are its company, kept in frame where that
+    // costs it nothing, and never part of the subject.)
+    const members: MemberIn[] = [lead], things: ThingIn[] = [], company: MemberIn[] = [];
+    let goal: Vec3 | null = null;
+    const act = typeof me.activity === 'string' && !PLAIN.test(me.activity) ? me.activity : '';
+    let doing = act;
     const w = this.world, node = nodeFor(w, f.id), facts = node ? w.facts.of(node) : null;
     let kind: SubjectIn['kind'] = 'soul', carrier: SubjectIn['carrier'], rider: SubjectIn['rider'];
     this.own = []; this.through = [];
-    this.interior.goal = facts?.reserved?.p ?? null;
+    this.interior.goal = facts?.reserved?.pose?.p ?? null;
     if (node && facts) {
       for (const other of w.facts.partners(node)) {
         const id = entityFor(f.entities, other), e = id ? f.entities[id] : null;
         if (!id || !e) continue;
         const d = Math.hypot(e.p[0] - me.p[0], e.p[2] - me.p[2]), weight = Math.max(0, Math.min(1, (FAR - d) / (FAR - NEAR)));
-        if (weight > 0) members.push({ id, p: [e.p[0], e.p[1], e.p[2]], weight, future: futureOf(f.chunks, id, f.tick, f.dt) });
+        if (weight > 0) company.push({ id, p: [e.p[0], e.p[1], e.p[2]], weight, facing: e.yaw ?? null });
       }
+      doing = [act, ...facts.activities.filter((a) => a.started).map((a) => a.id), facts.conversation?.id ?? ''].filter(Boolean).join(' ');
       const fu = lead.future!, n = fu.length, still = n < 4 || Math.hypot(fu[n - 3] - lead.p[0], fu[n - 1] - lead.p[2]) < 0.2;
       if (facts.ride?.moving) {
         // a ride (C10): known from the tree; world time is the shown tick's
@@ -207,12 +268,16 @@ export class NewFollow {
         rider = r.rider;
         carrier = r.carrier; this.through = this.own = r.own; if (r.near) this.through = r.near; things.push(...(r.things ?? []));
       } else {
-        const box = facts.ride?.box ?? (still ? facts.reserved?.box : null) ?? null;
-        if (box) things.push({ id: facts.ride?.id ?? facts.reserved!.id, p: lead.p, radius: Math.min(1.5, Math.hypot(box.hx, box.hz) / 1000), height: Math.max(0.5, (box.y1 - box.y0) / 1000) });
+        // the thing that holds it, or the one it reserved and has come to: a thing in use, framed where it stands
+        // (C15); a reserved thing it is still walking to is where it is going
+        const held = facts.ride ?? facts.reserved, at = held ? middle(held.pose, held.box) : null, box = held?.box ?? null;
+        const near = !at || Math.hypot(at[0] - lead.p[0], at[2] - lead.p[2]) <= IN_USE;
+        if (box && near && (facts.ride || still)) things.push({ id: held!.id, p: at ? [at[0], lead.p[1], at[2]] : lead.p, radius: Math.min(1.5, Math.hypot(box.hx, box.hz) / 1000), height: Math.max(0.5, (box.y1 - box.y0) / 1000) });
+        else if (!facts.ride && at && !near) goal = at;
       }
     }
     this.space.own = this.own;
-    return { kind, members, things, ...(carrier ? { carrier } : {}), ...(rider ? { rider } : {}) };
+    return { kind, members, things, company, goal, doing, ...(carrier ? { carrier } : {}), ...(rider ? { rider } : {}) };
   }
 
   /** For a check or a proof: the running shot, what changed it so far, and what the world says of the followed body. */
@@ -226,20 +291,36 @@ export class NewFollow {
     };
   }
 
-  /** One frame: plan, and set the camera and the pivot. False when the followed body is not drawn (nothing is set). */
-  frame(f: FollowFrame): boolean {
-    this.played = this.clock.step(f.tick * f.dt, f.step);
-    const input = this.subject(f);
-    if (!input) { this.release(); return false; }
+  /** The ride clock's step for this frame: once a frame, before `subject` (rides.ts RideClock). */
+  advance(f: PlanFrame): void { this.played = this.clock.step(f.tick * f.dt, f.step); }
+
+  /** C21 fix round: a cut Broadcast showed `ago` seconds before this frame (its one cut clock): the planner's own cuts
+   *  keep their spacing from it (planner.ts `noteCut`). */
+  noteCut(ago: number): void { this.planner.noteCut(this.t - Math.max(0, ago)); }
+
+  /** C21: a scene's turn (Broadcast) has no ride bounds and no room goal (`subject` sets both as a side effect). */
+  asScene(): void { this.space.own = []; this.interior.goal = null; }
+
+  /** The planner's answer for this frame from the camera at `eye`, looking at `look`; nothing is set on the page. */
+  plan(f: PlanFrame, input: SubjectIn, eye: Vec3, look: Vec3): Pose {
     this.roots = f.roots;
     // on a ride the camera's time is the world's as the page plays it: it moves, and stands, as the ride is drawn to
     const step = input.kind === 'ride' ? this.played : f.step;
     this.t += step; this.live = true;
-    const eye = f.camera.position, look = f.target;
     this.id = f.id;
     const t0 = performance.now();
-    const pose = this.pose = this.planner.update(this.t, step, input, { eye: [eye.x, eye.y, eye.z], look: [look.x, look.y, look.z], fov: f.fov, aspect: f.aspect, safe: f.box ? safeArea(f.box.width, f.box.height, f.box.insets) : null });
+    const pose = this.pose = this.planner.update(this.t, step, input, { eye, look, fov: f.fov, aspect: f.aspect, safe: f.box ? safeArea(f.box.width, f.box.height, f.box.insets) : null, sun: this.sunDir() });
     const ms = performance.now() - t0; this.spent += ms; this.frames++; this.worst = Math.max(this.worst, ms);
+    return pose;
+  }
+
+  /** One frame: plan, and set the camera and the pivot. False when the followed body is not drawn (nothing is set). */
+  frame(f: FollowFrame): boolean {
+    this.advance(f);
+    const input = this.subject(f);
+    if (!input) { this.release(); return false; }
+    const eye = f.camera.position, look = f.target;
+    const pose = this.plan(f, input, [eye.x, eye.y, eye.z], [look.x, look.y, look.z]);
     eye.set(pose.eye[0], pose.eye[1], pose.eye[2]); look.set(pose.look[0], pose.look[1], pose.look[2]);
     f.camera.up.set(0, 1, 0); f.camera.lookAt(look);
     return true;

@@ -18,7 +18,7 @@
 //   and an acceleration limit. The followed body's head is kept inside the safe area: by the eased look where that
 //   is enough, and at once where it is not.
 import { springStep } from '../camera-spring.ts';
-import { aimHeight, DEG, eyeOf, OVER_GROUND, ROOM, wrap, type Shot, type Space } from './planner/shots.ts';
+import { aimHeight, DEG, eyeOf, OVER_GROUND, ROOM, sideOf, wrap, type Shot, type Space } from './planner/shots.ts';
 import type { Subject, Vec3 } from './planner/subject.ts';
 
 /** The part of the frame nothing covers, in the frame's own units: -1 to 1 across and up. */
@@ -46,15 +46,15 @@ export function visibleLens(lens: Lens): { fov: number; aspect: number } {
 
 export const MOTION = {
   /** A blend's length, seconds: least and most. A change that needs longer under the limits is not "near". */
-  blendMin: 1.5, blendMax: 3,
+  blendMin: 1.5, blendMax: 4,
   /** Peak speeds of a move: turning round the subject (rad/s) and along that arc (m/s), in distance, in height,
    *  and to a hold's place (m/s). */
-  turn: 38 * DEG, arc: 4, reach: 2, rise: 0.8, slide: 4,
+  turn: 30 * DEG, arc: 2.8, reach: 2, rise: 0.8, slide: 4, // (C17: 38° and 4 m/s took a camera 10 m off a walker round it at 5 to 9 m/s, a whip)
   /** …and in distance and to a hold's place while the subject is aboard a ride (m/s): by its rider a camera that
    *  closes or opens half a metre in 0.3 s is the jolt the reel counts, the "juts in and out" of rides. */
   aboard: 1.2, aboardRise: 0.5,
   /** Peak accelerations of a move: the same five, a second. */
-  turnAccel: 60 * DEG, arcAccel: 4, reachAccel: 3, riseAccel: 1.2, slideAccel: 3,
+  turnAccel: 60 * DEG, arcAccel: 3, reachAccel: 3, riseAccel: 1.2, slideAccel: 3,
   /** A slow move (a cut was the answer and none was to be had) takes at most this long. */
   slowMost: 8,
   /** Cuts in Follow (§4.8): seconds apart, most in a minute. */
@@ -72,8 +72,17 @@ export const MOTION = {
   /** The whole body is kept this far inside the safe area where it fits (the head where it does not); the head is
    *  put back at once when it is nearer the edge than `edge`. Units of the frame's half size. */
   inside: 0.08, edge: 0.03,
+  /** Lead room (C15, §3): a subject that travels across the frame sits this share of the safe area's half width
+   *  back from its middle, on the side it comes from, in full at `leadSpeed` m/s across; eased over `leadEase` s. */
+  lead: 0.2, leadSpeed: 1, leadEase: 1.2,
+  /** A shot's own slow move (`Shot.over`: an arc, a push, the way down from a high wide) may sink this fast at its
+   *  peak (m/s): a move down from a wide is no climb. Up, it keeps `rise`. */
+  overRise: 1.6,
   /** The look: spring period (s), most speed (rad/s) and acceleration (rad/s²). */
   lookPeriod: 0.8, lookSpeed: 90 * DEG, lookAccel: 150 * DEG,
+  /** The period is for a frame at least this wide (the tangent of its half width); a narrower one has a shorter
+   *  period in proportion, down to `lookQuick` of it. */
+  lookWide: 0.4, lookQuick: 0.45,
 };
 
 /** Follow's cuts (§4.8): at most `cutsPerMinute` in any minute, at least `cutGap` seconds apart. One history for
@@ -90,6 +99,9 @@ export class CutLimiter {
    *  count a minute does not, since the other answers are a camera that stays blind or one that goes through a wall. */
   urgent(t: number): boolean { const last = this.at[this.at.length - 1]; return last === undefined || t < last || t - last >= MOTION.cutGap; }
   record(t: number): void { this.at.push(t); }
+  /** C21 fix round: a cut made elsewhere at `t` (Broadcast's one cut clock), counted unless one within half a second
+   *  of it is already counted (the same cut, seen twice). */
+  seen(t: number): void { if (!this.at.some((c) => Math.abs(c - t) < 0.5)) { this.at.push(t); this.at.sort((a, b) => a - b); } }
 }
 
 /** Seconds a change of `by` needs to keep under a peak speed and a peak acceleration on the blend's curve (which
@@ -125,6 +137,8 @@ class Eased {
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+/** A head's radius, metres (the scorecard's). */
+const HEAD = 0.13;
 const tmp: Vec3 = [0, 0, 0];
 
 /** The rig: where the camera is and where it looks, and how both get to where the shot wants them. */
@@ -145,8 +159,14 @@ export class Rig {
   private lift = 0; private vlift = 0;
   private aim = 0; private vaim = 0;
   private yaw = 0; private pitch = 0; private vyaw = 0; private vpitch = 0; private looking = false;
+  private lead = 0;
+  /** The line of action (the planner sets it each frame): a cut the executor chooses itself does not cross it. */
+  line: number | null = null;
+  /** Set by the planner while a cut is about to come from elsewhere (a room's, a beat's): the executor makes none of
+   *  its own meanwhile, and moves slowly instead. */
+  calm = false;
 
-  reset(): void { this.mode = 'none'; this.running = null; this.hasK = false; this.looking = false; this.lift = this.vlift = 0; }
+  reset(): void { this.mode = 'none'; this.running = null; this.hasK = false; this.looking = false; this.lift = this.vlift = 0; this.lead = 0; }
 
   /** Start from a camera that is already somewhere (the page's view when Follow begins), looking at `look`. */
   adopt(eye: Vec3, look?: Vec3): void {
@@ -204,18 +224,20 @@ export class Rig {
     const b0 = Math.atan2(e[2] - k[2], e[0] - k[0]), d0 = Math.hypot(e[0] - k[0], e[2] - k[2]), h0 = e[1] - k[1];
     const b1 = Math.atan2(to[2] - k[2], to[0] - k[0]), d1 = Math.hypot(to[0] - k[0], to[2] - k[2]), h1 = to[1] - k[1];
     const db = d0 > 1e-3 && d1 > 1e-3 ? wrap(b1 - b0) : 0;
-    let T: number, clear = true;
+    let T: number, slow: number, clear = true;
+    const crosses = sideOf(this.line, b0) * sideOf(this.line, b1) < 0;
     // a ride's shots stand at any height (no eye-level band), so aboard a ride every move keeps the rise limit, a slide
     // to a standing camera and a slow move too (a slide went 3 m up in 2 s to a carousel's high view, a forced climb);
     // and it comes nearer or draws back gently, however long that takes
     const aboard = s.kind === 'ride' || !!s.rider, up = aboard ? needs(to[1] - e[1], M.aboardRise, M.riseAccel) : 0;
     if (shot.anchor) {
       const far = Math.hypot(to[0] - e[0], to[1] - e[1], to[2] - e[2]);
-      T = Math.max(up, needs(far, aboard ? M.aboard : M.slide, M.slideAccel));
+      T = slow = Math.max(up, needs(far, aboard ? M.aboard : M.slide, M.slideAccel));
       clear = space.sight(e[0], e[1], e[2], to[0], to[1], to[2]) !== 1 && space.clearance((e[0] + to[0]) / 2, (e[1] + to[1]) / 2, (e[2] + to[2]) / 2, 1) >= ROOM;
     } else {
       const mid = Math.max(1, (d0 + d1) / 2);
-      T = Math.max(needs(db, Math.min(M.turn, M.arc / mid), Math.min(M.turnAccel, M.arcAccel / mid)), needs(d1 - d0, aboard ? M.aboard : M.reach, M.reachAccel), needs(h1 - h0, M.rise, M.riseAccel));
+      slow = Math.max(needs(db, Math.min(M.turn, M.arc / mid), Math.min(M.turnAccel, M.arcAccel / mid)), needs(d1 - d0, aboard ? M.aboard : M.reach, M.reachAccel), needs(h1 - h0, h1 < h0 ? M.overRise : M.rise, M.riseAccel));
+      T = Math.max(slow, needs(h1 - h0, M.rise, M.riseAccel));
       // the way: the arc the blend rides, at four places, each with room and in sight of the one before
       let px = e[0], py = e[1], pz = e[2];
       for (let i = 1; i <= 4 && clear; i++) {
@@ -224,9 +246,12 @@ export class Rig {
         px = x; py = y; pz = z;
       }
     }
+    // a shot's own slow move (C15): as long as the shot says, longer where the limits ask it; only by a clear way
+    if (shot.over && clear) { this.begin(shot, Math.max(shot.over, slow), dt); this.counts.blend++; return 'blend'; }
     if (T <= M.blendMax && clear) { this.begin(shot, Math.max(M.blendMin, T), dt); this.counts.blend++; return 'blend'; }
     const size = d0 > 1e-3 ? Math.max(d1 / d0, d0 / Math.max(d1, 1e-3)) : Infinity;
-    if ((Math.abs(db) >= M.cutAngle || size >= M.cutSize) && (!this.running || this.cuts.available(t, M.cutQuiet))) { this.cut(t, shot, s); return 'cut'; }
+    // (C15: a cut of the executor's own keeps to its side of the line of action; across it the camera moves, slowly)
+    if ((Math.abs(db) >= M.cutAngle || size >= M.cutSize) && (!this.running || (this.cuts.available(t, M.cutQuiet) && !crosses && !this.calm))) { this.cut(t, shot, s); return 'cut'; }
     // the way is not clear on the map and the limiter has no cut to give: a cut all the same, once the spacing allows
     // (C12: the slow move went through buildings in Eden's streets)
     if (!clear && this.running && this.cuts.urgent(t)) { this.cut(t, shot, s); return 'cut'; }
@@ -255,7 +280,10 @@ export class Rig {
     const aim = aimHeight(s);
     if (!this.looking) { this.aim = aim; this.vaim = 0; }
     else { const a = springStep(this.aim, this.vaim, aim, 1.2, dt); this.aim = a.x; this.vaim = a.v; }
-    const look = this.frame(dt, [c[0], c[1] + this.aim, c[2]], head, feet, lens);
+    // lead room: the subject sits back from the middle by how fast it crosses the frame; and a shot may set it low
+    const across = (-s.vel[0] * Math.sin(this.yaw) + s.vel[1] * Math.cos(this.yaw)) / M.leadSpeed, wantLead = this.looking && s.moving && s.kind !== 'ride' ? -M.lead * clamp(across, -1, 1) : 0;
+    this.lead += (wantLead - this.lead) * (1 - Math.exp(-dt / M.leadEase));
+    const look = this.frame(dt, [c[0], c[1] + this.aim, c[2]], head, feet, lens, this.lead, shot.drop ?? 0);
     return { eye: [this.eye[0], this.eye[1], this.eye[2]], look, change };
   }
 
@@ -269,9 +297,9 @@ export class Rig {
   }
 
   /** The look for this frame: slack round the middle of the safe area, the body kept inside it, eased. */
-  private frame(dt: number, focus: Vec3, head: Vec3, feet: Vec3, lens: Lens): Vec3 {
+  private frame(dt: number, focus: Vec3, head: Vec3, feet: Vec3, lens: Lens, across = 0, up = 0): Vec3 {
     const M = MOTION, e = this.eye, safe = safeOf(lens), ty = Math.tan((lens.fov * DEG) / 2), tx = ty * lens.aspect;
-    const mx = (safe.left + safe.right) / 2, my = (safe.bottom + safe.top) / 2, hw = (safe.right - safe.left) / 2, hh = (safe.top - safe.bottom) / 2;
+    const hw = (safe.right - safe.left) / 2, hh = (safe.top - safe.bottom) / 2, mx = (safe.left + safe.right) / 2 + across * hw, my = (safe.bottom + safe.top) / 2 + up * hh;
     const far = Math.hypot(focus[0] - e[0], focus[1] - e[1], focus[2] - e[2]) || 1;
     const fresh = !this.looking;
     if (fresh) { this.yaw = Math.atan2(focus[2] - e[2], focus[0] - e[0]); this.pitch = Math.asin(clamp((focus[1] - e[1]) / far, -1, 1)); this.vyaw = this.vpitch = 0; this.looking = true; }
@@ -286,14 +314,17 @@ export class Rig {
       if (!fit(Math.min(0, oa, ob), Math.max(0, oa, ob)) && !fit(Math.min(0, oa), Math.max(0, oa))) want = clamp(want, lo - oa, hi - oa);
       return want;
     };
-    const wx = place(f[0], mx, M.slackX * hw, safe.left + M.inside, safe.right - M.inside, hd[0], ft[0]);
+    // (with lead room asked for, the slack across narrows: else the subject rests at the slack's edge, in the middle)
+    const wx = place(f[0], mx, M.slackX * hw * (1 - 0.7 * Math.min(1, Math.abs(across) / M.lead)), safe.left + M.inside, safe.right - M.inside, hd[0], ft[0]);
     const wy = place(f[1], my, M.slackY * hh, safe.bottom + M.inside, safe.top - M.inside, hd[1], ft[1]);
     // the turn of the look that puts the focus there
     const gy = Math.atan(f[0] * tx) - Math.atan(wx * tx), gp = Math.atan(f[1] * ty) - Math.atan(wy * ty);
     if (fresh) { this.yaw += gy; this.pitch += gp; }
     else if (dt > 0) {
       // a spring to the goal, under the limits; in steps of 1/120 s so a slow frame eases the same way
-      const w = (2 * Math.PI) / M.lookPeriod, n = Math.max(1, Math.ceil(dt * 120)), h = dt / n;
+      // (C15: in a narrow frame the look follows quicker. An upright phone is 22° across: with the period of a wide
+      // frame, a Soul walking past 4 m off, or the camera coming round it, trailed to the frame's edge and out.)
+      const w = (2 * Math.PI) / (M.lookPeriod * clamp(tx / M.lookWide, M.lookQuick, 1)), n = Math.max(1, Math.ceil(dt * 120)), h = dt / n;
       let ry = gy, rp = gp;
       for (let i = 0; i < n; i++) {
         this.vyaw = clamp(this.vyaw + clamp(w * w * ry - 2 * w * this.vyaw, -M.lookAccel, M.lookAccel) * h, -M.lookSpeed, M.lookSpeed);
@@ -304,7 +335,10 @@ export class Rig {
     // the head is never outside: where the eased look leaves it nearer the edge than `edge`, the look goes at once
     const now = this.shows(head, tx, ty, hd);
     if (!Number.isNaN(now[0])) {
-      const kx = clamp(now[0], safe.left + M.edge, safe.right - M.edge), ky = clamp(now[1], safe.bottom + M.edge, safe.top - M.edge);
+      // (C15: the edge is kept from the head's rim, not its middle: in an upright frame a head 5 m off is a seventh of
+      // the half width across, and with its middle 0.03 inside the edge it was half out of the picture)
+      const hz = Math.hypot(head[0] - e[0], head[1] - e[1], head[2] - e[2]) || 1, rx = Math.min(0.3, HEAD / (hz * tx)), ry = Math.min(0.3, HEAD / (hz * ty));
+      const kx = clamp(now[0], Math.min(mx, safe.left + M.edge + rx), Math.max(mx, safe.right - M.edge - rx)), ky = clamp(now[1], Math.min(my, safe.bottom + M.edge + ry), Math.max(my, safe.top - M.edge - ry));
       if (kx !== now[0] || ky !== now[1]) { this.yaw += Math.atan(now[0] * tx) - Math.atan(kx * tx); this.pitch += Math.atan(now[1] * ty) - Math.atan(ky * ty); if (!fresh) this.counts.headKept++; }
     }
     this.pitch = clamp(this.pitch, -1.5, 1.5); this.yaw = wrap(this.yaw);

@@ -84,6 +84,9 @@ export type NodeRec = {
   /** Its plain fields by number (record key 6: whole numbers, texts, timed values), which hold its kind's state by each
    *  state field's `n` (#3871, `kinds/state.ts`); absent when it has none. */
   fields?: Fields;
+  /** #5766: its kind's text fields (a board's `page`), by field number: the words of each `{21: id}` reference, from the
+   *  part's text file, null while unknown. Absent when it holds none. */
+  texts?: Record<number, string | null>;
   /** Public native activity membership and load-local two-hand records. */
   crewMembers?: CrewMember[];
   carryGrips?: CarryGrips;
@@ -142,6 +145,9 @@ export type RunEndRec = { body: string; at: number; how: string; run?: string };
  * utterance in it (V1b). */
 export type PartRec = { number: number; from: number; to: number; nodes: NodeRec[]; removed: string[]; samples: SampleRec[]; hash: boolean | null; said?: SaidRec[]; happened?: Happened[]; moves?: MoveRec[]; runEnds?: RunEndRec[]; carryChanges?: CarryChange[];
   carryError?: string;
+  /** #5584: the samples, in this part, of the drawn nodes it removed (`samples` has none of theirs), in entry order; absent
+   *  when there are none. Only the carry recording reads them: a load's way down with a crew that goes as it lands. */
+  removedSamples?: SampleRec[];
   /** K4 (0.135): where each node on a course is over the part (../course-samples.ts). */
   courses?: Record<string, number[]>;
   /** First-day round 4: when each still node on a course moves on, world µs (../course-samples.ts `courseLeaves`). */

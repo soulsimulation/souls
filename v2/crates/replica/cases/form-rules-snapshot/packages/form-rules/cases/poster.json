@@ -662,7 +662,8 @@
      "count": 0
     },
     "fix": {
-     "form": "put_up"
+     "form": "put_up",
+     "takes": ["detail", "title"]
     }
    },
    "asker": {

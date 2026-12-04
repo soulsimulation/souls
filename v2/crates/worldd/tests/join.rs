@@ -45,6 +45,8 @@ thread_local! {
     /// The acts that had their one progress answer (C20) on this test's thread.
     static PROGRESSED: std::cell::RefCell<std::collections::BTreeSet<(Vec<u8>, u64)>> =
         std::cell::RefCell::default();
+    /// The wind-down's clocks a world served on this test's thread runs with (none: the world's own).
+    static WIND: std::cell::Cell<Option<skills::wind_down::Knobs>> = const { std::cell::Cell::new(None) };
 }
 
 /// Whether `frame` is an act's progress answer (C20, W11 #4087), which the answer helpers read past. An act has at
@@ -465,7 +467,15 @@ fn serve_at(
 ) -> (Run, Client, Client) {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.text = text;
-    cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| bodies()));
+    let wind = WIND.with(std::cell::Cell::get);
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+        bodies().map(|mut b| {
+            if let Some(k) = wind {
+                b.wind.set_knobs(k, 0);
+            }
+            b
+        })
+    }));
     cfg.engine = Some((tree_rules(), vec![pair_kind()]));
     cfg.join = Some(Join {
         entry: (ground(), at),
@@ -1045,6 +1055,109 @@ fn w11b_a3_a_world_down_at_the_retire_gets_it_at_its_next_start() {
     run.stop();
 }
 
+/// #5886: the bodies the page draws (`apps/web/src/v2-engine/bridge.ts` `isBody`: a node whose kind's plain name ends
+/// `:humanoid` or `:body`, or one linked to a Soul), and the ones its Soul search lists (a public `souls:body-of` link,
+/// as `replica::index::Souls` reads them).
+fn drawn_and_listed(r: &Replica) -> (BTreeSet<Id>, BTreeSet<Id>) {
+    let t = r.tree();
+    let (mut drawn, mut listed) = (BTreeSet::new(), BTreeSet::new());
+    let mut stack = vec![t.root()];
+    while let Some(h) = stack.pop() {
+        stack.extend(t.children(h).unwrap_or(&[]).iter().copied());
+        let Some(n) = t.node(h) else { continue };
+        let kind = replica::world_model::plain(n.kind().as_str());
+        if kind.ends_with(":humanoid") || kind.ends_with(":body") {
+            drawn.insert(n.id());
+        }
+        for e in t.links_of(h).unwrap_or(&[]) {
+            let Some((ty, ends, _, audience)) = t.link(e.link) else {
+                continue;
+            };
+            if replica::world_model::plain(ty.as_str()) == "souls:body-of" {
+                let body = if t.handle(ends[0]).is_some() {
+                    ends[0]
+                } else {
+                    ends[1]
+                };
+                drawn.insert(body);
+                if audience == Audience::Everyone {
+                    listed.insert(body);
+                }
+            }
+        }
+    }
+    (drawn, listed)
+}
+
+/// #5886: search finds every Soul with a body here, joined, asleep or retired. A Soul its agent left long ago is put
+/// to sleep by the wind-down (its clocks shortened) and keeps its body and its link, so the search still lists it,
+/// and its agent's next act wakes it; nothing retires it. An owner's retire takes the body and its link together.
+#[test]
+fn n5886_every_body_is_a_soul_search_lists_asleep_or_awake_and_a_retire_takes_both() {
+    WIND.with(|w| {
+        w.set(Some(skills::wind_down::Knobs {
+            wander: 1_000_000,
+            zombie: 2_000_000,
+            leg_min: 1_000_000,
+            leg_max: 1_000_000,
+            bound: 6_000_000,
+            ..skills::wind_down::KNOBS
+        }))
+    });
+    let (run, mut a, mut b) = serve("n5886");
+    WIND.with(|w| w.set(None));
+    a.act(JOIN, None, p(&[(1, words("Ada"))]))
+        .expect("Ada joins");
+    b.act(JOIN, None, p(&[(1, words("Bo"))])).expect("Bo joins");
+    let (ada_body, bo_body) = (run.body_of(ada()).unwrap(), run.body_of(bo()).unwrap());
+    let (drawn, listed) = drawn_and_listed(&run.replay());
+    assert_eq!(drawn, BTreeSet::from([ada_body, bo_body]));
+    assert_eq!(listed, drawn, "every body drawn is found");
+
+    // Both agents fall silent: the world winds each body down, by its own records, to asleep.
+    let word_of = |run: &Run, body: Id| {
+        run.log()
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .filter_map(skills::wind_down::read)
+            .rfind(|(b, _)| *b == body)
+            .map(|(_, s)| s.word())
+    };
+    // at most 300 looks, 200 ms apart (no clock reads, even in tests)
+    let mut looks = 0;
+    while word_of(&run, bo_body) != Some(skills::wind_down::Word::Asleep) {
+        looks += 1;
+        assert!(
+            looks <= 300,
+            "Bo is not asleep in time: {:?}",
+            run.log()
+                .iter()
+                .flat_map(|p| p.effects.iter())
+                .filter_map(skills::wind_down::read)
+                .collect::<Vec<_>>()
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    println!("#5886 Bo asleep: {:?}", word_of(&run, bo_body));
+    let (drawn, listed) = drawn_and_listed(&run.replay());
+    assert!(drawn.contains(&bo_body), "asleep, the body stays");
+    assert_eq!(listed, drawn, "asleep, it is still found");
+
+    // Ada's owner retires her: the body and its link go in one step, and the search lists the rest.
+    let rx = tell(&run, &format!("retired {}\n", grant(ada())));
+    assert!(told(&rx).starts_with("receipt"));
+    let (drawn, listed) = drawn_and_listed(&run.replay());
+    assert_eq!(drawn, BTreeSet::from([bo_body]), "no body without its Soul");
+    assert_eq!(listed, drawn);
+
+    // Bo's agent comes back: its next act wakes the same body, never retired meanwhile.
+    b.act(JOIN, None, p(&[(1, words("Bo"))]))
+        .expect("Bo acts again");
+    assert_eq!(run.body_of(bo()), Some(bo_body));
+    assert_eq!(word_of(&run, bo_body), Some(skills::wind_down::Word::Awake));
+    run.stop();
+}
+
 /// A3 (C12, #3427): a form's `walk_to` walks a born body from where it stands to the step's point on the open ground,
 /// then its bare take (as Eden's entries write one) lands; a point no body can stand on is refused by name.
 #[test]
@@ -1247,8 +1360,21 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
 /// Re-pinned by #5068 (#5385): the world writes what its default body is made of on its root at its first tick, one
 /// more record of its own (905 records, the same 2,331 motion samples; two farm runs write this pin). Main without that
 /// write writes the previous pin (58835756...), so the one record is the whole difference.
+/// Re-pinned by #5605 (#5691): a place granted for a point a step from another's keeps a body's room from it. The first
+/// walks are unchanged; in the second, ten Souls sent to points inside a neighbour's room end
+/// `done.as-near-as-the-crowd-allows` 0.70 to 0.74 m short, beside it, where main granted the place inside, walked
+/// them in and then made way and stepped them aside (25 make-way, 10 step-aside, 10 reroute events, none now): 873
+/// records, 1,682 motion samples. Main with only that spot rule writes this pin too, so the rule is the whole difference.
+/// Re-pinned by #5808 (#5814): a walk waiting to be sent again holds no spot ask. The histories first differ at tick
+/// 575, where b30 walks 1-2 mm otherwise because b6, b12 and b18 hold no ask while they wait; b30's first walk then ends
+/// 712 mm short at tick 613 (725 mm at tick 610 before): 876 records, 1,687 motion samples. With only that line switched
+/// off the run writes the previous pin (3008656c...), so the rule is the whole difference.
+/// Re-pinned by #5803: 42 actual pre-step motion endpoints retain their historical sample times, while their
+/// canonical envelopes use publication time: 876 records, 1,729 motion samples. The isolated control restores the
+/// previous pin: 48 inputs and 828 tick parts' body rows match; 74 receipts differ only in shifted sequence references. The
+/// delayed checked-part commit correction leaves this fixture's native record bytes unchanged.
 const PINNED_MOTION_HISTORY: &str =
-    "9eb9798f8d8e50ad359a8c9afb738631353aefbc305c8fec8ebbdf6aecae72e4";
+    "45c64d848160186c3d79a4d94ceec164747fb3b3b1f0dee8c8016ab68a321ac9";
 
 /// R21: private membership is checked against the joined actor's authoritative body, not its principal id.
 #[test]

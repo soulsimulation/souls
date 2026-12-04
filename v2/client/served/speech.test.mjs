@@ -156,8 +156,9 @@ test('served speech: joined nearby Souls hear say once and whisper stays with it
     };
     const server=createServer(down=>down.once('data',first=>{
       const up=createConnection(Number(new URL(gateway).port),'127.0.0.1');up.write(first);
-      // The daemon's entries fetch at sign-in (#3760) is a plain HTTP exchange, not the observed transport.
-      if(first.subarray(0,15).toString('latin1')==='GET /v2/entries'){sockets.add(down);sockets.add(up);down.pipe(up);up.pipe(down);for(const socket of[down,up])socket.on('error',()=>{});return;}
+      // The daemon's entries fetch at sign-in (#3760) and its read of the page's place names (#5940) are plain HTTP
+      // exchanges, not the observed transport.
+      if(/^GET \/(v2\/entries|v1\/world\/context)/.test(first.subarray(0,22).toString('latin1'))){sockets.add(down);sockets.add(up);down.pipe(up);up.pipe(down);for(const socket of[down,up])socket.on('error',()=>{});return;}
       connections++;sockets.add(down);sockets.add(up);
       down.pipe(up);up.pipe(down); // Forward original bytes even when an observer fails; teardown is owned elsewhere.
       down.on('data',chunk=>{if(!failure)try{asking(chunk);}catch(e){fail(e);}});
@@ -184,7 +185,8 @@ test('served speech: joined nearby Souls hear say once and whisper stays with it
   const [a,b,c]=seats;
   assert.ok(seats.every(s=>s.body.frame===a.body.frame));
   const beforePoint=c.body.point;
-  const targetPoint=recoveredSource?[a.body.point[0],a.body.point[1],a.body.point[2]+1500000]:[20000000,0,21000000];
+  // Clear of both radii (560 mm) of b, born at (20.5, 20.866) m: a body at rest keeps its room (#5617).
+  const targetPoint=recoveredSource?[a.body.point[0],a.body.point[1],a.body.point[2]+1500000]:[20000000,0,21200000];
   if(recoveredSource){for(const s of seats){assert.ok(s.body.point[0]>=-21000000&&s.body.point[0]<=-19000000&&s.body.point[2]>=-21000000&&s.body.point[2]<=-19000000,'actual first-ring C3 body is in the reviewed clear patch');}assert.ok(targetPoint[0]>=-22000000&&targetPoint[0]<=-18000000&&targetPoint[2]>=-22000000&&targetPoint[2]<=-17000000);}
   reports.initialBodies=seats.map(s=>s.body);reports.walkTarget=targetPoint;save();
   const walked=await request(c.rt.socket,{op:'act',verb:'eden:walk',target:c.body.frame,params:{1:targetPoint}});reports.walkReply=walked;reports.walkReads=[];save();assert.equal(walked.ok,true);assert.equal(walked.sent,true);

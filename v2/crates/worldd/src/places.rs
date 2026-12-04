@@ -57,7 +57,8 @@ pub fn register(
         // The stand point on the floor, at the floor's height under the seat.
         let stand = place.stand().map(|p| Vec3::new(p.x, point.y - s.at.y, p.z));
         let [w, x, y, z] = facing.parts();
-        let back = replica::pose::Quat::new(w, -x, -y, -z);
+        // Its turn back; a half turn (w 0) is its own, with every sign changed (#5629).
+        let back = Quat::new(w, -x, -y, -z).or_else(|_| Quat::new(-w, x, y, z));
         // A stand point in a doorway's clearance is one the spot tables never give a walker (N9): a walk to it ends
         // a ring out, beyond the sit's reach, so it is moved out of the doorway as a blocked one is moved clear.
         let passage = |p: Vec3| sim::walk::town::in_passage(&buildings, &[], ground, floor, p);
@@ -116,7 +117,8 @@ pub fn register(
         let place = &mut out[i];
         let floor = place.floor;
         let [w, x, y, z] = place.facing.parts();
-        let Ok(back) = Quat::new(w, -x, -y, -z) else {
+        // Its turn back; a half turn (w 0) is its own, with every sign changed (#5629).
+        let Ok(back) = Quat::new(w, -x, -y, -z).or_else(|_| Quat::new(-w, x, y, z)) else {
             continue;
         };
         let slot = Vec3::new(place.point.x, stand.y, place.point.z);

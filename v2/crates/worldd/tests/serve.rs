@@ -22,6 +22,11 @@ use sim::log::{FileStore, Log};
 use sim::text::{Grade, Store};
 use worldd::answers::{self, STATE};
 
+mod full_pipe;
+mod world_child;
+use full_pipe::fill;
+use world_child::SpawnWorld;
+
 thread_local! {
     /// The acts that had their one progress answer (C20) on this test's thread.
     static PROGRESSED: std::cell::RefCell<std::collections::BTreeSet<(Vec<u8>, u64)>> =
@@ -94,7 +99,7 @@ fn serve_env(dir: &Path, socket: &Path, more: &[&std::ffi::OsStr], env: &[(&str,
     for (k, v) in env {
         c.env(k, v);
     }
-    let mut child = c.spawn().expect("worldd serve starts");
+    let mut child = c.spawn_world().expect("worldd serve starts");
     let (tx, lines) = channel();
     let all = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let out = child.stdout.take().expect("stdout");
@@ -209,6 +214,161 @@ fn a_child_s_end_is_read_without_reaping_it() {
         let _ = c.kill();
         let _ = c.wait();
     }
+}
+
+/// The world a test process serves, by its own descriptor (a pidfd), so a pid used again is never taken for it. Ended
+/// on drop, whatever happens to its test.
+#[cfg(target_os = "linux")]
+struct ItsWorld(std::os::fd::OwnedFd);
+
+#[cfg(target_os = "linux")]
+impl Drop for ItsWorld {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl ItsWorld {
+    /// The world `pid`, once it is seen to be the child of the running test process `test` and to serve `dir`.
+    fn open(pid: u32, test: u32, dir: &Path) -> ItsWorld {
+        use std::os::fd::{FromRawFd, OwnedFd};
+        // SAFETY: pidfd_open gives a new descriptor, which the `OwnedFd` alone holds, or -1.
+        let fd = unsafe {
+            let fd = libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0);
+            assert!(fd >= 0, "pidfd_open: {}", std::io::Error::last_os_error());
+            OwnedFd::from_raw_fd(fd as libc::c_int)
+        };
+        let status = std::fs::read_to_string(format!("/proc/{pid}/status")).expect("its status");
+        let args = std::fs::read(format!("/proc/{pid}/cmdline")).expect("its arguments");
+        let args = String::from_utf8_lossy(&args).replace('\0', " ");
+        assert!(
+            status.contains(&format!("\nPPid:\t{test}\n"))
+                && args.contains(&format!(" serve --dir {} ", dir.display())),
+            "its own world: {status}{args}"
+        );
+        ItsWorld(fd)
+    }
+
+    /// Whether it has ended, within `wait`.
+    fn ended(&self, wait: Duration) -> bool {
+        use std::os::fd::AsRawFd;
+        let mut p = libc::pollfd {
+            fd: self.0.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one descriptor, open while `self` is.
+        unsafe { libc::poll(&mut p, 1, wait.as_millis() as libc::c_int) == 1 }
+    }
+
+    fn kill(&self) {
+        use std::os::fd::AsRawFd;
+        let none = std::ptr::null::<libc::siginfo_t>();
+        // SAFETY: a signal to the process this descriptor names.
+        unsafe {
+            libc::syscall(
+                libc::SYS_pidfd_send_signal,
+                self.0.as_raw_fd(),
+                libc::SIGKILL,
+                none,
+                0,
+            );
+        }
+    }
+}
+
+/// The test process a test started, ended on drop, whatever happens: its stdin closes, which ends it and its world; past
+/// 10 s it is killed (this exact child).
+#[cfg(target_os = "linux")]
+struct TestProcess(Child);
+
+#[cfg(target_os = "linux")]
+impl Drop for TestProcess {
+    // A real process on the real clock.
+    #[allow(clippy::disallowed_methods)]
+    fn drop(&mut self) {
+        drop(self.0.stdin.take());
+        let until = Instant::now() + Duration::from_secs(10);
+        while matches!(self.0.try_wait(), Ok(None)) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// #5631: a served test's process is killed partway (SIGKILL: no `Drop` runs), and the world it serves ends with it.
+/// The world was started by a thread that had ended, as a test's own thread may: it serves on until its whole test
+/// process ends.
+// A real process on the real clock.
+#[cfg(target_os = "linux")]
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn w5631_a_world_ends_when_its_test_process_is_killed() {
+    const CHILD: &str = "SOULS_5631_TEST_PROCESS";
+    // The test process: serves a world as every test here does, says its pid, and waits to be killed. Left alone (the
+    // test that started it is gone, so its stdin ends), it ends its world itself.
+    if let Some(d) = std::env::var_os(CHILD).map(PathBuf::from) {
+        let (dir, ..) = seeded(&d);
+        let socket = d.join("s");
+        let w = {
+            let socket = socket.clone();
+            std::thread::spawn(move || serve(&dir, &socket))
+                .join()
+                .expect("served")
+        };
+        w.line("listening");
+        UnixStream::connect(&socket).expect("it serves, the thread that started it gone");
+        println!("\nserves {}", w.child.id());
+        let _ = std::io::stdin().read(&mut [0]);
+        return;
+    }
+    let d = scratch("5631-kill");
+    let mut test = TestProcess(
+        Command::new(std::env::current_exe().expect("this test"))
+            .args([
+                "--exact",
+                "w5631_a_world_ends_when_its_test_process_is_killed",
+                "--nocapture",
+            ])
+            .env(CHILD, &d)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("the test process starts"),
+    );
+    let out = test.0.stdout.take().expect("its stdout");
+    let (tx, served) = channel();
+    std::thread::spawn(move || {
+        let pid: Option<u32> = BufReader::new(out)
+            .lines()
+            .map_while(Result::ok)
+            .find_map(|l| l.strip_prefix("serves ")?.parse().ok());
+        let _ = tx.send(pid);
+    });
+    let pid = served
+        .recv_timeout(Duration::from_secs(90))
+        .expect("the test process says its world, or ends, within 90 s")
+        .expect("the test process serves its world");
+    let world = ItsWorld::open(pid, test.0.id(), &d.join("w"));
+    assert!(!world.ended(Duration::ZERO), "the world runs");
+    test.0.kill().expect("SIGKILL to the test process alone");
+    test.0.wait().expect("it ends");
+    let from = Instant::now();
+    let ended = world.ended(Duration::from_secs(10));
+    println!(
+        "5631: the world ended: {ended}, {} ms after its test process",
+        from.elapsed().as_millis()
+    );
+    if !ended {
+        world.kill();
+        let killed = world.ended(Duration::from_secs(10));
+        panic!(
+            "still running 10 s after its test process was killed; ended by this test: {killed}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&d);
 }
 
 /// The clock thread's "started at tick" (stderr) can come in before the "restart:" the main thread printed first
@@ -2496,6 +2656,144 @@ fn r15_an_old_writer_is_fenced_and_never_overwrites_a_new_one_s_head() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// #5634: a still world goes to sleep (exit 75) whether its stdout, where it says so, is read (the control), has no
+/// reader, or is a full pipe nothing reads; its stderr is read throughout. Before, the watch said `asleep` first: with
+/// no reader that panicked its thread, and a full pipe never returned, so the world never slept. The three run side by
+/// side, each with its own world, against one stand-in alarm daemon that acknowledges every alarm.
+#[test]
+fn w5634_a_still_world_sleeps_whatever_its_stdout_is() {
+    use std::os::unix::net::UnixListener;
+    let d = scratch("5634s");
+    let alarms = d.join("alarms");
+    let daemon = UnixListener::bind(&alarms).expect("the alarm socket");
+    std::thread::spawn(move || {
+        for mut c in daemon.incoming().flatten() {
+            let mut line = String::new();
+            let _ = BufReader::new(c.try_clone().unwrap()).read_line(&mut line);
+            let _ = c.write_all(b"ok\n");
+        }
+    });
+    let wrong: Vec<String> = std::thread::scope(|scope| {
+        let runs: Vec<_> = ["open", "closed", "full"]
+            .into_iter()
+            .map(|case| {
+                let (d, alarms) = (&d, &alarms);
+                scope.spawn(move || sleeps(d, alarms, case))
+            })
+            .collect();
+        runs.into_iter()
+            .filter_map(|r| r.join().expect("a case runs").err())
+            .collect()
+    });
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// One case of [`w5634_a_still_world_sleeps_whatever_its_stdout_is`]: none, or what went wrong.
+// A real process on the real clock: the quiet minute before a sleep is real time.
+#[allow(clippy::disallowed_methods)]
+fn sleeps(d: &Path, alarms: &Path, case: &str) -> Result<(), String> {
+    let d = d.join(case);
+    std::fs::create_dir_all(&d).expect("a folder");
+    let (dir, ..) = seeded(&d);
+    let (out, pipe) = std::io::pipe().expect("a pipe");
+    let mut c = worldd();
+    c.args(["serve", "--dir"])
+        .arg(&dir)
+        .arg("--socket")
+        .arg(d.join("s"))
+        .arg("--sleep")
+        .arg(alarms)
+        .args(["--world-name", case])
+        .env_remove("SOULS_BACKUP_URL")
+        .env_remove("SOULS_BACKUP_KEY_FILE")
+        .stdout(pipe.try_clone().expect("its stdout"))
+        .stderr(Stdio::piped());
+    let mut child = c.spawn_world().expect("worldd serve starts");
+    // It holds a copy of the pipe's write end: kept, the world's stdout would never end.
+    drop(c);
+    let err = child.stderr.take().expect("its stderr");
+    let errs = std::thread::spawn(move || {
+        let mut all = String::new();
+        let _ = BufReader::new(err).read_to_string(&mut all);
+        all
+    });
+    // Its stdout is read until it is ready (the `build:` line its main thread says just after `listening`, a start-up
+    // print and none of the exits here); then, by the case, read on, left with no reader, or full and unread.
+    let (tx, listening) = channel();
+    std::thread::spawn(move || {
+        let mut r = BufReader::new(out);
+        let mut l = String::new();
+        while r.read_line(&mut l).is_ok_and(|n| n > 0) {
+            if l.starts_with("build: ") {
+                let _ = tx.send(Some(r.into_inner()));
+                return;
+            }
+            l.clear();
+        }
+        let _ = tx.send(None);
+    });
+    let Ok(Some(out)) = listening.recv_timeout(Duration::from_secs(60)) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(format!("{case}: it does not listen within 60 s"));
+    };
+    let mut held = None;
+    let rest = match case {
+        "open" => {
+            drop(pipe);
+            Some(std::thread::spawn(move || {
+                let mut all = String::new();
+                let _ = BufReader::new(out).read_to_string(&mut all);
+                all
+            }))
+        }
+        "closed" => {
+            drop(pipe);
+            drop(out);
+            None
+        }
+        _ => {
+            fill(pipe);
+            // Kept open and unread until it has ended.
+            held = Some(out);
+            None
+        }
+    };
+    let end = Instant::now() + Duration::from_secs(150);
+    let status = loop {
+        if let Some(s) = child.try_wait().expect("its state") {
+            break Some(s);
+        }
+        if Instant::now() > end {
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    if status.is_none() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    drop(held);
+    let errs = errs.join().unwrap_or_default();
+    let from = errs.char_indices().rev().nth(1500).map_or(0, |(i, _)| i);
+    let tail = &errs[from..];
+    println!("5634 {case}: {status:?}");
+    match status {
+        Some(s) if s.code() == Some(75) => {}
+        Some(s) => return Err(format!("{case}: ended {s}, not asleep: {tail}")),
+        None => return Err(format!("{case}: never slept within 150 s: {tail}")),
+    }
+    if let Some(rest) = rest {
+        let said = rest.join().unwrap_or_default();
+        if !said.contains("asleep: next due") {
+            return Err(format!("{case}: `asleep` is not said"));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&d);
+    Ok(())
+}
+
 /// R15 (0.133): a world whose stream's backup is behind (every write to the store refused) and that goes to sleep
 /// sleeps properly: the stream's bounded wait for its backup stays inside the sleep watch's wait for its answer, so the
 /// watch hears it and the world exits asleep with a sleeping pointer. Never a world that stays up while its stream has
@@ -3446,4 +3744,251 @@ fn a_world_made_from_a_template_is_rehearsed_and_served_again_as_a_deploy_moves_
     deployed.line("listening");
     drop(deployed);
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// #5983: a served world reads whether a load can be carried from its folder's entries, at its first start and after a
+/// restart from a checkpoint (`serve`'s start sets the entries' map beside the tree, `answers::start` keeps it across
+/// the checkpoint's restore). A low, wide load (1.2 m by 2.4 m, 100 mm high, with a grip) is never a top: a Soul sent
+/// onto its middle stands at the ground there. The control: the same world with no entry for the load, where the
+/// Soul stands on its top, 100 mm up.
+#[test]
+#[allow(clippy::disallowed_methods)]
+fn i5983_a_carried_load_is_no_top_at_start_or_after_a_checkpoint_restart() {
+    const LOAD: &str = r#"{"format": "souls-entry/1", "kind": "eden:load", "owner": "thing",
+        "points": {"grip": {"role": "grip", "at_mm": [0, 100, 0]}}}"#;
+    for (with_entry, y_mm) in [(true, 0), (false, 100)] {
+        // Each arm is a new world whose Soul has the same id and sequences: its acts' progress answers are its own.
+        PROGRESSED.with(|p| p.borrow_mut().clear());
+        let d = scratch(&format!("c5983-{}", u8::from(with_entry)));
+        let mut facts = json::parse(&testworld::generate(1, 0).expect("the test world").text)
+            .expect("the test world's facts");
+        let json::Value::Obj(top) = &mut facts else {
+            panic!("facts")
+        };
+        let load = json::parse(
+            r#"{"id": "e_load5983", "def": "core-load@1", "ref": "core-load@1", "parent": null,
+                "pose": [-37000, 0, 30000, 0], "world": [-37000, 0, 30000, 0], "scale_ppm": 1000000,
+                "name": "test-load", "solids": [[0, 0, 600, 1200, 0, 0, 100, 1, 0]]}"#,
+        )
+        .unwrap();
+        let kind = json::parse(
+            r#"{"ref": "core-load@1", "hash": "cd", "name": "core:load", "form": "point"}"#,
+        )
+        .unwrap();
+        for (k, v) in top.iter_mut() {
+            match (k.as_str(), v) {
+                ("things", json::Value::Arr(a)) => a.push(load.clone()),
+                ("kinds", json::Value::Arr(a)) => a.push(kind.clone()),
+                ("byRef", json::Value::Obj(o)) => {
+                    o.push(("core-load@1".into(), json::Value::Int(1)))
+                }
+                _ => {}
+            }
+        }
+        // One flat 64 m tile of terrain under the Soul and the load: a low box is a top only on terrain
+        // (`sim::ground::scene::box_tops`), and the test world has none.
+        let flat = json::parse(&format!(
+            r#"{{"tileM": 64, "tiles": [{{"tx": -1, "tz": 0, "heights": "{}", "classes": "AAAAAA=="}}]}}"#,
+            "A".repeat(48)
+        ))
+        .unwrap();
+        top.retain(|(k, _)| k != "ground");
+        top.push(("ground".into(), flat));
+        let path = d.join("facts.json");
+        std::fs::write(&path, facts.to_json()).expect("facts");
+        let im = import_eden::load(&std::fs::read_to_string(&path).unwrap()).expect("loads");
+        let (root, ground) = (im.nodes["world"], im.nodes["ground"]);
+        let entries = d.join("entries");
+        std::fs::create_dir_all(&entries).unwrap();
+        let doors =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/doors/door.json");
+        std::fs::copy(doors, entries.join("door.json")).expect("the door's entry");
+        if with_entry {
+            std::fs::write(entries.join("load.json"), LOAD).unwrap();
+        }
+        let dir = d.join("w");
+        let out = worldd()
+            .args(["seed", "--facts"])
+            .arg(&path)
+            .arg("--dir")
+            .arg(&dir)
+            .arg("--entries")
+            .arg(&entries)
+            .args(["--souls", "1", "--at", "-40,30"])
+            .output()
+            .expect("seed runs");
+        assert!(
+            out.status.success(),
+            "seed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let meta = json::parse(&std::fs::read_to_string(dir.join("world.json")).unwrap()).unwrap();
+        let scope: [u8; 16] = from_hex(meta.get("souls_scope").and_then(json::Value::str).unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let soul = Id::new(Scope(scope), 1).unwrap();
+        let socket = d.join("s");
+        // Where the Soul stands once its walk onto the load's middle has ended, mm up.
+        let onto = |s: &mut UnixStream, sequence: u64| {
+            walk(s, soul, root.scope(), ground, sequence, -37, 30);
+            let (kind, why) = answer(s);
+            assert_eq!(
+                (kind, why.as_str()),
+                (1, ""),
+                "the walk onto the load ends in a receipt"
+            );
+            // The sync's records name the Soul's body node, born by its first intent, not the Soul.
+            let body = body_in_log(&dir, soul);
+            // Where the running world holds it once it stands still on the load, by a whole sync over its socket.
+            let end = Instant::now() + Duration::from_secs(30);
+            loop {
+                let at = live(&socket, &[body]).get(&body).copied();
+                if let Some((p, false)) = at
+                    && (p.x + 37_000_000).abs() < 300_000
+                {
+                    break p.y / 1000;
+                }
+                assert!(Instant::now() < end, "not at rest on the load: {at:?}");
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        };
+        let w = serve(&dir, &socket);
+        w.line("worldd: started at tick");
+        let mut s = connect(&socket);
+        let first = onto(&mut s, 1);
+        walk(&mut s, soul, root.scope(), ground, 2, -40, 30);
+        assert_eq!(answer(&mut s).0, 1, "the walk off it");
+        std::thread::sleep(Duration::from_millis(1500));
+        w.kill();
+        let w = serve(&dir, &socket);
+        let restart = w.line("restart: ");
+        w.line("worldd: started at tick");
+        let mut s = connect(&socket);
+        let again = onto(&mut s, 3);
+        println!(
+            "entry given {with_entry}: on the load's middle at {first} mm, after the restart ({restart}) at {again} mm"
+        );
+        assert!(
+            restart.starts_with("restart: checkpoint Some("),
+            "{restart}"
+        );
+        assert!(
+            (first - y_mm).abs() <= 10,
+            "at the first start: {first} mm, not {y_mm}"
+        );
+        assert!(
+            (again - y_mm).abs() <= 10,
+            "after the restart: {again} mm, not {y_mm}"
+        );
+        w.kill();
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+/// The body born for `soul`, as `born_body` reads it but from the log's file while the world runs (no writer lock),
+/// within 20 s.
+#[allow(clippy::disallowed_methods)] // a test's wall-clock deadline
+fn body_in_log(dir: &Path, soul: Id) -> Id {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let found = sim::log::recover(&std::fs::read(dir.join("log")).expect("the log"))
+            .expect("recovers")
+            .records
+            .iter()
+            .filter(|r| !sim::recorder::is_input(r))
+            .flat_map(|r| Part::read(r).expect("a part").effects)
+            .filter_map(|e| match e.body {
+                Body::Changes(c) => Some(c),
+                _ => None,
+            })
+            .flatten()
+            .find_map(|c| match c.change {
+                Change::Link {
+                    ty, ends: [b, s], ..
+                } if ty.as_str() == "souls:body-of" && s == soul => Some(b),
+                _ => None,
+            });
+        if let Some(b) = found {
+            return b;
+        }
+        assert!(Instant::now() < end, "no body born for the Soul in the log");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Each of `bodies` as the running world holds it, by a whole sync over its socket (#5612's reader): where it is, and
+/// whether it moves.
+fn live(socket: &Path, bodies: &[Id]) -> BTreeMap<Id, (replica::pose::Vec3, bool)> {
+    use replica::sync::{self, Copy, wire};
+    let mut s = UnixStream::connect(socket).expect("the world's socket");
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    let mut ask = |m: BTreeMap<u64, Value>| -> BTreeMap<u64, Value> {
+        let bytes = encode(&Value::Map(m)).unwrap();
+        s.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        s.write_all(&bytes).unwrap();
+        loop {
+            let mut len = [0u8; 4];
+            s.read_exact(&mut len).unwrap();
+            let mut out = vec![0u8; u32::from_be_bytes(len) as usize];
+            s.read_exact(&mut out).unwrap();
+            if let Value::Map(m) = decode(&out).unwrap().value
+                && m.contains_key(&wire::ASK)
+            {
+                return m;
+            }
+        }
+    };
+    let a = ask(BTreeMap::from([
+        (wire::ASK, Value::Uint(1)),
+        (wire::IDS, Value::Array(vec![])),
+    ]));
+    let (ids, hashes) = sync::read_hashes(&a).expect("hashes");
+    let mut copy = Copy::default();
+    let mut d = copy.compare(&ids, hashes);
+    loop {
+        let asked = copy.ask(&mut d, wire::RECORDS_MOST);
+        if asked.is_empty() {
+            copy.finish(d).expect("the sync finishes");
+            break;
+        }
+        let hs = asked.iter().cloned().map(Value::Bytes).collect();
+        let a = ask(BTreeMap::from([
+            (wire::ASK, Value::Uint(2)),
+            (wire::RECORDS, Value::Array(hs)),
+        ]));
+        copy.take(&mut d, &asked, sync::read_records(&a).expect("records"))
+            .expect("taken");
+    }
+    let mut out = BTreeMap::new();
+    for h in copy.reach().expect("reached") {
+        let Some(Value::Map(m)) = copy
+            .record(&h)
+            .and_then(|b| decode(b).ok())
+            .map(|d| d.value)
+        else {
+            continue;
+        };
+        let Some(id) = m
+            .get(&1)
+            .and_then(|v| replica::effects::read_id(v).ok())
+            .filter(|i| bodies.contains(i))
+        else {
+            continue;
+        };
+        if let Some(p) = m
+            .get(&7)
+            .and_then(|v| replica::pose::Pose::from_value(v).ok())
+        {
+            out.insert(id, (p.position, false));
+        }
+        if let Some(h) = m
+            .get(&8)
+            .and_then(|v| replica::pose::HandOff::from_value(v).ok())
+        {
+            out.insert(id, (h.pose.position, h.linear != replica::pose::Vec3::ZERO));
+        }
+    }
+    out
 }

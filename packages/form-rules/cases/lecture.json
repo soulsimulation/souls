@@ -51,7 +51,7 @@
         "nodes": { "l1": { "kind": "eden:lecture" }, "s1": { "kind": "eden:bench" }, "b1": { "hands": {} } }
       },
       "asker": { "sees": ["public"] },
-      "expect": { "verdict": "no", "reason": "field_differs", "need": 0, "detail": { "field": "running", "found": false, "wanted": { "is": true } }, "fix": { "form": "begin" } }
+      "expect": { "verdict": "no", "reason": "field_differs", "need": 0, "detail": { "field": "running", "found": false, "wanted": { "is": true } }, "fix": { "form": "begin", "takes": ["topic"] } }
     },
     {
       "name": "attend_seat_taken_fixed_by_the_other",
@@ -85,7 +85,7 @@
       "act": { "this": "l1", "form": "finish" },
       "state": { "actor": "b1", "nodes": { "l1": { "kind": "eden:lecture", "fields": { "running": false } }, "b1": { "hands": {} } } },
       "asker": { "sees": ["public"] },
-      "expect": { "verdict": "no", "reason": "field_differs", "need": 0, "detail": { "field": "running", "found": false, "wanted": { "is": true } }, "fix": { "form": "begin" } }
+      "expect": { "verdict": "no", "reason": "field_differs", "need": 0, "detail": { "field": "running", "found": false, "wanted": { "is": true } }, "fix": { "form": "begin", "takes": ["topic"] } }
     }
   ]
 }

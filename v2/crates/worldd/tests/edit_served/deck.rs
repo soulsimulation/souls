@@ -1,6 +1,7 @@
 //! A deck on a timber frame by intents (racks T3): support to any depth in a served world. The frame is the timber
 //! shade's bents and rails; the joists, the sheet and their site are test kinds
 //! (`v2/crates/sim/src/structure/fixtures/`): a joist names the rail in its joining link, the sheet names the joist.
+use super::step_out::rest;
 use super::*;
 use replica::world_model::show;
 
@@ -998,6 +999,14 @@ fn deck_bay_each_joist_is_fed_over_the_near_beam_into_the_standing_bay() {
             ],
             "Souls 3 and 4 to a 2x4's ends",
         );
+        // Where its carriers stand at rest as they take it, which sets the crew's line (below). Every place this test
+        // judges is read at rest from the running world ([`rest`]), never from a log read as an answer comes back: its
+        // last rows may not be there yet (#5620).
+        let (walker, stepper) = (body_of(&k.w, k.w.souls[2]), body_of(&k.w, k.w.souls[3]));
+        let (a, b) = match rest(&k.w, &[walker, stepper])[..] {
+            [a, b] => (a, b),
+            _ => unreachable!("two places"),
+        };
         let c = k.crew(2, &[3]);
         let got = k.act(2, "part:take", c, j);
         k.ok(got, "a 2x4 taken");
@@ -1019,17 +1028,25 @@ fn deck_bay_each_joist_is_fed_over_the_near_beam_into_the_standing_bay() {
         );
         let (fx, fz) = named_place(&got.detail, "it would be fed with the crew's node at");
         let (hx, hz) = (fx - testworld::SITE_X, fz - testworld::YARD_Z);
+        // In line with its slot: on the crew's line through the slot's middle. The crew's node is turned as its
+        // carriers stood at the take (from the one behind to the one in front) and keeps that turn seated, so that is
+        // the line it is fed along, not the slot's own. Each carrier's walk to a 2x4's end stops a little off its goal
+        // (on main, j2's carriers 45 mm apart across 2.17 m: its feed place 50 mm off the slot's line, 51 in CI), so
+        // the slot's line alone is a bound the test does not hold.
+        let along = hx * (a.z - b.z) / (a.x - b.x);
         assert!(
-            (2_000..=2_400).contains(&hx) && (hz - dz).abs() <= 50,
-            "{slot}: fed from beside the bay, in line with its slot: {}",
+            (2_000..=2_400).contains(&hx) && (hz - dz - along).abs() <= 10,
+            "{slot}: fed from beside the bay, in line with its slot ({along} mm off it, its crew's line): {}",
             got.detail
         );
         k.walk(
             &[(3, Bay::at(hx - PLACE, hz)), (2, Bay::at(hx + PLACE, hz))],
             "the 2x4 carried to where it is fed from",
         );
-        let by_bay = body_on(&k.w, body_of(&k.w, k.w.souls[3])).1;
-        let (walker, stepper) = (body_of(&k.w, k.w.souls[2]), body_of(&k.w, k.w.souls[3]));
+        let (by_bay, held_by) = match rest(&k.w, &[stepper, walker])[..] {
+            [a, b] => (a, b),
+            _ => unreachable!("two places"),
+        };
         let since = body_ticks(&k.w, walker)
             .into_iter()
             .chain(body_ticks(&k.w, stepper))
@@ -1085,14 +1102,28 @@ fn deck_bay_each_joist_is_fed_over_the_near_beam_into_the_standing_bay() {
             least / 1000
         );
         // E102 (found on #5386): the carrier by the bay fed it from where it stood, then, once it let go, stepped
-        // 0.6 m off the 2x4's line (along z: the slot lies along x) before the one behind came near.
-        let after = body_on(&k.w, body_of(&k.w, k.w.souls[3])).1;
+        // 0.6 m off the 2x4's line (about z: the slot lies along x) before the one behind came near.
+        let (after, behind) = match rest(&k.w, &[stepper, walker])[..] {
+            [a, b] => (a, b),
+            _ => unreachable!("two places"),
+        };
         let aside = (after.z - by_bay.z).abs();
-        assert!(
-            (after.x - by_bay.x).abs() <= 20_000 && (560_000..=640_000).contains(&aside),
-            "{slot}: the carrier by the bay stepped 0.6 m off the line from where it stood: {after:?} from {by_bay:?}"
+        // Square to the line the 2x4 is slid along: from the crew's node, its carriers' middle as it is put, to the
+        // slot's middle (`assembly::step_asides`). That line is turned by how the carriers stood, so a 0.6 m step
+        // square to it drifts along x by up to 20 mm (CI); on the test farm the step's part along the line was 0 um
+        // in each of 50 joists, under load and alone, so this is a bound of rounding.
+        let mid = Bay::at(0, dz);
+        let (lx, lz) = (
+            i128::from(mid.x) - (i128::from(by_bay.x) + i128::from(held_by.x)) / 2,
+            i128::from(mid.z) - (i128::from(by_bay.z) + i128::from(held_by.z)) / 2,
         );
-        let behind = body_on(&k.w, body_of(&k.w, k.w.souls[2])).1;
+        let along = (i128::from(after.x - by_bay.x) * lx + i128::from(after.z - by_bay.z) * lz)
+            / (lx * lx + lz * lz).isqrt().max(1);
+        assert!(
+            along.abs() <= 1_000 && (560_000..=640_000).contains(&aside),
+            "{slot}: the carrier by the bay stepped 0.6 m off the line from where it stood, square to it ({along} um \
+             along it): {after:?} from {by_bay:?}"
+        );
         let want = Bay::at(PLACE, hz);
         assert!(
             (behind.x - want.x).abs() <= 60_000 && (behind.z - want.z).abs() <= 60_000,
@@ -1100,11 +1131,8 @@ fn deck_bay_each_joist_is_fed_over_the_near_beam_into_the_standing_bay() {
         );
         // No two bodies end within a body's width of each other (a standard body: 280 mm radius).
         let width = 2 * replica::kinds::sizes::Size::Standard.radius_mm() * 1000;
-        let at: Vec<Vec3> =
-            k.w.souls
-                .iter()
-                .map(|s| body_on(&k.w, body_of(&k.w, *s)).1)
-                .collect();
+        let bodies: Vec<Id> = k.w.souls.iter().map(|s| body_of(&k.w, *s)).collect();
+        let at = rest(&k.w, &bodies);
         for (i, a) in at.iter().enumerate() {
             for (j, b) in at.iter().enumerate().skip(i + 1) {
                 let apart = (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt();
@@ -1152,6 +1180,11 @@ fn node_samples(w: &Seeded, node: Id) -> Vec<Vec3> {
 fn deck_bay_a_walk_off_a_fed_joist_is_refused_and_it_goes_in_on_its_two_legs() {
     let mut k = Bay::serve_fed("deck-bay-fed-stop", 4);
     k.frame();
+    // Keep the frame builders clear of the feed approach, as in the test above.
+    k.walk(
+        &[(0, Bay::at(-4_000, -1_000)), (1, Bay::at(-4_000, 1_000))],
+        "Souls 1 and 2 off west of the bay",
+    );
     let (high, j, dz) = (k.high, k.fed[0], FED_Z[0]);
     const PLACE: i64 = 1_082;
     k.walk(
@@ -1178,6 +1211,12 @@ fn deck_bay_a_walk_off_a_fed_joist_is_refused_and_it_goes_in_on_its_two_legs() {
     k.walk(
         &[(3, Bay::at(hx - PLACE, hz)), (2, Bay::at(hx + PLACE, hz))],
         "the 2x4 carried to where it is fed from",
+    );
+    // As in the feed test above, read the completed carrier positions before
+    // judging the load's feed origin. A successful walk alone need not reach its goal.
+    rest(
+        &k.w,
+        &[body_of(&k.w, k.w.souls[2]), body_of(&k.w, k.w.souls[3])],
     );
     let n0 = node_samples(&k.w, c).len();
     let p = BTreeMap::from([

@@ -226,7 +226,16 @@ fn seat_reach<'b, R: Reach>(
     body: Id,
     place: Option<&PlaceAt>,
 ) -> SeatReach<'b, R> {
-    let at = |p: &PlaceAt| p.stand().ok();
+    // A body standing in its own place of a seat of several places is measured at that place (#5883), not the seat's
+    // middle: its hand-off's contact and its rise.
+    let mine = slots
+        .spot_of(body)
+        .zip(slots.held_stand(body))
+        .map(|((thing, slot, _), to)| (thing, slot, to));
+    let at = |p: &PlaceAt| match mine {
+        Some((thing, slot, to)) if thing == p.thing && slot == p.place.slot => Some(to),
+        _ => p.stand().ok(),
+    };
     let (from, on) = c.body(body).map_or((Vec3::ZERO, None), |b| {
         match (b.pose.support, slots.held_place(body)) {
             (replica::pose::Support::Slot, Some(p)) => {
@@ -546,7 +555,8 @@ fn arrival<G: Geometry, R>(w: &World<'_, G, R>, fr: &FormRun) -> Option<replica:
 /// The seats a form done at `node` reserves in place of its whole thing (#4575), read from the form's entry as bound:
 /// each `sit` or `lie` step's slot, and the standing slot a `reparent` of the actor hands it into, on the thing the
 /// step names (E14) or `node`. A form reserves only those when taking them is all it does to the thing: every step a
-/// walk, a seat taken or left, or a wait, and every effect a link or unlink of the actor's own or a field of the thing
+/// walk, a seat taken or left, a wait, or, once the body is handed into a standing place, a move made where it stands
+/// (no point, no thing: a dancer's turn on its spot, #5873), and every effect a link or unlink of the actor's own or a field of the thing
 /// set to a value (a ride's `under_way`: riders who set it off together all set it so; a balloon's `ride` holds its
 /// rider's place in the basket, never the basket). Any other step or effect (a move or a hand at the thing, a field
 /// moved by an amount, an amount, a take or put, a make or removal, a timer, an unlink of everyone's links) or a long
@@ -559,12 +569,18 @@ fn slots_taken(
     long: bool,
 ) -> Vec<(Id, u64)> {
     use form_runner::Effect as E;
+    // #5873: moves made where the body stands (no point, no thing), once it is handed into a standing place of the
+    // thing, move nothing of the thing: a dancer's turn on its own spot holds that spot, so several dance at once.
+    let placed = steps
+        .iter()
+        .position(|s| matches!(s, Step::Sit { stand: true, .. }));
     let only_seats = !long
-        && steps.iter().all(|s| {
+        && steps.iter().enumerate().all(|(k, s)| {
             matches!(
                 s,
                 Step::WalkTo { .. } | Step::Sit { .. } | Step::Rise | Step::Wait(_)
-            )
+            ) || matches!(s, Step::Move { at, on: None, .. } if form_runner::where_it_stands(at.as_ref()))
+                && placed.is_some_and(|p| k > p)
         })
         && effects.iter().all(|e| {
             matches!(
@@ -595,6 +611,20 @@ fn only_there(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bo
         && steps
             .iter()
             .all(|s| matches!(s, Step::WalkTo { .. } | Step::Wait(_)))
+}
+
+/// Whether a form with `steps` and `effects` only rises the actor out of its slot and changes only the actor's own
+/// links (#5873 review: a dancer's leave, a DJ's stop): every step a rise, at least one, and every effect a link or an
+/// unlink of the actor's own, or the actor left where it stands (`here`). It holds at most the slot the body is in,
+/// never the whole thing.
+fn rise_out_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bool {
+    use form_runner::Effect as E;
+    !long
+        && !steps.is_empty()
+        && steps.iter().all(|s| matches!(s, Step::Rise))
+        && effects
+            .iter()
+            .all(|e| matches!(e, E::Link { .. } | E::Unlink { all: false, .. } | E::Here))
 }
 
 /// Whether `step` changes the body's posture (a seat taken or left, a ground posture): a run in one is let finish it.
@@ -1007,20 +1037,26 @@ impl Forms {
 
     /// Each body's run whose step in progress is a walk to its node's own point right before a `sit` or `lie` into a
     /// slot of that node, or a walk to another thing right before a `sit` or `lie` into that thing's slot (E14): the
-    /// step's number, the seat's thing and the slot. The world aims that walk at the seat's own stand point, as its
-    /// places hold it (moved clear when the entry's point is blocked), not the entry's point.
-    pub fn seat_walks(&self) -> BTreeMap<Id, (usize, Id, u64)> {
+    /// step's number, the seat's thing, the slot and whether the body is handed into it standing (a standing slot,
+    /// C33). The world aims that walk at the seat's own stand point, as its places hold it (moved clear when the entry's
+    /// point is blocked), not the entry's point; at a standing slot of several places, at the walker's own place
+    /// (#5883).
+    pub fn seat_walks(&self) -> BTreeMap<Id, (usize, Id, u64, bool)> {
         self.runs
             .values()
             .filter_map(|fr| match (fr.runner.step()?, fr.runner.next_step()?) {
                 (
                     Step::WalkTo { on, .. },
                     Step::Sit {
-                        slot, on: place, ..
+                        slot,
+                        on: place,
+                        stand,
+                        ..
                     },
-                ) if on == place => {
-                    Some((fr.body, (fr.runner.at()?, place.unwrap_or(fr.node), *slot)))
-                }
+                ) if on == place => Some((
+                    fr.body,
+                    (fr.runner.at()?, place.unwrap_or(fr.node), *slot, *stand),
+                )),
                 _ => None,
             })
             .collect()
@@ -1490,6 +1526,38 @@ impl Forms {
                 _ => true,
             });
         }
+        // An approach the binding put before a move at a point of the thing (`form_runner::approach`) is not walked by a
+        // body that move already reaches from where it is, seated or standing (#5796): it is dropped here, so a seated
+        // body is not stood up for it below. Measured as the move measures itself at its start (`Moves::start`): the
+        // world's distance from the body to the point against the move's reach. Unknown is not near: the walk stays.
+        // A form with a rise, a sit or a settle of its own moves the body and keeps its steps (a sit on the sofa asked
+        // from a stool walks to the sofa, Eden indoor audit).
+        if !steps
+            .iter()
+            .any(|s| matches!(s, Step::Rise | Step::Sit { .. } | Step::Settle { .. }))
+            && let Some(k) = steps.iter().position(|s| {
+                matches!(
+                    s,
+                    Step::WalkTo {
+                        approach: true,
+                        on: None,
+                        ..
+                    }
+                )
+            })
+            && let Some(Step::Move {
+                name: mv,
+                at: Some(p),
+                on: None,
+                ..
+            }) = steps.get(k + 1)
+            && let Some(m) = w.library.iter().find(|m| m.name == *mv)
+            && w.reach
+                .distance(body, &m.effector, None, node, p)
+                .is_some_and(|d| d <= m.reach)
+        {
+            steps.remove(k);
+        }
         // A body held by a seat, a bed or a standing slot of another thing, asked to do a form here that walks (the
         // lamp across the room asked from the sofa, Eden indoor audit; a seated Soul's `take` of a book stack, trial
         // 0.137), first rises from that slot by the rise move (as a form that moves the actor does, `rises_out`), as a
@@ -1498,7 +1566,8 @@ impl Forms {
         // waits behind that run and is decided when it starts (#4187): after a sit it rises first, after a rise it
         // walks from where it stands. A form with a rise, a sit or a settle of its own keeps its steps (a sit at a seat
         // walks there by itself), and a walk the runner would skip (an approach to a hand step's thing already within
-        // reach, a cup by the chair, #4086) needs no rise, so that take is made from the seat.
+        // reach, a cup by the chair, #4086) needs no rise, so that take is made from the seat. Nor does a move the body
+        // reaches from its seat: its approach was dropped above (#5796).
         let held_in = w.places.as_ref().and_then(|p| {
             p.slots
                 .held_by(body)
@@ -1573,14 +1642,29 @@ impl Forms {
                 }
             }
         }
+        // A form that only rises the actor out of its own slot of the thing and changes only the actor's own links (a
+        // dancer's leave, a DJ's stop, #5873 review) holds at most that slot, never the whole thing: a member leaves
+        // while others' turns run. Its own running turn is preempted as any is, below.
+        let own_slot = match rise_out_only(&steps, &effects, long.is_some()) {
+            true => Some(
+                w.places
+                    .as_ref()
+                    .and_then(|p| p.slots.held_place(body))
+                    .filter(|p| p.thing == node)
+                    .map(|p| (node, p.place.slot)),
+            ),
+            false => None,
+        };
         let reserves = node != body
             && !self.shared.contains(&node)
-            && !only_there(&steps, &effects, long.is_some());
+            && !only_there(&steps, &effects, long.is_some())
+            && own_slot != Some(None);
         // A form that only takes seats reserves those seats, not its whole thing (#4575): two Souls sit on one bench
         // at once, while a form that moves, carries or changes the thing holds all of it.
-        let taken = match reserves {
-            true => slots_taken(node, &steps, &effects, long.is_some()),
-            false => Vec::new(),
+        let taken = match (reserves, own_slot) {
+            (true, Some(Some(slot))) => vec![slot],
+            (true, _) => slots_taken(node, &steps, &effects, long.is_some()),
+            (false, _) => Vec::new(),
         };
         let reserved = |thing: Id, holder: Id| Refusal {
             name: "thing-reserved",
@@ -2156,7 +2240,17 @@ impl Forms {
                 if place.is_none() {
                     return self.wake(w, run, Woke::Moved(name("place-unknown")), now);
                 }
-                let geo = seat_reach(w.reach, w.controller, places.slots, body, place);
+                let mut geo = seat_reach(w.reach, w.controller, places.slots, body, place);
+                // #5883: a standing seat of several places is reached at the place the body takes, not the seat's
+                // middle, so each dancer is handed in at its own place.
+                if stand
+                    && let (Some(to), Some(p)) = (
+                        places.slots.place_stand(w.controller, body, node, slot),
+                        geo.place.as_mut(),
+                    )
+                {
+                    p.1 = to;
+                }
                 let request = Request {
                     body,
                     thing: node,
@@ -2281,14 +2375,23 @@ impl Forms {
                 }
                 // A move made from a seat (`Move::seated`: a stretch, a slump) by a body in a seat, a bed or a standing
                 // slot leaves its legs where the slot holds them (#4143): it neither claims nor blocks them, which the
-                // slot's hold would refuse `resource-held` while the client's form rules say yes. Every other move (a
-                // jump, a dance, a bow) still claims the legs, and the seat's hold refuses it: a gateway sit writes no
-                // `posture`, so a form's posture need alone would let it play through the seat.
-                if found.seated
-                    && w.places
-                        .as_ref()
-                        .is_some_and(|p| p.slots.held_by(body).is_some())
-                {
+                // slot's hold would refuse `resource-held` while the client's form rules say yes. Every other move of a
+                // body seated or lying (a jump, a bow) still claims the legs, and the seat's hold refuses it: a gateway
+                // sit writes no `posture`, so a form's posture need alone would let it play through the seat.
+                // A body the slot holds standing (handed in on its feet, #5430), once it is in the slot, makes any move
+                // so: a move changes no place and no support, the slot keeps it on its place and standing, and its
+                // legs stay the slot's.
+                let held = w.places.as_ref().and_then(|p| {
+                    p.slots.held_by(body)?;
+                    Some(p.slots.stance(body))
+                });
+                let in_slot = w
+                    .controller
+                    .body(body)
+                    .is_some_and(|b| b.pose.support == replica::pose::Support::Slot);
+                if held.is_some_and(|stance| {
+                    found.seated || (in_slot && stance == Some(crate::controller::Stance::Stand))
+                }) {
                     use replica::bodies::{Class, Want};
                     found.claims.retain(|c| {
                         !matches!(

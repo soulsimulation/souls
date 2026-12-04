@@ -83,22 +83,40 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    space), field 45 (a new route, `[count, [[x, y, z] or [x, y, z, link],
    ...]]`, walked from its first leg: N10's reroute, or the way to a standing spot N9 granted) and field 46 (1: the
    world walks it out to legal ground, and the walk stands); it shows field 47 (1) on a body standing on its own
-   granted spot. Ending a walk by name is the world's: it ends the run. Field 48 is the queue spot the world assigns
+   granted spot. Ending a walk by name is the world's: it ends the run. A walk N10 ends `goal-unreachable` with its
+   body inside both radii of another (not a crew's member, nor a walk to a place of the same thing) is then stepped
+   back out by the least step, up to 2 m, away from where it was going first, at its walking speed in a straight line
+   that passes no body nearer than it is or than one radius and slack (as the shoulder turn squeezes past) and that
+   its own walk could take on its surface for its size (no wall or fence on the way), keeping its room from where
+   bodies the world is carrying land: it stands with the room a walk answered done keeps
+   (#5711). The entry is a `souls:step-aside` with the walker as both field 1 and field 3. Field 48 is the queue spot the world assigns
    a body (B7, `[x, y, z]` in its floor's frame). **Crowds (0.133 A2-4).** A wide link is taken in turns too while
    its mouth is crowded: a walker near it that sees three bodies within 1.5 m of its end marks itself waiting
    (field 41), and the link shows field 42 until none waits and none is inside on its turn. Grants are fair, at any link
    taken in turns: a waiter passed over by later ones twice (six times at a narrow link) goes next. A walk held near its goal by a body at rest nearer it sets field 49 (1)
    on its own body and is done short of it; the world writes its `souls:move-ended` as
    `done.as-near-as-the-crowd-allows` and takes the field off; so does a walk that reached the place it was granted
-   off a point it may stand on and reach clear of every doorway and stair while another body stands within 1.4 m of
-   the point (#5279 follow-up). Such an end carries field 7 (how far short, mm) and field 11, the other body nearest
-   the point then (within 1.4 m). A walk to its own granted spot ends so only when a
-   body at rest stands on that spot, or once held there past a way round's ticks; its spot is then released.
+   off a point it may stand on and reach clear of every doorway and stair while another body has taken the point
+   (#5279 follow-up, #5619): that body's granted place is within both bodies' radii of the point (140 mm more unless
+   both are standard), even while it is still walking there (once it has arrived, only where it stands on that node),
+   or it stands at rest that near it, not carried. A body walking past,
+   or holding or standing on a place a ring out, has not taken it, and a walk that ends more than 0.4 m short of a
+   point nobody has taken ends `walk.stopped-short`. Such an end carries field 7 (how far short, mm) and field 11,
+   the body that has taken the point (for a walk held off by a body at rest nearer it with nobody on the point, the
+   other body nearest the point, within 1.4 m). A walk to its own granted spot ends so only when a
+   body at rest stands on that spot, or once held there past a way round's ticks; its spot is then released. Places
+   granted for two points a step apart keep both bodies' radii from each other (#5605), except from a place a crew's
+   member holds (or one of two Souls walking hand in hand): the world moves it with its load or keeps it at its grip.
+   Two places of one thing keep no room from each other either, as its def spaced them: a walk to a point within a
+   loose load's stand places (its ends and sides widened by 150 mm) is to that load's place, and a member's walk to its
+   place in an activity (a handshake, holding hands) is to that activity's. A body standing on the ground at rest that
+   holds no spot (after a restart, which rebuilds bodies from the log's rows and not their grants; after a walk that
+   ended short; born or risen there) counts as holding the place it stands on, by the same rule: no walker is granted
+   a spot inside both bodies' radii of it, unless it is in a crew (#5617). A seated body does not, yet.
    **A walk to a clear point (#5592).** A point that is clear ground, that no body holds and that is not kept for
    another body's room, is granted itself when the walk reaches it, however long the walk is, and whether or not it
    goes through doorways. Of bodies sent to it in one tick, the lowest id gets it; the others, and a walk to any
-   other point, are given the place that costs least by walk and gap. A
-   place whose own standing spots its walk reaches are all held overflows (A2-5): the next sent there is granted the
+   other point, are given the place that costs least by walk and gap. A place whose own standing spots its walk reaches are all held overflows (A2-5): the next sent there is granted the
    nearest free standing point round it on the open ground (never in a room), out to 15 m, a body's room from every
    other and joined to the place on foot; it walks there, holds it like any spot (kept across a change of the ground
    while it is still one), and its walk ends `done.as-near-as-the-crowd-allows`. A place the walker cannot reach at
@@ -108,7 +126,11 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    in their words (field 8) what keeps the walker from a place (no ground under it, no place there it can reach on
    foot, no place there free to it; not yet which body or way keeps it off) and what to do next; so do a birth's
    refusals, `birth-off-surface` and `birth-no-free-place` (#5582).
-   The open ground reaches as far as its terrain's tiles, whether or not anything stands there (#5582). A done walk's
+   The open ground reaches as far as its terrain's tiles, whether or not anything stands there (#5582). It is cut in
+   16 m squares; a point on a line between two (or within half a millimetre of it, rounded to the millimetre) is
+   found on the ground of either square that reaches it, so a body on the ground's far edge, or beside ground taken
+   away just past a square's line, stands and walks as anywhere else (#5594). Whatever put it there (a birth, a walk,
+   a step aside), the lookup reads only the point. A point with no ground on either side is still refused. A done walk's
    `souls:move-ended` carries field 7: how far from its target the body ended, mm (0 on or inside its area; to a body,
    from that body), which the client gives as `away_m` on the walk's receipt. A walk that ends any other way
    (refused, stopped, replaced, timed out) carries none. **A goal in a doorway or on a stair (#5254).** A point within
@@ -131,7 +153,12 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    link its row keeps where it last stood. **Every body a restart starts stands at a point it may stand on, and its
    next move is answered from there.** A logged body where it may not stand (an older log, a kill mid-climb out of a
    seat, an edit since) is resumed by one rule, in order: carried on along a clean way, never through a cut, to a
-   landing or the floor's nearest legal point (`climb-out`, `resume-nearest`); else seated again in the seat it was
+   landing or the floor's nearest legal point (`climb-out`, `resume-nearest`), its height kept and no faster up or
+   down than a walk climbs (`slots::step_down_track`), so a body logged over its floor but more than 35 mm above it
+   (killed during a step down from a raised standing slot, #5695) is carried on down to the floor under it
+   (`climb-out`), never set down at once; a body logged over its floor but more than 35 mm below it (its ground
+   corrected since the log was written, as #5984 raised dry ground beside water, #5993) is placed on it at once and
+   named (`resume-lifted`, from the height the log had to the one it stands at); else seated again in the seat it was
    climbing out of when that seat is free and, moving with a cabin, at its own stop (`resume-seated`,
    `resume-seated-other`); else placed at once at its floor's nearest legal point at least a body's width from every
    other body there (`resume-placed`). A body logged seated whose seat is still there sits in it again; with its seat
@@ -146,6 +173,11 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    reads as it reads the ladder's; the next row heals the log. Left out, by name, while the others start: only a body
    with no recorded build, or one whose ground holds no legal point for its build at all (a world with no ground).
    One bad row never leaves a world refusing every move.
+   A load a restart finds riding its carry is set down where it was (`souls:carry-set-down`, why
+   `souls:world-restarted`), and its crew's node says so (`sim::activity::carry::F_SET_DOWN`, #5665) until the crew
+   holds anything again or its own lift, take, put or set-down runs. A walk that still names that crew, sent before the restart or after, is refused, never walked
+   as its Soul's own: `in-a-crew` while the load goes down, `crew.load-set-down` once it is down, each saying the load
+   was set down, with `activity:leave <crew>` as the next step.
 
 ## The controller (B1)
 
@@ -218,7 +250,16 @@ seat (`Controller::glide`: a short straight move of the root by a time, eased `u
 contact finds it there; from the rise's contact it glides it to the stand point over `slots::STEP_OFF` (0.6 s, as
 long as a sit's lowering), outlasting the rise's move: a walk asked meanwhile waits for the landing. The feet's
 support stays the floor throughout. Each glide's line is a way out, as a climb out's is; where it is not (a chair
-pushed under a table) the body is handed over at contact as before. A sit (not a lie) turns the body the way the seat
+pushed under a table) the body is handed over at contact as before. A body that stood in a standing slot (its point
+is where the feet are, perhaps raised: a lectern 100 mm, a phone box 120 mm, a stage 940 mm) is neither glided nor
+handed over at once (#5669): at the rise's contact it is on the floor's frame at the slot's point, its height kept,
+and the world carries it to the stand point at walking speed and no faster up or down than a walk climbs the
+steepest ground (`slots::step_down_track`, `slots::CLIMB_RATE`): at most 70 mm sideways and 35 mm up or down a tick.
+While its line is over the floor's cut (its thing's own boxes, the solids a thing is registered with) it keeps the
+slot's height, and it comes down only where the line first stands on the floor, so it never sinks into a collider.
+With no way out along that line it climbs out by the same carry, else it stays in its slot, refused `off-surface`. A
+stage whose entry gives no solids (only `geometry.bounds_mm`) has no cut under it, so its step down is one straight
+line through its drawn deck: steps or a ramp are content. A sit (not a lie) turns the body the way the seat
 faces at its start (the seat's +z, toward its stand point: a body faces along its own +x, so its facing is the
 seat's turned a quarter, `PlaceAt::sat_facing`), a form's walk to a sit ends with the body's back to the seat, and a
 body stood up from a sit faces that way too. Entries give no facing per slot, so every seat of a thing faces the
@@ -252,9 +293,20 @@ within it behind or beside the seat's place is in the way too. No timeout is add
 - **A seated body has no timer and no mover.** A driver with no timer holds its legs and its stance, and the
   controller keeps it apart from the bodies it steps, so a tick never visits it. A form's move made from a seat
   (`seated` in `content/moves`: a stretch, a slump) by a body in a slot leaves the legs to the slot: it neither claims
-  nor blocks them, so the seat's hold never refuses it `resource-held` (#4143). Every other move that claims the legs
-  (a jump, a dance, a bow) is still refused `resource-held` there: a gateway sit writes no `posture`, so a form's
-  posture need alone would not stop it. A rise during a seated stretch does not cancel the stretch, which holds no
+  nor blocks them, so the seat's hold never refuses it `resource-held` (#4143). A body the slot holds standing
+  (handed in on its feet, `Stance::Stand`, once it is in the slot) makes any move so (a move changes no place and no support): its legs stay the slot's, so it
+  stays on its point and standing (#5430: a speaker at a lectern gestures, a Soul on a floor's place dances). A form
+  whose last walk is to the standing slot it hands the actor into, followed only by moves with no point and pauses,
+  is handed in right after that walk, before its moves; its effect lands at that hand-off, and its run holds only that
+  slot, not the whole thing (#5873: each dancer's turn holds its own spot, so several dance at once). A standing slot
+  of several places (E16, its `most` above one, its places a grid `apart_mm` apart: a dance floor's one slot of 120)
+  is taken where the body walked to: a form's walk to it aims at the walker's own place (the slot's free places, lowest
+  first, to its walkers by body id, `worldd` `Acts::with`), and the hand-off takes the free place nearest the body
+  (`sim::slots` `take`, #5883); a seat or bed of several places keeps the lowest free one. This is
+  wider on purpose: a ground move (push-ups, yoga) is made there too, and the page drawing it lying down at the slot's
+  point is a known stand-in until moves say in their data which ones lie on the ground. Every
+  other move that claims the legs (a jump, a bow) by a body held sitting or lying is still refused `resource-held`
+  there: a gateway sit writes no `posture`, so a form's posture need alone would not stop it. A rise during a seated stretch does not cancel the stretch, which holds no
   leg; it plays out its hand phases. A form at another thing that walks (the lamp across the room, asked from the
   sofa) rises from the seat first (`Forms::open`), once settled in it, unless the seat's thing moves (a ride, a boat):
   its rides are left by their own forms. A take of a thing within reach of the seat is done from the seat. A gateway

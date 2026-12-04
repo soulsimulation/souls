@@ -22,6 +22,9 @@ use replica::intents::{Intent, Target};
 use replica::pose::Vec3;
 use worldd::answers::{self, JOIN};
 
+mod world_child;
+use world_child::SpawnWorld;
+
 /// Mimos, today's id on the Mars template.
 const MIMOS: &str = "e_182880ef";
 /// The dojo, 70 m east of Mimos.
@@ -171,7 +174,7 @@ fn a_soul_walks_out_of_mimos_from_each_of_its_floors() {
         .args(["serve", "--dir"])
         .arg(&dir)
         .stdout(Stdio::piped())
-        .spawn()
+        .spawn_world()
         .unwrap();
     let mut out = BufReader::new(child.stdout.take().unwrap());
     let served = Served(child);
@@ -313,7 +316,7 @@ fn w10_a_walk_and_a_take_100_m_away_cross_the_ground_between() {
         .args(["serve", "--dir"])
         .arg(&dir)
         .stdout(Stdio::piped())
-        .spawn()
+        .spawn_world()
         .unwrap();
     let mut out = BufReader::new(child.stdout.take().unwrap());
     let served = Served(child);
@@ -441,7 +444,7 @@ fn w12_a_walk_to_each_dining_hall_seat_ends_with_an_answer() {
         .args(["serve", "--dir"])
         .arg(&dir)
         .stdout(Stdio::piped())
-        .spawn()
+        .spawn_world()
         .unwrap();
     let mut out = BufReader::new(child.stdout.take().unwrap());
     let served = Served(child);

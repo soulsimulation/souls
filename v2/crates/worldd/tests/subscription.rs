@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use replica::activity::RoleLink;
 use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Hash, Id, Purpose, Scope as IdScope};
@@ -679,4 +680,663 @@ fn i3_another_bodys_move_end_reaches_a_soul_near_it() {
         sent,
         "the move's end reaches the Soul following its own body near it"
     );
+}
+
+/// A pose standing on `room` at (x, z), µm, turned `yaw_mdeg`.
+fn stand(room: Id, x: i64, z: i64, yaw_mdeg: i64) -> Pose {
+    Pose {
+        position: Vec3::new(x, 0, z),
+        orientation: Quat::from_yaw_mdeg(yaw_mdeg).expect("a turn"),
+        ..pose(room, 0)
+    }
+}
+
+/// A pose resting in slot `slot` of thing `on`, at its point.
+fn seated(on: Id, slot: u64) -> Pose {
+    Pose {
+        frame: Frame {
+            node: on,
+            slot: Some(slot),
+        },
+        position: Vec3::ZERO,
+        orientation: Quat::IDENTITY,
+        support: Support::Slot,
+    }
+}
+
+impl W {
+    fn create(&mut self, node: Id, kind: &str, pose: Pose) -> Effect {
+        let c = Change::Create {
+            node,
+            // A thing's kind pinned as a log names it; the body's hash serves, the tier reads only the name.
+            kind: Name::new(&if kind.contains('@') {
+                kind.to_string()
+            } else {
+                format!("{kind}@{}", &BODY[BODY.find('@').expect("pinned") + 1..])
+            })
+            .expect("a name"),
+            pose,
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        self.entry(node, c)
+    }
+
+    /// Body `speaker` says `words` with a say's reach, hearers left to the hub (as `worldd::words` writes it).
+    fn say(&mut self, speaker: Id, words: Id) -> Effect {
+        let said = Said {
+            words,
+            reach_mm: worldd::words::SAY_REACH_MM,
+            audience: Audience::Everyone,
+            hearers: BTreeSet::new(),
+            length: 1_000_000,
+        };
+        let mut e = self.entry(speaker, Change::Unlink { link: id(999) });
+        e.body = Body::Changes(Vec::new());
+        e.events = Some(vec![said.event()]);
+        e
+    }
+}
+
+/// What each of `subs` is sent as heard, words in order.
+fn heard_by(hub: &mut Hub, subs: &[(Id, usize)]) -> BTreeMap<Id, Vec<String>> {
+    subs.iter()
+        .map(|&(b, s)| {
+            let lines: Vec<String> = hub
+                .drain(s)
+                .iter()
+                .filter_map(|o| heard(&o.bytes).expect("an item"))
+                .map(|h| String::from_utf8(h.words.expect("words")).expect("utf-8"))
+                .collect();
+            println!("#5788: {} heard {lines:?}", show(b));
+            (b, lines)
+        })
+        .collect()
+}
+
+fn follow_all(hub: &mut Hub, bodies: &[Id]) -> Vec<(Id, usize)> {
+    bodies
+        .iter()
+        .map(|&b| {
+            let r = Request {
+                scopes: vec![Scope::Follow(b)],
+                level: Level::Full,
+                budget: 64_000,
+            };
+            (b, hub.subscribe(r).expect("subscribed"))
+        })
+        .collect()
+}
+
+/// #5788: the stage 3 hall. The speaker rests in the lectern's slot and four listeners in the benches' slots, each on
+/// its own thing's node, none on the hall's; a passer-by stands on the hall floor, and a thing stands on the lectern.
+/// The speaker says two lines: each listener, 4.18 m away over the floor, is sent both in order; the passer-by 6 m
+/// away neither.
+#[test]
+fn h3_seated_listeners_hear_both_lines_from_the_lectern() {
+    let (hall, lectern, left, right) = (id(1), id(2), id(3), id(4));
+    let (speaker, passer) = (id(10), id(19));
+    let listeners = [id(11), id(12), id(13), id(14)];
+    let store = Arc::new(worldd::words::in_memory(IdScope([9; 16])).expect("a store"));
+    let line = |w: &str| {
+        store
+            .write(w.as_bytes(), Audience::Everyone, speaker)
+            .expect("kept")
+    };
+    let (one, two) = (line("welcome to the hall"), line("today: racks"));
+    let mut w = w();
+    let mut built = vec![
+        w.create(lectern, "hall:lectern", stand(hall, 0, 4_000_000, 180_000)),
+        w.create(left, "hall:bench", stand(hall, -1_400_000, 60_000, 0)),
+        w.create(right, "hall:bench", stand(hall, 1_400_000, 60_000, 0)),
+        // Something stands on the lectern, as in the real hall: the lectern is a surface too, never the floor.
+        w.create(id(5), "hall:notes", stand(lectern, 0, 300_000, 0)),
+        w.create(speaker, BODY, seated(lectern, 0)),
+        w.create(passer, BODY, stand(hall, 6_000_000, 4_000_000, 0)),
+    ];
+    for (i, &b) in listeners.iter().enumerate() {
+        let bench = if i < 2 { left } else { right };
+        built.push(w.create(b, BODY, seated(bench, i as u64 % 2)));
+    }
+    let first = w.part(built);
+    let (a, b) = (w.say(speaker, one), w.say(speaker, two));
+    let spoken = w.part(vec![a, b]);
+    let mut hub = Hub::with_words(store.clone());
+    hub.tick(&first).expect("a tick");
+    let mut who = listeners.to_vec();
+    who.push(passer);
+    let subs = follow_all(&mut hub, &who);
+    hub.tick(&spoken).expect("a tick");
+    let got = heard_by(&mut hub, &subs);
+    for b in listeners {
+        assert_eq!(
+            got[&b],
+            vec!["welcome to the hall", "today: racks"],
+            "{} on a bench 4.18 m away hears both lines in order",
+            show(b)
+        );
+    }
+    assert!(
+        got[&passer].is_empty(),
+        "a passer-by 6 m away hears nothing"
+    );
+}
+
+/// #5788: a body seated on a ride that moves hears by where the ride is now: 10 m away it hears nothing, once the ride
+/// has come to 3 m it hears, and once it has gone to 7 m it hears nothing again.
+#[test]
+fn a_rider_hears_by_where_the_ride_is_now() {
+    let (hall, ride, speaker, rider) = (id(1), id(2), id(10), id(11));
+    let store = Arc::new(worldd::words::in_memory(IdScope([9; 16])).expect("a store"));
+    let line = |w: &str| {
+        store
+            .write(w.as_bytes(), Audience::Everyone, speaker)
+            .expect("kept")
+    };
+    let mut w = w();
+    let built = vec![
+        w.create(ride, "fair:ride", stand(hall, 10_000_000, 0, 90_000)),
+        w.body(speaker, hall, 0),
+        w.create(rider, BODY, seated(ride, 0)),
+    ];
+    let first = w.part(built);
+    let mut hub = Hub::with_words(store.clone());
+    hub.tick(&first).expect("a tick");
+    let subs = follow_all(&mut hub, &[rider]);
+    let heard_at = |hub: &mut Hub, w: &mut W, x: i64, words: &str| {
+        let moved = w.walk(ride, hall, x);
+        let said = w.say(speaker, line(words));
+        hub.tick(&w.part(vec![moved, said])).expect("a tick");
+        heard_by(hub, &subs).remove(&rider).expect("the rider")
+    };
+    assert!(heard_at(&mut hub, &mut w, 10_000_000, "far").is_empty());
+    assert_eq!(heard_at(&mut hub, &mut w, 3_000_000, "near"), vec!["near"]);
+    assert!(heard_at(&mut hub, &mut w, 7_000_000, "gone").is_empty());
+}
+
+// --- #5880: speech by activity, not distance ------------------------------------------------------------------
+
+/// One step of a #5880 world: a body made on the hall floor (x in µm) or resting on a thing no one can see, a
+/// membership made or let go, or a line said.
+enum Step {
+    Stand(Id, i64),
+    Floorless(Id),
+    Join(Id, Id, Id),
+    Leave(Id, Id),
+    /// link, body, thing, role: a role link of an activity kind on its thing, as a lecture's forms write it (B10).
+    Role(Id, Id, Id, &'static str),
+    /// A thing of a kind made on the hall floor.
+    Thing(Id, &'static str),
+    /// speaker, words, reach in mm, the activity it is said into (recorded hearers) or none for the public.
+    Say(Id, &'static str, u64, Option<(Id, Vec<Id>)>),
+    /// A public say at the say's reach whose hearers the world recorded near it at write (the sim's `said_by`).
+    SayNear(Id, &'static str, Vec<Id>),
+}
+
+/// What each body's subscriber heard, in order: the words and, on the speaker's own copy, how many others heard it.
+type HeardLines = BTreeMap<Id, Vec<(String, Option<u64>)>>;
+
+/// Runs `steps` one tick each on a hall, subscribers following every body made, read live (subscribed once the first
+/// tick is in) and again by a new hub from the first part (a replay); both must hear the same (#5880 A8).
+fn speech(steps: Vec<Step>) -> HeardLines {
+    speech_with(steps, None, usize::MAX).0
+}
+
+/// [`speech`], with subscribers for `listen` alone when given, and the time the live hub spent ticking the parts
+/// from step `timed_from` on (#5880 cost).
+// The test's own stopwatch, to state the measured cost; the hub never reads it.
+#[allow(clippy::disallowed_methods)]
+fn speech_with(
+    steps: Vec<Step>,
+    listen: Option<&[Id]>,
+    timed_from: usize,
+) -> (HeardLines, std::time::Duration) {
+    let hall = id(1);
+    let store = Arc::new(worldd::words::in_memory(IdScope([9; 16])).expect("a store"));
+    let mut w = w();
+    let mut bodies = Vec::new();
+    let mut parts = Vec::new();
+    for s in steps {
+        let e = match s {
+            Step::Stand(b, x) => {
+                bodies.push(b);
+                w.body(b, hall, x)
+            }
+            Step::Floorless(b) => {
+                bodies.push(b);
+                w.create(b, "souls:body", seated(id(777), 1))
+            }
+            Step::Join(link, body, act) => w.entry(
+                act,
+                Change::Link {
+                    link,
+                    ty: Name::new("souls:member").expect("a name"),
+                    ends: [body, act],
+                    owner: End::Second,
+                    audience: Audience::Everyone,
+                },
+            ),
+            Step::Leave(link, act) => w.entry(act, Change::Unlink { link }),
+            Step::Thing(t, kind) => w.create(t, kind, pose(hall, 0)),
+            Step::Role(link, body, thing, role) => w.entry(
+                thing,
+                Change::Link {
+                    link,
+                    ty: Name::new(role).expect("a name"),
+                    ends: [body, thing],
+                    owner: End::Second,
+                    audience: Audience::Everyone,
+                },
+            ),
+            Step::Say(..) | Step::SayNear(..) => {
+                let (by, words, reach_mm, audience, hearers) = match s {
+                    Step::Say(by, words, reach_mm, Some((a, h))) => {
+                        (by, words, reach_mm, Audience::Of(a), h)
+                    }
+                    Step::Say(by, words, reach_mm, None) => {
+                        (by, words, reach_mm, Audience::Everyone, Vec::new())
+                    }
+                    Step::SayNear(by, words, near) => (by, words, SAY, Audience::Everyone, near),
+                    _ => unreachable!("a say"),
+                };
+                let said = Said {
+                    words: store.write(words.as_bytes(), audience, by).expect("kept"),
+                    reach_mm,
+                    audience,
+                    hearers: hearers.into_iter().collect(),
+                    length: 1_000_000,
+                };
+                let mut e = w.entry(by, Change::Unlink { link: id(999) });
+                e.envelope.audience = audience;
+                e.body = Body::Changes(Vec::new());
+                e.events = Some(vec![said.event()]);
+                e
+            }
+        };
+        parts.push(w.part(vec![e]));
+    }
+    let mut runs = Vec::new();
+    let mut spent = std::time::Duration::ZERO;
+    let roles: Vec<RoleLink> = [LECTERN, AUDIENCE]
+        .map(|r| RoleLink {
+            ty: Name::new(r).expect("a name"),
+            soul: false,
+            on: "eden:hall_lecture".into(),
+            most: None,
+        })
+        .into();
+    for replay in [false, true] {
+        let mut hub = Hub::with_words(store.clone());
+        hub.roles(&roles);
+        if !replay {
+            hub.tick(&parts[0]).expect("a tick");
+        }
+        let subs: Vec<(Id, usize)> = bodies
+            .iter()
+            .filter(|b| listen.is_none_or(|l| l.contains(b)))
+            .map(|&b| {
+                let r = Request {
+                    scopes: vec![Scope::Follow(b)],
+                    level: Level::Full,
+                    budget: 64_000,
+                };
+                (
+                    b,
+                    hub.subscribe_as(r, BTreeSet::from([b]))
+                        .expect("subscribed"),
+                )
+            })
+            .collect();
+        for (i, p) in parts.iter().enumerate().skip(usize::from(!replay)) {
+            let t = (!replay && i >= timed_from).then(std::time::Instant::now);
+            hub.tick(p).expect("a tick");
+            if let Some(t) = t {
+                spent += t.elapsed();
+            }
+        }
+        let got: HeardLines = subs
+            .iter()
+            .map(|&(b, s)| {
+                let lines = hub
+                    .drain(s)
+                    .iter()
+                    .filter_map(|o| heard(&o.bytes).expect("an item"))
+                    .map(|h| {
+                        (
+                            String::from_utf8(h.words.expect("words")).expect("utf-8"),
+                            h.heard_by,
+                        )
+                    })
+                    .collect();
+                (b, lines)
+            })
+            .collect();
+        runs.push(got);
+    }
+    for (b, lines) in runs[0].iter().take(12) {
+        println!("#5880: {} heard {lines:?}", show(*b));
+    }
+    assert_eq!(runs[0], runs[1], "a replay hears the same (A8)");
+    (runs.remove(0), spent)
+}
+
+const SAY: u64 = worldd::words::SAY_REACH_MM;
+/// A lecture's role links on its thing (`content/kinds/hall/lecture.json`), as the world's activity kinds give them.
+const LECTERN: &str = "eden:speaker";
+const AUDIENCE: &str = "eden:listener";
+const M: i64 = 1_000_000;
+
+fn words(lines: &[(String, Option<u64>)]) -> Vec<&str> {
+    lines.iter().map(|(w, _)| w.as_str()).collect()
+}
+
+/// #5880 A1: in a lecture the back row at 11 m hears the speaker, and an outsider 2 m away does not. The speaker's own
+/// copy counts the two who heard.
+#[test]
+fn i5880_a_lectures_back_row_hears_and_an_outsider_beside_it_does_not() {
+    let (speaker, front, back, outsider, lecture) = (id(10), id(11), id(12), id(13), id(50));
+    let got = speech(vec![
+        Step::Stand(speaker, 0),
+        Step::Stand(front, 3 * M),
+        Step::Stand(back, 11 * M),
+        Step::Stand(outsider, -2 * M),
+        Step::Join(id(60), speaker, lecture),
+        Step::Join(id(61), front, lecture),
+        Step::Join(id(62), back, lecture),
+        Step::Say(speaker, "the sun is their compass", SAY, None),
+    ]);
+    assert_eq!(words(&got[&front]), ["the sun is their compass"]);
+    assert_eq!(
+        words(&got[&back]),
+        ["the sun is their compass"],
+        "11 m away, a member"
+    );
+    assert!(
+        got[&outsider].is_empty(),
+        "2 m away, not a member: no overhearing"
+    );
+    assert_eq!(
+        got[&speaker],
+        vec![("the sun is their compass".to_string(), Some(2))],
+        "its own copy counts its hearers"
+    );
+    assert_eq!(got[&front][0].1, None, "a hearer's copy carries no count");
+}
+
+/// #5880 A2: one in no activity hails: its say at 4 m reaches a member as before.
+#[test]
+fn i5880_a_non_members_hail_reaches_members_within_a_says_reach() {
+    let (stranger, member, other, talk) = (id(10), id(11), id(12), id(50));
+    let got = speech(vec![
+        Step::Stand(stranger, 0),
+        Step::Stand(member, 4 * M),
+        Step::Stand(other, 20 * M),
+        Step::Join(id(60), member, talk),
+        Step::Join(id(61), other, talk),
+        Step::Say(stranger, "excuse me", SAY, None),
+    ]);
+    assert_eq!(words(&got[&member]), ["excuse me"]);
+    assert!(got[&other].is_empty(), "beyond a say's reach");
+    assert_eq!(got[&stranger], vec![("excuse me".to_string(), Some(1))]);
+}
+
+/// #5880 A3: a member's shout reaches an outsider 10 m away; a member's whisper still reaches its listener alone.
+#[test]
+fn i5880_a_members_shout_and_whisper_keep_their_own_rules() {
+    let (a, b, outsider, talk) = (id(10), id(11), id(12), id(50));
+    let got = speech(vec![
+        Step::Stand(a, 0),
+        Step::Stand(b, 500_000),
+        Step::Stand(outsider, 10 * M),
+        Step::Join(id(60), a, talk),
+        Step::Join(id(61), b, talk),
+        Step::Say(a, "the bridge is out", worldd::words::SHOUT_REACH_MM, None),
+        Step::Say(
+            a,
+            "just us",
+            worldd::words::WHISPER_REACH_MM,
+            Some((b, vec![b])),
+        ),
+    ]);
+    assert_eq!(
+        words(&got[&outsider]),
+        ["the bridge is out"],
+        "a shout carries by its reach"
+    );
+    assert_eq!(words(&got[&b]), ["the bridge is out", "just us"]);
+}
+
+/// #5880 A1 on the live path: the world records who was near at write (the sim's `said_by`, 5 m); a member's say is
+/// still heard by its lecture's back row at 11 m and not by the outsider it recorded beside it, while a hail by one in
+/// no activity reaches exactly those recorded.
+#[test]
+fn i5880_a_say_with_recorded_hearers_goes_by_the_circle() {
+    let (speaker, back, outsider, stranger, lecture) = (id(10), id(12), id(13), id(14), id(50));
+    let got = speech(vec![
+        Step::Stand(speaker, 0),
+        Step::Stand(back, 11 * M),
+        Step::Stand(outsider, -2 * M),
+        Step::Stand(stranger, -4 * M),
+        Step::Join(id(60), speaker, lecture),
+        Step::Join(id(62), back, lecture),
+        Step::SayNear(
+            speaker,
+            "can the back row hear me",
+            vec![speaker, outsider, stranger],
+        ),
+        Step::SayNear(stranger, "hello there", vec![stranger, outsider]),
+    ]);
+    assert_eq!(words(&got[&back]), ["can the back row hear me"]);
+    assert_eq!(
+        words(&got[&outsider]),
+        ["hello there"],
+        "a member's say passes it by"
+    );
+    assert_eq!(
+        got[&speaker],
+        [("can the back row hear me".to_string(), Some(1))]
+    );
+    assert_eq!(got[&stranger], [("hello there".to_string(), Some(1))]);
+}
+
+/// #5880 A1 as a hall lecture holds it: no member links, only its forms' role links on the lecture (B10). The back row
+/// at 11 m hears the speaker, the outsider 2 m away does not, and a listener who leaves (its link let go) stops hearing.
+#[test]
+fn i5880_a_lectures_role_links_are_its_circle() {
+    let (speaker, back, outsider, lecture) = (id(10), id(12), id(13), id(50));
+    let got = speech(vec![
+        Step::Thing(lecture, "eden:hall_lecture"),
+        Step::Stand(speaker, 0),
+        Step::Stand(back, 11 * M),
+        Step::Stand(outsider, -2 * M),
+        Step::Role(id(60), speaker, lecture, LECTERN),
+        Step::Role(id(62), back, lecture, AUDIENCE),
+        Step::SayNear(speaker, "can the back row hear me", vec![speaker, outsider]),
+        Step::Leave(id(62), lecture),
+        Step::Say(speaker, "and now", SAY, None),
+    ]);
+    assert_eq!(words(&got[&back]), ["can the back row hear me"]);
+    assert_eq!(
+        words(&got[&outsider]),
+        ["and now"],
+        "heard only once no circle holds the speaker"
+    );
+    assert_eq!(
+        got[&speaker][0],
+        ("can the back row hear me".to_string(), Some(1))
+    );
+}
+
+/// #5880: a link of a role's type on a thing of a kind that does not declare that role is no role. Two bodies linked
+/// `eden:listener` to a radio are in no circle: the say goes to those recorded near it, as a hail.
+#[test]
+fn i5880_a_same_named_link_on_another_kinds_thing_is_no_circle() {
+    let (speaker, back, outsider, radio) = (id(10), id(12), id(13), id(51));
+    let got = speech(vec![
+        Step::Thing(radio, "eden:radio"),
+        Step::Stand(speaker, 0),
+        Step::Stand(back, 11 * M),
+        Step::Stand(outsider, -2 * M),
+        Step::Role(id(60), speaker, radio, AUDIENCE),
+        Step::Role(id(62), back, radio, AUDIENCE),
+        Step::SayNear(speaker, "is this on", vec![speaker, outsider]),
+    ]);
+    assert!(
+        got[&back].is_empty(),
+        "no circle: 11 m is out of a hail's reach"
+    );
+    assert_eq!(words(&got[&outsider]), ["is this on"]);
+}
+
+/// #5880 A4: an asker alone in its pending offer is in no circle with another member: its say at 3 m is heard.
+#[test]
+fn i5880_a_pending_askers_say_reaches_someone_near() {
+    let (asker, near, offer) = (id(10), id(11), id(50));
+    let got = speech(vec![
+        Step::Stand(asker, 0),
+        Step::Stand(near, 3 * M),
+        Step::Join(id(60), asker, offer),
+        Step::Say(asker, "shall we dance", SAY, None),
+    ]);
+    assert_eq!(words(&got[&near]), ["shall we dance"]);
+}
+
+/// #5880 A5: a speaker in two activities is heard by the members of both, and by no one else.
+#[test]
+fn i5880_a_speaker_in_two_circles_is_heard_by_both() {
+    let (s, p, q, outsider) = (id(10), id(11), id(12), id(13));
+    let (one, two) = (id(50), id(51));
+    let got = speech(vec![
+        Step::Stand(s, 0),
+        Step::Stand(p, 20 * M),
+        Step::Stand(q, -25 * M),
+        Step::Stand(outsider, M),
+        Step::Join(id(60), s, one),
+        Step::Join(id(61), p, one),
+        Step::Join(id(62), s, two),
+        Step::Join(id(63), q, two),
+        Step::Say(s, "both of you", SAY, None),
+    ]);
+    assert_eq!(words(&got[&p]), ["both of you"]);
+    assert_eq!(words(&got[&q]), ["both of you"]);
+    assert!(got[&outsider].is_empty());
+}
+
+/// #5880 A6: a turn into an activity (its hearers recorded at write) is heard by a member at 30 m and not by one at
+/// 30.001 m: the circle's reach, inclusive.
+#[test]
+fn i5880_a_turn_into_an_activity_is_heard_at_30_m_and_not_beyond() {
+    let (s, at, past, act) = (id(10), id(11), id(12), id(50));
+    let got = speech(vec![
+        Step::Stand(s, 0),
+        Step::Stand(at, 30 * M),
+        Step::Stand(past, 30 * M + 1_000),
+        Step::Join(id(60), s, act),
+        Step::Join(id(61), at, act),
+        Step::Join(id(62), past, act),
+        Step::Say(s, "after the rain", SAY, Some((act, vec![s, at, past]))),
+    ]);
+    assert_eq!(words(&got[&at]), ["after the rain"]);
+    assert!(got[&past].is_empty(), "1 mm past the circle's reach");
+    assert_eq!(got[&s][0].1, Some(1));
+}
+
+/// #5880 A7: a member who leaves between two lines hears the first and not the second (it is then in no circle with
+/// the speaker, and 8 m is beyond a say's reach).
+#[test]
+fn i5880_a_member_who_leaves_stops_hearing() {
+    let (s, m, other, act) = (id(10), id(11), id(12), id(50));
+    let got = speech(vec![
+        Step::Stand(s, 0),
+        Step::Stand(m, 8 * M),
+        Step::Stand(other, 2 * M),
+        Step::Join(id(60), s, act),
+        Step::Join(id(61), m, act),
+        Step::Join(id(62), other, act),
+        Step::Say(s, "first", SAY, None),
+        Step::Leave(id(61), act),
+        Step::Say(s, "second", SAY, None),
+    ]);
+    assert_eq!(words(&got[&m]), ["first"]);
+    assert_eq!(words(&got[&other]), ["first", "second"]);
+}
+
+/// #5880: a turn into an activity reaches those it recorded who are still members: one who left since neither hears it
+/// nor is counted on the speaker's copy.
+#[test]
+fn i5880_a_turn_skips_a_recorded_hearer_who_has_left() {
+    let (s, m, gone, act) = (id(10), id(11), id(12), id(50));
+    let got = speech(vec![
+        Step::Stand(s, 0),
+        Step::Stand(m, 8 * M),
+        Step::Stand(gone, 2 * M),
+        Step::Join(id(60), s, act),
+        Step::Join(id(61), m, act),
+        Step::Join(id(62), gone, act),
+        Step::Leave(id(62), act),
+        Step::Say(s, "to the circle", SAY, Some((act, vec![s, m, gone]))),
+    ]);
+    assert_eq!(words(&got[&m]), ["to the circle"]);
+    assert!(got[&gone].is_empty(), "left before the turn");
+    assert_eq!(got[&s], [("to the circle".to_string(), Some(1))]);
+}
+
+/// #5880 A8: a replay hears exactly what was heard live, joins and leaves included (every case above also checks it in
+/// `speech`); here a mixed log of hails, circles, a leave and a turn.
+#[test]
+fn i5880_a_replay_hears_the_same() {
+    let (s, m, near, act) = (id(10), id(11), id(12), id(50));
+    let got = speech(vec![
+        Step::Stand(s, 0),
+        Step::Stand(m, 9 * M),
+        Step::Stand(near, 2 * M),
+        Step::Say(s, "hello", SAY, None),
+        Step::Join(id(60), s, act),
+        Step::Join(id(61), m, act),
+        Step::Say(s, "welcome", SAY, None),
+        Step::Say(s, "a turn", SAY, Some((act, vec![s, m]))),
+        Step::Leave(id(61), act),
+        Step::Say(s, "bye", SAY, None),
+    ]);
+    assert_eq!(words(&got[&near]), ["hello", "bye"]);
+    assert_eq!(words(&got[&m]), ["welcome", "a turn"]);
+}
+
+/// #5880 A9: a speaker on no floor (resting on a thing the tier has not seen, as a carried body) still gets its own
+/// copy; no member can be measured from it, so it counts none.
+#[test]
+fn i5880_a_floorless_speaker_still_gets_its_own_copy() {
+    let (s, m, act) = (id(10), id(11), id(50));
+    let got = speech(vec![
+        Step::Floorless(s),
+        Step::Stand(m, M),
+        Step::Join(id(60), s, act),
+        Step::Join(id(61), m, act),
+        Step::Say(s, "is anyone there", SAY, None),
+    ]);
+    assert_eq!(got[&s], vec![("is anyone there".to_string(), Some(0))]);
+    assert!(got[&m].is_empty());
+}
+
+/// #5880 cost: a public say by one of 500 members reads the speaker's circles and each co-member's place from the
+/// index (expected: one lookup and 500 distance checks a line, no crowd query). Times the live hub's ticks of the lines
+/// alone, two subscribers, and prints the time a line; asserts only who heard.
+#[test]
+fn i5880_cost_of_a_say_in_a_circle_of_500() {
+    let n = 500u64;
+    let act = id(50);
+    let mut steps: Vec<Step> = (0..n)
+        .map(|i| Step::Stand(id(1000 + i), (i as i64 % 25) * M))
+        .collect();
+    steps.extend((0..n).map(|i| Step::Join(id(5000 + i), id(1000 + i), act)));
+    let (lines, from) = (50, steps.len());
+    steps.extend((0..lines).map(|_| Step::Say(id(1000), "a line", SAY, None)));
+    let (speaker, last) = (id(1000), id(1000 + n - 1));
+    let (got, spent) = speech_with(steps, Some(&[speaker, last]), from);
+    println!(
+        "#5880 cost: {lines} lines to {n} members, {:?} a line (live hub, debug build)",
+        spent / lines
+    );
+    assert_eq!(got[&last].len(), lines as usize);
+    assert_eq!(got[&speaker][0].1, Some(n - 1));
 }

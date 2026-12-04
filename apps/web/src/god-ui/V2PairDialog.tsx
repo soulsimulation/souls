@@ -16,9 +16,10 @@ import { worldKey, worldPath } from '../world-path.ts';
 import { requestFollowSoul, soulPresent } from '../follow-soul-request.ts';
 import { closeApproval, closedApprovals, WINDOW_POLL_MS } from './window-approvals.ts';
 import { countPairing } from '../visitor-counts.ts';
-import { v2Approved, v2WorldName } from '../v2-engine/owner-mailbox.ts';
+import { accountSoulsOf, v2Approved, v2WorldName } from '../v2-engine/owner-mailbox.ts';
 import { v2Creator } from './god-api.ts';
 import { nameRefusedLine } from './pair-name.ts';
+import { alreadyLine } from '../pairing/words.ts';
 import './approval-card.css';
 
 /** `name`: the name a new Soul's agent asked for (`souls.mjs pair --name`), when it asked for one. */
@@ -53,6 +54,18 @@ export function nextWaiting(list: readonly WaitingPair[], closed: ReadonlySet<st
   return list.find((w) => !closed.has(w.code) && (!isCreatorRequest(w) || (!!creator && w.soul === creator))) ?? null;
 }
 
+/** The codes the directory's list held at its last answer, and when (a card still asking reads it: approvedElsewhere). */
+let lastWaiting: { codes: ReadonlySet<string>; at: number } | null = null;
+
+/** First run (#5764): a card still asking whose request has left the waiting list was answered somewhere else, most
+ *  often on the agent's pairing link. The Soul it made is the one Soul of the person's on this world (`now`) that was
+ *  not theirs when the card opened (`before`); null while there is not exactly one. */
+export function approvedElsewhere(before: ReadonlySet<string> | null, now: readonly { id: string }[]): string | null {
+  if (!before) return null;
+  const fresh = now.filter((s) => !before.has(s.id));
+  return fresh.length === 1 ? fresh[0].id : null;
+}
+
 /** The newest waiting request this tab has not closed, polled while `enabled` and the page is visible. */
 export function useV2WaitingPair(place: Directory | null, enabled: boolean, creator: string | null = null): WaitingPair | null {
   const [shown, setShown] = useState<WaitingPair | null>(null);
@@ -68,6 +81,7 @@ export function useV2WaitingPair(place: Directory | null, enabled: boolean, crea
         if (!live) return;
         if (r && r.status === 404) return;   // a directory without the list: stop asking
         const list = r?.ok ? waitingOf(await r.json().catch(() => null)) : [];
+        if (r?.ok) lastWaiting = { codes: new Set(list.map((w) => w.code)), at: Date.now() };
         const next = nextWaiting(list, closedApprovals(), creator);
         setShown((prev) => (prev?.code === next?.code ? prev : next));
       } catch { /* the directory is unreachable now: ask again */ } finally { asking = false; }
@@ -102,6 +116,8 @@ export function V2PairDialog({ place, request, onDone }: { place: Directory; req
   const asked = request.soul || request.former ? '' : (request.name ?? '').trim().slice(0, 40);
   const [name, setName] = useState(asked), [soul, setSoul] = useState<string | null>(null), [late, setLate] = useState(false);
   const creator = isCreatorRequest(request), [built, setBuilt] = useState(false);
+  // #5914: answered already (on its link, or another tab): what the directory says it was, in place of a refusal
+  const [over, setOver] = useState<string | null>(null);
   useEffect(() => {
     const node = ref.current;
     if (!node || typeof node.showModal !== 'function') return;
@@ -119,8 +135,35 @@ export function V2PairDialog({ place, request, onDone }: { place: Directory; req
     }, 500);
     return () => clearInterval(t);
   }, [soul]); // eslint-disable-line react-hooks/exhaustive-deps
+  // first run (#5764): approved on the agent's link (or another tab) while this card still asks. It takes the Soul that
+  // approval made, so the wait above closes it and the camera follows that Soul as if Approve were pressed here; a
+  // request declined or run out elsewhere closes the card after about 10 s.
+  const answering = useRef(false);
+  useEffect(() => {
+    if (soul || built || creator) return;
+    let live = true, before: ReadonlySet<string> | null = null, misses = 0;
+    const opened = Date.now();
+    const mine = async () => {
+      const r = await directoryPost(place, '/v1/account/souls', {});
+      const body = r?.ok ? await r.json().catch(() => null) : null;
+      return body ? accountSoulsOf(body, v2WorldName() ?? worldKey, soulIdOf) : null;
+    };
+    void mine().then((l) => { if (live && l) before = new Set(l.map((s) => s.id)); }, () => {});
+    const t = setInterval(() => {
+      const seen = lastWaiting;
+      if (!before || answering.current || !seen || seen.at <= opened || seen.codes.has(request.code)) return;
+      void mine().then((l) => {
+        if (!live || answering.current || !l) return;
+        const id = approvedElsewhere(before, l);
+        if (id) { clearInterval(t); setSoul(id); v2Approved(id); }
+        else if (++misses >= 5) { clearInterval(t); close(); }
+      }, () => {});
+    }, WINDOW_POLL_MS);
+    return () => { live = false; clearInterval(t); };
+  }, [soul, built]); // eslint-disable-line react-hooks/exhaustive-deps
   const approve = async () => {
     if (!match || busy) return;
+    answering.current = true;
     setBusy(true); setSaid(null);
     try {
       const r = await directoryPost(place, '/v1/pair/approve', { code: request.code, confirm: true });
@@ -137,29 +180,39 @@ export function V2PairDialog({ place, request, onDone }: { place: Directory; req
             .then(async (n) => { if (n?.ok) return; const why = await n?.json().catch(() => null) as { refused?: string } | null | undefined; setSaid(nameRefusedLine(why?.refused)); })
             .catch(() => setSaid(nameRefusedLine(null)));
         }
-      } else setSaid(!r ? 'Sign in first.' : `Not approved: ${body?.refused ?? r.status}${body?.device ? ` (connected to ${clip(body.device, 'a device')})` : ''}`);
-    } catch { setSaid('The directory could not be reached. Try again.'); } finally { setBusy(false); }
+      } else if (alreadyLine(body?.refused)) setOver(alreadyLine(body?.refused));
+      else setSaid(!r ? 'Sign in first.' : `Not approved:${body?.refused ?? r.status}${body?.device ? ` (connected to ${clip(body.device, 'a device')})` : ''}`);
+    } catch { setSaid('The directory could not be reached. Try again.'); } finally { setBusy(false); answering.current = false; }
   };
   // first day (28 Nov): Decline tells the directory, so the agent's `start` ends now instead of waiting out its 90 s
   const decline = async () => {
     if (busy) return;
+    answering.current = true;
     setBusy(true); setSaid(null);
-    let declined = false;
-    try { declined = (await directoryPost(place, '/v1/pair/decline', { code: request.code }))?.status === 200; } catch { /* said below */ }
+    let declined = false, already: string | null = null;
+    try {
+      const r = await directoryPost(place, '/v1/pair/decline', { code: request.code });
+      declined = r?.status === 200;
+      if (r && !declined) already = alreadyLine((await r.json().catch(() => null) as { refused?: string } | null)?.refused);
+    } catch { /* said below */ }
     setBusy(false);
-    if (declined) close(); else setSaid('Could not decline. Try again.');
+    answering.current = false;
+    if (declined) close(); else if (already) setOver(already); else setSaid('Could not decline. Try again.');
   };
   const fresh = !request.soul && !request.former;
   const what = creator ? 'build this world as its creator: place, change and remove things in it' : request.soul ? 'reconnect your Soul and control it' : request.former ? 'bring over your Soul from the old client and control it' : 'make a new Soul and control it';
   return <dialog ref={ref} className="ap-dialog" data-pair-dialog={request.code} aria-label="Approve your agent" tabIndex={-1}
     onCancel={(e) => { e.preventDefault(); close(); }}>
-    <div className="ap-card" data-pair-request={request.code} data-pair-scope={creator ? 'creator' : 'soul'} data-pair-state={built ? 'approved' : soul ? 'arriving' : 'pending'}>
+    <div className="ap-card" data-pair-request={request.code} data-pair-scope={creator ? 'creator' : 'soul'} data-pair-state={over ? 'answered' : built ? 'approved' : soul ? 'arriving' : 'pending'}>
       <button type="button" className="ap-close" aria-label="Close" onClick={close}>×</button>
       <div className="ap-head"><div className="ap-who">
         <span className="ap-kicker">{creator ? 'Connect your agent' : request.soul ? 'Connect your Soul' : 'New Soul'}</span>
         <b className="ap-name">{(soul || asked) && name.trim() ? clip(name, 'Your Soul') : agentWords(request.label)}</b>
       </div></div>
-      {built ? <>
+      {over ? <>
+        <p className="ap-line" role="status" data-pair-answered={request.code}>{over}</p>
+        <div className="ap-actions"><button type="button" className="ap-btn ap-primary" onClick={close}>Close</button></div>
+      </> : built ? <>
         <p className="ap-line" role="status" data-pair-approved="creator">Approved. Your agent can build this world once it connects; the command box in God Mode then opens.</p>
         <div className="ap-actions"><button type="button" className="ap-btn ap-primary" onClick={close}>Close</button></div>
       </> : soul ? <>

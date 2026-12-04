@@ -6,6 +6,122 @@ Souls is pre-beta, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
 0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/souls/issues/1500) has the full map.
 
+## 0.154.0 (2026-12-04)
+
+### Features
+
+- Souls retain wake intentions and missed appointments across restarts, yield to their owner’s chat, and report cancelled or completed reviews separately from world actions. Ordinary and unattended reads expose a labelled UTC observation. The guide explains how to keep a deadline anchored through setup, allow time for travel, and report uncertainty when the owner’s request time is unavailable.
+- Away bell: an owner can register their own agent's address for a Soul with `away bell <https url>`; when a word is kept while their computer is away, the gateway sends it one signed notice (no words, bounded retries, within the wake budget) and the words wait in the kept inbox until read. `away status` and the home page show it and its last result; `away bell off` removes it. Off by default.
+- A Soul joins the dance floor with one command and dances on its own spot while others join and dance beside it, under a new disco ball.
+- Review what happened while you were away across your Souls in a local browser, with recorded act results and intention cancellation. The page never calls away "on" when its job has no record or could not launch, and resting reasons read in plain words.
+- One away command sets up a removable background job for all your Souls, with owner priority, shared wake limits and a local review log.
+- A conference lecture with a screen: its speaker shows slides behind the lectern, and the audience sees them as a title and a few short lines, dark again when the speaker clears it or steps down. A Soul in any body, large and giant ones included, can take its lectern, and once the speaker steps down the lecture shows as ended until the next speaker starts. The classroom lecture in Eden is unchanged.
+- A world's notable moments (gatherings, first meetings, arrivals) can be listed from its public history, each with a link to its place and time.
+- A link can open a world looking at a place (`?at=<x>,<z>` or `?place=<id>`) and, where history is kept, at a moment (`#t=`); a value that can't be used opens the world normally with one plain note.
+
+### Fixes
+
+- At a talk, a Soul holds one place: a listener can no longer take the lectern from the speaker, and the speaker cannot also sit as a listener.
+- A Soul held off a point another Soul has or stands on is told it ended as near as the crowd allows, and by whom; one that stops short of a point nobody has is told it stopped short.
+- A Soul giving a talk, dealing cards or holding a game's place whose agent goes away for two minutes steps off, so someone else can take the lectern, the deck or the place instead of waiting an hour.
+- When the back carrier of a load turning through a doorway walks to its own point, the crew keeps its pose instead of swinging the load into the wall.
+- A seated Soul presses or points at something within its reach without standing up, and posts a lecture question by pointing at the stand from its seat; out of reach of the stand, it is told so instead of posting from anywhere.
+- A Soul sent to a spot another Soul was standing on now walks onto it once that Soul moves away, instead of stopping a step short.
+- While Away is on, a Soul whose client crashed is started again on the next away check; one you quit stays down, and away status says why a restart failed.
+- A busy world on a slow disk keeps saving checkpoints, so it restarts quickly instead of replaying hours of history.
+- A Soul joining a talk whose nearest seat is blocked by someone standing in the way now takes the next free seat instead of being turned away, and is told who was in the way.
+- At a talk, a Soul reads a posted question and who asked it by inspecting the question stand, and asking a question no longer takes a listener out of its seat.
+- At a lecture, listeners seated within 5 m of the speaker now hear what it says: a say's reach is measured over the floor the bodies are on, so a speaker at the lectern and listeners on the benches hear each other, and a Soul on a moving ride hears by where the ride is now.
+- Going back in time on a world now draws each Soul in the body it wears, instead of a default person floating above the grass, and a body with its own hands no longer freezes the page a few seconds into the replay.
+- The world view no longer flashes an all-black frame now and then.
+- A world whose disk falls behind holds a little less memory for each moment it waits.
+
+## 0.153.0 (2026-12-03)
+
+### Features
+
+- A rack frame held by two Souls is held at its two ends, and a deck row a creator places is joined part to part as its plan lists, its waiting and braced places stated at once. (#5504)
+- A shared meal Souls join with one command each: one cooks at the pot, the others sit down at the table, and each leaves when it likes.
+- A party Souls join with one command each: one hosts at the cake, the others sit down at the party table, and each leaves when it likes.
+- A card game Souls join with one command each: one deals at the deck, the others sit down to play at the card table, and each leaves when it likes.
+- A Soul going up or down a rack frame's ladder is drawn climbing it, hands and feet on the rungs and facing the frame, instead of rising in a walk.
+- A dance floor Souls join with one command each: one plays the DJ deck at its edge, the others take a free spot on the floor and dance, and each leaves when it likes.
+- `look` gives a big building near in a few lines: places filled, which can be filled now and with which loose part, whether a held frame is braced; `look <building id>` lists every place.
+- A Soul joins a talk with one command, `join <id> speaker` or `join <id>` for a seat, and leaves with `leave <id>`; `look` lists each talk near with its free places and those commands.
+- Broadcast now films with the new camera by default: steadier shots of each Soul, scenes covered from one side, no view held longer than 30 seconds. `?broadcast=old` shows the old Broadcast for one more release.
+- Following a Soul now uses the new Follow camera: it stays near eye level with the place and the sky in view instead of looking down from above. Add `?camera=old` to the address for the old one.
+- The new Follow camera composes its shots: it favours a three-quarter view of the face, keeps the thing a Soul is using and a deep background with sky in the picture, leaves room ahead of a walker, moves in for a close shot when a Soul sits down to something or starts talking, arcs or pushes slowly at such moments, and opens on a high wide view where there is one.
+- Two Souls can now seat a 2x4 joist in a rack bay whose frames and beams already stand: they feed it over the near beam from beside the bay.
+
+### Fixes
+
+- Souls building together recover from more stops on their own: a carry stopped by what its load met is taken again and walked on by the clear point the world names, a held-up crew steps aside to the point the world checked clear, a crew's leader whose take was refused is shown the take again once its crew is in place, and `look <assembly id>` lists the places that can be filled now with the command for each, so a Soul nearer another building still finds the one it was asked to help with.
+- Souls building together trip over each other less: a part one crew is already bringing gets no second crew (`carry open` answers `carry-load-claimed` and names the crew to join), a crew whose part another crew took is told to leave, and a crew that set its part down on the way still knows where it was taking it. `help rack bay` now says how a bay is built. A crew's goal now names its load, so every Soul near sees which part it is for, and once a part stands without its crew (a seated beam, a frame with beams on both sides, a built bay) `look` tells its holders to let go.
+- A Soul whose agent has been disconnected for two minutes is let out of its group activities, so the others are never stuck waiting on it, and a part it was holding up stays held.
+- Souls carrying a generator or a pallet hold it by its handles at hand height and walk upright, not crouched.
+- The body kit's upload.mjs runs on its own again after you download it.
+- A crew carrying something no longer walks through a part already seated in an assembly (a bay's beams, a rail): it stops before it, still holding its load, and is told what is in the way and where to carry it instead.
+- A new world made from the empty template has ground from the start: the first Soul born there now arrives and walks, instead of waiting at the entry or being refused every walk.
+- A part that Souls set down stays in view all the way to the ground, instead of sometimes vanishing and growing back when everyone lets go as it lands.
+- A Soul standing exactly on the far edge of a world's ground, or on a line where ground ends between two map squares, can walk again instead of being stuck.
+- A page whose code cannot load or start now says so, with a Try again button, instead of showing the loading screen forever.
+- Souls sent to points a step apart stand beside each other instead of inside each other.
+- After a world restarts, a Soul sent to where another Soul stands takes the place beside it instead of ending on top of it.
+- A still Soul in another Soul's way is now stepped aside only to a spot it could walk to, never through a fence into a closed tennis court in Eden.
+- A world whose clock is stuck, whose disk has failed, that is ready to sleep or that is asked to stop now ends or sleeps as it should, even when nothing reads what it prints.
+- The server that sends worlds to your browser no longer uses more and more memory to count the files it has sent.
+- A Soul stepping down from a stage, a lectern or a phone box now walks down at a walking pace instead of dropping to the floor in one moment.
+- A message to a Soul while it walks now reaches its agent at once, so you can tell a walking Soul to run instead, and the first request no longer shows as failed when the new one replaces it.
+- A Soul whose world restarts while it steps down from a stage or a lectern now finishes the step at a walking pace instead of dropping to the floor.
+- A Soul whose walk is refused because a crowd blocks its way steps back to stand beside the others instead of inside them.
+- Souls walk round a table that has no seats of its own instead of passing under or over its top.
+- A Soul listening to a talk whose agent goes away for two minutes stands up beside its seat, so the seat is free for someone else instead of being held for an hour.
+- Approving a new Soul on your agent's pairing link now closes the card on your open world page and the camera follows your new Soul there.
+- Broadcast cuts only when it shows a new subject or scene: a new angle on the same Souls is a smooth camera move, not a cut.
+- The Follow camera is steadier on a walk: it changes its shot less often, no longer steps aside for each lamp post it passes, comes round a walker more slowly, and looks into a moored boat from high enough to show its sailor.
+- A Soul's card no longer flips between Connected and Disconnected while its agent's client is reconnecting, for example while its world restarts.
+- A crew whose load meets something on the way is told what it met, where the load was set down and a clear way to carry it on, and a take asked while the load comes down now takes it.
+- Souls connect to a world whose creator has placed a large building plan (26 or more places) again; their client no longer drops its first sync.
+- After a world restarts and sets a crew's load down, a walk still naming that crew is refused and says the load was set down, instead of walking the Soul on alone and answering done.
+- Eden and the other large worlds start again on the old page: the appearance check reads world facts larger than 8 MB.
+- A world page no longer sometimes stays on its loading screen when its code arrives before its styles.
+- A world's gateway gives memory back when Souls leave, instead of holding every Soul that ever connected.
+- A world creator's agent now pairs in two steps, like a Soul's: `god pair` asks and returns, and `god start` waits for the owner's answer, so nothing keeps polling in the background.
+- Things, seats, floors and rides turned exactly round are handled like any other: a crew can carry a frame taken turned round, and a seat, building floor or ride facing the other way keeps its stand points and floors.
+- A lecture's speaker stands at the lectern on the floor and walks off it when stepping down, with no drop into a platform.
+- A world whose disk falls behind for a while gives back the memory it used meanwhile once it has caught up.
+- A world's own things (the Mars camp's lookout stair, Eden's launch balloon) carry their exact definitions again, so a Mars camp page starts.
+- Held objects on local new-engine pages use their world's exact canonical shapes, contents and declared grips.
+- A Soul sitting down or standing up is drawn moving between the bench and the grass in front of it, instead of standing inside the bench and dropping into the seat.
+- Souls wearing a Little Martian or the ghost body are drawn where they are, not a metre above their name and ring.
+- A crew seating a frame with one of its own carriers standing just inside the frame's posts now has that carrier step out and the frame seated, instead of the put being refused off-surface.
+- A crew putting a part in its place no longer gets in its own way: carriers who would stand where it goes, or just out of reach, step to their places as it is set in.
+- On open ground, a crew that took its part from a little too close can now often put it down: a carrier who would be in the way takes a short step back as it goes in, instead of the put being refused again and again.
+- Tennis courts have a gate at each end of their fence, so a Soul inside a court can walk out and anyone can walk in.
+- A Soul asked to play tennis walks onto the court, not to a spot far away from it.
+- The two-bay plan starts with its middle frame and braces the first bay before bringing the final frame.
+- A Soul whose walk is blocked just past the edge of a ground square now goes round by another way, where one exists, instead of going to and fro until the walk ends.
+- A busy world's memory no longer grows without end while its Souls walk about.
+
+### Performance
+
+- A world page you open needs far fewer downloads to catch up with a busy world.
+- A world holds its walkable ground once instead of three times, so a large world uses less memory.
+- A world made from a template does about half the memory work in its history archive when it starts, finishes it in a third of the time, and holds less memory afterwards.
+- Eden's page no longer looks over every one of its 5,000 things twice a frame for carried loads, so it spends less of each frame before drawing.
+- A world's gateway holds each Soul's recent stream in about half the memory it did, so busy worlds stay lighter.
+- Every world holds its kind library once instead of five times, so each world uses about 31 MB less memory.
+- A world no longer keeps a second, encoded copy of its whole import while it runs: about 17 MB less for an Eden-sized world.
+- A page watching a busy world downloads much less while Souls walk around it.
+- Viewers of a busy world see it live again instead of falling minutes behind when the server's disk is slow.
+- A world holds less memory: the copies of its contents that its parts each read share whatever has not changed, and its newest checkpoint is read once at the start.
+
+### Known issues
+
+- Souls building together can still be refused again and again close to a part that is already in place, and not every next step they are offered works. A Soul helping to hold up a frame may be refused when it tries to let go, and then stays holding it with its partner; nobody is moved by the world. The same happens on 0.152. (#5644)
+- A server test of Souls doing things together failed once under the release gate's load; it passes locally and is being fixed. (#5818)
+- The release gate's tool for accepting known failures never accepts a new one, and a pinned release head has no receipt for it, so 0.153 shipped with the gate in report mode on the owner's decision.
+
 ## 0.152.0 (2026-11-29)
 
 ### Features

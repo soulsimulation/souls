@@ -41,6 +41,14 @@ export const MIN_CUT = 6, FRESH = 10, ARRIVAL = 12, PAIR_LINGER = MIN_CUT;
 export const MIN_HOLD = 8, CONVERSATION_MIN_HOLD = 12, MAX_HOLD = 24, CONVERSATION_MAX_HOLD = 36, LANDMARK_HOLD = 14, OPENING = 7;
 /** Below this, nothing is happening: show the town. */
 export const LANDMARK_SCORE = 2.5;
+/** C21 (`cast` option): a walking Soul's turn between town views lasts at most CAST_HOLD seconds; a walker moves at
+ *  least CAST_SPEED m/s. */
+export const CAST_HOLD = 18, CAST_SPEED = .6;
+/** #5708 (`cast` option; the owner): nothing is on screen longer than 30 s without a cut: a choice still on its first
+ *  framing HOLD_LIMIT seconds after the last cut gives way to something else (the planner's own 25 s fresh angle comes
+ *  first). A ride takes at most RIDE_SHARE of any RIDE_WINDOW seconds of air time (so of any 10 minutes too), and is
+ *  started only with room for MIN_HOLD of it. */
+export const HOLD_LIMIT = 28, RIDE_SHARE = .25, RIDE_WINDOW = 60;
 const IN_WATER_Y = -.8, NEAR = 3.2, GROUP = 6, CONVERSATION_RECENT = 40, BAN_SECONDS = 40, COOLDOWN = 30;
 /** #2202: novelty decays over NOVELTY seconds; the draw is among candidates within BAND of the best priority; a place is a
  *  PLACE_CELL-metre grid cell; activity changes count as motion for MOTION_WINDOW seconds. */
@@ -179,8 +187,11 @@ type TalkScene = { id: string; rawKey: string; members: readonly string[] };
 
 export class WorldDirector {
   /** #2202: seeded once per page load; tests pass a seed. */
-  constructor(seed: number = Date.now()) { this.random = rng(seed); }
+  constructor(seed: number = Date.now(), options: { cast?: boolean } = {}) { this.random = rng(seed); this.cast = !!options.cast; }
   private random: () => number;
+  /** C21 (Broadcast on the planner, `?broadcast=new`): with nothing happening, town views and walking Souls take turns
+   *  (`cast:<id>`). Without it no line runs differently. */
+  private readonly cast: boolean;
   /** #2202: when each subject (entity), place (cell) and shot type (label) was last on screen. */
   private shown = { subject: new Map<string, number>(), place: new Map<string, number>(), type: new Map<string, number>() };
   /** #2202: one Gumbel draw per candidate key, kept until the next cut, so the choice is stable between cuts. */
@@ -214,13 +225,20 @@ export class WorldDirector {
   /** DIRECTOR2: a paired gesture lasts 2.5-5 s; when it starts inside the cut window of an unrelated cut it would be over
    *  before the camera may move. It stays a candidate for PAIR_LINGER s after it ends (the two are still face to face). */
   private pairs = new Map<string, { c: SubjectChoice; until: number }>();
-  reset() { this.shown.subject.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; }
+  /** #5708 (`cast` only): seconds a ride was on screen, by when (the last RIDE_WINDOW), and the last `choose` time. */
+  private air: { t: number; dt: number }[] = [];
+  private lastNow: number | null = null;
+  reset() { this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; }
   /** The solver could only frame this choice small or not at all: leave it alone for a while. */
   reject(key: string, now: number) {
     const until = now + BAN_SECONDS, raw = this.talkRaw.get(key) ?? (this.heldTalk?.id === key ? this.heldTalk.rawKey : undefined);
     // A downstream solver can reject the still-held choice after its partition disappeared.
     if (raw !== undefined && !this.talkRaw.has(key)) this.talkBanned.set(raw, Math.max(this.talkBanned.get(raw) ?? -Infinity, until));
     else this.banned.set(key, until); if (this.current?.key === key) { this.since = -Infinity; this.lastCut = -Infinity; } }
+
+  /** C21 fix round (`?broadcast=new` only): a cut Broadcast showed at `now` on another path (the planner's own, a
+   *  switch to a ride or back): the next change of choice keeps MIN_CUT from it too. One cut clock for every path. */
+  noteCut(now: number) { this.lastCut = Math.max(this.lastCut, now); }
 
   private normalizeTalk(all: SubjectChoice[]) {
     const circles = all.filter(c => c.key.startsWith('talk:'));
@@ -294,6 +312,7 @@ export class WorldDirector {
       if (p.until <= now || !p.c.members.every(id => ids.has(id))) this.pairs.delete(k);
       else if (!this.banned.has(k) && !all.some(c => c.key === k)) all.push(p.c);
     }
+    if (this.cast) this.share(input, all);
     for (const c of all) if (EVENT.test(c.key)) { const e = this.eventSeen.get(c.key); if (!e || now - e[1] > 5) this.eventSeen.set(c.key, [now, now]); else e[1] = now; }
     for (const [k, e] of this.eventSeen) if (now - e[1] > 5) this.eventSeen.delete(k);
     this.track(input);
@@ -307,6 +326,17 @@ export class WorldDirector {
     if (choice) this.mark(choice, input);
     this.rememberTalk();
     return choice;
+  }
+  /** #5708 (`cast` only): a ride's air time. The time since the last call counts for a ride when the choice on screen
+   *  is a rider; a ride is then dropped from `all` once it has had RIDE_SHARE of the last RIDE_WINDOW seconds, and not
+   *  started without room for MIN_HOLD more. One attraction for every ride: stricter than one per carrier. */
+  private share(input: DirectorInput, all: SubjectChoice[]) {
+    const now = input.now, cur = this.current, riding = new Set(input.bodies.filter(b => b.riding).map(b => b.id));
+    if (this.lastNow !== null && cur?.kind === 'subjects' && riding.has(cur.focus)) this.air.push({ t: now, dt: Math.min(1, Math.max(0, now - this.lastNow)) });
+    this.lastNow = now;
+    while (this.air.length && this.air[0].t <= now - RIDE_WINDOW) this.air.shift();
+    const used = this.air.reduce((a, x) => a + x.dt, 0), cap = RIDE_SHARE * RIDE_WINDOW;
+    for (let i = all.length - 1; i >= 0; i--) if (riding.has(all[i].focus) && (all[i].key === cur?.key ? used >= cap : used + MIN_HOLD > cap)) all.splice(i, 1);
   }
   /** #2202: activity changes and speed of every body, for motion energy. */
   private track(input: DirectorInput) {
@@ -380,12 +410,26 @@ export class WorldDirector {
       if (other || !happening(curNow)) { this.cooling.set(cur.key, now + COOLDOWN); if (!other && input.landmarks.length) return this.landmark(input, now, false); }
       else this.since = now - (cur.phase === 'conversing' ? CONVERSATION_MIN_HOLD : MIN_HOLD);
     }
+    if (this.cast && cur?.kind === 'subjects' && now - this.lastCut >= HOLD_LIMIT) {
+      // #5708: no cut on screen for HOLD_LIMIT seconds: another subject (none of these Souls), else a town view; with
+      // neither, it stays (the planner's fresh angles are then the only change)
+      const others = all.filter(c => !cur.members.includes(c.focus)), worthy = others.filter(c => effective(c) >= LANDMARK_SCORE);
+      const next = this.draw(worthy.length ? worthy : input.landmarks.length ? [] : others, input, effective);
+      if (next || input.landmarks.length) { this.cooling.set(cur.key, now + COOLDOWN); return next ?? this.landmark(input, now, false); }
+    }
     // #2202: the next subject is drawn by priority among those worth leaving the town for (all of them when none is), so
     // a walker never takes the place of someone busy and the landmark fallback below is exactly as before.
     const worth = all.filter(c => effective(c) >= LANDMARK_SCORE);
     const best = this.draw(worth.length ? worth : all, input, effective);
     // Opening: an establishing view of the town before the first cut, unless something big is on.
     if (input.landmarks.length && this.started !== null && now - this.started < OPENING && (!best || best.score < 9)) return this.landmark(input, now, true);
+    if (this.cast && cur?.kind === 'subjects' && cur.key.startsWith('cast:')) {
+      // C21: a walker's turn lasts while it walks, at most CAST_HOLD; something happening takes over by the usual rules
+      // (fresh after MIN_CUT, much better after 3 s, better after MIN_HOLD); then a town view
+      const better = best && effective(best) >= LANDMARK_SCORE ? effective(best) - LANDMARK_SCORE : -Infinity;
+      const taken = !!best && ((held >= MIN_CUT && this.fresh(best, now) && better > 0) || (held >= 3 && better >= 4) || (held >= MIN_HOLD && better >= 1));
+      if (!taken) { if (held < CAST_HOLD && this.walker(input, cur.focus)) return cur; return input.landmarks.length ? this.landmark(input, now, false) : best; }
+    }
     if (cur?.kind === 'subjects') {
       if (curNow && !this.isCooling(cur.key)) {
         const better = best && best.key !== cur.key ? effective(best) - effective(curNow) : -Infinity;
@@ -397,9 +441,29 @@ export class WorldDirector {
     if (cur?.kind === 'landmark' && held < LANDMARK_HOLD && !(best && effective(best) >= 6)) return cur;
     // Nothing is happening (walkers and idlers are not a show): the town tour.
     const threshold = !input.landmarks.length ? -Infinity : LANDMARK_SCORE;
-    if (!best || effective(best) < threshold) return this.landmark(input, now, false);
+    if (!best || effective(best) < threshold) {
+      // C21: after a town view has had its time, the walker least recently shown (never shown first) takes a turn
+      if (this.cast && cur?.kind === 'landmark' && held >= LANDMARK_HOLD) { const turn = this.castTurn(input); if (turn) return turn; }
+      return this.landmark(input, now, false);
+    }
     this.landmarkRun = 0;
     return best.key === cur?.key ? this.keep(best) : best;
+  }
+  /** C21: whether a body is walking: labelled so, moving at CAST_SPEED or more, out of the water. */
+  private walker(input: DirectorInput, id: string): boolean {
+    const b = input.bodies.find(x => x.id === id), m = this.motion.get(id);
+    return !!b && !!m && activityScore(b.activity).label === 'walking' && m.speed >= CAST_SPEED && b.p[1] >= IN_WATER_Y;
+  }
+  /** C21: the walker least recently shown; ties (those never shown) are broken by the seeded draw. */
+  private castTurn(input: DirectorInput): SubjectChoice | null {
+    let best: { id: string; at: number; g: number } | null = null;
+    for (const b of input.bodies) {
+      if (!this.walker(input, b.id)) continue;
+      const at = this.shown.subject.get(b.id) ?? -Infinity, g = this.random();
+      if (!best || at < best.at || (at === best.at && g > best.g)) best = { id: b.id, at, g };
+    }
+    if (!best) return null;
+    return { kind: 'subjects', key: 'cast:' + best.id, label: 'walking', score: activityScore('walk').score, focus: best.id, members: [best.id], phase: 'walking', twoShot: false };
   }
   private keep(c: SubjectChoice) { const cur = this.current as SubjectChoice; return { ...c, focus: c.twoShot && cur.focus && c.members.includes(cur.focus) ? cur.focus : c.focus }; }
   private landmark(input: DirectorInput, now: number, opening: boolean): DirectorChoice | null {

@@ -18,6 +18,10 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   auditor's fault lines (`worldd: audit: Fault { … }`) are printed on their own thread, so a slow journal never holds
   the clock on them; lines its queue has no room for are dropped and said (`worldd: audit: N fault lines dropped`),
   and `health.json`'s `audit` counts passes, slices cut at 2 ms, and lines queued, printed and dropped.
+- **A sunk body** (#5916). After each tick the world checks that no body on the open ground stands below what it
+  stands on (the terrain, or the top of ground cover or of a low box): one more than 10 mm below is named once in
+  the journal (`worldd: walk.body-sunk: <body> at (x, y, z) µm, <n> µm below what it stands on`) and counted in
+  `health.json`'s `sunk` (`now`, `total`). Nothing moves it: it is an engine fault to report with the world's facts.
 - **A slow edit** (#5216). A creator's edit is checked off the clock on one thread: its check, its plan with the
   build safety rule, and the walkers' maps. `health.json`'s `edit_check` has the last edit's time by stage
   (`last_us`: `basis`, `check`, `town`, `plan`, `places`, `maps`), the longest check, and the ground it was prepared
@@ -27,6 +31,8 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   shares a step with another's floor). The thread takes at most 8 edits at once (`waiting` of `most`); one sent
   past that is refused `edit.checker-busy` at once and sent again by its sender (`refused_busy`). Nothing to do for
   one slow edit; a `whole.count` that keeps growing names the kind of edit to make cheaper.
+- **Was it planned?** [alerts.md](alerts.md#unplanned-restarts) says which restarts count as unplanned, what message
+  each sends, and the read-only command that counts them since a release, with the reasons (#5640).
 - **Exit 87, `disk-failed`.** The world's log or text store failed to write (`worldd: disk-failed: <reason>` in the
   journal), so it stopped rather than run on without a record of what happened. It restarts from its log, as after
   any exit. If it keeps coming back, check the disk (free space, read-only mount, errors) and the text store's
@@ -90,7 +96,12 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   which the newest world time the pointer names fell (about 0.4 to 1.1 s for a world that keeps up: a part is half a
   second, written 0.1 s after its end; a world clock stepped ahead of the machine's, `clock` in `health.json`, adds
   its step). `"stream_io":{"parts":…,"part_syncs":…,"part_waits":…,"syncs":…,"waits":…,
-  "bytes":…}` counts what the stream's thread wrote and synced since the start: one wait a part, at most eight files
+  "bytes":…}` counts what the stream wrote and synced since the start (from December 2026 on the part writer's
+  thread, `stream-files`, beside the stream's: it writes, syncs and names each part's files, the pointer, a new
+  generation's baseline and seed, in the order the stream's thread cut them, while that thread cuts the next part;
+  `"stream_files":{"queued":<steps>,"queued_bytes":<bytes>,"done":<steps>,"busy_ms":<ms>}` is what waits for it, at
+  most 64 steps, and the wall time it has spent; old generations' folders are removed on the `stream-cleanup` thread;
+  what the compactor may drop and what the pointer names are only what that thread has named): one wait a part, at most eight files
   synced (a part that starts a new generation, one in 240, writes its pointer after the generation's baseline,
   a few more; a part whose words had a removal applied while it was cut writes them, then the pointer, on their own:
   three). A part whose write is refused stops the stream (`stream-write`, `"state":"stopped"`); a restart recovers it

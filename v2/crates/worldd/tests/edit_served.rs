@@ -44,6 +44,9 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use worldd::answers;
 
+mod world_child;
+use world_child::SpawnWorld;
+
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const BUILD: [u8; 4] = [0x12, 0x20, 0xab, 0xcd];
@@ -240,7 +243,7 @@ fn serve_env(w: &Seeded, socket: &Path, bucket: Option<&Path>, envs: &[(&str, &s
         .env_remove("SOULS_BACKUP_KEY_FILE")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
+        .spawn_world()
         .expect("worldd serve starts");
     let (tx, lines) = channel();
     let out = child.stdout.take().expect("stdout");
@@ -2390,8 +2393,14 @@ mod put_holders;
 mod carry_blocked;
 #[path = "edit_served/carry_round.rs"]
 mod carry_round;
+#[path = "edit_served/edge_walk.rs"]
+mod edge_walk;
 #[path = "edit_served/put_off_surface.rs"]
 mod put_off_surface;
+#[path = "edit_served/restart_overlap.rs"]
+mod restart_overlap;
+#[path = "edit_served/step_out.rs"]
+mod step_out;
 #[path = "edit_served/two_bays.rs"]
 mod two_bays;
 
@@ -5918,6 +5927,18 @@ fn stand_crew_by(
     entries: &dyn Fn(&Path),
     build: &mut BuildYard<'_>,
 ) -> StandCrew {
+    stand_crew_env(tag, souls, bay_at, entries, build, &[])
+}
+
+/// [`stand_crew_by`], the served world given `envs` (a test world's shortened clocks).
+fn stand_crew_env(
+    tag: &str,
+    souls: u64,
+    bay_at: Option<(i64, i64)>,
+    entries: &dyn Fn(&Path),
+    build: &mut BuildYard<'_>,
+    envs: &[(&str, &str)],
+) -> StandCrew {
     let d = scratch(tag);
     let (facts, slots) = yard_world(&d);
     entries(&d.join("entries"));
@@ -5925,7 +5946,7 @@ fn stand_crew_by(
     let (creator_id, creator_actor) = creator(0xa8);
     static_creator(&w, creator_id);
     let socket = d.join("s");
-    let s = serve_with(&w, &socket, None);
+    let s = serve_env(&w, &socket, None, envs);
     s.line("listening ", 120);
     let (_, rules) = served_copy(&w);
     let mut world = connect_socket(&socket);
@@ -6516,6 +6537,33 @@ fn a_frame_is_raised_into_its_bays_upright_slot_and_held_from_outside_the_bay() 
     // The holders walk round beside its ends: each 0.35 m beyond its end, in its plane.
     at_stances(&w, crew, frame, "upright_a's holders");
     hands_on_the_end_held_from(&w, crew, frame);
+    // #5803: seating is checked off the clock while bystanders keep publishing Motion. Its checked effects
+    // must enter the canonical journal at commit time, without rewriting the historical Motion samples.
+    let parts = logged(&w);
+    let effects: Vec<_> = parts.iter().flat_map(|p| &p.effects).collect();
+    let history: Vec<_> = effects
+        .iter()
+        .map(|e| (e.envelope.sequence, e.envelope.at))
+        .collect();
+    assert!(
+        history.windows(2).all(|p| p[0].0 < p[1].0),
+        "canonical sequence order: {history:?}"
+    );
+    let earlier_samples = effects
+        .iter()
+        .filter_map(|e| match &e.body {
+            Body::Changes(cs) => Some((e, cs)),
+            _ => None,
+        })
+        .flat_map(|(e, cs)| cs.iter().map(move |c| (e, c)))
+        .filter(|(e, c)| matches!(&c.change, Change::Motion(h) if h.at < e.envelope.at))
+        .count();
+    assert!(earlier_samples > 0, "historical Motion sample times remain");
+    let reversal = history.windows(2).find(|p| p[0].1 > p[1].1);
+    assert!(
+        reversal.is_none(),
+        "delayed seating must not reverse canonical effect time: {reversal:?}"
+    );
 }
 
 /// FOR-FABLE 15 (#5067, `edit.body-stale`): a raise into a slot is never turned back by another body's change. Crew A
@@ -7677,7 +7725,7 @@ fn a_crew_puts_a_frame_back_into_a_live_placed_stand() {
 /// - Every part ends where it started, under the same id, and every node of the world as built is still there. The
 ///   checks read the world as its log replays from the start, so the history plays back.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "nightly: about 6 min, so not on pull requests; ci.yml's daily full run runs it (v2/tools/ci.sh worldd-edit)"]
+#[ignore = "nightly: about 6 min, so not on pull requests; ci.yml's daily full run runs it (v2/tools/ci.sh worldd-nightly)"]
 async fn a3_four_souls_build_a_bay_and_take_it_down() {
     const H: i64 = 1_200_000;
     let d = scratch("a3bay");
@@ -9094,7 +9142,7 @@ fn bay_holds(w: &Seeded, bay: Id) -> (usize, usize) {
 ///   world as built is still there; the checks read the world as its log replays from the start. A frame carried
 ///   home past another bay goes round beyond the bays' ends (#5441).
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "nightly: 15 to 23 min, so not on pull requests; ci.yml's daily full run runs it (v2/tools/ci.sh worldd-edit)"]
+#[ignore = "nightly: 15 to 23 min, so not on pull requests; ci.yml's daily full run runs it (v2/tools/ci.sh worldd-nightly)"]
 async fn a4_two_teams_build_three_bays_and_take_them_down() {
     let d = scratch("a4bays");
     let (facts, slots) = three_bays_world(&d);

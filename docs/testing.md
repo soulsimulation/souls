@@ -188,6 +188,12 @@ runs and authors them. Rendering diagnostics for camera follow and temporal stab
 holds the camera still and fails on any region that flips between frames (#1265).
 The engine's own browser tests are in `mars/viewer/e2e/`.
 
+A page that cannot start (#5604): `node apps/web/test/boot-failure.browser.mjs [--dist apps/web/dist] [--shots]` serves
+a built app on 127.0.0.1 with forced faults (the entry missing at the host or the app CDN, the entry throwing, a needed
+chunk missing; a world page and the homepage; desktop and the two-phase phone load) and checks that `index.html`'s boot
+watch shows its message with a working Try again, and that a slow load, a CDN-to-host fallback, or another module
+script failing still opens with no message. The CI `smoke` job runs it after the local smoke.
+
 ### Browser channel
 
 Scripts launch Playwright's own Chromium with `channel: 'chromium'` (the full build in new headless mode), never the
@@ -277,7 +283,10 @@ and every package's tests but sim's and worldd's; `v2-sim` and `v2-worldd` run t
 worldd's `tests/edit_served.rs`, which runs on its own as `v2-worldd-edit` (about 23 minutes on 29 Nov: in one job
 worldd's tests came within minutes of the 45-minute limit). A test over about 5 minutes is
 `#[ignore = "nightly: …"]` and runs only in the daily full run and a manual full run (`v2/tools/ci.sh` `full`, by name,
-on `v2-worldd-edit`): since 29 Nov a3 and a4, the bay builds, about 6 and 15 to 23 minutes; `v2-wasm` the WASM build against the native answers; `v2-client` the client and page tests against the built binaries, among them
+on a seventh leg of its own, `v2-worldd-nightly`, which only those runs have): a3 and a4, the bay builds, about 6 and 15
+to 23 minutes, and the real-grips step-out, about 15 (on 2 Dec, after edit_served's 23 minutes in one job, they ran
+into its 45-minute limit). On those runs only, `v2-worldd` also runs `tests/slot_exits.rs`'s served tests, `#[ignore]`
+for their own world each, one at a time (about 14 minutes; #5695); `v2-wasm` the WASM build against the native answers; `v2-client` the client and page tests against the built binaries, among them
 the served-world gate (`v2/client/served/e2e/world.test.mjs`): a served Eden slice, two paired Souls acting through
 the thin command, the page's worker on the public stream and the client's copy, across a restart. Its assertions that
 wait on an open fix run under a named `PENDING #<issue>` marker: printed while they fail, and failing the run once
@@ -438,6 +447,42 @@ gh run download <run-id> -D .local/check-0132-<run-id>   # report.json, table.md
 ```
 
 The table is also in the run's summary.
+
+## Away on each OS's own scheduler (#5891)
+
+`away-native.yml` runs `v2/tools/away-native/native.mjs` on hosted Linux, Windows and macOS runners: `away on` installs
+the real job (systemd user timer, Task Scheduler task, launchd agent), an owner message is served by a turn the job
+starts, an idle stretch (60 minutes for the proof) starts no turn while the job keeps firing, and `away off` removes the
+job and nothing fires after. The Soul's daemon is a stand-in on the Soul's socket and the harness calls no model. The
+tool refuses to run outside CI, because it installs a real OS job. Restart and logout survival on macOS needs a real Mac.
+
+```sh
+gh workflow run away-native.yml --ref main -f idle_minutes=60
+```
+
+## Away at scale (#5888)
+
+`node v2/tools/bench/away-scale/away-scale.mjs` measures Away with many Souls in one home: one daemon per Soul, at 5, 20
+and 50 Souls, under even (`uniform`) and uneven (`event`) owner load from `tools/bench/capacity/profiles/`. Each arm has
+its own fake-mind world (`worldd gateway-link`, `gatewayd --mailbox`, `directoryd`) and home. Away is switched on
+through the client, with no OS job. The dispatcher runs once a tick, in its own process, as the job's launcher would.
+The harness is a stub that reads each claimed Soul's brief, confirms and acks its wakes, and exits.
+
+The table puts each arm's numbers beside the bench's `EXPECTED`:
+
+- each daemon's memory and CPU, and the world's three programs' memory. RSS counts node's own file-backed pages, which
+  every daemon shares, once per process, so a sum of RSS overstates what the daemons hold. On Linux the table also
+  gives each daemon's proportional share (PSS) and private anonymous memory, and report.json a bare `node` beside them;
+- the dispatcher's start to the harness's spawn, and its own peak memory;
+- each owner message's send to the turn that served it;
+- the prompt's and the briefs' bytes.
+
+`--plan` prints the arms and their schedules without starting anything. On a timed runner:
+
+```sh
+gh workflow run timed-run.yml --ref main -f command=away-scale -f ref=main -f repeats=2 -f args='--souls 5,20,50 --shapes uniform,event'
+gh run download <run-id> -D .local/away-scale-<run-id>   # report.json, table.md, bench.log
+```
 
 ## Engine builds on your machine
 

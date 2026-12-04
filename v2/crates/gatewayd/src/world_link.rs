@@ -333,6 +333,7 @@ struct Asked {
     charge: usize,
     due: u64,
     waiting: Option<Vec<u8>>,
+    passive: Option<tokio::sync::oneshot::Sender<Vec<u8>>>,
 }
 
 /// What an answer from the world is to the gateway.
@@ -572,13 +573,41 @@ impl Link {
     /// Hands a sync request to the world: `ask` is the client's request, with its number `n` taken out, from the
     /// socket signed in as `session`, which alone is given its answer. It is charged against its agent's
     /// [`SYNCS_MOST`] until answered, and refused ([`Sent::Full`]) when that would go over.
-    pub fn ask(&self, key: Vec<u8>, session: u64, n: Value, mut ask: BTreeMap<u64, Value>) -> Sent {
+    pub fn ask(&self, key: Vec<u8>, session: u64, n: Value, ask: BTreeMap<u64, Value>) -> Sent {
+        self.ask_inner(key, session, n, ask, None)
+    }
+
+    /// Inbox metadata reads share sync bounds but never wake the world or attach an agent.
+    pub(crate) async fn passive(
+        &self,
+        grant: crate::token::Grant,
+        ask: BTreeMap<u64, Value>,
+    ) -> Option<Vec<u8>> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if self.ask_inner(grant.key(), 0, Value::Uint(0), ask, Some(tx)) != Sent::Sent {
+            return None;
+        }
+        tokio::time::timeout(Duration::from_secs(3), rx)
+            .await
+            .ok()?
+            .ok()
+    }
+
+    fn ask_inner(
+        &self,
+        key: Vec<u8>,
+        session: u64,
+        n: Value,
+        mut ask: BTreeMap<u64, Value>,
+        passive: Option<tokio::sync::oneshot::Sender<Vec<u8>>>,
+    ) -> Sent {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let Some(out) = s.out.clone() else {
-            // Only an agent (a grant on a socket) asks here: a Soul's client syncs before it sends any intent, so a
-            // sleeping world that waited for an intent would never be woken by one. Asked awake once, as an intent
-            // asks; the request is still answered `world.restarting` and the client asks again.
-            if let Some(wake) = s.wake.clone()
+            // An active client syncs before its first intent, so it must be able to wake a sleeping world.
+            // Passive inbox metadata reads are different: they never wake it. Active requests still receive
+            // `world.restarting` and ask again once the world is up.
+            if passive.is_none()
+                && let Some(wake) = s.wake.clone()
                 && !std::mem::replace(&mut s.asked, true)
             {
                 wake();
@@ -623,6 +652,7 @@ impl Link {
                 charge,
                 due,
                 waiting,
+                passive,
             },
         );
         Sent::Sent
@@ -693,6 +723,14 @@ impl Link {
             .filter_map(|(_, ours)| s.sync_drop(ours))
             .map(|a| (a.key, a.session, a.n))
             .collect()
+    }
+
+    /// Whether an intent of the actor `key`'s is kept here, unanswered: its answer may still come.
+    pub fn holds(&self, key: &[u8]) -> bool {
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let from = (key.to_vec(), 0);
+        let to = (key.to_vec(), u64::MAX);
+        s.index.range(from..=to).next().is_some()
     }
 
     /// Intents sent and not yet answered.
@@ -796,8 +834,16 @@ impl Link {
         };
         Some(kept.and_then(
             |Asked {
-                 key, session, n, ..
+                 key,
+                 session,
+                 n,
+                 passive,
+                 ..
              }| {
+                if let Some(reply) = passive {
+                    let _ = reply.send(frame.to_vec());
+                    return None;
+                }
                 m.insert(wire::ASK, n);
                 m.remove(&wire::ACTOR);
                 Some((key, session, encode(&Value::Map(m)).ok()?))

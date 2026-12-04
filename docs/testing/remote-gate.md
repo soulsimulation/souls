@@ -7,6 +7,8 @@ Modal client and read-only GitHub API calls. The gate
 never merges, pushes or deploys. A release attaches its receipt; see [release](../release.md).
 
 Requirements: `pip install modal && modal token new`, and a committed checkout (only committed files are shipped).
+`remote-suite.sh` builds the image with Modal's image builder 2025.06 unless `MODAL_IMAGE_BUILDER_VERSION` is set;
+current Modal clients refuse the older 2023.12 builder.
 
 ## The contract
 
@@ -121,7 +123,12 @@ it builds on. It shares release.yml's `release` concurrency group (one gate at a
 both workflows reach `modal_gates_per_day` (PROOF-POLICY.yml), keeps the baseline cache across runs with
 `actions/cache` keyed by baseline commit and Node version, and uploads `gate.log`, `receipt.json` and the last 200
 lines of each Modal driver's log (`gate-driver.tail.txt`, also printed in the job log, Modal URLs removed) as the
-`gate-<sha>` artifact. Before a real run it fetches the two pinned campus inputs (`campus-assets.json`) from the public
+`gate-<sha>` artifact. The cache is saved whatever the job's result, passed, blocked, failed or cancelled, whenever
+the gate stored something new in it (the receipt's `cache.stored`): a fresh baseline that validated is stored even
+when the candidate is blocked. If the job ends before the gate writes its receipt (cancelled, or the time limit), a
+baseline side that finished is validated and stored with `release-gate.sh cache-add` first (#5817). A blocked gate also
+writes `new-failures.txt` beside the receipt: each new failing test's TAP block from the candidate's step log (for a
+V6 scenario, the log lines around its name), Modal URLs removed; it is in the artifact and decides nothing. Before a real run it fetches the two pinned campus inputs (`campus-assets.json`) from the public
 asset CDN, checks bytes and sha256 and sets `CAMPUS_ASSETS_SRC`; without them `remote-suite.sh` exits 2 before
 contacting Modal (#1303). It ships nothing; the ship step is tracked by #519.
 

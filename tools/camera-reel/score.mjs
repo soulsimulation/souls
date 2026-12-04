@@ -64,6 +64,26 @@ export function parseLog(log) {
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const len = (a) => Math.hypot(a[0], a[1], a[2]);
 const centre = (s) => [s.px, s.py + 1.0, s.pz];
+/** Shot names that are a close shot taken on purpose: Follow's, and a room's close and near views. */
+const CLOSE_SHOTS = new Set(['close', 'room-close', 'room-near']);
+/** Whether another logged body stands in the line from the eye to the subject's head (1.55 m) or torso (1.0 m):
+ *  within 0.22 m of the line, between 0.1 and 1.7 m over its own feet, and nearer the eye than the subject. */
+function coveredBySoul(d) {
+  if (!d.s) return false;
+  const E = d.f.E, s = d.s;
+  for (const [, o] of d.f.subs) {
+    if (o === s || Math.hypot(o.px - s.px, o.pz - s.pz) < 0.3) continue;
+    for (const h of [1.55, 1.0]) {
+      const tx = s.px - E[0], ty = s.py + h - E[1], tz = s.pz - E[2], flat = tx * tx + tz * tz;
+      if (flat < 1e-6) continue;
+      const u = ((o.px - E[0]) * tx + (o.pz - E[2]) * tz) / flat;
+      if (u <= 0.02 || u >= 0.98) continue;
+      const y = E[1] + ty * u - o.py;
+      if (y >= 0.1 && y <= 1.7 && Math.hypot(E[0] + tx * u - o.px, E[2] + tz * u - o.pz) < 0.22) return true;
+    }
+  }
+  return false;
+}
 const wrap = (d) => ((d + 540) % 360) - 180;
 
 function headIn(s, f) {
@@ -286,13 +306,20 @@ export function scoreLog(log, scene = null, window = null) {
     const down = group ? d.group.down : d.down;
     if (!high) { if (d.riding ? down < -30 || down > 45 : down < -10 || down > 25) return false; }
     const size = group ? d.group.size : d.size, [lo, hi] = d.riding ? [0.02, 0.6] : group ? [0.08, 0.8] : landscape(d) ? [0.12, 0.8] : [0.08, 0.6];
-    if (size < lo * half || size > hi) return false;
+    // a close shot taken on purpose (C17) has no upper bound on size: head and shoulders is what it is for
+    if (size < lo * half || (size > hi && !(allowClose && CLOSE_SHOTS.has(d.f.shotName)))) return false;
     if (!d.riding && behindSince.has(d) && d.t - behindSince.get(d) > 6000) return false;
     return true;
   };
   behindRuns(false);
+  let allowClose = false; const strict = V.filter((d) => good(d, false)).length; allowClose = true;
   const goodS = V.filter((d) => good(d, false));
-  out.measures['good-angle'] = share(goodS.length, V.length);
+  out.measures['good-angle'] = { ...share(goodS.length, V.length), withoutCloseAllowance: V.length ? strict / V.length : NaN };
+  // hidden by another Soul (C17): the log's hidden test casts against the world only, so a body standing in the
+  // line from the eye to the followed head or torso is counted here, from the positions the log holds
+  const crowd = V.filter((d) => coveredBySoul(d));
+  out.measures['hidden-by-soul'] = share(crowd.length, V.length);
+  out.ranges['hidden-by-soul'] = ranges(V, (d) => coveredBySoul(d));
   out.ranges['good-angle'] = ranges(V, (d) => !good(d, false));
   if (groupIds) { behindRuns(true); const g = V.filter((d) => d.group); out.measures['good-angle-group'] = share(g.filter((d) => good(d, true)).length, g.length); }
 
@@ -387,7 +414,8 @@ const SHOWN = [
   ['zigzags', 'Zigzags', (m) => `${m.value} (${num(m.perMinute)}/min)`, (m) => m.perMinute],
   ['head-outside', 'Head outside the frame', (m) => pct(m.value), (m) => m.value],
   ['head-outside-any', 'Head outside, any member', (m) => pct(m.value), (m) => m.value],
-  ['good-angle', 'Good-angle time', (m) => pct(m.value), (m) => 1 - m.value],
+  ['good-angle', 'Good-angle time', (m) => pct(m.value) + (Number.isFinite(m.withoutCloseAllowance) && Math.abs(m.withoutCloseAllowance - m.value) > 5e-4 ? ` (${pct(m.withoutCloseAllowance)} without the close-shot allowance)` : ''), (m) => 1 - m.value],
+  ['hidden-by-soul', 'Another Soul in the line', (m) => pct(m.value), (m) => m.value],
   ['good-angle-group', 'Good-angle time, group', (m) => pct(m.value), (m) => 1 - m.value],
   ['sky', 'Horizon or sky, outdoors', (m) => pct(m.value), (m) => 1 - m.value],
   ['cuts', 'Cuts', (m) => `${m.value} (${num(m.perMinute)}/min, gap ${num(m.shortestGap)} s, ${m.underLimit} under ${m.limit} s, ${m.jumpCuts} jump)`, (m) => m.underLimit + m.jumpCuts + m.perMinute / 10],
@@ -405,10 +433,11 @@ const span = (r) => (r.end - r.start < 0.05 ? `${r.start.toFixed(1)}s` : `${r.st
 function totals(cards) {
   const t = {}, sum = (k, f) => cards.reduce((a, c) => a + (c.measures[k] ? f(c.measures[k], c) : 0), 0);
   const minutes = cards.reduce((a, c) => a + c.seconds / 60, 0) || 1e-6;
-  for (const k of ['overhead', 'overhead-group', 'head-outside', 'head-outside-any', 'good-angle', 'good-angle-group', 'sky']) {
+  for (const k of ['overhead', 'overhead-group', 'head-outside', 'head-outside-any', 'good-angle', 'good-angle-group', 'sky', 'hidden-by-soul']) {
     const den = sum(k, (m) => m.den ?? 0); if (cards.some((c) => c.measures[k])) t[k] = { value: den ? sum(k, (m) => m.num ?? 0) / den : NaN };
     if (t[k] && k.startsWith('overhead')) t[k].over35 = den ? sum(k, (m) => (m.over35 * m.den) || 0) / den : NaN;
   }
+  if (t['good-angle']) { const den = sum('good-angle', (m) => m.den ?? 0); t['good-angle'].withoutCloseAllowance = den ? sum('good-angle', (m) => (m.withoutCloseAllowance * m.den) || 0) / den : NaN; }
   if (t.overhead) { const v = cards.reduce((a, c) => a + c.valid, 0); t.overhead.high = v ? sum('overhead', (m, c) => (Number.isFinite(m.high) ? m.high * c.valid : 0)) / v : NaN; }
   for (const k of ['forced-climbs', 'zigzags']) t[k] = { value: sum(k, (m) => m.value), perMinute: sum(k, (m) => m.value) / minutes };
   const cutN = sum('cuts', (m) => m.value), gaps = cards.map((c) => c.measures.cuts.shortestGap).filter(Number.isFinite);

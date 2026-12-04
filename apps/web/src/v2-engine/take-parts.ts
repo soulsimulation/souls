@@ -69,7 +69,7 @@ export function sampleAt(s: readonly Sample[], at: number): Sample | null {
 }
 
 export class CarriedParts {
-  readonly recorded=new RecordedCarry(k=>this.isLoadKind(k));
+  readonly recorded=new RecordedCarry(k=>this.isLoadKind(k),isBody);
   isLoadKind(kind:string){const at=kind.indexOf('@');return this.partKinds.has(at<0?kind:kind.slice(0,at));}
   /** A part kind's height (its entry's `geometry.bounds_mm` y), µm; null when its entry does not say. */
   heightUm(kind:string):number|null{const e=this.partKinds.get(plain(kind)),b=e&&(read(e)?.geometry as {bounds_mm?:unknown}|undefined)?.bounds_mm;return Array.isArray(b)&&typeof b[1]==='number'&&b[1]>0?b[1]*1000:null;}
@@ -84,8 +84,9 @@ export class CarriedParts {
   private readonly holders = new Map<string, Uint8Array>();
   /** W4: each holder kind's slot points (`slotPoints`), by plain name. */
   private readonly points = new Map<string, number[][]>();
-  /** K5: a load's record before it was lifted or set down, drawn until the time drawn reaches the end of that part. */
-  private readonly prior = new Map<string, { until: number; record: PartNode }>();
+  /** K5: a load's record before it was lifted or set down, drawn until the time drawn reaches the end of that part.
+   *  `inBody` (#5584): it was in a body, directly or in something the body holds. */
+  private readonly prior = new Map<string, { until: number; record: PartNode; inBody: boolean }>();
   private readonly kinds: { apply(nodes: PartNode[], removed: string[]): void };
   private readonly entries: ReadonlyMap<string, Uint8Array>;
   /** Content kinds' whole entries (their own shapes), by plain name, once the page has them (`addLooks`). */
@@ -119,6 +120,9 @@ export class CarriedParts {
     }
     const nodes = m.t === 'part' && 'p' in m ? m.p.nodes : m.t === 'snapshot' && 's' in m ? m.s.nodes : [];
     const removed = m.t === 'part' && 'p' in m ? m.p.removed : m.t === 'snapshot' && 's' in m ? m.s.removed : [];
+    // #5584: what leaves a body in this message, by the frames as they were before it (the body may go with it)
+    const fromBody = new Set<string>();
+    for (const n of nodes) { const old = this.nodes.get(n.id); if (old && old.parent !== n.parent && this.inBody(old)) fromBody.add(n.id); }
     for (const id of removed) { this.nodes.delete(id); this.unheld.delete(id); this.prior.delete(id); }
     const before = new Map<string, PartNode>();
     for (const n of nodes) {
@@ -146,7 +150,7 @@ export class CarriedParts {
     for (const n of m.p.nodes) {
       const was = before.get(n.id);
       if (!was || was.parent === n.parent) continue;
-      if ((was.parent && this.recorded.hasSamples(was.parent)) || (n.parent && this.recorded.hasSamples(n.parent))) this.prior.set(n.id, { until: (raw.t==='part'?raw.p.carryChanges?.find(c=>c.node===n.id&&c.pose)?.at:undefined)??to, record: this.prior.get(n.id)?.record ?? was });
+      if ((was.parent && this.recorded.hasSamples(was.parent)) || (n.parent && this.recorded.hasSamples(n.parent))) this.prior.set(n.id, { until: (raw.t==='part'?raw.p.carryChanges?.find(c=>c.node===n.id&&c.pose)?.at:undefined)??to, record: this.prior.get(n.id)?.record ?? was, inBody: this.prior.get(n.id)?.inBody ?? fromBody.has(n.id) });
     }
   }
 
@@ -169,6 +173,24 @@ export class CarriedParts {
     return w;
   }
 
+  /** Whether a frame this is in, at any depth, is a body. */
+  private inBody(n: PartNode): boolean {
+    let up = n.parent === null ? undefined : this.nodes.get(n.parent);
+    for (let depth = 0; up && depth <= 32; depth++) { if (isBody(up)) return true; up = up.parent === null ? undefined : this.nodes.get(up.parent); }
+    return false;
+  }
+
+  /** #5584: a record still drawn as it was, where it can be drawn: in its frame, or, when the stream has removed that
+   *  frame (a crew's node goes with its last member), where the recording has it in the world at `at`; without a
+   *  recorded pose, as it is now. One that was in a body stays as it was: the bodies' adapter draws what a body
+   *  holds, so it is not also drawn here, also when its body has gone. */
+  private standing({ record: n, inBody }: { record: PartNode; inBody: boolean }, at: number): PartNode {
+    if (inBody || n.parent === null || this.nodes.has(n.parent)) return n;
+    const w = this.recorded.pose(n.id, at);
+    if (!w) return this.nodes.get(n.id) ?? n;
+    return { ...n, parent: null, slot: null, pos: w.p.map((v) => Math.round(v * 1e6)) as [number, number, number], rot: w.q.map((v) => Math.round(v * Q)) as [number, number, number, number] };
+  }
+
   /** The records of the moving frames that carry something, as they stand at world time `at` (µs): each its samples'
    *  place there and its record's turn, turned as its way has turned since that record. Then the parts the layer holds
    *  no entity for, without their origin, wherever the stream has them (on a stand, in a crew's slot, in a bay's). Then
@@ -179,7 +201,7 @@ export class CarriedParts {
     // on as it is now, once (the layer's own things then rest where world-state.ts has them)
     const held = new Map<string, PartNode>();
     for (const [id, p] of this.prior) {
-      if (at < p.until) { held.set(id, p.record); continue; }
+      if (at < p.until) { held.set(id, this.standing(p, at)); continue; }
       this.prior.delete(id);
       const n = this.nodes.get(id);
       if (n && !this.unheld.has(id)) out.push(n);

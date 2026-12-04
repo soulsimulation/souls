@@ -1,0 +1,139 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:card_game",
+  "owner": "thing",
+  "links": {
+    "dealer": { "n": 1, "from": "body", "most": 1, "audience": { "rule": "everyone" } },
+    "player": { "n": 2, "from": "body", "most": 8, "audience": { "rule": "everyone" } }
+  },
+  "points": {
+    "by_the_deck": { "role": "stand", "at_mm": [0, 0, -1600] }
+  },
+  "slots": {
+    "at_the_deck": { "admits": "body", "most": 1, "at_mm": [0, 0, -1600], "stand": "by_the_deck" }
+  },
+  "geometry": { "bounds_mm": [900, 1000, 3400] },
+  "roles": {
+    "dealer": { "need": "required", "places": { "in": "this", "slots": ["at_the_deck"] } },
+    "player": { "need": "optional", "places": { "in": "here", "posture": "sit", "within_mm": 6000 } }
+  },
+  "forms": {
+    "take_the_deck": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "place": {
+          "type": "slot",
+          "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }
+        }
+      },
+      "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
+      "steps": [{ "step": "walk_to", "point": { "arg": "place" } }],
+      "effects": [
+        { "change": "link", "link": "dealer", "from": "actor", "event": "took_the_deck" },
+        { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "stood_at_the_deck" }
+      ]
+    },
+    "sit_in_to_play": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "seat": {
+          "type": "slot",
+          "select": { "of": "free_slots", "in": "parent", "anchor": "this", "order": "nearest", "rank": 1 }
+        }
+      },
+      "needs": [{ "need": "slot_free", "slot": { "arg": "seat" } }],
+      "steps": [
+        { "step": "walk_to", "point": { "arg": "seat" } },
+        { "step": "sit", "slot": { "arg": "seat" } }
+      ],
+      "effects": [
+        { "change": "link", "link": "player", "from": "actor", "event": "sat_in_to_play" },
+        { "change": "reparent", "what": "actor", "into": { "arg": "seat" }, "event": "sat_down" }
+      ]
+    },
+    "stop_dealing": {
+      "who": { "link": "dealer" },
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        { "change": "unlink", "link": "dealer", "from": "actor", "event": "stopped_dealing" },
+        { "change": "reparent", "what": "actor", "into": "here", "event": "left_the_deck" }
+      ]
+    },
+    "leave_the_game": {
+      "who": { "link": "player" },
+      "starts": "act",
+      "needs": [],
+      "steps": [{ "step": "rise" }],
+      "effects": [
+        { "change": "unlink", "link": "player", "from": "actor", "event": "left_the_game" },
+        { "change": "reparent", "what": "actor", "into": "here", "event": "stood_up" }
+      ]
+    }
+  },
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "looks": {
+    "shape": {
+      "round": 0,
+      "shapes": [
+        { "kind": "box", "at": [0, 735, 0], "size": [900, 40, 2400], "round": 8, "tint": "wood" },
+        { "kind": "box", "at": [0, 757, 0], "size": [820, 6, 2320], "tint": "felt" },
+        { "kind": "box", "at": [-390, 357, -1140], "size": [60, 715, 60], "tint": "wood" },
+        { "kind": "box", "at": [390, 357, -1140], "size": [60, 715, 60], "tint": "wood" },
+        { "kind": "box", "at": [-390, 357, 1140], "size": [60, 715, 60], "tint": "wood" },
+        { "kind": "box", "at": [390, 357, 1140], "size": [60, 715, 60], "tint": "wood" },
+        { "kind": "box", "at": [0, 357, 0], "size": [120, 715, 2160], "tint": "wood" },
+        { "kind": "box", "at": [0, 775, -950], "size": [90, 30, 130], "round": 3, "tint": "back" },
+        { "kind": "box", "at": [0, 770, -1080], "size": [420, 20, 90], "tint": "tray" },
+        { "kind": "cyl", "at": [-140, 780, -1080], "r": 22, "h": 40, "segments": 10, "tint": "chip_a" },
+        { "kind": "cyl", "at": [-70, 780, -1080], "r": 22, "h": 40, "segments": 10, "tint": "chip_b" },
+        { "kind": "cyl", "at": [0, 780, -1080], "r": 22, "h": 40, "segments": 10, "tint": "chip_c" },
+        { "kind": "cyl", "at": [70, 780, -1080], "r": 22, "h": 40, "segments": 10, "tint": "chip_a" },
+        { "kind": "cyl", "at": [140, 780, -1080], "r": 22, "h": 40, "segments": 10, "tint": "chip_b" },
+        { "kind": "box", "at": [-50, 763, -250], "size": [64, 6, 90], "tint": "face" },
+        { "kind": "box", "at": [50, 763, -250], "size": [64, 6, 90], "tint": "face" },
+        { "kind": "cyl", "at": [0, 760, 150], "r": 26, "h": 50, "segments": 10, "tint": "chip_c" },
+        { "kind": "box", "at": [-300, 763, -400], "size": [64, 6, 90], "tint": "face" },
+        { "kind": "box", "at": [-220, 765, -400], "size": [64, 6, 90], "tint": "face" },
+        { "kind": "cyl", "at": [-260, 760, -260], "r": 22, "h": 36, "segments": 10, "tint": "chip_a" },
+        { "kind": "box", "at": [300, 763, -400], "size": [64, 6, 90], "tint": "face" },
+        { "kind": "box", "at": [220, 765, -400], "size": [64, 6, 90], "tint": "face" },
+        { "kind": "cyl", "at": [260, 760, -260], "r": 22, "h": 36, "segments": 10, "tint": "chip_b" },
+        { "kind": "box", "at": [-300, 763, 400], "size": [64, 6, 90], "tint": "face" },
+        { "kind": "box", "at": [-220, 765, 400], "size": [64, 6, 90], "tint": "face" },
+        { "kind": "cyl", "at": [-260, 760, 540], "r": 22, "h": 36, "segments": 10, "tint": "chip_c" },
+        { "kind": "box", "at": [300, 763, 400], "size": [64, 6, 90], "tint": "face" },
+        { "kind": "box", "at": [220, 765, 400], "size": [64, 6, 90], "tint": "face" },
+        { "kind": "cyl", "at": [260, 760, 540], "r": 22, "h": 36, "segments": 10, "tint": "chip_a" }
+      ],
+      "palette": {
+        "wood": "#5b3a22",
+        "felt": "#2e6b4e",
+        "back": "#8c2f39",
+        "face": "#f6f2e8",
+        "tray": "#3a2a1c",
+        "chip_a": "#d9534f",
+        "chip_b": "#f2f2f2",
+        "chip_c": "#3e6fd0"
+      },
+      "tags": ["game", "cards", "table"]
+    }
+  },
+  "text": {
+    "card": "A card game: one Soul deals at the deck, others sit on seats near the table.",
+    "game": "game",
+    "cards": "cards",
+    "card_game": "card game",
+    "howto_deal": "Take the deck and stay as long as you deal; stop dealing to go.",
+    "howto_play": "Sit in to play on a seat near the table; leave the game to go."
+  },
+  "card": { "text": "card", "category": "game", "synonyms": ["cards", "card_game"] },
+  "howtos": {
+    "deal": { "text": "howto_deal", "steps": [{ "form": "take_the_deck" }, { "form": "stop_dealing" }] },
+    "play": { "text": "howto_play", "steps": [{ "form": "sit_in_to_play" }, { "form": "leave_the_game" }] }
+  }
+}

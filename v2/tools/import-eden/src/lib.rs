@@ -930,6 +930,40 @@ pub fn is_body_def(def: &str) -> bool {
     })
 }
 
+/// Whether a node of kind `kind` is a Soul's body to the page (`apps/web/src/v2-engine/bridge.ts` `isBody`: a kind
+/// whose plain name ends `:humanoid` or `:body`), or to the world (its kind's entry is a body family, owner `family`).
+pub fn is_body_kind(kind: &str, families: &BTreeSet<String>) -> bool {
+    let p = plain(kind);
+    p.ends_with(":humanoid") || p.ends_with(":body") || families.contains(p)
+}
+
+/// Refuses a tree that would hold a Soul's body (by [`is_body_kind`]) after the residents are left out (#5886): a
+/// body is born only at its Soul's join, linked to it, so one from facts has no Soul and no search ever finds it.
+fn body_without_soul(b: &Build, entries: &[(String, String)]) -> R<()> {
+    let families: BTreeSet<String> = entries
+        .iter()
+        .filter_map(|(_, e)| replica::rules::json::parse(e).ok())
+        .filter(|e| e.get("owner").and_then(|o| o.str()) == Some("family"))
+        .filter_map(|e| Some(plain(e.get("kind")?.str()?).to_owned()))
+        .collect();
+    let origin: BTreeMap<Id, &str> = b.nodes.iter().map(|(k, v)| (*v, k.as_str())).collect();
+    let found: Vec<String> = (b.specs.iter())
+        .filter(|sp| is_body_kind(&sp.kind, &families))
+        .map(|sp| {
+            let at = origin.get(&sp.id).copied().unwrap_or("?");
+            format!("{at} ({})", sp.kind)
+        })
+        .collect();
+    if found.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "body-without-soul: {} node(s) would be a Soul's body with no Soul: {}",
+        found.len(),
+        found.iter().take(5).cloned().collect::<Vec<_>>().join(", ")
+    ))
+}
+
 /// The facts' things less Souls' bodies (old Eden's 22 residents were exported as `core/humanoid@1` things): the
 /// things kept, each body left out as (origin id, name, def, ref), and what the bake counted for them. A thing that
 /// stood on a body (in its hands) would lose its parent, and is refused by name rather than placed somewhere new.
@@ -1870,8 +1904,16 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
         }
     }
 
+    // #5886: facts carry no Soul links, so a body placed from them would be an orphan, drawn and never found.
+    body_without_soul(&b, entries)?;
+
     // --- Commit: every node by its parent's entry, parents first; then every link by its owning end. -----------------
     let mut tree = Tree::start(root, name(&full[WORLD])?);
+    // #5983: whether each entry's kind can be carried, beside the tree: its things' boxes are never tops.
+    let parsed: Vec<replica::rules::json::Value> = (entries.iter())
+        .filter_map(|(_, e)| replica::rules::json::parse(e).ok())
+        .collect();
+    tree.set_carried_kinds(replica::kinds::defined::carried_kinds(&parsed));
     let header = header(root, &rules)?;
     let mut below: HashMap<Id, Vec<usize>> = HashMap::new();
     for (k, sp) in b.specs.iter().enumerate() {
@@ -2509,8 +2551,11 @@ pub struct BodySlot {
     pub more: Vec<Vec3>,
 }
 
-/// How many rings of places around a slot's point [`more_places`] looks in.
+/// How many rings of places around a slot's point [`more_places`] looks in: three for a slot of up to 37 bodies (all
+/// three rings' places and its point), as many as [`MORE_RINGS_MOST`] for more (#5883: a dance floor of 120), so that
+/// places its space cuts off on one side are made up on another.
 const MORE_RINGS: i64 = 3;
+const MORE_RINGS_MOST: i64 = 24;
 
 /// A standard body's standing reach, µm (`sim::slots::STANDARD_REACH`): a thing no taller is body-sized, so its
 /// footprint is its slots' space.
@@ -2521,22 +2566,29 @@ const BODY_REACH: i64 = 2_060_000;
 /// point, nor closer than their clearance), ring by ring outward (in a ring by x, then z), each with its body's clearance circle
 /// inside the thing's footprint (`bounds`, its `geometry.bounds_mm` across x and z, centred on its origin), so none is
 /// in a neighbour's geometry. At most `most - 1` of them; fewer when fewer fit, and none when the entry declares no
-/// bounds: such a slot holds one body, as before.
-pub fn more_places(at: Vec3, most: u64, bounds: Option<[i64; 2]>) -> Vec<Vec3> {
+/// bounds: such a slot holds one body, as before. `apart`: how far apart the places are, µm, when the slot says
+/// (its `apart_mm`, #5883: dancers an arm's length apart), never nearer than that clearance diameter.
+pub fn more_places(at: Vec3, most: u64, bounds: Option<[i64; 2]>, apart: Option<i64>) -> Vec<Vec3> {
     let Some([w, d]) = bounds else {
         return Vec::new();
     };
     let r = replica::kinds::sizes::Size::Standard.radius_mm() * 1000;
-    let (pitch, row) = (2 * r, 2 * r * 866_025 / 1_000_000);
+    let pitch = apart.map_or(2 * r, |a| a.max(2 * r));
+    let row = pitch * 866_025 / 1_000_000;
+    let rings = if most <= 37 {
+        MORE_RINGS
+    } else {
+        MORE_RINGS_MOST
+    };
     let fits = |x: i64, z: i64| (at.x + x).abs() + r <= w / 2 && (at.z + z).abs() + r <= d / 2;
     // Nearest first by ring (the grid's own distance, exact where rounded lengths are not), then by x and z.
-    let mut grid: Vec<(i64, i64, i64)> = (-MORE_RINGS..=MORE_RINGS)
-        .flat_map(|b| (-MORE_RINGS..=MORE_RINGS).map(move |a| (a, b)))
+    let mut grid: Vec<(i64, i64, i64)> = (-rings..=rings)
+        .flat_map(|b| (-rings..=rings).map(move |a| (a, b)))
         .map(|(a, b)| {
             let ring = a.abs().max(b.abs()).max((a + b).abs());
             (ring, a * pitch + b * pitch / 2, b * row)
         })
-        .filter(|&(ring, x, z)| ring > 0 && ring <= MORE_RINGS && fits(x, z))
+        .filter(|&(ring, x, z)| ring > 0 && ring <= rings && fits(x, z))
         .collect();
     grid.sort_unstable();
     let take = usize::try_from(most.saturating_sub(1)).unwrap_or(usize::MAX);
@@ -2600,8 +2652,16 @@ pub fn body_slots_of(
 }
 
 /// Each kind's body slots, in the entry's order: (number, lie, at, stand, boarding reach, other places); with whether
-/// the entry is a ride that flies a loop from its stop (`sim::courses::rides::Ride::loops_aloft`).
-type ByKind<'a> = BTreeMap<&'a str, (bool, Vec<(u64, bool, Vec3, Vec3, i64, Vec<Vec3>)>)>;
+/// the entry is a ride that flies a loop from its stop (`sim::courses::rides::Ride::loops_aloft`), and its footprint
+/// across x and z, µm, when its geometry gives bounds.
+type ByKind<'a> = BTreeMap<
+    &'a str,
+    (
+        bool,
+        Option<[i64; 2]>,
+        Vec<(u64, bool, Vec3, Vec3, i64, Vec<Vec3>)>,
+    ),
+>;
 
 fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKind<'_> {
     use replica::rules::json::Value as J;
@@ -2651,17 +2711,23 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
                     Some(J::Int(m)) if *m > 1 => u64::try_from(*m).unwrap_or(u64::MAX),
                     _ => 1,
                 };
+                let apart = match d.get("apart_mm") {
+                    Some(J::Int(mm)) => i64::try_from(*mm).ok().map(|mm| mm.saturating_mul(1000)),
+                    _ => None,
+                };
                 let more = match (most > 1, xz(d.get("fits_mm")), bounds) {
                     (false, ..) => Vec::new(),
-                    (true, Some(fits), _) => more_places(Vec3::ZERO, most, Some(fits)),
-                    (true, None, Some((b, h))) if h <= BODY_REACH => more_places(at, most, Some(b)),
+                    (true, Some(fits), _) => more_places(Vec3::ZERO, most, Some(fits), apart),
+                    (true, None, Some((b, h))) if h <= BODY_REACH => {
+                        more_places(at, most, Some(b), apart)
+                    }
                     _ => Vec::new(),
                 };
                 Some((n, lie, at, stand, board, more))
             })
             .collect();
         if !found.is_empty() {
-            by_kind.insert(plain(kind), (loops_aloft(e), found));
+            by_kind.insert(plain(kind), (loops_aloft(e), bounds.map(|(b, _)| b), found));
         }
     }
     by_kind
@@ -2699,7 +2765,7 @@ fn slots_on(
     out: &mut Vec<BodySlot>,
 ) -> usize {
     let entry = entry_name(kind, fields);
-    let Some((aloft, found)) = by_kind.get(entry) else {
+    let Some((aloft, bounds, found)) = by_kind.get(entry) else {
         return 0;
     };
     // A thing that borrows another kind's entry (field 27: a Mars chair names `eden:chair`) has its own shape: each
@@ -2712,7 +2778,14 @@ fn slots_on(
     let has_slots = matches!(fields.get(&F_SLOTS), Some(Value::Array(rows)) if !rows.is_empty());
     let course = fields.contains_key(&replica::schedule::F_COURSE);
     let bare_ride = !has_slots && (course || (*aloft && on_ground));
-    let borrowed = entry != plain(kind) && !bare_ride;
+    // A thing drawn by its outline with no slots of its own (an area placed at its parent's origin: Eden's tennis
+    // courts) has its entry's places laid on that outline ([`OnOutline`]), not about its origin, far from it.
+    let laid = if has_slots {
+        None
+    } else {
+        bounds.and_then(|b| OnOutline::of(fields, b))
+    };
+    let borrowed = entry != plain(kind) && !bare_ride && laid.is_none();
     out.extend(
         found
             .iter()
@@ -2724,6 +2797,8 @@ fn slots_on(
                         own,
                         Vec3::new(own.x + stand.x - at.x, stand.y, own.z + stand.z - at.z),
                     )
+                } else if let Some(l) = &laid {
+                    (l.lay(at)?, l.lay(stand)?)
                 } else {
                     (at, stand)
                 };
@@ -2740,6 +2815,73 @@ fn slots_on(
             }),
     );
     found.len()
+}
+
+/// An entry's places laid on a thing's own outline (field 11, `[x, z]` mm, as an area placed at its parent's origin
+/// carries it): the entry's footprint (its bounds across x and z) fitted to the outline's box. Unlike
+/// `worldd::acts::on_drawn_shape`'s points, which are never turned, the entry's long side goes along the box's long
+/// side, a quarter turn when they differ (the entry's x to the box's z, its z to the box's -x, as a pose's quarter turn
+/// carries them), so a court's two sides stay across its net; each axis is stretched from the entry's to the box's. A
+/// place's height is kept, and a slot's other places (`more`) are not laid.
+struct OnOutline {
+    /// The box's middle and its size across x and z, µm.
+    middle: [i64; 2],
+    size: [i64; 2],
+    /// The entry's footprint across x and z, µm.
+    bounds: [i64; 2],
+    turned: bool,
+}
+
+impl OnOutline {
+    /// The outline of `fields`, for an entry of footprint `bounds`; `None` with no outline of three points or more, or
+    /// a box or footprint of no width.
+    fn of(fields: &BTreeMap<u64, Value>, bounds: [i64; 2]) -> Option<OnOutline> {
+        let num = |v: &Value| match v {
+            Value::Uint(u) => i64::try_from(*u).ok(),
+            Value::Nint(u) => i64::try_from(*u).ok().map(|u| -u - 1),
+            _ => None,
+        };
+        let Value::Array(rows) = fields.get(&F_OUTLINE)? else {
+            return None;
+        };
+        let points: Vec<[i64; 2]> = rows
+            .iter()
+            .map(|r| match r {
+                Value::Array(c) => Some([num(c.first()?)? * 1000, num(c.get(1)?)? * 1000]),
+                _ => None,
+            })
+            .collect::<Option<_>>()?;
+        if points.len() < 3 {
+            return None;
+        }
+        let lo = [0, 1].map(|k| points.iter().map(|p| p[k]).min().unwrap_or(0));
+        let hi = [0, 1].map(|k| points.iter().map(|p| p[k]).max().unwrap_or(0));
+        let size = [hi[0] - lo[0], hi[1] - lo[1]];
+        if size.iter().chain(&bounds).any(|&v| v <= 0) {
+            return None;
+        }
+        Some(OnOutline {
+            middle: [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2],
+            size,
+            bounds,
+            turned: (bounds[0] >= bounds[1]) != (size[0] >= size[1]),
+        })
+    }
+
+    /// Point `p` of the entry (its frame, µm) on the outline.
+    fn lay(&self, p: Vec3) -> Option<Vec3> {
+        let stretch = |v: i64, from: i64, to: i64| {
+            i64::try_from(i128::from(v) * i128::from(to) / i128::from(from)).ok()
+        };
+        let [bx, bz] = self.bounds;
+        let [sx, sz] = self.size;
+        let (x, z) = if self.turned {
+            (stretch(p.z, bz, sx)?, stretch(-p.x, bx, sz)?)
+        } else {
+            (stretch(p.x, bx, sx)?, stretch(p.z, bz, sz)?)
+        };
+        Some(Vec3::new(self.middle[0] + x, p.y, self.middle[1] + z))
+    }
 }
 
 #[cfg(test)]

@@ -160,14 +160,26 @@ main's HEAD under the freeze below, as before.
 
 One dispatch takes a merged sha through both releases at that sha (0.133 R13): today's system (ship, eyes, publish)
 and Engine v2's ([release-v2.yml](../v2/docs/release.md), called twice). Preflight runs Engine v2's checks too, so a
-refusal on either side stops both before anything moves. The **v2** job builds and stages by hash while ship stages,
-under ship's own conditions; **v2-move** runs after ship's verdict and moves every world by canary (a world whose `worldd@` unit is disabled was stopped on purpose and stays stopped: not deployed, not counted); **eden-check**
-reads `/w/eden/` (HTTP 200 and the build it should name); publish waits for all of it and makes the tag, the GitHub
-Release and the changelog pull request once. Engine v2's checks count the merge queue's green `ci` run at the sha, so a
+refusal on either side stops both before anything moves. The **v2** job builds and stages by hash, under ship's own
+conditions; **v2-move** runs as soon as it has staged and moves every world by canary (a world whose `worldd@` unit is disabled was stopped on purpose and stays stopped: not deployed, not counted), then the gateway, the directory and the viewers' origin; **ship** and **eyes** start only once it
+has passed; **eden-check** reads `/w/eden/` (HTTP 200 and the build it should name); publish waits for all of it and
+makes the tag, the GitHub Release and the changelog pull request once. Engine v2's checks count the merge queue's green `ci` run at the sha, so a
 merged fix needs no CI run of its own on main: the v2 legs' tests ran on the pull request's own head, not on the tree
 that ships, which the queue only compiled. When the build cannot read Eden's store, `-f reseed=fresh` runs Eden's
 reseed on the machine before the move, with Eden as the canary (a dry run runs its pre-check only); its label and undo
 (`rollback-v2.yml -f reseed=<label>`) are in the summary even when it stops.
+
+**The order, origin first (#5829).** preflight, then v2 (stage), then **v2-move**, then ship and eyes (activation,
+probe, walks, poster, stall), then eden-check and controls, then publish. The page is activated and walked only once
+the origin, gateway, directory and worlds it reads have moved to the same build. A page that needs something only the
+new origin serves (0.153's joined-object read of a world's parts and words, #5722, answered 404 by the old origin)
+therefore walks clean with no manual step. The rule that Eden's page never moves under the checks still holds: the
+whole move ends before the eyes job starts and the probe begins to watch, and nothing in the run moves anything after
+that. The cost is the usual server-first one. Until the activation, the live page reads the new origin, so the origin
+keeps answering what the page before it reads. If ship then stops or its checks fail, Engine v2 stays moved:
+`rollback-v2.yml` takes it back, and the summary says so. A dry run moves nothing (v2-move runs the reseed's
+pre-check and the plans only), and its eyes walk the live page. A dry run therefore never sees the new page against
+the new origin; `tools/world-launcher/release-order.test.mjs` checks the order instead.
 
 ```sh
 gh workflow run release.yml --ref main -f version=0.133.1 -f sha=<merged fix>                    # dry run, both
@@ -252,10 +264,12 @@ Its jobs:
    and checks them for the head with `root-release.mjs receipt`, or `accepted` with `accept_exceptions`; a refusal stops
    the run before anything touches the host.
 3. **eyes** (`eyes=gpu-runner`, or `eyes_only`): [`ship/eyes.mjs`](#the-eyes) on a `souls-timed` runner, beside
-   the ship job, with `--gpu hardware`.
+   the ship job, with `--gpu hardware`. With `v2=true`, ship and eyes start only after **v2-move** has passed
+   ([the order](#a-patch-release-in-one-run)).
 4. **v2**, **v2-move** and **eden-check** (`v2=true`, the default): Engine v2's release at the same sha
-   ([a patch release in one run](#a-patch-release-in-one-run)); release-v2.yml, called to stage beside the ship job and
-   to move after its verdict, with its own tag and changelog steps left to publish; then one read of Eden's page.
+   ([a patch release in one run](#a-patch-release-in-one-run)); release-v2.yml, called to stage and then to move
+   before the ship and eyes jobs start, with its own tag and changelog steps left to publish; then one read of Eden's
+   page.
 5. **feed** (`feed_only` only): the release item of an already-tagged release, as above.
 6. **publish** (real ships only, once ship, v2-move and eden-check passed): compiles `changes/` into [`CHANGELOG.md`](../CHANGELOG.md), tags `v<version>` on
    the shipped commit, creates the GitHub Release and opens the changelog commit as a pull request (branch
@@ -361,6 +375,7 @@ release being shipped, the ship job first compiles the shipped fragments into a 
 (`tools/changelog/compile.mjs --out`) and the build renders that copy (`SIM_CHANGELOG_FILE`); the tree stays exactly
 HEAD. Publish then writes the same section, with the same date from preflight, into the committed `CHANGELOG.md`. A
 laptop `ship-dual-stage.sh` run renders the committed `CHANGELOG.md` unless you set `SIM_CHANGELOG_FILE` the same way.
+Beside it, the release owner writes the release proof manifest (`compile.mjs --proof-manifest release-proofs.json --range v<previous>..<sha> --version <v>`: each merged PR with a proof clip, its clip and meta links, tier and author) and attaches it to the GitHub Release (`gh release upload v<v> release-proofs.json`); it never changes the changelog.
 
 Configuration lives in GitHub, never in the repository; preflight names whatever is missing:
 

@@ -54,7 +54,13 @@ removal end to end (W7) and who may act (F6) are not here.
    `v2/crates/worldd/src/view_out/mod.rs`.
 4. **How far a voice reaches is not who may read it** (E13). Speech is an event, `souls:said {1: reference, 2: reach
    in mm}`. Ordinary speech has the public audience and a short reach; a whisper has an audience of one, the
-   listener. The speaker's own client keeps what it said.
+   listener. The speaker's own client keeps what it said. Reach is measured over the floor the bodies are on: a body
+   resting in a slot (a bench, a lectern, a ride's seat) counts where its thing is now (#5788). Who hears a `say` is
+   the speaker's activity, not distance (#5880): a member of an activity with another member is heard by its
+   activities' members within 30 m (`CIRCLE_REACH_MM`) and by nobody else, however near (a member links to the
+   activity, or holds one of its kind's role links on its thing, as a lecture's speaker and listeners do); one in
+   no activity hails, heard within the say's 5 m. A turn into an activity reaches its members within the same 30 m
+   on the speaker's floor. Shouts and whispers keep their reach. The speaker's own copy counts the others who heard it.
 5. **Account ids stay out of the log.** An actor is a Soul, a creator's principal id or the world (T6 rule 6).
    Re-checking links at a node when its audience changes (T2 rule 11) is the commit's (K3); it never rewrites a
    record.
