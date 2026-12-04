@@ -2,6 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { recordedTakeChunkSchema } from '@souls/protocol';
+import { V2Bridge } from './bridge.ts';
+import { defaultLookOf, entityWithLook } from './take-bodies.ts';
 import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
@@ -26,7 +28,7 @@ test('the replay draws each body where its samples have it, facing the way it wa
   for (const k of [0, 5, 13, 20]) {
     const at = sampleTake(take, k * take.dt).entities.v2_a_1, want = positionAt(walker.samples, (FROM + k) * TICK_US)!;
     assert.ok(Math.abs(at.p[0] - want[0] / 1000) < 0.002 && Math.abs(at.p[2] - want[2] / 1000) < 0.002, `tick ${k}: ${at.p} vs ${want}`);
-    assert.ok(Math.abs(at.yaw) < 0.002, 'walking +x is heading 0 (atan2(dz, dx))');
+    assert.ok(Math.abs(at.yaw-(k===0?1:0))<.002, 'the first step turns from placed facing into +x without changing its path');
     assert.equal(at.activity, 'walk');
     assert.ok(Math.abs((at.speed ?? 0) - 1) < 0.03, `speed ${at.speed}`);
   }
@@ -203,4 +205,102 @@ test('P5d review: a seat sample a tick after the record\'s contact does not flic
     samples: [{ at: us(0), p: Q, seat: bed }, { at: us(2.45), p: Q, seat: bed }, { at: us(2.5), p: Q }, { at: us(3.1), p: S0 }],
     seatMoves: [{ kind: 'rise', start: us(2), contact: us(2.5), end: us(2.8) }] };
   for (const s of ticksIn(2, 2.45)) assert.equal(activityAt(lying, us(s)), 'lie', `lying until its contact at ${s}`);
+});
+
+test('a late first motion sample cannot replace the preceding chunk facing with a zero-speed travel heading',()=>{
+ const start=1_000_000_000_000,first=start+1_050_000;
+ const before:Body={entity:'late-motion',soul:'soul-late',name:'Late',heading:Math.PI,samples:[{at:0,p:[-41000,0,35000]}]};
+ const after:Body={...before,heading:.64,samples:[...before.samples,{at:first,p:[-40930,0,35000]},{at:first+200000,p:[-40650,0,35000]},{at:first+400000,p:[-40370,0,35000]},{at:first+500000,p:[-40370,0,35000]}],turns:[{at:first+500000,from:-Math.PI,to:.64}]};
+ const a=chunkOf([before],start/TICK_US,frame,10).take as unknown as Take,b=chunkOf([after],start/TICK_US+10,frame,10).take as unknown as Take;
+ const left=sampleTake(a,.5-1e-6).entities[before.entity],right=sampleTake(b,0).entities[before.entity];
+ assert(turnBy(left.yaw,right.yaw)<.002,`chunk handoff ${left.yaw} -> ${right.yaw}`);
+ assert.deepEqual(right.p,positionAt(after.samples,start+500000)!.map(v=>Math.round(v)/1000),'positions still follow their recorded samples');
+});
+
+test('first motion and a sharp recorded corner turn the drawing without changing the recorded path',()=>{
+ const samples=[{at:t0+100000,p:[0,0,0] as [number,number,number]},{at:t0+1100000,p:[1400,0,0] as [number,number,number]},{at:t0+2100000,p:[1400,0,-1400] as [number,number,number]}];
+ const body:Body={entity:'first-corner',soul:'soul-corner',name:'Corner',heading:Math.PI,samples};
+ const take=chunkOf([body],FROM,frame,50).take as unknown as Take;
+ let prior=sampleTake(take,0).entities[body.entity];
+ for(let i=1;i<150;i++){const t=i/60,next=sampleTake(take,t).entities[body.entity];assert(turnBy(prior.yaw,next.yaw)<=1.5*TURN_RATE/60+.003,`heading at ${t}: ${prior.yaw} -> ${next.yaw}`);for(let k=0;k<3;k++)assert(Math.abs(next.p[k]-positionAt(samples,t0+t*1e6)![k]/1000)<.0011);prior=next;}
+});
+
+
+test('retained short chunks preserve walk and rest clocks after the originating chunk', () => {
+  const body: Body = {entity:'clock-body', soul:'clock-soul', name:'Clock', heading:0,
+    samples:[{at:0,p:[0,0,0]},{at:500_000,p:[0,0,0]},{at:2_000_000,p:[1500,0,0]},{at:5_000_000,p:[1500,0,0]}]};
+  const chunks=Array.from({length:10},(_,i)=>chunkOf([body],i*10,frame,10).take as unknown as Take);
+  const whole=chunkOf([body],0,frame,100).take as unknown as Take;
+  const reader=(take:Take, history:Take[])=>{
+    const people=new TakePeople(take);people.setWaterHistory(history);
+    let value: import('../../../../mars/viewer/app/engine-view/humans.ts').SampledHuman;
+    (people as unknown as {humans:{setFrame:(frames:typeof value[])=>void}}).humans.setFrame=frames=>{value=frames[0];};
+    return {at:(t:number)=>{people.show(t,t);return value!;},dispose:()=>people.dispose()};
+  };
+  const reference=reader(whole,[whole]);
+  try {for(const at of [1.49,1.5,1.99,2,2.49,2.5,3,3.5,4]){
+    const i=Math.floor(at/.5), sampled=reader(chunks[i],chunks);
+    try {const got=sampled.at(at-i*.5),want=reference.at(at);
+      for(const key of ['walkAge','restAge','restAgeAtWalk'] as const){
+        if(want[key]===undefined) assert.equal(got[key],undefined,`${key} at ${at}`);
+        else assert(Math.abs((got[key]??-100)-want[key]!)<1e-6,`${key} at ${at}: ${got[key]} vs ${want[key]}`);
+      }
+    }finally{sampled.dispose();}
+  }}finally{reference.dispose();}
+});
+
+// Synthetic public worker messages: this states a proposed producer endpoint, not a corrected world capture.
+// The fixture deliberately supplies no velocity semantics; the page consumes timestamped positions.
+function resumedPublicHistory(period: number, endpoint: boolean) {
+  const origin = 1_000_000_000_000, id = 'b.7';
+  const entity = entityWithLook('v2_b_7', defaultLookOf(id));
+  const bridge = new V2Bridge({ rulesVersion: 'test/1' });
+  const base = { slot: null, pos: [0, 0, 0] as [number, number, number], rot: [2 ** 30, 0, 0, 0] as [number, number, number, number], at: origin };
+  bridge.receive({ t: 'snapshot', s: { nodes: [
+    { ...base, id: 'w.0', kind: 'souls:place@1', parent: null },
+    { ...base, id, kind: 'souls:body@1', parent: 'w.0', soul: 'soul-test', name: 'Test' },
+  ], removed: [] } });
+  const points = [[0, 0], [650_000, 0], ...(endpoint ? [[1_750_000, 0]] : []),
+    [1_800_000, 20_000], [1_950_000, 80_000], [2_000_000, 80_000]];
+  let frozen = '', frozenTick = 0;
+  for (let from = origin, number = 0; from < origin + 4_000_000; from += period, number++) {
+    const to = from + period;
+    bridge.receive({ t: 'part', p: { number, from, to, nodes: [], removed: [],
+      samples: points.filter(([at]) => origin + at >= from && origin + at < to)
+        .map(([at, x]) => [id, 'w.0', null, origin + at, x, 0, 0] as [string, string, null, number, number, number, number]) } });
+    if (!frozen) {
+      const c = bridge.view.takes.chunks.find(c => c.fromTick === origin / TICK_US + 10);
+      if (c) { frozen = JSON.stringify(c); frozenTick = c.fromTick; }
+    }
+  }
+  assert(frozen, 'an earlier chunk was published before all history arrived');
+  assert.equal(JSON.stringify(bridge.view.takes.chunks.find(c => c.fromTick === frozenTick)), frozen,
+    'later motion cannot rewrite the published chunk');
+  return (seconds: number) => {
+    const tick = origin / TICK_US + seconds / DT;
+    const c = bridge.view.takes.chunks.find(c => c.fromTick <= tick && tick < c.toTick);
+    assert(c, `chunk at ${seconds}`);
+    return sampleTake(c.take as unknown as Take, (tick - c.fromTick) * DT).entities[entity].p;
+  };
+}
+
+test('an explicit pre-step endpoint preserves a long pause across public partitions and frozen chunks', () => {
+  const half = resumedPublicHistory(500_000, true), quarter = resumedPublicHistory(250_000, true);
+  for (let i = 0; i <= 250; i++) {
+    const t = i / 100, want = t <= 1.75 ? 0 : t < 1.95 ? (t - 1.75) * .4 : .08;
+    assert.deepEqual(quarter(t), half(t), `250/500 ms partition at ${t}`);
+    assert(Math.abs(half(t)[0] - want) <= .001, `stated stationary/resumed position at ${t}`);
+  }
+  for (const t of [.5, 1, 1.5, 1.75, 2]) {
+    assert(Math.abs(half(t - 1e-6)[0] - half(t + 1e-6)[0]) <= .001,
+      `continuous at ${t}, including immutable chunk boundaries`);
+  }
+});
+
+test('missing pre-step endpoint remains a negative control for the frozen root seam', () => {
+  for (const period of [250_000, 500_000]) {
+    const at = resumedPublicHistory(period, false);
+    assert(Math.abs(at(1 - 1e-6)[0] - at(1 + 1e-6)[0]) > .001,
+      'the missing producer fact must remain visible, not replaced by a page anchor');
+  }
 });

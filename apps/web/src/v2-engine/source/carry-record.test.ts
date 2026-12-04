@@ -36,3 +36,10 @@ test('an activity node reads its riders\' points from field 15; anything else le
  assert.deepEqual(read({4:member,15:[[1,9,9,9]]},[[1,5,0,0]]).slots,[[1,5,0,0]],'a node\'s own slot points (field 13) are never replaced');
  assert.equal(read({4:member}).carryField,'absent');assert.equal(read({4:member,6:grips}).carryField,'valid');assert.equal(read({4:member,6:'x'}).carryField,'invalid');assert.equal('carryField'in read({}),false);
 });
+
+
+test('changing hand samples keep their effect time independently of the phase onset',()=>{
+ const later=new Map([...grips,[4,100],[6,[m({1:id(1),2:'point:grip',3:[0,0,0],4:[[0,400000,0],[0,600000,0]]})]]]);
+ const out=carryChanges([m({2:150,7:[m({1:4,2:id(8),3:6,4:later})]}),m({2:175,6:id(8),8:[m({1:'souls:carry-grips',2:later})]})]);
+ assert.deepEqual(out.map(x=>[x.at,x.grips?.sinceUs]),[[150,100],[175,100]]);
+});

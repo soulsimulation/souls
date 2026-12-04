@@ -715,10 +715,13 @@ export class TakePeople {
   private gaitSteps(id: string): GaitSegments | null {
     if (this.gaits.has(id)) return this.gaits.get(id)!;
     const own = this.take.tracks[id], parts: { track: PoseSample[]; offset: number; end: number }[] = [];
-    const { prev, next } = this.neighbours;
+    const { next } = this.neighbours;
+    // Use the same retained adjacent history as activity onsets: a walk or rest
+    // clock must not lose its origin when a short stream window rolls over.
     // each window's track holds its last pose to the window's end (`end`): a stop is standing, not unknown, after arrival
-    if (prev?.tracks[id]) parts.push({ track: prev.tracks[id], offset: prev.startTick - this.take.startTick, end: prev.ticks });
-    if (own) parts.push({ track: own, offset: 0, end: this.take.ticks });
+    for (const [take, offset] of this.heldWindows) {
+      if (take.tracks[id]) parts.push({ track: take.tracks[id], offset, end: take.ticks });
+    }
     if (next?.tracks[id]) parts.push({ track: next.tracks[id], offset: next.startTick - this.take.startTick, end: next.ticks });
     const g = own ? gaitSegments(parts, this.take.dt) : null;
     // P5d D1a: the world gliding a body onto or off its seat is not a walk; no Walk clip is drawn over it
