@@ -56,6 +56,21 @@ pub(super) struct Case {
 impl Case {
     /// One empty place, or every place empty. The supports are real parts with the plan's real joints.
     pub fn build(tag: &str, plan: &str, only: Option<&str>, souls: u64) -> Self {
+        Self::build_plan(tag, plan, only, souls, None)
+    }
+
+    /// Preserve an explicit plan and the checkout's part entries byte for byte.
+    pub fn exact_plan(tag: &str, bytes: &str, souls: u64) -> Self {
+        Self::build_plan(tag, "member-single-v1", None, souls, Some(bytes))
+    }
+
+    fn build_plan(
+        tag: &str,
+        plan: &str,
+        only: Option<&str>,
+        souls: u64,
+        exact: Option<&str>,
+    ) -> Self {
         let d = scratch(tag);
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
         let entries = d.join("entries");
@@ -73,47 +88,55 @@ impl Case {
             entries.join("humanoid.json"),
         )
         .unwrap();
-        // This fixture exercises the approved one-holder revision before the shipped entry is revised.
-        let frame_file = entries.join("rack_upright_12ft.json");
-        let mut frame = json::parse(&std::fs::read_to_string(&frame_file).unwrap()).unwrap();
-        let state = &mut obj(&mut frame)
-            .iter_mut()
-            .find(|(k, _)| k == "state")
-            .unwrap()
-            .1;
-        let hold = &mut obj(state)
-            .iter_mut()
-            .find(|(k, _)| k == "hold_crew")
-            .unwrap()
-            .1;
-        set(hold, "default", number(1));
-        std::fs::write(frame_file, frame.to_json()).unwrap();
-        let mut carry =
-            json::parse(&std::fs::read_to_string(entries.join("carry.json")).unwrap()).unwrap();
-        work(&mut carry, "assembly");
-        std::fs::write(entries.join("carry.json"), carry.to_json()).unwrap();
         let plan_file = entries.join(format!("{plan}.json"));
-        let mut entry = json::parse(&std::fs::read_to_string(&plan_file).unwrap()).unwrap();
-        set(
-            &mut entry,
-            "children",
-            json::parse(r#"{"work":{"kind":"mars:carry_activity","most":1}}"#).unwrap(),
-        );
-        if let Some(target) = only {
-            let slots = &mut obj(&mut entry)
+        let plan_bytes = exact
+            .map(str::to_owned)
+            .unwrap_or_else(|| std::fs::read_to_string(&plan_file).unwrap());
+        let mut entry = json::parse(&plan_bytes).unwrap();
+        if exact.is_none() {
+            // This fixture exercises the approved one-holder revision before the shipped entry is revised.
+            let frame_file = entries.join("rack_upright_12ft.json");
+            let mut frame = json::parse(&std::fs::read_to_string(&frame_file).unwrap()).unwrap();
+            let state = &mut obj(&mut frame)
                 .iter_mut()
-                .find(|(k, _)| k == "slots")
+                .find(|(k, _)| k == "state")
                 .unwrap()
                 .1;
-            obj(slots).retain(|(n, _)| match target {
-                "upright_a" => n == target,
-                "beam_low_l" => n == target || n.starts_with("upright"),
-                "j1" => n != "s1" && n != "s2" && n != "stair",
-                "s1" => n != "s2" && n != "stair",
-                _ => true,
-            });
+            let hold = &mut obj(state)
+                .iter_mut()
+                .find(|(k, _)| k == "hold_crew")
+                .unwrap()
+                .1;
+            set(hold, "default", number(1));
+            std::fs::write(frame_file, frame.to_json()).unwrap();
+            let mut carry =
+                json::parse(&std::fs::read_to_string(entries.join("carry.json")).unwrap()).unwrap();
+            work(&mut carry, "assembly");
+            std::fs::write(entries.join("carry.json"), carry.to_json()).unwrap();
+            set(
+                &mut entry,
+                "children",
+                json::parse(r#"{"work":{"kind":"mars:carry_activity","most":1}}"#).unwrap(),
+            );
+            if let Some(target) = only {
+                let slots = &mut obj(&mut entry)
+                    .iter_mut()
+                    .find(|(k, _)| k == "slots")
+                    .unwrap()
+                    .1;
+                obj(slots).retain(|(n, _)| match target {
+                    "upright_a" => n == target,
+                    "beam_low_l" => n == target || n.starts_with("upright"),
+                    "j1" => n != "s1" && n != "s2" && n != "stair",
+                    "s1" => n != "s2" && n != "stair",
+                    _ => true,
+                });
+            }
+            std::fs::write(&plan_file, entry.to_json()).unwrap();
+        } else {
+            std::fs::write(&plan_file, &plan_bytes).unwrap();
+            assert_eq!(std::fs::read_to_string(&plan_file).unwrap(), plan_bytes);
         }
-        std::fs::write(&plan_file, entry.to_json()).unwrap();
         let slots = entry.get("slots").unwrap().obj().unwrap();
         let places: Vec<Place> = slots
             .iter()
@@ -565,7 +588,11 @@ impl Case {
                     .flat_map(|effect| effect.events.into_iter().flatten())
                     .filter(|event| event.name.as_str() == "souls:member-waiting")
                     .collect();
-                panic!("joined members did not fill {missing:?}; waits={waits:?}; {why:?}");
+                panic!(
+                    "joined members filled {}/{}; missing={missing:?}; waits={waits:?}; {why:?}",
+                    self.places.len() - missing.len(),
+                    self.places.len()
+                );
             }
             std::thread::sleep(Duration::from_millis(50));
         }
