@@ -458,7 +458,9 @@ The harness is a stub that reads each claimed Soul's brief, confirms and acks it
 
 The table puts each arm's numbers beside the bench's `EXPECTED`:
 
-- each daemon's memory and CPU, and the world's three programs' memory;
+- each daemon's memory and CPU, and the world's three programs' memory. RSS counts node's own file-backed pages, which
+  every daemon shares, once per process, so a sum of RSS overstates what the daemons hold. On Linux the table also
+  gives each daemon's proportional share (PSS) and private anonymous memory, and report.json a bare `node` beside them;
 - the dispatcher's start to the harness's spawn, and its own peak memory;
 - each owner message's send to the turn that served it;
 - the prompt's and the briefs' bytes.
