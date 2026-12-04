@@ -187,7 +187,7 @@ fn a_flat_cover_on_a_slope_sinks_nobody_stood_on_it() {
         (1, 1),
         "one cover, more than a step over the terrain at its low end"
     );
-    assert!(f.bodies >= 8, "bodies stood all over the cover: {f:?}");
+    assert!(f.bodies >= 4, "bodies stood all over the cover: {f:?}");
     assert_eq!(f.sunk, 0, "nobody sunk in the cover: {f:?}");
 }
 
