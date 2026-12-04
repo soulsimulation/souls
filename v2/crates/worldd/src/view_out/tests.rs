@@ -5896,7 +5896,7 @@ fn m23_a_writer_killed_mid_part_writes_the_same_files_again() {
     let a = Id::new(Scope([73; 16]), 1).unwrap();
     let b = Id::new(Scope([74; 16]), 1).unwrap();
     let record = |r: u64| {
-        let node = if r % 2 == 0 { a } else { b };
+        let node = if r.is_multiple_of(2) { a } else { b };
         let effect = match r {
             0 | 1 => w3e_create(&h, r, node, h.zone, Audience::Everyone),
             _ => w3e_effect(
