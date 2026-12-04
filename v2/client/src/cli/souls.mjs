@@ -33,7 +33,10 @@
 //                                             word alone (rise, dance) is the body's act or the one act here by it
 //                                             (several or none are refused, named); ids or <name>=<id> after an act
 //                                             are its thing arguments (C10); a walk's
-//                                             gait=walk|jog|run sets its pace (0.135 G1). An activity (dance, yoga,
+//                                             gait=walk|jog|run, on any walk of the list, sets the whole list's pace
+//                                             (0.135 G1, #5919); any other argument goes on the first act, and on a
+//                                             fallback is refused (act-args-not-first), as the world would drop it;
+//                                             the answer's params say what the world received. An activity (dance, yoga,
 //                                             push_ups...) goes on unbroken until the next act or `stop`; for=<s>
 //                                             (90s, 2m, 1h) sets its time, and keeps a gesture (wave, clap) up that long
 //   souls.mjs walk <x>,<z> [--wait]           walks to that point (metres, x east and z south): onto the ground there,
