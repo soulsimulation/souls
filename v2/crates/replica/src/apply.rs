@@ -178,6 +178,12 @@ impl Replica {
         }
     }
 
+    /// Shares the fields of each node equal in `other`'s tree with that one ([`Tree::share_fields_with`], #6013): how
+    /// many it shared. Nothing the copy holds changes.
+    pub fn share_fields_with(&mut self, other: &Replica) -> usize {
+        self.tree.share_fields_with(&other.tree)
+    }
+
     /// Applies one part's stored bytes, whole or not at all.
     pub fn apply_bytes(&mut self, bytes: &[u8]) -> R<()> {
         let part = Part::read(bytes)?;

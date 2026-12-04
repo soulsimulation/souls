@@ -3770,7 +3770,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         self.player = PublicPlayer::start(self.header.stored(), &baseline)?;
         let checkpoint = take_bytes(&mut seed, 2)?;
         let record = obj_uint(&seed, 3)?;
-        self.canonical = if seed.contains_key(&10) {
+        let recovered = if seed.contains_key(&10) {
             // A generation's seed (#3833): the copy and what the writer carried at its rollover.
             self.carry(&mut seed)?
         } else if checkpoint.is_empty() {
@@ -3788,6 +3788,9 @@ impl<S: ObjectStore> PublicWriter<S> {
             }
             Replica::restored(self.header.clone(), r.tree, r.root.version.sequence)
         };
+        // The copy the writer was opened with (the engine's start, #6013): kept aside until the chain is replayed and
+        // checked, then the recovered tree shares the fields of every node equal in both with it.
+        let opened = std::mem::replace(&mut self.canonical, recovered);
         self.inside = Inside::new(&self.closed_kinds);
         self.inside.seed(self.canonical.tree());
         self.cursor = record;
@@ -3937,6 +3940,15 @@ impl<S: ObjectStore> PublicWriter<S> {
         if played && self.shown(self.canonical.tree())? != *self.player.state() {
             return Err(fault("stream-recovery", "canonical projection differs"));
         }
+        // Checked: the nodes unchanged since the engine's start now hold its fields, not a copy of them (#6013).
+        let began = std::time::Instant::now();
+        let shared = self.canonical.share_fields_with(&opened);
+        drop(opened);
+        eprintln!(
+            "worldd: the public stream's tree shares the fields of {shared} of {} nodes with the engine's ({:.1} ms)",
+            self.canonical.tree().counts().0,
+            began.elapsed().as_secs_f64() * 1000.0
+        );
         for (name, hash) in files {
             let path = self.generation_dir().join(&name);
             let bytes = self.get(&hash)?;

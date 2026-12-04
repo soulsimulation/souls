@@ -513,6 +513,29 @@ impl Tree {
         }
     }
 
+    /// Points the fields of each live node here at `other`'s, where the same id is live there with equal fields that
+    /// are not already the same allocation (#6013): how many it shared. Equal values encode to the same bytes (no
+    /// floats), so nothing here changes value, order or hash; every writer goes through `Arc::make_mut`, so a write on
+    /// either side afterwards copies the node's fields and leaves the other's as they were.
+    pub fn share_fields_with(&mut self, other: &Tree) -> usize {
+        let mut shared = 0;
+        for rec in self.nodes.iter_mut().filter(|r| r.life == Life::Live) {
+            let Some(theirs) = other
+                .by_id
+                .get(&rec.id)
+                .map(|&slot| &other.nodes[slot as usize])
+                .filter(|t| t.life == Life::Live)
+            else {
+                continue;
+            };
+            if !Arc::ptr_eq(&rec.fields, &theirs.fields) && rec.fields == theirs.fields {
+                rec.fields = Arc::clone(&theirs.fields);
+                shared += 1;
+            }
+        }
+        shared
+    }
+
     /// Whether each of the world's boot entries can be carried, by entry name (#5983), as [`Tree::set_carried_kinds`]
     /// set it.
     pub fn carried_kinds(&self) -> &BTreeMap<String, bool> {
@@ -1890,4 +1913,130 @@ fn int(n: i64) -> Value {
 
 fn vec3(v: Vec3) -> Value {
     Value::Array(vec![int(v.x), int(v.y), int(v.z)])
+}
+
+#[cfg(test)]
+mod share_tests {
+    use super::*;
+    use crate::effects::{
+        Actor, Cause, ChangeRec, Envelope, FIXTURE_HEADER, FIXTURES, Rest, fixture_bytes,
+    };
+    use crate::encode::encode;
+
+    fn header() -> Header {
+        Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap()
+    }
+
+    /// T6's base fixture, applied to a tree of its own.
+    fn base(h: &Header) -> Tree {
+        let text = FIXTURES.iter().find(|(n, _)| *n == "0-base").unwrap().1;
+        let part = Part::read(&fixture_bytes(text).unwrap()).unwrap();
+        let root = h
+            .kinds
+            .iter()
+            .find(|k| k.as_str().starts_with("souls:place@"))
+            .unwrap();
+        let mut t = Tree::start(h.zone, root.clone());
+        t.apply(h, &part).unwrap();
+        t
+    }
+
+    /// A part of one effect setting `field` of `node` to `to`, through its bytes.
+    fn set(h: &Header, t: &Tree, node: Id, field: u64, to: u64) -> Part {
+        let effect = Effect {
+            envelope: Envelope {
+                sequence: t.next(),
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node,
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change: Change::Set {
+                    node,
+                    field,
+                    to: Value::Uint(to),
+                    by: None,
+                },
+                rest: Rest::new(),
+            }]),
+            events: None,
+            rest: Rest::new(),
+        };
+        let v = Value::Map(BTreeMap::from([
+            (1, Value::Bytes(h.hash().to_bytes())),
+            (2, Value::Array(vec![effect.to_value()])),
+        ]));
+        Part::read(&encode(&v).unwrap()).unwrap()
+    }
+
+    fn fields_of(t: &Tree, id: Id) -> &Arc<BTreeMap<u64, Value>> {
+        &t.nodes[t.by_id[&id] as usize].fields
+    }
+
+    fn live(t: &Tree) -> Vec<Id> {
+        let mut ids: Vec<Id> = t
+            .nodes
+            .iter()
+            .filter(|r| r.life == Life::Live)
+            .map(|r| r.id)
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    /// #6013 (M26.2): two trees built apart from the same records share every node's fields after the call; a node
+    /// whose fields differ keeps its own; a write to a shared node on one side leaves the other's as they were; neither
+    /// tree's state or sealed hashes change.
+    #[test]
+    fn share_fields_with_points_equal_nodes_at_one_allocation_and_changes_nothing() {
+        let h = header();
+        let (mut a, mut b) = (base(&h), base(&h));
+        let ids = live(&a);
+        assert_eq!(ids, live(&b));
+        assert!(ids.len() > 2);
+        assert!(
+            ids.iter()
+                .all(|id| !Arc::ptr_eq(fields_of(&a, *id), fields_of(&b, *id))),
+            "built apart, no node shares its fields"
+        );
+        // One node differs: `b`'s first node but the root has a field `a`'s has not.
+        let differs = ids.iter().copied().find(|id| *id != h.zone).unwrap();
+        let part = set(&h, &b, differs, 99, 1);
+        b.apply(&h, &part).unwrap();
+        let (a_state, b_state) = (a.to_state(), b.to_state());
+        let (a_seal, b_seal) = (
+            a.seal_whole().unwrap().hashes(),
+            b.seal_whole().unwrap().hashes(),
+        );
+
+        let shared = a.share_fields_with(&b);
+        assert_eq!(shared, ids.len() - 1, "every node but the one that differs");
+        for id in &ids {
+            assert_eq!(
+                Arc::ptr_eq(fields_of(&a, *id), fields_of(&b, *id)),
+                *id != differs,
+                "{id:?}"
+            );
+        }
+        assert_eq!(a.share_fields_with(&b), 0, "a second call shares nothing new");
+        assert_eq!(a.to_state(), a_state);
+        assert_eq!(b.to_state(), b_state);
+        assert_eq!(a.seal_whole().unwrap().hashes(), a_seal);
+        assert_eq!(b.seal_whole().unwrap().hashes(), b_seal);
+
+        // A write to a node now shared, on `a`'s side, copies its fields there and leaves `b`'s as they were.
+        let written = ids.iter().copied().find(|id| *id != differs).unwrap();
+        let before = fields_of(&b, written).clone();
+        let part = set(&h, &a, written, 98, 7);
+        a.apply(&h, &part).unwrap();
+        assert!(!Arc::ptr_eq(fields_of(&a, written), fields_of(&b, written)));
+        assert_eq!(fields_of(&a, written).get(&98), Some(&Value::Uint(7)));
+        assert!(Arc::ptr_eq(fields_of(&b, written), &before));
+        assert_eq!(fields_of(&b, written).get(&98), None);
+        assert_eq!(b.to_state(), b_state);
+        assert_eq!(b.seal_whole().unwrap().hashes(), b_seal);
+        assert_ne!(a.to_state(), a_state);
+    }
 }

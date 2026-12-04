@@ -6135,3 +6135,154 @@ fn m25_a_still_interval_and_a_rollover_copy_the_published_state_at_most_once() {
     drop(again);
     fs::remove_dir_all(&d).unwrap();
 }
+
+/// Every file under `dir`, by its path below it, sorted: its name and bytes.
+fn i6013_files(dir: &Path, below: &str, out: &mut Vec<(String, Vec<u8>)>) {
+    for e in fs::read_dir(dir).unwrap() {
+        let e = e.unwrap();
+        let name = format!("{below}/{}", e.file_name().into_string().unwrap());
+        if e.file_type().unwrap().is_dir() {
+            i6013_files(&e.path(), &name, out);
+        } else {
+            out.push((name, fs::read(e.path()).unwrap()));
+        }
+    }
+    out.sort();
+}
+
+/// How many of `a`'s live nodes hold the same fields as in `b`, and how many of those hold `b`'s very allocation.
+fn i6013_shared(a: &replica::tree::Tree, b: &replica::tree::Tree) -> (usize, usize, usize) {
+    let (mut nodes, mut equal, mut shared) = (0, 0, 0);
+    let mut stack = vec![a.root()];
+    while let Some(h) = stack.pop() {
+        let node = a.node(h).unwrap();
+        nodes += 1;
+        if let Some(theirs) = b.handle(node.id()).and_then(|t| b.node(t))
+            && node.fields() == theirs.fields()
+        {
+            equal += 1;
+            shared += usize::from(std::ptr::eq(node.fields(), theirs.fields()));
+        }
+        stack.extend(a.children(h).unwrap().iter().copied());
+    }
+    (nodes, equal, shared)
+}
+
+/// #6013's run: a world of a dozen bodies streamed from its first start, then started a second and a third time from
+/// a checkpoint of the engine's copy, a field set after each start. Returns every file of the stream's folder and every
+/// recovery object of the store after each later start, as bytes, and what each later start's recovered tree held:
+/// its nodes, those equal to the engine's, and those sharing the engine's fields.
+fn i6013_run() -> (Vec<u8>, Vec<(usize, usize, usize)>) {
+    let h = header();
+    let d = scratch("i6013");
+    let views = d.join("views");
+    let store = directoryd::directory::store::Memory::default();
+    let start = |initial, record, checkpoint| PublicStart {
+        root: &views,
+        header: &h,
+        key: key(&h),
+        initial,
+        record,
+        checkpoint,
+        text: None,
+        names: None,
+        clock_seed: None,
+        history: None,
+    };
+    let bodies: Vec<Id> = (1..=12)
+        .map(|i| Id::new(Scope([73; 16]), i).unwrap())
+        .collect();
+    let mut actual = Replica::start(h.stored()).unwrap();
+    let mut out = PublicWriter::open(start(actual.frozen(), 0, None), &store).unwrap();
+    let made = w3e_packet(
+        &h,
+        bodies
+            .iter()
+            .enumerate()
+            .map(|(i, b)| w3e_create(&h, i as u64, *b, h.zone, Audience::Everyone))
+            .collect(),
+    );
+    actual.apply_bytes(&made).unwrap();
+    out.push(0, &made).unwrap();
+    out.flush().unwrap();
+    let (mut all, mut held) = (Vec::new(), Vec::new());
+    // The engine's checkpoints, one writer for both (each takes only what changed since the last).
+    let mut cps =
+        sim::checkpoint::Checkpoints::open(&d.join("cp"), 1, sim::checkpoint::Blobs::default())
+            .unwrap();
+    for record in 1..=2u64 {
+        drop(out);
+        let version = replica::ids::Version {
+            lineage: h.lineage,
+            zone: h.zone,
+            epoch: h.epoch,
+            sequence: actual.version(),
+        };
+        cps.take(actual.tree_for_seal(), version, record, &[])
+            .unwrap();
+        cps.wait().unwrap();
+        let cp = fs::read(d.join("cp").join(format!("ckpt-{record:020}"))).unwrap();
+        out = PublicWriter::open(start(actual.frozen(), record, Some(cp)), &store).unwrap();
+        held.push(i6013_shared(out.canonical.tree(), actual.tree()));
+        let body = bodies[record as usize];
+        let p = w3e_packet(
+            &h,
+            vec![w3e_effect(
+                actual.version(),
+                body,
+                Audience::Everyone,
+                Body::Changes(vec![ChangeRec {
+                    change: set(body, 40, Value::Uint(record)),
+                    rest: Rest::new(),
+                }]),
+            )],
+        );
+        actual.apply_bytes(&p).unwrap();
+        out.push(record, &p).unwrap();
+        out.flush().unwrap();
+        let mut files = Vec::new();
+        i6013_files(&views, "", &mut files);
+        for k in store.list("").unwrap() {
+            files.push((k.clone(), store.get(&k).unwrap().unwrap().bytes));
+        }
+        for (name, mut bytes) in files {
+            if name.ends_with(&format!("/{POINTER}")) {
+                // The pointer less its anchor's wall time (field 6), the one field a run's clock sets.
+                let mut p = object_map(&bytes).unwrap();
+                p.remove(&6).unwrap();
+                bytes = encode(&Value::Map(p)).unwrap();
+            }
+            all.extend((name.len() as u64).to_le_bytes());
+            all.extend(name.as_bytes());
+            all.extend((bytes.len() as u64).to_le_bytes());
+            all.extend(bytes);
+        }
+    }
+    drop(out);
+    fs::remove_dir_all(&d).unwrap();
+    (all, held)
+}
+
+/// #6013 (M26.3): after a second and a third start the stream's folder and its recovery store hold the bytes main's
+/// writer wrote, and the recovered tree holds the engine's fields for every node equal in both (here all of them).
+///
+/// The pin was taken by running this test on main's writer: `view_out/mod.rs` as at #6024's head (ed9db0fad) with
+/// this `tests.rs`. The test then fails only on the pin, printing main's hash.
+#[test]
+fn i6013_a_restarted_writer_shares_the_engines_fields_and_writes_the_bytes_main_wrote() {
+    let (all, held) = i6013_run();
+    let got = replica::encode::to_hex(&replica::ids::sha256(&all));
+    println!(
+        "6013: {} bytes after the second and third starts, sha256 {got}; held {held:?}",
+        all.len()
+    );
+    assert_eq!(got, I6013_MAIN, "the folder or store differs from main's");
+    for (nodes, equal, shared) in held {
+        assert_eq!(nodes, 13, "the root and a dozen bodies");
+        assert_eq!(equal, nodes, "recovered to the engine's state");
+        assert_eq!(shared, equal, "every equal node holds the engine's fields");
+    }
+}
+
+/// The SHA-256 of [`i6013_run`]'s bytes on main's writer (ed9db0fad).
+const I6013_MAIN: &str = "6243e0322ef2ef51d123c5c7a573e76564b6e44c6d05a9e577326189a647f536";
