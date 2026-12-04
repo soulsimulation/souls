@@ -152,7 +152,7 @@ export class Away {
     const mode = this.mode();
     if (!mode || req.generation !== mode.generation) fail('away-generation');
     if (req.do === 'resting') {
-      if (![null, 'wake-budget-exhausted', 'three-failed-starts'].includes(req.reason)) fail('away-resting');
+      if (![null, 'wake-budget-exhausted', 'three-failed-starts', 'quiet-hours'].includes(req.reason)) fail('away-resting');
       this.data.resting = { reason: req.reason, nextAt: req.nextAt ?? null }; this.commit(); return { ok: true };
     }
     if (!id(req.turnId)) fail('away-turn');
