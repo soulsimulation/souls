@@ -68,6 +68,66 @@ test('#5568: the carry page reads only load-kind nodes, and a kind defined after
  assert.deepEqual(f.loads[entityId('late')].p,[2,0,0]);
 });
 
+// Self-contained controls for the listed current-sample left/right drawing stand-in.
+function lateContact(at=1000000,rot=I,pair:CarryGrips['holds'][number]['handsUm']=[[0,0,-100000],[0,0,100000]]){
+ const parts=new CarriedParts({apply:()=>{}}),byBody=new Map([['person','draw-person']]),m=member('person');
+ const g:CarryGrips={crew:'team',load:'object',phase:'souls:held',sinceUs:0,holds:[{body:'person',grip:'point:handle',gripUm:[0,0,0],handsUm:pair}]};
+ const snapshot=()=>({t:'snapshot' as const,s:{nodes:[n('floor',null),n('person','floor',{at,rot,soul:m.soul}),n('object','floor',{at}),n('team','floor',{at,crewMembers:[m],carryGrips:g})],removed:[]}});
+ parts.receive(snapshot());
+ const feed=(p:Partial<PartRec>)=>parts.receive({t:'part',p:{number:1,from:at,to:at,nodes:[],removed:[],samples:[],hash:true,...p}});
+ const page=(time:number)=>carryPageAt(time,byBody,parts)!;
+ return{parts,byBody,g,m,feed,page,snapshot};
+}
+test('current cosmetic contacts: late snapshot draws exactly both published points with explicit current provenance',()=>{
+ const{parts,g,page}=lateContact(),f=page(1000000),b=f.bodies['draw-person'];
+ assert.equal(parts.recorded.anatomical(g,'person'),null);assert.deepEqual(f.errors,[]);assert(b);
+ assert.deepEqual(b.assignment,{source:'current-sample-cosmetic',chosenAt:1000000});
+ assert.deepEqual([b.hands.left,b.hands.right],b.order.map(i=>worldPoint(f.observations[0].pose!,g.holds[0].handsUm[i])));
+ assert.equal(parts.recorded.anatomical(g,'person'),null,'cosmetic selection never claims original boundary recovery');
+});
+test('current cosmetic contacts: complete ancestry keeps the historical drawing choice',()=>{
+ const{parts,byBody,grips,feed,members}=fixture();feed({carryChanges:[{at:0,node:'crew',members},{at:0,node:'crew',grips:grips(0)}]});
+ const b=carryPageAt(500000,byBody,parts)!.bodies['draw-body0'];assert.deepEqual(b.order,[0,1]);assert.deepEqual(b.assignment,{source:'historical-boundary',chosenAt:0});
+});
+test('current cosmetic contacts: turning, sliding and continuous phases keep the chosen bijection',()=>{
+ const{g,feed,page}=lateContact();assert.deepEqual(page(1000000).bodies['draw-person'].order,[0,1]);
+ const slid={...g,holds:[{...g.holds[0],handsUm:[[0,1000000,-100000],[0,1000000,100000]] as [[number,number,number],[number,number,number]]}]};
+ feed({from:1000000,to:2000000,samples:[['person','floor',null,2000000,0,0,0,[0,0,Q,0]]],carryChanges:[{at:2000000,node:'team',grips:slid}]});
+ feed({from:2000000,to:3000000,carryChanges:[{at:3000000,node:'team',grips:{...slid,phase:'souls:carry',sinceUs:3000000}}]});
+ for(const time of[2000000,3000000,2000000]){const b=page(time).bodies['draw-person'];assert.deepEqual(b.order,[0,1]);assert.deepEqual(b.assignment,{source:'current-sample-cosmetic',chosenAt:1000000});assert.equal(b.hands.left[1],1);}
+});
+test('current cosmetic contacts: a later selection is unavailable to an earlier depicted query',()=>{
+ const{page}=lateContact();assert(page(1500000).bodies['draw-person']);assert(!page(1250000).bodies['draw-person']);assert(page(1250000).errors.includes('carrier-frame:person'));
+});
+test('current cosmetic contacts: snapshot reset and same-time release/reacquisition invalidate old choices',()=>{
+ const a=lateContact();a.page(1000000);a.parts.receive(lateContact(2000000,[0,0,Q,0]).snapshot());
+ const reset=a.page(2000000).bodies['draw-person'];assert.deepEqual(reset.order,[1,0]);assert.deepEqual(reset.assignment,{source:'current-sample-cosmetic',chosenAt:2000000});
+ const b=lateContact();b.page(1000000);b.feed({from:1000000,to:2000000,carryChanges:[{at:2000000,node:'team',grips:{...b.g,phase:'souls:released',sinceUs:2000000}},{at:2000000,node:'team',grips:{...b.g,sinceUs:2000000}}]});
+ assert.equal(b.page(2000000).bodies['draw-person'].assignment.chosenAt,2000000);
+});
+test('current cosmetic contacts: missing membership, removal/recreation and expiry cannot inherit the choice',()=>{
+ for(const kind of['membership','removal','expiry','gap']){
+  const a=lateContact();a.page(1000000);
+  if(kind==='membership'){a.feed({from:1500000,to:1500000,carryChanges:[{at:1500000,node:'team',members:[]}]});assert(!a.page(1500000).bodies['draw-person']);a.feed({from:2000000,to:2000000,carryChanges:[{at:2000000,node:'team',members:[a.m]}]});}
+  if(kind==='removal'){a.feed({from:1500000,to:1500000,removed:['person']});assert(!a.page(1500000).bodies['draw-person']);a.feed({from:2000000,to:2000000,nodes:[n('person','floor',{at:2000000,soul:a.m.soul})]});}
+  if(kind==='expiry'){a.feed({from:1000000,to:1000000,carryChanges:[{at:1000000,node:'team',grips:{...a.g,untilUs:1500000}}]});assert(!a.page(1500000).bodies['draw-person']);a.feed({from:2000000,to:2000000,carryChanges:[{at:2000000,node:'team',grips:{...a.g,sinceUs:0}}]});}
+  if(kind==='gap')a.feed({from:2000000,to:2000000});
+  const b=a.page(2000000).bodies['draw-person'];assert(b,kind);assert.equal(b.assignment.chosenAt,2000000,kind+' invalidates the old cosmetic assignment');
+ }
+});
+test('current cosmetic contacts: incomplete current facts and future contacts fail closed',()=>{
+ for(const missing of['body','load','pair','time','future']){
+  const a=lateContact();
+  if(missing==='body')a.feed({removed:['person']});if(missing==='load')a.feed({removed:['object']});
+  if(missing==='pair')a.g.holds[0].handsUm=[[0,0,0]] as unknown as CarryGrips['holds'][number]['handsUm'];
+  if(missing==='future'){a.parts.receive({...a.snapshot(),s:{...a.snapshot().s,nodes:a.snapshot().s.nodes.map(x=>x.id==='team'?{...x,carryGrips:{...a.g,sinceUs:2000000}}:x)}});}
+  const f=a.page(missing==='time'?NaN:1000000);assert(!f.bodies['draw-person'],missing);assert(f.errors.length||missing==='future',missing);
+ }
+});
+for(const pair of[[[0,0,0],[0,200000,0]],[[0,0,0],[0,0,0]]] as CarryGrips['holds'][number]['handsUm'][])test('current cosmetic contacts: generic vertical or tied pair has a deterministic bijection '+JSON.stringify(pair),()=>{
+ const a=lateContact(1000000,I,pair),b=a.page(1000000).bodies['draw-person'];assert.deepEqual(b.order,[0,1]);assert.deepEqual([b.hands.left,b.hands.right],pair.map(p=>worldPoint(a.parts.recorded.pose('object',1000000)!,p)));
+});
+
 // Opt-in recording control: baseline, Parts and catch-up pointer bytes stay unchanged in the real worker.
 // The sequential positive deliberately controls pointer progression and removes the later quiet watermark.
 // No recording is committed; invoke with CARRY_CATCHUP_HARNESS and --test-name-pattern='catch-up discriminator'.
