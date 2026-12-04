@@ -1794,6 +1794,8 @@ impl Engine {
         let mut walks = Vec::new();
         for (m, at) in hands.iter().zip(points) {
             let (_, feet) = stands(c, m.body)?;
+            pickup_delta(feet, at)?;
+            pickup_delta(middle, at)?;
             if apart(feet, at) > skills::route::AT_SPOT {
                 walks.push(Walk {
                     activity: crew,
@@ -1880,6 +1882,10 @@ fn member_across(entry: Option<&Json>) -> R<i64> {
         .ok()
         .and_then(|n| n.checked_mul(1000))
         .ok_or_else(invalid)
+}
+
+fn pickup_delta(from: Vec3, station: Vec3) -> R<[i64; 2]> {
+    Ok([from.x - station.x, from.z - station.z])
 }
 
 fn take_places(
@@ -2163,6 +2169,73 @@ mod selection_tests {
         .unwrap_err();
         assert_eq!(refused.name, "member.stance-invalid");
         assert!(refused.detail.contains("member_across_mm"));
+    }
+
+    #[test]
+    fn pickup_station_vector_sum_overflow_is_a_named_refusal() {
+        let entry = replica::rules::json::parse(include_str!(
+            "../../../../content/kinds/construction/deck_beam.json"
+        ))
+        .unwrap();
+        let load = Load::of(&entry).unwrap();
+        let grips = grips::grips_of(&entry).unwrap();
+        let field = replica::rules::json::parse(r#"{"state":{"member_across_mm":{"type":"int","unit":"mm","default":-9223372036854775}}}"#).unwrap();
+        let across = member_across(Some(&field)).unwrap();
+        let bodies = [1, 2].map(|n| Id::new(replica::ids::Scope([0x59; 16]), n).unwrap());
+        let refused = take_places(
+            &load,
+            &grips,
+            (Vec3::ZERO, replica::pose::Quat::from_yaw_mdeg(57).unwrap()),
+            Some(850_000),
+            across,
+            &bodies,
+        )
+        .unwrap_err();
+        assert_eq!(refused.name, "member.stance-invalid");
+        assert!(refused.detail.contains("member_across_mm"));
+    }
+
+    #[test]
+    fn pickup_station_far_feet_delta_is_a_named_refusal() {
+        let entry = replica::rules::json::parse(include_str!(
+            "../../../../content/kinds/construction/deck_beam.json"
+        ))
+        .unwrap();
+        let load = Load::of(&entry).unwrap();
+        let grips = grips::grips_of(&entry).unwrap();
+        let field = replica::rules::json::parse(r#"{"state":{"member_across_mm":{"type":"int","unit":"mm","default":9223372036854775}}}"#).unwrap();
+        let across = member_across(Some(&field)).unwrap();
+        let bodies = [1, 2].map(|n| Id::new(replica::ids::Scope([0x59; 16]), n).unwrap());
+        let points = take_places(
+            &load,
+            &grips,
+            (Vec3::ZERO, replica::pose::Quat::IDENTITY),
+            Some(850_000),
+            across,
+            &bodies,
+        )
+        .unwrap();
+        assert_eq!(points[0].x, -9_223_372_036_854_775_000);
+        let refused = pickup_delta(Vec3::new(1_000_000, 0, 0), points[0]).unwrap_err();
+        assert_eq!(refused.name, "member.stance-invalid");
+        assert!(refused.detail.contains("member_across_mm"));
+        // The facing call needs the same guard for middle minus station, including either axis.
+        for station in [Vec3::new(i64::MIN, 0, 0), Vec3::new(0, 0, i64::MIN)] {
+            assert_eq!(
+                pickup_delta(Vec3::ZERO, station).unwrap_err().name,
+                "member.stance-invalid"
+            );
+        }
+        assert_eq!(
+            pickup_delta(Vec3::new(i64::MIN, 0, i64::MIN), Vec3::ZERO)
+                .unwrap_err()
+                .name,
+            "member.stance-invalid"
+        );
+        assert_eq!(
+            pickup_delta(Vec3::ZERO, Vec3::new(-450_000, 0, 850_000)).unwrap(),
+            [450_000, -850_000]
+        );
     }
 
     #[test]
