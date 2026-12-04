@@ -5373,14 +5373,16 @@ mod shared_ground_tests {
                 let t = pc.triangles.first()?;
                 let v = |k: usize| pc.vertices[t[k] as usize];
                 let mid = |a: usize| (0..3).map(|k| i64::from(v(k)[a])).sum::<i64>() * 1000 / 3;
-                town.map
-                    .spot(ground, Vec3::new(mid(0), mid(1), mid(2)))
+                town.map.spot(ground, Vec3::new(mid(0), mid(1), mid(2)))
             })
             .collect();
         assert!(spots.len() > 20, "the open ground has pieces");
         let mut found = 0;
         for k in 0..40 {
-            let (a, b) = (spots[k * 7 % spots.len()], spots[(k * 13 + 5) % spots.len()]);
+            let (a, b) = (
+                spots[k * 7 % spots.len()],
+                spots[(k * 13 + 5) % spots.len()],
+            );
             found += usize::from(town.map.route(&town.tree, a, b, crate::routes::ALL).is_ok());
         }
         assert!(found > 20, "{found} of 40 routes found");
