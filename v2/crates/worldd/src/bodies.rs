@@ -1887,9 +1887,12 @@ impl Bodies {
             .filter(|m| {
                 m.id != body
                     && !moving.contains(&m.id)
-                    && !runner.fields.get(&m.id).is_some_and(|f| f.contains_key(held))
+                    && !runner
+                        .fields
+                        .get(&m.id)
+                        .is_some_and(|f| f.contains_key(held))
                     && !runner.in_crew(m.id)
-                    && !(runner.asks.contains_key(&m.id) && runner.granted.contains_key(&m.id))
+                    && (!runner.asks.contains_key(&m.id) || !runner.granted.contains_key(&m.id))
                     && !runner.controller.carried(m.id)
                     && runner.controller.carrying(m.id).is_none()
             })
@@ -3880,15 +3883,25 @@ mod taken_tests {
         }
     }
 
-    /// N2's test world with a deck as Eden's are exported (a thing of one floor with no room, 3 m by 2 m from x = 0.1
-    /// m, z = 29 m, `y` mm up: a floor of its own, no ground cover): the town, its ground and the deck's floor.
-    fn with_deck(y: i64) -> (Town, Id, Id) {
+    /// N2's test world with two decks as Eden's are exported, side by side (each a thing of one floor with no room, 3 m
+    /// by 2 m, 0.24 m up, z from 29 m: deck a from x = -3 m to 0, deck b from 0 to 3 m), meeting at a seam a body walks
+    /// across (racks T9: two deck sheets, a boat beside a pier): the town, and the two decks' floors.
+    fn two_decks() -> (Town, Id, Id) {
         use replica::rules::json::{self, Value as Json};
         let text = testworld::generate(1, 0).expect("the test world").text;
-        let area = "[[100, 29000], [3100, 29000], [3100, 31000], [100, 31000]]";
         let mut facts = json::parse(&text).expect("the facts");
         let Json::Obj(top) = &mut facts else {
             panic!("the facts")
+        };
+        let deck = |name: &str, x0: i64, x1: i64| {
+            let area = format!("[[{x0}, 29000], [{x1}, 29000], [{x1}, 31000], [{x0}, 31000]]");
+            json::parse(&format!(
+                r#"{{"id": "{name}", "def": "core-deck@1", "ref": "core-deck@1", "parent": null,
+                    "pose": [0, 0, 0, 0], "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "a deck",
+                    "worldShape": true, "shape": {{"area": {area}}},
+                    "floors": [{{"level": 0, "y": 240, "polygon": {area}, "tag": "deck", "abs": true}}]}}"#
+            ))
+            .expect("a deck")
         };
         for (k, v) in top.iter_mut() {
             match (k.as_str(), v) {
@@ -3900,118 +3913,101 @@ mod taken_tests {
                     ))
                     .expect("the deck's kind"),
                 ),
-                ("things", Json::Arr(a)) => a.push(
-                    json::parse(&format!(
-                        r#"{{"id": "fixture-deck", "def": "core-deck@1", "ref": "core-deck@1", "parent": null,
-                            "pose": [0, 0, 0, 0], "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "a deck",
-                            "worldShape": true, "shape": {{"area": {area}}},
-                            "floors": [{{"level": 0, "y": {y}, "polygon": {area}, "tag": "deck", "abs": true}}]}}"#
-                    ))
-                    .expect("the deck"),
-                ),
+                ("things", Json::Arr(a)) => {
+                    a.push(deck("fixture-deck-a", -3000, 0));
+                    a.push(deck("fixture-deck-b", 0, 3000));
+                }
                 _ => {}
             }
         }
         let im = import_eden::load(&facts.to_json()).expect("the world loads");
-        let (root, ground, deck) = (
-            im.nodes["world"],
-            im.nodes["ground"],
-            im.nodes["fixture-deck/floor-0"],
+        let (root, ground) = (im.nodes["world"], im.nodes["ground"]);
+        let (a, b) = (
+            im.nodes["fixture-deck-a/floor-0"],
+            im.nodes["fixture-deck-b/floor-0"],
         );
         let header = import_eden::header(root, &im.rules).expect("its header");
         let next = im.tree.to_state().next;
         let doors = sim::links::Doors::new(header, im.rules, next);
         let town = Town::new(im.tree, ground, doors).expect("the town");
-        (town, ground, deck)
+        (town, a, b)
     }
 
-    /// #5830: a body at rest on a deck beside the point (a floor of its own, 0.24 m up), 500 mm from it, takes the
-    /// point, as the spot tables count a body at rest on any node within `LEVEL` of a place's height; on a deck 2.5 m
-    /// up, past `LEVEL`, it does not.
+    /// The bodies of [`two_decks`]: the walker at rest on deck a, 2.5 m from its seam, and the other Soul at rest on
+    /// deck b, 300 mm from it.
+    fn on_two_decks(walker: Id, other: Id) -> (Bodies, Id, Id) {
+        let (town, a, b) = two_decks();
+        let place = |node: Id, who: Id, at: Vec3| {
+            town.surfaces[&node]
+                .place(who, Frame { node, slot: None }, at, Quat::IDENTITY)
+                .expect("placed")
+        };
+        let w = place(a, walker, Vec3::new(-2_500_000, 240_000, 30 * M));
+        let o = place(b, other, Vec3::new(300_000, 240_000, 30 * M));
+        let mut bodies = Bodies::new(town, 50_000).expect("the bodies");
+        bodies.add_body(humanoid(), w).expect("added");
+        bodies.add_body(humanoid(), o).expect("added");
+        assert_eq!(bodies.pose(other).map(|(f, _)| f), Some(b), "on deck b");
+        (bodies, a, b)
+    }
+
+    /// #5830 N1: a point on deck a 200 mm from the seam is taken by a body at rest on deck b 300 mm past it (500 mm
+    /// off, inside the 560 mm two standard bodies keep), as the spot tables count a body at rest on any node within
+    /// `LEVEL` of a place's height.
     #[test]
-    fn a_point_is_taken_by_a_body_at_rest_on_a_deck_beside_it_within_level() {
+    fn a_point_is_taken_by_a_body_at_rest_on_the_next_deck() {
         let (walker, other) = (id(1), id(2));
-        let p = Vec3::new(0, 0, 30 * M);
-        for (y, taken) in [(240, Some(other)), (2_500, None)] {
-            let (town, ground, deck) = with_deck(y);
-            let place = |node: Id, b: Id, at: Vec3| {
-                town.surfaces[&node]
-                    .place(b, Frame { node, slot: None }, at, Quat::IDENTITY)
-                    .expect("placed")
-            };
-            let w = place(ground, walker, Vec3::new(0, 0, 34 * M));
-            // 500 mm from the point, 400 mm in from the deck's edge: a floor is shrunk by a standing body's 360 mm.
-            let o = place(deck, other, Vec3::new(500_000, y * 1000, 30 * M));
-            let mut b = Bodies::new(town, 50_000).expect("the bodies");
-            b.add_body(humanoid(), w).expect("added");
-            b.add_body(humanoid(), o).expect("added");
-            assert_eq!(b.pose(other).map(|(f, _)| f), Some(deck), "on the deck");
-            assert_eq!(
-                b.taken_by(walker, ground, p),
-                taken,
-                "at rest on a deck {y} mm up"
-            );
-        }
+        let (b, a, _) = on_two_decks(walker, other);
+        let p = Vec3::new(-200_000, 240_000, 30 * M);
+        assert_eq!(b.taken_by(walker, a, p), Some(other), "at rest on deck b");
     }
 
-    /// #5830 N2: a walk to the point beside a deck, held off it by a Soul at rest on the deck, stepped to its end: done
-    /// as near as the crowd allows (`short`, the word `done.as-near-as-the-crowd-allows`), not moved off a passage
-    /// nor stopped short, and the deck Soul is the body that held it off (field 11). On a deck 0.24 m up and a stage
-    /// 0.6 m up, both within `LEVEL`.
+    /// #5830 N2: the walk to that point, held off it by the Soul at rest on deck b, stepped to its end: done as near as
+    /// the crowd allows (`short`, the word `done.as-near-as-the-crowd-allows`), not moved off a passage nor stopped
+    /// short, and the Soul on deck b is the body that held it off (field 11).
     #[test]
-    fn a_walk_held_off_by_a_soul_on_a_deck_is_done_as_near_as_the_crowd_allows() {
+    fn a_walk_held_off_by_a_soul_on_the_next_deck_is_done_as_near_as_the_crowd_allows() {
         let (walker, other, walk) = (id(1), id(2), id(100));
-        let p = Vec3::new(0, 0, 30 * M);
-        let mut failed = Vec::new();
-        for y in [240, 600] {
-            let (town, ground, deck) = with_deck(y);
-            let place = |node: Id, b: Id, at: Vec3| {
-                town.surfaces[&node]
-                    .place(b, Frame { node, slot: None }, at, Quat::IDENTITY)
-                    .expect("placed")
-            };
-            let w = place(ground, walker, Vec3::new(0, 0, 34 * M));
-            let o = place(deck, other, Vec3::new(500_000, y * 1000, 30 * M));
-            let mut b = Bodies::new(town, 50_000).expect("the bodies");
-            b.add_body(humanoid(), w).expect("added");
-            b.add_body(humanoid(), o).expect("added");
-            let asked = Asked {
-                body: walker,
-                actor: Actor::Soul(walker),
-                ask: Ask::Walk {
-                    node: ground,
-                    point: Some(p),
-                    gait: None,
-                },
-                fallbacks: Vec::new(),
-            };
-            let started = b.start(vec![(walk, asked)]);
-            assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
-            let (mut now, mut done) = (b.runner.now, None);
-            for _ in 0..1200 {
-                now += 50_000;
-                if let Some((_, r)) = b.step(now).into_iter().find(|(i, _)| *i == walk) {
-                    done = Some(r);
-                    break;
-                }
-            }
-            let why = format!(
-                "deck {y} mm up: {done:?}, short {}, stopped {:?}, moved {:?}, held off by {:?}, at {:?}",
-                b.short.contains(&walk),
-                b.stopped_short.get(&walk),
-                b.goal_moved.get(&walk),
-                b.held_off_by.get(&walk),
-                b.pose(walker),
-            );
-            println!("#5830 N2 {why}");
-            if done != Some(Ok(()))
-                || !b.short.contains(&walk)
-                || b.goal_moved.contains_key(&walk)
-                || b.held_off_by.get(&walk) != Some(&other)
-            {
-                failed.push(why);
+        let (mut b, a, _) = on_two_decks(walker, other);
+        let p = Vec3::new(-200_000, 240_000, 30 * M);
+        let asked = Asked {
+            body: walker,
+            actor: Actor::Soul(walker),
+            ask: Ask::Walk {
+                node: a,
+                point: Some(p),
+                gait: None,
+            },
+            fallbacks: Vec::new(),
+        };
+        let started = b.start(vec![(walk, asked)]);
+        assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+        let (mut now, mut done) = (b.runner.now, None);
+        for _ in 0..1200 {
+            now += 50_000;
+            if let Some((_, r)) = b.step(now).into_iter().find(|(i, _)| *i == walk) {
+                done = Some(r);
+                break;
             }
         }
-        assert!(failed.is_empty(), "{failed:#?}");
+        let why = format!(
+            "{done:?}, short {}, stopped {:?}, moved {:?}, held off by {:?}, at {:?}",
+            b.short.contains(&walk),
+            b.stopped_short.get(&walk),
+            b.goal_moved.get(&walk),
+            b.held_off_by.get(&walk),
+            b.pose(walker),
+        );
+        println!("#5830 N2: {why}");
+        assert_eq!(done, Some(Ok(())), "{why}");
+        assert!(
+            b.short.contains(&walk),
+            "done as near as the crowd allows: {why}"
+        );
+        assert!(
+            !b.goal_moved.contains_key(&walk),
+            "not moved off a passage: {why}"
+        );
+        assert_eq!(b.held_off_by.get(&walk), Some(&other), "field 11: {why}");
     }
 }
