@@ -326,10 +326,25 @@ fn pending_landing_exact_request_is_not_readmitted_after_restart() {
         got.kind, 1,
         "exact retry must recover the interrupted successful operation's receipt, not accept a new failing command: {got:?}"
     );
+    let Value::Map(request) = decode(&exact_request).unwrap().value else {
+        panic!("the original request");
+    };
+    let continued: Vec<_> = final_answers(&c.w, requested)
+        .into_iter()
+        .filter(|frame| {
+            let Value::Map(frame) = decode(frame).unwrap().value else {
+                return false;
+            };
+            let Some(Value::Map(answer)) = frame.get(&2) else {
+                return false;
+            };
+            answer.get(&1) == request.get(&1) && answer.get(&2) == request.get(&5)
+        })
+        .collect();
     assert_eq!(
-        final_answers(&c.w, requested).len(),
+        continued.len(),
         1,
-        "the original interrupted request needs one stored terminal answer; exact retry returned {got:?}"
+        "the original actor, user sequence and internal intent need one stored terminal answer together; exact retry returned {got:?}"
     );
     let accepted = records(&c.w)
         .into_iter()
@@ -341,7 +356,7 @@ fn pending_landing_exact_request_is_not_readmitted_after_restart() {
         .count();
     assert_eq!(
         accepted, 1,
-        "retry may not mint/reaccept the interrupted intent id"
+        "no post-restart command may reuse the interrupted intent id"
     );
 }
 
