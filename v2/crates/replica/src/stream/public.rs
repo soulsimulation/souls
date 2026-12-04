@@ -406,7 +406,12 @@ fn validate(header: &Header, value: &Value) -> R<()> {
             return bad("timer name");
         }
     }
-    let times = arr(field(m, 7)?)?
+    validate_times(field(m, 7)?)
+}
+
+/// A projection's time effects (field 7): each read, and the mappings among them a timeline.
+fn validate_times(v: &Value) -> R<()> {
+    let times = arr(v)?
         .iter()
         .map(TimeEffect::from_value)
         .collect::<Result<Vec<_>, _>>()
@@ -530,6 +535,436 @@ pub fn apply_observation(header: &Header, before: &Value, delta: &Value) -> R<Va
     let next = Value::Map(next);
     validate(header, &next)?;
     Ok(next)
+}
+
+// --- A producer's projection, kept by rows (#5577) ----------------------------------------------------------------
+
+/// A projection's keyed fields, in key order: each `[[id, value], ...]` in id order.
+const KEYED: [u64; 6] = [2, 3, 4, 6, 8, 9];
+
+/// What one effect may change in a public projection (#5577), read from its body: the nodes it writes (and of them
+/// the ones it makes), the links and timers it sets or clears, and whether it adds time effects.
+pub struct Touched {
+    nodes: BTreeSet<Id>,
+    made: BTreeSet<Id>,
+    links: BTreeSet<Id>,
+    timers: BTreeSet<Id>,
+    time: bool,
+}
+
+/// What `e` may change in a public projection, or `None` for an effect that takes nodes out or moves a subtree
+/// between zones (a remove, a transfer): a projection after it is worked out whole.
+pub fn touched(e: &crate::effects::Effect) -> Option<Touched> {
+    let mut t = Touched {
+        nodes: BTreeSet::new(),
+        made: BTreeSet::new(),
+        links: BTreeSet::new(),
+        timers: BTreeSet::new(),
+        time: false,
+    };
+    match &e.body {
+        Body::Changes(cs) => {
+            for c in cs {
+                match &c.change {
+                    Change::Create { node, .. } => {
+                        t.nodes.insert(*node);
+                        t.made.insert(*node);
+                    }
+                    Change::Reparent { node, .. } | Change::Set { node, .. } => {
+                        t.nodes.insert(*node);
+                    }
+                    Change::Motion(m) => {
+                        t.nodes.insert(m.node);
+                    }
+                    Change::Link { link, .. } | Change::Unlink { link } => {
+                        t.links.insert(*link);
+                    }
+                    Change::Remove { .. } => return None,
+                }
+            }
+        }
+        Body::Transfer(_) => return None,
+        Body::Time(_) => t.time = true,
+        Body::Timers(rs) => {
+            for r in rs {
+                match r {
+                    crate::effects::TimerRec::Set { timer, .. }
+                    | crate::effects::TimerRec::Clear { timer } => {
+                        t.timers.insert(*timer);
+                    }
+                }
+            }
+        }
+    }
+    Some(t)
+}
+
+/// Rows of a [`Projection`] worked out again: each keyed row's encoding (`None`: no row), field 7's, field 1, and the
+/// kinds the world defines when worked out whole.
+pub struct Rows {
+    rows: Vec<(u64, Id, Option<Vec<u8>>)>,
+    time: Option<Vec<u8>>,
+    next: u64,
+    defined: Option<BTreeSet<String>>,
+}
+
+/// The encoding of `v` where a keyed row stands in a projection, two levels down (so it is refused as too deep
+/// exactly where it would be in the whole projection's encoding).
+fn row_bytes(v: Value) -> R<Vec<u8>> {
+    let mut b = encoded(&Value::Array(vec![Value::Array(vec![v])]))?;
+    b.drain(..2);
+    Ok(b)
+}
+/// The encoding of `v` where field 7 stands, one level down.
+fn time_bytes(v: Value) -> R<Vec<u8>> {
+    let mut b = encoded(&Value::Array(vec![v]))?;
+    b.drain(..1);
+    Ok(b)
+}
+fn decoded(b: &[u8]) -> R<Value> {
+    crate::encode::decode(b)
+        .map(|d| d.value)
+        .map_err(|e| Refusal {
+            name: "encoding",
+            detail: e.to_string(),
+        })
+}
+fn pair(id: Id, v: Value) -> Value {
+    Value::Array(vec![id.to_value(), v])
+}
+/// A node of the projection's `all` (live public nodes, then public flying nodes), as [`validate`] walks frames.
+fn projected_parent(state: &State, id: Id) -> Option<Id> {
+    match state.nodes.get(&id) {
+        Some(n) if public(n.audience) => n.parent,
+        _ => state
+            .in_flight
+            .values()
+            .find_map(|f| f.nodes.get(&id).filter(|n| public(n.audience)))
+            .and_then(|n| n.parent),
+    }
+}
+/// Whether a public node with parent `p` passes [`validate`]'s frame walk: its chain ends within the depth.
+fn chain_ends(state: &State, mut p: Option<Id>) -> bool {
+    for _ in 0..=DEPTH_LIMIT {
+        let Some(id) = p else { break };
+        p = projected_parent(state, id);
+    }
+    p.is_none()
+}
+/// A node or flying node in the projection (its `seen`): what a timer's owner must be.
+fn seen(state: &State, id: Id) -> bool {
+    state.nodes.get(&id).is_some_and(|n| public(n.audience))
+        || state
+            .in_flight
+            .values()
+            .any(|f| f.nodes.get(&id).is_some_and(|n| public(n.audience)))
+}
+/// An id's audience as [`project`] reads it for a link's ends: a flying node's, the last flight's, over a live one's.
+fn audience_of(state: &State, id: Id) -> Option<Audience> {
+    state
+        .in_flight
+        .values()
+        .rev()
+        .find_map(|f| f.nodes.get(&id).map(|n| n.audience))
+        .or_else(|| state.nodes.get(&id).map(|n| n.audience))
+}
+
+/// A public projection as a producer keeps it (#5577): each keyed row's encoding, so an effect works out, checks and
+/// encodes only the rows it changed, and the digest hashes the kept bytes in order without encoding the projection
+/// whole. It also keeps, since the last observation, each changed row as it was, so an observation's delta is read
+/// from those rows alone. The bytes are [`project`]'s, [`digest`]'s and [`observation_delta`]'s.
+pub struct Projection {
+    next: u64,
+    rows: BTreeMap<u64, BTreeMap<Id, Vec<u8>>>,
+    time: Vec<u8>,
+    defined: BTreeSet<String>,
+    seen_next: u64,
+    seen_rows: BTreeMap<(u64, Id), Option<Vec<u8>>>,
+    seen_time: Option<Vec<u8>>,
+}
+
+impl Projection {
+    /// `value`, the projection of `state` (checked whole, as [`project`] and a redaction scrub leave it), by rows;
+    /// observed as it stands.
+    pub fn new(header: &Header, state: &State, value: Value) -> R<Projection> {
+        let mut p = Projection {
+            next: 0,
+            rows: KEYED.map(|k| (k, BTreeMap::new())).into(),
+            time: Vec::new(),
+            defined: BTreeSet::new(),
+            seen_next: 0,
+            seen_rows: BTreeMap::new(),
+            seen_time: None,
+        };
+        let rows = p.whole(header, state, value)?;
+        p.commit(rows);
+        p.observed();
+        Ok(p)
+    }
+
+    /// The rows of `value`, the projection of `state` checked whole, that differ from these.
+    pub fn whole(&self, header: &Header, state: &State, value: Value) -> R<Rows> {
+        let Value::Map(mut m) = value else {
+            return bad("expected a map");
+        };
+        let next = uint(field(&m, 1)?)?;
+        let mut rows = Vec::new();
+        for k in KEYED {
+            let Some(Value::Array(list)) = m.remove(&k) else {
+                return bad("expected an array");
+            };
+            let kept = &self.rows[&k];
+            let mut ids = BTreeSet::new();
+            for row in list {
+                let id = match &row {
+                    Value::Array(p) if p.len() == 2 => read_id(&p[0])?,
+                    _ => return bad("expected an id/value pair"),
+                };
+                ids.insert(id);
+                let b = row_bytes(row)?;
+                if kept.get(&id) != Some(&b) {
+                    rows.push((k, id, Some(b)));
+                }
+            }
+            rows.extend(
+                kept.keys()
+                    .filter(|i| !ids.contains(i))
+                    .map(|i| (k, *i, None)),
+            );
+        }
+        let time = time_bytes(m.remove(&7).ok_or_else(|| Refusal {
+            name: "public-stream-record",
+            detail: "missing field 7".into(),
+        })?)?;
+        Ok(Rows {
+            rows,
+            time: Some(time),
+            next,
+            defined: Some(defined_kinds(header.zone, state.nodes.values())),
+        })
+    }
+
+    /// The rows `t`, what one effect changed, may have changed in the projection of `state` (the state after it), each
+    /// worked out and checked as [`project`] and [`validate_projection`] would; `None` where that cannot be told row by
+    /// row (a kind's definition, a node made where something already names it, a row that does not check): the
+    /// caller then projects the world whole, which refuses as it always did.
+    pub fn rows(
+        &self,
+        header: &Header,
+        state: &State,
+        redactions: &crate::views::Redactions,
+        t: &Touched,
+    ) -> Option<Rows> {
+        let mut rows = Vec::new();
+        if !t.made.is_empty() {
+            // Nothing may name a node made here yet: no node but one made with it under it, no flight holding it, no
+            // timer on it, and, for one not public (it hides a link's end), no link at it but one set here.
+            let named = |id: &Id| t.made.contains(id);
+            if state
+                .nodes
+                .iter()
+                .any(|(i, n)| n.parent.is_some_and(|p| named(&p)) && !named(i))
+                || state.in_flight.values().any(|f| {
+                    f.nodes
+                        .iter()
+                        .any(|(i, n)| named(i) || n.parent.is_some_and(|p| named(&p)))
+                })
+                || state.timers.values().any(|tm| named(&tm.node))
+            {
+                return None;
+            }
+            let hidden =
+                |id: &Id| named(id) && state.nodes.get(id).is_some_and(|n| !public(n.audience));
+            if state
+                .links
+                .iter()
+                .any(|(i, l)| !t.links.contains(i) && l.ends.iter().any(hidden))
+                || state
+                    .in_flight
+                    .values()
+                    .any(|f| f.links.values().any(|l| l.ends.iter().any(hidden)))
+            {
+                return None;
+            }
+        }
+        for id in &t.nodes {
+            let n = state.nodes.get(id)?;
+            if crate::kinds::defined::is_definition(n.kind.as_str()) {
+                return None;
+            }
+            let row = if public(n.audience) {
+                if t.made.contains(id) && !chain_ends(state, n.parent) {
+                    return None;
+                }
+                validate_node(header, &self.defined, *id, n).ok()?;
+                let v = crate::audience::scrub(n.to_value(), redactions);
+                validate_node(header, &self.defined, *id, &NodeState::read(&v).ok()?).ok()?;
+                Some(row_bytes(pair(*id, v)).ok()?)
+            } else {
+                None
+            };
+            rows.push((2, *id, row));
+        }
+        for id in &t.links {
+            let row = match state.links.get(id) {
+                Some(l)
+                    if public(l.audience)
+                        && l.ends
+                            .iter()
+                            .all(|i| audience_of(state, *i).is_none_or(public)) =>
+                {
+                    let owner = l.ends[usize::from(l.owner == End::Second)];
+                    if !state.nodes.get(&owner).is_some_and(|n| public(n.audience)) {
+                        return None;
+                    }
+                    let v = crate::audience::scrub(l.to_value(), redactions);
+                    let r = LinkState::read(&v).ok()?;
+                    if !public(r.audience) || r.ends[usize::from(r.owner == End::Second)] != owner {
+                        return None;
+                    }
+                    Some(row_bytes(pair(*id, v)).ok()?)
+                }
+                _ => None,
+            };
+            rows.push((3, *id, row));
+        }
+        for id in &t.timers {
+            let row = match state.timers.get(id) {
+                Some(tm) if seen(state, tm.node) => {
+                    let v = crate::audience::scrub(tm.to_value(), redactions);
+                    let m = map(&v).ok()?;
+                    if m.len() != 3
+                        || !read_id(m.get(&1)?).is_ok_and(|o| seen(state, o))
+                        || super::read_int(m.get(&2), "timer due").is_err()
+                        || !matches!(m.get(&3), Some(Value::Text(_)))
+                    {
+                        return None;
+                    }
+                    Some(row_bytes(pair(*id, v)).ok()?)
+                }
+                _ => None,
+            };
+            rows.push((6, *id, row));
+        }
+        let time = if t.time {
+            let v = crate::audience::scrub(
+                Value::Array(state.time.iter().map(|e| e.to_value()).collect()),
+                redactions,
+            );
+            validate_times(&v).ok()?;
+            Some(time_bytes(v).ok()?)
+        } else {
+            None
+        };
+        Some(Rows {
+            rows,
+            time,
+            next: state.next,
+            defined: None,
+        })
+    }
+
+    /// Whether `r` changes anything but field 1: what makes an effect observed.
+    pub fn changes(&self, r: &Rows) -> bool {
+        r.rows
+            .iter()
+            .any(|(k, id, b)| self.rows[k].get(id) != b.as_ref())
+            || r.time.as_ref().is_some_and(|t| *t != self.time)
+    }
+
+    /// Takes `r` in, keeping each row it changes as it was at the last observation.
+    pub fn commit(&mut self, r: Rows) {
+        for (k, id, b) in r.rows {
+            let rows = self.rows.get_mut(&k).expect("a keyed field");
+            if rows.get(&id) == b.as_ref() {
+                continue;
+            }
+            let was = match b {
+                Some(b) => rows.insert(id, b),
+                None => rows.remove(&id),
+            };
+            self.seen_rows.entry((k, id)).or_insert(was);
+        }
+        if let Some(t) = r.time
+            && t != self.time
+        {
+            let was = std::mem::replace(&mut self.time, t);
+            self.seen_time.get_or_insert(was);
+        }
+        self.next = r.next;
+        if let Some(d) = r.defined {
+            self.defined = d;
+        }
+    }
+
+    /// The projection as it stands is the one observed.
+    pub fn observed(&mut self) {
+        self.seen_rows.clear();
+        self.seen_time = None;
+        self.seen_next = self.next;
+    }
+
+    /// [`observation_delta`] from the projection last observed to this one, read from the rows changed since, which
+    /// it then observes.
+    pub fn observe(&mut self) -> R<Value> {
+        let mut delta = BTreeMap::new();
+        if self.next != self.seen_next {
+            delta.insert(1, Value::Uint(self.next));
+        }
+        for ((k, id), was) in std::mem::take(&mut self.seen_rows) {
+            let now = self.rows[&k].get(&id);
+            if now == was.as_ref() {
+                continue;
+            }
+            let row = match now {
+                Some(b) => decoded(b)?,
+                None => Value::Array(vec![id.to_value()]),
+            };
+            match delta.entry(k).or_insert_with(|| Value::Array(Vec::new())) {
+                Value::Array(rows) => rows.push(row),
+                _ => unreachable!("a keyed field's rows"),
+            }
+        }
+        if self.seen_time.take().is_some_and(|t| t != self.time) {
+            delta.insert(7, decoded(&self.time)?);
+        }
+        self.seen_next = self.next;
+        Ok(Value::Map(delta))
+    }
+
+    /// [`digest`] of the projection, hashed from the kept rows in order.
+    pub fn digest(&self) -> Vec<u8> {
+        use crate::encode::head;
+        let mut h = Sha256::new();
+        h.update(&head(5, 8));
+        for k in [1, 2, 3, 4, 6, 7, 8, 9] {
+            h.update(&head(0, k));
+            match k {
+                1 => h.update(&head(0, self.next)),
+                7 => h.update(&self.time),
+                _ => {
+                    let rows = &self.rows[&k];
+                    h.update(&head(4, rows.len() as u64));
+                    for b in rows.values() {
+                        h.update(b);
+                    }
+                }
+            }
+        }
+        h.finish().to_vec()
+    }
+
+    /// The projection whole, read back from its rows.
+    pub fn value(&self) -> R<Value> {
+        let mut m = BTreeMap::from([(1, Value::Uint(self.next)), (7, decoded(&self.time)?)]);
+        for (k, rows) in &self.rows {
+            m.insert(
+                *k,
+                Value::Array(rows.values().map(|b| decoded(b)).collect::<R<_>>()?),
+            );
+        }
+        Ok(Value::Map(m))
+    }
 }
 
 pub fn context(
@@ -3131,5 +3566,86 @@ mod deferred_effect_tests {
                 .name,
             "stream-packing"
         );
+    }
+}
+
+#[cfg(test)]
+mod m22_projection_tests {
+    use super::*;
+    use crate::effects::{FIXTURE_HEADER, FIXTURES, fixture_bytes};
+    use crate::views::Redactions;
+
+    /// Rows kept effect by effect equal the whole projection after each effect of every fixture (#5577): its value,
+    /// its digest, whether anything but field 1 changed, and the observation's delta. Where the whole projection
+    /// refuses, the rows are never told alone.
+    fn kept_rows_match(redactions: &Redactions, mark: Option<Id>) -> (usize, usize) {
+        let header = Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
+        let root = header
+            .kinds
+            .iter()
+            .find(|k| k.as_str().starts_with("souls:place@"))
+            .unwrap();
+        let whole = |s: &State| project(&header, s).map(|v| redactions.scrub(v));
+        let start = State::start(header.zone, root.clone());
+        let (mut base, mut alone, mut refused) = (start.clone(), 0, 0);
+        for (name, text) in FIXTURES {
+            let part = Part::read(&fixture_bytes(text).unwrap()).unwrap();
+            let mut state = if name == "0-base" {
+                start.clone()
+            } else {
+                base.clone()
+            };
+            // A text reference in every node's fields, which the scrub marks removed when it is on the list.
+            for n in state.nodes.values_mut().filter(|_| mark.is_some()) {
+                n.fields.insert(
+                    900,
+                    Value::Map(BTreeMap::from([(21, mark.unwrap().to_value())])),
+                );
+            }
+            let mut before = whole(&state).unwrap();
+            let mut p = Projection::new(&header, &state, before.clone()).unwrap();
+            for e in &part.effects {
+                state.apply_entry(&header, e).unwrap();
+                let told = touched(e).and_then(|t| p.rows(&header, &state, redactions, &t));
+                let Ok(after) = whole(&state) else {
+                    assert!(told.is_none(), "{name}: told alone where the whole refuses");
+                    refused += 1;
+                    break;
+                };
+                alone += usize::from(told.is_some());
+                let rows = told.unwrap_or_else(|| p.whole(&header, &state, after.clone()).unwrap());
+                let mut a = map(&after).unwrap().clone();
+                let mut b = map(&before).unwrap().clone();
+                a.remove(&1);
+                b.remove(&1);
+                assert_eq!(p.changes(&rows), a != b, "{name}: changes");
+                p.commit(rows);
+                assert_eq!(p.value().unwrap(), after, "{name}: value");
+                assert_eq!(p.digest(), digest(&after).unwrap(), "{name}: digest");
+                assert_eq!(
+                    p.observe().unwrap(),
+                    observation_delta(&header, &before, &after).unwrap(),
+                    "{name}: delta"
+                );
+                before = after;
+            }
+            if name == "0-base" {
+                base = state;
+            }
+        }
+        (alone, refused)
+    }
+
+    #[test]
+    fn m22_rows_kept_match_the_whole_projection_after_every_fixture_effect() {
+        let (alone, _) = kept_rows_match(&Redactions::default(), None);
+        assert!(alone > 0, "some effects are told row by row");
+    }
+
+    #[test]
+    fn m22_rows_kept_match_the_whole_projection_with_every_reference_redacted() {
+        let r = Id::new(crate::ids::Scope([0x5a; 16]), 1).unwrap();
+        let (alone, _) = kept_rows_match(&Redactions::new([r]), Some(r));
+        assert!(alone > 0, "some effects are told row by row");
     }
 }
