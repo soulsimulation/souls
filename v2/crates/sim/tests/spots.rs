@@ -1346,6 +1346,121 @@ fn a_lone_asker_to_a_clear_point_measures_one_walk() {
     }
 }
 
+/// Ticks `c` until every body in `who` has arrived, at most 30 s of world time.
+fn until_arrived(c: &mut Runner, t: &mut Town, who: &[u64]) {
+    for _ in 0..600 {
+        if who.iter().all(|w| arrived(c, id(*w)).is_some()) {
+            return;
+        }
+        c.tick(t).unwrap();
+    }
+    panic!("not all arrived: {:?}", c.ended);
+}
+
+/// Sends `who`, standing where it is, to `to` for the order `order`.
+fn send_again(c: &mut Runner, who: u64, to: Vec3, order: u64, ground: Id) {
+    let b = *c.controller.body(id(who)).expect("a body");
+    send(c, b, SPEED, Target::new(ground, to), id(order)).expect("sent");
+}
+
+/// The #5592 trace's freed point: body 2 stands on a place beside a clear point that body 1 holds. Its holder walks
+/// off. A new order sends body 2 to the point: it is granted the point and walks there. Before the point is freed, a
+/// new order keeps body 2's place; and the same order sent again (the engine's resend) keeps its place even once the
+/// point is free. Returns the town's record, for the replay check.
+fn freed_point(engine_resend_first: bool) -> Vec<Entry> {
+    let (mut t, _) = town_with_a_long_pond(0);
+    let ground = t.ground;
+    let to = at_mm(5_000, -4_000);
+    let mut c = Runner::new(TICK);
+    send_from(&mut c, &t, 1, at_mm(7_000, -7_000), to);
+    send_from(&mut c, &t, 2, at_mm(9_000, -10_000), to);
+    c.tick(&mut t).unwrap();
+    assert_eq!(c.granted[&id(1)], to, "body 1 holds the point");
+    let beside = c.granted[&id(2)];
+    assert!((600_000..=701_000).contains(&flat(beside, to)), "{beside:?}");
+    until_arrived(&mut c, &mut t, &[1, 2]);
+    // A new order while the point is held: body 2 keeps its place, and body 1 keeps the point.
+    send_again(&mut c, 2, to, 9_001, ground);
+    c.tick(&mut t).unwrap();
+    assert_eq!(c.granted[&id(2)], beside, "a held point is not taken");
+    assert_eq!(c.granted[&id(1)], to, "its holder keeps it");
+    until_arrived(&mut c, &mut t, &[2]);
+    // Body 1 walks off to a point 6 m away: the point is free.
+    send_again(&mut c, 1, at_mm(-1_000, -2_000), 9_002, ground);
+    c.tick(&mut t).unwrap();
+    if engine_resend_first {
+        // The same order sent again keeps its place, the point free or not.
+        send_again(&mut c, 2, to, 9_001, ground);
+        c.tick(&mut t).unwrap();
+        assert_eq!(c.granted[&id(2)], beside, "the same order keeps its place");
+        until_arrived(&mut c, &mut t, &[2]);
+    }
+    // A new order: the point.
+    send_again(&mut c, 2, to, 9_003, ground);
+    c.tick(&mut t).unwrap();
+    assert_eq!(c.granted[&id(2)], to, "a new order takes the freed point");
+    until_arrived(&mut c, &mut t, &[1, 2]);
+    let b = c.controller.body(id(2)).expect("body 2").pose.position;
+    let gap = flat(b, to);
+    println!("#5592 freed point: body 2 from {beside:?} to the point, ends {gap} µm from it");
+    assert!(gap <= 50_000, "it walks there: {gap} µm off");
+    // Its move is recorded: the old place released, the point granted, for the new order.
+    let tail: Vec<&Entry> = t
+        .spots
+        .record
+        .iter()
+        .filter(|e| matches!(e, Entry::Grant { who, .. } | Entry::Release { who, .. } if *who == id(2)))
+        .collect();
+    assert!(
+        matches!(
+            tail[tail.len() - 2..],
+            [
+                Entry::Release { why: "spot-moved", .. },
+                Entry::Grant { place: (0, 0), cause: Cause::Intent(o), .. }
+            ] if *o == id(9_003)
+        ),
+        "{tail:?}"
+    );
+    t.spots.record.clone()
+}
+
+#[test]
+fn a_new_order_to_a_freed_clear_point_takes_it_and_a_resend_keeps_its_place() {
+    let a = freed_point(false);
+    assert_eq!(a, freed_point(false), "the same record each run");
+    freed_point(true);
+}
+
+/// A body that holds the clear point itself, sent there again by a new order, keeps it; so does a body that holds a
+/// place beside a point that is not clear (here, in a pond): a new order never loses a place.
+#[test]
+fn a_new_order_never_loses_a_place() {
+    let (mut t, _) = town_with_a_long_pond(0);
+    let ground = t.ground;
+    let mut c = Runner::new(TICK);
+    let to = at_mm(5_000, -4_000);
+    let wet = at_mm(5_000, -5_500);
+    send_from(&mut c, &t, 1, at_mm(7_000, -7_000), to);
+    send_from(&mut c, &t, 2, at_mm(5_000, -8_000), wet);
+    c.tick(&mut t).unwrap();
+    let (a, b) = (c.granted[&id(1)], c.granted[&id(2)]);
+    assert_eq!(a, to);
+    until_arrived(&mut c, &mut t, &[1, 2]);
+    send_again(&mut c, 1, to, 9_101, ground);
+    send_again(&mut c, 2, wet, 9_102, ground);
+    for _ in 0..5 {
+        c.tick(&mut t).unwrap();
+    }
+    assert_eq!((c.granted[&id(1)], c.granted[&id(2)]), (a, b), "each keeps its place");
+    assert!(
+        !t.spots
+            .record
+            .iter()
+            .any(|e| matches!(e, Entry::Release { why: "spot-moved", .. })),
+        "nothing moved"
+    );
+}
+
 /// One effect making `change` to `node`, by the creator, numbered from the zone's next sequence.
 fn part(t: &Town, node: Id, change: Change) -> Part {
     let e = Effect {
