@@ -1592,14 +1592,18 @@ mod seed_speech_tests {
             audience: Audience::Everyone,
         };
         let mut tree = Tree::start(id(1), ground);
-        for e in [
+        for (i, mut e) in [
             effect(id(1), vec![create(lecture, &hall, 0)], None),
             effect(id(1), vec![create(speaker, &body, 0)], None),
             effect(id(1), vec![create(back, &body, 11_000_000)], None),
             effect(id(1), vec![create(outsider, &body, -2_000_000)], None),
             effect(lecture, vec![role(id(60), speaker, "eden:speaker")], None),
             effect(lecture, vec![role(id(62), back, "eden:listener")], None),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            e.envelope.sequence = u64::try_from(i).unwrap();
             let part = replica::views::entry_part(&header, &e).unwrap();
             tree.apply(&header, &part).unwrap();
         }
@@ -1631,7 +1635,8 @@ mod seed_speech_tests {
             hearers: BTreeSet::from([speaker, outsider]),
             length: 1_000_000,
         };
-        let say = effect(speaker, Vec::new(), Some(vec![said.event()]));
+        let mut say = effect(speaker, Vec::new(), Some(vec![said.event()]));
+        say.envelope.sequence = 6;
         hub.tick(&replica::views::entry_part(&header, &say).unwrap())
             .unwrap();
         let lines = |h: &mut Hub, s: usize| {
