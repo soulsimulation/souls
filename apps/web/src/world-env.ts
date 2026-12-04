@@ -124,9 +124,9 @@ const POOL_HALO = (() => { const v = typeof location !== 'undefined' ? Number(ne
 /** W2: a lamp pool's peak (was 1.2: pools saturated to full-day grass, lime discs at night). `?poollamp=` dial. */
 const POOL_LAMP = (() => { const v = typeof location !== 'undefined' ? Number(new URLSearchParams(location.search).get('poollamp')) : NaN; return Number.isFinite(v) && v > 0 && v < 4 ? v : 0.8; })();
 const POOL_RADIUS = (() => { const v = typeof location !== 'undefined' ? Number(new URLSearchParams(location.search).get('poolr')) : NaN; return Number.isFinite(v) && v > 0 && v < 4 ? v : 0.3; })();
-/** #5904: a strand's per-bulb pool, per metre of light range (bulbs hang ~2.5 m up, so each lights a wide soft disc);
- *  neighbouring pools merge into one band, whose peak is STRAND_PEAK x a lamp's whatever the bulb count. */
-const STRAND_RADIUS = 0.45, STRAND_HALO = 1.1, STRAND_PEAK = 1.2;
+/** #5904: a strand's per-bulb pool radius per metre its bulb hangs above the ground, its halo per metre of radius, and
+ *  its band's peak against a lamp's; the light of a strand def that names none. */
+const STRAND_RADIUS = 0.75, STRAND_HALO = 1.6, STRAND_PEAK = 1.4, STRAND_LIGHT: AuthoredLight = { color: '#ffd9a0', range: 4 };
 type SkyModel = Pick<ModelLike, 'entities' | 'resolvedDef' | 'worldPose' | 'readPass' | 'constants'> & { ground?(): { waters?: { area?: [number, number][]; level?: number }[] } };
 /** W2b: the balloons' loops ([cx, cz, rx, rz] × 4, or null for none) and the fog band ([x0, z0, x1, z1] over the largest
  *  water at least ~120 m across, and its level; or null). Loops spread over the bounds of the world's top-level things. */
@@ -239,26 +239,29 @@ export class GodWorldLiving {
       const def = m.resolvedDef(e.def), components = def?.components, lights = defLights(components);
       // W2: any lighthouse sweeps its beams at night from its lantern room (near the top of its box)
       if (def?.tags?.includes('lighthouse')) { const p = m.worldPose(e), h = (def.size?.box?.[1] ?? 16) * (p.s ?? 1); beacons.push([p.x, p.y + h * 0.83, p.z]); }
-      if (!lights.length) continue;
       const moving=def?.tags?.includes('recorded-item')===true;
+      // #5904: a strand whose def names no light of its own (a model with glowing bulbs) still lights its bulbs
+      const strandDef = !moving && isStrand(e.def, def?.tags), own = lights.length || !strandDef ? lights : [STRAND_LIGHT];
+      if (!own.length) continue;
       const p = (moving&&this.portablePose(e.id))||m.worldPose(e), yaw = p.yaw ?? 0, scale = p.s ?? 1, cos = Math.cos(yaw), sin = Math.sin(yaw);
       const fire = /fire|hearth|brazier|campfire|torch/.test(e.def);
       const flame = flickers(e.def); // W2: fire pools and halos flicker (an authored pattern wins)
-      // #5904: a strand lights the ground bulb by bulb: one pool under each bulb (the model's, else the def's light points),
-      // with the colour, pattern and phase of its nearest light, wide enough to merge with its neighbours into a band
-      const bulbs = !moving && isStrand(e.def, def?.tags) ? strandBulbs(def, lights) : [];
+      // #5904: a strand lights the ground bulb by bulb: one pool under each bulb (the model's, else the def's light points)
+      // (its pool is as wide as its bulb hangs high), with the colour, pattern and phase of its nearest light; neighbours merge
+      // into one band, normalised by the bulb spacing so a strand peaks like a lamp whatever its bulb count
+      const bulbs = strandDef ? strandBulbs(def, own, def?.size?.box) : [];
       const strand = bulbs.length >= 2;
       if (strand) {
-        const spacing = bulbSpacing(bulbs);
+        const spacing = bulbSpacing(bulbs) * scale;
         for (const b of bulbs) {
           let i = 0, best = Infinity;
-          for (const [j, l] of lights.entries()) { const d = l.at ? Math.hypot(b[0] - l.at[0], b[2] - l.at[l.at.length - 1]) : Infinity; if (d < best) { best = d; i = j; } }
-          const light = lights[i];
+          for (const [j, l] of own.entries()) { const d = l.at ? Math.hypot(b[0] - l.at[0], b[2] - l.at[l.at.length - 1]) : Infinity; if (d < best) { best = d; i = j; } }
+          const light = own[i];
           if (light.on === false) continue;
           const dx = b[0] * scale, dz = b[2] * scale, x = p.x + dx * cos + dz * sin, z = p.z - dx * sin + dz * cos;
-          const base = (this.layer.groundPeek ? this.layer.groundPeek(x, z) : this.layer.groundAt(x, z)) ?? 0, range = Math.max(2, Math.min(14, light.range ?? 8));
-          const radius = range * STRAND_RADIUS * this.pools.radius;
-          sources.push({ x, z, base, radius, intensity: POOL_LAMP * STRAND_PEAK * Math.min(1, spacing * scale / (Math.sqrt(Math.PI) * radius)), color: light.color ?? '#ffe9c4', halo: range * STRAND_HALO * this.pools.radius, pattern: light.pattern, phase: lightPhase(e.id, i, lights.length, light.pattern) });
+          const base = (this.layer.groundPeek ? this.layer.groundPeek(x, z) : this.layer.groundAt(x, z)) ?? 0;
+          const radius = STRAND_RADIUS * Math.max(1.5, Math.min(6, (b[1] > 0.5 ? b[1] : 2.5) * scale)) * this.pools.radius;
+          sources.push({ x, z, base, radius, intensity: POOL_LAMP * STRAND_PEAK * Math.min(1, spacing / (Math.sqrt(Math.PI) * radius)), color: light.color ?? '#ffe9c4', halo: radius * STRAND_HALO, pattern: light.pattern, phase: lightPhase(e.id, i, own.length, light.pattern) });
         }
       }
       for (const [i, light] of lights.entries()) {

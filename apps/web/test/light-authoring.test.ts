@@ -48,6 +48,8 @@ test('#5904: a string light lights the ground bulb by bulb along its whole lengt
   const defs: Record<string, any> = {
     'core-string-lights@2': { components: { lights: [-3, -1, 1, 3].map((x) => ({ color: '#ffd9a0', range: 4, at: [x, 2.5, 0] })) }, make: { args: { shapes: bulbs } } },
     'core-twinkle-lights@1': { tags: ['twinkle'], components: { lights: [-3.5, -1.5, 0.5, 2.5].map((x) => ({ range: 4, at: [x, 2.5, 0], pattern: 'twinkle' })) } },
+    'core-string-lights@1': { components: { light: { range: 8 } }, make: { args: { shapes: bulbs } } },
+    'mc-festoon-model@1': { size: { box: [8, 3, 0.2] } },
     'lamp@1': { components: { light: { range: 8 } } },
   };
   const strand = { id: 's', def: 'core-string-lights@2', state: { on: true } as Record<string, unknown> };
@@ -67,6 +69,11 @@ test('#5904: a string light lights the ground bulb by bulb along its whole lengt
   assert.equal(living.lights, 0); assert.equal(sample(map, 0, 0, bounds), 0, 'switched off, no light');
   strand.state.on = true; strand.def = 'core-twinkle-lights@1'; living.update(3000, 0);
   assert.equal(living.lights, 4, 'no bulbs in its model: its light points');
+  strand.def = 'core-string-lights@1'; living.update(4000, 0);
+  assert.equal(living.lights, 11, 'one light at its foot: still bulb by bulb');
+  assert.ok(sample(map, -3.5, 0, bounds) > 150 && sample(map, 3.5, 0, bounds) > 150, 'lit to both ends, not one point');
+  strand.def = 'mc-festoon-model@1'; living.update(5000, 0);
+  assert.equal(living.lights, 8, 'a model that names no light: along the top of its box');
   living.dispose();
 });
 
