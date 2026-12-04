@@ -33,20 +33,24 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
  *  drawn from its looks (`defOf`), placed as the case says. → {template, map, entry}: a genesis template and the map
  *  naming each def's entry (Eden's rows for the furniture). */
 export function sceneOf(c) {
-  const entry = JSON.parse(readFileSync(join(REPO_ROOT, c.entry), 'utf8'));
-  const def = defOf(entry);
-  assert(def, `${c.entry} has no picture (looks.shape)`);
-  const ref = `core/${entry.kind.split(':')[1]}@1`;
+  // the case's thing, then its aids (#5881: a whiteboard, a TV, a projector beside a lecture), each drawn from its entry
+  const placed = [{ ...c.thing, entry: c.entry }, ...(c.aids ?? [])].map((t) => {
+    const entry = JSON.parse(readFileSync(join(REPO_ROOT, t.entry), 'utf8')), def = defOf(entry);
+    assert(def, `${t.entry} has no picture (looks.shape)`);
+    return { t, entry, def, ref: `core/${entry.kind.split(':')[1]}@1` };
+  });
+  const at = (s) => ({ name: s.name, p: s.p, ...(s.r !== undefined ? { r: s.r } : {}) });
   const template = {
     schema: 'genesis/1', name: c.title, description: c.description, constants: { extent: 50, ground: 'land' },
-    batches: [{ group: `join-once-${c.name}`, ops: [{ op: 'define', def },
-      { op: 'place', def: ref, name: c.thing.name, p: c.thing.p, ...(c.thing.r !== undefined ? { r: c.thing.r } : {}) },
-      ...c.seats.map((s) => ({ op: 'place', def: s.def, name: s.name, p: s.p, ...(s.r !== undefined ? { r: s.r } : {}) })),
+    batches: [{ group: `join-once-${c.name}`, ops: [...placed.map(({ def }) => ({ op: 'define', def })),
+      ...placed.map(({ t, ref }) => ({ op: 'place', def: ref, ...at(t) })),
+      ...c.seats.map((s) => ({ op: 'place', def: s.def, ...at(s) })),
     ] }],
   };
   const eden0 = JSON.parse(readFileSync(join(REPO_ROOT, 'content/worlds/eden/map.json'), 'utf8'));
-  const rows = [...eden0.rows.filter((r) => c.seats.some((s) => s.def === r.def)), { def: ref, kind: entry.kind, entry: entry.kind, forms: 'own' }];
-  return { template, map: { ...eden0, rows }, entry };
+  const rows = [...eden0.rows.filter((r) => c.seats.some((s) => s.def === r.def)),
+    ...placed.map(({ entry, ref }) => ({ def: ref, kind: entry.kind, entry: entry.kind, forms: 'own' }))];
+  return { template, map: { ...eden0, rows }, entry: placed[0].entry };
 }
 
 /** Writes a case's template, map and the world's facts (v2/tools/import-eden) into `dir`. → {template, map, facts} */
@@ -165,6 +169,16 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
     assert.equal(found.length, 1, `one ${c.thing.name} of kind ${kind} in the world; find gave ${JSON.stringify(named.map((n) => [n.name, n.kind]))}`);
     const id = found[0].id;
     report.thing = id; save();
+    // #5881: the aid a speaker shows on (`{aid}` in its commands), found as the thing is: by name and kind
+    let aid = null;
+    for (const a of c.aids ?? []) {
+      const aidKind = JSON.parse(readFileSync(join(REPO_ROOT, a.entry), 'utf8')).kind;
+      const hits = ((await seats[0].cli('find', a.name)).found ?? []).filter((n) => n.name === a.name && n.kind === aidKind);
+      assert.equal(hits.length, 1, `one ${a.name} of kind ${aidKind} in the world`);
+      aid ??= hits[0].id;
+    }
+    const words = (ws) => ws.map((w) => w.replaceAll('{thing}', id).replaceAll('{aid}', aid ?? '{aid}'));
+    report.aid = aid; save();
     // each who wears a preset puts it on first, at its own walk's point, clear of the thing and the seats
     for (const [i, seat] of seats.entries()) if (c.people[i].body) { report.seats[seat.name] = { body: c.people[i].body, wears: await dress(seat, c.people[i].body, c.people[i].away, record) }; save(); }
     if (filmIt) {
@@ -194,10 +208,9 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
       }
       // its own next command while it holds its place (a dancer's `act dance`), the client's as any agent sends it
       if (p.then) {
-        const then = await seat.cli(...p.then.map((w) => w.replaceAll('{thing}', id)));
+        const then = await seat.cli(...words(p.then));
         assert.equal(then.ok, true, `${seat.name} ${p.then.join(' ')}: ${then.code ?? then.detail ?? 'refused'}`);
-        report.seats[seat.name].then = { words: p.then, phase: then.phase ?? null }; save();
-        log(`${seat.name}: ${p.then.join(' ')} -> ${then.phase ?? 'ok'}`);
+        report.seats[seat.name].then = { words: p.then, phase: then.phase ?? null }; save();        log(`${seat.name}: ${p.then.join(' ')} -> ${then.phase ?? 'ok'}`);
       }
     }
     // `leavesEarly` (#5873 review): that Soul leaves as soon as its own join has ended, while later joins still run (the
@@ -215,6 +228,16 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
     }
     await Promise.all(joining);
     await sleep(c.holdMs);
+    // #5881: a command one sends after the hold, before anyone leaves (a speaker clearing its aid)
+    for (const [i, seat] of seats.entries()) {
+      const ws = c.people[i].beforeLeave;
+      if (!ws) continue;
+      const done = await seat.cli(...words(ws));
+      assert.equal(done.ok, true, `${seat.name} ${ws.join(' ')}: ${JSON.stringify(done)}`);
+      report.seats[seat.name].beforeLeave = { words: ws, phase: done.phase ?? null }; save();
+      log(`${seat.name}: ${ws.join(' ')} -> ${done.phase ?? 'ok'}`);
+      await sleep(c.clearedMs ?? 4000);
+    }
     // each one's own leave, then its own walk away, then two reads at rest that must agree
     for (const [i, seat] of seats.entries()) {
       if (report.seats[seat.name]?.left) continue;
