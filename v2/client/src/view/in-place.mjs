@@ -3,11 +3,12 @@
 // on the open ground under a deck, the nearest ground point is "there" (`away_m` 0), so the receipt says what the
 // copy says. In is by the node tree: the place holds the body, directly or through the floor or room it stands on.
 //
-// A way up is a thing beside the place's part (in the same parent, within WAY_M) that is a stair, a ladder or a ramp
+// A way up is a thing beside the place's part (within WAY_M, as `look` measures) that is a stair, a ladder or a ramp
 // by its kind or name, or whose kind's entry has a `go_up` form (a flight's: `walk_to` its top). With `go_up` it is
 // named as acts to send (`try`); any other is named in `why` (the walk just sent did not climb it), so the agent stops
 // trying on foot. Routing a walk up such a stair is the engine's walk, not this.
 import { bodyOf } from '../brief/brief.mjs';
+import { metresFrom, placeOf } from '../daemon/reads.mjs';
 
 /** How far from the place's part a way up may stand, metres. */
 export const WAY_M = 8;
@@ -41,12 +42,12 @@ export function placeCheck(rows, kinds, me, id) {
   const high = floors.length && floors.every((f) => heightOf(f) >= RAISED_MM) ? Math.min(...floors.map(heightOf)) : null;
   if (high === null) return out;
   const part = /:floor$/.test(target.kind) ? rows.get(target.parent) ?? target : target, name = part.name ?? part.id;
-  const near = (r) => {
-    if (r.parent !== part.parent || !r.pos || !part.pos) return Infinity;
-    return Math.hypot(r.pos[0] - part.pos[0], r.pos[2] - part.pos[2]) / 1e6;
-  };
+  // Beside it: near the part where the copy places it, or near the body (a walk to it ends beside it); a deck placed
+  // by its outline alone sits at its parent's origin, which says nothing of where it is (`reads.mjs` `placeOf`).
+  const froms = [placeOf(rows, part.id)?.posed ? metresFrom(rows, part.id) : null, metresFrom(rows, body.id)].filter(Boolean);
+  const near = (r) => (r.id === part.id ? 0 : Math.min(Infinity, ...froms.map((f) => f(r) ?? Infinity)));
   const ups = [...rows.values()]
-    .filter((r) => r.id !== part.id && !/:(floor|place|body|soul)$/.test(r.kind) && near(r) <= WAY_M)
+    .filter((r) => !/:(floor|place|body|soul)$/.test(r.kind) && near(r) <= WAY_M)
     .map((r) => ({ r, goUp: Boolean(kinds?.[r.entry ?? r.kind]?.forms?.go_up), m: near(r) }))
     .filter((u) => u.goUp || WAYLIKE.test(`${u.r.kind} ${u.r.name}`))
     .sort((a, b) => b.goUp - a.goUp || a.m - b.m);
@@ -56,7 +57,7 @@ export function placeCheck(rows, kinds, me, id) {
     return out;
   }
   out.why = up
-    ? `${name} is raised (${metresText(high)} up). ${up.r.name} (${up.r.id}) stands beside it, but the walk did not climb it: no way up on foot is known here`
+    ? `${name} is raised (${metresText(high)} up). ${up.r.id === part.id ? `${up.r.name} (${up.r.id}) is a stair` : `${up.r.name} (${up.r.id}) stands beside it`}, but the walk did not climb it: no way up on foot is known here`
     : `${name} is raised (${metresText(high)} up) and nothing beside it leads up: there is no way up on foot`;
   return out;
 }
