@@ -87,7 +87,7 @@ fn the_raised_campus_whole_and_an_edit_beside_its_deck() {
         let (t, _) = common::town_of(im, b"souls/deck-cost/1");
         whole.push(t0.elapsed().as_millis());
         town = Some(t);
-        println!("probe whole [near n, ns, treads n, ns, others n, ns]: {:?}", probe());
+        println!("probe whole [near n, ns, treads n, ns, others n, ns, surfaces n, ns, low n, ns, high n, ns]: {:?}", probe());
     }
     let t = town.unwrap();
     let tree = &t.tree;

@@ -16,7 +16,7 @@ use super::{BODY_HIGH, BODY_LOW, P, STEP, ccw, op};
 use std::collections::BTreeMap;
 
 /// Probe: near_of, treads_of, others_of: calls and ns each.
-pub static PROBE: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+pub static PROBE: [std::sync::atomic::AtomicU64; 12] = [const { std::sync::atomic::AtomicU64::new(0) }; 12];
 
 fn probe(k: usize, t0: std::time::Instant) {
     use std::sync::atomic::Ordering::Relaxed;
@@ -1309,7 +1309,16 @@ fn treads_of(
     let t0 = std::time::Instant::now();
     let r = treads_of_(tree, floor, ground, to_ground, t);
     probe(2, t0);
+    if HIGH.with(|c| c.replace(false)) {
+        probe(10, t0);
+    } else {
+        probe(8, t0);
+    }
     r
+}
+
+thread_local! {
+    static HIGH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn treads_of_(
@@ -1323,7 +1332,9 @@ fn treads_of_(
     if kids.iter().any(|&c| kind_of(tree, c) == ROOM) {
         return Ok(Vec::new());
     }
+    let t1 = std::time::Instant::now();
     let mut own = surfaces_of(tree, floor, &Xform::IDENTITY)?;
+    probe(6, t1);
     // Counter-clockwise, so that each edge's outer side is its right.
     for s in &mut own {
         let a2: i128 = (0..s.ring.len())
@@ -1364,6 +1375,7 @@ fn treads_of_(
             if others.is_none() {
                 others = Some(others_of(tree, floor)?);
             }
+            HIGH.with(|c| c.set(true));
             // On whole millimetres, as every surface is (N1).
             let ty = (s.y - over / 2) / 1000 * 1000;
             let gy = g.y - (s.y - ty);
