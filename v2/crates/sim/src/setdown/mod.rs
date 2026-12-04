@@ -48,6 +48,7 @@ use replica::effects::{
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Id, Minter};
 use replica::kinds::place::{Facing, Outlines, Word};
+use replica::kinds::solid;
 use replica::pose::{Frame, HandOff, Owner, Pose, Quat, Support, Track, Vec3};
 use replica::select::{self, Anchor, Spot};
 use replica::time::Micros;
@@ -279,10 +280,43 @@ fn outlines_of(w: &World, h: Handle) -> Option<Outlines> {
     })
 }
 
+/// Bounds at the actual destination turn. Level destinations retain the authored outline and origin.
+fn placed_bounds(tree: &Tree, thing: Id, turn: Quat) -> R<Option<Foot>> {
+    let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
+        return Ok(None);
+    };
+    if !solid::tilted(turn).map_err(err)? {
+        return Ok(None);
+    }
+    let boxes = solid::now(n.fields(), Vec3::ZERO, turn).map_err(err)?;
+    if boxes.is_empty() {
+        return Ok(None);
+    }
+    let mut b = Foot {
+        lo: [i64::MAX; 2],
+        hi: [i64::MIN; 2],
+        y0: i64::MAX,
+        y1: i64::MIN,
+        base: 0,
+    };
+    for s in boxes {
+        for p in s.ring {
+            for (k, coordinate) in p.into_iter().enumerate() {
+                b.lo[k] = b.lo[k].min(coordinate);
+                b.hi[k] = b.hi[k].max(coordinate);
+            }
+        }
+        b.y0 = b.y0.min(s.y0);
+        b.y1 = b.y1.max(s.y1);
+    }
+    b.base = b.y0;
+    Ok(Some(b))
+}
+
 /// Every footprint in the world the thing could meet: each box of a node, or a node's kind outline where it has no
 /// boxes, in the root's frame. What `skip` names is left out with its subtree, and so is everything in a slot (held,
 /// carried or seated: it moves with what holds it); what `own` names is left out but its children are not.
-fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>) -> Vec<Foot> {
+fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>) -> R<Vec<Foot>> {
     let tree = w.tree;
     let mut out = Vec::new();
     let mut stack = vec![tree.root()];
@@ -294,6 +328,31 @@ fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>) -> Vec<Foot> {
         stack.extend(tree.children(h).unwrap_or(&[]).iter().copied());
         if own.contains(&n.id()) {
             continue;
+        }
+        let actual = xform_to(tree, h, tree.root()).ok();
+        if let Some(x) = actual
+            && solid::tilted(x.rot).map_err(err)?
+        {
+            let selected = solid::now(n.fields(), x.pos, x.rot).map_err(err)?;
+            let has_boxes = !selected.is_empty();
+            for b in selected {
+                out.push(Foot {
+                    lo: [
+                        b.ring.iter().map(|p| p[0]).min().unwrap(),
+                        b.ring.iter().map(|p| p[1]).min().unwrap(),
+                    ],
+                    hi: [
+                        b.ring.iter().map(|p| p[0]).max().unwrap(),
+                        b.ring.iter().map(|p| p[1]).max().unwrap(),
+                    ],
+                    y0: b.y0,
+                    y1: b.y1,
+                    base: b.y0 - x.pos.y,
+                });
+            }
+            if has_boxes {
+                continue;
+            }
         }
         let bs = boxes(tree, h);
         let kind = if bs.is_empty() {
@@ -332,7 +391,7 @@ fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>) -> Vec<Foot> {
             );
         }
     }
-    out
+    Ok(out)
 }
 
 /// The turn that points a thing's front (+z) along `d` (x, z).
@@ -540,8 +599,19 @@ fn on_ground(
     let fx = root_of(w.tree, node)?;
     let target = fx.point(local).map_err(err)?;
     let q = turn(w, a, o, target, now)?;
-    let half = turned(o.clear, q)?;
-    let h = o.walk.map_or(LOW, |w| w[1].max(LOW)) * 1000;
+    let chosen = placed_bounds(w.tree, thing, q)?;
+    let half = match &chosen {
+        Some(b) => [
+            b.lo[0].abs().max(b.hi[0].abs()),
+            b.lo[1].abs().max(b.hi[1].abs()),
+        ],
+        None => turned(o.clear, q)?,
+    };
+    let h = chosen
+        .as_ref()
+        .map_or(o.walk.map_or(LOW, |w| w[1].max(LOW)) * 1000, |b| {
+            (b.y1 - b.y0).max(LOW * 1000)
+        });
     let clear = (HUMAN_RADIUS + MARGIN) * 1000;
     let near: Vec<&Foot> = feet
         .iter()
@@ -577,11 +647,20 @@ fn on_ground(
         {
             at.y = y;
         }
-        let p = fx.point(at).map_err(err)?;
-        let (lo, hi) = (
-            [p.x - half[0], p.z - half[1]],
-            [p.x + half[0], p.z + half[1]],
-        );
+        let mut p = fx.point(at).map_err(err)?;
+        let (lo, hi) = match &chosen {
+            Some(b) => {
+                p.y -= b.y0;
+                (
+                    [p.x + b.lo[0], p.z + b.lo[1]],
+                    [p.x + b.hi[0], p.z + b.hi[1]],
+                )
+            }
+            None => (
+                [p.x - half[0], p.z - half[1]],
+                [p.x + half[0], p.z + half[1]],
+            ),
+        };
         if near.iter().any(|f| f.meets(lo, hi)) {
             continue;
         }
@@ -649,7 +728,7 @@ fn on_top(w: &mut World, a: &Ask, thing: Id, o: &Outlines, now: Quat) -> R<Chose
             .and_then(|h| tree.node(h))
             .and_then(|n| n.parent());
     }
-    let all = feet(w, &BTreeSet::from([thing]), &own);
+    let all = feet(w, &BTreeSet::from([thing]), &own)?;
     let h = o.walk.map_or(LOW, |w| w[1].max(LOW)) * 1000;
     let spots = rings(SURFACE_PITCH, 40)?;
     for (bx, half, top) in tops {
@@ -762,7 +841,7 @@ pub fn plan(w: &mut World, a: &Ask, at: Micros) -> R<SetDown> {
             a.anchor
                 .filter(|_| a.word == Word::In || a.word == Word::Middle),
         );
-        let feet = feet(w, &skip, &BTreeSet::new());
+        let feet = feet(w, &skip, &BTreeSet::new())?;
         on_ground(w, a, thing, &o, now, &feet)?
     };
     let entries = if held {
