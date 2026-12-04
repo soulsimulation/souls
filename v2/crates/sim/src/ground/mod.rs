@@ -627,8 +627,15 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
         // terrain ([`scene::box_tops`]). Elsewhere (a floor, a ground with no terrain) it is walked round.
         let round = !(s.open && s.terrain.is_some() && scene::wide(b))
             && std::env::var_os("PROBE_NOROUND").is_none();
-        if std::env::var_os("PROBE_LOW").is_some() && scene::low(b.y1 - lift) {
-            eprintln!(
+        if let (Some(p), true) = (std::env::var_os("PROBE_LOW"), scene::low(b.y1 - lift)) {
+            use std::io::Write as _;
+            let mut f = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(p)
+                .unwrap();
+            let _ = writeln!(
+                f,
                 "probe-low open={} terrain={} wide={} round={round} y0={} y1={} ring={:?}",
                 s.open,
                 s.terrain.is_some(),
