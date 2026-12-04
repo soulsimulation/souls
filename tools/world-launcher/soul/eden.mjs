@@ -3325,7 +3325,8 @@ function seesAudience(sees         , audience          )          {
                                     
   
                                      
-                                                                                                              
+/** A fix's `takes`: the arguments its form needs that the fix cannot give (a television's `show` needs `words`). */
+                                                                                                                                
                      
                                     
                                                                                                                                   
@@ -3392,14 +3393,21 @@ function decide(input       )          {
   // A fix taken only from data: a form of this kind that anyone, or its holder, may start as an act and has an effect
   // that meets the need. A holder's form refused for want of holding names its own fix (take).
   // `ready`, when given, passes over a form its own needs would refuse now (a dimmer step on a lamp that is dark).
+  // A form that needs no argument (one the world does not choose by a `select`) comes first, then name order; a fix
+  // that needs arguments names them in `takes` (#5980: switch_off, not show, which needs words).
   const formFix = (meets                        , ready                       )             => {
+    let first             = null;
     for (const name of sorted(entry.forms)) {
       const f = entry.forms [name];
       if (name === act.form || (f.who !== 'anyone' && f.who !== 'holder') || f.starts !== 'act') continue;
       if (ready && !ready(f)) continue;
-      if ((f.effects ?? []).some(meets)) return { form: name };
+      if (!(f.effects ?? []).some(meets)) continue;
+      const takes = f.takes && typeof f.takes === 'object' && !Array.isArray(f.takes) ? f.takes : {};
+      const needed = sorted(takes).filter((k) => !has(takes[k], 'select'));
+      if (!needed.length) return { form: name };
+      first ??= { form: name, takes: needed };
     }
-    return null;
+    return first;
   };
 
   const hands = ()                                         => {
@@ -5083,7 +5091,7 @@ return { SHOOT_KINDS, SHOOT_USAGE, NO_BROWSER, parseShootArgs, findPlaywright, h
 // every fetch this client makes goes through the proxy its environment names (HTTPS_PROXY, NO_PROXY), as worldFetch does
 const fetch = soulNet.netFetch;
 
-const VERSION = "2.36.5";
+const VERSION = "2.36.6";
 // #1936: every request this client makes says which client it is
 const CLIENT = { "x-soul-client": VERSION };
 const STATE = ".eden-agent.json";
