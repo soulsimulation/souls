@@ -1018,7 +1018,12 @@ impl Hub {
                     } else if say
                         && matches!(s.audience, Audience::Of(a) if !s.hearers.contains(&a))
                     {
-                        self.in_circle_reach(speaker, s.hearers)
+                        // Of those recorded, the ones still in it: one who left since is not counted.
+                        let held: BTreeSet<Id> = match s.audience {
+                            Audience::Of(a) => self.members.of(a).chain(self.roles.of(a)).collect(),
+                            Audience::Everyone => BTreeSet::new(),
+                        };
+                        self.in_circle_reach(speaker, s.hearers.intersection(&held).copied())
                     } else {
                         s.hearers
                     };
@@ -1481,5 +1486,161 @@ mod ownership_tests {
         live.members_apply(&effect(vec![owned(id(7), id(4), End::First)]));
         live.members_apply(&effect(vec![Change::Remove { node: id(2) }]));
         assert!(!reader(&mut live, id(4)), "removal revokes the alias");
+    }
+}
+
+#[cfg(test)]
+mod seed_speech_tests {
+    use super::*;
+    use replica::effects::{Actor, Cause, ChangeRec, Envelope, Event, Header, Rest, schema_hash};
+    use replica::encode::Name;
+    use replica::ids::{Hash, Purpose, Scope as IdScope};
+    use replica::pose::{Frame, Pose, Quat, Support};
+    use replica::speech::heard;
+
+    fn id(n: u64) -> Id {
+        Id::new(IdScope([0x58; 16]), n).unwrap()
+    }
+    fn name(s: &str) -> Name {
+        Name::new(s).unwrap()
+    }
+    fn pinned(kind: &str) -> Name {
+        name(&format!("{kind}@1220{}", "00".repeat(32)))
+    }
+    fn on_ground(x: i64) -> Pose {
+        Pose {
+            frame: Frame {
+                node: id(1),
+                slot: None,
+            },
+            position: Vec3::new(x, 0, 0),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: id(1),
+                height: 0,
+            },
+        }
+    }
+    fn effect(node: Id, changes: Vec<Change>, events: Option<Vec<Event>>) -> Effect {
+        Effect {
+            envelope: Envelope {
+                sequence: 0,
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node,
+            },
+            body: Body::Changes(
+                changes
+                    .into_iter()
+                    .map(|change| ChangeRec {
+                        change,
+                        rest: Rest::new(),
+                    })
+                    .collect(),
+            ),
+            events,
+            rest: Rest::new(),
+        }
+    }
+
+    /// #5880: a world started again from its checkpoint (`Hub::seed`, no part replayed) knows its lectures' circles.
+    /// A tree holding a hall lecture's role links, the speaker's and the back row's at 11 m: a say reaches the back
+    /// row and not the outsider 2 m away whom the world recorded near.
+    #[test]
+    fn a_seeded_lectures_role_links_are_its_circle() {
+        let (body, ground, hall) = (
+            pinned("souls:body"),
+            pinned("test:ground"),
+            pinned("eden:hall_lecture"),
+        );
+        let mut kinds = vec![body.clone(), ground.clone(), hall.clone()];
+        kinds.sort();
+        let header = Header::read(
+            &encode(&Value::Map(BTreeMap::from([
+                (
+                    1,
+                    Value::Bytes(Hash::of(Purpose::Fixture, b"5880/seed").to_bytes()),
+                ),
+                (2, Value::Bytes(schema_hash().to_bytes())),
+                (3, Value::Bytes(id(1).scope().0.to_vec())),
+                (4, id(1).to_value()),
+                (5, Value::Uint(0)),
+                (
+                    6,
+                    Value::Array(kinds.into_iter().map(Value::Text).collect()),
+                ),
+                (7, Value::Array(vec![])),
+            ])))
+            .unwrap(),
+        )
+        .unwrap();
+        let (lecture, speaker, back, outsider) = (id(50), id(10), id(12), id(13));
+        let create = |node, kind: &Name, x| Change::Create {
+            node,
+            kind: kind.clone(),
+            pose: on_ground(x),
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        let role = |link, holder, ty: &str| Change::Link {
+            link,
+            ty: name(ty),
+            ends: [holder, lecture],
+            owner: End::Second,
+            audience: Audience::Everyone,
+        };
+        let mut tree = Tree::start(id(1), ground);
+        for e in [
+            effect(id(1), vec![create(lecture, &hall, 0)], None),
+            effect(id(1), vec![create(speaker, &body, 0)], None),
+            effect(id(1), vec![create(back, &body, 11_000_000)], None),
+            effect(id(1), vec![create(outsider, &body, -2_000_000)], None),
+            effect(lecture, vec![role(id(60), speaker, "eden:speaker")], None),
+            effect(lecture, vec![role(id(62), back, "eden:listener")], None),
+        ] {
+            let part = replica::views::entry_part(&header, &e).unwrap();
+            tree.apply(&header, &part).unwrap();
+        }
+        let links = ["eden:speaker", "eden:listener"].map(|t| RoleLink {
+            ty: name(t),
+            soul: false,
+            on: "eden:hall_lecture".into(),
+            most: None,
+        });
+        let mut hub = Hub::new();
+        hub.roles(&links);
+        hub.seed(&tree);
+        let follow = |h: &mut Hub, b: Id| {
+            h.subscribe_as(
+                Request {
+                    scopes: vec![Scope::Follow(b)],
+                    level: Level::Full,
+                    budget: 10_000_000,
+                },
+                BTreeSet::from([b]),
+            )
+            .unwrap()
+        };
+        let (sb, so) = (follow(&mut hub, back), follow(&mut hub, outsider));
+        let said = Said {
+            words: id(90),
+            reach_mm: SAY_REACH_MM,
+            audience: Audience::Everyone,
+            hearers: BTreeSet::from([speaker, outsider]),
+            length: 1_000_000,
+        };
+        let say = effect(speaker, Vec::new(), Some(vec![said.event()]));
+        hub.tick(&replica::views::entry_part(&header, &say).unwrap())
+            .unwrap();
+        let lines = |h: &mut Hub, s: usize| {
+            h.drain(s)
+                .iter()
+                .filter(|o| heard(&o.bytes).ok().flatten().is_some())
+                .count()
+        };
+        assert_eq!(lines(&mut hub, sb), 1, "the back row hears after a restart");
+        assert_eq!(lines(&mut hub, so), 0, "the outsider does not");
     }
 }

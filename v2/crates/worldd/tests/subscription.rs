@@ -1261,6 +1261,26 @@ fn i5880_a_member_who_leaves_stops_hearing() {
     assert_eq!(words(&got[&other]), ["first", "second"]);
 }
 
+/// #5880: a turn into an activity reaches those it recorded who are still members: one who left since neither hears it
+/// nor is counted on the speaker's copy.
+#[test]
+fn i5880_a_turn_skips_a_recorded_hearer_who_has_left() {
+    let (s, m, gone, act) = (id(10), id(11), id(12), id(50));
+    let got = speech(vec![
+        Step::Stand(s, 0),
+        Step::Stand(m, 8 * M),
+        Step::Stand(gone, 2 * M),
+        Step::Join(id(60), s, act),
+        Step::Join(id(61), m, act),
+        Step::Join(id(62), gone, act),
+        Step::Leave(id(62), act),
+        Step::Say(s, "to the circle", SAY, Some((act, vec![s, m, gone]))),
+    ]);
+    assert_eq!(words(&got[&m]), ["to the circle"]);
+    assert!(got[&gone].is_empty(), "left before the turn");
+    assert_eq!(got[&s], [("to the circle".to_string(), Some(1))]);
+}
+
 /// #5880 A8: a replay hears exactly what was heard live, joins and leaves included (every case above also checks it in
 /// `speech`); here a mixed log of hails, circles, a leave and a turn.
 #[test]
