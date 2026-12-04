@@ -152,7 +152,8 @@ async fn ready_n(dir: &Path, crew: Id, n: usize, secs: u64) -> Vec<(Value, Strin
 /// of the beam, for `part:take` (T3b.2). The crew takes the beam: its load field is cleared (it holds it now), and it
 /// is not ready while it holds it. It sets the beam down: its goal and its load are both empty, and it is not ready.
 /// Its goal named again with the beam: ready again. The world restarts: the load is still the crew's field, and the
-/// crew is ready of it once more.
+/// crew is ready of it once more, and (#5496) its `part:take` under a fresh sequence takes the beam; under one it
+/// already used, it is a repeat and takes nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn ready_a_crews_load_is_its_field_and_it_says_ready_once_its_places_are_held() {
     let d = scratch("cready");
@@ -328,6 +329,7 @@ async fn ready_a_crews_load_is_its_field_and_it_says_ready_once_its_places_are_h
     assert_eq!(last_set(&dir, crew, F_LOAD), Some(loaded.clone()));
     let said = ready_n(&dir, crew, 2, 20).await;
     assert_eq!(said.len(), 2, "ready again of the beam set down: {said:?}");
+    let sent = a.sequence;
     drop((a, b));
     drop(served);
     let socket2 = d.join("s2");
@@ -335,11 +337,12 @@ async fn ready_a_crews_load_is_its_field_and_it_says_ready_once_its_places_are_h
     served.line("listening ", 180);
     assert_eq!(
         last_set(&dir, crew, F_LOAD),
-        Some(loaded),
+        Some(loaded.clone()),
         "the load through the restart"
     );
     let (url, tokens) = gateway(&socket2, &ids).await;
-    let _a = Soul::connect(&url, ids[0], lineage, &tokens[0]).await;
+    let mut a = Soul::connect(&url, ids[0], lineage, &tokens[0]).await;
+    let _b = Soul::connect(&url, ids[1], lineage, &tokens[1]).await;
     let again = ready_n(&dir, crew, 3, 30).await;
     println!("after the restart: {again:?}");
     assert_eq!(
@@ -347,5 +350,33 @@ async fn ready_a_crews_load_is_its_field_and_it_says_ready_once_its_places_are_h
         Some(&(beam.to_value(), "part:take".to_owned())),
         "ready again after the restart, of the load its field names"
     );
+    // #5496: the take after the restart. Sent again under a sequence this Soul already used (a new connection counts
+    // from 1), it is a repeat: the world answers it as it answered that sequence before the restart and writes
+    // nothing, by design (`answers.rs`, "A repeat after a restart gets the answer it had").
+    let repeat = a
+        .act("part:take", crew, BTreeMap::from([(1, beam.to_value())]))
+        .await;
+    println!("the take under a used sequence: {repeat:?}");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(
+        last_set(&dir, crew, F_LOAD),
+        Some(loaded),
+        "a repeated sequence takes nothing"
+    );
+    // Under a fresh sequence it is taken: the crew holds the beam, so its load field is cleared, as before the restart.
+    a.sequence = sent;
+    let took = a
+        .act("part:take", crew, BTreeMap::from([(1, beam.to_value())]))
+        .await
+        .expect("the crew takes the beam after the restart");
+    assert!(!took.is_empty(), "the take's receipt names its entries");
+    let end = Instant::now() + Duration::from_secs(20);
+    while last_set(&dir, crew, F_LOAD) != empty {
+        assert!(
+            Instant::now() < end,
+            "the load field cleared once the crew holds the beam after the restart"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     drop(served);
 }
