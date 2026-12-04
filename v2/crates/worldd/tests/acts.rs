@@ -3623,6 +3623,79 @@ fn motion_start_serializes_true_endpoint_after_long_rest() {
     assert_motion_start(&bytes, before, at);
 }
 
+/// #5803: publication order and the physical sample clock are separate contracts.
+/// Use the real answers writer, not the helper that constructs a Part above.
+#[test]
+fn motion_start_keeps_serialized_envelopes_monotone_and_earlier_samples() {
+    let run = lockstep();
+    let (reply, _answers) = std::sync::mpsc::channel();
+    for (soul, to) in [
+        (w1(), south(3_000_000)),
+        (w2(), Vec3::new(at2().x, 0, at2().z - 3_000_000)),
+    ] {
+        run.world
+            .events
+            .send(answers::Event::ArrivalAt {
+                tick: 31,
+                bytes: intent_bytes(soul, 1, "test:walk", Some(ground()), point(to)),
+                reply: reply.clone(),
+            })
+            .unwrap();
+    }
+    let (done, ran) = std::sync::mpsc::channel();
+    run.world
+        .events
+        .send(answers::Event::RunTo { tick: 40, done })
+        .unwrap();
+    ran.recv().unwrap();
+    let store = run.store.clone();
+    run.stop();
+    let bytes = store.0.lock().unwrap().bytes.clone();
+    let effects: Vec<_> = recover(&bytes)
+        .unwrap()
+        .records
+        .into_iter()
+        .filter(|record| !sim::recorder::is_input(record))
+        .flat_map(|record| Part::read(&record).unwrap().effects)
+        .collect();
+    for (soul, initial) in [(w1(), at1()), (w2(), at2())] {
+        let samples: Vec<_> = effects
+            .iter()
+            .flat_map(|effect| match &effect.body {
+                Body::Changes(changes) => changes.as_slice(),
+                _ => &[],
+            })
+            .filter_map(|change| match &change.change {
+                Change::Motion(sample) if sample.node == soul => Some(sample),
+                _ => None,
+            })
+            .collect();
+        let advanced = samples
+            .iter()
+            .position(|sample| sample.pose.position != initial)
+            .expect("the real controller advanced");
+        let endpoint = samples[..advanced]
+            .iter()
+            .find(|sample| sample.at >= 1_500_000 && sample.pose.position == initial)
+            .expect("the actual pre-step endpoint survives serialization");
+        assert_eq!(endpoint.linear, Vec3::ZERO);
+        assert_eq!(samples[advanced].at - endpoint.at, 50_000);
+        assert_eq!(samples[advanced].pose.frame, endpoint.pose.frame);
+        assert_eq!(samples[advanced].pose.support, endpoint.pose.support);
+    }
+    for pair in effects.windows(2) {
+        assert!(pair[0].envelope.sequence < pair[1].envelope.sequence);
+        assert!(
+            pair[0].envelope.at <= pair[1].envelope.at,
+            "canonical time reversal: sequence {} at {} then sequence {} at {}",
+            pair[0].envelope.sequence,
+            pair[0].envelope.at,
+            pair[1].envelope.sequence,
+            pair[1].envelope.at,
+        );
+    }
+}
+
 #[test]
 fn motion_start_retains_first_endpoint_across_caught_up_ticks() {
     let (bytes, before, at) = motion_start_record(true, false);
