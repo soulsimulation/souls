@@ -3785,6 +3785,15 @@ fn i5983_a_carried_load_is_no_top_at_start_or_after_a_checkpoint_restart() {
                 _ => {}
             }
         }
+        // One flat 64 m tile of terrain under the Soul and the load: a low box is a top only on terrain
+        // (`sim::ground::scene::box_tops`), and the test world has none.
+        let flat = json::parse(&format!(
+            r#"{{"tileM": 64, "tiles": [{{"tx": -1, "tz": 0, "heights": "{}", "classes": "AAAAAA=="}}]}}"#,
+            "A".repeat(48)
+        ))
+        .unwrap();
+        top.retain(|(k, _)| k != "ground");
+        top.push(("ground".into(), flat));
         let path = d.join("facts.json");
         std::fs::write(&path, facts.to_json()).expect("facts");
         let im = import_eden::load(&std::fs::read_to_string(&path).unwrap()).expect("loads");
