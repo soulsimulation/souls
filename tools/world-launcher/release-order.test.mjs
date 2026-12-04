@@ -19,10 +19,27 @@ function jobs(src) {
     if (!name) continue;
     const n = chunk.match(/^ {4}needs: *(.+)$/m)?.[1].trim() ?? '';
     const needs = n.startsWith('[') ? n.slice(1, -1).split(',').map((s) => s.trim()).filter(Boolean) : n ? [n] : [];
-    const cond = chunk.match(/^ {4}if: *\$\{\{(.*)\}\} *$/m)?.[1].trim() ?? '';
-    out.set(name, { needs, if: cond });
+    out.set(name, { needs, if: condOf(name, chunk) });
   }
   return out;
+}
+
+/** A job's `if:` expression: one line, or a block scalar (`>-`, `|`, ...) over the lines indented under it; with or
+ *  without `${{ }}`. '' when the job has none. Throws on an `if:` it cannot read, so a condition is never skipped. */
+function condOf(name, chunk) {
+  const lines = chunk.split('\n');
+  const at = lines.findIndex((l) => /^ {4}if:/.test(l));
+  if (at < 0) return '';
+  let text = lines[at].replace(/^ {4}if:/, '').trim();
+  if (/^[>|][-+0-9]*$/.test(text)) {
+    const block = [];
+    for (const l of lines.slice(at + 1)) { if (l.trim() && !/^ {5,}/.test(l)) break; block.push(l.trim()); }
+    text = block.join(' ').trim();
+  }
+  const wrapped = text.match(/^\$\{\{([\s\S]*)\}\}$/);
+  const cond = (wrapped ? wrapped[1] : text).trim();
+  if (!cond || /\$\{\{|\}\}/.test(cond)) throw new Error(`release-order: job ${name}'s if: could not be read (${lines[at].trim()})`);
+  return cond;
 }
 
 /** GitHub's job `if:` for what release.yml uses: ! && || == != ( ), 'strings', inputs.*, needs.*.result, cancelled(). */
@@ -135,4 +152,24 @@ test('#5829: v2=false, a dry run and eyes_only still run what they ran before', 
   assert.equal(r.engineMoved, false); assert.equal(r.page, 'old');
   r = play(graph, { eyes_only: true });
   assert.deepEqual(r.order, ['preflight', 'eyes', 'controls']);
+});
+
+test('#5829: every job-level if: in the workflow is read, one line or a block scalar, and an unreadable one fails', () => {
+  const declared = yml.split(/^jobs:\n/m)[1].split(/^(?= {2}[a-z][a-z0-9-]*:\n)/m)
+    .filter((c) => /^ {4}if:/m.test(c)).map((c) => c.match(/^ {2}([a-z][a-z0-9-]*):/)[1]);
+  assert.equal(declared.length, graph.size - 1, `every job but preflight has an if: (${declared.join(', ')})`);
+  for (const j of declared) assert.ok(graph.get(j).if.length > 0, `${j}'s if: parsed to nothing`);
+  const block = jobs("jobs:\n  a:\n    needs: [b]\n    if: >-\n      ${{ !cancelled() &&\n        inputs.v2 }}\n    runs-on: x\n");
+  assert.equal(block.get('a').if, '!cancelled() && inputs.v2');
+  assert.equal(jobs("jobs:\n  a:\n    if: |\n      needs.b.result == 'success'\n    steps: []\n").get('a').if, "needs.b.result == 'success'");
+  assert.throws(() => jobs('jobs:\n  a:\n    if: ${{ }}\n'), /could not be read/);
+});
+
+test('#5829: with gate=required, a real ship needs clean receipts before Engine v2 stages, moves or the page goes live', () => {
+  let r = play(graph, { dry_run: false, gate: 'required' });
+  assert.deepEqual(r.log, []);
+  assert.deepEqual(ran(r, 'receipts', 'v2', 'v2-move', 'ship', 'eyes', 'publish'), Array(6).fill('success'));
+  r = play(graph, { dry_run: false, gate: 'required' }, ['receipts']);
+  assert.deepEqual(ran(r, 'v2', 'v2-move', 'ship', 'eyes', 'publish'), Array(5).fill('skipped'));
+  assert.equal(r.engineMoved, false); assert.equal(r.page, 'old');
 });
