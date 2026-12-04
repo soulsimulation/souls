@@ -485,8 +485,9 @@ pub fn carried_kind(entry: &Json) -> bool {
 /// each read, never from a field stored on the thing: its boxes are never a top a body stands on
 /// (`sim::ground::scene::box_tops`), since a crew may lift it from under one. A boot kind is decided by the world's
 /// entries ([`Tree::carried_kinds`], by its entry name: field 27, else the kind's plain name), a creator's kind by its
-/// own record in `tree` ([`entry_named`]). So a stored world, a creator's kind, a placed thing and a form's made
-/// thing are all read alike.
+/// own record in `tree` at the revision the thing names ([`defined_named`], by its full name). A boot kind has one
+/// entry in a world (its folder's, which `worldd entries` replaces whole), so its current entry is the only one there
+/// is. So a stored world, a creator's kind, a placed thing and a form's made thing are all read alike.
 pub fn carried_of(tree: &Tree, kind: &str, fields: &BTreeMap<u64, Value>) -> bool {
     let name = match fields.get(&F_ENTRY_NAME) {
         Some(Value::Text(e)) => plain(e.as_str()),
@@ -494,7 +495,7 @@ pub fn carried_of(tree: &Tree, kind: &str, fields: &BTreeMap<u64, Value>) -> boo
     };
     match tree.carried_kinds().get(name) {
         Some(c) => *c,
-        None => entry_named(tree, kind).is_some_and(|e| carried_kind(&e)),
+        None => defined_named(tree, kind).is_some_and(|d| carried_kind(&d.entry)),
     }
 }
 

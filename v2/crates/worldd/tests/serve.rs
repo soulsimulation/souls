@@ -3745,3 +3745,139 @@ fn a_world_made_from_a_template_is_rehearsed_and_served_again_as_a_deploy_moves_
     drop(deployed);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// #5983: a served world reads whether a load can be carried from its folder's entries, at its first start and after a
+/// restart from a checkpoint (`serve`'s start sets the entries' map beside the tree, `answers::start` keeps it across
+/// the checkpoint's restore). A low, wide load (1.2 m by 2.4 m, 100 mm high, with a grip) is never a top: a Soul sent
+/// onto its middle stands at the ground there. The control: the same world with no entry for the load, where the
+/// Soul stands on its top, 100 mm up.
+#[test]
+fn i5983_a_carried_load_is_no_top_at_start_or_after_a_checkpoint_restart() {
+    const LOAD: &str = r#"{"format": "souls-entry/1", "kind": "eden:load", "owner": "thing",
+        "points": {"grip": {"role": "grip", "at_mm": [0, 100, 0]}}}"#;
+    for (with_entry, y_mm) in [(true, 0), (false, 100)] {
+        let d = scratch(&format!("c5983-{}", u8::from(with_entry)));
+        let mut facts = json::parse(&testworld::generate(1, 0).expect("the test world").text)
+            .expect("the test world's facts");
+        let json::Value::Obj(top) = &mut facts else {
+            panic!("facts")
+        };
+        let load = json::parse(
+            r#"{"id": "e_load5983", "def": "core-load@1", "ref": "core-load@1", "parent": null,
+                "pose": [-37000, 0, 30000, 0], "world": [-37000, 0, 30000, 0], "scale_ppm": 1000000,
+                "name": "test-load", "solids": [[0, 0, 600, 1200, 0, 0, 100, 1, 0]]}"#,
+        )
+        .unwrap();
+        let kind = json::parse(
+            r#"{"ref": "core-load@1", "hash": "cd", "name": "core:load", "form": "point"}"#,
+        )
+        .unwrap();
+        for (k, v) in top.iter_mut() {
+            match (k.as_str(), v) {
+                ("things", json::Value::Arr(a)) => a.push(load.clone()),
+                ("kinds", json::Value::Arr(a)) => a.push(kind.clone()),
+                ("byRef", json::Value::Obj(o)) => {
+                    o.push(("core-load@1".into(), json::Value::Int(1)))
+                }
+                _ => {}
+            }
+        }
+        let path = d.join("facts.json");
+        std::fs::write(&path, facts.to_json()).expect("facts");
+        let im = import_eden::load(&std::fs::read_to_string(&path).unwrap()).expect("loads");
+        let (root, ground) = (im.nodes["world"], im.nodes["ground"]);
+        let entries = d.join("entries");
+        std::fs::create_dir_all(&entries).unwrap();
+        let doors =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/doors/door.json");
+        std::fs::copy(doors, entries.join("door.json")).expect("the door's entry");
+        if with_entry {
+            std::fs::write(entries.join("load.json"), LOAD).unwrap();
+        }
+        let dir = d.join("w");
+        let out = worldd()
+            .args(["seed", "--facts"])
+            .arg(&path)
+            .arg("--dir")
+            .arg(&dir)
+            .arg("--entries")
+            .arg(&entries)
+            .args(["--souls", "1", "--at", "-40,30"])
+            .output()
+            .expect("seed runs");
+        assert!(
+            out.status.success(),
+            "seed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let meta = json::parse(&std::fs::read_to_string(dir.join("world.json")).unwrap()).unwrap();
+        let scope: [u8; 16] = from_hex(meta.get("souls_scope").and_then(json::Value::str).unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let body = Id::new(Scope(scope), 1).unwrap();
+        let socket = d.join("s");
+        // Where the Soul stands once its walk onto the load's middle has ended, mm up, from the log's body rows.
+        let onto = |s: &mut UnixStream, sequence: u64| {
+            walk(s, body, root.scope(), ground, sequence, -37, 30);
+            let (kind, why) = answer(s);
+            assert_eq!(
+                (kind, why.as_str()),
+                (1, ""),
+                "the walk onto the load ends in a receipt"
+            );
+            std::thread::sleep(Duration::from_millis(1500));
+            let mut y = None;
+            for p in sim::log::recover(&std::fs::read(dir.join("log")).unwrap())
+                .unwrap()
+                .records
+                .iter()
+            {
+                if sim::recorder::is_input(p) {
+                    continue;
+                }
+                if let Some(Value::Array(rows)) = Part::read(p)
+                    .ok()
+                    .and_then(|p| p.rest.get(&answers::BODIES).cloned())
+                {
+                    for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                        if b == body {
+                            y = Some(pose.position.y / 1000);
+                        }
+                    }
+                }
+            }
+            y.expect("a body row")
+        };
+        let w = serve(&dir, &socket);
+        w.line("worldd: started at tick");
+        let mut s = connect(&socket);
+        let first = onto(&mut s, 1);
+        walk(&mut s, body, root.scope(), ground, 2, -40, 30);
+        assert_eq!(answer(&mut s).0, 1, "the walk off it");
+        std::thread::sleep(Duration::from_millis(1500));
+        w.kill();
+        let w = serve(&dir, &socket);
+        let restart = w.line("restart: ");
+        w.line("worldd: started at tick");
+        let mut s = connect(&socket);
+        let again = onto(&mut s, 3);
+        println!(
+            "entry given {with_entry}: on the load's middle at {first} mm, after the restart ({restart}) at {again} mm"
+        );
+        assert!(
+            restart.starts_with("restart: checkpoint Some("),
+            "{restart}"
+        );
+        assert!(
+            (first - y_mm).abs() <= 10,
+            "at the first start: {first} mm, not {y_mm}"
+        );
+        assert!(
+            (again - y_mm).abs() <= 10,
+            "after the restart: {again} mm, not {y_mm}"
+        );
+        w.kill();
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
