@@ -42,7 +42,17 @@ fn a1_v1_single_bay_thirteen_places_after_four_joins() {
 #[test]
 fn a1_v1_high_left_after_four_joins() {
     const PLAN: &str = include_str!("member_bay_single_v1.json");
-    const PREPARATION: &str = include_str!("member_bay_preparation_supported_v1.json");
+    const ORIGINAL: &str = include_str!("member_bay_preparation_supported_v1.json");
+    const PREPARATION: &str = include_str!("member_bay_preparation_high_left_v1.json");
+    // One authored candidate: bring two loose beam stocks near the left high slot.
+    // Their center separation exceeds the beam entry's 51 mm width; the actual
+    // creator setup and every subsequent sweep still decide whether this works.
+    assert_eq!(
+        PREPARATION,
+        ORIGINAL
+            .replacen("\"at\":[7.1,0,8.5]", "\"at\":[4.3,0,8.5]", 1)
+            .replacen("\"at\":[8.2,0,8.5]", "\"at\":[4.4,0,8.5]", 1)
+    );
     let mut c =
         super::member_steps::Case::exact_plan_with_preparation("ms-v1-five", PLAN, PREPARATION, 4);
     assert_eq!(c.places.len(), 13);
