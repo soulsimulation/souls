@@ -214,17 +214,22 @@ This helper does not reserve a window, regenerate artifacts or authorize a film.
 The joined runtime's `--case single_bay`, `two_bays` and `partial_deck` select
 exact 13-, 25- and 23-place entry bytes through `v1-build-plan.mjs`. This runtime
 selection is separate from the maker CLI's historical `two_bays` preset. The
-31-place `corridor` entry is pinned too, but its staging is explicitly unproved
-and refused before artifact admission or world creation. Its committed fixture
-regression remains RED; it is not a skipped acceptance case.
+31-place `corridor` entry is pinned too and has authored corridor stock placement.
+The preserved preparation-only composition used tooling at `b6b0d71dddaa1cefce556f34cbcbd2f39b533091`,
+engine/client/page at `9ef019ea7def3080788cb86a666a18e5e7c9d65e`, and plan input at
+`79937521c9e80e90c9ce8a1189ace68b27aba5a5`. It passed native preparation with
+31 stock records/geometries, measurement-start checks and zero build joins.
+Earlier failed setup attempts and RED source remain historical evidence.
+This result neither proves joined construction nor executes the current head.
 
-The three available fixtures retain the existing creator placement operations,
+The single-bay, two-bay and partial-deck fixtures retain the existing creator placement operations,
 filtering only the omitted stair and sheets. This establishes input/fixture
 preservation, not stock-to-stock, footprint or approach clearance, nor that the
 runner can reach and take these parts. The strict entry-defined empty-template
 observer and its pre-join physical gate remain unchanged; their snapshot coverage
-does not certify all of those exclusions. A new corridor staging algorithm needs
-native preparation of actual loose poses/boxes and required approach checks.
+does not certify all of those exclusions. The corridor preparation proof covers
+stock envelopes, plan footprint and initial local arrival; pickup, full-build
+routing, support faces and joined construction remain unproved.
 No nominal bounding-box packing or native-source observer fallback is supplied.
 
 Before ordinary seeding the runtime copies the exact selected plan into the
