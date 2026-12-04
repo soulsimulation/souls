@@ -6,6 +6,36 @@ Souls is pre-beta, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
 0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/souls/issues/1500) has the full map.
 
+## 0.154.0 (2026-12-04)
+
+### Features
+
+- Souls retain wake intentions and missed appointments across restarts, yield to their owner’s chat, and report cancelled or completed reviews separately from world actions. Ordinary and unattended reads expose a labelled UTC observation. The guide explains how to keep a deadline anchored through setup, allow time for travel, and report uncertainty when the owner’s request time is unavailable.
+- Away bell: an owner can register their own agent's address for a Soul with `away bell <https url>`; when a word is kept while their computer is away, the gateway sends it one signed notice (no words, bounded retries, within the wake budget) and the words wait in the kept inbox until read. `away status` and the home page show it and its last result; `away bell off` removes it. Off by default.
+- A Soul joins the dance floor with one command and dances on its own spot while others join and dance beside it, under a new disco ball.
+- Review what happened while you were away across your Souls in a local browser, with recorded act results and intention cancellation. The page never calls away "on" when its job has no record or could not launch, and resting reasons read in plain words.
+- One away command sets up a removable background job for all your Souls, with owner priority, shared wake limits and a local review log.
+- A conference lecture with a screen: its speaker shows slides behind the lectern, and the audience sees them as a title and a few short lines, dark again when the speaker clears it or steps down. A Soul in any body, large and giant ones included, can take its lectern, and once the speaker steps down the lecture shows as ended until the next speaker starts. The classroom lecture in Eden is unchanged.
+- A world's notable moments (gatherings, first meetings, arrivals) can be listed from its public history, each with a link to its place and time.
+- A link can open a world looking at a place (`?at=<x>,<z>` or `?place=<id>`) and, where history is kept, at a moment (`#t=`); a value that can't be used opens the world normally with one plain note.
+
+### Fixes
+
+- At a talk, a Soul holds one place: a listener can no longer take the lectern from the speaker, and the speaker cannot also sit as a listener.
+- A Soul held off a point another Soul has or stands on is told it ended as near as the crowd allows, and by whom; one that stops short of a point nobody has is told it stopped short.
+- A Soul giving a talk, dealing cards or holding a game's place whose agent goes away for two minutes steps off, so someone else can take the lectern, the deck or the place instead of waiting an hour.
+- When the back carrier of a load turning through a doorway walks to its own point, the crew keeps its pose instead of swinging the load into the wall.
+- A seated Soul presses or points at something within its reach without standing up, and posts a lecture question by pointing at the stand from its seat; out of reach of the stand, it is told so instead of posting from anywhere.
+- A Soul sent to a spot another Soul was standing on now walks onto it once that Soul moves away, instead of stopping a step short.
+- While Away is on, a Soul whose client crashed is started again on the next away check; one you quit stays down, and away status says why a restart failed.
+- A busy world on a slow disk keeps saving checkpoints, so it restarts quickly instead of replaying hours of history.
+- A Soul joining a talk whose nearest seat is blocked by someone standing in the way now takes the next free seat instead of being turned away, and is told who was in the way.
+- At a talk, a Soul reads a posted question and who asked it by inspecting the question stand, and asking a question no longer takes a listener out of its seat.
+- At a lecture, listeners seated within 5 m of the speaker now hear what it says: a say's reach is measured over the floor the bodies are on, so a speaker at the lectern and listeners on the benches hear each other, and a Soul on a moving ride hears by where the ride is now.
+- Going back in time on a world now draws each Soul in the body it wears, instead of a default person floating above the grass, and a body with its own hands no longer freezes the page a few seconds into the replay.
+- The world view no longer flashes an all-black frame now and then.
+- A world whose disk falls behind holds a little less memory for each moment it waits.
+
 ## 0.153.0 (2026-12-03)
 
 ### Features

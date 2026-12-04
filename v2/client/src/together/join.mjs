@@ -15,6 +15,7 @@
 // After joining, a member who does not lead (only the first member, its opener, leads) holds `wait` until it is done;
 // the opener's every answer and event says its one next command.
 
+import { roomOnFloor } from '../brief/brief.mjs';
 import { crewNeeds, isCrew, loadOf, slotPoint } from '../carry/carry.mjs';
 import { assemblyLines } from './assembly.mjs';
 import { activityWord, nameIn } from './members.mjs';
@@ -249,16 +250,40 @@ export function rolesOf(entry) {
 /** The bodies that hold `role` of a thing: its links of that name in the copy (`../brief/copy.mjs` `linked`). */
 const holdersOf = (row, role) => Object.entries(row?.linked ?? {}).filter(([k]) => local(k) === role).flatMap(([, v]) => v);
 
+/**
+ * The space a node is in (#5883): the room that holds it (its own room, or on a floor the room whose outline holds it,
+ * as `whereOf` finds a body's), else the place on the open ground that holds it (a beach, a square), else the floor
+ * it stands on; null outdoors (on the open ground, in no place). `rooms`: a map a caller keeps across many asks, each
+ * floor's rooms, read once.
+ */
+export function spaceOf(rows, id, rooms = new Map()) {
+  let n = rows.get(id);
+  for (let k = 0; n?.parent && k < 16; k++) {
+    const p = rows.get(n.parent), kind = plainKind(p?.kind);
+    if (!p || /:ground$/.test(kind)) return null;
+    if (/:(room|place)$/.test(kind)) return p.id;
+    if (/:floor$/.test(kind)) {
+      if (!rooms.has(p.id)) rooms.set(p.id, [...rows.values()].filter((r) => r.parent === p.id && /:room$/.test(plainKind(r.kind))));
+      return roomOnFloor(rows, p, n, rooms.get(p.id))?.id ?? p.id;
+    }
+    n = p;
+  }
+  return null;
+}
+
 /** The free places a listener-like role may sit in: each free slot (no node in it) of the posture its role's places
- *  name, on a thing within their `within_mm` of `thing`, nearest `from` first: [{node, slot (name), m}]. */
+ *  name, on a thing in the same space as `thing` (#5883: its room or place, at any distance), nearest `from` first;
+ *  outdoors only, on a thing outdoors too within their `within_mm` of it (default 12 m): [{node, slot (name), m}]. */
 function freeSeats(rows, thing, role, { entryOf, at, from, slotOf = (k) => rows.get(k)?.slot ?? null }) {
   const places = entryOf(thing)?.roles?.[role]?.places ?? {}, centre = at(thing.id)?.pos;
   if (!centre) return [];
   const within = (Number.isFinite(places.within_mm) ? places.within_mm : 12_000) * 1000, out = [];
+  const rooms = new Map(), space = spaceOf(rows, thing.id, rooms);
   const taken = new Set([...rows.values()].filter((r) => r.parent && slotOf(r.id) != null).map((r) => `${r.parent}/${slotOf(r.id)}`));
   for (const r of rows.values()) {
     const here = at(r.id), p = here?.pos, names = Object.entries(entryOf(r)?.slots ?? {});
-    if (!p || !names.length || Math.hypot(p[0] - centre[0], p[2] - centre[2]) > within) continue;
+    if (!p || !names.length || spaceOf(rows, r.id, rooms) !== space) continue;
+    if (space === null && Math.hypot(p[0] - centre[0], p[2] - centre[2]) > within) continue;
     names.forEach(([name, s], k) => {
       if (s?.admits !== 'body' || (places.posture && s.posture !== places.posture) || taken.has(`${r.id}/${k + 1}`)) return;
       const o = from ?? centre, sp = slotPoint(here, entryOf(r), name), q = sp ? [sp.point[0], 0, sp.point[1]] : p;
@@ -268,11 +293,17 @@ function freeSeats(rows, thing, role, { entryOf, at, from, slotOf = (k) => rows.
   return out.sort((a, b) => a.m - b.m || (a.node < b.node ? -1 : a.node > b.node ? 1 : 0));
 }
 
-/** The thing's own free places a role names, in the entry's order: each slot that admits a body, by name, with no
- *  node in it (a node's slot is its 1-based index in the entry's slots). → [name] */
+/** The thing's own free places a role names, in the entry's order: each slot that admits a body, by name, once for
+ *  each body it holds (its `most`, #5883: a dance floor's one slot of 120) less the nodes in it (a node's slot is its
+ *  1-based index in the entry's slots). → [name] */
 function freeOwn(rows, thing, names, { entryOf, slotOf = (k) => rows.get(k)?.slot ?? null }) {
-  const taken = new Set([...rows.values()].filter((x) => x.parent === thing.id).map((x) => slotOf(x.id)));
-  return Object.entries(entryOf(thing)?.slots ?? {}).filter(([name, s], k) => s?.admits === 'body' && names.includes(name) && !taken.has(k + 1)).map(([name]) => name);
+  const held = new Map();
+  for (const x of rows.values()) if (x.parent === thing.id) held.set(slotOf(x.id), (held.get(slotOf(x.id)) ?? 0) + 1);
+  return Object.entries(entryOf(thing)?.slots ?? {}).flatMap(([name, s], k) => {
+    if (s?.admits !== 'body' || !names.includes(name)) return [];
+    const room = (Number.isInteger(s.most) && s.most > 0 ? s.most : 1) - (held.get(k + 1) ?? 0);
+    return room > 0 ? Array(room).fill(name) : [];
+  });
 }
 
 /** Each role of a thing with who holds it and its free places: [{role, most, need, enter, exit, seat, own, slots, held,
@@ -351,7 +382,9 @@ export function rolePlan(rows, req, { mine, me, at, entryOf, slotOf, nameOf = (k
   // its own place by name: the first free one of the places its role names (the lectern), else the first free slot of
   // the thing that admits a body; never another role's place (#5430: a joiner who comes first is not put at the deck)
   const ownSlots = Object.entries(entryOf(row)?.slots ?? {}), taken = new Set([...rows.values()].filter((x) => x.parent === id).map((x) => (slotOf ?? ((k) => rows.get(k)?.slot ?? null))(x.id)));
-  const own = !r.own ? null : r.places ? r.places[0] : ownSlots.find(([, s], k) => s?.admits === 'body' && !taken.has(k + 1))?.[0];
+  // #5873: a place another took on the way (in `skip`) is passed over, as a seat is
+  const own = !r.own ? null : r.places ? r.places.find((p) => !skip.includes(p)) : ownSlots.find(([, s], k) => s?.admits === 'body' && !taken.has(k + 1))?.[0];
+  if (r.own && r.places && !own) return no('role-taken', `${r.role} has no free place on the ${word}; ${other(r)}`);
   return { thing: id, word, role: r.role, place: r.role, form: r.enter, act: [`${r.enter}:${id}`, ...(own ? [`${r.own}=${own}`] : []), ...(seat ? [`${r.seat}=${seat.node}/${seat.slot}`] : [])], ...(seat ? { seat: `${seat.node}/${seat.slot}` } : {}) };
 }
 
@@ -359,8 +392,16 @@ export function rolePlan(rows, req, { mine, me, at, entryOf, slotOf, nameOf = (k
  *  which the answer names apart (`to_go`), so a policy that runs each `next` does not join and leave in a loop. */
 const roleNext = (role) => `you are the ${role}: hold \`wait\` as long as you stay`;
 
-/** The refusals that mean the seat planned was taken while this Soul walked to it: planned once more without it. */
+/** The refusals that mean the seat or own place planned was taken while this Soul walked to it: planned once more
+ *  without it. */
 const SEAT_TAKEN = /^(slot[_.-](taken|occupied)|place-taken)$/;
+
+/** How often a seat, or an own place, taken on the way is planned again (#5873: a crowd joining a few seconds apart
+ *  takes more own places than the copy shows yet). */
+const RACES = { seat: 2, own: 4 };
+
+/** The own place a plan names (`spot=spot_2`: a slot of the thing itself, never a seat `<node>/<slot>`), or null. */
+const ownOf = (plan) => plan.act?.slice(1).map((a) => String(a).split('=')[1]).find((v) => v && !v.includes('/')) ?? null;
 
 /** The world's refusal of a sit whose way another body stands in (`slots::way_taken`, P4e: a Soul idle by the bench):
  *  the seat is free but cannot be reached now, so the join passes it over for the next free seat, nearest first, while
@@ -372,8 +413,9 @@ const WAY_TAKEN = 'place-way-taken';
 export const RESERVED_TRIES = 5, RESERVED_WAIT_MS = 1000;
 
 /**
- * `join` at a thing with roles, waited for to its end: the plan, then its one form. A seat another took while this
- * Soul walked is planned once more without it (at most twice); a seat whose way another body stands in is passed over
+ * `join` at a thing with roles, waited for to its end: the plan, then its one form. A seat or own place (a dancer's
+ * spot, #5873) another took while this Soul walked is planned once more without it (at most twice for a seat, four
+ * times for an own place, then the answer says so); a seat whose way another body stands in is passed over
  * for the next free one while one is left (`passed_over` names each); a form refused `thing-reserved` is sent again a
  * moment later. `leave <thing>`: its one exit form. Every other refusal is the answer, with a note that the thing is
  * as it was.
@@ -391,11 +433,11 @@ export async function roleSteps(ask, req, end, plan = null, { sleep = (t) => new
       return req.leave ? { ok: true, left: plan.thing, role: plan.role, next: 'you are free: `look`' }
         : { ok: true, joined: plan.thing, word: plan.word, role: plan.role, ...(plan.seat ? { seat: plan.seat } : {}), ...also, next: roleNext(plan.role), to_go: `leave ${plan.thing}` };
     }
-    const code = String(done?.code ?? ''), raced = SEAT_TAKEN.test(code) && races < 2;
-    if (!req.leave && plan.seat && (raced || code === WAY_TAKEN)) {
+    const code = String(done?.code ?? ''), place = plan.seat ?? ownOf(plan), raced = SEAT_TAKEN.test(code) && races < (plan.seat ? RACES.seat : RACES.own);
+    if (!req.leave && place && (raced || (plan.seat && code === WAY_TAKEN))) {
       if (raced) races++;
       else passed.push({ seat: plan.seat, code, detail: done.detail });
-      skip.push(plan.seat);
+      skip.push(place);
       const next = await ask({ ...asked, skip: [...skip] });
       // every free seat left has its way taken: the world's last refusal, and the one next step
       if (next?.ok !== true && code === WAY_TAKEN && next?.code !== 'seats-full') {
@@ -404,7 +446,8 @@ export async function roleSteps(ask, req, end, plan = null, { sleep = (t) => new
       plan = next;
       continue;
     }
-    return { ...done, ok: false, ...(req.leave ? { left: false } : { joined: false }), ...also, note: `${req.leave ? 'not left' : 'not joined'}: ${as} is as it was` };
+    const lost = !req.leave && place && SEAT_TAKEN.test(code) ? `; the place planned was taken on the way ${races + 1} times: \`join ${plan.thing}\` again` : '';
+    return { ...done, ok: false, ...(req.leave ? { left: false } : { joined: false }), ...also, note: `${req.leave ? 'not left' : 'not joined'}: ${as} is as it was${lost}` };
   }
 }
 

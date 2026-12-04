@@ -1,6 +1,6 @@
 // X2 (0.134): the pairing card's script, copied from v2/web/src/pairing/card.ts; the page is apps/web/pair.html.
 import { browserSession, localTestSignIn, sessionRequest, type BrowserSession } from './signin.ts';
-import { pairWords } from './words.ts';
+import { alreadyLine, answeredLine, pairWords } from './words.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URLSearchParams(location.search);
@@ -38,6 +38,8 @@ const age = (s: number) => s < 90 ? `${s} seconds ago` : s < 5400 ? `${Math.roun
 const accountPath = `/v1/account/requests/${encodeURIComponent(request ?? '')}`;
 async function show() {
   const { status, body } = await post(request ? accountPath : '/v1/pair/show', { code });
+  // #5914: a code answered in the last day says how it was answered, with no Approve button
+  if (status === 410 && body.answered) { $('said').textContent = answeredLine(body.answered); return; }
   if (status !== 200) { $('said').textContent = `Nothing to approve: ${body.refused}`; return; }
   if (request) {
     const r = body.request;
@@ -73,7 +75,7 @@ $('approve').onclick = async () => {
   try {
     const { status, body } = await post(request ? `${accountPath}/approve` : '/v1/pair/approve', { code, confirm: true });
     $('said').textContent = status === 200 ? request ? 'Approved. This computer can now connect to your account.' : words.approved
-      : `Refused: ${body.refused}${body.device ? ` (connected to ${body.device})` : ''}`;
+      : alreadyLine(body.refused) ?? `Refused: ${body.refused}${body.device ? ` (connected to ${body.device})` : ''}`;
   } catch (e) { $('said').textContent = (e as Error).message; }
 };
 // First day (28 Nov): a Soul's request is declined here too, and its agent's `start` ends with it at once.
@@ -82,7 +84,7 @@ $('decline').onclick = async () => {
   $<HTMLButtonElement>('decline').disabled = true;
   try {
     const { status, body } = await post('/v1/pair/decline', { code });
-    $('said').textContent = status === 200 ? 'Declined. Nothing joined the world.' : `Refused: ${body.refused}`;
+    $('said').textContent = status === 200 ? 'Declined. Nothing joined the world.' : alreadyLine(body.refused) ?? `Refused: ${body.refused}`;
     if (status === 200) $('card').hidden = true;
   } catch (e) { $('said').textContent = (e as Error).message; } finally { $<HTMLButtonElement>('decline').disabled = false; }
 };

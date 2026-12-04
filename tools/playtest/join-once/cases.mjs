@@ -6,8 +6,12 @@
 //   people      the Souls, in the order they join: name, role (the lead role, asked by name; none: the plain `join`)
 //               and away [x, z], the point each walks to on its own after it leaves; then (optional): the one command
 //               it sends itself once it holds its place, as the client's words (a dancer's `act dance --wait`;
-//               `{thing}` is the thing's id); body (optional): the preset it wears first (`wear`, needs --bodies)
-//   holdMs      how long they stay joined; camera {eye, at} for --film; restToleranceM: how near its walk's point a
+//               `{thing}` is the thing's id); body (optional): the preset it wears first (`wear`, needs --bodies; the
+//               default body where the world refuses it)
+//   inTurn      (optional) each join is a turn at its own place: the next Soul joins this many ms after the last, not
+//               when its join's turn ends (a Soul with a role, the DJ, is waited for to its end)
+//   leavesEarly (optional) the name of one (or a list) who leaves as soon as its own join ends, while later joins still run
+//   holdMs      how long they stay joined after every join has ended; camera {eye, at} for --film; restToleranceM: how near its walk's point a
 //               Soul at rest must read (look rounds metres)
 //
 // To add an activity: its entry, then one case here with the same fields.
@@ -79,8 +83,11 @@ export const game = {
   restToleranceM: 0.6,
 };
 
-/** #5430: a dance. One DJ at the deck at the floor's edge, three dancers on free spots on the floor itself, standing;
- *  each dancer, once on its spot, dances by its own body's act. No seats: the floor's own places are its roles'. */
+/** #5430, #5873, #5883: a dance. One DJ at the deck behind the floor, six dancers on free places of the floor's one slot
+ *  of 120 (a grid from the middle out, each facing the deck), standing. A dancer's one `join` is its whole turn: the world walks it to its spot and carries out the dancer's
+ *  listed steps there (dance, jump, dance, cheer), then it stays on its spot. Each turn holds only its spot, so the next
+ *  Soul joins a few seconds after the one before (`inTurn`), and they dance at once. No seats: the floor's own
+ *  places are its roles'. Each Soul wears a different body (Gene, 2 Dec), where the world admits it (#5848). */
 export const dance = {
   name: 'dance',
   title: 'Dance floor',
@@ -88,15 +95,41 @@ export const dance = {
   entry: 'content/kinds/together/dance_floor.json',
   thing: { name: 'dance-floor', p: [0, 0, 5] },
   seats: [],
+  // #5883: the floor is 10 m square round its middle (z 0 to 10 here), the deck 5.8 m behind the middle; each walks
+  // off the floor after it leaves
   people: [
-    { name: 'DJ', role: 'dj', away: [0, -2] },
-    { name: 'Ash', away: [-6, 4], then: ['act', 'dance', '--wait'] },
-    { name: 'Bay', away: [6, 4], then: ['act', 'dance', '--wait'] },
-    { name: 'Elm', away: [-6, 9], then: ['act', 'dance', '--wait'] },
+    { name: 'DJ', role: 'dj', away: [4, -3], body: 'kalama' },
+    { name: 'Ash', away: [-8, 4], body: 'pip' },
+    { name: 'Bay', away: [8, 4], body: 'verdelis' },
+    { name: 'Elm', away: [-8, 9], body: 'mycos' },
+    { name: 'Fen', away: [8, 9], body: 'shuijing' },
+    { name: 'Gil', away: [-3, 13], body: 'nyx' },
+    { name: 'Ivy', away: [3, 13], body: 'kweku' },
   ],
-  holdMs: 30_000,
-  camera: { eye: [6, 4.5, 13], at: [0, 0.8, 4.5] },
+  inTurn: 6_000,
+  holdMs: 6_000,
+  camera: { eye: [7, 4.5, 15.5], at: [0, 0.8, 4] },
   restToleranceM: 0.6,
+};
+
+/** #5873 review: the dance, where the first dancer leaves as soon as its turn ends while the later ones still dance. */
+export const danceLeave = { ...dance, name: 'dance-leave', title: 'Dance floor, one leaves early', leavesEarly: 'Ash' };
+
+/** #5883 review: twelve dancers join one after another, 3 s apart, so later ones walk while earlier ones dance and some
+ *  take outer places; two leave while later ones still walk in. Each walks to the place it was given and steps off
+ *  where it stood. Each in a different body. */
+export const danceTwelve = {
+  ...dance, name: 'dance-twelve', title: 'Dance floor, twelve dancers',
+  people: [
+    { name: 'DJ', role: 'dj', away: [0, -2], body: 'kalama' },
+    ...[['Ash', [-8, 1], 'pip'], ['Bay', [8, 1], 'verdelis'], ['Elm', [-8, 4], 'mycos'], ['Fen', [8, 4], 'shuijing'],
+      ['Gil', [-8, 7], 'nyx'], ['Ivy', [8, 7], 'kweku'], ['Jo', [-8, 10], 'ada'], ['Kai', [8, 10], 'chebel'],
+      ['Lu', [-4, 13], 'ghost'], ['Mo', [4, 13], 'duck'], ['Ned', [-8, 13], 'dog'], ['Oz', [8, 13], 'dark-blue']]
+      .map(([name, away, body]) => ({ name, away, body })),
+  ],
+  inTurn: 3_000,
+  leavesEarly: ['Bay', 'Fen'],
+  camera: { eye: [7.5, 6.5, 15.5], at: [0, 0.5, 4.5] },
 };
 
 /** #5380: a conference. One speaker at the lectern before the hall's screen, three listeners on two benches facing it.
@@ -127,4 +160,4 @@ export const conference = {
   restToleranceM: 0.6,
 };
 
-export const CASES = { meal, party, game, dance, conference };
+export const CASES = { meal, party, game, dance, 'dance-leave': danceLeave, 'dance-twelve': danceTwelve, conference };

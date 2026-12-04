@@ -1,0 +1,441 @@
+{
+ "name": "camp-carry-fire",
+ "seconds": 100,
+ "hour": "18:25",
+ "world": {
+  "template": "worlds/templates/mars-camp.json",
+  "map": "content/worlds/mars/map.json",
+  "rows": [
+   {
+    "def": "core/bench-seat@1",
+    "entry": "eden:bench_seat",
+    "forms": "own"
+   }
+  ],
+  "add": [
+   {
+    "op": "place",
+    "def": "core/bench-seat@1",
+    "name": "fire-bench-east",
+    "p": [
+     3.4,
+     4
+    ],
+    "r": -1.5708
+   },
+   {
+    "op": "place",
+    "def": "core/bench-seat@1",
+    "name": "fire-bench-west",
+    "p": [
+     -3.4,
+     4
+    ],
+    "r": 1.5708
+   }
+  ]
+ },
+ "souls": [
+  {
+   "id": "fa",
+   "body": "look:farmer"
+  },
+  {
+   "id": "wo",
+   "body": "look:worker"
+  },
+  {
+   "id": "so",
+   "body": "look:woman-soldier"
+  },
+  {
+   "id": "as",
+   "body": "look:astronaut"
+  },
+  {
+   "id": "ad",
+   "body": "look:woman-adventurer"
+  },
+  {
+   "id": "gh",
+   "body": "ghost",
+   "away": [
+    4,
+    10
+   ]
+  },
+  {
+   "id": "dg",
+   "body": "dog",
+   "away": [
+    -4,
+    10
+   ]
+  }
+ ],
+ "setup": [
+  {
+   "each": {
+    "fa": [
+     "carry",
+     "grip",
+     "?timber-bundle",
+     "front"
+    ],
+    "wo": [
+     "carry",
+     "grip",
+     "?timber-bundle",
+     "back"
+    ],
+    "so": [
+     "carry",
+     "grip",
+     "?timber-bundle",
+     "right",
+     "1"
+    ],
+    "as": [
+     "carry",
+     "grip",
+     "?timber-bundle",
+     "left",
+     "2"
+    ],
+    "ad": [
+     "act",
+     "sit:?fire-bench-north",
+     "--wait"
+    ],
+    "gh": [
+     "walk",
+     "2.3,1.4",
+     "--wait"
+    ],
+    "dg": [
+     "walk",
+     "-2.2,7.2",
+     "--wait"
+    ]
+   }
+  },
+  {
+   "souls": [
+    "fa"
+   ],
+   "do": [
+    "carry",
+    "offer",
+    "@wo",
+    "@so",
+    "@as"
+   ],
+   "capture": {
+    "crew": "crew"
+   }
+  },
+  {
+   "souls": [
+    "wo",
+    "so",
+    "as"
+   ],
+   "do": [
+    "carry",
+    "accept",
+    "{crew}"
+   ],
+   "stagger": 1
+  },
+  {
+   "souls": [
+    "fa"
+   ],
+   "do": [
+    "carry",
+    "lift",
+    "{crew}",
+    "?timber-bundle"
+   ]
+  },
+  {
+   "souls": [
+    "fa"
+   ],
+   "do": [
+    "look"
+   ]
+  },
+  {
+   "souls": [
+    "fa"
+   ],
+   "do": [
+    "carry",
+    "to",
+    "{crew}",
+    "1,26.5"
+   ]
+  }
+ ],
+ "beats": [
+  {
+   "at": 4,
+   "souls": [
+    "fa"
+   ],
+   "do": [
+    "look"
+   ],
+   "then": [
+    [
+     "carry",
+     "to",
+     "{crew}",
+     "1,13"
+    ],
+    [
+     "carry",
+     "set-down",
+     "{crew}"
+    ],
+    [
+     "sleep",
+     "2"
+    ],
+    [
+     "carry",
+     "leave",
+     "{crew}"
+    ],
+    [
+     "act",
+     "sit:?fire-bench-east"
+    ]
+   ]
+  },
+  {
+   "at": 4,
+   "souls": [
+    "wo"
+   ],
+   "do": [
+    "look"
+   ],
+   "then": [
+    [
+     "sleep",
+     "17"
+    ],
+    [
+     "carry",
+     "leave",
+     "{crew}"
+    ],
+    [
+     "act",
+     "sit:?fire-bench-west"
+    ]
+   ]
+  },
+  {
+   "at": 4,
+   "souls": [
+    "so"
+   ],
+   "do": [
+    "look"
+   ],
+   "then": [
+    [
+     "sleep",
+     "18.5"
+    ],
+    [
+     "carry",
+     "leave",
+     "{crew}"
+    ],
+    [
+     "act",
+     "sit:?fire-bench-south"
+    ]
+   ]
+  },
+  {
+   "at": 4,
+   "souls": [
+    "as"
+   ],
+   "do": [
+    "look"
+   ],
+   "then": [
+    [
+     "sleep",
+     "20"
+    ],
+    [
+     "carry",
+     "leave",
+     "{crew}"
+    ],
+    [
+     "act",
+     "sit:?fire-bench-north"
+    ]
+   ]
+  },
+  {
+   "at": 70,
+   "souls": [
+    "ad"
+   ],
+   "do": [
+    "say",
+    "Good haul today. The deck goes up tomorrow."
+   ]
+  },
+  {
+   "at": 78,
+   "souls": [
+    "fa"
+   ],
+   "do": [
+    "say",
+    "Then we eat early."
+   ]
+  }
+ ],
+ "camera": {
+  "smooth": true,
+  "path": [
+   {
+    "at": 0,
+    "position": [
+     16,
+     8,
+     41
+    ],
+    "target": [
+     1,
+     0.8,
+     24
+    ],
+    "fov": 50
+   },
+   {
+    "at": 8,
+    "position": [
+     9,
+     3.4,
+     31
+    ],
+    "target": [
+     1,
+     1,
+     23
+    ],
+    "fov": 46
+   },
+   {
+    "at": 17,
+    "position": [
+     8,
+     3,
+     23.5
+    ],
+    "target": [
+     1,
+     1,
+     16
+    ],
+    "fov": 44
+   },
+   {
+    "at": 34,
+    "position": [
+     8.5,
+     3.6,
+     17.5
+    ],
+    "target": [
+     1,
+     1,
+     11
+    ],
+    "fov": 45
+   },
+   {
+    "at": 52,
+    "position": [
+     7.5,
+     3.2,
+     10
+    ],
+    "target": [
+     0,
+     0.8,
+     5
+    ],
+    "fov": 44
+   },
+   {
+    "at": 64,
+    "position": [
+     5.6,
+     2.3,
+     8.2
+    ],
+    "target": [
+     0,
+     0.8,
+     4
+    ],
+    "fov": 40
+   },
+   {
+    "at": 76,
+    "position": [
+     0,
+     2.9,
+     11
+    ],
+    "target": [
+     0,
+     0.8,
+     4
+    ],
+    "fov": 40
+   },
+   {
+    "at": 88,
+    "position": [
+     -5.6,
+     2.3,
+     8.2
+    ],
+    "target": [
+     0,
+     0.8,
+     4
+    ],
+    "fov": 40
+   },
+   {
+    "at": 100,
+    "position": [
+     -12,
+     8,
+     16
+    ],
+    "target": [
+     0,
+     1,
+     5
+    ],
+    "fov": 50
+   }
+  ]
+ }
+}

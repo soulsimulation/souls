@@ -2956,7 +2956,7 @@ mod leave_tests {
     }
 
     #[test]
-    fn first_carrier_leave_cancels_its_landing_track_immediately() {
+    fn first_carrier_leave_preserves_an_unregistered_landing_track() {
         leave_child(LeaveCase::TrackedDeparture);
     }
 
@@ -3848,6 +3848,7 @@ mod leave_tests {
                     .unwrap();
                     assert!(c.carried(body));
                 }
+                let before_leave = (c.body(body).unwrap().pose, c.lands_at(body));
                 let leave = Act {
                     id: mint.mint().unwrap(),
                     soul,
@@ -3890,8 +3891,13 @@ mod leave_tests {
                 );
                 if matches!(case, LeaveCase::TrackedDeparture) {
                     assert!(
-                        !c.carried(body),
-                        "explicit leave must cancel only this activity's body track immediately"
+                        c.carried(body),
+                        "leave preserves the unregistered track owned by another movement"
+                    );
+                    assert_eq!(
+                        (c.body(body).unwrap().pose, c.lands_at(body)),
+                        before_leave,
+                        "leave preserves the foreign track destination and exact pose/support"
                     );
                 }
                 assert_eq!(e.activities.holder(partner), Some(child));

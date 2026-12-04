@@ -186,9 +186,11 @@ type R<T> = Result<T, Refusal>;
 
 /// The entries of `samples` (#3799), numbered from `first`: per body, its leave and its arrive at its new parent when
 /// its frame changed (the transfer named from the leave's own number, which a zone gives once), then its sample.
+/// Envelopes use this tick's publication time; each Motion retains its actual, possibly earlier, sample time.
 fn motion_effects(
     header: &replica::effects::Header,
     first: u64,
+    published_at: Micros,
     samples: &[bodies::Sample],
 ) -> Vec<Effect> {
     let h = replica::ids::sha256(
@@ -203,7 +205,7 @@ fn motion_effects(
     let entry = |node: Id, s: &bodies::Sample, body: Body| Effect {
         envelope: Envelope {
             sequence: 0,
-            at: s.handoff.at,
+            at: published_at,
             cause: Cause::World,
             actor: Actor::World,
             audience: s.audience,
@@ -370,6 +372,8 @@ pub const BODIES: u64 = 4;
 pub const TICK: u64 = 5;
 /// The field of a tick's part holding the zone's state hash after the tick (K18): [`state_hash`].
 pub const STATE: u64 = 6;
+/// New accepted SetDown answer identities in this tick; terminal ANSWERED rows retire them.
+const PENDING_SETDOWNS: u64 = 7;
 
 pub enum Event {
     /// An intent's bytes as they came off the gateway's socket: taken at the start of the next tick.
@@ -502,10 +506,193 @@ pub struct Restart {
 /// One actor's kept answers in a carry: its bytes, its last sequence, and its kept (sequence, answer frame) pairs.
 type Kept = (Vec<u8>, u64, Vec<(u64, Vec<u8>)>);
 
+/// Only the identity of an accepted request, never a payload to replay or a physical outcome.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SetDownAnswer {
+    id: Id,
+    key: Vec<u8>,
+    actor: Actor,
+    sequence: u64,
+}
+
+fn setdown_answer_error(detail: &str) -> Refusal {
+    Refusal {
+        name: "setdown-answer",
+        detail: detail.into(),
+    }
+}
+
+impl SetDownAnswer {
+    fn actor_value(&self) -> Value {
+        let (kind, id) = match self.actor {
+            Actor::Soul(id) => (1, id),
+            Actor::Creator(id) => (2, id),
+            Actor::World => return Value::Map(BTreeMap::from([(1, Value::Uint(3))])),
+        };
+        Value::Map(BTreeMap::from([(1, Value::Uint(kind)), (2, id.to_value())]))
+    }
+
+    fn to_value(&self) -> Value {
+        Value::Array(vec![
+            self.id.to_value(),
+            Value::Bytes(self.key.clone()),
+            self.actor_value(),
+            Value::Uint(self.sequence),
+        ])
+    }
+
+    fn read(value: &Value) -> R<Self> {
+        let bad = || {
+            setdown_answer_error(
+                "expected [intent id, authenticated actor key, actor, user sequence]",
+            )
+        };
+        let Value::Array(row) = value else {
+            return Err(bad());
+        };
+        let [
+            id,
+            Value::Bytes(key),
+            Value::Map(actor),
+            Value::Uint(sequence),
+        ] = row.as_slice()
+        else {
+            return Err(bad());
+        };
+        let id = replica::effects::read_id(id).map_err(|_| bad())?;
+        if id.counter() == 0 || actor.len() != 2 {
+            return Err(bad());
+        }
+        let who = actor
+            .get(&2)
+            .and_then(|v| replica::effects::read_id(v).ok())
+            .ok_or_else(bad)?;
+        let actor = match actor.get(&1) {
+            Some(Value::Uint(1)) => Actor::Soul(who),
+            Some(Value::Uint(2)) => Actor::Creator(who),
+            _ => return Err(bad()),
+        };
+        let mut context = Self {
+            id,
+            key: Vec::new(),
+            actor,
+            sequence: *sequence,
+        };
+        // This is the same canonical field-1 encoding used by actor_key at intake, including creators.
+        if encode(&context.actor_value()).ok().as_deref() != Some(key.as_slice()) {
+            return Err(setdown_answer_error(
+                "the authenticated request key does not match its actor",
+            ));
+        }
+        context.key = key.clone();
+        Ok(context)
+    }
+}
+
+fn read_setdown_answers(rows: &[Value]) -> R<Vec<SetDownAnswer>> {
+    let mut ids = BTreeSet::new();
+    let mut requests = BTreeSet::new();
+    rows.iter()
+        .map(|row| {
+            let context = SetDownAnswer::read(row)?;
+            if !ids.insert(context.id) || !requests.insert((context.key.clone(), context.sequence))
+            {
+                return Err(setdown_answer_error(
+                    "duplicate accepted intent or authenticated user sequence",
+                ));
+            }
+            Ok(context)
+        })
+        .collect()
+}
+
+fn add_setdown_answer(
+    pending: &mut BTreeMap<Id, SetDownAnswer>,
+    context: SetDownAnswer,
+    lineage: Scope,
+    next_intent: u64,
+) -> R<()> {
+    if context.id.scope() != lineage || context.id.counter() >= next_intent {
+        return Err(setdown_answer_error(
+            "the pending intent is not reserved in this world's lineage",
+        ));
+    }
+    if pending.contains_key(&context.id)
+        || pending
+            .values()
+            .any(|p| p.key == context.key && p.sequence == context.sequence)
+    {
+        return Err(setdown_answer_error(
+            "conflicting accepted intent or authenticated user sequence",
+        ));
+    }
+    pending.insert(context.id, context);
+    Ok(())
+}
+
+fn retire_setdown_answer(
+    pending: &mut BTreeMap<Id, SetDownAnswer>,
+    row: &BTreeMap<u64, Value>,
+) -> R<()> {
+    let id = row.get(&3).and_then(|v| replica::effects::read_id(v).ok());
+    let identified = id.and_then(|id| pending.get(&id)).or_else(|| {
+        pending.values().find(|p| {
+            row.get(&1) == Some(&Value::Bytes(p.key.clone()))
+                && row.get(&2) == Some(&Value::Uint(p.sequence))
+        })
+    });
+    let Some(context) = identified else {
+        return Ok(());
+    };
+    if id != Some(context.id)
+        || row.get(&1) != Some(&Value::Bytes(context.key.clone()))
+        || row.get(&2) != Some(&Value::Uint(context.sequence))
+    {
+        return Err(setdown_answer_error(
+            "a terminal row conflicts with its accepted request identity",
+        ));
+    }
+    let frame = match row.get(&4) {
+        Some(Value::Bytes(bytes)) => {
+            decode(bytes)
+                .map_err(|_| setdown_answer_error("unreadable terminal answer"))?
+                .value
+        }
+        _ => return Err(setdown_answer_error("missing terminal answer")),
+    };
+    let Value::Map(frame) = frame else {
+        return Err(setdown_answer_error("terminal frame is not a map"));
+    };
+    let Some(Value::Map(answer)) = frame.get(&2) else {
+        return Err(setdown_answer_error("missing terminal answer record"));
+    };
+    if answer.get(&1) != Some(&context.actor_value())
+        || answer.get(&2) != Some(&Value::Uint(context.sequence))
+        || !matches!(answer.get(&3), Some(Value::Uint(1 | 2)))
+    {
+        return Err(setdown_answer_error(
+            "terminal answer actor or sequence conflicts with acceptance",
+        ));
+    }
+    match answer.get(&3) {
+        Some(Value::Uint(1)) if answer.get(&4) == Some(&context.id.to_value()) => {}
+        Some(Value::Uint(2)) if matches!(answer.get(&4), Some(Value::Text(_))) => {}
+        _ => {
+            return Err(setdown_answer_error(
+                "terminal outcome conflicts with its accepted intent",
+            ));
+        }
+    }
+    let id = context.id;
+    pending.remove(&id);
+    Ok(())
+}
+
 /// What a restart needs besides the tree, kept in a checkpoint's seed (K5 keeps the seed opaque; K18c, #3176):
 /// `{1: [[actor, last sequence, [[sequence, answer frame], ...]], ...], 2: next intent counter, 3: [body row, ...]
 /// (`crate::bodies::row`), 4: the tick, 5: the active order starts, 6: the wind-down's state, one record of the rule
-/// per body (S6), 7: when the wind-down began counting, 8: whose clients are away (#5378)}`. Without it a restart from
+/// per body (S6), 7: when the wind-down began counting, 8: whose clients are away (#5378), 9: pending SetDown answer
+/// identities (#5911)}`. Without it a restart from
 /// a checkpoint would forget the answers kept for repeats, the bodies that had not moved since, how long each body's
 /// agent had been silent, and since when each Soul's client has been away.
 #[derive(Debug, Default)]
@@ -521,6 +708,8 @@ struct Carry {
     wind_since: Option<i64>,
     /// #5378: whose clients are away (`crate::away::Away::to_value`), field 8.
     away: Option<Value>,
+    /// Accepted SetDown identities that have no terminal answer in this checkpoint's prefix, field 9.
+    pending_setdowns: Vec<SetDownAnswer>,
 }
 
 impl Carry {
@@ -544,6 +733,7 @@ impl Carry {
             wind: wind.iter().map(Effect::to_value).collect(),
             wind_since: None,
             away: None,
+            pending_setdowns: Vec::new(),
         }
     }
 
@@ -593,6 +783,17 @@ impl Carry {
         if let Some(a) = &self.away {
             m.insert(8, a.clone());
         }
+        if !self.pending_setdowns.is_empty() {
+            m.insert(
+                9,
+                Value::Array(
+                    self.pending_setdowns
+                        .iter()
+                        .map(SetDownAnswer::to_value)
+                        .collect(),
+                ),
+            );
+        }
         encode(&Value::Map(m)).unwrap_or_default()
     }
 
@@ -601,7 +802,7 @@ impl Carry {
     /// (`checkpoint-carry`): a key this build does not read, a field of another type, or a row in a shape it does not
     /// read is never dropped. A build put back after a newer one would otherwise restart the world from part of what
     /// the newer one kept, and checkpoint it again without the rest (#5211: Eden's terrain went that way). Fields 4
-    /// to 8 may be absent, as in a carry from before each was added. A body's row in a known shape whose id or pose
+    /// to 9 may be absent, as in a carry from before each was added. A body's row in a known shape whose id or pose
     /// its own reader refuses is passed over, as before: the body is still in the tree.
     fn read(seed: &[u8]) -> R<Option<Carry>> {
         fn bad(what: String) -> Refusal {
@@ -629,7 +830,7 @@ impl Carry {
         let Ok(Value::Map(m)) = decode(seed).map(|d| d.value) else {
             return Ok(None);
         };
-        if let Some(k) = m.keys().find(|k| !(1..=8).contains(*k)) {
+        if let Some(k) = m.keys().find(|k| !(1..=9).contains(*k)) {
             return Err(bad(format!(
                 "the carry holds key {k}, which this build does not read"
             )));
@@ -688,6 +889,7 @@ impl Carry {
             Some(a @ Value::Map(_)) => Some(a.clone()),
             Some(_) => return Err(bad("the carry's field 8 is not a map".into())),
         };
+        c.pending_setdowns = read_setdown_answers(rows(&m, 9)?)?;
         Ok(Some(c))
     }
 }
@@ -758,7 +960,7 @@ fn remember_orders(active: &mut Vec<Effect>, effects: &[Effect]) {
 }
 
 pub struct Config {
-    #[cfg(test)]
+    #[cfg(any(test, debug_assertions))]
     part_checked: Option<PartCheckHook>,
     pub lineage: Scope,
     pub epoch: u64,
@@ -1067,6 +1269,16 @@ pub type Definitions = Vec<Name>;
 pub type Follow = Box<dyn FnOnce(Durable) -> Offer + Send>;
 
 impl Config {
+    /// A debug-build test rendezvous after native part checking, before its result reaches the clock.
+    /// Release daemons have neither this setter nor the callback plumbing.
+    #[cfg(any(test, debug_assertions))]
+    pub fn test_part_checked(
+        &mut self,
+        hook: impl Fn(&crate::assembly::Ready, bool) + Send + 'static,
+    ) {
+        self.part_checked = Some(Box::new(hook));
+    }
+
     pub fn new(lineage: Scope, epoch: u64) -> Config {
         Config {
             lineage,
@@ -1079,7 +1291,7 @@ impl Config {
             built_bodies: None,
             clock: None,
             lockstep: false,
-            #[cfg(test)]
+            #[cfg(any(test, debug_assertions))]
             part_checked: None,
             checkpoints: None,
             restoring: None,
@@ -1514,6 +1726,9 @@ struct Clock {
     engine_acts: Vec<engine::Act>,
     /// Engine acts written this tick, answered with a receipt once their entries are applied.
     engine_done: Vec<Id>,
+    pending_setdowns: BTreeMap<Id, SetDownAnswer>,
+    new_setdown_answers: Vec<SetDownAnswer>,
+    interrupted_setdowns: Vec<SetDownAnswer>,
     order_records: Vec<Effect>,
     /// Each body's row of the state hash as last encoded, with the pose it encodes ([`state_hash_kept`]).
     pose_rows: PoseRows,
@@ -2340,6 +2555,7 @@ impl Clock {
         self.sequences.answered(&key, sequence, frame.clone());
         if let Some(id) = id {
             self.receipts.ended(id);
+            self.pending_setdowns.remove(&id);
         }
         let mut row = BTreeMap::from([
             (1, Value::Bytes(key)),
@@ -2908,6 +3124,18 @@ impl Clock {
         let due = intent.expiry.min(now.saturating_add(self.deadline));
         self.deadlines.open(body, id, due);
         self.in_flight.insert((key.clone(), sequence), id);
+        if matches!(&taken, Taken::Engine(a) if a.verb == engine::Verb::SetDown
+            || self.engine.as_ref().is_some_and(|engine| engine.recovery_lift(a)))
+        {
+            let context = SetDownAnswer {
+                id,
+                key: key.clone(),
+                actor,
+                sequence,
+            };
+            self.pending_setdowns.insert(id, context.clone());
+            self.new_setdown_answers.push(context);
+        }
         self.open.insert(
             id,
             Open {
@@ -3246,6 +3474,8 @@ impl Clock {
                         crate::assembly::waits_at_commit(replica, structure, r.effects.clone());
                     for (k, e) in effects.iter_mut().enumerate() {
                         e.envelope.sequence = replica.version() + k as u64;
+                        // Preparation may predate intervening ticks; the authoritative effect happens at commit.
+                        e.envelope.at = now;
                     }
                     // The log takes the whole part; the walkers' and the planner's maps the part they were prepared from.
                     let mut real = None;
@@ -4647,7 +4877,7 @@ impl Clock {
     /// The bodies' motion on their nodes, at step 3 (#3799): each sample [`Bodies::motion`] gives, world-caused, in the node's
     /// audience, after a change of parent (T1's leave and arrive inside the zone) when its frame changed. One part for
     /// the tick; when the world refuses it, each body's in a part of its own, a refused one named.
-    fn write_motion(&mut self) {
+    fn write_motion(&mut self, now: Micros) {
         let Some(b) = self.bodies.as_mut() else {
             return;
         };
@@ -4655,7 +4885,7 @@ impl Clock {
         if samples.is_empty() {
             return;
         }
-        let all = motion_effects(self.replica.header(), self.replica.version(), &samples);
+        let all = motion_effects(self.replica.header(), self.replica.version(), now, &samples);
         if self.try_own_motion(all).is_ok() {
             return;
         }
@@ -4663,6 +4893,7 @@ impl Clock {
             let one = motion_effects(
                 self.replica.header(),
                 self.replica.version(),
+                now,
                 std::slice::from_ref(&s),
             );
             if let Err(r) = self.try_own_motion(one) {
@@ -5076,12 +5307,17 @@ impl Clock {
             b.runner.carrying(e.carried_loads());
             b.runner.crews(e.crew_bodies(self.replica.tree()));
             let mut memberships: BTreeMap<Id, BTreeSet<Id>> = BTreeMap::new();
-            for (activity, members) in e.activity_groups() {
+            let groups = e.activity_groups();
+            b.runner
+                .holders(actual_holders(self.replica.tree(), &groups));
+            for (activity, members) in groups {
                 for body in members {
                     memberships.entry(body).or_default().insert(activity);
                 }
             }
             b.runner.activity_memberships(memberships);
+        } else {
+            b.runner.holders(BTreeSet::new());
         }
         let mut ended = b.step(now);
         let orders = std::mem::take(&mut b.orders.log);
@@ -6325,6 +6561,22 @@ impl Clock {
         self.checkpoint();
         at[1] = mark();
         self.tick = n;
+        // A restart finishes prior acceptance, never replays its action or infers physical success.
+        // This follows checkpoint capture and precedes arrivals; replies use the normal tick sync.
+        for context in std::mem::take(&mut self.interrupted_setdowns) {
+            let answer = self.refused(context.actor, context.sequence, &Refusal {
+                name: "act.interrupted",
+                detail: "The command was interrupted; physical recovery may continue. Inspect the current world before asking for a new action.".into(),
+            });
+            self.answered(
+                context.key,
+                context.sequence,
+                Some(context.id),
+                None,
+                &answer,
+                (Vec::new(), Stamps::default()),
+            );
+        }
         if let Some(r) = self.edits.as_ref().and_then(|c| c.running.as_ref()) {
             r.set(u64::try_from(n).unwrap_or(0));
         }
@@ -6402,7 +6654,7 @@ impl Clock {
         at[3] = mark();
         // 1-3. The bodies' own timers, skills through the host, the controller; then their motion on their nodes.
         self.step_bodies(now);
-        self.write_motion();
+        self.write_motion(now);
         at[4] = mark();
         // 4. Committed acts: the checks back since the last tick, then the moves taken.
         for (mut act, checks) in std::mem::take(&mut self.checked) {
@@ -6512,33 +6764,47 @@ impl Clock {
             .as_mut()
             .map(Bodies::moved_and_poses)
             .unwrap_or_default();
-        let record =
-            (!self.rows.is_empty() || !self.effects.is_empty() || !moved.is_empty()).then(|| {
-                let state = self.state_of(&poses);
-                let v = Value::Map(BTreeMap::from([
-                    (1, Value::Bytes(self.replica.header().hash().to_bytes())),
-                    (
-                        2,
-                        Value::Array(self.effects.drain(..).map(|e| e.to_value()).collect()),
+        let record = (!self.rows.is_empty()
+            || !self.effects.is_empty()
+            || !moved.is_empty()
+            || !self.new_setdown_answers.is_empty())
+        .then(|| {
+            let state = self.state_of(&poses);
+            let mut fields = BTreeMap::from([
+                (1, Value::Bytes(self.replica.header().hash().to_bytes())),
+                (
+                    2,
+                    Value::Array(self.effects.drain(..).map(|e| e.to_value()).collect()),
+                ),
+                (ANSWERED, Value::Array(std::mem::take(&mut self.rows))),
+                (
+                    BODIES,
+                    Value::Array(
+                        moved
+                            .iter()
+                            .map(|(id, p, s, on)| match on {
+                                Some(on) => bodies::row_on(*id, p, *on),
+                                None => bodies::row(*id, p, *s),
+                            })
+                            .collect(),
                     ),
-                    (ANSWERED, Value::Array(std::mem::take(&mut self.rows))),
-                    (
-                        BODIES,
-                        Value::Array(
-                            moved
-                                .iter()
-                                .map(|(id, p, s, on)| match on {
-                                    Some(on) => bodies::row_on(*id, p, *on),
-                                    None => bodies::row(*id, p, *s),
-                                })
-                                .collect(),
-                        ),
+                ),
+                (TICK, Value::Uint(u64::try_from(n).unwrap_or(0))),
+                (STATE, Value::Bytes(state.to_vec())),
+            ]);
+            if !self.new_setdown_answers.is_empty() {
+                fields.insert(
+                    PENDING_SETDOWNS,
+                    Value::Array(
+                        std::mem::take(&mut self.new_setdown_answers)
+                            .iter()
+                            .map(SetDownAnswer::to_value)
+                            .collect(),
                     ),
-                    (TICK, Value::Uint(u64::try_from(n).unwrap_or(0))),
-                    (STATE, Value::Bytes(state.to_vec())),
-                ]));
-                encode(&v).unwrap_or_default()
-            });
+                );
+            }
+            encode(&Value::Map(fields)).unwrap_or_default()
+        });
         // The next tick's writes start with a whole record's room.
         sim::commit::open_room(sim::commit::TICK_PARTS_MOST);
         if record.is_some() {
@@ -6781,6 +7047,7 @@ impl Clock {
                 .unwrap_or_default(),
         );
         carry.away = Some(self.away.to_value());
+        carry.pending_setdowns = self.pending_setdowns.values().cloned().collect();
         let version = Version {
             lineage: self.lineage,
             zone: self.zone,
@@ -7279,6 +7546,7 @@ pub fn start<S: Storage + 'static>(
     let mut sequences = Sequences::default();
     let mut receipts = Receipts::default();
     let mut next_intent = 1;
+    let mut pending_setdowns = BTreeMap::new();
     let mut placed = Placed::new();
     let mut last = None;
     let mut restart = Restart::default();
@@ -7319,6 +7587,9 @@ pub fn start<S: Storage + 'static>(
                     sequences.restore(&actor, last_seq, kept);
                 }
                 next_intent = c.next_intent.max(1);
+                for context in c.pending_setdowns {
+                    add_setdown_answer(&mut pending_setdowns, context, cfg.lineage, next_intent)?;
+                }
                 placed = c.placed;
                 if !c.orders.is_empty() {
                     let v = Value::Map(BTreeMap::from([
@@ -7352,6 +7623,13 @@ pub fn start<S: Storage + 'static>(
         // presence words (#5378), which rebuild whose clients are away below.
         if recorder::is_input(record) {
             if let Ok((tick, inputs)) = recorder::read(record) {
+                for input in &inputs {
+                    if let Input::Intent { id, .. } = input
+                        && id.scope() == cfg.lineage
+                    {
+                        next_intent = next_intent.max(id.counter() + 1);
+                    }
+                }
                 presence_log.extend(
                     inputs
                         .into_iter()
@@ -7372,6 +7650,14 @@ pub fn start<S: Storage + 'static>(
             world.apply(&part)?;
         }
         restart.applied += 1;
+        if let Some(value) = part.rest.get(&PENDING_SETDOWNS) {
+            let Value::Array(rows) = value else {
+                return Err(setdown_answer_error("pending identities are not a list"));
+            };
+            for context in read_setdown_answers(rows)? {
+                add_setdown_answer(&mut pending_setdowns, context, cfg.lineage, next_intent)?;
+            }
+        }
         receipts.index(&part.effects);
         remember_orders(&mut order_records, &part.effects);
         wind_records.extend(
@@ -7426,16 +7712,27 @@ pub fn start<S: Storage + 'static>(
         };
         for row in rows {
             let Value::Map(m) = row else { continue };
+            retire_setdown_answer(&mut pending_setdowns, m)?;
             if let (Some(Value::Bytes(key)), Some(Value::Uint(seq)), Some(Value::Bytes(frame))) =
                 (m.get(&1), m.get(&2), m.get(&4))
             {
                 sequences.answered(key, *seq, frame.clone());
             }
             if let Some(id) = m.get(&3).and_then(|v| replica::effects::read_id(v).ok()) {
-                next_intent = next_intent.max(id.counter() + 1);
+                if id.scope() == cfg.lineage {
+                    next_intent = next_intent.max(id.counter() + 1);
+                }
                 receipts.ended(id);
             }
         }
+    }
+    if pending_setdowns
+        .values()
+        .any(|p| matches!(sequences.seen(&p.key, p.sequence), Seen::Kept(_)))
+    {
+        return Err(setdown_answer_error(
+            "a pending identity already has a saved terminal answer",
+        ));
     }
     // Only accepted safe leaves keep an open answer across a restart. The engine validates the typed
     // context against the pending leave's original actor, body and target, including checkpoint trees.
@@ -7607,6 +7904,7 @@ pub fn start<S: Storage + 'static>(
             );
             carry.wind_since = Some(wind_since);
             carry.away = Some(away_state.to_value());
+            carry.pending_setdowns = pending_setdowns.values().cloned().collect();
             let version = Version {
                 lineage: cfg.lineage,
                 zone,
@@ -7795,7 +8093,7 @@ pub fn start<S: Storage + 'static>(
                 (!cfg.lockstep).then_some(FRESH_WAIT),
                 // A world with births judges a creator's arrival place, from the town's entry (#5006).
                 life.as_ref().map(|_| cfg.main_entry),
-                #[cfg(test)]
+                #[cfg(any(test, debug_assertions))]
                 cfg.part_checked.take(),
             )
             .map(|tx| EditQueue {
@@ -7966,6 +8264,9 @@ pub fn start<S: Storage + 'static>(
             }),
         engine_acts: Vec::new(),
         engine_done: Vec::new(),
+        interrupted_setdowns: pending_setdowns.values().cloned().collect(),
+        pending_setdowns,
+        new_setdown_answers: Vec::new(),
         order_records,
         pose_rows: PoseRows::new(),
         pending: Vec::new(),
@@ -8459,7 +8760,7 @@ fn edit_checker(
     entries: Arc<replica::rules::json::Value>,
     fresh_wait: Option<Duration>,
     arrive: Option<Option<(Id, Vec3)>>,
-    #[cfg(test)] part_checked: Option<PartCheckHook>,
+    #[cfg(any(test, debug_assertions))] part_checked: Option<PartCheckHook>,
 ) -> R<Sender<(u64, CheckJob)>> {
     let (tx, rx) = channel::<(u64, CheckJob)>();
     // The Souls' kinds: the edit world's, else the engine's rules' (a world checking set-downs alone, #3604).
@@ -8710,7 +9011,7 @@ fn edit_checker(
                             reason,
                             unsafe_bodies,
                         });
-                        #[cfg(test)]
+                        #[cfg(any(test, debug_assertions))]
                         if let Some(hook) = &part_checked {
                             hook(&r, matches!(checked, Ok(Some(_))));
                         }
@@ -9206,11 +9507,11 @@ mod tests {
         let own = |samples: &[bodies::Sample]| {
             Part::of_effects(
                 header.hash().to_bytes(),
-                motion_effects(&header, 0, samples),
+                motion_effects(&header, 0, 100_000, samples),
             )
         };
         let read = |samples: &[bodies::Sample]| {
-            let effects = motion_effects(&header, 0, samples);
+            let effects = motion_effects(&header, 0, 100_000, samples);
             let v = Value::Map(BTreeMap::from([
                 (1, Value::Bytes(header.hash().to_bytes())),
                 (
@@ -9233,7 +9534,42 @@ mod tests {
             own(std::slice::from_ref(&good)),
             read(std::slice::from_ref(&good))
         );
-        assert!(own(std::slice::from_ref(&good)).is_ok());
+        let fallback = own(std::slice::from_ref(&good)).unwrap();
+        assert!(
+            fallback
+                .effects
+                .iter()
+                .all(|effect| effect.envelope.at == 100_000)
+        );
+        let Body::Changes(changes) = &fallback.effects[0].body else {
+            panic!("motion changes");
+        };
+        let Change::Motion(handoff) = &changes[0].change else {
+            panic!("the original motion sample");
+        };
+        assert_eq!(*handoff, good.handoff);
+        assert_eq!(handoff.at, 50_000);
+        let mut crossing = good.clone();
+        crossing.to = Some(good.handoff.pose);
+        let transfer = own(&[crossing]).unwrap();
+        assert!(
+            transfer
+                .effects
+                .iter()
+                .all(|effect| effect.envelope.at == 100_000)
+        );
+        assert!(matches!(
+            transfer.effects[0].body,
+            Body::Transfer(TransferRec::Leave { .. })
+        ));
+        assert!(matches!(
+            transfer.effects[1].body,
+            Body::Transfer(TransferRec::Arrive { .. })
+        ));
+        let Body::Changes(changes) = &transfer.effects[2].body else {
+            panic!("sample follows the unchanged leave/arrive order");
+        };
+        assert!(matches!(&changes[0].change, Change::Motion(handoff) if *handoff == good.handoff));
         assert_eq!(
             own(std::slice::from_ref(&bad)).unwrap_err().name,
             "support-not-slot"
@@ -11383,12 +11719,98 @@ fn made_way_entry(at: Micros, walker: Id, body: Id, from: Vec3, to: Vec3) -> Eff
     }
 }
 
+/// Physical holders are current members named by active contacts, never membership alone. Released contacts
+/// remain in the tree for the page, and an old contact can outlive its member; neither keeps a body in place.
+fn actual_holders(tree: &replica::tree::Tree, groups: &[(Id, Vec<Id>)]) -> BTreeSet<Id> {
+    let mut holders = BTreeSet::new();
+    for (activity, members) in groups {
+        if let Some(holds) = engine::holds_on(tree, *activity)
+            && holds.phase != sim::activity::carry::grips::RELEASED
+        {
+            holders.extend(
+                holds
+                    .holds
+                    .iter()
+                    .filter_map(|h| members.contains(&h.body).then_some(h.body)),
+            );
+        }
+    }
+    holders
+}
+
 /// The event of a still body the world stepped aside ([`made_way_entry`]).
 pub const MADE_WAY: &str = "souls:made-way";
 
 #[cfg(test)]
 mod made_way_tests {
     use super::*;
+
+    #[test]
+    fn actual_holders_exclude_released_and_stale_contacts_and_plain_members() {
+        use sim::activity::carry::grips::{self, Hold, Holds};
+        let mut imported = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+        let activity = imported.nodes["world"];
+        let id = |n| Id::new(Scope([0x4c; 16]), n).unwrap();
+        let (holder, departed, member) = (id(1), id(2), id(3));
+        let groups = vec![(activity, vec![holder, member])];
+        assert!(
+            actual_holders(&imported.tree, &groups).is_empty(),
+            "membership is not holding"
+        );
+        let header = import_eden::header(activity, &imported.rules).unwrap();
+        let mut contacts = Holds {
+            load: imported.nodes["building"],
+            phase: grips::HELD.into(),
+            since: 0,
+            until: None,
+            holds: [holder, departed]
+                .into_iter()
+                .map(|body| Hold {
+                    body,
+                    grip: "test".into(),
+                    at: Vec3::ZERO,
+                    hands: [Vec3::ZERO; 2],
+                })
+                .collect(),
+        };
+        for phase in [grips::HELD, grips::RELEASED, grips::CARRY] {
+            contacts.phase = phase.into();
+            let mut envelope = Clock::own(activity, 0);
+            envelope.sequence = imported.tree.next();
+            let effect = Effect {
+                envelope,
+                body: Body::Changes(recs_of(vec![Change::Set {
+                    node: activity,
+                    by: None,
+                    field: grips::F_GRIPS,
+                    to: Value::Map(contacts.fields(activity).unwrap()),
+                }])),
+                events: None,
+                rest: Rest::new(),
+            };
+            imported
+                .tree
+                .apply(&header, &part_of(&header, &[effect]).unwrap())
+                .unwrap();
+            let got = actual_holders(&imported.tree, &groups);
+            if phase == grips::RELEASED {
+                assert!(
+                    got.is_empty(),
+                    "release retains contact data but removes protection"
+                );
+            } else {
+                assert_eq!(
+                    got,
+                    [holder].into(),
+                    "stale departed contact and plain member are not holders"
+                );
+            }
+            assert!(
+                actual_holders(&imported.tree, &[]).is_empty(),
+                "ended activity's contacts are stale"
+            );
+        }
+    }
 
     /// 0.132 A2-3: the entry for a body the world stepped aside names the world as its actor and cause, is on the
     /// body moved, and its event names the body, the walker it made way for, and where it stood and goes.
@@ -11606,6 +12028,7 @@ mod standing_order_carry_tests {
             wind: Vec::new(),
             wind_since: Some(7),
             away: Some(crate::away::Away::default().to_value()),
+            pending_setdowns: Vec::new(),
         };
         let bytes = carry.to_bytes();
         assert_eq!(
@@ -11635,9 +12058,9 @@ mod standing_order_carry_tests {
             r.push(more);
         };
         let later_key = with(&|m| {
-            m.insert(9, Value::Uint(1));
+            m.insert(10, Value::Uint(1));
         });
-        assert!(refused(later_key, "a later build's key").contains("key 9"));
+        assert!(refused(later_key, "a later build's key").contains("key 10"));
         refused(
             with(&|m| {
                 m.insert(2, Value::Bytes(vec![1]));
@@ -11847,9 +12270,13 @@ mod state_hash_kept_tests {
 }
 
 // Test-only rendezvous after native map preparation and before the callback reaches the clock.
-#[cfg(test)]
+#[cfg(any(test, debug_assertions))]
 type PartCheckHook = Box<dyn Fn(&crate::assembly::Ready, bool) + Send>;
 
 #[cfg(test)]
 #[path = "../tests/pending_lift_callback/mod.rs"]
 mod pending_lift_callback_tests;
+
+#[cfg(test)]
+#[path = "../tests/setdown_restart/mod.rs"]
+mod setdown_restart_tests;

@@ -1,4 +1,4 @@
-import { awayModeLine, inboxSummary, pendingNote, reasonWords } from './inbox-review.mjs';
+import { awayModeLine, inboxSummary, pendingNote, reasonWords, settingsLine, tokensLine } from './inbox-review.mjs';
 const token = location.hash.slice(1);
 // Keep the capability out of history/referrers; it is never read from world or log text.
 history.replaceState(null, '', '/');
@@ -19,7 +19,7 @@ async function refresh() {
   try {
     const data = await api('/api/review'), review = data.away;
     const line = awayModeLine(review), mode = document.querySelector('#mode');
-    mode.textContent = line.text; mode.title = line.code ?? '';
+    mode.textContent = line.text + tokensLine(review.tokens) + settingsLine(review.settings); mode.title = line.code ?? '';
     const warnings = [];
     if (review.dropped) warnings.push(`${review.dropped} older log rows are no longer retained.`);
     if (review.invalid) warnings.push(`${review.invalid} incomplete or invalid log rows could not be read.`);
@@ -39,6 +39,10 @@ async function refresh() {
         const state = node('p', snapshot.ownerPresent ? 'Owner chat is present.' : snapshot.restingReason ? `Resting: ${reasonWords(snapshot.restingReason)}.` : snapshot.connected ? 'Client connected.' : 'Client disconnected.');
         if (snapshot.restingReason) state.title = snapshot.restingReason;
         section.append(state);
+        // #5864: the owner's own agent, rung when a word is kept while this computer is away.
+        const bell = node('p', snapshot.bell ? `Bell: ${snapshot.bell.url} · ${snapshot.bell.say}` : 'Bell: off. Run away bell <https url> --soul <id> to notify your own agent.', snapshot.bell?.reason ? 'warning' : 'muted');
+        if (snapshot.bell?.reason) bell.title = snapshot.bell.reason;
+        section.append(bell);
         if (snapshot.pending.length) {
           section.append(node('h3', 'Waiting for review'));
           for (const p of snapshot.pending) {

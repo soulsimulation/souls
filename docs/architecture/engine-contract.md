@@ -17,6 +17,13 @@ the world publishes why. Nobody or no load passes through fixed geometry,
 and no part is seated or lowered onto a Soul. The world runs the entry's listed steps, never a Soul's mind.
 See [group builds](group-builds.md) and [intent rule 5](../../v2/docs/intents.md).
 
+This is the approved joined-build contract, not a claim that every implementation has passed it.
+[V1 acceptance](group-builds-v1.md) allows a named safe pause only with demonstrated recovery through supported
+actions after prerequisites are restored. Progress comes from actual parts, connections, memberships and support.
+Restart during construction or pending physical work must preserve agreement among geometry, the walk map,
+parts, connections, bodies, holds and pending commands, without lost material or duplicate effects. Distinguish
+clean restart, interrupted-operation and crash-replay proof; no reset, save edit, teleport or restart loop is recovery.
+
 ## Shared types
 
 | Here | Mars source |

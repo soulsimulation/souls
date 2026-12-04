@@ -394,7 +394,52 @@ fn landing(leave: bool, occupied: bool) {
     } else {
         assert!(occupied, "an unobstructed set-down must finish");
     }
-    if occupied {
+    if occupied && leave {
+        let body = body_of(&c.w, c.w.souls[2]);
+        let leave_end = *got.entries.iter().max().expect("accepted Leave entries");
+        let mut point = None;
+        let mut named = false;
+        // Body rows and effects share a committed tick. Keep its actual blocker point,
+        // including earlier rows when a stationary body is omitted from a later part.
+        for (index, part) in logged(&c.w).iter().enumerate() {
+            if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+                for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    if id == body {
+                        point = Some(pose.position);
+                    }
+                }
+            }
+            if index < before {
+                continue;
+            }
+            for effect in &part.effects {
+                if effect.envelope.sequence <= leave_end {
+                    continue;
+                }
+                for event in effect.events.iter().flatten().filter(|event| {
+                    event.name.as_str() == "souls:landing-waiting"
+                        && event.fields.get(&1) == Some(&crew.to_value())
+                }) {
+                    assert_eq!(effect.envelope.cause, replica::effects::Cause::World);
+                    assert_eq!(effect.envelope.actor, Actor::World);
+                    assert_eq!(event.fields.len(), 2, "typed landing-wait fields");
+                    let Some(Value::Array(findings)) = event.fields.get(&2) else {
+                        panic!("landing-wait findings are an array");
+                    };
+                    let at = point.expect("blocker has a body row at the wait event");
+                    let expected = Value::Array(vec![
+                        Value::Bytes(b"edit.would-bury".to_vec()),
+                        body.to_value(),
+                        c.w.ground.to_value(),
+                        Value::Array(vec![int(at.x), int(at.y), int(at.z)]),
+                        Value::Array(vec![]), // This standing stranger has no active use.
+                    ]);
+                    named |= findings.contains(&expected);
+                }
+            }
+        }
+        assert!(named, "the World wait names this landing's actual blocker");
+    } else if occupied {
         let body = body_of(&c.w, c.w.souls[2]);
         assert!(
             got.why.contains(&replica::world_model::show(body))
@@ -418,44 +463,332 @@ fn b3_set_down_blocks_walkers_and_never_buries_a_stranger() {
     assert_eq!(failures, 0, "both set-down cases must hold");
 }
 
-#[test]
-fn b3_own_member_landing() {
-    // Geometry is in the admitted entry, with no redundant field12 seed fact.
+fn own_member_blocked_landing() -> (Case, Id, Vec3, (Vec3, replica::pose::Quat)) {
+    use replica::pose::{Frame, Quat, Support};
+    use sim::ground::scene::cut_at;
+
     let mut c = Case::with_solids("own-member", false);
-    let crew = c.crew_members("crate", p(0, 8 * M), &crate_entry(), true);
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    let load = c.nodes["crate"];
+    let body = body_of(&c.w, c.w.souls[2]);
+    let carriers = [body_of(&c.w, c.w.souls[0]), body_of(&c.w, c.w.souls[1])];
     let (front, back) = (c.at(0), c.at(1));
     let center = Vec3::new((front.x + back.x) / 2, 0, (front.z + back.z) / 2);
+    // The third Soul walks independently before consenting to any crew membership.
     c.walk(2, center);
-    let before = c.at(2);
-    let ring = [
-        [center.x - 300_000, center.z - M],
-        [center.x + 300_000, center.z - M],
-        [center.x + 300_000, center.z + M],
-        [center.x - 300_000, center.z + M],
-    ];
-    assert!(
-        sim::ground::cut_round(&ring, [before.x, before.z], sim::ground::HUMAN_RADIUS),
-        "the own member starts in the landing's way"
-    );
-    c.down(crew, false);
-    let (parent, _, at) = where_is(&c.w, c.nodes["crate"]);
+    let refused = c.down(crew, false);
     assert_eq!(
-        parent,
-        Some(c.w.ground),
-        "the own member steps clear so the load can rest"
+        refused.kind, 2,
+        "the stranger blocks the first landing: {refused:?}"
     );
-    let after = c.at(2);
-    let ring = [
-        [at.x - 300_000, at.z - M],
-        [at.x + 300_000, at.z - M],
-        [at.x + 300_000, at.z + M],
-        [at.x - 300_000, at.z + M],
-    ];
-    assert!(
-        !sim::ground::cut_round(&ring, [after.x, after.z], sim::ground::HUMAN_RADIUS),
-        "the member is clear of the resting load"
+    assert!(refused.why.contains("edit.would-bury"), "{refused:?}");
+    let joined = c.hands[2].act(
+        "activity:join",
+        crew,
+        BTreeMap::from([(1, Value::Text(Name::new("mars:side").unwrap()))]),
     );
-    assert_ne!(before, after, "the member actually stepped clear");
+    assert_eq!(
+        joined.kind, 1,
+        "explicit join of the refused crew: {joined:?}"
+    );
+
+    let before = c.at(2);
+    let target = {
+        let (copy, _) = served_copy(&c.w);
+        let tree = copy.tree();
+        assert!(
+            tree.links_at(body).iter().any(|link| {
+                link.other == crew && tree.ty(link).as_str() == replica::activity::MEMBER
+            }),
+            "the blocker is a current member, not just a sent join"
+        );
+        let part = tree.node(tree.handle(load).unwrap()).unwrap();
+        assert_eq!(
+            (part.parent(), part.slot()),
+            (Some(crew), Some(sim::activity::carry::SLOT))
+        );
+        assert_eq!(part.place().expect("held load pose").support, Support::Slot);
+        let holds = worldd::engine::holds_on(tree, crew).expect("durable load holds");
+        assert_eq!(holds.load, load);
+        for carrier in carriers {
+            assert!(
+                holds.holds.iter().any(|hold| hold.body == carrier),
+                "original carrier still supports the load"
+            );
+        }
+        let body_pose = logged(&c.w)
+            .iter()
+            .filter_map(|part| match part.rest.get(&answers::BODIES) {
+                Some(Value::Array(rows)) => rows
+                    .iter()
+                    .filter_map(worldd::bodies::read_row)
+                    .find(|(id, _, _)| *id == body)
+                    .map(|(_, pose, _)| pose),
+                _ => None,
+            })
+            .next_back()
+            .expect("actual blocker body row");
+        assert_eq!(body_pose.position, before);
+        assert_eq!(
+            body_pose.frame,
+            Frame {
+                node: c.w.ground,
+                slot: None
+            }
+        );
+        assert_eq!(
+            body_pose.support,
+            Support::Surface {
+                surface: c.w.ground,
+                height: 0
+            }
+        );
+
+        // Field 156's existing version-1 refusal stores the exact checked destination.
+        // Read that committed destination instead of a stale carrier midpoint.
+        let Value::Array(landing) = &tree.node(tree.handle(crew).unwrap()).unwrap().fields()[&156]
+        else {
+            panic!("durable refused landing");
+        };
+        assert_eq!(landing.len(), 15);
+        assert_eq!(landing[0], Value::Uint(1));
+        assert_eq!(landing[1], load.to_value());
+        assert_eq!(landing[2], c.w.ground.to_value());
+        assert_eq!(landing[10], c.w.ground.to_value());
+        let Value::Array(pose) = &landing[11] else {
+            panic!("recorded resting pose")
+        };
+        let numbers: Vec<i64> = pose
+            .iter()
+            .map(|v| match v {
+                Value::Uint(n) => i64::try_from(*n).unwrap(),
+                Value::Nint(n) => -1 - i64::try_from(*n).unwrap(),
+                _ => panic!("integer pose coordinate"),
+            })
+            .collect();
+        let [x, y, z, w, qx, qy, qz] = numbers.as_slice() else {
+            panic!("resting pose shape")
+        };
+        assert!(
+            cut_at(
+                tree,
+                c.w.ground,
+                load,
+                Frame {
+                    node: c.w.ground,
+                    slot: None
+                },
+                Vec3::new(*x, *y, *z),
+                Quat::new(*w, *qx, *qy, *qz).unwrap(),
+                sim::ground::HUMAN_RADIUS,
+                before
+            )
+            .unwrap(),
+            "current member overlaps the exact pending ground landing immediately before retry"
+        );
+        (Vec3::new(*x, *y, *z), Quat::new(*w, *qx, *qy, *qz).unwrap())
+    };
+    (c, crew, before, target)
+}
+
+#[test]
+fn b3_own_member_safe_pause_recovers_after_leave_and_walk_clear() {
+    use replica::pose::{Frame, Support};
+    use sim::ground::scene::{cut_at, xform_to};
+
+    let (mut c, crew, before, target) = own_member_blocked_landing();
+    let load = c.nodes["crate"];
+    let ground = c.w.ground;
+    let blocker = body_of(&c.w, c.w.souls[2]);
+    let carriers = [body_of(&c.w, c.w.souls[0]), body_of(&c.w, c.w.souls[1])];
+    let refused = c.down(crew, false);
+    assert_eq!(
+        refused.kind, 2,
+        "automatic clearance remains unproved: {refused:?}"
+    );
+    assert!(refused.why.contains("edit.would-bury"), "{refused:?}");
+    let (mut replay, _) = served_copy(&c.w);
+    let held =
+        |tree: &replica::tree::Tree| {
+            let part = tree.node(tree.handle(load).unwrap()).unwrap();
+            assert_eq!(
+                (part.parent(), part.slot()),
+                (Some(crew), Some(sim::activity::carry::SLOT))
+            );
+            let pose = part.place().expect("held load pose");
+            assert_eq!(pose.support, Support::Slot);
+            // A carry's unnamed slot has identity placement; preserve the exact
+            // load-local Place together with its owning crew's ground transform.
+            let world = xform_to(
+                tree,
+                tree.handle(crew).unwrap(),
+                tree.handle(ground).unwrap(),
+            )
+            .unwrap();
+            let grips = worldd::engine::holds_on(tree, crew).expect("two original supports");
+            assert_eq!(grips.load, load);
+            assert_eq!(
+                grips.holds.len(),
+                2,
+                "joining did not invent a third physical grip"
+            );
+            assert!(!grips.holds.iter().any(|hold| hold.body == blocker));
+            for body in carriers {
+                assert!(grips.holds.iter().any(|hold| hold.body == body));
+                assert!(tree.links_at(body).iter().any(|link| link.other == crew
+                    && tree.ty(link).as_str() == replica::activity::MEMBER));
+            }
+            (pose, world.pos, world.rot, grips)
+        };
+    let saved = held(replay.tree());
+    let left = c.hands[2].act("activity:leave", crew, BTreeMap::new());
+    assert_eq!(
+        left.kind, 1,
+        "nonholding member may leave the supported pause: {left:?}"
+    );
+    {
+        let (copy, _) = served_copy(&c.w);
+        assert!(
+            !copy
+                .tree()
+                .links_at(blocker)
+                .iter()
+                .any(|link| link.other == crew
+                    && copy.tree().ty(link).as_str() == replica::activity::MEMBER)
+        );
+        assert_eq!(
+            held(copy.tree()),
+            saved,
+            "Leave changes neither load nor supporting grips"
+        );
+    }
+    assert_eq!(c.at(2), before, "Leave alone does not relocate the blocker");
+    c.walk(2, Vec3::new(before.x - 2 * M, 0, before.z));
+    let cleared = c.at(2);
+    assert_ne!(cleared, before, "the departed member actually walks");
+    {
+        let (copy, _) = served_copy(&c.w);
+        assert_eq!(
+            held(copy.tree()),
+            saved,
+            "walking changes neither load nor supports"
+        );
+        assert!(
+            !cut_at(
+                copy.tree(),
+                ground,
+                load,
+                Frame {
+                    node: ground,
+                    slot: None
+                },
+                target.0,
+                target.1,
+                sim::ground::HUMAN_RADIUS,
+                cleared
+            )
+            .unwrap(),
+            "the actual walk clears the exact pending landing"
+        );
+    }
+    let before_retry = logged(&c.w)
+        .iter()
+        .flat_map(|p| &p.effects)
+        .map(|e| e.envelope.sequence)
+        .max()
+        .unwrap();
+    let done = c.down(crew, false);
+    assert_eq!(
+        done.kind, 1,
+        "an original holder completes the cleared landing: {done:?}"
+    );
+
+    // Replay every committed native part: no hidden load move or lost support during
+    // the pause, Leave or walk; exactly one admitted transition to ground after retry.
+    let mut bodies = BTreeMap::new();
+    let mut landed = false;
+    let mut transfers = 0;
+    for part in logged(&c.w) {
+        if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                bodies.insert(body, pose);
+            }
+        }
+        if part
+            .effects
+            .last()
+            .is_some_and(|e| e.envelope.sequence >= replay.version())
+        {
+            replay.apply(&part).expect("native part replays");
+            let tree = replay.tree();
+            let load_node = tree.node(tree.handle(load).unwrap()).unwrap();
+            if load_node.parent() == Some(crew) {
+                assert!(!landed, "a landed load never returns to the crew");
+                assert_eq!(
+                    held(tree),
+                    saved,
+                    "every held part preserves physical truth"
+                );
+            } else {
+                assert!(
+                    part.effects.last().unwrap().envelope.sequence > before_retry,
+                    "no landing before the retry"
+                );
+                if !landed {
+                    transfers += 1;
+                    landed = true;
+                }
+                let pose = load_node.place().expect("resting load pose");
+                assert_eq!((load_node.parent(), load_node.slot()), (Some(ground), None));
+                assert_eq!(
+                    pose.support,
+                    Support::Surface {
+                        surface: ground,
+                        height: 0
+                    }
+                );
+                assert_eq!(
+                    (pose.position, pose.orientation),
+                    target,
+                    "one unchanged checked destination"
+                );
+            }
+        }
+        // Parts with only body rows still have to respect the installed resting cut.
+        if landed {
+            for body_pose in bodies.values() {
+                assert!(
+                    !cut_at(
+                        replay.tree(),
+                        ground,
+                        load,
+                        Frame {
+                            node: ground,
+                            slot: None
+                        },
+                        target.0,
+                        target.1,
+                        sim::ground::HUMAN_RADIUS,
+                        body_pose.position
+                    )
+                    .unwrap(),
+                    "no logged body is buried, including body-only parts"
+                );
+            }
+        }
+    }
+    assert_eq!(transfers, 1, "exactly one held-to-ground transition");
+    assert_eq!(bodies.len(), 3, "all three bodies were checked");
+    let tree = replay.tree();
+    let activity = tree.node(tree.handle(crew).unwrap()).unwrap();
+    assert_eq!(
+        activity.fields().get(&156),
+        Some(&Value::Array(vec![])),
+        "refused landing state is cleared"
+    );
+    let released = worldd::engine::holds_on(tree, crew).expect("release fact");
+    assert_eq!(released.load, load);
+    assert_eq!(released.phase, sim::activity::carry::grips::RELEASED);
 }
 
 #[test]
