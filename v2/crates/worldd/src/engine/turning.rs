@@ -261,3 +261,359 @@ impl Engine {
         Ok(())
     }
 }
+
+#[cfg(test)]
+pub(crate) mod duration_tests {
+    use super::*;
+    use replica::activity::ActivityKind;
+    use replica::bodies::{Class, Family, Resource};
+    use replica::effects::{
+        Body, Change, ChangeRec, Effect, Envelope, Header, Part, Rest, schema_hash,
+    };
+    use replica::encode::{Name, Value, encode};
+    use replica::ids::{Hash, Minter, Purpose, Scope};
+    use replica::pose::{Frame, Pose, Support};
+    use replica::world_model::{Audience, Kind};
+    use sim::activity::{
+        Ask,
+        carry::{
+            Carry,
+            grips::{Hold, Holds},
+        },
+    };
+    use sim::ground::Piece;
+    use sim::mover::Surface;
+    use std::collections::BTreeMap;
+
+    const ACTIVITY: &str =
+        "souls:carry@12200000000000000000000000000000000000000000000000000000000000000b91";
+    const BOARD: &str =
+        "souls:board@12200000000000000000000000000000000000000000000000000000000000000b92";
+    const WALKER: &str =
+        "souls:walker@12200000000000000000000000000000000000000000000000000000000000000b93";
+
+    fn n(s: &str) -> Name {
+        Name::new(s).expect("a name")
+    }
+
+    fn humanoid() -> Family {
+        let r = |s: &str, class| Resource {
+            name: n(s),
+            class,
+            slot: None,
+        };
+        Family {
+            name: n("souls:humanoid"),
+            resources: vec![
+                r("souls:leg-left", Class::Locomotion),
+                r("souls:leg-right", Class::Locomotion),
+            ],
+        }
+    }
+
+    /// The carry: two roles, front and back, each holding its body's legs.
+    fn carry_kind() -> ActivityKind {
+        let role = |r: &str| {
+            Value::Map(BTreeMap::from([
+                (1, Value::Text(n(r))),
+                (2, Value::Text(n(&format!("{r}-place")))),
+                (
+                    3,
+                    Value::Array(vec![Value::Map(BTreeMap::from([
+                        (1, Value::Uint(1)),
+                        (2, Value::Uint(1)),
+                    ]))]),
+                ),
+            ]))
+        };
+        ActivityKind::from_value(&Value::Map(BTreeMap::from([
+            (1, Value::Text(n(ACTIVITY))),
+            (2, Value::Uint(1)),
+            (
+                3,
+                Value::Array(vec![role("souls:carry-front"), role("souls:carry-back")]),
+            ),
+            (4, Value::Uint(60_000_000)),
+            (5, Value::Uint(400_000)),
+        ])))
+        .expect("the carry kind")
+    }
+
+    fn header(root: Id) -> Header {
+        let kinds = [ACTIVITY, BOARD, WALKER]
+            .iter()
+            .map(|k| Value::Text(n(k)))
+            .collect();
+        let v = Value::Map(BTreeMap::from([
+            (
+                1,
+                Value::Bytes(Hash::of(Purpose::Fixture, b"souls/b9-carry/1").to_bytes()),
+            ),
+            (2, Value::Bytes(schema_hash().to_bytes())),
+            (3, Value::Bytes(root.scope().0.to_vec())),
+            (4, root.to_value()),
+            (5, Value::Uint(0)),
+            (6, Value::Array(kinds)),
+            (7, Value::Array(Vec::new())),
+        ]));
+        Header::read(&encode(&v).expect("bytes")).expect("a header")
+    }
+
+    fn part(header: &Header, effects: &[Effect]) -> Part {
+        let v = Value::Map(BTreeMap::from([
+            (1, Value::Bytes(header.hash().to_bytes())),
+            (
+                2,
+                Value::Array(effects.iter().map(Effect::to_value).collect()),
+            ),
+        ]));
+        Part::read(&encode(&v).expect("bytes")).expect("a part")
+    }
+
+    fn fixture(stranger: Option<Vec3>, reach: i64) -> (Engine, Tree, Controller, Act) {
+        let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+        let (mut tree, mut rules, ground, root) =
+            (im.tree, im.rules, im.nodes["ground"], im.nodes["world"]);
+        let mut mint = Minter::new(Scope([0x71; 16]));
+        let bodies: Vec<_> = (0..3).map(|_| mint.mint().unwrap()).collect();
+        let souls: Vec<_> = (0..3).map(|_| mint.mint().unwrap()).collect();
+        let board = mint.mint().unwrap();
+        let gk = tree
+            .node(tree.handle(ground).unwrap())
+            .unwrap()
+            .kind()
+            .as_str()
+            .to_owned();
+        rules
+            .kinds
+            .get_mut(&gk)
+            .unwrap()
+            .children
+            .extend([ACTIVITY, BOARD, WALKER].map(|k| k.split('@').next().unwrap().to_owned()));
+        let kind = |owner: &str| Kind {
+            owner: owner.into(),
+            children: Default::default(),
+            slots: BTreeMap::new(),
+            hands: None,
+            fields: Default::default(),
+        };
+        let mut activity = kind("activity");
+        activity
+            .slots
+            .insert(sim::activity::carry::SLOT, ["thing".to_owned()].into());
+        rules.kinds.insert(ACTIVITY.into(), activity);
+        rules.kinds.insert(BOARD.into(), kind("thing"));
+        rules.kinds.insert(WALKER.into(), kind("family"));
+        rules.souls.extend(souls.iter().copied());
+        let header = header(root);
+        let feet = [
+            Vec3::new(1_500_000, 0, 0),
+            Vec3::new(-1_500_000, 0, 0),
+            stranger.unwrap_or(Vec3::new(8_000_000, 0, 0)),
+        ];
+        let pose = |at| Pose {
+            frame: Frame {
+                node: ground,
+                slot: None,
+            },
+            position: at,
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: ground,
+                height: 0,
+            },
+        };
+        let creates = bodies
+            .iter()
+            .zip(feet)
+            .map(|(b, at)| (*b, WALKER, at))
+            .chain([(board, BOARD, Vec3::ZERO)])
+            .map(|(node, kind, at)| ChangeRec {
+                change: Change::Create {
+                    node,
+                    kind: n(kind),
+                    pose: pose(at),
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::new(),
+                },
+                rest: Rest::new(),
+            })
+            .collect();
+        let e = Effect {
+            envelope: Envelope {
+                sequence: tree.next(),
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: ground,
+            },
+            body: Body::Changes(creates),
+            events: None,
+            rest: Rest::new(),
+        };
+        tree.commit(&header, &part(&header, &[e]), &rules).unwrap();
+        let corners = vec![
+            [-20_000, 0, -20_000],
+            [20_000, 0, -20_000],
+            [20_000, 0, 20_000],
+            [-20_000, 0, 20_000],
+        ];
+        let floor = Surface::new(
+            ground,
+            vec![Piece {
+                outline: vec![corners.clone()],
+                vertices: corners,
+                triangles: vec![[0, 2, 1], [0, 3, 2]],
+                ground: sim::gaits::Ground::Dry,
+            }],
+        );
+        let mut c = Controller::new();
+        for (b, at) in bodies.iter().zip(feet) {
+            c.add(
+                humanoid(),
+                floor.place(*b, pose(at).frame, at, Quat::IDENTITY).unwrap(),
+            )
+            .unwrap();
+        }
+        let mut engine = Engine::new(
+            header.clone(),
+            rules.clone(),
+            vec![carry_kind()],
+            Scope([0x72; 16]),
+        );
+        let ask = |who: usize, intent| Ask {
+            soul: souls[who],
+            intent,
+            at: 0,
+        };
+        engine.activities.next = tree.next();
+        let a = engine
+            .activities
+            .propose(
+                &mut tree,
+                &mut mint,
+                ask(0, mint_id(100)),
+                &n(ACTIVITY),
+                ground,
+            )
+            .unwrap();
+        for (who, role) in ["souls:carry-front", "souls:carry-back"].iter().enumerate() {
+            engine
+                .activities
+                .join(
+                    &mut tree,
+                    &mut mint,
+                    &mut c,
+                    ask(who, mint_id(101 + who as u64)),
+                    bodies[who],
+                    a,
+                    &n(role),
+                    1,
+                )
+                .unwrap();
+        }
+        let mut carry = Carry::new(a, board, ground, Audience::Everyone, header, rules);
+        carry
+            .lift(
+                &mut tree,
+                0,
+                feet[0],
+                feet[1],
+                (Vec3::ZERO, Quat::IDENTITY),
+                mint.mint().unwrap(),
+            )
+            .unwrap();
+        carry
+            .step(&mut tree, 5_000_000, feet[0], feet[1], &Fixed::new(vec![]))
+            .unwrap();
+        let held = carry.load.held().unwrap();
+        let holds = Holds {
+            load: board,
+            phase: sim::activity::carry::grips::CARRY.into(),
+            since: 0,
+            until: None,
+            holds: bodies[..2]
+                .iter()
+                .zip([1, -1])
+                .map(|(b, side)| {
+                    let p = Vec3::new(side * (1_500_000 - reach), 0, 0);
+                    assert_eq!(held.1, Quat::IDENTITY);
+                    let p = p.minus(held.0).unwrap();
+                    Hold {
+                        body: *b,
+                        grip: "end".into(),
+                        at: p,
+                        hands: [p, p],
+                    }
+                })
+                .collect(),
+        };
+        engine.activities.next = tree.next();
+        engine
+            .activities
+            .carry_grips(
+                &mut tree,
+                a,
+                &holds,
+                (5_000_000, Actor::World, Cause::World),
+            )
+            .unwrap();
+        engine.carries.insert(a, carry);
+        engine.out.clear();
+        let act = Act {
+            id: mint.mint().unwrap(),
+            soul: souls[0],
+            body: bodies[0],
+            verb: super::super::Verb::Turn,
+            target: Some(a),
+            params: BTreeMap::from([(
+                3,
+                Value::Array(vec![Value::Uint(0), Value::Uint(0), Value::Uint(1_000_000)]),
+            )]),
+        };
+        (engine, tree, c, act)
+    }
+    fn mint_id(n: u64) -> Id {
+        Id::new(Scope([0x73; 16]), n).unwrap()
+    }
+
+    #[test]
+    fn turn_missing_controller_duration_refuses_before_tracks() {
+        refused_duration(None);
+    }
+
+    #[test]
+    fn turn_zero_controller_duration_refuses_before_tracks() {
+        refused_duration(Some(0));
+    }
+
+    #[test]
+    fn turn_negative_controller_duration_refuses_before_tracks() {
+        refused_duration(Some(-1));
+    }
+
+    fn refused_duration(duration: Option<Micros>) {
+        let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+        e.controller_tick = duration;
+        let before = tree.to_state();
+        let bodies: Vec<_> = c.bodies().copied().collect();
+        let error = e
+            .turn_act(&mut tree, &mut c, &act, 5_000_000)
+            .expect_err("Turn needs the actual positive controller duration");
+        assert_eq!(error.name, "carry-turn-duration");
+        assert_eq!(tree.to_state(), before);
+        assert_eq!(c.bodies().copied().collect::<Vec<_>>(), bodies);
+        assert!(c.ids().all(|b| !c.carried(b)));
+        assert!(e.out.is_empty());
+    }
+
+    #[test]
+    fn turn_clear_with_explicit_controller_duration_installs_tracks() {
+        let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+        e.controller_tick = Some(125_000);
+        e.turn_act(&mut tree, &mut c, &act, 5_000_000)
+            .expect("clear turn with actual duration");
+        assert!(c.carried(act.body));
+    }
+}

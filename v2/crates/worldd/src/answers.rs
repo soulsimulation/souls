@@ -1045,6 +1045,8 @@ pub struct Config {
     /// The world's rules and its activity kinds, for the engine's own acts (C2: activities, offers, carrying);
     /// without them those acts are refused `engine-acts-off`.
     pub engine: Option<(replica::tree::Rules, Vec<replica::activity::ActivityKind>)>,
+    #[cfg(test)]
+    controller_tick_observer: Option<Sender<(&'static str, Option<Micros>)>>,
     /// Joins and leaves (C3, #3367): a Soul's first intent births its body here; none, the Souls' bodies are the
     /// ones [`Config::bodies`] makes.
     pub join: Option<Join>,
@@ -1318,6 +1320,8 @@ impl Config {
             follow: None,
             rate: None,
             engine: None,
+            #[cfg(test)]
+            controller_tick_observer: None,
             join: None,
             main_entry: None,
             wear: None,
@@ -8256,11 +8260,17 @@ pub fn start<S: Storage + 'static>(
         engine: engine_parts
             // 0.135 C2: a load is carried as its kind's entry states.
             .map(|(rules, kinds)| {
-                Engine::new(engine_header, rules, kinds, engine_scope)
+                #[allow(unused_mut)]
+                let mut engine = Engine::new(engine_header, rules, kinds, engine_scope)
                     .with_beats(beats)
                     .with_loads(&engine_entries)
                     // 0.135 A2: crews seat parts by the joined-part rule of the world's entries.
-                    .with_structure(&engine_entries)
+                    .with_structure(&engine_entries);
+                #[cfg(test)]
+                {
+                    engine.controller_tick_observer = cfg.controller_tick_observer.take();
+                }
+                engine
             }),
         engine_acts: Vec::new(),
         engine_done: Vec::new(),
@@ -9434,6 +9444,56 @@ mod tests {
     use replica::sync::{self, wire};
     use sim::log::{Mem, recover};
     use std::sync::{Condvar, Mutex};
+
+    #[test]
+    fn controller_duration_reaches_actual_tick_and_act_entries() {
+        let seed = toggles::World::build(1, 1, 0);
+        let (body, target) = seed.pairs[0];
+        let (observer, observed) = channel();
+        let mut cfg = Config::new(LINEAGE, 1);
+        cfg.lockstep = true;
+        cfg.measures = false;
+        cfg.tick = Duration::from_micros(100_000);
+        cfg.engine = Some((replica::tree::Rules::default(), Vec::new()));
+        cfg.controller_tick_observer = Some(observer);
+        cfg.bodies = Some(Box::new(|_| {
+            let (town, _) = crate::testbodies::town()?;
+            Bodies::new(town, 125_000)
+        }));
+        let world = start(seed.replica, toggles::rules(), Mem::default(), cfg).unwrap();
+        let mut intent = toggle(body, target, 1, i64::MAX);
+        intent.verb = name("carry:turn");
+        let (reply, replies) = channel();
+        world
+            .events
+            .send(Event::ArrivalAt {
+                tick: 0,
+                bytes: encode(&intent.to_value()).unwrap(),
+                reply,
+            })
+            .unwrap();
+        let (done, ran) = channel();
+        world.events.send(Event::RunTo { tick: 2, done }).unwrap();
+        ran.recv_timeout(Duration::from_secs(30)).unwrap();
+        world.stop();
+        assert!(replies.try_recv().is_ok(), "the served admission answered");
+        let entries: Vec<_> = observed.try_iter().collect();
+        for boundary in ["tick", "act"] {
+            let durations: Vec<_> = entries
+                .iter()
+                .filter(|(name, _)| *name == boundary)
+                .map(|(_, duration)| *duration)
+                .collect();
+            assert!(
+                !durations.is_empty(),
+                "actual {boundary} entry observed: {entries:?}"
+            );
+            assert!(
+                durations.iter().all(|d| *d == Some(125_000)),
+                "{boundary} must receive Runner duration, independently of Config: {durations:?}"
+            );
+        }
+    }
 
     /// K2 (#3934): a link is named a new id when the edit is lowered, so it is reserved at intake as a place is. Before,
     /// an import's links took ids the live counter then gave again: the next edit was refused `id-duplicate`.

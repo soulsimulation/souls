@@ -559,6 +559,11 @@ fn read_landing(
 
 /// The engine's systems, with their own due list, moves and minter.
 pub struct Engine {
+    /// The actual body runner step duration, supplied at the clock boundary.
+    pub(crate) controller_tick: Option<Micros>,
+    #[cfg(test)]
+    pub(crate) controller_tick_observer:
+        Option<std::sync::mpsc::Sender<(&'static str, Option<Micros>)>>,
     header: Header,
     rules: Rules,
     kinds: Vec<ActivityKind>,
@@ -1392,6 +1397,9 @@ impl Engine {
     /// The systems for a zone under `header`, checked by `rules`, with activities of `kinds`, minting ids of `scope`.
     pub fn new(header: Header, rules: Rules, kinds: Vec<ActivityKind>, scope: Scope) -> Engine {
         Engine {
+            controller_tick: None,
+            #[cfg(test)]
+            controller_tick_observer: None,
             activities: Activities::new(header.clone(), rules.clone(), 0, kinds.clone()),
             kinds,
             header,
@@ -1672,6 +1680,10 @@ impl Engine {
         a: &Act,
         now: Micros,
     ) -> R<()> {
+        #[cfg(test)]
+        if let Some(observer) = &self.controller_tick_observer {
+            let _ = observer.send(("act", self.controller_tick));
+        }
         let children = self.member_children(live, a);
         let mut current = live.frozen();
         for child in children {
@@ -3241,6 +3253,10 @@ impl Engine {
         town: &sim::walk::town::Town,
         now: Micros,
     ) {
+        #[cfg(test)]
+        if let Some(observer) = &self.controller_tick_observer {
+            let _ = observer.send(("tick", self.controller_tick));
+        }
         let versions = &town.versions;
         self.landed.clear();
         self.resume_parked_leaves(live, now);
