@@ -5386,4 +5386,48 @@ mod shared_ground_tests {
             apart.len()
         );
     }
+
+    /// M21 (#5558): routes found in the clock's town fill its caches (route lengths across a piece, a piece's
+    /// triangles' neighbours) and copy no piece the other towns share.
+    #[test]
+    fn routes_found_in_one_town_copy_no_shared_piece() {
+        let facts = testworld::generate(1, 200).unwrap();
+        let imported = import_eden::load(&facts.text).unwrap();
+        let root = imported.nodes["world"];
+        let ground = imported.nodes["ground"];
+        let header = import_eden::header(root, &imported.rules).unwrap();
+        let next = imported.tree.to_state().next;
+        let doors = Doors::new(header, imported.rules, next);
+        let (mut town, planner) = Town::with_planner_on(imported.tree, ground, doors, 1).unwrap();
+        let check = town.duplicate();
+        // A point inside each piece of the open ground: its first triangle's middle (µm).
+        let (pieces, ..) = town.map.counts();
+        let spots: Vec<Spot> = (0..pieces as u32)
+            .filter(|&q| town.map.patch_of(q).node == ground)
+            .filter_map(|q| {
+                let pc = town.map.piece(q);
+                let t = pc.triangles.first()?;
+                let v = |k: usize| pc.vertices[t[k] as usize];
+                let mid = |a: usize| (0..3).map(|k| i64::from(v(k)[a])).sum::<i64>() * 1000 / 3;
+                town.map.spot(ground, Vec3::new(mid(0), mid(1), mid(2)))
+            })
+            .collect();
+        assert!(spots.len() > 20, "the open ground has pieces");
+        let mut found = 0;
+        for k in 0..40 {
+            let (a, b) = (
+                spots[k * 7 % spots.len()],
+                spots[(k * 13 + 5) % spots.len()],
+            );
+            found += usize::from(town.map.route(&town.tree, a, b, crate::routes::ALL).is_ok());
+        }
+        assert!(found > 20, "{found} of 40 routes found");
+        for other in [&planner, &check] {
+            assert_eq!(
+                town.map.pieces_not_shared_with(&other.map),
+                Vec::<Id>::new(),
+                "the routes copied no shared piece"
+            );
+        }
+    }
 }
