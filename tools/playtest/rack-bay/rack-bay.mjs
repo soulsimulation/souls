@@ -128,8 +128,8 @@ export function stageLines(at = AT_LIVE) {
 
 /** Pairs the world's creator (test person Ada) into its own home for `souls-god.mjs` (local worlds: the grant is the
  *  world folder's `creator`). → god(...words) → the command's JSON answer */
-export async function pairCreator({ world, worldDir, dir }) {
-  const folder = resolve(dir, 'creator'), home = join(folder, '.souls'), env = seatEnv(home);
+export async function pairCreator({ world, worldDir, dir, pkg }) {
+  const folder = resolve(dir, 'creator'), home = join(folder, '.souls'), env = seatEnv(home, pkg);
   mkdirSync(folder, { recursive: true });
   const node = (args, onText) => new Promise((ok) => {
     const p = spawn(process.execPath, args, { cwd: folder, env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -170,7 +170,7 @@ export async function stageLive(god, log = () => {}, at = AT_LIVE, batch = stage
 }
 
 /** The open ground's id in the creator's copy (a daemon just started has no copy yet: its first describe is empty). */
-async function groundOf(god) {
+export async function groundOf(god) {
   for (let i = 0; i < 40; i++) {
     const ground = ((await god('describe')).nodes ?? []).find((n) => /ground/.test(n.kind ?? ''))?.id;
     if (ground) return ground;
