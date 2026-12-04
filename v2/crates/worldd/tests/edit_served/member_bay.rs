@@ -41,6 +41,7 @@ fn a1_v1_single_bay_thirteen_places_after_four_joins() {
 /// reached four seats and refused the high-left feed; that historical RED is not rerun here.
 #[test]
 fn a1_v1_high_left_after_four_joins() {
+    use super::*;
     const PLAN: &str = include_str!("member_bay_single_v1.json");
     const ORIGINAL: &str = include_str!("member_bay_preparation_supported_v1.json");
     const PREPARATION: &str = include_str!("member_bay_preparation_high_left_v1.json");
@@ -90,7 +91,7 @@ fn a1_v1_high_left_after_four_joins() {
 
 /// Replay every native part through the fifth commit. The first four are also checked by
 /// `eastern_prefix`; this adds the later holder, body, stock, support and joint assertions.
-fn fifth_prefix(c: &super::member_steps::Case, first: &[(&str, Id); 4], seconds: u64) {
+fn fifth_prefix(c: &super::member_steps::Case, first: &[(&str, super::Id); 4], seconds: u64) {
     use super::*;
     use sim::activity::carry::grips::{self, Holds};
     use std::collections::BTreeSet;
