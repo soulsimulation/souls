@@ -144,6 +144,8 @@ step ops-watch node --test tools/ops/watch/watch.test.mjs
 step log-sync cargo run -p log-crash --locked --quiet -- sync target/log-sync 1000 2
 # The driver's loads (I10, #2693): the shared shapes imported, the stretch merged, every kind given a verb.
 step driver-loads node --test tools/driver/loads.test.mjs
+# Away at scale's bench (#5888): its owner-message schedules, arms, the stub's reading of the turn prompt, its table.
+step away-scale node --test tools/bench/away-scale/away-scale.test.mjs
 }
 
 # The WASM build: one artifact (wasm-bindgen --target web) that Node loads with initSync and a page with init().
