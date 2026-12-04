@@ -1064,6 +1064,37 @@ impl Slots {
         (0..most).find(|k| !self.held.contains_key(&(key.0, key.1, *k)))
     }
 
+    /// The free places of the seat of `thing` in `slot`, lowest first (E16); none for a slot that is no seat.
+    pub fn free_places(&self, thing: Id, slot: u64) -> Vec<u32> {
+        let most = self.places.get(&(thing, slot)).map_or(0, PlaceAt::most);
+        (0..most)
+            .filter(|k| !self.held.contains_key(&(thing, slot, *k)))
+            .collect()
+    }
+
+    /// The free place of seat `key` (at `at`) nearest where `body` stands on its floor, x and z, ties by place number
+    /// (#5883): a body handed into a standing slot of several places (a dance floor's) takes the place it walked to,
+    /// not the lowest. The lowest free place when the body stands on no floor of the seat's.
+    fn nearest_free_spot(&self, key: Key, at: &PlaceAt, c: &Controller, body: Id) -> Option<u32> {
+        let Some(me) = c
+            .body(body)
+            .map(|b| b.pose)
+            .filter(|p| p.frame.node == at.floor && p.frame.slot.is_none())
+        else {
+            return self.free_spot(key);
+        };
+        (0..at.most())
+            .filter(|k| !self.held.contains_key(&(key.0, key.1, *k)))
+            .filter_map(|k| {
+                let d = at.facing.rotate(at.spot(k)).ok()?;
+                let dx = i128::from(at.point.x + d.x - me.position.x);
+                let dz = i128::from(at.point.z + d.z - me.position.z);
+                Some((dx * dx + dz * dz, k))
+            })
+            .min()
+            .map(|(_, k)| k)
+    }
+
     /// The free slot of `thing` whose stand point is nearest where `body` stands (x and z), ties by slot number: the
     /// one a request naming only the thing takes (C19, #3457). None when every slot is held or it has none.
     pub fn free(&self, c: &Controller, body: Id, thing: Id) -> Option<u64> {
@@ -1222,7 +1253,14 @@ impl Slots {
         let Some(at) = self.places.get(&key) else {
             return refuse("place-unknown", format!("{} slot {slot}", show(r.thing)));
         };
-        let Some(spot) = self.free_spot(key) else {
+        // A body handed in standing into a slot of several places takes the free one nearest it (#5883), the place its
+        // walk aimed at; every other the lowest free place, as before.
+        let spot = if r.stance == Stance::Stand && at.most() > 1 {
+            self.nearest_free_spot(key, at, c, r.body)
+        } else {
+            self.free_spot(key)
+        };
+        let Some(spot) = spot else {
             let by: Vec<String> = self
                 .holders_in(r.thing, slot)
                 .into_iter()

@@ -1028,20 +1028,26 @@ impl Forms {
 
     /// Each body's run whose step in progress is a walk to its node's own point right before a `sit` or `lie` into a
     /// slot of that node, or a walk to another thing right before a `sit` or `lie` into that thing's slot (E14): the
-    /// step's number, the seat's thing and the slot. The world aims that walk at the seat's own stand point, as its
-    /// places hold it (moved clear when the entry's point is blocked), not the entry's point.
-    pub fn seat_walks(&self) -> BTreeMap<Id, (usize, Id, u64)> {
+    /// step's number, the seat's thing, the slot and whether the body is handed into it standing (a standing slot,
+    /// C33). The world aims that walk at the seat's own stand point, as its places hold it (moved clear when the entry's
+    /// point is blocked), not the entry's point; at a standing slot of several places, at the walker's own place
+    /// (#5883).
+    pub fn seat_walks(&self) -> BTreeMap<Id, (usize, Id, u64, bool)> {
         self.runs
             .values()
             .filter_map(|fr| match (fr.runner.step()?, fr.runner.next_step()?) {
                 (
                     Step::WalkTo { on, .. },
                     Step::Sit {
-                        slot, on: place, ..
+                        slot,
+                        on: place,
+                        stand,
+                        ..
                     },
-                ) if on == place => {
-                    Some((fr.body, (fr.runner.at()?, place.unwrap_or(fr.node), *slot)))
-                }
+                ) if on == place => Some((
+                    fr.body,
+                    (fr.runner.at()?, place.unwrap_or(fr.node), *slot, *stand),
+                )),
                 _ => None,
             })
             .collect()

@@ -2614,12 +2614,38 @@ impl Acts {
         let mut sit_walks = BTreeMap::new();
         let (controller, split, slots, map, questions) = match bodies {
             Some(b) => {
-                for (body, (step, node, slot)) in self.forms.seat_walks() {
-                    if let Some(p) = b.slots.place_in(node, slot)
-                        && let Ok(stand) = p.stand()
-                    {
+                // #5883: the walkers to one standing slot of several places (a dance floor's), each to its own place:
+                // the slot's free places, lowest first, to its walkers by body id, so a walk ends where its body will
+                // stand and is handed in there (`Slots` takes the free place nearest it).
+                let mut shared: BTreeMap<(Id, u64), Vec<(Id, usize)>> = BTreeMap::new();
+                for (body, (step, node, slot, standing)) in self.forms.seat_walks() {
+                    let Some(p) = b.slots.place_in(node, slot) else {
+                        continue;
+                    };
+                    if standing && p.most() > 1 {
+                        shared.entry((node, slot)).or_default().push((body, step));
+                    } else if let Ok(stand) = p.stand() {
                         let y = p.point.y - p.place.height;
                         sit_walks.insert(body, (step, p.floor, Vec3::new(stand.x, y, stand.z)));
+                    }
+                }
+                for ((node, slot), walkers) in shared {
+                    let (Some(p), free) = (
+                        b.slots.place_in(node, slot),
+                        b.slots.free_places(node, slot),
+                    ) else {
+                        continue;
+                    };
+                    let (Ok(stand), y) = (p.stand(), p.point.y - p.place.height) else {
+                        continue;
+                    };
+                    for ((body, step), k) in walkers.into_iter().zip(free) {
+                        if let Ok(d) = p.facing.rotate(p.spot(k)) {
+                            sit_walks.insert(
+                                body,
+                                (step, p.floor, Vec3::new(stand.x + d.x, y, stand.z + d.z)),
+                            );
+                        }
                     }
                 }
                 self.planning

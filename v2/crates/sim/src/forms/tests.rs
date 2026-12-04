@@ -4039,7 +4039,7 @@ fn i5873_the_dance_floors_joins_hold_their_own_places() {
     for (form, args) in [
         (
             "join_the_dance",
-            Args::from([("spot".to_owned(), Arg::Name("spot_2".to_owned()))]),
+            Args::from([("spot".to_owned(), Arg::Name("on_the_floor".to_owned()))]),
         ),
         ("play_the_deck", Args::new()),
     ] {

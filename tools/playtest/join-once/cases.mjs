@@ -83,8 +83,8 @@ export const game = {
   restToleranceM: 0.6,
 };
 
-/** #5430, #5873: a dance. One DJ at the deck at the floor's edge, six dancers on free spots in rings round the middle,
- *  standing. A dancer's one `join` is its whole turn: the world walks it to its spot and carries out the dancer's
+/** #5430, #5873, #5883: a dance. One DJ at the deck behind the floor, six dancers on free places of the floor's one slot
+ *  of 120 (a grid from the middle out, each facing the deck), standing. A dancer's one `join` is its whole turn: the world walks it to its spot and carries out the dancer's
  *  listed steps there (dance, jump, dance, cheer), then it stays on its spot. Each turn holds only its spot, so the next
  *  Soul joins a few seconds after the one before (`inTurn`), and they dance at once. No seats: the floor's own
  *  places are its roles'. Each Soul wears a different body (Gene, 2 Dec), where the world admits it (#5848). */
@@ -95,18 +95,20 @@ export const dance = {
   entry: 'content/kinds/together/dance_floor.json',
   thing: { name: 'dance-floor', p: [0, 0, 5] },
   seats: [],
+  // #5883: the floor is 10 m square round its middle (z 0 to 10 here), the deck 5.8 m behind the middle; each walks
+  // off the floor after it leaves
   people: [
-    { name: 'DJ', role: 'dj', away: [0, -2], body: 'kalama' },
-    { name: 'Ash', away: [-6, 4], body: 'pip' },
-    { name: 'Bay', away: [6, 4], body: 'verdelis' },
-    { name: 'Elm', away: [-6, 9], body: 'mycos' },
-    { name: 'Fen', away: [6, 9], body: 'shuijing' },
-    { name: 'Gil', away: [-3, 12], body: 'nyx' },
-    { name: 'Ivy', away: [3, 12], body: 'kweku' },
+    { name: 'DJ', role: 'dj', away: [4, -3], body: 'kalama' },
+    { name: 'Ash', away: [-8, 4], body: 'pip' },
+    { name: 'Bay', away: [8, 4], body: 'verdelis' },
+    { name: 'Elm', away: [-8, 9], body: 'mycos' },
+    { name: 'Fen', away: [8, 9], body: 'shuijing' },
+    { name: 'Gil', away: [-3, 13], body: 'nyx' },
+    { name: 'Ivy', away: [3, 13], body: 'kweku' },
   ],
   inTurn: 6_000,
   holdMs: 6_000,
-  camera: { eye: [4.5, 3.2, 11.5], at: [0, 1, 5.5] },
+  camera: { eye: [7, 4.5, 15.5], at: [0, 0.8, 4] },
   restToleranceM: 0.6,
 };
 
