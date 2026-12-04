@@ -228,17 +228,31 @@ fn public_input_with_fields(
     .into_iter()
     .map(|p| Value::Array(p.into_iter().map(replica::sky::int).collect()))
     .collect();
-    let mut place_fields = place_fields;
-    place_fields.insert(scene::F_OUTLINE, Value::Array(ring));
     state.nodes.insert(
         id(6),
         node(
             &yard,
             id(2),
             Vec3::ZERO,
-            place_fields,
+            BTreeMap::from([(scene::F_OUTLINE, Value::Array(ring))]),
         ),
     );
+    if !place_fields.is_empty() {
+        let mut place_fields = place_fields;
+        let water_ring = [
+            [30000, 30000],
+            [31000, 30000],
+            [31000, 31000],
+            [30000, 31000],
+        ]
+        .into_iter()
+        .map(|p| Value::Array(p.into_iter().map(replica::sky::int).collect()))
+        .collect();
+        place_fields.insert(scene::F_OUTLINE, Value::Array(water_ring));
+        state
+            .nodes
+            .insert(id(7), node(&yard, id(2), Vec3::ZERO, place_fields));
+    }
     let mut pins = kinds
         .admits()
         .into_keys()
@@ -330,6 +344,111 @@ fn fixture_accepts_valid_baked_zero_height_terrain() {
         "{}",
         result.to_json()
     );
+}
+
+#[test]
+fn fixture_rejects_every_nonzero_interior_height_encoding() {
+    for height in [1_i32, -1, 256, i32::MIN] {
+        let mut heights = vec![0; 9 * 4];
+        heights[4 * 4..5 * 4].copy_from_slice(&height.to_le_bytes());
+        let input = public_input_with_fields(
+            Vec3::new(-4_000_000, 0, -4_000_000),
+            terrain_fields(heights),
+            BTreeMap::new(),
+        );
+        let result = check(&input);
+        assert_eq!(result.get("proved"), Some(&J::Bool(false)));
+        assert_eq!(
+            result.get("unproved").and_then(J::str),
+            Some("fixture.terrain-nonzero-height: tile row 0"),
+            "{}",
+            result.to_json()
+        );
+    }
+}
+
+#[test]
+fn fixture_checks_every_encoded_tile_row_even_when_native_keys_repeat() {
+    let mut fields = terrain_fields(vec![0; 9 * 4]);
+    let Some(Value::Array(rows)) = fields.get_mut(&scene::F_TILES) else {
+        panic!()
+    };
+    let mut nonzero = rows[0].clone();
+    let Value::Array(row) = &mut nonzero else {
+        panic!()
+    };
+    let Value::Bytes(heights) = &mut row[2] else {
+        panic!()
+    };
+    heights[4 * 4] = 1;
+    rows.insert(0, nonzero);
+    let input = public_input_with_fields(
+        Vec3::new(-4_000_000, 0, -4_000_000),
+        fields,
+        BTreeMap::new(),
+    );
+    let result = check(&input);
+    assert_eq!(result.get("proved"), Some(&J::Bool(false)));
+    assert_eq!(
+        result.get("unproved").and_then(J::str),
+        Some("fixture.terrain-nonzero-height: tile row 0")
+    );
+}
+
+#[test]
+fn fixture_rejects_missing_and_malformed_terrain_representations() {
+    let mut cases = vec![terrain_fields(vec![0; 8 * 4])];
+    for missing in [scene::F_TILE_SIZE, scene::F_TILES] {
+        let mut fields = terrain_fields(vec![0; 9 * 4]);
+        fields.remove(&missing);
+        cases.push(fields);
+    }
+    for tiles in [
+        Value::Array(vec![]),
+        Value::Uint(0),
+        Value::Array(vec![Value::Uint(0)]),
+    ] {
+        let mut fields = terrain_fields(vec![0; 9 * 4]);
+        fields.insert(scene::F_TILES, tiles);
+        cases.push(fields);
+    }
+    let mut fields = terrain_fields(vec![0; 9 * 4]);
+    fields.insert(scene::F_TILE_SIZE, Value::Bytes(vec![]));
+    cases.push(fields);
+    for fields in cases {
+        let input = public_input_with_fields(
+            Vec3::new(-4_000_000, 0, -4_000_000),
+            fields,
+            BTreeMap::new(),
+        );
+        let result = check(&input);
+        assert_eq!(
+            result.get("proved"),
+            Some(&J::Bool(false)),
+            "{}",
+            result.to_json()
+        );
+        assert!(result.to_json().contains("terrain"), "{}", result.to_json());
+    }
+}
+
+#[test]
+fn fixture_rejects_actual_water_with_or_without_flat_terrain() {
+    for fields in [BTreeMap::new(), terrain_fields(vec![0; 9 * 4])] {
+        let input = public_input_with_fields(
+            Vec3::new(-4_000_000, 0, -4_000_000),
+            fields,
+            BTreeMap::from([(scene::F_PLACE_OF, Value::Text(name("eden:water")))]),
+        );
+        let result = check(&input);
+        assert_eq!(result.get("proved"), Some(&J::Bool(false)));
+        assert_eq!(
+            result.get("unproved").and_then(J::str),
+            Some("fixture.water: preparation requires ground without water"),
+            "{}",
+            result.to_json()
+        );
+    }
 }
 
 #[test]

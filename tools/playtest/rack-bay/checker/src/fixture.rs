@@ -145,8 +145,34 @@ fn prepared(input: &J) -> R<J> {
     let ground = read_id(input.get("ground").ok_or("fixture ground missing")?)?;
     let gh = tree.handle(ground).ok_or("fixture ground missing")?;
     let scene = scene::Scene::of(&tree, ground)?;
-    if !scene.open || scene.terrain.is_some() {
-        return Err("fixture requires flat open ground without terrain".into());
+    if !scene.open {
+        return Err("fixture requires open ground".into());
+    }
+    if !scene.waters.is_empty() {
+        return Err("fixture.water: preparation requires ground without water".into());
+    }
+    let fields = tree.node(gh).ok_or("fixture ground missing")?.fields();
+    match (fields.get(&scene::F_TILE_SIZE), fields.get(&scene::F_TILES)) {
+        (None, None) => {}
+        (Some(_), Some(Value::Array(rows))) if scene.terrain.is_some() && !rows.is_empty() => {
+            // Scene::of has validated every tile and its complete bilinear height grid. Zero has one
+            // signed i32 little-endian encoding: certify all samples, including overwritten tile rows.
+            // Native ground is zero outside the tiles. Preserve their classes and all other fields.
+            for (i, row) in rows.iter().enumerate() {
+                let Value::Array(row) = row else {
+                    return Err("fixture.terrain-representation: tile row missing".into());
+                };
+                let Some(Value::Bytes(heights)) = row.get(2) else {
+                    return Err("fixture.terrain-representation: height bytes missing".into());
+                };
+                if heights.iter().any(|b| *b != 0) {
+                    return Err(format!("fixture.terrain-nonzero-height: tile row {i}"));
+                }
+            }
+        }
+        _ => {
+            return Err("fixture.terrain-representation: complete validated tiles required".into());
+        }
     }
     let plan_id = read_id(input.get("planId").ok_or("fixture plan id missing")?)?;
     let plan = input.get("plan").ok_or("fixture plan missing")?;
