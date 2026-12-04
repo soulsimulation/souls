@@ -3208,6 +3208,8 @@ impl Clock {
                     crate::assembly::waits_at_commit(replica, structure, r.effects.clone());
                 for (k, e) in effects.iter_mut().enumerate() {
                     e.envelope.sequence = replica.version() + k as u64;
+                    // Preparation may predate intervening ticks; the authoritative effect happens at commit.
+                    e.envelope.at = now;
                 }
                 // The log takes the whole part; the walkers' and the planner's maps the part they were prepared from.
                 let mut real = None;
