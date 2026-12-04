@@ -16,7 +16,7 @@ use super::{BODY_HIGH, BODY_LOW, P, STEP, ccw, op};
 
 pub const F_OPEN_DOOR_LINK: u64 = 7; // a door thing: the doorway link it stands in (N1's F_DOORWAY)
 pub const F_OUTLINE: u64 = 11;
-pub const F_SOLIDS: u64 = 12;
+pub use replica::kinds::solid::{F_SOLIDS, Solid};
 pub const F_SLOTS: u64 = 13;
 pub const F_SURFACES: u64 = 14;
 pub const F_LINE: u64 = 16;
@@ -102,14 +102,6 @@ pub type Xz = [i64; 2];
 pub struct Surface {
     pub y: i64,
     pub ring: Vec<Xz>,
-}
-
-/// An oriented box: its four corners on the ground plane and its height span, all in the node's frame.
-#[derive(Clone, Debug)]
-pub struct Solid {
-    pub ring: [Xz; 4],
-    pub y0: i64,
-    pub y1: i64,
 }
 
 /// A doorway at this node: the link, its centre, a metre along its wall (`along`) and through it (`across`), its
@@ -659,38 +651,22 @@ pub fn without_under_boxes<R>(f: impl FnOnce() -> R) -> R {
 /// The boxes of node `h` (an N1 `solids` row each), moved into the frame by `x`, and the box under its slots or its
 /// top ([`under_slots`]) when it has one.
 fn solids_of(tree: &Tree, h: Handle, x: &Xform, out: &mut Vec<Solid>) -> Result<(), String> {
-    let Some(v) = tree
-        .node(h)
-        .and_then(|n| n.fields().get(&F_SOLIDS).cloned())
-    else {
+    let Some(node) = tree.node(h) else {
         return Ok(());
     };
-    // Each box's corners, foot and top in the thing's own frame, for the box under its slots or its top.
-    let mut legs: Vec<([Xz; 4], i64, i64)> = Vec::new();
-    for r in row(&v) {
-        let n: Vec<i64> = row(r)
-            .iter()
-            .take(7)
-            .map(um)
-            .collect::<Option<_>>()
-            .ok_or("a solid's numbers are whole mm within the world")?;
-        let [cx, cz, hx, hz, yaw_um, y0, y1, ..] = n[..] else {
-            return Err("a solid is [cx, cz, hx, hz, yaw, y0, y1, …]".into());
-        };
-        let b = Xform {
-            pos: Vec3::new(cx, 0, cz),
-            rot: yaw(yaw_um / 1000)?,
-        };
-        let w = x.then(b)?;
-        let c = |u: i64, v: i64| on_plane(&w, [u, v], 0).map(|p| [p.x, p.z]);
-        out.push(Solid {
-            ring: [c(-hx, -hz)?, c(hx, -hz)?, c(hx, hz)?, c(-hx, hz)?],
-            y0: y0 + w.pos.y,
-            y1: y1 + w.pos.y,
-        });
-        let l = |u: i64, v: i64| on_plane(&b, [u, v], 0).map(|p| [p.x, p.z]);
-        legs.push(([l(-hx, -hz)?, l(hx, -hz)?, l(hx, hz)?, l(-hx, hz)?], y0, y1));
+    let fields = node.fields();
+    if !fields.contains_key(&F_SOLIDS) {
+        return Ok(());
     }
+    out.extend(replica::kinds::solid::now(fields, x.pos, x.rot)?);
+    if replica::kinds::solid::tilted(x.rot).map_err(|e| e.to_string())? {
+        return Ok(());
+    }
+    // Only level boxes supply synthetic infill under their slots or tops.
+    let legs: Vec<_> = replica::kinds::solid::now(fields, Vec3::ZERO, Quat::IDENTITY)?
+        .into_iter()
+        .map(|s| (s.ring, s.y0, s.y1))
+        .collect();
     if let Some(([x0, z0, x1, z1], y0, y1)) = under_slots(tree, h, &legs) {
         let c = |u: i64, v: i64| on_plane(x, [u, v], 0).map(|p| [p.x, p.z]);
         let lift = on_plane(x, [(x0 + x1) / 2, (z0 + z1) / 2], 0)?.y;
