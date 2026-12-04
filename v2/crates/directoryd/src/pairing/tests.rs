@@ -2682,7 +2682,11 @@ fn first_day_a_declined_request_ends_its_agents_wait_and_leaves_the_page() {
             json!({"test_person": "Ada", "code": code, "confirm": true}),
         )
     };
-    assert_eq!(approve(&code).0, 404);
+    // #5914: it says so for a day, not unknown-code
+    assert_eq!(
+        approve(&code),
+        (409, json!({"refused": "already-declined", "device": null}))
+    );
     // Approved first: a decline leaves it as it is, and the token is handed over.
     let (secret, code) = request(2);
     assert_eq!(approve(&code).0, 200);
