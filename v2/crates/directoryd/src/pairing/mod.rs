@@ -13,6 +13,9 @@
 //!   only approves what an agent asked for, and only for a Soul the owner holds.
 //! - Requests never expire (#2258); the card shows a request's age instead. The owner may decline one instead of
 //!   approving it (first day, 28 Nov): it is refused `declined`, and its daemon learns that at its next poll.
+//! - An answered request's code is a tombstone for [`TOMBSTONE`] seconds after its answer (#5914): the card shows it
+//!   was approved, declined or refused (by name), never `unknown-code`, and it is never approved again. After that, or
+//!   for a code never issued, the answer is `unknown-code`. A tombstone holds no secret or token.
 //! - Polls closer than the interval are answered `slow_down`, and the interval grows by 5 s (RFC 8628 §3.5).
 //! - The account page (W9, #2827) lists an account's Souls, each with the device that holds it, and revokes one: its
 //!   token's hash leaves the store and the gateway's tokens file, so the gateway refuses its next intent
@@ -45,6 +48,8 @@ pub const INTERVAL: u64 = 1;
 /// Wrong short codes one account may send in [`GUESS_WINDOW`] seconds.
 pub const GUESSES_MOST: usize = 5;
 pub const GUESS_WINDOW: u64 = 600;
+/// The seconds an answered request's code is shown as answered (#5914): a day.
+pub const TOMBSTONE: u64 = 86_400;
 /// The short code's letters: no vowels, so no words, and none that look alike (RFC 8628 §6.1).
 const LETTERS: &[u8; 20] = b"BCDFGHJKLMNPQRSTVWXZ";
 
@@ -92,6 +97,44 @@ pub enum Declined {
     Refused(String),
     /// Approved before (its token may have been handed over): left as it is.
     Approved,
+}
+
+/// An answered request, as its card shows it for [`TOMBSTONE`] seconds after its answer (#5914).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answered {
+    pub code: String,
+    /// `approved`, `declined`, or `refused` for any other refusal (named in `refusal`).
+    pub state: &'static str,
+    pub refusal: Option<String>,
+    pub device: String,
+    pub label: String,
+    pub scope: String,
+    pub world: Option<String>,
+    /// The Soul's name on its profile, for an approved Soul that has one.
+    pub name: Option<String>,
+    /// Its token was handed over: the agent is connected.
+    pub connected: bool,
+    /// When it was answered (seconds since the epoch).
+    pub at: u64,
+}
+
+impl Answered {
+    /// The refusal an approval of this code gets, and the card's: `already-approved`, `already-declined` or
+    /// `already-refused`.
+    pub fn already(&self) -> &'static str {
+        match self.state {
+            "approved" => "already-approved",
+            "declined" => "already-declined",
+            _ => "already-refused",
+        }
+    }
+}
+
+/// What a code shows: its pending request's card, or its tombstone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Shown {
+    Pending(Card),
+    Answered(Answered),
 }
 
 /// What the approval card shows.
@@ -227,7 +270,8 @@ impl Pairing {
                created_at INTEGER NOT NULL, state TEXT NOT NULL, account TEXT, grant_text TEXT, refusal TEXT,
                refusal_device TEXT);
              CREATE TABLE IF NOT EXISTS paired_souls_v1(grant_text TEXT PRIMARY KEY, account TEXT NOT NULL,
-               device TEXT, token_hash TEXT);",
+               device TEXT, token_hash TEXT);
+             CREATE TABLE IF NOT EXISTS pair_answered_v1(code TEXT PRIMARY KEY, at INTEGER NOT NULL);",
         )?;
         db.execute_batch(souls::SCHEMA)?;
         db.execute_batch(authority::SCHEMA)?;
@@ -337,8 +381,15 @@ impl Pairing {
     /// Counts a wrong code against `account`; refuses every code while the account is over its limit.
     fn guess(&self, account: &str, code: &str, now: u64) -> Result<Row, &'static str> {
         let code = self.checked(account, code, now)?;
-        let found = self
-            .db
+        match self.pending(&code)? {
+            Some(row) => Ok(row),
+            None => Err(self.wrong(account, now)),
+        }
+    }
+
+    /// The pending request with `code` (as stored), if there is one.
+    fn pending(&self, code: &str) -> Result<Option<Row>, &'static str> {
+        self.db
             .lock()
             .expect("the store")
             .query_row(
@@ -358,9 +409,76 @@ impl Pairing {
                 },
             )
             .optional()
+            .map_err(|_| "store")
+    }
+
+    /// The request with `code` (as stored) answered less than [`TOMBSTONE`] seconds before `now`, if there is one
+    /// (#5914): what its card shows instead of `unknown-code`.
+    fn answered(&self, code: &str, now: u64) -> Result<Option<Answered>, &'static str> {
+        let db = self.db.lock().expect("the store");
+        type Tomb = (String, Option<String>, String, String, String, Option<String>, i64);
+        let row: Option<Tomb> = db
+            .query_row(
+                "SELECT r.state, r.refusal, r.device, r.label, r.scope, r.grant_text, a.at FROM pair_requests_v1 r
+                 JOIN pair_answered_v1 a ON a.code = r.code WHERE r.code = ?1 AND r.state != 'pending' AND a.at > ?2",
+                params![code, now.saturating_sub(TOMBSTONE) as i64],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
+            )
+            .optional()
             .map_err(|_| "store")?;
-        match found {
-            Some(row) => Ok(row),
+        let Some((state, refusal, device, label, scope, grant, at)) = row else {
+            return Ok(None);
+        };
+        let world = Self::request_world(&db, code)?;
+        let name = match &grant {
+            Some(g) => db
+                .query_row(
+                    "SELECT name FROM soul_profiles_v1 WHERE grant_text = ?1",
+                    params![g],
+                    |r| r.get::<_, Option<String>>(0),
+                )
+                .optional()
+                .map_err(|_| "store")?
+                .flatten(),
+            None => None,
+        };
+        let connected = state == "delivered";
+        let (state, refusal) = match (state.as_str(), refusal) {
+            ("approved" | "delivered", _) => ("approved", None),
+            (_, Some(r)) if r == "declined" => ("declined", None),
+            (_, r) => ("refused", r),
+        };
+        Ok(Some(Answered {
+            code: code.to_string(),
+            state,
+            refusal,
+            device,
+            label,
+            scope,
+            world,
+            name,
+            connected,
+            at: u64::try_from(at).unwrap_or(0),
+        }))
+    }
+
+    /// Notes that the request with `code` was answered at `now`; its first answer stays (#5914).
+    fn note_answered(db: &Connection, code: &str, now: u64) -> rusqlite::Result<usize> {
+        db.execute(
+            "INSERT OR IGNORE INTO pair_answered_v1(code, at) VALUES (?1, ?2)",
+            params![code, now as i64],
+        )
+    }
+
+    /// What `code` shows the signed-in `account` (#5914): its pending request's card, or for a request answered in
+    /// the last [`TOMBSTONE`] seconds, what its answer was. A tombstone is not a wrong guess; anything else is.
+    pub fn shown(&self, account: &str, code: &str, now: u64) -> Result<Shown, &'static str> {
+        let code = self.checked(account, code, now)?;
+        if self.pending(&code)?.is_some() {
+            return self.show(account, &code, now).map(Shown::Pending);
+        }
+        match self.answered(&code, now)? {
+            Some(a) => Ok(Shown::Answered(a)),
             None => Err(self.wrong(account, now)),
         }
     }
@@ -403,11 +521,14 @@ impl Pairing {
         let row: Option<(String, Option<String>)> = {
             let db = self.db.lock().expect("the store");
             // One change, only to a request still pending, and its state read under the same lock.
-            db.execute(
+            let changed = db.execute(
                 "UPDATE pair_requests_v1 SET state = 'refused', refusal = 'declined' WHERE code = ?1 AND state = 'pending'",
                 params![code],
             )
             .map_err(|_| "store")?;
+            if changed > 0 {
+                Self::note_answered(&db, &code, now).map_err(|_| "store")?;
+            }
             db.query_row(
                 "SELECT state, refusal FROM pair_requests_v1 WHERE code = ?1",
                 params![code],
@@ -505,6 +626,13 @@ impl Pairing {
         imported: Imported<'_>,
         holds: impl Fn(&str) -> bool,
     ) -> Result<String, (&'static str, Option<String>)> {
+        // #5914: a code answered in the last day is never approved again, and says how it was answered
+        let plain = self.checked(account, code, now).map_err(|e| (e, None))?;
+        if self.pending(&plain).map_err(|e| (e, None))?.is_none()
+            && let Some(a) = self.answered(&plain, now).map_err(|e| (e, None))?
+        {
+            return Err((a.already(), None));
+        }
         let (code, _, soul, _, force, _, _) =
             self.guess(account, code, now).map_err(|e| (e, None))?;
         if let Some(g) = soul.as_deref().filter(|g| is_creator_grant(g) && holds(g)) {
@@ -512,11 +640,15 @@ impl Pairing {
         }
         // Each change is made only to a request still pending: of two approvals at once, one finds it gone.
         let refuse = |name: &'static str, device: Option<String>| {
-            let changed = self.db.lock().expect("the store").execute(
-                "UPDATE pair_requests_v1 SET state = 'refused', refusal = ?2, refusal_device = ?3
-                 WHERE code = ?1 AND state = 'pending'",
-                params![code, name, device],
-            );
+            let changed = {
+                let db = self.db.lock().expect("the store");
+                db.execute(
+                    "UPDATE pair_requests_v1 SET state = 'refused', refusal = ?2, refusal_device = ?3
+                     WHERE code = ?1 AND state = 'pending'",
+                    params![code, name, device],
+                )
+                .and_then(|n| if n > 0 { Self::note_answered(&db, &code, now).map(|_| n) } else { Ok(n) })
+            };
             match changed {
                 Ok(0) => Err(("unknown-code", None)),
                 Ok(_) => Err((name, device)),
@@ -611,6 +743,7 @@ impl Pairing {
         if changed == 0 {
             return Err(("unknown-code", None));
         }
+        Self::note_answered(&tx, &code, now).map_err(|_| ("store", None))?;
         tx.commit().map_err(|_| ("store", None))?;
         drop(db);
         self.note_world(&code, &grant).map_err(|e| (e, None))?;
