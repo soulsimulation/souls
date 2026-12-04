@@ -12,9 +12,15 @@
 //!   piece, from each portal to each other; across a link, from one end to the other, never straight back across
 //!   the link just crossed. The distance between two portals of one piece is its line inside the piece (below),
 //!   computed on first use and cached with the piece.
-//! - **Fine.** Inside one piece, a search over its triangles and string pulling (the funnel), done as a walker
-//!   enters it. A route carries the first piece's line; the rest is cut as the body goes. String pulling treats the
-//!   body as a point, which is right here: the patch is the ground already shrunk by the body's radius.
+//! - **Fine.** Inside one piece, done as a walker enters it, the shortest line on the piece (#5595): straight where
+//!   the two ends walk straight to each other (a walk across the triangles the segment passes, exact integer side
+//!   tests). Else a search over its triangles by the distance between their middles and string pulling (the funnel)
+//!   through that chain, which is the shortest line on a piece with no hole, where there is one chain. On a piece with
+//!   a hole, the shorter of that and an A* over the piece's turning corners (where its edge turns by more than a half
+//!   turn, kept with the piece), each leg a straight walk; equal costs go by the corners' coordinates, and both
+//!   searches run from the lower end, so a walk and its reverse are one line. A route carries the first piece's line;
+//!   the rest is cut as the body goes. The line treats the body as a point, which is right here: the patch is the
+//!   ground already shrunk by the body's radius.
 //! - **Ability masks.** A link needs bits ([`HANDS`], [`CLIMB`], [`WADE`], [`SWIM`]) and a body has bits; a body
 //!   uses a link only when it has every bit the link needs. A ladder needs hands and climb. A shut door needs hands
 //!   besides, read from the door's field when the route is asked for (N4: open or shut is the door's, never the
