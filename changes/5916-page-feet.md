@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-The page draws a Soul's feet, and a lying body, at the height the world gives the body, and no longer moves them to its own idea of the ground.
+On Eden the page rests a Soul's feet and a lying body only on the world's own published ground, and never on scenery ground the page made up; where the world publishes none, the body's world height is the only support.

@@ -95,8 +95,9 @@ export function createWorldEdenExpansion(officeGuards:readonly OfficeGuardBox[]=
  try{paintNightSources(collectNightSources(group));}catch(error){console.warn('Eden night light map unavailable',error);}
  // Contact ambient occlusion around every enclosed building and Region house (one paint of the shared map).
  try{paintGroundOcclusion([...EDEN_VIEWER_PLACES.filter(p=>p.enclosed&&p.level===0&&p.kind!=='room'&&p.kind!=='bedroom'&&p.kind!=='kitchen').map(p=>({corners:p.polygon})),...FOOTPRINTS.map(f=>({corners:f.corners}))],proposedGround);}catch(error){console.warn('Eden ground occlusion unavailable',error);}
- // People lying down rest on the visual ground under them (hills and the expansion's relief included).
- setHumanGround(proposedGround);setDepthFitGround(proposedGround);
+ // People's feet and lying bodies rest only on the world's own published ground (#5916): where it has none, the page
+ // keeps the world's height for the body and never invents a ground of its own. Depth fitting still uses the scenery's.
+ setHumanGround(nativeGround);setDepthFitGround(proposedGround);
  applyWorldRealism(group,{buildings:true});let realismAt=-Infinity;
  /** Shader pre-warm: borrow the renderer from one backdrop draw, then (after that frame) compile the whole
   * scene, the expansion shown, with KHR_parallel_shader_compile via compileAsync. The scenery is shown once its
