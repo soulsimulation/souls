@@ -578,19 +578,19 @@ fn high_first_audit(c: &super::member_steps::Case, seconds: u64, all: bool) {
             if all || frames.len() == 2 {
                 for event in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
                     if event.name.as_str() == "souls:member-waiting" {
-                        if all && frames.len() < 2 {
-                            let activity = replica::effects::read_id(event.fields.get(&1).unwrap()).unwrap();
-                            // Sequential joins may briefly publish insufficient-crew waits.
-                            if tree.links_at(activity).iter().filter(|link|
-                                tree.ty(link).as_str() == replica::activity::MEMBER
-                                    && c.joins.contains_key(&link.other)).count() != 4
-                            {
-                                continue;
-                            }
-                        }
                         let Some(Value::Bytes(code)) = event.fields.get(&2) else {
                             panic!("first high-left wait has no named code: {event:?}");
                         };
+                        if all && frames.len() < 2 && code.as_slice() == b"member.crew-missing" {
+                            let activity = replica::effects::read_id(event.fields.get(&1).unwrap()).unwrap();
+                            // Sequential joins may briefly publish insufficient-crew waits.
+                            let joined_original_members = tree.links_at(activity).iter().filter(|link|
+                                tree.ty(link).as_str() == replica::activity::MEMBER
+                                    && c.joins.contains_key(&link.other)).count();
+                            if joined_original_members < 4 {
+                                continue;
+                            }
+                        }
                         let Some(Value::Bytes(reason)) = event.fields.get(&3) else {
                             panic!("first high-left wait has no detail: {event:?}");
                         };
