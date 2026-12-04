@@ -14,7 +14,7 @@ const commandIn = (line) => {
   return cmd && !/[<>|]/.test(cmd) && /^[a-z][a-z-]*( |$)/.test(cmd) ? cmd : null;
 };
 import { slotsCard } from './members.mjs';
-import { HOLD_WAIT, busyIn, crewLoad, fillsLast, joinPlan, joinSteps, memberNext, openNear, openSteps, requiredRoles, rolesOf, toJoinLines, wantedNear } from './join.mjs';
+import { HOLD_WAIT, busyIn, crewLoad, fillsLast, joinPlan, joinSteps, memberNext, openNear, openSteps, requiredRoles, rolesOf, spaceOf, toJoinLines, wantedNear } from './join.mjs';
 
 const ROOT = join(import.meta.dirname, '../../../../content/kinds');
 const read = (f) => JSON.parse(readFileSync(join(ROOT, 'construction', `${f}.json`), 'utf8'));
@@ -429,12 +429,13 @@ test('#5673 review: beds, posters and swings near are not offered; activities an
 });
 
 // #5430: a thing whose open role stands on the thing's own named places (a dance floor: one DJ at the deck, dancers on
-// its spots), no seat near. Each own place is a slot of the thing; a node in it has its 1-based index.
+// its floor), no seat near. Each own place is a slot of the thing; a node in it has its 1-based index. #5883: the
+// dancers' one slot holds 120, each its own place on the floor (E16), so it is free while fewer than 120 stand in it.
 test('#5430: a role on the thing\'s own named standing places is offered; join takes a free one of its own, never another role\'s', async () => {
   const FLOOR = entryAt('together/dance_floor.json'), fk = { [FLOOR.kind]: FLOOR };
   assert.deepEqual(rolesOf(FLOOR).map((r) => [r.role, r.enter, r.exit, r.own, r.seat, r.slots?.length]),
-    [['dj', 'play_the_deck', 'stop_playing', null, null, 1], ['dancer', 'join_the_dance', 'leave_the_dance', 'spot', null, 31]]);
-  const floor = id(50), dancers = Array.from({ length: 31 }, (_, k) => id(61 + k));
+    [['dj', 'play_the_deck', 'stop_playing', null, null, 1], ['dancer', 'join_the_dance', 'leave_the_dance', 'spot', null, 1]]);
+  const floor = id(50), dancers = Array.from({ length: 120 }, (_, k) => id(200 + k));
   const at = (linked = {}, standing = []) => {
     const rows = rowsOf([[floor, Object.defineProperty({ id: floor, name: 'dance-floor', kind: FLOOR.kind, parent: ground, pos: [0, 0, 4e6] }, 'linked', { value: linked })]]);
     for (const [who, slot] of standing) {
@@ -447,32 +448,78 @@ test('#5430: a role on the thing\'s own named standing places is offered; join t
   const ctx = (rows) => ({ served, kinds: fk, mine, me, metres: metresOf(rows), entryOf: fe, at: placer(rows, (k) => rows.get(k)?.slot ?? null, fe) });
   const empty = at(), nameOf = (k) => empty.get(k)?.name ?? k;
   const [line] = toJoinLines(openNear(empty, ctx(empty)), [], { nameOf });
-  assert.match(line, new RegExp(`^the dance floor \\(${floor}, [0-9.]+ m\\) has free places: dj, dancer \\(31\\)\\.`));
+  assert.match(line, new RegExp(`^the dance floor \\(${floor}, [0-9.]+ m\\) has free places: dj, dancer \\(120\\)\\.`));
   assert.equal(commandIn(line), `join ${floor}`, 'the plain join takes a dancer\'s place');
-  // Nobody at the deck yet: a plain join takes the first free spot, never the deck (the DJ's place).
+  // Nobody at the deck yet: a plain join takes a place on the floor, never the deck (the DJ's place).
+  const onFloor = [`join_the_dance:${floor}`, 'spot=on_the_floor'];
   assert.deepEqual(joinPlan(empty, { activity: floor }, ctx(empty)),
-    { thing: floor, word: 'dance floor', role: 'dancer', place: 'dancer', form: 'join_the_dance', act: [`join_the_dance:${floor}`, 'spot=spot_1'] });
-  // #5873: the DJ's form takes the deck itself, no slot argument, so a bare act never lands on a dancer's spot
+    { thing: floor, word: 'dance floor', role: 'dancer', place: 'dancer', form: 'join_the_dance', act: onFloor });
+  // #5873: the DJ's form takes the deck itself, no slot argument, so a bare act never lands on a dancer's place
   assert.deepEqual(joinPlan(empty, { activity: floor, place: 'dj' }, ctx(empty)).act, [`play_the_deck:${floor}`]);
-  // Ada at the deck (slot 1) and Bo on spot_1 (slot 2): the next dancer takes spot_2; thirty spots are free.
+  // Ada at the deck (slot 1) and Bo on the floor (slot 2): the next dancer takes the floor too; 119 places are free.
   const busy = at({ 'eden:dj': [ada], 'eden:dancer': [bo] }, [[ada, 1], [bo, 2]]);
-  assert.deepEqual(joinPlan(busy, { activity: floor }, ctx(busy)).act, [`join_the_dance:${floor}`, 'spot=spot_2']);
-  assert.match(toJoinLines(openNear(busy, ctx(busy)), [], { nameOf: (k) => busy.get(k)?.name ?? k })[0], /, dj Ada\) has free places: dancer \(30\)\./);
-  // A body on every spot: refused by name; a plain join never takes the DJ's place.
-  const full = at({}, dancers.map((d, k) => [d, k + 2]));
+  assert.deepEqual(joinPlan(busy, { activity: floor }, ctx(busy)).act, onFloor);
+  assert.match(toJoinLines(openNear(busy, ctx(busy)), [], { nameOf: (k) => busy.get(k)?.name ?? k })[0], /, dj Ada\) has free places: dancer \(119\)\./);
+  // 119 on the floor: one place left. 120: refused by name; a plain join never takes the DJ's place.
+  const most = at({}, dancers.slice(1).map((d) => [d, 2]));
+  assert.deepEqual(joinPlan(most, { activity: floor }, ctx(most)).act, onFloor);
+  const full = at({}, dancers.map((d) => [d, 2]));
   assert.equal(joinPlan(full, { activity: floor }, ctx(full)).code, 'seats-full');
   assert.equal(joinPlan(full, { activity: floor, place: 'dancer' }, ctx(full)).code, 'role-taken');
-  // #5873 (also fixed): two Souls who planned the same spot from their copies: the one refused place-taken plans once
-  // more without it and takes the next free spot; after four races the answer says the place was taken on the way.
+  // #5873: a join refused place-taken (the floor filled while this Soul walked) plans once more without it, and with no
+  // other place of the dancer's answers that the dancer's places are taken.
   const planned = (skip = []) => joinPlan(empty, { activity: floor, skip }, ctx(empty));
-  assert.deepEqual(planned(['spot_1']).act, [`join_the_dance:${floor}`, 'spot=spot_2']);
-  let acts = 0;
-  const raced = recorder((r) => (r.op === 'join' ? { ok: true, ...planned(r.skip) } : acts++ ? { ok: true, phase: 'done' } : { ok: false, code: 'place-taken', detail: 'Bo is there' }));
-  assert.equal((await joinSteps(raced.ask, { activity: floor }, raced.end)).joined, floor);
-  assert.deepEqual(raced.asked.filter((r) => r.op === 'act').map((r) => r.acts[1]), ['spot=spot_1', 'spot=spot_2']);
-  const lost = recorder((r) => (r.op === 'join' ? { ok: true, ...planned(r.skip) } : { ok: false, code: 'place-taken', detail: 'taken' }));
-  const answer = await joinSteps(lost.ask, { activity: floor }, lost.end);
-  assert.equal(answer.code, 'place-taken');
-  assert.ok(answer.note.endsWith(`taken on the way 5 times: \`join ${floor}\` again`), answer.note);
-  assert.deepEqual(lost.asked.filter((r) => r.op === 'act').map((r) => r.acts[1]), ['spot=spot_1', 'spot=spot_2', 'spot=spot_3', 'spot=spot_4', 'spot=spot_5']);
+  assert.equal(planned(['on_the_floor']).code, 'role-taken');
+  const lost = recorder((r) => (r.op === 'join' ? (planned(r.skip).act ? { ok: true, ...planned(r.skip) } : planned(r.skip)) : { ok: false, code: 'place-taken', detail: 'full' }));
+  assert.equal((await joinSteps(lost.ask, { activity: floor }, lost.end)).code, 'role-taken');
+  assert.deepEqual(lost.asked.filter((r) => r.op === 'act').map((r) => r.acts[1]), ['spot=on_the_floor']);
+});
+
+// #5883: a role's seats come from the activity's room or place, at any distance, never from the room next door;
+// outdoors only, the role's radius (12 m), and only seats outdoors too.
+test('#5883: a lecture in a large hall fills the hall\'s seats beyond 12 m and never takes a seat in the room next door', () => {
+  const [floorId, hallRoom, side, far, near, sideBench, pavilion, out1, out2] = [60, 61, 62, 63, 64, 65, 66, 67, 68].map(id);
+  const box = (x0, z0, x1, z1) => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+  const room = (rid, name, parent, outline) => [rid, Object.defineProperty({ id: rid, name, kind: 'eden:room', parent, pos: [0, 0, 0] }, 'outline', { value: outline })];
+  const bench = (bid, name, parent, x, z) => [bid, { id: bid, name, kind: BENCH.kind, parent, pos: [x * 1e6, 0, z * 1e6] }];
+  const lecture = (parent, x, z, linked) => [talk, Object.defineProperty({ id: talk, name: 'presentation-lectern', kind: LECTURE.kind, parent, pos: [x * 1e6, 0, z * 1e6] }, 'linked', { value: linked })];
+  const sit = (rows, seated) => { for (const [who, b, slot] of seated) Object.defineProperty(rows.get(who), 'slot', { value: slot }).parent = b; return rows; };
+  // One floor, two rooms: a hall 40 m deep (x -10..10 m, z 0..40 m) and a small room beside it (x 10..16 m), the wall
+  // between them at x 10 m. The lecture stands in the hall at (8, 4); the side room's bench is 4 m from it, the hall's
+  // back bench 22 m.
+  const building = (linked = {}, seated = [], more = []) => sit(rowsOf([
+    [floorId, { id: floorId, name: 'hall floor', kind: 'eden:floor', parent: ground, pos: [0, 0, 0] }],
+    room(hallRoom, 'great hall', floorId, box(-10_000, 0, 10_000, 40_000)),
+    room(side, 'side room', floorId, box(10_000, 0, 16_000, 6_000)),
+    lecture(floorId, 8, 4, linked),
+    bench(far, 'hall back bench', floorId, 8, 26),
+    bench(sideBench, 'side room bench', floorId, 12, 4),
+    ...more,
+  ]), seated);
+  const rows = building();
+  assert.equal(spaceOf(rows, talk), hallRoom, 'the lecture is in the hall, found by the hall\'s outline on its floor');
+  assert.equal(spaceOf(rows, sideBench), side);
+  const plan = joinPlan(rows, { activity: talk }, roleCtx(rows));
+  assert.equal(plan.role, 'listener');
+  assert.match(plan.seat, new RegExp(`^${far}/`), 'the hall\'s bench 22 m away, not the side room\'s 4 m away');
+  // The hall's two seats held: full, though the room next door has two free seats within 12 m.
+  const full = building({ 'eden:listener': [ada, bo] }, [[ada, far, 1], [bo, far, 2]]);
+  assert.equal(joinPlan(full, { activity: talk }, roleCtx(full)).code, 'seats-full');
+  // A hall with a front bench too: nearest first, the back one still the hall's.
+  const two = building({}, [], [bench(near, 'hall front bench', floorId, 6, 8)]);
+  assert.match(joinPlan(two, { activity: talk }, roleCtx(two)).seat, new RegExp(`^${near}/`), 'nearest first in the hall');
+  assert.match(joinPlan(two, { activity: talk, skip: [`${near}/left`, `${near}/right`] }, roleCtx(two)).seat, new RegExp(`^${far}/`));
+  // Outdoors (on the open ground): the radius, and only seats outdoors. A bench 8 m off counts; one 15 m off does not,
+  // nor one in a pavilion 3 m off.
+  const open = (seated = []) => sit(rowsOf([
+    room(pavilion, 'pavilion', ground, box(-3_000, 2_000, 3_000, 6_000)),
+    lecture(ground, 0, 0, seated.length ? { 'eden:listener': seated.map(([w]) => w) } : {}),
+    bench(out1, 'field bench', ground, 0, -8),
+    bench(out2, 'far field bench', ground, 0, -15),
+    bench(sideBench, 'pavilion bench', pavilion, 0, 3),
+  ]), seated);
+  assert.equal(spaceOf(open(), talk), null, 'on the open ground');
+  assert.match(joinPlan(open(), { activity: talk }, roleCtx(open())).seat, new RegExp(`^${out1}/`));
+  const fullOut = open([[ada, out1, 1], [bo, out1, 2]]);
+  assert.equal(joinPlan(fullOut, { activity: talk }, roleCtx(fullOut)).code, 'seats-full', 'neither the far field bench nor the pavilion\'s');
 });
