@@ -1258,7 +1258,7 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
 /// off the run writes the previous pin (3008656c...), so the rule is the whole difference.
 /// Re-pinned by #5803: 42 actual pre-step motion endpoints retain their historical sample times, while their
 /// canonical envelopes use publication time: 876 records, 1,729 motion samples. The isolated control restores the
-/// previous pin: 48 inputs and 828 physical body rows match; 74 receipts differ only in shifted sequence references. The
+/// previous pin: 48 inputs and 828 tick parts' body rows match; 74 receipts differ only in shifted sequence references. The
 /// delayed checked-part commit correction leaves this fixture's native record bytes unchanged.
 const PINNED_MOTION_HISTORY: &str =
     "45c64d848160186c3d79a4d94ceec164747fb3b3b1f0dee8c8016ab68a321ac9";
