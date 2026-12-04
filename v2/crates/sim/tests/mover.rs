@@ -512,3 +512,321 @@ fn a_walk_along_a_square_line_passes_the_corner_of_four_squares() {
     }
     assert!(stuck.is_empty(), "stalled at or off the corner: {stuck:?}");
 }
+
+// #5858: the same witnesses now call the read-only continuous certificate.
+fn level_chord(s: &Surface, body: &Body, end: Vec3) -> bool {
+    s.check_level_chord(body, end).is_ok()
+}
+
+fn chord_body(s: &Surface, at: Vec3) -> Body {
+    s.place(
+        fixture(3),
+        Frame {
+            node: s.node,
+            slot: None,
+        },
+        at,
+        replica::pose::Quat::IDENTITY,
+    )
+    .unwrap()
+}
+
+fn chord_terrain(ridge: bool) -> sim::ground::Terrain {
+    let heights = if ridge {
+        "AAAAAAoAAAAAAAAAAAAAAAoAAAAAAAAAAAAAAAoAAAAAAAAA"
+    } else {
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    };
+    let text = format!(
+        r#"{{"format":"souls/import-eden/1","kinds":[],"things":[],"doors":[],"places":[],"bake":{{}},"byRef":{{}},"ground":{{"tileM":2,"tiles":[{{"tx":0,"tz":0,"heights":"{heights}","classes":"AAAAAA=="}},{{"tx":1,"tz":0,"heights":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","classes":"AAAAAA=="}}]}}}}"#
+    );
+    let im = import_eden::load(&text).unwrap();
+    sim::ground::Terrain::of(&im.tree, im.nodes["ground"])
+        .unwrap()
+        .unwrap()
+}
+
+fn chord_terrain_surface(t: sim::ground::Terrain) -> Surface {
+    Surface::new(fixture(2), vec![rect(0, 0, 4000, 2000, 0)]).on_terrain(t, vec![vec![true; 2]])
+}
+
+#[test]
+fn level_chord_rejects_mesh_ridge_and_valley_between_supported_ends() {
+    for middle in [10, -10] {
+        let mut pc = rect(0, 0, 2000, 1000, 0);
+        pc.vertices = vec![
+            [0, 0, 0],
+            [1000, middle, 0],
+            [2000, 0, 0],
+            [0, 0, 1000],
+            [1000, middle, 1000],
+            [2000, 0, 1000],
+        ];
+        pc.triangles = vec![[0, 1, 4], [0, 4, 3], [1, 2, 5], [1, 5, 4]];
+        let s = Surface::new(fixture(2), vec![pc]);
+        let b = chord_body(&s, Vec3::new(0, 0, 500_000));
+        assert_eq!(
+            chord_body(&s, Vec3::new(2_000_000, 0, 500_000))
+                .pose
+                .position
+                .y,
+            0
+        );
+        assert!(
+            !level_chord(&s, &b, Vec3::new(2_000_000, 0, 500_000)),
+            "interior height {middle}"
+        );
+    }
+}
+
+#[test]
+fn level_chord_rejects_terrain_height_hidden_by_flat_mesh() {
+    let s = chord_terrain_surface(chord_terrain(true));
+    let b = chord_body(&s, Vec3::new(0, 0, 500_000));
+    assert_eq!(
+        chord_body(&s, Vec3::new(1_000_000, 0, 500_000))
+            .pose
+            .position
+            .y,
+        10_000
+    );
+    assert!(!level_chord(&s, &b, Vec3::new(2_000_000, 0, 500_000)));
+}
+
+#[test]
+fn level_chord_rejects_gap_between_supported_ends() {
+    let s = Surface::new(
+        fixture(2),
+        vec![rect(0, 0, 1000, 1000, 0), rect(1001, 0, 2000, 1000, 0)],
+    );
+    let b = chord_body(&s, Vec3::new(500_000, 0, 500_000));
+    assert_eq!(
+        chord_body(&s, Vec3::new(1_500_000, 0, 500_000))
+            .pose
+            .position
+            .y,
+        0
+    );
+    assert!(!level_chord(&s, &b, Vec3::new(1_500_000, 0, 500_000)));
+}
+
+#[test]
+fn level_chord_accepts_flat_mesh_and_terrain_across_piece_and_tile_seams() {
+    let s = Surface::new(
+        fixture(2),
+        vec![rect(0, 0, 16000, 16000, 7), rect(16000, 0, 32000, 16000, 7)],
+    );
+    let mut b = chord_body(&s, Vec3::new(15_000_000, 0, 500_000));
+    b.pose.position.y += 1234;
+    b.pose.support = Support::Surface {
+        surface: s.node,
+        height: 1234,
+    };
+    assert!(level_chord(&s, &b, Vec3::new(17_000_000, 8234, 500_000)));
+    let s = chord_terrain_surface(chord_terrain(false));
+    let b = chord_body(&s, Vec3::new(500_000, 0, 500_000));
+    assert!(level_chord(&s, &b, Vec3::new(3_500_000, 0, 500_000)));
+    assert!(level_chord(&s, &b, b.pose.position));
+}
+
+#[test]
+fn level_chord_refuses_wrong_frame_or_changed_support_without_mutation() {
+    let s = Surface::new(fixture(2), vec![rect(0, 0, 2000, 1000, 0)]);
+    let original = chord_body(&s, Vec3::new(500_000, 0, 500_000));
+    for bad in 0..4 {
+        let mut b = original;
+        match bad {
+            0 => b.pose.frame.node = fixture(1),
+            1 => b.pose.frame.slot = Some(1),
+            2 => {
+                b.pose.support = Support::Surface {
+                    surface: s.node,
+                    height: 1,
+                }
+            }
+            _ => b.pose.position.y = 1,
+        }
+        let before = b;
+        assert!(
+            !level_chord(&s, &b, Vec3::new(1_500_000, 0, 500_000)),
+            "bad support {bad}"
+        );
+        assert_eq!(b, before);
+    }
+    assert_eq!(original.pose.position, Vec3::new(500_000, 0, 500_000));
+}
+
+#[test]
+fn level_chord_preserves_ground_cover_tops() {
+    let cover = sim::ground::scene::Surface {
+        y: 100_000,
+        ring: vec![
+            [500_000, 0],
+            [1_500_000, 0],
+            [1_500_000, 2_000_000],
+            [500_000, 2_000_000],
+        ],
+    };
+    let s = chord_terrain_surface(chord_terrain(false).with_tops(&[cover]));
+    let b = chord_body(&s, Vec3::new(0, 0, 500_000));
+    assert_eq!(
+        chord_body(&s, Vec3::new(1_000_000, 0, 500_000))
+            .pose
+            .position
+            .y,
+        100_000
+    );
+    assert!(
+        !level_chord(&s, &b, Vec3::new(2_000_000, 0, 500_000)),
+        "interior top cannot be discarded"
+    );
+    let b = chord_body(&s, Vec3::new(600_000, 0, 500_000));
+    assert!(
+        level_chord(&s, &b, Vec3::new(1_400_000, 100_000, 500_000)),
+        "whole chord on top"
+    );
+    assert!(
+        !level_chord(&s, &b, Vec3::new(2_000_000, 100_000, 500_000)),
+        "top ends before chord"
+    );
+}
+
+#[test]
+fn level_chord_checks_cells_at_boundaries_and_missing_terrain() {
+    let s = chord_terrain_surface(chord_terrain(true));
+    let b = chord_body(&s, Vec3::new(0, 0, 100_000));
+    assert_eq!(
+        chord_body(&s, Vec3::new(0, 0, 1_900_000)).pose.position.y,
+        0
+    );
+    assert!(
+        !level_chord(&s, &b, Vec3::new(0, 0, 1_900_000)),
+        "level contour in nonflat cells conservatively refuses"
+    );
+    let s = Surface::new(fixture(2), vec![rect(0, 0, 5000, 2000, 0)])
+        .on_terrain(chord_terrain(false), vec![vec![true; 2]]);
+    let b = chord_body(&s, Vec3::new(3_500_000, 0, 500_000));
+    assert_eq!(
+        chord_body(&s, Vec3::new(4_500_000, 0, 500_000))
+            .pose
+            .position
+            .y,
+        0
+    );
+    assert!(
+        !level_chord(&s, &b, Vec3::new(4_500_000, 0, 500_000)),
+        "mesh fallback does not certify absent terrain cells"
+    );
+}
+
+#[test]
+fn level_chord_checks_top_seams_highest_top_and_step_eligibility() {
+    let top = |x0, x1, y| sim::ground::scene::Surface {
+        y,
+        ring: vec![[x0, 0], [x1, 0], [x1, 2_000_000], [x0, 2_000_000]],
+    };
+    let covers = [
+        top(0, 1_000_000, 100_000),
+        top(1_000_000, 2_000_000, 100_000),
+    ];
+    let s = chord_terrain_surface(chord_terrain(false).with_tops(&covers));
+    let b = chord_body(&s, Vec3::new(500_000, 0, 500_000));
+    assert!(
+        level_chord(&s, &b, Vec3::new(1_500_000, 100_000, 500_000)),
+        "matching cover seam"
+    );
+    let covers = [
+        covers[0].clone(),
+        covers[1].clone(),
+        top(900_000, 1_100_000, 150_000),
+    ];
+    let s = chord_terrain_surface(chord_terrain(false).with_tops(&covers));
+    assert!(
+        !level_chord(&s, &b, Vec3::new(1_500_000, 100_000, 500_000)),
+        "higher eligible interior top"
+    );
+    let s = chord_terrain_surface(
+        chord_terrain(false).with_tops(&[top(900_000, 1_100_000, 1_000_000)]),
+    );
+    let b = chord_body(&s, Vec3::new(500_000, 0, 500_000));
+    assert!(
+        level_chord(&s, &b, Vec3::new(1_500_000, 0, 500_000)),
+        "top beyond the existing step rule never replaces terrain"
+    );
+}
+
+#[test]
+fn level_chord_checks_diagonal_seams_and_stale_triangle_without_mutation() {
+    let s = Surface::new(
+        fixture(2),
+        vec![rect(0, 0, 16000, 16000, 0), rect(16000, 0, 32000, 16000, 0)],
+    );
+    let b = chord_body(&s, Vec3::new(15_999_999, 0, 500_000));
+    assert!(
+        level_chord(&s, &b, Vec3::new(16_000_002, 0, 500_001)),
+        "fractional seam crossing remains level"
+    );
+    assert!(
+        !level_chord(&s, &b, Vec3::new(i64::MAX, 0, i64::MIN)),
+        "uncontained endpoint refuses"
+    );
+    for bad in 0..3 {
+        let mut b = b;
+        match bad {
+            0 => b.piece = u32::MAX,
+            1 => b.tri = u32::MAX,
+            _ => b.pose.support = Support::None,
+        };
+        let before = b;
+        assert!(!level_chord(&s, &b, Vec3::new(16_000_002, 0, 500_001)));
+        assert_eq!(b, before);
+    }
+}
+
+fn chord_nonintegral_grid() -> Surface {
+    let text = r#"{"format":"souls/import-eden/1","kinds":[],"things":[],"doors":[],"places":[],"bake":{},"byRef":{},"ground":{"tileM":2,"tiles":[{"tx":0,"tz":0,"heights":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==","classes":"AAAAAAAAAAAA"}]}}"#;
+    let im = import_eden::load(text).unwrap();
+    let terrain = sim::ground::Terrain::of(&im.tree, im.nodes["ground"])
+        .unwrap()
+        .unwrap();
+    Surface::new(fixture(2), vec![rect(0, 0, 2000, 2000, 0)])
+        .on_terrain(terrain, vec![vec![true; 2]])
+}
+
+#[test]
+fn level_chord_accepts_flat_nonintegral_grid_interior() {
+    let s = chord_nonintegral_grid();
+    let b = chord_body(&s, Vec3::new(100_000, 0, 100_000));
+    let end = Vec3::new(500_000, 0, 100_000);
+    assert_eq!(b.pose.position.y, 0);
+    assert_eq!(chord_body(&s, end).pose.position, end);
+    assert!(level_chord(&s, &b, end));
+}
+
+#[test]
+fn level_chord_accepts_flat_nonintegral_grid_final_strip() {
+    let s = chord_nonintegral_grid();
+    // The reader uses 666666 um spacing, then its last cell extends two um
+    // past 3 * spacing to the tile edge, in each coordinate.
+    for (from, end) in [
+        (
+            Vec3::new(1_999_998, 0, 100_000),
+            Vec3::new(2_000_000, 0, 100_000),
+        ),
+        (
+            Vec3::new(100_000, 0, 1_999_998),
+            Vec3::new(100_000, 0, 2_000_000),
+        ),
+        (
+            Vec3::new(1_999_998, 0, 1_999_998),
+            Vec3::new(2_000_000, 0, 2_000_000),
+        ),
+    ] {
+        let b = chord_body(&s, from);
+        assert_eq!(b.pose.position, from);
+        assert_eq!(chord_body(&s, end).pose.position, end);
+        assert!(level_chord(&s, &b, end));
+        let reverse = chord_body(&s, end);
+        assert!(level_chord(&s, &reverse, from));
+    }
+}

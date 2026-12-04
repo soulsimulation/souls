@@ -241,15 +241,16 @@ test('A1 to A3: two joined Souls converse, a bystander hears no private turn, an
     assert.equal(pub.outcome, 'receipt', 'the public turn lands');
     const [priv] = await b.act({ op: 'converse', do: 'say', conversation: conv, words: 'bring the blue key', private: true });
     assert.equal(priv.outcome, 'receipt', 'the private turn lands');
-    // The members hear each other's turns; the bystander hears the public one only.
+    // The members hear each other's turns. #5880's no-overhearing rule: everyone in a conversation hears it and nobody
+    // else does, however near, so the bystander hears neither turn (it used to hear the public one).
     await b.waitEvent((e) => e.kind === 'heard' && e.words === 'the bandstand at noon');
     await a.waitEvent((e) => e.kind === 'heard' && e.words === 'bring the blue key');
-    await c.waitEvent((e) => e.kind === 'heard' && e.words === 'the bandstand at noon');
     await sleep(1500);
     await c.waitEvent(() => true, 3000).catch(() => {});
     console.log('bystander heard', JSON.stringify(c.heard.map((e) => ({ from: e.from, words: e.words, whisper: e.whisper }))));
     assert.ok(!c.heard.some((e) => e.words === 'bring the blue key'), 'the bystander hears no private turn');
     assert.ok(!c.heard.some((e) => e.words === 'got a minute?'), 'nor the opening whisper');
+    assert.deepEqual(c.heard, [], 'nor the public turn: the bystander gets no speech items (#5880)');
     const [la] = await a.act({ op: 'converse', do: 'leave', conversation: conv });
     const [lb] = await b.act({ op: 'converse', do: 'leave', conversation: conv });
     assert.deepEqual([la.outcome, lb.outcome], ['receipt', 'receipt'], 'both leaves land');
