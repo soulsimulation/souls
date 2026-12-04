@@ -1122,14 +1122,14 @@ fn with_yard(text: &str, [x0, z0, x1, z1]: [i64; 4]) -> String {
 
 /// The test world with a deck in its clear row (for its kind, a thing that holds a floor), open ground between the
 /// square and the hall ([`with_yard`]: the hall's doors lie past the square's edge, where nothing was cut), a front
-/// door square to the axes, and a creator's 2 m square platform 400 mm up beside it: its middle 1.5 m out from the
-/// wall and 1.5 m past the doorway's side, so its edge lies half a metre from it, on clear ground that was cut, so it
-/// is cut alone. `None` when the world has no such door.
+/// door, and a creator's 2 m square platform 400 mm up beside it (square to the world's axes, the door perhaps not):
+/// its middle 1.5 m out from the wall and 1.5 m past the doorway's side, on clear ground that was cut, so it is cut
+/// alone. `None` when the world has no such door.
 fn beside_a_door() -> Option<(Town, crate::ground::scene::Doorway, [i64; 2], Part)> {
     use crate::ground::scene::Scene;
     let w = testworld::generate(1, 0).ok()?;
     let (x, z) = clear_row(&town_of(&w.text));
-    let text = with_yard(&w.text, [-20_000, 25_000, 20_000, 41_000]);
+    let text = with_yard(&w.text, [-32_000, 24_000, 32_000, 96_000]);
     let text = with_deck_at(&text, (x + 4, z + 3), 400);
     let deck = import_eden::load(&text).ok()?.nodes["fixture-deck"];
     let t = town_of(&text);
@@ -1147,25 +1147,21 @@ fn beside_a_door() -> Option<(Town, crate::ground::scene::Doorway, [i64; 2], Par
     };
     let kind = t.tree.node(t.tree.handle(deck)?)?.kind().clone();
     let doors = Scene::ground_doorways(&t.tree, gh).ok()?;
-    for d in doors
-        .into_iter()
-        .filter(|d| d.along[0] == 0 || d.along[1] == 0)
-    {
-        for out in [1, -1] {
+    for d in doors {
+        for (out, side) in [(1, 1), (1, -1), (-1, 1), (-1, -1)] {
             let ac = [d.across[0] * out, d.across[1] * out];
-            let pt = |u: i64, v: i64| {
-                [
-                    d.at[0] + (d.along[0] * u + ac[0] * v) / 1_000_000,
-                    d.at[1] + (d.along[1] * u + ac[1] * v) / 1_000_000,
-                ]
-            };
-            let u = d.width / 2 + 500_000 + 1_000_000;
-            let mid = pt(u, 1_500_000);
+            let u = side * (d.width / 2 + 1_500_000);
+            let v = 1_500_000;
+            let mid = [
+                d.at[0] + (d.along[0] * u + ac[0] * v) / 1_000_000,
+                d.at[1] + (d.along[1] * u + ac[1] * v) / 1_000_000,
+            ];
+            let h = 1_000_000;
             let corners = [
-                pt(u - 1_000_000, 500_000),
-                pt(u + 1_000_000, 500_000),
-                pt(u - 1_000_000, 2_500_000),
-                pt(u + 1_000_000, 2_500_000),
+                [mid[0] - h, mid[1] - h],
+                [mid[0] + h, mid[1] - h],
+                [mid[0] - h, mid[1] + h],
+                [mid[0] + h, mid[1] + h],
                 mid,
             ];
             if !corners.iter().all(|&c| clear(c)) {
