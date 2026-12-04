@@ -325,7 +325,339 @@ struct At<'a> {
     v: i64,
 }
 
+// Exact parameters along a chord. Arithmetic that cannot be represented refuses the
+// certificate; it never rounds a crossing across a cell or a cover boundary.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ChordAt(i128, i128);
+impl ChordAt {
+    fn new(mut n: i128, mut d: i128) -> Result<Self, ()> {
+        if d == 0 {
+            return Err(());
+        }
+        if d < 0 {
+            n = n.checked_neg().ok_or(())?;
+            d = d.checked_neg().ok_or(())?;
+        }
+        let (mut a, mut b) = (n.checked_abs().ok_or(())?, d);
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        Ok(Self(n / a, d / a))
+    }
+    fn cmp(self, b: Self) -> Result<std::cmp::Ordering, ()> {
+        Ok(self
+            .0
+            .checked_mul(b.1)
+            .ok_or(())?
+            .cmp(&b.0.checked_mul(self.1).ok_or(())?))
+    }
+    fn middle(self, b: Self) -> Result<Self, ()> {
+        Self::new(
+            self.0
+                .checked_mul(b.1)
+                .ok_or(())?
+                .checked_add(b.0.checked_mul(self.1).ok_or(())?)
+                .ok_or(())?,
+            self.1
+                .checked_mul(b.1)
+                .and_then(|d| d.checked_mul(2))
+                .ok_or(())?,
+        )
+    }
+}
+
+fn chord_sort<T>(values: &mut [T], key: impl Fn(&T) -> ChordAt) -> Result<(), ()> {
+    let mut numerator = 0i128;
+    let mut denominator = 1i128;
+    for value in values.iter() {
+        let at = key(value);
+        numerator = numerator.max(at.0.checked_abs().ok_or(())?);
+        denominator = denominator.max(at.1);
+    }
+    // Prove every comparison representable before sorting: an overflow must not
+    // turn the comparator into a partial ordering or panic inside the sort.
+    numerator.checked_mul(denominator).ok_or(())?;
+    values.sort_by(|a, b| {
+        let (a, b) = (key(a), key(b));
+        (a.0 * b.1).cmp(&(b.0 * a.1))
+    });
+    Ok(())
+}
+
+fn chord_side(a: [i128; 2], b: [i128; 2], p: [i128; 2]) -> Result<i128, ()> {
+    b[0].checked_sub(a[0])
+        .and_then(|x| p[1].checked_sub(a[1]).and_then(|z| x.checked_mul(z)))
+        .and_then(|lhs| {
+            b[1].checked_sub(a[1])
+                .and_then(|z| p[0].checked_sub(a[0]).and_then(|x| z.checked_mul(x)))
+                .and_then(|rhs| lhs.checked_sub(rhs))
+        })
+        .ok_or(())
+}
+
+// Clip a parameter interval to an affine half-plane, including its boundary.
+fn chord_clip(range: &mut [ChordAt; 2], a: i128, b: i128) -> Result<bool, ()> {
+    use std::cmp::Ordering::{Greater, Less};
+    if a < 0 && b < 0 {
+        return Ok(false);
+    }
+    if a >= 0 && b >= 0 {
+        return Ok(true);
+    }
+    let at = ChordAt::new(a, a.checked_sub(b).ok_or(())?)?;
+    if a < 0 {
+        if at.cmp(range[0])? == Greater {
+            range[0] = at;
+        }
+    } else if at.cmp(range[1])? == Less {
+        range[1] = at;
+    }
+    Ok(range[0].cmp(range[1])? != Greater)
+}
+
+fn chord_point(from: [i128; 2], to: [i128; 2], at: ChordAt) -> Result<[i128; 2], ()> {
+    let coordinate = |k: usize| {
+        from[k]
+            .checked_mul(at.1)
+            .and_then(|a| {
+                to[k]
+                    .checked_sub(from[k])
+                    .and_then(|d| d.checked_mul(at.0))
+                    .and_then(|b| a.checked_add(b))
+            })
+            .ok_or(())
+    };
+    Ok([coordinate(0)?, coordinate(1)?])
+}
+
+// The same half-open crossing rule as inside(), evaluated at an exact rational point.
+fn chord_inside(ring: &[Xz], p: [i128; 2], denominator: i128) -> Result<bool, ()> {
+    let mut inside = false;
+    for k in 0..ring.len() {
+        let scale = |v: i64| i128::from(v).checked_mul(denominator).ok_or(());
+        let a = [scale(ring[k][0])?, scale(ring[k][1])?];
+        let b = [
+            scale(ring[(k + 1) % ring.len()][0])?,
+            scale(ring[(k + 1) % ring.len()][1])?,
+        ];
+        if (a[1] > p[1]) != (b[1] > p[1]) {
+            let side = chord_side(a, b, p)?;
+            if (b[1] > a[1] && side > 0) || (b[1] < a[1] && side < 0) {
+                inside = !inside;
+            }
+        }
+    }
+    Ok(inside)
+}
+
+/// Exact union coverage of the triangles visited by the mover. Seam traversal rounds
+/// its working point to micrometres; this check prevents that rounding bridging a gap.
+pub(crate) fn chord_covered(from: [i128; 2], to: [i128; 2], triangles: &[[[i128; 2]; 3]]) -> bool {
+    let check = || -> Result<bool, ()> {
+        use std::cmp::Ordering::{Greater, Less};
+        let mut spans = Vec::new();
+        for tri in triangles {
+            let mut span = [ChordAt(0, 1), ChordAt(1, 1)];
+            let mut meets = true;
+            for k in 0..3 {
+                meets &= chord_clip(
+                    &mut span,
+                    chord_side(tri[k], tri[(k + 1) % 3], from)?,
+                    chord_side(tri[k], tri[(k + 1) % 3], to)?,
+                )?;
+            }
+            if meets {
+                spans.push(span);
+            }
+        }
+        chord_sort(&mut spans, |span| span[0])?;
+        let mut end = ChordAt(0, 1);
+        for span in spans {
+            if span[0].cmp(end)? == Greater {
+                return Ok(false);
+            }
+            if span[1].cmp(end)? == Greater {
+                end = span[1];
+            }
+        }
+        Ok(end.cmp(ChordAt(1, 1))? != Less)
+    };
+    check().unwrap_or(false)
+}
+
 impl Terrain {
+    /// Certify the portion of a level chord inside one terrain-backed triangle.
+    /// Every intersected cell must have four equal corner heights. Cover edges partition
+    /// each such interval into regions of constant membership: checking each region and
+    /// its boundaries is an exhaustive geometric proof, not spatial sampling.
+    pub(crate) fn check_level_chord(
+        &self,
+        from: [i128; 2],
+        to: [i128; 2],
+        tri: &[[i128; 2]; 3],
+        y: i64,
+    ) -> bool {
+        self.level_chord(from, to, tri, y).unwrap_or(false)
+    }
+
+    fn level_chord(
+        &self,
+        from: [i128; 2],
+        to: [i128; 2],
+        tri: &[[i128; 2]; 3],
+        y: i64,
+    ) -> Result<bool, ()> {
+        use std::cmp::Ordering::{Greater, Less};
+        let mut span = [ChordAt(0, 1), ChordAt(1, 1)];
+        for k in 0..3 {
+            if !chord_clip(
+                &mut span,
+                chord_side(tri[k], tri[(k + 1) % 3], from)?,
+                chord_side(tri[k], tri[(k + 1) % 3], to)?,
+            )? {
+                return Ok(false);
+            }
+        }
+        let mut covered = Vec::new();
+        for (&(tx, tz), tile) in &self.tiles {
+            let size = self
+                .side
+                .checked_div(tile.n as i64)
+                .filter(|s| *s > 0)
+                .ok_or(())?;
+            let origin = [
+                i128::from(tx)
+                    .checked_mul(i128::from(self.side))
+                    .ok_or(())?,
+                i128::from(tz)
+                    .checked_mul(i128::from(self.side))
+                    .ok_or(())?,
+            ];
+            let bounds = |k: usize| -> Option<(usize, usize)> {
+                let lo = from[k].min(to[k]) - origin[k];
+                let hi = from[k].max(to[k]) - origin[k];
+                if hi < 0 || lo > i128::from(self.side) {
+                    return None;
+                }
+                // Include the cell before an exact boundary: touching cells are certified too.
+                let first = ((lo - 1).div_euclid(i128::from(size)))
+                    .max(0)
+                    .min(tile.n as i128 - 1) as usize;
+                let last = hi
+                    .div_euclid(i128::from(size))
+                    .max(0)
+                    .min(tile.n as i128 - 1) as usize;
+                Some((first, last))
+            };
+            let (Some((i0, i1)), Some((j0, j1))) = (bounds(0), bounds(1)) else {
+                continue;
+            };
+            // A nonintegral cell grid cannot certify the reader's final extrapolated cell.
+            if self.side % tile.n as i64 != 0 {
+                return Ok(false);
+            }
+            for j in j0..=j1 {
+                for i in i0..=i1 {
+                    let lo = [
+                        origin[0] + i as i128 * i128::from(size),
+                        origin[1] + j as i128 * i128::from(size),
+                    ];
+                    let hi = [lo[0] + i128::from(size), lo[1] + i128::from(size)];
+                    let mut cell = span;
+                    let mut meets = true;
+                    for k in 0..2 {
+                        meets &= chord_clip(
+                            &mut cell,
+                            from[k].checked_sub(lo[k]).ok_or(())?,
+                            to[k].checked_sub(lo[k]).ok_or(())?,
+                        )?;
+                        meets &= chord_clip(
+                            &mut cell,
+                            hi[k].checked_sub(from[k]).ok_or(())?,
+                            hi[k].checked_sub(to[k]).ok_or(())?,
+                        )?;
+                    }
+                    if !meets {
+                        continue;
+                    }
+                    let w = tile.n + 1;
+                    let base = tile.heights[j * w + i];
+                    if [
+                        tile.heights[j * w + i + 1],
+                        tile.heights[(j + 1) * w + i],
+                        tile.heights[(j + 1) * w + i + 1],
+                    ]
+                    .iter()
+                    .any(|h| *h != base)
+                    {
+                        return Ok(false);
+                    }
+                    let mut cuts = vec![cell[0], cell[1]];
+                    for (ring, top, _) in &self.tops.list {
+                        if i128::from(*top) <= i128::from(base)
+                            || i128::from(*top) - i128::from(base) > i128::from(STEP) * 1000
+                        {
+                            continue;
+                        }
+                        for k in 0..ring.len() {
+                            let a = ring[k].map(i128::from);
+                            let b = ring[(k + 1) % ring.len()].map(i128::from);
+                            let f = chord_side(a, b, from)?;
+                            let t = chord_side(a, b, to)?;
+                            if f == t {
+                                continue;
+                            }
+                            let at = ChordAt::new(f, f.checked_sub(t).ok_or(())?)?;
+                            if at.cmp(cell[0])? != Less && at.cmp(cell[1])? != Greater {
+                                cuts.push(at);
+                            }
+                        }
+                    }
+                    chord_sort(&mut cuts, |at| *at)?;
+                    cuts.dedup();
+                    let height = |at: ChordAt| -> Result<i64, ()> {
+                        let point = chord_point(from, to, at)?;
+                        let mut height = base;
+                        for (ring, top, _) in &self.tops.list {
+                            if *top > height
+                                && i128::from(*top) - i128::from(base) <= i128::from(STEP) * 1000
+                                && chord_inside(ring, point, at.1)?
+                            {
+                                height = *top;
+                            }
+                        }
+                        Ok(height)
+                    };
+                    for &at in &cuts {
+                        if height(at)? != y {
+                            return Ok(false);
+                        }
+                    }
+                    for pair in cuts.windows(2) {
+                        if height(pair[0].middle(pair[1])?)? != y {
+                            return Ok(false);
+                        }
+                    }
+                    covered.push(cell);
+                }
+            }
+        }
+        chord_sort(&mut covered, |span| span[0])?;
+        let mut end = span[0];
+        if covered.is_empty() {
+            return Ok(false);
+        }
+        for interval in covered {
+            if interval[0].cmp(end)? == Greater {
+                return Ok(false);
+            }
+            if interval[1].cmp(end)? == Greater {
+                end = interval[1];
+            }
+        }
+        Ok(end.cmp(span[1])? != Less)
+    }
+
     /// The terrain of node `id` (the open ground), or `None` when it holds none.
     pub fn of(tree: &Tree, id: Id) -> Result<Option<Terrain>, String> {
         Terrain::read(tree, id, None)

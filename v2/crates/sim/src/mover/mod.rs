@@ -474,14 +474,104 @@ impl Surface {
         })
     }
 
+    /// Certifies continuous support for this exact level chord, without changing the body.
+    /// The caller must use the surface selected for the body's admitted build. The frame,
+    /// support offset and both endpoint heights remain exact; edges never slide here.
+    pub fn check_level_chord(&self, body: &Body, end: Vec3) -> R<()> {
+        let Support::Surface { surface, height } = body.pose.support else {
+            return refuse("level-chord.unsupported", "body has no surface support");
+        };
+        if surface != self.node
+            || body.pose.frame.node != self.node
+            || body.pose.frame.slot.is_some()
+        {
+            return refuse(
+                "level-chord.unsupported",
+                "frame or support does not name this surface",
+            );
+        }
+        let start = body.pose.position;
+        let from = [i128::from(start.x), i128::from(start.z)];
+        let to = [i128::from(end.x), i128::from(end.z)];
+        let Some(y) = start.y.checked_sub(height) else {
+            return refuse(
+                "level-chord.unsupported",
+                "support height is not representable",
+            );
+        };
+        if end.y != start.y
+            || !self.inside(body.piece, body.tri, [start.x, start.z])
+            || self.height(body.piece, body.tri, from) != y
+        {
+            return refuse(
+                "level-chord.unsupported",
+                "start or endpoint changed support height",
+            );
+        }
+        if !self.holds([end.x, end.z]) {
+            return refuse("level-chord.unsupported", "endpoint is outside the surface");
+        }
+        let mut crossed = Vec::new();
+        let check = |q: u32, t: u32| {
+            let (v, idx, _) = &self.cut.tris[q as usize][t as usize];
+            if orient(v[0], v[1], v[2]) <= 0 {
+                return false;
+            }
+            crossed.push(*v);
+            if let Some((terrain, flags)) = &self.cut.terrain
+                && flags
+                    .get(q as usize)
+                    .and_then(|f| f.get(t as usize))
+                    .copied()
+                    .unwrap_or(false)
+            {
+                return terrain.check_level_chord(from, to, v, y);
+            }
+            // A plane's height along a line is affine: equality at both ends proves
+            // every point in each traversed triangle, without rounding the plane.
+            [from, to].iter().all(|&p| {
+                let mut sum = Some(0i128);
+                for k in 0..3 {
+                    let weight = orient(v[(k + 1) % 3], v[(k + 2) % 3], p);
+                    let delta =
+                        i128::from(self.cut.pieces[q as usize].vertices[idx[k] as usize][1]) * 1000
+                            - i128::from(y);
+                    sum =
+                        sum.and_then(|s| weight.checked_mul(delta).and_then(|w| s.checked_add(w)));
+                }
+                sum == Some(0)
+            })
+        };
+        match self.walk_checked(body.piece, body.tri, from, to, check, false) {
+            Some((q, t, p))
+                if p == to
+                    && self.height(q, t, p) == y
+                    && crate::ground::scene::chord_covered(from, to, &crossed) =>
+            {
+                Ok(())
+            }
+            _ => refuse(
+                "level-chord.unsupported",
+                "chord lacks continuous level support",
+            ),
+        }
+    }
+
     /// Walks from `p` (in triangle `t` of piece `q`) toward `target`: where it ends, in which piece and triangle.
-    fn walk(
+    fn walk(&self, q: u32, t: u32, from: [i128; 2], to: [i128; 2]) -> (u32, u32, [i128; 2]) {
+        self.walk_checked(q, t, from, to, |_, _| true, true)
+            .expect("ordinary traversal does not refuse")
+    }
+
+    fn walk_checked(
         &self,
         mut q: u32,
         mut t: u32,
         from: [i128; 2],
         to: [i128; 2],
-    ) -> (u32, u32, [i128; 2]) {
+        mut check: impl FnMut(u32, u32) -> bool,
+        slide: bool,
+    ) -> Option<(u32, u32, [i128; 2])> {
         let (mut p, mut target) = (from, to);
         let mut legal = (q, t, p);
         let mut entry: Option<usize> = None;
@@ -490,14 +580,17 @@ impl Surface {
         loop {
             steps += 1;
             if steps > WALK {
-                return legal;
+                return Some(legal);
+            }
+            if !check(q, t) {
+                return None;
             }
             let (v, _, adj) = &self.cut.tris[q as usize][t as usize];
             let out: Vec<usize> = (0..3)
                 .filter(|&k| orient(v[k], v[(k + 1) % 3], target) < 0)
                 .collect();
             if out.is_empty() {
-                return (q, t, target);
+                return Some((q, t, target));
             }
             // The edge the line leaves by: the only one the target is past, or, of the two that meet at the corner
             // opposite the edge it came in by, the one on that corner's side of the line.
@@ -543,7 +636,7 @@ impl Surface {
             };
             let c = at(false);
             if !(0..3).all(|e| orient(v[e], v[(e + 1) % 3], c) >= 0) {
-                return legal;
+                return Some(legal);
             }
             legal = (q, t, c);
             let past = at(true);
@@ -556,9 +649,12 @@ impl Surface {
                 entry = None;
                 continue;
             }
+            if !slide {
+                return None;
+            }
             passes += 1;
             if passes > PASSES {
-                return legal;
+                return Some(legal);
             }
             // Slide: the rest of the move along the edge, kept on the piece's side of it.
             let (e, rest) = (
@@ -575,7 +671,7 @@ impl Surface {
                 nudge += 1;
             }
             if s == c || orient(a, b, s) < 0 {
-                return legal;
+                return Some(legal);
             }
             p = c;
             target = s;
