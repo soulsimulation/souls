@@ -10,7 +10,7 @@ The supplement accepts support at terrain-step height (0–0.45 m), plus Chiba b
 
 ## Walkable tops of any model
 
-`node tools/mesh-floors/tops.mjs <model.glb> [--box w,h,d]` measures one model's walkable tops with the same viewer fit (#5906): upward flat faces with a body's headroom, as rectangles with their height over the model's base, split into `floors` (up to two steps, 440 mm: stood on, or stepped up onto) and `higher` (reached only by steps, a ramp or a ladder). `--box` fits the model into a def's box, in metres. `tops.test.mjs` checks it reproduces the four models' floors in the supplement above. It reads one GLB and writes nothing; publishing tops for a def is a new revision and a supplement, not done by this tool.
+`node tools/mesh-floors/tops.mjs <model.glb> [--box w,h,d]` measures one model's walkable tops with the same viewer fit (#5906): upward flat faces with a body's headroom, as rectangles with their height over the model's base, split into `floors` (up to two steps, 440 mm: stood on, or stepped up onto) and `higher` (reached only by steps, a ramp or a ladder). `--box` fits the model into a def's box, in metres. `tops.test.mjs` checks it reproduces the four models' floors in the supplement above. It reads one GLB and writes nothing; publishing tops for a def is a new revision and a supplement, not done by this tool. The engine's port, which measures a model when it enters a world and keeps the answer by the model's hash, is `v2/crates/assets/src/tops.rs` (#5916); its test holds this tool's answer on the nine models (`v2/crates/assets/tests/tops-core.json`) and matches it row for row.
 
 Focused verification:
 
