@@ -237,6 +237,7 @@ fn physical(
         None => kinds.admits().into_keys().collect(),
     };
     let structure = Structure::from_entries(entries);
+    snapshot::coherent_time(&nodes, &structure)?;
     let mut faults = Vec::new();
     for (id, n) in &nodes {
         let plain = n.kind.as_str().split('@').next().unwrap_or("");

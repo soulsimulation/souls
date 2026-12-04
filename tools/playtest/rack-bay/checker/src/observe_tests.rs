@@ -1225,11 +1225,21 @@ fn contact_motion(state: &mut State, kinds: &Kinds, node: Id, at: i64, x: i64) {
     pose.position.x = x;
     let part = replica::effects::Part::of_effects(
         header.hash().to_bytes(),
-        vec![effect(state.next, node, vec![Change::Motion(HandOff {
-            node, at, from: Owner::Mover, to: Owner::Mover, pose,
-            linear: Vec3::new(1_000_000, 0, 0), angular: Vec3::ZERO,
-        })])],
-    ).unwrap();
+        vec![effect(
+            state.next,
+            node,
+            vec![Change::Motion(HandOff {
+                node,
+                at,
+                from: Owner::Mover,
+                to: Owner::Mover,
+                pose,
+                linear: Vec3::new(1_000_000, 0, 0),
+                angular: Vec3::ZERO,
+            })],
+        )],
+    )
+    .unwrap();
     state.apply(&header, &part).unwrap();
 }
 #[test]
@@ -1238,7 +1248,96 @@ fn staggered_public_motion_is_temporally_unproved_not_a_grip_violation() {
     contact_motion(&mut state, &kinds, id(3), 0, 0);
     contact_motion(&mut state, &kinds, id(30), 50_000, 104_000);
     let result = observe(&state, &entries, &kinds);
-    assert_eq!(result.get("proved"), Some(&J::Bool(false)), "{}", result.to_json());
-    assert!(result.to_json().contains("public physical time alignment unproved"), "{}", result.to_json());
+    assert_eq!(
+        result.get("proved"),
+        Some(&J::Bool(false)),
+        "{}",
+        result.to_json()
+    );
+    assert!(
+        result
+            .to_json()
+            .contains("public physical time alignment unproved"),
+        "{}",
+        result.to_json()
+    );
     assert!(!result.to_json().contains("part.grip-out-of-reach"));
+}
+
+#[test]
+fn aligned_public_motion_keeps_real_grip_faults_and_supported_controls() {
+    for (feet, fault) in [(0, true), (50_000, false)] {
+        let (mut state, entries, kinds) = contact_fixture(600_000);
+        contact_motion(&mut state, &kinds, id(3), 50_000, feet);
+        contact_motion(&mut state, &kinds, id(30), 50_000, 104_000);
+        let result = observe(&state, &entries, &kinds);
+        assert_eq!(
+            result.get("proved"),
+            Some(&J::Bool(true)),
+            "{}",
+            result.to_json()
+        );
+        assert_eq!(result.to_json().contains("part.grip-out-of-reach"), fault);
+        if !fault {
+            assert!(result.get("faults").unwrap().arr().unwrap().is_empty());
+        }
+    }
+}
+#[test]
+fn moving_public_contact_without_a_body_sample_time_is_unproved() {
+    let (mut state, entries, kinds) = contact_fixture(100_000);
+    contact_motion(&mut state, &kinds, id(30), 50_000, 0);
+    let result = observe(&state, &entries, &kinds);
+    assert_eq!(result.get("proved"), Some(&J::Bool(false)));
+    assert!(
+        result
+            .to_json()
+            .contains("public physical time alignment unproved")
+    );
+}
+
+#[test]
+fn stationary_samples_keep_native_checks_despite_different_record_times() {
+    let (mut state, entries, kinds) = contact_fixture(900_000);
+    contact_motion(&mut state, &kinds, id(3), 0, 0);
+    contact_motion(&mut state, &kinds, id(30), 50_000, 0);
+    for node in [id(3), id(30)] {
+        let Some(Value::Map(m)) = state.nodes.get_mut(&node).unwrap().motion.as_mut() else {
+            panic!()
+        };
+        m.insert(2, Value::Array(vec![Value::Uint(0); 3]));
+    }
+    let result = observe(&state, &entries, &kinds);
+    assert_eq!(result.get("proved"), Some(&J::Bool(true)));
+    assert!(result.to_json().contains("part.grip-out-of-reach"));
+}
+
+#[test]
+fn angular_motion_and_moving_ancestor_times_are_not_ignored() {
+    let (mut state, entries, kinds) = contact_fixture(100_000);
+    contact_motion(&mut state, &kinds, id(3), 0, 0);
+    contact_motion(&mut state, &kinds, id(30), 50_000, 0);
+    for node in [id(3), id(30)] {
+        let Some(Value::Map(m)) = state.nodes.get_mut(&node).unwrap().motion.as_mut() else {
+            panic!()
+        };
+        m.insert(
+            3,
+            Value::Array(vec![Value::Uint(1_000_000), Value::Uint(0), Value::Uint(0)]),
+        );
+        m.insert(2, Value::Array(vec![Value::Uint(0); 3]));
+    }
+    assert_eq!(
+        observe(&state, &entries, &kinds).get("proved"),
+        Some(&J::Bool(false))
+    );
+    contact_motion(&mut state, &kinds, id(3), 50_000, 0);
+    contact_motion(&mut state, &kinds, id(2), 100_000, 0);
+    let result = observe(&state, &entries, &kinds);
+    assert_eq!(result.get("proved"), Some(&J::Bool(false)));
+    assert!(
+        result
+            .to_json()
+            .contains("public physical time alignment unproved")
+    );
 }
