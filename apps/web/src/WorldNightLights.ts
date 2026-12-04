@@ -27,6 +27,26 @@ const hash1=(n:number)=>{const s=Math.sin(n*127.1+311.7)*43758.5453;return s-Mat
 const noise1=(x:number)=>{const i=Math.floor(x),f=x-i,u=f*f*(3-2*f);return hash1(i)*(1-u)+hash1(i+1)*u;};
 export type AuthoredLight={color?:string;range?:number;on?:boolean;at?:readonly number[];pattern?:LightPattern};
 export function defLights(components?:{light?:AuthoredLight;lights?:AuthoredLight[]}):readonly AuthoredLight[]{return components?.lights??(components?.light?[components.light]:[]);}
+/** #5904: a strand of bulbs (string, festoon, fairy or twinkle lights) lights the ground along its whole length, bulb by bulb. */
+const STRAND_DEF=/festoon|(string|fairy|twinkle)[-_ ]?lights?/;
+export function isStrand(defRef:string,tags?:readonly string[]):boolean{return STRAND_DEF.test(defRef.toLowerCase())||!!tags?.some(t=>t==='festoon'||t==='twinkle');}
+type ShapeLike={kind?:string;at?:readonly number[];glow?:number};
+/** A strand's bulbs in its def's frame (metres): the model's glowing bulbs (its lit spheres), else the def's light points,
+ *  else (a model whose bulbs no shape names) eight along the top of its box. */
+export function strandBulbs(def:{make?:{args?:{shapes?:readonly ShapeLike[]}}}|undefined,lights:readonly AuthoredLight[],box?:readonly number[]):number[][]{
+ const shapes=def?.make?.args?.shapes??[],bulbs:number[][]=[];
+ for(const s of shapes)if(s.kind==='sphere'&&(s.glow??0)>0&&s.at?.length===3&&!bulbs.some(b=>Math.hypot(b[0]-s.at![0],b[1]-s.at![1],b[2]-s.at![2])<.05))bulbs.push([...s.at]);
+ if(bulbs.length>=2)return bulbs;
+ const points=lights.filter(l=>l.at).map(l=>[l.at![0],l.at!.length===3?l.at![1]:0,l.at![l.at!.length-1]]);
+ if(points.length>=2||!box||!(box[0]>1))return points;
+ return Array.from({length:8},(_,i)=>[(i/7-.5)*.9*box[0],.85*box[1],0]);
+}
+/** Mean distance from each bulb to its nearest neighbour (metres), or 0 for fewer than two. */
+export function bulbSpacing(bulbs:readonly number[][]):number{
+ if(bulbs.length<2)return 0;let sum=0;
+ for(const a of bulbs){let best=Infinity;for(const b of bulbs)if(a!==b)best=Math.min(best,Math.hypot(a[0]-b[0],a[2]-b[2]));sum+=best;}
+ return sum/bulbs.length;
+}
 export function lightPhase(id:string,index:number,count:number,pattern?:LightPattern){
  if(pattern==='chase')return index/Math.max(1,count);
  if(pattern!=='twinkle'&&pattern!=='flicker')return 0;let h=2166136261;for(const c of id)h=Math.imul(h^c.charCodeAt(0),16777619);return ((h>>>0)/4294967296+index*.61803398875)%1;
