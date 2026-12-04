@@ -58,6 +58,14 @@ export function consumeAt(history: readonly ConsumeMove[] | undefined, t: number
   return out;
 }
 
+/** E309: `move` with the facts a sip is drawn from: its target's held entry when it started, and one flat list of the
+ * earlier moves whose return (humans.ts GESTURE_FADE, from leaving the mouth or being cut) was not over by then. */
+export function consumeFacts(move: ConsumeMove, history: readonly ConsumeMove[], held: (t: number) => { readonly entries: readonly NonNullable<ConsumeMove['thing']>[] } | undefined): ConsumeMove {
+  const own = (m: ConsumeMove) => { const thing = held(m.start)?.entries.find(e => e.id === m.target); return thing ? { ...m, thing } : m; };
+  const earlier = history.filter(m => m !== move && m.start <= move.start && Math.min(m.ended?.at ?? Infinity, m.ends[1] ?? m.start) + 1_400_000 > move.start);
+  return earlier.length ? { ...own(move), earlier: earlier.map(own) } : own(move);
+}
+
 /** The old activity a move plays, or null: `souls:wave`, `wave@2` and `wave` alike. */
 export function gestureOf(move: string): string | null {
   const name = move.slice(move.indexOf(':') + 1).split('@')[0];

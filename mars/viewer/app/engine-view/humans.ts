@@ -1,5 +1,6 @@
 import {HELD_ARM_EASE,heldArmBinding,type HeldArmOrigin} from './held-arm-origin.ts';
 import { heldProjections, heldBackExtent, heldGripBounds, placeHeld, type HeldPicture, type HeldPictureFactory, type NativeHands } from './held-projection.ts';
+import { HANGING, applyOpenHand, armUse, bindArm, handGoal, headAxesOf, lookHeldBack, mouthOf, openHandOf, restOnPalm, setHand, shareForearmTwist, sipWeight, wristRestOf, type OpenHand } from './held-hold.ts';
 import {wavePose,WAVE_BLEND_SECONDS,type WaveSample} from './wave-blend.ts';
 import {actuatorHand,handActuatorFrame,posterLocal,strokeWork,twoHanded,HAND_REACH_SECONDS,HAND_RELEASE_SECONDS,type HandActuatorMotion} from '../../engine/social/hand-actuator.ts';
 import {insidePoint,itemPoseOf,ITEM_RECOVERY_SECONDS,type ItemPoseView} from '../../engine/items/presentation.ts';
@@ -70,7 +71,7 @@ import type { DepictionBeat } from './station-depiction.ts';
 import { sleepGoal, sleepHands, sleepHeadPitch, sleepRestWeight, sleepHeadRestLift } from './sleep.ts';
 import { PRONE_ACTIVITY } from '../../engine/construction/handup.ts';
 import { ACTIVITY_OVERLAYS, CARRY_HAND, GESTURE_RETURN, GROUND_SEAT, RETURNS, LYING, PIANO_FADE, SING_LET_GO, activityFrame, carriedProp, carrySide, gameArmBlend, makeProp, placeProp, propFor, formPresses, pressWeight, type FormPress, type ActivityFrame, type PropKind } from './activity-poses.ts';
-import type { HeldSet, ConsumeMove } from './held-entry.ts';
+import type { HeldEntry, HeldSet, ConsumeMove } from './held-entry.ts';
 import { accompanistOf } from './piano-score.ts';
 import { ACT_BLEND, ACT_HISTORY, OWN_FADE, blendFrames, postureKind, postureNow, posturePhaseEnds, type PostureChange, type PostureNow } from './posture-transition.ts';
 import {posePianoHand} from './piano-hands.ts';
@@ -253,13 +254,16 @@ type View = {
   /** Native public observation, retained separately from the legacy visual/contact owner. */
   heldEntries?: HeldSet;
   nativeHands?: NativeHands;
-  /** Native consume observations only; pose code does not read this field. */
+  /** Native consume observations; a sip is drawn only from one with the recorded facts (E309). */
   consumeMove?: ConsumeMove;
   /** Take time (s) the body began to carry its prop in one hand (the carry pose eases in from it). */
   carrySince?: number;
   heldArmOrigin?:HeldArmOrigin;
   heldArmKnown?:boolean;
   heldArmCache?:Map<string,DrawnOrigin>;
+  /** E309: per arm, its open hand (from the bind pose); the mouth and the head's axes in the head bone's frame. */
+  openHands?:Map<Arm,OpenHand|null>;
+  mouth?:{at:THREE.Vector3;forward:THREE.Vector3}|null;
   heldArmContext?:object;
   instrument?:string;
   game?:RecordedGame;
@@ -352,7 +356,7 @@ export type SampledHuman = {
   /** Native held metadata; absent on legacy takes, entries:[] only after observing no held things. */
   heldEntries?: HeldSet;
   nativeHands?: NativeHands;
-  /** Native consume observations only; pose code does not read this field. */
+  /** Native consume observations; a sip is drawn only from one with the recorded facts (E309). */
   consumeMove?: ConsumeMove;
   /** Public recorded Soul association, never inferred from a display name/id. */
   publicSoulKey?:string;
@@ -465,6 +469,9 @@ const SEAT_DEFAULT = 0.45; // m, when the seat fixture is unknown (take replay)
 const SEAT_MATCH = 0.8; // m, body point to nearest seat point (covers the sit-down / stand-up approach line)
 const SEATED = new Set(['sit', 'sit-down', 'stand-up']);
 const OVERLAYS = new Set(['eat', 'serve', 'drink', ...ACTIVITY_OVERLAYS]);
+/** E309 (#5439): a sip from a thing resting on the palm. Its tilt, near rim down; the elbow's angle out from straight
+ * down; the forearm's share of the wrist's turn (radians, radians, ratio). */
+const SIP = { tilt: (30 * Math.PI) / 180, elbow: (20 * Math.PI) / 180, twist: 0.6 } as const;
 /** Soul Actions 44: the lips from the rig's head bone, in the body frame of a 1.75 m body (scaled by height). */
 const CUP_LIPS = { fwd: 0.1, up: 0.02 } as const;
 /** #2197: where the eating palm stops, from the head bone: in front of the chin, with the food above it at the lips. */
@@ -643,8 +650,10 @@ export class HumanViews {
   private climbs: { id: string; path: [number, number, number][] }[] = [];
 
   private heldPictureFactory?: HeldPictureFactory;
-  private readonly heldPictures = new Map<string, Map<string, {key:string; picture:HeldPicture; hand:'left'|'right'}>>();
-  setHeldPictureFactory(factory: HeldPictureFactory | undefined) { this.clearHeldPictures(); this.heldPictureFactory = factory; }
+  private readonly heldPictures = new Map<string, Map<string, {key:string; picture:HeldPicture; hand:'left'|'right'; rest?:THREE.Matrix4}>>();
+  /** E309: whether a sipped thing rests on the palm, by its recorded entry and contact (its kind's facts, not a view's). */
+  private readonly palmThings = new Map<string, boolean>();
+  setHeldPictureFactory(factory: HeldPictureFactory | undefined) { this.clearHeldPictures(); this.palmThings.clear(); this.heldPictureFactory = factory; }
   private clearHeldPictures(id?: string) { for (const [actor, pictures] of this.heldPictures) if (id === undefined || id === actor) { for (const p of pictures.values()) p.picture.dispose(); this.heldPictures.delete(actor); } }
 
   private readonly humanPresets: boolean;
@@ -1344,9 +1353,12 @@ export class HumanViews {
     const waveRestOnset=v.waveRestAge===undefined?1:smooth(v.waveRestAge/IDLE_VARIETY_ONSET);
     const restOnset = waveActive ? waveRestOnset : singFade > 0 ? v.singOnset! : normalRestOnset;
     if (v.activity === 'idle') v.singOnset = restOnset; else if (v.activity !== 'sing') v.singOnset = undefined;
+    // Nobody looks around with a bowl at the mouth: a recorded sip from a thing resting on the palm holds the look-around
+    // clip back (the ordinary idle takes its share). The clip keeps its clock; no other gesture changes.
+    const lookShare = (clip?: string) => clip === LOOK_AROUND && v.consumeMove ? 1 - this.lookHeld(v) : 1;
     const neutralW = extra.idleNeutral && idleFree ? (1 - w) * neutralWeight(h.name, gT) * idleHandoff * restOnset * (1 - hgOff) * idleShare * gameShare * (waveActive?1-waveBlend:1) : 0;
     const variant = idleFree ? idleVariant(h.name, gT) : null, variantA = variant ? libAction(v.rig, variant.clip) : null;
-    const variantW = variantA ? (1 - w - neutralW) * variant!.w * idleHandoff * restOnset * (1 - hgOff) * idleShare * gameShare * (waveActive?1-waveBlend:1) : 0;
+    const variantW = variantA ? (1 - w - neutralW) * variant!.w * lookShare(variant!.clip) * idleHandoff * restOnset * (1 - hgOff) * idleShare * gameShare * (waveActive?1-waveBlend:1) : 0;
     v.variety = neutralW + variantW;
     // A walk starting out of an idle gesture: the legs take the walk's own ease (WALK_EASE, 0.55 s), but folded arms opening
     // that fast swung a hand 0.28 m per 50 ms. On the arms alone (arms-only copies of the gesture clips) the gesture fades
@@ -1356,7 +1368,7 @@ export class HumanViews {
     const gv = idleVariant(h.name, tSec);
     if ((v.activity === 'idle' || GAIT_ACTS.has(v.activity)) && v.walkAge !== undefined && v.walkAge < GESTURE_FADE && b.sitW === 0 && !engineHands && freeBody && !lib.cur) {
       const g = 1 - smooth(v.walkAge / GESTURE_FADE), on = v.restAgeAtWalk === undefined ? 1 : smooth(Math.min(1, v.restAgeAtWalk / IDLE_VARIETY_ONSET));
-      const n0 = extra.idleNeutral ? neutralWeight(h.name, tSec) * on : 0, v0 = gv && libAction(v.rig, gv.clip) ? (1 - n0) * gv.w * on : 0;
+      const n0 = extra.idleNeutral ? neutralWeight(h.name, tSec) * on : 0, v0 = gv && libAction(v.rig, gv.clip) ? (1 - n0) * gv.w * lookShare(gv.clip) * on : 0;
       // entry 44: the gesture level at the walk start is what was shown then: a gesture let go before setting off (let-go,
       // then the walk) is not put back on the arms (folded arms reappeared at full weight in one frame as she set off)
       if (v.walkKey === undefined || v.walkAge < v.walkKey - 0.05) v.handoffAtWalk = v.walkAge < 0.25 ? v.idleLast ?? 1 : 1;
@@ -1441,7 +1453,14 @@ export class HumanViews {
     // standing or walking (below); a book is carried closed and read open
     const held = !!propKind && propKind === v.propWanted;
     const canonicalArmFree = !act?.hands && !clipBody && !waveClip && !interactClip;
-    v.heldArmOwner = !heldArmBlocked && canonicalArmFree && (canonicalHeld || !!v.heldArmOrigin);
+    // E309: the hands a thing rests on the palm of, now or in a pose the held arm eases from. Their hold owns the wrist and
+    // fingers in every frame, and as much of the arm as no gesture, pose or clip uses.
+    const resting = canonicalHeld ? this.restingThings(v) : [];
+    const restHands = new Set(resting.map(r => r.current.hand));
+    if (!heldArmBlocked && v.heldArmOrigin) for (const s of [v.heldArmOrigin, ...v.heldArmOrigin.history ?? []])
+      for (const p of heldProjections(s.sample.heldEntries, s.sample.nativeHands)) if (this.restsAs(p.entry)) restHands.add(p.hand);
+    const heldArmOwned = canonicalArmFree || restHands.size > 0;
+    v.heldArmOwner = !heldArmBlocked && heldArmOwned && (canonicalHeld || !!v.heldArmOrigin);
     const carried = (held || canonicalHeld) && canonicalArmFree && (sitW === 0 || canonicalHeld) && !fp && !gait;
     if (!carried) v.carrySince = undefined; else if (v.carrySince === undefined || v.carrySince > tSec) v.carrySince = tSec;
     const seatExit = v.seatPlan;
@@ -1532,7 +1551,7 @@ export class HumanViews {
     // the selected held layer. The final held fold composes that owner once over the attained seat.
     const heldOwnerHands=sourcePose&&v.heldArmOwner?new Set([
       ...heldProjections(v.heldEntries,v.nativeHands).map(p=>p.hand),
-      ...v.heldArmOrigin?.hands??[],...v.heldArmOrigin?.history?.flatMap(p=>p.hands)??[]]):undefined;
+      ...v.heldArmOrigin?.hands??[],...v.heldArmOrigin?.history?.flatMap(p=>p.hands)??[]].filter(hand=>canonicalArmFree||restHands.has(hand))):undefined;
     v.ownerArmBase = sourcePose ? hasHands || v.formPress?.length ? armBases(v) : v.heldArmKnown!==false&&heldOwnerHands?.size ? armBases(v,heldOwnerHands) : undefined : undefined;
     if (act && v.spine && !hasHands && !gripping) {
       if (act.lying) {
@@ -1795,6 +1814,7 @@ export class HumanViews {
         const entry = v.heldEntries?.entries.find(e => e.id === id), i = v.arms.findIndex((_,i)=>armSide(v,i)===current.hand);
         if (!entry || i < 0) continue;
         const arm = v.arms[i], out = current.hand === 'left' ? -1 : 1;
+        if (resting.some(r => r.current === current)) continue; // drawn with any gesture, below
         const target = arm.upper.getWorldPosition(V()).addScaledVector(_fwd,CARRY_HAND[0]+heldBackExtent(current.picture,entry))
           .addScaledVector(_right,out*CARRY_HAND[1]).addScaledVector(UP,CARRY_HAND[2]);
         if (sitW > 0) {
@@ -1813,6 +1833,28 @@ export class HumanViews {
         curlHand(arm,smooth((.6*weight-.3)/.5)); h.updateMatrixWorld(true);
       }
     }
+    // E309: the arm of a hand that holds at rest. Free, it carries. Where a gesture, pose or clip has drawn it, it is that
+    // arm as far as the palm has left where it hangs (measured from the drawn pose, no gesture is named) and the carry
+    // otherwise; the forearm takes its share of the turn the level hand puts on the wrist.
+    const holdResting = () => { for (const {id,arm,current,rest,out} of resting) {
+      const target = arm.upper.getWorldPosition(V()).addScaledVector(_fwd,CARRY_HAND[0]).addScaledVector(_right,out*CARRY_HAND[1]).addScaledVector(UP,CARRY_HAND[2]);
+      if (sitW > 0) {
+        let lap = -Infinity;
+        for (const refs of v.surf.leg?.values() ?? []) eachSkinnedWorld(refs,V(),p=>{lap=Math.max(lap,p.y);});
+        // the hand's lowest skin is 24 mm under the palm point; it clears the lap by 5 mm (never raise the body)
+        if (Number.isFinite(lap)) target.y = Math.max(target.y, lap + .029);
+      }
+      const hangs = arm.upper.getWorldPosition(V()).addScaledVector(_fwd,HANGING[0]).addScaledVector(_right,out*HANGING[1]).addScaledVector(UP,HANGING[2]);
+      const use = canonicalArmFree ? 0 : armUse(palm(arm,V()).distanceTo(hangs), v.since ?? Infinity);
+      const weight = (v.heldArmKnown !== undefined || !canonicalArmFree ? 1 : carryW) * (v.heldArmKnown === false ? seatOwnerShare : 1) * (1 - use);
+      if (canonicalArmFree && weight <= 0) continue;
+      current.picture.object.userData.heldReach = {requested:target.toArray(),reachable:arm.upper.getWorldPosition(V()).distanceTo(target)<=armLen(arm)*.98};
+      if (canonicalArmFree) { targets[v.arms.indexOf(arm)]=target; source='carry'; }
+      if (weight > 0) this.restingHold(v,arm,current,id,rest,target,out,weight,h);
+      const wrist = use > 0 ? wristRestOf(arm,h) : null;
+      if (wrist) { applyOpenHand(arm,this.openHandOf(v,arm)!); setHand(arm,restingGoal(out,yaw)); shareForearmTwist(arm,wrist,SIP.twist*use); h.updateMatrixWorld(true); }
+    } };
+    if (canonicalArmFree) holdResting();
     // The recorded press owns only its selected free hand, over the actual current base pose.
     // Its native recovery is inside the move; cancellation lowers from the attained weight.
     // Explicit hands, held props, grips and paired contacts always win.
@@ -1927,9 +1969,14 @@ export class HumanViews {
     if (v.seatSample && freeBody && !nativeHandOwner && !engineHands && !gripping && !v.handHold && !v.rps && !v.propWanted && !v.formPress?.length && !v.instrument && !act?.pairedContact) this.blendSeat(v, tSec, sourcePose);
     const freeContacts=noOwner||freeFloor&&freeBody&&!engineHands&&!gripping&&!v.handHold&&!v.rps&&!v.partner&&!v.propWanted&&!v.prop?.obj.visible&&!v.shore&&!waterFrom&&sitW===0;
     if (freeContacts && (act?.lying || pc && (pc.age < ACT_BLEND || phase !== undefined || lib.posture))) fitFreeGround(v, h, v.cur.p[1]);
-    if(!heldArmBlocked&&canonicalArmFree&&v.heldArmOrigin)this.blendHeldArmOrigin(v,v.heldArmOrigin,tSec,sourcePose);
+    if (!canonicalArmFree && resting.length) { _fwd.set(Math.cos(yaw),0,Math.sin(yaw)); _right.set(-Math.sin(yaw),0,Math.cos(yaw)); holdResting(); }
+    if(!heldArmBlocked&&heldArmOwned&&v.heldArmOrigin)this.blendHeldArmOrigin(v,v.heldArmOrigin,tSec,sourcePose,canonicalArmFree?undefined:restHands);
     // No recorded pickup predecessor: preserve the actual initial owner, not an invented open-arm base.
     if(sourcePose&&v.heldArmKnown===false&&heldOwnerHands?.size)v.ownerArmBase=armBases(v,heldOwnerHands);
+    // E309: last of all, the fingers open (the hand's frame is read from their joints, so first) and the palm is up under a thing
+    // that rests on it, whatever the arm is doing.
+    for (const r of resting) { applyOpenHand(r.arm, this.openHandOf(v, r.arm)!); setHand(r.arm, restingGoal(r.out, yaw)); }
+    if (resting.length) h.updateMatrixWorld(true);
     this.drawHeld(v);
     v.diag = diagOf(v, gait?.g ?? null, gait?.f.id ?? '', pz, targets, source, fp, proneW > 0 ? pr : null);
     if(expression)v.diag.expression=expression;
@@ -1966,12 +2013,130 @@ export class HumanViews {
     const rotation = v.rig.holder.getWorldQuaternion(new THREE.Quaternion());
     for (const [id, current] of pictures) {
       const entry = v.heldEntries?.entries.find(e => e.id === id), i = v.arms.findIndex((_, i) => armSide(v,i) === current.hand);
-      if (entry && i >= 0) placeHeld(current.picture,entry,palm(v.arms[i],V()),rotation,this.group);
+      if (!entry || i < 0) continue;
+      const rest = this.palmRest(v,v.arms[i],current);
+      if (rest) {
+        // E309: rigid in the hand; it follows the wrist bone exactly
+        // (the matrix itself, so the wrist's own shear is kept and the thing is exactly rigid with it)
+        const o = current.picture.object; this.group.updateWorldMatrix(true,false);
+        o.matrix.copy(this.group.matrixWorld).invert().multiply(v.arms[i].hand.matrixWorld).multiply(rest);
+        o.matrix.decompose(o.position,o.quaternion,o.scale); o.matrixAutoUpdate = false; o.updateMatrixWorld(true);
+      } else placeHeld(current.picture,entry,palm(v.arms[i],V()),rotation,this.group);
     }
   }
 
+  /** E309: a thing resting on the palm, its pose in the wrist bone's frame (once per arm and picture; the same at any
+   * pose, so seeks and history agree). Null for every other held thing. */
+  private palmRest(v: View, arm: Arm, current: {picture:HeldPicture; rest?:THREE.Matrix4}): THREE.Matrix4 | null {
+    if (!current.picture.restsOnPalm || !current.picture.solid) return null;
+    if (current.rest) return current.rest;
+    const open = this.openHandOf(v,arm); if (!open) return null;
+    const bones = [...arm.fingers, ...arm.thumb], saved = bones.map(b => b.quaternion.clone());
+    applyOpenHand(arm,open);
+    current.rest = restOnPalm(arm,v.rig.holder,current.picture.grip,current.picture.solid);
+    bones.forEach((b,k) => b.quaternion.copy(saved[k])); arm.hand.updateMatrixWorld(true);
+    return current.rest;
+  }
+  /** E309: each thing that rests on the palm of the hand it is in. */
+  private restingThings(v: View) {
+    const out: {id: string; arm: Arm; current: {picture:HeldPicture; hand:'left'|'right'; rest?:THREE.Matrix4}; rest: THREE.Matrix4; out: number}[] = [];
+    for (const [id, current] of this.heldPictures.get(v.rig.holder.name) ?? []) {
+      const i = v.arms.findIndex((_, i) => armSide(v,i) === current.hand); if (i < 0 || !v.heldEntries?.entries.some(e => e.id === id)) continue;
+      const rest = this.palmRest(v,v.arms[i],current);
+      if (rest) out.push({id,arm:v.arms[i],current,rest,out:current.hand === 'left' ? -1 : 1});
+    }
+    return out;
+  }
+  private openHandOf(v: View, arm: Arm): OpenHand | null {
+    const hands = v.openHands ??= new Map();
+    if (!hands.has(arm)) hands.set(arm, openHandOf(arm,v.rig.holder));
+    return hands.get(arm) ?? null;
+  }
+
+  /** The recorded sips from this thing by this hand, resting on its palm: their weight together, and where on the thing
+   * the mouth meets it (between the points of sips that overlap, by their weights, so nothing steps as one takes over). */
+  private sipOf(v: View, current: {picture:HeldPicture; hand:'left'|'right'}, id: string) {
+    let rest = 1, sum = 0; const contact = V();
+    if (v.shoreTime !== undefined && current.picture.restsOnPalm) for (const move of sipsOf(v)) {
+      const point = move.contact ? current.picture.points?.[move.contact] : undefined;
+      if (!point || !move.thing || move.target !== id || move.body !== v.nativeHands?.body || !move.limbs?.includes(handResource(current.hand))) continue;
+      const weight = sipWeight(move, v.shoreTime * 1e6);
+      rest *= 1 - weight; sum += weight; contact.addScaledVector(_point.set(...point), weight);
+    }
+    return {sip: 1 - rest, contact: sum > 0 ? contact.divideScalar(sum) : null};
+  }
+  /** How much of the look-around the recorded sips hold back. Only from the recorded moves, the entry each target had
+   * when its move started and the clock, so it is the same on a seek and after the thing has left the hand. */
+  private lookHeld(v: View) {
+    let rest = 1;
+    if (v.shoreTime !== undefined) for (const move of sipsOf(v)) {
+      const weight = move.thing && move.contact && move.body === v.nativeHands?.body ? lookHeldBack(move, v.shoreTime * 1e6, GESTURE_FADE * 1e6) : 0;
+      if (weight <= 0) continue;
+      const hand = heldProjections({observedAt:0,entries:[move.thing!]},v.nativeHands)[0]?.hand;
+      if (hand && move.limbs?.includes(handResource(hand)) && this.restsAs(move.thing!,move.contact!)) rest *= 1 - weight;
+    }
+    return 1 - rest;
+  }
+  /** Whether a recorded thing rests on the palm (and has this contact point), from its kind alone. */
+  private restsAs(thing: HeldEntry, contact?: string) {
+    const key = JSON.stringify([thing,contact]); let known = this.palmThings.get(key);
+    if (known === undefined) {
+      const probe = this.heldPictureFactory?.(thing,'probe'); if (!probe) return false; // not known yet: asked again
+      known = !!probe.restsOnPalm && (contact === undefined || !!probe.points?.[contact]); probe.dispose();
+      if (this.palmThings.size >= 32) this.palmThings.clear();
+      this.palmThings.set(key,known);
+    }
+    return known;
+  }
+
+  /** E309 A4/A5: the holding arm puts its open palm up under the thing at the carry target; a recorded consume of
+   * this thing by this hand with a contact point the thing has brings that point to the mouth, the thing turned to the
+   * head and tilted SIP.tilt, near rim down. The elbow comes in low under the hand, so the forearm lifts the thing and
+   * the wrist stays natural, and the forearm takes its share of the wrist's turn. The head is not moved. Blended from
+   * the attained pose by `weight`. */
+  private restingHold(v: View, arm: Arm, current: {picture:HeldPicture; hand:'left'|'right'}, id: string, rest: THREE.Matrix4,
+    carry: THREE.Vector3, out: number, weight: number, h: THREE.Object3D) {
+    const {sip, contact} = this.sipOf(v,current,id);
+    const carryGoal = restingGoal(out, Math.atan2(_fwd.z,_fwd.x));
+    let goal = carryGoal, mouth: THREE.Vector3 | null = null, hF: THREE.Vector3 | null = null;
+    const head = v.spine?.head;
+    if (sip > 0 && head && contact) {
+      if (v.mouth === undefined) { const at = mouthOf(h,head), axes = headAxesOf(h,head); v.mouth = at && axes ? {at,forward:axes.forward} : null; }
+      if (v.mouth) {
+        h.updateMatrixWorld(true);
+        mouth = v.mouth.at.clone().applyMatrix4(head.matrixWorld);
+        hF = v.mouth.forward.clone().transformDirection(head.matrixWorld).setY(0);
+        if (hF.lengthSq() < 1e-8) hF = null; else hF.normalize();
+      }
+      if (mouth && hF) {
+        const hR = V().crossVectors(hF,UP).normalize();
+        const sipGoal = new THREE.Quaternion().setFromAxisAngle(hR,SIP.tilt).multiply(new THREE.Quaternion().setFromUnitVectors(_fwd,hF)).multiply(carryGoal);
+        goal = carryGoal.clone().slerp(sipGoal,sip);
+      }
+    }
+    const pole = V().copy(_right).multiplyScalar(out*.6).addScaledVector(UP,-.5).addScaledVector(_fwd,-.2);
+    if (mouth && hF) pole.lerp(V().copy(_right).multiplyScalar(out*Math.sin(SIP.elbow)).addScaledVector(UP,-Math.cos(SIP.elbow)),1-(1-sip)**3); // the elbow comes in ahead of the hand, so the wrist never swings wide on the way
+    const bones = [arm.upper, arm.lower, arm.hand, ...arm.fingers, ...arm.thumb], attained = bones.map(b => b.quaternion.clone());
+    bindArm(arm,this.openHandOf(v,arm)!);
+    applyOpenHand(arm,this.openHandOf(v,arm)!);
+    const target = V();
+    for (let k = 0; k < 6; k++) {
+      setHand(arm,goal); target.copy(carry);
+      if (mouth && hF && contact) {
+        // the palm position that puts the contact point 0.5 mm in front of the mouth along the head's forward
+        const bite = contact.clone().applyMatrix4(rest).applyMatrix4(arm.hand.matrixWorld), from = palm(arm,V());
+        target.lerp(mouth.clone().addScaledVector(hF,.0005).sub(bite).add(from),sip);
+      }
+      armTo(arm,target,1,.98,h,pole);
+    }
+    if (mouth && hF) { const wrist = wristRestOf(arm,h); if (wrist) shareForearmTwist(arm,wrist,SIP.twist*sip); }
+    setHand(arm,goal);
+    if (weight < 1) bones.forEach((b,k) => b.quaternion.copy(attained[k].slerp(b.quaternion,weight)));
+    h.updateMatrixWorld(true);
+  }
+
   /** Fold immutable observed predecessors in an isolated rig, then affect only the declared arm bones. */
-  private blendHeldArmOrigin(v:View,c:HeldArmOrigin,time:number,sourcePose:boolean){
+  private blendHeldArmOrigin(v:View,c:HeldArmOrigin,time:number,sourcePose:boolean,only?:ReadonlySet<string>){
     if(c.age<0||c.age>=HELD_ARM_EASE)return;
     if(v.heldArmContext!==c.context){v.heldArmCache?.clear();v.heldArmContext=c.context;}
     const cache=v.heldArmCache??=new Map<string,DrawnOrigin>(),h=v.rig.holder,joints=poseBones(v.rig.model);
@@ -1993,6 +2158,8 @@ export class HumanViews {
             const probe=this.heldPictureFactory?.(projection.entry,'probe');if(!probe)return;probe.dispose();
           }
           const sample={...source.sample,id:h.name,p:[...v.cur.p] as [number,number,number],yaw:v.cur.yaw,heldArmKnown:true,
+            // the world time of the boundary, so a sip under way there is in the pose the arm leaves from
+            ...(source.sample.consumeMove?.thing&&source.sample.shoreTime===undefined?{shoreTime:source.at}:{}),
             heldArmOrigin:origin&&prior?{at:prior.at,age:prior.age,hands:[...new Set(sources.slice(i+1).flatMap(s=>s.hands))],sample:prior.sample,drawn:origin,context:c.context}:undefined};
           if(sample.bodyModel)evaluator.setBodyTemplates(new Map([[sample.bodyModel,v.rig.template]]));
           evaluator.setFrame([sample],displayBoundary-(c.at-source.at));evaluator.render(1);
@@ -2004,7 +2171,7 @@ export class HumanViews {
     }
     if(!origin)return;
     const selected=new Set<THREE.Object3D>();
-    for(const hand of new Set(sources.flatMap(s=>s.hands))){const arm=v.arms.find((_,i)=>armSide(v,i)===hand);if(arm){arm.upper.traverse(o=>selected.add(o));selected.add(arm.hand);for(const finger of [...arm.fingers,...arm.thumb])selected.add(finger);}}
+    for(const hand of new Set(sources.flatMap(s=>s.hands)))if(!only||only.has(hand)){const arm=v.arms.find((_,i)=>armSide(v,i)===hand);if(arm){arm.upper.traverse(o=>selected.add(o));selected.add(arm.hand);for(const finger of [...arm.fingers,...arm.thumb])selected.add(finger);}}
     const weight=smooth(c.age/HELD_ARM_EASE);
     joints.forEach((bone,i)=>{if(selected.has(bone)){bone.position.lerpVectors(origin!.bones[i].p,bone.position,weight);bone.quaternion.slerp(origin!.bones[i].q,1-weight);}});
     h.updateMatrixWorld(true);
@@ -2366,10 +2533,11 @@ type LibOne = { pick: LibraryPick; act: THREE.AnimationAction; clip: string; tim
 type LibPlan = { cur: LibOne | null; prev: LibOne | null; fade: number; sleep: boolean; still: boolean; water: boolean;
   /** posture-transition.ts: the posture change drawn now, and LayToIdle's standing fraction while getting up or lying down. */
   posture?: PostureNow | null; rise?: number };
+const LOOK_AROUND = 'Idle_LookAround_Loop';
 /** Playback rate of an idle variant clip. Idle_LookAround_Loop at the library's speed drops a hand from the head to the
  *  hip at up to 0.19 m per 50 ms (0.164–0.172 on 1.72 m bodies; entry 33, take 08: 0.158 m per 50 ms 1.2 s after a torch put-out; take 02:
  *  0.164), faster than any hand reach or release (≤ 0.15); at 0.7 it peaks at ≤ 0.14 on 1.65–1.85 m bodies (idle-gesture-speed.test.ts). */
-const VARIANT_RATE: Readonly<Record<string, number>> = { Idle_LookAround_Loop: 0.7 };
+const VARIANT_RATE: Readonly<Record<string, number>> = { [LOOK_AROUND]: 0.7 };
 /** Clip time of a person's idle variant at depicted seconds t (a per-person offset, at the clip's rate). */
 export const variantTime = (clip: string, id: string, t: number) => (t + (hashId(id) % 7)) * (VARIANT_RATE[clip] ?? 1);
 /** Idle variety from the library: about 9 s in every 37 s (per person, offset from Idle_Neutral) a person looks around
@@ -2405,7 +2573,12 @@ function lerpHands(a: Hands, b: Hands, t: number): Hands {
   return { left: one(a.left, b.left), right: one(a.right, b.right) };
 }
 
-const V = () => new THREE.Vector3();
+const V = () => new THREE.Vector3(), _point = new THREE.Vector3();
+/** The recorded consume moves a body's pose reads: the last begun, and the earlier ones still returning when it began. */
+const sipsOf = (v: View) => v.consumeMove ? [v.consumeMove, ...(v.consumeMove.earlier ?? [])] : [];
+/** E309: the hand that holds a resting thing: palm up, the fingers turned 0.5 rad inward of the body's `yaw`. */
+const restingGoal = (out: number, yaw: number) => handGoal(V().set(Math.cos(yaw),0,Math.sin(yaw)).addScaledVector(V().set(-Math.sin(yaw),0,Math.cos(yaw)),-out*Math.tan(.5)).normalize(), UP);
+const handResource = (hand: 'left' | 'right') => hand === 'left' ? 'souls:hand-left' : 'souls:hand-right';
 /** Soul Actions entry 38: the poster in a Soul's hands, from the recorded hand-actuator timeline (posterLocal) and the drawn
  *  palms. Putting up: a roll held between the palms is raised to the slot, its top edge pressed to the wall, and the sheet
  *  unrolls downward under the sliding palms; tape goes on the bottom corners, then the top. Taking down: the tape comes off,

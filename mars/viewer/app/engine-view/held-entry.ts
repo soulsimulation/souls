@@ -36,6 +36,9 @@ export type ConsumeMove = {
   /** Native move field9 and form-run termination are separate observations. */
   readonly ended?: { readonly at: number; readonly how: string };
   readonly runEnd?: { readonly at: number; readonly how?: string };
+  /** Facts the take adds (E309): its target's held entry when it started; the earlier moves still returning then (flat). */
+  readonly thing?: HeldEntry;
+  readonly earlier?: readonly ConsumeMove[];
 };
 
 /** Same lossless large-integer representation as form-rules' public JSON ({big:decimal}); no Number coercion. */
@@ -66,6 +69,8 @@ export function recordedConsumeMove(value: unknown): ConsumeMove | undefined {
     if (end !== undefined && (!object(end) || !Number.isSafeInteger(end.at) || (end.at as number) < (value.start as number)
       || (key === 'ended' || end.how !== undefined) && typeof end.how !== 'string')) return undefined;
   }
+  if (value.thing !== undefined && !recordedHeldSet({ observedAt: 0, entries: [value.thing] })) return undefined;
+  if (value.earlier !== undefined && !(Array.isArray(value.earlier) && value.earlier.every(m => object(m) && m.earlier === undefined && recordedConsumeMove(m)))) return undefined;
   return json(value) ? heldValue(value) as unknown as ConsumeMove : undefined;
 }
 

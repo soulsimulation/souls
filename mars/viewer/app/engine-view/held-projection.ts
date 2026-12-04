@@ -2,7 +2,11 @@
 import * as THREE from 'three';
 import type { HeldEntry, HeldSet } from './held-entry.ts';
 export type NativeHands = { body: string; kindHash: string; resources: readonly (readonly [string, number, number?])[] };
-export type HeldPicture = { object: THREE.Object3D; grip: readonly [number, number, number]; bounds?: {min: readonly [number,number,number]; max: readonly [number,number,number]}; dispose(): void };
+export type HeldPicture = { object: THREE.Object3D; grip: readonly [number, number, number]; bounds?: {min: readonly [number,number,number]; max: readonly [number,number,number]};
+  /** E309: the drawn meshes' triangles in the thing's own frame (held-hold.ts solidOf), its named points (m) and
+   * whether it rests on an open palm (its grip on its underside). */
+  solid?: readonly Float32Array[]; points?: Readonly<Record<string, readonly [number, number, number]>>; restsOnPalm?: boolean;
+  dispose(): void };
 export type HeldPictureFactory = (entry: HeldEntry, mode?:'probe') => HeldPicture | null;
 export type HeldProjection = { entry: HeldEntry; hand: 'left' | 'right' };
 
