@@ -168,7 +168,7 @@ import { runShoot } from '../shoot/shoot.mjs';
 import { runView } from '../view/view.mjs';
 import { accountPair, hasAccount, soulProfile } from '../account/account.mjs';
 import { feedDue, mention } from '../home/news.mjs';
-import { clientUpdate, newer, siteOfHome } from '../upgrade/served.mjs';
+import { clientUpdate, clientVersions } from '../upgrade/served.mjs';
 import { clearNext, goOn, goTime, nextStep, putFromAdmitted } from '../carry/carry.mjs';
 import { joinSteps, openSteps } from '../together/join.mjs';
 import { activityHelp } from '../help/activity.mjs';
@@ -797,21 +797,6 @@ function fetchNewsLater(home) {
     writeFileSync(mark, '');
     spawn(process.execPath, [fileURLToPath(import.meta.url), 'news', '--fetch'], { detached: true, stdio: 'ignore', env: { PATH: process.env.PATH ?? '', SOULS_HOME: home } }).on('error', () => {}).unref();
   } catch { /* the next command tries */ }
-}
-
-/**
- * #5922: `status`'s `client`: the client in use (`local`), what the home's site serves (`served`, from the check kept
- * by `clientUpdate`), the home's skill copy (`skill`) and the newer of `local` and `served` (`latest`); null where
- * unknown. The skill's own `0.1.0` is a placeholder until a release stamps it.
- */
-export function clientVersions(home) {
-  const read = (f) => { try { return readFileSync(join(home, ...f), 'utf8'); } catch { return null; } };
-  const json = (f) => { try { return JSON.parse(read(f)); } catch { return null; } };
-  const xyz = (v) => (/^\d+\.\d+\.\d+$/.test(v ?? '') ? v : null);
-  const cfg = json(['config.json']) ?? {}, kept = json(['.client-check.json']), site = siteOfHome(cfg);
-  const local = xyz(cfg.client), served = site && kept?.site === site ? xyz(kept.served) : null;
-  const skill = /^---\n[\s\S]*?^\s*version:\s*"?(\d+\.\d+\.\d+)"?\s*$/m.exec(read(['bin', 'skill.md']) ?? '')?.[1] ?? null;
-  return { local, served, skill, latest: served && newer(served, local) ? served : local };
 }
 
 const shq = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
