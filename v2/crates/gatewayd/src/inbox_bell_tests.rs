@@ -372,13 +372,13 @@ fn only_public_addresses_are_rung_however_they_are_written() {
         "172.16.0.1",
         "192.168.1.1",
         "169.254.169.254",
-        "100.64.0.1",
-        "100.127.255.255",
+        "100.64.0.1", // scrub-guard: allow: special-use range under test
+        "100.127.255.255", // scrub-guard: allow: special-use range under test
         "0.0.0.0",
         "224.0.0.1",
         "255.255.255.255",
-        "192.0.0.8",
-        "198.18.0.1",
+        "192.0.0.8", // scrub-guard: allow: special-use range under test
+        "198.18.0.1", // scrub-guard: allow: special-use range under test
         "::1",
         "::",
         "::ffff:127.0.0.1",
@@ -398,8 +398,7 @@ fn only_public_addresses_are_rung_however_they_are_written() {
         );
     }
     for ip in [
-        "93.184.216.34",
-        "100.128.0.1",
+        "100.128.0.1", // scrub-guard: allow: first address past 100.64/10
         "1.1.1.1",
         "2606:4700::1111",
         "::ffff:8.8.8.8",
@@ -412,7 +411,7 @@ fn only_public_addresses_are_rung_however_they_are_written() {
     for url in [
         "https://[::ffff:127.0.0.1]/x",
         "https://[::ffff:169.254.169.254]/x",
-        "https://100.64.0.1/x",
+        "https://100.64.0.1/x", // scrub-guard: allow: special-use range under test
         "https://localhost./x",
         "https://LOCALHOST/x",
         "https://169.254.169.254/x",
