@@ -625,7 +625,19 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
         flat.push((r, b.y0 - lift, b.y1 - lift));
         // A low box is stood on only where its top can carry a body: wide enough, on the open ground of a world with
         // terrain ([`scene::box_tops`]). Elsewhere (a floor, a ground with no terrain) it is walked round.
-        let round = !(s.open && s.terrain.is_some() && scene::wide(b));
+        let round = !(s.open && s.terrain.is_some() && scene::wide(b))
+            && std::env::var_os("PROBE_NOROUND").is_none();
+        if std::env::var_os("PROBE_LOW").is_some() && scene::low(b.y1 - lift) {
+            eprintln!(
+                "probe-low open={} terrain={} wide={} round={round} y0={} y1={} ring={:?}",
+                s.open,
+                s.terrain.is_some(),
+                scene::wide(b),
+                b.y0 - lift,
+                b.y1 - lift,
+                b.ring
+            );
+        }
         boxes.push((gr, b.y0 - lift, b.y1 - lift, bb, round));
     }
     let mut never = Vec::new();
