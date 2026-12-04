@@ -57,7 +57,7 @@ use replica::world_model::{Audience, show};
 
 use crate::activity::carry::yaw_toward;
 use crate::edit::safety::{self, Who};
-use crate::ground::scene::{F_OUTLINE, F_SOLIDS, Terrain, Xform, xform_to};
+use crate::ground::scene::{F_OUTLINE, F_SOLIDS, Solid, Terrain, Xform, xform_to};
 use crate::ground::{HUMAN_RADIUS, MARGIN};
 use crate::slots::hands::Entry;
 use crate::spots::Ground;
@@ -697,23 +697,52 @@ fn on_top(w: &mut World, a: &Ask, thing: Id, o: &Outlines, now: Quat) -> R<Chose
         detail: "on needs an anchor".into(),
     })?;
     let ah = tree.handle(anchor).ok_or_else(|| err(show(anchor)))?;
+    let n = tree.node(ah).ok_or_else(|| err("missing anchor"))?;
     let ax = root_of(tree, anchor)?;
     // Its tops: each box's (middle and turn, half sizes, height), highest first; or a window's sill.
-    let mut tops: Vec<(Xform, [i64; 2], i64)> = boxes(tree, ah)
-        .into_iter()
-        .map(|(x, half, ys)| (x, half, ys[1]))
-        .collect();
-    if tops.is_empty() {
+    // A physical box without horizontal faces must not fall through to sill metadata.
+    let selected = solid::tilted(ax.rot).map_err(err)?
+        && !solid::now(n.fields(), ax.pos, ax.rot)
+            .map_err(err)?
+            .is_empty();
+    let mut tops: Vec<(Xform, [i64; 2], i64, Option<Solid>)> = if selected {
+        solid::tops(n.fields(), ax.pos, ax.rot)
+            .map_err(err)?
+            .into_iter()
+            .map(|s| {
+                let edge =
+                    |a: usize, b: usize| [s.ring[b][0] - s.ring[a][0], s.ring[b][1] - s.ring[a][1]];
+                let length = |d: [i64; 2]| {
+                    ((i128::from(d[0]).pow(2) + i128::from(d[1]).pow(2)).isqrt() / 2) as i64
+                };
+                let x = Xform {
+                    pos: Vec3::new(
+                        s.ring.iter().map(|p| p[0] / 4).sum(),
+                        s.y1,
+                        s.ring.iter().map(|p| p[1] / 4).sum(),
+                    ),
+                    rot: yaw_toward(edge(0, 1))?,
+                };
+                Ok((x, [length(edge(0, 1)), length(edge(1, 2))], 0, Some(s)))
+            })
+            .collect::<R<_>>()?
+    } else {
+        boxes(tree, ah)
+            .into_iter()
+            .map(|(x, half, ys)| (x, half, ys[1], None))
+            .collect()
+    };
+    if tops.is_empty() && !selected {
         let f = tree
             .node(ah)
             .map(|n| n.fields().clone())
             .unwrap_or_default();
         if let (Some(wd), Some(sill)) = (f.get(&F_WIDTH).and_then(um), f.get(&F_SILL).and_then(um))
         {
-            tops.push((Xform::IDENTITY, [wd / 2, SILL_DEPTH * 500], sill));
+            tops.push((Xform::IDENTITY, [wd / 2, SILL_DEPTH * 500], sill, None));
         }
     }
-    tops.sort_by_key(|t| std::cmp::Reverse(t.2));
+    tops.sort_by_key(|t| std::cmp::Reverse(if selected { t.0.pos.y + t.2 } else { t.2 }));
     if tops.is_empty() {
         return refuse("setdown.no-surface", format!("{} has no top", show(anchor)));
     }
@@ -729,10 +758,9 @@ fn on_top(w: &mut World, a: &Ask, thing: Id, o: &Outlines, now: Quat) -> R<Chose
             .and_then(|n| n.parent());
     }
     let all = feet(w, &BTreeSet::from([thing]), &own)?;
-    let h = o.walk.map_or(LOW, |w| w[1].max(LOW)) * 1000;
     let spots = rings(SURFACE_PITCH, 40)?;
-    for (bx, half, top) in tops {
-        let x = then(&ax, &bx)?;
+    for (bx, half, top, support) in tops {
+        let x = if selected { bx } else { then(&ax, &bx)? };
         let y = x.pos.y + top;
         // Square to the top: the quarter turn nearest the facing asked.
         let want = turn(w, a, o, x.pos, now)?;
@@ -748,12 +776,18 @@ fn on_top(w: &mut World, a: &Ask, thing: Id, o: &Outlines, now: Quat) -> R<Chose
         }
         let m = best.expect("four turns").1;
         let q = x.rot.then(yaw(m)?).map_err(err)?;
+        let chosen = placed_bounds(tree, thing, q)?;
+        let h = chosen
+            .as_ref()
+            .map_or(o.walk.map_or(LOW, |w| w[1].max(LOW)) * 1000, |b| {
+                (b.y1 - b.y0).max(LOW * 1000)
+            });
         let (tu, tv) = if m % 180_000 == 0 {
             (o.clear[0] * 1000, o.clear[1] * 1000)
         } else {
             (o.clear[1] * 1000, o.clear[0] * 1000)
         };
-        if tu > half[0] || tv > half[1] {
+        if chosen.is_none() && (tu > half[0] || tv > half[1]) {
             continue;
         }
         let half_root = turned(o.clear, q)?;
@@ -762,15 +796,65 @@ fn on_top(w: &mut World, a: &Ask, thing: Id, o: &Outlines, now: Quat) -> R<Chose
             .filter(|f| f.y1 > y + 1_000 && f.y0 < y + h)
             .collect();
         for &(ring, k, off) in &spots {
-            if off[0].abs() + tu > half[0] || off[1].abs() + tv > half[1] {
+            if chosen.is_none() && (off[0].abs() + tu > half[0] || off[1].abs() + tv > half[1]) {
                 continue;
             }
             let p = x.point(Vec3::new(off[0], top, off[1])).map_err(err)?;
-            let p = Vec3::new(p.x, y, p.z);
-            let (lo, hi) = (
-                [p.x - half_root[0], p.z - half_root[1]],
-                [p.x + half_root[0], p.z + half_root[1]],
-            );
+            let mut p = Vec3::new(p.x, y, p.z);
+            let (lo, hi) = if let Some(b) = &chosen {
+                p.y -= b.y0;
+                (
+                    [p.x + b.lo[0], p.z + b.lo[1]],
+                    [p.x + b.hi[0], p.z + b.hi[1]],
+                )
+            } else {
+                (
+                    [p.x - half_root[0], p.z - half_root[1]],
+                    [p.x + half_root[0], p.z + half_root[1]],
+                )
+            };
+            if chosen.is_some() || support.is_some() {
+                let points = if chosen.is_some() {
+                    let n = tree
+                        .node(tree.handle(thing).ok_or_else(|| err("missing thing"))?)
+                        .ok_or_else(|| err("missing thing"))?;
+                    solid::now(n.fields(), p, q)
+                        .map_err(err)?
+                        .into_iter()
+                        .flat_map(|s| s.ring)
+                        .collect::<Vec<_>>()
+                } else {
+                    [
+                        (-o.clear[0], -o.clear[1]),
+                        (o.clear[0], -o.clear[1]),
+                        (o.clear[0], o.clear[1]),
+                        (-o.clear[0], o.clear[1]),
+                    ]
+                    .into_iter()
+                    .map(|(u, v)| {
+                        q.rotate(Vec3::new(u * 1000, 0, v * 1000))
+                            .map(|v| [p.x + v.x, p.z + v.z])
+                            .map_err(err)
+                    })
+                    .collect::<R<Vec<_>>>()?
+                };
+                let inside = points.into_iter().all(|point| {
+                    if let Some(s) = &support {
+                        (0..4).all(|i| {
+                            let (a, b) = (s.ring[i], s.ring[(i + 1) % 4]);
+                            i128::from(b[0] - a[0]) * i128::from(point[1] - a[1])
+                                - i128::from(b[1] - a[1]) * i128::from(point[0] - a[0])
+                                >= 0
+                        })
+                    } else {
+                        into(&x, Vec3::new(point[0], y, point[1]))
+                            .is_ok_and(|local| local.x.abs() <= half[0] && local.z.abs() <= half[1])
+                    }
+                });
+                if !inside {
+                    continue;
+                }
+            }
             if near.iter().any(|f| f.meets(lo, hi)) {
                 continue;
             }
