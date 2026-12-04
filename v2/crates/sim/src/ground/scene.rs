@@ -1378,12 +1378,22 @@ fn treads_of(
     let own_boxes = Boxes::of(own.iter().map(|s| bounds_of(&s.ring)).collect());
     let mut others: Option<(Vec<Other>, Boxes)> = None;
     let mut near: Option<(Vec<Nearby>, Boxes)> = None;
+    // Each surface's edges, by their ends: an edge another surface has backwards (two sheets of one deck side by side,
+    // both counter-clockwise) has that surface before it all along, so no tread.
+    let mut edges: BTreeMap<(Xz, Xz), usize> = BTreeMap::new();
+    for (q, s) in own.iter().enumerate() {
+        for k in 0..s.ring.len() {
+            edges
+                .entry((s.ring[k], s.ring[(k + 1) % s.ring.len()]))
+                .or_insert(q);
+        }
+    }
     for (p, s) in own.iter().enumerate() {
         for k in 0..s.ring.len() {
             let (a, b) = (s.ring[k], s.ring[(k + 1) % s.ring.len()]);
             let e = [i128::from(b[0] - a[0]), i128::from(b[1] - a[1])];
             let len = (e[0] * e[0] + e[1] * e[1]).isqrt();
-            if len == 0 {
+            if len == 0 || edges.get(&(b, a)).is_some_and(|&q| q != p) {
                 continue;
             }
             let mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
@@ -1585,10 +1595,11 @@ fn things_below_on(
                     let thing = n.parent().and_then(|p| tree.handle(p)).ok_or("a floor")?;
                     let x = xform_to(tree, thing, frame)?;
                     f.extend(surfaces_of(tree, h, &x)?);
-                    for s in treads_of(tree, h, frame, &x, t)? {
-                        f.push(moved(&x, &s)?);
+                    let treads = treads_of(tree, h, frame, &x, t)?;
+                    for s in &treads {
+                        f.push(moved(&x, s)?);
                     }
-                    let steps = steps_of(tree, h, frame, &x, &x, t)?;
+                    let steps = steps_of(tree, h, &treads, &x, &x, t)?;
                     s.doorways.extend(steps);
                 }
             }
@@ -1891,17 +1902,18 @@ fn inside(r: &[Xz], p: Xz) -> bool {
 /// there (`to_ground` moves the thing's frame into the ground's; the ground's height is its terrain's, `t`, or 0): a
 /// porch's front, an arcade's open side. Each is a doorway of no depth on the edge, moved into the scene's frame by
 /// `x`; N3 cuts its passage as a doorway's, less the boxes, so a wall or a rail along an edge leaves nothing to cross.
+/// The floor's treads (`treads`, [`treads_of`], in the thing's frame) are surfaces of it here.
 fn steps_of(
     tree: &Tree,
     floor: Handle,
-    ground: Handle,
+    treads: &[Surface],
     x: &Xform,
     to_ground: &Xform,
     t: Option<&Terrain>,
 ) -> Result<Vec<Doorway>, String> {
     let id = tree.node(floor).ok_or("a node that is gone")?.id();
     let mut own = surfaces_of(tree, floor, &Xform::IDENTITY)?;
-    own.extend(treads_of(tree, floor, ground, to_ground, t)?);
+    own.extend(treads.iter().cloned());
     // The surfaces are whole millimetres (N1), so the grid holds them exactly.
     let grid = |p: &Xz| P::new((p[0] / 1000) as i32, (p[1] / 1000) as i32);
     let rings: Vec<Vec<P>> = own
@@ -2162,10 +2174,11 @@ impl Scene {
                 if s.surfaces.is_empty() {
                     return Err("a floor with no surfaces".into());
                 }
+                let mut treads = Vec::new();
                 if let Some(g) = on_ground {
                     let to_ground = xform_to(tree, thing, g)?;
-                    let treads = treads_of(tree, h, g, &to_ground, s.terrain.as_ref())?;
-                    s.surfaces.extend(treads);
+                    treads = treads_of(tree, h, g, &to_ground, s.terrain.as_ref())?;
+                    s.surfaces.extend(treads.iter().cloned());
                 }
                 s.seams = seams_of(tree, h);
                 s.doorways.extend(seam_steps(id, &s.seams));
@@ -2176,8 +2189,14 @@ impl Scene {
                 s.doorways.extend(inner_steps_of(id, &s.surfaces));
                 if let Some(g) = on_ground {
                     let to_ground = xform_to(tree, thing, g)?;
-                    let steps =
-                        steps_of(tree, h, g, &Xform::IDENTITY, &to_ground, s.terrain.as_ref())?;
+                    let steps = steps_of(
+                        tree,
+                        h,
+                        &treads,
+                        &Xform::IDENTITY,
+                        &to_ground,
+                        s.terrain.as_ref(),
+                    )?;
                     s.doorways.extend(steps);
                 }
             }
