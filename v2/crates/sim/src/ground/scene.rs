@@ -495,7 +495,8 @@ pub(crate) fn chord_covered(from: [i128; 2], to: [i128; 2], triangles: &[[[i128;
 
 impl Terrain {
     /// Certify the portion of a level chord inside one terrain-backed triangle.
-    /// Every intersected cell must have four equal corner heights. Cover edges partition
+    /// Every intersected cell must have four equal corner heights, even beneath a cover
+    /// top: nonflat base cells remain conservatively uncertified. Cover edges partition
     /// each such interval into regions of constant membership: checking each region and
     /// its boundaries is an exhaustive geometric proof, not spatial sampling.
     pub(crate) fn check_level_chord(
@@ -560,17 +561,26 @@ impl Terrain {
             let (Some((i0, i1)), Some((j0, j1))) = (bounds(0), bounds(1)) else {
                 continue;
             };
-            // A nonintegral cell grid cannot certify the reader's final extrapolated cell.
-            if self.side % tile.n as i64 != 0 {
-                return Ok(false);
-            }
             for j in j0..=j1 {
                 for i in i0..=i1 {
                     let lo = [
                         origin[0] + i as i128 * i128::from(size),
                         origin[1] + j as i128 * i128::from(size),
                     ];
-                    let hi = [lo[0] + i128::from(size), lo[1] + i128::from(size)];
+                    // Like at(), retain integer spacing and let the last cell reach
+                    // the tile edge. Equal corners certify its extrapolated strip too.
+                    let hi = [
+                        if i + 1 == tile.n {
+                            origin[0] + i128::from(self.side)
+                        } else {
+                            lo[0] + i128::from(size)
+                        },
+                        if j + 1 == tile.n {
+                            origin[1] + i128::from(self.side)
+                        } else {
+                            lo[1] + i128::from(size)
+                        },
+                    ];
                     let mut cell = span;
                     let mut meets = true;
                     for k in 0..2 {
