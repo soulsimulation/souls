@@ -92,7 +92,7 @@ test('the arguments: pair takes a world url, can and act take act words; a world
   assert.deepEqual(requestOf(['stop']).req, { op: 'halt' });
   assert.deepEqual(requestOf(['stop', '12']).req, { op: 'halt', sequence: 12 });
   assert.equal(requestOf(['stop', 'now']).refused, 'stop-sequence');
-  assert.deepEqual(requestOf(['quit']).req, { op: 'stop' });
+  assert.deepEqual(requestOf(['quit']).req, { op: 'stop', quit: true });
   assert.deepEqual(requestOf(['receipt', '7']).req, { op: 'receipt', sequence: 7 });
   assert.deepEqual(requestOf(['events', '--since', '4']).req, { op: 'events', since: 4 });
   assert.equal(requestOf(['events', '--since', 'c_4']).refused, 'events-since');
