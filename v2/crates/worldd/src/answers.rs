@@ -5383,6 +5383,7 @@ impl Clock {
         self.forms
             .tick(self.replica.tree(), self.bodies.as_mut(), tick, now);
         if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) {
+            e.controller_tick = Some(b.runner.tick);
             e.tick(
                 self.replica.tree(),
                 &mut b.runner.controller,
@@ -5660,14 +5661,17 @@ impl Clock {
             };
             let (actor, sequence) = (o.actor, o.sequence);
             let r = match (self.engine.as_mut(), self.bodies.as_mut()) {
-                (Some(e), Some(b)) => e.act(
-                    self.replica.tree(),
-                    &mut b.runner.controller,
-                    &mut b.slots,
-                    &b.town,
-                    &a,
-                    now,
-                ),
+                (Some(e), Some(b)) => {
+                    e.controller_tick = Some(b.runner.tick);
+                    e.act(
+                        self.replica.tree(),
+                        &mut b.runner.controller,
+                        &mut b.slots,
+                        &b.town,
+                        &a,
+                        now,
+                    )
+                }
                 _ => Err(Refusal {
                     name: "engine-acts-off",
                     detail: "the world has no rules or no bodies for them".into(),
@@ -9455,6 +9459,8 @@ mod tests {
         cfg.measures = false;
         cfg.tick = Duration::from_micros(100_000);
         cfg.engine = Some((replica::tree::Rules::default(), Vec::new()));
+        // Observer-only fault injection clears context after the real Engine::tick finishes.
+        // Since ticks precede acts, this makes the act assertion independent of tick assignment.
         cfg.controller_tick_observer = Some(observer);
         cfg.bodies = Some(Box::new(|_| {
             let (town, _) = crate::testbodies::town()?;

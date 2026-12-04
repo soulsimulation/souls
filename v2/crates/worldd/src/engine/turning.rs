@@ -75,6 +75,12 @@ impl Engine {
         a: &Act,
         now: Micros,
     ) -> R<()> {
+        if self.controller_tick.is_none_or(|tick| tick <= 0) {
+            return Err(refusal(
+                "carry-turn-duration",
+                "the actual controller step duration must be known and positive",
+            ));
+        }
         let activity = a
             .target
             .ok_or_else(|| refusal("carry-needs-an-activity", "a target node"))?;
