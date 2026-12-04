@@ -3857,4 +3857,77 @@ mod taken_tests {
             assert_eq!(b.taken_by(walker, ground, p), taken, "at rest {mm} mm off");
         }
     }
+
+    /// N2's test world with a deck as Eden's are exported (a thing of one floor with no room, 3 m by 2 m from x = 0.1
+    /// m, z = 29 m, `y` mm up: a floor of its own, no ground cover): the town, its ground and the deck's floor.
+    fn with_deck(y: i64) -> (Town, Id, Id) {
+        use replica::rules::json::{self, Value as Json};
+        let text = testworld::generate(1, 0).expect("the test world").text;
+        let area = "[[100, 29000], [3100, 29000], [3100, 31000], [100, 31000]]";
+        let mut facts = json::parse(&text).expect("the facts");
+        let Json::Obj(top) = &mut facts else {
+            panic!("the facts")
+        };
+        for (k, v) in top.iter_mut() {
+            match (k.as_str(), v) {
+                ("kinds", Json::Arr(a)) => a.push(
+                    json::parse(&format!(
+                        r#"{{"ref": "core-deck@1", "hash": "{}", "name": "core:deck", "form": "area",
+                            "layer": "surface", "door": false, "mesh": false, "slots": 0}}"#,
+                        replica::encode::to_hex(&replica::ids::sha256(b"souls/testworld/core-deck@1"))
+                    ))
+                    .expect("the deck's kind"),
+                ),
+                ("things", Json::Arr(a)) => a.push(
+                    json::parse(&format!(
+                        r#"{{"id": "fixture-deck", "def": "core-deck@1", "ref": "core-deck@1", "parent": null,
+                            "pose": [0, 0, 0, 0], "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "a deck",
+                            "worldShape": true, "shape": {{"area": {area}}},
+                            "floors": [{{"level": 0, "y": {y}, "polygon": {area}, "tag": "deck", "abs": true}}]}}"#
+                    ))
+                    .expect("the deck"),
+                ),
+                _ => {}
+            }
+        }
+        let im = import_eden::load(&facts.to_json()).expect("the world loads");
+        let (root, ground, deck) = (
+            im.nodes["world"],
+            im.nodes["ground"],
+            im.nodes["fixture-deck/floor-0"],
+        );
+        let header = import_eden::header(root, &im.rules).expect("its header");
+        let next = im.tree.to_state().next;
+        let doors = sim::links::Doors::new(header, im.rules, next);
+        let town = Town::new(im.tree, ground, doors).expect("the town");
+        (town, ground, deck)
+    }
+
+    /// #5830: a body at rest on a deck beside the point (a floor of its own, 0.24 m up), 400 mm from it, takes the
+    /// point, as the spot tables count a body at rest on any node within `LEVEL` of a place's height; on a deck 2.5 m
+    /// up, past `LEVEL`, it does not.
+    #[test]
+    fn a_point_is_taken_by_a_body_at_rest_on_a_deck_beside_it_within_level() {
+        let (walker, other) = (id(1), id(2));
+        let p = Vec3::new(0, 0, 30 * M);
+        for (y, taken) in [(240, Some(other)), (2_500, None)] {
+            let (town, ground, deck) = with_deck(y);
+            let place = |node: Id, b: Id, at: Vec3| {
+                town.surfaces[&node]
+                    .place(b, Frame { node, slot: None }, at, Quat::IDENTITY)
+                    .expect("placed")
+            };
+            let w = place(ground, walker, Vec3::new(0, 0, 34 * M));
+            let o = place(deck, other, Vec3::new(400_000, y * 1000, 30 * M));
+            let mut b = Bodies::new(town, 50_000).expect("the bodies");
+            b.add_body(humanoid(), w).expect("added");
+            b.add_body(humanoid(), o).expect("added");
+            assert_eq!(b.pose(other).map(|(f, _)| f), Some(deck), "on the deck");
+            assert_eq!(
+                b.taken_by(walker, ground, p),
+                taken,
+                "at rest on a deck {y} mm up"
+            );
+        }
+    }
 }
