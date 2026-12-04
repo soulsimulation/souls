@@ -4,6 +4,17 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {checkPlan} from './check-plan.mjs';
 import {makePlan, PRESETS, V1_PRESETS} from './make-plan.mjs';
+import {write} from '../../entry/plan.mjs';
+
+test('V1 single-bay maker reproduces the preserved high-first candidate bytes', () => {
+  const bytes = write(makePlan(V1_PRESETS.single_bay));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),
+    '25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f');
+  assert.equal(bytes, readFileSync(new URL('../../../content/kinds/construction/deck_single.json', import.meta.url), 'utf8'));
+  assert.deepEqual(Object.keys(JSON.parse(bytes).slots).slice(0, 6), [
+    'frame_2', 'frame_1', 'beam_1_high_l', 'beam_1_high_r', 'beam_1_low_l', 'beam_1_low_r',
+  ]);
+});
 
 const partial = { ...PRESETS.two_bays, stair: false, plywoodBays: [1] };
 

@@ -5,6 +5,12 @@ import {setupParts} from './build-setup.mjs';
 import {makePlan, PRESETS, V1_PRESETS} from './make-plan.mjs';
 import {ROW} from './first-build.mjs';
 
+test('single-bay preparation reproduces the preserved twelve-place-progress candidate bytes', () => {
+  const bytes = JSON.stringify(setupParts('single_bay', 'fixture-ground'));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),
+    '8795fa4c277867dcd28ab4459cc43887f21fbbf5a360347f5e066ee8837aeba6');
+});
+
 test('joined setup stages every part exactly once before participants join', () => {
   for (const preset of ['single_bay', 'two_bays', 'one_wall']) {
     const plan = makePlan(V1_PRESETS[preset] ?? PRESETS[preset]);

@@ -7,6 +7,12 @@ import {fileURLToPath} from 'node:url';
 import {v1BuildPlan, seedV1BuildPlan} from './v1-build-plan.mjs';
 import {setupParts} from './build-setup.mjs';
 
+test('single-bay selection pins the draft high-first revision', () => {
+  const selection = v1BuildPlan('single_bay');
+  assert.equal(selection.pin.sha256, '25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f');
+  assert.equal(selection.file, 'content/kinds/construction/deck_single.json');
+});
+
 for (const [name, count] of [['single_bay', 13], ['two_bays', 25], ['corridor', 31], ['partial_deck', 23]]) {
   test(`V1 ${name} selects its exact entry without historical preset fallback`, () => {
     const selected = v1BuildPlan(name);
