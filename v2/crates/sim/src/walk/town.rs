@@ -4002,20 +4002,7 @@ impl<'a> View<'a> {
             if node == self.ground || !self.map.is_floor(node) {
                 continue;
             }
-            let Some(x) = self
-                .tree
-                .handle(node)
-                .and_then(|h| xform_to(self.tree, h, ground).ok())
-            else {
-                continue;
-            };
-            // The point in the floor's frame: the inverse of its move to the ground's frame.
-            let [w, qx, qy, qz] = x.rot.parts();
-            let Some(local) = Quat::new(w, -qx, -qy, -qz)
-                .or_else(|_| Quat::new(-w, qx, qy, qz))
-                .ok()
-                .and_then(|back| back.rotate(Vec3::new(p.x, 0, p.z).minus(x.pos).ok()?).ok())
-            else {
+            let Some(local) = self.plan_in(node, p) else {
                 continue;
             };
             if let Some(s) = self.map.spot(node, local) {
@@ -4023,6 +4010,36 @@ impl<'a> View<'a> {
             }
         }
         best.map(|(_, _, node, at)| (node, at))
+    }
+
+    /// Point `p` of the open ground's plan (µm, the ground's frame; its height is not read) in the frame of floor
+    /// `node`, at y 0: the inverse of the floor's move to the ground's frame.
+    fn plan_in(&self, node: Id, p: Vec3) -> Option<Vec3> {
+        let ground = self.tree.handle(self.ground)?;
+        let x = xform_to(self.tree, self.tree.handle(node)?, ground).ok()?;
+        let [w, qx, qy, qz] = x.rot.parts();
+        Quat::new(w, -qx, -qy, -qz)
+            .or_else(|_| Quat::new(-w, qx, qy, qz))
+            .ok()?
+            .rotate(Vec3::new(p.x, 0, p.z).minus(x.pos).ok()?)
+            .ok()
+    }
+
+    /// Where a walk to point `p` of the open ground goes when no ground a body may stand on lies at `p` itself
+    /// ([`View::level_under`] gives none) but some lies within `out` of it ([`View::standable_near`], rings
+    /// [`crate::spots::REACH_PITCH`] apart): the level that nearest ground is on, and `p` in that level's frame, so
+    /// the spot tables grant the nearest place to `p` on that level. On a raised floor (the Mars kitchen's, 530 mm
+    /// over the cut-out open ground, #5596) that is the floor, not the open ground beside the building. The open
+    /// ground's is `p` itself, as before. `None` with no ground within `out`.
+    pub fn level_near(&self, body: &Body, p: Vec3, out: i64) -> Option<(Id, Vec3)> {
+        let q = self.standable_near(body, p, crate::spots::REACH_PITCH, out)?;
+        match self.level_under(body, q)? {
+            (node, at) if node != self.ground => {
+                let local = self.plan_in(node, p)?;
+                Some((node, Vec3::new(local.x, at.y, local.z)))
+            }
+            _ => Some((self.ground, p)),
+        }
     }
 
     /// The nearest point of the open ground's plan (µm, the ground's frame) round `p` where `body` would stand
