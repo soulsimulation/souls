@@ -239,9 +239,9 @@ fn native_unstuck_keeps_a_seated_frames_sole_holder_in_contact() {
     }
 }
 /// The guard's named pause is separate from the unchanged arrival regression above. Recovery uses ordinary
-/// last-holder Leave and a real helper join; no fixture contact, pose or support is edited by the test.
+/// clear walks, an actual unseat with a helper, and set-down; the test edits no physical facts.
 #[test]
-fn refused_approach_retains_contacts_then_lawful_release_allows_retry() {
+fn refused_approach_preserves_contacts_clear_walk_and_actual_release() {
     use sim::activity::carry::grips::{self, Holds};
     let mut b = Bay::serve("held-release-retry", 5);
     let crews = seated_frames(&mut b);
@@ -311,36 +311,120 @@ fn refused_approach_retains_contacts_then_lawful_release_allows_retry() {
             reach_um(&now)
         );
     }
-    let last_leave = b.hands[1].act("activity:leave", crews[0], BTreeMap::new());
-    println!("HELD_RECOVERY unsupported_last_leave={last_leave:?}");
-    assert!(last_leave.kind == 2 && last_leave.why.starts_with("support.none"));
+    let clear = Bay::at(-3_000, 4_000); // Existing teardown::clear destination for Soul 0.
+    b.walk(
+        &[(0, clear)],
+        "refused walker remains free while both loads stay held",
+    );
+    let (still_held, _) = served_copy(&b.w);
+    let rows = body_rows(&logged(&b.w));
+    for (k, before) in initial.iter().enumerate() {
+        let now = holding(
+            still_held.tree(),
+            b.w.ground,
+            crews[k],
+            b.frames[k],
+            bodies[k],
+            &rows,
+        );
+        assert_eq!(now.grips, before.grips);
+        assert_eq!(now.member, before.member);
+        assert_eq!(now.load_pose, before.load_pose);
+        assert_eq!(now.load_world, before.load_world);
+        assert!(reach_um(&now) <= sim::activity::carry::GRIP_REACH);
+    }
     b.walk(
         &[(0, Bay::at(1_060, -1_448))],
         "unheld helper reaches the other frame edge",
     );
+    let helper = body_of(&b.w, b.w.souls[0]);
     let joined = b.hands[0].act("activity:join", crews[0], BTreeMap::new());
-    b.ok(
-        joined,
-        "real helper joins the ordinary crew for supported take-down",
+    b.ok(joined, "helper joins; membership alone is not a grip");
+    let (joined, _) = served_copy(&b.w);
+    let node = joined
+        .tree()
+        .node(joined.tree().handle(crews[0]).unwrap())
+        .unwrap();
+    let contacts = Holds::read(&node.fields()[&grips::F_GRIPS]).unwrap();
+    assert_eq!(contacts.phase, grips::HELD);
+    assert_eq!(
+        contacts.holds.iter().map(|h| h.body).collect::<Vec<_>>(),
+        vec![bodies[0]]
     );
     let taken = b.act(0, "part:unseat", crews[0], b.frames[0]);
     b.ok(
         taken,
-        "ordinary crew unseats the unsupported frame together",
+        "ordinary unseat establishes actual helper contacts and support",
     );
-    b.leave(0, crews[0]);
-    b.leave(1, crews[0]);
+    let (carried, _) = served_copy(&b.w);
+    let tree = carried.tree();
+    let node = tree.node(tree.handle(crews[0]).unwrap()).unwrap();
+    let contacts = Holds::read(&node.fields()[&grips::F_GRIPS]).unwrap();
+    assert_eq!(contacts.load, b.frames[0], "same load identity");
+    assert!(matches!(
+        contacts.phase.as_str(),
+        grips::LIFT | grips::CARRY
+    ));
+    assert_eq!(contacts.holds.len(), 2);
+    let rows = body_rows(&logged(&b.w));
+    let xform = sim::ground::scene::xform_to(
+        tree,
+        tree.handle(b.frames[0]).unwrap(),
+        tree.handle(b.w.ground).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        tree.node(tree.handle(b.frames[0]).unwrap())
+            .unwrap()
+            .parent(),
+        Some(crews[0])
+    );
+    for body in [bodies[0], helper] {
+        let contact = contacts
+            .of(body)
+            .expect("actual physical holder after unseat");
+        let pose = rows[&body];
+        assert_eq!(pose.frame.node, b.w.ground);
+        assert_eq!(
+            pose.support,
+            replica::pose::Support::Surface {
+                surface: b.w.ground,
+                height: 0
+            }
+        );
+        assert!(
+            tree.links_at(crews[0])
+                .iter()
+                .any(|e| tree.ty(e).as_str() == replica::activity::MEMBER && e.other == body)
+        );
+        for hand in contact.hands {
+            let at = xform.pos.plus(xform.rot.rotate(hand).unwrap()).unwrap();
+            let reach = (i128::from(at.x - pose.position.x).pow(2)
+                + i128::from(at.z - pose.position.z).pow(2))
+            .isqrt();
+            assert!(
+                reach <= i128::from(sim::activity::carry::GRIP_REACH),
+                "actual holder reach {reach}"
+            );
+        }
+    }
+    println!("HELD_RECOVERY actual_unseat_contacts={contacts:?}");
+    let down = b.hands[0].act("carry:set-down", crews[0], BTreeMap::new());
+    b.ok(down, "ordinary set-down completes physical release");
     let (released, _) = served_copy(&b.w);
     let tree = released.tree();
     let activity = tree.node(tree.handle(crews[0]).unwrap()).unwrap();
     let contacts = Holds::read(&activity.fields()[&grips::F_GRIPS]).unwrap();
     assert_eq!(contacts.phase, grips::RELEASED);
-    assert!(
-        !tree
-            .links_at(crews[0])
-            .iter()
-            .any(|e| tree.ty(e).as_str() == replica::activity::MEMBER && e.other == bodies[0])
-    );
+    for body in [bodies[0], helper] {
+        assert!(
+            tree.links_at(crews[0])
+                .iter()
+                .any(|e| tree.ty(e).as_str() == replica::activity::MEMBER && e.other == body),
+            "release keeps ordinary membership distinct from holding"
+        );
+    }
+    println!("HELD_RECOVERY released_contacts={contacts:?}");
     let load = tree.node(tree.handle(b.frames[0]).unwrap()).unwrap();
     assert_eq!(load.parent(), Some(b.w.ground));
     assert_eq!(load.slot(), None);
@@ -363,12 +447,12 @@ fn refused_approach_retains_contacts_then_lawful_release_allows_retry() {
             height: 0
         }
     );
-    b.hands[0].walk_to(b.w.ground, approaches[0].1);
+    b.hands[0].walk_to(b.w.ground, clear);
     let retried = socket_end(&mut b.hands[0].s);
-    println!("HELD_RECOVERY same_approach_after_lawful_release={retried:?}");
+    println!("HELD_RECOVERY clear_walk_after_lawful_release={retried:?}");
     b.ok(
         retried,
-        "same approach after lawful support and release change",
+        "ordinary freedom after physical release; no forced-step claim",
     );
 }
 
