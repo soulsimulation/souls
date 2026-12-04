@@ -693,8 +693,14 @@ fn i5275_a_thing_in_another_bodys_hand_is_refused_held_by_another_naming_the_hol
 #[test]
 fn i5608_a_one_hand_move_is_given_the_hand_free_hands_reads_empty() {
     let walker = id(2);
-    let mug = WORLD.replace(r#"{1: 6, 2: "test:mug", 3: 4, 4: 1}"#, r#"{1: 6, 2: "test:mug", 3: 2, 4: 1}"#);
-    let pole = WORLD.replace(r#"{1: 7, 2: "test:pole", 3: 1}"#, r#"{1: 7, 2: "test:pole", 3: 2, 4: 1}"#);
+    let mug = WORLD.replace(
+        r#"{1: 6, 2: "test:mug", 3: 4, 4: 1}"#,
+        r#"{1: 6, 2: "test:mug", 3: 2, 4: 1}"#,
+    );
+    let pole = WORLD.replace(
+        r#"{1: 7, 2: "test:pole", 3: 1}"#,
+        r#"{1: 7, 2: "test:pole", 3: 2, 4: 1}"#,
+    );
     let crate_ = WORLD.replace(
         r#"{1: 10, 2: "test:hound", 3: 9, 4: 1}"#,
         r#"{1: 10, 2: "test:hound", 3: 9, 4: 1}, {1: 11, 2: "test:crate", 3: 2, 4: 1}"#,
@@ -709,7 +715,10 @@ fn i5608_a_one_hand_move_is_given_the_hand_free_hands_reads_empty() {
         let mut w = world_with(text, &[]);
         w.sync();
         let all = hands(&w.family);
-        assert!(in_slot(&w.tree, walker, all[0].slot).is_some(), "{what} in the left hand");
+        assert!(
+            in_slot(&w.tree, walker, all[0].slot).is_some(),
+            "{what} in the left hand"
+        );
         let empty: Vec<Name> = super::free_hands(&w.tree, &w.log.rules, walker, &all)
             .into_iter()
             .map(|h| h.resource)
@@ -717,7 +726,15 @@ fn i5608_a_one_hand_move_is_given_the_hand_free_hands_reads_empty() {
         let n = w
             .moves
             .start_with_empty(
-                &mut w.c, &mut w.due, &mut w.mint, &w.geo, walker, &press(), at, 0, &empty,
+                &mut w.c,
+                &mut w.due,
+                &mut w.mint,
+                &w.geo,
+                walker,
+                &press(),
+                at,
+                0,
+                &empty,
             )
             .unwrap_or_else(|r| panic!("{what}: {r}"));
         let limbs = &w.moves.record(n).expect("in progress").limbs;

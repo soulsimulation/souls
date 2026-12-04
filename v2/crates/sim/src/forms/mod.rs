@@ -1909,11 +1909,14 @@ impl Forms {
             .and_then(|f| f.get("needs"))
             .and_then(replica::rules::json::Value::arr)
             .unwrap_or(&[]);
-        let held = needs.iter().any(|n| match n.get("need").and_then(replica::rules::json::Value::str) {
-            Some("hand") => n.get("holds").is_some(),
-            Some("held_by_actor") => true,
-            _ => false,
-        });
+        let held =
+            needs.iter().any(
+                |n| match n.get("need").and_then(replica::rules::json::Value::str) {
+                    Some("hand") => n.get("holds").is_some(),
+                    Some("held_by_actor") => true,
+                    _ => false,
+                },
+            );
         if held {
             self.held_use.insert(intent);
         }

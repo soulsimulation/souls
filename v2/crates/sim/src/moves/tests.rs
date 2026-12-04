@@ -651,7 +651,15 @@ fn today_and_empty(
             w.c.claim(w.body, &carry).expect("the carry holds it");
         }
         let n = match w.moves.start_with_empty(
-            &mut w.c, &mut w.due, &mut w.mint, geo, w.body, &mv, w.target, 0, e,
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            geo,
+            w.body,
+            &mv,
+            w.target,
+            0,
+            e,
         ) {
             Ok(n) => n,
             Err(r) => {
@@ -696,13 +704,40 @@ fn a_one_hand_move_takes_an_empty_hand_when_there_is_one() {
     let rows: &[Row] = &[
         // Both hands empty: unchanged.
         ("wave", None, None, None, None, &[L, R], "left", "left"),
-        ("point", Some(Side::Right), None, None, None, &[L, R], "right", "right"),
+        (
+            "point",
+            Some(Side::Right),
+            None,
+            None,
+            None,
+            &[L, R],
+            "right",
+            "right",
+        ),
         ("press", None, None, None, None, &[L, R], "left", "left"),
         // A thing in the left hand: the right.
         ("wave", None, None, None, None, &[R], "left", "right"),
         ("point", None, None, None, None, &[R], "left", "right"),
-        ("point", Some(Side::Left), None, None, None, &[R], "left", "right"),
-        ("point", Some(Side::Right), None, None, None, &[R], "right", "right"),
+        (
+            "point",
+            Some(Side::Left),
+            None,
+            None,
+            None,
+            &[R],
+            "left",
+            "right",
+        ),
+        (
+            "point",
+            Some(Side::Right),
+            None,
+            None,
+            None,
+            &[R],
+            "right",
+            "right",
+        ),
         ("press", None, None, None, None, &[R], "left", "right"),
         ("touch", None, None, None, None, &[R], "left", "right"),
         ("dance", None, None, None, None, &[R], "left", "right"),
@@ -710,11 +745,38 @@ fn a_one_hand_move_takes_an_empty_hand_when_there_is_one() {
         // A thing in the right hand: the left, as today, and an aim to the right takes the left.
         ("wave", None, None, None, None, &[L], "left", "left"),
         ("press", None, None, None, None, &[L], "left", "left"),
-        ("wave", Some(Side::Right), None, None, None, &[L], "right", "left"),
-        ("point", Some(Side::Right), None, None, None, &[L], "right", "left"),
+        (
+            "wave",
+            Some(Side::Right),
+            None,
+            None,
+            None,
+            &[L],
+            "right",
+            "left",
+        ),
+        (
+            "point",
+            Some(Side::Right),
+            None,
+            None,
+            None,
+            &[L],
+            "right",
+            "left",
+        ),
         // Both hands full, or a two-handed thing: unchanged.
         ("wave", None, None, None, None, &[], "left", "left"),
-        ("point", Some(Side::Right), None, None, None, &[], "right", "right"),
+        (
+            "point",
+            Some(Side::Right),
+            None,
+            None,
+            None,
+            &[],
+            "right",
+            "right",
+        ),
         ("press", None, None, None, None, &[], "left", "left"),
         // A held point or a held tool's tip uses what the hand holds: unchanged. (A content move at a held point,
         // `consume`, is `hand` here; the form that starts it at a thing the body holds gives no empty hands.)
@@ -723,8 +785,26 @@ fn a_one_hand_move_takes_an_empty_hand_when_there_is_one() {
         // The empty hand cannot reach: today's hand, accepted as today.
         ("press", None, None, Some(R), None, &[R], "left", "left"),
         // A carry holds the empty hand (its load is not in the hand): it keeps it, and the move is refused as today.
-        ("wave", None, None, None, Some(R), &[R], "resource-blocked", "resource-blocked"),
-        ("press", None, None, None, Some(L), &[L], "resource-blocked", "resource-blocked"),
+        (
+            "wave",
+            None,
+            None,
+            None,
+            Some(R),
+            &[R],
+            "resource-blocked",
+            "resource-blocked",
+        ),
+        (
+            "press",
+            None,
+            None,
+            None,
+            Some(L),
+            &[L],
+            "resource-blocked",
+            "resource-blocked",
+        ),
     ];
     for &(name, side, tool, far, carry, empty, today, now) in rows {
         let geo = Filled { side, tool, far };

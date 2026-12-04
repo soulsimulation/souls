@@ -2043,6 +2043,8 @@ fn a_walk_a_whole_body_gesture_takes_the_legs_from_ends_claim_taken() {
 /// and the vessel put on the rack, the world restarted from its log between the take and the first wave. A move at
 /// the thing the body holds (a `consume`), and one whose form needs a thing in hand, keep the hand that holds it.
 #[test]
+// A real world on the real clock: its log is waited for in real time.
+#[allow(clippy::disallowed_methods)]
 fn i5608_a_wave_with_a_thing_in_one_hand_names_the_other_hand() {
     let store = Mem::with(Vec::new());
     let (run, mut a, _) = serve_on("i5608a", store.clone());
@@ -2073,41 +2075,64 @@ fn i5608_a_wave_with_a_thing_in_one_hand_names_the_other_hand() {
             })
             .collect()
     };
-    a.act("test:take", Some(vessel()), none()).expect("the vessel taken");
-    assert_eq!(parent(&run.replay(), vessel()), (Some(w1()), Some(1)), "in the left hand");
+    a.act("test:take", Some(vessel()), none())
+        .expect("the vessel taken");
+    assert_eq!(
+        parent(&run.replay(), vessel()),
+        (Some(w1()), Some(1)),
+        "in the left hand"
+    );
     // Restarted from the log, the world gives the same hand.
     run.stop();
     let (run, mut a, _) = serve_on("i5608b", store);
     // The Soul goes on from its last intent's sequence (the take's), as its gateway does.
     a.2 = 1;
-    assert_eq!(parent(&run.replay(), vessel()), (Some(w1()), Some(1)), "still in the left hand");
-    a.act("test:wave", Some(w1()), none()).expect("the wave lands");
+    assert_eq!(
+        parent(&run.replay(), vessel()),
+        (Some(w1()), Some(1)),
+        "still in the left hand"
+    );
+    a.act("test:wave", Some(w1()), none())
+        .expect("the wave lands");
     let first = moved(&run, "souls:wave", 0);
     println!("#5608 the vessel in the left hand: the wave names {first:?}");
     assert_eq!(first, ["souls:hand-right"], "the empty right hand");
     // A move at the thing it holds (a held point) uses the hand that holds it, as before.
-    a.act("test:sip", Some(vessel()), none()).expect("the sip lands");
+    a.act("test:sip", Some(vessel()), none())
+        .expect("the sip lands");
     let sip = moved(&run, "souls:consume", 0);
     println!("#5608 the vessel in the left hand: a consume at it names {sip:?}");
-    assert!(sip.contains(&"souls:hand-left".to_owned()), "the hand that holds it");
+    assert!(
+        sip.contains(&"souls:hand-left".to_owned()),
+        "the hand that holds it"
+    );
     // A press at the rack (the take's own press was the first) takes the empty hand; one whose form needs the vessel
     // in hand uses the hand that holds it.
-    a.act("test:ring_by_hand", Some(rack()), none()).expect("the ring lands");
+    a.act("test:ring_by_hand", Some(rack()), none())
+        .expect("the ring lands");
     let press = moved(&run, "souls:press", 1);
     println!("#5608 the vessel in the left hand: a press at the rack names {press:?}");
     assert_eq!(press, ["souls:hand-right"], "the empty right hand");
-    a.act("test:ring_holding", Some(rack()), none()).expect("the ring lands");
+    a.act("test:ring_holding", Some(rack()), none())
+        .expect("the ring lands");
     let holding = moved(&run, "souls:press", 2);
     println!("#5608 the vessel in the left hand: a press that needs it held names {holding:?}");
     assert_eq!(holding, ["souls:hand-left"], "the hand that holds it");
-    a.act("test:take", Some(near_can()), none()).expect("the can taken");
-    assert_eq!(parent(&run.replay(), near_can()), (Some(w1()), Some(2)), "in the right hand");
+    a.act("test:take", Some(near_can()), none())
+        .expect("the can taken");
+    assert_eq!(
+        parent(&run.replay(), near_can()),
+        (Some(w1()), Some(2)),
+        "in the right hand"
+    );
     let item = Value::Array(vec![Value::Array(vec![
         Value::Bytes(b"item".to_vec()),
         vessel().to_value(),
     ])]);
-    a.act("test:put", Some(rack()), p(&[(1, item)])).expect("the vessel put down");
-    a.act("test:wave", Some(w1()), none()).expect("the wave lands");
+    a.act("test:put", Some(rack()), p(&[(1, item)]))
+        .expect("the vessel put down");
+    a.act("test:wave", Some(w1()), none())
+        .expect("the wave lands");
     let second = moved(&run, "souls:wave", 1);
     println!("#5608 the can in the right hand: the wave names {second:?}");
     assert_eq!(second, ["souls:hand-left"], "the empty left hand");
