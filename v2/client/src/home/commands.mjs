@@ -109,7 +109,7 @@ function setDefault(home, named) {
 /** Stop an existing daemon without starting one just to stop it; wait for its final save and lock release. */
 async function stopForMove(home, soul) {
   const rt = runtimeOf(home, soul), lock = () => read(rt.lock);
-  if (existsSync(rt.socket)) {
+  if (process.platform === 'win32' || existsSync(rt.socket)) {   // a Windows pipe has no file
     try { await request(rt.socket, { op: 'stop' }); } catch (e) {
       if (!['ENOENT', 'ECONNREFUSED'].includes(e.code)) throw new Refused('daemon-not-stopped', 'the Soul has not stopped');
     }
