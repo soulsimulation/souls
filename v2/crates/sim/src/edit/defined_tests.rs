@@ -737,18 +737,29 @@ fn a_creators_load_is_never_a_top_placed_or_made() {
     let room = w.room;
     let made = crate::forms::amounts::made_fields(w.live.tree(), &full(&load));
     assert!(made.contains_key(&12), "a made load has its box");
-    w.edit(vec![
-        place(1, &full(&load), Ref::Node(room), BTreeMap::new()),
-        place(2, &full(&load), Ref::Node(room), made),
-        place(3, &full(&fixed), Ref::Node(room), BTreeMap::new()),
-    ])
-    .expect("placed");
-    let scene = crate::ground::scene::Scene::of(w.live.tree(), room).expect("the room's scene");
-    let loose: Vec<bool> = scene.solids.iter().map(|s| s.loose).collect();
-    assert_eq!(loose.len(), 3, "a box each");
+    let names = w
+        .edit(vec![
+            place(1, &full(&load), Ref::Node(room), BTreeMap::new()),
+            place(2, &full(&load), Ref::Node(room), made),
+            place(3, &full(&fixed), Ref::Node(room), BTreeMap::new()),
+        ])
+        .expect("placed");
+    // Each thing's boxes as the ground reads them where it stands (a room has no ground of its own to cut).
+    let tree = w.live.tree();
+    let at = tree.handle(room).expect("the room");
+    let loose: Vec<bool> = [1, 2, 3]
+        .iter()
+        .flat_map(|k| {
+            let thing = tree.handle(names[k]).expect("placed");
+            crate::ground::scene::Scene::of_child(tree, at, thing, None)
+                .expect("its part")
+                .solids
+        })
+        .map(|s| s.loose)
+        .collect();
     assert_eq!(
-        loose.iter().filter(|l| **l).count(),
-        2,
-        "the placed and the made load are loose, the deck is not: {loose:?}"
+        loose,
+        vec![true, true, false],
+        "a box each: the placed and the made load loose, the deck not"
     );
 }
