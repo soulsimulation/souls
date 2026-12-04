@@ -1,7 +1,7 @@
 //! V1 completion counts matching original stock, independent of interchangeable-part assignments.
 use std::collections::BTreeMap;
 
-pub(super) fn filled<K: Ord + Copy>(
+pub(crate) fn filled<K: Ord + Copy>(
     required: &[String],
     stock: &BTreeMap<K, String>,
     occupied: &[Option<(K, String)>],
