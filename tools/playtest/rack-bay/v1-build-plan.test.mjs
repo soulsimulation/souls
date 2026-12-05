@@ -108,3 +108,36 @@ test('two-bay first-bay staging uses the translated passing thirteen-place stock
     assert.deepEqual(other.op.at.map((n,i)=>Math.round(n*1000)+(i===2?1448:0)),part.op.at.map(n=>Math.round(n*1000)),part.place);
   }
 });
+
+for (const [preset, prefixCount, translation] of [['partial_deck', 13, 1448], ['corridor', 11, 2896]]) {
+  test(`${preset} completes each high-first bay and preserves the translated passing prefix`, () => {
+    const one = v1BuildPlan('single_bay').plan;
+    const plan = v1BuildPlan(preset).plan;
+    const prefix = Object.keys(one.slots).filter(name => preset !== 'corridor' || !name.startsWith('sheet_'));
+    assert.equal(prefix.length, prefixCount);
+    assert.deepEqual(Object.keys(plan.slots).slice(0, prefixCount), prefix);
+    for (const name of prefix) {
+      const translated = structuredClone(plan.slots[name]);
+      translated.at_mm[2] += translation;
+      assert.deepEqual(translated, one.slots[name], name);
+    }
+    const order = [...prefix];
+    for (let bay = 2; bay <= (preset === 'corridor' ? 3 : 2); bay++) {
+      order.push(`frame_${bay + 1}`);
+      for (const level of ['high', 'low']) for (const side of ['l', 'r']) order.push(`beam_${bay}_${level}_${side}`);
+      for (let joist = 1; joist <= 5; joist++) order.push(`joist_${bay}_${joist}`);
+    }
+    assert.deepEqual(Object.keys(plan.slots), order);
+  });
+}
+
+test('partial-deck first-bay staging copies only the three accepted two-bay corrections', () => {
+  const partial = setupParts('partial_deck', 'fixture-ground');
+  const two = setupParts('two_bays', 'fixture-ground');
+  for (const part of partial) assert.deepEqual(partial.find(p => p.place === part.place), two.find(p => p.place === part.place));
+  for (const part of setupParts('single_bay', 'fixture-ground')) {
+    const other = partial.find(p => p.place === part.place);
+    assert.deepEqual(other.op.at.map((n, i) => Math.round(n * 1000) + (i === 2 ? 1448 : 0)),
+      part.op.at.map(n => Math.round(n * 1000)), part.place);
+  }
+});
