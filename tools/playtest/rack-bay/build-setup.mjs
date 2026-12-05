@@ -34,6 +34,17 @@ function corridorParts(ground) {
 }
 
 export function setupParts(preset, ground) {
+  // Existing served shade preparation: standing bents on their targets, rails
+  // 500 mm outside theirs, and the cloth below its target. All remain loose.
+  if (preset === 'timber_shade') {
+    const {plan} = v1BuildPlan(preset);
+    return Object.entries(plan.slots).map(([place, slot], i) => {
+      const [x, , z] = slot.at_mm;
+      const outside = place === 'rail_l' ? -500 : place === 'rail_r' ? 500 : 0;
+      return {place, op: {op: 'place', name: i + 1, kind: slot.kinds[0], in: ground,
+        at: [ROW[0] + (x + outside) / 1000, 0, ROW[1] + z / 1000], title: place.replaceAll('_', ' ')}};
+    });
+  }
   if (preset === 'corridor') return corridorParts(ground);
   if (!['single_bay', 'two_bays', 'partial_deck', 'one_wall'].includes(preset)) throw new Error('unsupported joined-build case');
   const plan = preset === 'one_wall' ? makePlan(PRESETS.one_wall) : v1BuildPlan(preset).plan;

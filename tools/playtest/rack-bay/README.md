@@ -225,6 +225,15 @@ This helper does not reserve a window, regenerate artifacts or authorize a film.
 
 ### Explicit V1 build fixtures
 
+`--case timber_shade --crew 4` selects the exact five-place
+`content/kinds/construction/timber_shade.json` non-rack fixture through the same
+V1 selector, prejoin fixture check and original-joins-only runtime. It preserves
+the existing shade site's slots and materials and adds the ordinary build child.
+Preparation reuses the served shade fixture's standing loose bents, rails 500 mm
+outside their targets, and cloth under its target. The existing prejoin guard
+checks all three loaded material entries. Manual shade tests and the older
+helper-modified joined case do not prove execution of these exact fixture bytes.
+
 The joined runtime's `--case single_bay`, `two_bays` and `partial_deck` select
 exact 13-, 25- and 23-place entry bytes through `v1-build-plan.mjs`. This runtime
 selection is separate from the maker CLI's historical `two_bays` preset. The
