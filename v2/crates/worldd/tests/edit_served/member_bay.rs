@@ -654,11 +654,15 @@ fn eastern_future_beam_candidate_preparation() -> &'static str {
 
 // Every stock starts loose in the original prefix and full-recipe controls.
 fn eastern_future_beam_candidate_case(tag: &str) -> super::member_steps::Case {
+    loose_two_bay_case(tag, eastern_future_beam_candidate_preparation())
+}
+
+fn loose_two_bay_case(tag: &str, preparation: &str) -> super::member_steps::Case {
     use super::*;
     let c = super::member_steps::Case::exact_plan_with_preparation(
         tag,
         include_str!("member_bay_two_bays_v1.json"),
-        eastern_future_beam_candidate_preparation(),
+        preparation,
         4,
     );
     assert_eq!(c.places.len(), 25);
@@ -780,6 +784,81 @@ fn a1_v1_twenty_five_places_with_eastern_future_beam_candidate_after_four_joins(
                 .any(|link| tree.ty(link).as_str() == "mars:joint" && link.other == stock),
             "the sixth actual beam retains both native frame joints"
         );
+    }
+    c.replay();
+}
+
+fn composed_two_bay_preparation() -> &'static str {
+    include_str!("member_bay_preparation_two_bays_v1.json")
+}
+
+/// Small current-source acceptance before promoting the composed preparation to a full build.
+#[test]
+fn a1_v1_six_place_prefix_with_composed_two_bay_preparation_after_four_joins() {
+    composed_two_bay_build("ms-v1-six-composed", 6);
+}
+
+/// Run only after the six-place and existing authored future-sheet controls pass.
+#[test]
+fn a1_v1_twenty_five_places_with_composed_two_bay_preparation_after_four_joins() {
+    composed_two_bay_build("ms-v1-25-composed", 25);
+}
+
+fn composed_two_bay_build(tag: &str, places: usize) {
+    use super::*;
+    assert!(places == 6 || places == 25);
+    let mut c = loose_two_bay_case(tag, composed_two_bay_preparation());
+    c.join();
+    let joins = c.joins.clone();
+    assert_eq!(joins.len(), 4);
+    high_first_audit_through(&c, 90, places);
+    assert_eq!(c.joins, joins);
+    assert!(c.hands.iter().all(|h| h.sequence == 1));
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    let (copy, _) = served_copy(&c.w);
+    let tree = copy.tree();
+    for (place, stock) in [
+        ("frame_2", "frame_1"),
+        ("frame_1", "frame_2"),
+        ("beam_1_high_l", "beam_1_high_l"),
+        ("beam_1_high_r", "beam_1_low_l"),
+        ("beam_1_low_l", "beam_1_low_r"),
+        ("beam_1_low_r", "beam_1_high_r"),
+    ] {
+        let slot = c.places.iter().find(|p| p.name == place).unwrap().number;
+        assert_eq!(
+            worldd::assembly::in_slot(tree, c.site, slot),
+            Some(c.parts[stock]),
+            "preserve the accepted six-place material assignments"
+        );
+    }
+    if places == 25 {
+        for (place, stock) in [("sheet_1_1", "sheet_1_2"), ("sheet_1_2", "sheet_1_1")] {
+            let slot = c.places.iter().find(|p| p.name == place).unwrap().number;
+            assert_eq!(
+                worldd::assembly::in_slot(tree, c.site, slot),
+                Some(c.parts[stock]),
+                "the first bay uses its two original sheets"
+            );
+        }
+    }
+    let structure =
+        sim::structure::Structure::from_entries(&json::Value::Obj(seeded_entries(&c.w)));
+    let plan = tree.node(tree.handle(c.site).unwrap()).unwrap().kind().as_str();
+    for p in c.places.iter().take(places) {
+        let stock = worldd::assembly::in_slot(tree, c.site, p.number).unwrap();
+        for other in structure.plan_joins(plan, p.number) {
+            if let Some(other) = worldd::assembly::in_slot(tree, c.site, other) {
+                assert!(
+                    tree.links_at(stock)
+                        .iter()
+                        .any(|link| tree.ty(link).as_str() == "mars:joint" && link.other == other),
+                    "every completed place retains its native material joints: {}",
+                    p.name
+                );
+            }
+        }
     }
     c.replay();
 }
