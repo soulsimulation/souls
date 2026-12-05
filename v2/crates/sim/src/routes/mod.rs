@@ -18,7 +18,9 @@
 //!   through that chain, which is the shortest line on a piece with no hole, where there is one chain. On a piece with
 //!   a hole, the shorter of that and an A* over the piece's turning corners (where its edge turns by more than a half
 //!   turn, kept with the piece), each leg a straight walk; equal costs go by the corners' coordinates, and both
-//!   searches run from the lower end, so a walk and its reverse are one line. A route carries the first piece's line;
+//!   searches run from the lower end, so a walk and its reverse are one line. A point where a hole touches the
+//!   piece's edge has no width and nothing walks through it: it is a corner for each fan of triangles round it, and
+//!   a walk that reaches a vertex goes on only within the fan it came in by. A route carries the first piece's line;
 //!   the rest is cut as the body goes. The line treats the body as a point, which is right here: the patch is the
 //!   ground already shrunk by the body's radius.
 //! - **Ability masks.** A link needs bits ([`HANDS`], [`CLIMB`], [`WADE`], [`SWIM`]) and a body has bits; a body
