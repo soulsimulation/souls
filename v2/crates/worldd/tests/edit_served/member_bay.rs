@@ -455,7 +455,7 @@ fn a1_v1_sixth_beam_east_stock_native_pickup_diagnostic() {
             }
         }
         // `boundary` is the first uncommitted sequence; retain this phase across body-only Parts.
-        boundary_reached |= replay.tree().next() > boundary;
+        boundary_reached |= replay.tree().next() >= boundary;
         if !boundary_reached {
             continue;
         }
