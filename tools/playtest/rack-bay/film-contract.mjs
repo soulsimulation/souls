@@ -1,5 +1,7 @@
-// Film setup uses admitted BODY revisions, never cosmetic look differences.
+// The ordinary humanoids are the default. An explicit BODY selection keeps its
+// exact admitted revisions; cosmetic look differences never replace admission.
 export function filmBodies(catalogue, names, count) {
+  if (catalogue == null && names == null) return null;
   const presets = typeof names === 'string' ? names.split(',').map(s => s.trim()) : [];
   if (catalogue?.format !== 'souls/bodies/1' || presets.length !== count || presets.some(p => !p))
     throw Error('film requires an explicit body preset for every visible Soul');

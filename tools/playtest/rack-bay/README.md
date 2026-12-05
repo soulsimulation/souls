@@ -84,9 +84,14 @@ node tools/playtest/rack-bay/first-build.mjs --case single_bay --crew 4 \
 ```
 
 These artifact paths are illustrative; supply existing, source-pinned artifacts.
-This example is an integration run without recording. To record, supply `--record`,
-`--bodies <local catalogue directory>` and `--body-presets <comma-separated names>`
-with a distinct admitted BODY revision for every builder and the setup proposer.
+This example is an integration run without recording. Add `--record` to film the
+ordinary articulated default humanoids. Their existing model and animation assets
+must be available on the current page. No replacement BODY catalogue is required.
+For an optional historical custom-BODY control, supply `--bodies <local catalogue
+directory>` and `--body-presets <comma-separated names>` with a distinct admitted
+BODY revision for every builder and the setup proposer. These presets retain their
+normal admission and asset requirements; five different revisions are not a V1
+build acceptance requirement.
 Both film runtimes require `--browser-cache <ignored local browser cache>`. Install
 only Playwright's full bundled Chromium before reserving the window:
 
@@ -279,3 +284,10 @@ refusing high-left with `part.feed-unborne` (2953 mm direct placement).
 The first full observer RED at `f7dccc0020682f4a90d0c4ecdb4cc18ab235c45c`
 also remains preserved. The historical maker payload and all other preset bytes
 are checked separately; none of these failures is relabelled as a pass.
+
+The preparation reader requires actual stock geometry, stock separation, fixed-geometry
+clearance, public authority and flat supported ground. It records synthetic standing
+arrival verdicts under `standingArrivalHypotheses`, including blocked reasons and
+`executionProved: false`; those poses are not the controller's actual pickup and
+rotated-foot raise lay. Only admitted native execution proves those paths. The
+previous footprint and frame-approach refusals remain retained historical results.

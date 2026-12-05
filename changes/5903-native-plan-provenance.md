@@ -1,4 +1,4 @@
 ---
 type: internal
 ---
-Preparation proofs retain authored and native published plan hashes while requiring every parsed plan value to match.
+Build preparation uses the accepted one-holder frame, ordinary humanoids and separately reported standing-arrival hypotheses while preserving actual geometry checks.

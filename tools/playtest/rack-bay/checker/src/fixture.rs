@@ -10,7 +10,7 @@ fn geometry(
     stocks: &[Id],
     _footprint: &[[i64; 2]; 4],
     approaches: &[(J, J)],
-) -> R<()> {
+) -> R<Vec<J>> {
     use sim::activity::carry::{overlap, raise::Spec};
     let gh = tree.handle(ground).ok_or("fixture ground missing")?;
     let boxes = stocks
@@ -49,6 +49,7 @@ fn geometry(
             }
         }
     }
+    let mut hypotheses = Vec::new();
     for (i, (entry, slot)) in approaches.iter().enumerate() {
         sim::activity::carry::Load::of(entry).map_err(|r| format!("fixture load: {r}"))?;
         sim::activity::carry::grips::grips_of(entry).map_err(|r| format!("fixture grips: {r}"))?;
@@ -63,10 +64,25 @@ fn geometry(
             }
             fixed.extend(scene::Scene::of_child(tree, gh, child, None)?.solids);
         }
-        motion::arrival(entry, slot, Spec::of(entry).is_some(), &fixed)
-            .map_err(|r| format!("fixture.approach: stock {i}: {}: {}", r.name, r.detail))?;
+        // This standing target is not the member controller's rotated-foot,
+        // half-thickness raise lay, nor a promise about later stock positions.
+        // Keep its native verdict as a hypothesis; the actual moves still have
+        // their own collision, support and reach admission at execution time.
+        let mut hypothesis = vec![
+            ("stock", num(i as i64)),
+            ("executionProved", J::Bool(false)),
+        ];
+        match motion::arrival(entry, slot, Spec::of(entry).is_some(), &fixed) {
+            Ok(_) => hypothesis.push(("clear", J::Bool(true))),
+            Err(reason) => {
+                hypothesis.push(("clear", J::Bool(false)));
+                hypothesis.push(("reason", text(reason.name)));
+                hypothesis.push(("detail", text(reason.detail)));
+            }
+        }
+        hypotheses.push(obj(hypothesis));
     }
-    Ok(())
+    Ok(hypotheses)
 }
 
 fn read_id(v: &J) -> R<Id> {
@@ -285,7 +301,7 @@ fn prepared(input: &J) -> R<J> {
         }
     }
     let footprint = ground::ring(extent[0], extent[1], extent[2], extent[3]);
-    geometry(&tree, ground, &ids, &footprint, &approaches)?;
+    let standing_arrival_hypotheses = geometry(&tree, ground, &ids, &footprint, &approaches)?;
     let stock_geometry = ids
         .iter()
         .map(|id| {
@@ -340,6 +356,10 @@ fn prepared(input: &J) -> R<J> {
     Ok(obj(vec![
         ("stockGeometry", J::Arr(stock_geometry)),
         (
+            "standingArrivalHypotheses",
+            J::Arr(standing_arrival_hypotheses),
+        ),
+        (
             "planFootprint_um",
             J::Arr(
                 footprint
@@ -353,7 +373,7 @@ fn prepared(input: &J) -> R<J> {
         (
             "coverage",
             text(
-                "committed stock envelopes and initial local arrival; future plan footprint reported only, not pickup, whole-build routing or support faces",
+                "committed stock envelopes; future footprint and standing arrival hypotheses reported only, not executed pickup, raise paths, whole-build routing or support faces",
             ),
         ),
         (
