@@ -29,7 +29,9 @@
 //! - **Still bodies** (Gene's decision, 0.132 A2-3: no Soul is left stuck). When the only way is blocked, the world
 //!   moves a still body aside by the smallest step that clears the walker's line: across that line, to
 //!   [`CLEAR`] from it, onto legal ground and clear of every other body, the nearer side first, at walking speed and
-//!   in a straight line, as the last rung walks (nothing teleports). A body staying by its own order (E3;
+//!   in a straight line, as the last rung walks (nothing teleports). Each tick of that step is guarded as a walk's step
+//!   is (#4215, #6178): one that would close on a body near it on its level ends the step where the body stands
+//!   (`Ladder::guard_steps`). A body staying by its own order (E3;
 //!   `Runner::staying`) is sent nothing and never moved, and the walker passes it (other bodies are a preference, not
 //!   a wall).
 //! - **The last rung.** A body found on illegal ground (by [`crate::ground::exits::check`], on a rebuild, a size
@@ -99,6 +101,9 @@ pub const NEAR: i64 = 1_200_000;
 /// A still body stepped aside stands at least this far across the walker's line, µm: two standard bodies' radii and
 /// 0.1 m, so a walker passes it.
 pub const CLEAR: i64 = (2 * crate::ground::HUMAN_RADIUS + 100) * 1000;
+/// Two bodies' own room together, µm: the walk's room, both radii and slack (`skills::route`, #4215). A still body
+/// stepped aside closes on no body inside it ([`Ladder::stepping_aside`], #6178).
+pub const APART: i64 = 2 * skills::route::ROOM + skills::route::SLACK;
 /// The walks planned on changed ground are all planned again within this, µs (G3's bar is 2 s).
 pub const REPLAN_WITHIN: Micros = 1_000_000;
 
@@ -583,6 +588,8 @@ pub struct Ladder {
     spread: usize,
     /// Where still bodies stepped aside this tick are going (node and point), so two are not sent to one place.
     aside: Vec<(Id, Vec3)>,
+    /// The still bodies being stepped aside, and each one's speed: each tick's step is guarded (#6178).
+    stepping: BTreeMap<Id, i64>,
     /// A served world's ladder (`worldd`, 0.133 N1): no route search on the clock thread; the reroute rung asks the
     /// world's planner again ([`Ladder::served`]).
     served: bool,
@@ -672,6 +679,11 @@ impl Ladder {
     /// Whether every walk has ended (arrived or by name) and no walk-out is under way.
     pub fn done(&self, runner: &Runner) -> bool {
         self.outs.is_empty() && runner.runs.is_empty()
+    }
+
+    /// Whether still body `body` is being stepped aside, its next step guarded (#6178).
+    pub fn stepping_aside(&self, body: Id) -> bool {
+        self.stepping.contains_key(&body)
     }
 
     fn record(&mut self, at: Micros, who: Id, order: Id, rung: Rung) {
@@ -1180,6 +1192,7 @@ impl Ladder {
                             };
                             if runner.controller.carry(s, track).is_ok() {
                                 self.aside.push((sn, to));
+                                self.stepping.insert(s, speed);
                                 self.record(
                                     now,
                                     who,
@@ -1214,6 +1227,61 @@ impl Ladder {
                         c.rerouted();
                     }
                 }
+            }
+        }
+        // The next tick's step of each still body being stepped aside, those begun this tick too (#6178).
+        self.guard_steps(runner);
+    }
+
+    /// Each still body being stepped aside, guarded as the walk guards a step (#4215): its next tick's step closes on
+    /// each body near it on its level by at most half the gap beyond two bodies' room ([`APART`]), and not at all when
+    /// already inside it. A step the guard holds ends the step aside where the body stands (its track cut to where it
+    /// is, no other move). A step aside that has ended is let go.
+    fn guard_steps(&mut self, runner: &mut Runner) {
+        let stepping: Vec<(Id, i64)> = self.stepping.iter().map(|(&s, &v)| (s, v)).collect();
+        for (s, speed) in stepping {
+            let (Some(b), Some((node, to)), true) = (
+                runner.controller.body(s).copied(),
+                runner.controller.lands_at(s),
+                runner.controller.carried(s),
+            ) else {
+                self.stepping.remove(&s);
+                continue;
+            };
+            let p = b.pose.position;
+            let left = len(p, to);
+            if left == 0 {
+                continue;
+            }
+            let step = (speed * runner.tick / 1_000_000).min(left);
+            let next = Vec3::new(
+                p.x + (i128::from(to.x - p.x) * i128::from(step) / i128::from(left)) as i64,
+                p.y,
+                p.z + (i128::from(to.z - p.z) * i128::from(step) / i128::from(left)) as i64,
+            );
+            let (n, here) = crate::index::place_of(&b);
+            let held = runner
+                .controller
+                .near()
+                .bodies_within(n, here, NEAR)
+                .into_iter()
+                .filter(|&(id, _)| id != s)
+                .filter_map(|(id, _)| runner.controller.body(id).map(|o| o.pose.position))
+                .filter(|o| (o.y - p.y).abs() < skills::route::LEVEL)
+                .any(|o| {
+                    let (was, will) = (len(o, p), len(o, next));
+                    will < was && was - will > ((was - APART) / 2).max(0)
+                });
+            if held {
+                let track = Track {
+                    link: None,
+                    line: vec![p],
+                    speed,
+                    to: node,
+                    arrive: None,
+                    hold: false,
+                };
+                let _ = runner.controller.carry_on(s, track);
             }
         }
     }
