@@ -273,7 +273,8 @@ test('R10 A1, A2, A3: every answer carries its age; a copy cut off for 30 s says
   }
   assert.ok(firstSaid !== null && firstSaid < 10_000, `said so ${Math.round(firstSaid)} ms after the cut`);
   const last = seen.at(-1);
-  assert.ok(last.gap.ms > 25_000 && last.age > 25_000, JSON.stringify(last));
+  // K08: a look no longer asks the world first, so the gap runs from FRESH_MS (8 s) after the copy's last confirmation.
+  assert.ok(last.age > 25_000 && last.gap.ms >= last.age - 8000 - 100, JSON.stringify(last));
   // Restored: current again, and since this world has written nothing for over 30 s, asleep since then, not stale.
   relay.refuse = false; relay.deaf = false; relay.cut();
   const back = await waitFor(async () => { const a = await ask({ op: 'look' }); return !a.gap && a; }, 30_000);
