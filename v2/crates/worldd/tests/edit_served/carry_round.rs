@@ -378,9 +378,13 @@ fn none_through_load(
 /// release, each carrier is within the carry's touch reach ([`GRIP_REACH`], 0.7 m) of frame A's own outline on the
 /// plan, and the frame's heights meet the band between the carrier's feet and its standing reach. (A frame carried
 /// standing has both its grips, `grip_low` and `grip_high`, at its middle on the plan, a metre from either end carrier,
-/// so the reach is measured to the frame.) At the last held sample its lowest face is on the ground (within 1 mm), and
-/// at rest (`rest`, its corners) it lies where it was last held, within 1 mm: a frame let go early, in the air, and
-/// dropped the rest of the way fails here.
+/// so the reach is measured to the frame.) That reach check is a sanity check, worked out from the crew's samples.
+///
+/// The proof is frame A's own records. Its release is its own transfer record: it leaves the crew's node for the
+/// ground. That record comes after the crew's last lowering sample (the last sample lower than the one before it). The
+/// pose it records puts its lowest face on the ground, within 1 mm, with the ground as its support. At rest (`rest`,
+/// its corners) it lies where that record put it, within 1 mm. A frame let go in the air, dropping while the crew
+/// still lowers, fails here.
 fn held_through_release(
     c: &StandCrew,
     mark: (usize, Vec3, Vec3),
@@ -388,10 +392,13 @@ fn held_through_release(
     rest: &[Vec3],
     what: &str,
 ) {
-    use replica::effects::{Body, Change};
+    use replica::effects::{Body, Change, TransferRec};
     use sim::activity::carry::GRIP_REACH;
     let mut held: Vec<(Vec<Vec3>, [Vec3; 2])> = Vec::new();
     let (mut fb, mut bb) = (mark.1, mark.2);
+    // The crew node's heights, sample by sample; frame A's own leave (its pose, and how many crew samples came first).
+    let mut heights: Vec<i64> = Vec::new();
+    let mut release: Option<(replica::pose::Pose, usize)> = None;
     for p in &logged(&c.w)[mark.0..] {
         if let Some(Value::Array(r)) = p.rest.get(&answers::BODIES) {
             for (id, pose, _) in r.iter().filter_map(worldd::bodies::read_row) {
@@ -403,6 +410,12 @@ fn held_through_release(
             }
         }
         for e in &p.effects {
+            if let Body::Transfer(TransferRec::Leave { node, pose, .. }) = &e.body
+                && *node == c.fa
+                && release.is_none()
+            {
+                release = Some((*pose, heights.len()));
+            }
             let Body::Changes(cs) = &e.body else { continue };
             let Some((at, turn)) = cs.iter().find_map(|c2| match &c2.change {
                 Change::Motion(h) if h.node == c.crew => {
@@ -426,8 +439,66 @@ fn held_through_release(
                 .collect();
             corners.sort_by_key(|p| p.y);
             held.push((corners, [bb, fb]));
+            heights.push(at.y);
         }
     }
+    // Frame A's own release record: after the crew's last lowering sample, on the ground.
+    let (pose, before) = release.unwrap_or_else(|| panic!("{what}: frame A's own release record"));
+    let lowered = (1..heights.len())
+        .filter(|&k| heights[k] < heights[k - 1])
+        .max();
+    println!(
+        "{what}: frame A leaves its crew after {before} of {} crew samples; the last lowering sample is {lowered:?}",
+        heights.len()
+    );
+    assert!(
+        lowered.is_some_and(|k| k < before),
+        "{what}: released after the crew's last lowering sample: {lowered:?}, released after {before}"
+    );
+    assert_eq!(pose.frame.node, c.g, "{what}: released onto the ground");
+    assert!(
+        matches!(pose.support, Support::Surface { surface, height: 0 } if surface == c.g),
+        "{what}: its recorded support is the ground: {:?}",
+        pose.support
+    );
+    let own: Vec<Vec3> = {
+        let [w, h, d] = [1_219_000 / 2, 2_438_000, 76_000 / 2];
+        let mut v: Vec<Vec3> = [-w, w]
+            .into_iter()
+            .flat_map(|u| [0, h].map(|y| (u, y)))
+            .flat_map(|(u, y)| {
+                [-d, d].map(|s| {
+                    let r = pose.orientation.rotate(Vec3::new(u, y, s)).unwrap();
+                    Vec3::new(
+                        pose.position.x + r.x,
+                        pose.position.y + r.y,
+                        pose.position.z + r.z,
+                    )
+                })
+            })
+            .collect();
+        v.sort_by_key(|p| p.y);
+        v
+    };
+    println!(
+        "{what}: frame A's recorded release pose: lowest face {} µm up",
+        own[0].y
+    );
+    assert!(
+        own[0].y.abs() <= 1_000,
+        "{what}: released on the ground: its recorded lowest face is {} µm up",
+        own[0].y
+    );
+    for a in &own {
+        assert!(
+            rest.iter().any(|b| (a.x - b.x).abs() <= 1_000
+                && (a.y - b.y).abs() <= 1_000
+                && (a.z - b.z).abs() <= 1_000),
+            "{what}: at rest where its release record put it: {own:?} then {rest:?}"
+        );
+    }
+    // The sanity check: within reach at every crew sample to the release.
+    held.truncate(before);
     assert!(!held.is_empty(), "{what}: frame A's held samples");
     for (k, (corners, bodies)) in held.iter().enumerate() {
         let ring = hull(corners.iter().map(|v| [v.x, v.z]).collect());

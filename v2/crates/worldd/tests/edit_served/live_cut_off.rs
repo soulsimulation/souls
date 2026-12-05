@@ -11,11 +11,24 @@ use sim::ground::scene::xform_to;
 /// come in by an open side. The creator's one batch of the bay's two frames and two low beams, seated live with no
 /// geometry fields, would shut it in: the frames are only posts at the corners, and the low beams (254–356 mm up)
 /// close the sides. It is refused `edit.would-cut-off` naming the Soul's body, and nothing is seated. The Soul walks
-/// out 3 m east of the bay; the same batch then commits. (The same batch with the beams given an empty solids list
-/// was accepted with the Soul inside: the low beams' bounds boxes are what close the way.)
+/// out 3 m east of the bay; the same batch then commits.
 #[test]
 fn a_live_low_beam_that_would_shut_a_soul_in_is_refused() {
-    let d = scratch("g6035c");
+    shut_in("g6035c", true);
+}
+
+/// The control, in a second world set up the same way: the same batch with the two low beams given an explicit empty
+/// solids list (kept as given) is accepted with the Soul still inside, so the low beams' bounds boxes are what close
+/// the way in [`a_live_low_beam_that_would_shut_a_soul_in_is_refused`].
+#[test]
+fn the_same_batch_with_boxless_beams_is_accepted_with_the_soul_inside() {
+    shut_in("g6035n", false);
+}
+
+/// The bay, its walled ends and the Soul in its middle, then the creator's batch of the frames and low beams: the low
+/// beams with their bounds boxes (`boxes`, no geometry fields sent) or with an explicit empty solids list.
+fn shut_in(tag: &str, boxes: bool) {
+    let d = scratch(tag);
     let (facts, slots) = yard_world(&d);
     let w = seed_entries(&d, &facts, 1, (52, -20), Some(&d.join("entries")));
     let (creator_id, creator_actor) = creator(0xa9);
@@ -75,15 +88,19 @@ fn a_live_low_beam_that_would_shut_a_soul_in_is_refused() {
     };
     // The bay's frames and low beams, in one batch: a frame stands only braced by a level of beams (`support.none`
     // otherwise), so the two low beams go in with them.
-    let seat = |name: u64, kind: &str, slot: &str| {
-        place(name, &y, kind, Ok((bay, y.slots[slot])), BTreeMap::new())
+    let seat = |name: u64, kind: &str, slot: &str, fields: BTreeMap<u64, Value>| {
+        place(name, &y, kind, Ok((bay, y.slots[slot])), fields)
+    };
+    let beam = || match boxes {
+        true => BTreeMap::new(),
+        false => BTreeMap::from([(sim::ground::scene::F_SOLIDS, Value::Array(Vec::new()))]),
     };
     let frames_and_low_beams = || {
         vec![
-            seat(1, "mars:rack_upright", "upright_a"),
-            seat(2, "mars:rack_upright", "upright_b"),
-            seat(3, "mars:rack_beam", "beam_low_l"),
-            seat(4, "mars:rack_beam", "beam_low_r"),
+            seat(1, "mars:rack_upright", "upright_a", BTreeMap::new()),
+            seat(2, "mars:rack_upright", "upright_b", BTreeMap::new()),
+            seat(3, "mars:rack_beam", "beam_low_l", beam()),
+            seat(4, "mars:rack_beam", "beam_low_r", beam()),
         ]
     };
     let seated = || {
@@ -120,7 +137,18 @@ fn a_live_low_beam_that_would_shut_a_soul_in_is_refused() {
 
     // The frames and low beams would shut it in: refused, naming the Soul, and nothing seated.
     let got = batch(frames_and_low_beams());
-    println!("the creator seats the frames and low beams: {got:?}");
+    println!("the creator seats the frames and low beams (boxes {boxes}): {got:?}");
+    if !boxes {
+        // The control: no boxes on the beams, so the sides stay open and nothing shuts the Soul in.
+        assert_eq!(got.kind, 1, "accepted with the Soul inside: {got:?}");
+        assert_eq!(seated(), 4, "both frames and both low beams seated");
+        let at = body_at(&w, body);
+        assert!(
+            near(at, inside),
+            "the Soul still in the bay's middle: {at:?}"
+        );
+        return;
+    }
     assert_eq!(
         (got.kind, got.reason.as_str()),
         (2, "edit.would-cut-off"),
