@@ -889,3 +889,59 @@ fn a_route_across_square_edges_aims_where_the_measure_crosses_them() {
         );
     }
 }
+
+#[test]
+fn a_walk_from_the_first_aim_to_the_second_stays_on_its_piece() {
+    // Flat open ground from -32 m to 32 m both ways, and a pond 8 m by 2.5 m in the square east of x = 0, across the
+    // straight way between the two square edges x = 0 and x = 16 m (#6183).
+    let tile = |tx: i64, tz: i64| {
+        format!(
+            r#"{{"tx": {tx}, "tz": {tz}, "heights": "AAAAAAAAAAAAAAAAAAAAAA==", "classes": "AA=="}}"#
+        )
+    };
+    let pond = r#"{"id": "pond", "kind": "pond", "level": 0, "name": "a pond", "of": "water",
+        "polygon": [[4000, -3000], [12000, -3000], [12000, -500], [4000, -500]]}"#;
+    let text = format!(
+        r#"{{"format": "souls/import-eden/1", "kinds": [], "things": [], "doors": [], "places": [{pond}], "bake": {{}},
+          "byRef": {{}}, "ground": {{"tileM": 32, "tiles": [{}]}}}}"#,
+        [tile(-1, -1), tile(0, -1), tile(-1, 0), tile(0, 0)].join(", ")
+    );
+    let im = import_eden::load(&text).expect("the world loads");
+    let ground = im.nodes["ground"];
+    let mut map = Map::build(&im.tree, ground, &version_of).expect("the map");
+    let spot = |map: &Map, p: [i64; 2]| {
+        map.spot(ground, Vec3::new(p[0] * 1000, 0, p[1] * 1000))
+            .expect("on the open ground")
+    };
+    let (a, b) = ([-2_000, -1_500], [18_000, -1_500]);
+    let (from, to) = (spot(&map, a), spot(&map, b));
+    let r = map.route(&im.tree, from, to, DRY).expect("a route");
+    let aims: Vec<[i64; 2]> = r.waypoints.iter().map(|w| [w[0], w[2]]).collect();
+    assert_eq!(
+        r.crossed.len(),
+        3,
+        "two square edges, then the goal: {:?}",
+        r.crossed
+    );
+    let piece = r.crossed[1].1;
+    let straight = map.line(piece, aims[0], [16_000, -1_500]);
+    let stretch = map.line(piece, aims[0], aims[1]);
+    println!(
+        "aims {aims:?}, from the first aim straight on: {straight:?}, to the second aim: {stretch:?}"
+    );
+    assert!(
+        straight.len() > 2,
+        "the straight way on from the first aim runs into the pond: {straight:?}"
+    );
+    assert_eq!(
+        aims[0],
+        [0, -1_500],
+        "the first aim is where the measured line crosses x = 0"
+    );
+    assert_eq!(aims[1][0], 16_000, "the second aim lies on x = 16 m");
+    assert_eq!(
+        stretch,
+        vec![aims[0], aims[1]],
+        "the walk from the first aim to the second is straight on its piece"
+    );
+}
