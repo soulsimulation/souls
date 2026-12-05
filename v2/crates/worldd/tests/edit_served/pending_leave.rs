@@ -76,22 +76,31 @@ fn terminal_parts(parts: &[Part], intent: Id) -> Vec<Got> {
 // Keep this poll local to this fixture; the injected reader makes append interleavings deterministic.
 fn release_poll(mut read: impl FnMut() -> Vec<Part>, crew: Id, intent: Id) -> (bool, Vec<Got>) {
     let parts = read();
-    let released = parts
-        .iter()
-        .flat_map(|p| &p.effects)
-        .flat_map(|e| e.events.iter().flatten())
-        .any(|ev| {
-            ev.name.as_str() == GRIPS
-                && ev.fields.get(&1) == Some(&crew.to_value())
-                && Holds::read(&Value::Map(ev.fields.clone())).is_some_and(|h| h.phase == RELEASED)
-        });
-    let receipts = terminal_parts(&read(), intent);
+    let released_record = parts.iter().position(|part| {
+        part.effects
+            .iter()
+            .flat_map(|e| e.events.iter().flatten())
+            .any(|ev| {
+                ev.name.as_str() == GRIPS
+                    && ev.fields.get(&1) == Some(&crew.to_value())
+                    && Holds::read(&Value::Map(ev.fields.clone()))
+                        .is_some_and(|h| h.phase == RELEASED)
+            })
+    });
+    let released = released_record.is_some();
+    let receipts = terminal_parts(&parts, intent);
     assert!(
         receipts.len() <= 1,
         "one final answer for the original leave"
     );
-    if !receipts.is_empty() {
-        assert!(released, "receipt cannot precede physical release");
+    if let Some(receipt_record) = parts
+        .iter()
+        .position(|part| !terminal_parts(std::slice::from_ref(part), intent).is_empty())
+    {
+        assert!(
+            released_record.is_some_and(|record| record <= receipt_record),
+            "receipt cannot precede physical release"
+        );
     }
     (released, receipts)
 }
