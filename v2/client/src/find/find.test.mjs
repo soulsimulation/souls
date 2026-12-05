@@ -122,3 +122,12 @@ test('a find on a Map of rows finds what a find on the same rows as a list does,
   same('after a change');
   same('again, unchanged');
 });
+
+test('#6062: an id given whole finds its row first, and a Soul\'s id its body (memory names people by it)', () => {
+  const body = { ...row('ab-12', 'Kofi', 'souls:body'), soul: 'ab-9', parent: 'g-library', path: ['World', 'the library'] };
+  const chair = row('ab-33', 'chair 9', 'eden:chair');
+  const all = new Map([[body.id, body], [chair.id, chair]]);
+  assert.deepEqual(find(all, 'ab-9').found.map((r) => r.id), ['ab-12', 'ab-33'], 'the body first, by its Soul\'s id');
+  assert.deepEqual(find(all, 'ab-33').found[0].id, 'ab-33');
+  assert.equal(find(all, 'Kofi').found[0].in, 'the library, World', 'a Soul\'s name says where its body is now');
+});

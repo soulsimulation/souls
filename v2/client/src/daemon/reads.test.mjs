@@ -123,3 +123,12 @@ test('#5926: kind records are left out of context, find and query by default, co
   assert.deepEqual(requestOf(['context', 'library', '--kinds']).req, { op: 'context', words: 'library', kinds: true });
   assert.equal(requestOf(['find', 'library']).req.kinds, undefined);
 });
+
+test('K12: a query\'s find uses the kinds\' synonyms, as find does', () => {
+  const kinds = { 'eden:fountain': { format: 'souls-entry/1', kind: 'eden:fountain', card: { synonyms: ['syn_spring'] }, text: { syn_spring: 'spring' } } };
+  const [none] = query(rows, [{ find: 'spring' }]).answers;
+  assert.deepEqual(none.found, [], 'without the entries, the synonym is no word of the fountain\'s');
+  const [found, near] = query(rows, [{ find: 'spring' }, { find: 'spring', near: 'the square', within: 500 }], { kinds }).answers;
+  assert.deepEqual(found.found.map((f) => f.id), ['w-7'], 'the fountain, by its card\'s synonym');
+  assert.deepEqual(near.found.map((f) => f.id), ['w-7'], 'and near a place too');
+});

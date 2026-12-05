@@ -81,6 +81,7 @@ let peopleKit:typeof import('./people-kit.ts')|null=null,peopleKitLoad:Promise<t
 const loadPeopleKit=()=>peopleKitLoad??=import('./people-kit.ts').then(m=>peopleKit=m,e=>{peopleKitLoad=null;throw e;});
 if(!newWorld)void loadPeopleKit().catch(()=>{});
 import {depictedWorldLocations,type WorldLocation} from './WorldLocations.ts';
+import {namedLocations,namedSignature,withNamed,type NamedNode} from './named-locations.ts';
 import {InitialWorldReadiness,successfulInitialLookup,type InitialWorldProgress} from './InitialWorldReadiness.ts';
 import { FloaterView, KinScenery } from '../../../mars/viewer/app/engine-view/floaters.ts';
 import { floaterBody } from '../../../mars/viewer/engine/bodies/body.ts';
@@ -125,7 +126,7 @@ import {WorldEdgeItems} from './WorldEdgeItems.ts';
 import { WorldNavigation, createWorldOrbitControls, type ManualNavigation, type CameraMove } from './WorldNavigation.ts';
 import {WorldPlaceCamera} from './WorldPlaceCamera.ts';
 import { composeVisibleViewport, viewportNote, visibleViewport, type ViewportInsets } from './WorldViewport.ts';
-import { DOING_DISPLAY, nameTag, placeWorldLabels, plateAnchor, type LabelBox, type LabelOffset } from './WorldLabels.ts';
+import { DOING_DISPLAY, nameTag, placeWorldLabels, plateAnchor, seatedPlate, type LabelBox, type LabelOffset } from './WorldLabels.ts';
 import { cardLook, fadeCard, TAG_SHOWN_MIN } from './WorldCardSight.ts';
 import {projectSpeechAnchors,type SpeechAnchorPoint} from './WorldSpeechAnchors.ts';
 import {bubbleLift,bubbleShows,paintSpeakingDot,speakingClock,speakingNow} from './dialogue-speaking.ts';
@@ -188,6 +189,8 @@ type Past = { tick: number; playing: boolean; chunks: Chunk[]; extending: boolea
 /** What is on screen, for the panels (written by the frame loop, read on React renders). */
 type Shown = { tick: number; datetime: string | null; take: Take | null; entities: Record<string, SampledEntity> };
 type Label = { obj: CSS2DObject; head: THREE.Vector3; /** The speech bubble, anchored above the head, apart from the name tag. */ bubble: CSS2DObject; name: HTMLElement; line: HTMLElement; card: HTMLElement; offset: LabelOffset; text: string;
+  /** A seated body's plate sits over its head (`up`); `tall`: the plate's drawn height (px) when it took room last frame, so the bubble stands on it. */
+  up?: boolean; tall?: number;
   /** #2195: the card's eased opacity, whether it is emphasised, and its last sightline check (performance.now ms). */
   shown: number; emphasis: boolean; occluded: boolean; checkedAt: number;
   /** The Soul is drawn this frame (its tag may still be faded out); `ahead`: in front of the camera; `bubbleBusy`: the
@@ -461,6 +464,9 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     const waterDetail=new WorldWaterDetail(()=>!!reducedMotionQuery?.matches,()=>quality.tier==='phone'),waterDetailOff=new URLSearchParams(location.search).get('water')==='0';  // ?water=0: before/after comparisons
     waterDetail.boats=AFLOAT;(window as unknown as {__soulsWater?:unknown}).__soulsWater=waterDetail.stats;    const idleLife=new WorldIdleLife();const bodyPoses=new WorldBodyPoses();const idleSouls:IdleSoul[]=[];const idleSphere=new THREE.Sphere();let attentionTargets=new Map<string,readonly string[]>();
     const contextViews=new WorldContextViews(apiPath,abort.signal,()=>{const state=latestViewerState.current;if(state&&!abort.signal.aborted)context.current.onViewerState?.({...state});},newWorld,place=>initialGate?.snapshot().stage==='ready'?placePreviews.captureLocation(place,sceneKey??''):Promise.resolve(null));  // a moved world's place with no kept picture is drawn here (tools/world-launcher/place-shots.mjs)
+    // K18 (#6069): a creator's new or changed name shows in an open Explore: once a second, when the stream's named places
+    // say something new, the page shows its locations again, as the context's listing does when it has read a page
+    {let said=namedSignature(null);const t=setInterval(()=>{const now=namedSignature(buildNodes() as ReadonlyMap<string,NamedNode>|null);if(now===said)return;said=now;const state=latestViewerState.current;if(state&&!abort.signal.aborted)context.current.onViewerState?.({...state});},1000);abort.signal.addEventListener('abort',()=>clearInterval(t));}
     const edgeItems=new WorldEdgeItems(apiPath('/v1/edge/items'));scene.add(edgeItems.group);if(oldViews())edgeItems.start(abort.signal);  // things lying around (together/1); none on a v2 world without old views
     const early=newWorld?takeEarlyLayer():null;if(early)abort.signal.addEventListener('abort',()=>early.abort.abort());const entityLayer=early?.layer??new WorldEntityLayer(apiPath);entityLayerRef.current=entityLayer;{const q=new URLSearchParams(location.search);entityLayer.scatterPooling=q.get('scatterPools')!=='0';entityLayer.motionInstancing=q.get('motionPools')!=='0';entityLayer.scatterPools.cellSize=Number(q.get('scatterCell'))||(quality.tier==='phone'?192:Infinity);}  // P7b: a phone's layer may have started before this page's code was in (early-layer.ts)
     scene.add(entityLayer.group);entityLayer.cover.bindScene(scene);let entityWorldFramed=false,rideNames:string[]|null=null,rideNamesAt=0,rideCarriers:CarrierPose[]=[],rideCars:string[]=[],rideCarWheels=new Map<string,[number,number]>(),rideWheels=new Map<string,string>(),carrierIds:string[]=[],carrierRecords:object|null=null;
@@ -600,11 +606,17 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
         if(!shot)return false;groupSelection.clear();members.forEach(m=>groupSelection.add(m.id));context.current.onSelect(members[0].id);controls.target.copy(shot.target);camera.position.copy(shot.position);camera.lookAt(shot.target);controls.update();return true;
       },
       refreshLocations:()=>void contextViews.refresh(),
-      locationPage:()=>!expansion&&entityLayer.active&&!past.current?contextViews.page():null,
+      locationPage:()=>{if(expansion||!entityLayer.active||past.current)return null;const page=contextViews.page();if(!page)return page;
+        // K18: the count says the named places too (an imported one a creator renamed stands for its listed row)
+        const more=namedLocations(buildNodes() as ReadonlyMap<string,NamedNode>|null,page.query).filter(l=>!l.origin).length;return more?{...page,total:page.total+more}:page;},
       searchLocations:query=>void contextViews.search(query),
       moreLocations:()=>void contextViews.more(),
       cancelLocationPictures:()=>contextViews.cancelPictures(),
-      locations:()=>expansion&&!past.current?CURATED_WORLD_LOCATIONS:entityLayer.active&&!past.current?contextViews.locations:depictedLocations,
+      locations:()=>{const listed=expansion&&!past.current?CURATED_WORLD_LOCATIONS:entityLayer.active&&!past.current?contextViews.locations:depictedLocations;
+        // K18 (#6069): the places a creator names and the parts they label, live from the stream, before the listed ones;
+        // a searched listing (the context's) gets those its query finds, an unsearched one all of them (Explore filters)
+        const named=past.current?[]:namedLocations(buildNodes() as ReadonlyMap<string,NamedNode>|null,!expansion&&entityLayer.active?contextViews.page()?.query??'':'');
+        return withNamed(named,listed);},
       frameLocation:id=>{if(initialGate?.snapshot().stage!=='ready')return false;const view=controlsApi.current?.locations().find(p=>p.id===id);if(!view)return false;framing.place(camera,()=>controls,view,()=>{context.current.manualNavigation='orbit';context.current.cameraMode='manual';context.current.follow=false;context.current.setManualNavigation('orbit');context.current.setCameraMode('manual');},()=>{rts.release();navigation?.release();});return true;},
       locationPreview:id=>{if(id.startsWith('context:'))return contextViews.picture(id);if(initialGate?.snapshot().stage!=='ready')return Promise.resolve(null);const location=controlsApi.current?.locations().find(p=>p.id===id);if(!location)return Promise.resolve(null);return location.regionId?placePreviews.captureLocation(location,sceneKey??''):placePreviews.capture(id as WorldPlaceId);},
       framePlace: place => {const view=worldPlaceView(place);if(!view||!expansion||past.current)return false;framing.place(camera,()=>controls,view,()=>{context.current.manualNavigation='orbit';context.current.cameraMode='manual';context.current.follow=false;context.current.setManualNavigation('orbit');context.current.setCameraMode('manual');},()=>{rts.release();navigation?.release();});return true;},
@@ -1109,9 +1121,15 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
         if((refresh||!soulAvatars.images.has(soul.id))&&!eyes&&!soul.profilePhoto&&soulAvatars.wanted.has(soul.id))void portraits.capture(soul.id,JSON.stringify([drawnBody,soul.entityId]),people?.bodyObject(soul.entityId)??floaters.object(soul.entityId)??standIns.getObjectByName(soul.entityId)??null,drawnBody?.family==='floater',now);
         const l = labelFor(soul);
         l.head.set(pos[0], pos[1] + lift, pos[2]);
-        l.bubble.position.set(pos[0], pos[1] + (drawnBody?.family === 'floater' ? lift : bubbleLift(at.entities[soul.entityId]?.activity)), pos[2]); l.bubble.visible = !tagCull || l.bubbleBusy;   // its tail just over the head
         const plate = plateAnchor(pos, eye, down, ringR);  // ground point (lying sleepers too), at the ring's near edge
-        l.obj.position.set(plate[0], markHeight(waterDetail.regions, plate[0], plate[1], plate[2]) + 0.03, plate[2]);
+        // 24 Nov: a seated body's plate sits over its head (seatedPlate): under it, side by side on a bench, it lay on the
+        // next Soul's legs and its own floated a metre below its body. Its speech bubble then stands on the plate.
+        const sat = drawnBody?.family === 'floater' ? null : seatedPlate(at.entities[soul.entityId]?.activity, at.entities[soul.entityId]?.state?.seatHeight);
+        if (sat !== null) { l.up = true; l.obj.center.set(0.5, 1); l.obj.position.set(pos[0], pos[1] + sat, pos[2]); }
+        else { l.up = false; l.obj.center.set(0.5, 0); l.obj.position.set(plate[0], markHeight(waterDetail.regions, plate[0], plate[1], plate[2]) + 0.03, plate[2]); }
+        l.bubble.position.set(pos[0], pos[1] + (drawnBody?.family === 'floater' ? lift : sat ?? bubbleLift(at.entities[soul.entityId]?.activity)), pos[2]); l.bubble.visible = !tagCull || l.bubbleBusy;   // its tail just over the head
+        const lifted = sat !== null && l.tall ? `${l.offset.dx}px ${l.offset.dy - l.tall}px` : '', bubbleEl = l.bubble.element as HTMLElement;
+        if (bubbleEl.style.translate !== lifted) bubbleEl.style.translate = lifted;
         l.live = true;
         if (cards) {
           const activity = at.entities[soul.entityId]?.activity;
@@ -1334,15 +1352,16 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       // separate CSS translation, so packing never changes a body's anchor.
       const hostBox = labels2d.domElement.getBoundingClientRect(), boxes: LabelBox[] = [];
       for (const [id,l] of labels) {
+        l.tall = 0;
         if (!l.obj.visible || l.obj.element.style.display === 'none' || l.shown < TAG_SHOWN_MIN) continue;   // #2195: a faded-out card takes no room
-        const b=l.obj.element.getBoundingClientRect();
-        boxes.push({id,x:b.left-hostBox.left-l.offset.dx,y:b.top-hostBox.top-l.offset.dy,width:b.width,height:b.height,selected:id===soulId,previous:l.offset});
+        const b=l.obj.element.getBoundingClientRect(); if (l.up) l.tall = b.height;
+        boxes.push({id,x:b.left-hostBox.left-l.offset.dx,y:b.top-hostBox.top-l.offset.dy,width:b.width,height:b.height,selected:id===soulId,previous:l.offset,...(l.up?{up:true}:{})});
       }
       const placements=placeWorldLabels(boxes,area);
       for(const [id,l] of labels) {
         const offset=placements.get(id), el=l.obj.element;
         el.style.visibility=offset?'visible':'hidden';
-        if(!offset) continue;
+        if(!offset) { l.tall = 0; continue; }
         l.offset=offset; el.style.translate=`${offset.dx}px ${offset.dy}px`;
       }
       // #2195: sightlines for a few cards every other refresh, oldest check first: a card whose Soul is hidden behind

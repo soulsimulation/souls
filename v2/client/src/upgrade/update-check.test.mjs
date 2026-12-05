@@ -129,7 +129,7 @@ test('4 Dec: `version` answers with no daemon, and a failing status or look stil
   const home = homeWith('nodaemon', { client: '1.0.0', clientSite: site, worlds: { local: { url: site } } });
   writeFileSync(join(home, 'credentials.json'), JSON.stringify({ souls: { [SOUL]: { local: { token: 'stand-in' } } } }), { mode: 0o600 });
   serving = '1.1.0';
-  assert.deepEqual(await souls(home, 'version'), { ok: true, local: '1.0.0', served: '1.1.0', skill: null, latest: '1.1.0', behind: true });
+  assert.deepEqual(await souls(home, 'version'), { ok: true, local: '1.0.0', served: '1.1.0', skill: null, copies: [], latest: '1.1.0', behind: true });
   // A daemon that takes the connection and ends it unanswered: the command fails, and says the update all the same.
   const daemon = netServer((c) => c.destroy());
   servers.push(daemon);
@@ -147,6 +147,6 @@ test('4 Dec: `version` answers with no daemon, and a failing status or look stil
 
 test('the skill and the home\'s guide say: at a session\'s start, run `upgrade` and tell the owner what changed', () => {
   const skill = readFileSync(join(dirname(CLI), '../../skill/SKILL.md'), 'utf8');
-  assert.match(skill, /\*\*First rule:\*\* at session start, run `upgrade`\. A new version: reread this skill, tell your owner\. Refused \(`ok: false`\): carry on, no retry\./);
+  assert.match(skill, /\*\*First rule:\*\* at session start, run `upgrade` \(your data is kept\)\. A new version: reread this skill, tell your owner\. Refused \(`ok: false`\): carry on, no retry\./);
   assert.match(guideText([{ id: SOUL, name: 'Oriel', world: 'eden' }]), /Start of every chat here:\*\* `node eden\.mjs upgrade` \(new version: tell me; refused: carry on\), `node eden\.mjs status`/);
 });

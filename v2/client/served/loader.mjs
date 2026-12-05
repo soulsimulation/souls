@@ -18,7 +18,7 @@
 // - `god <verb> ...` runs the creator's command (`../src/creator/souls-god.mjs`); `god pair <world url> --creator
 //   <grant>` in a home with no client first installs it, as `pair` does.
 // - `version` prints this copy's version and, with no daemon, served.mjs `versionReport`: `{local, served, skill,
-//   latest, behind}` from the site check kept 10 minutes.
+//   copies, latest, behind}` from the site check kept 10 minutes and the skill's copies beside the home.
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -88,7 +88,9 @@ if (!existsSync(join(root, '.whole'))) {
 
 const served = () => import(pathToFileURL(join(root, 'v2/client/src/upgrade/served.mjs')).href);
 const crossing = () => import(pathToFileURL(join(root, 'v2/client/src/upgrade/upgrade.mjs')).href);
-const refused = (e) => { say({ ok: false, code: e.code ?? 'failed', detail: String(e.message ?? e).slice(0, 300) }); process.exitCode = 1; };
+// #6073: a failure that `doctor` can explain names it.
+const hinted = async (v) => { try { return (await import(pathToFileURL(join(root, 'v2/client/src/home/doctor.mjs')).href)).withDoctor(v, home); } catch { return v; } };
+const refused = async (e) => { say(await hinted({ ok: false, code: e.code ?? 'failed', detail: String(e.message ?? e).slice(0, 300) })); process.exitCode = 1; };
 const env = { ...process.env, SOULS_HOME: home };
 
 if (args[0] === 'version') {
@@ -104,10 +106,10 @@ else if (args[0] === 'upgrade') {
       // The newer client from the home's site, then R18's step: the Souls of today's client come across.
       // The client step decides `ok`; the Souls' step answers for itself, each Soul that could not cross on its own.
       const bundle = await u.upgradeBundle({ home, version: VERSION });
-      const across = await main([], { env }).catch((e) => ({ ok: false, code: e.code ?? 'failed', detail: String(e.message ?? e).slice(0, 300) }));
+      const across = await main([], { env }).catch((e) => hinted({ ok: false, code: e.code ?? 'failed', detail: String(e.message ?? e).slice(0, 300) }));
       say({ ok: true, ...bundle, home: across });
     }
-  } catch (e) { refused(e); }
+  } catch (e) { await refused(e); }
 } else {
   // `god <verb> ...`: the creator's command (souls-god.mjs, G7) from the same files, for a world's creator.
   const god = args[0] === 'god', rest = god ? args.slice(1) : args;
@@ -115,7 +117,7 @@ else if (args[0] === 'upgrade') {
   // The world's address is the word after `pair` that is a url: `pair --wait` (N13) names none and installs nothing.
   const site = rest[0] === 'pair' ? rest.slice(1).find((w) => /^https?:\/\//.test(w)) : undefined;
   if (site) {
-    try { await (await served()).firstInstall({ home, url: site }); } catch (e) { refused(e); ready = false; }
+    try { await (await served()).firstInstall({ home, url: site }); } catch (e) { await refused(e); ready = false; }
   }
   if (ready) {
     // The daemon's library for this version: kept, else fetched by hash from the home's site.

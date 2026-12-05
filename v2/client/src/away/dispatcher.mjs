@@ -9,6 +9,7 @@ import { lock, readState, writeState, withControl } from './state.mjs';
 import { ownerBudget } from './budget.mjs';
 import { settingsView } from './settings.mjs';
 import { droppedLogRows, logWake, plainRow, readLog, tokenSummary } from './log.mjs';
+import { readAutomation, recordTurn } from '../wake/turns.mjs';
 /** Only Souls holding a token can be served. Off and status ask running daemons alone, and never start one. The owner's
  * `quit` leaves a marker in the Soul's runtime folder (its next start removes it): dispatch restarts, once per dispatch,
  * only a daemon that is not running and has no marker, one that crashed or was ended by a signal. A quit Soul stays down. */
@@ -123,6 +124,8 @@ export async function dispatch(options) {
   const o = defaults(options), state = readState(o.home);
   if (!state.enabled) return { ok: true, reason: 'off' };
   if (state.restingReason) return { ok: true, reason: state.restingReason };
+  // K29: the owner paused automation: Away starts no turn, for wakes or messages.
+  if (readAutomation(o.home).paused) return { ok: true, reason: 'automation-paused' };
   const unlock = lock(o.home);
   if (!unlock) return { ok: true, reason: 'turn-running' };
   const budget = ownerBudget(readState(o.home), o.now());
@@ -177,6 +180,11 @@ export async function dispatch(options) {
     }
     if (!matches(o.home, generation)) { await release(false); eachWake('cancelled', 'away off'); return { ok: true, reason: 'off' }; }
     // The owner budget is charged only once the last presence and off checks pass, just before launch.
+    // K29: the turn is one row on the home's list, charged to the one budget unless an owner's message rides with it.
+    const withMessage = claims.some((c) => c.pending.some((w) => w.kind === 'message'));
+    recordTurn(o.home, { at: o.now(), mode: 'away', turnId, souls: claims.map((c) => c.soul), charged: !withMessage,
+      ...(withMessage ? { why: 'with an owner message' } : {}),
+      cause: claims.flatMap((c) => c.pending.map((w) => w.kind === 'message' ? 'owner message' : w.reason ?? w.why ?? 'a wake')).join('; ') });
     if (claims.some((c) => c.pending.some((w) => w.kind !== 'message'))) {
       await withControl(o.home, () => {
         const current = readState(o.home);

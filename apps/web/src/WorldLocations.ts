@@ -1,5 +1,7 @@
 /** Camera-only addresses derived from the actually depicted recording, never a mind's destination catalogue. */
 export type WorldLocation={id:string;label:string;previewRevision?:number|string;regionId?:string;p:readonly[number,number,number];target:readonly[number,number,number];radius:number;
+ /** K18 (#6069): a creator's aliases and description of a named place or labelled part (named-locations.ts). */
+ aliases?:readonly string[];what?:string;
  /** Picture-only eye inside a one-room building (world-env godTourViews): the card shows the room at eye level. */
  inside?:{readonly p:readonly[number,number,number];readonly target:readonly[number,number,number]}};
 export type DepictedRegion={label?:string;kind?:string;polygon?:readonly(readonly[number,number])[];level?:number};
