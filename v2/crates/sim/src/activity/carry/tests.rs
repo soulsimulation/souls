@@ -1709,7 +1709,7 @@ mod each_step {
         let hands = (Vec3::new(-60 * M, HEIGHT, 60 * M), q);
         let lay = (ground, slot.0, q);
         let mut rested = carry();
-        rested.take_up(0, slot, hands, 2 * M, lay).unwrap();
+        rested.take_up(0, slot, hands, 2 * M, lay, false).unwrap();
         rested
             .release(tree, 100_000, ground, None, "souls:test")
             .unwrap();
@@ -1717,7 +1717,7 @@ mod each_step {
         assert_eq!((h.to, h.rest), (slot, lay), "back where it lay");
         let mut seated = carry();
         seated.back = false;
-        seated.take_up(0, slot, hands, 2 * M, lay).unwrap();
+        seated.take_up(0, slot, hands, 2 * M, lay, false).unwrap();
         seated
             .release(tree, 100_000, ground, None, "souls:test")
             .unwrap();
@@ -1760,7 +1760,7 @@ mod each_step {
         let slot = (Vec3::new(-60 * M, 100_000, 60 * M), q);
         let hands = (Vec3::new(-60 * M, STAND_LIFT, 60 * M), q);
         carry
-            .take_up(0, slot, hands, 2 * M, (ground, slot.0, q))
+            .take_up(0, slot, hands, 2 * M, (ground, slot.0, q), false)
             .unwrap();
         carry
             .release(tree, 100_000, ground, None, "souls:test")
@@ -2408,7 +2408,7 @@ mod retake {
         );
         let hands = Carry::pose_at(front, back, STAND_LIFT).unwrap();
         let times = carry
-            .take_up(0, rest, hands, span, (ground, rest.0, inside))
+            .take_up(0, rest, hands, span, (ground, rest.0, inside), false)
             .unwrap();
         // Precondition: the held outline where the take holds it begins in the leg.
         let (plan, _) = carry.load.as_held().unwrap();

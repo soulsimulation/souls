@@ -5656,7 +5656,7 @@ impl Engine {
                 // their hands, `souls:carry` once it is there (`souls:lifted`, or at once with no track).
                 let mut phase = grips::CARRY;
                 let took = carry
-                    .take_up(now, from, (at, turn), span, (ground, lay.0, lay.1))
+                    .take_up(now, from, (at, turn), span, (ground, lay.0, lay.1), unseat)
                     .map(|times| {
                         // An unseat's way out of its slot at a set-in's pace (#5067): `distance / 0.4 m/s`, 0.6 s at least.
                         match carry.hoist.as_mut().filter(|_| unseat) {
