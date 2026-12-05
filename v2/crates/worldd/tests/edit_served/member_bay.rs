@@ -2595,7 +2595,7 @@ fn audit_sheet_lifts(
     tree: &replica::tree::Tree,
     entries: &super::json::Value,
     part: &replica::effects::Part,
-    record: usize,
+    journal_cursor: usize,
     holds: &super::BTreeMap<super::Id, sim::activity::carry::grips::Holds>,
     lifts: &mut super::BTreeMap<super::Id, SheetLiftAudit>,
     completed: &mut std::collections::BTreeSet<super::Id>,
@@ -2676,7 +2676,7 @@ fn audit_sheet_lifts(
             },
         );
         eprintln!(
-            "sheet Take audit starts record={record} stock={:?} crew={crew:?} since={} until={}",
+            "sheet Take audit starts record={journal_cursor} stock={:?} crew={crew:?} since={} until={}",
             h.load,
             h.since,
             h.until.unwrap()
@@ -2716,7 +2716,7 @@ fn audit_sheet_lifts(
             let (quad, band) = outline_at(&lift.load, at, 0).unwrap();
             assert!(
                 lift.fixed.hit_but(&quad, band, &[]).is_none(),
-                "sheet Take material overlap record={record} stock={:?} crew={crew:?} at={at:?} band={band:?} hit={:?}",
+                "sheet Take material overlap record={journal_cursor} stock={:?} crew={crew:?} at={at:?} band={band:?} hit={:?}",
                 lift.stock,
                 lift.fixed.hit_but(&quad, band, &[])
             );
@@ -2737,7 +2737,7 @@ fn audit_sheet_lifts(
                 let at = (m.pose.position, m.pose.orientation);
                 check(at);
                 node_way(&lift.fixed, &lift.load, 0, lift.last, at).unwrap_or_else(|r|
-                    panic!("sheet Take swept overlap record={record} stock={:?} crew={crew:?} from={:?} to={at:?}: {r}", lift.stock, lift.last));
+                    panic!("sheet Take swept overlap record={journal_cursor} stock={:?} crew={crew:?} from={:?} to={at:?}: {r}", lift.stock, lift.last));
                 lift.last = at;
                 lift.last_at = e.envelope.at;
                 lift.samples += 1;
@@ -2763,7 +2763,7 @@ fn audit_sheet_lifts(
             completed.insert(lift.stock);
         }
         eprintln!(
-            "sheet Take audit ends record={record} stock={:?} crew={crew:?} samples={}",
+            "sheet Take audit ends record={journal_cursor} stock={:?} crew={crew:?} samples={}",
             lift.stock, lift.samples
         );
         false
