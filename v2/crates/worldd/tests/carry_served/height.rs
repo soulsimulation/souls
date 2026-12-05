@@ -8,6 +8,9 @@ use super::*;
 use sim::activity::carry::HEIGHT;
 use sim::activity::carry::grips::{self, Holds};
 
+#[path = "stair_approach.rs"]
+mod stair_approach;
+
 /// Where each load lies, its middle (the frame's foot), on N2's square: each along x but the generator and the beam.
 fn sheet_at() -> Vec3 {
     Vec3::new(-4 * M, 0, -24 * M)
@@ -332,7 +335,44 @@ async fn carry_each(stair: bool) {
             places.push(at(along, across));
         }
         let crew: Vec<usize> = (0..places.len()).collect();
-        let carry = crew_at(&mut souls, &dir, ground, &bodies, &crew, &places).await;
+        let carry = if stair {
+            // Let the front pass before the back arrives. Otherwise the world's ordinary make-way rule can
+            // step the idle back carrier aside while the front is still approaching; there is no carry yet.
+            stair_approach::walk_in_order(
+                &mut souls,
+                &dir,
+                ground,
+                &bodies[..places.len()],
+                &places,
+            )
+            .await;
+            let asked = bodies[1..places.len()]
+                .iter()
+                .map(|b| b.to_value())
+                .collect();
+            let offered = souls[0]
+                .act(
+                    "activity:offer",
+                    ground,
+                    BTreeMap::from([
+                        (1, carry_kind(&dir)),
+                        (2, Value::Text(Name::new(FRONT).unwrap())),
+                        (3, Value::Array(asked)),
+                    ]),
+                )
+                .await
+                .expect("offered");
+            let carry = carry_made(&dir, &offered);
+            for k in &crew[1..] {
+                souls[*k]
+                    .act("activity:accept", carry, BTreeMap::new())
+                    .await
+                    .expect("accepts");
+            }
+            carry
+        } else {
+            crew_at(&mut souls, &dir, ground, &bodies, &crew, &places).await
+        };
         souls[0]
             .act(verb, carry, BTreeMap::from([(1, load.to_value())]))
             .await
