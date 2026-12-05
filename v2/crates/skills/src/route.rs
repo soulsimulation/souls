@@ -29,9 +29,10 @@
 //!   link whose mouth is crowded ([`CROWD`] within [`CROWD_AT`]) is marked waiting for too, and taken in turns while
 //!   anyone waits for it (0.133 A2-4).
 //! - **As near as the crowd allows.** Held near its goal (within [`CROWDED`]) by a body at rest nearer it, the walk is
-//!   done short of it and says so: [`F_SHORT`] on its body, which the world names in the walk's `done` (A2-4). A walk
-//!   to its own granted spot (N9) ends short only when a body at rest stands on that spot (within two radii of it), or
-//!   once held so [`CROWD_TICKS`] ticks in all: a way round and the world's ladder have had their turn first.
+//!   done short of it and says so: [`F_SHORT`] on its body, which the world names in the walk's `done` (A2-4). It
+//!   ends short only when a body at rest stands on its goal (within two radii of it), or once held so [`CROWD_TICKS`]
+//!   ticks in all: a way round and the world's ladder have had their turn first (a walk to its own granted spot, N9,
+//!   since A2-4; every walk since #6185).
 //! - **Along an edge.** The mover slides the part of a step past the ground's edge along it. A step that left the body
 //!   where it was is tried next tick turned by 45 and then 70 degrees, either way (N7 tried them in the same tick on a
 //!   copy; through the host the skill sees each result a tick later, T1). For [`SLID`] ticks after the mover slid it,
@@ -102,8 +103,8 @@ pub const HOLD: u32 = 10;
 /// A walker held this near its goal, µm, by a body at rest nearer the goal has arrived: the crowd there is as
 /// near as it gets (#4215).
 pub const CROWDED: i64 = 3_000_000;
-/// A walk to its own granted spot (N9) held near it this many ticks in all, its spot not taken, ends as near as the
-/// crowd allows: past a way round's ticks, [`DETOUR_AFTER`] and [`DETOUR_TICKS`] (0.133 A2-4).
+/// A walk held near its goal this many ticks in all, its goal not taken, ends as near as the crowd allows: past a way
+/// round's ticks, [`DETOUR_AFTER`] and [`DETOUR_TICKS`] (0.133 A2-4; every walk, not only one to its own spot, #6185).
 pub const CROWD_TICKS: u32 = DETOUR_AFTER + DETOUR_TICKS;
 /// A body this much above or below a walker, µm, stands on another level: it neither pushes nor holds it (#4215).
 pub const LEVEL: i64 = 1_000_000;
@@ -873,15 +874,17 @@ impl Skill for Route {
                     && mark_of(host, n.id).is_none()
                     && !(self.spot && host.field(n.id, F_SETTLED).is_some())
             });
-            // A walk to its own granted spot ends short only when the spot is taken (a body at rest on it), or once
-            // held near it CROWD_TICKS ticks in all: a way round, and the world's make-way, come first (A2-4).
+            // A walk ends short only when its goal is taken (a body at rest on it), or once held near it CROWD_TICKS
+            // ticks in all: a way round, and the world's make-way, come first (A2-4). Every walk, not only one to its
+            // own granted spot: a body at rest between a walker and an open goal is passed, not taken for a crowd
+            // (#6185).
             let taken = || {
                 near.iter().any(|n| {
                     n.velocity.x == 0 && n.velocity.z == 0 && to_goal(n.position) < 2 * self.room
                 })
             };
             let held = held
-                && (!self.spot || taken() || {
+                && (taken() || {
                     self.crowd += 1;
                     self.crowd >= CROWD_TICKS
                 });
