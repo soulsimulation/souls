@@ -24,7 +24,7 @@ const scratch = join(repo, '.local', `old-line-${randomBytes(4).toString('hex')}
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 const OLD = gunzipSync(readFileSync(join(here, '../../test/compat/released/2.36.1/eden.mjs.gz')));
 const NEW = '0.155.0';
-let server, site, requests = 0;
+let server, site, requests = 0, pairAnswer = null;
 const served = join(scratch, 'served');
 
 before(async () => {
@@ -37,8 +37,12 @@ before(async () => {
     const path = req.url.split('?')[0];
     const json = (body) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
     if (path === '/w/eden/v1/bootstrap') return json({ world: 'eden', directory: '/', gateway: '/w/eden/v2/ws' });
-    // The directory has not placed this Soul's world: every crossing is refused at once.
-    if (path === '/v1/pair/request') { requests++; return json({ refused: 'world-unplaced' }); }
+    // The directory has not placed this Soul's world: every crossing is refused at once (or as `pairAnswer` says).
+    if (path === '/v1/pair/request') {
+      requests++;
+      if (pairAnswer) { res.writeHead(pairAnswer.status, { 'content-type': 'application/json' }); return res.end(pairAnswer.body); }
+      return json({ refused: 'world-unplaced' });
+    }
     const a = path.startsWith('/w/eden/') ? answer(served, path) : null;
     if (!a) { res.writeHead(404); return res.end(); }
     res.writeHead(a.status, { 'content-type': a.type }); res.end(a.body);
@@ -49,11 +53,11 @@ before(async () => {
 after(() => { server?.close(); rmSync(scratch, { recursive: true, force: true }); });
 
 /** A home as the 2.36.1 client keeps it: its bundle, its config, one active Soul with memory, journal and runtime. */
-function oldHome(name) {
+function oldHome(name, client = '2.36.1') {
   const folder = join(scratch, name), home = join(folder, '.souls');
   mkdirSync(join(home, 'bin'), { recursive: true });
   writeFileSync(join(home, 'bin', 'eden.mjs'), OLD);
-  writeFileSync(join(home, 'config.json'), JSON.stringify({ version: 1, client: '2.36.1', currentWorld: 'eden', trustedOrigins: [new URL(site).origin],
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ version: 1, client, currentWorld: 'eden', trustedOrigins: [new URL(site).origin],
     worlds: { eden: { url: site, name: 'Eden', worldId: 'eden' } }, souls: { s_ada: { name: 'Ada', world: 'eden', state: 'active' } } }, null, 2));
   writeFileSync(join(home, 'credentials.json'), JSON.stringify({ version: 1, souls: { s_ada: { eden: { token: 'sim_ada' } } } }), { mode: 0o600 });
   const soul = join(home, 'souls', 's_ada');
@@ -150,4 +154,36 @@ test('A2: a refused crossing is asked for again once a day has passed', async ()
   await main([], { env, cwd: home });
   assert.equal(requests, 2, 'asked again after a day');
   assert.ok(existsSync(file));
+});
+
+test('A2: a passing failure (no answer, a 5xx, store, account-rate) is not kept: the next upgrade asks again', async () => {
+  const answers = [
+    { status: 502, body: 'bad gateway' },
+    { status: 500, body: JSON.stringify({ refused: 'store' }) },
+    { status: 429, body: JSON.stringify({ refused: 'account-rate' }) },
+  ];
+  try {
+    for (const [i, a] of answers.entries()) {
+      const { home } = oldHome(`passing-${i}`), env = { PATH: process.env.PATH, SOULS_HOME: home };
+      pairAnswer = a; requests = 0;
+      const first = await main([], { env, cwd: home });
+      const [ada] = first.souls;
+      assert.equal(ada.formerly, 's_ada', JSON.stringify(first));
+      assert.notEqual(ada.refused, 'world-unplaced');
+      assert.match(ada.say, /not running now/);
+      assert.match(ada.say, /asks again\. /);
+      assert.match(ada.say, /`upgrade --rollback` brings that client back for every Soul in this home/);
+      assert.ok(!existsSync(join(home, 'upgrade', 'refused.json')), `${a.status}: nothing kept`);
+      await main([], { env, cwd: home });
+      assert.equal(requests, 2, `${a.status}: asked again at once`);
+    }
+  } finally { pairAnswer = null; }
+});
+
+test('A1: a home whose config names no client still keeps the one it replaces, for a rollback', async () => {
+  const { home } = oldHome('no-config-client', null);
+  const up = await upgradeBundle({ home, version: NEW });
+  assert.equal(up.kept, '2.36.1', JSON.stringify(up));
+  assert.deepEqual(readFileSync(join(home, 'bin', 'eden-2.36.1.mjs')), OLD);
+  assert.equal(readConfig(home).previousClient, '2.36.1');
 });
