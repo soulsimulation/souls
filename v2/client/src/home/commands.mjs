@@ -337,8 +337,9 @@ export async function homeCommand(home, command, args = [], options = {}) {
     if (args.includes('--serve')) {
       // Loaded here only: `look` and every other command never load the page server or node:http.
       const { startDashboard } = await import('./dashboard.mjs');
-      const page = await startDashboard({ read: () => dashboard(home), cancel: (soul, id) => cancelIntention(home, soul, id, listSouls(home)) });
-      return { ok: true, url: page.url, note: 'Open this local review in your browser. Keep this command running; Ctrl-C closes it. Ordinary dashboard preserves JSON output.' };
+      const { automationView } = await import('./automation.mjs');
+      const page = await startDashboard({ read: () => dashboard(home), cancel: (soul, id) => cancelIntention(home, soul, id, listSouls(home)), automation: () => automationView({ home }) });
+      return { ok: true, url: page.url, automation: page.automation, note: 'Open this local review in your browser; automation is its Automation page. Keep this command running; Ctrl-C closes it. Ordinary dashboard preserves JSON output.' };
     }
     if (args.length) throw new Refused('dashboard-usage', 'dashboard [--serve]');
     return dashboard(home);

@@ -117,11 +117,16 @@ test('owner presence and away off stop only unattended turns: reflexes and sched
   assert.throws(() => f.a.op({ do: 'claim', generation: 'g1', turnId: 't2', wakeIds: [] }), { code: 'away-owner-present' });
 });
 
-test('owner reader is uncharged only while away is on; with no mode it is charged as before', () => {
-  for (const [mode, charged] of [[null, 1], [{ enabled: true, generation: 'g1' }, 0]]) {
+test('K29: an owner reader is charged whether or not away is on; with an owner message open it is free', () => {
+  for (const mode of [null, { enabled: true, generation: 'g1' }]) {
     const f = fixture({}, mode); queued(f);
     f.a.presence({ do: 'claim', sessionId: 'owner' });
     assert.equal(f.a.ownerWakes().length, 1);
-    assert.equal(f.wakes.delivered.length, charged, `mode ${JSON.stringify(mode)}`);
+    assert.equal(f.wakes.delivered.length, 1, `mode ${JSON.stringify(mode)}`);
   }
+  const state = {}, wakes = new Wakes('me', {});
+  const a = new Away({ state, wakes, save: () => {}, barrier: () => null, mail: () => [{ id: 'm1', text: 'hi', at: 1 }], now: () => 1000 });
+  wakes.merge([{ rule: 's1', why: 'meet for dinner', count: 1, at: 900 }]);
+  assert.equal(a.ownerWakes().length, 1);
+  assert.equal(wakes.delivered.length, 0, 'a delivery while an owner message is open is free');
 });

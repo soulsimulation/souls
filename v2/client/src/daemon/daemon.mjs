@@ -315,7 +315,7 @@ const counts = { sent: 0, answered: 0, connects: 0, resumed: 0, cannotResume: 0,
 const viewKinds = [];
 let viewGrants = 0;
 const reflexes = new Table(soul); // R9: onEvent(event, now) per named event, from the stream (R9b)
-const wakes = new Wakes(soul, { nameOf: () => givenName(), saved: state.wake }); // R13 (a `called` rule reads the name, T6 of #5269): its budget's deliveries are kept on disk, so a restart never resets them
+const wakes = new Wakes(soul, { nameOf: () => givenName(), saved: state.wake, home }); // K29: the home's one turn budget. R13 (a `called` rule reads the name, T6 of #5269): its budget's deliveries are kept on disk, so a restart never resets them
 const wakeState = () => JSON.stringify([wakes.snapshot(), reflexes.rules, reflexes.next]);
 const saveWakes = () => { state.wake = wakes.snapshot(); state.reflex = { rules: reflexes.rules, next: reflexes.next }; wakesWritten = wakeState(); save(); };
 if (state.reflex) Object.assign(reflexes, state.reflex);

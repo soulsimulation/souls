@@ -214,7 +214,7 @@ test('R5: an act of my own ending, a quiet spell, and a Soul arriving each wake 
   const arrives = added(['add', 'soul-arrives']);
   assert.ok(acts && quiet && arrives, 'three rules added');
   assert.deepEqual(souls('wake').rules.map((r) => r.id), [acts, quiet, arrives], 'and listed');
-  souls('wake', 'budget', 'unlimited');
+  souls('wake', 'budget', 'lively');
   const f = follow();
   // A quiet spell: no command for 2 s.
   await waitFor(() => f.lines.find((l) => l.kind === 'wake' && l.rule === quiet), 15_000).catch((e) => { throw new Error(`no idle wake: ${JSON.stringify(souls('wake'))} ${JSON.stringify(f.lines.filter((l) => l.kind !== 'mail'))}`, { cause: e }); });
@@ -302,7 +302,7 @@ test('I3: another Soul walking up and stopping wakes listen --follow\'s soul-arr
     const [bodyA, bodyB] = [await bodyOf(a), await bodyOf(b)];
     assert.notEqual(bodyA, bodyB);
     assert.ok(as(a, 'wake', 'add', 'soul-arrives').added, 'the rule added');
-    as(a, 'wake', 'budget', 'unlimited');
+    as(a, 'wake', 'budget', 'lively');
     const p = spawn(process.execPath, [CLI, 'listen', '--follow'], { cwd: a.cwd, env: { PATH: process.env.PATH, SOULS_HOME: a.h, SOULS_REPLICA_PKG: PKG }, stdio: ['ignore', 'pipe', 'pipe'] });
     procs.push(p);
     const lines = [];
