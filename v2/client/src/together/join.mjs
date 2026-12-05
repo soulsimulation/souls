@@ -35,12 +35,18 @@ export const JOIN_NEAR_M = 40;
 export const TO_JOIN_MOST = 4;
 
 /** The activity (a `<kind>_activity` node, not a conversation or a give) this Soul is in already, or null: while in one
- *  it joins and opens nothing else (the strangers' first run: a Soul in its own crew joined another's). */
-export function busyIn(rows, mine) {
+ *  it joins and opens nothing else (the strangers' first run: a Soul in its own crew joined another's).
+ *  With kind context, prefer its joined assembly over the world's physical crews. */
+export function busyIn(rows, mine, context = null) {
+  let first = null;
   for (const r of rows.values()) {
-    if (/_activity$/.test(plainKind(r.kind)) && r.members?.some((m) => mine.includes(m.body) || mine.includes(m.soul))) return r;
+    if (/_activity$/.test(plainKind(r.kind)) && r.members?.some((m) => mine.includes(m.body) || mine.includes(m.soul))) {
+      first ??= r;
+      // A joined assembly owns the steps of its physical crews, regardless of copy traversal order.
+      if (!context || assemblyOf(rows, r, context)) return r;
+    }
   }
-  return null;
+  return first;
 }
 /** The refusal of a join or an open while this Soul is in `row`. */
 export const busyRefusal = (row) => no('join-already-in', `you are in ${activityWord(row.kind) ?? local(row.kind)} (${row.id}): finish it, or leave it first (${isCrew(row.kind) ? 'carry' : 'together'} leave ${row.id})`);
@@ -175,7 +181,7 @@ export function joinPlan(rows, req, { served, mine, me, at, entryOf, kinds = {} 
   if (req.leave) return no('leave-usage', row?.members ? `leave it with its own command: \`${isCrew(row.kind) ? 'carry' : 'together'} leave ${id}\`` : `nothing with roles ${id} in the copy: \`look\``);
   if (!row?.members) return no('activity-missing', `no activity ${id} in the copy: \`look\` lists the open ones near (to_join)`);
   if (row.members.some((m) => mine.includes(m.body) || mine.includes(m.soul))) return no('already-member', `you are in ${id} already`);
-  const busy = busyIn(rows, mine);
+  const busy = busyIn(rows, mine, { kinds, entryOf });
   if (busy) return busyRefusal(busy);
   const record = servedOf(served, row.kind), places = placesOf(row, record), word = activityWord(row.kind) ?? local(row.kind);
   if (!places.length) return no('join-not-served', `the world serves no places for ${word}: \`together kinds\``);

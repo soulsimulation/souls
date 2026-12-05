@@ -1,4 +1,4 @@
-// #5896: execute the daemon's look/event guidance with authoritative decoded row shapes.
+// #5896: execute the daemon's look/event guidance with the existing decoded row shapes.
 // The daemon starts a resident process on import; load only these synchronous functions with its copy dependencies.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -40,7 +40,7 @@ function fixture({ childFirst = true, ordinary = false } = {}) {
     groundIn: () => ground, state: {}, goalsSeen, keepKinds: () => {}, activityKinds: new Map(),
     activitiesServed: () => ({}), home: {}, seat: { world: 'test' } };
   const daemon = new Function(...Object.keys(env), `${functions}\nreturn { shownOf, toJoinOf };`)(...Object.values(env));
-  const event = () => memberNotes({ actor: other, node: child, events: [{ name: 'souls:activity-started', fields: { 1: child } }] }, [soul, me])[0];
+  const event = (what = 'started') => memberNotes({ actor: other, node: child, events: [{ name: `souls:activity-${what}`, fields: { 1: child } }] }, [soul, me])[0];
   return { rows, poses, goalsSeen, daemon, event };
 }
 
@@ -64,6 +64,8 @@ for (const phase of ['ready', 'goal-filled', 'goal-cleared']) test(`#5896: joine
   const shown = daemon.shownOf(rows, note);
   assert.match(shown.next, /world runs its steps.*`wait`/);
   assert.doesNotMatch(shown.next, /part take|carry leave/);
+  const left = daemon.shownOf(rows, event('left'));
+  assert.doesNotMatch(JSON.stringify(left), /carry leave/);
 });
 
 test('#5896: ordinary crew look and events retain manual take and completed-goal leave guidance', () => {

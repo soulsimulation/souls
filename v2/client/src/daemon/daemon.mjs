@@ -1303,6 +1303,13 @@ function shownOf(rows, e) {
   // every hand is in.
   if (e.kind === 'activity' && shownE.activity) {
     const kinds = heldKinds();
+    const context = { kinds, entryOf: r => kinds[r?.entry ?? r?.kind] };
+    const joined = busyIn(rows, mineIn(rows), context);
+    if (assemblyOf(rows, joined, context)) {
+      // Child crew events are facts about the world's work, never commands to take or leave its parts.
+      if (e.what === 'left' && rows.get(shownE.activity)?.members?.some(m => mineIn(rows).includes(m.body))) delete shownE.note;
+      return { ...shownE, next: `you are in its build (${joined.id}); the world runs its steps: hold \`wait\`` };
+    }
     let next = memberNext(rows, shownE.activity, e.what, { mine: mineIn(rows), opened: (id) => state.opened?.[id] ?? rows.get(id)?.load ?? null, entryOf: (r) => (r ? kinds[r.entry ?? r.kind] : null), kinds });
     // #5377: this Soul now leads a crew that holds nothing and whose goal slot is filled (its opener left, another
     // crew seated the part): nothing is left for it, and the one command is to leave
@@ -1403,7 +1410,7 @@ function toJoinOf(rows, metres) {
   const mine = mineIn(rows), kinds = heldKinds(), served = activitiesServed(home, seat.world), poses = posesOf(copy);
   seeGoals(rows);
   // In an activity already (its `in` line says which): nothing else to join or open until it is done or left.
-  const busy = busyIn(rows, mine);
+  const busy = busyIn(rows, mine, { kinds, entryOf: r => kinds[r?.entry ?? r?.kind] });
   if (busy) {
     const assembly = assemblyOf(rows, busy, { kinds, entryOf: r => kinds[r?.entry ?? r?.kind] });
     if (assembly) {
@@ -3167,7 +3174,8 @@ async function carry(req) {
     return closing({ ok: true, crews: crews.map((c) => ({ ...c, with: (rows.get(c.id)?.members ?? []).map((m) => ({ name: nameIn(rows, m.body, mine), role: m.role.replace(/^[^:]*:/, ''), body: m.body })), started: Boolean(rows.get(c.id)?.started) })) }, null, { age });
   }
   // #5375: `carry open` while this Soul is in an activity already opens nothing.
-  if (req.do === 'open' && busyIn(rows, mine)) { const r = busyRefusal(busyIn(rows, mine)); return closing({ ok: false, code: r.code, detail: r.detail }, null, { age }); }
+  const busy = req.do === 'open' && busyIn(rows, mine, { kinds, entryOf: r => kinds[r?.entry ?? r?.kind] });
+  if (busy) { const r = busyRefusal(busy); return closing({ ok: false, code: r.code, detail: r.detail }, null, { age }); }
   // A thing named by its name ("rack frame 1"), as look and find show it, is that thing's id.
   const named = byName(req, rows);
   if (named.code) return closing({ ok: false, code: named.code, detail: named.detail }, null, { age });
