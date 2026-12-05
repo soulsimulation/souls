@@ -855,6 +855,7 @@ fn observe_restarted_beam(c: &Case, beam: Id, holders: &[(Id, Id, Id); 2], bound
         let mut previous_load = None;
         let mut previous_feet = BTreeMap::new();
         let (mut fit, mut reversed, mut returned) = (false, false, false);
+        let (mut fit_track, mut fitted) = (None, false);
         let mut authorized_step = false;
         let mut named_wait = None;
         let mut beam_crew = None;
@@ -883,6 +884,30 @@ fn observe_restarted_beam(c: &Case, beam: Id, holders: &[(Id, Id, Id); 2], bound
                 }
                 for event in effect.events.iter().flatten() {
                     if record >= boundary
+                        && event.name.as_str() == "souls:carry-track"
+                        && event.fields.get(&2) == Some(&beam.to_value())
+                    {
+                        let crew =
+                            replica::effects::read_id(event.fields.get(&1).unwrap()).unwrap();
+                        let (Some(Value::Uint(since)), Some(Value::Uint(until))) =
+                            (event.fields.get(&4), event.fields.get(&5))
+                        else {
+                            panic!("native fit track lacks times")
+                        };
+                        let phase = match event.fields.get(&3) {
+                            Some(Value::Text(phase)) => phase.as_str(),
+                            _ => panic!("native fit track lacks phase"),
+                        };
+                        if phase == "souls:fit" {
+                            fit = true;
+                            fit_track = Some((crew, *since, *until));
+                        } else if phase == "souls:fitted"
+                            && fit_track == Some((crew, *since, *until))
+                        {
+                            fitted = true;
+                        }
+                    }
+                    if record >= boundary
                         && event.name.as_str() == "souls:member-waiting"
                         && fit
                         && let Some(Value::Bytes(code)) = event.fields.get(&2)
@@ -897,9 +922,6 @@ fn observe_restarted_beam(c: &Case, beam: Id, holders: &[(Id, Id, Id); 2], bound
                     if h.load == beam {
                         if !h.holds.is_empty() && h.phase != grips::RELEASED {
                             beam_crew = Some(crew);
-                        }
-                        if record >= boundary && h.phase == grips::SET_IN {
-                            fit = true;
                         }
                         if record >= boundary && h.phase == grips::RETURN {
                             assert!(fit, "return without admitted set-in");
@@ -1162,7 +1184,7 @@ fn observe_restarted_beam(c: &Case, beam: Id, holders: &[(Id, Id, Id); 2], bound
                 return;
             }
         }
-        if worldd::assembly::in_slot(
+        let seated = worldd::assembly::in_slot(
             end.tree(),
             c.site,
             c.places
@@ -1170,15 +1192,15 @@ fn observe_restarted_beam(c: &Case, beam: Id, holders: &[(Id, Id, Id); 2], bound
                 .find(|p| p.name == "beam_low_l")
                 .unwrap()
                 .number,
-        ) == Some(beam)
-        {
+        ) == Some(beam);
+        if seated && fitted {
             assert!(fit, "beam never entered an admitted set-in");
             assert!(
                 frame_samples > 0 && beam_samples > 0,
                 "seating lacks native frame or held beam samples"
             );
             eprintln!(
-                "restart beam: {frame_samples} frame and {beam_samples} working samples; fit={fit} reversed={reversed} returned={returned}"
+                "restart beam: {frame_samples} frame and {beam_samples} working samples; fit={fit} fitted={fitted} reversed={reversed} returned={returned}"
             );
             return;
         }
@@ -1186,7 +1208,7 @@ fn observe_restarted_beam(c: &Case, beam: Id, holders: &[(Id, Id, Id); 2], bound
             assert!(frame_samples > 0, "no post-restart supported frame samples");
             assert!(beam_samples > 0, "no post-restart held beam samples");
             panic!(
-                "no admitted fit and completed safe return or seating; fit={fit} reversed={reversed}"
+                "no admitted fit and completed safe return or seating; fit={fit} fitted={fitted} seated={seated} reversed={reversed}"
             );
         }
         std::thread::sleep(Duration::from_millis(100));
