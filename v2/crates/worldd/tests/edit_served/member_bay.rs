@@ -883,7 +883,7 @@ fn a1_v1_two_sheets_with_future_stock_competition_after_setup_walks_and_four_joi
 }
 
 /// Separate authored-recipe expectation; the original competition counterexample stays intact.
-/// Initially uses unchanged staging so its native RED precedes the two-field data correction.
+/// Unchanged-staging native RED is retained at e63bf9aaa; only two future-sheet x fields change.
 #[test]
 fn a1_v1_two_sheets_with_authored_future_sheet_candidate_after_setup_walks_and_four_joins() {
     use super::*;
@@ -907,7 +907,7 @@ fn a1_v1_two_sheets_with_authored_future_sheet_candidate_after_setup_walks_and_f
     let mut c = super::member_steps::Case::exact_plan_loose_with_preparation(
         "ms-v1-sh4p",
         include_str!("member_bay_two_bays_v1.json"),
-        eastern_future_beam_candidate_preparation(),
+        include_str!("member_bay_preparation_future_sheets_v1.json"),
         LOOSE,
         4,
     );
@@ -934,8 +934,8 @@ fn a1_v1_two_sheets_with_authored_future_sheet_candidate_after_setup_walks_and_f
     for (name, at) in [
         ("sheet_1_1", v3(69_300_000, 0, -27_660_000)),
         ("sheet_1_2", v3(62_500_000, 0, -24_841_000)),
-        ("sheet_2_1", v3(62_700_000, 0, -19_864_000)),
-        ("sheet_2_2", v3(67_300_000, 0, -19_845_000)),
+        ("sheet_2_1", v3(69_300_000, 0, -19_864_000)),
+        ("sheet_2_2", v3(72_500_000, 0, -19_845_000)),
     ] {
         let node = copy
             .tree()
