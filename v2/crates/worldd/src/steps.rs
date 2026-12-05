@@ -6321,9 +6321,37 @@ mod leave_tests {
                     target: Some(parent),
                     params: BTreeMap::new(),
                 };
+                let load_before = tree.node(tree.handle(load).unwrap()).unwrap().place();
                 e.act(&tree, &mut c, &mut slots, &town, &leave, seated)
                     .unwrap();
-                assert!(e.member_leave_pending(&e.member_tree(&tree).unwrap(), leave.id));
+                assert!(e.waits(leave.id));
+                let held: Vec<_> = e
+                    .held
+                    .values()
+                    .flatten()
+                    .filter(|act| act.id == leave.id)
+                    .collect();
+                assert_eq!(held.len(), 1);
+                assert_eq!(leave_ids(held[0]), leave_ids(&leave));
+                assert_eq!(held[0].verb, Verb::Leave);
+                assert_eq!(held[0].params, leave.params);
+                let current = e.member_tree(&tree).unwrap();
+                assert!(e.member_parent_leave(&current, child, &leave));
+                for activity in [parent, child] {
+                    let members = e.activities.members(activity).unwrap();
+                    assert!(
+                        members
+                            .iter()
+                            .any(|m| m.body == body && m.soul == soul && m.intent == join.intent)
+                    );
+                    assert!(members.iter().any(|m| m.body == partner
+                        && m.soul == partner_soul
+                        && m.intent == partner_join.intent));
+                }
+                assert_eq!(
+                    current.node(current.handle(load).unwrap()).unwrap().place(),
+                    load_before
+                );
                 let answer = PendingLeaveAnswer {
                     intent: leave.id,
                     body,
@@ -6354,6 +6382,10 @@ mod leave_tests {
                 .unwrap();
                 flush(&mut e, &mut tree);
                 assert_eq!(pending_member_leave_answers(&tree).unwrap(), vec![answer]);
+                let parked = parked_leaves(&tree, child).unwrap();
+                assert_eq!(parked.len(), 1);
+                assert_eq!(leave_ids(&parked[0].0), leave_ids(&leave));
+                assert!(e.member_leave_pending(&tree, leave.id));
                 checked(&mut e, &mut tree, seated, crate::assembly::Step::Seated);
                 let town = Town::new(
                     tree.frozen(),
