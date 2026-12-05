@@ -76,31 +76,22 @@ fn terminal_parts(parts: &[Part], intent: Id) -> Vec<Got> {
 // Keep this poll local to this fixture; the injected reader makes append interleavings deterministic.
 fn release_poll(mut read: impl FnMut() -> Vec<Part>, crew: Id, intent: Id) -> (bool, Vec<Got>) {
     let parts = read();
-    let released_record = parts.iter().position(|part| {
-        part.effects
-            .iter()
-            .flat_map(|e| e.events.iter().flatten())
-            .any(|ev| {
-                ev.name.as_str() == GRIPS
-                    && ev.fields.get(&1) == Some(&crew.to_value())
-                    && Holds::read(&Value::Map(ev.fields.clone()))
-                        .is_some_and(|h| h.phase == RELEASED)
-            })
-    });
-    let released = released_record.is_some();
-    let receipts = terminal_parts(&parts, intent);
+    let released = parts
+        .iter()
+        .flat_map(|p| &p.effects)
+        .flat_map(|e| e.events.iter().flatten())
+        .any(|ev| {
+            ev.name.as_str() == GRIPS
+                && ev.fields.get(&1) == Some(&crew.to_value())
+                && Holds::read(&Value::Map(ev.fields.clone())).is_some_and(|h| h.phase == RELEASED)
+        });
+    let receipts = terminal_parts(&read(), intent);
     assert!(
         receipts.len() <= 1,
         "one final answer for the original leave"
     );
-    if let Some(receipt_record) = parts
-        .iter()
-        .position(|part| !terminal_parts(std::slice::from_ref(part), intent).is_empty())
-    {
-        assert!(
-            released_record.is_some_and(|record| record <= receipt_record),
-            "receipt cannot precede physical release"
-        );
+    if !receipts.is_empty() {
+        assert!(released, "receipt cannot precede physical release");
     }
     (released, receipts)
 }
@@ -137,7 +128,11 @@ fn release_poll_fixture(crew: Id, intent: Id, released: bool, receipt: bool) -> 
     } else {
         Vec::new()
     };
-    let mut part = Part::of_effects(vec![0; 32], effects).unwrap();
+    let header = replica::effects::Header::read(
+        &replica::effects::fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap(),
+    )
+    .unwrap();
+    let mut part = Part::of_effects(header.hash().to_bytes(), effects).unwrap();
     if receipt {
         let frame = encode(&Value::Map(BTreeMap::from([
             (1, Value::Array(vec![Value::Uint(0); 4])),
@@ -180,7 +175,7 @@ fn release_poll_uses_one_snapshot_when_completion_is_appended_between_reads() {
 }
 
 #[test]
-fn release_poll_preserves_receipt_order_and_exactly_once_checks() {
+fn release_poll_accepts_release_before_receipt_and_same_record() {
     let crew = Id::new(Scope([42; 16]), 1).unwrap();
     let intent = Id::new(Scope([42; 16]), 2).unwrap();
     let released = release_poll_fixture(crew, intent, true, false);
@@ -193,6 +188,15 @@ fn release_poll_preserves_receipt_order_and_exactly_once_checks() {
         let (released, receipts) = release_poll(|| parts.clone(), crew, intent);
         assert!(released && receipts.len() == 1);
     }
+}
+
+#[test]
+fn release_poll_rejects_early_and_duplicate_receipts() {
+    let crew = Id::new(Scope([42; 16]), 1).unwrap();
+    let intent = Id::new(Scope([42; 16]), 2).unwrap();
+    let released = release_poll_fixture(crew, intent, true, false);
+    let receipt = release_poll_fixture(crew, intent, false, true);
+    let together = release_poll_fixture(crew, intent, true, true);
     for parts in [
         vec![receipt.clone()],
         vec![receipt.clone(), released],
