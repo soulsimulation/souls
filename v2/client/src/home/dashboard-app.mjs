@@ -1,3 +1,4 @@
+import { mapView } from './map-app.mjs';
 import { awayModeLine, inboxSummary, pendingNote, reasonWords, settingsLine, tokensLine } from './inbox-review.mjs';
 const token = location.hash.slice(1);
 // Keep the capability out of history/referrers; it is never read from world or log text.
@@ -19,6 +20,7 @@ const CURRENT = { current: 'current', behind: 'a newer client is served: ask you
 function basicsOf(section, b, meta) {
   if (!b) { section.append(node('p', 'Nothing more is recorded for this Soul on this computer.', 'muted')); return; }
   const c = b.client, w = b.where, d = b.doing, a = b.automation;
+  mapView(section, b.soul, api, node); // #6110: its overhead map, from its own client's copy
   section.append(node('h3', 'Now'));
   if (!c.running) section.append(node('p', 'Its client is not running on this computer: what follows is what is on disk, as last saved.', 'warning'));
   section.append(node('p', w ? `At ${w.placeName ?? w.place ?? 'an unnamed place'} in ${w.world ?? meta?.world ?? 'its world'}${w.posture ? ` · ${w.posture}` : ''}${w.seenAt ? ` · seen ${time(w.seenAt)}` : ''}${w.worldDay !== null && w.time ? ` (world day ${w.worldDay}, ${w.time})` : ''}` : 'Where it is: not recorded on this computer yet.'));
