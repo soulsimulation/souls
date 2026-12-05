@@ -20,7 +20,7 @@ const records = [
 ];
 const windows = [
   { id: 'walk', does: 'walk', from: 0, to: 5 },
-  { id: 'sit', does: 'sit', from: 5, to: 9 },
+  { id: 'sit', does: 'sit', from: 5, to: 9, answer: { ok: true, rose: { from: 'chair' } } },
   { id: 'read', does: 'read', from: 9, to: 10 },
   { id: 'probe-ranked', does: 'sit', probe: 'accepted-rank-unstated', from: 10, to: 12 },
   { id: 'say', does: 'speak', from: 12, to: 12, answer: { ok: false, code: 'battery-error' } },
@@ -36,6 +36,7 @@ test('first-try acceptance counts each ordinary errand by its first intent\'s fi
   assert.equal(card.ordinary.acceptedFirstTry, 1);
   assert.equal(card.ordinary.firstTry, 25);
   assert.equal(card.list.at(-1).code, 'battery-error');
+  assert.equal(card.list[1].rose, true);
   assert.deepEqual(card.probes.reached, { 'accepted-rank-unstated': true });
 });
 

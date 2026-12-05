@@ -115,7 +115,8 @@ export function scorecard(records, windows, { stats = null, commands = [] } = {}
     const first = sends[0];
     const cause = first ? (firstAnswer.get(first.seq) ?? 'unanswered') : 'not-sent';
     return { id: w.id, does: w.does, ...(w.probe ? { probe: w.probe } : {}), sends: sends.length, cause,
-      achieved: sends.some((x) => achieved.has(x.seq)), ...(cause === 'not-sent' && w.answer?.code ? { code: w.answer.code } : {}) };
+      achieved: sends.some((x) => achieved.has(x.seq)), ...(!ACCEPTED.has(cause) && w.answer?.code ? { code: w.answer.code } : {}),
+      ...(w.answer?.rose ? { rose: true } : {}) };
   });
   const ordinary = errands.filter((e) => !e.probe), probes = errands.filter((e) => e.probe);
   const tally = (list) => Object.fromEntries([...CAUSES, 'unanswered', 'not-sent'].map((c) => [c, list.filter((e) => e.cause === c).length]).filter(([c, n]) => n || CAUSES.includes(c)));
@@ -144,7 +145,7 @@ export function scorecard(records, windows, { stats = null, commands = [] } = {}
 
 /** A line per errand and the summary, for a terminal. */
 export function printable(card) {
-  const lines = card.list.map((e) => `${ACCEPTED.has(e.cause) ? 'ok  ' : 'NO  '}${e.id.padEnd(22)} ${e.does.padEnd(6)} ${e.cause}${e.probe ? ` (probe for ${e.probe})` : ''}${e.achieved ? '' : ' [not achieved]'}${e.code ? ` ${e.code}` : ''}`);
+  const lines = card.list.map((e) => `${ACCEPTED.has(e.cause) ? 'ok  ' : 'NO  '}${e.id.padEnd(22)} ${e.does.padEnd(6)} ${e.cause}${e.probe ? ` (probe for ${e.probe})` : ''}${e.achieved ? '' : ' [not achieved]'}${e.code ? ` ${e.code}` : ''}${e.rose ? ' (rose and sent again)' : ''}`);
   const o = card.ordinary, p = card.perAchievedAct;
   lines.push('', `first-try acceptance: ${o.acceptedFirstTry}/${o.errands} ordinary errands (${o.firstTry}%)`,
     `refusals by cause (every intent sent): ${JSON.stringify(card.refusalsByCause)}`,
