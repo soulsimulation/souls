@@ -1968,6 +1968,18 @@ impl Engine {
             }
             return Ok(Vec::new());
         }
+        // A prepared landing owns this exact part until its physical commit; its
+        // dynamic carry slot is not yet a static ground transform.
+        if self.carry_landings.get(&crew).is_some_and(|carry| {
+            carry.board == part
+                && node.parent() == Some(crew)
+                && node.slot() == Some(sim::activity::carry::SLOT)
+                && node
+                    .place()
+                    .is_some_and(|p| p.support == replica::pose::Support::Slot)
+        }) {
+            return Ok(Vec::new());
+        }
         let x = sim::ground::scene::xform_to(tree, tree.handle(part).expect("part"), gh)
             .map_err(|e| refusal("member.pose", e))?;
         if let Some(spec) = self.raise_specs.get(plain(kind.as_str())).copied() {
@@ -5377,6 +5389,9 @@ mod leave_tests {
                                 .any(|m| m.body == partner && m.intent == partner_join.intent)
                         );
                     }
+                    let queued: Vec<_> = e.out.iter().map(Effect::to_value).collect();
+                    let streamed: Vec<_> =
+                        e.activities.stream.iter().map(Effect::to_value).collect();
                     let walked = e.member_builds(&tree, &mut c, &mut slots, &town, end + 1);
                     assert!(
                         walked.is_empty(),
@@ -5388,6 +5403,19 @@ mod leave_tests {
                         e.member_waits.get(&parent)
                     );
                     assert!(e.assembled().0.is_empty(), "no duplicate landing or Take");
+                    assert_eq!(
+                        e.out.iter().map(Effect::to_value).collect::<Vec<_>>(),
+                        queued
+                    );
+                    assert_eq!(
+                        e.activities
+                            .stream
+                            .iter()
+                            .map(Effect::to_value)
+                            .collect::<Vec<_>>(),
+                        streamed
+                    );
+                    assert_eq!(e.carry_landings[&child].board, load);
                     assert_eq!(
                         tree.node(tree.handle(load).unwrap()).unwrap().place(),
                         before
@@ -5402,7 +5430,21 @@ mod leave_tests {
                     );
                     e.tick(&tree, &mut c, &mut slots, &town, end + 50_000);
                     flush(&mut e, &mut tree);
-                    let _ = e.member_builds(&tree, &mut c, &mut slots, &town, end + 50_001);
+                    let retry = e.member_builds(&tree, &mut c, &mut slots, &town, end + 50_001);
+                    let (prepared, refused) = e.assembled();
+                    assert!(refused.is_empty());
+                    assert!(
+                        !retry.is_empty()
+                            || prepared.iter().any(|ready| ready.activity == child
+                                && ready.step == crate::assembly::Step::Taken),
+                        "the committed landing resumes an ordinary pickup Walk or native Take: {:?}",
+                        e.member_waits.get(&parent)
+                    );
+                    assert!(retry.iter().all(|walk| {
+                        walk.activity == child
+                            && [(body, join.intent), (partner, partner_join.intent)]
+                                .contains(&(walk.body, walk.join))
+                    }));
                     assert!(
                         e.member_waits
                             .get(&parent)
