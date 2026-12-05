@@ -758,7 +758,7 @@ fn a1_v1_two_sheets_with_future_stock_competition_after_setup_walks_and_four_joi
         "sheet_2_2",
     ];
     let mut c = super::member_steps::Case::exact_plan_loose_with_preparation(
-        "ms-v1-sheet-competition",
+        "ms-v1-sheet4",
         include_str!("member_bay_two_bays_v1.json"),
         eastern_future_beam_candidate_preparation(),
         LOOSE,
