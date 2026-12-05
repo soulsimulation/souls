@@ -375,7 +375,7 @@ fn a1_v1_last_sheet_with_near_preparation_after_four_joins() {
         ),
         "only the final-sheet stock staging changes"
     );
-    last_sheet_with_preparation("ms-v1-last-sheet-near", PLAN, PREPARATION);
+    last_sheet_with_preparation("ms-v1-last-sheet", PLAN, PREPARATION);
 }
 
 fn last_sheet_with_preparation(tag: &str, plan: &str, preparation: &str) {
