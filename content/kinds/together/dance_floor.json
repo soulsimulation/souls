@@ -2,6 +2,9 @@
   "format": "souls-entry/1",
   "kind": "eden:dance_floor",
   "owner": "thing",
+  "state": {
+    "playing": { "n": 28, "type": "bool", "default": false, "audience": { "rule": "everyone" } }
+  },
   "links": {
     "dj": { "n": 1, "from": "body", "most": 1, "audience": { "rule": "everyone" } },
     "dancer": { "n": 2, "from": "body", "most": 120, "audience": { "rule": "everyone" } }
@@ -35,7 +38,8 @@
       "steps": [{ "step": "walk_to", "point": "at_the_deck" }],
       "effects": [
         { "change": "link", "link": "dj", "from": "actor", "event": "began_playing" },
-        { "change": "reparent", "what": "actor", "into": "at_the_deck", "event": "stood_at_the_deck" }
+        { "change": "reparent", "what": "actor", "into": "at_the_deck", "event": "stood_at_the_deck" },
+        { "change": "set", "field": "playing", "to": true, "event": "music_on" }
       ]
     },
     "join_the_dance": {
@@ -67,7 +71,8 @@
       "steps": [],
       "effects": [
         { "change": "unlink", "link": "dj", "from": "actor", "event": "stopped_playing" },
-        { "change": "reparent", "what": "actor", "into": "here", "event": "left_the_deck" }
+        { "change": "reparent", "what": "actor", "into": "here", "event": "left_the_deck" },
+        { "change": "set", "field": "playing", "to": false, "event": "music_off" }
       ]
     },
     "leave_the_dance": {
@@ -125,8 +130,8 @@
         { "kind": "sphere", "at": [1450, 450, -5640], "r": 160, "tint": "cone" },
         { "kind": "sphere", "at": [-1450, 1050, -5640], "r": 90, "tint": "cone" },
         { "kind": "sphere", "at": [1450, 1050, -5640], "r": 90, "tint": "cone" },
-        { "kind": "sphere", "at": [-1450, 1520, -5900], "r": 110, "tint": "light_a" },
-        { "kind": "sphere", "at": [1450, 1520, -5900], "r": 110, "tint": "light_b" },
+        { "kind": "sphere", "at": [-1450, 1520, -5900], "r": 110, "tint": "light_a", "glow": 800, "role": "light" },
+        { "kind": "sphere", "at": [1450, 1520, -5900], "r": 110, "tint": "light_b", "glow": 800, "role": "light" },
         { "kind": "cyl", "at": [0, 4100, 0], "r": 10, "h": 900, "segments": 6, "tint": "chain" },
         {
           "kind": "sphere",
@@ -135,7 +140,8 @@
           "segments": 10,
           "tint": "mirror",
           "material": "metal",
-          "glow": 250
+          "glow": 250,
+          "role": "wheel"
         }
       ],
       "palette": {
@@ -154,8 +160,13 @@
         "mirror": "#d9dde2",
         "chain": "#3a3a3c"
       },
-      "tags": ["music", "floor", "dance"]
-    }
+      "tags": ["music", "floor", "dance", "beat"]
+    },
+    "table": [
+      { "part": "light", "field": "playing", "do": "glow", "at": { "false": 150, "true": 1000 } },
+      { "part": "wheel", "field": "playing", "do": "glow", "at": { "false": 400, "true": 1000 } },
+      { "do": "sound", "sound": "music", "mode": "loop", "field": "playing", "at": { "false": 0, "true": 700 }, "reach_mm": 25000 }
+    ]
   },
   "text": {
     "card": "A dance floor: one Soul plays the deck, each dancer takes a spot and dances.",
