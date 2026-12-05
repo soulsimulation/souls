@@ -227,7 +227,18 @@ nod, a bow and a look aim at their target instead of reaching it. An aimed move 
 on its target's side (P4e, `Reach::side`): worldd compares the body's forward (its facing turning +x; in a slot, the
 thing's +z, the way its seat faces) with the line to the thing it aims at; within about 10° of straight ahead or behind,
 for a body in a slot of a thing whose entry has a `ride` (a thing with only a `vehicle` is not excluded), or when a
-running move holds that hand (a thing carried in it does not), it takes the first free hand as before. The record's `limbs` name the hand, and the page raises that arm. An aimed move has no contact, and its reach is the
+running move holds that hand (a thing carried in it does not), it takes the first free hand as before. A one-hand move
+that reaches with its hand (`hand`) and whose content names a hand as its `contact` (a handshake, a high five and a
+fist bump name `hand_right`, holding hands `hand_left`), started by a form or an activity's role, takes that hand of its
+own when no running move holds it and it holds nothing; else the first free, then an empty one as below (with both
+hands full, the first free as before). A move whose content names no hand (a
+hug's `chest`) takes the first free hand. The record's `limbs` name the hand, and the page raises that arm. **An empty hand first** (#5608): a move a form or an activity's role starts that
+claims one hand and reaches with it or aims it (`hand`, `aim`), when the hand it would get holds something, is given a
+hand that holds nothing (`free_hands`: a two-handed thing fills both) and that no running move holds, the one on its
+target's side first, if the move is accepted so; else the hand it gets as above. A move whose form needs a thing in
+the hand (a `hand` need that `holds` a kind, or `held_by_actor`: a planter's `pour` from the can, a book slid back), a
+move at a thing the body holds (a `consume`), a move from a held tool's tip and a move from a named held point
+(`HeldPoint`) are not steered, and a hand an activity holds (a crew's carry) stays the activity's. An aimed move has no contact, and its reach is the
 target's distance, as the geometry measures it, up to `AIM_MOST` (20 m). Every other move touches, and its reach
 stays at most `REACH_MOST` (700 mm), so a hand still reaches no farther than an arm. Within 20 m distance alone is
 checked; a wall between does not block an aim. Beyond it, up to `SIGHT` (60 m, the client's sight), an aim at a thing
