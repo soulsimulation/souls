@@ -1,0 +1,17 @@
+{
+  "schema": "souls-named-batch/1",
+  "world": "eden-2026",
+  "note": "Eden showcase S06 (#6223, plan #6217): Eden's glass dome becomes the dance hall. S03's hall floor (6 x 6 m, a DJ deck and 24 dancer places, the mirror ball turns while it plays) stands at the dome's centre, turned so its deck is by the west wall and the north and south doorways open onto the floor; a jukebox stands by the east wall, and string lights, lit, hang outside the south door. Adds only.",
+  "ops": [
+    {"op": "about", "node": "eden-dome", "title": "Dance hall", "aliases": ["dance hall", "disco", "club", "dome", "roundhouse", "eden-dome"], "what": "Eden's glass dome, now the dance hall: a floor for twenty-four with a DJ deck and a mirror ball that turns while the music plays, and a jukebox by the wall."},
+    {"op": "place", "name": "showcase-dance-hall-floor", "kind": "eden:dance_hall", "in": "eden-dome/Living", "at": [0, 0, 0], "yaw": 1.5708, "title": "Dance floor", "aliases": ["dance floor", "disco ball", "dj deck"]},
+    {"op": "place", "name": "showcase-dance-hall-jukebox", "kind": "eden:jukebox", "in": "eden-dome/Living", "at": [3.85, 0, 0], "yaw": -1.5708, "title": "Jukebox"},
+    {"op": "place", "name": "showcase-dance-hall-string-lights", "kind": "eden:string_lights", "in": "ground", "at": [99.2, 0, 43.4], "title": "String lights", "fields": {"28": true}}
+  ],
+  "views": [
+    {"name": "outside-south", "from": [107.5, 3.5, 47.0], "at": [99.2, 1.5, 40.0], "fov": 60},
+    {"name": "floor-from-south-door", "from": [99.2, 2.4, 40.3], "at": [99.2, 0.6, 34.0], "fov": 75},
+    {"name": "deck", "from": [100.6, 2.0, 36.5], "at": [96.6, 1.0, 36.5], "fov": 65},
+    {"name": "jukebox", "from": [100.2, 1.8, 37.6], "at": [103.0, 1.0, 36.5], "fov": 60}
+  ]
+}
