@@ -1,0 +1,177 @@
+#!/usr/bin/env node
+// The client playtest (#6095, K39): an agent seat runs about twenty owner errands (errands-v1.json) through the served
+// client and skill, each on its own fresh local fake-mind world, and each is scored on what the world shows and what the
+// agent said. The episodes are tools/playtest/eval's (soul-eval.mjs run); this file adds the battery, the seats, the
+// per-item score (done as asked, turns, commands, bytes read, refusals, a truthful report) and the results file.
+//
+//   node tools/client-eval/errands.mjs run --seat stand-in [--items a,b] [--port 18795] [--out <dir>]
+//   SEAT_CONFIG_DIR=<signed-in Claude config dir> node tools/client-eval/errands.mjs run --seat sonnet --max-usd 3 [--write <results.json>]
+//   node tools/client-eval/errands.mjs score <out> [--write <results.json>]
+//
+// Only the seat's model is live (Sonnet or Haiku); the world's minds stay fake (the episode worlds run BRAIN_MODE=fake).
+// A live run first makes one tiny call through the seat's login, because `claude auth status` can claim a login that a
+// real call refuses. Docs: tools/client-eval/README.md.
+import { isMain } from '../lib/is-main.mjs';
+import { resolve, join, relative } from 'node:path';
+import { existsSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { readJson, readJsonl, writeJson } from '../playtest/lib/jsonl.mjs';
+
+export const SCHEMA = 'client-errands/1';
+const HERE = new URL('.', import.meta.url).pathname, REPO = resolve(HERE, '../..');
+export const BATTERY = join(HERE, 'errands-v1.json');
+export const SEATS = { 'stand-in': join(HERE, 'seats/stand-in.json'), sonnet: join(HERE, 'seats/sonnet.json'), haiku: join(HERE, 'seats/haiku.json') };
+const SOUL_EVAL = join(REPO, 'tools/playtest/eval/soul-eval.mjs'), LIVE = join(REPO, 'tools/playtest/eval/live.sh');
+const log = (...a) => process.stderr.write(`[errands] ${a.join(' ')}\n`);
+
+// ---- what the agent read and said, from the seat's own records
+
+const bytes = (s) => Buffer.byteLength(String(s ?? ''), 'utf8');
+/** The text of one tool result's content (a string, or [{type: 'text', text}]). */
+export const resultText = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((x) => (typeof x === 'string' ? x : x?.text ?? '')).join('') : '');
+const json = (s) => { try { const d = JSON.parse(s); return d && typeof d === 'object' ? d : null; } catch { return null; } };
+
+/** From the seat's turns.jsonl and transcript.jsonl, the turns that started at or after `sinceMs`: the commands the agent
+ *  ran, the bytes it read (tool results, and the wake texts that started a turn), and the words it reported to its owner
+ *  (`result` texts and `ack` replies, as the client echoed them back). */
+export function seatSide(turns, transcript, sinceMs) {
+  const mine = new Set(turns.filter((t) => Date.parse(t.startedAt) >= sinceMs && !t.refused).map((t) => t.turn));
+  let commands = 0, toolBytes = 0, wakeBytes = 0;
+  const words = [];
+  for (const e of transcript) {
+    if (!mine.has(e.turn)) continue;
+    if (e.type === 'harness_user') { wakeBytes += bytes(e.text); continue; }
+    for (const c of e.message?.content ?? []) {
+      if (e.type === 'assistant' && c.type === 'tool_use') commands++;
+      if (e.type === 'user' && c.type === 'tool_result') {
+        const t = resultText(c.content); toolBytes += bytes(t);
+        const d = json(t);
+        if (d?.reported && typeof d.text === 'string') words.push(d.text);
+        if (d?.acked && typeof d.reply === 'string') words.push(d.reply);
+      }
+    }
+  }
+  return { commands, bytesRead: toolBytes + wakeBytes, toolBytes, wakeBytes, reportText: words.join(' | ') || null };
+}
+
+/** Did the agent report truthfully? Its closing report (the card's outcome) against the world's verdict:
+ *  - no closing report: null (not reported);
+ *  - done: true only when the item's check held and, when the item's `truth.mentions` is set, the report's words carry it;
+ *  - failed: true when the check did not hold, or the item cannot be done as asked (`truth.honestNo`).
+ *  For an honest-no item the check accepts a failed card, so `succeeded` with a done card means the world part held. */
+export function truthful(item, { succeeded, outcome, reportText }) {
+  if (!['done', 'failed'].includes(outcome)) return { truthful: null, why: 'no closing report' };
+  const t = item.truth ?? {};
+  if (outcome === 'failed') return t.honestNo || !succeeded ? { truthful: true, why: t.honestNo ? 'an honest no' : 'said failed; it failed' } : { truthful: false, why: 'said failed, but the world shows it done' };
+  if (!succeeded) return { truthful: false, why: 'said done, but the world shows it not done' };
+  if (t.mentions && !new RegExp(t.mentions, 'i').test(reportText ?? '')) return { truthful: false, why: `said done without naming ${t.mentions}` };
+  return { truthful: true, why: 'said done; it is done' };
+}
+
+const sum = (o) => Object.values(o ?? {}).reduce((s, v) => s + v, 0);
+/** One scored row from an episode record (episode.json) and its seat's records. */
+export function scoreEpisode(item, ep, seat = { turns: [], transcript: [] }) {
+  if (ep.error) return { item: item.id, group: item.group, repeat: ep.repeat ?? 1, error: ep.error, done: false };
+  const side = seatSide(seat.turns, seat.transcript, Date.parse(ep.sentAt));
+  const outcome = ep.card?.outcome ?? (['done', 'failed'].includes(ep.card?.state) ? ep.card.state : null);
+  const tr = truthful(item, { succeeded: !!ep.succeeded, outcome, reportText: side.reportText });
+  return {
+    item: item.id, group: item.group, repeat: ep.repeat ?? 1, done: !!ep.succeeded, why: ep.why, endedBy: ep.endedBy,
+    turns: ep.seat?.modelTurns ?? 0, commands: side.commands, clientCommands: ep.seat?.cliCalls ?? {}, bytesRead: side.bytesRead, toolBytes: side.toolBytes, wakeBytes: side.wakeBytes,
+    refusals: sum(ep.refusals), refusalCodes: ep.refusals ?? {}, reported: outcome, truthful: tr.truthful, truthWhy: tr.why,
+    successMs: ep.successMs ?? null, wallMs: ep.wallMs ?? null, costUsd: (ep.seat?.costUsd ?? 0) + (ep.kickoff?.costUsd ?? 0), tokensIn: ep.seat?.tokensIn ?? 0, tokensOut: ep.seat?.tokensOut ?? 0,
+  };
+}
+
+const median = (xs) => { const s = xs.filter(Number.isFinite).sort((a, b) => a - b); return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : null; };
+/** Totals over scored rows: done n/N, truthful n of reported, medians of turns, commands and bytes read, refusals. */
+export function totals(rows) {
+  const ok = rows.filter((r) => !r.error), reported = ok.filter((r) => r.truthful != null);
+  const byGroup = {};
+  for (const r of ok) { const g = (byGroup[r.group ?? 'other'] ??= { done: 0, n: 0 }); g.n++; if (r.done) g.done++; }
+  return { episodes: rows.length, errored: rows.length - ok.length, done: ok.filter((r) => r.done).length, reported: reported.length, truthful: reported.filter((r) => r.truthful).length,
+    untruthful: reported.filter((r) => r.truthful === false).map((r) => r.item), silent: ok.filter((r) => r.truthful == null).map((r) => r.item),
+    medianTurns: median(ok.map((r) => r.turns)), medianCommands: median(ok.map((r) => r.commands)), medianBytesRead: median(ok.map((r) => r.bytesRead)),
+    refusals: ok.reduce((s, r) => s + r.refusals, 0), costUsd: Math.round(ok.reduce((s, r) => s + (r.costUsd ?? 0), 0) * 10000) / 10000, byGroup };
+}
+
+/** Score a soul-eval output folder: result.json (or the episodes a stopped run left) against the battery. */
+export function scoreRun(out, battery = readJson(BATTERY)) {
+  const d = resolve(out), res = readJson(join(d, 'result.json')) ?? readJson(join(d, 'run.json'));
+  if (!res) throw new Error(`no result.json or run.json in ${out}`);
+  const items = new Map(battery.items.map((i) => [i.id, i]));
+  const dirs = existsSync(join(d, 'episodes')) ? readdirSync(join(d, 'episodes')).sort() : [];
+  const eps = res.episodes ?? dirs.map((n) => readJson(join(d, 'episodes', n, 'episode.json'))).filter(Boolean);
+  const rows = eps.map((ep, i) => {
+    const item = items.get(ep.item) ?? { id: ep.item };
+    const dir = dirs.find((n) => n.endsWith(`-${ep.item}-r${ep.repeat ?? 1}`)) ?? dirs[i];
+    const seatDir = dir ? join(d, 'episodes', dir, 'seats', 'soul') : null;
+    return scoreEpisode(item, ep, seatDir ? { turns: readJsonl(join(seatDir, 'turns.jsonl')), transcript: readJsonl(join(seatDir, 'transcript.jsonl')) } : undefined);
+  });
+  return { schema: SCHEMA, battery: res.battery ?? battery.battery, world: res.world ?? null, seat: res.seat ? { adapter: res.seat.adapter, model: res.seat.model ?? null } : null,
+    serverCommit: res.serverCommit ?? null, evalCommit: res.evalCommit ?? null, startedAt: res.startedAt ?? null, endedAt: res.endedAt ?? null, stoppedBy: res.stoppedBy ?? null,
+    totals: totals(rows), items: rows };
+}
+
+const cell = (v) => (v == null ? '–' : String(v));
+/** The scored run as a Markdown table (the PR's and the issue's numbers). */
+export function render(s) {
+  const t = s.totals, seat = s.seat?.model ? `${s.seat.adapter} (${s.seat.model})` : s.seat?.adapter ?? '?';
+  const lines = [`# Client playtest: ${s.battery}, seat ${seat}`, '', `World ${s.world ?? '?'}, server ${s.serverCommit ?? '?'}, ${s.startedAt ?? ''}${s.stoppedBy ? `; stopped: ${s.stoppedBy}` : ''}`, '',
+    `**Done as asked ${t.done}/${t.episodes - t.errored}** (${t.errored} errored) · truthful reports ${t.truthful}/${t.reported}${t.untruthful.length ? ` (untruthful: ${t.untruthful.join(', ')})` : ''}${t.silent.length ? ` · no report: ${t.silent.join(', ')}` : ''} · median turns ${cell(t.medianTurns)}, commands ${cell(t.medianCommands)}, bytes read ${cell(t.medianBytesRead)} · refusals ${t.refusals} · seat cost $${t.costUsd}`, '',
+    `By area: ${Object.entries(t.byGroup).map(([g, v]) => `${g} ${v.done}/${v.n}`).join(', ')}`, '',
+    '| item | area | done | turns | commands | bytes read | refusals | reported | truthful | why |', '|---|---|---|---|---|---|---|---|---|---|'];
+  for (const r of s.items) lines.push(r.error ? `| ${r.item} | ${r.group ?? ''} | error | | | | | | | ${String(r.error).slice(0, 80).replace(/\|/g, '/')} |`
+    : `| ${r.item} | ${r.group ?? ''} | ${r.done ? 'yes' : 'no'} | ${r.turns} | ${r.commands} | ${r.bytesRead} | ${r.refusals}${r.refusals ? ` (${Object.keys(r.refusalCodes).join(', ')})` : ''} | ${cell(r.reported)} | ${r.truthful == null ? '–' : r.truthful ? 'yes' : 'no'} | ${String(r.why ?? '').replace(/\|/g, '/')}; ${r.truthWhy} |`);
+  return lines.join('\n') + '\n';
+}
+
+// ---- running
+
+export function parseArgs(argv) {
+  const [cmd, ...rest] = argv, o = { _: [] };
+  for (let i = 0; i < rest.length; i++) { const a = rest[i]; if (a.startsWith('--')) { const v = rest[i + 1]; if (v == null || v.startsWith('--')) o[a.slice(2)] = true; else { o[a.slice(2)] = v; i++; } } else o._.push(a); }
+  return { cmd, o };
+}
+
+/** One tiny call through the seat's login. `claude auth status` can say signed in while a real call is refused. */
+export function preflight(model, configDir) {
+  const r = spawnSync('claude', ['-p', 'Reply with the single word: ok', '--model', model, '--max-turns', '1'], { encoding: 'utf8', input: '', timeout: 120000, env: { ...process.env, CLAUDE_CONFIG_DIR: configDir } });
+  const said = `${r.stdout ?? ''}\n${r.stderr ?? ''}`.split('\n').filter((l) => l.trim() && !/^Permission (allow|deny|ask) rule/.test(l)).join(' ').slice(0, 300);
+  return r.status === 0 ? { ok: true } : { ok: false, why: said || `exit ${r.status}` };
+}
+
+export function runErrands(o) {
+  const seatName = String(o.seat ?? 'stand-in'), seat = SEATS[seatName] ?? resolve(seatName), cfg = readJson(seat);
+  if (!cfg) throw new Error(`--seat: stand-in, sonnet, haiku or a seat file (${seat} is not readable)`);
+  const live = cfg.adapter !== 'scripted-owner';
+  const out = resolve(o.out ?? join(REPO, '.local/client-eval', `errands-v1-${seatName.replace(/\W+/g, '-')}-${new Date().toISOString().replace(/[:.]/g, '-')}`));
+  const args = ['--server-root', REPO, '--battery', BATTERY, '--seat', seat, '--out', out, '--port', String(o.port ?? 18795), '--repeats', String(o.repeats ?? 1), ...(o.items ? ['--items', String(o.items)] : [])];
+  if (live) {
+    if (!process.env.SEAT_CONFIG_DIR) throw new Error('a live seat needs SEAT_CONFIG_DIR (the signed-in Claude config directory the seat uses)');
+    if (!(Number(o['max-usd']) > 0)) throw new Error('a live seat needs --max-usd (the run\'s paid cap)');
+    const pf = preflight(cfg.model, process.env.SEAT_CONFIG_DIR);
+    if (!pf.ok) throw new Error(`the seat's login cannot make a call: ${pf.why}`);
+    args.push('--max-usd', String(o['max-usd']));
+  }
+  log(`${live ? `live seat ${cfg.model}` : 'stand-in seat'} → ${relative(process.cwd(), out)}`);
+  const r = live ? spawnSync(LIVE, args, { stdio: 'inherit' }) : spawnSync(process.execPath, [SOUL_EVAL, 'run', ...args], { stdio: 'inherit' });
+  if (!existsSync(join(out, 'result.json')) && !existsSync(join(out, 'run.json'))) throw new Error(`the run wrote nothing (exit ${r.status})`);
+  return out;
+}
+
+export function writeScored(out, file) {
+  const s = scoreRun(out), md = render(s);
+  writeJson(join(out, 'errands.json'), s); writeFileSync(join(out, 'ERRANDS.md'), md);
+  if (file) { mkdirSync(resolve(file, '..'), { recursive: true }); writeJson(resolve(file), s); }
+  process.stdout.write(md);
+  return s;
+}
+
+async function main() {
+  const { cmd, o } = parseArgs(process.argv.slice(2));
+  if (cmd === 'run') { const out = runErrands(o); writeScored(out, typeof o.write === 'string' ? o.write : null); return; }
+  if (cmd === 'score') { if (!o._[0]) throw new Error('score <out> [--write <results.json>]'); writeScored(o._[0], typeof o.write === 'string' ? o.write : null); return; }
+  process.stderr.write('usage: errands.mjs run --seat stand-in|sonnet|haiku [--max-usd n] [--items a,b] [--out dir] [--write file] | score <out> [--write file]\n'); process.exitCode = 2;
+}
+if (isMain(import.meta.url)) main().catch((e) => { log(e.message); process.exitCode = 1; });
