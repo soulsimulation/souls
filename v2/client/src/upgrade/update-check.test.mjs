@@ -147,6 +147,6 @@ test('4 Dec: `version` answers with no daemon, and a failing status or look stil
 
 test('the skill and the home\'s guide say: at a session\'s start, run `upgrade` and tell the owner what changed', () => {
   const skill = readFileSync(join(dirname(CLI), '../../skill/SKILL.md'), 'utf8');
-  assert.match(skill, /\*\*First rule:\*\* at session start, run `upgrade`: it installs a newer client when your world serves one/);
-  assert.match(guideText([{ id: SOUL, name: 'Oriel', world: 'eden' }]), /status`[^*]*First run `node eden\.mjs upgrade` \(it installs a newer client when there is one\); tell me the version when it changed/);
+  assert.match(skill, /\*\*First rule:\*\* at session start, run `upgrade`\. A new version: reread this skill, tell your owner\. Refused \(`ok: false`\): carry on, no retry\./);
+  assert.match(guideText([{ id: SOUL, name: 'Oriel', world: 'eden' }]), /Start of every chat here:\*\* `node eden\.mjs upgrade` \(new version: tell me; refused: carry on\), `node eden\.mjs status`/);
 });
