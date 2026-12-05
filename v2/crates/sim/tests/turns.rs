@@ -2,7 +2,8 @@
 //!
 //! `cargo test -p sim --release --test turns -- --nocapture` runs Step 0 (50 walkers each way on the building's 1.0 m
 //! stair with no turns, ten seeded runs), the same swap with turns (A1 to A3, two seeds), the owner and the tick-late
-//! read (A4) and a body staying on the stair (A5). The walkers run N7's walk skill through the host (T9c #3127).
+//! read (A4) and a body staying on the stair (A5). The walkers run N7's walk skill through the host (T9c #3127); with
+//! turns, the world's ladder (N10) keeps their walks, as in Eden.
 
 mod common;
 
@@ -13,7 +14,9 @@ use replica::world_model::show;
 use sim::host::{Runner, waiting};
 use sim::links::Kind;
 use sim::links::turns::{Facts, State, Turn, Turns};
+use sim::unstick::{Ladder, QUEUE_APART, Rung};
 use sim::walk::town::Town;
+use skills::route::LEVEL;
 use std::collections::BTreeMap;
 
 const SPEED: i64 = 1_400_000; // µm a second
@@ -89,6 +92,12 @@ struct Run {
     /// The body staying on the stair, if any, and the nearest any walker inside came to it, µm.
     stayer: Option<(Id, Vec3)>,
     nearest_stayer: i64,
+    /// Walks the ladder ended by name.
+    ended: usize,
+    /// Bodies the ladder stepped aside for the walker let in (#6168), and the most any stood inside the walk's room of
+    /// another body on its level while it stepped, beyond how far inside it stood as it began, µm (0: never further).
+    stepped: usize,
+    intrudes: i64,
 }
 
 impl Run {
@@ -109,11 +118,15 @@ impl Run {
 
     fn line(&self, name: &str) -> String {
         format!(
-            "{name}: {} of 100 arrived in {} ticks ({} s); slowest inside {} um/s, longest under 0.1 m/s {} ms; close \
-             inside {} of {} walker-ticks ({}.{:02} %)",
+            "{name}: {} of 100 arrived in {} ticks ({} s), {} ended by the ladder, {} stepped aside for the walker let \
+             in (into another's room {} um); slowest inside {} um/s, longest under 0.1 m/s {} ms; close inside {} of \
+             {} walker-ticks ({}.{:02} %)",
             self.arrived,
             self.ticks,
             self.ticks as i64 * TICK / 1_000_000,
+            self.ended,
+            self.stepped,
+            self.intrudes,
             self.slowest,
             self.longest_slow / 1000,
             self.close,
@@ -126,6 +139,8 @@ impl Run {
 
 /// 50 walkers up and 50 down the building's 1.0 m stair, each to the spot one of the others starts from (a seeded
 /// pairing). With `stay`, one more body stands still on the stair's middle by its own order (a scripted marker).
+/// With turns the world's ladder (N10) keeps every walk, as Eden runs it (the walkers bench): `Ladder::step` in place
+/// of the runner's tick.
 fn swap(seed: u64, turns: bool, stay: bool) -> Run {
     let (mut t, nodes) = town();
     if !turns {
@@ -149,13 +164,19 @@ fn swap(seed: u64, turns: bool, stay: bool) -> Run {
     shuffle(&mut down, &mut s);
     shuffle(&mut up, &mut s);
     let mut c = Runner::new(TICK);
+    let mut ladder = turns.then(Ladder::new);
     for k in 0..EACH_WAY as u64 {
-        let a = stand(&t, id(1 + k), f0, down[k as usize]);
-        walk(&mut c, &mut t, a, SPEED, f1, up[k as usize])
-            .unwrap_or_else(|e| panic!("no plan up: {}: {}", e.name, e.detail));
-        let b = stand(&t, id(101 + k), f1, up[k as usize]);
-        walk(&mut c, &mut t, b, SPEED, f0, down[k as usize])
-            .unwrap_or_else(|e| panic!("no plan down: {}: {}", e.name, e.detail));
+        for (who, from, to, at, goal) in [
+            (id(1 + k), f0, f1, down[k as usize], up[k as usize]),
+            (id(101 + k), f1, f0, up[k as usize], down[k as usize]),
+        ] {
+            let body = stand(&t, who, from, at);
+            let legs = walk(&mut c, &mut t, body, SPEED, to, goal)
+                .unwrap_or_else(|e| panic!("no plan: {}: {}", e.name, e.detail));
+            if let Some(l) = ladder.as_mut() {
+                l.add(who, who, SPEED, to, goal, legs);
+            }
+        }
     }
     let stayer = stay.then(|| {
         // Its body, put on the stair's middle: a point of the link's line, in the floors' (the building's) frame.
@@ -183,17 +204,60 @@ fn swap(seed: u64, turns: bool, stay: bool) -> Run {
         first_mark: BTreeMap::new(),
         stayer,
         nearest_stayer: i64::MAX,
+        ended: 0,
+        stepped: 0,
+        intrudes: 0,
     };
     let mut was: BTreeMap<Id, Vec3> = BTreeMap::new();
     let mut slow_since: BTreeMap<Id, i64> = BTreeMap::new();
+    let (mut logged, mut began) = (0, BTreeMap::new());
     for _ in 0..12_000 {
-        if r.c.runs.is_empty() {
+        if ladder
+            .as_ref()
+            .map_or(r.c.runs.is_empty(), |l| l.done(&r.c))
+        {
             break;
         }
-        r.c.tick(&mut r.t)
-            .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+        match ladder.as_mut() {
+            Some(l) => l.step(&mut r.c, &mut r.t),
+            None => r.c.tick(&mut r.t),
+        }
+        .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
         r.ticks += 1;
         let now = r.c.now;
+        // Each body the ladder steps aside for the walker let in (#6168), each tick while it steps: how far it stands
+        // inside the walk's room of another body on its level beyond how far it stood inside it as it began.
+        if let Some(l) = &ladder {
+            for e in &l.log[logged..] {
+                if let Rung::StepAside { body, .. } = e.rung
+                    && l.stepping_aside(body)
+                {
+                    r.stepped += 1;
+                    began.remove(&body);
+                }
+            }
+            logged = l.log.len();
+            began.retain(|&b, _| l.stepping_aside(b));
+            for b in r.c.controller.bodies() {
+                if !l.stepping_aside(b.id) {
+                    continue;
+                }
+                let p = b.pose.position;
+                let inside =
+                    r.c.controller
+                        .bodies()
+                        .filter(|o| {
+                            o.id != b.id
+                                && sim::walk::node_of(o) == sim::walk::node_of(b)
+                                && (o.pose.position.y - p.y).abs() < LEVEL
+                        })
+                        .map(|o| QUEUE_APART - dist(o.pose.position, p))
+                        .max()
+                        .unwrap_or(i64::MIN);
+                let was = *began.entry(b.id).or_insert(inside.max(0));
+                r.intrudes = r.intrudes.max(inside - was);
+            }
+        }
         for (who, f) in &r.c.fields {
             if waiting(Some(f)).is_some() {
                 r.first_mark.entry(*who).or_insert(now);
@@ -227,6 +291,13 @@ fn swap(seed: u64, turns: bool, stay: bool) -> Run {
         was = inside.into_iter().collect();
         slow_since.retain(|k, _| was.contains_key(k));
     }
+    if let Some(l) = &ladder {
+        r.ended = l
+            .log
+            .iter()
+            .filter(|e| matches!(e.rung, Rung::Ended { .. }))
+            .count();
+    }
     r.arrived =
         r.c.controller
             .bodies()
@@ -248,10 +319,10 @@ fn step0_the_swap_with_n7_alone() {
     }
 }
 
-/// A1 to A3: the same swap with turns, two seeds: every walker arrives, the direction changes while both sides wait,
-/// and nobody inside is slower than 0.1 m/s for more than a second.
+/// A1 to A3: the same swap with turns and the ladder, two seeds: every walker arrives (none ended by the ladder: the
+/// walker let in after a turn has the bodies in its way make way, #6168), the direction changes while both sides
+/// wait, and nobody inside is slower than 0.1 m/s for more than a second.
 #[test]
-#[ignore = "A2-3: one walker in seed 2 is walled in by bodies standing round it (no way round; make-way)"]
 fn a1_a2_a3_fifty_each_way_on_the_stair_in_turns() {
     for seed in 1..=2 {
         let r = swap(seed, true, false);
@@ -295,6 +366,10 @@ fn a1_a2_a3_fifty_each_way_on_the_stair_in_turns() {
         println!("  timeline, the direction let in:{line}");
         println!("  direction changes while both sides wait: {both}");
         assert_eq!(r.arrived, 100, "A1: all 100 arrive");
+        assert!(
+            r.stepped > 0 && r.intrudes <= 0,
+            "#6168: those in the way of the walker let in step aside, never into another body's room"
+        );
         assert!(
             both >= 2,
             "A2: the direction changes at least twice while both sides wait"

@@ -22,6 +22,11 @@ impl Unstick for Town {
         })
     }
 
+    fn let_in(&self, link: Id) -> Option<Id> {
+        let l = self.buildings.iter().find_map(|b| b.link(link))?;
+        self.turns.as_ref()?.state(l)?.granted
+    }
+
     fn far_end(&self, link: Id, node: Id, at: Vec3) -> Option<(Id, Vec3)> {
         let l = self.buildings.iter().find_map(|b| b.link(link))?;
         let near = (0..2)
