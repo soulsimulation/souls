@@ -213,8 +213,8 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   listens it gives back, once, the memory its start-up freed; its log says `memory: start-up memory given back:
   anonymous <before> MB before, <after> MB after, in <n> ms` (M2, #5482). Before this an idle world held about twice
   what it used. Since M3 (#5483) a world's allocator is jemalloc, which gives back a page left free for about ten
-  seconds on its own background threads, busy or idle, so the two above no longer matter (glibc keeps only what C code
-  allocates); `health.json` has `"memory":{"in_use_bytes":<n>,"held_bytes":<n>}`: held well above in use is memory
+  seconds on its own background threads, busy or idle, so the two above and the give-back after a backlog of ticks that
+  waited for the disk (`answers::TRIM`) no longer matter (glibc keeps only what C code allocates); `health.json` has `"memory":{"in_use_bytes":<n>,"held_bytes":<n>}`: held well above in use is memory
   kept, in use growing is a leak. A release does not install `worldd@.service` (its move ships only the directory's and the origin's
   units): the install does (`install-v2.yml` apply, [install](install.md)), and a world takes the unit's environment at
   its next start.

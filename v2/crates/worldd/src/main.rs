@@ -19,8 +19,10 @@ mod watchdog;
 /// M3 (#5483): the world's allocator is jemalloc, which gives freed memory back by itself. A busy world keeps freeing,
 /// and glibc kept what it freed (Eden, 29 Nov: 1.53 GB at its start to 2.13 GB at 28 minutes, 1.39 GB of it in glibc's
 /// arenas); M2's one give-back after the start did not reach that. jemalloc returns a page left free for about ten
-/// seconds (its dirty decay) on its own background threads, never on the clock's, and changes no world state. On macOS,
-/// which has no background threads in jemalloc, the same decay runs inside the allocating threads.
+/// seconds (its dirty decay) on its own background threads, and changes no world state. One exception: a free of 8 MiB
+/// or more (its `oversize_threshold`) returns its pages at once on the thread that frees it, the clock's included, as
+/// glibc does for a block it mapped on its own (128 KiB and up), so no worse than before. On macOS, which has no
+/// background threads in jemalloc, the decay runs inside the allocating threads.
 #[cfg(not(any(feature = "heap-count", feature = "heap-profile")))]
 #[global_allocator]
 static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
@@ -138,17 +140,21 @@ mod tests {
     #[cfg(not(any(feature = "heap-count", feature = "heap-profile")))]
     #[test]
     fn m3_the_health_file_says_bytes_in_use_and_held() {
+        // The counts are the whole process's, and other tests allocate meanwhile: the freed block must show in one of
+        // five tries, each with half the block's size as its margin.
         const BLOCK: usize = 64 << 20;
-        let block = std::hint::black_box(vec![1u8; BLOCK]);
-        let (in_use, held) = super::memory().expect("the allocator's counts");
-        assert!(in_use >= BLOCK as u64, "in use {in_use}");
-        assert!(held >= in_use, "held {held}, in use {in_use}");
-        drop(block);
-        let (after, _) = super::memory().unwrap();
-        assert!(
-            after + (BLOCK as u64) / 2 < in_use,
-            "freed: {in_use} to {after}"
-        );
+        let mut seen = Vec::new();
+        let freed = (0..5).any(|_| {
+            let block = std::hint::black_box(vec![1u8; BLOCK]);
+            let (in_use, held) = super::memory().expect("the allocator's counts");
+            assert!(in_use >= BLOCK as u64, "in use {in_use}");
+            assert!(held >= in_use, "held {held}, in use {in_use}");
+            drop(block);
+            let (after, _) = super::memory().unwrap();
+            seen.push((in_use, after));
+            after + (BLOCK as u64) / 2 < in_use
+        });
+        assert!(freed, "freed (in use before, after): {seen:?}");
 
         let _ = worldd::measures::MEMORY.set(super::memory);
         let health = worldd::measures::Measures::default().health(0);
