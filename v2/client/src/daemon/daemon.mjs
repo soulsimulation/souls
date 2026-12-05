@@ -2182,8 +2182,9 @@ async function answer(req, conn = null) {
       if (why) got.receipt.why = why;
       const instead = r.answers.at(-1)?.answer === 'refused' && !stuck ? suggestionFor(r) : null;
       if (instead) got.receipt.try = instead;
-      // K49: a refusal with a code and no detail: the help the client gives the same act before it is sent
-      const help = r.answers.at(-1)?.answer === 'refused' && !r.answers.at(-1)?.detail && !stuck ? formHelp(r) : null;
+      // K49: a refusal with a code and no detail (none, or one bare word: `form-unknown` says `eat`): the help the client
+      // gives the same act before it is sent
+      const help = r.answers.at(-1)?.answer === 'refused' && !/\s/.test(String(r.answers.at(-1)?.detail ?? '').trim()) && !stuck ? formHelp(r) : null;
       if (help) Object.assign(got.receipt, { detail: help.detail }, help.try ? { try: help.try } : {});
       // 0.133: a walk that ended says how far from its target it stood, metres (a fact: 0 is on or in it)
       // By sequence: its end is an entry after the newest seen when it went and before the receipt's version (the
