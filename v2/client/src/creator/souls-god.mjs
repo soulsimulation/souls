@@ -117,6 +117,14 @@
 //                                                a place's or a thing's title, aliases and description (field 106, up
 //                                                to 2,000 bytes; any node), kept as words for everyone; Souls' find
 //                                                matches each, a description's words below a name's
+//   souls-god.mjs name-place '<name>' (--around <id> ... [--pad m] | --here <soul> [--size w,d] | --rect cx,cz,w,d
+//                         | --circle cx,cz,r | --area '[[x,z],...]' [--in <building> [--level n]]) [--alias '<a>' ...]
+//                         [--what '<words>']      a named place every Soul finds (K14, places.mjs), also a room inside
+//                                                a building; reshape <place id> <the same where> redraws it
+//   souls-god.mjs label '<name>' (--here <soul> | --at x,y,z --in <floor, room or ground> [--yaw r]) [--box w,h,d
+//                         [--ahead m]] [--alias '<a>' ...] [--what '<words>'] [--as <kind>]   a part of a mesh as a
+//                                                thing every Soul finds and walks to (K15, parts.mjs, kind eden:part);
+//                                                --as borrows that kind's acts (no seat or bed); moves and goes as any thing
 //   souls-god.mjs status | quit                  the daemon: where it is; ended (`stop` too, today's word)
 //   souls-god.mjs catalog [--category c] [--has slot:sit|form:<f>|point:<role>|state:<field>]   every kind, one each
 //   souls-god.mjs find <words> [--category c] [--has ...] [--all]    kinds that match, best first, with why
@@ -180,6 +188,8 @@ import { mapOf } from './map.mjs';
 import { kindsIn } from '../check/state.mjs';
 import { inSession, recordEdit, sessionAct } from './session.mjs';
 import { recolorOf, runRecolor } from './recolor.mjs';
+import { PLACE_VERBS, placeVerbOf } from './places.mjs';
+import { PART_VERBS, partVerbOf } from './parts.mjs';
 /** R8e: the build acts answered from the home's sessions. */
 const SESSION_ACTS = ['start', 'step', 'show', 'done'];
 
@@ -208,12 +218,14 @@ export const VERBS = [
   'history',
   'hours',
   'import',
+  'label',
   'land',
   'layers',
   'listen',
   'look',
   'map',
   'move',
+  'name-place',
   'own',
   'pair',
   'pending',
@@ -224,6 +236,7 @@ export const VERBS = [
   'recolor',
   'redo',
   'remove',
+  'reshape',
   'secret',
   'select',
   'set',
@@ -249,7 +262,7 @@ export const WORLD_VERBS = ['weather', 'sky', 'strike', 'land', 'time', 'expand'
 /** A world verb by its words, made on the daemon's copy (#3728): a place by its shape (a road or an area, on the
  *  open ground it knows) and `move --by`; `move --at` is G1's move. */
 const SHAPES = ['--path', '--area', '--rect', '--circle'];
-const isWorld = (verb, words) => WORLD_VERBS.includes(verb) || (verb === 'place' && words.some((w) => SHAPES.includes(w))) || (verb === 'move' && words.includes('--by'));
+const isWorld = (verb, words) => WORLD_VERBS.includes(verb) || PLACE_VERBS.includes(verb) || PART_VERBS.includes(verb) || (verb === 'place' && words.some((w) => SHAPES.includes(w))) || (verb === 'move' && words.includes('--by'));
 /** The verbs answered from the home's library of kinds, on this machine (#3696). */
 export const LIBRARY = new Set(['catalog', 'find', 'recommend', 'taxonomy']);
 
@@ -337,6 +350,23 @@ export const FIX = {
   'import.unplaced': 'some nodes name a parent or support that was not placed: export the source again and import that',
   'shape.flag': 'place <kind> --path \'[[x,z],[x,z]]\' [--width m] | --area \'[[x,z],...]\' | --rect cx,cz,w,d | --circle cx,cz,r, in metres',
   'shape.no-ground': 'name the parent with --in <id>',
+  'place.point': 'point one way: --around <ids of things describe lists>, --here <your Soul> [--size w,d], or --rect | --circle | --area in metres [--in <building> --level n]',
+  'place.where': 'use ids describe lists: things for --around, a building for --in, a named place (eden:place) for reshape',
+  'place.apart': 'name things that stand in one building, or name the place with --rect and --in',
+  'place.no-soul': 'walk a Soul there first, and name it by its id or name',
+  'place.level': 'give --in <building> and one of the levels the detail lists',
+  'place.not-a-building': '--in names a building: a thing with floors',
+  'place.no-ground': 'a named place stands on the open ground: this world has none',
+  'place.words': 'a name is one line, up to 120 characters; aliases one line each, up to 64; --what up to 2,000 bytes',
+  'label.point': "point one way: --here <your Soul, standing where one would use it, facing it>, or --at x,y,z --in <floor, room or ground> [--yaw r]",
+  'label.where': '--in names a floor, a room or the open ground describe lists',
+  'label.no-soul': 'walk a Soul there first, and name it by its id or name',
+  'label.not-standing': 'stand the Soul up (act rise) where one would use the part, facing it',
+  'label.box': '--box w,h,d in metres [--ahead m, its middle in front of where one stands]',
+  'label.as': 'name a kind of this world as namespace:name: find <words> lists them',
+  'label.seat': 'a part offers no seat or bed: place a thing of that kind instead',
+  'label.here-as': 'label it --at x,y,z --in <floor> where no Soul stands (describe <your Soul> gives its spot on its floor), or --here without --as',
+  'label.words': 'a name is one line, up to 120 characters; aliases one line each, up to 64; --what up to 2,000 bytes',
   'move.by': 'move <id> --by dx,dz in metres [--yaw r in radians]',
   'move.where': 'use ids describe lists',
   'move.off-the-ground': 'move it less far: the world\'s ground ends there',
@@ -596,6 +626,8 @@ export function aboutOps(words) {
 
 /** A world verb's words as the daemon reads them: `{ verb, ...flags }`, numbers as given. */
 export function worldVerbOf(verb, words) {
+  if (PLACE_VERBS.includes(verb)) return placeVerbOf(verb, words);
+  if (PART_VERBS.includes(verb)) return partVerbOf(verb, words);
   const args = [...words], out = { verb };
   const flags = {
     weather: ['kind', 'clouds', 'rain', 'wind', 'minutes'], sky: ['palette', 'sun'], strike: ['at'], time: ['speed'],
