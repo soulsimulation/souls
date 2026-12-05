@@ -92,7 +92,7 @@ const REVISIONS: Record<string, string[]> = {
   'green-brains-out': ['27afdbe711ea275b61d64951f485a8d669713596bb81ea88e0ffba9f70a3def5'],
   'pip': ['4b47bc5a91a16b548b117cb1fa2a9bf13aafb42e28b71b042d879348214c8767', 'ec977ffc92ea5435cdbcb33e8f92df4bae2b9e86412ceaf68164a815e0197a15'],
   'monster': ['bba1e933b535d802f074c9fbfaf0c8c32ba760489f7634ae97739d225c28aaa4'],
-  'ghost': ['2b889956f1a9b61f9daca05e6541e6b82cb72105c9297cb58a2b5b0ff19933a1'],
+  'ghost': ['1dd643ed454a10dacc383f383fabf6d91eb80e0ab4ce8f80a06e6cd776ea873b'],
 };
 /** The catalogue's names for a preset's earlier revisions: `<preset>@1` … `<preset>@<n-1>`. */
 const earlier = (preset: string) => (REVISIONS[preset] ?? []).map((_, k) => `${preset}@${k + 1}`);

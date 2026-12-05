@@ -106,7 +106,8 @@ export async function importPresets(out: string, media = REPO) {
     for (let k = revisions.length - 1; k >= 1; k--) install(`${preset}@${k}`, revisions[k - 1], extra, file(k));
   }
   // #6268: a body the medium class newly fits is a new revision in it; one whose class it leaves alone keeps the kind it
-  // had, made with the classes before medium (`SIZES_1`), which its `size` enum lists.
+  // had, made with the classes before medium (`SIZES_1`), which its `size` enum lists. A preset added after #6268 has no
+  // earlier kind to keep: install it with `SIZES` alone.
   const medium = (revisions: Imported[], now: Imported) => now.size === revisions[revisions.length - 1].size ? revisions : [...revisions, now];
   try {
     for (const model of FLOATER_MODELS) {
@@ -138,8 +139,10 @@ export async function importPresets(out: string, media = REPO) {
       // #6265: its footprint measured standing and walking, when it differs from revision 1's (measured across every
       // clip, gestures included), is a new revision.
       const walked = (b: Imported) => (b.text = b.text.replace('measured from the mesh across its clips.', 'measured from the mesh standing and walking.'), b);
+      // A body measured the same either way (a rigid one, or one with no gesture wider than its walk) keeps revision 1's
+      // words in a medium revision too.
       const revisions = first.text === body.text ? [first] : [first, walked(body)];
-      installRevisions(preset, medium(revisions, walked(now)), { motion: (made.manifest as { motion?: unknown }).motion });
+      installRevisions(preset, medium(revisions, revisions.length > 1 ? walked(now) : now), { motion: (made.manifest as { motion?: unknown }).motion });
     }
     for (const species of CREATURE_IDS) {
       stage = species;
