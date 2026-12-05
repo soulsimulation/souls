@@ -193,9 +193,8 @@ fn a1_v1_six_place_prefix_with_normal_two_bay_plan_after_four_joins() {
     c.replay();
 }
 
-/// Three-row authored future-stock staging candidate; later-bay completion remains unproved.
-#[test]
-fn a1_v1_six_place_prefix_with_eastern_future_beam_candidate_after_four_joins() {
+// Exact candidate data and native loose setup shared by its prefix and full-recipe controls.
+fn eastern_future_beam_candidate_case(tag: &str) -> super::member_steps::Case {
     use super::*;
     const PLAN: &str = include_str!("member_bay_two_bays_v1.json");
     const ORIGINAL: &str = include_str!("member_bay_preparation_two_bays_v1.json");
@@ -601,12 +600,7 @@ fn a1_v1_six_place_prefix_with_eastern_future_beam_candidate_after_four_joins() 
         json::parse(&expected).unwrap().to_json(),
         "only the three authored future-stock x fields change; formatting is immaterial"
     );
-    let mut c = super::member_steps::Case::exact_plan_with_preparation(
-        "ms-v1-six-east",
-        PLAN,
-        PREPARATION,
-        4,
-    );
+    let c = super::member_steps::Case::exact_plan_with_preparation(tag, PLAN, PREPARATION, 4);
     assert_eq!(c.places.len(), 25);
     assert_eq!(c.parts.len(), 25);
     assert_eq!(
@@ -639,10 +633,62 @@ fn a1_v1_six_place_prefix_with_eastern_future_beam_candidate_after_four_joins() 
         assert!(matches!(node.place().unwrap().support,
             Support::Surface { surface, height: 0 } if surface == c.w.ground));
     }
+    c
+}
+
+/// Three-row authored future-stock staging candidate; later-bay completion remains unproved.
+#[test]
+fn a1_v1_six_place_prefix_with_eastern_future_beam_candidate_after_four_joins() {
+    use super::*;
+    let mut c = eastern_future_beam_candidate_case("ms-v1-six-east");
     c.join();
     let joins = c.joins.clone();
     assert_eq!(joins.len(), 4);
     high_first_audit_through(&c, 90, 6);
+    assert_eq!(c.joins, joins);
+    assert!(c.hands.iter().all(|h| h.sequence == 1));
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    let (copy, _) = served_copy(&c.w);
+    let tree = copy.tree();
+    for (place, stock) in [
+        ("frame_2", "frame_1"),
+        ("frame_1", "frame_2"),
+        ("beam_1_high_l", "beam_1_high_l"),
+        ("beam_1_high_r", "beam_1_low_l"),
+        ("beam_1_low_l", "beam_1_low_r"),
+        ("beam_1_low_r", "beam_1_high_r"),
+    ] {
+        let slot = c.places.iter().find(|p| p.name == place).unwrap().number;
+        assert_eq!(
+            worldd::assembly::in_slot(tree, c.site, slot),
+            Some(c.parts[stock]),
+            "preserve original first-five assignments and select exact eastern sixth stock"
+        );
+    }
+    let beam = c.parts["beam_1_high_r"];
+    for frame in ["frame_2", "frame_1"] {
+        let slot = c.places.iter().find(|p| p.name == frame).unwrap().number;
+        let stock = worldd::assembly::in_slot(tree, c.site, slot).unwrap();
+        assert!(
+            tree.links_at(beam)
+                .iter()
+                .any(|link| tree.ty(link).as_str() == "mars:joint" && link.other == stock),
+            "the sixth actual beam retains both native frame joints"
+        );
+    }
+    c.replay();
+}
+
+/// Full native candidate recipe: no stock selection or build step is issued after the four joins.
+#[test]
+fn a1_v1_twenty_five_places_with_eastern_future_beam_candidate_after_four_joins() {
+    use super::*;
+    let mut c = eastern_future_beam_candidate_case("ms-v1-25-east");
+    c.join();
+    let joins = c.joins.clone();
+    assert_eq!(joins.len(), 4);
+    high_first_audit(&c, 90, true);
     assert_eq!(c.joins, joins);
     assert!(c.hands.iter().all(|h| h.sequence == 1));
     c.server.child.kill().unwrap();
