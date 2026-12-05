@@ -46,9 +46,9 @@
 //!   enter. Who is inside is every body the controller carries across the link, from the end it went in by and the
 //!   point it began at (recorded when the world gives its track). A flight of steps is taken in turns as one link
 //!   (#6032): the town finds its flights in its buildings (`flights_of`), and before the links' writes reads who
-//!   is on each and which way, and which way each lets walkers on (`flight_turns`). A step, no link of the tree,
-//!   reads to the walk as its move's kind, so its turns are seen at all. Without turns ([`Town::turns`] `None`) every
-//!   link is free, as N7 walked them.
+//!   is on each and which way, and which way each lets walkers on (`flight_turns`). A flight's own end, no link
+//!   of the tree, reads to the walk as its move's kind, so its turns are seen; any other step reads as free.
+//!   Without turns ([`Town::turns`] `None`) every link is free, as N7 walked them.
 //! - **Standing spots** (N9, `crate::spots`). The marks of the last tick that ask a spot are read into the tables of
 //!   their targets' nodes. A place is never in a doorway or on a stair: none within `spots::CLEAR` of a link's end on
 //!   the target's node, or within half the link's width and half that of its line (placed on the open ground by its
@@ -3679,12 +3679,14 @@ impl World for Town {
                 });
             }
             // A flight's own end lets walkers on only the way the flight lets them on now (#6032): one waiting there
-            // to come on another way waits for no turn of this step yet.
+            // to come on another way waits for no turn of this step yet. One already let on keeps its turn: it is on
+            // its way in, and stopped there it would stand in the way of those coming off.
             if let Some(fl) = flight {
                 let way = lets.get(&fl.key).copied().flatten();
+                let granted = turns.state(l).and_then(|s| s.granted);
                 for k in 0..2u8 {
                     if fl.outer[usize::from(k)] && way != Some(fl.way(k)) {
-                        f.waiting[usize::from(k)].clear();
+                        f.waiting[usize::from(k)].retain(|w| Some(w.1) == granted);
                     }
                 }
             }
@@ -4887,10 +4889,14 @@ fn link_seen(
     if let Some(who) = turns?.state(l).and_then(|s| s.granted) {
         fields.insert(F_GRANTED, who.to_value());
     }
-    // A step is no link of the tree (its id is derived): it reads as its move's kind, so the walk sees its turns too.
+    // A step is no link of the tree (its id is derived): only a flight's own end reads as taken in turns, as its
+    // move's kind (#6032). Any other step reads as free, as it always has, its landing kept clear by the carry.
     let kind = match tree.link(link) {
         Some(t) => t.0.clone(),
-        None => replica::encode::Name::new(l.kind.move_name())?,
+        None if turns?.flight_links.get(&link).is_some_and(|f| f.is_end()) => {
+            replica::encode::Name::new(l.kind.move_name())?
+        }
+        None => return None,
     };
     Some(Seen {
         id: link,
