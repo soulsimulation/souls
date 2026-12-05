@@ -2381,7 +2381,7 @@ fn a1_v1_recorded_west_second_feed_first_leg_recovers_after_restart() {
             replica::effects::Change::Motion(m) if m.node == crew => Some(m),
             _ => None,
         })
-        .last()
+        .next_back()
         .expect("durable native interior feed pose");
     assert!(
         last.pose.position.y > 1_050_500 && last.pose.position.y < 1_991_000,
