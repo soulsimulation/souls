@@ -1350,13 +1350,14 @@ pub fn step_way(
     Ok(())
 }
 
-/// How deep `load` is in the fixed box `f`, its carry's node at `node` and its carriers' feet at `floor` (µm), in three
-/// dimensions: the least overlap, across any edge of the box or of the load on the plan, of the box and the load's own
-/// outline there (the corners of its bounds turned as it is held, about its middle over the node, which its held
-/// outline bounds, [`outline_at`]), and up, of the heights they span, less [`RESTS_ON`] (a load on a box's top is on
-/// it, not in it); 0 when they are apart or touch. The deepest of the boxes of `fixed` with that outline (#5733).
-pub fn depth_in(fixed: &Fixed, load: &Load, (p, q): (Vec3, Quat), floor: i64, f: &Quad) -> R<i64> {
-    let (_, band) = outline_at(load, (p, q), floor)?;
+/// How deep `load` is in the fixed box `f`, its carry's node at `node` (µm), in three dimensions: the least overlap,
+/// across any edge of the box or of the load on the plan, of the box and the load's own outline there (the corners of
+/// its bounds turned as it is held, about its middle over the node, which its held outline bounds, [`outline_at`]),
+/// and up, of the heights the box and the load as it is carried span ([`Load::as_held`], the heights [`way`] reads),
+/// less [`RESTS_ON`] (a load on a box's top is on it, not in it); 0 when they are apart or touch. The deepest of the
+/// boxes of `fixed` with that outline (#5733).
+pub fn depth_in(fixed: &Fixed, load: &Load, (p, q): (Vec3, Quat), f: &Quad) -> R<i64> {
+    let (_, band) = load.as_held()?;
     let o = q.then(load.turn).map_err(pose_refusal)?;
     let h = load.half;
     let mut points = [[0; 2]; 8];
@@ -1417,7 +1418,6 @@ pub fn depth_in(fixed: &Fixed, load: &Load, (p, q): (Vec3, Quat), floor: i64, f:
 pub fn no_deeper(
     fixed: &Fixed,
     load: &Load,
-    floor: i64,
     was: (Vec3, Quat),
     now: (Vec3, Quat),
     began: &[(Quad, i64)],
@@ -1437,7 +1437,7 @@ pub fn no_deeper(
     for k in 1..=n {
         let at = between(was, now, (0, n), k)?;
         for ((f, _), most) in began.iter().zip(most.iter_mut()) {
-            let deep = depth_in(fixed, load, at, floor, f)?;
+            let deep = depth_in(fixed, load, at, f)?;
             if deep > *most {
                 return refuse(
                     "carry-load-blocked",
@@ -2080,12 +2080,11 @@ impl Carry {
             .map(|h| h.at)
             .or_else(|| self.track.last().map(|t| (t.1, t.2)))
             .unwrap_or((p, o));
-        let floor = (front.y + back.y) / 2;
         if self.began_in.is_none() {
             let boxes = fixed.hits(&outline(from.0, from.1, &plan));
             let mut deep = Vec::with_capacity(boxes.len());
             for f in &boxes {
-                deep.push(depth_in(fixed, &self.load, was, floor, f)?);
+                deep.push(depth_in(fixed, &self.load, was, f)?);
             }
             (self.began_in, self.began_deep) = (Some(boxes), deep);
         }
@@ -2097,7 +2096,7 @@ impl Carry {
             .collect();
         let mut but = boxes;
         let checked = step_way(fixed, &self.load, from, to, &mut but)
-            .and_then(|()| no_deeper(fixed, &self.load, floor, was, (p, o), &began));
+            .and_then(|()| no_deeper(fixed, &self.load, was, (p, o), &began));
         let deep = match checked {
             Ok(deep) => deep,
             Err(r) => {
