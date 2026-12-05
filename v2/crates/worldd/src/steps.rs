@@ -4286,6 +4286,11 @@ mod leave_tests {
     }
 
     #[test]
+    fn joined_build_waits_for_its_actual_pending_landing_commit() {
+        leave_child(LeaveCase::PendingLandingBuild);
+    }
+
+    #[test]
     fn first_carrier_leaves_while_final_landing_awaits_commit() {
         leave_child(LeaveCase::PendingLandingDeparture);
     }
@@ -4575,6 +4580,7 @@ mod leave_tests {
         ParkedDeparture,
         TrackedDeparture,
         PendingLandingDeparture,
+        PendingLandingBuild,
         PendingLiftDeparture,
         PendingTake(TakeBoundary),
         ParkedNonHolder,
@@ -4596,6 +4602,7 @@ mod leave_tests {
     }
 
     fn leave_child(case: LeaveCase) {
+        let landing_build = matches!(case, LeaveCase::PendingLandingBuild);
         let carrying = matches!(
             case,
             LeaveCase::Carrying
@@ -4614,6 +4621,7 @@ mod leave_tests {
                 | LeaveCase::TrackedDeparture
                 | LeaveCase::PendingLiftDeparture
                 | LeaveCase::PendingLandingDeparture
+                | LeaveCase::PendingLandingBuild
                 | LeaveCase::ParkedNonHolder
         );
         let finishing = matches!(case, LeaveCase::FinishContacts);
@@ -4703,7 +4711,7 @@ mod leave_tests {
             .unwrap()
             .slots
             .insert(sim::activity::carry::SLOT, BTreeSet::from(["thing".into()]));
-        if standing {
+        if standing || landing_build {
             let mut plan = kind("thing");
             plan.children.insert(crew_kind.into());
             plan.slots
@@ -4849,7 +4857,7 @@ mod leave_tests {
             ak.most = 2;
         }
         let mut e = Engine::new(header.clone(), rules, vec![ak], Scope([0x58; 16]));
-        if standing {
+        if standing || landing_build {
             let mut create = crate::carrier::entry(
                 &tree,
                 ground,
@@ -4866,7 +4874,7 @@ mod leave_tests {
                             ..pose
                         },
                         audience: Audience::Everyone,
-                        fields: if completion {
+                        fields: if completion || landing_build {
                             BTreeMap::from([(
                                 sim::ground::scene::F_SLOTS,
                                 Value::Array(vec![Value::Array(
@@ -4899,7 +4907,12 @@ mod leave_tests {
                         audience: Audience::Everyone,
                         fields: BTreeMap::new(),
                     },
-                ],
+                ]
+                .into_iter()
+                .filter(|change| {
+                    !landing_build || matches!(change, Change::Create { node, .. } if *node == plan)
+                })
+                .collect(),
                 0,
                 Cause::World,
                 Actor::World,
@@ -4926,7 +4939,11 @@ mod leave_tests {
                 &mut mint,
                 join,
                 &kind_name,
-                if standing { plan } else { ground },
+                if standing || landing_build {
+                    plan
+                } else {
+                    ground
+                },
             )
             .unwrap();
         e.activities
@@ -5067,6 +5084,7 @@ mod leave_tests {
                     | LeaveCase::LandingMissingContext
                     | LeaveCase::PendingLiftDeparture
                     | LeaveCase::PendingLandingDeparture
+                    | LeaveCase::PendingLandingBuild
                     | LeaveCase::ParkedNonHolder
             ) {
                 // A complete ordinary beam entry supplies real paired contacts; no holder minimum is inferred.
@@ -5225,6 +5243,7 @@ mod leave_tests {
                     | LeaveCase::LandingMissingContext
                     | LeaveCase::PendingLiftDeparture
                     | LeaveCase::PendingLandingDeparture
+                    | LeaveCase::PendingLandingBuild
                     | LeaveCase::ParkedNonHolder
             ) {
                 e.grip(
@@ -5238,6 +5257,36 @@ mod leave_tests {
                 let contacts = holds_on(&tree, child).expect("published ordinary contacts");
                 assert_eq!(contacts.holds.len(), 2);
             }
+        }
+        if landing_build {
+            let stage = include_str!("../../sim/src/structure/fixtures/test_stage.json")
+                .replace("mars:test_post", "test:member_load");
+            let entries = Arc::new(Json::Obj(vec![
+                ("mars:test_stage".into(), replica::rules::json::parse(&stage).unwrap()),
+                ("test:member_load".into(), replica::rules::json::parse(
+                    r#"{"kind":"test:member_load","geometry":{"bounds_mm":[2000,100,100]},"points":{"grip_back":{"role":"grip","at_mm":[-1000,0,0]},"grip_front":{"role":"grip","at_mm":[1000,0,0]}}"#).unwrap()),
+                ("test:member".into(), replica::rules::json::parse(
+                    r#"{"state":{"member_steps":{"default":"assembly"}}}"#).unwrap()),
+            ]));
+            e = e.with_loads(&entries).with_structure(&entries);
+            assert_eq!(e.member_mode(&kind_name), Some("assembly"));
+            assert!(e.asm.as_ref().unwrap().is_bay("mars:test_stage"));
+            e.set_goal(
+                &mut tree,
+                1_500,
+                child,
+                vec![
+                    (
+                        sim::activity::carry::F_GOAL,
+                        Value::Array(vec![plan.to_value(), Value::Uint(1)]),
+                    ),
+                    (
+                        sim::activity::carry::F_LOAD,
+                        Value::Array(vec![load.to_value()]),
+                    ),
+                ],
+            )
+            .unwrap();
         }
         if matches!(
             case,
@@ -5254,6 +5303,7 @@ mod leave_tests {
                 | LeaveCase::TrackedDeparture
                 | LeaveCase::PendingLiftDeparture
                 | LeaveCase::PendingLandingDeparture
+                | LeaveCase::PendingLandingBuild
                 | LeaveCase::ParkedNonHolder
         ) {
             // Fixture setup is already committed in tree; only subsequent live effects are flushed.
@@ -5292,6 +5342,69 @@ mod leave_tests {
                 );
                 let landing = ready.pop().unwrap();
                 assert_eq!(landing.answer_intent(), Some(down.id));
+                if landing_build {
+                    assert_eq!(landing.step, crate::assembly::Step::GenericLanding);
+                    assert_eq!(e.carry_landings[&child].board, load);
+                    assert!(!e.carries.contains_key(&child));
+                    let before = tree.node(tree.handle(load).unwrap()).unwrap().place();
+                    let contacts = holds_on(&tree, child).unwrap();
+                    assert_eq!(contacts.load, load);
+                    assert_eq!(contacts.holds.len(), 2);
+                    assert_eq!(
+                        tree.node(tree.handle(load).unwrap()).unwrap().parent(),
+                        Some(child)
+                    );
+                    assert_eq!(
+                        tree.node(tree.handle(load).unwrap()).unwrap().slot(),
+                        Some(sim::activity::carry::SLOT)
+                    );
+                    assert_eq!(goal_of(&tree, child), Some((plan, 1)));
+                    for activity in [parent, child] {
+                        let members = e.activities.members(activity).unwrap();
+                        assert!(
+                            members
+                                .iter()
+                                .any(|m| m.body == body && m.intent == join.intent)
+                        );
+                        assert!(
+                            members
+                                .iter()
+                                .any(|m| m.body == partner && m.intent == partner_join.intent)
+                        );
+                    }
+                    let walked = e.member_builds(&tree, &mut c, &mut slots, &town, end + 1);
+                    assert!(
+                        walked.is_empty(),
+                        "pending landing cannot create pickup work"
+                    );
+                    assert!(
+                        !e.member_waits.contains_key(&parent),
+                        "a real pending landing is not a static pose refusal: {:?}",
+                        e.member_waits.get(&parent)
+                    );
+                    assert!(e.assembled().0.is_empty(), "no duplicate landing or Take");
+                    assert_eq!(
+                        tree.node(tree.handle(load).unwrap()).unwrap().place(),
+                        before
+                    );
+                    assert_eq!(holds_on(&tree, child).unwrap(), contacts);
+                    checked_ready(&mut e, &mut tree, end + 2, &landing);
+                    assert!(!e.carry_landings.contains_key(&child));
+                    let landed = tree.node(tree.handle(load).unwrap()).unwrap();
+                    assert_eq!(landed.parent(), Some(ground));
+                    assert!(
+                        matches!(landed.place().unwrap().support, Support::Surface { surface, height: 0 } if surface == ground)
+                    );
+                    e.tick(&tree, &mut c, &mut slots, &town, end + 50_000);
+                    flush(&mut e, &mut tree);
+                    let _ = e.member_builds(&tree, &mut c, &mut slots, &town, end + 50_001);
+                    assert!(
+                        e.member_waits
+                            .get(&parent)
+                            .is_none_or(|(name, _)| name != "member.pose")
+                    );
+                    return;
+                }
                 if matches!(case, LeaveCase::PendingLandingDeparture) {
                     let before = tree.node(tree.handle(load).unwrap()).unwrap().place();
                     let leave = Act {
