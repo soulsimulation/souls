@@ -59,6 +59,9 @@
 #                                  --mailbox-key` in each gateway-<world>.env), apply changes it; check sends one
 #                                  owner's message for a grant no Soul holds through each world's gateway and wants it
 #                                  accepted. move applies before the gateways restart and checks after the directory
+#   eden-alias plan|apply          the Eden alias in the world-authority map (#6199): created, unchanged, or a stale one
+#                                  of Eden's replaced; one held by another world is refused. plan changes nothing;
+#                                  move applies it after the mailbox and goes on when it is refused
 #   rollback <to> <from> <world>...   `deploy rollback`: refuses unless each world is pinned to <from>, and a world on
 #                                  a store generation (#4954) unless <to> reads it
 #   reseed <sha> check|run [<label>]   Eden fresh on this release's build (reseed/reseed-eden.sh with this release's
@@ -512,6 +515,61 @@ bodies() {
   esac
 }
 
+# The Eden alias (#6199): the world-authority map's `aliases.<alias>` naming Eden, which register-world --alias writes
+# once and then refuses to change (`authority-conflict`). EDEN_ALIAS <map> <eden> <alias> plan|apply prints one line,
+# `eden-alias: <case>: …`, and a plan changes nothing: `created` (none was there), `unchanged` (it names Eden),
+# `replaced` (stale: it named Eden by its placed instance or another alias of Eden, or nothing the map holds, which the
+# directory reads as world-authority-invalid). It refuses (exit 3, the map unchanged) `held` (it names another world, or
+# is a world's own name or instance), `no-eden` (Eden is not in the map: register-world puts it there), `invalid` and
+# `io` (the write failed; its temporary file is removed).
+# The directory reads the map on each request, so nothing restarts; the file is replaced whole, keeping its mode and owner.
+EDEN_ALIAS='const fs = require("fs");
+const [file, eden, alias, act] = process.argv.slice(1), apply = act === "apply";
+const say = (what) => console.log(`eden-alias: ${what}`);
+const no = (name, why) => { say(`${name}: ${why}; the map is unchanged`); process.exit(3); };
+let map;
+try { map = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { no("invalid", `${file}: ${e.message}`); }
+const isMap = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+if (!isMap(map) || map.format !== "souls/world-authority/1" || !isMap(map.worlds)) no("invalid", `${file} is not souls/world-authority/1`);
+if (map.aliases !== undefined && !isMap(map.aliases)) no("invalid", "its aliases are not a map");
+if (!isMap(map.worlds[eden]) || !map.worlds[eden].instance) no("no-eden", `${eden} is not in the map (register-world puts it there)`);
+if (!/^[a-z0-9-]{1,80}$/.test(alias) || alias === eden) no("invalid", `${alias} cannot be an alias of ${eden}`);
+// The world a key names: by its own name or placed instance, or through another alias.
+const named = (key) => Object.keys(map.worlds).find((n) => n === key || map.worlds[n]?.instance === key);
+const world = (key) => named(key) ?? (typeof map.aliases?.[key] === "string" ? named(map.aliases[key]) : undefined);
+const own = named(alias);
+if (own !== undefined) no("held", own === alias ? `${alias} is the world ${own}` : `${alias} is the instance of the world ${own}`);
+const was = map.aliases?.[alias], held = typeof was === "string" ? world(was) : undefined;
+if (was === eden) { say(`unchanged: ${alias} -> ${eden}`); process.exit(0); }
+if (held !== undefined && held !== eden) no("held", `${alias} -> ${was}, the world ${held}`);
+const how = was === undefined ? "created" : "replaced";
+const why = was === undefined ? "" : ` (was ${JSON.stringify(was)}: ${held === eden ? `${eden} by another key` : "nothing the map holds"})`;
+if (!apply) { say(`would be ${how}: ${alias} -> ${eden}${why}`); process.exit(0); }
+map.aliases = { ...(map.aliases ?? {}), [alias]: eden };
+const st = fs.statSync(file), tmp = `${file}.eden-alias.new`;
+try {
+  fs.writeFileSync(tmp, JSON.stringify(map) + "\n", { mode: st.mode & 0o7777 });
+  fs.chmodSync(tmp, st.mode & 0o7777);
+  const t = fs.statSync(tmp);
+  if (t.uid !== st.uid || t.gid !== st.gid) fs.chownSync(tmp, st.uid, st.gid);
+  fs.renameSync(tmp, file);
+} catch (e) { fs.rmSync(tmp, { force: true }); no("io", `${file}: ${e.message}`); }
+say(`${how}: ${alias} -> ${eden}${why}`);'
+
+# eden-alias plan|apply: EDEN_ALIAS on the map the directory reads (DIRECTORYD_AUTHORITY_MAP in directory.env, else
+# $ETC/placement-data/authority.json), Eden the world SLUG names in $ETC/cutover.env (else eden), the alias
+# RELEASE_EDEN_ALIAS (else eden-2026, the cut-over's). No map here: nothing to set.
+eden_alias() {
+  local act=${1:-} map eden
+  case $act in plan | apply) ;; *) die "eden-alias plan|apply" ;; esac
+  # `|| true`: under pipefail a missing directory.env or cutover.env would end the caller here, silently
+  map=${DIRECTORYD_AUTHORITY_MAP:-$(sed -n 's/^\(export \)\{0,1\}DIRECTORYD_AUTHORITY_MAP="\{0,1\}\([^"]*\)"\{0,1\}$/\2/p' "$ETC/directory.env" 2> /dev/null | tail -1 || true)}
+  map=${map:-$ETC/placement-data/authority.json}
+  [ -f "$map" ] || { echo "eden-alias: no world-authority map here ($map): nothing to set"; return 0; }
+  eden=$(sed -n 's/^SLUG="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$ETC/cutover.env" 2> /dev/null | tail -1 || true)
+  node -e "$EDEN_ALIAS" "$map" "${eden:-eden}" "${RELEASE_EDEN_ALIAS:-eden-2026}" "$act"
+}
+
 move() {
   local sha=$1 canary=${2:-} rel=$DATA/releases/$1 worldd gw page client w order=() all kept=()
   [ -f "$rel/manifest.json" ] || refuse "release.not-staged: $sha"
@@ -566,6 +624,8 @@ move() {
   mb=$(mailbox apply) || refuse "release.mailbox-config: $(tail -1 <<< "$mb")"
   grep -v '^changed:' <<< "$mb" || true
   changed=$(sed -n 's/^changed: *//p' <<< "$mb")
+  # The Eden alias (#6199): set or repaired on every move; one held by another world stays and the move goes on.
+  eden_alias apply || echo "move: the Eden alias stays as it is (above)"
   if [ -f "$rel/moved/gateway" ]; then
     echo "move: the gateway already moved by this release"
     for w in $changed; do
@@ -1087,8 +1147,9 @@ main() {
   case $cmd in
     checks | bundle | stage | verify | move | bodies | mailbox | rollback | reseed | placement | news | publish | remote) "$cmd" "$@" ;;
     reseed-undo) reseed_undo "$@" ;;
+    eden-alias) eden_alias "$@" ;;
     entries) library "$@" ;;
-    *) die "checks|bundle|publish|remote|stage|verify|move|bodies|mailbox|entries|rollback|reseed|reseed-undo|placement|news (see the top of this file)" ;;
+    *) die "checks|bundle|publish|remote|stage|verify|move|bodies|mailbox|eden-alias|entries|rollback|reseed|reseed-undo|placement|news (see the top of this file)" ;;
   esac
 }
 

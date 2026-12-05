@@ -346,7 +346,8 @@ fn step0_the_eight_scenes_without_the_ladder() {
     }
 }
 
-/// A1: the eight scenes with the ladder: each ends within 20 s, every walker arrived or ended by name.
+/// A1: the eight scenes with the ladder: each ends within 20 s (the swap within 22 s and the stair onto the narrow door within 24 s, #6263), every walker arrived or
+/// ended by name.
 #[test]
 fn a1_the_eight_scenes_end_within_20_s() {
     for mut s in scenes() {
@@ -365,9 +366,19 @@ fn a1_the_eight_scenes_end_within_20_s() {
                 }
             );
         }
-        assert!(last <= 20_000_000, "{}: ended at {last} us", s.name);
-        // 0.132 A2-3: where still bodies are the only way, the world steps them aside and every walker arrives.
-        if ["a still body in a doorway", "a body ringed by still bodies"].contains(&s.name) {
+        // The swap's last crossing now waits for make-way instead of landing on a standing body (#6263): 21.3 s. On the
+        // stair onto the narrow door, the base landed 711 on 710 (0 mm apart, at 3.75 s); its crossings now wait for
+        // a free spot (#6263): 23.45 s.
+        let bound = match s.name {
+            "two groups swap rooms through one door" => 22_000_000,
+            "a stair opening onto a narrow door" => 24_000_000,
+            _ => 20_000_000,
+        };
+        assert!(last <= bound, "{}: ended at {last} us", s.name);
+        // 0.132 A2-3: where still bodies are the only way, the world steps them aside and every walker arrives. A
+        // still body in a doorway has no way aside on legal ground (its spots are through the door's walls), so it is
+        // not moved, as worldd's make-way leaves it (#6196): the walker's order ends by name (A4 below).
+        if s.name == "a body ringed by still bodies" {
             assert!(
                 ends.iter().all(|(_, e)| matches!(e, End::Arrived(_))),
                 "{}: every walker arrives: {ends:?}",
@@ -504,8 +515,12 @@ fn a3_a_body_in_a_piece_with_no_way_out_is_named() {
 }
 
 /// A4 (as Gene decided for 0.132 A2-3: no Soul is left stuck): a still body with no order to stay is sent
-/// `make-way`, and the world steps it aside by the smallest step that clears the way, a record naming it; the walker
-/// arrives. A body staying by its own order in the same place is sent nothing, never moved, and is passed.
+/// `make-way`; a body staying by its own order in the same place is sent nothing and never moved. In the doorway the
+/// still body has no way aside on legal ground: every spot across the walker's line is through the door's walls, and
+/// the corridor beyond is too narrow for one. It is not moved, as worldd's make-way leaves it (#6196; before, the ladder
+/// alone carried it through the wall). It stands where the narrow door lands the walker, and the door's end has no other
+/// spot APART from it, so the crossing is held, not landed on it (#6263; before, the staying body was landed on), and
+/// either way the walker's order ends by name, naming a next step.
 #[test]
 fn a4_make_way_steps_aside_only_a_still_body_with_no_order_to_stay() {
     for staying in [false, true] {
@@ -538,33 +553,24 @@ fn a4_make_way_steps_aside_only_a_still_body_with_no_order_to_stay() {
                 })
                 .collect();
         assert!(
-            matches!(ends[0].1, End::Arrived(_)),
-            "{name}: the walker arrives: {:?}",
-            ends[0].1
+            stepped.is_empty(),
+            "{name}: never stepped aside: {stepped:?}"
+        );
+        assert_eq!(
+            body_of(&s, id(200)).pose.position,
+            at,
+            "{name}: never moved"
         );
         if staying {
             assert!(asked.is_empty(), "sent nothing: {asked:?}");
-            assert!(stepped.is_empty(), "never stepped aside: {stepped:?}");
-            assert_eq!(body_of(&s, id(200)).pose.position, at, "never moved");
         } else {
             assert_eq!(asked, vec![id(200)], "make-way to the still body");
-            let [(body, from, to)] = stepped.as_slice() else {
-                panic!("one step aside: {stepped:?}")
-            };
-            let step = dist(*from, *to);
-            println!("no order to stay: stepped aside {step} um, from {from:?} to {to:?}");
-            assert_eq!(
-                (*body, *from),
-                (id(200), at),
-                "the still body, from where it stood"
-            );
-            assert_eq!(
-                body_of(&s, id(200)).pose.position,
-                *to,
-                "where the world put it"
-            );
-            assert!(step <= 3 * sim::unstick::CLEAR, "a small step: {step} um");
         }
+        assert!(
+            matches!(&ends[0].1, End::Named(_, n) if n == "goal-unreachable"),
+            "the walker's order ends by name: {:?}",
+            ends[0].1
+        );
     }
     // Thirty to one point: every make-way goes to a still body (one that has arrived), none to a walker.
     let mut s = scenes().remove(5);

@@ -100,9 +100,9 @@ function answer(rows, q, me, kinds) {
   if (a?.error) return a;
   const by = a ? { near: { id: a.id, name: rows.get(a.id).name, within: a.metres } } : {};
   if (typeof q.find === 'string') {
-    const f = find(rows, q.find, { limit: limitOf(q.limit), kindRows: q.kinds === true, kinds, ...(a ? { within: a.near } : {}) });
+    const f = find(rows, q.find, { limit: limitOf(q.limit), kindRows: q.kinds === true, kinds, self: me, ...(a ? { within: a.near } : {}) });
     if (!a) return f;
-    const all = f.found.length ? [] : find(rows, q.find, { limit: 1, metres: a.from, kindRows: q.kinds === true, kinds }).found.map((x) => rows.get(x.id));
+    const all = f.found.length ? [] : find(rows, q.find, { limit: 1, metres: a.from, kindRows: q.kinds === true, kinds, self: me }).found.map((x) => rows.get(x.id));
     return { ...f, found: withMetres(f.found, a.near), ...beyond(f.found, a, all), ...by };
   }
   if (typeof q.place === 'string' || typeof q.in === 'string') {

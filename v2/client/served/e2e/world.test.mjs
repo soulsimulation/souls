@@ -301,13 +301,15 @@ test('served world end to end: two paired Souls act; viewers and clients get wha
   const heldKinds = kindFiles.map((f) => JSON.parse(readFileSync(join(A.home, 'kinds', f), 'utf8')).kind);
   for (const k of ['eden:bench', 'eden:chair', 'eden:door', 'eden:humanoid']) assert.ok(heldKinds.includes(k), `(b) A's copy holds ${k}: ${heldKinds.join(', ')}`);
 
-  // Both join; each body is the one its own copy did not know before.
+  // Both join; each body is the one its own status names.
   const joinA = await act(A, 'life:join');
   assert.ok(accepted(joinA.answer), `A's join: ${JSON.stringify(joinA.answer)}`);
-  const meA = (await waitFor("A's body in A's copy", async () => (await bodiesSeen(A)).at(0))).id;
+  // (#6190: find never answers the asking Soul's own body.)
+  const myBody = (s) => waitFor(`${s.label}'s body in ${s.label}'s copy`, async () => (await request(s.rt.socket, { op: 'status' })).body);
+  const meA = await myBody(A);
   const joinB = await act(B, 'life:join');
   assert.ok(accepted(joinB.answer), `B's join: ${JSON.stringify(joinB.answer)}`);
-  const meB = (await waitFor("B's body in B's copy", async () => (await bodiesSeen(B)).find((r) => r.id !== meA))).id;
+  const meB = await myBody(B);
   stage(`joined: A ${meA}, B ${meB}`);
 
   // The page's viewer, from the start of the acts.

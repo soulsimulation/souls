@@ -701,14 +701,15 @@ fn set_down_before(c: &mut StandCrew, far: i64, parts: &[([Xz; 4], [i64; 2])], w
     }
 
     // The back's Soul takes it again for the crew; the crew carries it to the first point named. The take's track
-    // brings frame A from where it lay into its carriers' hands, a sample a tick (#5067); here it rises toward the
-    // south leg, and left alone the world cuts it off `souls:carry-blocked` about nine samples in, so the walk is sent
-    // as soon as the take is answered, nothing read between (#6164).
+    // lifts frame A straight up from where it lay into its carriers' hands, a sample a tick (#5067, #6152), so the
+    // walk is sent 5 s after the take is answered, as an agent at the edge answers: before #6152 it rose toward the
+    // south leg and the world cut it off `souls:carry-blocked` unless the walk came within about 450 ms.
     let to = next_points(&end.detail, c.crew)[0];
     let (f, b) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
     let from = logged(&c.w).len();
     let got = c.hands[1].act("part:take", c.crew, BTreeMap::from([(1, c.fa.to_value())]));
     assert_eq!(got.kind, 1, "{what}: taken again: {got:?}");
+    std::thread::sleep(Duration::from_secs(5));
     let back = v3(to.x - (f.x - b.x), 0, to.z - (f.z - b.z));
     c.hands[0].send("eden:walk", c.g, heading_walk(to, back));
     let end = socket_end(&mut c.hands[0].s);

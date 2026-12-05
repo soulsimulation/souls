@@ -126,6 +126,9 @@ under 30 ms. With 20 `none` queries in `tune` and 9 in `held`, under 3% means no
 A query the run could not ask (no world, an id that no longer names its row) fails the run. It is never dropped
 from the total.
 
+The test Soul is scored with no body. Then it is named, so it joins the world, and asks every query again, and
+"somewhere to sit": an answer that holds its own body, found or nearest, fails the run (#6190). Those asks are not scored.
+
 ## Queries that wait for a creator's label
 
 Mars is where a creator's words are missing: the rooms of the main building, the camps, parts of a mesh, and the
@@ -147,7 +150,13 @@ none. An accepted answer that is a label (`{"label": …}`) is the row that labe
 name beside it once Mars is labelled, and changes nothing else in the query.
 
 Until a query's labels exist it is scored apart: a run reports `waiting` (how many, and how many already pass) and
-leaves them out of the measures above. Once K19 lands they count like any other. Eight of the 21 are held out.
+leaves them out of the measures above. Eight of the 21 are held out.
+
+A world's labels come from its `labels` entry in `worlds`: a creator's script (`script`, run from the repository root)
+and the tasks whose labels it gives (`gives`). The runner seeds such a world with a creator, runs the script in the
+creator's home before the test Soul is paired, and then counts every query whose `needs.tasks` are all in `gives`
+like any other; a query that also needs another task (K17's descriptions, which the runner does not apply) still
+waits. Mars's is K19's `worlds/patches/mars-labels-20261205/labels.mjs`, giving K14, K15, K16 and K19.
 
 ## Running it
 
