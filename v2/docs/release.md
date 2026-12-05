@@ -179,6 +179,14 @@ refusal stops both releases before anything moves. Called, it runs in `release.y
 concurrency group of its own), always against `production`; its own tag, Release and changelog steps are skipped,
 and `release.yml`'s publish makes them once, after both releases passed and Eden's page answers.
 
+## The served client without a release
+
+`v2/client/served/switch.mjs --served /usr/local/lib/souls/client --pin <release.json> --from <file or address>
+[--check <world address>]` serves a client release chosen by version and the SHA-256 of its file, with no restart
+(K43, [soul-repository.md](../../docs/design/soul-repository.md#4-the-soul-release)). A file that hashes to anything
+else is refused before anything is touched; the folder before is kept as `client.previous`, and put back when the
+world's `/v1/config` does not then give the new version and hash. A rollback is the earlier pin, switched again.
+
 ## A rollback
 
 ```sh
