@@ -82,7 +82,8 @@ test('A1: a folder with no AGENTS.md gets the block alone; a SOULS_HOME that is 
 test('A2: for one Soul the guide is under 1,300 characters and names only commands this client has', () => {
   const one = guideText([{ id: `s_${'ab'.repeat(16)}-0`, name: 'Oriel', world: 'eden' }]);
   assert.ok(one.length < 1300, `${one.length} characters`);
-  const has = new Set([...OPS, ...LOCAL]);
+  // `upgrade` is a command of the thin command itself (served/loader.mjs), not a daemon op.
+  const has = new Set([...OPS, ...LOCAL, 'upgrade']);
   const named = [...one.matchAll(/node eden\.mjs (\w+)/g)].map((m) => m[1]);
   for (const cmd of ['status', 'listen', 'act', 'memory', 'remember']) assert.ok(named.includes(cmd), `names ${cmd}`);
   for (const cmd of named) assert.ok(has.has(cmd), `${cmd} is a command of the client`);

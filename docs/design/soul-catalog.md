@@ -186,7 +186,10 @@ the creator a picture and fix it with a reshape.
    else asks. It fetches the changed records; the words arrive beside them (key 27 of the records answer, which
    carries the public words of any field of a public record).
 4. `rowsOf` re-reads only the changed rows; the index and the outline parents follow the rows that changed.
-5. The page reads the same nodes from the public stream and their words from the stream's text files (K18).
+5. The page reads the same nodes from the public stream and their words from the stream's text files (K18). The page
+   that ships is `apps/web`: its stream worker (`v2-engine/source/worker.ts`) reads fields 4, 101, 106, 107 and 108,
+   and Explore lists the stream's `eden:place` and `eden:part` nodes (`named-locations.ts`) before the places of the
+   snapshot a moved world published when it moved (`/v1/world/context`), which never sees a creator's later names.
 
 So a new name is in every connected Soul's `find` within about five seconds, usually under one, and on an open page
 within seconds, with no restart and no release of the client or the world. A Soul that was away gets it at its next
