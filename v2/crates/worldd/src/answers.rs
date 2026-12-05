@@ -6161,6 +6161,7 @@ impl Clock {
             let precise = e.member_follow_arrival(
                 self.replica.tree(),
                 &b.runner.controller,
+                &mut b.town,
                 a,
                 k.front,
                 walker,

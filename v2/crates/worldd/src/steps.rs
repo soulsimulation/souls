@@ -23,6 +23,7 @@ impl Engine {
         &self,
         tree: &Tree,
         c: &Controller,
+        town: &mut sim::walk::town::Town,
         crew: Id,
         leader: Id,
         walker: Id,
@@ -85,8 +86,25 @@ impl Engine {
         let Ok((ground, feet)) = stands(c, leader) else {
             return false;
         };
+        let target = Vec3::new(p.x + off.x, p.y - carry.load.carried, p.z + off.z);
+        // Ordinary Walk preserves the raw point in open-ground passage clearance.
+        // That endpoint is not certified by level_under; retain ordinary Follow there.
+        if town.passage_at(town.ground, target).is_some() {
+            return false;
+        }
+        let Ok(view) = town.view_for(leader) else {
+            return false;
+        };
+        // Resolve through the same native endpoint lookup as Bodies::ground_point.
+        let Some((node, point)) = c
+            .body(leader)
+            .and_then(|body| view.level_under(body, target))
+        else {
+            return false;
+        };
         ground == carry.ground
-            && feet == Vec3::new(p.x + off.x, p.y - carry.load.carried, p.z + off.z)
+            && node == ground
+            && feet == point
             && !c.carried(leader)
             && c.input(leader).is_some_and(|i| i.velocity == Vec3::ZERO)
             && c.body(leader).is_some_and(|b| b.linear == Vec3::ZERO)
@@ -4004,6 +4022,21 @@ mod leave_tests {
     use sim::walk::town::Town;
 
     #[test]
+    fn member_follow_arrival_accepts_the_native_fractional_endpoint() {
+        leave_child(LeaveCase::FollowArrival([-453, 190], true));
+    }
+
+    #[test]
+    fn member_follow_arrival_accepts_a_whole_millimetre_endpoint() {
+        leave_child(LeaveCase::FollowArrival([0, 0], true));
+    }
+
+    #[test]
+    fn member_follow_arrival_rejects_a_genuinely_short_leader() {
+        leave_child(LeaveCase::FollowArrival([10_000, 0], false));
+    }
+
+    #[test]
     fn last_parent_member_leave_releases_its_walking_child_with_leave_provenance() {
         leave_child(LeaveCase::Walking);
     }
@@ -4464,6 +4497,7 @@ mod leave_tests {
         TrackedDeparture,
         PendingLandingDeparture,
         PendingLandingBuild,
+        FollowArrival([i64; 2], bool),
         PendingLiftDeparture,
         PendingTake(TakeBoundary),
         ParkedNonHolder,
@@ -4485,7 +4519,10 @@ mod leave_tests {
     }
 
     fn leave_child(case: LeaveCase) {
-        let landing_build = matches!(case, LeaveCase::PendingLandingBuild);
+        let landing_build = matches!(
+            case,
+            LeaveCase::PendingLandingBuild | LeaveCase::FollowArrival(..)
+        );
         let carrying = matches!(
             case,
             LeaveCase::Carrying
@@ -4505,6 +4542,7 @@ mod leave_tests {
                 | LeaveCase::PendingLiftDeparture
                 | LeaveCase::PendingLandingDeparture
                 | LeaveCase::PendingLandingBuild
+                | LeaveCase::FollowArrival(..)
                 | LeaveCase::ParkedNonHolder
         );
         let finishing = matches!(case, LeaveCase::FinishContacts);
@@ -4690,7 +4728,7 @@ mod leave_tests {
         put.envelope.sequence = tree.next();
         let part = Part::of_effects(header.hash().to_bytes(), vec![put]).unwrap();
         tree.commit(&header, &part, &rules).unwrap();
-        let town = Town::new(
+        let mut town = Town::new(
             tree.frozen(),
             ground,
             Doors::new(header.clone(), rules.clone(), tree.next()),
@@ -4968,6 +5006,7 @@ mod leave_tests {
                     | LeaveCase::PendingLiftDeparture
                     | LeaveCase::PendingLandingDeparture
                     | LeaveCase::PendingLandingBuild
+                    | LeaveCase::FollowArrival(..)
                     | LeaveCase::ParkedNonHolder
             ) {
                 // A complete ordinary beam entry supplies real paired contacts; no holder minimum is inferred.
@@ -5127,6 +5166,7 @@ mod leave_tests {
                     | LeaveCase::PendingLiftDeparture
                     | LeaveCase::PendingLandingDeparture
                     | LeaveCase::PendingLandingBuild
+                    | LeaveCase::FollowArrival(..)
                     | LeaveCase::ParkedNonHolder
             ) {
                 e.grip(
@@ -5175,6 +5215,33 @@ mod leave_tests {
                 ],
             )
             .unwrap();
+        }
+        if let LeaveCase::FollowArrival(delta, expected) = case {
+            let front = Vec3::new(at.x + delta[0], at.y, at.z + delta[1]);
+            let admitted = town
+                .view_for(body)
+                .unwrap()
+                .level_under(c.body(body).unwrap(), front)
+                .expect("the ordinary Walk endpoint has native ground");
+            assert_eq!(admitted.0, ground);
+            assert_eq!(admitted.1 == at, expected, "native endpoint control");
+            if delta == [-453, 190] {
+                assert_ne!(front, admitted.1, "fractional point resolves natively");
+            }
+            let carry = &e.carries[&child];
+            e.asm.as_mut().unwrap().approaches.insert(
+                child,
+                (
+                    Vec3::new(front.x - carry.span / 2, carry.load.carried, front.z),
+                    Quat::IDENTITY,
+                ),
+            );
+            assert_eq!(
+                e.member_follow_arrival(&tree, &c, &mut town, child, body, partner),
+                expected,
+                "exact Follow is enabled only at the leader's native admitted endpoint"
+            );
+            return;
         }
         if matches!(
             case,
