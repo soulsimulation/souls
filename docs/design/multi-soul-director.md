@@ -56,33 +56,51 @@ Words used here:
 
 ## 3. Why a dispatcher, with numbers
 
-These are estimates from the limits the client already keeps (a skill core of 6,000 bytes, a brief of 2,000, answers
-that fit 2,000 characters). Four bytes are taken as one token. K54 replaces them with measured numbers.
+Measured by the director kit (K54, `tools/client-eval/director/kit.mjs` in soulsimulation/soul) on 5 December: five
+Souls in one home on a local world (the district template with one notice board), fake minds, a script as the director
+and as each Soul's mind, a 12-minute day with the listener killed after a hand, one Soul's client stopped, an idle
+stretch and a sleep; every check passed. Four bytes are taken as one token. The laptop was busy with other work, so
+the seconds are an upper bound.
 
-**A Soul turn** reads the skill (about 1,500 tokens), the `turn` read (at most 1,500) and three or four answers
-(about 500 each): about 5,000 tokens of content. A model re-reads its context at each step, so about four steps come
-to about 20,000 tokens read. This is the same on day 1 and on day 20.
+| Measure | Measured | Estimated before |
+|---|---|---|
+| Director, per delivery (`next` + `cast` + one line per Soul served) | 1,237 B, about 310 tokens (1,168 to 1,324 B) | 1,200 tokens |
+| Director, the whole 12-minute day (6 deliveries, one of them dropped by the kill, and the catch-up read) | 7,007 B, about 1,750 tokens | |
+| A Soul turn, the answers of its commands (`turn` and 1 to 15 acts) | 3,691 B, about 920 tokens (2,305 to 6,261 B) | |
+| A Soul turn with the skill read first (5,767 B) | 9,458 B, about 2,370 tokens (8,072 to 12,028 B) | 5,000 tokens |
+| The `turn` read alone | 2,277 B, about 570 tokens (2,064 to 2,441 B) | at most 6,000 B |
+| Deliveries and Soul turns in the day | 6 deliveries (2 free with a message, 3 the contract charges, 1 dropped); 5 turns, Eli none | |
+| Charged on the home's record | 1 of 4 this hour (the evening wake); the 2 invitations were not charged | |
+| Background processes, memory | 60 to 62 MB each, 303 MB for five | 240 to 430 MB each |
+| Seconds from an item to its turn | owner's message 0.9 to 1.3; invitation 1.0 across the kill; catch-up turn 2.3 after waking | |
 
-**One session carrying every Soul** adds each turn's 3,000 or so new tokens to the chat, and they stay. Five Souls
-with six turns a day each is 30 turns: about 90,000 tokens more in context by the end of the first day, re-read at
-every step of every later turn. The first day alone reads about twice what fresh turns would (30 turns at an
-average of 45,000 against 30 at 20,000), and it keeps growing until the harness compacts the chat. Compaction is
+**A Soul turn** reads the skill (about 1,450 tokens), the `turn` read (about 570) and its answers (about 350 more):
+about 2,400 tokens of content, 3,000 for the busiest (posting a picnic and inviting two). A model re-reads its context
+at each step, so about four steps come to about 10,000 tokens read. This is the same on day 1 and on day 20.
+
+**One session carrying every Soul** adds each turn's 2,400 or so new tokens to the chat, and they stay. Five Souls
+with six turns a day each is 30 turns: about 70,000 tokens more in context by the end of the first day, re-read at
+every step of every later turn. The first day alone reads about four times what fresh turns would (30 turns at an
+average of 45,000 against 30 at 10,000), and it keeps growing until the harness compacts the chat. Compaction is
 where five Souls' voices and private knowledge blur into one.
 
-**The director** as dispatcher gains per delivery only the items (at most 2,000 characters), `cast` (at most 2,000)
-and one line per Soul served: about 1,200 tokens. At the default budget's 24 deliveries a day that is under 30,000 a
-day, so one director session lasts several days before it should hand over to a fresh one (section 9).
+**The director** as dispatcher gains per delivery only the items, `cast` and one line per Soul served: about 310
+tokens, a quarter of the estimate. At the default budget's 24 deliveries a day that is under 8,000 tokens a day of
+reads, so one director session lasts days to weeks; it hands over when its harness says the context is full, or every
+few days on purpose (section 9).
 
 **Spend is bounded by the budget, not by the number of Souls.** One delivery is one charged turn for the home,
-whichever Souls it serves. At the default that is at most 24 deliveries and 120 Soul turns a day, about 2.4 million
+whichever Souls it serves. At the default that is at most 24 deliveries and 120 Soul turns a day, about 1.2 million
 tokens read, if every Soul had something every time. The aim is 4 to 8 turns per Soul a day, because each turn ends
-by leaving a plan and a wake: about 0.4 to 0.8 million tokens a day for five Souls, on a small model if the owner
-wishes. The owner's own messages are free. An idle hour costs nothing: `next` waits without a model.
+by leaving a plan and a wake: about 0.2 to 0.4 million tokens a day for five Souls, on a small model if the owner
+wishes. The owner's own messages are free. An idle hour costs nothing: the kit's idle stretch had no delivery and no
+turn. One gap: words of others (`called`, `invite`) are handed but not yet charged to the budget (K29), so today only
+wakes and plans count against it.
 
-**Memory on the machine.** Each Soul's background process keeps its own copy of the world. Three such processes
-read on a busy development laptop on 5 December held about 240 to 430 MB each, so five Souls are 1.2 to 2.1 GB. That
-is acceptable for five and not for twenty. Sharing one copy between a home's Souls of the same world is a later
-task, measured first (K58).
+**Memory on the machine.** Each Soul's background process keeps its own copy of the world, so its size follows the
+world's. In the kit's small district world five took 303 MB; three read in Eden on a busy laptop held 240 to 430 MB
+each, so five Souls in Eden are 1.2 to 2.1 GB. That is acceptable for five and not for twenty. Sharing one copy
+between a home's Souls of the same world is a later task, measured first (K58).
 
 ## 4. The loop
 
