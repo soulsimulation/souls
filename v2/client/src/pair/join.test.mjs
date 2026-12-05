@@ -138,12 +138,15 @@ test('A1 to A4: paired while the gateway runs, the Soul joins, acts and leaves, 
     console.log('join', JSON.stringify(joined));
     assert.equal(joined.outcome, 'receipt', 'the join is answered with its birth');
     assert.equal(joined.soul, said.grant);
-    const body = await waitFor(async () => (await find('body')).find((r) => r.kind?.startsWith('souls:body')));
-    console.log('body', JSON.stringify(body));
+    // #6190: find never answers the asking Soul's own body; `status` names it, once born.
+    const body = await waitFor(async () => (await request(rt.socket, { op: 'status' })).body);
+    console.log('body', body);
+    assert.equal((await find('body')).some((r) => r.id === body), false, 'find never answers its own body');
 
     // An act on the born body: the thing on the open ground nearest the entry. K16: a named place on the open ground
-    // that holds the body by its outline is where it is (`in`), so a thing there is where the body is.
-    const thing = (await find(w.find)).find((r) => r.in === body.in || /^ground/.test(r.in ?? ''));
+    // that holds the body by its outline is where it is (`in`), so the nearest thing found is where the body is.
+    const found = await find(w.find), nearest = Math.min(...found.map((r) => r.metres ?? Infinity));
+    const thing = found.find((r) => /^ground/.test(r.in ?? '') || r.metres === nearest);
     assert.ok(thing, `a ${w.find} on the open ground`);
     for (const verb of w.verbs) {
       const r = await act({ verb, target: thing.id });
@@ -155,7 +158,7 @@ test('A1 to A4: paired while the gateway runs, the Soul joins, acts and leaves, 
     const left = await act({ verb: 'life:leave' });
     console.log('leave', JSON.stringify(left));
     assert.equal(left.outcome, 'receipt', 'the leave is answered with its entry');
-    await waitFor(async () => !(await find('body')).some((r) => r.id === body.id));
+    await waitFor(async () => (await request(rt.socket, { op: 'status' })).body === null);
     assert.equal(receipts(receiptsDir).length, 2 + w.verbs.length, 'one answer each');
   } finally {
     await request(rt.socket, { op: 'stop' }).catch(() => {});
