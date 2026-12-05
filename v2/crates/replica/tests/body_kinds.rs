@@ -30,8 +30,14 @@ fn a1_authored_bodies_load_with_hash_size_and_resources() {
         let build = Build::of(k).expect("B12's build");
         let r = radius(k);
         // The smallest class its own `size` enum lists at or above its footprint (#6268): these fixtures were made
-        // before the medium class, list the four older ones and keep their class and bytes.
-        let listed = match &k.state.values().find(|f| f.name.as_str() == "size").unwrap().ty {
+        // before the medium class (and before giant), list small, standard and large, and keep their class and bytes.
+        let listed = match &k
+            .state
+            .values()
+            .find(|f| f.name.as_str() == "size")
+            .unwrap()
+            .ty
+        {
             Type::Enum(v) => v.iter().map(|n| n.as_str().to_owned()).collect::<Vec<_>>(),
             t => panic!("{t:?}"),
         };
