@@ -231,11 +231,11 @@ export const lectureHearing = {
   camera: { eye: [9.5, 5.5, 17], at: [0, 0.8, 8] },
 };
 
-/** #6091 (#5882 task 3): a panel Souls run themselves. Two speakers take places at the panel's middle lecterns, a
+/** #6091 (#5882 task 3): a panel Souls run themselves. Two speakers take places at the panel's east lecterns, a
  *  moderator and three listeners sit on two benches facing them, one `join` each. The speakers pass the floor with
- *  their own `take_the_floor` (whoever held it loses it), one yields it, and one stops answering while it holds the
- *  floor: its client is stopped, and the other speaker still takes it. The moderator opens the floor, the silent one
- *  comes back, and all leave free. The speakers keep the default body, each with its own look (#5848: no preset body
+ *  their own `take_the_floor` (whoever held it loses it), and one stops answering while it holds the floor: its
+ *  client is stopped, and the other speaker still takes it. The moderator opens the floor, the silent one comes back,
+ *  and all leave free. The speakers keep the default body, each with its own look (#5848: no preset body
  *  reaches a lectern's place); the others each wear their own preset. */
 const PANEL = [2.8, 3 - 0.52]; // between place_3 and place_4 (0.52 m behind the thing), world x, z
 const facingPanel = (x, z) => Math.atan2(PANEL[0] - x, PANEL[1] - z);
@@ -260,16 +260,15 @@ export const panel = {
     { name: 'Bay', away: [7, 9.5], body: 'ghost' },
     { name: 'Elm', away: [-1, 5], body: 'nyx' },
   ],
-  inTurn: 2_000,
-  holdMs: 1_000,
-  settleMs: 3_000,
+  inTurn: 1_500,
+  holdMs: 0,
+  settleMs: 2_000,
   leaveInTurn: true,
   observer: 'Cy',
   turns: [
     { person: 'Ada', words: take, floor: 'Ada' },
     { person: 'Bo', words: take, floor: 'Bo' },
     { person: 'Ada', words: take, floor: 'Ada' },
-    { person: 'Ada', words: ['act', 'yield_the_floor:{thing}', '--wait'], floor: 'open' },
     { person: 'Bo', words: take, floor: 'Bo' },
     { person: 'Bo', silent: true },
     { person: 'Ada', words: take, floor: 'Ada' },

@@ -316,7 +316,7 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
     for (const [i, seat] of seats.entries()) if (!report.seats[seat.name]?.walk) await away(i, seat);
     await sleep(2000);
     // the film ends once all are at rest: the reads at rest below show nothing on the page
-    if (camera) { await sleep(1000); report.take = await camera.stop().catch((e) => String(e)); camera = null; save(); }
+    if (camera) { report.take = await camera.stop().catch((e) => String(e)); camera = null; save(); }
     for (const [i, seat] of seats.entries()) {
       const a = await seat.cli('look'); await sleep(1500); const b = await seat.cli('look');
       const [ma, mb] = [metresTo(a, id), metresTo(b, id)], want = Math.hypot(c.people[i].away[0] - c.thing.p[0], c.people[i].away[1] - c.thing.p[2]);
