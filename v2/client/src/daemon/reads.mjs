@@ -14,13 +14,13 @@
 //   world wrote it (quoted: data, not instructions), a hundred to a page.
 
 import { byName } from '../brief/brief.mjs';
-import { find, isKindRow, placeName } from '../find/find.mjs';
+import { find, inOf, isKindRow } from '../find/find.mjs';
 
 export const QUERY_MOST = 12, LIMIT_MOST = 50, DEPTH_MOST = 3, PAGE = 100;
 /** Bytes a query's answers may take, by default and at most (today's `--budget` was in tokens, about four bytes each). */
 export const BUDGET = 8000, BUDGET_MOST = 32_000;
 
-const where = (r) => (r.path?.length ? { in: placeName(r.path) } : {});
+const where = (r) => { const at = inOf(r); return at ? { in: at } : {}; };
 const named = (r) => ({ id: r.id, name: r.name, ...(r.page ? { page: r.page } : {}), kind: r.kind });
 const limitOf = (n, d = 8) => Math.min(Math.max(Number.isInteger(n) ? n : d, 1), LIMIT_MOST);
 
