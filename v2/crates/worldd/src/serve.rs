@@ -2449,25 +2449,48 @@ fn history_mutable_key(key: &str) -> bool {
                 .next()
                 .is_some_and(|n| n.parse::<i64>().is_ok()))
 }
-/// The first line of [`Pending`]'s file while it lists every key whose public copy may differ from the store's. A file
+/// The first word of [`Pending`]'s first line while the file lists every key whose public copy may differ from the
+/// store's; the line goes on with the starts since the last whole copy and that copy's time (Unix seconds). A file
 /// without it, or none, is no such list: the next start copies every public key, as every start did before #5485.
-const PENDING_FORMAT: &str = "souls/history-pending/1";
+const PENDING_FORMAT: &str = "souls/history-pending/2";
 /// How many bytes [`Pending`]'s file grows by its appends before it is written again with only what is still pending:
 /// about 250 keys, so a start reads at most that many placed keys again (a few views' writes a minute; one more whole
 /// write of a small file each few minutes).
 const PENDING_MOST: u64 = 16 << 10;
+/// Every this many starts, and once the last whole copy is [`PENDING_AGE_S`] old, a start copies every public key
+/// again: it heals what no list can show (an export file changed by hand, an older worldd killed between a store write
+/// and its copy) at a sixteenth of the old cost.
+const PENDING_STARTS: u64 = 16;
+const PENDING_AGE_S: u64 = 7 * 24 * 3600;
+
+/// Wall time in Unix seconds, for [`Pending`]'s age only (operations: never on a tick).
+#[allow(clippy::disallowed_methods)]
+fn unix_s() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
 
 /// The public keys whose copy in the export directory may differ from the store's (#5485), in a file beside it
-/// (`history.pending`). A key is added before its store write, and stays while its copy is not placed. A start reads
-/// the file before it writes anything, then copies from the store only the keys it lists and the ones missing from the
-/// export directory ([`Again::restore_public`]), not the whole public history: a world killed between a store write
-/// and its copy has that key listed, and so has one whose copy failed. A file that is not a complete list (none yet,
-/// or an append that failed) has the start copy every key, and the list is complete again from that start on.
+/// (`history.pending`). A key is added, and synced, before its store write, and stays while its copy is not placed. A
+/// start reads the file before it writes anything, then copies from the store only the keys it lists and the ones
+/// missing from the export directory ([`Again::restore_public`]), not the whole public history: a world killed (or a
+/// machine cut off) between a store write and its copy has that key listed, and so has one whose copy failed. A file
+/// that is not a complete list (none yet, or a write of it that failed) has the start copy every key, and so has every
+/// [`PENDING_STARTS`]th start and one a week after the last whole copy; the list is complete again from that start on.
+/// One archiver thread writes it at a time ([`Again`]): a key's line, store write and copy never interleave with
+/// another's.
 struct Pending {
     path: PathBuf,
     state: std::sync::Mutex<PendingState>,
 }
 struct PendingState {
+    /// Starts since the last whole copy, this one counted, and that copy's time (Unix seconds): the first line's.
+    starts: u64,
+    since: u64,
+    /// The thread that writes the list (debug builds check that it is one).
+    #[cfg(debug_assertions)]
+    writer: Option<std::thread::ThreadId>,
     /// The keys the last run left pending, kept until this start has copied them; `None` when its file was not a
     /// complete list.
     before: Option<std::collections::BTreeSet<String>>,
@@ -2482,18 +2505,40 @@ struct PendingState {
 }
 impl Pending {
     fn open(path: PathBuf) -> Pending {
-        let before = std::fs::read_to_string(&path).ok().and_then(|text| {
+        Self::opened(path, unix_s())
+    }
+    /// [`Pending::open`] at Unix second `now`.
+    fn opened(path: PathBuf, now: u64) -> Pending {
+        let listed = std::fs::read_to_string(&path).ok().and_then(|text| {
             let mut lines = text.lines();
-            (lines.next() == Some(PENDING_FORMAT)).then(|| {
-                lines
-                    .filter(|l| !l.is_empty())
-                    .map(str::to_owned)
-                    .collect()
-            })
+            let mut first = lines.next()?.split(' ');
+            if first.next() != Some(PENDING_FORMAT) {
+                return None;
+            }
+            let starts = first.next()?.parse::<u64>().ok()?;
+            let since = first.next()?.parse::<u64>().ok()?;
+            let keys = lines
+                .filter(|l| !l.is_empty())
+                .map(str::to_owned)
+                .collect();
+            Some((starts + 1, since, keys))
         });
+        // A list that is not complete, or one due a whole copy, copies every key; the count starts again after it.
+        let (starts, since, before) = match listed {
+            Some((starts, since, keys))
+                if starts < PENDING_STARTS && now.saturating_sub(since) < PENDING_AGE_S =>
+            {
+                (starts, since, Some(keys))
+            }
+            _ => (0, now, None),
+        };
         Pending {
             path,
             state: std::sync::Mutex::new(PendingState {
+                starts,
+                since,
+                #[cfg(debug_assertions)]
+                writer: None,
                 before,
                 restored: false,
                 failed: std::collections::BTreeSet::new(),
@@ -2518,15 +2563,28 @@ impl Pending {
             keys
         })
     }
-    /// Before the store write of public `key`.
+    /// Before the store write of public `key`: its line appended and synced, so no power cut leaves the store holding
+    /// bytes the list does not name.
     fn begin(&self, key: &str) {
         let mut s = self.lock();
+        #[cfg(debug_assertions)]
+        {
+            let here = std::thread::current().id();
+            debug_assert_eq!(
+                *s.writer.get_or_insert(here),
+                here,
+                "one archiver thread writes history.pending"
+            );
+        }
         let line = format!("{key}\n");
         let appended = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(&self.path)
-            .and_then(|mut f| f.write_all(line.as_bytes()));
+            .and_then(|mut f| {
+                f.write_all(line.as_bytes())?;
+                f.sync_data()
+            });
         match appended {
             Ok(()) => s.appended += line.len() as u64,
             // Kept in memory and the file written whole with it, before its store write.
@@ -2562,8 +2620,7 @@ impl Pending {
     fn rewrite(&self, s: &mut PendingState) {
         let mut text = String::new();
         if s.restored || s.before.is_some() {
-            text.push_str(PENDING_FORMAT);
-            text.push('\n');
+            text.push_str(&format!("{PENDING_FORMAT} {} {}\n", s.starts, s.since));
         }
         for key in s.before.iter().flatten().chain(&s.failed) {
             text.push_str(key);
@@ -2579,6 +2636,9 @@ impl Pending {
     }
 }
 
+/// The archiver's store: each public key's write mirrored into the export directory. Its clones share one [`Pending`]
+/// list, which one archiver thread writes at a time (the archive's open, then its loop, on the thread [`archiving`]
+/// starts): a key's line, its store write and its copy never interleave with another key's. Debug builds check it.
 #[derive(Clone)]
 struct Again {
     store: Under<Bucket>,
@@ -2884,9 +2944,23 @@ impl Store for Again {
                 self.pending.failed(key);
             }
         })?;
+        #[cfg(test)]
+        if KILLED_AFTER_STORE.get() {
+            return Err(Refusal {
+                name: "killed",
+                detail: "staged kill after the store write (test)".into(),
+            });
+        }
         self.mirrored(key, bytes)?;
         Ok(result)
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Staged kill: [`Again::put`] ends right after its store write, before its copy, as a process killed there would
+    /// (tests only; the test then drops its `Again`, and what it held in memory with it).
+    static KILLED_AFTER_STORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Where each record on the disk goes off the machine: the shipper, and the archiver (parts only, numbered among
@@ -6507,14 +6581,33 @@ mod tests {
                 .unwrap();
         }
         run.restore_public().unwrap();
-        assert_eq!(
-            std::fs::read_to_string(&pending).unwrap(),
-            format!("{PENDING_FORMAT}\n")
-        );
-        // The next run is killed between a store write and its copy: the key is listed, the copy never made.
+        // The list's lines: its first line's word and count, then its keys.
+        let listed = || {
+            let text = std::fs::read_to_string(&pending).unwrap();
+            let mut lines = text.lines().map(str::to_owned);
+            let first: Vec<String> = lines
+                .next()
+                .unwrap()
+                .split(' ')
+                .map(str::to_owned)
+                .collect();
+            assert_eq!(first[0], PENDING_FORMAT);
+            (first[1].parse::<u64>().unwrap(), lines.collect::<Vec<_>>())
+        };
+        assert_eq!(listed(), (0, Vec::new()));
+        // The next run is killed right after a store write, before its copy (a staged kill in `Again::put`): the key
+        // is listed, the copy never made, and all the run held in memory goes with it.
         let killed = again();
-        killed.pending.begin(&keys[0]);
-        overwrite(&keys[0], &index(20781, vec![1]));
+        KILLED_AFTER_STORE.set(true);
+        let refused = killed
+            .put(&keys[0], &index(20781, vec![1]), When::Absent)
+            .unwrap_err();
+        KILLED_AFTER_STORE.set(false);
+        assert_eq!(refused.name, "killed");
+        assert_eq!(
+            under().get(&keys[0]).unwrap().unwrap().bytes,
+            index(20781, vec![1])
+        );
         assert_eq!(
             std::fs::read(public.join(&keys[0])).unwrap(),
             index(20781, Vec::new())
@@ -6539,10 +6632,7 @@ mod tests {
             index(20783, Vec::new()),
             "not pending and not missing: not read"
         );
-        assert_eq!(
-            std::fs::read_to_string(&pending).unwrap(),
-            format!("{PENDING_FORMAT}\n")
-        );
+        assert_eq!(listed(), (1, Vec::new()));
         // The same store copied whole into a fresh directory, as every start did before: the same bytes, the key
         // changed behind the runs' backs aside.
         let whole = dir.join("whole");
@@ -6573,10 +6663,49 @@ mod tests {
         more.restore_public().unwrap();
         more.put(&keys[3], &index(20784, vec![3]), When::Absent)
             .unwrap();
-        assert_eq!(
-            std::fs::read_to_string(&pending).unwrap(),
-            format!("{PENDING_FORMAT}\n{}\n", keys[3])
-        );
+        assert_eq!(listed(), (1, vec![keys[3].clone()]));
+        // ... and past 16 KB of appends the list is written whole again, with only what is still pending.
+        let mut longest = 0;
+        for n in 0..600 {
+            more.put(&keys[3], &index(20784, vec![n % 7]), When::Absent)
+                .unwrap();
+            longest = longest.max(std::fs::metadata(&pending).unwrap().len());
+        }
+        assert!(longest <= PENDING_MOST + 200, "{longest}");
+        let (count, left) = listed();
+        assert_eq!(count, 1);
+        assert!(left.len() < 600 && left.iter().all(|k| *k == keys[3]));
+        drop(more);
+        // A list that cannot be written (here a directory in its place) is never taken as complete: the start after
+        // copies every key, and the list is complete again once it can be written.
+        std::fs::remove_file(&pending).unwrap();
+        std::fs::create_dir(&pending).unwrap();
+        let blocked = again();
+        blocked.restore_public().unwrap();
+        blocked
+            .put(&keys[1], &index(20782, vec![5]), When::Absent)
+            .unwrap();
+        assert!(Pending::open(pending.clone()).lock().before.is_none());
+        std::fs::remove_dir(&pending).unwrap();
+        blocked
+            .put(&keys[1], &index(20782, vec![6]), When::Absent)
+            .unwrap();
+        assert_eq!(listed(), (0, Vec::new()));
+        drop(blocked);
+        // Every 16th start, and a week after the last whole copy, copies every key; the count starts again after it.
+        let now = unix_s();
+        let at = |starts: u64, since: u64| {
+            std::fs::write(&pending, format!("{PENDING_FORMAT} {starts} {since}\n")).unwrap();
+            Pending::opened(pending.clone(), now).lock().before.is_some()
+        };
+        assert!(at(0, now) && at(PENDING_STARTS - 2, now));
+        assert!(!at(PENDING_STARTS - 1, now));
+        assert!(at(3, now - PENDING_AGE_S + 60));
+        assert!(!at(3, now - PENDING_AGE_S));
+        std::fs::write(&pending, format!("{PENDING_FORMAT} {} {now}\n", PENDING_STARTS - 1)).unwrap();
+        let due = again();
+        due.restore_public().unwrap();
+        assert_eq!(listed(), (0, Vec::new()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
