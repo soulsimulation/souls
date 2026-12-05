@@ -2158,9 +2158,10 @@ impl Engine {
                     }
                     if let Some(carry) = self.carries.remove(&activity) {
                         self.set_sides.insert(activity, carry.sides);
-                        if let Some(h) = carry.held {
-                            self.set_held.insert(activity, h);
-                        }
+                        match carry.held {
+                            Some(h) => self.set_held.insert(activity, h),
+                            None => self.set_held.remove(&activity),
+                        };
                     }
                     // Each carrier faces its hold as the part is set in.
                     face_holds(c, &carriers, from);
@@ -2283,7 +2284,12 @@ impl Engine {
                         crew.as_ref(),
                     )?;
                     let (at, turn) = taken.to;
-                    face_holds(c, &taken.carriers, taken.to);
+                    // #6152: a take holds its part straight above where it rests; an unseat at its carriers' middle.
+                    let held = match a.verb == Verb::Unseat {
+                        true => taken.to,
+                        false => Carry::straight_up(taken.from, taken.to),
+                    };
+                    face_holds(c, &taken.carriers, held);
                     // A crew's sides (0.135 C5) carry beside the part from where they stand at the take.
                     let sides = beside
                         .iter()

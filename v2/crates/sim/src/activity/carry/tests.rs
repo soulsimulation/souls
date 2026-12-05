@@ -1855,7 +1855,10 @@ mod each_step {
     /// it is refused at the first sample deeper; 50 mm back off it, or 1 m along it, it passes, its depth after.
     #[test]
     fn a_load_begun_deeper_than_it_is_thick_in_a_tall_post_never_goes_deeper() {
-        use super::super::{depth_in, no_deeper};
+        use super::super::{CENTRED_SLACK, depth_in};
+        let no_deeper = |f: &Fixed, l: &Load, a, b, began: &[(Quad, i64)]| {
+            super::super::no_deeper(f, l, a, b, began, CENTRED_SLACK)
+        };
         let load = frame();
         let p = post(0, 580_000, 100_000);
         let fixed = Fixed::with_heights(vec![p], vec![[0, 2 * M]]);
@@ -1883,7 +1886,10 @@ mod each_step {
     /// held to its own depth: away from one is deeper into the other, refused either way, naming the deeper one.
     #[test]
     fn a_load_slides_along_a_box_and_is_held_to_each_of_two_boxes_by_itself() {
-        use super::super::{depth_in, no_deeper};
+        use super::super::{CENTRED_SLACK, depth_in};
+        let no_deeper = |f: &Fixed, l: &Load, a, b, began: &[(Quad, i64)]| {
+            super::super::no_deeper(f, l, a, b, began, CENTRED_SLACK)
+        };
         let load = frame();
         let wall: Quad = [
             [-8 * M, 590_000],
@@ -1946,13 +1952,20 @@ mod each_step {
         assert_eq!(depth(band[0] + 30_000), 29_000);
     }
 
-    /// Begun 10 mm into a wall, the frame never goes deeper: no slack for its carriers' drift since a carry keeps its
+    /// Begun 10 mm into a wall, a taken frame never goes deeper: no slack for its carriers' drift since a take keeps its
     /// part where it rests ([`DRIFT_SLACK`] is 0, #6152). 2.8 mm deeper is refused; along the wall, or out of it, it
-    /// passes; crept 1 mm a step, each step from the depth it began at, it is refused at the first.
+    /// passes; crept 1 mm a step, each step from the depth it began at, it is refused at the first. One held at its
+    /// carriers' middle (a lift's, an unseat's) may drift [`CENTRED_SLACK`] deeper and no more, from where it began.
     #[test]
-    fn a_load_never_goes_deeper_than_it_began() {
-        use super::super::{DRIFT_SLACK, no_deeper};
-        assert_eq!(DRIFT_SLACK, 0);
+    fn a_taken_load_never_goes_deeper_than_it_began() {
+        use super::super::{CENTRED_SLACK, DRIFT_SLACK};
+        assert_eq!((DRIFT_SLACK, CENTRED_SLACK), (0, 5_000));
+        let no_deeper = |f: &Fixed, l: &Load, a, b, began: &[(Quad, i64)]| {
+            super::super::no_deeper(f, l, a, b, began, DRIFT_SLACK)
+        };
+        let centred = |f: &Fixed, l: &Load, a, b, began: &[(Quad, i64)]| {
+            super::super::no_deeper(f, l, a, b, began, CENTRED_SLACK)
+        };
         let load = frame();
         let wall: Quad = [
             [-8 * M, 590_000],
@@ -1983,6 +1996,22 @@ mod each_step {
             })
             .collect::<Vec<_>>();
         assert_eq!(crept, [false, false, false]);
+        assert_eq!(
+            centred(&fixed, &load, start, held_at(&load, 0, 2_800), &began),
+            Ok(vec![12_800])
+        );
+        let r = centred(&fixed, &load, start, held_at(&load, 0, 5_001), &began).unwrap_err();
+        assert_eq!(r.name, "carry-load-blocked");
+        let crept = (1..=6)
+            .map(|k| {
+                let (was, now) = (
+                    held_at(&load, 0, (k - 1) * 1_000),
+                    held_at(&load, 0, k * 1_000),
+                );
+                centred(&fixed, &load, was, now, &began).is_ok()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(crept, [true, true, true, true, true, false]);
     }
 }
 
@@ -2344,6 +2373,11 @@ mod retake {
     /// run), a trestle's leg (60 mm square, 0.9 m tall) [`GAP`] beside it; its carriers stand with their middle
     /// `toward` µm from the frame's, across their line, toward the leg's side when positive.
     fn taken(toward: i64) -> Taken {
+        taken_as(toward, false)
+    }
+
+    /// [`taken`], held where it rested, or at its carriers' middle when `centred` (as a lift or an unseat holds it).
+    fn taken_as(toward: i64, centred: bool) -> Taken {
         let mut mint = Minter::new(Scope([0x57; 16]));
         let w = testworld::generate(1, 40).unwrap();
         let (mut tree, rules, ground, root) = with_carry(&w.text, &[]);
@@ -2408,8 +2442,9 @@ mod retake {
         );
         let hands = Carry::pose_at(front, back, STAND_LIFT).unwrap();
         let times = carry
-            .take_up(0, rest, hands, span, (ground, rest.0, inside), false)
+            .take_up(0, rest, hands, span, (ground, rest.0, inside), centred)
             .unwrap();
+        assert_eq!(carry.held.is_none(), centred);
         // Precondition: the held outline where the take holds it begins in the leg.
         let (plan, _) = carry.load.as_held().unwrap();
         let (f, b) = carry.ends().unwrap().unwrap();
@@ -2436,7 +2471,12 @@ mod retake {
     /// [`taken`], then each tick of the lift's track, as long as the carriers stand, stepped: each sample written (how
     /// deep the frame is in the leg, µm), and the refusal that stopped it, if any.
     fn retake(toward: i64) -> (Vec<f64>, Option<&'static str>) {
-        let mut k = taken(toward);
+        retake_as(toward, false)
+    }
+
+    /// [`retake`], held at its carriers' middle when `centred` ([`taken_as`]).
+    fn retake_as(toward: i64, centred: bool) -> (Vec<f64>, Option<&'static str>) {
+        let mut k = taken_as(toward, centred);
         let mut written = Vec::new();
         let mut t = k.times.0;
         while t < k.times.1 + 2 * TICK {
@@ -2476,6 +2516,22 @@ mod retake {
         assert_eq!(stopped, None, "{written:?}");
         assert!(written.len() >= 3, "the whole lift: {written:?}");
         assert!(written.iter().all(|d| *d == 0.0), "{written:?}");
+    }
+
+    /// The same drift with the frame held at its carriers' middle, as a lift or an unseat holds its load: it follows
+    /// their middle 7.4 mm toward the leg, 2.8 mm into it, within [`CENTRED_SLACK`], and is not refused (#5733, #6152).
+    #[test]
+    fn a_centred_carry_whose_carriers_drifted_toward_a_leg_is_not_refused() {
+        use super::super::CENTRED_SLACK;
+        let (written, stopped) = retake_as(7_400, true);
+        println!("centred: the frame's depth in the leg at each sample written, µm: {written:?}");
+        assert_eq!(stopped, None, "{written:?}");
+        assert!(written.len() >= 3, "the whole lift: {written:?}");
+        let most = written.iter().copied().fold(0.0, f64::max);
+        assert!(
+            most > 2_000.0 && most <= CENTRED_SLACK as f64 + 100.0,
+            "{written:?}"
+        );
     }
 
     /// The most a footprint `a` is from `b`, corner for corner, µm.
