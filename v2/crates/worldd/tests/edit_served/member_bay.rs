@@ -347,7 +347,6 @@ fn a1_v1_thirteen_places_with_high_first_plan_after_four_joins() {
 /// The full high-first 12/13 RED remains at f8074bb0e45cc886e592204d32783bbdcbbafbf3.
 #[test]
 fn a1_v1_last_sheet_with_original_preparation_after_four_joins() {
-    use super::*;
     const PLAN: &str = include_str!("member_bay_single_high_first_v1.json");
     const PREPARATION: &str = include_str!("member_bay_preparation_high_left_v1.json");
     assert_eq!(
@@ -358,10 +357,33 @@ fn a1_v1_last_sheet_with_original_preparation_after_four_joins() {
         replica::encode::to_hex(&replica::ids::sha256(PREPARATION.as_bytes())),
         "8795fa4c277867dcd28ab4459cc43887f21fbbf5a360347f5e066ee8837aeba6"
     );
-    let mut c = super::member_steps::Case::exact_plan_one_with_preparation(
-        "ms-v1-last-sheet",
-        PLAN,
+    last_sheet_with_preparation("ms-v1-last-sheet", PLAN, PREPARATION);
+}
+
+/// A separate authored preparation candidate; native pickup and seating remain decisive.
+#[test]
+fn a1_v1_last_sheet_with_near_preparation_after_four_joins() {
+    const PLAN: &str = include_str!("member_bay_single_high_first_v1.json");
+    const ORIGINAL: &str = include_str!("member_bay_preparation_high_left_v1.json");
+    const PREPARATION: &str = include_str!("member_bay_preparation_last_sheet_v1.json");
+    assert_eq!(
         PREPARATION,
+        ORIGINAL.replacen(
+            "\"at\":[-0.9000000000000004,0,10.307]",
+            "\"at\":[1.5,0,9.107]",
+            1
+        ),
+        "only the final-sheet stock staging changes"
+    );
+    last_sheet_with_preparation("ms-v1-last-sheet-near", PLAN, PREPARATION);
+}
+
+fn last_sheet_with_preparation(tag: &str, plan: &str, preparation: &str) {
+    use super::*;
+    let mut c = super::member_steps::Case::exact_plan_one_with_preparation(
+        tag,
+        plan,
+        preparation,
         "sheet_1_2",
         4,
     );
