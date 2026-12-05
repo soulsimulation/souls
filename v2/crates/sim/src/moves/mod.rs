@@ -374,8 +374,9 @@ impl Moves {
     /// [`crate::slots::hands::free_hands`] reads them). A move that claims one hand and reaches with it or aims it
     /// ([`Effector::Held`], [`Effector::Aim`]), when the hand it gets today holds something, is given one of them that
     /// no running move holds, the one on its target's side first ([`to_empty`]), if it is accepted so; else the hand it
-    /// gets today. Nothing accepted with today's hand is refused. A one-hand move that is not aimed and names a hand as
-    /// its contact (a handshake's `hand_right`) first asks for that hand, when it is free and empty.
+    /// gets today. Nothing accepted with today's hand is refused. A one-hand move that reaches with its hand
+    /// ([`Effector::Held`]) and names a hand as its contact (a handshake's `hand_right`) first asks for that hand, when
+    /// no running move holds it and it is one of `empty`.
     #[allow(clippy::too_many_arguments)]
     pub fn start_with_empty(
         &mut self,
@@ -408,17 +409,18 @@ impl Moves {
                 *w = Want::Named(hand);
             }
         }
-        // #5608: a move that is not aimed takes the hand its content names as its contact (a handshake's
-        // `hand_right`) when no running move holds it and it holds nothing, or no hand is known empty; else the first
-        // free, then an empty one ([`to_empty`]).
-        let declared = (mv.effector != Effector::Aim)
+        // #5608: a move that reaches with its hand (not aimed, not from a held point) takes the hand its content names
+        // as its contact (a handshake's `hand_right`) when no running move holds it and it is one of `empty`; else, as
+        // with none known empty (both hands full, [`Moves::start`]), the first free as before, then an empty one
+        // ([`to_empty`]).
+        let declared = (mv.effector == Effector::Held)
             .then(|| mv.contact.clone())
             .filter(|h| [Side::Left.hand(), Side::Right.hand()].contains(h));
         if let Some(hand) = declared
             && shape.claims.iter().filter(|w| **w == one_hand).count() == 1
             && claims.family().resources.iter().any(|r| r.name == hand)
             && claims.holder(&hand).is_none()
-            && (empty.is_empty() || empty.contains(&hand))
+            && empty.contains(&hand)
             && let Some(w) = shape.claims.iter_mut().find(|w| **w == one_hand)
         {
             *w = Want::Named(hand);

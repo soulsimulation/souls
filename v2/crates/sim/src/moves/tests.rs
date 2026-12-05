@@ -834,20 +834,23 @@ fn a_one_hand_move_takes_an_empty_hand_when_there_is_one() {
 /// #5608 follow-up: a one-hand move that is not aimed takes the hand its content names as its contact (a handshake
 /// and a high five reach the other's `hand_right`) when it is empty, else the other empty hand; a move whose content
 /// names no hand (a hug's `chest`, a press's surface) takes the first free, as before. Each row: the move, the hands
-/// holding nothing, the hand with no emptiness known ([`Moves::start`]) and the hand given them.
+/// holding nothing, the hand with none known empty ([`Moves::start`], the first free as before #5608) and the hand
+/// given them.
 #[test]
 fn an_unaimed_move_takes_the_hand_its_content_declares() {
     const L: &str = "souls:hand-left";
     const R: &str = "souls:hand-right";
     let rows: &[(&str, &[&str], &str, &str)] = &[
         // Both hands free: the declared right.
-        ("handshake", &[L, R], "right", "right"),
-        ("high_five", &[L, R], "right", "right"),
+        ("handshake", &[L, R], "left", "right"),
+        ("high_five", &[L, R], "left", "right"),
         // A thing in the right hand: the empty left.
-        ("handshake", &[L], "right", "left"),
-        ("high_five", &[L], "right", "left"),
+        ("handshake", &[L], "left", "left"),
+        ("high_five", &[L], "left", "left"),
         // A thing in the left hand: the declared right.
-        ("handshake", &[R], "right", "right"),
+        ("handshake", &[R], "left", "right"),
+        // Both hands full: the first free, as before.
+        ("handshake", &[], "left", "left"),
         // No hand declared: unchanged.
         ("hug", &[L, R], "left", "left"),
         ("hug", &[R], "left", "right"),
