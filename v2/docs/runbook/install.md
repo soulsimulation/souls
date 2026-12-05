@@ -189,6 +189,14 @@ world's (`name-taken`), the same world under another name (`world-registered`), 
 and a map entry or alias that differs (`authority-conflict`). On a folder store it hands what it made to the folder's
 owner. Rules: `v2/crates/directoryd/src/worlds/list/register.rs`.
 
+Eden's alias is the release's to keep (#6199): every move runs `release.sh eden-alias apply` on the map the directory
+reads (`DIRECTORYD_AUTHORITY_MAP`, else `/etc/souls/placement-data/authority.json`), for the world `SLUG` names in
+`/etc/souls/cutover.env` (else `eden`) and the alias `eden-2026` (`RELEASE_EDEN_ALIAS` overrides it). It says
+`created`, `unchanged` or `replaced` (a stale alias of Eden's: its placed instance, another alias of it, or a name the
+map no longer holds), and refuses `held` (the alias names another world, or is a world's own name or instance) and
+`no-eden`, changing nothing; a refusal does not stop the move. `eden-alias plan` prints the same and changes nothing;
+the release workflow shows it on every run, dry runs included. So `register-world` needs no `--alias` for Eden.
+
 ## After the install: the owner's steps
 
 1. Configure the public browser fields in `/etc/souls/origin.env`: `AUTH_PROVIDER=clerk`, the matching `CLERK_PUBLISHABLE_KEY` and HTTPS `CLERK_ISSUER_URL`; optional `CLERK_SATELLITE_DOMAIN` and `CLERK_SIGN_IN_URL` keep the existing satellite sign-in. The origin unit reads this public-only file, never `secrets.env`. `/v1/auth/config` exposes only these allowlisted fields with no-store; missing or invalid fields refuse sign-in. Test keys and test-person forms remain restricted to HTTP loopback. No copied session token is needed.
