@@ -51,7 +51,7 @@
           "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }
         }
       },
-      "needs": [{ "need": "slot_free", "slot": { "arg": "spot" } }],
+      "needs": [{ "need": "unlinked", "link": "dancer", "end": "actor" }, { "need": "slot_free", "slot": { "arg": "spot" } }],
       "steps": [
         { "step": "walk_to", "point": { "arg": "spot" } },
         { "step": "move", "move": "dance", "for_s": 10 },

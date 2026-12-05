@@ -1,6 +1,6 @@
 {
   "format": "souls-form-cases/1",
-  "about": "eden:dance_floor (#6220, its playing revision): one DJ at the deck, up to 120 dancers on the floor. A case where every need of each form is met, and one per need unmet (the deck taken; every place on the floor taken).",
+  "about": "eden:dance_floor (#6220, its playing revision): one DJ at the deck, up to 120 dancers on the floor. A case where every need of each form is met, and one per need unmet (the deck taken; already a dancer, as one who walked off without leaving the dance; every place on the floor taken).",
   "cases": [
     {
       "name": "play_the_deck_every_need_met",
@@ -37,7 +37,14 @@
         }
       },
       "asker": { "sees": ["public"] },
-      "expect": { "verdict": "no", "reason": "slot_taken", "need": 0, "detail": { "node": "d1", "slot": "on_the_floor" } }
+      "expect": { "verdict": "no", "reason": "slot_taken", "need": 1, "detail": { "node": "d1", "slot": "on_the_floor" } }
+    },
+    {
+      "name": "join_the_dance_already_a_dancer_who_walked_off",
+      "act": { "this": "d1", "form": "join_the_dance", "args": { "spot": { "node": "d1", "slot": "on_the_floor" } } },
+      "state": { "actor": "b1", "nodes": { "d1": { "kind": "eden:dance_floor", "links": { "dancer": ["b1"] } }, "b1": { "hands": {} } } },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "no", "reason": "already_linked", "need": 0, "detail": { "link": "dancer", "count": 1 } }
     },
     {
       "name": "stop_playing_every_need_met",
