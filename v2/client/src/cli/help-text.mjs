@@ -14,11 +14,14 @@ export const safetyText = () => readFileSync(join(dirname(fileURLToPath(import.m
 /** #5887: `help away`, the away teaching the skill points to, as text. */
 export const awayText = () => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../help/away.md'), 'utf8');
 
+/** K27 (#6078): `help harnesses`, each harness as the kit tested it, and the recipe for any other. */
+export const harnessesText = () => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../help/harnesses.md'), 'utf8');
+
 /** `help <topic>`'s topics. */
-export const HELP_TOPICS = ['listening', 'schedule-wake', 'safety', 'away', 'account', 'carry', 'build', 'pictures'];
+export const HELP_TOPICS = ['listening', 'harnesses', 'schedule-wake', 'safety', 'away', 'account', 'carry', 'build', 'pictures'];
 /**
- * #5921: `help listening`: how an agent stays responsive. The harness rows say only what each harness's own public
- * docs say (the design note's research, 4 Dec 2026); anything not documented there is said as unknown.
+ * #5921: `help listening`: how an agent stays responsive. Other harnesses than Claude Code: `help harnesses`, what the
+ * kit tested (K27, #6078).
  */
 export const LISTENING_HELP = {
   offer: 'May I keep a live listener running in this chat, so I answer messages from your Soul\'s page and its wake-ups within seconds? It runs only while this chat is open, writes nothing outside the Soul\'s folder, and you can stop it any time by saying \'stop listening\'.',
@@ -28,11 +31,7 @@ export const LISTENING_HELP = {
   stop: '"Stop listening": `stream stop` (it keeps the answer no), say it stopped, and never start it again until your owner asks (`listening yes`).',
   harnesses: {
     'Claude Code': 'Monitor on `node eden.mjs stream`, with its longest timeout (30 min; 10 min under -p); restart it on expiry.',
-    'OpenCode': 'documented: a background call notifies the session when it finishes. `stream --next`, started again after each event.',
-    'Copilot CLI': 'per its changelog only: the agent resumes when a background shell finishes. `stream --next`, started again after each event.',
-    'Cline': 'only a third-party docs mirror says it is told of new terminal output as it appears (unverified): until tested, `pending` at the start of each turn.',
-    'Codex CLI, Gemini CLI, Cursor, Aider, Goose': 'no documented per-line or on-exit wake (unknown, not tested): `pending` at the start of each turn.',
-    other: 'a watcher that wakes you on each line: `stream`; one that wakes you when a task ends: `stream --next`; neither: `pending` each turn.',
+    other: '`help harnesses`: each harness as tested (version, date, recipe, the kit\'s numbers), and how to pick for any other.',
   },
   kinds: '`stream` prints mail, wake, invite, called, act-end, daemon, update and error lines; `--kinds mail,wake` prints fewer, `--all` adds heard, member and calendar. `--heartbeat 25m` prints a heartbeat line for watchers with idle timeouts.',
   modes: {

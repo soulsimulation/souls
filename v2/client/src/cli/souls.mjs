@@ -214,7 +214,7 @@ import { NEXT_EXIT, durationMs, next, stream } from './stream.mjs';
 import { recordTurn } from '../wake/turns.mjs';
 import { LOCAL, OPS, requestOf, scheduleAddArgs } from './request.mjs';
 import { actEnd, actWaitMs, DAEMON_PATIENCE_MS, listen, newCrew, nextOf, riseFirst } from './act-wait.mjs';
-import { awayText, BUILD_HELP, BUILD_NOTE, CARRY_HELP, CARRY_NOTE, HELP_TOPICS, LISTENING_HELP, safetyText } from './help-text.mjs';
+import { awayText, BUILD_HELP, BUILD_NOTE, CARRY_HELP, CARRY_NOTE, harnessesText, HELP_TOPICS, LISTENING_HELP, safetyText } from './help-text.mjs';
 export { safetyText, awayText, HELP_TOPICS, LISTENING_HELP, CARRY_HELP, BUILD_HELP } from './help-text.mjs';
 export { DAEMON_PATIENCE_MS, ACT_WAIT_MS, ACT_WAIT_MARGIN_MS, FOR_MOST_S, ACT_WAIT_LONGEST_MS, actWaitMs, actEnd, riseFirst, listen, nextOf, newCrew } from './act-wait.mjs';
 export { OPS, LOCAL, argsOf, requestOf, WAKES, wakeOf, LOOK_PRESETS, lookParams, forSeconds, streamRequest, scheduleAddArgs } from './request.mjs';
@@ -361,6 +361,7 @@ export function help(home, named, topic) {
   if (topic === 'account') return { ok: true, commands: ['login <world URL> [--as alias]', 'login --wait [--as alias]', 'accounts [--use alias]', 'list --account [--as alias]', 'adopt <id or name> [world URL] [--as alias] [--move]', 'pair <world URL> [--as alias]', 'logout [--as alias]', 'profile [name "Name" | description "Text" | photo <file.png|file.jpg|auto>] [--soul <id>] (a bigger photo is resized here to 256 KiB, 512 px)', 'retire <name|id> [--as alias] | retire wait', 'revoke <name|id> [--as alias]'], memory: 'Adoption moves credentials only. Use export/import to move memory; logout leaves Soul tokens and memory unchanged.' };
   if (topic === 'listening') return { ok: true, topic, ...LISTENING_HELP };
   if (topic === 'away') return { ok: true, topic, text: awayText() };
+  if (topic === 'harnesses') return { ok: true, topic, text: harnessesText() };
   if (topic === 'carry') return { ok: true, commands: CARRY_HELP, note: CARRY_NOTE };
   // #5934: which camera each picture is, and the browser it needs.
   if (topic === 'pictures') return { ok: true, commands: ['shoot <place|soul|thing> [--out f.png]: a camera aimed at it from outside (camera.mode "aimed")', 'shoot <soul> --eyes: what that Soul sees, from its head ("eyes")', 'view [--out f.jpg]: this Soul\'s own eyes, in words and a picture ("eyes")', 'map [--out f.jpg]: straight down over this Soul ("overhead")'],
