@@ -6,6 +6,12 @@ Souls is pre-beta, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
 0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/souls/issues/1500) has the full map.
 
+## 0.154.1 (2026-12-04)
+
+### Fixes
+
+- At night, lit string and twinkle lights light the ground and things under them along their whole length, bulb by bulb, like lamps.
+
 ## 0.154.0 (2026-12-04)
 
 ### Features
