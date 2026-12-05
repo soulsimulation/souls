@@ -455,10 +455,8 @@ fn last_sheet_with_preparation(tag: &str, plan: &str, preparation: &str) {
 /// Eleven supported parts start seated; both sheet stocks stay loose and world-selected.
 #[test]
 fn a1_v1_two_sheets_with_near_final_preparation_after_four_joins() {
-    use super::*;
     const PLAN: &str = include_str!("member_bay_single_high_first_v1.json");
     const PREPARATION: &str = include_str!("member_bay_preparation_last_sheet_v1.json");
-    const LOOSE: &[&str] = &["sheet_1_1", "sheet_1_2"];
     assert_eq!(
         replica::encode::to_hex(&replica::ids::sha256(PLAN.as_bytes())),
         "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f"
@@ -467,10 +465,38 @@ fn a1_v1_two_sheets_with_near_final_preparation_after_four_joins() {
         replica::encode::to_hex(&replica::ids::sha256(PREPARATION.as_bytes())),
         "2976fdc72b4671fbe7da0a79ea75bc10af0a6ed1602027ca95ed7f66c5f4ce4f"
     );
+    two_sheets_with_preparation(PLAN, PREPARATION);
+}
+
+/// Separate staging candidate; the prior unannounced-stall RED remains preserved.
+#[test]
+fn a1_v1_two_sheets_with_both_near_preparation_after_four_joins() {
+    const PLAN: &str = include_str!("member_bay_single_high_first_v1.json");
+    const ORIGINAL: &str = include_str!("member_bay_preparation_last_sheet_v1.json");
+    const PREPARATION: &str = include_str!("member_bay_preparation_two_sheets_v1.json");
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PLAN.as_bytes())),
+        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f"
+    );
+    assert_eq!(
+        PREPARATION,
+        ORIGINAL.replacen("\"at\":[8.3,0,6.288]", "\"at\":[1.5,0,7.888]", 1),
+        "only the first-sheet stock staging changes"
+    );
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PREPARATION.as_bytes())),
+        "9f6449e47c63d6ce94034d4db7644b272b637908954a0c1276b18c6ecdad5943"
+    );
+    two_sheets_with_preparation(PLAN, PREPARATION);
+}
+
+fn two_sheets_with_preparation(plan: &str, preparation: &str) {
+    use super::*;
+    const LOOSE: &[&str] = &["sheet_1_1", "sheet_1_2"];
     let mut c = super::member_steps::Case::exact_plan_loose_with_preparation(
         "ms-v1-two-sheets",
-        PLAN,
-        PREPARATION,
+        plan,
+        preparation,
         LOOSE,
         4,
     );
