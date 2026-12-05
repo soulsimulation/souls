@@ -3,19 +3,60 @@ import {partsBatch, frameBatch, sheetsBatch, ROW} from './first-build.mjs';
 import {makePlan, PRESETS} from './make-plan.mjs';
 import {v1BuildPlan} from './v1-build-plan.mjs';
 
-const MOVED = {frame_2: [2, -5.389], beam_1_low_l: [-3.5, -1.448], beam_1_high_l: [-3.6, -1.448],
+// Move only the first frame's pile south: its two posts must clear the second frame's lying approach.
+const MOVED = {frame_1: [0, -5.985], frame_2: [2, -5.389], beam_1_low_l: [-3.5, -1.448], beam_1_high_l: [-3.6, -1.448],
   sheet_1_1: [4.3, -3.66], sheet_1_2: [-4.9, .359], sheet_2_1: [-2.3, 4.136], sheet_2_2: [2.3, 4.155]};
+// Single-bay preparation used by the native thirteen-place build.
+const SINGLE_BAY_MOVED = {...MOVED, beam_1_low_l: [0.3, -1.448], beam_1_high_l: [0.4, -1.448],
+  sheet_1_2: [-2.5, -.841]};
+
+// Authored corridor piles, metres from ROW. Four separate frame piles sit west of
+// every target lay corridor; beams and joists keep separate outside rows.
+const CORRIDOR_FRAMES = {frame_1: [-6, -6.9], frame_2: [-6, -2.3],
+  frame_3: [-6, 2.3], frame_4: [-6, 6.9]};
+function corridorParts(ground) {
+  const {plan} = v1BuildPlan('corridor');
+  // Keep the original stock operation order and names independently of arrival order.
+  return Object.keys(makePlan(PRESETS.corridor).slots).map((place, i) => {
+    const slot = plan.slots[place];
+    let at, yaw;
+    if (CORRIDOR_FRAMES[place]) {
+      at = CORRIDOR_FRAMES[place];
+      yaw = 90000;
+    } else if (place.startsWith('beam_')) {
+      const left = slot.at_mm[0] < 0, low = place.includes('_low_');
+      at = [left ? (low ? -3.5 : -3.6) : (low ? 2.4 : 3), slot.at_mm[2] / 1000];
+    } else if (place.startsWith('joist_')) {
+      at = [4.7, slot.at_mm[2] / 1000];
+    } else throw new Error('unsupported corridor stock');
+    return {place, op: {op: 'place', name: i + 1, kind: slot.kinds[0], in: ground,
+      at: [ROW[0] + at[0], 0, ROW[1] + at[1]], ...(yaw === undefined ? {} : {yaw}),
+      title: place.replaceAll('_', ' ')}};
+  });
+}
 
 export function setupParts(preset, ground) {
-  if (preset === 'corridor') throw new Error('V1 corridor staging unproved: native posed-geometry preflight required');
+  // Existing served shade preparation: standing bents on their targets, rails
+  // 500 mm outside theirs, and the cloth below its target. All remain loose.
+  if (preset === 'timber_shade') {
+    const {plan} = v1BuildPlan(preset);
+    return Object.entries(plan.slots).map(([place, slot], i) => {
+      const [x, , z] = slot.at_mm;
+      const outside = place === 'rail_l' ? -500 : place === 'rail_r' ? 500 : 0;
+      return {place, op: {op: 'place', name: i + 1, kind: slot.kinds[0], in: ground,
+        at: [ROW[0] + (x + outside) / 1000, 0, ROW[1] + z / 1000], title: place.replaceAll('_', ' ')}};
+    });
+  }
+  if (preset === 'corridor') return corridorParts(ground);
   if (!['single_bay', 'two_bays', 'partial_deck', 'one_wall'].includes(preset)) throw new Error('unsupported joined-build case');
   const plan = preset === 'one_wall' ? makePlan(PRESETS.one_wall) : v1BuildPlan(preset).plan;
   const slots = plan.slots;
   const ops = [...partsBatch(ground).slice(1), ...['frame_1', 'frame_2', 'frame_3'].flatMap((name, i) => frameBatch(ground, name, i === 2 ? 1 : -1)), ...sheetsBatch(ground)];
   const shift = ['two_bays', 'partial_deck'].includes(preset) ? 0 : 1.448;
+  const moved = ['single_bay', 'two_bays', 'partial_deck'].includes(preset) ? SINGLE_BAY_MOVED : MOVED;
   const parts = ops.map(op => {
     const place = op.title.replaceAll(' ', '_');
-    if (MOVED[place]) op.at = [ROW[0] + MOVED[place][0], 0, ROW[1] + MOVED[place][1]];
+    if (moved[place]) op.at = [ROW[0] + moved[place][0], 0, ROW[1] + moved[place][1]];
     op.at[2] += shift;
     return {place, op};
   }).filter(p => slots[p.place]);

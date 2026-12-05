@@ -4,6 +4,51 @@ use sim::activity::carry::grips::{F_GRIPS, Holds, RELEASED};
 use sim::ground::scene::{self, Xform};
 use worldd::assembly::{Carrier, out_of_reach};
 
+// A public projection retains each node's latest sample, not a common-time pose.
+// Velocities describe those samples; advancing them is not exact physical proof.
+pub(super) fn coherent_time(
+    nodes: &Nodes,
+    structure: &Structure,
+    boundary: Option<i64>,
+) -> Result<(), String> {
+    use replica::pose::HandOff;
+    let mut times = std::collections::BTreeSet::new();
+    let mut moving = false;
+    let mut missing = false;
+    for (id, n) in nodes {
+        let Some(Value::Map(m)) = &n.motion else {
+            missing |= structure.is_part(n.kind.as_str())
+                || replica::world_model::plain(n.kind.as_str()) == "souls:body";
+            continue;
+        };
+        let value = |key| m.get(&key).cloned().ok_or("public physical motion missing");
+        let sample = HandOff::from_value(&Value::Map(BTreeMap::from([
+            (1, id.to_value()),
+            (2, value(1)?),
+            (3, value(4)?),
+            (4, value(4)?),
+            (5, node_pose(n)?.to_value()),
+            (6, value(2)?),
+            (7, value(3)?),
+        ])))
+        .map_err(|_| "public physical motion invalid")?;
+        times.insert(sample.at);
+        moving |= sample.linear != Vec3::ZERO || sample.angular != Vec3::ZERO;
+    }
+    if moving
+        && (times.len() != 1
+            || missing
+            || boundary.is_none()
+            || times.iter().next().copied() != boundary)
+    {
+        return Err(
+            "public physical time alignment unproved: moving poses lack a common exact sample time"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 // F_RIDES is an activity-local offset, distinct from fixed geometry F_SLOTS.
 // Only an actual carry activity naming this exact rider can supply it.
 fn ride_point(
@@ -61,10 +106,8 @@ fn ride_point(
                 .ok_or("public activity rider coordinate invalid".into())
         };
         let point = Vec3::new(mm(x)?, mm(y)?, mm(z)?);
-        if *number == slot {
-            if found.replace(point).is_some() {
-                return Err("public activity rider slot duplicated".into());
-            }
+        if *number == slot && found.replace(point).is_some() {
+            return Err("public activity rider slot duplicated".into());
         }
     }
     found.ok_or("public activity rider slot missing".into())

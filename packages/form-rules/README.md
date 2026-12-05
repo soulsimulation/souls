@@ -24,7 +24,9 @@ node packages/form-rules/bin/browser-check.mjs       # the same verdicts, timed 
   the link and how many there are). `fix` is one act that would meet the need, taken only from data: a form of the
   same thing that anyone, or its holder, may start and whose `set` (with `by`: the value it adds up to, within the field's bounds, so a crank that adds
   charge fixes too little charge), `link` or `unlink` effect meets it, or whose
-  `transfer` into the thing would meet it at the field's `max` (out of it: at its `min`); the same form with another
+  `transfer` into the thing would meet it at the field's `max` (out of it: at its `min`), a form that needs no argument
+  first, then by name (a form's argument with a `select` is the world's to choose, so it needs none); a fix whose form
+  needs arguments names them, sorted, in `takes` (`{"form": "show", "takes": ["words"]}`); the same form with another
   free slot; or a closed step (`walk_to` a point, `take`, `put`). Where the data offers none, `fix` is `null`.
 - `{verdict: "unknown", need, node, field | link, read}`: a need read a field or link outside the asker's audience
   and no need was definitely unmet. A definite "no" from another need wins over "unknown".

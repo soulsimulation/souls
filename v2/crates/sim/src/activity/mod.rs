@@ -283,6 +283,9 @@ pub const ENDED: &str = "souls:activity-ended";
 pub const THING_GONE: &str = "souls:thing-gone";
 /// Why: it did not start before it expired, and no offer or pair waits on it (or its offer did not survive a restart).
 pub const EXPIRED: &str = "souls:activity-expired";
+/// A started parent whose live memberships authorize child work. It owns no body drivers; each working child
+/// takes its own claims. This persistent boolean (1 true, absent false) is restored with F_STATE, never used as a progress cursor.
+pub const F_MEMBER_SCOPE: u64 = 159;
 
 /// Who turns to face its activity's middle (#423, [`Activities::turns`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -314,6 +317,7 @@ pub struct Activities {
     pub stream: Vec<Effect>,
     kinds: BTreeMap<Name, ActivityKind>,
     live: BTreeMap<Id, Live>,
+    member_scopes: BTreeSet<Id>,
     /// The started activity that holds each body, a conversation apart.
     holding: BTreeMap<Id, Id>,
     /// The started conversation that holds each body (E26): a body talks in one and does one other activity at once.
@@ -355,6 +359,7 @@ impl Activities {
             stream: Vec::new(),
             kinds: kinds.into_iter().map(|k| (k.name.clone(), k)).collect(),
             live: BTreeMap::new(),
+            member_scopes: BTreeSet::new(),
             holding: BTreeMap::new(),
             talking: BTreeMap::new(),
             leaving: BTreeMap::new(),
@@ -375,6 +380,13 @@ impl Activities {
     /// The members of `activity`, in the order they joined.
     pub fn members(&self, activity: Id) -> Option<&[Member]> {
         self.live.get(&activity).map(|l| l.node.members.as_slice())
+    }
+
+    /// Live memberships, in activity id order. The world may read these to perform an entry's listed member steps.
+    pub fn memberships(&self) -> impl Iterator<Item = (Id, &Name, &[Member])> {
+        self.live
+            .iter()
+            .map(|(id, live)| (*id, &live.kind, live.node.members.as_slice()))
     }
 
     /// Whether `activity` has started.
@@ -916,6 +928,9 @@ impl Activities {
         else {
             return Ok(None);
         };
+        if self.member_scopes.contains(&activity) {
+            return Ok(None);
+        }
         if let Some(other) = self.holds_of(&l.kind).get(&body) {
             return refuse(
                 "body-in-activity",
@@ -1032,6 +1047,29 @@ impl Activities {
     /// `activity-expired`, `roles-unfilled`, `body-in-activity` (naming the activity that holds it), and T9's
     /// refusals by name, naming the body.
     pub fn start(&mut self, tree: &mut Tree, c: &mut Controller, ask: Ask, activity: Id) -> R<()> {
+        self.start_as(tree, c, ask, activity, false)
+    }
+
+    /// Starts a parent membership scope after the world's entry and plan admission. Required roles and the
+    /// member's ask are checked normally; only child activities may claim and move these bodies.
+    pub fn start_members(
+        &mut self,
+        tree: &mut Tree,
+        c: &mut Controller,
+        ask: Ask,
+        activity: Id,
+    ) -> R<()> {
+        self.start_as(tree, c, ask, activity, true)
+    }
+
+    fn start_as(
+        &mut self,
+        tree: &mut Tree,
+        c: &mut Controller,
+        ask: Ask,
+        activity: Id,
+        members_only: bool,
+    ) -> R<()> {
         let Some(l) = self.live.get(&activity) else {
             return refuse("activity-missing", show(activity));
         };
@@ -1054,6 +1092,37 @@ impl Activities {
             .collect();
         if !open.is_empty() {
             return refuse("roles-unfilled", open.join(", "));
+        }
+        if members_only {
+            let audience = l.audience;
+            self.write(
+                tree,
+                activity,
+                audience,
+                ask,
+                "souls:activity-started",
+                vec![
+                    Change::Set {
+                        node: activity,
+                        field: F_STATE,
+                        to: Value::Uint(2),
+                        by: None,
+                    },
+                    Change::Set {
+                        node: activity,
+                        field: F_MEMBER_SCOPE,
+                        to: Value::Uint(1),
+                        by: None,
+                    },
+                ],
+            )?;
+            self.live
+                .get_mut(&activity)
+                .expect("validated activity")
+                .node
+                .state = State::Started;
+            self.member_scopes.insert(activity);
+            return Ok(());
         }
         for m in &l.node.members {
             if let Some(other) = self.holds_of(&l.kind).get(&m.body) {
@@ -1451,6 +1520,7 @@ impl Activities {
     /// Forgets `activity`, whose node is gone (0.135 A2: a kept hold removed with its part's set-down).
     pub fn forgotten(&mut self, activity: Id) {
         self.live.remove(&activity);
+        self.member_scopes.remove(&activity);
         self.offers.open.remove(&activity);
         if self.offers.pairs.remove(&activity).is_some() {
             for q in self.offers.queues.values_mut() {
@@ -1469,6 +1539,95 @@ impl Activities {
         self.frames.remove(&activity);
         self.stands.remove(&activity);
         self.leaders.remove(&activity);
+    }
+
+    /// A step authorized by a current membership: the body's join is the cause, even for a world-started walk.
+    #[allow(clippy::too_many_arguments)]
+    pub fn member_step(
+        &mut self,
+        tree: &mut Tree,
+        ask: Ask,
+        activity: Id,
+        body: Id,
+        verb: &'static str,
+        target: Id,
+        point: Option<Vec3>,
+    ) -> R<()> {
+        let live = self.live.get(&activity).ok_or_else(|| Refusal {
+            name: "activity-missing",
+            detail: show(activity),
+        })?;
+        if !live
+            .node
+            .members
+            .iter()
+            .any(|m| m.body == body && m.soul == ask.soul && m.intent == ask.intent)
+        {
+            return refuse("not-a-member", show(body));
+        }
+        if live.node.state != State::Started {
+            return refuse("activity-not-started", show(activity));
+        }
+        let audience = live.audience;
+        let mut fields = BTreeMap::from([
+            (1, activity.to_value()),
+            (2, body.to_value()),
+            (3, Value::Text(name(verb))),
+            (4, target.to_value()),
+        ]);
+        if let Some(p) = point {
+            fields.insert(
+                5,
+                Value::Array(
+                    [p.x, p.y, p.z]
+                        .into_iter()
+                        .map(|n| {
+                            u64::try_from(n)
+                                .map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint)
+                        })
+                        .collect(),
+                ),
+            );
+        }
+        self.emit(
+            tree,
+            activity,
+            audience,
+            (ask.at, Actor::Soul(ask.soul), Cause::Intent(ask.intent)),
+            "souls:member-step",
+            fields,
+            Vec::new(),
+        )
+    }
+
+    /// A started activity's current reason it cannot advance; public evidence, never a script cursor.
+    pub fn member_wait(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        now: Micros,
+        reason: &Refusal,
+    ) -> R<()> {
+        let live = self.live.get(&activity).ok_or_else(|| Refusal {
+            name: "activity-missing",
+            detail: show(activity),
+        })?;
+        if live.node.state != State::Started {
+            return refuse("activity-not-started", show(activity));
+        }
+        self.emit(
+            tree,
+            activity,
+            live.audience,
+            (now, Actor::World, Cause::World),
+            "souls:member-waiting",
+            BTreeMap::from([
+                (1, activity.to_value()),
+                (2, Value::Bytes(reason.name.as_bytes().to_vec())),
+                (3, Value::Bytes(reason.detail.as_bytes().to_vec())),
+            ]),
+            Vec::new(),
+        )
     }
 
     /// The world's word `event` about `load`, held by `activity`, and `why`: `{1: activity, 2: load, 3: why}`, as
@@ -1674,7 +1833,21 @@ impl Activities {
                 let Some(target) = other else {
                     continue;
                 };
-                let n = match self.aim(c, moves, due, mint, geo, m.body, found, target, at) {
+                // #5608: the member's hands that hold nothing, so a role's one-hand move (a handshake) is given its
+                // declared hand or an empty one, as a form's move is.
+                let empty: Vec<Name> = c
+                    .claims(m.body)
+                    .map(|b| {
+                        let all = crate::slots::hands::hands(b.family());
+                        crate::slots::hands::free_hands(tree, &self.rules, m.body, &all)
+                    })
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|h| h.resource)
+                    .collect();
+                let aimed = self
+                    .aim_with_empty(c, moves, due, mint, geo, m.body, found, target, at, &empty);
+                let n = match aimed {
                     Ok(n) => n,
                     Err(r) => {
                         refused.push((m.body, r));
@@ -2041,6 +2214,7 @@ impl Activities {
         let instance = l.moves.remove(&body);
         if l.node.members.is_empty() {
             self.live.remove(&activity);
+            self.member_scopes.remove(&activity);
             self.beats.remove(&activity);
         }
         self.stalled.remove(&(activity, body));
@@ -2288,6 +2462,25 @@ impl Activities {
         target: Id,
         at: Micros,
     ) -> R<Instance> {
+        self.aim_with_empty(c, moves, due, mint, geo, actor, mv, target, at, &[])
+    }
+
+    /// [`Activities::aim`], where `empty` are the actor's hands that hold nothing (#5608, [`Moves::start_with_empty`]):
+    /// a role's one-hand move is given its declared hand or an empty one as a form's move is.
+    #[allow(clippy::too_many_arguments)]
+    pub fn aim_with_empty(
+        &mut self,
+        c: &mut Controller,
+        moves: &mut Moves,
+        due: &mut DueList,
+        mint: &mut Minter,
+        geo: &impl Reach,
+        actor: Id,
+        mv: &Move,
+        target: Id,
+        at: Micros,
+        empty: &[Name],
+    ) -> R<Instance> {
         // A move at the actor's own body touches nobody (0.134 T3: a dance on the beat). The activity both are in: the
         // one besides a conversation, else the conversation they share.
         let shared = |m: &BTreeMap<Id, Id>| {
@@ -2320,13 +2513,13 @@ impl Activities {
             .find(|m| m.body == actor)
             .expect("a held body is a member");
         let shape = shape_of(kind, kind.role(&m.role).expect("a member's role"), l.bound);
-        let first = moves.start(c, due, mint, geo, actor, mv, target, at);
+        let first = moves.start_with_empty(c, due, mint, geo, actor, mv, target, at, empty);
         let held =
             matches!(&first, Err(r) if r.name == "resource-held" || r.name == "resource-blocked");
         let started = match (first, l.drivers.remove(&actor)) {
             (Err(_), Some(d)) if held => {
                 let _ = c.release(actor, d);
-                let again = moves.start(c, due, mint, geo, actor, mv, target, at);
+                let again = moves.start_with_empty(c, due, mint, geo, actor, mv, target, at, empty);
                 if again.is_err()
                     && let Ok(d) = c.claim(actor, &shape)
                 {
@@ -2366,7 +2559,11 @@ impl Activities {
             let mut drivers = BTreeMap::new();
             let under = parent(tree, *id).unwrap_or(*id);
             let bound = a.binds(tree, &n.kind, under);
-            if node.state == State::Started {
+            let members_only = n.fields.get(&F_MEMBER_SCOPE) == Some(&Value::Uint(1));
+            if members_only && node.state == State::Started {
+                a.member_scopes.insert(*id);
+            }
+            if node.state == State::Started && !members_only {
                 let kind = &a.kinds[&n.kind];
                 // 0.135 R1: an activity whose roles' moves did not come back is over (a touch, a hold, and any kind
                 // the engine plays as one); the first tick ends it.

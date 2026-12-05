@@ -31,7 +31,7 @@ macro_rules! say {
     }};
 }
 
-fn gap(a: Vec3, b: Vec3) -> i64 {
+pub(super) fn gap(a: Vec3, b: Vec3) -> i64 {
     (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
 }
 
@@ -135,7 +135,7 @@ fn live(socket: &Path, bodies: &[Id]) -> BTreeMap<Id, (Vec3, bool)> {
 
 /// Where each of `bodies` stands at rest: two [`live`] reads 0.6 s apart the same, no body moving, and each body's
 /// [`last_row`] the same.
-fn rest(w: &Seeded, socket: &Path, bodies: &[Id]) -> Vec<Vec3> {
+pub(super) fn rest(w: &Seeded, socket: &Path, bodies: &[Id]) -> Vec<Vec3> {
     let t0 = Instant::now();
     let mut last: Option<Vec<Vec3>> = None;
     loop {
@@ -159,7 +159,7 @@ fn rest(w: &Seeded, socket: &Path, bodies: &[Id]) -> Vec<Vec3> {
 }
 
 /// `worldd serve` on `w` with `args`, and the lines it printed before it listens that name a checkpoint.
-fn serve_args(w: &Seeded, socket: &Path, args: &[&str]) -> (Served, Vec<String>) {
+pub(super) fn serve_args(w: &Seeded, socket: &Path, args: &[&str]) -> (Served, Vec<String>) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_worldd"))
         .args(["serve", "--dir"])
         .arg(&w.dir)
@@ -212,7 +212,7 @@ fn checkpoints(w: &Seeded) -> usize {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Restart {
+pub(super) enum Restart {
     /// From the log alone: no checkpoint is written.
     Log,
     /// From a checkpoint (`--checkpoint-every 2048`) and the log after it.
@@ -226,7 +226,11 @@ fn ended(h: &mut Hand) -> (u64, String) {
 }
 
 /// Sends each `(hand, point)` walk at once, then reads each one's end, in order.
-fn walk_all(hands: &mut [Hand], ground: Id, walks: &[(usize, Vec3)]) -> Vec<(u64, String)> {
+pub(super) fn walk_all(
+    hands: &mut [Hand],
+    ground: Id,
+    walks: &[(usize, Vec3)],
+) -> Vec<(u64, String)> {
     for &(k, p) in walks {
         hands[k].walk_to(ground, p);
     }

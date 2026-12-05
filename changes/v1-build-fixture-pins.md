@@ -1,4 +1,4 @@
 ---
 type: internal
 ---
-Pin V1 build fixture inputs and preserve stair-free setup subsets while refusing unproved corridor staging.
+Pin V1 build fixtures and check committed stock geometry before joins, with an explicit preparation-only boundary; keep unproved corridor staging refused.

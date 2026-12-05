@@ -31,9 +31,13 @@ const ENTRY: &str = include_str!("../../../../content/kinds/construction/rack_up
 const BEAM: &str = include_str!("../../../../content/kinds/construction/rack_beam.json");
 const BEAM_SHA: &str = "9318e23b2526064cc0c2ba3bca6f2e0fd1bc2f8dfa1796935ad2b8913664e7d2";
 const ENTRY_SHA: &str = "5b3003faf764e52f558d1bcfec788c8f1ed86808b6bfe83a7300789131b49808";
-// Recorded by the lifecycle fixture on main 30a18b27bd53b93357b8b2f48873625ff385eb18.
-// This pins command/recovery behavior, not ground projections or served-client behavior.
-const MAIN_TRACE_SHA: &str = "e0eb061bef3760ed54628d5a79a42d8db6b054300b08245ab0f11da9536fe2b7";
+// Main 30a18b27bd53b93357b8b2f48873625ff385eb18 recorded
+// e0eb061bef3760ed54628d5a79a42d8db6b054300b08245ab0f11da9536fe2b7.
+// The reviewed Ready callback adds one identical same-time carry-track announcement
+// per lifecycle case; original effects differ only in later sequence numbers.
+// Commands, answers and final physical state remain exact. This pins emitted
+// command/recovery output, not ground projections or served-client behavior.
+const MAIN_TRACE_SHA: &str = "902e71c4d318c8275f075673ac23a93383f69da8c25fee2272d78f1730b66108";
 
 struct Entry {
     label: &'static str,
@@ -47,24 +51,29 @@ const UPRIGHT: Entry = Entry {
     sha: ENTRY_SHA,
     expected_trace_sha: MAIN_TRACE_SHA,
 };
+// Each reviewed trace includes the same callback announcement described above.
+// Original main hashes remain below as provenance; no physical expectation changed.
 const REMAINING: [Entry; 3] = [
     Entry {
         label: "rack_upright_12ft",
         bytes: include_str!("../../../../content/kinds/construction/rack_upright_12ft.json"),
         sha: "bdf31b151d03dcfded6da96dcc04181e86a6f7cc9345b5d6d6f67f1a76f00e50",
-        expected_trace_sha: "73c8a3b764576afbacc6ccc294b1d0cb0fed1d461eab3be079b856a3b5e8a249",
+        // Main trace: 73c8a3b764576afbacc6ccc294b1d0cb0fed1d461eab3be079b856a3b5e8a249
+        expected_trace_sha: "0804159b570cb798db057c89be1ecf37445b0148ca50a78a5b39869c256a0f37",
     },
     Entry {
         label: "rack_upright_6m",
         bytes: include_str!("../../../../content/kinds/construction/rack_upright_6m.json"),
         sha: "a8bd981b7020f4442a9b67f77d546d7184f8deaadb74ea6eea8f66eba76fad21",
-        expected_trace_sha: "61da40e475f9dfad67878ac572013a6f88a429a961c258c2c04c12812f983642",
+        // Main trace: 61da40e475f9dfad67878ac572013a6f88a429a961c258c2c04c12812f983642
+        expected_trace_sha: "be2b2d71a2d7047d430ec9ef19f0e0311ea220cbd940ca0ff5424fafa62cba40",
     },
     Entry {
         label: "timber_bent",
         bytes: include_str!("../../../../content/kinds/carpentry/timber_bent.json"),
         sha: "e6877e7456cc4f8c2e48b3a21f39dd049468db400e6da529c92d1e9ddeb642c7",
-        expected_trace_sha: "8de681667d1796c5865465a5b6379d19d723b487de2af3eb907e15e8d66eece4",
+        // Main trace: 8de681667d1796c5865465a5b6379d19d723b487de2af3eb907e15e8d66eece4
+        expected_trace_sha: "b8cc0476cf041116983450ffdaa0e5fc6ffaadbd619821df90d3e1b204a03caa",
     },
 ];
 
@@ -502,9 +511,6 @@ impl World {
     }
     fn flush(&mut self) {
         self.drain();
-        if !self.assembly {
-            return;
-        }
         for _ in 0..20 {
             let (ready, refused) = self.engine.assembled();
             assert!(refused.is_empty(), "assembly commit refused: {refused:?}");
@@ -512,10 +518,15 @@ impl World {
                 return;
             }
             for r in ready {
-                // Use the existing test commit callback boundary, retaining the real support rule.
-                sim::structure::Structure::from_entries(&self.entries)
-                    .check(&self.tree, &r.effects)
-                    .unwrap();
+                self.engine.ready_current(&r).unwrap();
+                // Assembly keeps its existing support check; ordinary Lift uses the same paired callback.
+                if self.assembly {
+                    sim::structure::Structure::from_entries(&self.entries)
+                        .check(&self.tree, &r.effects)
+                        .unwrap();
+                } else {
+                    assert_eq!(r.step, worldd::assembly::Step::GenericLift);
+                }
                 let part =
                     Part::of_effects(self.header.hash().to_bytes(), r.effects.clone()).unwrap();
                 self.tree.commit(&self.header, &part, &self.rules).unwrap();

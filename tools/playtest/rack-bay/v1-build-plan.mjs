@@ -6,10 +6,11 @@ import {REPO_ROOT} from '../../lib/paths.mjs';
 import {localOutputPath} from './input-path.mjs';
 
 export const V1_BUILD_CASES = Object.freeze({
-  single_bay: {entry: 'deck_single', count: 13, sha256: '9cceac3e9c9e7c8141741105f305374f6138f17b3d4804d20807e4707d54c62b'},
-  two_bays: {entry: 'deck_row_2_no_stair', count: 25, sha256: 'e635511bd7d5eb7c8b9a8fe04153c7e26eabec19470a129b26b3609c9f92a677'},
-  corridor: {entry: 'deck_corridor_3', count: 31, sha256: '0f90922312823fc28bbbbc0dc4cba176b115f261ac3a3aaaa7ace98921b28e53'},
-  partial_deck: {entry: 'deck_partial_2', count: 23, sha256: 'ba6a995ea8b3e0ce97f9407b48b5c0003371efd677d8dbd6e92e2c6e64bb1fa1'},
+  single_bay: {entry: 'deck_single', count: 13, sha256: '25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f'},
+  two_bays: {entry: 'deck_row_2_no_stair', count: 25, sha256: 'cec783201cb0c456a224fbb80c3ddc13a011b90219366ea63afb44e42feb2deb'},
+  corridor: {entry: 'deck_corridor_3', count: 31, sha256: '2d64a3220183f10219b6f45b3f1b791d3d9bdd3209863083466623662879bd95'},
+  partial_deck: {entry: 'deck_partial_2', count: 23, sha256: '4216d0682954ea58ad036a1bc9add7a325dbf2597f08e7869ce9c87d9e9acb65'},
+  timber_shade: {entry: 'timber_shade', count: 5, sha256: '2b3e43f416dece8ba30da92843beee03dc92911715b2b899f349ba559a9d46bd'},
 });
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 export function v1BuildPlan(preset, {root = REPO_ROOT} = {}) {

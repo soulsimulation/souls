@@ -266,3 +266,13 @@ test('canonical body resources require the exact verified companion; defaults an
   assert.equal((await loadBodyResources([{...row,entryHash:'00'.repeat(32)}], '/', read))[0].resources,undefined);
   assert.equal(bodyResources([['souls:hand-left',2,7],['souls:hand-right',2,7]]),undefined,'ambiguous slot');
 });
+
+test('#5068: a default body\'s hands are the world\'s default family\'s, never guessed', async () => {
+  const { defaultHandsOf } = await import('./take-bodies.ts');
+  const family = { kind: 'souls:humanoid@1', resources: [{ name: 'souls:leg-left', class: 1 as const }, { name: 'souls:hand-left', class: 2 as const, slot: 1 }, { name: 'souls:hand-right', class: 2 as const, slot: 2 }] };
+  assert.deepEqual(defaultHandsOf({ kind: 'souls:humanoid@1' }, family), { nativeKind: 'souls:humanoid@1', nativeResources: [['souls:leg-left', 1], ['souls:hand-left', 2, 1], ['souls:hand-right', 2, 2]] });
+  assert.equal(defaultHandsOf({ kind: 'souls:humanoid@1' }, undefined), null);
+  assert.equal(defaultHandsOf({ kind: 'souls:humanoid@2' }, family), null, 'only the exact pinned kind');
+  assert.equal(defaultHandsOf({ kind: 'souls:humanoid@1', body: 'ab'.repeat(32) }, family), null, 'a worn catalogue body comes first');
+  assert.equal(defaultHandsOf({ kind: 'souls:humanoid@1' }, { ...family, resources: family.resources.slice(0, 1) }), null, 'no hand named');
+});

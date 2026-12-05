@@ -156,8 +156,9 @@ test('served speech: joined nearby Souls hear say once and whisper stays with it
     };
     const server=createServer(down=>down.once('data',first=>{
       const up=createConnection(Number(new URL(gateway).port),'127.0.0.1');up.write(first);
-      // The daemon's entries fetch at sign-in (#3760) is a plain HTTP exchange, not the observed transport.
-      if(first.subarray(0,15).toString('latin1')==='GET /v2/entries'){sockets.add(down);sockets.add(up);down.pipe(up);up.pipe(down);for(const socket of[down,up])socket.on('error',()=>{});return;}
+      // The daemon's entries fetch at sign-in (#3760) and its read of the page's place names (#5940) are plain HTTP
+      // exchanges, not the observed transport.
+      if(/^GET \/(v2\/entries|v1\/world\/context)/.test(first.subarray(0,22).toString('latin1'))){sockets.add(down);sockets.add(up);down.pipe(up);up.pipe(down);for(const socket of[down,up])socket.on('error',()=>{});return;}
       connections++;sockets.add(down);sockets.add(up);
       down.pipe(up);up.pipe(down); // Forward original bytes even when an observer fails; teardown is owned elsewhere.
       down.on('data',chunk=>{if(!failure)try{asking(chunk);}catch(e){fail(e);}});

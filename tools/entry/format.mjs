@@ -126,6 +126,13 @@ const TICK = /(?:^|[_\W])[Tt]icks?(?:$|[_\W])|[a-z]Ticks?\b/;
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isInt = v => Number.isSafeInteger(v);
 
+// Match the native point reader; authoring numbers also retain the format's safe-integer rule.
+function handOffsets(pair) {
+  if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(v => Array.isArray(v) && v.length === 3)) return false;
+  const coordinate = n => isInt(n) && BigInt(n) * 1000n >= -(1n << 63n) && BigInt(n) * 1000n < (1n << 63n);
+  return pair.every(v => v.every(coordinate)) && pair[0].every((n, axis) => n === -pair[1][axis]);
+}
+
 /** Parse an entry's text. JSON.parse would turn `1.0` into 1, so the source of every number is read too. */
 export function parseEntry(text) {
   const errors = [];
@@ -187,11 +194,12 @@ export function validateEntry(entry) {
   for (const [name, pt] of Object.entries(points)) {
     const p = `points.${name}`;
     if (!isObj(pt)) { err(p, 'a point is an object'); continue; }
-    only(pt, ['role', 'at_mm', 'yaw_mdeg', 'connector', 'mates', 'brace'], p, err);
+    only(pt, ['role', 'at_mm', 'yaw_mdeg', 'connector', 'mates', 'brace', 'hand_offsets_mm'], p, err);
     if (!POINT_ROLES.includes(pt.role)) err(`${p}.role`, `must be one of ${POINT_ROLES.join(', ')}`);
     for (const k of ['connector', 'mates']) if ((pt.role === 'joint') !== (typeof pt[k] === 'string' && IDENT.test(pt[k]))) err(`${p}.${k}`, 'a joint point, and only one, names its connector kind and the kind it mates with, lower_snake_case');
     vec(pt.at_mm, `${p}.at_mm`, err);
     if (pt.yaw_mdeg !== undefined && !isInt(pt.yaw_mdeg)) err(`${p}.yaw_mdeg`, 'whole millidegrees');
+    if (pt.hand_offsets_mm !== undefined && (pt.role !== 'grip' || !handOffsets(pt.hand_offsets_mm))) err(`${p}.hand_offsets_mm`, 'grip only: two centered three-integer vectors in millimetres convertible to signed 64-bit micrometres');
     // E101.1: the brace a join point counts toward, the kind's own name for it (a rack frame's two posts)
     if (pt.brace !== undefined && pt.role !== 'joint') err(`${p}.brace`, 'a brace is named on a joint point only: the brace a join there counts toward');
     else if (pt.brace !== undefined && !(typeof pt.brace === 'string' && IDENT.test(pt.brace))) err(`${p}.brace`, 'the brace\'s name, lower_snake_case');
@@ -202,7 +210,7 @@ export function validateEntry(entry) {
     const p = `slots.${name}`;
     if (name in points) err(p, `"${name}" is already a point; a part's name is used once`);
     if (!isObj(s)) { err(p, 'a slot is an object'); continue; }
-    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'approach_mdeg', 'stand', 'board_mm', 'fits_mm', 'kinds', 'row', 'place', 'end', 'joins'], p, err);
+    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'approach_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'kinds', 'row', 'place', 'end', 'joins'], p, err);
     if (s.joins !== undefined) placeJoins(name, s.joins, slots, p, err);
     // the way what is in it faces (+z turned by it), as a thing placed live is given its slots (defined::slots_of)
     if (s.yaw_mdeg !== undefined && !isInt(s.yaw_mdeg)) err(`${p}.yaw_mdeg`, 'whole millidegrees');
@@ -215,6 +223,8 @@ export function validateEntry(entry) {
     if (s.fits_mm !== undefined) vec(s.fits_mm, `${p}.fits_mm`, err, true);
     if (s.stand !== undefined && points[s.stand]?.role !== 'stand') err(`${p}.stand`, 'names a point whose role is stand');
     if (s.board_mm !== undefined && !(s.admits === 'body' && s.stand !== undefined && isInt(s.board_mm) && s.board_mm > 0)) err(`${p}.board_mm`, "a body's slot with a stand point only: how far from the slot, in whole millimetres above zero, the clear ground it is got onto from may be when no body can stand at its stand point (a boat afloat)");
+    // #5883: how far apart a body slot's places are, when it holds several (E16's grid, a body's clearance at least)
+    if (s.apart_mm !== undefined && !(s.admits === 'body' && isInt(s.most) && s.most > 1 && isInt(s.apart_mm) && s.apart_mm > 0)) err(`${p}.apart_mm`, "a body's slot of several places only: how far apart its places are, in whole millimetres above zero");
     if (s.kinds !== undefined && !(s.admits === 'thing' && Array.isArray(s.kinds) && s.kinds.length > 0 && s.kinds.every(k => typeof k === 'string' && KIND.test(k)))) err(`${p}.kinds`, 'a thing slot only: the kinds it admits, a list of "namespace:name" (none listed admits any thing)');
   }
   rows(slots, err);

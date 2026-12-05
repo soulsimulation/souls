@@ -126,27 +126,45 @@ export function stageLines(at = AT_LIVE) {
   ];
 }
 
+/** Creator child output stays in memory for the protocol; failures expose only exit metadata. */
+export function runCreatorNode(args, {cwd, env, onText, step = 'creator-command', operation = null, spawnChild = spawn} = {}) {
+  return new Promise((ok, no) => {
+    let stdout = '', stderrBytes = 0;
+    const fail = (status, signal, spawnCode = null) => {
+      const error = new Error('creator subprocess failed');
+      error.childExit = {step: step === 'creator-pair' ? step : 'creator-command', operation: ['pair','describe','batch','place','turn','stop','list','query','remove'].includes(operation) ? operation : null, status, signal, stderrBytes, spawnCode};
+      no(error);
+    };
+    let p;
+    try { p = spawnChild(process.execPath, args, {cwd, env, stdio: ['ignore', 'pipe', 'pipe']}); }
+    catch (error) { fail(null, null, ['ENOENT','EACCES','EPERM','EMFILE','ENFILE','ENOMEM','EAGAIN'].includes(error?.code) ? error.code : null); return; }
+    p.stdout.on('data', d => { stdout += d; onText?.(stdout); });
+    p.stderr.on('data', d => { stderrBytes += Buffer.byteLength(d); });
+    p.once('error', error => fail(null, null, ['ENOENT','EACCES','EPERM','EMFILE','ENFILE','ENOMEM','EAGAIN'].includes(error?.code) ? error.code : null));
+    p.once('close', (code, signal) => code === 0 && !signal ? ok(stdout) : fail(code, signal ?? null));
+  });
+}
+
 /** Pairs the world's creator (test person Ada) into its own home for `souls-god.mjs` (local worlds: the grant is the
  *  world folder's `creator`). → god(...words) → the command's JSON answer */
 export async function pairCreator({ world, worldDir, dir, pkg }) {
   const folder = resolve(dir, 'creator'), home = join(folder, '.souls'), env = seatEnv(home, pkg);
   mkdirSync(folder, { recursive: true });
-  const node = (args, onText) => new Promise((ok) => {
-    const p = spawn(process.execPath, args, { cwd: folder, env, stdio: ['ignore', 'pipe', 'pipe'] });
-    let o = ''; p.stdout.on('data', (d) => { o += d; onText?.(o); }); p.on('close', () => ok(o));
-  });
-  let asked = null;
+  const node = (args, onText, step, operation) => runCreatorNode(args, {cwd: folder, env, onText, step, operation});
+  let asked = null, pairFailure;
   const going = node([PAIR, ...pairArgs(world, 'creator'), '--creator', `creator-${readFileSync(join(worldDir, 'creator'), 'utf8').trim()}`],
-    (t) => { asked ??= t.split('\n').map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((j) => j?.step === 'approve') ?? null; });
-  for (let i = 0; i < 1200 && !asked; i++) await new Promise((r) => setTimeout(r, 50));
+    (t) => { asked ??= t.split('\n').map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((j) => j?.step === 'approve') ?? null; }, 'creator-pair', 'pair').catch(error => { pairFailure = error; return null; });
+  for (let i = 0; i < 1200 && !asked && !pairFailure; i++) await new Promise((r) => setTimeout(r, 50));
+  if (pairFailure) throw pairFailure;
   if (!asked) throw new Error('no creator pairing code');
   const a = await fetch(new URL('/v1/pair/approve', world.directory), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: asked.code, confirm: true, test_person: 'Ada' }) });
   if (a.status !== 200) throw new Error(`creator approval answered ${a.status}`);
-  if (!lastJson(await going)?.ok) throw new Error('creator pairing failed');
+  const paired = await going; if (pairFailure) throw pairFailure;
+  if (!lastJson(paired)?.ok) throw new Error('creator pairing failed');
   mkdirSync(join(home, 'kinds'), { recursive: true });
   copyFileSync(join(worldDir, 'world/world.kinds'), join(home, 'kinds', `${world.world}.kinds`));
-  const god = async (...words) => lastJson(await node([GOD, ...words])) ?? { ok: false };
-  god.quit = () => node([GOD, 'stop']);   // the daemon's op `stop` ends it
+  const god = async (...words) => lastJson(await node([GOD, ...words], undefined, 'creator-command', words[0])) ?? { ok: false };
+  god.quit = () => node([GOD, 'stop'], undefined, 'creator-command', 'stop');   // the daemon's op `stop` ends it
   return god;
 }
 

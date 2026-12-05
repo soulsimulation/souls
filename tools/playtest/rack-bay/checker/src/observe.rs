@@ -4,7 +4,7 @@ use replica::effects::Header;
 #[path = "observe_snapshot.rs"]
 mod snapshot;
 
-fn load_entries(entries: &J) -> Result<Kinds, String> {
+pub(super) fn load_entries(entries: &J) -> Result<Kinds, String> {
     let mut sources = Vec::new();
     for (label, entry) in entries.obj().ok_or("entries are not an object")? {
         let mut entry = entry.clone();
@@ -114,7 +114,7 @@ fn node_pose(n: &replica::effects::NodeState) -> Result<Pose, String> {
 }
 
 type Nodes = BTreeMap<Id, replica::effects::NodeState>;
-fn reconstruct(
+pub(super) fn reconstruct(
     header: &Header,
     projection: &Value,
 ) -> Result<(replica::tree::Tree, Nodes), String> {
@@ -124,12 +124,12 @@ fn reconstruct(
     };
     // Transfers/opaque records need their actual owners and frames. Do not invent them.
     for field in [4, 8, 9] {
-        if let Some(Value::Array(records)) = m.get(&field) {
-            if !records.is_empty() {
-                return Err(
-                    "public physical records include unresolved transfer or opaque state".into(),
-                );
-            }
+        if let Some(Value::Array(records)) = m.get(&field)
+            && !records.is_empty()
+        {
+            return Err(
+                "public physical records include unresolved transfer or opaque state".into(),
+            );
         }
     }
     let nodes: Nodes = pairs(m.get(&2).ok_or("public nodes missing")?)?
@@ -196,6 +196,12 @@ fn reconstruct(
     Ok((tree, nodes))
 }
 
+#[derive(Default)]
+struct PhysicalContext<'a> {
+    descriptors: Option<&'a str>,
+    boundary: Option<i64>,
+}
+
 // Catalogue bytes must already match the captured public boot fingerprint.
 #[cfg(test)]
 fn inspect(
@@ -205,7 +211,15 @@ fn inspect(
     catalogue: Option<&str>,
     entry: (Id, Vec3),
 ) -> J {
-    match physical(header, projection, entries, catalogue, entry, false, None) {
+    match physical(
+        header,
+        projection,
+        entries,
+        catalogue,
+        entry,
+        false,
+        PhysicalContext::default(),
+    ) {
         Ok(faults) => obj(vec![("proved", J::Bool(true)), ("faults", J::Arr(faults))]),
         Err(reason) => obj(vec![
             ("proved", J::Bool(false)),
@@ -221,7 +235,7 @@ fn physical(
     catalogue: Option<&str>,
     entry: (Id, Vec3),
     declared_absent: bool,
-    descriptors: Option<&str>,
+    context: PhysicalContext<'_>,
 ) -> Result<Vec<J>, String> {
     let catalogue = match catalogue {
         Some(bytes) => {
@@ -232,11 +246,12 @@ fn physical(
     };
     let (tree, nodes) = reconstruct(header, projection)?;
     let kinds = load_entries(entries)?;
-    let pins = match descriptors {
+    let pins = match context.descriptors {
         Some(source) => served_pins(header, entries, source)?,
         None => kinds.admits().into_keys().collect(),
     };
     let structure = Structure::from_entries(entries);
+    snapshot::coherent_time(&nodes, &structure, context.boundary)?;
     let mut faults = Vec::new();
     for (id, n) in &nodes {
         let plain = n.kind.as_str().split('@').next().unwrap_or("");
@@ -270,10 +285,10 @@ fn physical(
         {
             return Err("public part geometry missing".into());
         }
-        if structure.is_part(n.kind.as_str()) || structure.is_assembly(n.kind.as_str()) {
-            if !pins.contains(n.kind.as_str()) {
-                return Err("structural kind entry revision mismatch".into());
-            }
+        if (structure.is_part(n.kind.as_str()) || structure.is_assembly(n.kind.as_str()))
+            && !pins.contains(n.kind.as_str())
+        {
+            return Err("structural kind entry revision mismatch".into());
         }
         if structure.is_assembly(n.kind.as_str()) {
             let (field, to) = n
@@ -374,9 +389,9 @@ fn physical(
 }
 
 // One public player persists across samples; no full-capture replay per check.
-struct Session {
-    header: Option<Header>,
-    player: Option<replica::stream::public::PublicPlayer>,
+pub(super) struct Session {
+    pub(super) header: Option<Header>,
+    pub(super) player: Option<replica::stream::public::PublicPlayer>,
     entries: J,
     catalogue: Option<String>,
     entry: (Id, Vec3),
@@ -384,6 +399,8 @@ struct Session {
     declared_absent: bool,
     failed: bool,
     descriptors: Option<String>,
+    boundary: Option<i64>,
+    pending_boundary: Option<i64>,
 }
 impl Session {
     fn new(
@@ -402,15 +419,30 @@ impl Session {
             declared_absent,
             failed: false,
             descriptors: None,
+            boundary: None,
+            pending_boundary: None,
         }
     }
-    fn command(&mut self, input: &J) -> Result<J, String> {
+    fn verify_boundary(&mut self) -> Result<(), String> {
+        self.player
+            .as_mut()
+            .ok_or("public baseline missing")?
+            .verify()
+            .map_err(refusal)?;
+        if let Some(at) = self.pending_boundary.take() {
+            self.boundary = Some(at);
+        }
+        Ok(())
+    }
+    pub(super) fn command(&mut self, input: &J) -> Result<J, String> {
         if self.failed {
             return Err("public observer session already failed".into());
         }
         let result = self.apply(input);
         if result.is_err() {
             self.failed = true;
+            self.boundary = None;
+            self.pending_boundary = None;
         }
         result
     }
@@ -430,6 +462,8 @@ impl Session {
             .ok_or("public operation missing")?
         {
             "baseline" => {
+                self.boundary = None;
+                self.pending_boundary = None;
                 let h = bytes("header")?;
                 self.player = Some(
                     replica::stream::public::PublicPlayer::start(&h, &bytes("baseline")?)
@@ -438,20 +472,17 @@ impl Session {
                 self.header = Some(Header::read(&h).map_err(refusal)?);
             }
             "part" => {
+                self.boundary = None;
+                self.pending_boundary = None;
                 let b = bytes("bytes")?;
                 let p = self.player.as_mut().ok_or("public baseline missing")?;
                 if input.get("deferred") == Some(&J::Bool(true)) {
-                    p.play_deferred(&b).map_err(refusal)?;
+                    self.pending_boundary = Some(p.play_deferred(&b).map_err(refusal)?.to);
                 } else {
-                    p.play(&b).map_err(refusal)?;
+                    self.boundary = Some(p.play(&b).map_err(refusal)?.to);
                 }
             }
-            "verify" => self
-                .player
-                .as_mut()
-                .ok_or("public baseline missing")?
-                .verify()
-                .map_err(refusal)?,
+            "verify" => self.verify_boundary()?,
             "cross" => {
                 let g = bytes("generation")?;
                 let d = bytes("digest")?;
@@ -460,10 +491,11 @@ impl Session {
                     .ok_or("public baseline missing")?
                     .cross(&g, &d)
                     .map_err(refusal)?;
+                self.verify_boundary()?;
             }
             "inspect" => {
+                self.verify_boundary()?;
                 let p = self.player.as_mut().ok_or("public baseline missing")?;
-                p.verify().map_err(refusal)?;
                 let entry = if let Some(body) = self.anchor {
                     let Value::Map(state) = p.state() else {
                         return Err("public projection missing".into());
@@ -494,7 +526,10 @@ impl Session {
                     self.catalogue.as_deref(),
                     entry,
                     self.declared_absent,
-                    self.descriptors.as_deref(),
+                    PhysicalContext {
+                        descriptors: self.descriptors.as_deref(),
+                        boundary: self.boundary,
+                    },
                 );
                 return Ok(match result {
                     Ok(faults) => obj(vec![("proved", J::Bool(true)), ("faults", J::Arr(faults))]),
@@ -511,7 +546,7 @@ impl Session {
     }
 }
 
-fn configure(input: &J) -> Result<Session, String> {
+pub(super) fn configure(input: &J) -> Result<Session, String> {
     if input.get("op").and_then(J::str) != Some("configure") {
         return Err("public configuration required first".into());
     }

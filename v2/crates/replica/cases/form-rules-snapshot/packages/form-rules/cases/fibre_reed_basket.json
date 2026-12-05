@@ -70,7 +70,7 @@
       "act": {"this":"r1","form":"finish"},
       "state": {"actor":"b1","nodes":{"r1":{"kind":"eden:reed_basket_frame","fields":{"reeds":1,"natural":7}},"b1":{"hands":{"left":null,"right":null}}}},
       "asker": {"sees": ["public"]},
-      "expect": {"verdict":"no","reason":"field_differs","need":0,"detail":{"field":"reeds","found":1,"wanted":{"at_most":0}},"fix":{"form":"weave_natural"},"says":"weave_all_first"}
+      "expect": {"verdict":"no","reason":"field_differs","need":0,"detail":{"field":"reeds","found":1,"wanted":{"at_most":0}},"fix":{"form":"weave_natural","takes":["courses"]},"says":"weave_all_first"}
     },
     {
       "name": "basket_finish_already_open",

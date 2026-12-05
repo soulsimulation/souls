@@ -41,6 +41,7 @@ pub fn solids(entry: &J, slot: &J) -> Vec<Solid> {
                 ring,
                 y0: at.y + n[5] * 1000,
                 y1: at.y + n[6] * 1000,
+                loose: replica::kinds::defined::carried_kind(entry),
             }
         })
         .collect()
@@ -131,7 +132,15 @@ pub fn arrival(
     if standing {
         // Check the selected lay pose with the carry rule. This catches the long
         // part arriving inside an already seated neighbour before raising starts.
-        let spec = Spec::of(entry).expect("a standing part declares a raise");
+        let Some(spec) = Spec::of(entry) else {
+            // Structural standing does not imply a foot-based raise. The
+            // ordinary standing take/put uses a different held-load pose; this
+            // checker's flat-load hypothesis cannot certify that arrival.
+            return Err(replica::effects::Refusal {
+                name: "carry.standing-arrival-unproven",
+                detail: "checker has no ordinary standing take/put arrival hypothesis for this non-raise part".into(),
+            });
+        };
         let lay_turn = worldd::engine::raise_approach(spec, turn, int(slot.get("approach_mdeg")))?;
         let foot = entry
             .get("state")

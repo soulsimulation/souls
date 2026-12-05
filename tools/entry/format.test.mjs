@@ -194,3 +194,23 @@ test('plan approach accepts the default and either direction, rejecting any othe
     refused(entry, 'slots.frame_3.approach_mdeg');
   }
 });
+
+test('grip hand offsets accept the native centered millimetre vectors and omission', () => {
+  const entry = load(ENTRIES[0]);
+  for (const pair of [undefined, [[-100, 0, 0], [100, 0, 0]], [[1, -2, 3], [-1, 2, -3]], [[0, 0, 0], [0, 0, 0]], [[Number.MAX_SAFE_INTEGER, 0, 0], [-Number.MAX_SAFE_INTEGER, 0, 0]]]) {
+    if (pair === undefined) delete entry.points.grip.hand_offsets_mm;
+    else entry.points.grip.hand_offsets_mm = pair;
+    assert.deepEqual(F.validateEntry(entry), []);
+  }
+});
+
+test('grip hand offsets refuse malformed, noninteger, uncentered and overflowing pairs', () => {
+  const entry = load(ENTRIES[0]);
+  for (const pair of [null, {}, [], [[0, 0, 0]], [[0, 0, 0], [0, 0, 0], [0, 0, 0]], [[0, 0], [0, 0, 0]], [[0, 0, 0, 0], [0, 0, 0]], [[0.5, 0, 0], [-0.5, 0, 0]], [['1', 0, 0], [-1, 0, 0]], [[true, 0, 0], [-1, 0, 0]], [[1, 0, 0], [0, 0, 0]], [[9_223_372_036_854_776, 0, 0], [-9_223_372_036_854_776, 0, 0]]]) {
+    entry.points.grip.hand_offsets_mm = pair;
+    refused(entry, 'points.grip.hand_offsets_mm', 'two centered');
+  }
+  entry.points.grip.role = 'contact';
+  entry.points.grip.hand_offsets_mm = [[-100, 0, 0], [100, 0, 0]];
+  refused(entry, 'points.grip.hand_offsets_mm', 'grip only');
+});

@@ -85,15 +85,21 @@ pub fn open_ground(copy: &Replica) -> Option<Id> {
 /// parts make, and they cut the ground once seated, as in a bay seeded from a world's facts; a box would keep its
 /// builders out. A frame stand is the low rest its parts stand on, walked over as a seeded one is; a box would stop a
 /// crew's carry (`carry-load-blocked`) where the part comes down into it, and the put would be refused `part.not-held`.
-/// A kind that declares ways (floors, stairs, ladders) and no boxes of its own gets no walk box either: a seeded one has
-/// none, and the outline of its bounds would stand over its own stair.
+/// A kind that declares a stair and no boxes of its own (a stair flight) gets no walk box either: a seeded one has none,
+/// and the outline of its bounds would stand over its own stair. One that declares floors and no stair keeps the outline
+/// where its floors do not cover it ([`off_floors`]): a stage's deck is open, its back wall is not walked through.
+///
+/// A physical load lower than a step where it lies (a rack beam, 102 mm) has no walk outline of its own, so it gets
+/// its bounds box as `sim::ground::scene::solids_for_entry` reads it (#6022): the ground judges it where it rests, walked
+/// over on the floor, a wall seated in a bay at a body's height. Bounds it cannot read refuse the whole edit
+/// `part.geometry`, naming the place.
 pub fn stand_as_kinds(
     edit: &mut replica::edit::Edit,
     entries: &Json,
     structure: &sim::structure::Structure,
     parts: &BTreeSet<u64>,
-) {
-    for op in &mut edit.ops {
+) -> Result<(), replica::edit::Refused> {
+    for (i, op) in edit.ops.iter_mut().enumerate() {
         let replica::edit::Op::Place {
             name, kind, fields, ..
         } = op
@@ -107,16 +113,37 @@ pub fn stand_as_kinds(
         let Some(entry) = entries.get(import_eden::entry_name(kind.as_str(), fields)) else {
             continue;
         };
-        let (solids, slots) = (
+        let (mut solids, slots) = (
             replica::kinds::defined::solids_of(entry),
             replica::kinds::defined::slots_of(entry),
         );
-        // A kind that declares ways and no boxes of its own (a stair flight) is walked by its ways, as a seeded one
-        // is: the outline of its bounds would stand over its own stair.
-        let walked = entry
+        if solids.is_none()
+            && !fields.contains_key(&F_SOLIDS)
+            && entry
+                .get("geometry")
+                .is_some_and(|g| g.get("solids_mm").is_none())
+        {
+            solids = sim::ground::scene::solids_for_entry(entry).map_err(|detail| {
+                replica::edit::Refused {
+                    op: Some(i),
+                    name: "part.geometry",
+                    detail,
+                }
+            })?;
+        }
+        // A kind that declares no boxes of its own and a stair (a stair flight) is walked by its ways, as a seeded one
+        // is: the outline of its bounds would stand over its own stair. One with floors and no stair keeps the outline
+        // where its floors do not cover it, so its walls stay walls (#6000).
+        let ways = entry
             .get("geometry")
             .is_some_and(|g| g.get("solids_mm").is_none())
-            && import_eden::entry_ways(entry).is_ok_and(|w| w.is_some());
+            .then(|| import_eden::entry_ways(entry).ok().flatten())
+            .flatten()
+            .map(|(_, w, _)| w);
+        let walked = ways.as_ref().is_some_and(|w| !w.stairs.is_empty());
+        if let Some(w) = &ways {
+            solids = solids.and_then(|s| off_floors(&s, &w.floors));
+        }
         if let Some(s) = solids
             && !holds_parts(entry, structure)
             && !walked
@@ -132,6 +159,93 @@ pub fn stand_as_kinds(
                 .or_insert(replica::encode::Value::Uint(1));
         }
     }
+    Ok(())
+}
+
+/// The bounds outline `s` (field 12's one row from [`replica::kinds::defined::solids_of`], `[0, 0, hx, hz, 0, 0, h]`)
+/// less what `floors` cover from above: the rest of its footprint as boxes of its full height, cut on the floors'
+/// edges and joined where they line up; `None` when the floors cover it all. Each box keeps whole mm and is widened
+/// by at most 1 mm where its middle would fall on a half. An outline of any other shape is kept as it is.
+fn off_floors(
+    s: &replica::encode::Value,
+    floors: &[replica::kinds::ways::Floor],
+) -> Option<replica::encode::Value> {
+    use replica::encode::Value;
+    let row = match s {
+        Value::Array(rows) => match rows.as_slice() {
+            [Value::Array(r)] => r
+                .iter()
+                .map(|v| match v {
+                    Value::Uint(u) => i64::try_from(*u).ok(),
+                    _ => None,
+                })
+                .collect::<Option<Vec<i64>>>(),
+            _ => None,
+        },
+        _ => None,
+    };
+    let Some([0, 0, hx, hz, 0, 0, h]) = row.and_then(|r| <[i64; 7]>::try_from(r).ok()) else {
+        return Some(s.clone());
+    };
+    // Each floor as [x0, x1, z0, z1], as the import draws its polygon.
+    let rects: Vec<[i64; 4]> = floors
+        .iter()
+        .map(|f| {
+            let [fx, fz] = [f.size[0] / 2, f.size[1] / 2];
+            [f.at[0] - fx, f.at[0] + fx, f.at[1] - fz, f.at[1] + fz]
+        })
+        .collect();
+    let cuts = |lo: i64, hi: i64, edges: &mut dyn Iterator<Item = i64>| {
+        let mut c: Vec<i64> = edges.map(|e| e.clamp(lo, hi)).chain([lo, hi]).collect();
+        c.sort_unstable();
+        c.dedup();
+        c
+    };
+    let xs = cuts(-hx, hx, &mut rects.iter().flat_map(|r| [r[0], r[1]]));
+    let zs = cuts(-hz, hz, &mut rects.iter().flat_map(|r| [r[2], r[3]]));
+    // A cell is covered when a floor holds its middle (doubled, so it stays whole).
+    let covered = |[x0, x1]: [i64; 2], [z0, z1]: [i64; 2]| {
+        rects.iter().any(|r| {
+            (2 * r[0]..=2 * r[1]).contains(&(x0 + x1)) && (2 * r[2]..=2 * r[3]).contains(&(z0 + z1))
+        })
+    };
+    // Runs of open cells along x in each band of z, each joined to the box above it when it spans the same x.
+    let mut boxes: Vec<[i64; 4]> = Vec::new();
+    for z in zs.windows(2) {
+        let mut run: Option<[i64; 2]> = None;
+        let mut runs = Vec::new();
+        for x in xs.windows(2) {
+            match (covered([x[0], x[1]], [z[0], z[1]]), &mut run) {
+                (false, Some(r)) => r[1] = x[1],
+                (false, None) => run = Some([x[0], x[1]]),
+                (true, r) => runs.extend(r.take()),
+            }
+        }
+        runs.extend(run);
+        for [x0, x1] in runs {
+            match boxes
+                .iter_mut()
+                .find(|b| b[0] == x0 && b[1] == x1 && b[3] == z[0])
+            {
+                Some(b) => b[3] = z[1],
+                None => boxes.push([x0, x1, z[0], z[1]]),
+            }
+        }
+    }
+    let int = |n: i64| match u64::try_from(n) {
+        Ok(u) => Value::Uint(u),
+        Err(_) => Value::Nint(n.unsigned_abs() - 1),
+    };
+    // Its middle rounded down and its half rounded up: [x0 - 1, x1] for an odd span, never less than the cell.
+    let mid = |a: i64, b: i64| ((a + b).div_euclid(2), (b - a + 1) / 2);
+    let rows: Vec<Value> = boxes
+        .into_iter()
+        .map(|[x0, x1, z0, z1]| {
+            let ((cx, hx), (cz, hz)) = (mid(x0, x1), mid(z0, z1));
+            Value::Array([cx, cz, hx, hz, 0, 0, h].into_iter().map(int).collect())
+        })
+        .collect();
+    (!rows.is_empty()).then_some(Value::Array(rows))
 }
 
 /// A thing placed loose rests as its kind says (E203, #5425; E103's D1, #5417): a kind raised about its foot to stand

@@ -526,6 +526,8 @@ pub(crate) struct Built {
     stock: worldd::stock::World,
     /// The kinds this build pins that the world's header does not, as [`adopt`] left them unpaired (#4954).
     anew: Vec<String>,
+    /// Whether each entry's kind can be carried (#5983), as the import read them: set beside every tree a start builds.
+    carried: BTreeMap<String, bool>,
 }
 
 /// The conversation's kind (E26, #3329), as its fixture writes it.
@@ -1160,6 +1162,7 @@ fn build_from(
         .map_err(|e| e.to_string())?,
         false => Vec::new(),
     };
+    let carried = im.tree.carried_kinds().clone();
     let rules = im.rules;
     Ok(Built {
         header,
@@ -1173,6 +1176,7 @@ fn build_from(
         activities,
         stock,
         anew: Vec::new(),
+        carried,
     })
 }
 
@@ -1463,6 +1467,7 @@ fn recovered_towns(
     initial: &Replica,
     records: &[Vec<u8>],
     classes: &[replica::kinds::sizes::Size],
+    entries: &[(String, Json)],
 ) -> R<(Town, Town)> {
     let mut live = initial.frozen();
     for bytes in records {
@@ -1472,6 +1477,22 @@ fn recovered_towns(
             live.apply(&part).map_err(refusal)?;
         }
     }
+    // Project missing admitted geometry into the map copy only. The writer records these same fields
+    // before body admission; replay/checkpoint selection and the canonical starting replica stay unchanged.
+    let engine = worldd::engine::Engine::new(
+        built.header.clone(),
+        built.rules.clone(),
+        Vec::new(),
+        built.root.scope(),
+    )
+    .with_loads(&Arc::new(Json::Obj(entries.to_vec())));
+    let mut geometry = engine.resting_solids(live.tree(), 0).map_err(refusal)?;
+    for (offset, effect) in geometry.iter_mut().enumerate() {
+        effect.envelope.sequence = live.version() + offset as u64;
+    }
+    let projected = replica::effects::Part::of_effects(built.header.hash().to_bytes(), geometry)
+        .map_err(refusal)?;
+    live.apply(&projected).map_err(refusal)?;
     let doors = Doors::new(
         built.header.clone(),
         built.rules.clone(),
@@ -3961,11 +3982,14 @@ fn serve(args: &[String]) -> R<()> {
             &restored.root,
         )
         .map_err(refusal)?;
-        let initial = Replica::restored(
+        let mut initial = Replica::restored(
             header.clone(),
             restored.tree,
             restored.root.version.sequence,
         );
+        initial
+            .tree_for_seal()
+            .set_carried_kinds(built.carried.clone());
         let mut live = initial.frozen();
         let needs_mapping = !initial
             .tree()
@@ -3992,6 +4016,23 @@ fn serve(args: &[String]) -> R<()> {
         }
         stamp("log applied");
         built.header = header.clone();
+        // Project missing admitted geometry into the map copy only. The writer records these same fields
+        // before body admission; replay/checkpoint selection and the canonical starting replica stay unchanged.
+        let engine = worldd::engine::Engine::new(
+            built.header.clone(),
+            built.rules.clone(),
+            Vec::new(),
+            built.root.scope(),
+        )
+        .with_loads(&Arc::new(Json::Obj(kinds.clone())));
+        let mut geometry = engine.resting_solids(live.tree(), 0).map_err(refusal)?;
+        for (offset, effect) in geometry.iter_mut().enumerate() {
+            effect.envelope.sequence = live.version() + offset as u64;
+        }
+        let projected =
+            replica::effects::Part::of_effects(built.header.hash().to_bytes(), geometry)
+                .map_err(refusal)?;
+        live.apply(&projected).map_err(refusal)?;
         let doors = Doors::new(header, built.rules.clone(), live.tree().next());
         let towns = Town::with_planner_classes_on(
             live.tree().frozen(),
@@ -4011,7 +4052,10 @@ fn serve(args: &[String]) -> R<()> {
             towns,
         )
     } else {
-        let initial = Replica::start(built.header.stored()).map_err(refusal)?;
+        let mut initial = Replica::start(built.header.stored()).map_err(refusal)?;
+        initial
+            .tree_for_seal()
+            .set_carried_kinds(built.carried.clone());
         // The newest checkpoint that verifies (K5) is where the engine resumes (`answers::start`), so the towns and
         // the views' hub start from it too, with only the log after it applied: a restart's work follows the log
         // since the last checkpoint, never the world's age (#3837). Without one, the log from record 0.
@@ -4030,9 +4074,10 @@ fn serve(args: &[String]) -> R<()> {
                 }
                 stamp("checkpoint restore");
                 let record = r.root.record;
-                let at =
+                let mut at =
                     Replica::restored(initial.header().clone(), r.tree, r.root.version.sequence);
-                let towns = recovered_towns(&built, &at, found.after(record), &classes)?;
+                at.tree_for_seal().set_carried_kinds(built.carried.clone());
+                let towns = recovered_towns(&built, &at, found.after(record), &classes, &kinds)?;
                 (initial, Some((at, record)), None, None, towns)
             }
             None if found.first > 0 => {
@@ -4042,7 +4087,7 @@ fn serve(args: &[String]) -> R<()> {
                 ));
             }
             None => {
-                let towns = recovered_towns(&built, &initial, &found.records, &classes)?;
+                let towns = recovered_towns(&built, &initial, &found.records, &classes, &kinds)?;
                 (initial, None, None, None, towns)
             }
         }
@@ -4288,6 +4333,13 @@ fn serve(args: &[String]) -> R<()> {
     // body, ownership and activity membership indexes before the answers thread can hand it any live part.
     let mut hub = worldd::views::subscription::Hub::with_words(text);
     hub.closed(&closed_kinds);
+    hub.roles(
+        built
+            .activities
+            .iter()
+            .flat_map(|k| &k.roles)
+            .filter_map(|r| r.link.as_ref()),
+    );
     hub.seed(resumed.as_ref().map_or(initial.tree(), |(at, _)| at.tree()));
     let feed = worldd::views::served::start_with(hub).map_err(refusal)?;
     for bytes in found.after(base_record) {
@@ -4461,6 +4513,8 @@ fn serve(args: &[String]) -> R<()> {
         ..
     } = public_start;
     stamp("before replay");
+    #[cfg(debug_assertions)]
+    test_part_barrier(&mut cfg);
     #[cfg(feature = "log-stall")]
     let store = crate::log_stall::Stalling::new(store);
     let world = answers::start(initial.frozen(), rules, store, cfg).map_err(refusal)?;
@@ -4849,6 +4903,59 @@ fn serve(args: &[String]) -> R<()> {
         std::thread::spawn(move || answers::serve(door, stream));
     }
     Ok(())
+}
+
+/// A debug build's deliberate crash cut, as the clock-step and shipping-panic test injections are.
+/// The isolated test parent writes the exact [activity, intent, actor] request, observes successful
+/// native preparation, then kills this process. There is deliberately no timeout that commits it.
+#[cfg(debug_assertions)]
+fn test_part_barrier(cfg: &mut Config) {
+    let Some(dir) = std::env::var_os("WORLDD_TEST_PART_BARRIER").map(PathBuf::from) else {
+        return;
+    };
+    cfg.test_part_checked(move |ready, ok| {
+        if ready.step != worldd::assembly::Step::GenericLanding || !ok {
+            return;
+        }
+        let Some((intent, actor)) = ready.by else {
+            return;
+        };
+        let expected = Value::Array(vec![
+            ready.activity.to_value(),
+            intent.to_value(),
+            actor.to_value(),
+        ]);
+        let bytes = loop {
+            match std::fs::read(dir.join("request")) {
+                Ok(bytes) => break bytes,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                Err(e) => panic!("part barrier request: {e}"),
+            }
+        };
+        if decode(&bytes).expect("part barrier request encoding").value != expected {
+            return;
+        }
+        let acknowledgment = encode(&Value::Map(BTreeMap::from([
+            (
+                1,
+                Value::Text(Name::new("GenericLanding").expect("fixed test step")),
+            ),
+            (2, expected),
+            (3, Value::Uint(1)), // successful PreparedMaps, before Event::Part
+        ])))
+        .expect("part barrier ack encoding");
+        let mut ack = std::fs::File::create(dir.join("prepared.tmp")).expect("part barrier ack");
+        ack.write_all(&acknowledgment)
+            .expect("part barrier ack bytes");
+        ack.sync_all().expect("part barrier ack durable");
+        std::fs::rename(dir.join("prepared.tmp"), dir.join("prepared"))
+            .expect("part barrier ack published");
+        loop {
+            std::thread::park();
+        }
+    });
 }
 
 #[cfg(test)]
@@ -5375,8 +5482,14 @@ mod tests {
         let floor = imported.nodes["building/floor-1"];
         let built = build(&facts.text, &[]).unwrap();
         let initial = Replica::start(built.header.stored()).unwrap();
-        let (before, _) =
-            recovered_towns(&built, &initial, std::slice::from_ref(&built.part), &[]).unwrap();
+        let (before, _) = recovered_towns(
+            &built,
+            &initial,
+            std::slice::from_ref(&built.part),
+            &[],
+            &[],
+        )
+        .unwrap();
         assert!(before.surfaces.contains_key(&floor));
         let mut live = initial.frozen();
         live.apply(&replica::effects::Part::read(&built.part).unwrap())
@@ -5403,7 +5516,8 @@ mod tests {
         )
         .unwrap();
         let records = vec![built.part.clone(), edited.stored().to_vec()];
-        let (mut town, mut planner) = recovered_towns(&built, &initial, &records, &[]).unwrap();
+        let (mut town, mut planner) =
+            recovered_towns(&built, &initial, &records, &[], &[]).unwrap();
         for one in [&mut town, &mut planner] {
             one.prepare_classes([Size::Large]).unwrap();
             assert_eq!(one.tree.to_state(), live.tree().to_state());
@@ -5416,7 +5530,7 @@ mod tests {
         }
         let mut invalid = records;
         invalid.push(vec![0xff]);
-        assert!(recovered_towns(&built, &initial, &invalid, &[]).is_err());
+        assert!(recovered_towns(&built, &initial, &invalid, &[], &[]).is_err());
     }
 
     #[test]
@@ -6772,8 +6886,14 @@ mod tests {
         let facts = testworld::generate(1, 0).unwrap();
         let built = build(&facts.text, &[]).unwrap();
         let initial = Replica::start(built.header.stored()).unwrap();
-        let (mut town, mut planner) =
-            recovered_towns(&built, &initial, std::slice::from_ref(&built.part), &[]).unwrap();
+        let (mut town, mut planner) = recovered_towns(
+            &built,
+            &initial,
+            std::slice::from_ref(&built.part),
+            &[],
+            &[],
+        )
+        .unwrap();
         let mut copy = town.copy().unwrap();
         for t in [&mut town, &mut planner, &mut copy] {
             t.prepare_classes([replica::kinds::sizes::Size::Large])
@@ -7510,8 +7630,14 @@ mod s10c_lockstep {
             let n = log.append(built.part.clone()).unwrap();
             log.wait_durable(n + 1).unwrap();
             let store = log.close();
-            let (mut town, planner) =
-                recovered_towns(&built, &initial, std::slice::from_ref(&built.part), &[]).unwrap();
+            let (mut town, planner) = recovered_towns(
+                &built,
+                &initial,
+                std::slice::from_ref(&built.part),
+                &[],
+                &kinds,
+            )
+            .unwrap();
             let (places, ..) = worldd::places::register(&mut town, &kinds);
             let runs = worldd::places::runs(&town, &kinds, &places);
             let rules = Rules {
@@ -7916,8 +8042,14 @@ mod s10c_lockstep {
         let floor = imported.nodes["building/floor-1"];
         let built = build(&facts.text, &[]).unwrap();
         let initial = Replica::start(built.header.stored()).unwrap();
-        let (mut town, planner) =
-            recovered_towns(&built, &initial, std::slice::from_ref(&built.part), &[]).unwrap();
+        let (mut town, planner) = recovered_towns(
+            &built,
+            &initial,
+            std::slice::from_ref(&built.part),
+            &[],
+            &[],
+        )
+        .unwrap();
         let (places, ..) = worldd::places::register(&mut town, &[]);
         let (link, door) = town
             .buildings

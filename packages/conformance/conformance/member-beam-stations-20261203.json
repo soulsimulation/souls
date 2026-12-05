@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-03 #5734: new deck_beam revision moves member_stand_mm from 760 to 800. The authored stations keep both existing hand contacts reachable with the existing admission margin while allowing carriers to stand outside the final beam ground cut. Grip positions, dimensions, connectors, reach limits and all ground/admission margins are unchanged. Prior revisions retain their original bytes.",
+  "findings": []
+}

@@ -281,7 +281,7 @@ fn public_supported_hold_and_pending_leave_remain_supported() {
     );
     assert!(
         structure
-            .check(&fixture_tree(&state, &header), &[touch.clone()])
+            .check(&fixture_tree(&state, &header), std::slice::from_ref(&touch))
             .is_ok(),
         "supported fixture must be legal before observing it"
     );
@@ -737,7 +737,7 @@ fn served_fixture() -> (Header, J, String, String, String) {
         .clone();
     let activity = format!(
         "test:joined@{}",
-        Hash::of(Purpose::Fixture, b"served activity").to_string()
+        Hash::of(Purpose::Fixture, b"served activity")
     );
     let (mut header, _) = capture(&base(), &Kinds::default());
     header.kinds = kinds
@@ -1215,4 +1215,321 @@ fn snapshot_carried_offsets_require_actual_activity_and_exact_public_ride() {
         observe(&bad, &entries, &kinds).get("proved"),
         Some(&J::Bool(false))
     );
+}
+
+// The public projection stores each mover at its own latest sample time.
+fn contact_motion(state: &mut State, kinds: &Kinds, node: Id, at: i64, x: i64) {
+    use replica::pose::{HandOff, Owner};
+    let (header, _) = capture(state, kinds);
+    let mut pose = node_pose(state.nodes.get(&node).unwrap()).unwrap();
+    pose.position.x = x;
+    let part = replica::effects::Part::of_effects(
+        header.hash().to_bytes(),
+        vec![effect(
+            state.next,
+            node,
+            vec![Change::Motion(HandOff {
+                node,
+                at,
+                from: Owner::Mover,
+                to: Owner::Mover,
+                pose,
+                linear: Vec3::new(1_000_000, 0, 0),
+                angular: Vec3::ZERO,
+            })],
+        )],
+    )
+    .unwrap();
+    state.apply(&header, &part).unwrap();
+}
+#[test]
+fn staggered_public_motion_is_temporally_unproved_not_a_grip_violation() {
+    let (mut state, entries, kinds) = contact_fixture(600_000);
+    contact_motion(&mut state, &kinds, id(3), 0, 0);
+    contact_motion(&mut state, &kinds, id(30), 50_000, 104_000);
+    let result = observe(&state, &entries, &kinds);
+    assert_eq!(
+        result.get("proved"),
+        Some(&J::Bool(false)),
+        "{}",
+        result.to_json()
+    );
+    assert!(
+        result
+            .to_json()
+            .contains("public physical time alignment unproved"),
+        "{}",
+        result.to_json()
+    );
+    assert!(!result.to_json().contains("part.grip-out-of-reach"));
+}
+
+#[test]
+fn aligned_public_motion_keeps_real_grip_faults_and_supported_controls() {
+    for (feet, fault) in [(0, true), (50_000, false)] {
+        let (mut state, entries, kinds) = contact_fixture(600_000);
+        contact_motion(&mut state, &kinds, id(3), 50_000, feet);
+        contact_motion(&mut state, &kinds, id(30), 50_000, 104_000);
+        let (mut session, header, base) = public_session_at(&state, &entries, &kinds);
+        let part = public_contact_part(&mut state, &header, &base, 0, 0, 50_000);
+        session
+            .command(&obj(vec![
+                ("op", text("part")),
+                ("bytes", text(public_hex(&part))),
+            ]))
+            .unwrap();
+        let result = session
+            .command(&obj(vec![("op", text("inspect"))]))
+            .unwrap();
+        assert_eq!(
+            result.get("proved"),
+            Some(&J::Bool(true)),
+            "{}",
+            result.to_json()
+        );
+        assert_eq!(result.to_json().contains("part.grip-out-of-reach"), fault);
+        if !fault {
+            assert!(result.get("faults").unwrap().arr().unwrap().is_empty());
+        }
+    }
+}
+#[test]
+fn moving_public_contact_without_a_body_sample_time_is_unproved() {
+    let (mut state, entries, kinds) = contact_fixture(100_000);
+    contact_motion(&mut state, &kinds, id(30), 50_000, 0);
+    let result = observe(&state, &entries, &kinds);
+    assert_eq!(result.get("proved"), Some(&J::Bool(false)));
+    assert!(
+        result
+            .to_json()
+            .contains("public physical time alignment unproved")
+    );
+}
+
+#[test]
+fn stationary_samples_keep_native_checks_despite_different_record_times() {
+    let (mut state, entries, kinds) = contact_fixture(900_000);
+    contact_motion(&mut state, &kinds, id(3), 0, 0);
+    contact_motion(&mut state, &kinds, id(30), 50_000, 0);
+    for node in [id(3), id(30)] {
+        let Some(Value::Map(m)) = state.nodes.get_mut(&node).unwrap().motion.as_mut() else {
+            panic!()
+        };
+        m.insert(2, Value::Array(vec![Value::Uint(0); 3]));
+    }
+    let result = observe(&state, &entries, &kinds);
+    assert_eq!(result.get("proved"), Some(&J::Bool(true)));
+    assert!(result.to_json().contains("part.grip-out-of-reach"));
+}
+
+#[test]
+fn angular_motion_and_moving_ancestor_times_are_not_ignored() {
+    let (mut state, entries, kinds) = contact_fixture(100_000);
+    contact_motion(&mut state, &kinds, id(3), 0, 0);
+    contact_motion(&mut state, &kinds, id(30), 50_000, 0);
+    for node in [id(3), id(30)] {
+        let Some(Value::Map(m)) = state.nodes.get_mut(&node).unwrap().motion.as_mut() else {
+            panic!()
+        };
+        m.insert(
+            3,
+            Value::Array(vec![Value::Uint(1_000_000), Value::Uint(0), Value::Uint(0)]),
+        );
+        m.insert(2, Value::Array(vec![Value::Uint(0); 3]));
+    }
+    assert_eq!(
+        observe(&state, &entries, &kinds).get("proved"),
+        Some(&J::Bool(false))
+    );
+    contact_motion(&mut state, &kinds, id(3), 50_000, 0);
+    contact_motion(&mut state, &kinds, id(2), 100_000, 0);
+    let result = observe(&state, &entries, &kinds);
+    assert_eq!(result.get("proved"), Some(&J::Bool(false)));
+    assert!(
+        result
+            .to_json()
+            .contains("public physical time alignment unproved")
+    );
+}
+
+fn public_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+fn public_session_at(state: &State, entries: &J, kinds: &Kinds) -> (Session, Header, Vec<u8>) {
+    let (header, _) = capture(state, kinds);
+    let base = baseline(&header, state, 0).unwrap();
+    let mut session = Session::new(
+        entries.clone(),
+        Some(CATALOGUE.into()),
+        (id(2), Vec3::new(-4_000_000, 0, -4_000_000)),
+        false,
+    );
+    session
+        .command(&obj(vec![
+            ("op", text("baseline")),
+            ("header", text(public_hex(header.stored()))),
+            ("baseline", text(public_hex(&base))),
+        ]))
+        .unwrap();
+    (session, header, base)
+}
+fn public_contact_part(
+    state: &mut State,
+    header: &Header,
+    base: &[u8],
+    number: u64,
+    from: i64,
+    to: i64,
+) -> Vec<u8> {
+    use replica::stream::StreamPart;
+    use replica::stream::public::{context, digest, project};
+    let before = project(header, state).unwrap();
+    let field = state.nodes[&id(31)].fields[&6].clone();
+    let part = replica::effects::Part::of_effects(
+        header.hash().to_bytes(),
+        vec![effect(
+            state.next,
+            id(31),
+            vec![Change::Set {
+                node: id(31),
+                field: 6,
+                to: field,
+                by: None,
+            }],
+        )],
+    )
+    .unwrap();
+    state.apply(header, &part).unwrap();
+    let after = project(header, state).unwrap();
+    let ctx = context(
+        base,
+        &before,
+        &after,
+        state.next,
+        &[],
+        &[(id(31), state.next)],
+    )
+    .unwrap();
+    let wire = StreamPart {
+        number,
+        from,
+        to,
+        first: state.next - 1,
+        entries: 1,
+        part: part.stored().to_vec(),
+        hash: Some(digest(&after).unwrap()),
+        gaps: vec![],
+        carried: vec![],
+    };
+    let Value::Map(mut encoded) = replica::encode::decode(&wire.to_bytes().unwrap())
+        .unwrap()
+        .value
+    else {
+        panic!()
+    };
+    encoded.insert(10, Value::Bytes(ctx));
+    encode(&Value::Map(encoded)).unwrap()
+}
+#[test]
+fn aligned_but_stale_moving_poses_do_not_prove_later_contact_state() {
+    let (mut state, entries, kinds) = contact_fixture(600_000);
+    contact_motion(&mut state, &kinds, id(3), 50_000, 50_000);
+    contact_motion(&mut state, &kinds, id(30), 50_000, 104_000);
+    let (mut session, header, base) = public_session_at(&state, &entries, &kinds);
+    let part = public_contact_part(&mut state, &header, &base, 0, 50_000, 100_000);
+    session
+        .command(&obj(vec![
+            ("op", text("part")),
+            ("bytes", text(public_hex(&part))),
+        ]))
+        .unwrap();
+    let result = session
+        .command(&obj(vec![("op", text("inspect"))]))
+        .unwrap();
+    assert_eq!(
+        result.get("proved"),
+        Some(&J::Bool(false)),
+        "{}",
+        result.to_json()
+    );
+    assert!(
+        result
+            .to_json()
+            .contains("public physical time alignment unproved")
+    );
+}
+
+#[test]
+fn moving_boundary_requires_verified_complete_part_and_resets_on_baseline() {
+    let (mut state, entries, kinds) = contact_fixture(100_000);
+    contact_motion(&mut state, &kinds, id(3), 50_000, 0);
+    contact_motion(&mut state, &kinds, id(30), 50_000, 0);
+    let (mut session, header, base) = public_session_at(&state, &entries, &kinds);
+    assert_eq!(
+        session
+            .command(&obj(vec![("op", text("inspect"))]))
+            .unwrap()
+            .get("proved"),
+        Some(&J::Bool(false))
+    );
+    let part = public_contact_part(&mut state, &header, &base, 0, 0, 50_000);
+    session
+        .command(&obj(vec![
+            ("op", text("part")),
+            ("bytes", text(public_hex(&part))),
+            ("deferred", J::Bool(true)),
+        ]))
+        .unwrap();
+    assert_eq!(session.boundary, None);
+    assert_eq!(session.pending_boundary, Some(50_000));
+    session.command(&obj(vec![("op", text("verify"))])).unwrap();
+    assert_eq!(session.boundary, Some(50_000));
+    assert_eq!(session.pending_boundary, None);
+    assert_eq!(
+        session
+            .command(&obj(vec![("op", text("inspect"))]))
+            .unwrap()
+            .get("proved"),
+        Some(&J::Bool(true))
+    );
+    let digest = session.player.as_ref().unwrap().hash().unwrap();
+    session
+        .command(&obj(vec![
+            ("op", text("cross")),
+            ("generation", text(public_hex(&[0x91; 32]))),
+            ("digest", text(public_hex(&digest))),
+        ]))
+        .unwrap();
+    assert_eq!(
+        session.boundary,
+        Some(50_000),
+        "cross preserves only the already validated endpoint"
+    );
+    session
+        .command(&obj(vec![
+            ("op", text("baseline")),
+            ("header", text(public_hex(header.stored()))),
+            ("baseline", text(public_hex(&base))),
+        ]))
+        .unwrap();
+    assert_eq!(session.boundary, None);
+    assert_eq!(session.pending_boundary, None);
+    assert_eq!(
+        session
+            .command(&obj(vec![("op", text("inspect"))]))
+            .unwrap()
+            .get("proved"),
+        Some(&J::Bool(false))
+    );
+    assert!(
+        session
+            .command(&obj(vec![
+                ("op", text("part")),
+                ("bytes", text(public_hex(&part[..part.len() / 2])))
+            ]))
+            .is_err()
+    );
+    assert_eq!(session.boundary, None);
+    assert_eq!(session.pending_boundary, None);
+    assert!(session.failed);
 }

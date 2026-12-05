@@ -66,7 +66,7 @@ pub struct Views {
 
 /// A subscription: its subscribe frame to the world, its socket's item queue, and how an agent's socket is told at once
 /// that its queue was full (#4979).
-type Sub = (Vec<u8>, mpsc::Sender<Vec<u8>>, Option<Arc<Notify>>);
+type Sub = (Vec<u8>, mpsc::Sender<Vec<u8>>, Option<Arc<Notify>>, usize);
 
 #[derive(Default)]
 struct State {
@@ -89,7 +89,26 @@ impl Views {
         audiences: &[Id],
         behind: Option<Arc<Notify>>,
     ) -> (u64, mpsc::Receiver<Vec<u8>>) {
-        let (tx, rx) = mpsc::channel(crate::OUTBOUND);
+        self.subscribe_limited(request, audiences, behind, crate::OUTBOUND, FRAME_MOST)
+    }
+
+    pub(crate) fn subscribe_inbox(
+        &self,
+        request: Value,
+        audiences: &[Id],
+    ) -> (u64, mpsc::Receiver<Vec<u8>>) {
+        self.subscribe_limited(request, audiences, None, 8, 16 * 1024)
+    }
+
+    fn subscribe_limited(
+        &self,
+        request: Value,
+        audiences: &[Id],
+        behind: Option<Arc<Notify>>,
+        capacity: usize,
+        most: usize,
+    ) -> (u64, mpsc::Receiver<Vec<u8>>) {
+        let (tx, rx) = mpsc::channel(capacity);
         let mut s = self.state();
         s.next += 1;
         let n = s.next;
@@ -108,7 +127,7 @@ impl Views {
         if let Some(out) = &s.out {
             let _ = out.send(frame.clone());
         }
-        s.subs.insert(n, (frame, tx, behind));
+        s.subs.insert(n, (frame, tx, behind, most));
         (n, rx)
     }
 
@@ -157,9 +176,13 @@ impl Views {
         };
         let bytes = encode(&Value::Map([to_client].into())).unwrap_or_default();
         let mut s = self.state();
-        let Some((_, tx, behind)) = s.subs.get(&n) else {
+        let Some((_, tx, behind, most)) = s.subs.get(&n) else {
             return true;
         };
+        if bytes.len() > *most {
+            s.subs.remove(&n);
+            return false;
+        }
         match tx.try_send(bytes) {
             Ok(()) => true,
             Err(mpsc::error::TrySendError::Closed(_)) => {

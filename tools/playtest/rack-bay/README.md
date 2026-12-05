@@ -11,6 +11,24 @@ The stack uses touching deck strips and 400 mm stepped ends, keeping the raise
 crew clear of the adjacent row's frame posts.
 
 The presets are `two_bays`, `stack`, `corridor`, `single_bay`, and `one_wall`.
+Those historical maker presets retain their original bytes, including low-first
+single-bay ordering. `V1_PRESETS.single_bay` explicitly authors
+`beamLevels: ['high', 'low']`; this maker-only option must contain each level
+exactly once and never becomes an entry field. To reproduce the current draft
+single-bay entry through the CLI, pass its complete V1 description:
+
+```sh
+node tools/playtest/rack-bay/make-plan.mjs '{"kind":"mars:deck_single","baysLong":1,"baysWide":1,"levels":2,"plywood":true,"stair":false,"beamLevels":["high","low"]}'
+```
+
+The 25-place V1 recipe also uses high-first beams and maker-only
+`completeBays: true`: finish the first bay's 13 places, then add the next
+frame, high/low beams, joists and sheets. Its first-bay stock piles reuse the
+passing single-bay preparation translated by 1448 mm. Historical presets and
+old 25-place hashes remain explicit controls. This new revision is not yet a
+completed 25-place build.
+
+The joined runtime selects the committed V1 revision separately.
 `levels: 2` means ground plus the existing 1.8 m deck. Other storey counts and
 beam heights return a named unsupported reason; this tool does not implement
 handing parts between floors. Slots state arrival order and joins. A standing
@@ -68,12 +86,19 @@ node tools/playtest/rack-bay/first-build.mjs --case single_bay --crew 4 \
   --bin .local/artifacts/bin --pkg .local/artifacts/pkg \
   --observer .local/5737-plan-check/target/debug/plan-check \
   --artifact-pin .local/artifacts/manifest.json \
+  --fixture-pin .local/artifacts/fixture-reader.json \
   --dir .local/joined-single
 ```
 
-This example is an integration run without recording. To record, supply `--record`,
-`--bodies <local catalogue directory>` and `--body-presets <comma-separated names>`
-with a distinct admitted BODY revision for every builder and the setup proposer.
+These artifact paths are illustrative; supply existing, source-pinned artifacts.
+This example is an integration run without recording. Add `--record` to film the
+ordinary articulated default humanoids. Their existing model and animation assets
+must be available on the current page. No replacement BODY catalogue is required.
+For an optional historical custom-BODY control, supply `--bodies <local catalogue
+directory>` and `--body-presets <comma-separated names>` with a distinct admitted
+BODY revision for every builder and the setup proposer. These presets retain their
+normal admission and asset requirements; five different revisions are not a V1
+build acceptance requirement.
 Both film runtimes require `--browser-cache <ignored local browser cache>`. Install
 only Playwright's full bundled Chromium before reserving the window:
 
@@ -200,20 +225,34 @@ This helper does not reserve a window, regenerate artifacts or authorize a film.
 
 ### Explicit V1 build fixtures
 
+`--case timber_shade --crew 4` selects the exact five-place
+`content/kinds/construction/timber_shade.json` non-rack fixture through the same
+V1 selector, prejoin fixture check and original-joins-only runtime. It preserves
+the existing shade site's slots and materials and adds the ordinary build child.
+Preparation reuses the served shade fixture's standing loose bents, rails 500 mm
+outside their targets, and cloth under its target. The existing prejoin guard
+checks all three loaded material entries. Manual shade tests and the older
+helper-modified joined case do not prove execution of these exact fixture bytes.
+
 The joined runtime's `--case single_bay`, `two_bays` and `partial_deck` select
 exact 13-, 25- and 23-place entry bytes through `v1-build-plan.mjs`. This runtime
 selection is separate from the maker CLI's historical `two_bays` preset. The
-31-place `corridor` entry is pinned too, but its staging is explicitly unproved
-and refused before artifact admission or world creation. Its committed fixture
-regression remains RED; it is not a skipped acceptance case.
+31-place `corridor` entry is pinned too and has authored corridor stock placement.
+The preserved preparation-only composition used tooling at `b6b0d71dddaa1cefce556f34cbcbd2f39b533091`,
+engine/client/page at `9ef019ea7def3080788cb86a666a18e5e7c9d65e`, and plan input at
+`79937521c9e80e90c9ce8a1189ace68b27aba5a5`. It passed native preparation with
+31 stock records/geometries, measurement-start checks and zero build joins.
+Earlier failed setup attempts and RED source remain historical evidence.
+This result neither proves joined construction nor executes the current head.
 
-The three available fixtures retain the existing creator placement operations,
+The single-bay, two-bay and partial-deck fixtures retain the existing creator placement operations,
 filtering only the omitted stair and sheets. This establishes input/fixture
 preservation, not stock-to-stock, footprint or approach clearance, nor that the
 runner can reach and take these parts. The strict entry-defined empty-template
 observer and its pre-join physical gate remain unchanged; their snapshot coverage
-does not certify all of those exclusions. A new corridor staging algorithm needs
-native preparation of actual loose poses/boxes and required approach checks.
+does not certify all of those exclusions. The corridor preparation proof covers
+stock envelopes, plan footprint and initial local arrival; pickup, full-build
+routing, support faces and joined construction remain unproved.
 No nominal bounding-box packing or native-source observer fallback is supplied.
 
 Before ordinary seeding the runtime copies the exact selected plan into the
@@ -222,3 +261,49 @@ the pinned launcher checkout is refused, preventing that launcher's copy step
 from silently replacing the selected revision. The runtime reads other kinds
 from that pinned checkout. No standard entry is rewritten. Actual construction,
 two repetitions per V1 case and films remain unproved.
+
+The current draft single-bay revision is
+`25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f`:
+frames, high-left, high-right, low-left, low-right, then unchanged joists/sheets.
+Its generated preparation is
+`2976fdc72b4671fbe7da0a79ea75bc10af0a6ed1602027ca95ed7f66c5f4ce4f`,
+with final sheet stock at `[1.5, 0, 9.107]`. These are the plan and preparation
+used by the thirteen-place native PASS at
+`48df80536cfc0999e4f5510f87b281cfe15a5417`, including the existing physical
+audits and replay. This source composition retains that accepted engine source
+unchanged; a current-page film and larger-family acceptance remain open.
+The plan revision is unchanged, and conflicting launcher revisions remain refused.
+
+The earlier preparation
+`8795fa4c277867dcd28ab4459cc43887f21fbbf5a360347f5e066ee8837aeba6`
+is preserved with the same plan at Task 1 checkpoint
+`73ccb7695524df7a923bde222f962f3c3dc67af2`.
+
+The native full case at `f8074bb0e45cc886e592204d32783bbdcbbafbf3`
+reached 12/13, safely refusing the last sheet at 5027 mm against a 2829 mm limit.
+Its journal SHA256 is
+`fbb27332194e57abbd918ace15a34506ac617fe69a8931f5005e95a836dcd8dc`;
+receipt SHA256 is
+`7e07f586ad0f60caf3691e2a92eb7bc8c986511f1d31efe948482174d82e2ffc`.
+The pushed checkpoint above changes only formatting after that native source.
+That historical alignment did not execute its own head or prove 13/13 or a film.
+
+Historical bytes and failures remain attributable to their original sources:
+`8d346af11c4ed3f0fbdffa1fea6ebdfb765fabed` preserves low-first plan
+`9cceac3e9c9e7c8141741105f305374f6138f17b3d4804d20807e4707d54c62b`
+and preparation `1ddaaba21058151263efe091cccfb5024db2be2d741d85dbfce97b21a8b596e2`
+(the 4/13 RED at native `a99b23182015c0c6a737144ceb60ba858d04bd7c`).
+The faithful original-layout four-place case at `684f9a9fe6b469b405108d64957fb342dee43e2f`
+remains RED at 3/4 with its 4064/3743 mm refusal. The low-first five-place case
+at `a7cea2a92cc188c85678ed9463ab367904eb3ca2` remains RED after four seats,
+refusing high-left with `part.feed-unborne` (2953 mm direct placement).
+The first full observer RED at `f7dccc0020682f4a90d0c4ecdb4cc18ab235c45c`
+also remains preserved. The historical maker payload and all other preset bytes
+are checked separately; none of these failures is relabelled as a pass.
+
+The preparation reader requires actual stock geometry, stock separation, fixed-geometry
+clearance, public authority and flat supported ground. It records synthetic standing
+arrival verdicts under `standingArrivalHypotheses`, including blocked reasons and
+`executionProved: false`; those poses are not the controller's actual pickup and
+rotated-foot raise lay. Only admitted native execution proves those paths. The
+previous footprint and frame-approach refusals remain retained historical results.

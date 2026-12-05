@@ -9,11 +9,14 @@ import { request } from '../daemon/client.mjs';
 import { localId, pair } from '../pair/pair.mjs';
 import { pairAddress } from '../pair/address.mjs';
 import { accountCommand, accountList, accountPair, connectedAccounts, hasAccount, soulProfile, soulRetire, soulRetireWait, soulRevoke } from '../account/account.mjs';
+import { readAwayReview, cancelIntention } from './away-review.mjs';
+import { daemons, reap, reapable } from './daemons.mjs';
 import { feedSites, newsCommand, unread } from './news.mjs';
 
 export const HOME_COMMANDS = [
   'accounts',
   'adopt',
+  'daemons',
   'dashboard',
   'default',
   'doctor',
@@ -24,6 +27,7 @@ export const HOME_COMMANDS = [
   'logout',
   'news',
   'profile',
+  'reap',
   'retire',
   'revoke',
 ];
@@ -105,7 +109,7 @@ function setDefault(home, named) {
 /** Stop an existing daemon without starting one just to stop it; wait for its final save and lock release. */
 async function stopForMove(home, soul) {
   const rt = runtimeOf(home, soul), lock = () => read(rt.lock);
-  if (existsSync(rt.socket)) {
+  if (process.platform === 'win32' || existsSync(rt.socket)) {   // a Windows pipe has no file
     try { await request(rt.socket, { op: 'stop' }); } catch (e) {
       if (!['ENOENT', 'ECONNREFUSED'].includes(e.code)) throw new Refused('daemon-not-stopped', 'the Soul has not stopped');
     }
@@ -271,7 +275,7 @@ export async function adoptSoul(home, named, url, { force = false, onAsk, as, mo
   return { ok: true, paired: true, ...(await pair({ home, world, ...spec, device: 'agent', label: 'souls adopt', soul: grant, force, onAsk })) };
 }
 
-export async function doctor(home) {
+export async function doctor(home, options = {}) {
   const credentials = join(home, CREDENTIALS);
   if (existsSync(credentials)) chmodSync(credentials, 0o600);
   const rows = listSouls(home), creds = credsOf(home), config = configOf(home), locksCleared = [];
@@ -296,7 +300,10 @@ export async function doctor(home) {
     } catch { return { world, checked: 'unreachable' }; }
   }));
   const unreachable = worlds.filter((w) => w.checked === 'unreachable').map((w) => w.world);
-  return { ok: true, healthy: !noToken.length && !orphanCredentials.length && !unreachable.length, locksCleared, noToken, orphanCredentials, worlds, unreachable };
+  // #5893: daemons in any home and away turns that `reap` would stop; reported here, never stopped.
+  let reaping; try { reaping = reapable({ home, ...options }); } catch (e) { reaping = { unavailable: e.code ?? 'process-table-unreadable' }; }
+  const toReap = reaping.daemons?.length || reaping.children?.length ? { then: 'reap' } : {};
+  return { ok: true, healthy: !noToken.length && !orphanCredentials.length && !unreachable.length, locksCleared, noToken, orphanCredentials, worlds, unreachable, reap: { ...reaping, ...toReap } };
 }
 
 /**
@@ -318,7 +325,7 @@ export async function dashboard(home) {
   }));
   let accounts = []; try { accounts = connectedAccounts(home).accounts; } catch { /* none readable */ }
   const worlds = Object.entries(config.worlds ?? {}).map(([key, w]) => ({ world: key, url: w?.url ?? null, souls: souls.filter((s) => s.world === key).length }));
-  return { ok: true, souls, worlds, accounts, news: { sites: feedSites(config).length, unread: unread(config), then: 'news' },
+  return { ok: true, souls, worlds, accounts, away: await readAwayReview(home, souls), news: { sites: feedSites(config).length, unread: unread(config), then: 'news' },
     note: 'Read on this machine only: it asks no world, starts no daemon and runs no model.' };
 }
 
@@ -326,7 +333,16 @@ export async function homeCommand(home, command, args = [], options = {}) {
   const asAt = args.indexOf('--as'), as = asAt < 0 ? undefined : args[asAt + 1];
   if (['login', 'accounts', 'logout'].includes(command)) return accountCommand(home, command, args);
   if (command === 'list') return args.includes('--account') ? accountList(home, as) : { ok: true, souls: listSouls(home) };
-  if (command === 'dashboard') return dashboard(home);
+  if (command === 'dashboard') {
+    if (args.includes('--serve')) {
+      // Loaded here only: `look` and every other command never load the page server or node:http.
+      const { startDashboard } = await import('./dashboard.mjs');
+      const page = await startDashboard({ read: () => dashboard(home), cancel: (soul, id) => cancelIntention(home, soul, id, listSouls(home)) });
+      return { ok: true, url: page.url, note: 'Open this local review in your browser. Keep this command running; Ctrl-C closes it. Ordinary dashboard preserves JSON output.' };
+    }
+    if (args.length) throw new Refused('dashboard-usage', 'dashboard [--serve]');
+    return dashboard(home);
+  }
   if (command === 'news') return newsCommand(home, args);
   // #3707: the agent's profile, retire and revoke (today's commands). profile names its Soul by --soul.
   if (command === 'profile') {
@@ -344,6 +360,8 @@ export async function homeCommand(home, command, args = [], options = {}) {
   }
   if (command === 'default') return setDefault(home, args[0]);
   if (command === 'doctor') return doctor(home);
+  if (command === 'daemons') return daemons({ home });
+  if (command === 'reap') return reap({ home });
   if (command === 'import') return importSoul(home, args[0]);
   if (command === 'export') {
     const k = args.indexOf('--out');

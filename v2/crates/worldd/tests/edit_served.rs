@@ -2395,6 +2395,12 @@ mod carry_blocked;
 mod carry_round;
 #[path = "edit_served/edge_walk.rs"]
 mod edge_walk;
+#[path = "edit_served/edit_order.rs"]
+mod edit_order;
+#[path = "edit_served/live_cut_off.rs"]
+mod live_cut_off;
+#[path = "edit_served/live_ground.rs"]
+mod live_ground;
 #[path = "edit_served/put_off_surface.rs"]
 mod put_off_surface;
 #[path = "edit_served/restart_overlap.rs"]
@@ -6537,6 +6543,33 @@ fn a_frame_is_raised_into_its_bays_upright_slot_and_held_from_outside_the_bay() 
     // The holders walk round beside its ends: each 0.35 m beyond its end, in its plane.
     at_stances(&w, crew, frame, "upright_a's holders");
     hands_on_the_end_held_from(&w, crew, frame);
+    // #5803: seating is checked off the clock while bystanders keep publishing Motion. Its checked effects
+    // must enter the canonical journal at commit time, without rewriting the historical Motion samples.
+    let parts = logged(&w);
+    let effects: Vec<_> = parts.iter().flat_map(|p| &p.effects).collect();
+    let history: Vec<_> = effects
+        .iter()
+        .map(|e| (e.envelope.sequence, e.envelope.at))
+        .collect();
+    assert!(
+        history.windows(2).all(|p| p[0].0 < p[1].0),
+        "canonical sequence order: {history:?}"
+    );
+    let earlier_samples = effects
+        .iter()
+        .filter_map(|e| match &e.body {
+            Body::Changes(cs) => Some((e, cs)),
+            _ => None,
+        })
+        .flat_map(|(e, cs)| cs.iter().map(move |c| (e, c)))
+        .filter(|(e, c)| matches!(&c.change, Change::Motion(h) if h.at < e.envelope.at))
+        .count();
+    assert!(earlier_samples > 0, "historical Motion sample times remain");
+    let reversal = history.windows(2).find(|p| p[0].1 > p[1].1);
+    assert!(
+        reversal.is_none(),
+        "delayed seating must not reverse canonical effect time: {reversal:?}"
+    );
 }
 
 /// FOR-FABLE 15 (#5067, `edit.body-stale`): a raise into a slot is never turned back by another body's change. Crew A
@@ -11580,3 +11613,37 @@ fn a_frame_turned_as_the_bay_is_not_raised_into_a_slot_that_declares_a_quarter_t
         "names the slot's turn: {got:?}"
     );
 }
+
+#[path = "edit_served/member_steps.rs"]
+mod member_steps;
+
+#[path = "edit_served/member_frame.rs"]
+mod member_frame;
+
+#[path = "edit_served/member_beam.rs"]
+mod member_beam;
+
+#[path = "edit_served/member_two_by_four.rs"]
+mod member_two_by_four;
+
+#[path = "edit_served/member_sheet.rs"]
+mod member_sheet;
+
+#[path = "edit_served/member_stair.rs"]
+mod member_stair;
+
+#[path = "edit_served/member_bay.rs"]
+mod member_bay;
+
+#[path = "edit_served/member_shade.rs"]
+mod member_shade;
+
+#[path = "edit_served/member_unloaded.rs"]
+mod member_unloaded;
+
+#[path = "edit_served/ordinary_holder_leave.rs"]
+mod ordinary_holder_leave;
+#[path = "edit_served/parent_member_landing.rs"]
+mod parent_member_landing;
+#[path = "edit_served/pending_leave.rs"]
+mod pending_leave;

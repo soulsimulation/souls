@@ -909,3 +909,186 @@ fn a_carry_set_down_word_carries_who_was_off_its_place() {
     ];
     assert_eq!(ev.fields, BTreeMap::from(want));
 }
+
+/// #5734: a started parent authorizes member steps while child work alone owns body resources.
+#[test]
+fn member_scope_requires_start_restores_without_claims_and_leave_revokes_steps() {
+    let mut w = world(2, 0x57);
+    let ask = w.ask(0, 1_000);
+    let root = w
+        .acts
+        .propose(&mut w.tree, &mut w.mint, ask, &n(PAIR), w.root)
+        .unwrap();
+    let first = w.ask(0, 2_000);
+    w.acts
+        .join(
+            &mut w.tree,
+            &mut w.mint,
+            &mut w.c,
+            first,
+            w.bodies[0],
+            root,
+            &n("test:first"),
+            1,
+        )
+        .unwrap();
+    assert_eq!(
+        w.acts
+            .start_members(&mut w.tree, &mut w.c, first, root)
+            .unwrap_err()
+            .name,
+        "roles-unfilled"
+    );
+    assert_eq!(
+        w.acts
+            .member_step(
+                &mut w.tree,
+                first,
+                root,
+                w.bodies[0],
+                "souls:walk",
+                w.root,
+                None
+            )
+            .unwrap_err()
+            .name,
+        "activity-not-started"
+    );
+    let second = w.ask(1, 3_000);
+    w.acts
+        .join(
+            &mut w.tree,
+            &mut w.mint,
+            &mut w.c,
+            second,
+            w.bodies[1],
+            root,
+            &n("test:second"),
+            1,
+        )
+        .unwrap();
+    w.acts
+        .start_members(&mut w.tree, &mut w.c, first, root)
+        .unwrap();
+    assert!(w.acts.started(root));
+    assert!(
+        w.bodies
+            .iter()
+            .all(|b| w.free(*b) && w.acts.holder(*b).is_none())
+    );
+    w.acts
+        .member_step(
+            &mut w.tree,
+            first,
+            root,
+            w.bodies[0],
+            "souls:walk",
+            w.root,
+            None,
+        )
+        .unwrap();
+    let published = w.acts.stream.last().expect("member step effect");
+    assert_eq!(published.envelope.cause, Cause::Intent(first.intent));
+    assert_eq!(published.envelope.actor, Actor::Soul(first.soul));
+    let header = w.acts.header.clone();
+    let rules = w.acts.rules.clone();
+    w.c = controller(w.root, &w.bodies);
+    w.acts = Activities::restore(header, rules, vec![pair()], &w.tree, &mut w.c).unwrap();
+    assert!(w.acts.started(root));
+    assert!(
+        w.bodies
+            .iter()
+            .all(|b| w.free(*b) && w.acts.holder(*b).is_none())
+    );
+    let child = w.pair(0, 1, 4_000);
+    assert_eq!(w.acts.holder(w.bodies[0]), Some(child));
+    assert_eq!(w.leave(0, root, 5_000), 5_000);
+    assert_eq!(
+        w.acts.holder(w.bodies[0]),
+        Some(child),
+        "parent leave does not steal child's driver"
+    );
+    assert_eq!(
+        w.acts
+            .member_step(
+                &mut w.tree,
+                first,
+                root,
+                w.bodies[0],
+                "souls:walk",
+                w.root,
+                None
+            )
+            .unwrap_err()
+            .name,
+        "not-a-member"
+    );
+    w.leave(0, child, 6_000);
+    assert!(w.free(w.bodies[0]));
+    // A later join to the started parent likewise reserves no body resources.
+    let again = w.ask(0, 7_000);
+    w.acts
+        .join(
+            &mut w.tree,
+            &mut w.mint,
+            &mut w.c,
+            again,
+            w.bodies[0],
+            root,
+            &n("test:first"),
+            1,
+        )
+        .unwrap();
+    assert!(w.free(w.bodies[0]));
+    assert!(w.acts.holder(w.bodies[0]).is_none());
+    // Leaving and rejoining does not revive authorization from the old join, even for the same body and Soul.
+    assert_eq!(
+        w.acts
+            .member_step(
+                &mut w.tree,
+                first,
+                root,
+                w.bodies[0],
+                "souls:walk",
+                w.root,
+                None
+            )
+            .unwrap_err()
+            .name,
+        "not-a-member"
+    );
+    w.acts
+        .member_step(
+            &mut w.tree,
+            again,
+            root,
+            w.bodies[0],
+            "souls:walk",
+            w.root,
+            Some(Vec3::new(1_000_000, 0, 0)),
+        )
+        .unwrap();
+    let published = w.acts.stream.last().expect("new membership step effect");
+    assert_eq!(published.envelope.cause, Cause::Intent(again.intent));
+    assert_eq!(published.envelope.actor, Actor::Soul(again.soul));
+    let mut forgotten = Activities::restore(
+        w.acts.header.clone(),
+        w.acts.rules.clone(),
+        vec![pair()],
+        &w.tree,
+        &mut controller(w.root, &w.bodies),
+    )
+    .unwrap();
+    assert!(forgotten.member_scopes.contains(&root));
+    forgotten.forgotten(root);
+    assert!(
+        !forgotten.member_scopes.contains(&root),
+        "forgotten activity releases its membership marker"
+    );
+    w.leave(0, root, 8_000);
+    w.leave(1, root, 9_000);
+    assert!(
+        !w.acts.member_scopes.contains(&root),
+        "last leave releases its membership marker"
+    );
+}

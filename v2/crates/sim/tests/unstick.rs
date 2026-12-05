@@ -383,6 +383,7 @@ fn solid(x0: i64, z0: i64, x1: i64, z1: i64) -> Solid {
         ring: [[x0, z0], [x1, z0], [x1, z1], [x0, z1]],
         y0: 0,
         y1: 2_000_000,
+        loose: false,
     }
 }
 
@@ -821,4 +822,46 @@ fn s5711_crew_and_one_thing_keep_no_room() {
     s.c.crews([w].into());
     assert_eq!(back(&mut s, None), None, "the walker in a crew");
     assert!(s.l.log.is_empty(), "nothing recorded");
+}
+
+/// Physical holding is independent of crew membership. This narrow doorway has no route around a holder:
+/// the walk ends with a named refusal. An unheld member remains an ordinary step-aside candidate.
+#[test]
+fn actual_holders_are_not_candidates_and_unheld_members_are() {
+    for protected in [true, false] {
+        let mut s = scenes().remove(2);
+        let still = id(200);
+        let at = body_of(&s, still).pose;
+        s.c.crews([still].into());
+        s.c.holders([still].into());
+        if !protected {
+            s.c.holders(Default::default());
+        }
+        let (ends, _) = run(&mut s, true);
+        if protected {
+            assert!(
+                matches!(&ends[0].1, End::Named(_, name) if name == "goal-unreachable"),
+                "{ends:?}"
+            );
+        } else {
+            assert!(matches!(ends[0].1, End::Arrived(_)), "{ends:?}");
+        }
+        let stepped =
+            s.l.log
+                .iter()
+                .any(|r| matches!(r.rung, Rung::StepAside { body, .. } if body == still));
+        assert_eq!(stepped, !protected);
+        if protected {
+            assert_eq!(
+                body_of(&s, still).pose,
+                at,
+                "holder keeps its support and contacts"
+            );
+            assert!(
+                !s.l.log
+                    .iter()
+                    .any(|r| matches!(r.rung, Rung::MakeWay { to } if to == still))
+            );
+        }
+    }
 }

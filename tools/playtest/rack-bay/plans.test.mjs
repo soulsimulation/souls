@@ -2,13 +2,31 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
-import {libraryKinds} from '../../entry/plan.mjs';
+import {createHash} from 'node:crypto';
+import {libraryKinds, write} from '../../entry/plan.mjs';
 import {makePlan, PRESETS} from './make-plan.mjs';
 import {checkPlan, checkEscape} from './check-plan.mjs';
 
 const kinds = libraryKinds();
 const two = () => makePlan(PRESETS.two_bays, {kinds});
 const checked = plan => checkPlan(plan, {kinds});
+
+test('historical maker presets retain their exact serialized bytes', () => {
+  const hashes = {
+    two_bays: '13603fd499bc3470df7fd8b7ff998a72b981341e50d698b7954cc4bd135989d5',
+    stack: '12cb7daeeb720a2e4ffbfe5aec91d7b2bbed50a7072c017f6632a9639295343e',
+    corridor: '6b487b37b2cd50ce19a1984dc04ae1d61e62c9530ecdfee1b612a211ba5575fd',
+    single_bay: '48d25ec6a797e1871e339814a0b48c9ed9e44fb4147cb0d20734f138c2d57e27',
+    one_wall: '5cfaaf9af334e41575174a505598fdb3d20409fe319f23fcdb6c974e71bb454e',
+  };
+  for (const [name, hash] of Object.entries(hashes))
+    assert.equal(createHash('sha256').update(write(makePlan(PRESETS[name], {kinds}))).digest('hex'), hash, name);
+});
+
+test('maker refuses incomplete, duplicate and unsupported beam level ordering', () => {
+  for (const beamLevels of [null, 'high', [], ['high'], ['high', 'high'], ['low', 'other'], [, 'high'], ['high', 'low', 'high']])
+    assert.throws(() => makePlan({...PRESETS.single_bay, beamLevels}, {kinds}), /invalid-beam-level-order/);
+});
 
 test('maker reproduces every corrected two-bay place and join in order', () => {
   const entry = JSON.parse(readFileSync(new URL('../../../content/kinds/construction/deck_row_2.json', import.meta.url)));

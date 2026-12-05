@@ -11,17 +11,18 @@
 //!   its own bounds (#5216): changes whose squares meet are cut together as one box of squares, and changes far apart
 //!   leave the squares between them as they are. Each box of squares is cut from a scene of the parts that meet it,
 //!   grown by [`SELECT`] and twice the widest doorway, on the terrain under it alone.
-//! - **What it gives back**: each square's dry pieces and its doorways' meets. A square's water pieces are cut from
-//!   the waters and the ground cover only, so they are kept; the shores between them and the new dry pieces are
-//!   found again by the route map (`crate::routes::Map::replace_squares`). A doorway whose meets changed has its
-//!   building read again on the new meets (`crate::walk::town`).
+//! - **What it gives back**: each square's dry pieces, its doorways' meets and its wet pieces. A thing standing on a
+//!   shore takes its ground from the water as from the dry ground, so a square's water is cut again with it (#5602),
+//!   each piece with its water's index in the whole scene; the shores and wet portals between the new pieces and
+//!   their neighbours are found again by the route map (`crate::routes::Map::replace_squares`). A doorway whose meets
+//!   changed has its building read again on the new meets (`crate::walk::town`).
 //! - **When it cannot** (refused with why: the whole open ground is built again): the ground node itself, a water, a
 //!   named place's outline or ground cover is changed (the water and the squares' extent are cut from them), or a
 //!   changed square lies outside the squares cut so far.
 
 use super::Turn;
-use super::scene::{Doorway, Scene, Terrain, Xz};
-use super::{Meet, OpenGround, Piece, SQUARE, prepare};
+use super::scene::{Doorway, Scene, TREAD_DEPTH, Terrain, Xz};
+use super::{Meet, OpenGround, Piece, SQUARE, Wet, prepare};
 use replica::ids::Id;
 use replica::tree::{Handle, Tree};
 use replica::world_model::show;
@@ -67,12 +68,12 @@ pub struct Index {
     widest: i64,
 }
 
-/// A square cut again: where it is, its dry pieces, its doorways' meets and, per piece and triangle, whether it
-/// lies on the terrain.
-pub type Square = ((i32, i32), Vec<Piece>, Vec<Meet>, Vec<Vec<bool>>);
+/// A square cut again: where it is, its dry pieces, its doorways' meets, per piece and triangle whether it lies on
+/// the terrain, and its wet pieces, each with its water's index in the whole open ground's scene (#5602).
+pub type Square = ((i32, i32), Vec<Piece>, Vec<Meet>, Vec<Vec<bool>>, Wet);
 
-/// The squares a change cuts again: each with its dry pieces, the doorways' meets on them and, per piece and
-/// triangle, whether it lies on the terrain; and the index as the change leaves it.
+/// The squares a change cuts again: each with its dry pieces, the doorways' meets on them, per piece and triangle
+/// whether it lies on the terrain, and its wet pieces; and the index as the change leaves it.
 pub struct Recut {
     pub squares: Vec<Square>,
     pub index: Index,
@@ -82,6 +83,15 @@ pub struct Recut {
 }
 
 impl Index {
+    /// The tops a body walks on ([`Terrain::with_tops`]): every child's ground cover (#5906) and the tops of its low
+    /// boxes wide enough to stand on (#5916, [`crate::ground::scene::box_tops`]).
+    pub fn tops(&self) -> Vec<crate::ground::scene::Surface> {
+        self.parts
+            .values()
+            .flat_map(|p| p.scene.covers.iter().chain(&p.scene.tops).cloned())
+            .collect()
+    }
+
     /// Whether `other` is this very index (the same shared handles), for [`crate::walk::town::Basis::same`].
     pub fn same(&self, other: &Index) -> bool {
         self.ground == other.ground
@@ -349,6 +359,43 @@ impl Index {
                 parts.insert(k, p);
             }
         }
+        // A floor's treads keep clear of the things about it (#5906, `scene::near_of`): the children near a change,
+        // within two treads' depth, are read again, and cut again with it where they read otherwise (one that holds
+        // water, a place's outline or ground cover and reads otherwise is built whole, as a change to it is).
+        let reach = 2 * TREAD_DEPTH;
+        let near: Vec<Id> = parts
+            .iter()
+            .filter(|(k, p)| {
+                !kids.contains(k)
+                    && p.bb
+                        .is_some_and(|b| changed_bbs.iter().any(|c| meets(&grow(b, reach), c)))
+            })
+            .map(|(k, _)| *k)
+            .collect();
+        for k in near {
+            let h = after.handle(k).ok_or("a child that cannot be read")?;
+            let scene = Scene::of_child(after, gh, h, self.terrain.as_deref())
+                .map_err(|_| "a child that cannot be read")?;
+            let old = &parts[&k];
+            if format!("{scene:?}") == format!("{:?}", old.scene) {
+                continue;
+            }
+            for x in [&scene, &*old.scene] {
+                if !x.waters.is_empty() || !x.areas.is_empty() || !x.covers.is_empty() {
+                    return Err("a water, a place's outline or ground cover");
+                }
+            }
+            let bb = bounds(&scene);
+            changed_bbs.extend(old.bb);
+            changed_bbs.extend(bb);
+            parts.insert(
+                k,
+                Part {
+                    scene: Arc::new(scene),
+                    bb,
+                },
+            );
+        }
         // The ground's doorways are placed by the buildings they lead into (`Scene::ground_doorways`): read again, and
         // where one changed, the squares about it before and after are cut again with the change (S13).
         let gates = Scene::ground_doorways(after, gh).map_err(|_| "the ground's doorways")?;
@@ -423,15 +470,21 @@ impl Index {
                 terrain: Terrain::within(after, self.ground, window).map_err(|_| "the terrain")?,
                 ..Scene::default()
             };
+            // Each water of this scene's index in the whole scene's waters, which lists every child's in order.
+            let (mut all_waters, mut water_at) = (0u32, Vec::new());
             for &c in after.children(gh).ok_or("no ground")? {
                 let Some(id) = after.node(c).map(|n| n.id()) else {
                     continue;
                 };
-                if let Some(p) = index.parts.get(&id)
-                    && p.bb.is_some_and(|b| meets(&b, &window))
-                {
+                let Some(p) = index.parts.get(&id) else {
+                    continue;
+                };
+                let n = p.scene.waters.len() as u32;
+                if p.bb.is_some_and(|b| meets(&b, &window)) {
+                    water_at.extend(all_waters..all_waters + n);
                     scene.add((*p.scene).clone());
                 }
+                all_waters += n;
             }
             scene.doorways.extend(
                 index
@@ -449,7 +502,13 @@ impl Index {
             for (i, j) in squares {
                 let p = open.cut_square(i, j);
                 let on = open.on_terrain(&p.pieces);
-                out.push(((i, j), p.pieces, p.meets, on));
+                // Its wet pieces too (#5602): what stands on a shore takes its ground from the water as from the dry.
+                let wet = open
+                    .cut_water(i, j)
+                    .into_iter()
+                    .map(|(w, pc)| (water_at.get(w as usize).copied().unwrap_or(w), pc))
+                    .collect();
+                out.push(((i, j), p.pieces, p.meets, on, wet));
             }
         }
         // In one order whatever the groups': by square, z then x, as one box of squares is listed.

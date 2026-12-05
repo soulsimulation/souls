@@ -352,6 +352,43 @@ pub fn verdict(v: &[replica::edit::Unsafe]) -> R<()> {
     }
 }
 
+/// A crew's checked refusal, retaining safety facts separately from its human-readable reason.
+#[derive(Clone, Debug)]
+pub struct PartRefusal {
+    pub reason: Refusal,
+    pub unsafe_bodies: Vec<replica::edit::Unsafe>,
+}
+
+impl From<Refusal> for PartRefusal {
+    fn from(reason: Refusal) -> Self {
+        Self {
+            reason,
+            unsafe_bodies: Vec::new(),
+        }
+    }
+}
+
+impl std::ops::Deref for PartRefusal {
+    type Target = Refusal;
+    fn deref(&self) -> &Refusal {
+        &self.reason
+    }
+}
+
+impl std::fmt::Display for PartRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.reason.fmt(f)
+    }
+}
+
+/// The safety boundary shared by initial crew checks and the live commit guard.
+pub fn part_verdict(v: &[replica::edit::Unsafe]) -> Result<(), PartRefusal> {
+    verdict(v).map_err(|reason| PartRefusal {
+        reason,
+        unsafe_bodies: v.to_vec(),
+    })
+}
+
 /// The commit's lookups: the thing is still in the same hand of the same body, and its new parent still stands.
 pub fn still_held(tree: &Tree, c: &Checked) -> R<()> {
     let held = tree

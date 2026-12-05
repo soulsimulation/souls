@@ -929,11 +929,16 @@ impl Building {
                         // Carried out along the flight onto the open ground (past its own solids, grown by the
                         // clearance: Eden's flights stand on a box as long as they are), as its top onto its floor.
                         let out = unit(line[1], line[0]);
-                        let on_ground = |q: Vec3| {
+                        // In the point's own square, or (`round`) in it and the eight round it: a square's piece is
+                        // met within the map's rounding, so ground just across a line is met from the square beyond.
+                        let on_ground = |q: Vec3, round: bool| {
                             o.place.point(q).is_ok_and(|w| {
                                 let (x, z) = (w.x.div_euclid(1000), w.z.div_euclid(1000));
                                 let sq = (x.div_euclid(SQUARE) as i32, z.div_euclid(SQUARE) as i32);
-                                (o.on)(sq, [x, z])
+                                let r = i32::from(round);
+                                (-r..=r).any(|di| {
+                                    (-r..=r).any(|dj| (o.on)((sq.0 + di, sq.1 + dj), [x, z]))
+                                })
                             })
                         };
                         // A square's piece is met within the map's rounding (60 mm): the foot is taken 100 mm past
@@ -945,9 +950,15 @@ impl Building {
                                 line[0].z + out[1] * d / 1000,
                             )
                         };
-                        let foot = (0..=APRON_MAX / 10)
-                            .map(|k| k * 10)
-                            .find(|&d| on_ground(along(d)))
+                        // Looked for in the point's own square first; only when no point there meets the ground, in the
+                        // squares round it too (#5603: the ground just across a line within the last 60 mm).
+                        let first = |round: bool| {
+                            (0..=APRON_MAX / 10)
+                                .map(|k| k * 10)
+                                .find(|&d| on_ground(along(d), round))
+                        };
+                        let foot = first(false)
+                            .or_else(|| first(true))
                             .map_or(line[0], |d| if d == 0 { line[0] } else { along(d + 100) });
                         if foot != line[0] {
                             line.insert(0, foot);

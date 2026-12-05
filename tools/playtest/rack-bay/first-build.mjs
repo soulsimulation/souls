@@ -55,9 +55,55 @@ export const sheetsBatch = (ground) => named('mars:plywood_sheet').map((n, k) =>
 
 export {runJoinedBuild} from './build-case.mjs';
 
+/** Retain useful failure identity without copying messages, child output, arguments or absolute stack paths. */
+export function safeBuildFailure(error, {root = REPO_ROOT} = {}) {
+  const codes = new Set(['ENOENT','EACCES','EPERM','EMFILE','ENFILE','ENOMEM','EAGAIN','ENOSPC','ECONNREFUSED','ECONNRESET','ETIMEDOUT','EPIPE','ERR_MODULE_NOT_FOUND','ERR_PACKAGE_PATH_NOT_EXPORTED']);
+  const out = {name: ['Error','TypeError','RangeError','SyntaxError','ReferenceError','AggregateError'].includes(error?.name) ? error.name : 'Error', code: codes.has(error?.code) ? error.code : null, source: null};
+  for (const line of String(error?.stack ?? '').split('\n').slice(1)) {
+    const start = line.indexOf(root + '/'); if (start < 0) continue;
+    const source = line.slice(start + root.length + 1).match(/^((?:tools\/|apps\/web\/src\/|v2\/client\/src\/)[A-Za-z0-9_./-]+\.(?:mjs|js|ts):\d+:\d+)\)?$/)?.[1];
+    if (source && !source.split('/').some(part => part === '..' || part === '_private')) { out.source = source; break; }
+  }
+  if (error?.childExit) {
+    const c = error.childExit, signals = new Set(['SIGTERM','SIGKILL','SIGINT','SIGHUP','SIGABRT','SIGSEGV','SIGPIPE','SIGBUS','SIGQUIT']);
+    out.childExit = {step: c.step === 'creator-pair' ? c.step : 'creator-command', operation: ['pair','describe','batch','place','turn','stop','list','query','remove'].includes(c.operation) ? c.operation : null, status: Number.isSafeInteger(c.status) ? c.status : null,
+      signal: signals.has(c.signal) ? c.signal : null, stderrBytes: Number.isSafeInteger(c.stderrBytes) && c.stderrBytes >= 0 ? c.stderrBytes : 0,
+      spawnCode: codes.has(c.spawnCode) ? c.spawnCode : null};
+  }
+  if (error?.viewerWait?.reason === 'deadline') out.viewerWait = {reason: 'deadline'};
+  else if (error?.viewerWait?.reason === 'viewer-error') {
+    const first = error.viewerWait.error;
+    const {code, source} = safeBuildFailure({code: first?.code, stack: typeof first === 'string' ? first : first?.stack}, {root});
+    out.viewerWait = {reason: 'viewer-error', diagnostic: {code, source}};
+  }
+  return out;
+}
+
+/** Keep the viewer's unchanged predicate and default deadline, retaining why its wait returned false. */
+export async function waitForBuildViewer(viewer, predicate, message) {
+  if (await viewer.until(predicate)) return;
+  const error = new Error(message);
+  // Raw worker stack strings stay non-enumerable and only pass through the safe parser for evidence.
+  Object.defineProperty(error, 'viewerWait', {value: viewer.errors.length
+    ? {reason: 'viewer-error', error: viewer.errors[0]} : {reason: 'deadline'}});
+  throw error;
+}
+
+/** The run's first exception wins. Record it before cleanup, and still attempt every owned cleanup. */
+export async function preserveBuildFailure(work, cleanups, recordFailure) {
+  let failed = false, first, result;
+  const note = (error, phase) => { try { recordFailure?.(error, phase); } catch { /* evidence I/O cannot replace the original exception */ } };
+  try { result = await work(); } catch (error) { failed = true; first = error; note(error, 'run'); }
+  for (const cleanup of cleanups()) {
+    try { await cleanup(); } catch (error) { note(error, 'cleanup'); if (!failed) { failed = true; first = error; } }
+  }
+  if (failed) throw first;
+  return result;
+}
+
 if (isMain(import.meta.url)) {
-  import('./build-runtime.mjs').then(({main}) => main()).then(code => { process.exitCode = code; }, () => {
-    console.error('first-build: local joined-build setup or observation failed');
+  import('./build-runtime.mjs').then(({main}) => main()).then(code => { process.exitCode = code; }, error => {
+    console.error('first-build: local joined-build setup or observation failed', JSON.stringify(safeBuildFailure(error)));
     process.exitCode = 1;
   });
 }

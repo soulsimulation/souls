@@ -60,7 +60,9 @@
 //   souls-god.mjs define-kit <kit.json> [--ns <namespace>]   today's kit (a name and shapes in metres) as a record
 //                                                with geometry.parts (kit.mjs), then defined; namespace `kit` unless given
 //   souls-god.mjs upload <file.glb|png|jpg>     a model or a picture, through the world's check and hold point:
-//                                                {hash, state: allowed|held}; an allowed one is served at `url`
+//                                                {hash, state: allowed|held}; an allowed one is served at `url`; a
+//                                                model's walkable tops at its own size (#5916) as `tops: {version,
+//                                                floors, higher}` geometry.floors rows, or `tops: {refused, detail}`
 //   souls-god.mjs check <any of these, or batch> ...   the same, checked on the copy only; nothing is sent
 //   souls-god.mjs export [file]                  every node of the world (not its Souls) to a file, world.souls.json
 //   souls-god.mjs import <file>                  such a file's nodes into this world, as edits, parents first
@@ -364,6 +366,7 @@ export const FIX = {
   'which-creator': 'name one with --creator',
   'pairing-none': 'pair first, with the line from God Mode\'s Connect your agent: node eden.mjs god pair <world url> --creator <grant>',
   'pairing-waiting': 'run `node eden.mjs god start`: it waits for the world\'s owner to answer the card',
+  'soul-connected': 'this creator grant is connected on another device: to move it here, ask again with --force (node eden.mjs god pair <world url> --creator <grant> --force), and the other device is disconnected once the owner approves',
   'hours.malformed': 'hours <id> --open HH:MM-HH:MM[@sat,sun|@mon-fri] (repeat --open), or --closed',
   'nothing-by-that-name': 'give x,z in metres, or a name or id describe lists',
   'no-browser': 'install a headless browser: npm i -g playwright && npx playwright install chromium',
@@ -649,7 +652,11 @@ export function requestOf(argv) {
   const under = claim === undefined ? {} : { claim: claimId(claim) };
   const [verb = 'status', ...rest] = args;
   if (!VERBS.includes(verb)) throw Object.assign(new Error(`one of ${VERBS.join(', ')}`), { code: 'unknown-command' });
-  if (verb === 'pair') return { pair: rest[0], creator };
+  if (verb === 'pair') {
+    // #5915: --force takes over a creator grant another device holds (W2's force), once the owner approves.
+    const force = rest.includes('--force'), words = rest.filter((w) => w !== '--force');
+    return { pair: words[0], creator, ...(force ? { force } : {}) };
+  }
   if (verb === 'start') {
     const w = rest.indexOf('--within');
     if (rest.length > (w >= 0 ? 2 : 0) || (w >= 0 && !/^\d+$/.test(rest[w + 1] ?? ''))) throw usage('start [--within <seconds>]');
@@ -999,10 +1006,10 @@ function helperClaim(home) {
  * keeps the request in this home's `pairing.json` and returns the link and code; `god start` waits for the owner's
  * answer in the foreground. Nothing runs in the background before the approval.
  */
-async function godPair(home, url, grant) {
-  if (!/^creator-[0-9a-f]{32}-\d+$/.test(grant ?? '')) throw Object.assign(new Error('pair <world url> --creator creator-<32 hex>-<n>'), { code: 'not-a-creator' });
+async function godPair(home, url, grant, force = false) {
+  if (!/^creator-[0-9a-f]{32}-\d+$/.test(grant ?? '')) throw Object.assign(new Error('pair <world url> --creator creator-<32 hex>-<n> [--force]'), { code: 'not-a-creator' });
   makeHome(home);
-  return pairAsk({ home, url, label: 'souls-god.mjs', creator: grant, words: CREATOR_WORDS });
+  return pairAsk({ home, url, label: 'souls-god.mjs', creator: grant, force, words: CREATOR_WORDS });
 }
 
 // ---------------------------------------------------------------- #3700: ownership, access and land-use zones
@@ -1103,10 +1110,10 @@ if (isMain(import.meta.url)) {
     const asked = requestOf(process.argv.slice(2));
     // 0.133 Q2: a creator's pairing adds to a home, so it never takes a parent folder's
     const home = findHome({ cwd: process.cwd(), env: process.env, homedir: homedir(), adds: asked.pair !== undefined });
-    if (asked.pair !== undefined) { out(await godPair(home, asked.pair, asked.creator)); process.exit(0); }
+    if (asked.pair !== undefined) { out(await godPair(home, asked.pair, asked.creator, asked.force)); process.exit(0); }
     if (asked.start) {
       const { exit, ...answer } = await startWait({ home, within: asked.within, words: CREATOR_WORDS, tell: (t) => process.stderr.write(t) });
-      out(answer);
+      out(withFix(answer));
       process.exit(exit);
     }
     if (asked.look || asked.space) {

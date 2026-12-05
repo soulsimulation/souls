@@ -18,9 +18,10 @@ import {beginPhysicalMeasurement, observerExecutable, physicalVerdict, startPubl
 import {focusedFrame} from './focused-frame.mjs';
 import {focusedPin, sha256} from './focused-pin.mjs';
 import {setupParts} from './build-setup.mjs';
+import {fixtureReaderPin, checkPreparedFixture} from './fixture-preparation.mjs';
 import {makePlan, PRESETS} from './make-plan.mjs';
 import {V1_BUILD_CASES, v1BuildPlan, seedV1BuildPlan} from './v1-build-plan.mjs';
-import {TEMPLATE, FACTS, ROW, CAMERAS} from './first-build.mjs';
+import {TEMPLATE, FACTS, ROW, CAMERAS, preserveBuildFailure, safeBuildFailure, waitForBuildViewer} from './first-build.mjs';
 import {pairCreator, groundOf} from './rack-bay.mjs';
 import {holdersOf} from './holders.mjs';
 import {readWorldLog} from './world-log.mjs';
@@ -50,6 +51,8 @@ async function carryKind(viewer, pkg) {
 }
 
 export async function main(argv = process.argv.slice(2)) {
+  const preparationOnly = argv.includes('--prepare-only');
+  if (preparationOnly && argv.includes('--record')) throw Error('recording and preparation-only cannot be combined');
   const opt = (name, fallback) => { const i = argv.indexOf(`--${name}`); return i < 0 ? fallback : argv[i + 1]; };
   const preset = opt('case', 'single_bay'), count = Number(opt('crew', '4'));
   const seconds = Number(opt('seconds', '900'));
@@ -60,7 +63,7 @@ export async function main(argv = process.argv.slice(2)) {
   const selection = Object.hasOwn(V1_BUILD_CASES, preset) ? v1BuildPlan(preset) : null;
   const recording = argv.includes('--record');
   const bodiesDir = opt('bodies') ? localOutputPath(REPO_ROOT, opt('bodies')) : undefined;
-  const bodies = recording || opt('body-presets') ? filmBodies(JSON.parse(readFileSync(localOutputPath(REPO_ROOT, join(bodiesDir ?? '', 'bodies.json')))), opt('body-presets'), count + 1) : null;
+  const bodies = filmBodies(opt('body-presets') ? JSON.parse(readFileSync(localOutputPath(REPO_ROOT, join(bodiesDir ?? '', 'bodies.json')))) : null, opt('body-presets'), count + 1);
   const artifacts = prebuiltArtifacts(REPO_ROOT, {bin: opt('bin'), pkg: opt('pkg')});
   const {pkg} = artifacts;
   const executable = observerExecutable(REPO_ROOT, opt('observer'));
@@ -70,6 +73,7 @@ export async function main(argv = process.argv.slice(2)) {
   Object.assign(process.env, env);
   const pin = focusedPin(REPO_ROOT, opt('artifact-pin'), artifacts);
   writeFileSync(join(dir, 'artifact-pin.json'), pin.manifest);
+  const fixturePin = selection ? fixtureReaderPin({root:REPO_ROOT,file:opt('fixture-pin'),executable,engineHead:JSON.parse(pin.manifest).engineHead}) : null;
   const focus = preset === 'focused_frame' ? focusedFrame({frame: pin.frame, bay: JSON.parse(readFileSync(join(pin.checkout, 'content/kinds/construction/deck_bay.json')))}) : null;
   if (focus && count !== focus.crew) throw Error('focused frame requires two join-only builders');
   const plan = focus?.plan ?? selection?.plan ?? makePlan(PRESETS.one_wall);
@@ -91,7 +95,7 @@ export async function main(argv = process.argv.slice(2)) {
   let run, viewer, god, browser, context, capture, observer, video, measurement;
   const invariants = [];
   const samples = [], codes = namesInSource();
-  try {
+  return preserveBuildFailure(async () => {
     const {StreamPlayer} = await import(pathToFileURL(join(pkg, 'replica.js')).href);
     capture = observePublicStream(StreamPlayer);
     run = await startLocalPage({root:REPO_ROOT,pin,artifacts,template: TEMPLATE, facts: FACTS, dir: join(dir, 'world'), history: !!focus, ...(bodiesDir ? {bodies: bodiesDir} : {})});
@@ -104,8 +108,8 @@ export async function main(argv = process.argv.slice(2)) {
       if (bodies) {
         const body = bodies[seats.length - 1];
         requireOk(await seat.cli('wear', body.preset));
-        if (!await viewer.until(() => verifyFilmBody(viewer.nodes.get(pageKey(birth.body)), body)))
-          throw Error('film BODY revision missing from public stream');
+        await waitForBuildViewer(viewer, () => verifyFilmBody(viewer.nodes.get(pageKey(birth.body)), body),
+          'film BODY revision missing from public stream');
       }
       seat.act = req => sendBuildAct(seat, req);
       return seat;
@@ -127,11 +131,11 @@ export async function main(argv = process.argv.slice(2)) {
       const before = new Set(viewer.nodes.keys());
       requireOk(await god('batch', JSON.stringify([{...op, name: 1}])));
       let created;
-      if (!await viewer.until(() => {
+      await waitForBuildViewer(viewer, () => {
         const fresh = [...viewer.nodes.values()].filter(n => !before.has(n.id) && plain(n.kind) === op.kind);
         if (fresh.length === 1) created = fresh[0].id;
         return !!created;
-      })) throw new Error('creator placement missing from public stream');
+      }, 'creator placement missing from public stream');
       return created;
     };
     const planId = await place({op: 'place', kind: plan.kind, in: ground, at: [ROW[0], 0, ROW[1]], title: 'joined build'});
@@ -140,10 +144,10 @@ export async function main(argv = process.argv.slice(2)) {
     await god.quit(); god = null;
     await proposer.act({op: 'act', verb: 'activity:propose', target: clientKey(planId), params: {1: await carryKind(viewer, pkg)}});
     let activity;
-    if (!await viewer.until(() => {
+    await waitForBuildViewer(viewer, () => {
       activity = [...viewer.nodes.values()].find(n => n.parent === planId && plain(n.kind) === 'mars:carry_activity')?.id;
       return !!activity;
-    })) throw new Error('proposed build missing from public stream');
+    }, 'proposed build missing from public stream');
     observer = startPublicObserver({root: REPO_ROOT, executable, worldDir: join(run.world.dir, 'world'), output: dir, anchorBody: proposer.info().body, env});
     if (recording) {
       browser = await launchFilmBrowser(REPO_ROOT, opt('browser-cache'));
@@ -155,11 +159,15 @@ export async function main(argv = process.argv.slice(2)) {
       writeFileSync(join(dir, 'browser-backend.json'), JSON.stringify(await filmBrowserBackend(page)));
       await sleep(8000);
     }
-    const result = await runJoinedBuild({participants,
+    const result = await runJoinedBuild({participants, preparationOnly,
       prepare: async () => {
-        measurement=await beginPhysicalMeasurement({observer,capture,
+        const setupEvents=[];
+        const fixtureCapture={drain(){const events=capture.drain();setupEvents.push(...events);return events;}};
+        measurement=await beginPhysicalMeasurement({observer,capture:fixtureCapture,
           retain:event=>appendFileSync(join(dir,'public-capture.jsonl'),JSON.stringify(event)+'\n'),
           saveSetup:setup=>writeFileSync(join(dir,'physical-setup.json'),evidenceJson(setup))});
+        if (selection) measurement.fixture=checkPreparedFixture({root:REPO_ROOT,executable,pin:fixturePin,worldDir:join(run.world.dir,'world'),
+          output:dir,events:[...setupEvents,measurement.marker],anchorBody:proposer.info().body,ground,planId,stocks:[...expected],selection,env});
         return {activity: clientKey(activity), setupActors, places: slots};
       },
       timeoutMs: seconds * 1000,
@@ -177,6 +185,10 @@ export async function main(argv = process.argv.slice(2)) {
         ...invariantFields(physical),landedOn:[...(log.passes?.landings??[]),...invariantFields(physical).landedOn]};
       },
     });
+    if (preparationOnly) {
+      writeFileSync(join(dir, 'preparation-only.json'), evidenceJson({...result, case: preset, planPin: selection?.pin ?? null, measurement}));
+      return 0;
+    }
     if (focus && result.pass) {
       // A real held interval stays on the same public stream; no further Soul commands.
       await sleep(10_000);
@@ -205,11 +217,9 @@ export async function main(argv = process.argv.slice(2)) {
       publicNodes: [...viewer.nodes.values()]};
     writeFileSync(join(dir, 'joined-build.json'), evidenceJson(report));
     return report.pass ? 0 : report.faults.length ? 3 : 4;
-  } finally {
-    await observer?.close(); capture?.close();
-    await context?.close(); await browser?.close();
-    await god?.quit();
-    for (const seat of seats) await seat.stop();
-    closeViewers(); await run?.stop();
-  }
+  }, () => [
+    () => observer?.close(), () => capture?.close(),
+    () => context?.close(), () => browser?.close(), () => god?.quit(),
+    ...seats.map(seat => () => seat.stop()), () => closeViewers(), () => run?.stop(),
+  ], (error, phase) => appendFileSync(join(dir, 'runtime-failures.jsonl'), JSON.stringify({phase, ...safeBuildFailure(error)}) + '\n'));
 }

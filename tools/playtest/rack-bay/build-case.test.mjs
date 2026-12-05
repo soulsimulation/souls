@@ -91,3 +91,25 @@ test('the proposal completion gate accepts only actual done receipts', async () 
   for(const answer of [{ok:true,phase:'running',stillRunning:true},{ok:true,phase:'refused',reason:'activity.full'},{ok:true,phase:'done',stillRunning:true}])
     assert.throws(()=>completedIntent(answer),/intent not completed/);
 });
+
+test('preparation only runs the strict callback once and never joins or observes', async () => {
+  const {runJoinedBuild} = await import('./build-case.mjs');
+  const calls = [];
+  const result = await runJoinedBuild({preparationOnly: true,
+    prepare: async () => { calls.push('prepare'); return {activity:'build',setupActors:['proposer'],places:['frame']}; },
+    participants:[{name:'builder',command:async()=>{calls.push('join');throw Error('unexpected join');}}],
+    observe:async()=>{calls.push('observe');throw Error('unexpected observation');},
+  });
+  assert.deepEqual(calls,['prepare']);
+  assert.deepEqual(result,{mode:'preparation-only',prepared:true,joins:0,setupActors:['proposer'],places:['frame']});
+  assert.equal(Object.hasOwn(result,'completion'),false);
+  assert.equal(Object.hasOwn(result,'pass'),false);
+});
+
+test('preparation refusal is retained without any join or observation', async () => {
+  const {runJoinedBuild} = await import('./build-case.mjs');
+  await assert.rejects(runJoinedBuild({preparationOnly:true,
+    prepare:async()=>{throw Error('fixture preparation unproved');},
+    participants:[{command:async()=>assert.fail('joined')}],observe:async()=>assert.fail('observed'),
+  }),/fixture preparation unproved/);
+});

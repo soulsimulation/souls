@@ -15,8 +15,7 @@ use sim::activity::carry::grips::{GRIPS, HELD, Holds};
 use sim::activity::carry::raise::{SIDE, Spec};
 use std::collections::BTreeSet;
 
-/// From a beam's middle to each of its two carriers along it, mm (E209, as `BEAM_END`): inside its end grips, so at
-/// the mouth they stand inside the frames' planes, clear of a frame's holders.
+/// The old script's carrier spacing, retained only by its invalid-mouth geometry witness, mm.
 const BEAM_END: i64 = 760;
 /// How far outside a beam place's line its crew stands to put it in, mm (as `BEAM_MOUTH`).
 const MOUTH: i64 = 450;
@@ -614,8 +613,29 @@ impl Row {
         (crew, got.entries)
     }
 
-    /// Bay `bay`'s four beams, by Souls 5 and 6 (one crew for all four): each taken where it lies, its carriers
-    /// [`BEAM_END`] from its middle along it, carried to its place's mouth and put in from there.
+    /// Beam stations at the copied entry's authored distance along the beam, with the script's x unchanged.
+    fn beam_ends(&self, x: i64, z: i64) -> [(usize, Vec3); 2] {
+        let entry = json::parse(
+            &std::fs::read_to_string(self.w.dir.parent().unwrap().join("entries/deck_beam.json"))
+                .unwrap(),
+        )
+        .unwrap();
+        let json::Value::Int(stand) = entry
+            .get("state")
+            .unwrap()
+            .get("member_stand_mm")
+            .unwrap()
+            .get("default")
+            .unwrap()
+        else {
+            panic!("the authored member stand distance")
+        };
+        let stand = i64::try_from(*stand).unwrap();
+        [(4, Row::at(x, z + stand)), (5, Row::at(x, z - stand))]
+    }
+
+    /// Bay `bay`'s four beams, by Souls 5 and 6 (one crew for all four): taken and carried to the original mouth
+    /// with carrier spacing read from the beam entry, then put in from there.
     fn beams(&mut self, bay: u64) {
         let mut crew = None;
         for b in beams(bay) {
@@ -626,23 +646,16 @@ impl Row {
             } else {
                 HIGH_PILE
             };
-            let ends = |px: i64| {
-                [
-                    (4, Row::at(px, z + BEAM_END)),
-                    (5, Row::at(px, z - BEAM_END)),
-                ]
-            };
-            self.walk(&ends(side * pile), &format!("Souls 5 and 6 to {b}'s pile"));
+            let pile_ends = self.beam_ends(side * pile, z);
+            self.walk(&pile_ends, &format!("Souls 5 and 6 to {b}'s pile"));
             let c = match crew {
                 Some(c) => c,
                 None => *crew.insert(self.crew(4, &[5])),
             };
             let beam = self.nodes[&b];
             self.take(4, c, beam, &format!("{b} taken"));
-            self.walk(
-                &ends(side * (BEAM_LINE + MOUTH)),
-                &format!("{b} carried to its mouth"),
-            );
+            let mouth = self.beam_ends(side * (BEAM_LINE + MOUTH), z);
+            self.walk(&mouth, &format!("{b} carried to its mouth"));
             self.put_ok(4, c, &b);
             assert_eq!(joints_at(&self.w, beam), 2, "{b} joins both frames");
         }
@@ -826,6 +839,177 @@ fn rows_in(all: &[replica::effects::Part], body: Id, from: usize, to: usize) -> 
         }
     }
     out
+}
+
+/// C2's first command boundary: the middle frame's footer reaches the unchanged wide station before any raise.
+#[test]
+fn middle_frame_footer_reaches_wide_station_before_raise() {
+    let mut k = Row::serve("c2-foot", 6);
+    k.walk(
+        &(0..6)
+            .map(|s| (s, Row::at(-5_000, -6_000 + 1_200 * s as i64)))
+            .collect::<Vec<_>>(),
+        "the six to the site",
+    );
+    let spec = k.spec;
+    let p = Row::at(k.plan.x("frame_2"), k.plan.z("frame_2") - FOOT_OFF);
+    let foot = v3(p.x, spec.half_thick, p.z);
+    let half = 759_250_125;
+    let lie = Quat::new(half, -half, 0, 0).unwrap();
+    let got = k.conjure(
+        vec![k.lying(1, "mars:rack_upright_12ft", foot, lie)],
+        "frame_2 conjured lying",
+    );
+    let frame = got.names[&1];
+    let before = where_is(&k.w, frame);
+    let beside = spec.half_width + SIDE + 800_000;
+    let wide = [
+        (0, v3(foot.x + beside, 0, foot.z - spec.height)),
+        (1, v3(foot.x - beside, 0, foot.z)),
+    ];
+    let footer = body_of(&k.w, k.w.souls[1]);
+    for (who, target) in wide {
+        k.hands[who].walk_to(k.w.ground, target);
+    }
+    let lifter_receipt = socket_end(&mut k.hands[0].s);
+    let footer_receipt = socket_end(&mut k.hands[1].s);
+    // Read all parts: a movement-only part can carry the final endpoint without any tree effects.
+    let endpoint = parts(&k.w)
+        .iter()
+        .filter_map(|part| part.rest.get(&answers::BODIES))
+        .filter_map(|value| match value {
+            Value::Array(rows) => Some(rows),
+            _ => None,
+        })
+        .flat_map(|rows| rows.iter().filter_map(worldd::bodies::read_row))
+        .filter(|(body, _, _)| *body == footer)
+        .map(|(_, pose, _)| pose.position)
+        .next_back()
+        .expect("the footer's actual body row");
+    let target = wide[1].1;
+    let gap = (i128::from(endpoint.x - target.x).pow(2) + i128::from(endpoint.z - target.z).pow(2))
+        .isqrt();
+    println!(
+        "frame_2 footer: receipt={footer_receipt:?}, target={target:?}, endpoint={endpoint:?}, gap={gap} um"
+    );
+    assert_eq!(footer_receipt.kind, 1, "{footer_receipt:?}; gap={gap} um");
+    assert!(
+        gap <= i128::from(skills::route::AT_SPOT),
+        "the footer reaches its commanded wide station: {footer_receipt:?}; gap={gap} um"
+    );
+    assert_eq!(lifter_receipt.kind, 1, "{lifter_receipt:?}");
+    assert_eq!(where_is(&k.w, frame), before, "no raise was sent");
+}
+
+/// The original mouth is outside the far hand's reach even with perfect arrival, though the grip middle reaches.
+#[test]
+fn scripted_beam_mouth_exceeds_true_hand_reach_before_arrival_error() {
+    use sim::activity::carry::{Load, grips};
+    use worldd::assembly::{Carrier, out_of_reach, ways};
+    let entry = json::parse(include_str!(
+        "../../../../../content/kinds/construction/deck_beam.json"
+    ))
+    .unwrap();
+    let load = Load::of(&entry).unwrap();
+    let bodies = [1, 2].map(|n| Id::new(Scope([0x42; 16]), n).unwrap());
+    let holds = grips::assign(
+        &grips::grips_of(&entry).unwrap(),
+        &load,
+        (Vec3::ZERO, Quat::from_yaw_mdeg(90_000).unwrap()),
+        bodies[0],
+        bodies[1],
+        &[],
+    )
+    .unwrap();
+    let hold = holds.iter().find(|h| h.at.z > 0).unwrap();
+    let carrier = Carrier {
+        body: hold.body,
+        feet: v3(-MOUTH * 1000, 0, BEAM_END * 1000),
+        reach: 2_060_000,
+        grip: hold.middle(),
+        hands: Some(hold.hands),
+    };
+    let at = v3(0, 500_000, 0);
+    out_of_reach(
+        &[Carrier {
+            hands: None,
+            ..carrier
+        }],
+        (at, Quat::IDENTITY),
+    )
+    .unwrap();
+    assert_eq!(
+        out_of_reach(&[carrier], (at, Quat::IDENTITY))
+            .unwrap_err()
+            .name,
+        "part.grip-out-of-reach"
+    );
+    let far = hold
+        .hands
+        .iter()
+        .map(|p| {
+            (i128::from(p.x - carrier.feet.x).pow(2) + i128::from(p.z - carrier.feet.z).pow(2))
+                .isqrt()
+        })
+        .max()
+        .unwrap();
+    println!("perfect scripted arrival: far hand {far} um from feet");
+    let walks = ways(
+        &[carrier],
+        bodies,
+        v3(-MOUTH * 1000, at.y, 0),
+        at,
+        Quat::IDENTITY,
+        &|_, _, _| true,
+    )
+    .unwrap();
+    assert_eq!(walks.len(), 1, "the set-in translates the carrier");
+    let end = walks[0].to;
+    let h = load.half;
+    let ring = [[-h.x, -h.z], [h.x, -h.z], [h.x, h.z], [-h.x, h.z]];
+    for z in [end.z, end.z + 100_000] {
+        assert!(
+            sim::ground::cut_round(&ring, [end.x, z], sim::ground::HUMAN_RADIUS),
+            "the translated station and its existing 100 mm radial step remain inside the beam cut"
+        );
+    }
+}
+
+/// C2's first beam alone, with the original six actors, support raises and mouth walks, using authored carrier spacing.
+#[test]
+fn first_low_beam_put_preserves_the_scripted_carrier_arrival() {
+    let mut k = Row::serve("c2-put", 6);
+    k.walk(
+        &(0..6)
+            .map(|s| (s, Row::at(-5_000, -6_000 + 1_200 * s as i64)))
+            .collect::<Vec<_>>(),
+        "the six to the site",
+    );
+    k.raise("frame_2", -1, (0, 1));
+    k.raise("frame_1", -1, (2, 3));
+    let place = "beam_1_low_l";
+    let (x, z) = (k.plan.x(place), k.plan.z(place));
+    let pile = k.beam_ends(x.signum() * LOW_PILE, z);
+    k.walk(&pile, "first beam's pile");
+    let crew = k.crew(4, &[5]);
+    let beam = k.nodes[place];
+    k.take(4, crew, beam, "first beam taken");
+    let mouth = k.beam_ends(x.signum() * (BEAM_LINE + MOUTH), z);
+    k.walk(&mouth, "first beam carried to its mouth");
+    let all = parts(&k.w);
+    for (who, target) in mouth {
+        let body = body_of(&k.w, k.w.souls[who]);
+        let rows = rows_in(&all, body, 0, all.len() - 1);
+        println!(
+            "first beam carrier {}: target={target:?}, actual={:?}",
+            who + 1,
+            rows.last().expect("the carrier's actual body row")
+        );
+    }
+    let got = k.put(4, crew, place);
+    println!("first beam Put: {got:?}");
+    assert_eq!(got.kind, 1, "the first scripted beam seats: {got:?}");
+    assert_eq!(joints_at(&k.w, beam), 2, "the beam joins both held frames");
 }
 
 /// E302: six Souls build the two-bay row by intents (above); then every check reads the world and its log.

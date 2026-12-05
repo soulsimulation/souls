@@ -826,30 +826,146 @@ fn gap_a_frame_under_a_soul_on_the_deck_is_refused_support_none_not_part_stood_o
     assert_eq!(where_is(&k.w, k.frames[0]).0, Some(k.bay), "frame 1 stays");
 }
 
-/// With every beam out, frame 1 stands only while held. `test_deck_frame`'s `hold_crew` is 1 (its card: one holds it
-/// up for its beams, as the build has it), so one of its two holders lets go and the other holds it up alone; the
-/// last holder letting go is refused `support.none`, with the step that frees it, and the frame stays in its slot. A
-/// frame two must hold refuses the first leave `support.holders` (the 12 ft upright, in the take-down below).
+/// With every beam out, the final real holder's Leave remains accepted and pending while a helper is missing.
+/// The unbraced frame stays supported in its slot; a returning helper permits the existing safe lower, after
+/// which that same Leave completes without another command from its requester. Raw unseat refusals are separate.
 #[test]
 fn teardown_wrong_a_holder_letting_go_of_an_unbraced_frame_is_refused() {
+    use worldd::engine::steps::F_MEMBER_LEAVE;
     let (mut k, crews) = Bay::down_to("tdw4", 6);
     let c = crews.unwrap()[0];
     k.leave(2, c);
-    let got = k.hands[3].act("activity:leave", c, BTreeMap::new());
-    refused_as(
-        &got,
-        "support.none",
-        "the last holder lets go of unbraced frame 1",
+    let holder = body_of(&k.w, k.w.souls[3]);
+    let before = where_is(&k.w, k.frames[0]);
+    k.hands[3].send("activity:leave", c, BTreeMap::new());
+    let sequence = k.hands[3].sequence;
+    let until = Instant::now() + Duration::from_secs(10);
+    let pending = loop {
+        let (r, _) = served_copy(&k.w);
+        let pending = r.tree().handle(c).and_then(|h| r.tree().node(h)).is_some_and(|n| {
+            matches!(n.fields().get(&F_MEMBER_LEAVE), Some(Value::Array(ids)) if ids.len() == 4)
+        });
+        assert_eq!(
+            where_is(&k.w, k.frames[0]),
+            before,
+            "blocked leave preserves the supported place"
+        );
+        assert_eq!(before.0, Some(k.bay), "frame remains seated while blocked");
+        if pending || Instant::now() >= until {
+            break pending;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    if !pending {
+        let got = socket_end(&mut k.hands[3].s);
+        panic!(
+            "final holder Leave must remain accepted pending safe lowering, not terminate: {got:?}"
+        );
+    }
+    grips_said(&k.w, c, |phase, bodies| {
+        phase == "souls:held" && bodies.contains(&holder)
+    });
+    k.walk(
+        &[(2, Bay::at(-LOWER_SIDE, FRAME_Z[0]))],
+        "returning helper beside the frame",
     );
-    assert!(
-        got.detail.contains("part:unseat"),
-        "names the step that frees it: {got:?}"
+    let joined = k.hands[2].act("activity:join", c, BTreeMap::new());
+    k.ok(joined, "helper rejoins the ordinary offered holder crew");
+    let got = socket_end(&mut k.hands[3].s);
+    k.ok(
+        got,
+        "original final-holder Leave completes after safe lowering",
     );
     assert_eq!(
-        where_is(&k.w, k.frames[0]).0,
-        Some(k.bay),
-        "frame 1 still in its slot"
+        k.hands[3].sequence, sequence,
+        "no new command from the leaver"
     );
+    grips_said(&k.w, c, |phase, _| phase == "souls:released");
+    assert_eq!(
+        where_is(&k.w, k.frames[0]).0,
+        Some(k.w.ground),
+        "frame lies safely on the ground"
+    );
+}
+
+/// Direct offered crews have the same safe-leave contract as member-runner children. This isolates one standing
+/// frame; no beams or deck are built, and no parent activity is fabricated.
+#[test]
+fn ordinary_frame_holder_leave_waits_supported_without_a_parent_activity() {
+    use worldd::engine::steps::{F_MEMBER_ACTIVITY, F_MEMBER_LEAVE};
+    let mut k = Bay::serve("td-one-holder", 2);
+    k.walk(
+        &[
+            (0, Bay::at(1_060, FRAME_Z[0])),
+            (1, Bay::at(-1_060, FRAME_Z[0])),
+        ],
+        "beside the single frame",
+    );
+    let crew = k.crew(0, &[1]);
+    let got = k.act(0, "part:take", crew, k.frames[0]);
+    k.ok(got, "ordinary offered crew takes the frame");
+    let got = k.put(0, crew, "upright_a", None);
+    k.ok(got, "single frame seated and held without beams");
+    k.leave(0, crew);
+    assert_eq!(tree_members(&k.w, crew), Some(1), "one real holder remains");
+    let before = where_is(&k.w, k.frames[0]);
+    assert_eq!(before.0, Some(k.bay));
+    {
+        let (copy, _) = served_copy(&k.w);
+        let node = copy.tree().node(copy.tree().handle(crew).unwrap()).unwrap();
+        assert!(
+            !node.fields().contains_key(&F_MEMBER_ACTIVITY),
+            "no member parent"
+        );
+    }
+    k.hands[1].send("activity:leave", crew, BTreeMap::new());
+    let until = Instant::now() + Duration::from_secs(10);
+    let pending = loop {
+        let (copy, _) = served_copy(&k.w);
+        let pending = copy.tree().handle(crew).and_then(|h| copy.tree().node(h)).is_some_and(|n| {
+            matches!(n.fields().get(&F_MEMBER_LEAVE), Some(Value::Array(ids)) if ids.len() == 4)
+        });
+        assert_eq!(
+            where_is(&k.w, k.frames[0]),
+            before,
+            "waiting never removes physical support"
+        );
+        assert_eq!(
+            tree_members(&k.w, crew),
+            Some(1),
+            "real holder remains until safe release"
+        );
+        if pending || Instant::now() >= until {
+            break pending;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    if !pending {
+        let got = socket_end(&mut k.hands[1].s);
+        panic!("direct final-holder Leave must remain pending, not terminate: {got:?}");
+    }
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let named = logged(&k.w)
+            .iter()
+            .flat_map(|p| &p.effects)
+            .flat_map(|effect| effect.events.iter().flatten())
+            .any(|event| {
+                event.name.as_str() == "souls:member-waiting"
+                    && event.fields.get(&1) == Some(&crew.to_value())
+                    && event.fields.get(&2) == Some(&Value::Bytes(b"raise.no-foot".to_vec()))
+            });
+        if named {
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "the absent lowering foot stays a named wait"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(where_is(&k.w, k.frames[0]), before);
+    assert_eq!(tree_members(&k.w, crew), Some(1));
 }
 
 // --- Take-down without the deck, on the scripted build's own kinds (N5, 28 Nov). ---------------------------------------

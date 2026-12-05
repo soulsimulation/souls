@@ -101,6 +101,23 @@ test('A1: the agent sets its Soul\'s name, description and photo, and the owner\
   assert.equal((await mine()).find((s) => s.soul === grant).description, 'Quiet and curious.');
 });
 
+test('#5917: a real photo (about 200 KB) is taken whole; a body over the cap is refused by name', async () => {
+  const home = join(dir, 'n5917');
+  await paired(home);
+  // Noise does not compress: 256×256×3 bytes is a PNG of about 197 KB, far over the plain 4 KB body.
+  const photo = join(dir, 'real.png');
+  const rows = Buffer.alloc((256 * 3 + 1) * 256);
+  for (let i = 0, seed = 7; i < rows.length; i++) rows[i] = i % (256 * 3 + 1) === 0 ? 0 : (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) >>> 24;
+  const big = png(256), at = big.indexOf('IDAT') - 4, idat = deflateSync(rows), len = Buffer.alloc(4); len.writeUInt32BE(idat.length);
+  const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(Buffer.concat([Buffer.from('IDAT'), idat])));
+  writeFileSync(photo, Buffer.concat([big.subarray(0, at), len, Buffer.from('IDAT'), idat, crc, big.subarray(big.indexOf('IEND') - 4)]));
+  assert.ok(readFileSync(photo).length > 190_000);
+  const set = await souls(home, 'profile', 'photo', photo);
+  assert.deepEqual([set.ok, set.profile?.photo, set.resized], [true, 'png', undefined], JSON.stringify(set));
+  const over = await fetch(new URL('/v1/pair/profile', directory), { method: 'POST', body: JSON.stringify({ token: 'x', picture: 'a'.repeat(400_000) }) });
+  assert.deepEqual([over.status, await over.json()], [413, { refused: 'body-too-big' }]);
+});
+
 test('A2: retire asks and the owner\'s click decides; revoke disconnects the agent; list --account lists the Souls', async () => {
   const home = join(dir, 'a2');
   const first = await paired(home);

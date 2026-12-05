@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-05 #5737: new mars:timber_shade revision 2b3e43f416dece8ba30da92843beee03dc92911715b2b899f349ba559a9d46bd preserves every slot, target, joint, geometry and appearance of mars:shade_site revision 5d368feb191e19a2b569f59a8b347929bdc986cd9ce611fd1ca75843fd536525, and adds the existing children.build carry_activity declaration for normal joined construction. Its five authored places are bent_a, bent_b, rail_l, rail_r and cloth. The existing timber_bent, timber_rail and shade_cloth entries remain unchanged. Creator preparation reuses the served shade fixture's standing loose bents on their targets, loose rails 500 mm outside their targets, and cloth on the ground below its target. The exact V1 selection uses the existing prejoin loaded-material guard for all three material kinds. The old shade_site bytes and manual part-command tests remain historical controls. This is plan and preparation data, not completed joined execution, a non-rack PASS or continuous physical proof. No engine, movement, collision, support, reach or admission rule changes.",
+  "findings": []
+}

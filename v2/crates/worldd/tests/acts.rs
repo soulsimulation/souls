@@ -377,6 +377,7 @@ fn entries() -> Json {
         &r#"{ "format": "souls-entry/1", "kind": "test:vessel", "owner": "thing",
       "points": { "grip": { "role": "grip", "at_mm": [0, 100, 0] } },
       "forms": { "take": { "who": "anyone", "steps": [{ "step": "take", "move": "press", "at": "grip" }] },
+        "sip": { "who": "anyone", "steps": [{ "step": "move", "move": "consume", "at": "grip" }] },
         "chime": { "who": "anyone", "starts": "act", "steps": [],
           "effects": [{ "change": "timer", "form": "hum", "after_us": 2000000, "event": "will_hum" }] },
         "hum": { "who": "world", "starts": "timer", "steps": [], "effects": [] },
@@ -403,6 +404,8 @@ fn entries() -> Json {
             { "step": "move", "move": "press", "at": "edge" }],
           "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" },
             { "change": "timer", "form": "fade", "after_us": 1000000, "event": "will_fade" }] },
+        "ring_holding": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "holds": "test:vessel" }],
+          "steps": [{ "step": "move", "move": "press", "at": "edge" }], "effects": [] },
         "ring": { "who": "anyone", "starts": "act", "steps": [],
           "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" },
             { "change": "timer", "form": "fade", "after_us": 2000000, "event": "will_fade" }] },
@@ -688,7 +691,15 @@ fn circle_entry() -> Json {
           "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 } } },
         "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
         "steps": [{ "step": "walk_to", "point": { "arg": "place" } }],
-        "effects": [{ "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "took_a_place" }] } } }"#,
+        "effects": [{ "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "took_a_place" }] },
+        "dance": { "who": "anyone", "starts": "act",
+        "takes": { "place": { "type": "slot",
+          "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 } } },
+        "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
+        "steps": [{ "step": "walk_to", "point": { "arg": "place" } }, { "step": "move", "move": "dance", "for_s": 4 }],
+        "effects": [{ "change": "link", "link": "dancer", "from": "actor", "event": "joined_the_dance" },
+          { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "stood_in_the_circle" }] } },
+      "links": { "dancer": { "n": 1, "from": "body", "most": 2, "audience": { "rule": "everyone" } } } }"#,
     )
     .unwrap()
 }
@@ -704,7 +715,7 @@ fn circle_place(ground: Id) -> sim::slots::PlaceAt {
         point: circle_at(),
         facing: Quat::IDENTITY,
         floor: ground,
-        more: import_eden::more_places(Vec3::ZERO, 2, Some([3_000_000, 3_000_000])),
+        more: import_eden::more_places(Vec3::ZERO, 2, Some([3_000_000, 3_000_000]), None),
     }
 }
 
@@ -1605,6 +1616,8 @@ mod crowd_5605;
 mod effect_refused;
 #[path = "acts/held_by_another.rs"]
 mod held_by_another;
+#[path = "acts/mid_turn_copy.rs"]
+mod mid_turn_copy;
 #[path = "acts/named_args.rs"]
 mod named_args;
 #[path = "acts/timer_world_form.rs"]
@@ -2022,6 +2035,108 @@ fn a_walk_a_whole_body_gesture_takes_the_legs_from_ends_claim_taken() {
         "the walk is replaced"
     );
     run.world.stop();
+}
+
+/// #5608 through the gateway: a Soul with a thing in its left hand waves with its right, and with the thing in its
+/// right hand, with its left. Before, it waved with its left either way (the first hand no running move holds). The
+/// first wave is made with the vessel taken into the left hand; the second once the near can is taken into the right
+/// and the vessel put on the rack, the world restarted from its log between the take and the first wave. A move at
+/// the thing the body holds (a `consume`), and one whose form needs a thing in hand, keep the hand that holds it.
+#[test]
+// A real world on the real clock: its log is waited for in real time.
+#[allow(clippy::disallowed_methods)]
+fn i5608_a_wave_with_a_thing_in_one_hand_names_the_other_hand() {
+    let store = Mem::with(Vec::new());
+    let (run, mut a, _) = serve_on("i5608a", store.clone());
+    let none = BTreeMap::new;
+    // The newest record of move `mv`, waited for on the world: the log is written after the answer.
+    let moved = |run: &Run, mv: &str, seen: usize| -> Vec<String> {
+        let records = || -> Vec<Value> {
+            said(run, "souls:form-move")
+                .iter()
+                .filter_map(|f| f.get(&3).cloned())
+                .filter(|r| matches!(r, Value::Map(m) if m.get(&2) == Some(&Value::Bytes(mv.as_bytes().to_vec()))))
+                .collect()
+        };
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while records().len() <= seen && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let last = records().into_iter().nth(seen).expect("its record");
+        let Value::Map(m) = last else { panic!("a map") };
+        let Some(Value::Array(limbs)) = m.get(&4) else {
+            panic!("its limbs")
+        };
+        limbs
+            .iter()
+            .filter_map(|l| match l {
+                Value::Bytes(b) => String::from_utf8(b.clone()).ok(),
+                _ => None,
+            })
+            .collect()
+    };
+    a.act("test:take", Some(vessel()), none())
+        .expect("the vessel taken");
+    assert_eq!(
+        parent(&run.replay(), vessel()),
+        (Some(w1()), Some(1)),
+        "in the left hand"
+    );
+    // Restarted from the log, the world gives the same hand.
+    run.stop();
+    let (run, mut a, _) = serve_on("i5608b", store);
+    // The Soul goes on from its last intent's sequence (the take's), as its gateway does.
+    a.2 = 1;
+    assert_eq!(
+        parent(&run.replay(), vessel()),
+        (Some(w1()), Some(1)),
+        "still in the left hand"
+    );
+    a.act("test:wave", Some(w1()), none())
+        .expect("the wave lands");
+    let first = moved(&run, "souls:wave", 0);
+    println!("#5608 the vessel in the left hand: the wave names {first:?}");
+    assert_eq!(first, ["souls:hand-right"], "the empty right hand");
+    // A move at the thing it holds (a held point) uses the hand that holds it, as before.
+    a.act("test:sip", Some(vessel()), none())
+        .expect("the sip lands");
+    let sip = moved(&run, "souls:consume", 0);
+    println!("#5608 the vessel in the left hand: a consume at it names {sip:?}");
+    assert!(
+        sip.contains(&"souls:hand-left".to_owned()),
+        "the hand that holds it"
+    );
+    // A press at the rack (the take's own press was the first) takes the empty hand; one whose form needs the vessel
+    // in hand uses the hand that holds it.
+    a.act("test:ring_by_hand", Some(rack()), none())
+        .expect("the ring lands");
+    let press = moved(&run, "souls:press", 1);
+    println!("#5608 the vessel in the left hand: a press at the rack names {press:?}");
+    assert_eq!(press, ["souls:hand-right"], "the empty right hand");
+    a.act("test:ring_holding", Some(rack()), none())
+        .expect("the ring lands");
+    let holding = moved(&run, "souls:press", 2);
+    println!("#5608 the vessel in the left hand: a press that needs it held names {holding:?}");
+    assert_eq!(holding, ["souls:hand-left"], "the hand that holds it");
+    a.act("test:take", Some(near_can()), none())
+        .expect("the can taken");
+    assert_eq!(
+        parent(&run.replay(), near_can()),
+        (Some(w1()), Some(2)),
+        "in the right hand"
+    );
+    let item = Value::Array(vec![Value::Array(vec![
+        Value::Bytes(b"item".to_vec()),
+        vessel().to_value(),
+    ])]);
+    a.act("test:put", Some(rack()), p(&[(1, item)]))
+        .expect("the vessel put down");
+    a.act("test:wave", Some(w1()), none())
+        .expect("the wave lands");
+    let second = moved(&run, "souls:wave", 1);
+    println!("#5608 the can in the right hand: the wave names {second:?}");
+    assert_eq!(second, ["souls:hand-left"], "the empty left hand");
+    run.stop();
 }
 
 /// An act's final answer: its sequence, and its receipt's entries or its refusal's name.
@@ -2454,6 +2569,7 @@ fn n1_a_body_found_off_the_ground_walks_out() {
         ],
         y0: 0,
         y1: 2_000_000,
+        loose: false,
     });
     let patch = cut_floor(&scene, HUMAN_RADIUS, GroundTurn::NONE).expect("the new ground");
     b.town
@@ -3110,9 +3226,8 @@ fn lift_entry() -> Json {
 /// at the low stop from the world's start, 4 s up, 8 s at the high stop, 4 s down, and again).
 const LIFT_STOP: i64 = 8_000_000;
 /// The lift's cabin seat as a served world registers it, and its run (`sim::courses::rides::seat_runs`, as
-/// `worldd::places::runs` gives it) on the open ground, from the world's start (world time is real time), each stop
+/// `worldd::places::runs` gives it) on the open ground, from simulation time zero, each stop
 /// [`LIFT_STOP`] long.
-#[allow(clippy::disallowed_methods)]
 fn lift_place(ground: Id) -> (sim::slots::PlaceAt, sim::courses::rides::SeatRun) {
     let place = sim::slots::PlaceAt {
         thing: lift(),
@@ -3126,10 +3241,6 @@ fn lift_place(ground: Id) -> (sim::slots::PlaceAt, sim::courses::rides::SeatRun)
         floor: ground,
         more: Vec::new(),
     };
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_micros() as i64;
     let seats = BTreeMap::from([(1, place.clone())]);
     let at = lift_at();
     let mut runs = sim::courses::rides::seat_runs(
@@ -3137,7 +3248,7 @@ fn lift_place(ground: Id) -> (sim::slots::PlaceAt, sim::courses::rides::SeatRun)
         &seats,
         &|p: Vec3| p.plus(at).ok(),
         &|_, _| Some(0),
-        now,
+        0,
     );
     assert_eq!(runs.len(), 1, "the cabin runs");
     let mut r = runs.remove(0);
@@ -3159,6 +3270,70 @@ fn under_way(r: &Replica) -> Option<Value> {
         .cloned()
 }
 
+#[test]
+fn n14_lift_fixture_refuses_before_start_and_admits_at_its_actual_stop() {
+    let b = bodies().expect("the fixture's bodies");
+    assert_eq!(
+        b.slots.boardable_seat(lift(), -1).unwrap_err().name,
+        "boarding-frame-away"
+    );
+    b.slots
+        .boardable_seat(lift(), 0)
+        .expect("the fixture starts at its actual low stop at simulation time zero");
+}
+
+/// A real gateway connection to the existing controlled simulation fixture.
+fn n14_client(run: &Run, soul: Id) -> Client {
+    let (client, server) = UnixStream::pair().unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let door = run.world.door();
+    std::thread::spawn(move || answers::serve(door, server));
+    Client(client, soul, 0, Vec::new(), Vec::new())
+}
+
+/// Advance the authoritative simulation clock, waiting for checks and durable answers.
+fn n14_at(run: &Run, ms: i64) {
+    let (done, ran) = std::sync::mpsc::channel();
+    run.world
+        .events
+        .send(answers::Event::RunTo {
+            tick: ms / 50,
+            done,
+        })
+        .unwrap();
+    ran.recv_timeout(Duration::from_secs(20)).unwrap();
+}
+
+/// The sync response proves the gateway queued the preceding intent before RunTo is sent.
+/// No simulation tick runs while this barrier is waiting.
+fn n14_act(
+    run: &Run,
+    client: &mut Client,
+    verb: &str,
+    through_ms: i64,
+) -> Result<Vec<u64>, String> {
+    client.send(verb, Some(lift()), BTreeMap::new());
+    client.raw(
+        &encode(&Value::Map(BTreeMap::from([(
+            replica::sync::wire::ASK,
+            Value::Uint(1),
+        )])))
+        .unwrap(),
+    );
+    let mut len = [0; 4];
+    client.0.read_exact(&mut len).unwrap();
+    let mut frame = vec![0; u32::from_be_bytes(len) as usize];
+    client.0.read_exact(&mut frame).unwrap();
+    let Value::Map(sync) = decode(&frame).unwrap().value else {
+        panic!("a sync answer")
+    };
+    assert_eq!(sync.get(&replica::sync::wire::ASK), Some(&Value::Uint(1)));
+    n14_at(run, through_ms);
+    client.answer()
+}
+
 /// N14: a Soul boards a cabin at its stop through the gateway, setting the lift off; another is refused while it is
 /// under way. The rider is carried in its seat while the cabin is between stops (a rise is refused `boarding-frame-away`
 /// and it stays in the slot), and gets off at the far stop, on its feet at that stop's stand point, 4 m from where it
@@ -3167,8 +3342,9 @@ fn under_way(r: &Replica) -> Option<Value> {
 /// and once it is back the Soul boards it again.
 #[test]
 fn n14_a_soul_rides_a_cabin_gets_off_at_the_far_stop_and_boards_again_through_the_gateway() {
-    let (run, mut a, mut b) = serve("n14");
-    let boarded = a.act("test:board", Some(lift()), BTreeMap::new());
+    let run = lockstep();
+    let (mut a, mut b) = (n14_client(&run, w1()), n14_client(&run, w2()));
+    let boarded = n14_act(&run, &mut a, "test:board", 7_000);
     println!("N14 board: {boarded:?}");
     boarded.expect("boarded at its stop");
     let r = run.replay();
@@ -3188,23 +3364,19 @@ fn n14_a_soul_rides_a_cabin_gets_off_at_the_far_stop_and_boards_again_through_th
     let course = replica::schedule::course::Course::read(&courses[&1]).expect("a course");
     assert_eq!(course.stations.len(), 2);
     assert_eq!(course.stations[1].at.z - course.stations[0].at.z, 4_000_000);
-    // Each step waits for its time in the cabin's lap, which starts at the course's t0 in world time: real time here,
-    // µs from the Unix epoch (#1926's way). A slow start or a busy machine never shifts the world against the steps,
-    // and an act sent at a time is checked at that time or later (the ticks due run before an act is taken).
+    // The gateway still frames real requests, while the existing lockstep fixture owns simulation time.
+    // Completed ticks, rather than wall time or request starvation, determine every phase below.
     let lap = course.t0;
-    let into = || Duration::from_micros(u64::try_from(answers::now() - lap).unwrap_or(0));
-    let at = |ms: i64| {
-        if let Ok(wait) = u64::try_from(lap + ms * 1_000 - answers::now()) {
-            std::thread::sleep(Duration::from_micros(wait));
-        }
-    };
+    assert_eq!(lap, 0, "the course and simulation share their origin");
+    let into = || Duration::from_micros((run.world.beat.read().0 * 50_000 - lap).max(0) as u64);
+    let at = |ms| n14_at(&run, ms);
     println!("N14 boarded {:?} into the lap", into());
-    let other = b.act("test:board", Some(lift()), BTreeMap::new());
+    let other = n14_act(&run, &mut b, "test:board", 7_500);
     println!("N14 another board while under way: {other:?}");
     assert!(other.is_err(), "its one seat is taken");
     // On its way to the far stop (it leaves 8 s in and takes 4 s): carried, not set down.
     at(10_000);
-    let away = a.act("test:get_off", Some(lift()), BTreeMap::new());
+    let away = n14_act(&run, &mut a, "test:get_off", 10_200);
     println!("N14 get off on the way: {away:?} {:?} into the lap", into());
     assert_eq!(away, Err("boarding-frame-away".to_owned()));
     assert_eq!(
@@ -3212,17 +3384,14 @@ fn n14_a_soul_rides_a_cabin_gets_off_at_the_far_stop_and_boards_again_through_th
         (Some(lift()), Some(1)),
         "still in its seat"
     );
-    // At the far stop (12 s in, for 8 s) the trip ends: wait for the world to say so while the cabin is there, and
-    // get off.
-    while under_way(&run.replay()) != Some(Value::Uint(0)) && into() < Duration::from_secs(18) {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    // At the far stop (12 s in, for 8 s), the actual world has ended the trip.
+    at(12_500);
     assert_eq!(
         under_way(&run.replay()),
         Some(Value::Uint(0)),
         "the trip ended at the stop"
     );
-    let off = a.act("test:get_off", Some(lift()), BTreeMap::new());
+    let off = n14_act(&run, &mut a, "test:get_off", 16_000);
     println!(
         "N14 get off at the far stop: {off:?} {:?} into the lap",
         into()
@@ -3248,7 +3417,7 @@ fn n14_a_soul_rides_a_cabin_gets_off_at_the_far_stop_and_boards_again_through_th
     );
     // While the cabin is on its way back, a board is refused before any walk, saying when it is back.
     at(21_000);
-    let early = a.act("test:board", Some(lift()), BTreeMap::new());
+    let early = n14_act(&run, &mut a, "test:board", 21_200);
     println!(
         "N14 board while the cabin is away: {early:?} {:?} into the lap",
         into()
@@ -3267,7 +3436,7 @@ fn n14_a_soul_rides_a_cabin_gets_off_at_the_far_stop_and_boards_again_through_th
     );
     // Back at its stop: the Soul boards it again.
     at(24_500);
-    let again = a.act("test:board", Some(lift()), BTreeMap::new());
+    let again = n14_act(&run, &mut a, "test:board", 31_500);
     println!("N14 board again: {again:?} {:?} into the lap", into());
     again.expect("boards again once the cabin is back");
     let r = run.replay();
@@ -3464,4 +3633,533 @@ fn two_far_souls_take_at_once_and_their_approaches_are_planned_off_the_clock() {
         "no route search on the clock"
     );
     run.world.stop();
+}
+
+// #5803: serialize the public Motion changes from the existing publication API. The
+// same-frame fixture needs no transfer; resting samples retain the writer's reparent.
+fn motion_start_part(b: &mut Bodies, r: &Replica) -> Part {
+    let mut sequence = r.version();
+    let effects = b
+        .motion(r.tree())
+        .into_iter()
+        .map(|s| {
+            assert!(
+                s.to.is_none(),
+                "this fixture stays on the same support/frame"
+            );
+            let h = s.handoff;
+            let mut changes = vec![ChangeRec {
+                change: Change::Motion(h),
+                rest: Rest::new(),
+            }];
+            if h.linear == Vec3::ZERO {
+                changes.push(ChangeRec {
+                    change: Change::Reparent {
+                        node: h.node,
+                        from: h.pose.frame,
+                        pose: h.pose,
+                    },
+                    rest: Rest::new(),
+                });
+            }
+            let current = sequence;
+            sequence += 1;
+            Effect {
+                envelope: Envelope {
+                    sequence: current,
+                    at: h.at,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: s.audience,
+                    node: h.node,
+                },
+                body: Body::Changes(changes),
+                events: None,
+                rest: Rest::new(),
+            }
+        })
+        .collect();
+    let part = Part::of_effects(r.header().hash().to_bytes(), effects).unwrap();
+    Part::read(&encode(&part.to_value()).unwrap()).unwrap()
+}
+
+fn motion_start_fixture(restart: bool) -> (Bodies, Replica) {
+    let mut b = bodies().unwrap();
+    let mut r = world();
+    // Publish once, then remain quiet for longer than one second.
+    let first = motion_start_part(&mut b, &r);
+    r.apply(&first).unwrap();
+    b.step(1_500_000);
+    assert!(b.motion(r.tree()).is_empty(), "idle bodies stay silent");
+    if restart {
+        // Recreate the controller at the identical recorded resting pose and clock.
+        let prior = b.poses();
+        b = bodies().unwrap();
+        b.begin(1_500_000);
+        assert_eq!(b.poses(), prior);
+    }
+    let started = b.start(vec![(
+        id(5803),
+        worldd::bodies::Asked {
+            body: w1(),
+            actor: Actor::Soul(w1()),
+            ask: worldd::bodies::Ask::Walk {
+                node: ground(),
+                point: Some(south(3_000_000)),
+                gait: None,
+            },
+            fallbacks: Vec::new(),
+        },
+    )]);
+    assert!(
+        started.iter().all(|(_, result)| result.is_ok()),
+        "{started:?}"
+    );
+    (b, r)
+}
+
+fn motion_start_record(catch_up: bool, restart: bool) -> (Vec<u8>, Pose, i64) {
+    // Observe the true first transition in a separate deterministic run. Never
+    // infer its time from the publication clock or the old public sample.
+    let (mut reference, _) = motion_start_fixture(false);
+    let (before, start_at, first_at) = loop {
+        let before = reference.runner.controller.body(w1()).unwrap().pose;
+        let at = reference.runner.now;
+        assert!(at < 2_500_000, "the walk must start");
+        reference.step(at + reference.runner.tick);
+        if reference
+            .runner
+            .controller
+            .body(w1())
+            .unwrap()
+            .pose
+            .position
+            != before.position
+        {
+            break (before, at, reference.runner.now);
+        }
+    };
+    let (mut b, mut r) = motion_start_fixture(restart);
+    let publish_at = first_at + if catch_up { 3 * b.runner.tick } else { 0 };
+    b.step(publish_at);
+    assert_ne!(
+        b.runner.controller.body(w1()).unwrap().pose.position,
+        before.position
+    );
+    let part = motion_start_part(&mut b, &r);
+    let bytes = encode(&part.to_value()).unwrap();
+    r.apply(&part).expect("serialized public motion applies");
+    let mut replay = world();
+    // The initial fixture publication is empty; this public part replays directly.
+    replay.apply(&Part::read(&bytes).unwrap()).unwrap();
+    assert_eq!(replay.tree().to_state(), r.tree().to_state());
+    (bytes, before, start_at)
+}
+
+fn assert_motion_start(bytes: &[u8], before: Pose, at: i64) {
+    let motions: Vec<_> = Part::read(bytes)
+        .unwrap()
+        .effects
+        .into_iter()
+        .flat_map(|e| {
+            let Body::Changes(changes) = e.body else {
+                return Vec::new();
+            };
+            changes
+                .into_iter()
+                .filter_map(|c| match c.change {
+                    Change::Motion(h) if h.node == w1() => Some(h),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let advanced = motions
+        .iter()
+        .position(|h| h.pose.position != before.position)
+        .expect("an advanced sample");
+    assert!(
+        motions[..advanced]
+            .iter()
+            .any(|h| h.pose == before && h.at == at),
+        "public Motion omits the true pre-step endpoint at {at}: {motions:?}"
+    );
+}
+
+#[test]
+fn motion_start_serializes_true_endpoint_after_long_rest() {
+    let (bytes, before, at) = motion_start_record(false, false);
+    assert_motion_start(&bytes, before, at);
+}
+
+/// #5803: publication order and the physical sample clock are separate contracts.
+/// Use the real answers writer, not the helper that constructs a Part above.
+#[test]
+fn motion_start_keeps_serialized_envelopes_monotone_and_earlier_samples() {
+    let run = lockstep();
+    let (reply, _answers) = std::sync::mpsc::channel();
+    for (soul, to) in [
+        (w1(), south(3_000_000)),
+        (w2(), Vec3::new(at2().x, 0, at2().z - 3_000_000)),
+    ] {
+        run.world
+            .events
+            .send(answers::Event::ArrivalAt {
+                tick: 31,
+                bytes: intent_bytes(soul, 1, "test:walk", Some(ground()), point(to)),
+                reply: reply.clone(),
+            })
+            .unwrap();
+    }
+    let (done, ran) = std::sync::mpsc::channel();
+    run.world
+        .events
+        .send(answers::Event::RunTo { tick: 40, done })
+        .unwrap();
+    ran.recv().unwrap();
+    let store = run.store.clone();
+    run.stop();
+    let bytes = store.0.lock().unwrap().bytes.clone();
+    let parts: Vec<_> = recover(&bytes)
+        .unwrap()
+        .records
+        .into_iter()
+        .filter(|record| !sim::recorder::is_input(record))
+        .map(|record| Part::read(&record).unwrap())
+        .collect();
+    let effects: Vec<_> = parts.iter().flat_map(|part| &part.effects).collect();
+    for (soul, initial) in [(w1(), at1()), (w2(), at2())] {
+        let samples: Vec<_> = effects
+            .iter()
+            .flat_map(|effect| match &effect.body {
+                Body::Changes(changes) => changes.as_slice(),
+                _ => &[],
+            })
+            .filter_map(|change| match &change.change {
+                Change::Motion(sample) if sample.node == soul => Some(sample),
+                _ => None,
+            })
+            .collect();
+        let advanced = samples
+            .iter()
+            .position(|sample| sample.pose.position != initial)
+            .expect("the real controller advanced");
+        let endpoint = samples[..advanced]
+            .iter()
+            .find(|sample| sample.at >= 1_500_000 && sample.pose.position == initial)
+            .expect("the actual pre-step endpoint survives serialization");
+        assert_eq!(endpoint.linear, Vec3::ZERO);
+        assert_eq!(samples[advanced].at - endpoint.at, 50_000);
+        assert_eq!(samples[advanced].pose.frame, endpoint.pose.frame);
+        assert_eq!(samples[advanced].pose.support, endpoint.pose.support);
+    }
+    for pair in effects.windows(2) {
+        assert!(pair[0].envelope.sequence < pair[1].envelope.sequence);
+        assert!(
+            pair[0].envelope.at <= pair[1].envelope.at,
+            "canonical time reversal: sequence {} at {} then sequence {} at {}",
+            pair[0].envelope.sequence,
+            pair[0].envelope.at,
+            pair[1].envelope.sequence,
+            pair[1].envelope.at,
+        );
+    }
+    // Exercise the same strict native reader used by historyTimeline, with the real log's public view.
+    // The ordinary view builder preserves record order; no sorting or timestamp rewriting happens here.
+    let initial = world();
+    let state = initial.tree().to_state();
+    let redactions = replica::views::Redactions::default();
+    let views = replica::views::build(
+        &state,
+        initial.header(),
+        &parts,
+        &[replica::views::Key {
+            node: state.root,
+            level: replica::views::Level::Sampled,
+            audience: Audience::Everyone,
+        }],
+        &redactions,
+    )
+    .unwrap();
+    let bundle = replica::history::Bundle::new(
+        initial.header().hash().to_bytes(),
+        0,
+        60_000_000,
+        replica::history::public_snapshot(&state, &redactions),
+        views[0].to_value(),
+    )
+    .unwrap();
+    let timeline = replica::history::timeline::Timeline::read(
+        initial.header().stored(),
+        bundle.bytes(),
+        &bundle.hash(),
+        0,
+        2_000_000,
+    )
+    .expect("fresh actual serialized motion passes strict native history playback");
+    assert!(timeline.stats.records > 0);
+    assert!(!timeline.transitions.is_empty());
+}
+
+#[test]
+fn motion_start_retains_first_endpoint_across_caught_up_ticks() {
+    let (bytes, before, at) = motion_start_record(true, false);
+    assert_motion_start(&bytes, before, at);
+}
+
+#[test]
+fn motion_start_serialized_replay_and_resting_restart_are_deterministic() {
+    let first = motion_start_record(true, false);
+    assert_eq!(
+        motion_start_record(true, false),
+        first,
+        "deterministic replay"
+    );
+    assert_eq!(motion_start_record(true, true), first, "resting restart");
+    assert_motion_start(&first.0, first.1, first.2);
+}
+
+/// A test skill uses the real runner/controller for two moves separated by rest.
+struct MotionPulses(Vec<(i64, i64)>);
+impl replica::host::Skill for MotionPulses {
+    fn shape(&self) -> replica::bodies::SkillShape {
+        replica::bodies::SkillShape {
+            name: name("test:motion-pulses"),
+            claims: vec![replica::bodies::Want::All(Class::Locomotion)],
+            blocks: Vec::new(),
+            cancelled_by: Vec::new(),
+        }
+    }
+    fn step(&mut self, host: &mut dyn replica::host::Host) -> replica::host::Progress {
+        let moving = self
+            .0
+            .iter()
+            .any(|&(start, end)| start <= host.now() && host.now() < end);
+        host.control(replica::pose::ControllerInput {
+            velocity: if moving {
+                Vec3::new(0, 0, -1_000_000)
+            } else {
+                Vec3::ZERO
+            },
+            mode: replica::pose::Mode::Surface,
+        });
+        replica::host::Progress::Going
+    }
+}
+
+fn motion_pulses(spans: Vec<(i64, i64)>) -> (Bodies, Replica) {
+    let mut b = bodies().unwrap();
+    let r = world();
+    b.step(1_500_000);
+    assert!(b.motion(r.tree()).is_empty());
+    b.runner.start(w1(), Box::new(MotionPulses(spans))).unwrap();
+    (b, r)
+}
+
+#[test]
+fn motion_start_keeps_each_transition_when_one_publication_contains_two_starts() {
+    let spans = vec![(1_500_000, 1_600_000), (1_650_000, 1_750_000)];
+    let (mut b, mut r) = motion_pulses(spans.clone());
+    let (mut reference, _) = motion_pulses(spans);
+    let mut starts = Vec::new();
+    while reference.runner.now < 1_800_000 {
+        let prior = *reference.runner.controller.body(w1()).unwrap();
+        let at = reference.runner.now;
+        reference.step(at + reference.runner.tick);
+        let next = reference.runner.controller.body(w1()).unwrap();
+        if prior.linear == Vec3::ZERO && next.linear != Vec3::ZERO {
+            starts.push((at, prior.pose));
+        }
+    }
+    assert_eq!(starts.len(), 2);
+    b.step(1_800_000);
+    assert_eq!(
+        b.poses(),
+        reference.poses(),
+        "catch-up changes no physical movement"
+    );
+    let part = motion_start_part(&mut b, &r);
+    let bytes = encode(&part.to_value()).unwrap();
+    let motions: Vec<_> = part
+        .effects
+        .iter()
+        .flat_map(|e| match &e.body {
+            Body::Changes(cs) => cs
+                .iter()
+                .filter_map(|c| match &c.change {
+                    Change::Motion(h) if h.node == w1() => Some(*h),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            _ => Vec::new(),
+        })
+        .collect();
+    assert_eq!(
+        motions.len(),
+        3,
+        "two starts, then the current resting sample"
+    );
+    assert_eq!(
+        motions[..2]
+            .iter()
+            .map(|h| (h.at, h.pose))
+            .collect::<Vec<_>>(),
+        starts
+    );
+    assert!(motions.windows(2).all(|pair| pair[0].at < pair[1].at));
+    r.apply(&Part::read(&bytes).unwrap()).unwrap();
+    assert!(
+        b.motion(r.tree()).is_empty(),
+        "published starts are drained"
+    );
+    b.step(3_000_000);
+    assert!(b.motion(r.tree()).is_empty(), "continued rest stays silent");
+}
+
+#[test]
+fn motion_start_preserves_moving_keyframe_cadence_and_standing_turns() {
+    let (mut b, mut r) = motion_pulses(vec![(1_500_000, 2_000_000)]);
+    let mut published = Vec::new();
+    for at in (1_550_000..=2_100_000).step_by(50_000) {
+        b.step(at);
+        let part = motion_start_part(&mut b, &r);
+        for e in &part.effects {
+            if let Body::Changes(cs) = &e.body {
+                published.extend(cs.iter().filter_map(|c| match &c.change {
+                    Change::Motion(h) if h.node == w1() => Some((h.at, h.linear != Vec3::ZERO)),
+                    _ => None,
+                }));
+            }
+        }
+        r.apply(&part).unwrap();
+    }
+    assert_eq!(
+        published,
+        vec![
+            (1_500_000, false),
+            (1_550_000, true),
+            (1_750_000, true),
+            (1_950_000, true),
+            (2_050_000, false)
+        ]
+    );
+    let position = b.runner.controller.body(w1()).unwrap().pose.position;
+    let facing = sim::controller::facing_toward(
+        position,
+        Vec3::new(position.x, position.y, position.z + 1_000_000),
+    )
+    .unwrap();
+    b.runner.controller.face(w1(), facing).unwrap();
+    let mut changed = false;
+    for at in (2_150_000..=2_650_000).step_by(50_000) {
+        b.step(at);
+        let samples = b.motion(r.tree());
+        for sample in samples {
+            assert_eq!(
+                sample.handoff.at, at,
+                "a turn has no synthetic start endpoint"
+            );
+            assert_eq!(sample.handoff.pose.position, position);
+            assert_eq!(sample.handoff.linear, Vec3::ZERO);
+            changed = true;
+        }
+    }
+    assert!(changed, "standing turn is still published");
+}
+
+#[test]
+fn motion_start_does_not_change_slot_or_surface_handoffs() {
+    let (mut b, r) = motion_pulses(vec![(1_500_000, 2_000_000)]);
+    let standing = *b.runner.controller.body(w1()).unwrap();
+    b.step(1_550_000); // An unpublished start must not cross the slot handoff.
+    let at = b.runner.now;
+    b.runner.end(w1(), name("done"));
+    let shape = replica::host::Skill::shape(&MotionPulses(Vec::new()));
+    let driver = b.runner.controller.claim(w1(), &shape).unwrap();
+    let seated = b
+        .runner
+        .controller
+        .slot_in(
+            w1(),
+            driver,
+            Frame {
+                node: circle(),
+                slot: Some(1),
+            },
+            at,
+        )
+        .unwrap();
+    let samples = b.motion(r.tree());
+    assert_eq!(
+        samples.len(),
+        1,
+        "no start endpoint across a changed frame/support"
+    );
+    assert_eq!(samples[0].handoff, seated);
+    assert_eq!(samples[0].to, Some(seated.pose));
+    let risen = b
+        .runner
+        .controller
+        .stand(w1(), driver, standing, at)
+        .unwrap();
+    let samples = b.motion(r.tree());
+    assert_eq!(
+        samples.len(),
+        1,
+        "no stale start after returning to the surface"
+    );
+    assert_eq!(samples[0].handoff, risen);
+    assert_eq!(samples[0].to, Some(risen.pose));
+    assert!(b.motion(r.tree()).is_empty());
+}
+
+#[test]
+fn motion_start_after_recorded_stop_matches_restored_body_state() {
+    let record = |restart| {
+        let (mut b, mut r) = motion_pulses(vec![(1_500_000, 1_600_000)]);
+        for at in (1_550_000..=1_650_000).step_by(50_000) {
+            b.step(at);
+            let part = motion_start_part(&mut b, &r);
+            r.apply(&part).unwrap();
+        }
+        b.step(3_000_000);
+        assert!(b.motion(r.tree()).is_empty());
+        b.runner.end(w1(), name("done"));
+        let placed = b.placed();
+        assert_ne!(
+            placed[&w1()].0.position,
+            at1(),
+            "a recorded walk already happened"
+        );
+        if restart {
+            let (town, _) = town();
+            let mut restored = Bodies::new(town, b.runner.tick).unwrap();
+            for body in b.runner.controller.bodies() {
+                restored.add_body_at(humanoid(), *body, &placed).unwrap();
+            }
+            restored.begin(b.runner.now);
+            assert_eq!(restored.poses(), b.poses(), "restoration moves nobody");
+            b = restored;
+        }
+        b.runner
+            .start(w1(), Box::new(MotionPulses(vec![(3_000_000, 4_000_000)])))
+            .unwrap();
+        b.step(3_200_000);
+        let part = motion_start_part(&mut b, &r);
+        let bytes = encode(&part.to_value()).unwrap();
+        assert_motion_start(&bytes, placed[&w1()].0, 3_000_000);
+        r.apply(&Part::read(&bytes).unwrap()).unwrap();
+        (bytes, r.tree().to_state(), b.poses())
+    };
+    let first = record(false);
+    assert_eq!(
+        record(false),
+        first,
+        "same public history and physical state on replay"
+    );
+    assert_eq!(
+        record(true),
+        first,
+        "same history after recorded resting-state restoration"
+    );
 }

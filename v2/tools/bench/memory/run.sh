@@ -41,10 +41,13 @@ for n in $(seq "$STARTS"); do
   done
   if [ "$n" = "$STARTS" ]; then
     echo "== $label world=$wname start=$n $*"
-    grep -E "^(VmHWM|VmRSS|RssAnon|RssFile|Threads)" "/proc/$P/status" | tr '\n' ' ' | tr -s '\t ' ' '; echo
-    cat "/proc/$P/smaps" > "$OUT/$label.smaps"
-    python3 "$here/smaps.py" "$OUT/$label.smaps"
-    echo "  threads: $(cat /proc/"$P"/task/*/comm 2>/dev/null | sort | uniq -c | sort -rn | awk '{printf "%s x%s, ", $2, $1}')"
+    # No /proc on macOS (#6010): the heap lines only.
+    if [ -d "/proc/$P" ]; then
+      grep -E "^(VmHWM|VmRSS|RssAnon|RssFile|Threads)" "/proc/$P/status" | tr '\n' ' ' | tr -s '\t ' ' '; echo
+      cat "/proc/$P/smaps" > "$OUT/$label.smaps"
+      python3 "$here/smaps.py" "$OUT/$label.smaps"
+      echo "  threads: $(cat /proc/"$P"/task/*/comm 2>/dev/null | sort | uniq -c | sort -rn | awk '{printf "%s x%s, ", $2, $1}')"
+    fi
     grep "^heap${T}" "$log"
     [ -f "$OUT/$label.dhat.json" ] && echo "profile: $OUT/$label.dhat.json (python3 $here/owners.py <it> eb --rules $here/owners.txt)"
   fi

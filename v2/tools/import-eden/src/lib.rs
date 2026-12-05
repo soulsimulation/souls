@@ -930,6 +930,40 @@ pub fn is_body_def(def: &str) -> bool {
     })
 }
 
+/// Whether a node of kind `kind` is a Soul's body to the page (`apps/web/src/v2-engine/bridge.ts` `isBody`: a kind
+/// whose plain name ends `:humanoid` or `:body`), or to the world (its kind's entry is a body family, owner `family`).
+pub fn is_body_kind(kind: &str, families: &BTreeSet<String>) -> bool {
+    let p = plain(kind);
+    p.ends_with(":humanoid") || p.ends_with(":body") || families.contains(p)
+}
+
+/// Refuses a tree that would hold a Soul's body (by [`is_body_kind`]) after the residents are left out (#5886): a
+/// body is born only at its Soul's join, linked to it, so one from facts has no Soul and no search ever finds it.
+fn body_without_soul(b: &Build, entries: &[(String, String)]) -> R<()> {
+    let families: BTreeSet<String> = entries
+        .iter()
+        .filter_map(|(_, e)| replica::rules::json::parse(e).ok())
+        .filter(|e| e.get("owner").and_then(|o| o.str()) == Some("family"))
+        .filter_map(|e| Some(plain(e.get("kind")?.str()?).to_owned()))
+        .collect();
+    let origin: BTreeMap<Id, &str> = b.nodes.iter().map(|(k, v)| (*v, k.as_str())).collect();
+    let found: Vec<String> = (b.specs.iter())
+        .filter(|sp| is_body_kind(&sp.kind, &families))
+        .map(|sp| {
+            let at = origin.get(&sp.id).copied().unwrap_or("?");
+            format!("{at} ({})", sp.kind)
+        })
+        .collect();
+    if found.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "body-without-soul: {} node(s) would be a Soul's body with no Soul: {}",
+        found.len(),
+        found.iter().take(5).cloned().collect::<Vec<_>>().join(", ")
+    ))
+}
+
 /// The facts' things less Souls' bodies (old Eden's 22 residents were exported as `core/humanoid@1` things): the
 /// things kept, each body left out as (origin id, name, def, ref), and what the bake counted for them. A thing that
 /// stood on a body (in its hands) would lose its parent, and is refused by name rather than placed somewhere new.
@@ -1870,8 +1904,16 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
         }
     }
 
+    // #5886: facts carry no Soul links, so a body placed from them would be an orphan, drawn and never found.
+    body_without_soul(&b, entries)?;
+
     // --- Commit: every node by its parent's entry, parents first; then every link by its owning end. -----------------
     let mut tree = Tree::start(root, name(&full[WORLD])?);
+    // #5983: whether each entry's kind can be carried, beside the tree: its things' boxes are never tops.
+    let parsed: Vec<replica::rules::json::Value> = (entries.iter())
+        .filter_map(|(_, e)| replica::rules::json::parse(e).ok())
+        .collect();
+    tree.set_carried_kinds(replica::kinds::defined::carried_kinds(&parsed));
     let header = header(root, &rules)?;
     let mut below: HashMap<Id, Vec<usize>> = HashMap::new();
     for (k, sp) in b.specs.iter().enumerate() {
@@ -2509,8 +2551,11 @@ pub struct BodySlot {
     pub more: Vec<Vec3>,
 }
 
-/// How many rings of places around a slot's point [`more_places`] looks in.
+/// How many rings of places around a slot's point [`more_places`] looks in: three for a slot of up to 37 bodies (all
+/// three rings' places and its point), as many as [`MORE_RINGS_MOST`] for more (#5883: a dance floor of 120), so that
+/// places its space cuts off on one side are made up on another.
 const MORE_RINGS: i64 = 3;
+const MORE_RINGS_MOST: i64 = 24;
 
 /// A standard body's standing reach, µm (`sim::slots::STANDARD_REACH`): a thing no taller is body-sized, so its
 /// footprint is its slots' space.
@@ -2521,22 +2566,29 @@ const BODY_REACH: i64 = 2_060_000;
 /// point, nor closer than their clearance), ring by ring outward (in a ring by x, then z), each with its body's clearance circle
 /// inside the thing's footprint (`bounds`, its `geometry.bounds_mm` across x and z, centred on its origin), so none is
 /// in a neighbour's geometry. At most `most - 1` of them; fewer when fewer fit, and none when the entry declares no
-/// bounds: such a slot holds one body, as before.
-pub fn more_places(at: Vec3, most: u64, bounds: Option<[i64; 2]>) -> Vec<Vec3> {
+/// bounds: such a slot holds one body, as before. `apart`: how far apart the places are, µm, when the slot says
+/// (its `apart_mm`, #5883: dancers an arm's length apart), never nearer than that clearance diameter.
+pub fn more_places(at: Vec3, most: u64, bounds: Option<[i64; 2]>, apart: Option<i64>) -> Vec<Vec3> {
     let Some([w, d]) = bounds else {
         return Vec::new();
     };
     let r = replica::kinds::sizes::Size::Standard.radius_mm() * 1000;
-    let (pitch, row) = (2 * r, 2 * r * 866_025 / 1_000_000);
+    let pitch = apart.map_or(2 * r, |a| a.max(2 * r));
+    let row = pitch * 866_025 / 1_000_000;
+    let rings = if most <= 37 {
+        MORE_RINGS
+    } else {
+        MORE_RINGS_MOST
+    };
     let fits = |x: i64, z: i64| (at.x + x).abs() + r <= w / 2 && (at.z + z).abs() + r <= d / 2;
     // Nearest first by ring (the grid's own distance, exact where rounded lengths are not), then by x and z.
-    let mut grid: Vec<(i64, i64, i64)> = (-MORE_RINGS..=MORE_RINGS)
-        .flat_map(|b| (-MORE_RINGS..=MORE_RINGS).map(move |a| (a, b)))
+    let mut grid: Vec<(i64, i64, i64)> = (-rings..=rings)
+        .flat_map(|b| (-rings..=rings).map(move |a| (a, b)))
         .map(|(a, b)| {
             let ring = a.abs().max(b.abs()).max((a + b).abs());
             (ring, a * pitch + b * pitch / 2, b * row)
         })
-        .filter(|&(ring, x, z)| ring > 0 && ring <= MORE_RINGS && fits(x, z))
+        .filter(|&(ring, x, z)| ring > 0 && ring <= rings && fits(x, z))
         .collect();
     grid.sort_unstable();
     let take = usize::try_from(most.saturating_sub(1)).unwrap_or(usize::MAX);
@@ -2659,10 +2711,16 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
                     Some(J::Int(m)) if *m > 1 => u64::try_from(*m).unwrap_or(u64::MAX),
                     _ => 1,
                 };
+                let apart = match d.get("apart_mm") {
+                    Some(J::Int(mm)) => i64::try_from(*mm).ok().map(|mm| mm.saturating_mul(1000)),
+                    _ => None,
+                };
                 let more = match (most > 1, xz(d.get("fits_mm")), bounds) {
                     (false, ..) => Vec::new(),
-                    (true, Some(fits), _) => more_places(Vec3::ZERO, most, Some(fits)),
-                    (true, None, Some((b, h))) if h <= BODY_REACH => more_places(at, most, Some(b)),
+                    (true, Some(fits), _) => more_places(Vec3::ZERO, most, Some(fits), apart),
+                    (true, None, Some((b, h))) if h <= BODY_REACH => {
+                        more_places(at, most, Some(b), apart)
+                    }
                     _ => Vec::new(),
                 };
                 Some((n, lie, at, stand, board, more))
