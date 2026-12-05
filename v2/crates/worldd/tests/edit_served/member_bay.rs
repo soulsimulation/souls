@@ -2388,11 +2388,39 @@ fn a1_v1_recorded_west_second_feed_first_leg_recovers_after_restart() {
         "fixture-applicability: process stopped after the first leg: {:?}",
         last.pose
     );
+    assert_eq!(
+        last.pose.frame,
+        replica::pose::Frame {
+            node: c.w.ground,
+            slot: None
+        }
+    );
+    let stopped_pose = last.pose;
+    let mut before = replica::apply::Replica::start(initial.header().stored()).unwrap();
+    for part in &parts {
+        if part
+            .effects
+            .iter()
+            .any(|effect| effect.envelope.sequence >= boundary)
+        {
+            break;
+        }
+        before.apply(part).unwrap();
+    }
+    let material = before
+        .tree()
+        .node(before.tree().handle(stock).unwrap())
+        .unwrap();
+    assert_eq!(material.parent(), Some(crew));
+    assert_eq!(material.slot(), Some(sim::activity::carry::SLOT));
+    let held = material.place().unwrap();
+    let held_transform = (held.position, held.orientation, held.support);
     let until = Instant::now() + Duration::from_secs(60);
     loop {
         let (copy, _) = served_copy(&c.w);
         let mut history = replica::apply::Replica::start(copy.header().stored()).unwrap();
         let mut rested = false;
+        let mut previous_y = stopped_pose.position.y;
         for part in feed_restart_parts(&c) {
             history.apply(&part).unwrap();
             if part.effects.iter().any(|e| e.envelope.sequence >= boundary)
@@ -2403,7 +2431,54 @@ fn a1_v1_recorded_west_second_feed_first_leg_recovers_after_restart() {
                     .is_some_and(|node| node.parent() == Some(c.w.ground))
             {
                 rested = true;
-                break;
+                break; // End continuity at the first physical release, before any later re-take.
+            }
+            if part
+                .effects
+                .iter()
+                .any(|effect| effect.envelope.sequence >= boundary)
+            {
+                let material = history
+                    .tree()
+                    .node(history.tree().handle(stock).unwrap())
+                    .unwrap();
+                assert_eq!(material.id(), stock);
+                assert_eq!(material.parent(), Some(crew));
+                assert_eq!(material.slot(), Some(sim::activity::carry::SLOT));
+                let held = material.place().unwrap();
+                assert_eq!(
+                    (held.position, held.orientation, held.support),
+                    held_transform,
+                    "first recovery descent preserves the actual held transform"
+                );
+                for effect in &part.effects {
+                    let replica::effects::Body::Changes(changes) = &effect.body else {
+                        continue;
+                    };
+                    for change in changes {
+                        let replica::effects::Change::Motion(m) = &change.change else {
+                            continue;
+                        };
+                        if m.node != crew {
+                            continue;
+                        }
+                        assert_eq!(m.pose.frame, stopped_pose.frame);
+                        assert_eq!(
+                            (m.pose.position.x, m.pose.position.z, m.pose.orientation),
+                            (
+                                stopped_pose.position.x,
+                                stopped_pose.position.z,
+                                stopped_pose.orientation
+                            ),
+                            "first recovery descent preserves the durable crew's horizontal pose and turn"
+                        );
+                        assert!(
+                            m.pose.position.y <= previous_y,
+                            "recovery may begin below its last durable sample, but never rises"
+                        );
+                        previous_y = m.pose.position.y;
+                    }
+                }
             }
         }
         if rested {
@@ -2551,7 +2626,7 @@ fn observe_recorded_second_feed_first_leg(c: &super::member_steps::Case) -> (sup
                         Some(Value::Bytes(bytes)) => String::from_utf8_lossy(bytes).into_owned(),
                         _ => String::new(),
                     };
-                    last_wait = Some((record, code, reason));
+                    last_wait = Some((record, read_id(&event.fields[&1]).unwrap(), code, reason));
                 }
             }
             let tree = copy.tree();
@@ -2675,10 +2750,26 @@ fn observe_recorded_second_feed_first_leg(c: &super::member_steps::Case) -> (sup
             if selected.len() == 2
                 && audited.contains(&c.parts["sheet_1_1"])
                 && worldd::assembly::in_slot(tree, c.site, first_slot) == Some(c.parts["sheet_1_2"])
-                && let Some((wait_record, code, reason)) = &last_wait
+                && let Some((wait_record, wait_parent, code, reason)) = &last_wait
                 && *wait_record == record
                 && code == "part.out-of-reach"
                 && reason.contains("part.way-blocked")
+                && holds.iter().any(|(active_crew, held)| {
+                    held.load == c.parts["sheet_1_1"]
+                        && held.phase != RELEASED
+                        && !held.holds.is_empty()
+                        && tree
+                            .handle(held.load)
+                            .and_then(|h| tree.node(h))
+                            .is_some_and(|material| material.parent() == Some(*active_crew))
+                        && tree
+                            .handle(*active_crew)
+                            .and_then(|h| tree.node(h))
+                            .is_some_and(|node| {
+                                node.fields().get(&worldd::engine::steps::F_MEMBER_ACTIVITY)
+                                    == Some(&wait_parent.to_value())
+                            })
+                })
             {
                 panic!(
                     "expected pre-fix RED: recorded second sheet never admits its aligned first leg: {code}: {reason}"
