@@ -390,3 +390,106 @@ fn r1_the_first_to_walk_leads_the_other_walks_beside_and_a_restart_ends_the_hold
         "r1: the first walker leads, the other follows 0.5 m beside; a restart ends the hold for both"
     );
 }
+
+/// #5608: a handshake as content's reads in worldd, reaching with its hand (`hand`) to the other's `hand_right`.
+fn hand_handshake() -> Move {
+    let mut mv = handshake();
+    mv.effector = replica::moves::Effector::Held;
+    mv
+}
+
+impl World {
+    /// The hand each member's handshake took, by member, once an offer by 0 to 1 is accepted.
+    fn handshake_hands(&mut self) -> Vec<String> {
+        let (b0, b1) = (self.bodies[0], self.bodies[1]);
+        let offer = self.offer_to(0, 1, 1_000);
+        let ask = self.ask(1, 2_000);
+        self.acts
+            .accept(
+                &mut self.tree,
+                &mut self.mint,
+                &mut self.c,
+                &mut self.due,
+                ask,
+                b1,
+                offer,
+            )
+            .expect("accepted");
+        let refused = self.acts.begin_moves(
+            &mut self.tree,
+            &mut self.c,
+            &mut self.moves,
+            &mut self.due,
+            &mut self.mint,
+            &[hand_handshake()],
+            &Near,
+            &Timeline::start(
+                Mapping::new(0, 0, 1, 1).expect("rate one"),
+                TickRate::new(0, 0, 20).expect("20 a second"),
+                Tempo::per_minute(0, 0, 120).expect("120 a minute"),
+            )
+            .expect("a line"),
+            2_000,
+        );
+        assert!(refused.is_empty(), "{refused:?}");
+        [b0, b1]
+            .iter()
+            .map(|b| {
+                let ev = self
+                    .acts
+                    .stream
+                    .iter()
+                    .flat_map(|e| e.events.iter().flatten())
+                    .find(|ev| {
+                        ev.name.as_str() == "souls:form-move"
+                            && read_id(&ev.fields[&2]).ok() == Some(*b)
+                    })
+                    .expect("its move");
+                let Value::Map(r) = &ev.fields[&3] else {
+                    panic!("a move record")
+                };
+                let Some(Value::Array(limbs)) = r.get(&4) else {
+                    panic!("its limbs")
+                };
+                let hands: Vec<String> = limbs
+                    .iter()
+                    .filter_map(|l| match l {
+                        Value::Bytes(b) => String::from_utf8(b.clone())
+                            .ok()?
+                            .strip_prefix("souls:hand-")
+                            .map(str::to_owned),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(hands.len(), 1, "one hand: {limbs:?}");
+                hands[0].clone()
+            })
+            .collect()
+    }
+}
+
+/// #5608 for an activity's role moves: a handshake takes the declared right hand when it is empty, the empty left when
+/// the right holds something, and with both hands full the hand it got before #5608 (the first free, the left).
+#[test]
+fn i5608_an_activity_handshake_takes_the_declared_hand_when_it_is_empty() {
+    let mut w = touching(2, 0x58);
+    assert_eq!(w.handshake_hands(), ["right", "right"], "both hands free");
+
+    let mut w = touching(2, 0x58);
+    w.hold(0, 1);
+    assert_eq!(
+        w.handshake_hands(),
+        ["left", "right"],
+        "a book in 0's right"
+    );
+
+    let mut w = touching(2, 0x58);
+    w.hold(0, 0);
+    w.hold(0, 1);
+    // origin/main (5ed9aba6c) gives 0 the left here, as this does.
+    assert_eq!(
+        w.handshake_hands()[0],
+        "left",
+        "both of 0's hands full: as before #5608"
+    );
+}
