@@ -1105,6 +1105,77 @@ impl Engine {
         })
     }
 
+    /// Only the same current construction join authorizes deferring a parent departure on its child.
+    pub(super) fn member_parent_leave(&self, tree: &Tree, child: Id, act: &Act) -> bool {
+        let Some(parent) = act.target.filter(|_| act.verb == Verb::Leave) else {
+            return false;
+        };
+        if parent_activity(tree, child) != Some(parent) {
+            return false;
+        }
+        let Some((_, kind, parents)) = self
+            .activities
+            .memberships()
+            .find(|(id, _, _)| *id == parent)
+        else {
+            return false;
+        };
+        self.member_mode(kind) == Some("assembly")
+            && self.activities.members(child).is_some_and(|members| {
+                members.iter().any(|m| {
+                    m.body == act.body
+                        && m.soul == act.soul
+                        && parents
+                            .iter()
+                            .any(|p| p.body == m.body && p.soul == m.soul && p.intent == m.intent)
+                })
+            })
+    }
+
+    /// Accepted departures scoped to this body and construction parent, including a different Leave's obligation.
+    pub(super) fn parent_leave_obligations(&self, tree: &Tree, act: &Act) -> R<Vec<(Id, Act)>> {
+        let Some(parent) = act.target.filter(|_| act.verb == Verb::Leave) else {
+            return Ok(Vec::new());
+        };
+        if !self
+            .activities
+            .memberships()
+            .any(|(id, kind, _)| id == parent && self.member_mode(kind) == Some("assembly"))
+        {
+            return Ok(Vec::new());
+        }
+        let mut pending = Vec::new();
+        for child in self
+            .activities
+            .ids()
+            .into_iter()
+            .filter(|child| parent_activity(tree, *child) == Some(parent))
+        {
+            for (leave, _) in parked_leaves(tree, child)? {
+                if leave.target == Some(parent) && leave.body == act.body && leave.soul == act.soul
+                {
+                    pending.push((child, leave));
+                }
+            }
+        }
+        Ok(pending)
+    }
+
+    pub(super) fn retire_parent_leave(
+        &mut self,
+        tree: &mut Tree,
+        child: Id,
+        leave: &Act,
+        now: Micros,
+    ) -> R<()> {
+        self.clear_parked_leave(tree, child, leave, now)?;
+        for held in self.held.values_mut() {
+            held.retain(|act| act.id != leave.id);
+        }
+        self.rerun.retain(|act| act.id != leave.id);
+        Ok(())
+    }
+
     /// Children left by the explicit parent leave, while the parent membership still authorizes cleanup.
     pub(super) fn member_children(&self, tree: &Tree, act: &Act) -> Vec<Id> {
         let Some(parent) = act.target.filter(|_| act.verb == Verb::Leave) else {
@@ -1274,6 +1345,33 @@ impl Engine {
             .filter(|(id, _, _)| parent_activity(&tree, *id) == Some(activity))
             .map(|(id, _, m)| (id, m.to_vec()))
             .collect();
+        // A committed parent departure takes precedence over the child's next goal or a new crew.
+        // Queue it through the existing answer owner, never dispatch it both here and from an ended lift.
+        for (crew, _) in &crews {
+            for (leave, _) in parked_leaves(&tree, *crew)? {
+                if !self.member_parent_leave(&tree, *crew, &leave) {
+                    continue;
+                }
+                if self.taking.contains_key(crew)
+                    || self.raising.contains_key(crew)
+                    || self.finishing_holds.contains_key(crew)
+                    || self.asm.as_ref().is_some_and(|a| a.busy(*crew))
+                    || self
+                        .carries
+                        .get(crew)
+                        .is_some_and(|c| c.lifting() || c.lowering())
+                {
+                    return Ok(Vec::new());
+                }
+                if let Some(held) = self.held.get_mut(crew) {
+                    held.retain(|act| act.id != leave.id);
+                }
+                if !self.rerun.iter().any(|act| act.id == leave.id) {
+                    self.rerun.push(leave);
+                }
+                return Ok(Vec::new());
+            }
+        }
         for (crew, hands) in &crews {
             if pending_member_leave(&tree, *crew).is_some() {
                 return self.member_leave_step(&tree, c, slots, town, now, *crew, hands, members);
@@ -4064,7 +4162,37 @@ mod leave_tests {
 
     #[test]
     fn parent_leave_is_retained_during_a_native_take_commit() {
-        leave_child(LeaveCase::PendingTake);
+        leave_child(LeaveCase::PendingTake(TakeBoundary::Accepted));
+    }
+
+    #[test]
+    fn ordinary_child_leave_keeps_its_native_take_busy_refusal() {
+        leave_child(LeaveCase::PendingTake(TakeBoundary::Ordinary));
+    }
+
+    #[test]
+    fn pending_parent_leave_drains_once_after_failed_take_commit() {
+        leave_child(LeaveCase::PendingTake(TakeBoundary::Failed));
+    }
+
+    #[test]
+    fn both_pending_parent_leaves_drain_after_failed_take_without_new_work() {
+        leave_child(LeaveCase::PendingTake(TakeBoundary::BothFailed));
+    }
+
+    #[test]
+    fn pending_parent_leave_reopens_its_original_receipt_before_take_commit() {
+        leave_child(LeaveCase::PendingTake(TakeBoundary::Restart));
+    }
+
+    #[test]
+    fn pending_parent_leave_cannot_consume_a_newer_parent_join() {
+        leave_child(LeaveCase::PendingTake(TakeBoundary::NewerJoin));
+    }
+
+    #[test]
+    fn successful_parent_departure_completes_older_leave_before_rejoining_both_scopes() {
+        leave_child(LeaveCase::PendingTake(TakeBoundary::Rejoin));
     }
 
     #[test]
@@ -4170,8 +4298,19 @@ mod leave_tests {
         TrackedDeparture,
         PendingLandingDeparture,
         PendingLiftDeparture,
-        PendingTake,
+        PendingTake(TakeBoundary),
         ParkedNonHolder,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum TakeBoundary {
+        Accepted,
+        Ordinary,
+        Failed,
+        BothFailed,
+        Restart,
+        NewerJoin,
+        Rejoin,
     }
 
     fn leave_child(case: LeaveCase) {
@@ -4202,7 +4341,7 @@ mod leave_tests {
                 | LeaveCase::FinishContacts
                 | LeaveCase::StandingContext
                 | LeaveCase::Stance(_)
-                | LeaveCase::PendingTake
+                | LeaveCase::PendingTake(_)
         );
         let check_recovery = matches!(case, LeaveCase::Recovery);
         let standing = matches!(
@@ -4214,7 +4353,7 @@ mod leave_tests {
                 | LeaveCase::StandingContext
                 | LeaveCase::FinishContacts
                 | LeaveCase::Stance(_)
-                | LeaveCase::PendingTake
+                | LeaveCase::PendingTake(_)
         );
         let lower = matches!(case, LeaveCase::LowerCause);
         let direct = matches!(case, LeaveCase::DirectChild);
@@ -4457,7 +4596,7 @@ mod leave_tests {
                     Change::Create {
                         node: load,
                         kind: load_name.clone(),
-                        pose: if matches!(case, LeaveCase::PendingTake) {
+                        pose: if matches!(case, LeaveCase::PendingTake(_)) {
                             Pose {
                                 position: part_at,
                                 ..pose
@@ -4538,7 +4677,7 @@ mod leave_tests {
                 &mut mint,
                 join,
                 &kind_name,
-                if standing && !matches!(case, LeaveCase::PendingTake) {
+                if standing && !matches!(case, LeaveCase::PendingTake(_)) {
                     load
                 } else {
                     ground
@@ -4565,7 +4704,7 @@ mod leave_tests {
         e.activities.start(&mut tree, &mut c, join, child).unwrap();
         if completion
             && !finishing
-            && !matches!(case, LeaveCase::Stance(_) | LeaveCase::PendingTake)
+            && !matches!(case, LeaveCase::Stance(_) | LeaveCase::PendingTake(_))
         {
             // Setup begins a valid two-person crew, then one actual holder leaves before the measured request.
             for activity in [child, parent] {
@@ -5416,7 +5555,7 @@ mod leave_tests {
         e.activities.stream.clear();
         if let Some(track_case) = match case {
             LeaveCase::Stance(track_case) => Some(track_case),
-            LeaveCase::PendingTake => Some(StanceTrack::Owned),
+            LeaveCase::PendingTake(_) => Some(StanceTrack::Owned),
             _ => None,
         } {
             // No test-installed controller track: a real unseat and put must reach the
@@ -5447,7 +5586,7 @@ mod leave_tests {
                 id: mint.mint().unwrap(),
                 soul,
                 body,
-                verb: if matches!(case, LeaveCase::PendingTake) {
+                verb: if matches!(case, LeaveCase::PendingTake(_)) {
                     Verb::Take
                 } else {
                     Verb::Unseat
@@ -5457,7 +5596,7 @@ mod leave_tests {
             };
             e.act(&tree, &mut c, &mut slots, &town, &unseat, 2_000)
                 .unwrap();
-            if matches!(case, LeaveCase::PendingTake) {
+            if let LeaveCase::PendingTake(boundary) = case {
                 assert!(
                     e.taking.contains_key(&child),
                     "native Take awaits its actual commit"
@@ -5475,14 +5614,52 @@ mod leave_tests {
                     soul,
                     body,
                     verb: Verb::Leave,
-                    target: Some(parent),
+                    target: Some(if boundary == TakeBoundary::Ordinary {
+                        child
+                    } else {
+                        parent
+                    }),
                     params: BTreeMap::new(),
                 };
                 let outcome = e.act(&tree, &mut c, &mut slots, &town, &leave, 2_001);
+                if boundary == TakeBoundary::Ordinary {
+                    assert_eq!(outcome.unwrap_err().name, "crew.setting-in");
+                    assert!(!e.member_leave_pending(&e.member_tree(&tree).unwrap(), leave.id));
+                    return;
+                }
                 assert!(
                     outcome.is_ok(),
                     "one parent Leave must remain pending through Take, not terminate: {outcome:?}"
                 );
+                let answer = PendingLeaveAnswer {
+                    intent: leave.id,
+                    body: leave.body,
+                    key: vec![1, 2, 3],
+                    request: replica::intents::Intent {
+                        actor: Actor::Soul(leave.soul),
+                        verb: n("activity:leave"),
+                        target: Some(replica::intents::Target::Node(parent)),
+                        parameters: BTreeMap::new(),
+                        sequence: 42,
+                        basis: Value::Array(vec![
+                            Value::Bytes(vec![1; 16]),
+                            ground.to_value(),
+                            Value::Uint(1),
+                            Value::Uint(0),
+                        ]),
+                        expiry: 1_000_000,
+                        resources: Vec::new(),
+                        fallbacks: Vec::new(),
+                        replaces: None,
+                        body: None,
+                        reflex: false,
+                    },
+                };
+                append_member_leave_answers(&mut e.out, |id| {
+                    (id == leave.id).then(|| answer.clone())
+                })
+                .unwrap();
+                flush(&mut e, &mut tree);
                 let pending = e.member_tree(&tree).unwrap();
                 let parked = parked_leaves(&pending, child).unwrap();
                 assert_eq!(parked.len(), 1);
@@ -5503,6 +5680,222 @@ mod leave_tests {
                             .unwrap()
                             .iter()
                             .any(|m| m.body == partner && m.intent == partner_join.intent)
+                    );
+                }
+                if boundary == TakeBoundary::Accepted {
+                    return;
+                }
+                let mut leaves = vec![leave.clone()];
+                if boundary == TakeBoundary::BothFailed {
+                    let other = Act {
+                        id: mint.mint().unwrap(),
+                        soul: partner_soul,
+                        body: partner,
+                        ..leave.clone()
+                    };
+                    e.act(&tree, &mut c, &mut slots, &town, &other, 2_002)
+                        .unwrap();
+                    let mut other_answer = answer.clone();
+                    other_answer.intent = other.id;
+                    other_answer.body = partner;
+                    other_answer.request.actor = Actor::Soul(partner_soul);
+                    append_member_leave_answers(&mut e.out, |id| {
+                        (id == other.id).then(|| other_answer.clone())
+                    })
+                    .unwrap();
+                    flush(&mut e, &mut tree);
+                    leaves.push(other);
+                }
+                assert!(
+                    e.member_builds(&tree, &mut c, &mut slots, &town, 2_003)
+                        .is_empty()
+                );
+                assert!(
+                    e.reruns().is_empty(),
+                    "busy Take cannot prematurely dispatch pending departure"
+                );
+                if boundary == TakeBoundary::Restart {
+                    for (id, _) in &bodies {
+                        let drivers: Vec<_> =
+                            c.claims(*id).unwrap().running().keys().copied().collect();
+                        for driver in drivers {
+                            c.release(*id, driver).unwrap();
+                        }
+                    }
+                    let entries = Arc::clone(&e.entries);
+                    let mut resumed = Engine::new(
+                        header.clone(),
+                        e.rules.clone(),
+                        e.kinds.clone(),
+                        Scope([0x59; 16]),
+                    )
+                    .with_loads(&entries)
+                    .with_structure(&entries);
+                    resumed.restore(&tree, &mut c, &mut slots).unwrap();
+                    assert_eq!(
+                        pending_member_leave_answers(&tree).unwrap(),
+                        vec![answer.clone()]
+                    );
+                    assert!(resumed.member_leave_pending(&tree, leave.id));
+                    e = resumed;
+                } else {
+                    let (ready, _) = e.assembled();
+                    assert_eq!(ready.len(), 1);
+                    assert_eq!(ready[0].step, crate::assembly::Step::Taken);
+                    e.part_written(&ready[0], false, 2_004, &tree);
+                    flush(&mut e, &mut tree);
+                }
+                if boundary == TakeBoundary::Rejoin {
+                    let departure = Act {
+                        id: mint.mint().unwrap(),
+                        ..leave.clone()
+                    };
+                    e.act(&tree, &mut c, &mut slots, &town, &departure, 2_005)
+                        .unwrap();
+                    flush(&mut e, &mut tree);
+                    assert_eq!(
+                        e.answered(),
+                        vec![leave.id],
+                        "the original accepted obligation completes once with the real departure"
+                    );
+                    assert!(!e.member_leave_pending(&tree, leave.id));
+                    assert!(pending_member_leave_answers(&tree).unwrap().is_empty());
+                    assert!(!e.waits(leave.id));
+                    let newer = Act {
+                        id: mint.mint().unwrap(),
+                        verb: Verb::Join,
+                        params: BTreeMap::from([(1, Value::Text(role.clone()))]),
+                        ..leave.clone()
+                    };
+                    e.act(&tree, &mut c, &mut slots, &town, &newer, 2_006)
+                        .unwrap();
+                    flush(&mut e, &mut tree);
+                    // A child join derives the newly admitted parent's intent through the same native admission.
+                    let ask = Ask {
+                        intent: newer.id,
+                        soul,
+                        at: 2_007,
+                    };
+                    e.activities.next = tree.next();
+                    e.activities
+                        .join(&mut tree, &mut mint, &mut c, ask, body, child, &role, 1)
+                        .unwrap();
+                    e.activities.stream.clear();
+                    e.unhold(child);
+                    assert!(
+                        e.reruns().is_empty(),
+                        "no completed old obligation survives into the newer joins"
+                    );
+                    assert!(e.answered().is_empty());
+                    for activity in [parent, child] {
+                        assert!(
+                            e.activities
+                                .members(activity)
+                                .unwrap()
+                                .iter()
+                                .any(|m| m.body == body && m.intent == newer.id)
+                        );
+                    }
+                    return;
+                }
+                if boundary == TakeBoundary::NewerJoin {
+                    e.activities.next = tree.next();
+                    e.activities
+                        .leave(
+                            &mut tree,
+                            &mut c,
+                            &mut e.moves,
+                            &mut e.due,
+                            &mut mint,
+                            Ask { at: 2_005, ..join },
+                            body,
+                            parent,
+                        )
+                        .unwrap();
+                    let newer = Ask {
+                        intent: mint.mint().unwrap(),
+                        at: 2_006,
+                        ..join
+                    };
+                    e.activities
+                        .join(&mut tree, &mut mint, &mut c, newer, body, parent, &role, 1)
+                        .unwrap();
+                    e.activities.stream.clear();
+                    assert!(!e.member_parent_leave(&tree, child, &leave));
+                    e.member_builds(&tree, &mut c, &mut slots, &town, 2_007);
+                    assert!(
+                        e.reruns().is_empty(),
+                        "old departure cannot consume the newer join"
+                    );
+                    e.unhold(child);
+                    let queued = e.reruns();
+                    assert_eq!(queued.len(), 1);
+                    assert_eq!(queued[0].id, leave.id);
+                    assert_eq!(
+                        e.act(&tree, &mut c, &mut slots, &town, &queued[0], 2_008)
+                            .unwrap_err()
+                            .name,
+                        "member.authorization-ended"
+                    );
+                    flush(&mut e, &mut tree);
+                    assert!(!e.member_leave_pending(&tree, leave.id));
+                    assert!(
+                        e.activities
+                            .members(parent)
+                            .unwrap()
+                            .iter()
+                            .any(|m| m.body == body && m.intent == newer.intent)
+                    );
+                    return;
+                }
+                let mut completed = BTreeMap::<Id, usize>::new();
+                for now in [2_010, 2_020, 2_030] {
+                    let next = e.member_builds(&tree, &mut c, &mut slots, &town, now);
+                    assert!(next.is_empty());
+                    for retry in e.reruns() {
+                        assert!(leaves.iter().any(|a| leave_ids(a) == leave_ids(&retry)));
+                        *completed.entry(retry.id).or_default() += 1;
+                        e.act(&tree, &mut c, &mut slots, &town, &retry, now)
+                            .unwrap();
+                        flush(&mut e, &mut tree);
+                    }
+                    assert_eq!(
+                        tree.node(tree.handle(load).unwrap()).unwrap().parent(),
+                        Some(ground)
+                    );
+                    assert!(
+                        c.body(body).unwrap().linear == Vec3::ZERO
+                            && c.body(partner).unwrap().linear == Vec3::ZERO
+                    );
+                }
+                for departed in &leaves {
+                    assert_eq!(completed.get(&departed.id), Some(&1));
+                    for activity in [child, parent] {
+                        assert!(
+                            e.activities
+                                .members(activity)
+                                .is_none_or(|ms| ms.iter().all(|m| m.body != departed.body))
+                        );
+                    }
+                    assert!(!e.member_leave_pending(&tree, departed.id));
+                }
+                assert!(pending_member_leave_answers(&tree).unwrap().is_empty());
+                if boundary != TakeBoundary::BothFailed {
+                    assert!(
+                        e.activities
+                            .members(parent)
+                            .unwrap()
+                            .iter()
+                            .any(|m| m.body == partner && m.intent == partner_join.intent)
+                    );
+                } else {
+                    assert!(e.activities.members(parent).is_none_or(|m| m.is_empty()));
+                    assert!(
+                        e.activities
+                            .ids()
+                            .into_iter()
+                            .all(|id| id == parent || id == child),
+                        "with all parent authority withdrawn no replacement child starts"
                     );
                 }
                 return;

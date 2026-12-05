@@ -1716,8 +1716,18 @@ impl Engine {
         if let Some(observer) = &self.controller_tick_observer {
             let _ = observer.send(("act", self.controller_tick));
         }
-        let children = self.member_children(live, a);
+        let obligations = self.parent_leave_obligations(live, a)?;
         let mut current = live.frozen();
+        if let Some((child, leave)) = obligations.iter().find(|(child, leave)| {
+            leave.id == a.id && !self.member_parent_leave(live, *child, leave)
+        }) {
+            self.retire_parent_leave(&mut current, *child, leave, now)?;
+            return Err(refusal(
+                "member.authorization-ended",
+                "the pending departure no longer names the current parent and child join",
+            ));
+        }
+        let children = self.member_children(live, a);
         for child in children {
             let mut leave = a.clone();
             leave.target = Some(child);
@@ -1746,6 +1756,22 @@ impl Engine {
             }
         }
         let r = self.act_on(&current, c, slots, town, (a, a), now);
+        if !obligations.is_empty()
+            && r.is_ok()
+            && a.target.is_some_and(|parent| {
+                self.activities
+                    .members(parent)
+                    .is_none_or(|ms| ms.iter().all(|m| m.body != a.body || m.soul != a.soul))
+            })
+        {
+            let mut departed = self.member_tree(live)?;
+            for (child, leave) in obligations {
+                self.retire_parent_leave(&mut departed, child, &leave, now)?;
+                if leave.id != a.id && !self.answered.contains(&leave.id) {
+                    self.answered.push(leave.id);
+                }
+            }
+        }
         if let Some((crew, from, to)) = self.unmarked.take()
             && r.is_err()
         {
@@ -2150,6 +2176,10 @@ impl Engine {
                 if self.taking.contains_key(&activity)
                     || self.asm.as_ref().is_some_and(|s| s.busy(activity))
                 {
+                    if self.member_parent_leave(&tree, activity, original) {
+                        self.keep_parked_leave(&mut tree, activity, original, now)?;
+                        return Ok(());
+                    }
                     return Err(refusal("crew.setting-in", show(activity)));
                 }
                 // #5067: the last member's leave waits while its carry's load is on its way down: the node holds it.
