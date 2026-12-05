@@ -366,7 +366,7 @@ export async function homeCommand(home, command, args = [], options = {}) {
       const [{ startDashboard }, { soulBasics }, { automationView }, { soulDays }] = await Promise.all([import('./dashboard.mjs'), import('./dashboard-data.mjs'), import('./automation.mjs'), import('./soul-day.mjs')]);
       // #6086 (K35): whether this machine has a headless browser, looked for once; a recording is made only on the owner's click.
       let browser;
-      const pwOf = async () => (browser ??= (await import('../shoot/recall.mjs')).playwrightFor(home, process.env));
+      const pwOf = async () => (browser !== undefined ? browser : (browser = (await import('../shoot/recall.mjs')).playwrightFor(home, process.env)));
       const mine = (soul) => { if (!listSouls(home).some((s) => s.id === soul)) throw new Refused('no-such-soul', 'no such Soul in this home'); return join(home, 'souls', soul); };
       const recordings = {
         turn: async (soul, on) => (await import('../shoot/recordings.mjs')).setRecordings(mine(soul), { on }),
