@@ -19,6 +19,15 @@
 //! - **Crowded wide links** (0.133 A2-4). A wide link is taken in turns too while crowded ([`Turns::crowded`]): from
 //!   the tick a walker marks itself waiting for it (the walk does so when bodies crowd its mouth) to the tick none
 //!   waits for it and none is inside on its turn; then its state is dropped. Its grants wait for [`WIDE_SPACING`].
+//! - **A flight of steps** (#6032) is taken in turns as one link: steps, each rising, the top of one within 2 ×
+//!   [`ROOM`] of the foot of the next on one floor ([`FlightLink`], found by the town). Its own ends, the foot of its
+//!   lowest steps and the top of its highest, are taken in turns always, as a narrow link is, while anyone waits for
+//!   them or is inside; its steps between keep their own turns. Who is on it and which way they go (inside one of
+//!   its steps, waiting on a tread between them, or walking a tread since its last step) is the owner's fact
+//!   ([`FlightFacts`]); [`Turns::flight`] names the end it lets walkers on by, one direction at a time as a link's
+//!   turns go: none while a walker on it goes the other way, the direction changing only when it is empty, and after
+//!   [`RUN`] walkers or [`RUN_TIME`] while the other end waits. So walkers going opposite ways never meet on its
+//!   treads, where each group would stand on the step mouth the other needs.
 //!
 //! Integers only: µm and µs. Not here: crowds in the open, rides (N12), the order to stay (E3), a walker that waits
 //! too long (N10).
@@ -103,6 +112,44 @@ pub struct State {
     pub waits: BTreeMap<Id, (Micros, u32)>,
 }
 
+/// A step's place in a flight of steps (#6032): the flight's key (its least step's id), the step's end on the foot's
+/// side (its lower end), and which of its two ends is one of the flight's own ends (its foot or its top).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FlightLink {
+    pub key: Id,
+    pub low: u8,
+    pub outer: [bool; 2],
+}
+
+impl FlightLink {
+    /// The way a walker goes that comes in by end `end`: 0 up (in by the lower end), 1 down.
+    pub fn way(&self, end: u8) -> u8 {
+        u8::from(end != self.low)
+    }
+
+    /// Whether it is one of the flight's own ends, taken in turns always.
+    pub fn is_end(&self) -> bool {
+        self.outer.contains(&true)
+    }
+}
+
+/// What the owner reads of a flight of steps as of the last tick (#6032): how many wait at its own ends to come on
+/// it going each way (0 up, by its foot; 1 down, by its top), and whether any walker on it goes each way, a walker
+/// let on and not yet inside included.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FlightFacts {
+    pub waiting: [usize; 2],
+    pub on: [bool; 2],
+}
+
+/// A flight of steps' turn state (#6032): the way it lets walkers on, as a link's [`State`] holds its direction.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FlightState {
+    pub dir: Option<u8>,
+    pub since: Micros,
+    pub entered: u32,
+}
+
 /// The turn states of the narrow links, by owning node and link.
 #[derive(Default)]
 pub struct Turns {
@@ -110,11 +157,77 @@ pub struct Turns {
     /// The wide links taken in turns while crowded (0.133 A2-4): from the tick a walker marks itself waiting for one
     /// (it does so when bodies crowd its mouth) to the tick none waits for it and none is inside.
     pub crowded: BTreeSet<Id>,
+    /// Each step of a flight of steps, by id (#6032), as the town found them in its buildings.
+    pub flight_links: BTreeMap<Id, FlightLink>,
+    /// Each flight taken in turns now, by key: dropped when none is on it and none waits at its ends.
+    pub flights: BTreeMap<Id, FlightState>,
+    /// Each walker on a flight: its key, the way it goes, and whether the step it is inside leaves the flight.
+    pub on_flight: BTreeMap<Id, (Id, u8, bool)>,
 }
 
 impl Turns {
     pub fn new() -> Turns {
         Turns::default()
+    }
+
+    /// Turns with the flights of steps `flight_links` (#6032).
+    pub fn with_flights(flight_links: BTreeMap<Id, FlightLink>) -> Turns {
+        Turns {
+            flight_links,
+            ..Turns::default()
+        }
+    }
+
+    /// Whether link `link` is taken in turns now without being narrow: crowded (A2-4), or one of a flight's own ends.
+    pub fn wide_in_turns(&self, link: Id) -> bool {
+        self.crowded.contains(&link) || self.flight_links.get(&link).is_some_and(|f| f.is_end())
+    }
+
+    /// The way flight `key` lets walkers on at world time `at`, from its facts as of the last tick (#6032): `None`
+    /// while it lets none on. Its direction changes only when no walker is on it: to the other way when that way
+    /// waits and this one does not, or this one has run [`RUN`] walkers or [`RUN_TIME`]; with no direction, to the
+    /// way more wait to go (up on a tie). It lets none on while a walker on it goes the other way, or once its run is
+    /// spent. A flight none is on and none waits for is dropped.
+    pub fn flight(&mut self, key: Id, f: &FlightFacts, at: Micros) -> Option<u8> {
+        if f.on == [false, false] && f.waiting == [0, 0] {
+            self.flights.remove(&key);
+            return None;
+        }
+        let s = self.flights.entry(key).or_default();
+        let waits = [f.waiting[0] > 0, f.waiting[1] > 0];
+        let spent = |s: &FlightState, d: u8| {
+            waits[usize::from(1 - d)] && (s.entered >= RUN || at - s.since >= RUN_TIME)
+        };
+        let to = match (f.on, s.dir) {
+            // One going one way is on it (let on by a step of its own, or walking the other way from a tread): that
+            // way it goes.
+            ([true, false], _) => Some(0),
+            ([false, true], _) => Some(1),
+            ([true, true], d) => d,
+            (_, None) => (0..2u8)
+                .filter(|&e| waits[usize::from(e)])
+                .max_by_key(|&e| (f.waiting[usize::from(e)], 1 - e)),
+            (_, Some(d))
+                if spent(s, d) || (!waits[usize::from(d)] && waits[usize::from(1 - d)]) =>
+            {
+                Some(1 - d)
+            }
+            (_, d) => d,
+        };
+        if to != s.dir {
+            s.dir = to;
+            s.since = at;
+            s.entered = 0;
+        }
+        let d = s.dir?;
+        (!f.on[usize::from(1 - d)] && !spent(s, d)).then_some(d)
+    }
+
+    /// A walker let on flight `key` (#6032): one more of its run.
+    pub fn flight_entered(&mut self, key: Id) {
+        if let Some(s) = self.flights.get_mut(&key) {
+            s.entered += 1;
+        }
     }
 
     /// The state of link `link`, if its owner has written one.

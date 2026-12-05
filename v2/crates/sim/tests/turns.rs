@@ -459,3 +459,130 @@ fn a2_4_a_waiter_out_gapped_at_a_narrow_place_is_let_in() {
         "the far waiter goes once passed over {PASSED_NARROW} times by later ones"
     );
 }
+
+/// A flight of three treads inside one floor (#6032): a deck 500 mm up, its foot landing x -7 m to -3.84 m, three
+/// treads 1.28 m deep (0.6 m for a body's centre, once the floor is shrunk by its radius at each step, as Eden's are)
+/// and 150 mm apart in height, and its top landing x 0 to 4 m, all 3 m wide. Every edge is more than two steps above
+/// the ground, so the deck is walked on by its own four steps alone.
+const FLIGHT: &str = r#"{
+  "format": "souls/import-eden/1",
+  "kinds": [{"ref": "core-deck@1", "hash": "aa", "name": "core:deck", "form": "point"}],
+  "things": [
+    {"id": "e_flight", "def": "core-deck@1", "ref": "core-deck@1", "parent": null, "pose": [0, 0, 0, 0],
+     "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "test-flight",
+     "floors": [
+       {"level": 1, "y": 500, "polygon": [[-7000, -1500], [-3840, -1500], [-3840, 1500], [-7000, 1500]]},
+       {"level": 1, "y": 650, "polygon": [[-3840, -1500], [-2560, -1500], [-2560, 1500], [-3840, 1500]]},
+       {"level": 1, "y": 800, "polygon": [[-2560, -1500], [-1280, -1500], [-1280, 1500], [-2560, 1500]]},
+       {"level": 1, "y": 950, "polygon": [[-1280, -1500], [0, -1500], [0, 1500], [-1280, 1500]]},
+       {"level": 1, "y": 1100, "polygon": [[0, -1500], [4000, -1500], [4000, 1500], [0, 1500]]}]}
+  ],
+  "doors": [],
+  "places": [{"id": "p_yard", "name": "yard", "kind": "zone", "of": "area",
+              "polygon": [[-30000, -30000], [30000, -30000], [30000, 30000], [-30000, 30000]]}],
+  "bake": {"things": 1, "doors": 0, "rooms": 0, "floors": 1, "floor surfaces": 5, "solids": 0, "slots": 0, "windows": 0, "doorways": 0},
+  "byRef": {"core-deck@1": 1}
+}"#;
+
+/// #6032: two walkers going opposite ways on a flight of three treads both arrive, and never stand on its treads at
+/// once: one waits at the foot or the top while the other goes over. Before, each step kept its own turns, and both
+/// came on together.
+#[test]
+fn a_flight_of_steps_is_taken_in_turns_as_one_link() {
+    use replica::world_model::plain;
+    let im = import_eden::load(FLIGHT).expect("the flight loads");
+    let floor = {
+        let t = &im.tree;
+        t.children(t.handle(im.nodes["e_flight"]).unwrap())
+            .unwrap()
+            .iter()
+            .filter_map(|&c| t.node(c))
+            .find(|n| plain(n.kind().as_str()) == import_eden::FLOOR)
+            .map(|n| n.id())
+            .expect("the deck's floor")
+    };
+    let (mut t, _) = common::town_of(im, b"souls/turns-test/flight");
+    let mut steps: Vec<&sim::links::Link> = t
+        .buildings
+        .iter()
+        .flat_map(|b| b.links.iter())
+        .filter(|l| l.kind == Kind::Step && l.nodes == [floor, floor])
+        .collect();
+    steps.sort_by_key(|l| l.line[0].x.min(l.line[l.line.len() - 1].x));
+    for l in &steps {
+        println!(
+            "step {}: from x {} to {} mm, y {} to {} mm, width {} mm",
+            show(l.id),
+            l.line[0].x / 1000,
+            l.line[l.line.len() - 1].x / 1000,
+            l.line[0].y / 1000,
+            l.line[l.line.len() - 1].y / 1000,
+            l.width / 1000
+        );
+    }
+    assert_eq!(
+        steps.len(),
+        4,
+        "four steps: three treads between the landings"
+    );
+    // The flight's treads lie between its foot's top and its top's foot, in x.
+    let xs = |l: &sim::links::Link| {
+        let (a, b) = (l.line[0].x, l.line[l.line.len() - 1].x);
+        (a.min(b), a.max(b))
+    };
+    let (foot, top) = (xs(steps[0]).0, xs(steps[3]).1);
+    let mut c = Runner::new(TICK);
+    let up = stand(&t, id(1), floor, Vec3::new(-5_500_000, 500_000, -500_000));
+    let down = stand(&t, id(2), floor, Vec3::new(2_500_000, 1_100_000, 500_000));
+    walk(
+        &mut c,
+        &mut t,
+        up,
+        SPEED,
+        floor,
+        Vec3::new(3_000_000, 1_100_000, -800_000),
+    )
+    .unwrap_or_else(|e| panic!("no plan up: {}: {}", e.name, e.detail));
+    walk(
+        &mut c,
+        &mut t,
+        down,
+        SPEED,
+        floor,
+        Vec3::new(-6_000_000, 500_000, 800_000),
+    )
+    .unwrap_or_else(|e| panic!("no plan down: {}: {}", e.name, e.detail));
+    let on = |c: &Runner, who: Id| {
+        let x = c.controller.body(who).unwrap().pose.position.x;
+        x > foot && x < top
+    };
+    let (mut both, mut waited) = (0, [0u64; 2]);
+    for _ in 0..1_200 {
+        if c.runs.is_empty() {
+            break;
+        }
+        c.tick(&mut t)
+            .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+        let here = [on(&c, id(1)), on(&c, id(2))];
+        if here == [true, true] {
+            both += 1;
+        }
+        for (k, who) in [id(1), id(2)].into_iter().enumerate() {
+            if waiting(c.fields.get(&who)).is_some() && !here[k] {
+                waited[k] += 1;
+            }
+        }
+    }
+    let at = |who: Id| arrived(&c, who).map(|a| a / 1000);
+    println!(
+        "flight: up arrived at {:?} ms, down at {:?} ms; ticks both on the treads {both}; ticks waiting off them: up \
+         {}, down {}",
+        at(id(1)),
+        at(id(2)),
+        waited[0],
+        waited[1]
+    );
+    assert!(at(id(1)).is_some() && at(id(2)).is_some(), "both arrive");
+    assert_eq!(both, 0, "never both on the flight's treads at once");
+    assert!(waited[1] > 0, "the one going down waits at the top");
+}

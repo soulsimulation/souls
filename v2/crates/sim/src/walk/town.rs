@@ -60,7 +60,7 @@ use crate::ground::{
     HUMAN_RADIUS, Meet, OpenGround, Piece, Terrain, Versions, changed, exits, grounds,
 };
 use crate::host::Links;
-use crate::links::turns::{Facts, ROOM, Turns, narrow};
+use crate::links::turns::{Facts, FlightFacts, FlightLink, ROOM, Turns, narrow};
 use crate::links::{
     Building, Doors, F_OPEN, Kind, Open, SquareMeet, back, floor_joins, ground_doors,
 };
@@ -855,6 +855,74 @@ fn link_index(buildings: &[Building]) -> BTreeMap<Id, (usize, usize)> {
     at
 }
 
+/// The flights of steps in `buildings` (#6032), by step: in one building, steps each rising along its line, the
+/// top of one within 2 × [`ROOM`] of the foot of the next on one floor, two or more together. A step's end that no
+/// other step's meets is one of the flight's own ends: the foot of a lowest step, the top of a highest.
+fn flights_of(buildings: &[Building]) -> BTreeMap<Id, FlightLink> {
+    let mut out = BTreeMap::new();
+    for b in buildings {
+        // Each rising step: its id, its lower end's index, and its lower and upper ends.
+        let steps: Vec<(Id, u8, crate::links::End, crate::links::End)> = b
+            .links
+            .iter()
+            .filter(|l| l.kind == Kind::Step && l.blocked.is_none())
+            .filter_map(|l| {
+                let (first, last) = (l.line.first()?.y, l.line.last()?.y);
+                let low = match first.cmp(&last) {
+                    std::cmp::Ordering::Less => 0u8,
+                    std::cmp::Ordering::Greater => 1,
+                    std::cmp::Ordering::Equal => return None,
+                };
+                Some((
+                    l.id,
+                    low,
+                    l.ends[usize::from(low)]?,
+                    l.ends[usize::from(1 - low)]?,
+                ))
+            })
+            .collect();
+        let n = steps.len();
+        // Who each step's group is (the least index joined to it), and whether a step meets it below and above.
+        let mut group: Vec<usize> = (0..n).collect();
+        let (mut below, mut above) = (vec![false; n], vec![false; n]);
+        let near = i128::from(2 * ROOM) * i128::from(2 * ROOM);
+        let root = |g: &[usize], mut i: usize| {
+            while g[i] != i {
+                i = g[i];
+            }
+            i
+        };
+        for i in 0..n {
+            for j in 0..n {
+                let (top, foot) = (steps[i].3, steps[j].2);
+                if i == j || top.floor != foot.floor || dist2(top.middle(), foot.middle()) > near {
+                    continue;
+                }
+                above[i] = true;
+                below[j] = true;
+                let (a, c) = (root(&group, i), root(&group, j));
+                group[a.max(c)] = a.min(c);
+            }
+        }
+        let mut members: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for i in 0..n {
+            members.entry(root(&group, i)).or_default().push(i);
+        }
+        for m in members.values().filter(|m| m.len() > 1) {
+            let key = m.iter().map(|&i| steps[i].0).min().expect("two or more");
+            for &i in m {
+                let low = steps[i].1;
+                let mut outer = [false; 2];
+                outer[usize::from(low)] = !below[i];
+                outer[usize::from(1 - low)] = !above[i];
+                out.entry(steps[i].0)
+                    .or_insert(FlightLink { key, low, outer });
+            }
+        }
+    }
+    out
+}
+
 /// Link `id` in `buildings`, by the index [`link_index`] made of them.
 fn find_link<'b>(
     link_at: &BTreeMap<Id, (usize, usize)>,
@@ -879,6 +947,7 @@ impl Town {
             Town::assemble_for(&tree, ground, &versions, Size::Standard, threads)?;
         let link_at = link_index(&buildings);
         let passages = passages_of(&buildings, ground);
+        let flights = flights_of(&buildings);
         Ok(Town {
             tree,
             classes: BTreeMap::new(),
@@ -891,7 +960,7 @@ impl Town {
             link_at,
             passages,
             doors,
-            turns: Some(Turns::new()),
+            turns: Some(Turns::with_flights(flights)),
             spots: Spots::new(),
             meter: None,
             spent: Cell::new(Spent::default()),
@@ -1881,6 +1950,9 @@ impl Town {
             square_pieces: &mut self.square_pieces,
         }
         .put(&self.tree, ground, fresh, after, &versions);
+        if let Some(t) = self.turns.as_mut() {
+            t.flight_links = flights_of(&self.buildings);
+        }
         self.versions = versions;
         // The wet surfaces follow the map's wet pieces (#3225).
         if self.water.built {
@@ -2258,7 +2330,7 @@ impl Town {
             link_at: self.link_at.clone(),
             passages: self.passages.clone(),
             doors: Doors::new(d.header.clone(), d.rules.clone(), d.next),
-            turns: Some(Turns::new()),
+            turns: Some(Turns::with_flights(flights_of(&self.buildings))),
             spots: Spots::new(),
             meter: None,
             spent: Cell::new(Spent::default()),
@@ -2302,6 +2374,7 @@ impl Town {
         );
         let link_at = town.link_at.clone();
         let passages = town.passages.clone();
+        let flights = flights_of(&buildings);
         let planner = Town {
             tree: frozen,
             classes: BTreeMap::new(),
@@ -2314,7 +2387,7 @@ impl Town {
             link_at,
             passages,
             doors: planner_doors,
-            turns: Some(Turns::new()),
+            turns: Some(Turns::with_flights(flights)),
             spots: Spots::new(),
             meter: None,
             spent: Cell::new(Spent::default()),
@@ -3504,13 +3577,30 @@ impl World for Town {
             .flatten()
             .collect();
         ids.extend(turns.owners.values().flat_map(|m| m.keys().copied()));
+        // The way each flight of steps lets walkers on now (#6032).
+        let lets = flight_turns(turns, marks, crossings, link_at, buildings, at);
         let mut refused = None;
         for id in ids {
             let Some(l) = find_link(link_at, buildings, id) else {
                 continue;
             };
+            let flight = turns
+                .flight_links
+                .get(&id)
+                .copied()
+                .filter(FlightLink::is_end);
+            // A wide flight's own end is taken in turns while anyone waits for it or is inside it (#6032).
+            if !narrow(l) && flight.is_some() {
+                if !marks
+                    .iter()
+                    .any(|m| m.waiting.map(|w| w.0) == Some(id) || m.crossing == Some(id))
+                {
+                    turns.forget(l);
+                    continue;
+                }
+            }
             // A wide link is taken in turns while anyone waits for it or is inside it on its turn (A2-4).
-            if !narrow(l) {
+            else if !narrow(l) {
                 let busy = marks.iter().any(|m| m.waiting.map(|w| w.0) == Some(id))
                     || (turns.crowded.contains(&id)
                         && marks.iter().any(|m| m.crossing == Some(id)));
@@ -3526,11 +3616,9 @@ impl World for Town {
             for m in marks {
                 if let Some((w, gap)) = m.waiting
                     && w == id
-                    && let Some(k) = (0..2)
-                        .filter(|&k| l.ends[k].is_some_and(|e| e.floor == m.node))
-                        .min_by_key(|&k| l.ends[k].map_or(i128::MAX, |e| dist2(m.at, e.middle())))
+                    && let Some(k) = waits_at(l, m)
                 {
-                    f.waiting[k].push((gap, m.who));
+                    f.waiting[usize::from(k)].push((gap, m.who));
                 }
                 if m.crossing == Some(id)
                     && let Some(c) = crossings.get(&m.who)
@@ -3550,9 +3638,28 @@ impl World for Town {
                     })
                 });
             }
+            // A flight's own end lets walkers on only the way the flight lets them on now (#6032): one waiting there
+            // to come on another way waits for no turn of this step yet.
+            if let Some(fl) = flight {
+                let way = lets.get(&fl.key).copied().flatten();
+                for k in 0..2u8 {
+                    if fl.outer[usize::from(k)] && way != Some(fl.way(k)) {
+                        f.waiting[usize::from(k)].clear();
+                    }
+                }
+            }
+            let before = turns.state(l).and_then(|s| s.granted);
             // One link's refusal does not stop the others' writes; the first is returned once all are written.
             if let Err(r) = turns.write(l.owner, l, &f, at) {
                 refused.get_or_insert(r);
+            }
+            if let Some(fl) = flight
+                && let Some(s) = turns.state(l)
+                && s.granted.is_some()
+                && s.granted != before
+                && s.dir.is_some_and(|d| fl.outer[usize::from(d)])
+            {
+                turns.flight_entered(fl.key);
             }
         }
         refused.map_or(Ok(()), Err)
@@ -4653,6 +4760,78 @@ impl Town {
     }
 }
 
+/// The end of link `l` a body at its mark `m` waits at: the nearer of its ends on the body's node.
+fn waits_at(l: &crate::links::Link, m: &Mark) -> Option<u8> {
+    (0..2u8)
+        .filter(|&k| l.ends[usize::from(k)].is_some_and(|e| e.floor == m.node))
+        .min_by_key(|&k| l.ends[usize::from(k)].map_or(i128::MAX, |e| dist2(m.at, e.middle())))
+}
+
+/// Who is on each flight of steps and which way they go, as of the last tick's marks, and the way each flight lets
+/// walkers on now ([`Turns::flight`], #6032). A walker is on a flight while it is inside one of its steps (the way it
+/// came in), waits at a step's end between two of its treads, or walks a tread since its last step there; it is off
+/// once a step that leaves the flight has carried it, or it rests. One waiting at a flight's own end waits to come on.
+/// A walker let on and not yet inside is on it.
+fn flight_turns(
+    turns: &mut Turns,
+    marks: &[Mark],
+    crossings: &BTreeMap<Id, Crossing>,
+    link_at: &BTreeMap<Id, (usize, usize)>,
+    buildings: &[Building],
+    at: Micros,
+) -> BTreeMap<Id, Option<u8>> {
+    if turns.flight_links.is_empty() {
+        return BTreeMap::new();
+    }
+    let mut facts: BTreeMap<Id, FlightFacts> = BTreeMap::new();
+    let mut was = std::mem::take(&mut turns.on_flight);
+    for m in marks {
+        let last = was.remove(&m.who);
+        let now = if let Some(link) = m.crossing {
+            match (turns.flight_links.get(&link), crossings.get(&m.who)) {
+                (Some(f), Some(c)) => {
+                    Some((f.key, f.way(c.from), f.outer[usize::from(1 - c.from)]))
+                }
+                _ => None,
+            }
+        } else if let Some((link, _)) = m.waiting {
+            let f = turns.flight_links.get(&link);
+            match (
+                f,
+                find_link(link_at, buildings, link).and_then(|l| waits_at(l, m)),
+            ) {
+                (Some(f), Some(k)) if f.outer[usize::from(k)] => {
+                    facts.entry(f.key).or_default().waiting[usize::from(f.way(k))] += 1;
+                    None
+                }
+                (Some(f), Some(k)) => Some((f.key, f.way(k), false)),
+                _ => None,
+            }
+        } else {
+            last.filter(|&(_, _, leaving)| !leaving && !m.rests && !m.staying)
+        };
+        if let Some(e) = now {
+            facts.entry(e.0).or_default().on[usize::from(e.1)] = true;
+            turns.on_flight.insert(m.who, e);
+        }
+    }
+    // A walker let on at a flight's own end, not yet inside: on it, the way it was let on.
+    for (id, s) in turns.owners.values().flat_map(|m| m.iter()) {
+        if let (Some(f), Some(_), Some(d)) = (turns.flight_links.get(id), s.granted, s.dir)
+            && f.outer[usize::from(d)]
+        {
+            facts.entry(f.key).or_default().on[usize::from(f.way(d))] = true;
+        }
+    }
+    let keys: BTreeSet<Id> = facts.keys().chain(turns.flights.keys()).copied().collect();
+    keys.into_iter()
+        .map(|k| {
+            let f = facts.get(&k).copied().unwrap_or_default();
+            (k, turns.flight(k, &f, at))
+        })
+        .collect()
+}
+
 fn link_seen(
     turns: Option<&Turns>,
     link_at: &BTreeMap<Id, (usize, usize)>,
@@ -4661,16 +4840,21 @@ fn link_seen(
     link: Id,
 ) -> Option<Seen> {
     let l = find_link(link_at, buildings, link)?;
-    if !narrow(l) && !turns.is_some_and(|t| t.crowded.contains(&link)) {
+    if !narrow(l) && !turns.is_some_and(|t| t.wide_in_turns(link)) {
         return None;
     }
     let mut fields = BTreeMap::from([(F_TURNS, Value::Uint(1))]);
     if let Some(who) = turns?.state(l).and_then(|s| s.granted) {
         fields.insert(F_GRANTED, who.to_value());
     }
+    // A step is no link of the tree (its id is derived): it reads as its move's kind, so the walk sees its turns too.
+    let kind = match tree.link(link) {
+        Some(t) => t.0.clone(),
+        None => replica::encode::Name::new(l.kind.move_name())?,
+    };
     Some(Seen {
         id: link,
-        kind: tree.link(link)?.0.clone(),
+        kind,
         parent: None,
         position: Vec3::ZERO,
         fields,
