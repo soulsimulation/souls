@@ -218,6 +218,15 @@ console.log(JSON.stringify(['single_bay','two_bays','partial_deck','one_wall'].m
         )
         .unwrap();
         assert_eq!(fixed.len(), 2, "both actual frame posts remain obstacles");
+        let fixed: Vec<scene::Solid> = fixed
+            .into_iter()
+            .map(|s| scene::Solid {
+                ring: s.ring,
+                y0: s.y0,
+                y1: s.y1,
+                loose: replica::kinds::defined::carried_kind(&entry),
+            })
+            .collect();
         motion::arrival(&entry, setup.get("slot").unwrap(), true, &fixed).unwrap_or_else(|r| {
             panic!(
                 "{}: {}: {}",

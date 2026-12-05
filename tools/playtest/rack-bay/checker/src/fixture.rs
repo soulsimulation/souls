@@ -223,7 +223,7 @@ fn prepared(input: &J) -> R<J> {
     let mut ids = Vec::new();
     let mut names = std::collections::BTreeSet::new();
     let mut approaches = Vec::new();
-    let mut all_targets = Vec::<Solid>::new();
+    let mut all_targets = Vec::<replica::kinds::solid::Solid>::new();
     for stock in stocks {
         let label = stock
             .get("place")

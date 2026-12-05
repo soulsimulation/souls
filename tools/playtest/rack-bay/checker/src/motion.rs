@@ -41,6 +41,7 @@ pub fn solids(entry: &J, slot: &J) -> Vec<Solid> {
                 ring,
                 y0: at.y + n[5] * 1000,
                 y1: at.y + n[6] * 1000,
+                loose: replica::kinds::defined::carried_kind(entry),
             }
         })
         .collect()

@@ -77,6 +77,7 @@ pub fn escape(input: &J) -> J {
             ring: ring(a(0), a(2), a(3), a(5)),
             y0: a(1),
             y1: a(4),
+            loose: false,
         });
         if enclosed(&solids, body).unwrap() {
             return failure(
