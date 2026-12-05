@@ -2253,6 +2253,7 @@ mod selection_tests {
                     fields: sim::ground::scene::solids_for_entry(
                         &entries[slot.get("kinds").unwrap().arr().unwrap()[0].str().unwrap()],
                     )
+                    .expect("valid native part geometry")
                     .map(|solids| BTreeMap::from([(sim::ground::scene::F_SOLIDS, solids)]))
                     .unwrap_or_default(),
                 });
