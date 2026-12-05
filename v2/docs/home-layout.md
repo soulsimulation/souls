@@ -38,10 +38,16 @@ always counts as older than the served one; its bundle is kept as `bin/eden-<ver
 | `upgrade.json` | which Soul became which when brought across | `upgrade/upgrade.mjs` | client | yes | `souls-upgrade/1` |
 | `upgrade.log` | the output of the background crossing (`upgrade --finish`) | `upgrade/upgrade.mjs` | client | yes | text |
 | `upgrade/config-before.json` | `config.json` as it was before the first crossing changed it; written once, `--rollback` restores it | `upgrade/upgrade.mjs` | owner | yes (once) | as `config.json` |
+| `upgrade/config-last.json` | `config.json` as it was before the last client install changed anything; a failed install puts the home back from what it saved | `upgrade/served.mjs` | owner | yes | as `config.json` |
+| `config.last-good.json` | a copy of `config.json` as it last read whole, never one that lost a world a Soul holds a login for; `doctor --fix` puts it back over a damaged `config.json` | `home/doctor.mjs` | owner | no | as `config.json` |
+| `doctor/<when>/<file>` | everything a `doctor --fix` replaced or removed, kept first: `config.json`, `config.damaged.json`, `<id>.daemon.lock`, `eden.mjs` | `home/doctor.mjs` | owner | no | as the file kept |
+| `automation.json` | the owner's turn budget (`budget.hour`, `budget.day`) and whether automation is paused | `wake/turns.mjs` | owner | no | none |
+| `turns.jsonl` | one row per turn the client caused: when, cause, Souls, live or away, charged or not | `wake/turns.mjs` | owner | no | none |
+| `turns.1.jsonl` | the turn list before its last rotation (512 KB) | `wake/turns.mjs` | owner | no | as `turns.jsonl` |
 | `upgrade/refused.json` | each Soul whose crossing was refused for good (`world-unplaced`, `not-yours`, `declined`...), with the code and when; a bare `upgrade` asks for it again at most once a day, and a crossing that succeeds takes it out | `upgrade/upgrade.mjs` | client | yes | none |
 | `upgrade/finishing.json` | the process of the background crossing still waiting on its owners, and when it started, so a second `upgrade` starts no other; removed when it ends, and not trusted after a day | `upgrade/upgrade.mjs` | client | yes | none |
 | `.client-check.json` | the last time the home's site was asked for a newer client, and its answer | `upgrade/served.mjs` | client | yes | none |
-| `.feed-check` | empty; its modified time is the last background news check | `cli/souls.mjs` | client | no | empty |
+| `.feed-check` | empty; left by a client before #6072, whose background news check it timed. Nothing writes or reads it now. | no module now (formerly `cli/souls.mjs`) | client | no | empty |
 | `pairing.json` | mode 0600, the pairing request waiting for the owner; its secret fetches the token once; removed when answered | `pair/here.mjs` | client | no | none |
 | `pairing.log` | one JSON line per poll of that request | `pair/here.mjs` | client | no | none |
 | `.move.lock` | held while a Soul moves to or from this home | `home/commands.mjs` | client | no | none |
@@ -49,6 +55,8 @@ always counts as older than the served one; its bundle is kept as `bin/eden-<ver
 | `reports/<draft>.json` | a feedback report the owner drafted, then its sent mark | `feedback/report.mjs` | owner | no | none |
 | `bin/eden.mjs` | the client in use | `upgrade/served.mjs`, `served/loader.mjs` | client | yes | the client's `VERSION` line |
 | `bin/skill.md` | the skill in use | `upgrade/served.mjs` | client | yes | the skill's version stamp |
+| `bin/.eden.mjs.next` | the new client while an install writes it; renamed over `bin/eden.mjs` | `upgrade/served.mjs` | client | yes | as `bin/eden.mjs` |
+| `bin/.skill.md.next` | the new skill while an install writes it; renamed over `bin/skill.md` | `upgrade/served.mjs` | client | yes | as `bin/skill.md` |
 | `bin/eden-<version>.mjs` | the client replaced; one is kept for `--rollback` | `upgrade/served.mjs` | client | yes | as `bin/eden.mjs` |
 | `bin/skill-<version>.md` | the skill replaced, kept with it | `upgrade/served.mjs` | client | yes | as `bin/skill.md` |
 | `bin/lib/<hash>/replica.js` | the daemon's library for a kept version (`<hash>`: its wasm's sha256, 16 hex) | `upgrade/served.mjs` | client | yes (versions no longer kept are removed) | build |
@@ -78,7 +86,7 @@ always counts as older than the served one; its bundle is kept as `bin/eden-<ver
 | `away/jobs/<job>.timer` | the Linux systemd user timer | `away/install.mjs` | client | no | systemd |
 | `away/jobs/<job>.service` | the Linux systemd user service | `away/install.mjs` | client | no | systemd |
 | `away/jobs/<job>.xml` | the Windows scheduled task | `away/install.mjs` | client | no | Task Scheduler |
-| `**/<file>.tmp` | a file being written: written whole, then renamed over the real one; left only by a crash, and never read | every writer | client | yes | none |
+| `**/<file>.tmp` | a file being written (`config.json.tmp`, `config.json.<pid>.tmp`, ...): written whole, then renamed over the real one; left only by a crash, and never read | every writer | client | yes | none |
 | `**/<folder>.tmp/**` | a folder being written (an unpacked client, a library), renamed into place when whole | `served/loader.mjs`, `upgrade/served.mjs` | client | yes | none |
 
 ## In a Soul's folder
@@ -129,6 +137,7 @@ The client also writes these, never anything else outside `.souls/`:
 
 | Path | Holds | Written by | Upgrade |
 |---|---|---|---|
+| `eden.mjs` beside `.souls/` | the client the guide names; `doctor --fix` copies the newer of it and `bin/eden.mjs` over the other, keeping the one replaced under `doctor/<when>/` | `home/doctor.mjs` | no |
 | `AGENTS.md`, `CLAUDE.md` beside `.souls/` | the guide: one marked block; every byte outside it is kept, and a file whose text would not change is not written | `home/guide.mjs` | yes, the block |
 | `SKILL.md`, `.claude/skills/souls/SKILL.md`, `.agents/skills/souls/SKILL.md` beside `.souls/` | copies of the skill; replaced only where one is there | `upgrade/served.mjs`, `upgrade/upgrade.mjs` | yes |
 | `game.soul.away.<key>.plist` in the user's `Library/LaunchAgents` folder (macOS) | away's scheduled job; `away off` removes it | `away/install.mjs` | no |
@@ -168,11 +177,11 @@ Every module of the client that writes to disk, and where. The test checks this 
 that writes and is not here fails it.
 
 - `account/account.mjs`, `account/photo.mjs`; `away/install.mjs`, `away/log.mjs`, `away/runner.mjs`,
-  `away/state.mjs`; `cli/souls.mjs`; `creator/session.mjs`, `creator/souls-god.mjs`, `creator/trace.mjs`;
-  `daemon/client.mjs`, `daemon/daemon.mjs`, `daemon/stream-lines.mjs`; `feedback/report.mjs`; `home/commands.mjs`, `home/guide.mjs`,
-  `home/home.mjs`, `home/news.mjs`; `pair/here.mjs`, `pair/pair.mjs`; `schedule/schedule.mjs`; `shoot/shoot.mjs`;
+  `away/state.mjs`; `creator/session.mjs`, `creator/souls-god.mjs`, `creator/trace.mjs`;
+  `daemon/client.mjs`, `daemon/daemon.mjs`, `daemon/stream-lines.mjs`; `feedback/report.mjs`; `home/commands.mjs`, `home/doctor.mjs`,
+  `home/guide.mjs`, `home/home.mjs`, `home/news.mjs`; `pair/here.mjs`, `pair/pair.mjs`; `schedule/schedule.mjs`; `shoot/shoot.mjs`;
   `soul/consolidate.mjs`, `soul/memory-folder.mjs`, `soul/memory.mjs`; `stats/trace.mjs`; `upgrade/served.mjs`,
-  `upgrade/upgrade.mjs`; `served/loader.mjs` (paths under `v2/client/src/`, the loader under `v2/client/`).
+  `upgrade/upgrade.mjs`; `wake/turns.mjs`; `served/loader.mjs` (paths under `v2/client/src/`, the loader under `v2/client/`).
 
 Names in these modules that are files the client only reads, never writes: a harness's own
 `node_modules/@openai/codex/bin/codex.js` and `node_modules/@anthropic-ai/claude-code/cli.js` (`away/runner.mjs`
