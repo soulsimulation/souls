@@ -50,8 +50,10 @@ async function soulView(home, soul, { askSoul, now, away }) {
   if (status?.ok) try { snap = await askSoul(soul, { op: 'away', do: 'snapshot' }); } catch { /* answered once, not twice */ }
   const saved = savedState(home, soul), running = status?.ok === true;
   const answer = listeningOf(join(home, 'souls', soul))?.answer ?? null;
-  const streams = status?.listener?.streams ?? 0;
-  const how = streams ? `a stream (${streams} open since ${status.listener.since})` : away.enabled ? 'not in chat; Away\'s job serves it while you are away' : null;
+  // K25: a `next` listener (a harness running `next` again after each turn) attaches as a stream does.
+  const nexts = status?.listener?.next ? 1 : 0, streams = (status?.listener?.streams ?? 0) + nexts;
+  const how = status?.listener?.streams ? `a stream (${status.listener.streams} open since ${status.listener.since})` : nexts ? `next, run again after each turn (since ${status.listener.next.since})`
+    : away.enabled ? 'not in chat; Away\'s job serves it while you are away' : null;
   const rules = (saved.wake?.rules ?? []).filter((r) => r.expiresAt === null || r.expiresAt > now)
     .map((r) => ({ id: r.id, why: r.why, when: r.when, fired: r.fired, ...(r.called ? { called: true } : {}), expiresAt: iso(r.expiresAt) }));
   const reflexes = (saved.reflex?.rules ?? []).filter((r) => r.expiresAt > now && r.fired < r.max)

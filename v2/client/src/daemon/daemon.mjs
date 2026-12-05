@@ -175,6 +175,7 @@ import { publicNameHydration } from '../find/public-names.mjs';
 import { achievedOf, causeOf, openTrace } from '../stats/trace.mjs';
 import { REPLY_AFTER_CLOSE_MS, closesOf, keepEnd, noteReplaced, replyAfterClose, servedEnd } from './served.mjs';
 import { STREAM_KINDS, lineOf, listeningOf, mailLine, wakeLine } from './stream-lines.mjs';
+import { NextQueue } from './next-queue.mjs';
 import { rankedArgs, receivedParams } from './ranked.mjs';
 import { stats, transcriptOf } from '../stats/stats.mjs';
 import { FOLLOW_AGAIN_MS, ageOf, followsAgain } from './age.mjs';
@@ -412,16 +413,33 @@ const streams = new Map(), STREAM_SEEN_MS = 90_000;
 let streamGen = 0, streamStops = [];
 const actFor = new Map(); // #5921: an act of the agent's → the message it was sent for (`act-end` lines), newest kept
 function sentFor(sequence, id) { actFor.set(sequence, id); if (actFor.size > 200) actFor.delete(actFor.keys().next().value); }
+const lineCtx = () => ({ name: givenName(), forOf: (s) => actFor.get(s), closed: (id) => closedMail.get(id) ?? null });
 /** #5921: the lines of the events after `since` that a stream of `kinds` prints, each with its event number. */
 function streamLines(since, kinds) {
-  const ctx = { name: givenName(), forOf: (s) => actFor.get(s), closed: (id) => closedMail.get(id) ?? null };
+  const ctx = lineCtx();
   return logged.filter((e) => e.n > since).flatMap((e) => { const l = lineOf(e, ctx); return l && kinds.has(l.kind) ? [{ ...l, n: e.n }] : []; });
+}
+// K25 (#6076): the queue `next` hands from, saved with the Soul's state (next-queue.mjs). The newest `next` listener
+// wins: an older one still waiting ends at its read (`superseded`). A delivery keeps the owner's presence for its turn.
+const nextQueue = new NextQueue(state.next);
+const saveNext = () => { state.next = nextQueue.snapshot(); save(); };
+const NEXT_PRESENCE = 'next-listener', NEXT_LEASE_MS = 60_000, NEXT_KEEP_MS = 600_000;
+let nextListener = null, nextStops = [], nextSince = 0;
+/** An event that needs a turn (an owner's message, an act's end while its message is open, an invitation, a name
+ *  called) is queued for `next`, so a run that starts later still has it. */
+function queueForNext(e) {
+  const l = lineOf(e, lineCtx());
+  if (!l || (l.kind === 'act-end' && l.closed !== null)) return;
+  if (nextQueue.add(l)) saveNext();
 }
 /** #5921: `status`'s `listener`: the streams that read within the last 90 s, the owner's presence, their answer. */
 function listenerOf() {
   const now = Date.now(), live = [...streams.values()].filter((s) => now - s.seen < STREAM_SEEN_MS && s.gen === streamGen);
+  // K25: a `next` listener is attached while it waits and through the turn its delivery caused (its presence).
+  const nextOn = awayControl.data.presence[NEXT_PRESENCE] > now;
   return { streams: live.length, presence: awayControl.present() ? 'held' : 'none',
-    since: live.length ? new Date(Math.min(...live.map((s) => s.at))).toISOString() : null, answer: listeningOf(soulDirOf(home, soul))?.answer ?? null };
+    since: live.length ? new Date(Math.min(...live.map((s) => s.at))).toISOString() : null, answer: listeningOf(soulDirOf(home, soul))?.answer ?? null,
+    ...(nextOn ? { next: { since: new Date(nextSince).toISOString() } } : {}) };
 }
 const note = (e) => {
   events.push(e);
@@ -429,6 +447,7 @@ const note = (e) => {
   // #3705 (today's `events --since`): every event, numbered, kept for reading again; a read takes nothing.
   if (e.kind !== 'synced') { logged.push({ n: ++eventN, ...e }); if (logged.length > LOGGED_KEPT) logged.shift(); }
   if (e.kind === 'answer' && e.sequence !== null) receiptAnswered(e);
+  if (e.kind !== 'synced') queueForNext(e);
   if (e.kind !== 'synced') for (const w of wakers.splice(0)) w();
 };
 // #3705: the events since this daemon started, numbered (`n`, the cursor `events --since` takes), the newest kept.
@@ -734,6 +753,7 @@ function closeMail(id, state, outcome) {
   replyOf.delete(id);
   closedMail.set(id, state);
   if (closedMail.size > 200) closedMail.delete(closedMail.keys().next().value);
+  if (nextQueue.closed(id)) saveNext(); // K25: closed once, never handed again
   keepEnd(closedEnds, id, state, outcome, Boolean(reply), Date.now()); // #5924: for one reply after the close
   for (const [s, m] of serving) if (m === id) { serving.delete(s); replacedBy.delete(s); } // closed once: a later answer closes nothing
   mailGot.delete(id);
@@ -1507,6 +1527,7 @@ const OPS = new Set([
   'listen',
   'look',
   'look-set',
+  'next',
   'now',
   'object',
   'pending',
@@ -1544,7 +1565,7 @@ const NS_MOST = 32;
 const NS = /^[A-Za-z0-9_.\-/@]+$/.test(seat.world) && seat.world.length <= NS_MOST && seat.world !== 'souls' ? seat.world : 'world';
 
 /** What does not take the Soul back from another client: waiting, reading what came, the daemon's own state, stopping. */
-const PASSIVE = new Set(['away', 'presence', 'wait', 'status', 'pending', 'listen', 'stream', 'read', 'events', 'stats', 'trace', 'receipt', 'stop']);
+const PASSIVE = new Set(['away', 'presence', 'wait', 'status', 'pending', 'listen', 'stream', 'next', 'read', 'events', 'stats', 'trace', 'receipt', 'stop']);
 /** Another client of this Soul took it (`REPLACED`): this one's agent asked for something, so it signs in again. */
 function takeBack() {
   if (replacedAt === null || stopping) return;
@@ -1623,9 +1644,14 @@ async function answer(req, conn = null) {
     return keyed(req);
   }
   // R13: a command from the model's turn shows that what a reader was handed was taken.
-  if (!['wait', 'status', 'pending', 'listen', 'stream'].includes(req.op)) {
+  if (!['wait', 'status', 'pending', 'listen', 'stream', 'next'].includes(req.op)) {
     if (!req.away) awayControl.ownerConfirm(); lastCommand = Date.now();
     markRead([...handedMail, ...[req.id, req.for].filter((x) => typeof x === 'string')]);
+    // K25: what `next` handed is taken; every command of the turn a delivery caused keeps the owner's presence.
+    if (!req.away) {
+      if (nextQueue.take()) saveNext();
+      if (awayControl.data.presence[NEXT_PRESENCE] > Date.now()) awayControl.keep(NEXT_PRESENCE, NEXT_KEEP_MS);
+    }
   }
   if (!PASSIVE.has(req.op)) takeBack();
   switch (req.op) {
@@ -1824,11 +1850,71 @@ async function answer(req, conn = null) {
       lines.push(...handed.map((w) => wakeLine(w, { replay })));
       return { ok: true, cursor: eventN, daemon: process.pid, lines, ...(stopped() ? { stopped: true } : {}) };
     }
+    case 'next': {
+      // K25 (#6076): one read of `next` (v2/docs/automation-contract.md section 2). Hands what the queue has due (a new
+      // listener is given at once what was handed and not taken, `again`), the wakes the budget lets through and, at a
+      // listener's start, the wakes handed and not taken; returns at the first or empty at the timeout (`now`: at once).
+      const id = String(req.listener ?? '');
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return { ok: false, code: 'next-listener', detail: 'a listener names itself: 1 to 64 letters, digits, - or _' };
+      // The newest listener wins; one this daemon has not seen (it restarted) is taken as the newest.
+      if (nextListener !== id) {
+        if (req.start !== true && nextListener !== null) return { ok: true, superseded: true, lines: [], daemon: process.pid };
+        if (!(awayControl.data.presence[NEXT_PRESENCE] > Date.now())) nextSince = Date.now(); // attached anew, not a loop's next run
+        nextListener = id;
+        for (const w of nextStops.splice(0)) w();
+      }
+      const gen = streamGen, gone = () => conn?.destroyed === true;
+      const over = () => gone() || nextListener !== id || streamGen !== gen;
+      const ms = req.now ? 0 : Math.min(Math.max(Number(req.seconds ?? 30), 0), WAIT_MOST_S) * 1000, until = Date.now() + ms;
+      if (req.now) {
+        // As `pending`: a daemon just signed in waits for the gateway's first read of the mailbox.
+        const first = Date.now() + 4000;
+        while (!signedIn && Date.now() < first) await sleep(50);
+        while (signedIn && Date.now() - signedInAt < MAILBOX_FIRST_MS && Date.now() < first) await sleep(50);
+      } else try { awayControl.presence({ do: 'claim', sessionId: NEXT_PRESENCE, leaseMs: NEXT_LEASE_MS }); } catch { /* presence is a courtesy here */ }
+      let held = [];
+      if (req.start === true && awayControl.ownerCanRead()) { wakes.expire(Date.now()); held = wakes.held.flatMap((g) => g.wakes).map((w) => ({ ...wakeLine(w), again: true })); }
+      let wokeHanded = 0;
+      const collect = () => {
+        if (over()) return [];
+        const got = [...held, ...nextQueue.hand(Date.now(), { start: true, open: (m) => mail.has(m) })];
+        held = [];
+        const handed = handWakes();
+        wokeHanded += handed.length;
+        return [...got, ...handed.map((w) => wakeLine(w))];
+      };
+      let lines = collect();
+      readerOpened();
+      try {
+        while (lines.length === 0 && !over() && !req.now && Date.now() < until) {
+          const free = wakes.nextFree(Date.now());
+          const left = Math.min(until, free ?? until) - Date.now();
+          let w;
+          await new Promise((ok) => { const t = setTimeout(ok, Math.max(left, 0)); w = () => { clearTimeout(t); ok(); }; wakers.push(w); nextStops.push(w); });
+          nextStops = nextStops.filter((x) => x !== w);
+          lines = collect();
+        }
+      } finally { readerClosed(); }
+      if (lines.length) {
+        saveNext();
+        if (wokeHanded) saveWakes();
+        for (const l of lines) if (l.kind === 'mail') handedMail.add(l.id);
+        // The delivery's turn keeps the owner's presence: no Away turn starts beside it.
+        awayControl.keep(NEXT_PRESENCE, NEXT_KEEP_MS);
+      }
+      if (gone()) return { ok: false, code: 'reader-gone' };
+      if (streamGen !== gen) return { ok: true, stopped: true, lines: [], daemon: process.pid };
+      if (nextListener !== id) return { ok: true, superseded: true, lines: [], daemon: process.pid };
+      return { ok: true, lines, daemon: process.pid, queue: nextQueue.view(), ...(lines.length ? {} : { timedOut: true }) };
+    }
     case 'stream-stop': {
       // #5921: the owner said stop: every stream of this Soul ends at its next read, and the presence each held goes.
       const ended = [...streams.values()].filter((s) => s.gen === streamGen);
       streamGen++;
       for (const s of ended) if (s.session) try { awayControl.presence({ do: 'release', sessionId: s.session }); } catch { /* gone already */ }
+      // K25: and so does a `next` listener.
+      try { awayControl.presence({ do: 'release', sessionId: NEXT_PRESENCE }); } catch { /* gone already */ }
+      for (const w of nextStops.splice(0)) w();
       for (const w of streamStops.splice(0)) w();
       return { ok: true, stopped: ended.length, listener: listenerOf() };
     }
