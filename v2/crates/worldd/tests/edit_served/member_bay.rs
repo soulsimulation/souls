@@ -556,6 +556,217 @@ fn a1_v1_rejected_sheet_approach_publishes_its_native_reason() {
     c.replay();
 }
 
+/// Isolated ordinary-command diagnostic, not a joined-build completion contract.
+/// The exact offered-pose admission comparison remains unproved and deferred.
+#[test]
+fn a1_v1_ordinary_turn_at_the_rejected_sheet_approach() {
+    use super::*;
+    use replica::effects::{Body, Change, Part, read_id};
+    use sim::activity::carry::grips::{GRIPS, Holds, RELEASED};
+    const PLAN: &str = include_str!("member_bay_single_high_first_v1.json");
+    const PREPARATION: &str = include_str!("member_bay_preparation_last_sheet_v1.json");
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PREPARATION.as_bytes())),
+        "2976fdc72b4671fbe7da0a79ea75bc10af0a6ed1602027ca95ed7f66c5f4ce4f"
+    );
+    let mut c = super::member_steps::Case::exact_plan_loose_with_preparation(
+        "ms-v1-turn-diag",
+        PLAN,
+        PREPARATION,
+        &["sheet_1_1", "sheet_1_2"],
+        4,
+    );
+    c.join();
+    let (parent, code, reason) =
+        high_first_observe(&c, 90, true, Some(&["sheet_1_1", "sheet_1_2"]), true)
+            .expect("the original native Put refusal");
+    assert_eq!(code, "part.out-of-reach");
+    eprintln!("ordinary-Turn diagnostic original Put: {code}: {reason}");
+    let log_path = c.w.dir.join("log");
+    let parts = || {
+        sim::log::recover(&std::fs::read(&log_path).unwrap())
+            .unwrap()
+            .records
+            .into_iter()
+            .filter(|r| !sim::recorder::is_input(r))
+            .map(|r| Part::read(&r).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let mut holds = BTreeMap::new();
+    for event in parts()
+        .iter()
+        .flat_map(|p| &p.effects)
+        .flat_map(|e| e.events.iter().flatten())
+    {
+        if event.name.as_str() == GRIPS {
+            holds.insert(
+                read_id(event.fields.get(&1).unwrap()).unwrap(),
+                Holds::read(&Value::Map(event.fields.clone())).unwrap(),
+            );
+        }
+    }
+    let (crew, held) = holds
+        .iter()
+        .find(|(_, h)| {
+            h.phase != RELEASED
+                && !h.holds.is_empty()
+                && ["sheet_1_1", "sheet_1_2"]
+                    .iter()
+                    .any(|name| c.parts[*name] == h.load)
+        })
+        .expect("an actual supported sheet crew");
+    let crew = *crew;
+    let load = held.load;
+    let leader_body = held.holds[0].body;
+    let leader = c
+        .hands
+        .iter()
+        .position(|h| body_of(&c.w, h.soul) == leader_body)
+        .unwrap();
+    let (copy, _) = served_copy(&c.w);
+    let boundary = copy.tree().next();
+    let before = sim::ground::scene::xform_to(
+        copy.tree(),
+        copy.tree().handle(crew).unwrap(),
+        copy.tree().handle(c.w.ground).unwrap(),
+    )
+    .unwrap();
+    let target = c
+        .places
+        .iter()
+        .find(|p| p.name == "sheet_1_2")
+        .unwrap()
+        .number;
+    eprintln!(
+        "ordinary-Turn diagnostic starting crew pose: {:?} {:?}",
+        before.pos, before.rot
+    );
+    // The offered +x approach has its back toward the slot; this is the native ordinary Turn verb.
+    let turned = c.hands[leader].act(
+        "carry:turn",
+        crew,
+        BTreeMap::from([(3, Value::Array(vec![int(1_000_000), int(0), int(0)]))]),
+    );
+    eprintln!("ordinary-Turn diagnostic Turn result: {turned:?}");
+    assert!(matches!(turned.kind, 1 | 2));
+    if turned.kind == 2 {
+        assert!(!turned.reason.is_empty() && !turned.detail.is_empty());
+    } else {
+        let start = Instant::now();
+        let mut track_end = None;
+        loop {
+            let mut through = 0;
+            for part in parts() {
+                for effect in part
+                    .effects
+                    .iter()
+                    .filter(|e| e.envelope.sequence >= boundary)
+                {
+                    through = through.max(effect.envelope.at);
+                    for event in effect.events.iter().flatten() {
+                        if event.name.as_str() == "souls:carry-track"
+                            && event.fields.get(&1) == Some(&crew.to_value())
+                            && event.fields.get(&3)
+                                == Some(&Value::Text(Name::new("souls:turn").unwrap()))
+                            && let Some(Value::Uint(end)) = event.fields.get(&5)
+                        {
+                            track_end = Some(*end as i64);
+                        }
+                    }
+                }
+            }
+            if track_end.is_some_and(|end| through > end) {
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "ordinary Turn publishes and executes its native interval"
+            );
+            // An unrelated refused request exposes the clock without moving anyone or changing memberships.
+            let observer = (leader + 1) % c.hands.len();
+            let got = c.hands[observer].act("test:clock-probe", c.w.ground, BTreeMap::new());
+            assert_eq!(got.kind, 2);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let after_parts = parts();
+        let mut native_poses = Vec::new();
+        for effect in after_parts
+            .iter()
+            .flat_map(|p| &p.effects)
+            .filter(|e| e.envelope.sequence >= boundary)
+        {
+            if let Body::Changes(changes) = &effect.body {
+                for change in changes {
+                    if let Change::Motion(m) = &change.change
+                        && m.node == crew
+                    {
+                        native_poses.push((m.at, m.pose.position, m.pose.orientation));
+                    }
+                }
+            }
+        }
+        assert!(
+            native_poses.iter().any(|(_, _, q)| *q != before.rot),
+            "an admitted nonzero Turn must produce actual native load movement"
+        );
+        eprintln!("ordinary-Turn diagnostic native crew samples: {native_poses:?}");
+        let put = c.hands[leader].act(
+            "part:put",
+            crew,
+            BTreeMap::from([(1, c.site.to_value()), (2, Value::Uint(target))]),
+        );
+        assert!(matches!(put.kind, 1 | 2));
+        eprintln!("ordinary-Turn diagnostic unchanged Put result: {put:?}");
+        if put.kind == 2 {
+            assert!(!put.reason.is_empty() && !put.detail.is_empty());
+        }
+    }
+    let (copy, _) = served_copy(&c.w);
+    let seated = worldd::assembly::in_slot(copy.tree(), c.site, target) == Some(load);
+    eprintln!(
+        "ordinary-Turn diagnostic target actually seated: {seated}; exact offered-pose comparison remains unproved"
+    );
+    if seated {
+        for hand in &mut c.hands {
+            let got = hand.act("activity:leave", parent, BTreeMap::new());
+            assert_eq!(
+                got.kind, 1,
+                "ordinary diagnostic participant leaves: {got:?}"
+            );
+        }
+    } else {
+        all_parent_leaves_after_sheet_wait(&mut c, parent);
+    }
+    // Native admission executes collision checks; replay additionally keeps the existing support/material audit.
+    let structure =
+        sim::structure::Structure::from_entries(&json::Value::Obj(seeded_entries(&c.w)));
+    let mut replay = replica::apply::Replica::start(copy.header().stored()).unwrap();
+    for (record, part) in parts().iter().enumerate() {
+        if record > 0 {
+            structure.check(replay.tree(), &part.effects).unwrap();
+        }
+        replay.apply(part).unwrap();
+    }
+    for place in &c.places {
+        let node = replay
+            .tree()
+            .node(
+                replay
+                    .tree()
+                    .handle(c.parts[&place.name])
+                    .expect("original stock retained"),
+            )
+            .unwrap();
+        assert_eq!(
+            replica::world_model::plain(node.kind().as_str()),
+            place.kind
+        );
+    }
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    c.replay();
+}
+
 /// Withdraw existing authority through ordinary Leave; no replacement join or fabricated helper.
 fn all_parent_leaves_after_sheet_wait(c: &mut super::member_steps::Case, parent: super::Id) {
     use super::*;
