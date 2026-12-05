@@ -562,13 +562,14 @@ fn an_ordinary_act_still_times_out_without_a_checker() {
             }
         }
     }
-    let clock = Arc::new(AtomicI64::new(0));
     let fixture = toggles::World::build(1, 4, 0);
     let lineage = fixture.replica.header().lineage;
     let zone = fixture.replica.header().zone;
     let (body, thing) = fixture.pairs[3];
     let mut cfg = answers::Config::new(lineage, 1);
     cfg.tick = Duration::from_millis(10);
+    let origin = i64::try_from(cfg.tick.as_micros()).unwrap();
+    let clock = Arc::new(AtomicI64::new(origin));
     cfg.checkers = 0;
     cfg.deadline = 100_000;
     cfg.rate = None;
@@ -609,7 +610,7 @@ fn an_ordinary_act_still_times_out_without_a_checker() {
         rx.try_recv(),
         Err(std::sync::mpsc::TryRecvError::Empty)
     ));
-    clock.store(200_000, Ordering::SeqCst);
+    clock.store(origin + 200_000, Ordering::SeqCst);
     let (done, _woken) = channel();
     world
         .events
