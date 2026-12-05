@@ -409,18 +409,15 @@ fn dist2(a: Vec3, b: Vec3) -> i128 {
 }
 
 impl Track {
-    /// One tick along the line, at most speed times `dt`: `true` once the body stands on `to`'s surface.
-    fn advance(
-        &mut self,
-        body: &mut Moved,
-        surfaces: &BTreeMap<Id, Surface>,
-        dt: Micros,
-    ) -> R<bool> {
+    /// One tick's position along the remaining line, using the controller's exact integer
+    /// steps. Consumes reached points, without changing a body or admitting its landing.
+    /// Admission may step a cloned track to check the positions the controller will execute.
+    pub fn step_position(&mut self, from: Vec3, dt: Micros) -> R<Vec3> {
         if dt <= 0 {
             return refuse("tick-not-positive", format!("{dt} µs"));
         }
         let mut reach = i128::from(self.speed) * i128::from(dt) / 1_000_000;
-        let mut p = body.pose.position;
+        let mut p = from;
         while let Some(&next) = self.line.first() {
             let d = dist2(p, next).isqrt();
             if d <= reach {
@@ -433,6 +430,17 @@ impl Track {
             p = Vec3::new(part(p.x, next.x), part(p.y, next.y), part(p.z, next.z));
             break;
         }
+        Ok(p)
+    }
+
+    /// One tick along the line, at most speed times `dt`: `true` once the body stands on `to`'s surface.
+    fn advance(
+        &mut self,
+        body: &mut Moved,
+        surfaces: &BTreeMap<Id, Surface>,
+        dt: Micros,
+    ) -> R<bool> {
+        let p = self.step_position(body.pose.position, dt)?;
         let old = body.pose.position;
         let v = |a: i64, b: i64| ((i128::from(b - a) * 1_000_000) / i128::from(dt)) as i64;
         body.linear = Vec3::new(v(old.x, p.x), v(old.y, p.y), v(old.z, p.z));

@@ -23,6 +23,7 @@ impl Engine {
         &self,
         tree: &Tree,
         c: &Controller,
+        town: &mut sim::walk::town::Town,
         crew: Id,
         leader: Id,
         walker: Id,
@@ -85,8 +86,25 @@ impl Engine {
         let Ok((ground, feet)) = stands(c, leader) else {
             return false;
         };
+        let target = Vec3::new(p.x + off.x, p.y - carry.load.carried, p.z + off.z);
+        // Ordinary Walk preserves the raw point in open-ground passage clearance.
+        // That endpoint is not certified by level_under; retain ordinary Follow there.
+        if town.passage_at(town.ground, target).is_some() {
+            return false;
+        }
+        let Ok(view) = town.view_for(leader) else {
+            return false;
+        };
+        // Resolve through the same native endpoint lookup as Bodies::ground_point.
+        let Some((node, point)) = c
+            .body(leader)
+            .and_then(|body| view.level_under(body, target))
+        else {
+            return false;
+        };
         ground == carry.ground
-            && feet == Vec3::new(p.x + off.x, p.y - carry.load.carried, p.z + off.z)
+            && node == ground
+            && feet == point
             && !c.carried(leader)
             && c.input(leader).is_some_and(|i| i.velocity == Vec3::ZERO)
             && c.body(leader).is_some_and(|b| b.linear == Vec3::ZERO)
@@ -1966,6 +1984,18 @@ impl Engine {
                     r,
                 );
             }
+            return Ok(Vec::new());
+        }
+        // A prepared landing owns this exact part until its physical commit; its
+        // dynamic carry slot is not yet a static ground transform.
+        if self.carry_landings.get(&crew).is_some_and(|carry| {
+            carry.board == part
+                && node.parent() == Some(crew)
+                && node.slot() == Some(sim::activity::carry::SLOT)
+                && node
+                    .place()
+                    .is_some_and(|p| p.support == replica::pose::Support::Slot)
+        }) {
             return Ok(Vec::new());
         }
         let x = sim::ground::scene::xform_to(tree, tree.handle(part).expect("part"), gh)
@@ -3992,6 +4022,21 @@ mod leave_tests {
     use sim::walk::town::Town;
 
     #[test]
+    fn member_follow_arrival_accepts_the_native_fractional_endpoint() {
+        leave_child(LeaveCase::FollowArrival([-453, 190], true));
+    }
+
+    #[test]
+    fn member_follow_arrival_accepts_a_whole_millimetre_endpoint() {
+        leave_child(LeaveCase::FollowArrival([0, 0], true));
+    }
+
+    #[test]
+    fn member_follow_arrival_rejects_a_genuinely_short_leader() {
+        leave_child(LeaveCase::FollowArrival([10_000, 0], false));
+    }
+
+    #[test]
     fn last_parent_member_leave_releases_its_walking_child_with_leave_provenance() {
         leave_child(LeaveCase::Walking);
     }
@@ -4154,6 +4199,11 @@ mod leave_tests {
     #[test]
     fn first_carrier_leaves_before_generic_lift_commit() {
         leave_child(LeaveCase::PendingLiftDeparture);
+    }
+
+    #[test]
+    fn joined_build_waits_for_its_actual_pending_landing_commit() {
+        leave_child(LeaveCase::PendingLandingBuild);
     }
 
     #[test]
@@ -4446,6 +4496,8 @@ mod leave_tests {
         ParkedDeparture,
         TrackedDeparture,
         PendingLandingDeparture,
+        PendingLandingBuild,
+        FollowArrival([i64; 2], bool),
         PendingLiftDeparture,
         PendingTake(TakeBoundary),
         ParkedNonHolder,
@@ -4467,6 +4519,10 @@ mod leave_tests {
     }
 
     fn leave_child(case: LeaveCase) {
+        let landing_build = matches!(
+            case,
+            LeaveCase::PendingLandingBuild | LeaveCase::FollowArrival(..)
+        );
         let carrying = matches!(
             case,
             LeaveCase::Carrying
@@ -4485,6 +4541,8 @@ mod leave_tests {
                 | LeaveCase::TrackedDeparture
                 | LeaveCase::PendingLiftDeparture
                 | LeaveCase::PendingLandingDeparture
+                | LeaveCase::PendingLandingBuild
+                | LeaveCase::FollowArrival(..)
                 | LeaveCase::ParkedNonHolder
         );
         let finishing = matches!(case, LeaveCase::FinishContacts);
@@ -4574,7 +4632,7 @@ mod leave_tests {
             .unwrap()
             .slots
             .insert(sim::activity::carry::SLOT, BTreeSet::from(["thing".into()]));
-        if standing {
+        if standing || landing_build {
             let mut plan = kind("thing");
             plan.children.insert(crew_kind.into());
             plan.slots
@@ -4670,7 +4728,7 @@ mod leave_tests {
         put.envelope.sequence = tree.next();
         let part = Part::of_effects(header.hash().to_bytes(), vec![put]).unwrap();
         tree.commit(&header, &part, &rules).unwrap();
-        let town = Town::new(
+        let mut town = Town::new(
             tree.frozen(),
             ground,
             Doors::new(header.clone(), rules.clone(), tree.next()),
@@ -4720,7 +4778,7 @@ mod leave_tests {
             ak.most = 2;
         }
         let mut e = Engine::new(header.clone(), rules, vec![ak], Scope([0x58; 16]));
-        if standing {
+        if standing || landing_build {
             let mut create = crate::carrier::entry(
                 &tree,
                 ground,
@@ -4737,7 +4795,7 @@ mod leave_tests {
                             ..pose
                         },
                         audience: Audience::Everyone,
-                        fields: if completion {
+                        fields: if completion || landing_build {
                             BTreeMap::from([(
                                 sim::ground::scene::F_SLOTS,
                                 Value::Array(vec![Value::Array(
@@ -4770,7 +4828,12 @@ mod leave_tests {
                         audience: Audience::Everyone,
                         fields: BTreeMap::new(),
                     },
-                ],
+                ]
+                .into_iter()
+                .filter(|change| {
+                    !landing_build || matches!(change, Change::Create { node, .. } if *node == plan)
+                })
+                .collect(),
                 0,
                 Cause::World,
                 Actor::World,
@@ -4797,7 +4860,11 @@ mod leave_tests {
                 &mut mint,
                 join,
                 &kind_name,
-                if standing { plan } else { ground },
+                if standing || landing_build {
+                    plan
+                } else {
+                    ground
+                },
             )
             .unwrap();
         e.activities
@@ -4938,6 +5005,8 @@ mod leave_tests {
                     | LeaveCase::LandingMissingContext
                     | LeaveCase::PendingLiftDeparture
                     | LeaveCase::PendingLandingDeparture
+                    | LeaveCase::PendingLandingBuild
+                    | LeaveCase::FollowArrival(..)
                     | LeaveCase::ParkedNonHolder
             ) {
                 // A complete ordinary beam entry supplies real paired contacts; no holder minimum is inferred.
@@ -5096,6 +5165,8 @@ mod leave_tests {
                     | LeaveCase::LandingMissingContext
                     | LeaveCase::PendingLiftDeparture
                     | LeaveCase::PendingLandingDeparture
+                    | LeaveCase::PendingLandingBuild
+                    | LeaveCase::FollowArrival(..)
                     | LeaveCase::ParkedNonHolder
             ) {
                 e.grip(
@@ -5109,6 +5180,68 @@ mod leave_tests {
                 let contacts = holds_on(&tree, child).expect("published ordinary contacts");
                 assert_eq!(contacts.holds.len(), 2);
             }
+        }
+        if landing_build {
+            let stage = include_str!("../../sim/src/structure/fixtures/test_stage.json").replacen(
+                "mars:test_post",
+                "test:member_load",
+                1,
+            );
+            let entries = Arc::new(Json::Obj(vec![
+                ("mars:test_stage".into(), replica::rules::json::parse(&stage).unwrap()),
+                ("test:member_load".into(), replica::rules::json::parse(
+                    r#"{"kind":"test:member_load","geometry":{"bounds_mm":[2000,100,100]},"points":{"grip_back":{"role":"grip","at_mm":[-1000,0,0]},"grip_front":{"role":"grip","at_mm":[1000,0,0]}}}"#).unwrap()),
+                ("test:member".into(), replica::rules::json::parse(
+                    r#"{"state":{"member_steps":{"default":"assembly"}}}"#).unwrap()),
+                ("mars:test_post".into(), replica::rules::json::parse(include_str!("../../sim/src/structure/fixtures/test_post.json")).unwrap()),
+                ("mars:test_rail".into(), replica::rules::json::parse(include_str!("../../sim/src/structure/fixtures/test_rail.json")).unwrap()),
+            ]));
+            e = e.with_loads(&entries).with_structure(&entries);
+            assert_eq!(e.member_mode(&kind_name), Some("assembly"));
+            assert!(e.asm.as_ref().unwrap().is_bay("mars:test_stage"));
+            e.set_goal(
+                &mut tree,
+                1_500,
+                child,
+                vec![
+                    (
+                        sim::activity::carry::F_GOAL,
+                        Value::Array(vec![plan.to_value(), Value::Uint(1)]),
+                    ),
+                    (
+                        sim::activity::carry::F_LOAD,
+                        Value::Array(vec![load.to_value()]),
+                    ),
+                ],
+            )
+            .unwrap();
+        }
+        if let LeaveCase::FollowArrival(delta, expected) = case {
+            let front = Vec3::new(at.x + delta[0], at.y, at.z + delta[1]);
+            let admitted = town
+                .view_for(body)
+                .unwrap()
+                .level_under(c.body(body).unwrap(), front)
+                .expect("the ordinary Walk endpoint has native ground");
+            assert_eq!(admitted.0, ground);
+            assert_eq!(admitted.1 == at, expected, "native endpoint control");
+            if delta == [-453, 190] {
+                assert_ne!(front, admitted.1, "fractional point resolves natively");
+            }
+            let carry = &e.carries[&child];
+            e.asm.as_mut().unwrap().approaches.insert(
+                child,
+                (
+                    Vec3::new(front.x - carry.span / 2, carry.load.carried, front.z),
+                    Quat::IDENTITY,
+                ),
+            );
+            assert_eq!(
+                e.member_follow_arrival(&tree, &c, &mut town, child, body, partner),
+                expected,
+                "exact Follow is enabled only at the leader's native admitted endpoint"
+            );
+            return;
         }
         if matches!(
             case,
@@ -5125,6 +5258,7 @@ mod leave_tests {
                 | LeaveCase::TrackedDeparture
                 | LeaveCase::PendingLiftDeparture
                 | LeaveCase::PendingLandingDeparture
+                | LeaveCase::PendingLandingBuild
                 | LeaveCase::ParkedNonHolder
         ) {
             // Fixture setup is already committed in tree; only subsequent live effects are flushed.
@@ -5163,6 +5297,99 @@ mod leave_tests {
                 );
                 let landing = ready.pop().unwrap();
                 assert_eq!(landing.answer_intent(), Some(down.id));
+                if landing_build {
+                    assert_eq!(landing.step, crate::assembly::Step::GenericLanding);
+                    assert_eq!(e.carry_landings[&child].board, load);
+                    assert!(!e.carries.contains_key(&child));
+                    let before = tree.node(tree.handle(load).unwrap()).unwrap().place();
+                    let contacts = holds_on(&tree, child).unwrap();
+                    assert_eq!(contacts.load, load);
+                    assert_eq!(contacts.holds.len(), 2);
+                    assert_eq!(
+                        tree.node(tree.handle(load).unwrap()).unwrap().parent(),
+                        Some(child)
+                    );
+                    assert_eq!(
+                        tree.node(tree.handle(load).unwrap()).unwrap().slot(),
+                        Some(sim::activity::carry::SLOT)
+                    );
+                    assert_eq!(goal_of(&tree, child), Some((plan, 1)));
+                    for activity in [parent, child] {
+                        let members = e.activities.members(activity).unwrap();
+                        assert!(
+                            members
+                                .iter()
+                                .any(|m| m.body == body && m.intent == join.intent)
+                        );
+                        assert!(
+                            members
+                                .iter()
+                                .any(|m| m.body == partner && m.intent == partner_join.intent)
+                        );
+                    }
+                    let queued: Vec<_> = e.out.iter().map(Effect::to_value).collect();
+                    let streamed: Vec<_> =
+                        e.activities.stream.iter().map(Effect::to_value).collect();
+                    let walked = e.member_builds(&tree, &mut c, &mut slots, &town, end + 1);
+                    assert!(
+                        walked.is_empty(),
+                        "pending landing cannot create pickup work"
+                    );
+                    assert!(
+                        !e.member_waits.contains_key(&parent),
+                        "a real pending landing is not a static pose refusal: {:?}",
+                        e.member_waits.get(&parent)
+                    );
+                    assert!(e.assembled().0.is_empty(), "no duplicate landing or Take");
+                    assert_eq!(
+                        e.out.iter().map(Effect::to_value).collect::<Vec<_>>(),
+                        queued
+                    );
+                    assert_eq!(
+                        e.activities
+                            .stream
+                            .iter()
+                            .map(Effect::to_value)
+                            .collect::<Vec<_>>(),
+                        streamed
+                    );
+                    assert_eq!(e.carry_landings[&child].board, load);
+                    assert_eq!(
+                        tree.node(tree.handle(load).unwrap()).unwrap().place(),
+                        before
+                    );
+                    assert_eq!(holds_on(&tree, child).unwrap(), contacts);
+                    checked_ready(&mut e, &mut tree, end + 2, &landing);
+                    assert!(!e.carry_landings.contains_key(&child));
+                    let landed = tree.node(tree.handle(load).unwrap()).unwrap();
+                    assert_eq!(landed.parent(), Some(ground));
+                    assert!(
+                        matches!(landed.place().unwrap().support, Support::Surface { surface, height: 0 } if surface == ground)
+                    );
+                    e.tick(&tree, &mut c, &mut slots, &town, end + 50_000);
+                    flush(&mut e, &mut tree);
+                    let retry = e.member_builds(&tree, &mut c, &mut slots, &town, end + 50_001);
+                    let (prepared, refused) = e.assembled();
+                    assert!(refused.is_empty());
+                    assert!(
+                        !retry.is_empty()
+                            || prepared.iter().any(|ready| ready.activity == child
+                                && ready.step == crate::assembly::Step::Taken),
+                        "the committed landing resumes an ordinary pickup Walk or native Take: {:?}",
+                        e.member_waits.get(&parent)
+                    );
+                    assert!(retry.iter().all(|walk| {
+                        walk.activity == child
+                            && [(body, join.intent), (partner, partner_join.intent)]
+                                .contains(&(walk.body, walk.join))
+                    }));
+                    assert!(
+                        e.member_waits
+                            .get(&parent)
+                            .is_none_or(|(name, _)| name != "member.pose")
+                    );
+                    return;
+                }
                 if matches!(case, LeaveCase::PendingLandingDeparture) {
                     let before = tree.node(tree.handle(load).unwrap()).unwrap().place();
                     let leave = Act {
