@@ -1130,13 +1130,25 @@ fn solids_of(tree: &Tree, h: Handle, x: &Xform, out: &mut Vec<Solid>) -> Result<
             rot: yaw(yaw_um / 1000)?,
         };
         let w = x.then(b)?;
-        let c = |u: i64, v: i64| on_plane(&w, [u, v], 0).map(|p| [p.x, p.z]);
-        out.push(Solid {
-            ring: [c(-hx, -hz)?, c(hx, -hz)?, c(hx, hz)?, c(-hx, hz)?],
-            y0: y0 + w.pos.y,
-            y1: y1 + w.pos.y,
-            loose,
-        });
+        let [_, qx, _, qz] = w.rot.parts();
+        if qx != 0 || qz != 0 {
+            // Turned off upright (a frame laid down, #5463): the box is the span of its eight corners.
+            let (ring, y0, y1) = turned_box(&w, hx, hz, y0, y1)?;
+            out.push(Solid {
+                ring,
+                y0,
+                y1,
+                loose,
+            });
+        } else {
+            let c = |u: i64, v: i64| on_plane(&w, [u, v], 0).map(|p| [p.x, p.z]);
+            out.push(Solid {
+                ring: [c(-hx, -hz)?, c(hx, -hz)?, c(hx, hz)?, c(-hx, hz)?],
+                y0: y0 + w.pos.y,
+                y1: y1 + w.pos.y,
+                loose,
+            });
+        }
         let l = |u: i64, v: i64| on_plane(&b, [u, v], 0).map(|p| [p.x, p.z]);
         legs.push(([l(-hx, -hz)?, l(hx, -hz)?, l(hx, hz)?, l(-hx, hz)?], y0, y1));
     }
@@ -1151,6 +1163,67 @@ fn solids_of(tree: &Tree, h: Handle, x: &Xform, out: &mut Vec<Solid>) -> Result<
         });
     }
     Ok(())
+}
+
+/// The walk box, µm, of a box `[-hx, hx] × [y0, y1] × [-hz, hz]` that `w` turns off upright (#5463): the plan box
+/// along its own x (along its z when its x points up) that holds its eight corners, and their height span. An upright
+/// box keeps its exact plan ([`solids_of`]).
+fn turned_box(
+    w: &Xform,
+    hx: i64,
+    hz: i64,
+    y0: i64,
+    y1: i64,
+) -> Result<([Xz; 4], i64, i64), String> {
+    let axis = |p: Vec3| {
+        w.rot
+            .rotate(p)
+            .map(|a| [i128::from(a.x), i128::from(a.z)])
+            .map_err(|e| format!("{e:?}"))
+    };
+    let (ax, az) = (
+        axis(Vec3::new(1_000_000, 0, 0))?,
+        axis(Vec3::new(0, 0, 1_000_000))?,
+    );
+    let long = |a: [i128; 2]| a[0] * a[0] + a[1] * a[1];
+    // Two of a turn's axes at right angles never both point up, so the longer one's plan is never nothing.
+    let d = if long(ax) >= long(az) { ax } else { az };
+    let (n, side) = (long(d), [-d[1], d[0]]);
+    let o = [i128::from(w.pos.x), i128::from(w.pos.z)];
+    let (mut lo, mut hi) = ([i128::MAX; 2], [i128::MIN; 2]);
+    let (mut bottom, mut top) = (i64::MAX, i64::MIN);
+    for u in [-hx, hx] {
+        for y in [y0, y1] {
+            for v in [-hz, hz] {
+                let p = w.point(Vec3::new(u, y, v))?;
+                let r = [i128::from(p.x) - o[0], i128::from(p.z) - o[1]];
+                for (k, e) in [d, side].iter().enumerate() {
+                    let along = r[0] * e[0] + r[1] * e[1];
+                    lo[k] = lo[k].min(along);
+                    hi[k] = hi[k].max(along);
+                }
+                (bottom, top) = (bottom.min(p.y), top.max(p.y));
+            }
+        }
+    }
+    // Back to the plan, rounded to the nearest µm (`n` is positive).
+    let at = |a: i128, b: i128| -> Result<Xz, String> {
+        let one = |k: usize| {
+            let q = (2 * (a * d[k] + b * side[k]) + n).div_euclid(2 * n);
+            i64::try_from(o[k] + q).map_err(|_| "a box beyond the world".to_owned())
+        };
+        Ok([one(0)?, one(1)?])
+    };
+    Ok((
+        [
+            at(lo[0], lo[1])?,
+            at(hi[0], lo[1])?,
+            at(hi[0], hi[1])?,
+            at(lo[0], hi[1])?,
+        ],
+        bottom,
+        top,
+    ))
 }
 
 /// The box under the seats or the top of node `h`, in its own frame: `[x0, z0, x1, z1]` and its height span, µm. A
