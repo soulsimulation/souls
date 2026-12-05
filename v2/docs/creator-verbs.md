@@ -45,13 +45,40 @@ rule (BUILDSAFE, G2): an edit that would cut off or bury a Soul is refused by na
 | `recolor` | `recolor <id> '#rrggbb' [--part <part>]`: a tint on the thing or one named part (field 145, `replica::tint`), the world's creator only (`edit.tint-malformed` for one that does not read); the old page multiplies the picture by it; `undo` takes it back | done (0.134 R4) |
 | `remove` | `remove <id>` (and its subtree) | done |
 | `clone`, `select [filters] [--remove ...]` | `batch` | partial: no task |
-| `plan`, `preview`, `commit`, `act`, `dryrun` | `check` (on the copy, free) and `batch` (all or none) | done |
+| `plan`, `preview`, `commit`, `act`, `dryrun` | `check` (on the copy, free) and `batch` (all or none); a reviewed plan as a file, `apply-batch` (below) | done |
 | `group`, `undo`, `redo` | none on the wire; the engine has them (G4, `sim::edit::undo`) | gap: #3694 |
 | `build start/step/check/show/wait/resume/continue/pause/done/abandon` | `build start <name> --steps a,b,c [--brief]`, `build step`, `build show`, `build done` (R8e), kept in the creator's home; every edit carries the session's build and step | partial: check, wait, resume, continue, pause and abandon no task |
 | `build district` | none | gap: #3701 |
 | `build claim/release`, `--helper` | none | gap: #3701 (claims), #3727 (helpers) |
 | `build rewind` | none | gap: #3727 |
 | `about` | none | gap: #3699 |
+
+### Reviewed plans: `apply-batch`
+
+`souls-god.mjs apply-batch <file> [--dry-run]` applies a committed `souls-named-batch/1` file
+(`worlds/patches/<plan>/batch.json`). It names things by their template names, never by live ids, so one file works
+on a local copy and on the live world (`creator/named.mjs`). Its ops are `move`, `turn`, `move-to-ground`,
+`set-param`, `about`, and (S01, #6218) these two:
+
+- **`place`** `{"op": "place", "name": "showcase-dome-jukebox", "kind": "eden:jukebox", "in": "eden-dome/Living",
+  "at": [2, 0, -2], "yaw": 3.1416, "title": "Jukebox", "aliases": [..], "fields": {"<n>": value}}`. `name` is the
+  file's own name for the thing. It is kept as the thing's first alias (field 101), so a second run finds it and
+  sends nothing (`already`). `in` is a template name, `<building>/<thing>` or `<building>/<room>`, `ground` (the
+  open ground) or the `name` of a place earlier in the file. `at` is metres in that parent's frame; on `ground`,
+  `y` is the height over the ground there. `on` (instead of `in`) takes the parent's first free slot that admits the
+  kind, as `place --on` does, and `slot` names one. `yaw` is radians about +y. `title` is the name Souls see it by.
+- **`remove`** `{"op": "remove", "node": "<name>"}` removes the thing and everything in it. If nothing has that name
+  any more, the op is `already`. A thing a Soul owns (an owner mark, field 143, on it or in it) is refused before
+  anything is sent (`edit.owned`). The world refuses a thing a Soul stands on, sits or lies in, holds or uses
+  (`edit.in-use`, BUILDSAFE).
+
+A name that matches several things is reported and skipped, never guessed. A file of more than one edit (256
+operations) is sent as several all-or-none edits, in file order. A place whose parent an earlier edit placed is sent
+with the id that edit's answer gave the parent. If the world refuses an edit, its ops are sent again one at a time,
+so each op gets its own outcome. A place whose parent was refused is not sent (`parent-unplaced`). `--dry-run` sends
+nothing: it checks each edit on the creator's copy as the world would. Each op's line gives what would be sent
+(`sends`) and, on a refusal, its code (`edit.kind-unknown`, `edit.would-bury`, `edit.in-use`,
+`edit.would-cut-off`).
 
 ## The world
 

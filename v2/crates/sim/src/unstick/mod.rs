@@ -1140,10 +1140,13 @@ impl Ladder {
                         };
                         let placed = placed.get_or_insert_with(|| {
                             let mut by: BTreeMap<Id, Vec<(Id, Vec3)>> = BTreeMap::new();
+                            // A body the world is carrying (stepped aside a tick before, #6040) by where it lands.
                             for b in runner.controller.bodies() {
-                                by.entry(node_of(b))
-                                    .or_default()
-                                    .push((b.id, b.pose.position));
+                                let (n, at) = runner
+                                    .controller
+                                    .lands_at(b.id)
+                                    .unwrap_or((node_of(b), b.pose.position));
+                                by.entry(n).or_default().push((b.id, at));
                             }
                             by
                         });
@@ -1161,6 +1164,22 @@ impl Ladder {
                                     .iter()
                                     .filter(|&&(n, _)| n == sn)
                                     .map(|&(_, at)| at),
+                            )
+                            // A place granted to a walker still on its way is its own until its walk ends (#6040):
+                            // a body stepped aside never lands in it, as a step back never does.
+                            .chain(
+                                runner
+                                    .granted
+                                    .iter()
+                                    .filter(|&(&id, _)| {
+                                        id != s
+                                            && !runner.overflow.contains(&id)
+                                            && runner
+                                                .asks
+                                                .get(&id)
+                                                .is_some_and(|(t, _)| t.node == sn)
+                                    })
+                                    .map(|(_, &at)| at),
                             )
                             .filter(|&at| len(at, sp) <= reach)
                             .collect::<Vec<_>>();

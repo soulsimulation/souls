@@ -5,7 +5,8 @@ import {FluteAudio} from './flute-audio.ts';
 // instance gets a variant of its kind) plus sounds implied by what a thing is (trees rustle, flags flap, bees at flowers,
 // ducks, fridges; a fountain also drips and draws pigeons), the ambience around the listener (wind rising on open and
 // high ground, birds by day in the world's trees, crickets and pond frogs by night, water near water, gulls over the sea),
-// residents (chatter where they gather, footsteps where they walk) and the visitor's own feet.
+// residents (chatter where they gather, footsteps where they walk) and the visitor's own feet. A dance floor whose DJ
+// plays is heard as a dance track on the world's beat (S04, playDanceFloors), under the music switch.
 // Loops are built from filtered noise and oscillators; events (song phrases, steps, syllables) are scheduled each tick.
 // Gain falls off with distance to the thing; at most MAX_VOICES loudest sources sound at once.
 //
@@ -22,12 +23,12 @@ import {FluteAudio} from './flute-audio.ts';
 // event clock never fires a backlog of notes when it comes back.
 import {audioSettings,setAudioSettings,subscribeAudioSettings} from '../audio-settings.ts';
 import { kettleHeat, type WorldModel } from '@souls/world-compiler';
-import { accompanistOf, crackle, drumHits, PIANO_FADE, pianoEndAt, pianoNotes, pianoReadyAt, recordNotes, sungNotes, type Accompanist } from '../../../../mars/viewer/app/engine-view/piano-score.ts';
+import { accompanistOf, crackle, drumHits, PIANO_FADE, PIECE_COUNT, pianoEndAt, pianoNotes, pianoReadyAt, pieceNotes, recordNotes, sungNotes, type Accompanist } from '../../../../mars/viewer/app/engine-view/piano-score.ts';
 import { RADIO_STATIONS, stationEvents, TUNE, type RadioEvent } from './radio-stations.ts';
 import { makeSinger, micChain, type Singer } from './voice.ts';
 import { looks as lookTable, pickTune, tuneNotes, type Tune } from '../../../../packages/form-rules/src/looks.ts';
 import tunesDoc from '../../../../content/tunes/tunes.json' with { type: 'json' };
-import { ambienceAt, condition, tableOf, distanceTo, emittersOf, exposureAt, falloff, Movement, notesToSound, QueuedNotes, treeIndex, treesOf, type Emitter, type Resident, type SoundKind, type Source, type TreeIndex } from './sound-plan.ts';
+import { ambienceAt, condition, danceAudible, danceHits, tableOf, distanceTo, emittersOf, exposureAt, falloff, isDanceFloor, Movement, notesToSound, QueuedNotes, treeIndex, treesOf, type DanceHit, type Emitter, type Resident, type SoundKind, type Source, type TreeIndex } from './sound-plan.ts';
 import { nightOf } from './motion.ts';
 import { sharedCoverProbe, type CoverProbe } from '../world-env.ts';
 import { arrivalOver } from '../arrival-marks.ts';
@@ -72,6 +73,7 @@ function burst(c: AudioContext, out: AudioNode, at: number, dur: number, peak: n
   const s = c.createBufferSource(); s.buffer = noiseBuf; const f = filt(c, type, hp), g = c.createGain();
   g.gain.setValueAtTime(peak, at); g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
   s.connect(f).connect(g).connect(out); s.start(at, Math.random()); s.stop(at + dur + 0.02);
+  return s;
 }
 /** A piano key: a triangle fundamental with a quieter octave, struck and decaying. */
 function pianoKey(c: AudioContext, out: AudioNode, at: number, midi: number, peak: number) {
@@ -175,6 +177,46 @@ function playJukeboxes(host: Host, x: number, y: number, z: number) {
     }
   }
   for (const [k, t] of jukeboxDone) if (t < now - 2) jukeboxDone.delete(k);
+}
+// S04 (#6221): a dance floor whose DJ plays is heard as a looping dance track (sound-plan.ts danceHits: kick on the world's
+// beat, the beat the dancers' loops start on), falling off with distance like a jukebox. Floors are picked out of the
+// emitter scan; each tick reads their DJ field live. A hit scheduled but not begun is cancelled when the DJ stops, the
+// music switch goes off or the floor drops out of earshot. It follows the music switch and plays nothing under automation.
+const DANCE_SCORE = { notes: pieceNotes, pieces: PIECE_COUNT }, DANCE_AHEAD = 0.35, danceDone = new Map<string, number>(), danceQueued = new QueuedNotes<AudioNode>(), danceLog: { t: number; at: number; kind: string; gain: number }[] = [];
+let danceIds = new Set<string>(), danceNear = false, danceFloors: { id: string; playing: boolean; gain: number }[] = [];
+function danceFloorsOf(model: WorldModel, list: Emitter[]) {
+  const ids = new Set<string>();
+  for (const e of list) if (e.spec.kind === 'music' && !e.cloud) { const ent = model.entities.get(e.id), def = ent && model.resolvedDef(ent.def); if (def && isDanceFloor(def)) ids.add(e.id); }
+  return ids;
+}
+function danceSound(c: AudioContext, out: AudioNode, at: number, h: DanceHit, peak: number): AudioNode[] {
+  const f = 440 * 2 ** (((h.midi ?? 36) - 69) / 12);
+  if (h.kind === 'kick') return [tone(c, out, at, 150, 45, 0.28, peak * 0.9, 'sine'), burst(c, out, at, 0.02, peak * 0.15, 2000, 'lowpass')];
+  if (h.kind === 'clap') return [burst(c, out, at, 0.12, peak * 0.4, 1300, 'bandpass'), burst(c, out, at + 0.012, 0.1, peak * 0.3, 1300, 'bandpass')];
+  if (h.kind === 'hat') return [burst(c, out, at, 0.06, peak * 0.2, 8000)];
+  if (h.kind === 'bass') return [tone(c, out, at, f, f, 0.22, peak * 0.5, 'triangle'), tone(c, out, at, f * 2, f * 2, 0.12, peak * 0.12, 'square')];
+  return pianoKey(c, out, at, h.midi ?? 72, peak * 0.3);
+}
+function playDanceFloors(host: Host, x: number, y: number, z: number) {
+  danceNear = false; danceFloors = [];
+  const now = host.worldSeconds, model = host.layer.model, playing = new Set<string>();
+  const on = danceAudible({ muted: settings.muted, music: settings.music, webdriver: navigator.webdriver === true, search: location.search });
+  if (typeof now === 'number' && ctx && master && model && danceIds.size) for (const e of objects) {
+    if (!danceIds.has(e.id)) continue;
+    // the DJ field is read live (a map lookup per floor): the emitter scan can be up to 2 s old after the DJ starts or stops
+    const live = condition(e.spec.when, { ...e.state, ...model.entities.get(e.id)?.state }, night), g = live ? falloff(distanceTo(e, x, y, z), e.spec.radius, e.spec.volume) : 0;
+    danceFloors.push({ id: e.id, playing: live, gain: +g.toFixed(3) });
+    if (!on || g <= 0.001) continue;
+    danceNear = true; playing.add(e.id);
+    for (const h of danceHits(e.id, now - 0.05, now + DANCE_AHEAD, DANCE_SCORE)) {
+      const key = `${e.id}:${h.t}:${h.kind}`; if (danceDone.has(key)) continue; danceDone.set(key, h.t);
+      const at = audioNow + Math.max(0, h.t - now), peak = g * h.vel;
+      danceQueued.add(e.id, at, danceSound(ctx, master, at, h, peak));
+      danceLog.push({ t: h.t, at: +at.toFixed(3), kind: h.kind, gain: +peak.toFixed(3) }); if (danceLog.length > 400) danceLog.splice(0, danceLog.length - 400);
+    }
+  }
+  for (const n of danceQueued.settle(audioNow, playing)) n.disconnect();   // the DJ stopped before this hit began: it never sounds
+  if (typeof now === 'number') for (const [k, t] of danceDone) if (t < now - 2) danceDone.delete(k);
 }
 // Entry 26: a Soul at the drums is heard from the drum part on the piano's own clock (piano-score.ts), so a pianist and a
 // drummer play in time; the sticks strike the same hits. Scheduled a short way ahead, each hit once, within earshot only.
@@ -551,7 +593,7 @@ const musicOn = () => settings.music;
 // after the last near tick (hysteresis) and the music ramps the change over ~1 s (music.ts), so it breathes instead of
 // stepping.
 const DUCK_HOLD_MS = 2500; let duckHeldUntil = 0;
-const musicDuck = () => { const now = performance.now(); if (fluteAudio.near || pianoNear || tuneNear || jukeboxNear || drumsNear || radioNear || voiceNear) duckHeldUntil = now + DUCK_HOLD_MS; return now < duckHeldUntil ? 0.2 : 1; };
+const musicDuck = () => { const now = performance.now(); if (fluteAudio.near || pianoNear || tuneNear || jukeboxNear || danceNear || drumsNear || radioNear || voiceNear) duckHeldUntil = now + DUCK_HOLD_MS; return now < duckHeldUntil ? 0.2 : 1; };
 const musicSync = () => syncMusic({ on: musicOn(), station: settings.station, audible: audible(), volume: settings.volume * musicDuck(), unlocked: !!ctx && ctx.state === 'running' });
 function unlock() {
   // #1389: a tap also wakes a context the browser suspended or interrupted (iOS after the page was in the background);
@@ -563,7 +605,7 @@ function unlock() {
 function step(host: Host) {
   const model = host.layer.model; if (!model) return;
   const now = performance.now(), seq = (model as unknown as { editSeq?: number }).editSeq ?? -2;
-  if (now - lastScan > 2000 || seq !== lastSeq) { objects = emittersOf(model); jukeboxIds = jukeboxesOf(model, objects); radioIds = radiosOf(model, objects); if (seq !== lastSeq || now - lastScan > 10000 || !trees.count) scanWorld(model); lastScan = now; lastSeq = seq; }
+  if (now - lastScan > 2000 || seq !== lastSeq) { objects = emittersOf(model); jukeboxIds = jukeboxesOf(model, objects); danceIds = danceFloorsOf(model, objects); radioIds = radiosOf(model, objects); if (seq !== lastSeq || now - lastScan > 10000 || !trees.count) scanWorld(model); lastScan = now; lastSeq = seq; }
   const { x, y, z } = host.camera.position;
   listener = [x, y, z];
   const ground = host.layer.groundAt?.(x, z) ?? null;
@@ -582,11 +624,12 @@ function step(host: Host) {
   // steps while the tick runs: read per instrument, the voice landed up to one step (2.9 ms) off the piano's note)
   audioNow = ctx?.currentTime ?? 0;
   if(ctx&&master&&typeof host.worldSeconds==='number')fluteAudio.update(ctx,master,host.worldSeconds,audioNow,host.residents?.()??[],[x,y,z],settings.muted);
+  playDanceFloors(host, x, y, z);   // S04: muted, the music switch and automation are its own gate
   if (!settings.muted) { playPianos(host, x, y, z); playTunes(host, x, y, z); playJukeboxes(host, x, y, z); playDrums(host, x, y, z); playRadios(host, x, y, z); playSingers(host, x, y, z); } else { pianoNear = tuneNear = jukeboxNear = drumsNear = radioNear = voiceNear = false; for (const [id, r] of radios) dropRadio(id, r); if (singers.size && ctx) for (const [id, s] of singers) { s.voice.stop(ctx.currentTime); singers.delete(id); } }
   const heard: Heard[] = [], playlist = musicPlaying();
   for (const e of [...objects, ...ambient, ...people]) {
     if (tuneEmitter(e)) continue;   // a table's tune plays its notes (playTunes), never the generic music loop
-    if (e.spec.kind === 'music' && (jukeboxIds.has(e.id) || radioIds.has(e.id))) continue;   // a jukebox plays its song (playJukeboxes), a radio its station (playRadios)
+    if (e.spec.kind === 'music' && (jukeboxIds.has(e.id) || radioIds.has(e.id) || danceIds.has(e.id))) continue;   // a jukebox plays its song (playJukeboxes), a radio its station (playRadios), a dance floor its track (playDanceFloors)
     if (playlist && e.spec.kind === 'music') continue;   // a world's own music things stay quiet under the playlist
     const d = e.follow ? 0 : distanceTo(e, x, y, z);
     // Soul Actions: a switched sound (a fountain, a tap) follows the hand, not the 2 s emitter scan. Within earshot, its
@@ -657,7 +700,7 @@ export function startSoundLayer() {
   subscribeAudioSettings(()=>{settings=audioSettings();applyMaster();lastAmb=0;musicSync();});
   const w = window as unknown as { __soulsEntity?: Host; __edenSound?: unknown };
   w.__edenSound = {
-    state: () => ({ ctx: ctx?.state ?? 'none', muted: settings.muted, music: settings.music, volume: settings.volume, covered, flute: fluteAudio.state(), piano: { near: pianoNear, scheduled: pianoDone.size }, tunes: { near: tuneNear, scheduled: tuneDone.size }, jukebox: { near: jukeboxNear, ids: jukeboxIds.size, scheduled: jukeboxDone.size }, drums: { near: drumsNear, scheduled: drumDone.size },
+    state: () => ({ ctx: ctx?.state ?? 'none', muted: settings.muted, music: settings.music, volume: settings.volume, covered, flute: fluteAudio.state(), piano: { near: pianoNear, scheduled: pianoDone.size }, tunes: { near: tuneNear, scheduled: tuneDone.size }, jukebox: { near: jukeboxNear, ids: jukeboxIds.size, scheduled: jukeboxDone.size }, dance: { near: danceNear, ids: danceIds.size, scheduled: danceDone.size, floors: danceFloors }, drums: { near: drumsNear, scheduled: drumDone.size },
       radio: { near: radioNear, ids: radioIds.size, scheduled: radioDone.size, radios: [...radios].map(([id, r]) => ({ id, on: r.on, station: r.station, gain: +r.gain.toFixed(3), tunes: r.tunes, tuning: typeof w.__soulsEntity?.worldSeconds === 'number' && w.__soulsEntity.worldSeconds - r.tunedAt < TUNE.toLocked, hiss: +r.hiss.gain.value.toFixed(3) })) }, voice: { near: voiceNear, singers: [...singers].map(([id, s]) => ({ id, with: s.with })), scheduled: voiceLog.length },
       world: { trees: trees.count, exposure: +exposure.toFixed(2), night: +night.toFixed(2), typicalGround: +typicalGround.toFixed(1) },
       emitters: [...objects, ...ambient, ...people].map((e) => ({ id: e.id, kind: e.spec.kind, variant: e.spec.variant ?? 0, source: e.source, when: e.spec.when ?? null, on: condition(e.spec.when, e.state, night) })),
@@ -671,6 +714,8 @@ export function startSoundLayer() {
     contact: (kind: ContactKind, at: [number, number, number]) => contactSound(kind, at),
     /** Entry 36: every sung note scheduled (world second, ctx time, pitch, and the ctx time of the piano's note then). */
     voiceLog: () => voiceLog.slice(),
+    /** S04: the dance floors' hits as scheduled (world second, ctx time, kind, gain), the last 400. */
+    danceLog: () => danceLog.slice(),
     /** Entry 36: the voice alone, rendered offline with the live code: `seconds` of the sung part from world second t0
      *  along with `seed` (a pianist's body id). Returns the samples (mono) for listening and pitch tracking. */
     renderVoice: async (seed: string, t0: number, seconds: number, kind: 'piano' | 'drums' = 'piano', room = true) => {

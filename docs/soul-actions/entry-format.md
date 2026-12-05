@@ -272,8 +272,12 @@ standing reach above its feet. No carrier is exempt, at any step:
   bay's frames and beams stand, a joist cannot be set in from between its carriers: they would stand either side of
   the bay, and nothing takes it there but through a frame or a beam. So when the straight set-in is not admitted, the
   same put feeds it. The crew stands in line beside the bay, the part pointing at its slot, its near end outside what
-  it will rest on. The world raises it straight up to the slot's height, then slides it level to the slot, over the
-  top of the near beam and onto both. Both legs are checked against everything fixed on the ground at the part's own
+  it will rest on. The world first tries raising it straight up to the slot's height, then sliding it level to the
+  slot, over the top of the near beam and onto both. An admitted feed keeps that complete plan. If either load sweep
+  is blocked, it tries one first leg that also aligns the node's position and turn to the slot's lengthwise line at
+  its current longitudinal position, then slides level along that line. The first leg takes time even when it only
+  turns, and both hands of every carrier remain within reach while the carriers stand. A reach, support or
+  carrier-walk refusal does not select another path. Both legs are checked against everything fixed on the ground at the part's own
   height before anyone moves (`part.way-blocked`, naming where and what; sliding on a top is not meeting it). The
   carrier behind the part walks it in. The carrier by the bay cannot follow: it holds while it reaches, then lets go
   (`souls:carry-grips` is said again without it), which is admitted only when the part rests on a fixed part from
@@ -289,7 +293,11 @@ standing reach above its feet. No carrier is exempt, at any step:
   The feed is not limited to joists: any part that rests on others (a sheet, a beam) is fed the same way wherever
   both legs are clear and the support rule holds, from up to its length and 1 m off in any direction. A part that
   needs someone on the far side to receive it is refused by the same rules (nobody behind it holds it to the end).
-- Not checked yet: where the part is before a take. It still goes to its carriers' middle in one change of parent.
+- A take whose carriers all reach their grips with the part straight above where it rests goes straight up, turned
+  as it lay; its carriers reach, and the carry keeps it there off their middle while they carry it and set it down
+  (#6152), so carriers that drift move it only by their common motion. A take they do not all reach there brings
+  the part to their middle on its track, as a lift of a loose load and an unseat do; each carrier must reach its grip
+  there, or the take is refused `part.grip-out-of-reach` with where to stand. The world chooses once, at the take.
 
 While it is carried (0.135 C7), with or without a destination named, every step is checked: a step that would take the
 load into walls or other fixed geometry stops the carry, the load is set down where it last was, and the world says why
@@ -764,8 +772,11 @@ not prove visible contact.
 
   `floor` is the link type whose ends have the floor. `stage` is an enum field. `ends` is a timed field (SA-F5a)
   counting down in microseconds; the activity ends at the first microsecond it reaches 0. A part the asker may not
-  see is left out and named as unseen. The check gate takes a role for `floor`, an enum field for `stage` and a
-  timed field for `ends`.
+  see is left out and named as unseen. The check gate takes a role or a link of the kind for `floor`, an enum field
+  for `stage` and a timed field for `ends`. A link that is no role is a floor held by one member at a time: the
+  panel (`content/kinds/hall/panel.json`, #6092) has a `floor` link of `most` 1 that a speaker's `take_the_floor`
+  takes down from whoever holds it (`unlink` `from: "all"`) and then links the actor, in one act, so it always has
+  at most one holder and never sticks.
 - **Unattended**, an activity is removed at that time by its own world form (`who: "world"`, `starts: "timer"`; the
   check gate counts the crossing as what arms it),
   whose needs are the time (`ends` at most 0) and that no role is linked. The engine's timer runs it then. While

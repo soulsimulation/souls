@@ -15,6 +15,20 @@
   "loose": {
     "ever": true
   },
+  "looks": {
+    "shape": {
+      "round": 10,
+      "shapes": [
+        { "kind": "cyl", "at": [-250, 20, 0], "r": 45, "h": 40, "tint": "base", "segments": 8 },
+        { "kind": "cyl", "at": [-250, 1255, 0], "r": 20, "h": 2430, "tint": "pole", "segments": 6 },
+        { "kind": "sphere", "at": [-250, 2470, 0], "r": 30, "segments": 6, "tint": "gold" },
+        { "kind": "box", "at": [25, 2220, 0], "size": [520, 340, 10], "tint": "flag", "round": 0 },
+        { "kind": "box", "at": [25, 2220, 0], "size": [300, 80, 14], "tint": "label", "round": 0 }
+      ],
+      "palette": { "base": "#a39b8c", "pole": "#f2efe6", "gold": "#c79a3a", "flag": "#c8553d", "label": "#f4efe2" },
+      "tags": ["flag", "pole", "signs"]
+    }
+  },
   "text": {
     "card": "A labelled flag on a pole, a marker to find a place by.",
     "signs": "signs",

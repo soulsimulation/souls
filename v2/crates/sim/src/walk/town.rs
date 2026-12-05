@@ -2713,7 +2713,8 @@ pub struct Line {
 struct Past {
     /// The stretch's far end: an index into the line's points.
     at: usize,
-    /// The stretch as the route gave it: the edge's point, then the next portal's middle or the goal, x and z mm.
+    /// The stretch as the route gave it: the edge's point, then where the route aims at the next portal (#6145) or the
+    /// goal, x and z mm.
     stretch: [[i64; 2]; 2],
     /// The line with the stretch replaced by the next piece's own line between its ends, its corners moved out as
     /// [`View::round`] moves them.
@@ -4253,7 +4254,15 @@ impl<'a> View<'a> {
             return Err(refusal("off-ground", show(node)));
         };
         let t0 = self.now();
-        let r = map.route_in(&mut self.scratch.borrow_mut(), self.tree, from, goal, has);
+        // The body's own place (µm) tells which side of a pinch a start rounded or pushed onto it is on (#5595).
+        let r = map.route_from(
+            &mut self.scratch.borrow_mut(),
+            self.tree,
+            from,
+            Some(p),
+            goal,
+            has,
+        );
         let t1 = self.now();
         self.spend(|s| {
             s.searches += 1;
@@ -4277,8 +4286,8 @@ impl<'a> View<'a> {
         let mut points = vec![p];
         points.extend(corners.iter().map(|c| [c[0] * 1000, c[1] * 1000]));
         // On the open ground the first line ends on its square's edge: the line goes on to the next portal the route
-        // crosses (its middle, the ground's frame), or the goal, so the walker is searched for again inside the next
-        // square, not on the edge between the two.
+        // crosses (where the route aims at it, the ground's frame), or the goal, so the walker is searched for again
+        // inside the next square, not on the edge between the two.
         let mut past = None;
         if !whole && node == self.ground {
             let edge = corners[corners.len() - 1];
@@ -5367,8 +5376,9 @@ mod shared_ground_tests {
                 show(*n)
             );
         }
-        // The map's pieces each town holds apart: the re-cut floors' own (each map puts them on itself), and the open
-        // ground's pieces whose doorways onto the building the edit wrote. Nothing on any other node.
+        // The map's pieces each town holds apart: the re-cut floors' own (each map puts them on itself). A doorway the
+        // edit wrote onto the open ground changes only that piece's portals, which are the map's own (M21, #5558),
+        // never the shape it shares. Nothing on any other node.
         let apart = town.map.pieces_not_shared_with(&planner.map);
         assert_eq!(apart, town.map.pieces_not_shared_with(&check.map));
         let pieces = town.map.counts().0;

@@ -16,9 +16,34 @@ mod sleep;
 mod stopped;
 mod watchdog;
 
+/// M3 (#5483): the world's allocator is jemalloc, which gives freed memory back by itself. A busy world keeps freeing,
+/// and glibc kept what it freed (Eden, 29 Nov: 1.53 GB at its start to 2.13 GB at 28 minutes, 1.39 GB of it in glibc's
+/// arenas); M2's one give-back after the start did not reach that. jemalloc returns a page left free for about ten
+/// seconds (its dirty decay) on its own background threads, and changes no world state. One exception: a free of 8 MiB
+/// or more (its `oversize_threshold`) returns its pages at once on the thread that frees it, the clock's included, as
+/// glibc does for a block it mapped on its own (128 KiB and up), so no worse than before. On macOS, which has no
+/// background threads in jemalloc, the decay runs inside the allocating threads.
+#[cfg(not(any(feature = "heap-count", feature = "heap-profile")))]
+#[global_allocator]
+static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
+/// M3 (#5483): the allocator's bytes in use (asked for and not yet freed) and bytes held (its pages in memory), for
+/// `health.json`'s `memory`: held well above in use is memory kept, not a leak. Read on the health writer's thread.
+#[cfg(not(any(feature = "heap-count", feature = "heap-profile")))]
+fn memory() -> Option<(u64, u64)> {
+    use tikv_jemalloc_ctl::{epoch, stats};
+    // The counts are a snapshot, refreshed by advancing the epoch.
+    epoch::advance().ok()?;
+    let in_use = stats::allocated::read().ok()?;
+    let held = stats::resident::read().ok()?;
+    Some((in_use as u64, held as u64))
+}
+
 fn main() {
     #[cfg(any(feature = "heap-count", feature = "heap-profile"))]
     heap::start();
+    #[cfg(not(any(feature = "heap-count", feature = "heap-profile")))]
+    let _ = worldd::measures::MEMORY.set(memory);
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("gateway-link") => std::process::exit(gateway_link::run(&args)),
@@ -108,5 +133,37 @@ mod tests {
     #[test]
     fn builds_as_worldd() {
         assert_eq!(env!("CARGO_PKG_NAME"), "worldd");
+    }
+
+    /// M3 (#5483): the world's allocator counts what it holds, the health file says it, and on Linux it gives freed
+    /// memory back on its own background threads.
+    #[cfg(not(any(feature = "heap-count", feature = "heap-profile")))]
+    #[test]
+    fn m3_the_health_file_says_bytes_in_use_and_held() {
+        // The counts are the whole process's, and other tests allocate meanwhile: the freed block must show in one of
+        // five tries, each with half the block's size as its margin.
+        const BLOCK: usize = 64 << 20;
+        let mut seen = Vec::new();
+        let freed = (0..5).any(|_| {
+            let block = std::hint::black_box(vec![1u8; BLOCK]);
+            let (in_use, held) = super::memory().expect("the allocator's counts");
+            assert!(in_use >= BLOCK as u64, "in use {in_use}");
+            assert!(held >= in_use, "held {held}, in use {in_use}");
+            drop(block);
+            let (after, _) = super::memory().unwrap();
+            seen.push((in_use, after));
+            after + (BLOCK as u64) / 2 < in_use
+        });
+        assert!(freed, "freed (in use before, after): {seen:?}");
+
+        let _ = worldd::measures::MEMORY.set(super::memory);
+        let health = worldd::measures::Measures::default().health(0);
+        assert!(
+            health.contains(",\"memory\":{\"in_use_bytes\":"),
+            "{health}"
+        );
+        assert!(health.contains(",\"held_bytes\":"), "{health}");
+        #[cfg(target_os = "linux")]
+        assert!(tikv_jemalloc_ctl::background_thread::read().unwrap());
     }
 }

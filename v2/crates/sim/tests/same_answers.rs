@@ -24,8 +24,11 @@ use std::fmt::Write;
 /// back to `HANDS` the hash is fd54ebed... again. Re-pinned by #5963: ties between ways of one cost are broken by where
 /// portals are, not their numbers. Of 1,237 answers, 11 routes cross other squares at the same length and number of
 /// patches, and the 4 walks measured along them (the walked line, not the cost) are 1.4 m shorter to 1.1 m longer; with
-/// the old tie-break the hash is 6a62e0d1... again.
-const BEFORE: &str = "d70a15d31c4695ec4dac11a9f58e338e90a4ba502a9b6f7b949a155bee78a57e";
+/// the old tie-break the hash is 6a62e0d1... again. Re-pinned by #6145: a route aims at each square's edge where the
+/// measured line meets it, not at its middle, except where the walker's straight stretch would run into something.
+/// Of 1,237 answers, 35 of the 47 routes differ, each only in its first line and waypoints (none with those left out);
+/// no walk, spot, passage or place to stand changed. Before: d70a15d3...
+const BEFORE: &str = "a0d8b317d03b2ea915eede46aeb64fd6b310635b771b9e573a95b8ee4c546d1c";
 
 #[test]
 fn s7_the_planner_answers_the_same_questions_the_same_way() {

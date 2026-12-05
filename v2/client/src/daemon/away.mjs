@@ -3,6 +3,8 @@ import { Refused } from '../match/match.mjs';
 const LEASE = 30_000, CLAIM_MS = 600_000;
 const id = x => typeof x === 'string' && x.length > 0 && x.length <= 200;
 const fail = code => { throw new Refused(code, 'Yield this unattended turn; ask the dispatcher for current ownership.'); };
+// K29: the owner paused automation (`automation pause`): no reflex, scheduled act or unattended act is sent.
+const paused = () => { throw new Refused('automation-paused', 'The owner paused automation; automation resume starts it again.'); };
 const rank = { people: 0, promises: 1, events: 2 };
 
 export class Away {
@@ -71,9 +73,12 @@ export class Away {
     if (changed) this.commit();
   }
   // Away off and owner presence stop only unattended turns; a send with no authority (the owner's own command,
-  // reflex or scheduled act) always passes. `automatic` is kept for the callers' record; it grants nothing.
+  // reflex or scheduled act) passes. `automatic` (a reflex or a scheduled act) grants nothing; it is held, as an
+  // unattended turn's act is, while the owner has paused automation (K29).
+  isPaused() { return this.wakes.turns?.paused(this.now()) === true; }
   authorize(authority, automatic = false) {
     this.refresh();
+    if ((authority || automatic) && this.isPaused()) paused();
     if (!authority) return true;
     const mode = this.mode();
     if (mode && !mode.enabled) fail('away-disabled');
@@ -98,8 +103,16 @@ export class Away {
     this.commit();
     return { ok: true, ownerPresent: this.present(), expiresAt: this.data.presence[req.sessionId] ?? null };
   }
+  // K25: a delivery `next` handed keeps the owner's presence for its turn (CLAIM_MS: 10 minutes, or until the next
+  // listener claims it), longer than a listener's lease: it is claimed as a lease is, then held to then.
+  keep(sessionId, ms = CLAIM_MS) {
+    this.presence({ do: 'claim', sessionId, leaseMs: 60_000 });
+    this.data.presence[sessionId] = this.now() + Math.min(ms, CLAIM_MS);
+    this.commit();
+  }
   ownerCanRead() { return !this.mode()?.enabled || this.present(); }
-  ownerWakes() { this.refresh(); return this.ownerCanRead() ? this.wakes.deliver(this.now(), { charge: !this.mode()?.enabled }) : []; }
+  // K29: one budget. A live delivery is charged whether or not Away is on; one while an owner's message is open is free.
+  ownerWakes() { this.refresh(); return this.ownerCanRead() ? this.wakes.deliver(this.now(), { charge: this.mail().length === 0 }) : []; }
   ownerConfirm() {
     if (!this.ownerCanRead()) return;
     const held = this.wakes.held.flatMap(g => g.wakes);
@@ -121,7 +134,7 @@ export class Away {
       ...(this.inbox ? { inbox: this.inbox.view() } : {}),
       outcomes: structuredClone(this.data.outcomes), cancelled: structuredClone(this.data.cancelled),
       discardedOutcomes: this.data.discardedOutcomes ?? 0, discardedCancellations: this.data.discardedCancellations ?? 0,
-      restingReason: this.data.resting?.reason ?? (eligible ? null : 'wake-budget-exhausted') };
+      restingReason: this.isPaused() ? 'automation-paused' : this.data.resting?.reason ?? (eligible ? null : 'wake-budget-exhausted') };
   }
   ownerBudget() {
     const delivered = this.mode()?.delivered;
@@ -159,6 +172,7 @@ export class Away {
     if (req.do === 'release') { this.release(req.turnId); this.commit(); return { ok: true }; }
     if (req.do === 'claim') {
       if (!mode.enabled) fail('away-disabled');
+      if (this.isPaused()) paused();
       if (this.present()) fail('away-owner-present');
       if (this.data.finished.includes(req.turnId)) fail('away-turn-ended');
       const old = this.data.claims[req.turnId];

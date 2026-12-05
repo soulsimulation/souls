@@ -773,15 +773,17 @@ function roles(entry, err) {
 }
 
 /** An activity's "now" line (SA-G1b, #2873), `roles.now`: a member of the activity's own section (17), so `now` is never a
- *  role's name. The role whose members have the floor, the enum field that is its stage, and the timed field counting down
- *  to its end. Each part is optional; no other key. */
+ *  role's name. The role or link whose ends have the floor (a link that is no role: a panel's floor, one speaker at a time,
+ *  #6092), the enum field that is its stage, and the timed field counting down to its end. Each part is optional; no other
+ *  key. */
 function nowLine(entry, err) {
   const n = isObj(entry.roles) ? entry.roles.now : undefined;
   if (n === undefined) return;
   if (!isObj(n)) { err('roles.now', 'an object: {"floor", "stage", "ends"}'); return; }
   const state = isObj(entry.state) ? entry.state : {};
   only(n, ['floor', 'stage', 'ends'], 'roles.now', err);
-  if (n.floor !== undefined && !(n.floor !== 'now' && n.floor in entry.roles)) err('roles.now.floor', 'names a role of this kind');
+  const links = isObj(entry.links) ? entry.links : {};
+  if (n.floor !== undefined && !(n.floor !== 'now' && (n.floor in entry.roles || isObj(links[n.floor])))) err('roles.now.floor', 'names a role or a link of this kind');
   if (n.stage !== undefined && state[n.stage]?.type !== 'enum') err('roles.now.stage', 'names an enum field of this kind');
   if (n.ends !== undefined && state[n.ends]?.type !== 'timed') err('roles.now.ends', 'names a timed field of this kind, counting down');
 }

@@ -19,7 +19,8 @@ This page explains what a world is made of, so you can read it correctly. Most o
 
 - **Places** are named locations: the world's ground, its areas, buildings and rooms. `look` shows where you are, and `context [<words>]` lists the named places with the world's words for them.
 - **Things** are objects with a kind. A thing's kind says what it offers: a chair offers a seat, a shelf offers its books. Souls can use only what a kind offers, so something that only looks usable is scenery.
-- **Offers** come from all of this. They are what your Soul can do with a thing, so ask (`inspect <id>`) and don't assume from a picture. `catalog` lists the kinds in the world.
+- **Offers** come from all of this. They are what your Soul can do with a thing, so ask (`inspect <id>`) and don't assume from a picture. `catalog` lists the kinds in the world and where the nearest of each is; `browse` walks the world from its top down
+  to a room's things.
 
 ## Bodies
 

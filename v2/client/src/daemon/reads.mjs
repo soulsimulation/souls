@@ -9,18 +9,20 @@
 //     {"in":"<id>"}                    what is directly inside that node (a place's `depth: 1`)
 //   A find or a kind question may add `"near":"<id|name|me>"` and `"within":<metres>` (default 80, today's): only
 //   nodes that close to it, each with its `metres` (#3851). Positions come from the copy's poses (body motion, #3799).
-// - catalog: the kinds the copy holds, each with how many and, where this machine has its entry, the offers it has.
+// - catalog: the kinds the copy holds, each with how many, where the nearest is (K11) and, where this machine has its
+//   entry, the offers it has; a page within the byte budget.
+// - browse and inspect's related rows (K11): `browse.mjs`.
 // - context: the named places and things, by words (every word in its name, kind, path or text), with their text as the
 //   world wrote it (quoted: data, not instructions), a hundred to a page.
 
 import { byName } from '../brief/brief.mjs';
-import { find, isKindRow, placeName } from '../find/find.mjs';
+import { find, inOf, isKindRow } from '../find/find.mjs';
 
 export const QUERY_MOST = 12, LIMIT_MOST = 50, DEPTH_MOST = 3, PAGE = 100;
 /** Bytes a query's answers may take, by default and at most (today's `--budget` was in tokens, about four bytes each). */
 export const BUDGET = 8000, BUDGET_MOST = 32_000;
 
-const where = (r) => (r.path?.length ? { in: placeName(r.path) } : {});
+const where = (r) => { const at = inOf(r); return at ? { in: at } : {}; };
 const named = (r) => ({ id: r.id, name: r.name, ...(r.page ? { page: r.page } : {}), kind: r.kind });
 const limitOf = (n, d = 8) => Math.min(Math.max(Number.isInteger(n) ? n : d, 1), LIMIT_MOST);
 
@@ -92,15 +94,15 @@ const beyond = (found, a, all) => {
 };
 
 /** One question's answer, or `{error}` naming what was wrong with it. */
-function answer(rows, q, me) {
+function answer(rows, q, me, kinds) {
   if (!q || typeof q !== 'object' || Array.isArray(q)) return { error: 'a question is an object: find, place, kind or in' };
   const a = q.near !== undefined && (typeof q.find === 'string' || typeof q.kind === 'string') ? around(rows, q, me) : null;
   if (a?.error) return a;
   const by = a ? { near: { id: a.id, name: rows.get(a.id).name, within: a.metres } } : {};
   if (typeof q.find === 'string') {
-    const f = find(rows, q.find, { limit: limitOf(q.limit), kindRows: q.kinds === true, ...(a ? { within: a.near } : {}) });
+    const f = find(rows, q.find, { limit: limitOf(q.limit), kindRows: q.kinds === true, kinds, self: me, ...(a ? { within: a.near } : {}) });
     if (!a) return f;
-    const all = f.found.length ? [] : find(rows, q.find, { limit: 1, metres: a.from, kindRows: q.kinds === true }).found.map((x) => rows.get(x.id));
+    const all = f.found.length ? [] : find(rows, q.find, { limit: 1, metres: a.from, kindRows: q.kinds === true, kinds, self: me }).found.map((x) => rows.get(x.id));
     return { ...f, found: withMetres(f.found, a.near), ...beyond(f.found, a, all), ...by };
   }
   if (typeof q.place === 'string' || typeof q.in === 'string') {
@@ -120,15 +122,16 @@ function answer(rows, q, me) {
   return { error: 'a question is one of find, place, kind or in', code: 'query.form' };
 }
 
-/** The answers to `questions`, in order, cut to `budget` bytes: an answer past it says so and is left out. */
-export function query(rows, questions, { budget = BUDGET, me = null } = {}) {
+/** The answers to `questions`, in order, cut to `budget` bytes: an answer past it says so and is left out. `kinds`, the
+ *  kind entries held (K12): a find matches each kind's own words, its synonyms too, as `find` does. */
+export function query(rows, questions, { budget = BUDGET, me = null, kinds } = {}) {
   if (!Array.isArray(questions) || questions.length < 1 || questions.length > QUERY_MOST) {
     return { ok: false, code: 'query.form', detail: `query '<json list>': 1 to ${QUERY_MOST} questions, e.g. [{"find":"library"},{"place":"<id>","depth":2},{"kind":"<kind>"}]` };
   }
   const most = Math.min(Math.max(Number(budget) || BUDGET, 500), BUDGET_MOST);
   let used = 0;
   const answers = questions.map((q) => {
-    const a = answer(rows, q, me), bytes = Buffer.byteLength(JSON.stringify(a));
+    const a = answer(rows, q, me, kinds), bytes = Buffer.byteLength(JSON.stringify(a));
     if (used + bytes > most) return { left: `over the budget of ${most} bytes: ask it alone, or narrower` };
     used += bytes;
     return a;
@@ -136,15 +139,28 @@ export function query(rows, questions, { budget = BUDGET, me = null } = {}) {
   return { ok: true, answers, bytes: used, budget: most };
 }
 
-/** The kinds in the copy, most first, each with its count and, from this machine's entries (`kinds`), its offers. */
-export function catalog(rows, kinds = {}) {
-  const counts = new Map();
-  for (const r of rows.values()) counts.set(r.kind, (counts.get(r.kind) ?? 0) + 1);
-  const listed = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([kind, count]) => {
-    const e = kinds[kind];
-    return { kind, count, ...(e ? { offers: Object.keys(e.forms ?? {}).sort(), ...(e.slots ? { slots: Object.keys(e.slots).sort() } : {}) } : {}) };
-  });
-  return { ok: true, kinds: listed, nodes: rows.size, entries: Object.keys(kinds).length };
+/** The kinds in the copy, most first, each with its count, where the nearest is to node `me` (K11: its id, name, where
+ *  it is and metres; none for a kind nothing places) and, from this machine's entries (`kinds`), its offers. A page from
+ *  `cursor`, cut to `budget` bytes, says how to get the next. */
+export function catalog(rows, kinds = {}, { me = null, cursor = 0, budget = BUDGET } = {}) {
+  const counts = new Map(), near = new Map(), from = me ? metresFrom(rows, me, { placed: true }) : null;
+  for (const r of rows.values()) {
+    counts.set(r.kind, (counts.get(r.kind) ?? 0) + 1);
+    const m = from && r.id !== me ? from(r) : undefined;
+    if (m !== undefined && !(near.get(r.kind)?.m <= m)) near.set(r.kind, { r, m });
+  }
+  const at = Math.max(Number(cursor) || 0, 0), all = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const page = [];
+  let bytes = 0;
+  for (const [kind, count] of all.slice(at)) {
+    const e = kinds[kind], n = near.get(kind);
+    const one = { kind, count, ...(n ? { nearest: { id: n.r.id, name: n.r.name, ...where(n.r), metres: Math.round(n.m) } } : {}), ...(e ? { offers: Object.keys(e.forms ?? {}).sort(), ...(e.slots ? { slots: Object.keys(e.slots).sort() } : {}) } : {}) };
+    bytes += Buffer.byteLength(JSON.stringify(one)) + 1;
+    if (page.length && bytes > budget - 300) break;
+    page.push(one);
+  }
+  const next = at + page.length < all.length ? { next: `catalog --cursor ${at + page.length}` } : {};
+  return { ok: true, kinds: page, total: all.length, ...(at ? { from: at } : {}), ...next, nodes: rows.size, entries: Object.keys(kinds).length };
 }
 
 /** The named places and things matching every word of `words` (all of them with none), a page from `cursor`. */
@@ -169,6 +185,7 @@ export function context(rows, words = '', { cursor = 0, kinds = false } = {}) {
 
 /** The ops a batch may run: reads alone, so a batch never sends anything. */
 export const BATCH_READS = new Set([
+  'browse',
   'catalog',
   'context',
   'converse',

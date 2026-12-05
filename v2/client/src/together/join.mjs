@@ -316,12 +316,28 @@ export function rolePlaces(rows, thing, { entryOf, at, from, slotOf }) {
   });
 }
 
+/** Whether a plain `join` (or `any`) may take a role: only one the entry marks `optional`, never one the thing depends
+ *  on (`required`, the speaker) or one with a single holder that another may take over (`replaceable`, a moderator). */
+const plainTakes = (r) => r.need === 'optional';
+
+/** Names in a line: `Ada`, `Ada and Bo`, `Ada, Bo and Cy`. */
+const andList = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs.join(''));
+
+/** The link an entry's `roles.now.floor` names when it is a link of its own and not a role (a turn several speakers
+ *  pass between them), or null: a floor that names a role (the lecture's one speaker) says no more than its holder. */
+export function floorLink(entry) {
+  const f = entry?.roles?.now?.floor;
+  return typeof f === 'string' && entry.links?.[f] && !entry.roles[f] ? f : null;
+}
+
 /** The free places of a thing's roles as the agent names them: `listener (4)`. */
 const roleFree = (roles) => roles.filter((r) => r.free > 0).map((r) => (r.most > 1 ? `${r.role} (${r.free})` : r.role)).join(', ');
 
 /**
  * The things with roles near this Soul (#5673), for `look`'s `to_join`: each with its roles, who holds each and the
- * free places, the role this Soul holds (`mine`), within `within` metres. → [{id, thing: true, word, roles, mine, m}]
+ * free places, the role this Soul holds (`mine`), within `within` metres; for a thing whose entry's floor is a link of
+ * its own (`floorLink`), who holds it (`floor`: the others' bodies, and whether this Soul does).
+ * → [{id, thing: true, word, roles, mine, m, floor?: {by, mine}}]
  */
 export function roleThingsNear(rows, { mine, metres, entryOf, at, me = null, within = JOIN_NEAR_M }) {
   const out = [], from = me ? at(me)?.pos : undefined;
@@ -330,8 +346,9 @@ export function roleThingsNear(rows, { mine, metres, entryOf, at, me = null, wit
     const m = metres(r.id);
     if (!(m <= within)) continue;
     const roles = rolePlaces(rows, r, { entryOf, at, from });
-    const held = roles.find((x) => x.held.some((b) => mine.includes(b)));
-    out.push({ id: r.id, thing: true, word: local(plainKind(r.kind)).replace(/_/g, ' '), roles, mine: held?.role ?? null, m });
+    const held = roles.find((x) => x.held.some((b) => mine.includes(b))), floor = floorLink(entryOf(r)), by = floor ? holdersOf(r, floor) : [];
+    out.push({ id: r.id, thing: true, word: local(plainKind(r.kind)).replace(/_/g, ' '), roles, mine: held?.role ?? null, m,
+      ...(floor ? { floor: { by: by.filter((b) => !mine.includes(b)), mine: by.some((b) => mine.includes(b)) } } : {}) });
   }
   return out.sort((x, y) => x.m - y.m);
 }
@@ -339,18 +356,24 @@ export function roleThingsNear(rows, { mine, metres, entryOf, at, me = null, wit
 /** One `to_join` line for a thing with roles: who holds what, the free places, what joining means and the exact
  *  commands, the plain `join` last (the strangers' policy runs a line's last command). */
 export function roleLine(t, { nameOf }) {
-  if (t.mine) return `you are the ${t.mine} at the ${t.word} (${t.id}): stay as long as you like; to go: \`leave ${t.id}\``;
-  const held = t.roles.filter((r) => r.held.length && r.most === 1).map((r) => `${r.role} ${nameOf(r.held[0])}`);
-  const free = roleFree(t.roles), lead = t.roles.find((r) => r.free > 0 && r.need === 'required'), any = t.roles.find((r) => r.free > 0 && r.need !== 'required');
-  if (!free) return `the ${t.word} (${t.id}, ${metresText(t.m)}${held.length ? `, ${held.join(', ')}` : ''}) has no free place`;
-  const cmds = [lead && `\`join ${t.id} ${lead.role}\``, any && `\`join ${t.id}\``].filter(Boolean).join(' or ');
-  return `the ${t.word} (${t.id}, ${metresText(t.m)}${held.length ? `, ${held.join(', ')}` : ''}) has free places: ${free}. Joining walks you to your place and you stay until you send \`leave ${t.id}\`: ${cmds}`;
+  // #6090: who has the floor, for a thing whose floor is a link of its own (several speakers); none for the lecture's
+  const by = t.floor ? [...(t.floor.mine ? ['you'] : []), ...t.floor.by.map(nameOf)] : [];
+  const floor = !t.floor ? null : by.length ? `${andList(by)} ${by.length === 1 && !t.floor.mine ? 'has' : 'have'} the floor` : 'the floor is open';
+  if (t.mine) return `you are the ${t.mine} at the ${t.word} (${t.id})${floor ? `, ${floor}` : ''}: stay as long as you like; to go: \`leave ${t.id}\``;
+  // every holder of a role but an open one (#6090: the speakers of a panel, each by name; never a hall of listeners)
+  const held = t.roles.filter((r) => r.held.length && (r.most === 1 || !plainTakes(r))).map((r) => `${r.role}${r.held.length > 1 ? 's' : ''} ${andList(r.held.map(nameOf))}`);
+  const said = [...held, ...(floor ? [floor] : [])].map((x) => `, ${x}`).join('');
+  const free = roleFree(t.roles), leads = t.roles.filter((r) => r.free > 0 && !plainTakes(r)), any = t.roles.find((r) => r.free > 0 && plainTakes(r));
+  if (!free) return `the ${t.word} (${t.id}, ${metresText(t.m)}${said}) has no free place`;
+  const cmds = [...leads.map((r) => `\`join ${t.id} ${r.role}\``), any && `\`join ${t.id}\``].filter(Boolean).join(' or ');
+  return `the ${t.word} (${t.id}, ${metresText(t.m)}${said}) has free places: ${free}. Joining walks you to your place and you stay until you send \`leave ${t.id}\`: ${cmds}`;
 }
 
 /**
  * `join <thing> [<role> | any]` or (`req.leave`) `leave <thing>` at a thing with roles: the form to send and its seat
- * argument, or a refusal by name with its next step. `any` (or none) takes the first free role the entry does not
- * mark `required`, never a required one: it never makes this Soul the one the thing depends on unasked (the speaker).
+ * argument, or a refusal by name with its next step. `any` (or none) takes the first free role the entry marks
+ * `optional`, never a required or replaceable one: it never makes this Soul the one the thing depends on unasked (the
+ * speaker), nor its one moderator (#6090); those are asked for by name.
  */
 export function rolePlan(rows, req, { mine, me, at, entryOf, slotOf, nameOf = (k) => nameIn(rows, k, mine), skip = [] }) {
   const id = req.activity, row = rows.get(id), word = local(plainKind(row.kind)).replace(/_/g, ' ');
@@ -362,17 +385,17 @@ export function rolePlan(rows, req, { mine, me, at, entryOf, slotOf, nameOf = (k
   }
   if (held) return no('already-joined', `you are the ${held.role} at the ${word} (${id}) already: to go, \`leave ${id}\``);
   const asked = req.place === undefined || req.place === 'any' || req.place === ANY ? null : local(req.place);
-  const open = roles.filter((x) => x.need !== 'required');
+  const open = roles.filter(plainTakes);
   const r = asked === null ? open.find((x) => x.free > 0) : roles.find((x) => x.role === asked);
   if (asked !== null && !r) return no('role-unknown', `the ${word} has no role ${asked}: its roles are ${roles.map((x) => x.role).join(', ')}`);
   // The free places left besides `r`, and the command that joins one: the plain `join` only where it takes one
   const other = (but) => {
-    const left = roles.filter((x) => x !== but), free = roleFree(left), plain = left.find((x) => x.free > 0 && x.need !== 'required'), one = left.find((x) => x.free > 0);
+    const left = roles.filter((x) => x !== but), free = roleFree(left), plain = left.find((x) => x.free > 0 && plainTakes(x)), ones = left.filter((x) => x.free > 0);
     // #5709: none free still names the next step: a place frees when its holder leaves
     const again = `; a place frees when its holder leaves: \`wait\`, then \`join ${id}${but ? ` ${but.role}` : ''}\``;
-    return `free: ${free || 'none'}${plain ? `: \`join ${id}\`` : one ? `: \`join ${id} ${one.role}\`` : again}`;
+    return `free: ${free || 'none'}${plain ? `: \`join ${id}\`` : ones.length ? `: ${ones.map((x) => `\`join ${id} ${x.role}\``).join(' or ')}` : again}`;
   };
-  if (!r) return no('seats-full', `the ${open.map((x) => x.role).join(' and ') || 'open'} places at the ${word} (${id}) are full; a plain join never takes the ${roles.filter((x) => x.need === 'required').map((x) => x.role).join(' or ')} place; ${other(null)}`);
+  if (!r) return no('seats-full', `the ${open.map((x) => x.role).join(' and ') || 'open'} places at the ${word} (${id}) are full; a plain join never takes the ${roles.filter((x) => !plainTakes(x)).map((x) => x.role).join(' or ')} place; ${other(null)}`);
   if (r.free === 0) {
     const by = r.held.map(nameOf).join(', ');
     return no('role-taken', `${r.role} ${by ? `by ${by}` : 'has no free seat'}; ${other(r)}`);

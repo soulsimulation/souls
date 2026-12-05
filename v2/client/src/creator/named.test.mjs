@@ -188,3 +188,126 @@ test('a deck whose def keeps no params (an older revision) has its floors moved 
   // a param the def does not keep, other than a height, is still a bad op
   assert.equal(planOf({ ops: [{ op: 'set-param', node: 'deck', param: 'rails', from: false, to: true }] }, w, flat)[0].status, 'bad-op');
 });
+
+test('K17: about sets a thing\'s title, aliases and description as words; titled since, it goes by its import name, an alias', () => {
+  const op = { op: 'about', node: 'tower-a/entrance-lamp', title: 'Entrance Lamp', aliases: ['door lamp', 'entrance-lamp'], what: 'A tall floor lamp just inside the door.' };
+  const [first] = planOf({ ops: [op] }, world(), flat);
+  assert.equal(first.status, 'ready');
+  assert.deepEqual(first.ops, [
+    { op: 'set', node: id(5), field: 4, value: { words: 'Entrance Lamp' } },
+    { op: 'set', node: id(5), field: 101, value: { words: 'door lamp\nentrance-lamp' } },
+    { op: 'set', node: id(5), field: 106, value: { words: 'A tall floor lamp just inside the door.' } },
+  ]);
+  // After it landed, and its tower was titled too: both go by their import names, now aliases; a second run sends nothing
+  const w = world(), words = (k) => ({ map: [[21, { id: k }]] });
+  w.words = { t: 'Entrance Lamp', a: 'door lamp\nentrance-lamp', d: 'A tall floor lamp just inside the door.', T: 'Tower A', A: 'tower-a' };
+  w.nodes[5].fields = { ...w.nodes[5].fields, 4: words('t'), 101: words('a'), 106: words('d') };
+  w.nodes[2].fields = { ...w.nodes[2].fields, 4: words('T'), 101: words('A') };
+  assert.deepEqual(planOf({ ops: [op] }, w, flat).map((e) => [e.status, e.id, e.ops.length]), [['already', id(5), 0]]);
+  assert.equal(resolveName(indexOf(w), 'Tower A/Entrance Lamp').node.id, id(5));
+  // A creator who changed the description since keeps it; a field with no creator's words yet is set
+  w.words.d = 'The lamp Ada moved.';
+  w.nodes[5].fields[4] = named('entrance-lamp');
+  const kept = planOf({ ops: [op] }, w, flat)[0];
+  assert.deepEqual([kept.status, kept.ops.map((o) => o.field), kept.detail], ['ready', [4], 'kept the creator\'s own what']);
+  assert.equal(planOf({ ops: [{ ...op, title: undefined }] }, w, flat)[0].status, 'changed-since');
+  // never guessed: ambiguous stays ambiguous, and an about with nothing to say is a bad op
+  assert.equal(planOf({ ops: [{ ...op, node: 'entrance-lamp' }] }, world(), flat)[0].status, 'ambiguous');
+  assert.equal(planOf({ ops: [{ op: 'about', node: 'tower-a' }] }, world(), flat)[0].status, 'bad-op');
+  assert.equal(planOf({ ops: [{ op: 'about', node: 'tower-a', aliases: [] }] }, world(), flat)[0].status, 'bad-op');
+});
+
+// S01 (#6218): place and remove
+const PLACES = { schema: 'souls-named-batch/1', ops: [
+  { op: 'place', name: 'showcase-jukebox', kind: 'eden:jukebox', in: 'tower-a/Entrance', at: [1, 0, 2], yaw: Math.PI / 2, title: 'Jukebox', fields: { 106: { words: 'Plays a tune.' } } },
+  { op: 'place', name: 'showcase-mug', kind: 'eden:mug', on: 'showcase-jukebox' },
+  { op: 'place', name: 'showcase-bench', kind: 'eden:bench', in: 'ground', at: [3, 0, 4] },
+  { op: 'remove', node: 'tower-b/entrance-lamp' },
+] };
+const KINDS = { 'eden:jukebox@1220aa': { admits: ['thing'], slots: { 0: ['body'], 1: ['eden:record'], 2: ['thing'] } } }; // as describe gives them
+/** The copy after the edit landed: each place a node with its fields (words by reference, as the export writes them). */
+function landed(w, plan) {
+  let n = 100;
+  const ids = new Map();
+  for (const e of plan) for (const o of e.ops) {
+    if (o.op === 'remove') { w.nodes = w.nodes.filter((x) => x.id !== o.node && x.parent !== o.node); continue; }
+    const fields = {};
+    for (const [k, v] of Object.entries(o.fields)) { if (v?.words !== undefined) { w.words[`w${n}${k}`] = v.words; fields[k] = { map: [[21, { id: `w${n}${k}` }]] }; } else fields[k] = v; }
+    const parent = typeof o.in === 'object' ? ids.get(o.in.entry) : o.in;
+    ids.set(e.i, id(n));
+    w.nodes.push({ id: id(n++), kind: `${o.kind}@1220bb`, parent, fields, pose: { frame: parent, at: o.atUm ?? [0, 0, 0], orientation: I, ...(o.slot !== undefined ? { slot: o.slot } : {}), support: { which: o.slot !== undefined ? 2 : 0 } } });
+  }
+  return w;
+}
+
+test('S01: a place names its parent by template name, the open ground or an earlier place; it keeps its name as its first alias', () => {
+  const plan = planOf(PLACES, world(), flat, KINDS);
+  assert.deepEqual(plan.map((e) => [e.op, e.node, e.status]), [['place', 'showcase-jukebox', 'ready'], ['place', 'showcase-mug', 'ready'], ['place', 'showcase-bench', 'ready'], ['remove', 'tower-b/entrance-lamp', 'ready']]);
+  const [juke, mug, bench, gone] = plan;
+  assert.deepEqual(juke.ops, [{ op: 'place', name: 1, kind: 'eden:jukebox', in: id(4), atUm: [1000000, 0, 2000000], yaw: 90000, support: { which: 1, node: id(4), height: 0 }, fields: { 106: { words: 'Plays a tune.' }, 101: { words: 'showcase-jukebox' }, 4: { words: 'Jukebox' } } }]);
+  // on: the jukebox's first free slot a mug may take (not a body's, not one for records), in the jukebox this file places
+  assert.deepEqual([mug.ops[0].in, mug.ops[0].slot, mug.after], [{ entry: 0 }, 2, 0]);
+  assert.equal(bench.ops[0].in, id(1));
+  assert.deepEqual(gone.ops, [{ op: 'remove', node: id(9) }]);
+  // in one edit: the mug's parent is the jukebox's name there
+  const [edit] = editsOf(plan);
+  assert.deepEqual(edit.ops.map((o) => [o.op, o.name, o.in]), [['place', 1, id(4)], ['place', 2, 1], ['place', 3, id(1)], ['remove', undefined, undefined]]);
+});
+
+test('S01: a second run sends nothing: each placed thing is found by its name, a removed one is gone', () => {
+  const w = landed(world(), planOf(PLACES, world(), flat, KINDS));
+  const again = planOf(PLACES, w, flat, KINDS);
+  assert.deepEqual(again.map((e) => [e.status, e.ops.length]), [['already', 0], ['already', 0], ['already', 0], ['already', 0]]);
+  assert.equal(again[0].id, id(100));
+  assert.equal(again[1].id, id(101));
+  // a later file places into the jukebox by its name; the name of something else's kind is not guessed to be it
+  const more = planOf({ ops: [{ op: 'place', name: 'showcase-cup', kind: 'eden:mug', in: 'showcase-jukebox', slot: 1 }, { op: 'place', name: 'showcase-bench', kind: 'eden:sofa', in: 'ground', at: [0, 0, 0] }] }, w, flat);
+  assert.deepEqual(more.map((e) => [e.status, e.ops[0]?.in]), [['ready', id(100)], ['kind-differs', undefined]]);
+  // two things of one name: never guessed
+  w.nodes.push({ ...w.nodes.find((n) => n.id === id(102)), id: id(199) });
+  assert.equal(planOf(PLACES, w, flat, KINDS)[2].status, 'ambiguous');
+  // removed things: a removed parent's children went with it, and a name in no building is unresolved, not gone
+  assert.equal(planOf({ ops: [{ op: 'remove', node: 'tower-b/entrance-lamp' }] }, w, flat)[0].status, 'already');
+  assert.equal(planOf({ ops: [{ op: 'remove', node: 'entrance-lamp/x/y' }] }, w, flat)[0].status, 'unresolved');
+});
+
+test('S01: a remove of what a Soul owns is refused; a refused place leaves the places in it unsent', async () => {
+  const w = world();
+  w.nodes[16].fields[143] = { id: id(77) }; // a Soul owns the deck's podium
+  const [deck, lamp] = planOf({ ops: [{ op: 'remove', node: 'deck' }, { op: 'remove', node: 'tower-a/entrance-lamp' }] }, w, flat);
+  assert.deepEqual([deck.status, deck.code, deck.ops], ['refused', 'edit.owned', []]);
+  assert.equal(lamp.status, 'ready');
+  // the world's own owner and a group's are not a Soul's
+  w.nodes[16].fields[143] = 'owner:god';
+  assert.equal(planOf({ ops: [{ op: 'remove', node: 'deck' }] }, w, flat)[0].status, 'ready');
+  // the world refuses the jukebox (a Soul stands there): the mug for it is not sent, the bench and the remove are
+  const plan = planOf(PLACES, world(), flat, KINDS), sent = [];
+  const ask = async (req) => { sent.push(req.ops.map((o) => o.op)); return req.ops.some((o) => o.kind === 'eden:jukebox') ? { ok: false, code: 'edit.would-bury', op: 0 } : { ok: true, names: { 1: id(150) } }; };
+  await sendPlan(plan, ask);
+  assert.deepEqual(plan.map((e) => [e.status, e.code]), [['refused', 'edit.would-bury'], ['parent-unplaced', undefined], ['applied', undefined], ['applied', undefined]]);
+  assert.deepEqual(sent, [['place', 'place', 'place', 'remove'], ['place'], ['place'], ['remove']]);
+});
+
+test('S01: a dry run checks each edit on the copy, sends nothing and says what it would send', async () => {
+  const plan = planOf({ ops: [...PLACES.ops, { op: 'place', name: 'showcase-ghost', kind: 'eden:no_such_thing', in: 'ground', at: [0, 0, 0] }] }, world(), flat, KINDS), asked = [];
+  const ask = async (req) => { asked.push(req.op); return req.ops.some((o) => o.kind === 'eden:no_such_thing') ? { ok: false, code: 'edit.kind-unknown', local: true } : { ok: true, local: true }; };
+  await sendPlan(plan, ask, 'check');
+  assert.deepEqual([...new Set(asked)], ['check']);
+  assert.deepEqual(plan.map((e) => [e.status, e.code]), [['ready', undefined], ['ready', undefined], ['ready', undefined], ['ready', undefined], ['refused', 'edit.kind-unknown']]);
+  assert.deepEqual(plan[0].sends, plan[0].ops);
+  assert.deepEqual(plan[1].sends[0].in, { entry: 0 }); // checked alone after the edit's refusal: its parent is the jukebox to be placed
+});
+
+test('S01: a file larger than one edit is sent in edits of at most 256 operations, in order; places find their parents across edits', async () => {
+  const ops = [{ op: 'place', name: 'showcase-shelf', kind: 'eden:shelf', in: 'ground', at: [0, 0, 0] }];
+  for (let k = 1; k < 300; k++) ops.push({ op: 'place', name: `showcase-cup-${k}`, kind: 'eden:mug', in: k < 280 ? 'ground' : 'showcase-shelf', at: [k, 0, 0] });
+  const plan = planOf({ ops }, world(), flat), asked = [];
+  let next = 500;
+  const ask = async (req) => { asked.push(req.ops); return { ok: true, names: Object.fromEntries(req.ops.map((o) => [o.name, id(next++)])) }; };
+  assert.equal(await sendPlan(plan, ask), 2);
+  assert.deepEqual(asked.map((a) => a.length), [256, 44]);
+  assert.deepEqual(asked.flat().map((o) => o.fields[101].words), ops.map((o) => o.name)); // file order
+  // the cups placed in the shelf in the second edit name it by the id the first edit's answer gave it
+  assert.deepEqual([...new Set(asked[1].slice(-20).map((o) => o.in))], [id(500)]);
+  assert.deepEqual([...new Set(plan.map((e) => e.status))], ['applied']);
+});
