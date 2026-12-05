@@ -40,7 +40,7 @@ export function nameIn(q, name) {
 const WORDS = new WeakMap();
 const wordsOf = (row) => {
   let w = WORDS.get(row);
-  if (!w) WORDS.set(row, (w = { name: tokensOf(row.name), id: tokensOf(row.id), alias: (row.aliases ?? []).flatMap(tokensOf), kind: tokensOf(row.kind), what: tokensOf(row.what) }));
+  if (!w) WORDS.set(row, (w = { name: tokensOf(row.name), id: [...tokensOf(row.id), ...tokensOf(row.soul)], alias: (row.aliases ?? []).flatMap(tokensOf), kind: tokensOf(row.kind), what: tokensOf(row.what) }));
   return w;
 };
 
@@ -155,7 +155,8 @@ function rowsHit(x, q, into) {
  *  `metres(row)`, when given, is how far the row is from the asker: each found row carries it (world-wide, no radius).
  *  `kinds`, the kind entries by kind, adds each kind's words (`kindWordsOf`). */
 export function find(rows, words, { limit = 8, within, metres, kinds, kindRows = false } = {}) {
-  const q = tokensOf(words), out = [], kindWords = new Map();
+  // #6062: an id given whole (a row's, or a Soul's for its body, as `memory` names people) is that row, first.
+  const q = tokensOf(words), out = [], kindWords = new Map(), whole = String(words ?? '').trim();
   let hidden = 0;
   if (!q.length) return { found: [], note: 'Say what to find.' };
   // A row any word scores holds a word each of them hits, and a whole name standing in the words holds one of them:
@@ -193,7 +194,7 @@ export function find(rows, words, { limit = 8, within, metres, kinds, kindRows =
     const held = ins?.of(row.id);
     if (held?.length) w = { ...w, up: held.flatMap((g) => placeWordsOf(g.row)) };
     const full = w.name.join(' ') === q.join(' '), inside = nameIn(q, w.name);
-    const s = full ? 100 + score(q, w) : inside ? 50 + inside : score(q, w);
+    const s = row.id === whole || row.soul === whole ? 1000 : full ? 100 + score(q, w) : inside ? 50 + inside : score(q, w);
     // #5926: a creator's kind record (`souls:kind`) is no place or thing; it shows only when asked for.
     if (s && !kindRows && isKindRow(row)) hidden++;
     else if (s) out.push({ s, row, m: metres?.(row) ?? Infinity });

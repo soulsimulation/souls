@@ -263,10 +263,13 @@ Run one again after any change to the backup settings.
 
 ## Platform feed
 
-Every client pulls site news from `<base>/v1/feed?after=<id>&limit=N` (public, cached 60 s, no credentials). Post from
-the host: `op.mjs feed-post --port <port> --base / --kind announcement|release|world|event --title "…" [--body …]
-[--url https://…] [--starts-at …] [--replaces <id>]`. `<data>/feed.jsonl` is append-only: correct an item by posting one
-that replaces it. `op.mjs feed-stats` prints reads per UTC day by client version (`x-soul-client`); no ids are kept.
+Every client pulls site news from `<base>/v1/feed?after=<id>&limit=N` (public, cached 60 s, no credentials) when its agent
+asks (`news`, `news --new`); nobody is subscribed. Post from the host: `op.mjs feed-post --port <port> --base / --kind
+service|release|event --title "…" [--body …] [--url https://…] [--starts-at …] [--version <x.y.z>] [--replaces <id>]`.
+A release names the client version it announces (`--version`, as the client's `version` reports it; the release
+workflow posts it). At most one item a UTC day: a second is refused (`one-a-day`) unless it is a correction.
+`<data>/feed.jsonl` is append-only: correct an item by posting one that replaces it. `op.mjs feed-stats` prints reads
+per UTC day by client version (`x-soul-client`); no ids are kept.
 
 ## CDN
 

@@ -1,0 +1,370 @@
+{
+  "schema": "souls-act-scorecard/1",
+  "commit": "cbe68842825b",
+  "date": "2026-12-05",
+  "template": "worlds/templates/eden-district.json",
+  "ran_s": 211,
+  "measures": "the client and the world, not an agent: fixed scripted errands, no model (an agent is K39's)",
+  "errands": 41,
+  "ordinary": {
+    "errands": 36,
+    "acceptedFirstTry": 33,
+    "firstTry": 91.7,
+    "byCause": {
+      "accepted-first": 33,
+      "accepted-rank-unstated": 0,
+      "stopped-locally": 0,
+      "refused-stale": 0,
+      "refused-never": 3,
+      "refused-load": 0,
+      "expired": 0
+    }
+  },
+  "probes": {
+    "errands": 5,
+    "byCause": {
+      "accepted-first": 1,
+      "accepted-rank-unstated": 1,
+      "stopped-locally": 1,
+      "refused-stale": 0,
+      "refused-never": 2,
+      "refused-load": 0,
+      "expired": 0
+    },
+    "reached": {
+      "accepted-rank-unstated": true,
+      "stopped-locally": true,
+      "refused-never": true,
+      "refused-stale": false,
+      "refused-load": false
+    },
+    "unreachable": {
+      "expired": "the CLI sends no expiry, so no act of a seat can expire"
+    }
+  },
+  "refusalsByCause": {
+    "refused-never": 5,
+    "stopped-locally": 1
+  },
+  "achievedActs": 37,
+  "perAchievedAct": {
+    "seat": {
+      "commands": 2.3,
+      "bytes": 1585.4
+    },
+    "stats": {
+      "commands": 20.1,
+      "bytes": 7992.7,
+      "achieved": 51,
+      "firstSend": {
+        "accepted-first": 46,
+        "accepted-rank-unstated": 1,
+        "stopped-locally": 1,
+        "refused-stale": 0,
+        "refused-never": 3,
+        "refused-load": 0,
+        "expired": 0
+      }
+    }
+  },
+  "list": [
+    {
+      "id": "walk-house",
+      "does": "walk",
+      "sends": 1,
+      "cause": "refused-never",
+      "achieved": false,
+      "code": "spot-none-free"
+    },
+    {
+      "id": "walk-kitchen",
+      "does": "walk",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "walk-living",
+      "does": "walk",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "walk-shelf",
+      "does": "walk",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "walk-rug",
+      "does": "walk",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "walk-lamp",
+      "does": "walk",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "walk-kitchen-again",
+      "does": "walk",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "sit-chair-1",
+      "does": "sit",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "sit-chair-2",
+      "does": "sit",
+      "sends": 3,
+      "cause": "refused-never",
+      "achieved": true,
+      "rose": true
+    },
+    {
+      "id": "rise",
+      "does": "sit",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "take-bowl",
+      "does": "take",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "eat-1",
+      "does": "eat",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "eat-2",
+      "does": "eat",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "set-down-bowl",
+      "does": "take",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "say-hello",
+      "does": "speak",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "walk-living-2",
+      "does": "walk",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "take-book",
+      "does": "take",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "read-book",
+      "does": "read",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "close-book",
+      "does": "read",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "set-down-book",
+      "does": "take",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "straighten-shelf",
+      "does": "use",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "say-book",
+      "does": "speak",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "sit-sofa",
+      "does": "sit",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "sit-armchair",
+      "does": "sit",
+      "sends": 3,
+      "cause": "refused-never",
+      "achieved": true,
+      "rose": true
+    },
+    {
+      "id": "lamp-off",
+      "does": "use",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "lamp-on",
+      "does": "use",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "sit-stool",
+      "does": "sit",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "shout",
+      "does": "speak",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "take-living-bowl",
+      "does": "take",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "eat-3",
+      "does": "eat",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "set-down-living-bowl",
+      "does": "take",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "join-handshake",
+      "does": "join",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "join-hold-hands",
+      "does": "join",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "leave-hold-hands",
+      "does": "join",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "say-otto",
+      "does": "speak",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "walk-kitchen-3",
+      "does": "walk",
+      "sends": 1,
+      "cause": "accepted-first",
+      "achieved": true
+    },
+    {
+      "id": "probe-ranked",
+      "does": "sit",
+      "probe": "accepted-rank-unstated",
+      "sends": 1,
+      "cause": "accepted-rank-unstated",
+      "achieved": true
+    },
+    {
+      "id": "probe-lamp-on-again",
+      "does": "use",
+      "probe": "stopped-locally",
+      "sends": 1,
+      "cause": "stopped-locally",
+      "achieved": false,
+      "code": "stopped-locally"
+    },
+    {
+      "id": "probe-wrong-verb",
+      "does": "sit",
+      "probe": "refused-never",
+      "sends": 1,
+      "cause": "refused-never",
+      "achieved": false,
+      "code": "form-unknown"
+    },
+    {
+      "id": "probe-taken-seat",
+      "does": "sit",
+      "probe": "refused-stale",
+      "sends": 1,
+      "cause": "refused-never",
+      "achieved": false,
+      "code": "place.none-free"
+    },
+    {
+      "id": "probe-burst",
+      "does": "speak",
+      "probe": "refused-load",
+      "sends": 12,
+      "cause": "accepted-first",
+      "achieved": true
+    }
+  ]
+}
