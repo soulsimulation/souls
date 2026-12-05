@@ -119,13 +119,13 @@ fn none_through_of(
     // The load: frame A held as its entry says.
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/construction");
     let entry = json::parse(&std::fs::read_to_string(kinds.join(load_entry)).unwrap()).unwrap();
-    none_through_load(&Load::of(&entry).unwrap(), c, mark, parts, what)
+    none_through_load(&Load::of(&entry).unwrap(), None, c, mark, parts, what)
 }
 
 /// The load held turned as the world holds it: its kind's entry `load_entry` at frame A's place in its crew's node now,
 /// as the engine reads a carry's load at its take (`Load::held_at`). A frame is carried standing on its edge, so its
 /// outline on the plan is its width by its thickness, not its entry's own turn (the frame laid flat).
-fn held_load(load_entry: &str, c: &StandCrew) -> Load {
+fn held_load(load_entry: &str, c: &StandCrew) -> (Load, (Vec3, Quat)) {
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/construction");
     let entry = json::parse(&std::fs::read_to_string(kinds.join(load_entry)).unwrap()).unwrap();
     let (copy, _) = served_copy(&c.w);
@@ -133,15 +133,100 @@ fn held_load(load_entry: &str, c: &StandCrew) -> Load {
     let n = t.node(t.handle(c.fa).unwrap()).unwrap();
     assert_eq!(n.parent(), Some(c.crew), "frame A held by its crew");
     let p = n.place().unwrap();
-    Load::of(&entry)
+    let load = Load::of(&entry)
         .unwrap()
         .held_at(p.position, p.orientation)
-        .unwrap()
+        .unwrap();
+    (load, (p.position, p.orientation))
 }
 
-/// [`none_through_of`] with the load `load` as it is held.
+/// Frame A's bounds, `rack_upright.json`'s `[w, h, d]` mm.
+const FRAME_MM: [i64; 3] = [1219, 2438, 76];
+
+/// How deep convex rings `a` and `b` overlap on the plan, µm: the least overlap of their shadows on any edge's normal
+/// (separating axes), 0 when apart or touching.
+fn depth(a: &[Xz], b: &[Xz]) -> f64 {
+    let mut least = f64::MAX;
+    for ring in [a, b] {
+        for i in 0..ring.len() {
+            let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
+            let n = [(p[1] - q[1]) as f64, (q[0] - p[0]) as f64];
+            let l = n[0].hypot(n[1]);
+            if l == 0.0 {
+                continue;
+            }
+            let shadow = |r: &[Xz]| {
+                r.iter().fold((f64::MAX, f64::MIN), |(lo, hi), v| {
+                    let d = (n[0] * v[0] as f64 + n[1] * v[1] as f64) / l;
+                    (lo.min(d), hi.max(d))
+                })
+            };
+            let ((a0, a1), (b0, b1)) = (shadow(a), shadow(b));
+            least = least.min(a1.min(b1) - a0.max(b0));
+        }
+    }
+    least.max(0.0)
+}
+
+/// The convex hull of `points` on the plan (monotone chain), counter-clockwise.
+fn hull(mut points: Vec<Xz>) -> Vec<Xz> {
+    points.sort_unstable();
+    points.dedup();
+    let cross = |o: Xz, a: Xz, b: Xz| {
+        i128::from(a[0] - o[0]) * i128::from(b[1] - o[1])
+            - i128::from(a[1] - o[1]) * i128::from(b[0] - o[0])
+    };
+    let mut h: Vec<Xz> = Vec::new();
+    for pass in 0..2 {
+        let start = h.len();
+        let it: Vec<Xz> = if pass == 0 {
+            points.clone()
+        } else {
+            points.iter().rev().copied().collect()
+        };
+        for p in it {
+            while h.len() >= start + 2 && cross(h[h.len() - 2], h[h.len() - 1], p) <= 0 {
+                h.pop();
+            }
+            h.push(p);
+        }
+        h.pop();
+    }
+    h
+}
+
+/// The distance from `p` to convex ring `ring` on the plan, µm: 0 inside it.
+fn ring_distance(ring: &[Xz], p: Xz) -> f64 {
+    if within(ring, p, 0) {
+        return 0.0;
+    }
+    (0..ring.len())
+        .map(|i| {
+            let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+            let (ab, ap) = (
+                [(b[0] - a[0]) as f64, (b[1] - a[1]) as f64],
+                [(p[0] - a[0]) as f64, (p[1] - a[1]) as f64],
+            );
+            let t = ((ab[0] * ap[0] + ab[1] * ap[1]) / (ab[0] * ab[0] + ab[1] * ab[1]).max(1.0))
+                .clamp(0.0, 1.0);
+            (ap[0] - t * ab[0]).hypot(ap[1] - t * ab[1])
+        })
+        .fold(f64::MAX, f64::min)
+}
+
+/// [`none_through_of`] with the load `load` as it is held, and, when `frame` gives frame A's place in its crew's node
+/// and its bounds `[w, h, d]` mm (standing on its origin), two checks more (#6022, the coordinator's ruling):
+///
+/// - The held outline mirrors the engine's `began_in` (`sim::activity::carry::step_way`): a box the outline already
+///   overlaps at the first sample (a retake beside a post) may only be left or slid along, its overlap never deeper on
+///   a later sample; any other box is never overlapped. The held outline is the box of the frame turned in its carry,
+///   larger than the frame: the bay's retake starts with it about 40 mm (in z) over the east post, while the frame at
+///   rest clears that post by 15–25 mm.
+/// - The true frame: its own box at each sampled pose of its crew's node never overlaps a box within its heights, nor
+///   comes within a body's radius of a carrier within the carrier's height. This is what shows nothing passes through.
 fn none_through_load(
     load: &Load,
+    frame: Option<(&(Vec3, Quat), [i64; 3])>,
     c: &StandCrew,
     mark: (usize, Vec3, Vec3),
     parts: &[([Xz; 4], [i64; 2])],
@@ -181,15 +266,113 @@ fn none_through_load(
         })
         .collect();
     assert!(!samples.is_empty(), "{what}: the load's samples");
+    let Some((place, [bw, bh, bd])) = frame else {
+        for (k, s) in samples.iter().enumerate() {
+            let (q, band) = outline_at(load, *s, 0).unwrap();
+            let hit = fixed.hit_but(&q, band, &[]);
+            assert!(
+                hit.is_none(),
+                "{what}: load sample {k} at {:?} ({q:?}, {band:?}) meets a part or post at {hit:?}",
+                s.0
+            );
+        }
+        return;
+    };
+    // The held outline: what it began in, only ever shallower; nothing else.
+    let meets = |band: [i64; 2], [lo, hi]: [i64; 2]| lo < band[1] && hi > band[0];
+    let (q0, band0) = outline_at(load, samples[0], 0).unwrap();
+    let mut began: Vec<(usize, f64)> = parts
+        .iter()
+        .enumerate()
+        .filter(|(_, (q, h))| meets(band0, *h) && depth(&q0, q) > 0.0)
+        .map(|(n, (q, _))| (n, depth(&q0, q)))
+        .collect();
+    println!("{what}: the held outline begins in {began:?} (part, µm)");
+    let mut deeper: Vec<String> = Vec::new();
     for (k, s) in samples.iter().enumerate() {
         let (q, band) = outline_at(load, *s, 0).unwrap();
-        let hit = fixed.hit_but(&q, band, &[]);
-        assert!(
-            hit.is_none(),
-            "{what}: load sample {k} at {:?} ({q:?}, {band:?}) meets a part or post at {hit:?}",
-            s.0
-        );
+        for (n, (f, h)) in parts.iter().enumerate() {
+            let d = if meets(band, *h) { depth(&q, f) } else { 0.0 };
+            match began.iter_mut().find(|(m, _)| *m == n) {
+                Some((_, was)) => {
+                    if d > *was {
+                        deeper.push(format!("sample {k}: {was:.0} then {d:.0} µm into {f:?}"));
+                    }
+                    *was = d;
+                }
+                None => assert!(
+                    d == 0.0,
+                    "{what}: load sample {k} at {:?} ({q:?}, {band:?}) meets the box at {f:?}",
+                    s.0
+                ),
+            }
+        }
+        began.retain(|(_, d)| *d > 0.0);
     }
+    // The true frame, with the carriers as they stood at each sample.
+    use replica::effects::Body as B;
+    let (mut fb, mut bb) = (mark.1, mark.2);
+    let mut seen = 0;
+    for p in &logged(&c.w)[mark.0..] {
+        if let Some(Value::Array(r)) = p.rest.get(&answers::BODIES) {
+            for (id, pose, _) in r.iter().filter_map(worldd::bodies::read_row) {
+                if id == c.fb {
+                    fb = pose.position;
+                } else if id == c.bb {
+                    bb = pose.position;
+                }
+            }
+        }
+        for e in &p.effects {
+            let B::Changes(cs) = &e.body else { continue };
+            let Some((at, turn)) = cs.iter().find_map(|c2| match &c2.change {
+                Change::Motion(h) if h.node == c.crew => {
+                    Some((h.pose.position, h.pose.orientation))
+                }
+                _ => None,
+            }) else {
+                continue;
+            };
+            seen += 1;
+            let on = |v: Vec3| {
+                let r = place.1.rotate(v).unwrap();
+                let l = Vec3::new(place.0.x + r.x, place.0.y + r.y, place.0.z + r.z);
+                let w = turn.rotate(l).unwrap();
+                Vec3::new(at.x + w.x, at.y + w.y, at.z + w.z)
+            };
+            let (hx, hz) = (bw * 500, bd * 500);
+            let corners: Vec<Vec3> = [-hx, hx]
+                .into_iter()
+                .flat_map(|u| [0, bh * 1000].map(|v| (u, v)))
+                .flat_map(|(u, v)| [-hz, hz].map(|s| on(Vec3::new(u, v, s))))
+                .collect();
+            let ring = hull(corners.iter().map(|v| [v.x, v.z]).collect());
+            let band = [
+                corners.iter().map(|v| v.y).min().unwrap(),
+                corners.iter().map(|v| v.y).max().unwrap(),
+            ];
+            for (f, h) in parts {
+                assert!(
+                    !(meets(band, *h) && depth(&ring, f) > 0.0),
+                    "{what}: frame A at {at:?} ({ring:?}, {band:?}) is in the box at {f:?}"
+                );
+            }
+            for b in [fb, bb] {
+                let body = [b.y + BODY_LOW * 1000, b.y + BODY_HIGH * 1000];
+                assert!(
+                    !(meets(band, body)
+                        && ring_distance(&ring, [b.x, b.z]) < (HUMAN_RADIUS * 1000) as f64),
+                    "{what}: frame A at {at:?} ({ring:?}) is in the carrier at {b:?}"
+                );
+            }
+        }
+    }
+    assert!(seen > 0, "{what}: the true frame's samples");
+    println!("{what}: the true frame is clear at all {seen} samples");
+    assert!(
+        deeper.is_empty(),
+        "{what}: the held outline goes deeper into a box it began in: {deeper:?}"
+    );
 }
 
 /// The boxes `rows` (`[cx, cz, hx, hz, h]` mm, standing on its origin) of thing `node`, on the ground's plan and their
@@ -238,7 +421,7 @@ fn set_down_before(c: &mut StandCrew, far: i64, parts: &[([Xz; 4], [i64; 2])], w
     let (end, _) = c.led(v3(f0.x, 0, f0.z - M), span);
     assert_eq!(end.kind, 1, "{what}: a metre out of the stand: {end:?}");
     let f1 = body_at(&c.w, c.fb);
-    let held = held_load("rack_upright.json", c);
+    let (held, place) = held_load("rack_upright.json", c);
     let sets = c.set_downs().len();
     let (end, mark) = c.led(v3(far, 0, f1.z), span);
     println!("{what}: the crew walk across: {end:?}");
@@ -262,6 +445,7 @@ fn set_down_before(c: &mut StandCrew, far: i64, parts: &[([Xz; 4], [i64; 2])], w
     );
     none_through_load(
         &held,
+        Some((&place, FRAME_MM)),
         c,
         mark,
         parts,
@@ -358,7 +542,7 @@ fn set_down_before(c: &mut StandCrew, far: i64, parts: &[([Xz; 4], [i64; 2])], w
     );
     let to = next_points(&end.detail, c.crew)[0];
     let (f, b) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
-    let held = held_load("rack_upright.json", c);
+    let (held, place) = held_load("rack_upright.json", c);
     let (end, mark) = led_heading(c, to, [f.x - b.x, f.z - b.z]);
     println!("{what}: the next, carry to {to:?}: {end:?}");
     assert_eq!(end.kind, 1, "{what}: the next point is carried to: {end:?}");
@@ -367,7 +551,14 @@ fn set_down_before(c: &mut StandCrew, far: i64, parts: &[([Xz; 4], [i64; 2])], w
         Some(c.crew),
         "{what}: frame A still held"
     );
-    none_through_load(&held, c, mark, parts, &format!("{what}, the next"));
+    none_through_load(
+        &held,
+        Some((&place, FRAME_MM)),
+        c,
+        mark,
+        parts,
+        &format!("{what}, the next"),
+    );
 }
 
 /// A rack bay 6 m east of the stand, its two frames and four beams seated (the low ones 254 mm up, the high ones
