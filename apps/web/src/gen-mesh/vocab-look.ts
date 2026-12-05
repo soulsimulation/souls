@@ -105,6 +105,38 @@ function placeParts(root: THREE.Object3D, placed: Record<string, Placement>) {
   });
 }
 
+/** S03 (#6220): a thing tagged `beat` (a dance floor) keeps time while its state `playing` is true: its `wheel` part (a
+ *  mirror ball) turns about its pivot's vertical once every BEAT_TURN_S, and its `light` parts pulse once a beat, brightest
+ *  on each whole beat of world time (BEAT_S: the half-second beat the dancers' loop keeps, v2-engine/take-gestures.ts).
+ *  A pure function of world time, so every viewer sees the same; when it stops (a new state, so a new picture) the parts
+ *  rest as built and as the looks table placed them. */
+export const BEAT_S = 0.5, BEAT_TURN_S = 8, BEAT_LEVELS = 8;
+/** At world time `t` (s): the ball's turn (radians) and the lights' level (a multiple of their glow, in BEAT_LEVELS steps). */
+export function beatAt(t: number): { turn: number; level: number } {
+  const turn = (((t % BEAT_TURN_S) + BEAT_TURN_S) % BEAT_TURN_S) / BEAT_TURN_S * Math.PI * 2;
+  const phase = (((t % BEAT_S) + BEAT_S) % BEAT_S) / BEAT_S, q = Math.round((1 - phase) ** 2 * (BEAT_LEVELS - 1));
+  return { turn, level: 0.25 + (0.75 * q) / (BEAT_LEVELS - 1) };
+}
+/** World time on this viewer, s: the looks clock when the page set it, else the shared wall clock (motion.ts worldSeconds). */
+const beatSeconds = () => { const us = looksClock(); return us !== null ? Number(us) / 1e6 : (performance.timeOrigin + performance.now()) / 1000; };
+function beatRoles(root: THREE.Object3D, ctx: MeshCtx) {
+  if (!ctx.def.tags?.includes('beat') || (ctx.entity.state as Record<string, unknown> | undefined)?.playing !== true || root.userData.beatHooked) return;
+  root.userData.beatHooked = true;
+  const roleOf = (o: THREE.Object3D | null): THREE.Object3D | null => { for (let x = o; x; x = x === root ? null : x.parent) if (x.userData.role === 'wheel' || x.userData.role === 'light') return x; return null; };
+  // each moving mesh keeps its own part in time as it is drawn (a mesh out of view needs nothing)
+  const hook = (mesh: THREE.Mesh, step: () => void) => { const before = mesh.onBeforeRender; mesh.onBeforeRender = function (...a) { before.apply(this, a); step(); }; step(); };
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh, part = mesh.isMesh ? roleOf(mesh) : null; if (!part) return;
+    // animates: a turning part's thing never freezes its matrices (WorldEntityLayer.freeze), or the turn would never show
+    if (part.userData.role === 'wheel') { const rest = part.rotation.y; part.userData.animates = true; hook(mesh, () => { part.rotation.y = rest + beatAt(beatSeconds()).turn; }); }
+    else if (!Array.isArray(mesh.material)) {
+      // a level is a shared variant of the light's own material (material-variants.ts), BEAT_LEVELS of them at most
+      const base = mesh.material as THREE.MeshStandardMaterial;
+      hook(mesh, () => { const { level } = beatAt(beatSeconds()); mesh.material = level >= 1 ? base : lookMaterial(base, `beat:${level.toFixed(3)}`, (m) => { if (m.emissive) m.emissiveIntensity *= level; }); });
+    }
+  });
+}
+
 /** State only changes the picture when it differs from what the plain build shows (doors closed, flames on, glow on, full). */
 function stateMatters(s: Record<string, unknown>, ctx: MeshCtx) {
   return s.open === true || s.locked === true || s.lit === false || (s.on === false && !ctx.def.components.light) || (typeof s.level === 'number' && s.level < 1) || (typeof s.moisture === 'number' && s.moisture < 1) || typeof s.station === 'string';
@@ -250,7 +282,7 @@ export function applyLook(obj: THREE.Object3D | null, ctx: MeshCtx): THREE.Objec
   const look = lookOf(ctx); if (!look) return obj;
   const box = ctx.baked.box as [number, number, number];
   const h = box[1] / (look.sy || 1);   // the picture is built at the unstretched size
-  const apply = (root: THREE.Object3D) => { warpSubtree(root, look, h); paintSubtree(root, look, ctx); stateRoles(root, look, ctx); tableRoles(root, look, ctx); };
+  const apply = (root: THREE.Object3D) => { warpSubtree(root, look, h); paintSubtree(root, look, ctx); stateRoles(root, look, ctx); tableRoles(root, look, ctx); beatRoles(root, ctx); };
   apply(obj);
   // imported meshes arrive after build (mesh.mesh.ts adds the GLB later): give them the same look when they land
   // the event object is reused (its child is null again by the microtask): keep the child itself (entry 34 found it)
