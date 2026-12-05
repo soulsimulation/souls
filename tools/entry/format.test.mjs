@@ -180,3 +180,16 @@ test('E301.4: a place\'s joins, a join point\'s brace and brace_levels are accep
   const flat = copy(kinds.get('mars:rack_upright_12ft')); flat.state.brace_levels.default = 0;
   refused(flat, 'state.brace_levels', 'from 1');
 });
+
+test('#6092: the now line\'s floor names a role or a link of the kind; anything else is refused', () => {
+  const panel = load('content/kinds/hall/panel.json');
+  assert.equal(panel.roles.now.floor, 'floor');
+  assert.ok(!('floor' in panel.roles) && panel.links.floor, 'the panel\'s floor is a link, not a role');
+  assert.deepEqual(F.validateEntry(panel), []);
+  const byRole = copy(panel); byRole.roles.now.floor = 'speaker';
+  assert.deepEqual(F.validateEntry(byRole), []);
+  for (const floor of ['nobody', 'now', 'phase']) {
+    const bad = copy(panel); bad.roles.now.floor = floor;
+    refused(bad, 'roles.now.floor', 'a role or a link');
+  }
+});

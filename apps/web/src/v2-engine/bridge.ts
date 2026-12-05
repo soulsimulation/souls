@@ -3,7 +3,8 @@
 // public nodes and body samples it hands on, and keeps the page's `takes` and Souls list as the old socket would: the
 // last chunks of every Soul's body (takes.ts) and one PublicSoul a body. Nothing here draws or decides; LiveWorld does.
 import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, TICK_US, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
-import { bodySlotsOf, defaultLookOf, entityWithLook, legacyBodyOf, lookBodyOf, propOf, seatOf, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
+import { bodySlotsOf, defaultHandsOf, defaultLookOf, entityWithLook, legacyBodyOf, lookBodyOf, propOf, seatOf, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
+import type { DefaultFamily } from './source/family-record.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
 import { cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, type Gesture, type SeatMove } from './take-gestures.ts';
 import { keepPlaces, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
@@ -29,6 +30,8 @@ type NodeRec = { id: string; kind: string; parent: string | null; slot: number |
   body?: string;
   /** V3: the Soul's own look's params (field 33, G2's `life:look`), JSON. */
   look?: string;
+  /** The world node's default body family (#5068, field 146): which slot of a default body is which hand. */
+  family?: DefaultFamily;
   /** A moving node's course (field 80, #3603), its canonical bytes, for the replica's `courseAt`. */
   course?: Uint8Array;
   /** N14: the courses of a ride's seats that move with their cabins (field 88), by slot, for `courseAt`. */
@@ -596,6 +599,8 @@ export class V2Bridge {
   nativeBodies:ReadonlyMap<string,string>=new Map();
   private bodies(): (Body & { node: string; description: string })[] {
     const out: (Body & { node: string; description: string })[] = [];
+    let family: DefaultFamily | undefined; // #5068: the world node's own word on which slot of a default body is which hand
+    for (const n of this.nodes.values()) if (n.parent === null && n.family) family = n.family;
     for (const [id, t] of this.tracks) {
       const n = this.nodes.get(id) ?? t.node;
       if (!n || !isBody(n)) continue;
@@ -605,7 +610,9 @@ export class V2Bridge {
       // The look the v2 page gives it: its body kind's, else its own look (field 33, V3) drawn by the old page's look code,
       // else the default person its id picks (on both pages alike).
       const own = n.body ? null : lookBodyOf(n.look);
-      const look = legacyBodyOf(n.body, this.catalogue) ?? own, entity = n.body || own ? entityOf(id) : entityWithLook(entityOf(id), defaultLookOf(id));
+      // A body that wears no catalogue body has the hands the world's default family names (else none are guessed).
+      const hands = defaultHandsOf(n, family), worn = legacyBodyOf(n.body, this.catalogue) ?? own;
+      const look = hands ? { ...(worn ?? { family: 'humanoid' }), ...hands } : worn, entity = n.body || own ? entityOf(id) : entityWithLook(entityOf(id), defaultLookOf(id));
       out.push({ node: id, entity, soul: soulIdOf(n.soul ?? id), name: nameOf(id, n), description: n.description ?? '', samples: t.samples, heading, ...(t.turns ? { turns: t.turns } : {}), held: t.held, said: t.said, gestures: t.gestures, ...(t.seatMoves ? { seatMoves: t.seatMoves } : {}),
         ...(t.standing ? { standing: t.standing } : {}), ...(t.heldEntries ? { heldEntries: t.heldEntries } : {}), ...(t.consumes ? { consumes: t.consumes } : {}), ...(look ? { look: { ...look, ...(look.nativeResources ? { nativeBody: id } : {}) } } : {}), ...(t.gone !== null ? { until: t.gone } : {}) });
     }

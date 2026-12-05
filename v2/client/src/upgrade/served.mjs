@@ -23,9 +23,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { dirname, join } from 'node:path';
 import { request } from '../daemon/client.mjs';
 import { Refused, makeHome, runtimeOf, soulsWithTokens } from '../home/home.mjs';
+import { SKILL_COPIES } from './writes.mjs';
 
 export const LIB = ['replica.js', 'replica_bg.wasm'];
-const SKILL_COPIES = ['SKILL.md', '.claude/skills/souls/SKILL.md', '.agents/skills/souls/SKILL.md'];
 const sha256 = (b) => createHash('sha256').update(b).digest('hex');
 const num = (v) => String(v).split('.').map(Number);
 /** Whether version `a` is above `b` (x.y.z, by number); anything is above no version. */
@@ -37,6 +37,16 @@ export function newer(a, b) {
 }
 /** The client's version line, the first `const VERSION = "x.y.z";` at the start of a line. */
 export const clientVersion = (text) => /^const VERSION = "(\d+\.\d+\.\d+)";$/m.exec(text)?.[1];
+/** Whether the home's client is this one (a v2 bundle), so its daemon can be started. */
+export const isServedClient = (file) => { try { return /^const FILES = /m.test(readFileSync(file, 'utf8')); } catch { return false; } };
+/**
+ * 4 Dec: the served (v2) line began again at 0.x while the client before it (tools/world-launcher, 2.36.x) has higher
+ * numbers. A home whose installed client is a bundle of that earlier line is older than any served client, whatever
+ * the numbers say; a home with no installed client is compared by number.
+ */
+export const onOldLine = (home) => { const f = join(home, 'bin', 'eden.mjs'); return existsSync(f) && !isServedClient(f); };
+/** Whether `served` is newer than the client the home has in use, `have`. */
+export const servedIsNewer = (home, served, have) => onOldLine(home) || newer(served, have);
 const skillVersion = (text) => /^---\n[\s\S]*?^\s*version:\s*"?([0-9][0-9.]*)"?\s*$/m.exec(text)?.[1];
 
 /** The site a world url names: its origin and path, with no query, fragment or trailing slash. */
@@ -124,29 +134,77 @@ function putLib(home, got) {
   return lib;
 }
 
-/** Writes what `fetchChecked` gave: the library, then the client and skill replaced kept back, then the new ones. */
+/** config.json as it was before the last install changed anything (#6071). */
+export const KEPT_CONFIG = join('upgrade', 'config-last.json');
+const KEPT_FILE = /^(eden|skill)-[0-9.]+\.(mjs|md)$/;
+
+/**
+ * #6071: every file `install` may change or add, as it is now (its bytes, or null where there is none), so a failed
+ * install puts the home back as it was. The libraries and unpacked clients are only added to before the end.
+ */
+function saved(home) {
+  const bin = join(home, 'bin'), at = (d) => { try { return readdirSync(d); } catch { return []; } };
+  const files = [join(home, '.gitignore'), join(home, 'config.json'), join(home, 'config.json.tmp'), join(home, KEPT_CONFIG), join(home, `${KEPT_CONFIG}.tmp`), join(bin, 'eden.mjs'), join(bin, 'skill.md'),
+    join(bin, '.eden.mjs.next'), join(bin, '.skill.md.next'), ...at(bin).filter((f) => KEPT_FILE.test(f)).map((f) => join(bin, f)),
+    ...SKILL_COPIES.map((rel) => join(dirname(home), rel))];
+  // A path that is a folder is not one of these files: it is left alone, and writing over it fails the install.
+  const bytes = (f) => { try { return readFileSync(f); } catch (e) { if (e.code === 'ENOENT') return null; if (e.code === 'EISDIR') return undefined; throw e; } };
+  return { files: new Map(files.map((f) => [f, bytes(f)]).filter(([, b]) => b !== undefined)), bin: existsSync(bin), libs: at(join(bin, 'lib')), upgrade: existsSync(join(home, 'upgrade')) };
+}
+function putBack(home, was) {
+  const bin = join(home, 'bin'), at = (d) => { try { return readdirSync(d); } catch { return []; } };
+  for (const f of at(bin)) if (KEPT_FILE.test(f) && !was.files.has(join(bin, f))) rmSync(join(bin, f), { force: true });
+  for (const [f, b] of was.files) {
+    if (b === null) rmSync(f, { force: true });
+    else if (!existsSync(f) || !readFileSync(f).equals(b)) writeFileSync(f, b);
+  }
+  for (const d of at(join(bin, 'lib'))) if (!was.libs.includes(d)) rmSync(join(bin, 'lib', d), { recursive: true, force: true });
+  if (!was.libs.length && existsSync(join(bin, 'lib')) && !at(join(bin, 'lib')).length) rmSync(join(bin, 'lib'), { recursive: true });
+  if (!was.bin && existsSync(bin) && !at(bin).length) rmSync(bin, { recursive: true });
+  if (!was.upgrade && existsSync(join(home, 'upgrade')) && !at(join(home, 'upgrade')).length) rmSync(join(home, 'upgrade'), { recursive: true });
+}
+
+/**
+ * Writes what `fetchChecked` gave. First config.json is kept as it was (`upgrade/config-last.json`); then the library,
+ * the client and skill replaced kept back, the new ones, the client record and the skill's copies. A step that fails
+ * puts every file back as it was and is refused (`upgrade.failed`); nothing the owner keeps is written (writes.mjs).
+ */
 function install(home, site, c, got) {
+  const was = saved(home);
+  try { return installing(home, site, c, got); } catch (e) {
+    try { putBack(home, was); } catch (f) { throw new Refused('upgrade.failed', `${e.code ?? e.message}; putting the home back also failed (${f.code ?? f.message}): ${KEPT_CONFIG} holds config.json as it was`); }
+    throw new Refused('upgrade.failed', `${e.code ?? e.message}; the home is as it was`);
+  }
+}
+function installing(home, site, c, got) {
   const bin = join(home, 'bin'), inUse = join(bin, 'eden.mjs');
   makeHome(home); // a new home gets its .gitignore (0.133 Q2)
+  if (existsSync(configFile(home))) {
+    mkdirSync(join(home, 'upgrade'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(home, `${KEPT_CONFIG}.tmp`), readFileSync(configFile(home)), { mode: 0o600 });
+    renameSync(join(home, `${KEPT_CONFIG}.tmp`), join(home, KEPT_CONFIG));
+  }
   mkdirSync(bin, { recursive: true, mode: 0o700 });
   const lib = putLib(home, got), was = readConfig(home);
   for (const n of ['eden.mjs', 'skill.md']) writeFileSync(join(bin, `.${n}.next`), got[n]);
   for (const f of readdirSync(bin)) if (/^(eden|skill)-[0-9.]+\.(mjs|md)$/.test(f)) rmSync(join(bin, f));
-  const keep = /^[0-9.]+$/.test(was.client ?? '') && existsSync(inUse);
-  if (keep) renameSync(inUse, join(bin, `eden-${was.client}.mjs`));
+  // The client replaced is kept back under its config version, else (a home whose config names none) its own.
+  const prior = existsSync(inUse) ? (/^[0-9.]+$/.test(was.client ?? '') ? was.client : clientVersion(readFileSync(inUse, 'utf8'))) : null;
+  const keep = !!prior;
+  if (keep) renameSync(inUse, join(bin, `eden-${prior}.mjs`));
   const skill = join(bin, 'skill.md'), keptSkill = keep && existsSync(skill) ? skillVersion(readFileSync(skill, 'utf8')) : null;
   if (keptSkill) renameSync(skill, join(bin, `skill-${keptSkill}.md`));
   for (const n of ['eden.mjs', 'skill.md']) renameSync(join(bin, `.${n}.next`), join(bin, n));
   const cfg = updateConfig(home, (x) => {
     x.client = c.version;
-    x.previousClient = keep ? was.client : null;
+    x.previousClient = keep ? prior : null;
     if (keptSkill) x.previousSkill = keptSkill; else delete x.previousSkill;
     delete x.skippedClient;
     x.clientSite = site;
     x.clientLib = Object.fromEntries(Object.entries({ ...x.clientLib, [c.version]: lib }).filter(([v]) => v === c.version || v === x.previousClient));
   });
   for (const rel of SKILL_COPIES) { const f = join(dirname(home), rel); if (existsSync(f)) writeFileSync(f, got['skill.md']); }
-  prune(home, cfg);
+  try { prune(home, cfg); } catch { /* the client's own files: removed by the next install */ }
   return cfg;
 }
 
@@ -171,7 +229,41 @@ export function clientVersions(home) {
   const cfg = json(['config.json']) ?? {}, kept = json(['.client-check.json']), site = siteOfHome(cfg);
   const local = xyz(cfg.client), served = site && kept?.site === site ? xyz(kept.served) : null;
   const skill = /^---\n[\s\S]*?^\s*version:\s*"?(\d+\.\d+\.\d+)"?\s*$/m.exec(read(['bin', 'skill.md']) ?? '')?.[1] ?? null;
-  return { local, served, skill, latest: served && newer(served, local) ? served : local };
+  return { local, served, skill, latest: served && servedIsNewer(home, served, local) ? served : local };
+}
+
+/**
+ * `version`, with no daemon: `clientVersions` after `clientUpdate`'s kept check (asked of the site at most once in 10
+ * minutes), and `behind` when the site serves a client newer than the one in use. `version` is the running copy's.
+ */
+export async function versionReport({ home, version, now, within }) {
+  await clientUpdate({ home, version, now, within }).catch(() => null);
+  const v = clientVersions(home), local = v.local ?? version ?? null, copies = skillCopies(home);
+  const clientBehind = !!(v.served && local && servedIsNewer(home, v.served, local) && v.served !== readConfig(home).skippedClient);
+  return { local, served: v.served, skill: v.skill, copies, latest: clientBehind ? v.served : local, behind: clientBehind || copies.some((x) => x.behind) };
+}
+
+/**
+ * #6071: the skill's copies in the folder beside the home (`SKILL.md`, `.claude/skills/souls/`, `.agents/skills/souls/`)
+ * that are there: each one's version, and `behind` when the home's skill (`bin/skill.md`) is newer. A copy that names no
+ * skill version is not this skill's and is never behind.
+ */
+export function skillCopies(home) {
+  let have = null;
+  try { have = skillVersion(readFileSync(join(home, 'bin', 'skill.md'), 'utf8')) ?? null; } catch { /* none installed */ }
+  return SKILL_COPIES.flatMap((file) => {
+    let text;
+    try { text = readFileSync(join(dirname(home), file), 'utf8'); } catch { return []; }
+    const version = /^---\n[\s\S]*?^name: souls$/m.test(text) ? skillVersion(text) ?? null : null;
+    return [{ file, version, behind: !!(version && have && newer(have, version)) }];
+  });
+}
+
+/** `upgrade` with no newer client: each skill copy behind the home's skill becomes it (#6071). Gives the files. */
+function refreshCopies(home) {
+  const behind = skillCopies(home).filter((x) => x.behind).map((x) => x.file);
+  if (behind.length) { const bytes = readFileSync(join(home, 'bin', 'skill.md')); for (const f of behind) writeFileSync(join(dirname(home), f), bytes); }
+  return behind;
 }
 
 /**
@@ -201,8 +293,6 @@ export async function libFor(home, version) {
   return lib;
 }
 
-/** Whether the home's client is this one (a v2 bundle), so its daemon can be started. */
-const isServedClient = (file) => { try { return /^const FILES = /m.test(readFileSync(file, 'utf8')); } catch { return false; } };
 
 /**
  * Stops each Soul's running daemon, and, when the home's client is a served v2 client, starts the next from it;
@@ -228,24 +318,28 @@ export async function handOver(home, { within = 10_000 } = {}) {
 
 /**
  * `upgrade`'s bundle step: a newer client from the home's site, installed and handed over. Passes over the client a
- * rollback left until the site serves a newer one. A home with no site yet has nothing to fetch.
+ * rollback left until the site serves a newer one. A home with no site yet has nothing to fetch. The site's
+ * `/v1/config` is asked within `within`: the agent runs `upgrade` at every session's start, so a network that drops
+ * what it is sent costs a few seconds and `upgrade.unreachable`, not the 30 s a file is given.
  */
-export async function upgradeBundle({ home, version }) {
+export async function upgradeBundle({ home, version, within = UPGRADE_ASK_WITHIN_MS }) {
   const cfg = readConfig(home), site = siteOfHome(cfg), have = cfg.client ?? version;
   if (!site) return { current: true, version: have, note: 'no site yet: pair a Soul first' };
-  const c = await servedBy(site);
+  const c = await servedBy(site, within);
   // A world that serves no files beside its client (today's, or a stand-in) has nothing for this step.
-  if (!Array.isArray(c.files) || !c.skill || !newer(c.version, have) || c.version === cfg.skippedClient) {
+  if (!Array.isArray(c.files) || !c.skill || !servedIsNewer(home, c.version, have) || c.version === cfg.skippedClient) {
     await libFor(home, have).catch(() => null);
-    return { current: true, version: have, served: c.version };
+    const refreshed = refreshCopies(home);
+    return { current: true, version: have, served: c.version, ...(refreshed.length ? { refreshed } : {}) };
   }
   const now = install(home, site, c, await fetchChecked(site, c));
   return { upgraded: { from: have, to: now.client }, kept: now.previousClient ?? null, handedOver: await handOver(home) };
 }
 
-// 26 Nov: an agent starting a session learns its client is behind and asks its owner before `upgrade`. `status` and
-// `look` ask the home's site what it serves (souls.mjs), not the platform feed, which is read every 6 h.
-export const CHECK_EVERY_MS = 10 * 60_000, CHECK_WITHIN_MS = 1500;
+// An agent starting a session runs `upgrade` itself (4 Dec, the skill's first rule; until then it asked its owner
+// first). `status` and `look` say `update` too: they ask the home's site what it serves (souls.mjs), not the platform
+// feed, which is read every 6 h.
+export const CHECK_EVERY_MS = 10 * 60_000, CHECK_WITHIN_MS = 1500, UPGRADE_ASK_WITHIN_MS = 5000;
 const CHECKED = '.client-check.json', X_Y_Z = /^\d+\.\d+\.\d+$/;
 
 /**
@@ -266,7 +360,7 @@ export async function clientUpdate({ home, version, now = Date.now(), within = C
       renameSync(join(home, `${CHECKED}.${process.pid}.tmp`), join(home, CHECKED));
     } catch { /* asked again next time */ }
   }
-  return X_Y_Z.test(served ?? '') && newer(served, have) && served !== cfg.skippedClient ? { from: have, to: served } : null;
+  return X_Y_Z.test(served ?? '') && servedIsNewer(home, served, have) && served !== cfg.skippedClient ? { from: have, to: served } : null;
 }
 
 /**

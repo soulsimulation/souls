@@ -1,7 +1,7 @@
 // The ported scoring (Engine v2 R7, #2701): catalog.mjs's cases, on the copy's rows.
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { INDEX_SLICE, find, kindWordsOf, nameIn, placeName, score, tokensOf } from './find.mjs';
+import { INDEX_SLICE, find, kindWordsOf, nameIn, placeName, score, tokensOf, verbsOf } from './find.mjs';
 
 const row = (id, name, kind, path = ['World']) => ({ id, name, kind, path });
 const rows = [
@@ -56,7 +56,7 @@ test('one search over whatever the copy holds: a set of ids narrows it, nothing 
 
 test('a joined body keeps its Soul and parent through the search projection', () => {
   const body = { ...row('body-1', 'body 1', 'souls:body'), soul: 'soul-1', parent: 'ground-1' };
-  assert.deepEqual(find([body], 'body').found[0], { id: body.id, name: body.name, kind: body.kind, soul: body.soul, parent: body.parent, in: 'World' });
+  assert.deepEqual(find([body], 'body').found[0], { id: body.id, name: body.name, kind: body.kind, soul: body.soul, parent: body.parent, in: 'World', why: ['name: body'] });
 });
 
 test('first-day E5: equal matches nearest first, each with its metres from the asker, anywhere in the world', () => {
@@ -121,4 +121,66 @@ test('a find on a Map of rows finds what a find on the same rows as a list does,
   list = list.filter((r, k) => list.findIndex((x) => x.id === r.id) === k);
   same('after a change');
   same('again, unchanged');
+});
+
+test('#6062: an id given whole finds its row first, and a Soul\'s id its body (memory names people by it)', () => {
+  const body = { ...row('ab-12', 'Kofi', 'souls:body'), soul: 'ab-9', parent: 'g-library', path: ['World', 'the library'] };
+  const chair = row('ab-33', 'chair 9', 'eden:chair');
+  const all = new Map([[body.id, body], [chair.id, chair]]);
+  assert.deepEqual(find(all, 'ab-9').found.map((r) => r.id), ['ab-12', 'ab-33'], 'the body first, by its Soul\'s id');
+  assert.deepEqual(find(all, 'ab-33').found[0].id, 'ab-33');
+  assert.equal(find(all, 'Kofi').found[0].in, 'the library, World', 'a Soul\'s name says where its body is now');
+});
+
+// K09a (#6059): what a row is in (`up`) and what its kind offers (`verbsOf`) are searched, and each row says why.
+const up = (...names) => names.map(([id, name, aliases]) => ({ id, name, by: 'tree', ...(aliases ? { aliases } : {}) }));
+const k09 = [
+  { id: 'b1', name: 'bench 4', kind: 'eden:bench', up: up(['o', 'Orchard']) },
+  { id: 'b2', name: 'bench 5', kind: 'eden:bench', up: up(['p', 'Plaza']) },
+  { id: 'c1', name: 'camp chair 2', kind: 'eden:camp_chair', up: up(['p', 'Plaza']) },
+  { id: 's1', name: 'stove 1', kind: 'eden:stove', up: up(['k', 'Kitchen'], ['h', 'Eden House 3', ['the blue house']]) },
+  { id: 'p1', name: 'eden-house-3-piano', kind: 'eden:piano', up: up(['h', 'Eden House 3', ['the blue house']]) },
+  { id: 'h', name: 'Eden House 3', kind: 'eden:hall', aliases: ['the blue house'] },
+  { id: 'o', name: 'Orchard', kind: 'eden:place' },
+];
+const entries = {
+  'eden:bench': { forms: { sit: {} }, slots: { a: { posture: 'sit' } } },
+  'eden:camp_chair': { slots: { a: { posture: 'sit' } } },
+  'eden:stove': { forms: { switch_on: {}, cook: {} } },
+};
+
+test('K09a: a kind\'s verbs are walk, its free postures and its forms', () => {
+  assert.deepEqual(verbsOf(entries['eden:camp_chair']), ['walk', 'sit']);
+  assert.deepEqual(verbsOf(entries['eden:bench']), ['walk', 'sit'], 'a form of the posture\'s name is that word once');
+  assert.deepEqual(verbsOf(undefined), ['walk']);
+});
+
+test('K09a: find matches on what a row is in and on what it offers, and says why', async () => {
+  for (const rows of [k09, new Map(k09.map((r) => [r.id, r]))]) {
+    const f = find(rows, 'bench in the orchard', { kinds: entries });
+    assert.deepEqual(f.found.map((x) => x.id), ['b1']);
+    assert.deepEqual(f.found[0].why, ['name: bench', 'in: Orchard']);
+    assert.equal(f.found[0].in, 'Orchard', '`in` from `up`');
+    const sit = find(rows, 'somewhere to sit', { kinds: entries });
+    assert.deepEqual(sit.found.map((x) => x.id).sort(), ['b1', 'b2', 'c1'], 'a chair with a seat and no form of it too');
+    assert.deepEqual(sit.found.find((x) => x.id === 'c1').why, ['does: sit']);
+    const cook = find(rows, 'something to cook on', { kinds: entries });
+    assert.deepEqual(cook.found.map((x) => [x.id, x.why]), [['s1', ['does: cook']]]);
+    assert.deepEqual(find(rows, 'piano in eden house 3', { kinds: entries }).found.map((x) => x.id), ['p1', 'h'], 'the piano before the house that holds it');
+    assert.deepEqual(find(rows, 'stove in the blue house', { kinds: entries }).found[0].why, ['name: stove', 'in: Eden House 3'], 'by an alias of what it is in');
+    if (rows instanceof Map) await built(rows.size);
+  }
+});
+
+test('K09a: --in and --verb filter exactly, alone or with words', () => {
+  const ids = (words, opts) => find(k09, words, { kinds: entries, ...opts }).found.map((x) => x.id).sort();
+  assert.deepEqual(ids('', { in: 'p' }), ['b2', 'c1'], 'by the place\'s id');
+  assert.deepEqual(ids('', { in: 'eden house 3' }), ['p1', 's1'], 'by its name, any case');
+  assert.deepEqual(ids('', { in: 'Eden House' }), [], 'exactly: not a part of a name');
+  assert.deepEqual(ids('bench', { in: 'Orchard' }), ['b1']);
+  assert.deepEqual(ids('', { verb: 'sit' }), ['b1', 'b2', 'c1']);
+  assert.deepEqual(ids('', { verb: 'switch' }), [], 'exactly: a whole act word');
+  assert.deepEqual(ids('', { verb: 'switch_on', in: 'h' }), ['s1']);
+  assert.deepEqual(find(k09, '', { kinds: entries, verb: 'cook' }).found[0].why, ['does: cook (--verb)']);
+  assert.equal(find(k09, '').note, 'Say what to find.');
 });
