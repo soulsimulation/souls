@@ -93,6 +93,10 @@ kept once per kind, not copied onto ten thousand rows; the row holds only `verbs
 The words `find` matches for a state are plain readings of those facts: a boolean field's name when true ("open",
 "lit"), an enum's value, `free` when a seat is free and `taken` when none is, `held`. Nothing else.
 
+As built (K09b, `v2/client/src/find/state.mjs`): bool and enum fields shown to everyone; a field the record has never
+written reads as the entry's `default`; `open`, `on` and `locked` read "closed", "off" and "unlocked" when false;
+`moving` reads "moving". `openNow` is not read yet: it needs the world's time, and `find` asks the world nothing.
+
 **Related rows**, worked out when `inspect` asks, never stored:
 
 - *part of:* `up`;
