@@ -607,6 +607,8 @@ impl Case {
 
     /// Move the existing nonjoining setup Soul through its ordinary authenticated Walk.
     pub fn setup_walk(&mut self, at: Vec3) -> Vec3 {
+        let body = body_of(&self.w, self.setup.soul);
+        let boundary = served_copy(&self.w).0.tree().next();
         let moved = self.setup.act(
             "eden:walk",
             self.w.ground,
@@ -619,13 +621,62 @@ impl Case {
             at,
             "nonjoining outsider ordinary Walk",
         );
-        settled(
-            &self.w,
-            self.setup.soul,
-            at,
-            "nonjoining outsider reaches its supported place",
-        );
-        body_at(&self.w, body_of(&self.w, self.setup.soul))
+        // A successful ordinary Walk receipt permits its arrival tolerance; it is not a stopped-body witness.
+        let until = Instant::now() + Duration::from_secs(90);
+        loop {
+            let parts = logged(&self.w);
+            let stop = parts
+                .iter()
+                .flat_map(|p| &p.effects)
+                .filter(|e| e.envelope.sequence >= boundary)
+                .filter_map(|e| match &e.body {
+                    replica::effects::Body::Changes(changes) => Some(changes),
+                    _ => None,
+                })
+                .flatten()
+                .filter_map(|c| match &c.change {
+                    replica::effects::Change::Motion(m) if m.node == body => Some(m),
+                    _ => None,
+                })
+                .next_back();
+            if let Some(stop) = stop
+                && stop.linear == Vec3::ZERO
+                && matches!(stop.pose.support, replica::pose::Support::Surface { surface, height: 0 } if surface == self.w.ground)
+            {
+                let mut latest = None;
+                let mut ticks = std::collections::BTreeSet::new();
+                for part in &parts {
+                    let time = part
+                        .effects
+                        .iter()
+                        .map(|e| e.envelope.at)
+                        .max()
+                        .unwrap_or(0);
+                    if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+                        for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                            if id == body {
+                                latest = Some(pose);
+                                if time > stop.at {
+                                    if pose == stop.pose {
+                                        ticks.insert(time);
+                                    } else {
+                                        ticks.clear();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if latest == Some(stop.pose) && ticks.len() >= 3 {
+                    return stop.pose.position;
+                }
+            }
+            assert!(
+                Instant::now() < until,
+                "outsider Walk never published a supported stop retained over three native ticks"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
 
     /// Restart the actual served process and reconnect its existing people without repeating joins.
