@@ -1160,8 +1160,6 @@ fn observe_restarted_beam(c: &Case, beam: Id, holders: &[(Id, Id, Id); 2], bound
                 return;
             }
         }
-        assert!(frame_samples > 0, "no actual supported frame samples");
-        assert!(beam_samples > 0, "no actual held beam samples");
         if worldd::assembly::in_slot(
             end.tree(),
             c.site,
@@ -1173,15 +1171,22 @@ fn observe_restarted_beam(c: &Case, beam: Id, holders: &[(Id, Id, Id); 2], bound
         ) == Some(beam)
         {
             assert!(fit, "beam never entered an admitted set-in");
+            assert!(
+                frame_samples > 0 && beam_samples > 0,
+                "seating lacks native frame or held beam samples"
+            );
             eprintln!(
                 "restart beam: {frame_samples} frame and {beam_samples} working samples; fit={fit} reversed={reversed} returned={returned}"
             );
             return;
         }
-        assert!(
-            Instant::now() < until,
-            "no admitted fit and completed safe return or seating; fit={fit} reversed={reversed}"
-        );
+        if Instant::now() >= until {
+            assert!(frame_samples > 0, "no post-restart supported frame samples");
+            assert!(beam_samples > 0, "no post-restart held beam samples");
+            panic!(
+                "no admitted fit and completed safe return or seating; fit={fit} reversed={reversed}"
+            );
+        }
         std::thread::sleep(Duration::from_millis(100));
     }
 }
@@ -1370,12 +1375,12 @@ fn one_beam_resumes_after_restart_without_another_join() {
         );
         (frame, crew, body)
     });
-    let journal_boundary = logged(&c.w).len();
     let participants: Vec<_> = c.hands.iter().map(|h| (h.soul, h.sequence)).collect();
     let socket = c.w.dir.parent().unwrap().join("s");
     c.hands.clear();
     c.server.child.kill().unwrap();
     c.server.child.wait().unwrap();
+    let journal_boundary = logged(&c.w).len();
     c.server = serve_with(&c.w, &socket, None);
     c.server.line("listening ", 120);
     for (soul, sequence) in participants {
