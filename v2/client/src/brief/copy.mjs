@@ -227,6 +227,13 @@ export const F_BODY_NAME = 30;
 export const F_OUTLINE = 11;
 /** A place's aliases (#3699): a creator's words (`{21: id}`), one alias a line; `find` scores them. */
 export const F_ALIASES = 101;
+/** K17 (#6068): a description of any node, one paragraph, a creator's words (`{21: id}`); a row carries at most
+ *  [`WHAT_MOST`] bytes of it. */
+export const F_WHAT = 106;
+/** A Soul's body's own public line (worldd `words::DESCRIPTION`, field 31): its owner's words, set by a describe. */
+export const F_BODY_LINE = 31;
+/** The most of a description a row carries, in bytes (the catalog design, section 2). */
+export const WHAT_MOST = 2000;
 /** #5940: an imported thing's old id (import-eden `F_ORIGIN`), bytes. */
 export const F_ORIGIN = 1;
 export const plainKind = (k) => String(k).replace(/@.*$/, '');
@@ -348,6 +355,12 @@ export function rowsOf(copy) {
   return rows;
 }
 const ROWS = new WeakMap();
+/** A description as a row carries it: at most [`WHAT_MOST`] bytes, cut on a whole character, or null. */
+function whatOf(words) {
+  if (!words) return null;
+  const b = Buffer.from(words);
+  return b.length <= WHAT_MOST ? words : new TextDecoder().decode(b.subarray(0, WHAT_MOST)).replace(/�$/, '').trimEnd();
+}
 const samePath = (a, b) => a === b || (a.length === b.length && a.every((x, k) => x === b[k]));
 
 /** One node's row from its decoded record (`d`) and the names above it, with its children's hashes and their path. */
@@ -367,6 +380,8 @@ function nodeOf(copy, d, path, own) {
   const given = namesOf(copy).get(ref) ?? wordsAt(copy, fields, F_TITLE) ?? (body ? at30 : asName(at30));
   const name = given ?? `${kind.replace(/^.*:/, '')} ${m.get(1)[1]}`;
   const aliases = wordsAt(copy, fields, F_ALIASES)?.split('\n').map((a) => a.trim()).filter(Boolean) ?? [];
+  // K17 (#6068): its description, a creator's words on any node (field 106), else a body's own line (field 31)
+  const what = whatOf(wordsAt(copy, fields, F_WHAT) ?? (body ? wordsAt(copy, fields, F_BODY_LINE) : null));
   const children = (m.get(10) ?? []).map(hex);
   // #3603: a thing on a course (replica's F_COURSE, field 80) moves by itself; a rider in it may steer it.
   const moving = fields.has(F_COURSE) || fields.has(BigInt(F_COURSE));
@@ -386,6 +401,7 @@ function nodeOf(copy, d, path, own) {
   if (moving) row.moving = true;
   if (hours) row.hours = hours;
   if (aliases.length) row.aliases = aliases;
+  if (what) row.what = what;
   if (members.members) { row.members = members.members; row.started = members.started; }
   row.own = d.own;
   // First-day round 4: its course as the record holds it, for `check/aboard.mjs` (not enumerable: never printed)

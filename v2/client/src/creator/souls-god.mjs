@@ -113,9 +113,10 @@
 //   souls-god.mjs event <room or ground id> '<words>' --when HH:MM|<world µs>us [--for <minutes>] [--at x,y,z]
 //                                                a calendar entry there (eden:calendar_entry), its words kept by the
 //                                                world for everyone; HH:MM is its next one on the world's calendar
-//   souls-god.mjs about <id> --title '<t>' [--alias '<a>' ...] | --set '{"title":..,"aliases":[..]}' | --clear
-//                                                a place's or a thing's title and aliases (today's `about`), kept as
-//                                                words for everyone; Souls' find matches either
+//   souls-god.mjs about <id> [--title '<t>'] [--alias '<a>' ...] [--what '<w>'] | --set '{"title":..,"aliases":[..],"what":..}' | --clear
+//                                                a place's or a thing's title, aliases and description (field 106, up
+//                                                to 2,000 bytes; any node), kept as words for everyone; Souls' find
+//                                                matches each, a description's words below a name's
 //   souls-god.mjs status | quit                  the daemon: where it is; ended (`stop` too, today's word)
 //   souls-god.mjs catalog [--category c] [--has slot:sit|form:<f>|point:<role>|state:<field>]   every kind, one each
 //   souls-god.mjs find <words> [--category c] [--has ...] [--all]    kinds that match, best first, with why
@@ -543,9 +544,9 @@ export function withJoins(ops, entries) {
   return [...out, ...links];
 }
 
-/** A place's title and aliases (`brief/copy.mjs` F_TITLE, F_ALIASES): the words, or false to clear. */
-export const ABOUT = { title: 4, aliases: 101 };
-const ALIASES_MOST = 64;
+/** A node's title, aliases and description (`brief/copy.mjs` F_TITLE, F_ALIASES, F_WHAT): the words, or false to clear. */
+export const ABOUT = { title: 4, aliases: 101, what: 106 };
+const ALIASES_MOST = 64, WHAT_MOST = 2000;
 
 /** A place op's `title`, the name Souls see the thing by ("rack frame 1": one line of words, spaces and all), as its
  *  field 4 in words, as `about --title` sets it after. A field's plain string is a name (`namespace:name`), not words. */
@@ -556,21 +557,21 @@ export function titled(op) {
   return { ...rest, fields: { ...(rest.fields ?? {}), [ABOUT.title]: { words: title.trim() } } };
 }
 
-/** `about`'s batch: today's `about <ref> --set JSON | --clear`, or its `--title` and `--alias` parts. */
+/** `about`'s batch: today's `about <ref> --set JSON | --clear`, or its `--title`, `--alias` and `--what` parts. */
 export function aboutOps(words) {
   const args = [...words];
-  const how = 'about <id> --title \'<t>\' [--alias \'<a>\' ...] | --set \'{"title":"..","aliases":[".."]}\' | --clear';
+  const how = 'about <id> [--title \'<t>\'] [--alias \'<a>\' ...] [--what \'<w>\'] | --set \'{"title":"..","aliases":[".."],"what":".."}\' | --clear';
   const clear = args.indexOf('--clear');
   if (clear >= 0) args.splice(clear, 1);
-  const set = takeOpt(args, '--set'), title = takeOpt(args, '--title'), alias = takeAll(args, '--alias');
-  if (args.length !== 1 || [clear >= 0, set !== undefined, title !== undefined || alias.length > 0].filter(Boolean).length !== 1) throw usage(how);
+  const set = takeOpt(args, '--set'), title = takeOpt(args, '--title'), alias = takeAll(args, '--alias'), what = takeOpt(args, '--what');
+  if (args.length !== 1 || [clear >= 0, set !== undefined, title !== undefined || alias.length > 0 || what !== undefined].filter(Boolean).length !== 1) throw usage(how);
   const id = node(args[0]);
   const setTo = (field, value) => ({ op: 'set', node: id, field, value });
-  if (clear >= 0) return [setTo(ABOUT.title, false), setTo(ABOUT.aliases, false)];
-  let about = { title, aliases: alias.length ? alias : undefined };
+  if (clear >= 0) return [setTo(ABOUT.title, false), setTo(ABOUT.aliases, false), setTo(ABOUT.what, false)];
+  let about = { title, aliases: alias.length ? alias : undefined, what };
   if (set !== undefined) {
     try { about = JSON.parse(set); } catch { throw usage('--set takes a JSON object'); }
-    if (!about || typeof about !== 'object' || Array.isArray(about) || Object.keys(about).some((k) => k !== 'title' && k !== 'aliases')) throw usage('--set takes {"title": "..", "aliases": [".."]}');
+    if (!about || typeof about !== 'object' || Array.isArray(about) || Object.keys(about).some((k) => !(k in ABOUT))) throw usage('--set takes {"title": "..", "aliases": [".."], "what": ".."}');
   }
   const line = (t) => (typeof t === 'string' && t.trim() && !/[\r\n]/.test(t) ? t.trim() : null);
   const ops = [];
@@ -582,6 +583,12 @@ export function aboutOps(words) {
     const list = Array.isArray(about.aliases) ? about.aliases.map(line) : [null];
     if (list.some((a) => a === null) || list.length > ALIASES_MOST) throw usage(`aliases are 1 to ${ALIASES_MOST} lines of words`);
     ops.push(setTo(ABOUT.aliases, list.length ? { words: [...new Set(list)].join('\n') } : false));
+  }
+  if (about.what !== undefined) {
+    // A description: one paragraph of words, up to 2,000 bytes; empty (or null in --set) clears it
+    const w = typeof about.what === 'string' ? about.what.trim() : about.what === null ? '' : null;
+    if (w === null || Buffer.byteLength(w) > WHAT_MOST) throw usage(`a description is words, up to ${WHAT_MOST} bytes`);
+    ops.push(setTo(ABOUT.what, w ? { words: w } : false));
   }
   if (!ops.length) throw usage(how);
   return ops;

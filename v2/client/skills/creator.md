@@ -57,7 +57,7 @@ node ids the same way. This keeps the whole world out of your tool output. Refre
 | `clone <id> [--at x,z] [--count n] [--step dx,dz] [--yaw r]` | copies of it and everything in it (its doorways and stairs too), the first one step away unless `--at` (metres); with `--claim`, each of its edits goes under that claim |
 | `set <id> <field> <value>` | one numbered field: an integer, `true`, `false` or a name |
 | `remove <id>` | it and everything in it |
-| `about <id> --title '<t>' [--alias '<a>' ...]` | a place's or a thing's title and aliases, kept as words for everyone; Souls' `find` matches either. `--set '{"title":"..","aliases":[".."]}'` sets both, `--clear` clears both |
+| `about <id> [--title '<t>'] [--alias '<a>' ...] [--what '<w>']` | a place's or a thing's title, aliases and description (`--what`, one paragraph up to 2,000 bytes, on any node), kept as words for everyone; Souls' `find` matches each, a description's words below a name's. `--set '{"title":"..","aliases":[".."],"what":".."}'` sets them, `--clear` clears all three |
 | `batch '<json list>'` | several operations at once: all happen, or none |
 | `check <verb> ...` | the same, checked on your copy only: nothing is sent and nothing changes |
 | `define <record.json>` | a kind of your own, from a `souls-entry/1` record; the answer's `defines` is its full name |
