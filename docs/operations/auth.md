@@ -13,7 +13,7 @@ From the Clerk dashboard you need three public values and no secret key:
 |---|---|
 | `CLERK_PUBLISHABLE_KEY` | The instance's `pk_live_...` key |
 | `CLERK_ISSUER_URL` | The Frontend API origin, `https://<clerk domain>`, with no path |
-| `CLERK_AUTHORIZED_PARTIES` | Comma-separated origins allowed to use sessions, e.g. `https://sim.eden.art` |
+| `CLERK_AUTHORIZED_PARTIES` | Comma-separated origins allowed to use sessions, e.g. `https://soul.game` |
 
 Add the site's origin to the instance's allowed origins in the dashboard. Put the three lines in an env file on the
 production host, root:simworlds 0640 (the stages read `/etc/sim-worlds/production-auth.env`, named by `--auth-env` in
@@ -51,6 +51,17 @@ Each session token is verified against the issuer's JWKS (`<issuer>/.well-known/
 configured issuer, the claims `sub`, `exp`, `iat`, `nbf`, `sid` and `azp` all present, and `azp` one of the authorized
 parties. An email address or provider subject sent by a caller is never enough on its own. New accounts have ordinary
 rights; there is no email-based admin role and no merging of accounts across providers.
+
+The launcher checks a creator's session in a child process per check (`creator-auth.mjs`), with the auth env file by
+path and the token on stdin. Since #2839 that child is `verify-session.mjs`, which runs the same checks and the same
+registry binding with the launcher's own code (`clerk-session.mjs`, nothing from `apps/server`). A JWKS it cannot
+fetch or read refuses every token. For one release the old check, `verify-creator.mjs` (the old server's
+`auth.ts`), stays behind a switch file read on every check, so it can be brought back without a deploy or a restart:
+
+```sh
+echo old > <data>/creator-verifier    # the old server's check
+rm <data>/creator-verifier            # the launcher's own (the default)
+```
 
 `AUTH_PROVIDER` also accepts `none` (no provider tokens) and `privy` (the earlier provider, kept for compatibility);
 the stages always run `clerk`.

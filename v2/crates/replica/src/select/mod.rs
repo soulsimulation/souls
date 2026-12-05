@@ -308,12 +308,93 @@ pub fn position(tree: &Tree, id: Id) -> R<Xz> {
     Ok([x.pos.x, x.pos.z])
 }
 
+/// Where a node's own origin is in `frame`'s own frame, on the level (height 0): what a body standing in `frame` turns
+/// toward to face it (0.135: a walk to a thing ends facing it).
+pub fn origin_in(tree: &Tree, id: Id, frame: Id) -> R<Vec3> {
+    point_in(tree, id, Vec3::ZERO, frame)
+}
+
+/// Point `p` of node `id`'s own frame in `frame`'s own frame, on the level (height 0): what a body standing in `frame`
+/// turns toward to face it (0.135: a form's walk ends facing the way its stand point says).
+pub fn point_in(tree: &Tree, id: Id, p: Vec3, frame: Id) -> R<Vec3> {
+    let v = View { tree };
+    let o = v.to_root(id)?.point(p)?;
+    v.to_root(frame)?.inverse_xz([o.x, o.z])
+}
+
+/// Twice the area a node's outline covers, µm² (0 for a line or a point): which of a building's rooms is its main one
+/// (0.133 Q2).
+pub fn area2(tree: &Tree, id: Id) -> R<i128> {
+    Ok(match (View { tree }).shape(id)? {
+        Shape::Area(a) => (0..a.len())
+            .map(|i| {
+                let (p, q) = (a[i], a[(i + 1) % a.len()]);
+                i128::from(p[0]) * i128::from(q[1]) - i128::from(q[0]) * i128::from(p[1])
+            })
+            .sum::<i128>()
+            .abs(),
+        _ => 0,
+    })
+}
+
 /// How far `at` (a point in `frame`'s own frame) lies from `target`'s shape, on the level, µm: 0 inside its area, else
 /// to its outline, its line or its point (0.133: a walk's end says how far from its target it stood).
 pub fn gap(tree: &Tree, target: Id, frame: Id, at: Vec3) -> R<i64> {
     let v = View { tree };
     let p = v.to_root(frame)?.xz([at.x, at.z])?;
     Ok(gap_to(&v.shape(target)?, p))
+}
+
+/// The point of `target`'s edge (its outline, its line or its point) nearest `at`, and its shape's middle, both in
+/// `frame`'s own frame on the level (`at` a point there): where a body that walked to a place (a range, a sea) stands
+/// back from, and what it turns to face.
+pub fn nearest_in(tree: &Tree, target: Id, frame: Id, at: Vec3) -> R<(Vec3, Vec3)> {
+    let v = View { tree };
+    let x = v.to_root(frame)?;
+    let s = v.shape(target)?;
+    let p = x.xz([at.x, at.z])?;
+    Ok((x.inverse_xz(nearest_on(&s, p))?, x.inverse_xz(middle(&s))?))
+}
+
+/// Whether `inner`'s shape lies within `outer`'s area, on the level: every point of its outline, its line or its point
+/// and the middle of each side inside it or on its edge, and none of its sides crossing `outer`'s outline (an outline
+/// with a notch). Never within a line or a point.
+pub fn within(tree: &Tree, inner: Id, outer: Id) -> R<bool> {
+    let v = View { tree };
+    Ok(shape_within(&v.shape(inner)?, &v.shape(outer)?))
+}
+
+/// [`within`] on shapes in one frame.
+fn shape_within(i: &Shape, o: &Shape) -> bool {
+    let Shape::Area(out) = o else { return false };
+    let (points, closed): (&[Xz], bool) = match i {
+        Shape::Point(p) => (std::slice::from_ref(p), false),
+        Shape::Line(l) => (l, false),
+        Shape::Area(a) => (a, true),
+    };
+    // Which side of a→b point p is on: -1, 0 or 1.
+    let side = |a: Xz, b: Xz, p: Xz| {
+        let c = i128::from(b[0] - a[0]) * i128::from(p[1] - a[1])
+            - i128::from(b[1] - a[1]) * i128::from(p[0] - a[0]);
+        c.signum()
+    };
+    let sides = |s: &[Xz], closed: bool| -> Vec<(Xz, Xz)> {
+        let n = if closed {
+            s.len()
+        } else {
+            s.len().saturating_sub(1)
+        };
+        (0..n).map(|k| (s[k], s[(k + 1) % s.len()])).collect()
+    };
+    let crosses = |(a, b): (Xz, Xz), (c, d): (Xz, Xz)| {
+        side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0
+    };
+    let edges = sides(out, true);
+    let mid = |(a, b): (Xz, Xz)| [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    points.iter().all(|p| gap_to(o, *p) == 0)
+        && sides(points, closed)
+            .into_iter()
+            .all(|s| gap_to(o, mid(s)) == 0 && edges.iter().all(|e| !crosses(s, *e)))
 }
 
 /// [`gap`] on a shape in the root's frame.
@@ -583,8 +664,10 @@ struct View<'a> {
     tree: &'a Tree,
 }
 
-impl View<'_> {
-    fn fields(&self, id: Id) -> R<std::collections::BTreeMap<u64, Value>> {
+impl<'a> View<'a> {
+    /// The node's fields as the tree holds them, read in place: a node such as the open ground holds megabytes of
+    /// them (its terrain), and a copy for each read made a burst of 1,000 Souls' acts stop the clock (#5199).
+    fn fields(&self, id: Id) -> R<&'a std::collections::BTreeMap<u64, Value>> {
         let h = self.tree.handle(id).ok_or_else(|| Refusal {
             name: "node-missing",
             detail: show(id),
@@ -593,7 +676,7 @@ impl View<'_> {
             name: "node-missing",
             detail: show(id),
         })?;
-        Ok(n.fields().clone())
+        Ok(n.fields())
     }
 
     /// The move from `id`'s frame into the root's: the poses on its path, composed from the top down, a slot's own
@@ -885,6 +968,34 @@ mod tests {
             gap_to(&Shape::Point([0, 0]), [3_000_000, 4_000_000]),
             5_000_000
         );
+    }
+
+    /// First-day round 2: an area is within another when its corners are inside it and no side of it crosses the
+    /// other's outline: a strip across an L's notch has its corners inside the L and is not within it.
+    #[test]
+    fn an_area_is_within_another_only_when_no_side_crosses_its_outline() {
+        let m = |x: i64, z: i64| [x * 1_000_000, z * 1_000_000];
+        let ell = Shape::Area(vec![
+            m(0, 0),
+            m(10, 0),
+            m(10, 4),
+            m(4, 4),
+            m(4, 10),
+            m(0, 10),
+        ]);
+        let inside = Shape::Area(vec![m(1, 1), m(9, 1), m(9, 3), m(1, 3)]);
+        let across = Shape::Area(vec![m(2, 2), m(8, 2), m(8, 3), m(3, 8), m(2, 8)]);
+        let corner_to_corner = Shape::Area(vec![m(0, 0), m(10, 4), m(4, 10)]);
+        assert!(shape_within(&inside, &ell));
+        assert!(shape_within(&ell, &ell), "its own outline");
+        assert!(!shape_within(&across, &ell), "across the notch");
+        assert!(
+            !shape_within(&corner_to_corner, &ell),
+            "over the notch, its corners on the outline"
+        );
+        assert!(!shape_within(&Shape::Line(vec![m(8, 2), m(2, 8)]), &ell));
+        assert!(shape_within(&Shape::Point(m(2, 8)), &ell));
+        assert!(!shape_within(&ell, &Shape::Line(vec![m(0, 0), m(9, 9)])));
     }
 
     #[test]

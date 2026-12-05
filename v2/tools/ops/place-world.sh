@@ -4,7 +4,8 @@
 #
 #   bash place-world.sh <seeded folder> --port <gateway port> [--build <hex>] [--start]
 #   (W3b's placement adds --configuration-only --instance --creator --directory, and --folder-store when the
-#   directory's store is its folder rather than a bucket)
+#   directory's store is its folder rather than a bucket; a world.json naming a creator gets the creator's exchange,
+#   --creator <it> --directory <--directory, else 127.0.0.1:7310> --creator-authority-required, either way)
 #
 # It writes, for the world <name> (its world.json's):
 #   /var/lib/souls/worlds/worlds/<name>/          the folder, copied (WORLDS_ROOT=/var/lib/souls/worlds, the unit's)
@@ -12,7 +13,13 @@
 #                                                 socket, its tokens file (the folder's `tokens`), its build, receipts,
 #                                                 and its kind entries (the folder's `entries`, served to its paired
 #                                                 clients at /v2/entries, #3760; gatewayd refuses to start without one),
-#                                                 and the alarm daemon's socket to wake it by (--wake, O2)
+#                                                 and the alarm daemon's socket to wake it by (--wake, O2), and the
+#                                                 install's view key (--view-key /etc/souls/view.key, made here once
+#                                                 when absent), which checks a signed-in page's view token, and
+#                                                 the world's uploads folder (--uploads <folder>/uploads, #1960), where
+#                                                 its creator's checked models and pictures are kept and served by hash,
+#                                                 and the directory's mailbox (--mailbox <directory> --mailbox-key
+#                                                 /etc/souls/mailbox.key, R13), the owner's messages to its Souls
 #   /etc/systemd/system/worldd@<name>.service.d/place.conf   WORLDD_SOCKET, the socket worldd serve binds
 #   /etc/systemd/system/multi-user.target.wants/{worldd,souls-gateway}@<name>.service   the instances, enabled
 #   /var/lib/souls/views/w/<name>/{views,history}  links the origin serves, so the page's ?world=<name> finds them
@@ -54,10 +61,11 @@ if [ -n "$DIRECTORY" ]; then [[ "$DIRECTORY" =~ ^(127\.0\.0\.1|localhost):[0-9]+
 if [ "$CONFIG_ONLY" = 0 ]; then
   [ -f "$SRC/world.json" ] && [ ! -L "$SRC/world.json" ] || die "the source has no regular world.json"
   NAME=$(sed -n 's/.*"name": *"\([0-9a-f-]*\)".*/\1/p' "$SRC/world.json")
-  if [ -n "$DIRECTORY" ]; then CREATOR=$(sed -n 's/.*"creator": *"\([0-9a-f-]*\)".*/\1/p' "$SRC/world.json"); fi
+  CREATOR=$(sed -n 's/.*"creator": *"\([0-9a-f-]*\)".*/\1/p' "$SRC/world.json")
 fi
 [[ "$NAME" =~ ^[0-9a-f]{32}-[0-9a-f]{32}-[0-9]+$ ]] || die "no valid world instance"
-if [ -n "$DIRECTORY" ]; then [[ "$CREATOR" =~ ^[0-9a-f]{32}-[0-9]+$ ]] || die "no valid world creator"; fi
+# A data-only placement writes no gateway file, so only the others check the creator they would write.
+if [ -n "$DIRECTORY" ] || { [ "$DATA_ONLY" = 0 ] && [ -n "$CREATOR" ]; }; then [[ "$CREATOR" =~ ^[0-9a-f]{32}-[0-9]+$ ]] || die "no valid world creator"; fi
 DATA=/var/lib/souls
 WORLD=$DATA/worlds/worlds/$NAME
 SOCKET=$DATA/run/$NAME.sock
@@ -81,11 +89,13 @@ if [ "$CONFIG_ONLY" = 0 ]; then
       if [ -f "$SRC/$f" ]; then cmp -s "$SRC/$f" "$R$WORLD/$f" || die "placed identity or public support differs"; fi
     done
   fi
-  mkdir -p "$R$WORLD/views" "$R$WORLD/history" "$R$WORLD/receipts"
+  mkdir -p "$R$WORLD/views" "$R$WORLD/history" "$R$WORLD/receipts" "$R$WORLD/uploads"
   link() { if [ -L "$2" ]; then [ "$(readlink "$2")" = "$1" ] || die "placement link differs"; elif [ -e "$2" ]; then die "placement link is occupied"; else ln -s "$1" "$2"; fi; }
   link "$WORLD/views" "$R$LINKS/views"
   link "$WORLD/history" "$R$LINKS/history"
-  if [ "$DATA_ONLY" = 0 ] && [ -z "$R" ] && id souls > /dev/null 2>&1; then chown -R souls:souls "$WORLD" "$DATA/run" "$LINKS"; fi
+  # views/w too (not its other worlds' links): a root-run placement that made it must not leave it root's, or the next
+  # placement, run as souls, cannot make its world's folder there.
+  if [ "$DATA_ONLY" = 0 ] && [ -z "$R" ] && id souls > /dev/null 2>&1; then chown -R souls:souls "$WORLD" "$DATA/run" "$LINKS"; chown souls:souls "$(dirname "$LINKS")"; fi
 fi
 if [ "$DATA_ONLY" = 0 ]; then
   # Configuration-only never reads or mutates DATA. Every identity above comes from the protected descriptor.
@@ -97,10 +107,29 @@ if [ "$DATA_ONLY" = 0 ]; then
   EXCHANGE=''; STORE=''
   # The world's store is the directory's (#1960 B7): with a bucket, the DIRECTORY_STORE_URL the install drop-in's
   # secrets file gives every worldd@; only a machine whose directory keeps a folder (--folder-store) names that folder.
-  if [ -n "$DIRECTORY" ]; then EXCHANGE=" --creator $CREATOR --directory $DIRECTORY --creator-authority-required"; fi
+  # A world with a creator (an imported world too, placed with no --directory) gets its creator's exchange through the
+  # installed directory: without it its creator's page is refused God Mode (27 Nov: every imported world was so). Its
+  # creator signs in once the directory has written the creator marker into its tokens file, i.e. once the world is
+  # registered (register-world, install.md); until then the gateway refuses it `creator-authority-required`.
+  if [ -n "$CREATOR" ]; then EXCHANGE=" --creator $CREATOR --directory ${DIRECTORY:-127.0.0.1:7310} --creator-authority-required"; fi
   if [ -n "$DIRECTORY" ] && [ "$FOLDER_STORE" = 1 ]; then STORE=$(printf '\nEnvironment=WORLDD_STORE=%s' "$DATA/worlds/directory"); fi
   # --wake (O2, 0.133 S3b): an intent for the world while it sleeps is held and the alarm daemon asked to wake it.
-  ENV_TEXT=$(printf 'GATEWAYD_ARGS=--listen 127.0.0.1:%s --world %s --tokens %s --build %s --receipts %s --entries %s --wake %s --world-name %s%s' "$PORT" "$SOCKET" "$WORLD/tokens" "$BUILD" "$WORLD/receipts" "$WORLD/entries" "$DATA/worlds/alarms.sock" "$NAME" "$EXCHANGE")
+  # --view-key (V13b): the directory's key for the page's view tokens (install.sh writes it once; made here too when
+  # absent, so the gateway always starts); last, as the release owner appended it on soul.game (24 Nov).
+  # --uploads (#1960): the creator's uploads, kept in the world's folder (the gateway makes it if missing; its checker
+  # is the install's assets-check beside gatewayd); after the view key, as existing worlds' files gain it by hand.
+  VIEW_KEY=/etc/souls/view.key
+  # --mailbox (R13): the owner's messages from the page reach the Soul's client through the installed directory, with
+  # the install's mailbox key (install.sh writes it once, beside the view key; made here too when absent). Without it
+  # the page's every send is refused `no-mailbox`. Last, as existing worlds' files gain it by hand (install.md).
+  MAILBOX_KEY=/etc/souls/mailbox.key
+  for k in "$VIEW_KEY" "$MAILBOX_KEY"; do
+    [ ! -e "$R$k" ] || continue
+    (umask 077; od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > "$R$k")
+    if [ -z "$R" ] && getent group souls > /dev/null 2>&1; then chown root:souls "$k"; fi
+    chmod 640 "$R$k"
+  done
+  ENV_TEXT=$(printf 'GATEWAYD_ARGS=--listen 127.0.0.1:%s --world %s --tokens %s --build %s --receipts %s --entries %s --wake %s --world-name %s%s --view-key %s --uploads %s --mailbox %s --mailbox-key %s' "$PORT" "$SOCKET" "$WORLD/tokens" "$BUILD" "$WORLD/receipts" "$WORLD/entries" "$DATA/worlds/alarms.sock" "$NAME" "$EXCHANGE" "$VIEW_KEY" "$WORLD/uploads" "${DIRECTORY:-127.0.0.1:7310}" "$MAILBOX_KEY")
   DROP_TEXT=$(printf '# Written by place-world.sh (C1, #3365).\n[Service]\nEnvironment=WORLDD_SOCKET=%s%s' "$SOCKET" "$STORE")
   if [ -e "$R$ENV" ]; then [ "$(cat "$R$ENV")" = "$ENV_TEXT" ] || die "gateway configuration differs"; else printf '%s\n' "$ENV_TEXT" > "$R$ENV"; fi
   if [ -e "$R$DROPIN" ]; then [ "$(cat "$R$DROPIN")" = "$DROP_TEXT" ] || die "world configuration differs"; else printf '%s\n' "$DROP_TEXT" > "$R$DROPIN"; fi

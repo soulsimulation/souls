@@ -1307,6 +1307,17 @@ impl NodeState {
     }
 }
 
+impl TimerState {
+    /// A timer in the state layout (`State::to_value`'s row value): `{1: node, 2: due, 3: name}`.
+    pub fn to_value(&self) -> Value {
+        Value::Map(BTreeMap::from([
+            (1, self.node.to_value()),
+            (2, int(self.due)),
+            (3, Value::Text(self.name.clone())),
+        ]))
+    }
+}
+
 impl LinkState {
     /// A link in the state layout (`State::to_value`), as [`LinkState::read`] reads it.
     pub fn to_value(&self) -> Value {
@@ -1822,16 +1833,7 @@ impl State {
             );
         }
         if !self.timers.is_empty() {
-            m.insert(
-                6,
-                pairs(&self.timers, |t| {
-                    Value::Map(BTreeMap::from([
-                        (1, t.node.to_value()),
-                        (2, int(t.due)),
-                        (3, Value::Text(t.name.clone())),
-                    ]))
-                }),
-            );
+            m.insert(6, pairs(&self.timers, TimerState::to_value));
         }
         if !self.time.is_empty() {
             m.insert(

@@ -97,6 +97,18 @@ and rolling builds (O1, O7) are not here.
     the public stream's published parts and, with a store, the shipper's mark and the archive's closed objects have
     all passed 64 MiB of it, those bytes become a hole in the file (the same offsets after it) and `log.cut` names
     where it is read from. The log's copy off the machine (O3) and the archive stay the world's whole history.
+    **A checkpoint is read whole or not at all** (#5211, after live Eden lost its terrain to a build that skipped a
+    key it did not know): a record that holds a key the build does not read is refused by name, in the tree's
+    records (`checkpoint-record`: a node, an audience, a link, a timer, a flight, a big field), in the root record
+    (`checkpoint-root-bad`) and in a served world's carry, the part of its restart kept in the seed
+    (`checkpoint-carry`). The restart then uses the checkpoint before and the log after it, or stops with
+    `checkpoint-none-good`; it never starts from a checkpoint read in part. So a new key in any of these is a change
+    of format, and putting back a build from before it has two outcomes. While a checkpoint from before the key is
+    still kept (the last two are), the older build starts from that one and the log, and its next checkpoint
+    replaces the newer build's: what the key held is kept only as far as the older checkpoint and the log hold it
+    (true of a record written another way, not of new state). Once both kept checkpoints hold the key, the older
+    build stops by name and the way out is forward. A node's fields are data and are carried whole whatever their
+    numbers; the log's records keep the fields a build does not know (`effects.md`) and are never written again.
 
 **Step 0, the paused writer as a timeline** (`a2_...`): a holds epoch 1, writes 0 to 2 and ships them (mark 2); a
 pauses past its lease; b claims epoch 2 from sequence 3, writes 3 and ships it (mark 3); a resumes and writes 3 to its
@@ -116,7 +128,8 @@ ignores the same. The modelled store refuses the stale writer.
     - **The answers** leave only after both. The tick's parts reach the views and the follower once its words are
       on the disk. A failed sync of either file is final (`sim::log` rule 6): nothing more is answered, and a world
       process ends with `disk-failed` (exit 87, `answers::EXIT_DISK_FAILED`), so its unit starts it again from its
-      log rather than leave a world that ticks and answers nothing.
+      log rather than leave a world that ticks and answers nothing. A start whose disk has no room waits for it,
+      `disk.full`, rather than exit at its first write and be restarted into the same full disk (O10, #2806).
     - **Checkpoints** are written and synced by their own writer thread (rule 13), each from a tick whose records
       are all on the disk.
 
@@ -124,6 +137,16 @@ ignores the same. The modelled store refuses the stale writer.
     `text-unknown` until they are on the disk; the directory's word for a Soul (W11b) waits, a tick at a time, for
     the words queued when that Soul was first put off, its own birth's name among them. A lockstep run waits for
     every queued word before each tick, so whether such a Soul waits or is taken is the same in every run.
+
+15. **What a sync waits for is the disk's, measured (#4973).** Answers wait for both syncs (rule 14), so another
+    process's writes on the same disk can hold them. On the shared build machine's root disk (a consumer NVMe drive
+    without power-loss protection, 85 % full), 600 MB written by another process and written back by the kernel 30 s
+    later held 20 syncs a second of 2 KiB each for seconds whatever the way of syncing: an append and `fdatasync`
+    4.5 s, a write into room already written and synced (no journal commit) 3.7 s, `O_DSYNC` 3.7 s,
+    `O_DIRECT | O_DSYNC` (one FUA write, no cache flush) 2.3 s, against 14 to 37 ms without it. On the machine's other
+    disk (SATA, with power-loss protection) the same four kept under 120 ms, the 600 MB written on that disk included.
+    The stall is the disk's queue, not the log's way of syncing; a world's folder belongs on a disk with power-loss
+    protection, or on one of its own. `v2/tools/bench/stage2a/rung.sh` with `INJECT=<MB>` measures it on answers.
 
 ## What would quietly break this
 

@@ -6,7 +6,7 @@
 //!
 //! - `POST /v1/account/view-token` (V13b), signed in either way: `{"token", "expires", "owned": [{"grant", "follow"}]}`,
 //!   a short-lived view token for the gateways ([`super::view`]) scoped to what the account owns. A signed-out
-//!   session, or one whose token has expired, gets none.
+//!   session, or one whose token has expired, gets none; an account that owns nothing gets `{"owned": []}`, no token.
 //! - `POST /v1/account/sign-out` with the provider's session: that session gets no view token again.
 //!
 //! The first two answer `{"account", "principal"}`. The mailbox's (R13, #2753; [`super::mailbox`]):
@@ -21,7 +21,8 @@
 //!   `POST /v1/mailbox/read` `{"id"}`.
 //! - Prayers (G11, #3335; [`super::prayers`]), the gateway's too, each the socket's own frame with its grant in the
 //!   `souls-soul` header, and answered `{"reply": {"n", "ok", ..}}` (`n` the request's own, `refused` a name), which
-//!   the gateway gives back to that socket: `POST /v1/mailbox/pray` `{"pray": {"n", "text"}}` (a Soul's),
+//!   the gateway gives back to that socket: `POST /v1/mailbox/pray` `{"pray": {"n", "text"}}` (a Soul's, with the
+//!   creator grant of the world the gateway fronts in a `souls-creator` header when it has one, #5006 row 15),
 //!   `POST /v1/mailbox/prayers` `{"prayers": {"n", "all"}}` (a Soul's own, or its world's for a creator) and
 //!   `POST /v1/mailbox/answer` `{"answer": {"n", "id", "text"}}` (a creator's). An answer not yet taken is an open
 //!   line `<soul> <prayer id> {"answered": {"id", "text", "answer", "at"}}`, closed by the daemon's
@@ -90,9 +91,25 @@ pub fn run(listener: TcpListener, app: Arc<App>) {
         eprintln!("directoryd: refusing to serve: world-authority-unavailable");
         return;
     }
+    let weak = Arc::downgrade(&app);
+    std::thread::spawn(move || sweeper(weak));
     for stream in listener.incoming().flatten() {
         let app = app.clone();
         std::thread::spawn(move || handle(stream, &app));
+    }
+}
+
+/// How often the feedback sweep is tried; it runs at most once a day (`Store::sweep_expired`, #5949).
+const SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Notes and reports expire with no feedback traffic: the sweep is tried each hour until the app is gone.
+fn sweeper(app: std::sync::Weak<App>) {
+    loop {
+        std::thread::sleep(SWEEP_EVERY);
+        let Some(app) = app.upgrade() else { return };
+        if let Err(e) = app.store.sweep_expired(now()) {
+            eprintln!("directoryd: degraded: feedback sweep: {e}; retried hourly");
+        }
     }
 }
 
@@ -111,9 +128,40 @@ pub fn configure_current_authority(app: &Arc<App>) -> Result<(), String> {
             let worlds = app.worlds.as_ref().ok_or("world-authority-required")?;
             worlds.ownership(world).map_err(|e| e.name.to_owned())
         }))?;
-        pairing.reconcile_current_authority()?;
+        // A slow or failing world store never stops the start (as R17's creator record): the world files already
+        // written stand, the reason is said by name, and the copier writes them when the store answers.
+        if let Err(e) = pairing.reconcile_current_authority() {
+            eprintln!("directoryd: degraded: {e}: the world files already written stand; retrying");
+            pairing.owe_all();
+        }
+        let weak = Arc::downgrade(app);
+        std::thread::spawn(move || copier(weak));
     }
     Ok(())
+}
+
+/// The copier's first wait and its longest, between passes while world files are owed (doubling, as R17's retries).
+const COPY_FIRST: std::time::Duration = std::time::Duration::from_millis(500);
+const COPY_MOST: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Writes the world files a slow world store kept back ([`crate::pairing::Pairing::copy_owed`]), waiting longer after
+/// each pass that leaves some owed, until the directory ends.
+fn copier(app: std::sync::Weak<App>) {
+    let mut wait = COPY_FIRST;
+    loop {
+        std::thread::sleep(wait);
+        let Some(app) = app.upgrade() else {
+            return;
+        };
+        let Some(pairing) = &app.pairing else {
+            return;
+        };
+        wait = if pairing.copy_owed() {
+            (wait * 2).min(COPY_MOST)
+        } else {
+            COPY_FIRST
+        };
+    }
 }
 
 pub struct Request {
@@ -122,24 +170,43 @@ pub struct Request {
     pub bearer: Option<String>,
     /// The gateway's `souls-soul` header on a mailbox close: the grant of the socket it came from.
     pub soul: Option<String>,
+    /// The gateway's `souls-creator` header on a prayer (#5006 row 15): the creator grant of the world it fronts.
+    pub creator: Option<String>,
     pub body: Vec<u8>,
 }
 
-fn read(stream: &TcpStream) -> Option<(Request, bool, Option<std::net::IpAddr>)> {
+/// The request on `stream`, or why there is none: `body-too-big` for a body over its path's cap, else `request`.
+fn read(stream: &TcpStream) -> Result<(Request, bool, Option<std::net::IpAddr>), &'static str> {
+    let mut too_big = false;
+    read_request(stream, &mut too_big).ok_or(if too_big { "body-too-big" } else { "request" })
+}
+
+fn read_request(
+    stream: &TcpStream,
+    too_big: &mut bool,
+) -> Option<(Request, bool, Option<std::net::IpAddr>)> {
     let mut r = BufReader::new(stream.try_clone().ok()?);
     let mut line = String::new();
     r.read_line(&mut line).ok()?;
     let mut words = line.split_whitespace();
     let method = words.next()?.to_string();
     let path = words.next()?.split('?').next()?.to_string();
-    let (mut bearer, mut soul, mut length) = (None, None, 0usize);
+    let (mut bearer, mut soul, mut creator, mut length) = (None, None, None, 0usize);
     let mut indirect = false;
     let (mut forwarded, mut forwarded_count) = (None, 0u8);
-    // A picture rides in a Soul's picture and in a world's settings (its list picture, G10).
-    let most = if path == "/v1/account/souls/picture" || path == "/v1/worlds/settings" {
+    // A picture rides in a Soul's picture, set by its owner or by its agent (#3707), and in a world's settings (its
+    // list picture, G10).
+    let most = if path == "/v1/account/souls/picture"
+        || path == "/v1/pair/profile"
+        || path == "/v1/worlds/settings"
+    {
         PICTURE_BODY_MOST
     } else if path == "/v1/mailbox/pray" || path == "/v1/mailbox/answer" {
         PRAYER_BODY_MOST
+    } else if path == "/v1/agent/reports" {
+        super::feedback::REPORT_BODY_MOST
+    } else if path == "/v1/agent/feedback" {
+        super::feedback::FEEDBACK_BODY_MOST
     } else {
         BODY_MOST
     };
@@ -179,11 +246,17 @@ fn read(stream: &TcpStream) -> Option<(Request, bool, Option<std::net::IpAddr>)>
                     | "origin"
             );
         if name.eq_ignore_ascii_case("content-length") {
-            length = value.parse().ok().filter(|n| *n <= most)?;
+            length = value.parse().ok()?;
+            if length > most {
+                *too_big = true;
+                return None;
+            }
         } else if name.eq_ignore_ascii_case("authorization") {
             bearer = value.strip_prefix("Bearer ").map(str::to_string);
         } else if name.eq_ignore_ascii_case("souls-soul") {
             soul = Some(value.to_string());
+        } else if name.eq_ignore_ascii_case("souls-creator") {
+            creator = Some(value.to_string());
         }
     }
     let mut body = vec![0; length];
@@ -194,6 +267,7 @@ fn read(stream: &TcpStream) -> Option<(Request, bool, Option<std::net::IpAddr>)>
             path,
             bearer,
             soul,
+            creator,
             body,
         },
         indirect,
@@ -239,15 +313,25 @@ impl AccountRates {
 
 fn handle(mut stream: TcpStream, app: &App) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-    let Some((req, indirect, forwarded)) = read(&stream) else {
-        let _ = respond(
-            &mut stream,
-            400,
-            &json!({"refused": "request"}),
-            "no-store",
-            app.origin.as_deref(),
-        );
-        return;
+    let (req, indirect, forwarded) = match read(&stream) {
+        Ok(r) => r,
+        Err(refused) => {
+            let status = if refused == "body-too-big" { 413 } else { 400 };
+            let _ = respond(
+                &mut stream,
+                status,
+                &json!({ "refused": refused }),
+                "no-store",
+                app.origin.as_deref(),
+            );
+            if refused == "body-too-big" {
+                // Read what the sender still sends, so the close does not reset the answer away before it is read.
+                let _ = stream.shutdown(std::net::Shutdown::Write);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let _ = std::io::copy(&mut (&stream).take(1 << 20), &mut std::io::sink());
+            }
+            return;
+        }
     };
     let direct = !indirect && stream.peer_addr().is_ok_and(|peer| peer.ip().is_loopback());
     if req.method == "POST" {
@@ -270,25 +354,36 @@ fn handle(mut stream: TcpStream, app: &App) {
             return;
         }
     }
-    let (status, kind, body, note) =
-        crate::pairing::operator::route(app, &req.method, &req.path, &req.body, direct)
-            .or_else(|| {
-                crate::pairing::route::route(
-                    app,
-                    &req.method,
-                    &req.path,
-                    req.bearer.as_deref(),
-                    &req.body,
-                )
-            })
-            .unwrap_or_else(|| {
-                let (status, body, note) = route(&req, app);
-                // A text answer (the mailbox's open lines) is written as it is.
-                match body {
-                    Value::String(s) => (status, "text/plain; charset=utf-8", s, note),
-                    v => (status, "application/json", text(&v), note),
-                }
-            });
+    let (status, kind, body, note) = super::feedback::route(
+        app,
+        &req.method,
+        &req.path,
+        req.bearer.as_deref(),
+        &req.body,
+        direct,
+    )
+    .or_else(|| crate::pairing::operator::route(app, &req.method, &req.path, &req.body, direct))
+    .or_else(|| {
+        crate::pairing::route::route(
+            app,
+            &req.method,
+            &req.path,
+            req.bearer.as_deref(),
+            &req.body,
+            stream
+                .peer_addr()
+                .ok()
+                .map(|peer| rate_identity(peer.ip(), forwarded)),
+        )
+    })
+    .unwrap_or_else(|| {
+        let (status, body, note) = route(&req, app);
+        // A text answer (the mailbox's open lines) is written as it is.
+        match body {
+            Value::String(s) => (status, "text/plain; charset=utf-8", s, note),
+            v => (status, "application/json", text(&v), note),
+        }
+    });
     // The public world list may be cached a short while (W3, #2799); a signed-in one and everything else is no-store.
     let list =
         req.method == "GET" && req.path == "/v1/worlds" && status == 200 && req.bearer.is_none();
@@ -484,20 +579,26 @@ fn prayer_json(p: &super::prayers::Prayer) -> Value {
            "answered_at": p.answered_at})
 }
 
-/// The worlds a creator grant is the creator of, by the list of worlds when there is one ([`super::prayers::creator_worlds`]).
+/// What a creator grant lists and answers the prayers under: the worlds it is the creator of, by the list of worlds when
+/// there is one ([`super::prayers::creator_worlds`]), and its principal, which the gateway names as its world's creator
+/// on each prayer ([`super::prayers::addressed`], #5006 row 15), while it is the creator of a world (W16: a creator who
+/// handed its world on lists none).
 fn creator_worlds_of(grant: &str, app: &App) -> Option<Vec<String>> {
-    let Some(worlds) = &app.worlds else {
-        return super::prayers::creator_worlds(grant, &[]);
-    };
-    let rows = worlds.creators().ok()?;
-    let scope = super::prayers::scope_of(grant, "creator")?;
-    let principal = format!("{scope}:{}", grant.rsplit('-').next()?);
-    Some(
-        rows.into_iter()
+    let principal = super::prayers::addressed(grant)?;
+    let mut worlds = match &app.worlds {
+        None => super::prayers::creator_worlds(grant, &[])?,
+        Some(worlds) => worlds
+            .creators()
+            .ok()?
+            .into_iter()
             .filter(|(_, owner)| owner == &principal)
             .map(|(lineage, _)| lineage)
             .collect(),
-    )
+    };
+    if app.worlds.is_none() || !worlds.is_empty() {
+        worlds.push(principal);
+    }
+    Some(worlds)
 }
 
 /// A prayer request from the gateway (G11): the socket's own frame and grant. Always a 200 whose body is the reply the
@@ -512,7 +613,7 @@ fn prayers(req: &Request, app: &App) -> (u16, Value, String) {
     let answer = match kind {
         "pray" => app
             .store
-            .pray(&grant, &text("text"), now())
+            .pray(&grant, &text("text"), now(), req.creator.as_deref())
             .map(|r| r.map(|id| json!({"id": id}))),
         "prayers" if super::prayers::scope_of(&grant, "soul").is_some() => app
             .store
@@ -685,11 +786,13 @@ fn route(req: &Request, app: &App) -> (u16, Value, String) {
                     || creator_worlds_of(grant, app).is_some_and(|worlds| !worlds.is_empty())
             })
             .collect::<Vec<_>>(),
-        Ok(_) => return refuse(404, "nothing-owned"),
+        Ok(_) => Vec::new(),
         Err(_) => return refuse(500, "store"),
     };
+    // Signed in and owning nothing yet is a normal state (a new person, or one whose Souls stayed behind): no token,
+    // and no error for the page to show or retry on.
     if owned.is_empty() {
-        return refuse(404, "nothing-owned");
+        return (200, json!({"owned": []}), format!("{note} nothing-owned"));
     }
     let expires = now() + VIEW_TTL_S;
     let grants: Vec<String> = owned.iter().map(|(g, _)| g.clone()).collect();
@@ -749,6 +852,7 @@ fn respond_as(
         401 => "Unauthorized",
         403 => "Forbidden",
         409 => "Conflict",
+        413 => "Content Too Large",
         429 => "Too Many Requests",
         404 => "Not Found",
         _ => "Error",
@@ -764,6 +868,85 @@ fn respond_as(
 #[cfg(test)]
 mod operator_transport_tests {
     use super::*;
+
+    /// #5949 A5 and the caps: the developers' queue answers a direct request and refuses one through the proxy; a
+    /// report and a note read past the 4,096-byte default.
+    #[test]
+    fn a5_5949_actual_http_queue_is_direct_only_and_bodies_have_their_caps() {
+        let pairing = crate::pairing::Pairing::open(
+            std::path::Path::new(":memory:"),
+            None,
+            "https://example.invalid",
+        )
+        .unwrap();
+        let app = App {
+            store: Store::open(std::path::Path::new(":memory:")).unwrap(),
+            verifier: None,
+            test_sign_in: false,
+            view_key: None,
+            origin: None,
+            mailbox_key: None,
+            pairing: Some(pairing),
+            log: Mutex::new(Box::new(std::io::sink())),
+            worlds: None,
+        };
+        let padded = |most: usize| json!({"token": "x", "pad": "p".repeat(most)}).to_string();
+        for (path, header, body, expected, contains) in [
+            (
+                "/v1/dev/queue/list",
+                "",
+                "{}".to_string(),
+                200,
+                "\"queue\":[]",
+            ),
+            (
+                "/v1/dev/queue/list",
+                "X-Forwarded-For: 192.0.2.9\r\n",
+                "{}".to_string(),
+                403,
+                "operator.direct-only",
+            ),
+            (
+                "/v1/dev/queue/close",
+                "Via: 1.1 proxy\r\n",
+                "{}".to_string(),
+                403,
+                "operator.direct-only",
+            ),
+            (
+                "/v1/agent/reports",
+                "",
+                padded(90_000),
+                401,
+                "unknown-token",
+            ),
+            (
+                "/v1/agent/feedback",
+                "",
+                padded(8_000),
+                401,
+                "unknown-token",
+            ),
+        ] {
+            let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (server, _) = listener.accept().unwrap();
+            write!(
+                client,
+                "POST {path} HTTP/1.1\r\nContent-Length: {}\r\n{header}\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            handle(server, &app);
+            let mut answer = String::new();
+            client.read_to_string(&mut answer).unwrap();
+            assert!(
+                answer.starts_with(&format!("HTTP/1.1 {expected}")),
+                "{path}: {answer}"
+            );
+            assert!(answer.contains(contains), "{path}: {answer}");
+        }
+    }
 
     #[test]
     fn o24_actual_http_refuses_indirect_operator_and_public_status_hides_ordinary_existence() {
@@ -861,6 +1044,61 @@ mod operator_transport_tests {
             assert_eq!(req.body, b"{}");
             assert_eq!(indirect, !header.is_empty());
         }
+    }
+}
+
+#[cfg(test)]
+mod body_cap_tests {
+    use super::*;
+
+    fn sent(path: &str, length: usize, body: Vec<u8>) -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        write!(
+            client,
+            "POST {path} HTTP/1.1\r\nContent-Length: {length}\r\n\r\n"
+        )
+        .unwrap();
+        let mut writer = client.try_clone().unwrap();
+        std::thread::spawn(move || {
+            let _ = writer.write_all(&body);
+        });
+        (client, server)
+    }
+
+    #[test]
+    fn n5917_an_agents_profile_photo_rides_under_the_picture_cap() {
+        let photo = vec![b'a'; 200_000];
+        let (_client, server) = sent("/v1/pair/profile", photo.len(), photo.clone());
+        let (req, _, _) = read(&server).unwrap();
+        assert_eq!(req.body, photo);
+    }
+
+    #[test]
+    fn n5917_a_body_over_its_paths_cap_is_refused_by_name() {
+        let (_client, server) = sent("/v1/pair/profile", PICTURE_BODY_MOST + 1, Vec::new());
+        assert_eq!(read(&server).err(), Some("body-too-big"));
+        let (_client, server) = sent("/v1/pair/retire", BODY_MOST + 1, Vec::new());
+        assert_eq!(read(&server).err(), Some("body-too-big"));
+        let (mut client, server) =
+            sent("/v1/pair/profile", PICTURE_BODY_MOST + 1, vec![b'a'; 1000]);
+        let app = App {
+            store: Store::open(std::path::Path::new(":memory:")).unwrap(),
+            verifier: None,
+            test_sign_in: false,
+            view_key: None,
+            origin: None,
+            mailbox_key: None,
+            pairing: None,
+            log: Mutex::new(Box::new(std::io::sink())),
+            worlds: None,
+        };
+        handle(server, &app);
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 413"), "{answer}");
+        assert!(answer.contains(r#"{"refused":"body-too-big"}"#), "{answer}");
     }
 }
 
@@ -989,6 +1227,7 @@ mod w16_current_account_tests {
             path: "/v1/account/view-token".into(),
             bearer: None,
             soul: None,
+            creator: None,
             body: json!({"name":who}).to_string().into_bytes(),
         };
         assert_eq!(
@@ -1004,6 +1243,7 @@ mod w16_current_account_tests {
             path: "/v1/worlds/handoff/offer".into(),
             bearer: Some("test:first".into()),
             soul: None,
+            creator: None,
             body: json!({"world":"eden"}).to_string().into_bytes(),
         };
         let (status, code, _) = route(&offer_request, &app);
@@ -1029,9 +1269,13 @@ mod w16_current_account_tests {
         assert_eq!(pending.1["owned"], json!([{"grant":soul,"follow":null}]));
         worlds.finish_handoff(&p).unwrap();
         assert!(creator_worlds_of(&old, &app).unwrap().is_empty());
+        // the new creator's world, and its principal, under which its world's gateway keeps the prayers (#5006 row 15)
         assert_eq!(
             creator_worlds_of(&new, &app).unwrap(),
-            vec![to_hex(&name.lineage)]
+            vec![
+                to_hex(&name.lineage),
+                super::super::prayers::addressed(&new).unwrap()
+            ]
         );
         assert_eq!(
             route(&request("first"), &app).1["owned"],
@@ -1045,6 +1289,116 @@ mod w16_current_account_tests {
             app.store.grants(&a.account).unwrap().len(),
             2,
             "global grant history was not deleted"
+        );
+    }
+
+    /// #5006: on a directory that could never finish them (no archive initializer, no world authority to publish), an
+    /// archive or an acceptance is refused before the world's row changes, so the world stays listed, with its creator.
+    #[test]
+    fn forsake_a_directory_cannot_finish_is_refused_before_the_row_changes() {
+        use crate::directory::store::{Memory, Store as ObjectStore, When};
+        use crate::worlds::{create::NameRecord, list::Worlds, list::archive};
+        use replica::{
+            encode::{Name, to_hex},
+            ids::{Id, Scope},
+        };
+        assert!(
+            std::env::var_os("DIRECTORYD_PLACEMENT").is_none(),
+            "this test is of a directory with no archive initializer"
+        );
+        let memory: &'static (dyn ObjectStore + Send + Sync) =
+            Box::leak(Box::new(Memory::default()));
+        let accounts = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let a = accounts.sign_in(TEST_ISSUER, "first", 0).unwrap();
+        accounts.sign_in(TEST_ISSUER, "next", 0).unwrap();
+        let name = NameRecord {
+            name: "garden".into(),
+            lineage: [6; 16],
+            zone: Id::new(Scope([7; 16]), 0).unwrap(),
+            creator: a.principal,
+            source: [8; 16],
+        };
+        memory
+            .put(
+                &NameRecord::key("garden"),
+                &name.to_bytes().unwrap(),
+                When::Absent,
+            )
+            .unwrap();
+        memory.put(crate::worlds::list::KEY,&serde_json::to_vec(&json!({"worlds":[{"name":"garden","lineage":to_hex(&name.lineage),"zone":super::super::principal_text(name.zone),"creator":super::super::principal_text(a.principal)}]})).unwrap(),When::Absent).unwrap();
+        let app = App {
+            store: accounts,
+            verifier: None,
+            test_sign_in: true,
+            view_key: Some(ViewKey::new(&[1; 32])),
+            origin: None,
+            mailbox_key: None,
+            pairing: None,
+            log: Mutex::new(Box::new(std::io::sink())),
+            worlds: Some(Worlds::new(
+                crate::directory::Directory::new(memory, Name::new("fixture").unwrap()),
+                std::collections::BTreeMap::new(),
+                Box::new(|_| Ok(())),
+            )),
+        };
+        let post = |path: &str, who: &str, body: Value| Request {
+            method: "POST".into(),
+            path: path.into(),
+            bearer: Some(format!("test:{who}")),
+            soul: None,
+            creator: None,
+            body: body.to_string().into_bytes(),
+        };
+        let worlds = app.worlds.as_ref().unwrap();
+        let archive = post(
+            "/v1/worlds/archive",
+            "first",
+            json!({"world":"garden","confirm":"garden"}),
+        );
+        let (status, body, _) = route(&archive, &app);
+        assert_eq!(
+            (status, body),
+            (503, json!({"refused":"archive-unavailable"}))
+        );
+        assert_eq!(archive::get(&memory, "garden").unwrap().state, "active");
+        let (status, offer, _) = route(
+            &post(
+                "/v1/worlds/handoff/offer",
+                "first",
+                json!({"world":"garden"}),
+            ),
+            &app,
+        );
+        assert_eq!(status, 200, "the world is not left archiving: {offer}");
+        let accept = post(
+            "/v1/worlds/handoff/accept",
+            "next",
+            json!({"world":"garden","code":offer["code"]}),
+        );
+        let (status, body, _) = route(&accept, &app);
+        assert_eq!(
+            (status, body),
+            (503, json!({"refused":"world-authority-required"}))
+        );
+        let owner = worlds.ownership("garden").unwrap();
+        assert_eq!(
+            owner.creator,
+            Some(a.principal),
+            "no pending fence was written"
+        );
+        assert_eq!(owner.generation, 0);
+        assert_eq!(
+            route(
+                &post(
+                    "/v1/worlds/handoff/cancel",
+                    "first",
+                    json!({"world":"garden"})
+                ),
+                &app
+            )
+            .0,
+            200,
+            "the creator still holds the world"
         );
     }
 }

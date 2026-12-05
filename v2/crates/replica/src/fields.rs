@@ -85,6 +85,7 @@ const RESERVED: &[Reserved] = &[
     r(crate::sky::F_RAIN, "sky::F_RAIN", On::World),
     r(crate::sky::F_WIND, "sky::F_WIND", On::World),
     r(crate::sky::F_WEATHER_NEXT, "sky::F_WEATHER_NEXT", On::World),
+    r(crate::arrival::F_ARRIVAL, "arrival::F_ARRIVAL", On::World),
     r(crate::schedule::F_COURSE, "schedule::F_COURSE", On::Thing),
     r(crate::schedule::F_HOURS, "schedule::F_HOURS", On::Thing),
     r(crate::schedule::F_PLACE, "schedule::F_PLACE", On::Thing),
@@ -101,6 +102,21 @@ const RESERVED: &[Reserved] = &[
     // Kept for fields in review (21 Nov): a place's aliases (#3904), district plans, build claims and land-use zones
     // on the zone's root (#3879, #3913), and the owner and access marks any node may carry (#3913).
     r(101, "F_ALIASES (#3904)", On::Place),
+    r(102, "import_eden::F_DEF_BODIES", On::Thing),
+    r(103, "import_eden::F_GROUND_PALETTE", On::Thing),
+    // Racks T6: a floor that is ground only while a part joined to its thing sits at its height.
+    r(104, "import_eden::F_WHILE_JOINED", On::Thing),
+    // The Soul catalog (docs/design/soul-catalog.md, K01 #6051): a creator's description of any node, a named
+    // place's building and storey, and a labelled part's box. The client writes them; the engine reads none.
+    r(106, "catalog F_DESCRIPTION (#6051)", On::Thing),
+    r(107, "catalog F_PLACE_IN (#6051)", On::Place),
+    r(108, "catalog F_PART_BOX (#6051)", On::Thing),
+    // E107: a thing whose kind's entry says `geometry.under: "open"`, given no box under its slots.
+    r(
+        crate::kinds::defined::F_UNDER_OPEN,
+        "kinds::defined::F_UNDER_OPEN",
+        On::Thing,
+    ),
     r(140, "edit::claims F_DISTRICTS (#3879)", On::Place),
     r(141, "edit::claims F_CLAIMS (#3879)", On::Place),
     r(142, "F_ZONES (#3913)", On::Place),
@@ -108,6 +124,14 @@ const RESERVED: &[Reserved] = &[
     r(144, "who_may::F_ACCESS (#3913)", On::Thing),
     // 0.134 R4: a creator's tint on a thing or one of its parts (`souls-god recolor`).
     r(crate::tint::F_TINT, "tint::F_TINT", On::Thing),
+    // #5068: what the world's default body is made of, on the world's root, written by the world alone. Kept on
+    // things too, so no kind's state takes the number: an edit that names it on any node (a set, rows, a placed
+    // thing's first fields, a link's row) is refused.
+    r(
+        crate::bodies::F_DEFAULT_FAMILY,
+        "bodies::F_DEFAULT_FAMILY",
+        On::Thing,
+    ),
 ];
 
 /// Every engine-reserved node field number above the import's, in the order listed.

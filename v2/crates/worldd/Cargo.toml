@@ -7,7 +7,7 @@ description = "The world process (Engine v2, #2635): its clock and watchdog (K7,
 
 [dependencies]
 replica = { path = "../replica" }
-rustix = { version = "1", default-features = false, features = ["time", "std"] }
+rustix = { version = "1", default-features = false, features = ["fs", "time", "std"] }
 # D6: a SIGTERM or SIGINT says so before the world ends (src/stopped.rs).
 libc = "0.2"
 sim = { path = "../sim" }
@@ -23,16 +23,27 @@ skills = { path = "../skills" }
 # #2688); `worldd serve` reads a world's facts file with N1's loader (C1, #3365).
 import-eden = { path = "../../tools/import-eden" }
 testworld = { path = "../../tools/testworld" }
+# A heap profile by allocation stack, for a test box only (M12, #5511): only with the `heap-profile` feature.
+dhat = { version = "0.3", optional = true }
 
 [features]
 # A test's long load, `$WORLDD_HOLD_LOAD_S` seconds of progress before `serve` loads (#4013, x5-start-progress.sh).
 hold-load = []
+# What a world's memory is, for a test box only (M12, #5511; src/heap.rs, v2/tools/bench/memory/README.md). One at a
+# time: `heap-count` counts bytes in use at each start-up stage; `heap-profile` writes a dhat profile once it settles.
+heap-count = []
+heap-profile = ["dep:dhat"]
+# A disk that stops answering, for a test box only (src/log_stall.rs, v2/tools/soak/log-stall/): the log's syncs
+# inside `$WORLDD_LOG_STALL`'s windows return only when the window ends.
+log-stall = []
 
 [dev-dependencies]
 # O20b (#3523): a served world's shipped stores read back by O20's restore, as O12's restore runs it.
 backup = { path = "../../tools/ops/backup" }
 # G1e (#3532): a served world's creator edits it through a real gateway (tests/edit_served.rs).
 gatewayd = { path = "../gatewayd" }
+# A world made from a published template, rehearsed and served again as a release's deploy moves it (tests/serve.rs).
+templates = { path = "../../tools/templates" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time"] }
 tokio-tungstenite = "0.29"
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }

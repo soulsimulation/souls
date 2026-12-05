@@ -11,9 +11,16 @@ price are the owner's (C4 on #2636).
 1. **A plain file server over the stream writer's directory**, apart from the world process: `node
    v2/tools/origin/origin.mjs <dir> [port] [host]`. The world writes files (whole, then renamed); the origin only reads
    them. A world that stops or restarts never stops the origin, and an origin under load never slows the world.
-   Every request for one immutable file shares one buffer of it (the newest 64 MB stay held, `ORIGIN_CACHE_MB`), so
+   Every request for one immutable file shares one buffer of it (the newest 64 MB stay held, `ORIGIN_CACHE_MB`, each
+   counted as its bytes and 1 KB, about what keeping it costs, so tiny and empty files have a limit too), so
    a join wave all asking for a 9 MB baseline costs the origin one copy, not one per request (#4018). Each request
-   still checks the file on disk; the pointer is read afresh every time.
+   still checks the file on disk; the pointer is read afresh every time. A body goes out 256 KB at a time, and a
+   reader that takes nothing for 20 s is let go (its connection closed, counted as `stalled`; the page starts again
+   from the newest baseline), so a stalled viewer never holds a socket and an old baseline for as long as it stays
+   connected. A slow reader that keeps taking bytes is never let go. With compression (item 2): a stalled reader of
+   an encoded copy pins only that copy (about 1.1 MB for Eden's 9 MB baseline), a 206 pins the whole decoded buffer
+   for up to the 20 s, and the encoded copies add at most about 0.32 times the held bytes a process when readers ask
+   for both br and gzip.
    **Several processes share its port** (Linux, Node 22.12 or later: `listen({ reusePort })`), so the kernel spreads
    viewers' connections across them and no process sits in their path; one thread saturated near 1,000 viewers
    (#4018). `ORIGIN_PROCESSES` sets how many; the default is the host's cores less `ORIGIN_RESERVE_CORES` (2, what
@@ -21,16 +28,28 @@ price are the owner's (C4 on #2636).
    the default is 1. The process started by the unit only starts them and starts again, a second later, any that
    ends, while the others serve. Each holds its own buffers (`ORIGIN_CACHE_MB`, 32 a process when there are
    several). `ORIGIN_STATS` gets `bytes` summed over the processes and `processes`, one row each: pid, requests by
-   kind, disk reads, bytes, processor seconds, resident bytes and restarts.
-2. **Three kinds of answer, and nothing else:**
+   kind, readers let go (`stalled`), disk reads, bytes, processor seconds, resident bytes and restarts.
+2. **These answers, and nothing else:**
 
    | Request | Status | `Cache-Control` |
    |---|---|---|
    | A part (`<stream>/<n>`) or a bundle's header (`…/headers/<hash>`) | 200 | `public, max-age=31536000, immutable, no-transform` |
+   | A part's words (`<stream>/<n>.text`, a generation's `baseline.text`): written again whole when a person's words are removed (W7, `worldd remove-words`) | 200 | `public, max-age=60, no-transform` |
+   | Joined parts (`…/g/<generation>/<from>-<to>.parts`, item 6) | 200 | `public, max-age=31536000, immutable, no-transform` |
+   | Joined words (`…/g/<generation>/<from>-<to>.words`, item 6) | 200 | `public, max-age=60, no-transform` |
    | The pointer (`<stream>/pointer`) | 200 | `public, max-age=1, no-transform` |
+   | A world's history object rewritten in place: `history/everyone/events/…`, `history/everyone/counts/…`, `bundles/<day>/index`, an open bundle `bundles/<day>/<start>` | 200, or 304 when `If-None-Match` names its ETag | `public, no-cache, no-transform` |
+   | A sealed bundle (`bundles/<day>/<start>-<sha256>`) or a world's history `header` | 200 | `public, max-age=31536000, immutable, no-transform` |
+   | One valid `Range` on an immutable file (a crossing reader asks for a baseline's first 16 bytes) | 206, those bytes of the decoded file, never encoded | `public, max-age=31536000, immutable, no-transform` |
+   | A `Range` that starts past the end of an immutable file | 416, `Content-Range: bytes */<size>` | `no-store` |
    | Anything not there, a temporary file (`*.tmp`), a URL with a query string, a path outside the directory | 404 | `no-store` |
 
-   Every 200 is `application/octet-stream` with a strong `ETag`: the SHA-256 of its bytes, in hex.
+   Every 200 and 206 is `application/octet-stream` with an `ETag`: but for joined objects (item 6), the SHA-256 of its decoded bytes, in hex, strong
+   on the bytes as they are. An immutable file of 16 KiB or more that packs well (a generation's `baseline`, 8.97 MB
+   on Eden: 1.11 MB as brotli, 1.83 MB as gzip) goes `Content-Encoding: br`, else `gzip`, to a reader whose
+   `Accept-Encoding` takes it, with `Vary: Accept-Encoding` and the same hash as a weak tag (`W/"<hash>"`: a strong
+   tag names one representation's bytes, RFC 9110 8.8.3). It is compressed once a process and held with its buffer.
+   An invalid range (first after last) or more than one is ignored: the whole file, 200.
 3. **The pointer's max-age is half a period, rounded up to a whole second.** `max-age` takes whole seconds
    (RFC 9111), and half of V1's 0.5 s period rounds down to 0, which would send every pointer read to the origin. One
    second is the shortest that keeps the origin's pointer reads per cache node at about one a second whatever the
@@ -39,6 +58,42 @@ price are the owner's (C4 on #2636).
 4. **A part is never asked for before it exists, except by the check.** Readers ask for the pointer, then only parts
    it names, so a 404 is rare; it is never kept, so part N+1 asked a moment early is still served once written.
 5. **No query strings.** A query string would multiply a cache's keys; the origin answers it with a 404.
+6. **Joined parts and words, for a page that joins (#5239).** A page that has just put a generation's baseline in place
+   reads that generation's parts and words in a few joined objects, which the origin makes of the generation's own
+   files (the writer writes nothing more). One is each file in number order, as its length (4 bytes, big-endian) and
+   its bytes. The page's side, and what it asks for, is `apps/web/src/v2-engine/source/joined.ts`.
+   - **Every page asks for the same few.** Parts come in blocks of 128 from 0, words in blocks of 1,024. The last block
+     ends at a **cut-off**: the newest part, rounded down to a whole group of 4 (2 s of a busy world). The 0 to 3 parts
+     after it are read on their own, at the names live pages read, so a join is no less fresh. With fewer than 8 parts
+     nothing is joined. Any other range is a 404, so no one can make up endless names.
+   - **A name always means the same files.** A later cut-off has another name. An object is never sent, nor kept by a
+     cache, until all its files are there (a `no-store` 404 before that): its parts, and for joined words every words
+     file too. Each part has one, but the writer names a part **before** its words, and both before the pointer, and
+     files being pruned go in any order. So a part that is there does not say that its words are. A page asks only for
+     what the pointer names. As now, only removing or restoring words changes what joined words say, and each cache
+     keeps them for at most a minute.
+   - **Reads a cold join makes:** the pointer twice, the header, the baseline and its words, one for each block of 128
+     parts, one for each block of 1,024 parts' words, and the 0 to 3 parts after the cut-off. That is at most 10 for 128
+     parts, 11 for 256 and 13 for 512, **and more after that**. At 2 parts a second 512 parts take 4 min 16 s. A new
+     baseline is due after 240 parts (2 minutes), and a generation grows past that only while the writer still has
+     something open. Reads for words of the parts after the cut-off (only when one names words the page lacks), and for
+     parts written meanwhile, are extra.
+   - **Sent straight from the files.** Nothing is built, packed, kept or written for a joined object. Each answer reads
+     its files in order through one buffer of at most 16 KB, filled again only once the connection has taken what it
+     holds. So an answer holds that one buffer however large its object is, many worlds joining at once hold one each,
+     and none is turned away for being busy. A joined object is never compressed: it is its files' bytes, plus 4 bytes
+     a file (a part under 16 KiB is sent as it is on its own too). A cache in front keeps each as its header says, so
+     the origin sends it about once for each cache location.
+   - **A file that goes, or is not the one looked up, while an answer is sent** cuts the answer short of its
+     `Content-Length`. A cache doesn't keep it, and the page reads the parts still missing on their own.
+   - **Joined words** are read from their files for every request, so removed words leave a joined object as soon as
+     they leave their own file. An ETag says which files an object holds (inode, size, modification time), not their
+     bytes. `ORIGIN_STATS` has `joined` for each process: how many were `sent` whole or `cut` short, and how many are
+     `sending` now and at most.
+   - **What goes wrong costs reads, never parts.** Each part is played as it comes and checked as any part is. After 5 s
+     with nothing more, or if an object is missing, refused or not what it says, only the parts still missing are read
+     on their own. Wrong bytes the player refuses stop the page using joined objects until it is loaded again. An older
+     origin's 404 does the same, and an older page asks for none of this.
 
 `v2/tools/origin/origin.test.mjs` asserts the table (CI's `v2` job, step `origin-headers`).
 
@@ -65,18 +120,19 @@ required release prerequisite (#3634).
 Each rollover to a new generation (every 240 parts, #3825) starts a new recovery chain from a seed that holds the
 canonical copy and what the writer carries at that place, so a restart reads only the newest generation and its
 time does not grow with the world's age (#3833). Chains of generations before the previous one are deleted from the
-Store once they closed longer than the grace ago (`SOULS_STREAM_PRUNE_GRACE_S`, 10 minutes), a few objects after
-each part.
+Store once they closed longer than the grace ago (`SOULS_STREAM_PRUNE_GRACE_S`, 10 minutes), by the stream backup's
+own clean-up thread, which tries a refused delete again with back-off and never deletes an object the current chain
+names (#4954).
 
 ## What a cache in front must do
 
 | Rule | Why | On nginx |
 |---|---|---|
-| Key on the path alone | one entry per part | `proxy_cache_key $uri;` |
+| Key on the path, and keep the origin's `Vary: Accept-Encoding` | one entry per part; a baseline's br, gzip and plain copies apart | `proxy_cache_key $uri;` (nginx keeps a variant per `Vary`) |
 | Honour the origin's `Cache-Control`; keep no error | a kept 404 hides a part that now exists (Fact 3: Cloudflare keeps a 404 3 min, CloudFront 10 s, Bunny 5 s by default) | the default honours it; `proxy_cache_valid 404 0;` |
 | Collapse concurrent misses into one origin request | 2,000 readers asking for a new part at once are one origin request a node | `proxy_cache_lock on;` and, for the pointer's expiry, `proxy_cache_use_stale updating; proxy_cache_background_update on;` |
 | Keep extensionless binary files | parts and the pointer have no extension (Fact 3: Cloudflare does not cache them by default; a cache rule must make them eligible) | the default |
-| Never recompress or transform | the ETag is the bytes' hash; parts are already packed (Fact 8) | `no-transform` is sent; `gzip off;` |
+| Never recompress or transform | the ETag is the decoded bytes' hash; parts are already packed (Fact 8); the origin encodes a baseline itself | `no-transform` is sent; `gzip off;` |
 | Keep connections open | a reader makes about three requests a second | `keepalive` to the origin, HTTP/1.1 or 2 to readers |
 
 **Origin requests per part are at most the number of cache nodes**, not one: each edge location (or nginx machine)
@@ -171,7 +227,8 @@ A3 and A4 wait for C4 (#2636). With a CDN named and its test window given:
    `"pass":true` (A4 and the header check).
 4. From one or more other machines: `node v2/tools/readers/readers.mjs https://<CDN address> <stream path> 200 600 4`,
    then stop the origin with Ctrl-C and keep its `stats` line; then the same with 2,000 readers on a fresh world and
-   origin. A3 holds when `perPartMax` is at most the number of edge locations that served (1 with a shield) in both
-   arms and the two `cpuSeconds` differ by under 10 %.
+   origin. A3 holds when `partsDropped` is 0 (a process keeps its counts for the newest 4,096 part paths, so above 0
+   the part figures leave some out), `perPartMax` is at most the number of edge locations that served (1 with a
+   shield) in both arms and the two `cpuSeconds` differ by under 10 %.
 5. Post the table on #2711 in the form of the pilot's. The CDN's name may be published; an account id, an address
    or a machine's name may not.

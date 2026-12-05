@@ -12,15 +12,14 @@ import { authorCentaur } from '../../../tools/body-authoring/centaur/author.mjs'
 import { authorGhost } from '../../../tools/body-authoring/ghost/author.mjs';
 import { authorMonster } from '../../../tools/body-authoring/monster/author.mjs';
 import { authorPip } from '../../../tools/body-authoring/robot/author.mjs';
-import { bindBodyDefinition, admitBodyGLB } from '../../../apps/server/src/edge/body/admission.ts';
-import { validateUpload, BODY_UPLOAD_POLICY } from '../../../apps/server/src/moderation/validate.ts';
-import { coreAsset } from '../../../apps/server/src/edge/body/core-revisions.ts';
-import { PIP_PRESET } from '../../../apps/server/src/edge/body/pip.ts';
-import { MONSTER_PRESET, GHOST_PRESET, CENTAUR_PRESET } from '../../../apps/server/src/edge/body/shared-bodies.ts';
+import { bindBodyDefinition, admitBodyGLB } from '../../../tools/body-authoring/admit/admission.ts';
+import { validateUpload, BODY_UPLOAD_POLICY } from '../../../tools/body-authoring/admit/validate.ts';
+import { coreAsset } from '../../../tools/body-authoring/admit/core-revisions.ts';
+import { PIP_PRESET } from '../../../tools/body-authoring/admit/pip.ts';
+import { MONSTER_PRESET, GHOST_PRESET, CENTAUR_PRESET } from '../../../tools/body-authoring/admit/shared-bodies.ts';
 import { HUMANOID2_DEF } from '../../../packages/world-compiler/src/core-kit/humanoid2.ts';
 import { sha256Hex, stableStringify } from '../../../packages/world-compiler/src/hash.ts';
 import { BODY_SOURCE_FILES } from '../../web/body-assets.ts';
-import { bakeCreature, encodeBaked } from '../../web/src/crowd/bake.ts';
 import { decodeBaked } from '../../web/src/crowd/bake.ts';
 import { decoderBytes } from './decode-draco.ts';
 import { imported, measure, measured, validate, write, type Report, type Imported } from './import-body.ts';
@@ -28,7 +27,13 @@ import { imported, measure, measured, validate, write, type Report, type Importe
 const REPO = resolve(import.meta.dirname, '../../..');
 const sha = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 export type Entry = { preset: string; hash: string; size: string; height: number; hover: number; entry: string; entryHash: string; legacy: unknown[] };
-export function legacyBody(preset: string): unknown {
+/** The old page's body record for a preset (BODY-v1). #5775: `hover` (mm, the kind's) is how far the new engine's pose holds
+ *  the body above its ground point; the record names it as `poseLift` (m) so the page draws from the ground point. */
+export function legacyBody(preset: string, hover = 0): unknown {
+  const body = releasedLegacy(preset) as Record<string, unknown>;
+  return hover > 0 ? { ...body, poseLift: hover / 1000 } : body;
+}
+function releasedLegacy(preset: string): unknown {
   const shared = [PIP_PRESET, MONSTER_PRESET, GHOST_PRESET, CENTAUR_PRESET].find((p) => p.id === preset);
   if (shared) return structuredClone(shared.body);
   if (CREATURE_IDS.includes(preset as typeof CREATURE_IDS[number])) return creatureBody(preset as typeof CREATURE_IDS[number]);
@@ -61,6 +66,24 @@ export function pinnedScan(preset: string, bytes: Buffer): Buffer {
   return bytes;
 }
 
+/** A released creature's models, byte for byte: its bake (`<id>.json`) and its simple mesh (`<id>.simple.bin`). The
+ *  procedural source is not baked again here. The rig and three.js call Math.sin, Math.cos and Math.exp, whose last bit
+ *  differs between machines (macOS arm64 bakes dog and duck to other bytes than the Linux x64 release build did), and
+ *  JSON keeps no -0, so a simple mesh made from a decoded bake differs too. A changed byte is a changed preset hash, so
+ *  both files are the released ones, pinned in tools/assets/manifest.json. A new creature, or a changed rig, is baked
+ *  once (encodeBaked(bakeCreature(id))), pinned, and released as a new preset; a pinned one never changes. */
+export function releasedCreature(species: string, media = REPO): { bake: Buffer; simple: Uint8Array } {
+  const files = JSON.parse(readFileSync(join(REPO, 'tools/assets/manifest.json'), 'utf8')).files as { path: string; sha256: string; bytes: number }[];
+  const pinned = (path: string) => {
+    const pin = files.find((f) => f.path === path);
+    let bytes: Buffer; try { bytes = readFileSync(join(media, path)); } catch { throw Error('body.released-source-pin'); }
+    if (!pin || bytes.length !== pin.bytes || sha(bytes) !== pin.sha256) throw Error('body.released-source-pin');
+    return bytes;
+  };
+  const at = `v2/tools/import-body/released/${species}`;
+  return { bake: pinned(at + '.json'), simple: new Uint8Array(pinned(at + '.simple.bin')) };
+}
+
 export async function importPresets(out: string, media = REPO) {
   mkdirSync(out, { recursive: true });
   const scratch = join(REPO, '.local/import-body'); mkdirSync(scratch, { recursive: true });
@@ -69,9 +92,10 @@ export async function importPresets(out: string, media = REPO) {
   let stage = 'catalogue';
   function install(preset: string, body: Imported, extra: object = {}) {
     const result = write(body, out), entry = result.file.replace(/\.diag$/, '.json');
+    // entryHash also binds additive native resource tuples; diag/model content hashes stay unchanged.
     const file = join(out, entry), data = JSON.parse(readFileSync(file, 'utf8'));
     writeFileSync(file, JSON.stringify({ ...data, ...extra }) + '\n');
-    bodies.push({ preset, hash: sha(body.text), size: body.size, height: body.heightMm, hover: body.hoverMm, entry, entryHash: sha(readFileSync(file)), legacy: [legacyBody(preset)] });
+    bodies.push({ preset, hash: sha(body.text), size: body.size, height: body.heightMm, hover: body.hoverMm, entry, entryHash: sha(readFileSync(file)), legacy: [legacyBody(preset, body.hoverMm)] });
   }
   try {
     for (const model of FLOATER_MODELS) {
@@ -101,15 +125,13 @@ export async function importPresets(out: string, media = REPO) {
     }
     for (const species of CREATURE_IDS) {
       stage = species;
-      const model = bakeCreature(species), bytes = Buffer.from(encodeBaked(model));
+      const { bake: bytes, simple } = releasedCreature(species, media), model = decodeBaked(bytes);
       const geometry = model.lods[0];
       const mesh = { position: new Float32Array(geometry.getAttribute('position').array), normal: new Float32Array(geometry.getAttribute('normal').array), color: new Float32Array(geometry.getAttribute('color').array), uv: new Float32Array(geometry.getAttribute('uv').array), material: new Uint16Array(geometry.getAttribute('position').count), skinIndex: new Uint16Array(geometry.getAttribute('skinIndex').array), skinWeight: new Float32Array(geometry.getAttribute('skinWeight').array), index: new Uint32Array(geometry.index!.array) };
       for (const group of geometry.groups) for (let i = group.start; i < group.start + group.count; i++) mesh.material[mesh.index[i]] = group.materialIndex ?? 0;
       const report: Report = { admitted: { assetId: 'body_' + sha(bytes), name: species, type: 'creature', bytes: bytes.length, triangles: model.triangles[0] }, report: { profile: 'rigid', actions: { supported: rigidActions.map((action) => ({ action })) } } };
-      const body = imported(bytes, report, { radius: model.radius!, height: model.height, hover: 0, clips: model.clips.map((c) => c.name), mesh });
+      const body = imported(bytes, report, { radius: model.radius!, height: model.height, hover: 0, clips: model.clips.map((c) => c.name), mesh, simple });
       body.full.format = 'baked'; install(species, body);
-      // Keep the encoded artifact's validation on the producer boundary too.
-      decodeBaked(bytes);
     }
     writeFileSync(join(out, 'bodies.json'), JSON.stringify({ format: 'souls/bodies/1', bodies, legacyDefaults }) + '\n');
     stage = 'default-assets';

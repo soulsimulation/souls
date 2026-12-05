@@ -24,7 +24,7 @@ test('fileStep follows the gate commands in one-validation.sh; files the gate do
   };
   for (const [path, step] of Object.entries(cases)) assert.equal(fileStep(path)?.step, step, path);
   assert.equal(fileStep('packages/kernel/src/k.test.ts').prefix, 'kernel');
-  for (const path of ['packages/engine-mars/src/project/p.test.ts', 'packages/client/src/c.test.ts', 'tools/soul-actions/a.test.mjs',
+  for (const path of ['packages/engine-mars/src/project/p.test.ts', 'packages/client/src/c.test.ts',
     'tools/god-skill/e2e/scenarios.mjs', 'apps/server/src/a.ts', 'docs/x.md', 'tools/test-harness/walk/other.test.mjs', 'tools/edge-skill/e.test.mjs'])
     assert.equal(fileStep(path), null, path);
 });
@@ -79,6 +79,19 @@ test('a moved test is not removed; a deleted file needs every title; a package e
   assert.equal(checkRenames(pkg, R(ren('V3-packages', 'k old', 'k new')), Q).ok, false);
   assert.equal(checkRenames(pkg, R(ren('V3-packages', 'kernel > k old', 'kernel > k new')), Q).ok, true);
   assert.equal(checkRenames(pkg, R(ren('V3-packages', 'music > k old', 'music > k new')), Q).ok, false);
+});
+
+test('a test deleted on purpose passes with a recorded removal (removed: true and a reason); never without the reason (#5539)', () => {
+  const gone = [{ path: WEB, base: src("test('a', () => {}); test('b', () => {});"), head: src("test('a', () => {});") }];
+  const removal = (extra = {}) => ({ step: 'V4-web', from: 'b', removed: true, reason: 'tests code nothing live runs', pr: '#9', ...extra });
+  const r = checkRenames(gone, R(removal()), Q);
+  assert.equal(r.ok, true, JSON.stringify(r.problems));
+  assert.deepEqual(r.declared, [{ step: 'V4-web', title: 'b', from: 'b', to: [], removed: true, pr: '#9' }]);
+  assert.deepEqual(r.notes, [], 'a removal names no replacement to look for');
+  assert.equal(checkRenames(gone, R(removal({ step: 'V5-server-full' })), Q).ok, false, 'another step does not cover it');
+  for (const bad of [{ reason: ' ' }, { reason: undefined }, { removed: 'yes' }, { to: 'x' }])
+    assert.throws(() => checkRenames(gone, R(removal(bad)), Q), /recorded removal needs/);
+  assert.throws(() => checkRenames(gone, R(removal({ pr: undefined })), Q), /pr must be/);
 });
 
 test('a renamed suite needs entries under it; run-time titles are reported as unchecked and never fail', () => {

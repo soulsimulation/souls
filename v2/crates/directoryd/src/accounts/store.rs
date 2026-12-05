@@ -85,7 +85,13 @@ impl Store {
         )
         .map_err(owned)?;
         db.execute_batch(super::now::SCHEMA).map_err(owned)?;
-        Ok(Store { db: Mutex::new(db) })
+        db.execute_batch(super::feedback::SCHEMA).map_err(owned)?;
+        let store = Store { db: Mutex::new(db) };
+        // Notes and reports past their keeping go at the start too, with no feedback request (#5949, D4).
+        if let Err(e) = store.sweep_expired(super::serve::now()) {
+            eprintln!("directoryd: degraded: feedback sweep: {e}; retried hourly");
+        }
+        Ok(store)
     }
 
     /// The account for (issuer, subject), made with its principal on the first sign-in.
@@ -224,6 +230,32 @@ impl Store {
         Ok(row.and_then(|(soul, account)| {
             principal_from_text(&soul).map(|id| (super::view::grant_text("soul", id), account))
         }))
+    }
+
+    /// The Souls X11 brought over for any of `worlds` (`imported_souls_v1`), each as its grant and owning account
+    /// (`souls_v1`), for the count an archive waits on (#5006). Empty when the store holds no import.
+    pub fn imported_in(&self, worlds: &[String]) -> Result<Vec<(String, String)>, StoreError> {
+        let db = self.db.lock().expect("the store");
+        let tables: i64 = db.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('imported_souls_v1','souls_v1')", [], |r| r.get(0))?;
+        if tables != 2 {
+            return Ok(Vec::new());
+        }
+        let mut query = db.prepare(
+            "SELECT i.soul, s.account_id FROM imported_souls_v1 i JOIN souls_v1 s ON s.soul = i.soul WHERE i.world = ?1",
+        )?;
+        let mut out = Vec::new();
+        for world in worlds {
+            let rows = query.query_map(params![world], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?;
+            for row in rows {
+                let (soul, account) = row?;
+                if let Some(id) = principal_from_text(&soul) {
+                    out.push((super::view::grant_text("soul", id), account));
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// Existing live imported Souls owned by this account, before their first v2 agent connection (W15).

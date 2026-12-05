@@ -7,7 +7,8 @@
 //! - **A Soul** is a node whose kind the world's kinds give the owner `family` (a body; `replica::world_model`). A
 //!   Soul's intents name its body (`answers`'s `body_of`), so the body's id names the Soul. Its pose is where it
 //!   stands, sits or lies: its frame (parent and slot) and its place there. What it holds, G2 reads from its slots on
-//!   the same tree. Its abilities are today's walking body's, hands (`sim::walk::town` routes with them).
+//!   the same tree. Its abilities are today's walking body's, hands and the climb (`sim::walk::water::WALKER`, which
+//!   `sim::walk::town` routes with).
 //!
 //! - **Moving bodies** (G1d, #3462). The world's bodies ([`crate::bodies`], I4b) are not written to the tree, so the
 //!   clock thread hands off, each tick, every body the controller holds as the controller has it ([`moving`]): where
@@ -25,6 +26,11 @@
 //! - **The one creator** (G1e). [`Creator`] holds the world's one creator as its directory record names it, read at
 //!   the start and again on a change (`worldd serve`); every other actor's edit, and every edit while the record names
 //!   none, is refused `edit.not-the-creator`.
+//! - **A thing placed new** ([`stand_as_kinds`]). A place of a boot kind carries no solids of its own (the old page
+//!   and `souls-god place` send none), so before the check it is given its kind's walk outline from its entry's
+//!   bounds: G2 then refuses it on a standing Soul (`edit.would-bury`), as it refuses an existing thing moved there.
+//!   It is given its kind's slot points too, as the import gives a seeded thing's, so a stand or a bay placed live
+//!   holds its parts at those points and a crew can take and seat them (`part-pose` otherwise).
 //!
 //! Not here: a body partway across a link on the tree (the tree holds no crossing), other body sizes, the stretch of
 //! a walker's path between it and its next corner (it walks round what is put there).
@@ -35,13 +41,13 @@ use replica::encode::encode;
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::pose::{Frame, Pose, Support, Vec3};
+use replica::rules::json::Value as Json;
 use replica::tree::Rules;
 use replica::world_model::{Kind, plain};
 use sim::edit::safety::Who;
 use sim::ground::Versions;
-use sim::ground::scene::GROUND;
+use sim::ground::scene::{F_SLOTS, F_SOLIDS, F_UNDER_OPEN, GROUND};
 use sim::links::Doors;
-use sim::routes::HANDS;
 use sim::walk::town::{Basis, Rebuilt, Town};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -64,6 +70,566 @@ pub fn open_ground(copy: &Replica) -> Option<Id> {
         queue.extend(tree.children(h).unwrap_or_default());
     }
     None
+}
+
+/// A thing placed new stands as its kind's bounds say: each place of a boot kind whose entry (in `entries`, by the
+/// entry the thing names, else its kind's plain name) gives `geometry.bounds_mm` gets its walk outline as its solids
+/// (N1's field 12), unless the batch gives its own. Without it a placed thing has no footprint when the edit is
+/// checked, so G2 would let it land on a standing Soul; with it, G2 judges what it would bury before it commits
+/// (`edit.would-bury`, naming the Soul) and walkers go round it, as `replica::edit::check` does for a creator's kind.
+///
+/// Its slot points (field 13) too, unless the batch gives its own, as the import writes a seeded thing's
+/// ([`replica::kinds::defined::slots_of`]): without them a part on a stand or in a bay placed live has no point to
+/// stand from, so a crew's `part:take` of it is refused `part-pose` and a `part:put` into it `slot.unknown`. A thing
+/// whose slots take parts (`structure`'s, ones that stand or bear) gets no walk box. A bay is the frame its seated
+/// parts make, and they cut the ground once seated, as in a bay seeded from a world's facts; a box would keep its
+/// builders out. A frame stand is the low rest its parts stand on, walked over as a seeded one is; a box would stop a
+/// crew's carry (`carry-load-blocked`) where the part comes down into it, and the put would be refused `part.not-held`.
+/// A kind that declares a stair and no boxes of its own (a stair flight) gets no walk box either: a seeded one has none,
+/// and the outline of its bounds would stand over its own stair. One that declares floors and no stair keeps the outline
+/// where its floors do not cover it ([`off_floors`]): a stage's deck is open, its back wall is not walked through.
+///
+/// A physical load lower than a step where it lies (a rack beam, 102 mm) has no walk outline of its own, so it gets
+/// its bounds box as `sim::ground::scene::solids_for_entry` reads it (#6022): the ground judges it where it rests, walked
+/// over on the floor, a wall seated in a bay at a body's height. Bounds it cannot read refuse the whole edit
+/// `part.geometry`, naming the place.
+pub fn stand_as_kinds(
+    edit: &mut replica::edit::Edit,
+    entries: &Json,
+    structure: &sim::structure::Structure,
+    parts: &BTreeSet<u64>,
+) -> Result<(), replica::edit::Refused> {
+    for (i, op) in edit.ops.iter_mut().enumerate() {
+        let replica::edit::Op::Place {
+            name, kind, fields, ..
+        } = op
+        else {
+            continue;
+        };
+        // A placed building's own parts (`with_buildings`) stand as its plan says, as a template's do.
+        if parts.contains(name) {
+            continue;
+        }
+        let Some(entry) = entries.get(import_eden::entry_name(kind.as_str(), fields)) else {
+            continue;
+        };
+        let (mut solids, slots) = (
+            replica::kinds::defined::solids_of(entry),
+            replica::kinds::defined::slots_of(entry),
+        );
+        if solids.is_none()
+            && !fields.contains_key(&F_SOLIDS)
+            && entry
+                .get("geometry")
+                .is_some_and(|g| g.get("solids_mm").is_none())
+        {
+            solids = sim::ground::scene::solids_for_entry(entry).map_err(|detail| {
+                replica::edit::Refused {
+                    op: Some(i),
+                    name: "part.geometry",
+                    detail,
+                }
+            })?;
+        }
+        // A kind that declares no boxes of its own and a stair (a stair flight) is walked by its ways, as a seeded one
+        // is: the outline of its bounds would stand over its own stair. One with floors and no stair keeps the outline
+        // where its floors do not cover it, so its walls stay walls (#6000).
+        let ways = entry
+            .get("geometry")
+            .is_some_and(|g| g.get("solids_mm").is_none())
+            .then(|| import_eden::entry_ways(entry).ok().flatten())
+            .flatten()
+            .map(|(_, w, _)| w);
+        let walked = ways.as_ref().is_some_and(|w| !w.stairs.is_empty());
+        if let Some(w) = &ways {
+            solids = solids.and_then(|s| off_floors(&s, &w.floors));
+        }
+        if let Some(s) = solids
+            && !holds_parts(entry, structure)
+            && !walked
+        {
+            fields.entry(F_SOLIDS).or_insert(s);
+        }
+        if let Some(s) = slots {
+            fields.entry(F_SLOTS).or_insert(s);
+        }
+        if replica::kinds::defined::under_open(entry) {
+            fields
+                .entry(F_UNDER_OPEN)
+                .or_insert(replica::encode::Value::Uint(1));
+        }
+    }
+    Ok(())
+}
+
+/// The bounds outline `s` (field 12's one row from [`replica::kinds::defined::solids_of`], `[0, 0, hx, hz, 0, 0, h]`)
+/// less what `floors` cover from above: the rest of its footprint as boxes of its full height, cut on the floors'
+/// edges and joined where they line up; `None` when the floors cover it all. Each box keeps whole mm and is widened
+/// by at most 1 mm where its middle would fall on a half. An outline of any other shape is kept as it is.
+fn off_floors(
+    s: &replica::encode::Value,
+    floors: &[replica::kinds::ways::Floor],
+) -> Option<replica::encode::Value> {
+    use replica::encode::Value;
+    let row = match s {
+        Value::Array(rows) => match rows.as_slice() {
+            [Value::Array(r)] => r
+                .iter()
+                .map(|v| match v {
+                    Value::Uint(u) => i64::try_from(*u).ok(),
+                    _ => None,
+                })
+                .collect::<Option<Vec<i64>>>(),
+            _ => None,
+        },
+        _ => None,
+    };
+    let Some([0, 0, hx, hz, 0, 0, h]) = row.and_then(|r| <[i64; 7]>::try_from(r).ok()) else {
+        return Some(s.clone());
+    };
+    // Each floor as [x0, x1, z0, z1], as the import draws its polygon.
+    let rects: Vec<[i64; 4]> = floors
+        .iter()
+        .map(|f| {
+            let [fx, fz] = [f.size[0] / 2, f.size[1] / 2];
+            [f.at[0] - fx, f.at[0] + fx, f.at[1] - fz, f.at[1] + fz]
+        })
+        .collect();
+    let cuts = |lo: i64, hi: i64, edges: &mut dyn Iterator<Item = i64>| {
+        let mut c: Vec<i64> = edges.map(|e| e.clamp(lo, hi)).chain([lo, hi]).collect();
+        c.sort_unstable();
+        c.dedup();
+        c
+    };
+    let xs = cuts(-hx, hx, &mut rects.iter().flat_map(|r| [r[0], r[1]]));
+    let zs = cuts(-hz, hz, &mut rects.iter().flat_map(|r| [r[2], r[3]]));
+    // A cell is covered when a floor holds its middle (doubled, so it stays whole).
+    let covered = |[x0, x1]: [i64; 2], [z0, z1]: [i64; 2]| {
+        rects.iter().any(|r| {
+            (2 * r[0]..=2 * r[1]).contains(&(x0 + x1)) && (2 * r[2]..=2 * r[3]).contains(&(z0 + z1))
+        })
+    };
+    // Runs of open cells along x in each band of z, each joined to the box above it when it spans the same x.
+    let mut boxes: Vec<[i64; 4]> = Vec::new();
+    for z in zs.windows(2) {
+        let mut run: Option<[i64; 2]> = None;
+        let mut runs = Vec::new();
+        for x in xs.windows(2) {
+            match (covered([x[0], x[1]], [z[0], z[1]]), &mut run) {
+                (false, Some(r)) => r[1] = x[1],
+                (false, None) => run = Some([x[0], x[1]]),
+                (true, r) => runs.extend(r.take()),
+            }
+        }
+        runs.extend(run);
+        for [x0, x1] in runs {
+            match boxes
+                .iter_mut()
+                .find(|b| b[0] == x0 && b[1] == x1 && b[3] == z[0])
+            {
+                Some(b) => b[3] = z[1],
+                None => boxes.push([x0, x1, z[0], z[1]]),
+            }
+        }
+    }
+    let int = |n: i64| match u64::try_from(n) {
+        Ok(u) => Value::Uint(u),
+        Err(_) => Value::Nint(n.unsigned_abs() - 1),
+    };
+    // Its middle rounded down and its half rounded up: [x0 - 1, x1] for an odd span, never less than the cell.
+    let mid = |a: i64, b: i64| ((a + b).div_euclid(2), (b - a + 1) / 2);
+    let rows: Vec<Value> = boxes
+        .into_iter()
+        .map(|[x0, x1, z0, z1]| {
+            let ((cx, hx), (cz, hz)) = (mid(x0, x1), mid(z0, z1));
+            Value::Array([cx, cz, hx, hz, 0, 0, h].into_iter().map(int).collect())
+        })
+        .collect();
+    (!rows.is_empty()).then_some(Value::Array(rows))
+}
+
+/// A thing placed loose rests as its kind says (E203, #5425; E103's D1, #5417): a kind raised about its foot to stand
+/// (`sim::activity::carry::raise::Spec::of`: its entry names a `foot` at its origin and its height is its longest
+/// side) cannot stand loose, so a creator's place of one on a surface lies as a crew's set-down leaves it
+/// (`Load::resting`): its middle over the place's point, its lowest side at that point's height, its front face up,
+/// its top along the place's turn's +x. Its support is the parent's surface at height 0 when the parent is on `tree`.
+///
+/// Left as stated: a place into a slot (it stands as the slot says), a placed building's own part, a place whose turn
+/// already lies or leans (any turn but one about the vertical), a kind with no foot or no load (`Load::of`: a beam, a
+/// 2x4 and a sheet lie as drawn), and every move.
+pub fn rest_as_kinds(
+    edit: &mut replica::edit::Edit,
+    entries: &Json,
+    tree: &replica::tree::Tree,
+    parts: &BTreeSet<u64>,
+) {
+    use sim::activity::carry::{Load, raise::Spec};
+    for op in &mut edit.ops {
+        let replica::edit::Op::Place {
+            name,
+            kind,
+            parent,
+            at,
+            fields,
+            ..
+        } = op
+        else {
+            continue;
+        };
+        // An upright turn turns +y to +y: its quaternion's x and z are none.
+        let [_, qx, _, qz] = at.orientation.parts();
+        if at.slot.is_some() || parts.contains(name) || qx != 0 || qz != 0 {
+            continue;
+        }
+        let Some(entry) = entries.get(import_eden::entry_name(kind.as_str(), fields)) else {
+            continue;
+        };
+        let Some(load) = Spec::of(entry).and_then(|_| Load::of(entry).ok()) else {
+            continue;
+        };
+        let Ok((position, orientation)) = load.resting(at.position, at.orientation) else {
+            continue;
+        };
+        (at.position, at.orientation) = (position, orientation);
+        if let replica::edit::Ref::Node(p) = parent
+            && tree.handle(*p).is_some()
+        {
+            at.support = Support::Surface {
+                surface: *p,
+                height: 0,
+            };
+        }
+    }
+}
+
+/// A building placed new brings its rooms (#5006, row 20): each place of a kind whose entry keeps a `building` section
+/// (`import_eden::placed`) gets, in the same batch, its walls, floors, rooms, windows, doors, doorways and stairs, as
+/// a template's building has them, so a Soul can walk in, up and out of one a creator placed. A place of a kind whose
+/// entry declares ways instead (`geometry.floors`, `stairs`, `ladders`: a frame, a sheet, a stair flight) gets the
+/// floors and the stair and ladder links the import gives a seeded thing of it (`import_eden::placed::way_ops`), so
+/// a Soul walks up a creator-placed bay's stair onto its deck and climbs its frames. The operations are added
+/// after the batch's own, so a refusal still names the creator's operations by their places; the world then checks,
+/// judges (BUILDSAFE: a Soul standing where a wall or floor would go refuses the whole place) and records the batch
+/// as one edit, and one undo takes it all back.
+///
+/// Left as it is: a place that gives its own solids (a clone's or an import's copy, which brings its own rooms in its
+/// next edits), one whose batch already places a floor in it, a kind the world does not let hold a floor, every place
+/// in a world that pins no floor or room kind, and a helper's edit under a build claim. The world reserved the parts'
+/// ids when it took the edit in ([`parts_ids`]); a batch its parts would take over `OPS_MOST` is refused at the
+/// building's place, saying so. A plan the mapping cannot read refuses the edit
+/// (`edit.building-plan`), never placing a shell. Gives the batch names of the parts it placed, which
+/// [`stand_as_kinds`] leaves as the plan has them (a structural window is no furniture window's box).
+pub fn with_buildings(
+    edit: &mut replica::edit::Edit,
+    entries: &Json,
+    kinds: &BTreeMap<String, Kind>,
+) -> Result<BTreeSet<u64>, replica::edit::Refused> {
+    use import_eden::placed::{Parts, ops};
+    use replica::edit::{Op, Ref};
+    use sim::ground::scene::{FLOOR, ROOM, WINDOW};
+    const DOOR: &str = "eden:door";
+    let pinned = |p: &str| kinds.keys().find(|k| plain(k) == p).map(String::as_str);
+    let (Some(floor), Some(room)) = (pinned(FLOOR), pinned(ROOM)) else {
+        return Ok(BTreeSet::new());
+    };
+    let admits = |parent: &str, child: &str, category: Option<&str>| {
+        kinds.get(parent).is_some_and(|k| {
+            k.children.contains(child) || category.is_some_and(|c| k.children.contains(c))
+        })
+    };
+    // A helper's edit under a build claim keeps its places as they are: an outside doorway's far end, the open ground,
+    // is judged at the world's origin, outside every claim, so its building would be refused whole.
+    if edit.claim.is_some() {
+        return Ok(BTreeSet::new());
+    }
+    let Some(mut next) = edit
+        .ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::Place { name, .. } | Op::Doorway { name, .. } | Op::Link { name, .. } => {
+                Some(*name)
+            }
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0)
+        .checked_add(1)
+    else {
+        return Ok(BTreeSet::new());
+    };
+    let floored: BTreeSet<u64> = edit
+        .ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::Place {
+                kind,
+                parent: Ref::New(p),
+                ..
+            } if plain(kind.as_str()) == FLOOR => Some(*p),
+            _ => None,
+        })
+        .collect();
+    let mut added = Vec::new();
+    let edit_len = edit.ops.len();
+    for (k, op) in edit.ops.iter_mut().enumerate() {
+        let Op::Place {
+            name,
+            kind,
+            parent,
+            fields,
+            ..
+        } = op
+        else {
+            continue;
+        };
+        let Some(entry) = entries.get(import_eden::entry_name(kind.as_str(), fields)) else {
+            continue;
+        };
+        // A kind that declares ways (racks, lane C: a frame's ladders and standing places, a sheet's top, a stair
+        // flight) brings the floors and the stair and ladder links the import gives a seeded thing of it.
+        if entry.get("building").is_none() {
+            if fields.contains_key(&F_SOLIDS)
+                || floored.contains(name)
+                || !admits(kind.as_str(), FLOOR, None)
+            {
+                continue;
+            }
+            let more = import_eden::placed::way_ops(entry, Ref::New(*name), floor, &mut next)
+                .map_err(|detail| replica::edit::Refused {
+                    op: Some(k),
+                    name: "edit.building-plan",
+                    detail: format!(
+                        "{}: its ways could not be read: {detail}",
+                        plain(kind.as_str())
+                    ),
+                })?;
+            if edit_len + added.len() + more.len() > replica::edit::OPS_MOST {
+                return Err(replica::edit::Refused {
+                    op: Some(k),
+                    name: "edit.too-many-operations",
+                    detail: format!(
+                        "{} brings {} parts (its floors and their ways), which takes this batch over {}: place fewer in one batch",
+                        plain(kind.as_str()),
+                        more.len(),
+                        replica::edit::OPS_MOST
+                    ),
+                });
+            }
+            added.extend(more);
+            continue;
+        }
+        if fields.contains_key(&F_SOLIDS)
+            || floored.contains(name)
+            || !admits(kind.as_str(), FLOOR, None)
+        {
+            continue;
+        }
+        let door = pinned(DOOR).filter(|d| admits(kind.as_str(), plain(d), Some("thing")));
+        let parts = Parts {
+            floor,
+            room,
+            window: pinned(WINDOW),
+            door,
+        };
+        let more =
+            ops(entry, Ref::New(*name), *parent, fields, &parts, &mut next).map_err(|detail| {
+                replica::edit::Refused {
+                    op: Some(k),
+                    name: "edit.building-plan",
+                    detail: format!(
+                        "{}: its rooms could not be read: {detail}",
+                        plain(kind.as_str())
+                    ),
+                }
+            })?;
+        if edit_len + added.len() + more.len() > replica::edit::OPS_MOST {
+            return Err(replica::edit::Refused {
+                op: Some(k),
+                name: "edit.too-many-operations",
+                detail: format!(
+                    "{} brings {} parts (floors, rooms, doors and their ways), which takes this batch over {}: place fewer buildings in one batch",
+                    plain(kind.as_str()),
+                    more.len(),
+                    replica::edit::OPS_MOST
+                ),
+            });
+        }
+        added.extend(more);
+    }
+    let parts = added
+        .iter()
+        .filter_map(|op| match op {
+            Op::Place { name, .. } => Some(*name),
+            _ => None,
+        })
+        .collect();
+    edit.ops.extend(added);
+    Ok(parts)
+}
+
+/// Nothing is placed onto a Soul (racks, lane C): a creator's place of a kind whose entry gives `geometry.bounds_mm`
+/// is refused `edit.would-bury`, naming the Soul, while any Soul's body stands inside the placed thing's bounds (its
+/// width and depth about its origin, its height up from it), its walkable lane included, even where the ground would
+/// let it stand there afterwards. `planned` is the edit as the check planned it, `souls` the bodies G2 judges. The
+/// walk boxes a placed thing gets are as before ([`stand_as_kinds`]); this judges the bounds alone.
+pub fn bounds_clear(
+    copy: &Replica,
+    planned: &sim::edit::Planned,
+    entries: &Json,
+    souls: &[Who],
+    names: replica::ids::Minter,
+) -> Result<(), replica::edit::Refused> {
+    use replica::edit::{Op, Unsafe};
+    use sim::ground::scene::{slot_point, xform_to};
+    let bounded: Vec<(usize, u64, [i64; 3])> = planned
+        .checked
+        .edit
+        .ops
+        .iter()
+        .enumerate()
+        .filter_map(|(i, op)| {
+            let Op::Place {
+                name, kind, fields, ..
+            } = op
+            else {
+                return None;
+            };
+            let b = entries
+                .get(import_eden::entry_name(kind.as_str(), fields))?
+                .get("geometry")?
+                .get("bounds_mm")?
+                .arr()?;
+            let mm = |k: usize| match b.get(k) {
+                Some(Json::Int(n)) => i64::try_from(*n).ok(),
+                _ => None,
+            };
+            Some((i, *name, [mm(0)?, mm(1)?, mm(2)?]))
+        })
+        .collect();
+    if bounded.is_empty() || souls.is_empty() {
+        return Ok(());
+    }
+    let ground = open_ground(copy);
+    let mut preview = copy.frozen();
+    let mut mint = names;
+    let Ok(done) = sim::edit::commit(&mut preview, &mut mint, planned, &[], 0) else {
+        return Ok(());
+    };
+    let tree = preview.tree();
+    let Some(gh) = ground.and_then(|g| tree.handle(g)) else {
+        return Ok(());
+    };
+    // Each body's feet on the open ground's frame.
+    let feet: Vec<(&Who, Vec3)> = souls
+        .iter()
+        .filter_map(|w| {
+            let h = tree.handle(w.pose.frame.node)?;
+            let base = match w.pose.frame.slot {
+                Some(n) => slot_point(tree, h, n)?,
+                None => Vec3::ZERO,
+            };
+            let p = base.plus(w.pose.position).ok()?;
+            Some((w, xform_to(tree, h, gh).ok()?.point(p).ok()?))
+        })
+        .collect();
+    for (i, name, [w, h, d]) in bounded {
+        let Some(th) = done.names.get(&name).and_then(|id| tree.handle(*id)) else {
+            continue;
+        };
+        let Ok(x) = xform_to(tree, th, gh) else {
+            continue;
+        };
+        let [qw, qx, qy, qz] = x.rot.parts();
+        let Ok(back) = replica::pose::Quat::new(qw, -qx, -qy, -qz)
+            .or_else(|_| replica::pose::Quat::new(-qw, qx, qy, qz))
+        else {
+            continue;
+        };
+        for (who, at) in &feet {
+            let Ok(rel) = at.minus(x.pos) else {
+                continue;
+            };
+            let Ok(p) = back.rotate(rel) else { continue };
+            let inside = p.x.abs() * 2 <= w * 1000
+                && p.z.abs() * 2 <= d * 1000
+                && (0..=h * 1000).contains(&p.y);
+            if inside {
+                let u = Unsafe {
+                    name: replica::edit::BURIES,
+                    soul: who.soul,
+                    node: who.pose.frame.node,
+                    at: who.pose.position,
+                    thing: None,
+                };
+                return Err(replica::edit::Refused {
+                    op: Some(i),
+                    name: replica::edit::BURIES,
+                    detail: u.text(),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The most new ids each building kind's place can mint with its parts, by entry name
+/// (`import_eden::placed::ids_most`): what the world reserves for each such place when it takes an edit in. A kind
+/// that declares a link (a part that joins: a beam, a joist, a sheet) may be placed into a bay's slot, where the
+/// world adds a joint to each part it rests on ([`crate::edit_joins`]): at most one per other slot of the bay, so as
+/// many as the most slots any kind's entry names kinds for.
+pub fn ids_most(entries: &Json) -> BTreeMap<String, u64> {
+    let all = entries.obj().unwrap_or(&[]);
+    let bay_slots = all
+        .iter()
+        .filter_map(|(_, e)| e.get("slots").and_then(Json::obj))
+        .filter(|s| s.iter().any(|(_, x)| x.get("kinds").is_some()))
+        .map(|s| s.len() as u64)
+        .max()
+        .unwrap_or(0);
+    all.iter()
+        .filter_map(|(k, e)| {
+            let joins = e
+                .get("links")
+                .and_then(Json::obj)
+                .is_some_and(|l| !l.is_empty());
+            let parts =
+                import_eden::placed::ids_most(e).or_else(|| import_eden::placed::way_ids_most(e));
+            match (parts, joins) {
+                (None, false) => None,
+                (p, j) => Some((k.clone(), p.unwrap_or(0) + if j { bay_slots } else { 0 })),
+            }
+        })
+        .collect()
+}
+
+/// How many ids `edit`'s places of building kinds may mint with their parts beyond its own operations' ([`ids_most`]),
+/// as [`with_buildings`] would add them, and its places of parts the joints [`crate::edit_joins`] adds. Under a build
+/// claim no building brings parts, but a part placed into a bay's slot is still joined: the count is the same, at most
+/// a few ids more than are minted.
+pub fn parts_ids(edit: &replica::edit::Edit, most: &BTreeMap<String, u64>) -> u64 {
+    edit.ops
+        .iter()
+        .filter_map(|op| match op {
+            replica::edit::Op::Place { kind, fields, .. } => most
+                .get(import_eden::entry_name(kind.as_str(), fields))
+                .copied(),
+            _ => None,
+        })
+        .fold(0, u64::saturating_add)
+}
+
+/// Whether a kind's entry has a slot that takes a part `structure` reads (one that stands or one that bears): a bay's,
+/// a frame stand's.
+fn holds_parts(entry: &Json, structure: &sim::structure::Structure) -> bool {
+    entry
+        .get("slots")
+        .and_then(Json::obj)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|(_, s)| s.get("kinds").and_then(Json::arr))
+        .flatten()
+        .filter_map(Json::str)
+        .any(|k| structure.is_part(k))
 }
 
 /// Every Soul's body on `copy`, in the tree's order (breadth first), as G2 judges it.
@@ -95,7 +661,7 @@ pub fn souls(copy: &Replica, kinds: &BTreeMap<String, Kind>) -> Vec<Who> {
                 orientation: place.orientation,
                 support: place.support,
             },
-            has: HANDS,
+            has: sim::walk::water::WALKER,
             crossing: None,
         });
     }
@@ -120,12 +686,13 @@ pub struct Moving(
 );
 
 /// The edit checker's asks for a fresh snapshot (S10): whether one is wanted, and the tick the newest was built at,
-/// which a waiting checker watches.
+/// which a waiting checker watches; and whether the clock has stopped, so a checker waiting with no deadline wakes.
 #[derive(Default)]
 pub struct Asked {
     wanted: AtomicBool,
     built: Mutex<u64>,
     done: Condvar,
+    closed: AtomicBool,
 }
 
 /// What the clock thread handed the edit checker since it last took (#3743): the town to seed its own with, once,
@@ -310,6 +877,14 @@ impl Moving {
         self.build(bodies, version, tick);
     }
 
+    /// Clock thread, as it stops (its queue to the checker dropped, for any reason): no snapshot comes any more, so a
+    /// checker waiting for one wakes and refuses its job (S10c).
+    pub fn close(&self) {
+        let _built = self.4.built.lock().unwrap_or_else(|e| e.into_inner());
+        self.4.closed.store(true, Ordering::Release);
+        self.4.done.notify_all();
+    }
+
     /// Clock thread: whether the edit checker has asked for a snapshot since the last build (S10).
     pub fn asked(&self) -> bool {
         self.4.wanted.load(Ordering::Acquire)
@@ -359,20 +934,36 @@ impl Moving {
     /// Edit checker: the bodies as the clock had them at tick `need` or later (S10): a check job's sending tick. With
     /// no such snapshot yet it asks and waits for the clock's next build, at most `wait`; past that it is `Err` with
     /// the newest there is, which a check must refuse by a name its sender may try again (`edit.stale`), never use.
+    /// With no `wait` (lockstep) it waits as long as the build takes, so the answer never depends on the machine's
+    /// speed: a lockstep clock builds the asked snapshot before it runs another tick. Either wait ends, `Err`, once
+    /// the clock has stopped ([`Moving::close`]).
     pub fn fresh(
         &self,
         need: u64,
-        wait: std::time::Duration,
+        wait: Option<std::time::Duration>,
     ) -> Result<Arc<BodySnapshot>, Arc<BodySnapshot>> {
         let built = self.4.built.lock().unwrap_or_else(|e| e.into_inner());
         if *built < need {
             self.4.wanted.store(true, Ordering::Release);
         }
-        let (built, _) = self
-            .4
-            .done
-            .wait_timeout_while(built, wait, |n| *n < need)
-            .unwrap_or_else(|e| e.into_inner());
+        let built = match wait {
+            Some(wait) => {
+                self.4
+                    .done
+                    .wait_timeout_while(built, wait, |n| {
+                        *n < need && !self.4.closed.load(Ordering::Acquire)
+                    })
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0
+            }
+            None => self
+                .4
+                .done
+                .wait_while(built, |n| {
+                    *n < need && !self.4.closed.load(Ordering::Acquire)
+                })
+                .unwrap_or_else(|e| e.into_inner()),
+        };
         let ok = *built >= need;
         drop(built);
         if ok {
@@ -581,7 +1172,7 @@ pub fn moving(bodies: &Bodies) -> Vec<Who> {
             soul: b.id,
             body: b.id,
             pose: b.pose,
-            has: HANDS,
+            has: sim::walk::water::WALKER,
             crossing: runner.controller.carrying(b.id),
         };
         out.push(who);
@@ -749,7 +1340,7 @@ mod class_snapshot_tests {
         let asked = std::sync::Arc::new(moving);
         let reader = {
             let m = std::sync::Arc::clone(&asked);
-            std::thread::spawn(move || m.fresh(7, std::time::Duration::from_secs(5)))
+            std::thread::spawn(move || m.fresh(7, Some(std::time::Duration::from_secs(5))))
         };
         while !asked.asked() {
             std::thread::yield_now();
@@ -774,14 +1365,24 @@ mod class_snapshot_tests {
         // Queued jobs sent at tick 8 (a burst of five seatings): each has the snapshot it needs at once, no tick apart.
         for _ in 0..5 {
             assert!(
-                asked.fresh(8, std::time::Duration::ZERO).is_ok(),
+                asked.fresh(8, Some(std::time::Duration::ZERO)).is_ok(),
                 "no wait for a job sent at the built tick"
             );
         }
         // A free-running clock that stalls past the wait: the checker gets no snapshot older than its job's tick.
-        let late = asked.fresh(9, std::time::Duration::from_millis(100));
+        let late = asked.fresh(9, Some(std::time::Duration::from_millis(100)));
         assert!(late.is_err(), "refused, not checked on tick 8's bodies");
         assert!(asked.asked(), "and the next tick builds one");
+        // S10c: a checker waiting with no deadline (lockstep) wakes, refused, once the clock stops.
+        let waiting = {
+            let m = std::sync::Arc::clone(&asked);
+            std::thread::spawn(move || m.fresh(9, None))
+        };
+        asked.close();
+        assert!(
+            waiting.join().unwrap().is_err(),
+            "the clock stopped: refused, never blocked"
+        );
     }
 }
 

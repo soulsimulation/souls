@@ -5,6 +5,7 @@
 //   give <thing id> --to <body id>    offers that body the thing this Soul holds (`activity:offer` of the give's kind,
 //                                     replica/fixtures/activities/give.diag, this Soul the giver, parameter 4 the thing)
 //   give accept|decline <offer id>    takes it into a free hand, or declines; the giver hears a decline or a lapse
+//   give withdraw <offer id>          the giver takes its offer back before it is answered; the thing stays held
 //
 // The offer's id: the taker's `wait` shows `{"kind":"give","what":"offered","offer":..,"thing":..,"from":..}`. A
 // refused accept names why (`give.no-free-hand`, `give.too-far`, `give.not-held`) and leaves the offer open.
@@ -19,12 +20,14 @@ export const GIVER = 'souls:giver';
 const ID = /^[0-9a-f]{32}-\d+$/;
 const no = (code, detail) => ({ code, detail });
 
-/** The intents a `give` request sends, or a refusal by name. `place` is the node this Soul's body stands under. */
-export function giveIntents(req, { place }) {
+/** The intents a `give` request sends, or a refusal by name. `place` is the node this Soul's body stands under; the
+ *  rest of `ctx` is `together`'s (the activities served, the nearest thing of a kind). */
+export function giveIntents(req, ctx) {
+  const { place } = ctx;
   switch (req.do) {
     case 'offer': {
       // 0.134 T1: `together offer` comes here too (the CLI sends it as a give): a touch offered, nothing handed over.
-      if (req.touch !== undefined) return togetherIntents(req, { place });
+      if (req.touch !== undefined) return togetherIntents(req, ctx);
       if (!ID.test(String(req.thing ?? '')) || !ID.test(String(req.to ?? ''))) return no('give-usage', 'give <thing id> --to <body id>');
       if (!ID.test(String(place ?? ''))) return no('give-no-place', 'this Soul stands nowhere in its copy yet: look first');
       return [{ verb: 'activity:offer', target: place, params: { 1: KIND, 2: GIVER, 3: [req.to], 4: req.thing } }];
@@ -33,7 +36,11 @@ export function giveIntents(req, { place }) {
       if (!ID.test(String(req.offer ?? ''))) return no('give-names-an-offer', `give ${req.do} <offer id>`);
       return [{ verb: `activity:${req.do}`, target: req.offer }];
     }
-    default: return no('give-usage', 'give <thing id> --to <body id> | give accept|decline <offer id>');
+    // `together leave <id>` comes here too: leaving the activity an offer made (`activity:leave`).
+    case 'leave': return togetherIntents(req, ctx);
+    // #4700: a give or a touch taken back by its asker (`together withdraw`), as `togetherIntents` sends it.
+    case 'withdraw': return togetherIntents(req, ctx);
+    default: return no('give-usage', 'give <thing id> --to <body id> | give accept|decline|withdraw <offer id>');
   }
 }
 

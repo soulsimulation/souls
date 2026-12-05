@@ -16,7 +16,7 @@ gateway: [gateway-upgrade.md](runbook/gateway-upgrade.md) (O16); the machine's l
 
 `release-v2.yml` refuses a head where any of these has no successful run, one line per check by name
 (`refused: release.missing-check: <name> has not passed at <sha>`). The list is read from between the markers below;
-change it here. The merge queue's green `ci` run at the head counts for `ci-ok` and the five v2 legs (0.133 R13): a
+change it here. The merge queue's green `ci` run at the head counts for `ci-ok` and the six v2 legs (0.133 R13): a
 pull request enters the queue only with `ci-ok` green at its own head, which needs every v2 leg its paths select, the
 queue's run checks that the combined code compiles, and the queued commit lands on main as itself. Main's own push run
 is often cancelled by the next merge and runs no leg its paths do not select, so a merged fix needs no re-run. Plainly:
@@ -25,9 +25,10 @@ that tree (`cargo check`).
 `scrub-guard` and `gitleaks` must still pass at the head (the queue runs them).
 
 <!-- release-checks -->
-- `v2-rust`: one of the five CI legs that together run `v2/tools/ci.sh` (`.github/scripts/ci-scope.mjs` `V2_LEGS`)
+- `v2-rust`: one of the six CI legs that together run `v2/tools/ci.sh` (`.github/scripts/ci-scope.mjs` `V2_LEGS`)
 - `v2-sim`: another of those legs
 - `v2-worldd`: another of those legs
+- `v2-worldd-edit`: another of those legs (worldd's tests/edit_served.rs)
 - `v2-wasm`: another of those legs
 - `v2-client`: another of those legs
 - `ci-ok`: the light set of every change (build and types, bundle, smoke, affected tests)
@@ -46,15 +47,18 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    checks above passed at it.
 2. **Build once.** At that commit: the world process (`worldd`), the gateway (`gatewayd`), the page (`v2/web`'s
    build, as `page.tar`) and the served client (`v2/client/served/build.mjs`, stamped with the version: `eden.mjs`,
-   `skill.md`, `instructions.md`, the daemon's library and `soul-client.json`, as `client.tar`), with the tools that
-   move them (`deploy`, `gateway-upgrade`). `manifest.json` names each artifact by its hash: the SHA-256 multihash
-   (`1220` and 64 hex), as O1 names a build, and each served file by name, version, hash and length (`served`). The
-   bundle is the run's artifact.
+   `skill.md`, `instructions.md`, the daemon's library and `soul-client.json`, as `client.tar`), the directory
+   (`directoryd`), the viewers' origin (its files as the install places them, `install.sh origin`, as `origin.tar`) and
+   their two unit files (`souls-directory.service`, `souls-origin.service`, as `units.tar`), with the tools that move
+   them (`deploy`, `gateway-upgrade`), `publish-template` and the placement scripts (`ops/`, New world below).
+   `manifest.json` names each artifact by its hash: the SHA-256 multihash (`1220` and 64 hex), as O1 names a build,
+   and each served file by name, version, hash and length (`served`). The bundle is the run's artifact.
 3. **Stage.** The bundle goes to the machine over ssh; each artifact lands at `$WORLDS_ROOT/builds/<hash>/<name>`
    (`/var/lib/souls/worlds`) only if its bytes hash to the manifest's, and `worldd schemas` must run there first (a
    binary built against a newer system library than the machine's does not start: `release.will-not-start`). The
    release's record (manifest, tools, `release.sh`) is `/var/lib/souls/releases/<sha>/`, with `world-aside` among its
-   tools and, under `reseed/`, Eden's reseed, its undo and the kinds at the commit. It prints the staged files'
+   tools and, under `reseed/`, Eden's reseed, its undo, the kinds at the commit and Eden's stock with its libraries
+   (`reseed/stock`: `stock.json`, `library/`; the reseed seeds with them, #4837). It prints the staged files'
    hashes against the manifest's. A dry run stops here: builds by hash are inert until a pin names one.
    - **Reseed (input `reseed`).** When this build cannot read Eden's store (`header-mismatch`), `reseed=fresh` starts
      Eden fresh on it before the move ([cutover.md](cutover.md#a-fresh-eden-on-a-new-build-0132)): `release.sh reseed
@@ -65,13 +69,94 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
      connection, a stall or a 5xx with back-off (world-aside's `tried`).
 4. **Move.** The canary world (input `canary`, default the first by name) by `deploy`: rehearsal, pin, restart, the
    canary watch, a rollback by itself on a fault. Then every other world, one at a time; then the gateway by
-   `gateway-upgrade` (never in the same step as a world's deploy: the step lock); then the page (`/usr/local/lib/souls/web`);
-   then the served client (`/usr/local/lib/souls/client`, which a world's address answers from, `v2/client/served/serve.mjs`).
-   A failed deploy stops the release: worlds before it keep the new build, worlds after it the old. Each world's probe
+   `gateway-upgrade` (never in the same step as a world's deploy: the step lock), after `mailbox apply` gave the
+   owner's messages their settings where missing (the mailbox key, made once; `--mailbox-key` in `directory.args`;
+   `--mailbox <directory> --mailbox-key` in each `gateway-<world>.env`; a rerun restarts a gateway or the directory
+   that had already moved when its file changed); then the page (`/usr/local/lib/souls/web`);
+   then the served client (`/usr/local/lib/souls/client`, which a world's address answers from, `v2/client/served/serve.mjs`);
+   last the directory (`souls-directory`), then the viewers' origin (`souls-origin`). For each, the release's program
+   (`/usr/local/lib/souls/directoryd`, the folder `/usr/local/lib/souls/origin`) and unit file go in beside the old ones
+   and are renamed over them (`systemctl daemon-reload` when the unit file changed), the unit is restarted once (a
+   blip of a second or two; the page tries again), and it must answer as healthy within 30 s: the directory `401` to
+   `POST /v1/account/session` without a token, the origin `200` for the first world's stream pointer
+   (`/w/<world>/<views/world.json stream>pointer`, or `/v1/feed` when no world has a stream). When it does not, its
+   previous program and unit go back, it is restarted on them, and the release stops with
+   `release.directory-unhealthy` or `release.origin-unhealthy`, saying what the previous one answers.
+   Then, on a machine whose operator installed the watcher's look (`/etc/souls/watch.env`,
+   [alerts](runbook/alerts.md)), the look the same way: its files (`watch.tar`, `install.sh watch`) in
+   `/usr/local/lib/souls/watch` and `souls-watch-look.service`, which must answer `401` to `/ops/watch` without its
+   token, else `release.watch-unhealthy`; elsewhere the move says the look is not installed and goes on.
+   Then `mailbox check`: one owner's message, for a grant no Soul holds (nothing reads it; it expires unread), sent
+   through each world's gateway with a view token minted from the install's view key, must be accepted; any refusal
+   (`no-mailbox`, `not-taken`, unreachable) stops the release with `release.mailbox-unreachable`. A world whose
+   `worldd@` unit is disabled was stopped on purpose and the move leaves it stopped, so its gateway is not asked.
+   A failed deploy stops the release: worlds before it keep the new build, worlds after it the old. The one exception
+   is a world other than the canary whose rehearsal failed (`NotDeployed { why: "rehearsal.…" }`: never pinned or
+   restarted): it keeps its build, is named, and the other worlds move; the move then stops with
+   `release.deploy-failed: <worlds> kept their build` before the gateway, and a rerun deploys only those. Each world's probe
    enters and retires its own unpaired operator body through K10/C3 and requires an ordinary committed action,
    so a release never drives a user's Soul
    ([deploy-and-roll-back.md](runbook/deploy-and-roll-back.md#what-a-deploy-does)). Each step is done
    once per release (`releases/<sha>/moved/`), so a second dispatch of the same commit moves nothing again.
+   **The body catalogue** (`release.sh bodies`): before the deploys, each world's folder gets the page's `bodies.json`
+   (the body files the bundle built, `assets/bodies/`) when it has none, or when the release's admits every body its
+   own does; its deploy's restart reads it (worldd reads `bodies.json` only at start), so `wear` admits the presets.
+   A fork keeps its own (its boot pins it), and so does a world whose catalogue has a body the release's lacks (a Soul
+   wearing it could not start). After the page moves, each world of the launcher's cutover binding that names no
+   catalogue gets `bodiesDir` `/usr/local/lib/souls/web/assets/bodies`, served at `/w/<slug>/v2/bodies/` and named in
+   its page's `v2Bodies` ([cutover.md](cutover.md)); the launcher reads the binding again within a second.
+   **The library entries** (`release.sh entries`, `worldd entries`): a world's kinds come from its own folder
+   (`<world>/entries/`, one `<kind>.json` each), which its seed wrote once and every start reads, so before this step
+   a content fix reached only a world that was reseeded. Before the move, `entries plan` lists for each world which
+   entries this release's `content/kinds` (staged as `reseed/kinds`) changes, and which change is refused and why; it
+   changes nothing and its output is in the summary, dry run or not. In the move, just before each world's deploy,
+   `entries stage` writes that world's whole entries with the changes (each repaired against its facts as a seed
+   repairs them) as `<world>/entries.next`, never touching `entries/`. The deploy rehearses the new build on a copy of
+   the folder with them and swaps them in between the pin and the restart (the world's own kept as
+   `entries.before`), so only the new build ever reads them, and its one restart takes them under the world's own
+   header (a changed entry's new revision is paired with the one the header pins). A deploy that fails before the pin
+   leaves the world's own; one rolled back by its canary puts the world's own back only when the new build wrote
+   nothing under the release's (data never rolls back), and the move removes what it staged. A change the world's
+   state may no longer fit is refused by name and nothing of that world is staged: a state field gone or retyped, an
+   enum value gone, an int's range narrowed, a slot gone, renumbered or admitting less, a role gone, another owner, a
+   world that would not build or would leave a pinned revision with no definition (`entries.<name>`). A fork keeps its
+   entries (its boot pins them), so a world made from a template gets no new Soul Action yet; an entry only the world
+   has is kept. An entry only the release has is added to every other world (#4954), so a new Soul Action reaches it
+   with the release, no reseed: `entries plan` lists each as `add <kind>`, and the world's next start defines its
+   kinds in the world's history at its first tick (`kinds defined: ...`, each a `souls:kind` node naming the pin; the
+   entry stays in the world's entries), as a creator's kinds are, since the header a world's log names never changes;
+   its log before them replays unchanged. A kind the header pins by another revision is not one of these: it is paired
+   as before or stays unmade. The library's names are every world's: a world's own entry of the same name in its own
+   namespace overrides one, which is then not added. A later `rollback-v2.yml` moves code only: the release's
+   entries stay, the world's earlier ones are in `entries.before` for a hand put-back while the world is stopped.
+   **New world** (`release.sh placement`, #5047, #5051): the placement initializer forks a template of the catalogue
+   (`/usr/local/lib/souls/templates`) with the library's `worldd`, which must hash to `/etc/souls/placement.json`'s
+   `build`, and `worldd` forks only a template published on its own build. So after the move, each template there (a
+   folder with a `template` file: `eden-2026`, `mars-camp`) is seeded again from what it carries (facts, entries,
+   moves, entry point, body catalogue) by the release's `worldd`, published by its `publish-template` and dry-run
+   forked by its `worldd`, all in `.templates.next` beside the catalogue, never in it (the directory lists every folder
+   in it holding a `template` file; a dot-named one is refused, `release.placement-stray`). The repository's own
+   templates are made the same way, from the repository instead of the catalogue: each `worlds/templates/<name>/`
+   holding a `facts.json` and its `entry.json` (today `empty`, E105: open flat grass 200 m across, its entry point at
+   the middle, no things and no bodies; `genesis.json` beside them is its source, exported with
+   `node v2/tools/import-eden/export/export.ts --template worlds/templates/empty/genesis.json --out
+   worlds/templates/empty/facts.json`) is carried in the bundle's `templates/`, seeded with the release's whole kind
+   library (`reseed/kinds`, content/kinds at its commit) as its entries, published and dry-run forked, and goes into
+   the catalogue whether or not one was there, so the New world dialog offers it (`Empty plain`, first). A kind added
+   to the library therefore reaches every empty world made after the next release, and **not an empty world made
+   before it**: that world is a fork, its boot pins the entries it was made with, and `entries stage` keeps a fork's
+   (above). Until that changes, such a world gets the new kind only if it is made again. A dry run stops there and
+   changes nothing. A real release then renames into place, back to back: the release's `worldd` and `ops/` in the
+   library (the previous kept as `.worldd.prev`, `.ops.prev`), the pin (`.placement.json.prev`) and each template (the
+   previous under `templates/.aside/<name>`); a file is renamed over the live one, so it is never missing. Nothing
+   creates meanwhile: `souls-place.path` is stopped and a placement in flight waited for (`release.placement-busy`
+   after 300 s; a path unit systemd failed for its start limit is reset and started again with it), and the directory, which reads the catalogue (each template's name, lineage and zone) only at its
+   start and would take a create under the old lineage, is down from just before the renames until just after, when
+   that catalogue changed (a republished template has a fresh lineage). It must then answer `401` as above; if it does
+   not, or a rename fails, every rename goes back (`release.placement-directory-unhealthy`, `-swap`). Any failure
+   before the renames (`release.template-seed`, `-publish`, `-fork`) fails the job and leaves the previous templates,
+   `worldd` and pin. Done once per release (`moved/placement`). `rollback-v2.yml` moves worlds only: the library, the
+   pin and the templates stay on the release, the previous ones beside them for a hand put-back.
 5. **Publish.** Only when every world runs the release: one news entry in `/var/lib/souls/news.jsonl`, keyed by its
    link (`<origin>/changelog#v<version>`); the tag `v<version>` at the sha and its GitHub Release; the changelog's
    section through a pull request (`release/changelog-<version>`), as `publish.yml`. Each is skipped when already
@@ -87,8 +172,9 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
 
 `release.yml` calls this workflow twice (`v2=true` by default) so one dispatch takes a sha through both releases
 ([docs/release.md](../../docs/release.md#a-patch-release-in-one-run)): `part=stage` (its **v2** job) builds and stages
-beside today's ship, under ship's own conditions, and `part=move` (**v2-move**) runs only after ship's verdict: the
-reseed when asked, then the move and the news entry. `release.yml`'s preflight runs the checks above first, so a
+under ship's own conditions, and `part=move` (**v2-move**) runs right after it, before today's ship and its eyes
+start (#5829: the new page is walked against the origin, gateway and worlds it was built for): the reseed when asked,
+then the move and the news entry. `release.yml`'s preflight runs the checks above first, so a
 refusal stops both releases before anything moves. Called, it runs in `release.yml`'s turn on the machine (a
 concurrency group of its own), always against `production`; its own tag, Release and changelog steps are skipped,
 and `release.yml`'s publish makes them once, after both releases passed and Eden's page answers.
@@ -129,12 +215,14 @@ bash tools/ops/release/release.sh remote move <sha>
 bash tools/ops/release/scratch.sh down <dir>
 ```
 
-The facts file is N1's export (`v2/tools/import-eden`). `<bins>` holds `worldd`, `gatewayd`, `deploy` and
-`gateway-upgrade`; `scratch.sh build <dir> <label> [plant|mute]` makes a `worldd` that runs the machine's, or one that
+The facts file is N1's export (`v2/tools/import-eden`). `<bins>` holds `worldd`, `gatewayd`, `directoryd`,
+`deploy` and `gateway-upgrade`; `scratch.sh build <dir> <label> [plant|mute]` makes a `worldd` that runs the machine's, or one that
 dies when served (`plant`), or one that never serves (`mute`).
 
 ## Known limits
 
 - The workflows have not been dispatched: a new workflow runs only once it is on main, and the `scratch` and
   `production` environments wait for the owner's checklist. Every step they run was run on a scratch machine.
-- `install.sh apply` with an older bundle writes its own page over a released one.
+- `install.sh apply` with an older bundle writes its own page, directoryd, origin and their units over released ones.
+- The scratch machine runs no directory and no origin (`scratch.sh` sets `RELEASE_SERVICES` empty), so its move skips
+  them; `release.test.mjs` proves that step with stand-ins for `systemctl` and `curl`.

@@ -1,0 +1,70 @@
+// engine-build.mjs (#5500): the key follows v2/ and content/ on disk, a new key is built once and shared atomically, a
+// shared key is put into another checkout's target without building, and a dead builder's lock is taken over.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { engineBuild, engineKey, PROGRAMS } from './engine-build.mjs';
+
+const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+function checkout(root, name) {
+  const dir = join(root, name);
+  mkdirSync(join(dir, 'v2/crates'), { recursive: true }); mkdirSync(join(dir, 'content'));
+  writeFileSync(join(dir, 'v2/crates/a.rs'), 'fn a() {}\n'); writeFileSync(join(dir, 'v2/.gitignore'), '/target/\n');
+  writeFileSync(join(dir, 'content/move.json'), '{}\n'); writeFileSync(join(dir, 'README'), 'outside\n');
+  git(dir, 'init', '-q'); git(dir, 'add', '-A'); git(dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'one');
+  return dir;
+}
+// a stand-in for cargo: what the real build leaves in the target, stamped with the key's source
+const fake = (calls) => (co, target) => {
+  calls.push(co);
+  mkdirSync(join(target, 'release'), { recursive: true }); mkdirSync(join(target, 'wasm-load/pkg'), { recursive: true });
+  for (const p of PROGRAMS) writeFileSync(join(target, 'release', p), `${p} of ${readFileSync(join(co, 'v2/crates/a.rs'), 'utf8')}`);
+  for (const f of ['replica.js', 'replica_bg.wasm', 'replica.d.ts']) writeFileSync(join(target, 'wasm-load/pkg', f), f);
+};
+
+test('the key is the trees of v2/ and content/ on disk, ignored files left out', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'engine-build-')); t.after(() => rmSync(root, { recursive: true, force: true }));
+  const co = checkout(root, 'a'), clean = engineKey(co);
+  assert.equal(clean, `${git(co, 'rev-parse', 'HEAD:v2')}-${git(co, 'rev-parse', 'HEAD:content').slice(0, 12)}`);
+  mkdirSync(join(co, 'v2/target')); writeFileSync(join(co, 'v2/target/x'), 'built'); writeFileSync(join(co, 'README'), 'changed\n');
+  assert.equal(engineKey(co), clean, 'ignored output and files outside v2/ and content/ do not count');
+  writeFileSync(join(co, 'v2/crates/a.rs'), 'fn a() { 1; }\n');
+  const edited = engineKey(co); assert.notEqual(edited, clean, 'an uncommitted v2/ edit is a new version');
+  writeFileSync(join(co, 'content/move.json'), '{"a":1}\n'); assert.notEqual(engineKey(co), edited, 'content/ is in the key');
+  assert.equal(git(co, 'status', '--porcelain', '--', 'v2/crates'), 'M v2/crates/a.rs', 'the checkout\'s own index is untouched');
+});
+
+test('a new version is built once and shared; another checkout of it builds nothing', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'engine-build-')); t.after(() => rmSync(root, { recursive: true, force: true }));
+  const saved = { ...process.env }; t.after(() => { process.env = saved; });
+  process.env.SOULS_ENGINE_BUILDS = join(root, 'shared'); delete process.env.CARGO_TARGET_DIR;
+  const a = checkout(root, 'a'), b = checkout(root, 'b'), calls = [];
+  const first = engineBuild({ checkout: a, compile: fake(calls) });
+  assert.equal(first.built, true); assert.deepEqual(calls, [a]);
+  assert.deepEqual(readdirSync(join(root, 'shared')), [first.key], 'published whole, no scratch or lock left');
+  assert.deepEqual(readdirSync(join(first.shared, 'bin')).sort(), [...PROGRAMS].sort());
+  const second = engineBuild({ checkout: b, compile: fake(calls) });
+  assert.equal(second.key, first.key); assert.equal(second.built, false); assert.equal(calls.length, 1, 'b built nothing');
+  assert.equal(second.bin, join(b, 'v2/target/release'));
+  for (const p of PROGRAMS) assert.equal(readFileSync(join(second.bin, p), 'utf8'), readFileSync(join(first.bin, p), 'utf8'));
+  assert.equal(readFileSync(join(second.pkg, 'replica.js'), 'utf8'), 'replica.js');
+  writeFileSync(join(b, 'v2/crates/a.rs'), 'fn b() {}\n');
+  const changed = engineBuild({ checkout: b, compile: fake(calls) });
+  assert.equal(changed.built, true); assert.notEqual(changed.key, first.key); assert.equal(calls.length, 2);
+  assert.match(readFileSync(join(changed.shared, 'bin/worldd'), 'utf8'), /fn b/);
+});
+
+test('a lock left by a builder that is gone is taken over', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'engine-build-')); t.after(() => rmSync(root, { recursive: true, force: true }));
+  const saved = { ...process.env }; t.after(() => { process.env = saved; });
+  process.env.SOULS_ENGINE_BUILDS = join(root, 'shared'); delete process.env.CARGO_TARGET_DIR;
+  const a = checkout(root, 'a'), key = engineKey(a), calls = [];
+  // a pid that is not running: spawn and reap a process
+  const dead = Number(execFileSync(process.execPath, ['-e', 'console.log(process.pid)'], { encoding: 'utf8' }).trim());
+  mkdirSync(join(root, 'shared', `${key}.lock`), { recursive: true }); writeFileSync(join(root, 'shared', `${key}.lock`, 'pid'), String(dead));
+  assert.equal(engineBuild({ checkout: a, compile: fake(calls), waitMs: 5000 }).built, true);
+  assert.deepEqual(readdirSync(join(root, 'shared')), [key]);
+});

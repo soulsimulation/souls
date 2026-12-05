@@ -2,14 +2,23 @@
 //! #2730), the fork request (K6, #2670), and `serve`, a world from its folder behind the gateway (C1, #3365).
 
 mod compactor;
+mod entries_upgrade;
 mod fork;
 mod gateway_link;
+// What a world's memory is, on a test box only (M12, #5511): built with `heap-count` or `heap-profile` alone.
+#[cfg(any(feature = "heap-count", feature = "heap-profile"))]
+mod heap;
+// A disk that stops answering, on a test box only: built with `log-stall`.
+#[cfg(feature = "log-stall")]
+mod log_stall;
 mod serve;
 mod sleep;
 mod stopped;
 mod watchdog;
 
 fn main() {
+    #[cfg(any(feature = "heap-count", feature = "heap-profile"))]
+    heap::start();
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("gateway-link") => std::process::exit(gateway_link::run(&args)),
@@ -17,6 +26,12 @@ fn main() {
         // A real world from its folder, behind the gateway (C1, #3365); `seed` makes the folder.
         Some("serve") => std::process::exit(serve::run(&args)),
         Some("seed") => std::process::exit(serve::seed(&args)),
+        // Where a world's joining Souls arrive: a place its facts name.
+        Some("arrival") => std::process::exit(serve::set_arrival(&args)),
+        // A running world's entries brought up to a release's (`entries_upgrade`), by the release's move.
+        Some("entries") => std::process::exit(entries_upgrade::run(&args)),
+        // One person's words taken out of what a stopped world serves (W7, #2826).
+        Some("remove-words") => std::process::exit(worldd::removal::run(&args)),
         // The schemas this build reads and writes, by hash (T6), which a rollback compares (O7, #2804).
         Some("schemas") => {
             let h = replica::effects::schema_hash();

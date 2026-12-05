@@ -24,7 +24,7 @@
   "by_one": {
    "role": "stand",
    "at_mm": [
-    -250,
+    -290,
     0,
     0
    ],
@@ -33,7 +33,7 @@
   "by_other": {
    "role": "stand",
    "at_mm": [
-    250,
+    290,
     0,
     0
    ],
@@ -45,7 +45,7 @@
    "admits": "body",
    "most": 1,
    "at_mm": [
-    -250,
+    -290,
     0,
     0
    ],
@@ -55,7 +55,7 @@
    "admits": "body",
    "most": 1,
    "at_mm": [
-    250,
+    290,
     0,
     0
    ],
@@ -99,7 +99,7 @@
   "ever": true
  },
  "text": {
-  "card": "Holding hands for two, standing: offer it; leaving or walking lets go.",
+  "card": "Hold hands; the first to walk leads. A leave, a sit or the other's walk lets go.",
   "together": "together",
   "hold_hands": "hold hands",
   "hand_in_hand": "hand in hand"

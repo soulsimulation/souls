@@ -2,8 +2,9 @@
 # by canary (O7's deploy, then every other world, then O16's gateway-upgrade, then the page), then the news entry, tag
 # and changelog, each once. A dry run (the default) builds and stages, and moves and publishes nothing. Docs:
 # v2/docs/release.md; the steps: v2/tools/ops/release/release.sh. Rollback: rollback-v2.yml.
-# release.yml calls it twice (0.133 R13: one run takes a sha through both releases): part=stage builds and stages
-# beside today's ship, and part=move, after ship's verdict, runs the reseed and the move. Called, its own tag, Release
+# release.yml calls it twice (0.133 R13: one run takes a sha through both releases): part=stage builds and stages, and
+# part=move runs the reseed and the move right after, before today's ship and its eyes start (#5829: the new page is
+# walked against the origin, gateway and worlds it was built for). Called, its own tag, Release
 # and changelog steps do not run (release.yml's publish makes them once), and it takes release.yml's turn on the
 # machine instead of waiting for it. reseed (fresh, or a label to resume) runs Eden's reseed on this build before the
 # move, with Eden as the canary: a dry run runs only its pre-check; rollback-v2.yml -f reseed=<label> undoes it.
@@ -144,15 +145,18 @@ jobs:
         with: { ref: "${{ needs.preflight.outputs.sha }}", persist-credentials: false }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with: { node-version: 22 }
-      - name: Build the world process, the gateway, the page's WASM and the tools, once
+      - name: Build the world process, the gateway, the directory, the page's WASM and the tools, once
         if: ${{ inputs.part != 'move' }}
         working-directory: v2
         run: |
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
           rustup toolchain install "$channel" --profile minimal --no-self-update --target wasm32-unknown-unknown
           # --bin names targets in every -p package: the programs and the tools are two builds (O18b, #3498).
-          cargo build --release --locked -p worldd -p gatewayd
-          cargo build --release --locked -p ops --bin deploy --bin gateway-upgrade --bin world-aside
+          cargo build --release --locked -p worldd -p gatewayd -p directoryd
+          cargo build --release --locked -p assets --bin assets-check
+          cargo build --release --locked -p ops --bin deploy --bin gateway-upgrade --bin world-aside --bin store-copy
+          # publish-template, which the move's New world step republishes the templates with (release.sh placement)
+          cargo build --release --locked -p templates --bin templates
           bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
           cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
           cargo build -p replica --release --target wasm32-unknown-unknown --locked
@@ -229,6 +233,27 @@ jobs:
             fi
             echo '```'; cat "$f"; echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      # R13: what the move would change for the owner's messages (the mailbox key, the directory's and each gateway's
+      # flags), read only; a dry run stops here, a real one applies it in the move and checks an owner's send after.
+      - name: The owner's mailbox settings (plan)
+        if: ${{ inputs.part != 'stage' }}
+        env:
+          RELEASE_TARGET: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          bash v2/tools/ops/release/release.sh remote mailbox plan 2>&1 | tee "$RUNNER_TEMP/mailbox.txt"
+          { echo "Mailbox settings ($([ "$DRY_RUN" != false ] && echo 'dry run: not applied' || echo 'applied by the move'))"; echo '```'; cat "$RUNNER_TEMP/mailbox.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      # Which library entries each world takes from this release's content/kinds (`worldd entries plan`), and which
+      # change is refused and why, read only; the move stages each world's just before its deploy, which takes them.
+      - name: The worlds' library entries (plan)
+        if: ${{ inputs.part != 'stage' }}
+        env:
+          RELEASE_TARGET: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -o pipefail
+          bash v2/tools/ops/release/release.sh remote entries plan "$SHA" 2>&1 | tee "$RUNNER_TEMP/entries.txt"
+          { echo "Library entries ($([ "$DRY_RUN" != false ] && echo 'dry run: not applied' || echo 'taken by the move, each world at its deploy'))"; echo '```'; cat "$RUNNER_TEMP/entries.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Move by canary, then the rest
         if: ${{ !inputs.dry_run && inputs.part != 'stage' }}
         env:
@@ -241,6 +266,25 @@ jobs:
           status=$?
           cat "$RUNNER_TEMP/move.txt"
           { echo '```'; cat "$RUNNER_TEMP/move.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+      # New world on this build (#5047, #5051): every template of the catalogue republished by this release's
+      # publish-template and dry-run forked by its worldd; a real release then puts its worldd and ops/ in the library,
+      # moves the placement pin, swaps the templates in (the previous under templates/.aside/) and restarts the
+      # directory when its catalogue changed. A dry run checks and changes nothing. Any failure fails the job loudly,
+      # and the previous templates, worldd and pin stay.
+      - name: New world on this build (templates republished and dry-run forked)
+        if: ${{ inputs.part != 'stage' }}
+        env:
+          RELEASE_TARGET: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set +e
+          act=run; [ "$DRY_RUN" != false ] && act=check
+          bash v2/tools/ops/release/release.sh remote placement "$SHA" "$act" > "$RUNNER_TEMP/placement.txt" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/placement.txt"
+          { echo "New world ($act$([ "$status" = 0 ] || echo ", FAILED: the previous templates stay"))"; echo '```'; cat "$RUNNER_TEMP/placement.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          [ "$status" = 0 ] || echo "::error::New world: release.sh placement $act failed (above); the previous templates, worldd and pin stay"
           exit $status
       - name: News entry (only when every world runs it)
         if: ${{ !inputs.dry_run && inputs.part != 'stage' }}

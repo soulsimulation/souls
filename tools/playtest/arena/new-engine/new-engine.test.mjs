@@ -2,11 +2,11 @@
 // smoke.mjs (`node tools/playtest/arena/new-engine/smoke.mjs`).
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { addresses, runArgs, WORLD } from './world.mjs';
+import { addresses, runArgs, stopWorld, WORLD } from './world.mjs';
 import { lastJson, pairArgs, seatEnv } from './seat.mjs';
 import { noOldServer } from './smoke.mjs';
-import { frontDoor, genesisFor, templateName, withRoute } from './old-page.mjs';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { frontDoor, genesisFor, templateName, withRoute, bindCanonicalAppearance, canonicalAppearanceNamed } from './old-page.mjs';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -17,6 +17,17 @@ test("a scene's own genesis, or a template with things added, is the run's own t
     const g = genesisFor({ template: 'worlds/templates/hello-hamlet.json', add: [{ op: 'place', def: 'core:bench' }], dir });
     assert.equal(g.name, 'hello-hamlet'); assert.equal(g.templatesDir, join(dir, 'templates'));
     assert.deepEqual(JSON.parse(readFileSync(g.template, 'utf8')).batches.at(-1).ops, [{ op: 'place', def: 'core:bench' }]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("stopping a world removes its short socket link, never what it points to", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'souls-link-')), world = join(dir, 'world'), link = join(dir, 'w');
+  try {
+    mkdirSync(world); writeFileSync(join(world, 'kept'), 'x'); symlinkSync(world, link);
+    assert.ok(lstatSync(link).isSymbolicLink());
+    await stopWorld({ pid: null, link });
+    assert.equal(existsSync(link), false, 'the link is gone');
+    assert.equal(readFileSync(join(world, 'kept'), 'utf8'), 'x', 'the world folder is untouched');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -56,8 +67,12 @@ test("the old page: the production front door with this run's addresses, and the
   const c = frontDoor(front, { base: 'http://127.0.0.1:9000', launcher: 9001, directory: '127.0.0.1:7801', origin: '127.0.0.1:7803', web: '/web', slugs: '/slugs', caddyDir: '/caddy' });
   assert.ok(c.includes('http://127.0.0.1:9000 {') && c.includes('127.0.0.1:9001') && c.includes('127.0.0.1:7801') && c.includes('root /web') && c.includes('root /slugs'));
   assert.ok(!/soul\.game|@@PRODUCTION_PORT@@|localhost:73[123]0|\/usr\/local|\/var\/lib/.test(c), 'no production address is left');
-  const routes = { schema: 'souls/world-routes/1', worlds: { dev: { gateway: 'http://127.0.0.1:7802', stream: '/s/w/dev/x/', canonical: true } } };
-  assert.deepEqual(withRoute(routes, 'hello-hamlet').worlds['hello-hamlet'], { gateway: 'http://127.0.0.1:7802', stream: '/s/w/dev/x/', canonical: false });
+  const routes = { schema: 'souls/world-routes/1', worlds: { dev: { gateway: 'http://127.0.0.1:7802', stream: '/s/w/dev/x/', history: '/s/w/dev/history/', canonical: true } } };
+  // the slug's own name in its stream's path (the page's world name, the one an agent pairs with); dev stays routed
+  const routed = withRoute(routes, 'my-hello-hamlet').worlds;
+  assert.deepEqual(routed['my-hello-hamlet'], { gateway: 'http://127.0.0.1:7802', stream: '/s/w/my-hello-hamlet/x/', history: '/s/w/my-hello-hamlet/history/', canonical: false });
+  assert.deepEqual(routed.dev, routes.worlds.dev);
+  assert.ok(frontDoor('root * /srv/sim-worlds/production/apps/web/dist', { base: 'http://127.0.0.1:9000', launcher: 1, directory: 'd', origin: 'o', web: '/web', slugs: '/s', caddyDir: '/c' }).endsWith('apps/web/dist'), '/pair from this checkout\'s build');
   assert.equal(templateName('worlds/templates/hello-hamlet.json'), 'hello-hamlet');
 });
 
@@ -98,4 +113,17 @@ test("whatson-interest: a notice board in the genesis, and a notice's interest r
   assert.deepEqual(linksOf(record), [{ type: 'eden:poster', end: 'ab12-2' }, { type: 'eden:interested', end: 'cd-0' }]);
   assert.deepEqual(linksOf(new Map([[1, [scope, 1]]])), [], 'a record with no links');
   assert.ok(calendarKind('eden:calendar_entry@1220ab') && !calendarKind('eden:notice_board@1'));
+});
+
+
+test('canonical appearance binds only the ordinary boot world without changing other bindings', t => {
+ const scratch=new URL('../../../../.local/appearance-binding-',import.meta.url);mkdirSync(new URL('../../../../.local/',import.meta.url),{recursive:true});
+ const dir=mkdtempSync(scratch);t.after(()=>rmSync(dir,{recursive:true,force:true}));const file=join(dir,'binding.json');
+ const original={worlds:[{canonicalSlug:'meal',oldWorldId:'meal-1'},{canonicalSlug:'other',oldWorldId:'other-1'}]};writeFileSync(file,JSON.stringify(original));
+ const appearance={file:join(dir,'public.json'),sha256:'a'.repeat(64),world:'meal',stream:'/s/meal/'};
+ assert.equal(canonicalAppearanceNamed('{"v2Stream":"/s/meal/"}',appearance),false,'old stream config alone is not ready');
+ const descriptor={url:`/w/meal/v2/appearance/${appearance.sha256}.json`,sha256:appearance.sha256,world:'meal',stream:'/s/meal/'};
+ assert.equal(canonicalAppearanceNamed(JSON.stringify({v2Appearance:descriptor}),appearance),true);assert.equal(canonicalAppearanceNamed(JSON.stringify({v2Appearance:{...descriptor,stream:'/s/stale/'}}),appearance),false);
+ bindCanonicalAppearance(file,'meal',appearance);const bound=JSON.parse(readFileSync(file,'utf8'));assert.deepEqual(bound.worlds[0].appearance,appearance);assert.deepEqual(bound.worlds[1],original.worlds[1]);
+ assert.throws(()=>bindCanonicalAppearance(file,'other',appearance),/appearance-binding/);assert.throws(()=>bindCanonicalAppearance(file,'absent',appearance),/appearance-binding/);
 });

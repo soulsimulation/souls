@@ -124,9 +124,9 @@ test('A2 carried export/import: real CLI moves exact memory, private token and c
   const before = durable(home, A), rt = runtimeOf(home, A), state = read(rt.state);
   json(rt.lock, { pid: 2 ** 30 }); writeFileSync(rt.socket, 'stale socket'); writeFileSync(rt.log, 'old runtime log');
   const transit = join(dir, 'transit');
-  // A dead lock with a non-socket placeholder is cleared by doctor first, without touching durable state.
+  // A dead lock with a non-socket placeholder is cleared by doctor --fix first, without touching durable state.
   const cfg = read(join(home, 'config.json')); cfg.worlds = {}; json(join(home, 'config.json'), cfg);
-  await cli(home, ['doctor']); cfg.worlds.eden = { url: 'https://directory.example/eden', gateway: 'wss://gateway.example/v2/ws', history: 'https://history.example/eden/' }; json(join(home, 'config.json'), cfg);
+  await cli(home, ['doctor', '--fix']); cfg.worlds.eden = { url: 'https://directory.example/eden', gateway: 'wss://gateway.example/v2/ws', history: 'https://history.example/eden/' }; json(join(home, 'config.json'), cfg);
   const exported = await cli(home, ['export', 'Mira', '--out', transit]);
   assert.equal(exported.code, 0, exported.out + exported.err);
   assert.equal(exported.value.soul, A);
@@ -243,6 +243,8 @@ test('A3 carried adopt: W2 asks for an owned grant, never new; connected refusal
     if (req.method === 'GET' && req.url === '/w/eden/views/world.json') return res.end('{"history":"history/"}');
     // The pairing's entries fetch (#3760) reaches this stand-in for the gateway too: it serves none.
     if (req.method === 'GET' && req.url.endsWith('/v2/entries')) { res.statusCode = 404; return res.end('{"refused":"entries-not-served"}'); }
+    // The pairing's world name lookup (`/w/<world>/v1/config`) and any other read: this stand-in has none.
+    if (req.method === 'GET') { res.statusCode = 404; return res.end('{}'); }
     let raw = ''; for await (const bytes of req) raw += bytes;
     const body = JSON.parse(raw); requests.push({ path: req.url, body });
     if (req.url.endsWith('/request')) {
@@ -276,7 +278,7 @@ test('A3 carried adopt: W2 asks for an owned grant, never new; connected refusal
   assert.equal(existsSync(join(conflict, 'credentials.json')), false, 'no credentials or existing world overwritten');
 });
 
-test('A4 carried doctor: clears dead locks, keeps live locks and residents, reports unreachable/no-token/orphans, repairs mode, prints no token', async (t) => {
+test('A4 carried doctor: reports, and --fix clears dead locks and repairs mode; keeps live locks and residents; prints no token', async (t) => {
   const { home } = fixture(t), rtA = runtimeOf(home, A), rtB = runtimeOf(home, B);
   const creds = read(join(home, 'credentials.json')); delete creds.souls[B]; creds.souls.s_ghost = { lost: { token: 'fabricated-credential-only' } };
   json(join(home, 'credentials.json'), creds, 0o644);
@@ -284,19 +286,22 @@ test('A4 carried doctor: clears dead locks, keeps live locks and residents, repo
   json(rtB.lock, { pid: process.pid });
   const server = createServer((_, res) => res.end('reachable'));
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  t.after(() => server.listening && server.close());   // a failed assertion must not leave the test process waiting on it
   const address = `http://127.0.0.1:${server.address().port}/`;
   const config = read(join(home, 'config.json')); config.worlds.eden.gateway = address; json(join(home, 'config.json'), config);
-  const up = await cli(home, ['doctor']);
-  assert.equal(up.value.worlds[0].checked, 'reachable');
-  assert.deepEqual(up.value.locksCleared, [{ soul: A, lock: 'daemon.lock' }]);
+  // #6073: doctor reports; doctor --fix repairs (the dead lock, the credentials' mode).
+  const told = await cli(home, ['doctor']);
+  assert.deepEqual(told.value.worlds.map((w) => [w.world, w.answers]), [['eden', true]]);
+  assert.deepEqual(told.value.problems.map((p) => [p.case, p.subject]), [['dead-lock', A], ['no-route', 's_ghost']]);
+  assert.ok(existsSync(rtA.lock), 'doctor alone removes nothing');
+  const up = await cli(home, ['doctor', '--fix']);
+  assert.deepEqual(up.value.fixed.map((f) => [f.case, f.soul ?? null]), [['dead-lock', A], ['credentials-open', null]]);
   assert.ok(!existsSync(rtA.socket)); assert.ok(existsSync(rtB.lock));
-  assert.deepEqual(up.value.noToken, [B]);
-  assert.deepEqual(up.value.orphanCredentials, [{ principal: 's_ghost', world: 'lost' }]);
-  assert.ok(!up.out.includes('fabricated-credential-only'));
+  assert.ok(!up.out.includes('fabricated-credential-only') && !told.out.includes('fabricated-credential-only'));
   assert.equal(statSync(join(home, 'credentials.json')).mode & 0o777, 0o600);
   await new Promise((ok) => server.close(ok));
   const before = listSouls(home), down = await cli(home, ['doctor']);
-  assert.deepEqual(down.value.unreachable, ['eden']);
+  assert.deepEqual(down.value.worlds.map((w) => [w.world, w.answers, w.used]), [['eden', false, true]], 'a world a Soul uses is never called stale');
   assert.deepEqual(listSouls(home), before, 'unreachable never retires a resident');
 });
 

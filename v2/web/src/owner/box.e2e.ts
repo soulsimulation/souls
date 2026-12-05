@@ -256,8 +256,15 @@ test('#3781: an ack with no --close shows its note under the open message; the a
   assert.equal(closed.state, m.state, 'closed once, by the act');
   assert.notEqual(closed.outcome, 'replied');
   assert.equal(ada.texts.filter((t) => t.includes('"close"') && t.includes(m.id!)).length, 1, 'one close');
-  assert.equal((await ask({ op: 'ack', id: m.id, reply: 'done now' })).code, 'mail-closed', 'closed: the agent is told its note is not shown');
-  report.note = { state: m.state, notes: m.notes };
+  // #5924: one reply after the close shows on the closed message; the directory's close stands; a second is not shown.
+  const after = await ask({ op: 'ack', id: m.id, reply: 'done now' });
+  assert.deepEqual([after.ok, after.after], [true, m.state], JSON.stringify(after));
+  await waitFor(() => m.reply === 'done now');
+  assert.equal((await mailRead(m.id!)).state, closed.state, 'the close stands');
+  assert.equal((await ask({ op: 'ack', id: m.id, reply: 'and again' })).code, 'mail-closed', 'a second reply: the agent is told it is not shown');
+  await sleep(1200);
+  assert.equal(m.reply, 'done now');
+  report.note = { state: m.state, notes: m.notes, reply: m.reply };
 });
 
 test('A3: another signed-in account can neither send to the Soul nor read its messages', async () => {

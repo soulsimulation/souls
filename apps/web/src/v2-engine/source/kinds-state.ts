@@ -14,6 +14,7 @@ export type Fields = Record<number, Int | string | Timed | ListRecords>;
 /** A kind's state field, as its entry declares it. */
 export type StateDef = { n: number; type: string; values?: string[]; min?: number; max?: number; unit?: string; default?: unknown; of?: Record<string, unknown> };
 
+const plainName = (k: string) => k.split('@')[0].split(':').pop() ?? '';
 const whole = (v: unknown): v is Int => (typeof v === 'number' && Number.isSafeInteger(v)) || typeof v === 'bigint';
 /** A whole number as a number when it is a safe one, else kept as a big integer. */
 const int = (v: Int): Int => (typeof v === 'bigint' && v >= BigInt(Number.MIN_SAFE_INTEGER) && v <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(v) : v);
@@ -62,7 +63,8 @@ export function kindState(fields: Fields | undefined, defs: Record<string, State
     const held = fields?.[d.n] ?? defaultOf(d);
     if (held === undefined) continue;
     if (d.type === 'bool') { if (whole(held)) out[name] = Number(held) !== 0; }
-    else if (d.type === 'enum') { if (typeof held === 'string') out[name] = held; }
+    // An enum is held as a name in its kind's namespace (`eden:second`, as a form's `set` writes it): its value is the plain name.
+    else if (d.type === 'enum') { if (typeof held === 'string') out[name] = plainName(held); }
     else if (d.type === 'timed') {
       if (!isTimed(held)) continue;
       if (now_us === undefined) { out[name] = held; continue; }

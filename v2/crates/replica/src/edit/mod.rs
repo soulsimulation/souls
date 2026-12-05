@@ -124,6 +124,9 @@ pub enum Op {
         field: u64,
         row: Vec<Value>,
         door: Option<Ref>,
+        /// A bare link (racks: a creator's joint): the link alone, as a Soul's `part:put` makes its joints, with no row
+        /// in any field (`field` and `row` are not read) and no door.
+        bare: bool,
     },
     /// Rows into a node's array field (#3728: a creator's land edit sends only the terrain tiles it changes): each
     /// row replaces the row whose first two values are its own, or is added after the rest. The field holds rows
@@ -415,6 +418,13 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 Ref::New(_) => None,
             })
         };
+        // A place's outline and line as the batch has left them (#5006).
+        let place_fields = |node: Ref| -> BTreeMap<u64, Value> {
+            crate::arrival::READS
+                .iter()
+                .filter_map(|&f| Some((f, value(node, f)?)))
+                .collect()
+        };
         let wall_of = |wall: Ref, ends: [Ref; 2]| -> Result<(), Refused> {
             let (kind, _) = named(wall)?;
             if !copy.header().kinds.iter().any(|k| k.as_str() == kind)
@@ -483,6 +493,13 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                         here,
                         "edit.doorway-geometry",
                         "owned geometry is written only by the doorway operation",
+                    );
+                }
+                if initial_fields.contains_key(&crate::bodies::F_DEFAULT_FAMILY) {
+                    return refuse(
+                        here,
+                        crate::bodies::DEFAULT_FAMILY_REFUSED,
+                        "what the default body is made of is written only by the world",
                     );
                 }
                 let k = kind.as_str();
@@ -555,6 +572,13 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                         "owned geometry is written only by the doorway operation",
                     );
                 }
+                if *field == crate::bodies::F_DEFAULT_FAMILY {
+                    return refuse(
+                        here,
+                        crate::bodies::DEFAULT_FAMILY_REFUSED,
+                        "what the default body is made of is written only by the world",
+                    );
+                }
                 let (k, _) = named(*node)?;
                 if defined::is_definition(&k) {
                     return refuse(
@@ -569,6 +593,37 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 }
                 if let Err(why) = crate::tint::check(*field, to) {
                     return refuse(here, "edit.tint-malformed", why);
+                }
+                // #5006: where new Souls arrive, on the world's root: a place of the world, or none.
+                if *field == crate::arrival::F_ARRIVAL {
+                    if named(*node)?.1.is_some() {
+                        return refuse(
+                            here,
+                            crate::arrival::UNKNOWN,
+                            "the arrival is set on the world's root",
+                        );
+                    }
+                    let place = match crate::arrival::read(to) {
+                        Ok(p) => p,
+                        Err(why) => return refuse(here, crate::arrival::UNKNOWN, why),
+                    };
+                    if let Some(place) = place {
+                        let on_ground = |parent: Ref| {
+                            named(parent).is_ok_and(|(k, _)| crate::arrival::is_ground(&k))
+                        };
+                        let is_place = matches!(named(Ref::Node(place)), Ok((_, Some(parent)))
+                            if crate::arrival::is_place(&place_fields(Ref::Node(place)), on_ground(parent)));
+                        if !is_place {
+                            return refuse(
+                                here,
+                                crate::arrival::UNKNOWN,
+                                format!(
+                                    "{} is not a place of this world: an area or a line on the open ground",
+                                    show(place)
+                                ),
+                            );
+                        }
+                    }
                 }
                 written = write_size(here, written, to)?;
                 if let Ref::Node(id) = node {
@@ -585,6 +640,21 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 }
             }
             Op::Rows { node, field, rows } => {
+                // #5006: the world's arrival is set whole, checked as a place; rows would skip that check.
+                if *field == crate::arrival::F_ARRIVAL {
+                    return refuse(
+                        here,
+                        crate::arrival::UNKNOWN,
+                        "the arrival is set whole, a place's id or none, never in rows",
+                    );
+                }
+                if *field == crate::bodies::F_DEFAULT_FAMILY {
+                    return refuse(
+                        here,
+                        crate::bodies::DEFAULT_FAMILY_REFUSED,
+                        "what the default body is made of is written only by the world",
+                    );
+                }
                 if *field == DOOR_GEOMETRY || *field == 7 {
                     return refuse(
                         here,
@@ -625,9 +695,17 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 field,
                 row,
                 door,
+                bare,
             } => {
                 if new.contains_key(name) || !links.insert(*name) {
                     return refuse(here, "edit.name-twice", format!("{name} is placed twice"));
+                }
+                if *bare && (*field != 0 || !row.is_empty() || door.is_some()) {
+                    return refuse(
+                        here,
+                        "edit.link",
+                        "a bare link writes no field, row or door",
+                    );
                 }
                 if ty.as_str().starts_with("souls:") {
                     return refuse(
@@ -641,6 +719,20 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                         here,
                         "edit.tint-malformed",
                         "a tint's rows are [part, rgb], never a link's",
+                    );
+                }
+                if *field == crate::arrival::F_ARRIVAL {
+                    return refuse(
+                        here,
+                        crate::arrival::UNKNOWN,
+                        "the arrival is a place's id or none, never a link's row",
+                    );
+                }
+                if *field == crate::bodies::F_DEFAULT_FAMILY {
+                    return refuse(
+                        here,
+                        crate::bodies::DEFAULT_FAMILY_REFUSED,
+                        "what the default body is made of is written only by the world",
                     );
                 }
                 if *field == DOOR_GEOMETRY
@@ -663,7 +755,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     }
                 }
                 let at = ends[usize::from(*owner == End::Second)];
-                if !matches!(value(at, *field), None | Some(Value::Array(_))) {
+                if !*bare && !matches!(value(at, *field), None | Some(Value::Array(_))) {
                     return refuse(here, "edit.link", "the owner's field is not a list of rows");
                 }
                 changed.insert(at);

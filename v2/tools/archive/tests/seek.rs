@@ -97,6 +97,146 @@ fn a_seek_gives_the_public_state_at_its_moment() {
     );
 }
 
+/// 27 Nov (Eden on soul.game at 00:24 UTC, 404 for the new day's index): a day's index was first written with the day's
+/// first bundle, which a still world writes late or never, so Pause and Back 1 min in a day's first minute asked for an
+/// index not there (the seek's walk, and the next bundle's lookup after the day before's last). The next day's index is
+/// written, empty, with the day before's: in the first minute of the day after a day with a bundle every index those
+/// ask for is there, still world or busy, and once the day's first bundle closes its index names it over the empty one.
+#[test]
+fn the_first_minute_of_a_new_day_asks_no_index_that_is_not_there() {
+    const DAY: i64 = 86_400_000_000;
+    let index = |store: &Memory, day: i64| {
+        store
+            .get(&format!("{PREFIX}bundles/{day:08}/index"))
+            .expect("get")
+            .map(|o| replica::history::DayIndex::read(&o.bytes).expect("a day index"))
+    };
+    // Still after day 0's twelve minutes; then busy for day 1's first thirty seconds.
+    for next in [0, 30] {
+        let (store, header, log, start) = recorded_with(7, next);
+        let day1 = index(&store, 1).expect("day 1's index, from its first minute");
+        assert_eq!(day1.day, 1);
+        assert_eq!(
+            day1.bundles.is_empty(),
+            next == 0,
+            "{next} s of day 1: {day1:?}"
+        );
+        if next > 0 {
+            assert!(index(&store, 2).expect("day 2's, ahead").bundles.is_empty());
+        }
+        // Back 1 min and Pause, 30 s into day 1, and midnight itself
+        for at in [DAY + 30_000_000 - 60_000_000, DAY + 30_000_000, DAY] {
+            let got = seek(&store, PREFIX, &header, at).expect("seeks");
+            assert_eq!(
+                got.requests as usize,
+                got.keys.len(),
+                "{next} s of day 1, at {at} µs: every key asked is there: {:?}",
+                got.keys
+            );
+            assert_eq!(
+                public_snapshot(&got.state, &Redactions::default()),
+                truth(&header, &log, &start, at),
+                "{next} s of day 1, at {at} µs"
+            );
+        }
+    }
+}
+
+/// A world busy on day 0 and then still for three days: day 1 has an index (written ahead, empty), days 2 and 3 none.
+/// Back 1 min and Pause 30 s into day 3, and a moment of day 2, walk back over the days with no index to day 0's last
+/// bundle and give the state it left the world in; no day before day 0 is asked for.
+#[test]
+fn a_world_still_for_days_seeks_back_over_the_days_with_no_index() {
+    const DAY: i64 = 86_400_000_000;
+    let (store, header, log, start) = recorded_with(7, 0);
+    let has = |day: i64| {
+        store
+            .get(&format!("{PREFIX}bundles/{day:08}/index"))
+            .expect("get")
+            .is_some()
+    };
+    assert_eq!([0, 1, 2, 3].map(has), [true, true, false, false]);
+    for at in [
+        3 * DAY - 30_000_000,
+        3 * DAY + 30_000_000,
+        2 * DAY + DAY / 2,
+    ] {
+        let got = seek(&store, PREFIX, &header, at).expect("seeks over the still days");
+        assert_eq!(
+            public_snapshot(&got.state, &Redactions::default()),
+            truth(&header, &log, &start, at),
+            "at {at} µs"
+        );
+        // each day from at's back to day 0, then the bundle; of them day 1's empty index, day 0's and the bundle read
+        assert_eq!(
+            got.requests as i64,
+            at / DAY + 2,
+            "at {at} µs: {:?}",
+            got.keys
+        );
+        assert_eq!(got.keys.len(), 3, "at {at} µs: {:?}", got.keys);
+    }
+}
+
+/// 24 Nov (Eden on soul.game, "That moment could not be loaded"): a bundle's snapshot holds no timers, so a timer set
+/// before its window and cleared in it is not refused (`timer-missing`); the seek gives the state it gives without it.
+#[test]
+fn a_timer_set_before_a_window_and_cleared_in_it_seeks() {
+    let (store, header, _, _) = recorded();
+    let ix = replica::history::DayIndex::read(
+        &store
+            .get(&format!("{PREFIX}bundles/00000000/index"))
+            .expect("get")
+            .expect("an index")
+            .bytes,
+    )
+    .expect("a day index");
+    let (_, key, hash) = ix.bundles.last().expect("a bundle").clone();
+    let b = replica::history::Bundle::read_named(
+        &archive::bundle_body(&store.get(&key).expect("get").expect("there").bytes)
+            .expect("inflates"),
+        &hash,
+    )
+    .expect("a bundle");
+    let Value::Map(mut view) = b.view.clone() else {
+        panic!("a view is a map")
+    };
+    let Some(Value::Array(mut records)) = view.get(&8).cloned() else {
+        panic!("records")
+    };
+    // The window's first change, again as the clear of a timer its node set before the window.
+    let i = records
+        .iter()
+        .position(|r| matches!(r, Value::Map(m) if m.contains_key(&7)))
+        .expect("a change");
+    let Value::Map(mut clear) = records[i].clone() else {
+        unreachable!()
+    };
+    let timer = clear.get(&6).expect("a node").clone();
+    clear.remove(&7);
+    clear.insert(
+        11,
+        Value::Array(vec![Value::Map([(1, Value::Uint(2)), (2, timer)].into())]),
+    );
+    records.insert(i, Value::Map(clear));
+    view.insert(8, Value::Array(records));
+    let with = replica::history::Bundle::new(
+        b.header.clone(),
+        b.start,
+        b.length,
+        b.snapshot.clone(),
+        Value::Map(view),
+    )
+    .expect("a bundle");
+    let at = b.start + b.length - 1;
+    let want = replica::history::seek::state_at(&b, &header, at).expect("seeks");
+    let got = replica::history::seek::state_at(&with, &header, at).expect("seeks across the clear");
+    assert_eq!(
+        public_snapshot(&got, &Redactions::default()),
+        public_snapshot(&want, &Redactions::default())
+    );
+}
+
 #[test]
 fn a3_the_event_index_holds_time_kind_node_and_actor_only() {
     let (store, _, _, _) = recorded();

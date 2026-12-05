@@ -15,7 +15,8 @@
 //!   [`EXIT_TICK_STALLED`], and a supervisor restarts it (`v2/tools/stall-test` in the test; systemd in production).
 //!   Through a stall it still tells systemd it is alive, so systemd's own 5 s watchdog ends only a process whose
 //!   watchdog thread is frozen too. It ends the process with `exit`, not `abort`: a memory dump could eat the two
-//!   seconds a restart has.
+//!   seconds a restart has. What it says never holds it up (#5634, `worldd::said`): a stderr or stdout nothing reads
+//!   loses its lines, and the exit comes all the same.
 //!
 //! The world here holds only its time line: loading a world's state is K5's.
 
@@ -35,8 +36,13 @@ pub const LIMIT_MS: i64 = 500;
 /// No tick for this long is a wedged clock, which ends the process, ms. A host's pause seen in CI was 505 ms (two
 /// runners, 21 Nov 2026); the longest real hold of a world's thread on record was 11 s (a 100-agent join burst in
 /// the first engine, #2631), which recovered on its own. Past both, a wedged clock is still restarted within about
-/// 17 s (this, then K7's 2 s restart).
-pub const HARD_MS: i64 = 15_000;
+/// 17 s (this, then K7's 2 s restart). The heap-profile build, a hundred times slower and for a test box only, lifts
+/// it to ten hours (M12, #5511).
+pub const HARD_MS: i64 = if cfg!(feature = "heap-profile") {
+    36_000_000
+} else {
+    15_000
+};
 /// Ticks a second.
 const RATE: i64 = 20;
 /// The wall clock read once at start, carried on by the monotonic clock: µs from the Unix epoch. The world's loop
@@ -107,29 +113,49 @@ pub fn watch_to(beat: Arc<Heartbeat>, mut real: Real, limit_ms: i64, hard_ms: i6
     let stalls = &worldd::measures::STALLS;
     std::thread::spawn(move || {
         let mut w = Watch::new(limit_ms, hard_ms);
+        let ahead_ms = &worldd::measures::CLOCK_AHEAD_MS;
+        let mut said = ahead_ms.load(std::sync::atomic::Ordering::Relaxed);
         for k in 1u64.. {
             std::thread::sleep(Duration::from_millis(10));
             let (tick, at) = beat.read();
             let quiet = (real.now() - at) / 1000;
+            // #5634: its lines never hold it up (`worldd::said`), so no print keeps it from the exit.
             match w.look(quiet) {
                 Verdict::Wedged => {
-                    println!("watchdog: tick-stalled: no tick for {quiet} ms after tick {tick}");
-                    eprintln!("worldd: tick-stalled: no tick for {quiet} ms after tick {tick}");
-                    std::process::exit(EXIT_TICK_STALLED);
+                    use worldd::said::To;
+                    worldd::said::exit(
+                        EXIT_TICK_STALLED,
+                        vec![
+                            (
+                                To::Out,
+                                format!(
+                                    "watchdog: tick-stalled: no tick for {quiet} ms after tick {tick}"
+                                ),
+                            ),
+                            (
+                                To::Err,
+                                format!(
+                                    "worldd: tick-stalled: no tick for {quiet} ms after tick {tick}"
+                                ),
+                            ),
+                        ],
+                    );
                 }
                 Verdict::Stalled => {
-                    println!(
+                    worldd::said::out(format!(
                         "watchdog: stalled: no tick for {quiet} ms after tick {tick}; running on (ends at {} ms)",
                         w.hard
-                    );
-                    eprintln!(
+                    ));
+                    worldd::said::err(format!(
                         "worldd: stalled: no tick for {quiet} ms after tick {tick}; running on"
-                    );
+                    ));
                     stalls.began(quiet);
                 }
                 Verdict::Again(ms) => {
-                    println!("watchdog: ticking again after a stall of {ms} ms, at tick {tick}");
-                    eprintln!("worldd: ticking again after a stall of {ms} ms");
+                    worldd::said::out(format!(
+                        "watchdog: ticking again after a stall of {ms} ms, at tick {tick}"
+                    ));
+                    worldd::said::err(format!("worldd: ticking again after a stall of {ms} ms"));
                     stalls.ended(ms);
                 }
                 Verdict::Quiet if w.stalled => stalls.now(quiet),
@@ -138,6 +164,18 @@ pub fn watch_to(beat: Arc<Heartbeat>, mut real: Real, limit_ms: i64, hard_ms: i6
             // Short of the hard limit: alive, told to the service manager twice a second (O1, #2730).
             if k % 50 == 0 {
                 crate::alive();
+                // O10 (#2806): the machine's clock against the world's, each half second. The world runs on the
+                // steady clock, so a step of the machine's moves nothing; it is said by name and kept in `health.json`.
+                let ahead = (real.now() - worldd::answers::now()) / 1000;
+                ahead_ms.store(ahead, std::sync::atomic::Ordering::Relaxed);
+                if (ahead - said).abs() >= 1000 {
+                    worldd::said::err(format!(
+                        "worldd: clock.stepped: the machine's clock moved {} ms while the world ran; world time goes \
+                         on by the steady clock, {ahead} ms ahead of the machine's",
+                        said - ahead
+                    ));
+                    said = ahead;
+                }
             }
         }
     });

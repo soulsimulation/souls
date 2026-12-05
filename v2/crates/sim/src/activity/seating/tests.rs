@@ -30,7 +30,7 @@ use replica::tree::{Rules, Tree};
 use replica::world_model::{Audience, Kind, plain};
 
 use super::{Seating, Target};
-use crate::activity::carry::{Carry, HEIGHT, yaw_toward};
+use crate::activity::carry::{Carry, Fixed, HEIGHT, yaw_toward};
 use crate::activity::{Activities, Ask};
 use crate::controller::Controller;
 use crate::ground::Piece;
@@ -53,6 +53,8 @@ const WALKER: &str =
 const CREW_KIND: &str =
     "mars:carry_activity@12200000000000000000000000000000000000000000000000000000000000000b19";
 const ROLES: [&str; 2] = ["mars:crew-front", "mars:crew-back"];
+/// The crew's role several take beside its part (0.135 C5's sides), after its front and its back.
+const SIDE: &str = "mars:crew-side";
 /// The test world's yard and site (`v2/tools/testworld`, B17), µm on the ground.
 const YARD: Vec3 = Vec3 {
     x: 40_000_000,
@@ -125,12 +127,9 @@ fn kinds() -> (Kinds, Vec<(String, String)>) {
     (kinds, files)
 }
 
-fn structure(kinds: &Kinds, files: &[(String, String)]) -> Structure {
-    let sources: Vec<(&str, &str)> = files
-        .iter()
-        .map(|(a, b)| (a.as_str(), b.as_str()))
-        .collect();
-    Structure::new(kinds, &sources)
+/// The rule, read from the same entries (E201: braces and plans are entry data).
+fn structure(_: &Kinds, _: &[(String, String)]) -> Structure {
+    Structure::from_entries(&crate::structure::library(&["construction"]))
 }
 
 fn family() -> Family {
@@ -146,7 +145,7 @@ fn family() -> Family {
         .expect("a family with hands")
 }
 
-/// The crew: a front and a back carrier, each taking its body's hands.
+/// The crew: a front and a back carrier, each taking its body's hands, and sides beside the part (0.135 C5), up to six.
 fn crew_kind() -> ActivityKind {
     let role = |r: &str| {
         Value::Map(BTreeMap::from([
@@ -164,9 +163,13 @@ fn crew_kind() -> ActivityKind {
     ActivityKind::from_value(&Value::Map(BTreeMap::from([
         (1, Value::Text(n(CREW_KIND))),
         (2, Value::Uint(1)),
-        (3, Value::Array(ROLES.iter().map(|r| role(r)).collect())),
+        (
+            3,
+            Value::Array(ROLES.iter().chain([&SIDE]).map(|r| role(r)).collect()),
+        ),
         (4, Value::Uint(600_000_000)),
         (5, Value::Uint(400_000)),
+        (6, Value::Uint(6)),
     ])))
     .expect("the crew")
 }
@@ -526,7 +529,7 @@ impl W {
         self.acts.next = self.tree.next();
     }
 
-    /// A crew of Souls `ks` on `place`: proposed, joined and started (B5).
+    /// A crew of Souls `ks` on `place`: proposed, joined and started (B5); a third joins as its side.
     fn crew(&mut self, place: Id, ks: &[usize]) -> Id {
         self.sync();
         let a = self.ask(ks[0]);
@@ -541,15 +544,16 @@ impl W {
                 .join(
                     &mut self.tree,
                     &mut self.mint,
+                    &mut self.c,
                     a,
                     self.bodies[*k],
                     act,
-                    &n(ROLES[i]),
+                    &n(ROLES.get(i).copied().unwrap_or(SIDE)),
                     1,
                 )
                 .expect("joined");
         }
-        if ks.len() == 2 {
+        if ks.len() >= 2 {
             self.sync();
             let a = self.ask(ks[0]);
             self.acts
@@ -691,7 +695,7 @@ impl W {
             act,
             part,
             (lift, turn),
-            inside,
+            (Vec3::ZERO, inside),
         ))?;
         let end = v(
             target.at.x - SET_IN * (target.at.x - from.x).signum(),
@@ -717,7 +721,9 @@ impl W {
             }
             self.t += TICK;
             let (f, b) = (add(c, across), add(c, v(-across.x, 0, -across.z)));
-            named(carry.step(&mut self.tree, self.t, f, b))?;
+            // The way here is scripted, not walked, with B9's board for the part: it is not checked against geometry.
+            let fixed = Fixed::new(Vec::new());
+            named(carry.step(&mut self.tree, self.t, f, b, &fixed))?;
             self.carriers.insert(self.bodies[ks[0]], f);
             self.carriers.insert(self.bodies[ks[1]], b);
             self.snapshot(None);
@@ -882,7 +888,7 @@ fn a1_to_a4_two_frames_and_two_beams_seated_held_released_and_taken_back_to_the_
         let mut m = w.mint.clone();
         named(
             w.seating
-                .check(&w.tree, &w.acts, &mut m, act, f, &target, REACH),
+                .check(&w.tree, &w.acts, &mut m, act, f, &target, REACH, &[]),
         )
         .expect("nothing refuses");
         w.move_part(act, ks, f, from, frame_across, Quat::IDENTITY, &target)
@@ -911,15 +917,14 @@ fn a1_to_a4_two_frames_and_two_beams_seated_held_released_and_taken_back_to_the_
         .map(|h| w.tree.node(h).expect("a node").id())
         .collect();
 
-    // A3, early: a frame held by two (hold crew 1) may lose one holder; the last is refused, the frame not braced.
-    w.leave(holds[0], 1)
-        .expect("one of two may go; the frame is still held");
-    let early = w.leave(holds[0], 0).expect_err("refused");
+    // A3, early: a frame held by its two (hold crew 2, #5067: one on each post) may lose neither before it is
+    // braced: refused by name, both still holding.
+    let early = w.leave(holds[0], 1).expect_err("refused");
     println!(
-        "A3: frame A's last holder leaves before the beams: {}: {}",
+        "A3: one of frame A's two holders leaves before the beams: {}: {}",
         early.0, early.1
     );
-    assert_eq!(early.0, "support.none");
+    assert_eq!(early.0, "support.holders");
 
     w.phase("beams-in");
     // A2: two Souls seat each beam; its two joints and its hand-off to the slot are one commit.
@@ -950,6 +955,7 @@ fn a1_to_a4_two_frames_and_two_beams_seated_held_released_and_taken_back_to_the_
     }
 
     // A3: braced on both columns, the frames stand; the holders let go and the holds end.
+    w.leave(holds[0], 1).expect("frame A stands");
     w.leave(holds[0], 0).expect("frame A stands");
     w.leave(holds[1], 2).expect("frame B stands");
     w.leave(holds[1], 3).expect("frame B stands");
@@ -1044,6 +1050,31 @@ fn a1_to_a4_two_frames_and_two_beams_seated_held_released_and_taken_back_to_the_
     }
 }
 
+/// `part` takes the crew that carries (0.135 C5): a crew of three, a side beside its front and back, passes the
+/// checks a pair passes. One Soul alone is still too few.
+#[test]
+fn a5_a_crew_with_a_side_moves_a_part() {
+    let mut w = world();
+    let ground = w.ground;
+    let fa = w.frames[0];
+    let act = w.crew(ground, &[0, 1, 2]);
+    assert_eq!(w.acts.members(act).map(<[_]>::len), Some(3));
+    assert!(w.acts.started(act), "a crew of three starts");
+    let t = w.in_bay("upright_a", vec![], true);
+    let mut m = w.mint.clone();
+    let r = named(
+        w.seating
+            .check(&w.tree, &w.acts, &mut m, act, fa, &t, REACH, &[]),
+    );
+    assert!(r.is_ok(), "a crew of three is a crew: {r:?}");
+    let alone = w.crew(ground, &[3]);
+    let r = named(
+        w.seating
+            .check(&w.tree, &w.acts, &mut m, alone, fa, &t, REACH, &[]),
+    );
+    assert_eq!(r.err().map(|e| e.0).as_deref(), Some("crew.size"));
+}
+
 #[test]
 fn a5_each_refusal_is_returned_before_anyone_moves() {
     let mut w = world();
@@ -1054,7 +1085,7 @@ fn a5_each_refusal_is_returned_before_anyone_moves() {
         let mut m = w.mint.clone();
         let r = named(
             w.seating
-                .check(&w.tree, &w.acts, &mut m, act, part, target, reach),
+                .check(&w.tree, &w.acts, &mut m, act, part, target, reach, &[]),
         );
         assert_eq!(
             (w.tree.to_state(), w.seating.parts.len()),

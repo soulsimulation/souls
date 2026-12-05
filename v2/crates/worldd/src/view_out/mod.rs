@@ -49,15 +49,20 @@
 //!     its words. The public writer ([`PublicWriter`]) given the importer's name dictionary also writes the words of
 //!     the place names its public nodes reference (import-eden's field 4, a SHA-256 of the words; #3574) as
 //!     `[hash, words]` rows: the baseline's for its state, a part's for the nodes its records create, each checked
-//!     against its hash (#3571's rule).
+//!     against its hash (#3571's rule). A text file is derived from the store, not exact (W7, #2826): a removal after
+//!     it was written takes the removed references' rows out of it ([`purge_text`], `worldd::removal`), and a text
+//!     file written again from the recovery chain on a start is written without them, replacing what the disk holds
+//!     when it differs ([`PublicWriter`]'s `text_again`), so a restart never brings removed words back and never
+//!     refuses a purged file as `stream-immutable`. Parts, baselines and their recovery objects are never changed.
 //! 11. **A still world says so** (V5b, #3460). [`follow`] is handed the world's clock and tells the writer the world's
 //!     time now ([`Writer::idle`]) after each frame, and at least every 20 ms without one. Once a stretch's time has
 //!     passed, with [`SETTLE_US`] more for its last records to be synced, the open stretch is written, so a burst after a
 //!     still while is on the page within the usual lag rather than waiting for the next record. With nothing open, the
 //!     pointer says the world is still up to world-now less [`SETTLE_US`] (`quiet(until)`), every [`QUIET_EVERY_US`] of
-//!     world time; a page plays a still world to there, and no empty part is ever written (rule 3). A record that
-//!     reaches the writer later than [`SETTLE_US`] after its world time is still written, in its own stretch; a page
-//!     that has drawn past it has missed only its motion, never its state.
+//!     world time (the public stream's every [`PUBLIC_QUIET_EVERY_US`]); a page plays a still world to there, and no
+//!     empty part is ever written (rule 3). A record that reaches the writer later than [`SETTLE_US`] after its world
+//!     time is still written, in its own stretch; a page that has drawn past it has missed only its motion, never its
+//!     state.
 //! 12. **A hiding place's contents stay out** (#3948). The public writer opened with the world's closed kinds
 //!     ([`PublicWriter::open_hiding`]) leaves what a closed container holds out of its state and baselines
 //!     ([`crate::closed::Closed::hides`]) and its entries ([`crate::closed::Inside`], the hub's rule), until it is
@@ -117,6 +122,145 @@ mod trace {
     }
 }
 
+/// What the public stream's thread, and the threads it writes beside it, write and sync (#2803 follow-up): bytes, files
+/// synced, the waits for them and parts published, counted always (`stream_io` in `health.json`, the served check of
+/// how many syncs a part costs) and the syncs timed with `STREAM_PROFILE=1`. A thread counts once [`io::count_here`]
+/// is called on it, and the threads [`beside`] starts from one: the views' writers and other threads are not counted.
+pub mod io {
+    // The sync time is wall time, off unless the profile asks for it (K7 allows it, as in `measures`).
+    #![allow(clippy::disallowed_methods)]
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    // 1 on the stream's thread, 2 on a thread writing beside it, 0 elsewhere.
+    thread_local!(static HERE: Cell<u8> = const { Cell::new(0) });
+    // On the stream's thread, inside `stage`: its syncs are one wait, counted when it ends.
+    thread_local!(static STAGED: Cell<u32> = const { Cell::new(0) });
+    /// Bytes written, files synced, sync waits, parts published, and the files synced and waits while writing a part
+    /// (from its recovery objects to its pointer), in that order.
+    static COUNTS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+    /// Nanoseconds spent in syncs, summed over the threads that synced (profile only).
+    static SYNC_NS: AtomicU64 = AtomicU64::new(0);
+    /// Counts what this thread writes and syncs from now on: the stream's own thread, and the part writer's
+    /// ([`super::PublicWriter::write_beside`]), whose waits are a part's now.
+    pub fn count_here() {
+        HERE.set(1);
+    }
+    /// What a thread started from this one to write beside it is counted as.
+    pub(super) fn kind() -> u8 {
+        HERE.get().min(1) * 2
+    }
+    pub(super) fn set_kind(k: u8) {
+        HERE.set(k);
+    }
+    pub(super) fn wrote(n: usize) {
+        if HERE.get() > 0 {
+            COUNTS[0].fetch_add(n as u64, Relaxed);
+        }
+    }
+    #[cfg(test)]
+    thread_local! {
+        /// Each sync on this thread waits this long first, ms: a slow disk.
+        pub(super) static SLOW_SYNC_MS: Cell<u64> = const { Cell::new(0) };
+        /// Staged kill: the `n`th file this thread names, and every one after, is refused (0: none), as if the
+        /// process died just before it.
+        pub(super) static KILL_AT: Cell<u64> = const { Cell::new(0) };
+    }
+    /// A file is about to get its final name: refused from a staged kill on (tests only).
+    pub(super) fn naming() -> std::io::Result<()> {
+        #[cfg(test)]
+        {
+            let at = KILL_AT.get();
+            if at == 1 {
+                return Err(std::io::Error::other("killed (test)"));
+            }
+            if at > 1 {
+                KILL_AT.set(at - 1);
+            }
+        }
+        Ok(())
+    }
+    /// A file's sync, counted, and a wait of the stream's own unless inside a [`stage`]; timed when the profile is on.
+    pub(super) fn sync(f: &std::fs::File) -> std::io::Result<()> {
+        #[cfg(test)]
+        if SLOW_SYNC_MS.get() > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(SLOW_SYNC_MS.get()));
+        }
+        let here = HERE.get();
+        if here == 0 {
+            return f.sync_all();
+        }
+        COUNTS[1].fetch_add(1, Relaxed);
+        if here == 1 && STAGED.get() == 0 {
+            COUNTS[2].fetch_add(1, Relaxed);
+        }
+        let t = super::prof::on().then(std::time::Instant::now);
+        let done = f.sync_all();
+        if let Some(t) = t {
+            SYNC_NS.fetch_add(t.elapsed().as_nanos() as u64, Relaxed);
+        }
+        done
+    }
+    /// `write`, whose syncs (here and on threads beside it, joined in it) the stream's thread waits for as one.
+    pub(super) fn stage<T>(write: impl FnOnce() -> T) -> T {
+        if HERE.get() != 1 {
+            return write();
+        }
+        let before = COUNTS[1].load(Relaxed);
+        STAGED.set(STAGED.get() + 1);
+        let done = write();
+        STAGED.set(STAGED.get() - 1);
+        if STAGED.get() == 0 && COUNTS[1].load(Relaxed) > before {
+            COUNTS[2].fetch_add(1, Relaxed);
+        }
+        done
+    }
+    /// A part begins to be written: the syncs and waits so far.
+    pub(super) fn part_begins() -> [u64; 2] {
+        [COUNTS[1].load(Relaxed), COUNTS[2].load(Relaxed)]
+    }
+    /// The part begun at `at` is written: one part, and its syncs and waits.
+    pub(super) fn part_written(at: [u64; 2]) {
+        if HERE.get() == 1 {
+            // The part last, so a reading never has more parts than their syncs and waits.
+            COUNTS[4].fetch_add(COUNTS[1].load(Relaxed).saturating_sub(at[0]), Relaxed);
+            COUNTS[5].fetch_add(COUNTS[2].load(Relaxed).saturating_sub(at[1]), Relaxed);
+            COUNTS[3].fetch_add(1, Relaxed);
+        }
+    }
+    /// `[bytes, syncs, waits, parts, part syncs, part waits]` so far, and the syncs' time (ns, profile only).
+    pub fn totals() -> ([u64; 6], u64) {
+        (
+            std::array::from_fn(|i| COUNTS[i].load(Relaxed)),
+            SYNC_NS.load(Relaxed),
+        )
+    }
+    /// The part writer's thread (`stream_files` in `health.json`): the steps waiting for it and their bytes, the steps
+    /// it has done, and the wall time it spent doing them (ns). Always counted: two clock reads a step.
+    static FILES: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+    /// A step of `bytes` handed to the part writer.
+    pub(super) fn files_queued(bytes: u64) {
+        FILES[0].fetch_add(1, Relaxed);
+        FILES[1].fetch_add(bytes, Relaxed);
+    }
+    /// A step of `bytes` taken off the part writer's queue (to run, or to drop after a refusal).
+    pub(super) fn files_taken(bytes: u64) {
+        FILES[0].fetch_sub(1, Relaxed);
+        FILES[1].fetch_sub(bytes, Relaxed);
+    }
+    /// `step` run on the part writer's thread, timed.
+    pub(super) fn files_run<T>(step: impl FnOnce() -> T) -> T {
+        let t = std::time::Instant::now();
+        let done = step();
+        FILES[3].fetch_add(t.elapsed().as_nanos() as u64, Relaxed);
+        FILES[2].fetch_add(1, Relaxed);
+        done
+    }
+    /// `[waiting, waiting bytes, done, busy ns]`.
+    pub fn files() -> [u64; 4] {
+        std::array::from_fn(|i| FILES[i].load(Relaxed))
+    }
+}
+
 mod prof {
     // A profile is wall time on the writer's thread, off unless asked for (K7 allows it, as in `measures`).
     #![allow(clippy::disallowed_methods)]
@@ -139,6 +283,8 @@ mod prof {
     ];
     struct P {
         ns: [u128; 13],
+        /// Per stage: bytes written, files synced, sync waits and the syncs' time (ns), from [`super::io`].
+        io: [[u64; 4]; 13],
         records: u64,
         parts: u64,
         whole: u64,
@@ -147,7 +293,7 @@ mod prof {
         causes: std::collections::BTreeMap<&'static str, u64>,
     }
     thread_local!(static P_: RefCell<Option<P>> = const { RefCell::new(None) });
-    fn on() -> bool {
+    pub(super) fn on() -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *ON.get_or_init(|| std::env::var("STREAM_PROFILE").is_ok_and(|v| v == "1"))
     }
@@ -160,20 +306,26 @@ mod prof {
             })
             .unwrap_or(0)
     }
-    pub struct Lap(Option<Instant>);
+    pub struct Lap(Option<(Instant, [u64; 4])>);
+    fn io_now() -> [u64; 4] {
+        let ([bytes, syncs, waits, ..], ns) = super::io::totals();
+        [bytes, syncs, waits, ns]
+    }
     impl Lap {
         pub fn start() -> Lap {
-            Lap(on().then(Instant::now))
+            Lap(on().then(|| (Instant::now(), io_now())))
         }
         pub fn mark(&mut self, stage: usize) {
-            let Some(t) = self.0 else { return };
+            let Some((t, io0)) = self.0 else { return };
             let now = Instant::now();
             let d = now.duration_since(t).as_nanos();
-            self.0 = Some(now);
+            let io1 = io_now();
+            self.0 = Some((now, io1));
             P_.with(|p| {
                 let mut p = p.borrow_mut();
                 let p = p.get_or_insert_with(|| P {
                     ns: [0; 13],
+                    io: [[0; 4]; 13],
                     records: 0,
                     parts: 0,
                     whole: 0,
@@ -182,6 +334,9 @@ mod prof {
                     causes: Default::default(),
                 });
                 p.ns[stage] += d;
+                for (k, v) in p.io[stage].iter_mut().enumerate() {
+                    *v += io1[k].saturating_sub(io0[k]);
+                }
             });
         }
     }
@@ -215,6 +370,14 @@ mod prof {
             );
             for (i, n) in NAMES.iter().enumerate() { line += &format!(" {n} {:.0}ms", ms(p.ns[i])); }
             line += &format!(" structural-by {:?}", p.causes);
+            // Per stage that wrote: bytes, files synced, waits, and the syncs' summed time (beside threads overlap).
+            line += " io";
+            for (i, n) in NAMES.iter().enumerate() {
+                let [b, s, w, t] = p.io[i];
+                if b + s + w > 0 {
+                    line += &format!(" {n} {b}B {s}syncs {w}waits {:.0}ms", t as f64 / 1e6);
+                }
+            }
             eprintln!("{line}");
             *g = None;
         });
@@ -234,6 +397,11 @@ enum Start {
 pub const SETTLE_US: Micros = 100_000;
 /// How often, in world time, a still world's pointer moves its "quiet until" on (rule 11).
 pub const QUIET_EVERY_US: Micros = stream::PERIOD_US;
+/// The same for the public stream, the pointer every page polls. A record that arrives holds it until its stretch is
+/// cut, so this step adds to the longest wait a page sees between two writes: kept to [`SETTLE_US`]. Each write is
+/// synced; before this the writer wrote it at each idle (every 20 ms), and on a busy disk that storm of syncs held
+/// back the parts after it (the page held, then skipped, after each activity accept).
+pub const PUBLIC_QUIET_EVERY_US: Micros = SETTLE_US;
 /// Parts in one public generation before the next baseline (#3825): 2 minutes of a busy world at 2 parts a second,
 /// so a new viewer fetches the baseline and at most 2 minutes of parts.
 pub const GENERATION_PARTS: u64 = 240;
@@ -245,6 +413,16 @@ pub const PRUNE_GRACE: Duration = Duration::from_secs(600);
 
 fn env_u64(name: &str) -> Option<u64> {
     std::env::var(name).ok()?.parse().ok()
+}
+
+/// Whether a structural part is taken on a copy of the whole tree, as before 0.136 (a test's reference only).
+#[cfg(test)]
+fn copy_part() -> bool {
+    tests::COPY_PART.get()
+}
+#[cfg(not(test))]
+fn copy_part() -> bool {
+    false
 }
 
 fn fault(name: &'static str, detail: impl Into<String>) -> Refusal {
@@ -289,13 +467,81 @@ pub fn capture_checkpoint(path: &Path, expected: &sim::checkpoint::Root) -> R<Ve
 pub fn write_whole(path: &Path, bytes: &[u8]) -> R<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
-    let tmp = PathBuf::from(tmp);
-    let mut f = fs::File::create(&tmp).map_err(io)?;
+    whole_via(path, &PathBuf::from(tmp), bytes)
+}
+
+/// As [`write_whole`], for a text file (rule 10), under a temporary name of this write alone (W7, #2826): a removal's
+/// purge and a writer may write one text file at once, each whole, the last rename standing, never one's bytes in
+/// the other's file. A write killed midway leaves its own `.tmp` behind, which the origin never serves.
+pub fn write_text(path: &Path, bytes: &[u8]) -> R<()> {
+    static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(
+        ".{}-{}.tmp",
+        std::process::id(),
+        WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    whole_via(path, &PathBuf::from(tmp), bytes)
+}
+
+fn whole_via(path: &Path, tmp: &Path, bytes: &[u8]) -> R<()> {
+    let mut f = fs::File::create(tmp).map_err(io)?;
     f.write_all(bytes).map_err(io)?;
+    self::io::wrote(bytes.len());
     // Synced before the rename (B1-7): after a power cut the name holds the old bytes or the new, never a short file.
-    f.sync_all().map_err(io)?;
+    self::io::sync(&f).map_err(io)?;
     drop(f);
-    fs::rename(&tmp, path).map_err(io)
+    self::io::naming().map_err(io)?;
+    fs::rename(tmp, path).map_err(io)
+}
+
+/// After a text file was written from `bytes` without the rows `list` names (rule 10, W7 #2826): while the store's
+/// list has changed since, the file again with the list now. A removal after the last read finds the file there and
+/// purges it itself (`worldd::removal`), so no removal lands between and is missed.
+fn settle(store: &Store, path: &Path, bytes: &[u8], mut list: Redactions) -> R<()> {
+    loop {
+        let now = store.redactions();
+        if now == list {
+            return Ok(());
+        }
+        derive(path, purge_text(bytes, &now)?.as_deref().unwrap_or(bytes))?;
+        list = now;
+    }
+}
+
+/// Writes a text file derived from the store (rule 10): whole, unless the disk holds these bytes already.
+fn derive(path: &Path, bytes: &[u8]) -> R<()> {
+    if fs::read(path).is_ok_and(|on_disk| on_disk == bytes) {
+        return Ok(());
+    }
+    if let Some(p) = path.parent() {
+        fs::create_dir_all(p).map_err(io)?;
+    }
+    write_text(path, bytes)
+}
+
+/// A text file (rule 10) without the rows of the references `redactions` names (W7, #2826), or `None` when it holds
+/// none of them. A place name's row, keyed by its hash, is kept.
+pub fn purge_text(bytes: &[u8], redactions: &Redactions) -> R<Option<Vec<u8>>> {
+    let Value::Array(rows) = decode(bytes)
+        .map_err(|e| fault("stream-words", e.to_string()))?
+        .value
+    else {
+        return Err(fault("stream-words", "a text file is a list"));
+    };
+    let held = rows.len();
+    let removed = |row: &Value| match row {
+        Value::Array(p) => p
+            .first()
+            .and_then(|k| replica::effects::read_id(k).ok())
+            .is_some_and(|r| redactions.contains(r)),
+        _ => false,
+    };
+    let kept: Vec<Value> = rows.into_iter().filter(|row| !removed(row)).collect();
+    if kept.len() == held {
+        return Ok(None);
+    }
+    wire(Value::Array(kept)).map(Some)
 }
 
 /// What a writer has written.
@@ -1119,6 +1365,12 @@ pub struct PublicWriter<S> {
     header: Header,
     canonical: Replica,
     player: PublicPlayer,
+    /// The current generation's baseline as the writer reads it once written (#6012): its SHA-256, the generation's
+    /// id, and its format ([`baseline_identity`]). Its bytes are in its file and the recovery seed, not held here.
+    baseline_id: ([u8; 32], Option<u64>),
+    /// In tests only, a copy of the baseline's bytes ([`PublicWriter::set_baseline`] writes it), which they compare
+    /// with the files.
+    #[cfg(test)]
     baseline: Vec<u8>,
     seed: Vec<u8>,
     head: Option<Vec<u8>>,
@@ -1127,6 +1379,9 @@ pub struct PublicWriter<S> {
     chunk_start: u64,
     chunks: Vec<Vec<u8>>,
     records: Vec<Value>,
+    /// While a restart replays a part already published (#6010): each record's public entries are checked as when it
+    /// was made and dropped, as the part's end would clear them.
+    replaying: bool,
     duplicates: Vec<(u64, Id)>,
     changes: BTreeMap<Id, u64>,
     view: View,
@@ -1172,6 +1427,9 @@ pub struct PublicWriter<S> {
     links: std::collections::BTreeSet<Id>,
     left: std::collections::BTreeSet<Id>,
     moved: std::collections::BTreeSet<Id>,
+    /// The nodes the open cut's removes took out, each with what was under it, read before each part applied: their
+    /// rows go, and the links and timers that went with them are among `links` and `timers` (a gesture's end).
+    gone: std::collections::BTreeSet<Id>,
     /// Cuts worked out whole since the writer opened (#4192).
     pub whole_cuts: u64,
     /// The references each node row of the published state holds, and those of the rest of it (#3799).
@@ -1188,6 +1446,20 @@ pub struct PublicWriter<S> {
     still_at: Option<(u64, u64, u64)>,
     /// While [`PublicWriter::sleep`] writes its pointer: the next due change's world time, or none (#2731).
     asleep: Option<Option<Micros>>,
+    /// The world time a still world's pointer was last brought up to (its quiet time, or the newest part's end), so
+    /// [`PublicWriter::idle`] writes it every [`PUBLIC_QUIET_EVERY_US`] (rule 11), not each 20 ms.
+    quiet_from: Option<Micros>,
+    /// The wall time, ms, at which the newest world time the pointer last published (its newest part's end, or the
+    /// quiet time it is still up to) fell, by that pointer's own anchor; `i64::MIN` before the first. How far a viewer
+    /// is behind the world is the wall time now less this (`stream_behind_ms` in `health.json`).
+    /// Shared with the part writer's thread ([`PublicWriter::write_beside`]), which sets it once the pointer is named.
+    shown_wall_ms: Arc<std::sync::atomic::AtomicI64>,
+    /// Beside ([`PublicWriter::write_beside`]): the part writer's thread, which writes, syncs and names what this one
+    /// cuts, in the order cut. None: written here, in turn, as before.
+    files: Option<FilesThread>,
+    /// A part was played into the published state and its files were not all written (a refused write, #2803
+    /// follow-up): the writer's memory is ahead of the disk, so it writes nothing more (`stream-write`).
+    broken: bool,
     /// The world's closed kinds (#3948) and the containers and things it follows them by, for the entries.
     closed_kinds: Closed,
     inside: Inside,
@@ -1201,6 +1473,8 @@ pub struct PublicWriter<S> {
     /// passed `fresh_at`, the cursor recovered ([`PublicWriter::fresh_generation`]).
     fresh: bool,
     fresh_at: u64,
+    /// A part refused part way through on the writer's own tree (0.136): every later record is refused with it.
+    poisoned: Option<Refusal>,
 }
 use std::collections::BTreeMap;
 /// What the public view reads of the source just before one entry (#3667): the parent chains of the nodes the entry
@@ -1283,8 +1557,72 @@ fn stream_effect(header: &Header, value: Value) -> R<Effect> {
         .pop()
         .ok_or_else(|| fault("stream-frame", "missing effect"))
 }
+/// A public record's sequence and world time (its envelope's fields 1 and 2), read in place (#5282): [`stream_effect`]
+/// encodes the record, reads it back whole and checks its names, a part of the stream's core at 1,000 agents for two
+/// numbers. A record whose two fields are not plain integers is read whole, refused as before. Every record is still
+/// read whole, names checked, when the writer's player plays its part, before any of its files is named.
+fn seq_at(header: &Header, record: &Value) -> R<(u64, i64)> {
+    if let Value::Map(m) = record
+        && let Some(Value::Uint(seq)) = m.get(&1)
+        && let Some(at) = match m.get(&2) {
+            Some(Value::Uint(n)) => i64::try_from(*n).ok(),
+            Some(Value::Nint(n)) => i64::try_from(*n).ok().map(|n| -1 - n),
+            _ => None,
+        }
+    {
+        // A debug build (the tests) still reads it whole and checks the two agree.
+        debug_assert!(
+            stream_effect(header, record.clone())
+                .is_ok_and(|e| (e.envelope.sequence, e.envelope.at) == (*seq, at))
+        );
+        return Ok((*seq, at));
+    }
+    let e = stream_effect(header, record.clone())?;
+    Ok((e.envelope.sequence, e.envelope.at))
+}
+/// Adds every reference in `v` to `out`: the set `replica::audience::references` finds, read in place (#5282). That
+/// walk rebuilds a copy of the value it reads, and the words of each part read the whole public state's references.
+fn refs_into(v: &Value, out: &mut std::collections::BTreeSet<Id>) {
+    let mut todo = vec![v];
+    while let Some(v) = todo.pop() {
+        if let Some(r) = replica::audience::reference(v) {
+            out.insert(r);
+            continue;
+        }
+        match v {
+            Value::Array(a) => todo.extend(a.iter()),
+            Value::Map(m) => todo.extend(m.values()),
+            _ => {}
+        }
+    }
+}
+fn refs_of(v: &Value) -> std::collections::BTreeSet<Id> {
+    let mut out = std::collections::BTreeSet::new();
+    refs_into(v, &mut out);
+    out
+}
 fn int(n: i64) -> Value {
     u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint)
+}
+/// A baseline's SHA-256, its generation's id, and its format (a viewer crosses between generations only when the
+/// two name the same): all the writer reads of it once it is written (#6012).
+fn baseline_identity(bytes: &[u8]) -> ([u8; 32], Option<u64>) {
+    (
+        replica::ids::sha256(bytes),
+        replica::stream::public::baseline_format(bytes),
+    )
+}
+/// Whether the published state is the projection `current` but for its version (field 1), as the state with
+/// `current`'s version put in compares: read in place, never copied (#6012; a copy was 49 MB on Eden content).
+fn same_but_version(published: &Value, current: &Value) -> bool {
+    match (published, current) {
+        (Value::Map(a), Value::Map(b)) => {
+            b.contains_key(&1)
+                && a.len() - usize::from(a.contains_key(&1)) + 1 == b.len()
+                && a.iter().all(|(k, v)| *k == 1 || b.get(k) == Some(v))
+        }
+        _ => published == current,
+    }
 }
 fn wire(v: Value) -> R<Vec<u8>> {
     encode(&v).map_err(|e| fault("encoding", e.to_string()))
@@ -1301,6 +1639,13 @@ fn object_map(bytes: &[u8]) -> R<BTreeMap<u64, Value>> {
 fn obj_bytes(m: &BTreeMap<u64, Value>, k: u64) -> R<Vec<u8>> {
     match m.get(&k) {
         Some(Value::Bytes(b)) => Ok(b.clone()),
+        _ => Err(fault("stream-recovery", "missing object bytes")),
+    }
+}
+/// [`obj_bytes`], moved out of `m` (#6010).
+fn take_bytes(m: &mut BTreeMap<u64, Value>, k: u64) -> R<Vec<u8>> {
+    match m.remove(&k) {
+        Some(Value::Bytes(b)) => Ok(b),
         _ => Err(fault("stream-recovery", "missing object bytes")),
     }
 }
@@ -1322,27 +1667,61 @@ fn id_of(header: &Header) -> String {
 /// Writes `bytes` under `path` once (rule 4): whole and synced under `<name>.tmp`, then linked to its name, which fails
 /// if the name exists. A writer killed mid-write leaves only its `.tmp`, which the next write of that name replaces; a
 /// file under a final name is always whole. A name already written must hold the same bytes.
+/// A write the public writer runs beside its own on a scoped thread, or here, in turn, when the OS makes no thread:
+/// a refused thread costs only the overlap, as the writes were before, never the stream (`Scope::spawn` would
+/// panic the writer's thread outside its refusals, and its health would still say serving).
+enum Beside<'scope, T> {
+    Thread(std::thread::ScopedJoinHandle<'scope, R<T>>),
+    Here(R<T>),
+}
+
+fn beside<'scope, T: Send + 'scope>(
+    s: &'scope std::thread::Scope<'scope, '_>,
+    write: impl Fn() -> R<T> + Send + Copy + 'scope,
+) -> Beside<'scope, T> {
+    #[cfg(test)]
+    if tests::NO_THREADS.get() {
+        return Beside::Here(write());
+    }
+    let kind = self::io::kind();
+    match std::thread::Builder::new().spawn_scoped(s, move || {
+        self::io::set_kind(kind);
+        write()
+    }) {
+        Ok(h) => Beside::Thread(h),
+        Err(_) => Beside::Here(write()),
+    }
+}
+
+impl<T> Beside<'_, T> {
+    /// The write's outcome; a panic on its thread is a refused write (`stream-write`).
+    fn join(self, panicked: &'static str) -> R<T> {
+        match self {
+            Beside::Thread(h) => h
+                .join()
+                .unwrap_or_else(|_| Err(fault("stream-write", panicked))),
+            Beside::Here(done) => done,
+        }
+    }
+}
+
 fn immutable(path: &Path, bytes: &[u8]) -> R<()> {
     if let Some(p) = path.parent() {
         fs::create_dir_all(p).map_err(io)?;
     }
-    let same = |path: &Path| -> R<()> {
-        let meta = fs::symlink_metadata(path).map_err(io)?;
-        if !meta.is_file() || meta.file_type().is_symlink() || fs::read(path).map_err(io)? != bytes
-        {
-            return Err(fault("stream-immutable", "existing bytes differ"));
-        }
-        Ok(())
-    };
+    let same = |path: &Path| same_bytes(path, bytes);
     if path.exists() {
         return same(path);
     }
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
-    let written =
-        fs::File::create(&tmp).and_then(|mut f| f.write_all(bytes).and_then(|_| f.sync_all()));
-    if let Err(e) = written {
+    let written = fs::File::create(&tmp).and_then(|mut f| {
+        f.write_all(bytes)?;
+        self::io::wrote(bytes.len());
+        self::io::sync(&f)
+    });
+    if let Err(e) = written.and_then(|()| self::io::naming()) {
         let _ = fs::remove_file(&tmp);
         return Err(io(e));
     }
@@ -1352,6 +1731,457 @@ fn immutable(path: &Path, bytes: &[u8]) -> R<()> {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => same(path),
         Err(e) => Err(io(e)),
+    }
+}
+
+/// Whether `path` is a plain file holding `bytes`: an immutable file already there (`stream-immutable` if not).
+fn same_bytes(path: &Path, bytes: &[u8]) -> R<()> {
+    let meta = fs::symlink_metadata(path).map_err(io)?;
+    if !meta.is_file() || meta.file_type().is_symlink() || fs::read(path).map_err(io)? != bytes {
+        return Err(fault("stream-immutable", "existing bytes differ"));
+    }
+    Ok(())
+}
+
+/// One part's files (#2803 follow-up): each written under its temporary name with no sync, then all synced together,
+/// the stream's thread waiting once ([`Group::sync`]), then named in the order they were added ([`Group::name`]), the
+/// last ([`Group::last`], the pointer) on its own ([`Group::name_last`]). So every file is still synced before its
+/// name (B1-7) and named after the files it names, as [`write_whole`] and [`immutable`] each do one at a time. What is
+/// not named when the group is dropped (a refused write) leaves no temporary file.
+#[derive(Default)]
+struct Group<'a> {
+    files: Vec<Pending<'a>>,
+    last: Option<Pending<'a>>,
+}
+
+struct Pending<'a> {
+    tmp: PathBuf,
+    path: PathBuf,
+    file: Option<fs::File>,
+    /// An immutable file's bytes: linked to its name, which may only ever hold them ([`immutable`]). None: renamed
+    /// over its name ([`write_whole`]).
+    immutable: Option<&'a [u8]>,
+}
+
+impl<'a> Group<'a> {
+    fn written(path: &Path, bytes: &[u8], immutable: Option<&'a [u8]>) -> R<Pending<'a>> {
+        let mut tmp = path.as_os_str().to_owned();
+        tmp.push(".tmp");
+        let tmp = PathBuf::from(tmp);
+        let file = fs::File::create(&tmp).and_then(|mut f| f.write_all(bytes).map(|_| f));
+        match file {
+            Ok(f) => {
+                self::io::wrote(bytes.len());
+                Ok(Pending {
+                    tmp,
+                    path: path.to_owned(),
+                    file: Some(f),
+                    immutable,
+                })
+            }
+            Err(e) => {
+                let _ = fs::remove_file(&tmp);
+                Err(io(e))
+            }
+        }
+    }
+    /// `bytes` to go whole over `path`, as [`write_whole`].
+    fn whole(&mut self, path: &Path, bytes: &[u8]) -> R<()> {
+        self.files.push(Self::written(path, bytes, None)?);
+        Ok(())
+    }
+    /// The immutable file `path`, as [`immutable`]: one already there must hold `bytes`, and is not written again.
+    fn immutable(&mut self, path: &Path, bytes: &'a [u8]) -> R<()> {
+        if let Some(p) = path.parent() {
+            fs::create_dir_all(p).map_err(io)?;
+        }
+        if path.exists() {
+            return same_bytes(path, bytes);
+        }
+        self.files.push(Self::written(path, bytes, Some(bytes))?);
+        Ok(())
+    }
+    /// `bytes` to go whole over `path` after every other file of the group is named.
+    fn last(&mut self, path: &Path, bytes: &[u8]) -> R<()> {
+        self.last = Some(Self::written(path, bytes, None)?);
+        Ok(())
+    }
+    /// Every file synced, each on a thread of its own beside this one: one wait.
+    fn sync(&mut self) -> R<()> {
+        let files: Vec<&fs::File> = self
+            .files
+            .iter()
+            .chain(&self.last)
+            .filter_map(|p| p.file.as_ref())
+            .collect();
+        let Some((first, rest)) = files.split_first() else {
+            return Ok(());
+        };
+        self::io::stage(|| {
+            std::thread::scope(|s| {
+                let others: Vec<_> = rest
+                    .iter()
+                    .map(|f| beside(s, move || self::io::sync(f).map_err(io)))
+                    .collect();
+                let mut done = self::io::sync(first).map_err(io);
+                for h in others {
+                    done = done.and(h.join("a file's sync panicked"));
+                }
+                done
+            })
+        })
+    }
+    fn name_one(p: Pending<'_>) -> R<()> {
+        drop(p.file);
+        if let Err(e) = self::io::naming() {
+            let _ = fs::remove_file(&p.tmp);
+            return Err(io(e));
+        }
+        match p.immutable {
+            None => fs::rename(&p.tmp, &p.path).map_err(|e| {
+                let _ = fs::remove_file(&p.tmp);
+                io(e)
+            }),
+            Some(bytes) => {
+                let linked = fs::hard_link(&p.tmp, &p.path);
+                let _ = fs::remove_file(&p.tmp);
+                match linked {
+                    Ok(()) => Ok(()),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                        same_bytes(&p.path, bytes)
+                    }
+                    Err(e) => Err(io(e)),
+                }
+            }
+        }
+    }
+    /// The files named, in the order they were added; the last is kept for [`Group::name_last`].
+    fn name(&mut self) -> R<()> {
+        while !self.files.is_empty() {
+            Self::name_one(self.files.remove(0))?;
+        }
+        Ok(())
+    }
+    fn name_last(&mut self) -> R<()> {
+        self.last.take().map_or(Ok(()), Self::name_one)
+    }
+}
+
+impl Drop for Group<'_> {
+    fn drop(&mut self) {
+        for p in self.files.drain(..).chain(self.last.take()) {
+            let _ = fs::remove_file(&p.tmp);
+        }
+    }
+}
+
+/// The steps the part writer's thread may have waiting at most ([`PublicWriter::write_beside`]): past it, the stream's
+/// thread waits to hand it the next, so the writer's memory is bounded (a part is a few hundred KB, a rollover's
+/// baseline and seed tens of MB) and a disk slower than the stream holds the stream back as before, never drops a part.
+/// What waits is in `health.json` (`stream_files`).
+pub const FILES_WINDOW: usize = 64;
+
+/// One step of the public stream's disk writes, in the order the stream's thread made it: done by the part writer's
+/// thread ([`PublicWriter::write_beside`]) one after another, or here, at once, when there is none. Either way the disk
+/// is written in the same order, so a stop or a crash at any moment leaves on it a prefix of these steps, as a writer
+/// killed in its own thread did before.
+enum Op {
+    /// A part's files ([`PartFiles`]).
+    Part(Box<PartFiles>),
+    /// A recovery object to the spool, written whole once ([`backup::Spool::object`]): a rollover's.
+    Object(String, Vec<u8>),
+    /// The chain's head to the spool, then the backup told ([`backup::Spool::head`]): a rollover's.
+    Head(String, Vec<u8>),
+    /// After a rollover's head: the new chain handed to the clean-up, and the old generations' records it may delete
+    /// ([`backup::Spool::live`], [`backup::Spool::prune`]). After the head, so the clean-up never deletes while the
+    /// spool's head still names the chain before.
+    Chain(
+        std::collections::BTreeSet<String>,
+        Vec<(String, std::collections::BTreeSet<Vec<u8>>)>,
+    ),
+    /// An immutable file ([`immutable`]): a new generation's baseline.
+    Immutable(PathBuf, Vec<u8>),
+    /// A text file written again from the store ([`text_again`]): a new generation's words.
+    TextAgain(PathBuf, Vec<u8>),
+    /// Old generations' folders, removed on the stream's clean-up thread ([`backup::Spool::prune_folders`]).
+    Prune(OldGenerations),
+    /// The pointer, whole, and the wall time (ms) at which the newest world time it names fell.
+    Pointer(PathBuf, Vec<u8>, Option<i64>),
+    /// The records before this are in published parts ([`PublicWriter::durable_cursor`]).
+    Durable(u64),
+    /// Answered once every step before it is done or refused ([`PublicWriter::wait_written`]).
+    Done(std::sync::mpsc::SyncSender<()>),
+}
+
+impl Op {
+    /// The bytes it holds, for the gauge.
+    fn bytes(&self) -> u64 {
+        let n = match self {
+            Op::Part(p) => {
+                p.objects.iter().map(|o| o.1.len()).sum::<usize>()
+                    + p.head.as_ref().map_or(0, |h| h.1.len())
+                    + p.files.iter().map(|f| f.1.len()).sum::<usize>()
+                    + p.pointer.as_ref().map_or(0, |p| p.1.len())
+                    + p.text.as_ref().map_or(0, |t| t.words.len())
+            }
+            Op::Object(_, b)
+            | Op::Head(_, b)
+            | Op::Immutable(_, b)
+            | Op::TextAgain(_, b)
+            | Op::Pointer(_, b, _) => b.len(),
+            Op::Chain(..) | Op::Prune(_) | Op::Durable(_) | Op::Done(_) => 0,
+        };
+        n as u64
+    }
+}
+
+/// A part's files (#2803 follow-up): its recovery objects (spool keys, each once) and the chain's head, the part and
+/// its text file, and the pointer, written, synced together in one wait and named in that order ([`Group`]); then the
+/// part's text written again without the rows a removal took out while it was cut (W7), and the pointer named last.
+#[derive(Default)]
+struct PartFiles {
+    objects: Vec<(String, Vec<u8>)>,
+    head: Option<(String, Vec<u8>)>,
+    files: Vec<(PathBuf, Vec<u8>)>,
+    pointer: Option<(PathBuf, Vec<u8>, Option<i64>)>,
+    text: Option<PartText>,
+    /// The records before this are in published parts once it is named.
+    durable: u64,
+}
+
+/// A part's text file (rule 10): its path, its words as cut, those words purged of the removals known at the cut (then
+/// written in place of the cut's), and the removals known then.
+struct PartText {
+    path: PathBuf,
+    words: Vec<u8>,
+    derived: Option<Vec<u8>>,
+    list: Option<Redactions>,
+}
+
+/// Old generations' folders to remove (#3825): the stream's `g/`, the generations always kept (the current one and
+/// the one before it, which a live viewer may still drain), and how long another is kept after its last write.
+pub(super) struct OldGenerations {
+    g: PathBuf,
+    keep: Vec<String>,
+    grace: Duration,
+}
+
+/// Removes the generations in `old.g` other than those kept whose last write is older than the grace (#3825). Best
+/// effort: a generation that cannot be read or removed now is tried again at the next rollover or start.
+pub(super) fn remove_old_generations(old: &OldGenerations) {
+    let Ok(entries) = fs::read_dir(&old.g) else {
+        return;
+    };
+    let now = crate::answers::now();
+    let grace = i64::try_from(old.grace.as_micros()).unwrap_or(i64::MAX);
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if old.keep.contains(&name) {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|t| i64::try_from(t.as_micros()).ok())
+            .is_some_and(|at| now.saturating_sub(at) >= grace);
+        if stale {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Writes a text file again (rule 10, W7 #2826): `recovered` without the rows of references removed since it was
+/// published, written whole when the disk holds other bytes (a purge, or a hidden reference since restored). With no
+/// store the file is exact, as a part is.
+fn text_again(store: Option<&Store>, path: &Path, recovered: &[u8]) -> R<()> {
+    let Some(store) = store else {
+        return immutable(path, recovered);
+    };
+    let list = store.redactions();
+    derive(
+        path,
+        purge_text(recovered, &list)?
+            .as_deref()
+            .unwrap_or(recovered),
+    )?;
+    settle(store, path, recovered, list)
+}
+
+/// What a step is done with: the spool, the words' store, and where the pointer's lag and the durable cursor go.
+struct Disk<'a> {
+    spool: Option<&'a backup::Spool>,
+    text: Option<&'a Store>,
+    shown: &'a std::sync::atomic::AtomicI64,
+    durable: &'a std::sync::atomic::AtomicU64,
+}
+
+impl Disk<'_> {
+    fn spool(&self) -> R<&backup::Spool> {
+        self.spool
+            .ok_or_else(|| fault("stream-write", "a spool step with no spool"))
+    }
+
+    fn run(&self, op: Op) -> R<()> {
+        use std::sync::atomic::Ordering::Release;
+        match op {
+            Op::Part(p) => self.part(p),
+            Op::Object(key, bytes) => self.spool()?.object(&key, &bytes),
+            Op::Head(key, bytes) => self.spool()?.head(&key, &bytes),
+            Op::Chain(live, records) => {
+                let spool = self.spool()?;
+                spool.live(live);
+                for (record, live) in records {
+                    spool.prune(record, live);
+                }
+                Ok(())
+            }
+            Op::Immutable(path, bytes) => immutable(&path, &bytes),
+            Op::TextAgain(path, bytes) => text_again(self.text, &path, &bytes),
+            Op::Prune(old) => {
+                match self.spool {
+                    Some(spool) => spool.prune_folders(old),
+                    None => remove_old_generations(&old),
+                }
+                Ok(())
+            }
+            Op::Pointer(path, bytes, shown) => {
+                write_whole(&path, &bytes)?;
+                self.shown(shown);
+                Ok(())
+            }
+            Op::Durable(at) => {
+                self.durable.store(at, Release);
+                Ok(())
+            }
+            Op::Done(answer) => {
+                let _ = answer.send(());
+                Ok(())
+            }
+        }
+    }
+
+    /// A pointer naming `shown` is on the disk.
+    fn shown(&self, shown: Option<i64>) {
+        if let Some(at) = shown {
+            self.shown.store(at, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// A part's files ([`PartFiles`]): one wait for their syncs, each named after the files it names.
+    fn part(&self, p: Box<PartFiles>) -> R<()> {
+        let begun = self::io::part_begins();
+        let mut group = Group::default();
+        if let Some(spool) = self.spool {
+            for (key, bytes) in &p.objects {
+                spool.object_into(key, bytes, &mut group)?;
+            }
+            if let Some((key, bytes)) = &p.head {
+                spool.head_into(key, bytes, &mut group)?;
+            }
+        }
+        for (path, bytes) in &p.files {
+            group.immutable(path, bytes)?;
+        }
+        if let Some((path, bytes, _)) = &p.pointer {
+            group.last(path, bytes)?;
+        }
+        group.sync()?;
+        group.name()?;
+        if let Some(spool) = self.spool {
+            spool.poke();
+        }
+        if let Some(t) = &p.text {
+            if let Some(purged) = &t.derived {
+                derive(&t.path, purged)?;
+            }
+            if let (Some(store), Some(list)) = (self.text, &t.list) {
+                settle(store, &t.path, &t.words, list.clone())?;
+            }
+        }
+        if let Some((_, _, shown)) = &p.pointer {
+            group.name_last()?;
+            self.shown(*shown);
+        }
+        self.durable
+            .store(p.durable, std::sync::atomic::Ordering::Release);
+        self::io::part_written(begun);
+        Ok(())
+    }
+}
+
+/// The part writer's thread ([`PublicWriter::write_beside`]): its queue, the first step it refused, and the cursor of
+/// the records in published parts. Dropped, it is handed nothing more and joined once it has done what it holds.
+struct FilesThread {
+    tx: Option<std::sync::mpsc::SyncSender<(Op, u64)>>,
+    refused: Arc<std::sync::Mutex<Option<Refusal>>>,
+    durable: Arc<std::sync::atomic::AtomicU64>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl FilesThread {
+    /// The first step the thread refused: once one is, it does nothing more, and the stream stops (`stream-write`).
+    fn refused(&self) -> R<()> {
+        match &*self
+            .refused
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
+            Some(e) => Err(e.clone()),
+            None => Ok(()),
+        }
+    }
+
+    /// `op` handed to the thread, waiting while its queue is full ([`FILES_WINDOW`]).
+    fn send(&self, op: Op) -> R<()> {
+        self.refused()?;
+        let bytes = op.bytes();
+        self::io::files_queued(bytes);
+        let sent = self
+            .tx
+            .as_ref()
+            .is_some_and(|tx| tx.send((op, bytes)).is_ok());
+        if !sent {
+            self::io::files_taken(bytes);
+            return Err(fault("stream-write", "the part writer's thread is gone"));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for FilesThread {
+    fn drop(&mut self) {
+        drop(self.tx.take());
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// A writer killed during a [`Group`] leaves up to one temporary file a file of the group, and an object's re-cut may
+/// never write that name again: the writer removes them as it opens, before it writes. Only the group's own names
+/// (`<hex or number>.tmp`, `<number>.text.tmp`, `head.tmp`, the pointer's), never a text write's
+/// (`<name>.<pid>-<n>.tmp`, [`write_text`]), which a removal may be writing at once.
+fn sweep_temporaries(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let hex = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit());
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let Some(stem) = name.to_str().and_then(|n| n.strip_suffix(".tmp")) else {
+            continue;
+        };
+        let ours = hex(stem)
+            || stem == "head"
+            || stem == POINTER
+            || stem
+                .strip_suffix(".text")
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        if ours && e.file_type().is_ok_and(|t| t.is_file()) {
+            let _ = fs::remove_file(e.path());
+        }
     }
 }
 pub struct PublicStart<'a> {
@@ -1365,7 +2195,32 @@ pub struct PublicStart<'a> {
     /// The importer's immutable name dictionary (#3571): its words go beside the public nodes that reference them.
     pub names: Option<Arc<crate::views::names::PublicNames>>,
     pub clock_seed: Option<Mapping>,
-    pub history: Option<&'a sim::log::Recovered>,
+    pub history: Option<&'a dyn History>,
+}
+
+/// The world's log records from its first kept one on, as a reader recovering from them needs them (#2803): held in
+/// memory ([`sim::log::Recovered`], a test's), or read from the disk a batch at a time (`worldd serve`'s), so a
+/// restart never holds the whole log.
+pub trait History {
+    /// The first record held.
+    fn first(&self) -> u64;
+    /// Hands each record from `from` on to `each`, in order, while it returns `Ok(true)`.
+    fn each_from(&self, from: u64, each: &mut dyn FnMut(u64, &[u8]) -> R<bool>) -> R<()>;
+}
+
+impl History for sim::log::Recovered {
+    fn first(&self) -> u64 {
+        self.first
+    }
+    fn each_from(&self, from: u64, each: &mut dyn FnMut(u64, &[u8]) -> R<bool>) -> R<()> {
+        let from = from.max(self.first);
+        for (n, raw) in (from..).zip(self.after(from)) {
+            if !each(n, raw)? {
+                break;
+            }
+        }
+        Ok(())
+    }
 }
 impl PublicStart<'_> {
     /// Only the public legacy transition may choose an older retained source. The engine's newest restore stays
@@ -1492,8 +2347,8 @@ impl<S: ObjectStore> PublicWriter<S> {
     fn put(&self, bytes: &[u8]) -> R<Vec<u8>> {
         let hash = replica::ids::sha256(bytes).to_vec();
         let key = format!("{}objects/{}", self.prefix, replica::encode::to_hex(&hash));
-        if let Some(spool) = &self.spool {
-            spool.object(&key, bytes)?;
+        if self.spool.is_some() {
+            self.send(Op::Object(key, bytes.to_vec()))?;
             return Ok(hash);
         }
         match self.store.put(&key, bytes, When::Absent) {
@@ -1507,19 +2362,162 @@ impl<S: ObjectStore> PublicWriter<S> {
         }
         Ok(hash)
     }
+    /// [`PublicWriter::put`] of each of `objects` into a part's files (#2803 follow-up): to the spool, each object is
+    /// written, if not there yet, to be synced with the part's other files; to a store, put one by one now.
+    fn put_all_into(&self, objects: &[&[u8]], part: &mut PartFiles) -> R<()> {
+        if self.spool.is_none() {
+            for o in objects {
+                self.put(o)?;
+            }
+            return Ok(());
+        }
+        // The same bytes twice are one object, written once (two writers would share its temporary name).
+        let mut unique: Vec<&[u8]> = objects.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        for o in unique {
+            let key = format!(
+                "{}objects/{}",
+                self.prefix,
+                replica::encode::to_hex(&replica::ids::sha256(o))
+            );
+            part.objects.push((key, o.to_vec()));
+        }
+        Ok(())
+    }
+    /// [`PublicWriter::commit`] into a part's files: to the spool, the head is written to be synced with the part's
+    /// other files and named after its objects; to a store, put now, as before.
+    fn commit_into(&mut self, manifest: &[u8], part: &mut PartFiles) -> R<()> {
+        if self.spool.is_none() {
+            return self.commit(manifest);
+        }
+        // Its object is in the part's already ([`PublicWriter::put_all_into`]).
+        let hash = replica::ids::sha256(manifest).to_vec();
+        self.name_live(&hash, &object_map(manifest)?);
+        let bytes = wire(Value::Map(BTreeMap::from([(
+            1,
+            Value::Bytes(hash.clone()),
+        )])))?;
+        part.head = Some((format!("{}head", self.prefix), bytes));
+        self.head = Some(hash);
+        Ok(())
+    }
+    /// `op` done here at once, or handed to the part writer's thread ([`PublicWriter::write_beside`]).
+    fn send(&self, op: Op) -> R<()> {
+        match &self.files {
+            Some(f) => f.send(op),
+            None => Disk {
+                spool: self.spool.as_ref(),
+                text: self.text.as_deref(),
+                shown: &self.shown_wall_ms,
+                durable: &std::sync::atomic::AtomicU64::new(0),
+            }
+            .run(op),
+        }
+    }
+    /// From now on, every part's files, and the pointer, a rollover's writes and old generations' deletes, are
+    /// written by a thread of their own, `stream-files`, in the order this one cuts them (one at a time, so the order
+    /// on the disk is the same as before), while this one cuts the next: before, the stream's thread waited on each
+    /// part's syncs, and on a shared disk it fell minutes behind the world (2 Dec, 1,000 agents: busy 98 % of its
+    /// time, mostly waiting). What was published as durable ([`PublicWriter::durable_cursor`]) is what that thread has
+    /// named; a viewer sees a part only once its pointer is named, after the part. A writer opened with no spool
+    /// writes to its store here, as before. Call after [`PublicWriter::back_up`], whose thread it tells.
+    pub fn write_beside(&mut self) -> R<()> {
+        let Some(spool) = &self.spool else {
+            return Ok(());
+        };
+        if self.files.is_some() {
+            return Ok(());
+        }
+        let (tx, rx) = std::sync::mpsc::sync_channel::<(Op, u64)>(FILES_WINDOW);
+        let spool = spool.clone();
+        let text = self.text.clone();
+        let shown = Arc::clone(&self.shown_wall_ms);
+        let durable = Arc::new(std::sync::atomic::AtomicU64::new(self.chunk_start));
+        // A test's slow disk or staged kill is the part writer's, not this thread's.
+        #[cfg(test)]
+        let staged = (
+            self::io::SLOW_SYNC_MS.replace(0),
+            self::io::KILL_AT.replace(0),
+        );
+        let refused: Arc<std::sync::Mutex<Option<Refusal>>> = Arc::default();
+        let (durable_w, refused_w) = (Arc::clone(&durable), Arc::clone(&refused));
+        let thread = std::thread::Builder::new()
+            .name("stream-files".into())
+            .spawn(move || {
+                self::io::count_here();
+                #[cfg(test)]
+                {
+                    self::io::SLOW_SYNC_MS.set(staged.0);
+                    self::io::KILL_AT.set(staged.1);
+                }
+                let disk = Disk {
+                    spool: Some(&spool),
+                    text: text.as_deref(),
+                    shown: &shown,
+                    durable: &durable_w,
+                };
+                let mut stopped = false;
+                for (op, bytes) in rx {
+                    self::io::files_taken(bytes);
+                    if stopped {
+                        // Nothing after a refused step is written; a wait is still answered.
+                        if let Op::Done(answer) = op {
+                            let _ = answer.send(());
+                        }
+                        continue;
+                    }
+                    if let Err(e) = self::io::files_run(|| disk.run(op)) {
+                        *refused_w
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(e);
+                        stopped = true;
+                    }
+                }
+            })
+            .map_err(io)?;
+        self.files = Some(FilesThread {
+            tx: Some(tx),
+            refused,
+            durable,
+            thread: Some(thread),
+        });
+        Ok(())
+    }
+    /// Waits until the part writer's thread has written everything handed to it; refused (`stream-write`) when it
+    /// refused a step. At once with no such thread.
+    pub fn wait_written(&self) -> R<()> {
+        let Some(f) = &self.files else {
+            return Ok(());
+        };
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        f.send(Op::Done(tx))?;
+        rx.recv()
+            .map_err(|_| fault("stream-write", "the part writer's thread is gone"))?;
+        f.refused()
+    }
     fn get(&self, hash: &[u8]) -> R<Vec<u8>> {
         if hash.len() != 32 {
             return Err(fault("stream-recovery", "invalid object hash"));
         }
         let key = format!("{}objects/{}", self.prefix, replica::encode::to_hex(hash));
-        // R15: what is not yet backed up is read from the spool.
+        // R15: read from this disk, the spool or its copy of what the store holds; the store only for what it lacks.
         let bytes = match self.spool.as_ref().and_then(|s| s.read(&key)) {
             Some(bytes) => bytes,
             None => {
-                self.store
+                let bytes = self
+                    .store
                     .get(&key)?
                     .ok_or_else(|| fault("stream-recovery-missing", "required immutable object"))?
-                    .bytes
+                    .bytes;
+                // Read from the store once (a chain this machine did not write): kept on this disk, where the next
+                // restart reads it, once it is the bytes its name says.
+                if let Some(spool) = &self.spool
+                    && replica::ids::sha256(&bytes).as_slice() == hash
+                {
+                    spool.keep(&key, &bytes);
+                }
+                bytes
             }
         };
         if replica::ids::sha256(&bytes).as_slice() != hash {
@@ -1588,7 +2586,9 @@ impl<S: ObjectStore> PublicWriter<S> {
             header: header.clone(),
             canonical: initial,
             player,
-            baseline,
+            baseline_id: baseline_identity(&baseline),
+            #[cfg(test)]
+            baseline: baseline.clone(),
             seed: Vec::new(),
             head: None,
             etag: None,
@@ -1596,6 +2596,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             chunk_start: record,
             chunks: Vec::new(),
             records: Vec::new(),
+            replaying: false,
             duplicates: Vec::new(),
             changes: BTreeMap::new(),
             view: View::new(key, header, &Redactions::default()),
@@ -1627,17 +2628,38 @@ impl<S: ObjectStore> PublicWriter<S> {
             links: std::collections::BTreeSet::new(),
             left: std::collections::BTreeSet::new(),
             moved: std::collections::BTreeSet::new(),
+            gone: std::collections::BTreeSet::new(),
             whole_cuts: 0,
             refs: None,
             still_at: None,
             asleep: None,
+            quiet_from: None,
+            shown_wall_ms: Arc::new(std::sync::atomic::AtomicI64::new(i64::MIN)),
+            files: None,
+            broken: false,
             closed_kinds: closed,
             inside,
             hides: true,
             spool: spool.map(|(dir, store)| backup::Spool::new(dir, store)),
             fresh: false,
             fresh_at: 0,
+            poisoned: None,
         };
+        // The baseline's bytes, held only until its file is written below (#6012).
+        let mut opened = baseline;
+        // What a part's group killed midway left (#2803 follow-up): its recovery objects and head in the spool, its
+        // pointer and its generations' part files.
+        if let Some(spool) = &w.spool {
+            let base = spool.dir.join(&w.prefix);
+            sweep_temporaries(&base);
+            sweep_temporaries(&base.join("objects"));
+        }
+        sweep_temporaries(&w.dir);
+        if let Ok(generations) = fs::read_dir(w.dir.join("g")) {
+            for g in generations.flatten() {
+                sweep_temporaries(&g.path());
+            }
+        }
         let head_key = format!("{}head", w.prefix);
         // R15: the spool's head is the newest (written before the store's); its ETag is the backup's to learn.
         let (head, from_store) = match w.spool.as_ref().and_then(|s| s.read(&head_key)) {
@@ -1657,7 +2679,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         if let Some(head) = head {
             let h = object_map(&head.bytes)?;
             let hash = obj_bytes(&h, 1)?;
-            w.recover(&hash)?;
+            opened = w.recover(&hash)?;
             if from_store && let Some(spool) = &w.spool {
                 // The store's head as this writer found it: what its backup writes against, and fences on.
                 spool.confirm(&head_key, &head.bytes, &head.etag)?;
@@ -1762,18 +2784,18 @@ impl<S: ObjectStore> PublicWriter<S> {
                     )
                 })?;
                 if w.migration_state.is_none() {
-                    w.bridge_to(history.first)?;
+                    w.bridge_to(history.first())?;
                 }
-                for (offset, raw) in history.records.iter().enumerate() {
-                    let n = history.first + offset as u64;
+                history.each_from(w.cursor, &mut |n, raw| {
                     if n < w.cursor {
-                        continue;
+                        return Ok(true);
                     }
                     if w.migration_state.is_some() {
-                        break;
+                        return Ok(false);
                     }
                     w.apply_record(n, raw)?;
-                }
+                    Ok(true)
+                })?;
                 let prefix = w.migration_state.take().ok_or_else(|| {
                     fault(
                         "stream-legacy-source-missing",
@@ -1793,12 +2815,13 @@ impl<S: ObjectStore> PublicWriter<S> {
                 } else {
                     record
                 };
-                w.baseline = replica::stream::public::baseline_from_projection(
+                opened = replica::stream::public::baseline_from_projection(
                     header,
                     prefix,
                     public_record,
                 )?;
-                w.player = PublicPlayer::start(header.stored(), &w.baseline)?;
+                w.set_baseline(&opened);
+                w.player = PublicPlayer::start(header.stored(), &opened)?;
                 w.legacy = Some((target, reader.next(), digest(&expected)?));
                 w.force_remainder = w.canonical.version() > target;
                 bootstrap = std::mem::take(&mut w.chunks);
@@ -1819,7 +2842,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                 (1, Value::Bytes(header.stored().to_vec())),
                 (2, Value::Bytes(checkpoint.unwrap_or_default())),
                 (3, Value::Uint(record)),
-                (4, Value::Bytes(w.baseline.clone())),
+                (4, Value::Bytes(opened.clone())),
                 (
                     5,
                     Value::Array(bootstrap.iter().map(|b| Value::Bytes(b.clone())).collect()),
@@ -1850,8 +2873,9 @@ impl<S: ObjectStore> PublicWriter<S> {
             w.commit(&manifest)?;
         }
         immutable(&w.root.join(stream::header_path(header)), header.stored())?;
-        immutable(&w.generation_dir().join("baseline"), &w.baseline)?;
-        immutable(
+        immutable(&w.generation_dir().join("baseline"), &opened)?;
+        drop(opened);
+        w.text_again(
             &w.generation_dir().join("baseline.text"),
             &w.get(&w.baseline_text)?,
         )?;
@@ -1865,8 +2889,8 @@ impl<S: ObjectStore> PublicWriter<S> {
         if w.rollover_due() && !fresh {
             w.rollover()?;
         }
-        w.prune();
-        w.prune_store();
+        w.prune()?;
+        w.prune_store()?;
         w.pointer(None)?;
         Ok(w)
     }
@@ -1892,7 +2916,8 @@ impl<S: ObjectStore> PublicWriter<S> {
                 return Err(fault("stream-words", "a row is a pair"));
             };
             let id = replica::effects::read_id(&p[0])?;
-            Ok((id, replica::audience::references(&p[1])))
+            // A node taken out is a row of its id alone: no references.
+            Ok((id, p.get(1).map(refs_of).unwrap_or_default()))
         };
         // From a whole state: the one after a whole cut, or the one before the first cut by rows.
         let version = |v: &Value| match v {
@@ -1925,7 +2950,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                 };
                 let id = replica::effects::read_id(&p[0])?;
                 let r = match p.get(1) {
-                    Some(v) => replica::audience::references(v),
+                    Some(v) => refs_of(v),
                     None => Default::default(),
                 };
                 if r.is_empty() {
@@ -1934,28 +2959,34 @@ impl<S: ObjectStore> PublicWriter<S> {
                     rows.insert(id, r);
                 }
             }
-            *rest = a
-                .iter()
-                .filter(|(k, _)| **k != 2)
-                .flat_map(|(_, v)| replica::audience::references(v))
-                .collect();
+            rest.clear();
+            for (_, v) in a.iter().filter(|(k, _)| **k != 2) {
+                refs_into(v, rest);
+            }
             *at = version(after);
         } else if after.is_some() || stale {
             let whole = after.unwrap_or(self.player.state());
             let at = version(whole);
-            let Value::Map(mut m) = whole.clone() else {
+            let Value::Map(m) = whole else {
                 return Err(fault("stream-words", "a state is a map"));
             };
-            let mut rows = BTreeMap::new();
-            if let Some(Value::Array(nodes)) = m.remove(&2) {
-                for row in &nodes {
-                    let (id, r) = row_refs(row)?;
-                    if !r.is_empty() {
-                        rows.insert(id, r);
+            // Read in place (#5282): the node rows' references by node, the rest's together.
+            let (mut rows, mut rest) = (BTreeMap::new(), std::collections::BTreeSet::new());
+            for (k, v) in m {
+                match (k, v) {
+                    (2, Value::Array(nodes)) => {
+                        for row in nodes {
+                            let (id, r) = row_refs(row)?;
+                            if !r.is_empty() {
+                                rows.insert(id, r);
+                            }
+                        }
                     }
+                    (2, _) => {}
+                    (_, v) => refs_into(v, &mut rest),
                 }
             }
-            self.refs = Some((at, rows, replica::audience::references(&Value::Map(m))));
+            self.refs = Some((at, rows, rest));
         }
         if after.is_none()
             && let (Some((at, rows, rest)), Some(d)) = (&mut self.refs, delta)
@@ -1970,32 +3001,34 @@ impl<S: ObjectStore> PublicWriter<S> {
                 let Value::Map(st) = self.player.state() else {
                     return Err(fault("stream-words", "a state is a map"));
                 };
-                let mut m: BTreeMap<u64, Value> = st
-                    .iter()
-                    .filter(|(k, _)| **k != 2)
-                    .map(|(k, v)| (*k, v.clone()))
-                    .collect();
-                for k in [3, 6] {
-                    let (Some(Value::Array(rows)), Some(Value::Array(old))) =
-                        (d.get(&k), m.get(&k))
+                // Read in place (#5282), never copying the state: each key but the node rows as it is, and the links
+                // and timers with the delta's rows in place of theirs (a row with no value is gone).
+                rest.clear();
+                for (k, v) in st.iter().filter(|(k, _)| **k != 2) {
+                    let (Some(Value::Array(rows)), Value::Array(old), 3 | 6) = (d.get(k), v, *k)
                     else {
+                        refs_into(v, rest);
                         continue;
                     };
                     // The order of the rows does not matter to a set of references.
-                    let mut by = BTreeMap::new();
+                    let mut by: BTreeMap<Id, (&Value, Option<&Value>)> = BTreeMap::new();
                     for r in old.iter().chain(rows) {
                         let Value::Array(p) = r else {
                             return Err(fault("stream-words", "a row is a pair"));
                         };
                         let id = replica::effects::read_id(&p[0])?;
                         match p.get(1) {
-                            Some(v) => by.insert(id, Value::Array(vec![p[0].clone(), v.clone()])),
+                            Some(v) => by.insert(id, (&p[0], Some(v))),
                             None => by.remove(&id),
                         };
                     }
-                    m.insert(k, Value::Array(by.into_values().collect()));
+                    for (id, v) in by.values() {
+                        refs_into(id, rest);
+                        if let Some(v) = v {
+                            refs_into(v, rest);
+                        }
+                    }
                 }
-                *rest = replica::audience::references(&Value::Map(m));
             }
             let changed: &[Value] = match d.get(&2) {
                 Some(Value::Array(c)) => c,
@@ -2015,11 +3048,18 @@ impl<S: ObjectStore> PublicWriter<S> {
         };
         let mut all = rest.clone();
         all.extend(rows.values().flatten().copied());
-        all.extend(replica::audience::references(&Value::Array(
-            self.records.clone(),
-        )));
-        // A part's names are those its own records create; the baseline's text holds the rest (#3574).
-        self.words_of(all, &Value::Array(self.records.clone()))
+        for r in &self.records {
+            refs_into(r, &mut all);
+        }
+        // A part's names are those its own records create; the baseline's text holds the rest (#3574). The records
+        // are lent to the value the names are read from, never copied (#5282).
+        let records = Value::Array(std::mem::take(&mut self.records));
+        let words = self.words_of(all, &records);
+        let Value::Array(records) = records else {
+            unreachable!("made above")
+        };
+        self.records = records;
+        words
     }
     fn words(&self, value: &Value, named: &Value) -> R<Vec<u8>> {
         self.words_of(replica::audience::references(value), named)
@@ -2048,16 +3088,30 @@ impl<S: ObjectStore> PublicWriter<S> {
     fn generation_dir(&self) -> PathBuf {
         self.dir
             .join("g")
-            .join(replica::encode::to_hex(&replica::ids::sha256(
-                &self.baseline,
-            )))
+            .join(replica::encode::to_hex(&self.baseline_id().0))
+    }
+    /// The current generation's baseline's SHA-256 and format ([`baseline_identity`]).
+    fn baseline_id(&self) -> ([u8; 32], Option<u64>) {
+        self.baseline_id
+    }
+    /// Makes `bytes` the current generation's baseline: the writer keeps what it reads of them, not them (#6012).
+    fn set_baseline(&mut self, bytes: &[u8]) {
+        self.baseline_id = baseline_identity(bytes);
+        #[cfg(test)]
+        {
+            self.baseline = bytes.to_vec();
+        }
     }
     pub fn source_cursor(&self) -> u64 {
         self.cursor
     }
-    /// Records `..durable_cursor()` are in published parts: a reopen needs the log from here on (#3837).
+    /// Records `..durable_cursor()` are in published parts: a reopen needs the log from here on (#3837). With the part
+    /// writer's thread, parts named by it, never a part still waiting for it.
     pub fn durable_cursor(&self) -> u64 {
-        self.chunk_start
+        match &self.files {
+            Some(f) => f.durable.load(std::sync::atomic::Ordering::Acquire),
+            None => self.chunk_start,
+        }
     }
     /// Whether the current generation is full and nothing is open (#3825).
     fn rollover_due(&self) -> bool {
@@ -2088,6 +3142,8 @@ impl<S: ObjectStore> PublicWriter<S> {
     }
     /// The next generation's baseline: the public state now, at the source cursor (#3825).
     fn generation_baseline(&self) -> R<Vec<u8>> {
+        #[cfg(test)]
+        tests::STATE_COPIES.set(tests::STATE_COPIES.get() + 1);
         replica::stream::public::baseline_from_projection(
             &self.header,
             self.player.state().clone(),
@@ -2096,21 +3152,37 @@ impl<S: ObjectStore> PublicWriter<S> {
     }
     /// Starts the next generation from `baseline` (#3825), keeping how a live viewer crosses over: the old
     /// generation, the public version and part count it ends at, and its state's digest, which the new baseline's is.
-    fn next_generation(&mut self, baseline: Vec<u8>, text: Vec<u8>, switch: bool) -> R<()> {
-        let handoff = (
-            replica::ids::sha256(&self.baseline).to_vec(),
-            self.player.version(),
-            self.player.next(),
-            self.player.hash()?,
-        );
-        let player = PublicPlayer::start(self.header.stored(), &baseline)?;
+    fn next_generation(
+        &mut self,
+        baseline: impl AsRef<[u8]>,
+        text: Vec<u8>,
+        switch: bool,
+    ) -> R<()> {
+        #[cfg(test)]
+        tests::BASELINE_STARTS.set(tests::BASELINE_STARTS.get() + 1);
+        let player = PublicPlayer::start(self.header.stored(), baseline.as_ref())?;
+        self.next_generation_with(baseline.as_ref(), player, text, switch)
+    }
+    /// [`PublicWriter::next_generation`] with its player already started from `baseline` (#6012).
+    fn next_generation_with(
+        &mut self,
+        baseline: &[u8],
+        player: PublicPlayer,
+        text: Vec<u8>,
+        switch: bool,
+    ) -> R<()> {
+        let handoff = self.handoff_now()?;
         // A generation that begins to keep closed contents out (#3948) holds less than the last: no hand-off, so a
         // viewer starts again from its baseline, as a new viewer does.
-        let handoff = (player.hash()? == handoff.3).then_some(handoff);
-        if handoff.is_none() && !switch {
+        // A baseline in another format has no hand-off either: a viewer re-installs, and a page that cannot read the
+        // new format reloads there instead of crossing into parts it cannot read (stream-bytes-t3).
+        let digest_same = player.hash()? == handoff.3;
+        if !digest_same && !switch {
             return Err(fault("stream-rollover", "baseline digest differs"));
         }
-        self.baseline = baseline;
+        let same = self.baseline_id().1 == replica::stream::public::baseline_format(baseline);
+        let handoff = (same && digest_same).then_some(handoff);
+        self.set_baseline(baseline);
         self.player = player;
         self.baseline_text = text;
         self.handoff = handoff;
@@ -2133,23 +3205,25 @@ impl<S: ObjectStore> PublicWriter<S> {
         // records it took since in its baseline, and no hand-off.
         let switch = !self.hides || self.fresh;
         let hides = self.hides;
-        let (baseline, state) = if switch {
+        // A new generation's baseline text holds every public name, as the first baseline's does (#3574). The state
+        // is lent to the words and the baseline, copied once at most (#6012).
+        let (baseline, words) = if switch {
             let state = shown(
                 &self.header,
                 Some(&self.closed_kinds),
                 self.canonical.tree(),
             )?;
+            let words = self.words(&state, &state)?;
             let baseline = replica::stream::public::baseline_from_projection(
                 &self.header,
-                state.clone(),
+                state,
                 self.cursor,
             )?;
-            (baseline, state)
+            (baseline, words)
         } else {
-            (self.generation_baseline()?, self.player.state().clone())
+            let words = self.words(self.player.state(), self.player.state())?;
+            (self.generation_baseline()?, words)
         };
-        // A new generation's baseline text holds every public name, as the first baseline's does (#3574).
-        let words = self.words(&state, &state)?;
         let text = self.put(&words)?;
         let closed_at = crate::answers::now();
         let record = self.put(&wire(Value::Map(BTreeMap::from([
@@ -2164,10 +3238,18 @@ impl<S: ObjectStore> PublicWriter<S> {
             ),
         ])))?)?;
         let handoff = self.handoff_now()?;
-        let crosses = PublicPlayer::start(self.header.stored(), &baseline)?.hash()? == handoff.3;
+        // The next generation's player, started once: it says whether a viewer crosses, then plays on (#6012).
+        #[cfg(test)]
+        tests::BASELINE_STARTS.set(tests::BASELINE_STARTS.get() + 1);
+        let player = PublicPlayer::start(self.header.stored(), &baseline)?;
+        let crosses = self.baseline_id().1 == replica::stream::public::baseline_format(&baseline)
+            && player.hash()? == handoff.3;
         self.hides = true;
-        let seed = self.generation_seed(&baseline, &text, crosses.then_some(&handoff), &record)?;
-        let seed_hash = self.put(&seed)?;
+        let seed_hash = {
+            let seed =
+                self.generation_seed(&baseline, &text, crosses.then_some(&handoff), &record)?;
+            self.put(&seed)?
+        };
         let manifest = wire(Value::Map(BTreeMap::from([
             (1, Value::Bytes(seed_hash.clone())),
             (2, Value::Bytes(Vec::new())),
@@ -2186,12 +3268,19 @@ impl<S: ObjectStore> PublicWriter<S> {
         }
         self.seed = seed_hash;
         self.closed.insert(0, (record, closed_at));
-        self.next_generation(baseline, text, switch)?;
-        immutable(&self.generation_dir().join("baseline"), &self.baseline)?;
-        immutable(&self.generation_dir().join("baseline.text"), &words)?;
-        self.prune();
-        self.prune_store();
-        Ok(())
+        self.next_generation_with(&baseline, player, text, switch)?;
+        self.send(Op::Immutable(
+            self.generation_dir().join("baseline"),
+            baseline,
+        ))?;
+        self.send(Op::TextAgain(
+            self.generation_dir().join("baseline.text"),
+            words,
+        ))?;
+        self.prune()?;
+        self.prune_store()?;
+        // Its seed holds the records up to the cursor: from here a reopen needs the log only from it.
+        self.send(Op::Durable(self.cursor))
     }
     /// R15: the fresh generation of a writer recovered from the store alone, once the source has moved past the
     /// recovered cursor: its baseline holds the records taken since, at a later cursor than any the store names, so
@@ -2208,7 +3297,7 @@ impl<S: ObjectStore> PublicWriter<S> {
     /// ends at, and its state's digest.
     fn handoff_now(&self) -> R<(Vec<u8>, u64, u64, Vec<u8>)> {
         Ok((
-            replica::ids::sha256(&self.baseline).to_vec(),
+            self.baseline_id().0.to_vec(),
             self.player.version(),
             self.player.next(),
             self.player.hash()?,
@@ -2307,12 +3396,14 @@ impl<S: ObjectStore> PublicWriter<S> {
         wire(Value::Map(m))
     }
     /// Takes back what a generation's seed carries (#3833; [`PublicWriter::generation_seed`]).
-    fn carry(&mut self, seed: &BTreeMap<u64, Value>) -> R<Replica> {
+    /// The tree's records are moved out of `seed`, not copied (#6010).
+    fn carry(&mut self, seed: &mut BTreeMap<u64, Value>) -> R<Replica> {
         let bad = |what: &str| fault("stream-recovery", format!("generation seed: {what}"));
-        let Some(Value::Map(tree)) = seed.get(&10) else {
+        let Some(Value::Map(mut tree)) = seed.remove(&10) else {
             return Err(bad("tree"));
         };
-        let (Some(Value::Array(tops)), Some(Value::Array(records))) = (tree.get(&1), tree.get(&2))
+        let (Some(Value::Array(tops)), Some(Value::Array(records))) =
+            (tree.remove(&1), tree.remove(&2))
         else {
             return Err(bad("tree fields"));
         };
@@ -2336,10 +3427,10 @@ impl<S: ObjectStore> PublicWriter<S> {
             let Value::Array(p) = r else {
                 return Err(bad("record"));
             };
-            let [Value::Bytes(h), Value::Bytes(b)] = p.as_slice() else {
+            let Ok::<[Value; 2], _>([Value::Bytes(h), Value::Bytes(b)]) = p.try_into() else {
                 return Err(bad("record"));
             };
-            stored.insert(h.clone(), b.clone());
+            stored.insert(h, b);
         }
         let tree = replica::tree::Tree::unseal(&audiences, &mut |h| {
             stored
@@ -2347,6 +3438,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                 .cloned()
                 .ok_or_else(|| fault("stream-recovery", "generation seed: a record is missing"))
         })?;
+        drop(stored);
         let Some(Value::Array(changed)) = seed.get(&12) else {
             return Err(bad("versions"));
         };
@@ -2415,12 +3507,13 @@ impl<S: ObjectStore> PublicWriter<S> {
     /// the grace ago (#3833), as [`PublicWriter::prune`] removes their files: each chain's objects the current chain
     /// does not name, then the record that lists them, oldest generation first. A restart reads only the current
     /// chain; the grace leaves time to look into a recent one.
-    fn prune_store(&mut self) {
+    fn prune_store(&mut self) -> R<()> {
         if !self.deleting || !self.deletes.is_empty() {
-            return;
+            return Ok(());
         }
         if self.spool.is_some() {
-            // R15: read and deleted by the backup's thread, never on the stream's.
+            // R15: read and deleted by the backup's thread, never on the stream's; handed over after the new chain's
+            // head is in the spool, in the order of the stream's writes ([`Op::Chain`]).
             let gone = {
                 let now = crate::answers::now();
                 let grace = i64::try_from(self.prune_grace.as_micros()).unwrap_or(i64::MAX);
@@ -2432,13 +3525,14 @@ impl<S: ObjectStore> PublicWriter<S> {
                     .unwrap_or(self.closed.len());
                 self.closed.split_off(keep)
             };
-            for (record, _) in gone.iter().rev() {
-                let key = self.object_key(record);
-                if let Some(spool) = &self.spool {
-                    spool.prune(key, self.live.clone());
-                }
-            }
-            return;
+            // The current chain, which the backup's clean-up never deletes (#4954).
+            let live = self.live.iter().map(|h| self.object_key(h)).collect();
+            let records = gone
+                .iter()
+                .rev()
+                .map(|(record, _)| (self.object_key(record), self.live.clone()))
+                .collect();
+            return self.send(Op::Chain(live, records));
         }
         let now = crate::answers::now();
         let grace = i64::try_from(self.prune_grace.as_micros()).unwrap_or(i64::MAX);
@@ -2464,6 +3558,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             }
             self.deletes.push_back(self.object_key(record));
         }
+        Ok(())
     }
     fn object_key(&self, hash: &[u8]) -> String {
         format!("{}objects/{}", self.prefix, replica::encode::to_hex(hash))
@@ -2483,35 +3578,19 @@ impl<S: ObjectStore> PublicWriter<S> {
     }
     /// Removes the generations before the previous one whose last write is older than the grace (#3825). The
     /// current and the previous generation are always kept, so a live viewer can drain the one it is on. Best effort:
-    /// a generation that cannot be read or removed now is tried again at the next rollover or start.
-    fn prune(&self) {
-        let keep: Vec<String> = std::iter::once(replica::ids::sha256(&self.baseline).to_vec())
+    /// a generation that cannot be read or removed now is tried again at the next rollover or start. In the order of
+    /// the stream's writes, after the new generation's baseline, and removed on the stream's clean-up thread once its
+    /// backup runs ([`remove_old_generations`]), never on the stream's.
+    fn prune(&self) -> R<()> {
+        let keep: Vec<String> = std::iter::once(self.baseline_id().0.to_vec())
             .chain(self.handoff.as_ref().map(|h| h.0.clone()))
             .map(|h| replica::encode::to_hex(&h))
             .collect();
-        let Ok(entries) = fs::read_dir(self.dir.join("g")) else {
-            return;
-        };
-        let now = crate::answers::now();
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if keep.contains(&name) {
-                continue;
-            }
-            let old = entry
-                .metadata()
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .and_then(|t| i64::try_from(t.as_micros()).ok())
-                .is_some_and(|at| {
-                    now.saturating_sub(at)
-                        >= i64::try_from(self.prune_grace.as_micros()).unwrap_or(i64::MAX)
-                });
-            if old {
-                let _ = fs::remove_dir_all(entry.path());
-            }
-        }
+        self.send(Op::Prune(OldGenerations {
+            g: self.dir.join("g"),
+            keep,
+            grace: self.prune_grace,
+        }))
     }
     /// A newest-only O3 restore may begin after the observer's last publication. Recover the intervening actual
     /// immutable pieces through the existing takeover-aware reader; never jump to a newer checkpoint's state.
@@ -2601,15 +3680,17 @@ impl<S: ObjectStore> PublicWriter<S> {
         Ok(())
     }
     /// R15: backs this writer's spooled recovery chain up to `store` on its own thread ([`backup`]), telling `report`
-    /// how it stands. A writer opened without a spool has nothing to back up.
-    pub fn back_up<T: ObjectStore + Send + 'static>(
+    /// how it stands, and deletes old generations from it through `cleanup`, another client, on a thread of their own
+    /// (#4954). A writer opened without a spool has nothing to back up.
+    pub fn back_up<T: ObjectStore + Send + 'static, C: ObjectStore + Send + 'static>(
         &mut self,
         store: T,
+        cleanup: C,
         report: Box<dyn Fn(BackupState) + Send>,
     ) -> R<()> {
         let prefix = self.prefix.clone();
         match &mut self.spool {
-            Some(spool) => backup::start(spool, store, prefix, report),
+            Some(spool) => backup::start(spool, store, cleanup, prefix, report),
             None => Ok(()),
         }
     }
@@ -2627,8 +3708,8 @@ impl<S: ObjectStore> PublicWriter<S> {
             1,
             Value::Bytes(hash.clone()),
         )])))?;
-        if let Some(spool) = &self.spool {
-            spool.head(&format!("{}head", self.prefix), &bytes)?;
+        if self.spool.is_some() {
+            self.send(Op::Head(format!("{}head", self.prefix), bytes))?;
             self.head = Some(hash);
             return Ok(());
         }
@@ -2655,7 +3736,9 @@ impl<S: ObjectStore> PublicWriter<S> {
             }
         }
     }
-    fn recover(&mut self, head: &[u8]) -> R<()> {
+    /// Replays the recovery chain from `head`: the current generation's baseline's bytes, which the open writes to
+    /// its file again (#6012).
+    fn recover(&mut self, head: &[u8]) -> R<Vec<u8>> {
         let mut chain = Vec::new();
         let mut h = head.to_vec();
         let mut seen = std::collections::BTreeSet::new();
@@ -2673,20 +3756,23 @@ impl<S: ObjectStore> PublicWriter<S> {
             .first()
             .ok_or_else(|| fault("stream-recovery", "empty chain"))?;
         self.seed = obj_bytes(first, 1)?;
-        let seed = object_map(&self.get(&self.seed)?)?;
+        // The seed's large fields (the baseline, the tree's records) are moved out, never copied, and the seed is gone
+        // before the chain is replayed (#6010).
+        let mut seed = object_map(&self.get(&self.seed)?)?;
         if obj_bytes(&seed, 1)? != self.header.stored() {
             return Err(fault("header-mismatch", "recovery seed"));
         }
-        self.baseline = obj_bytes(&seed, 4)?;
-        self.baseline_text = obj_bytes(&seed, 9)?;
+        let mut baseline = take_bytes(&mut seed, 4)?;
+        self.set_baseline(&baseline);
+        self.baseline_text = take_bytes(&mut seed, 9)?;
         self.hides = seed.get(&17) == Some(&Value::Uint(1));
         self.live.insert(self.baseline_text.clone());
-        self.player = PublicPlayer::start(self.header.stored(), &self.baseline)?;
-        let checkpoint = obj_bytes(&seed, 2)?;
+        self.player = PublicPlayer::start(self.header.stored(), &baseline)?;
+        let checkpoint = take_bytes(&mut seed, 2)?;
         let record = obj_uint(&seed, 3)?;
         self.canonical = if seed.contains_key(&10) {
             // A generation's seed (#3833): the copy and what the writer carried at its rollover.
-            self.carry(&seed)?
+            self.carry(&mut seed)?
         } else if checkpoint.is_empty() {
             if record != 0 {
                 return Err(fault("stream-recovery", "empty nonzero checkpoint"));
@@ -2730,7 +3816,12 @@ impl<S: ObjectStore> PublicWriter<S> {
                 if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
                     return Err(fault("stream-recovery", "invalid legacy file name"));
                 }
-                immutable(&self.dir.join(name.as_str()), &self.get(hash)?)?;
+                let path = self.dir.join(name.as_str());
+                if name.as_str().ends_with(".text") {
+                    self.text_again(&path, &self.get(hash)?)?;
+                } else {
+                    immutable(&path, &self.get(hash)?)?;
+                }
                 self.live.insert(hash.clone());
             }
         }
@@ -2754,6 +3845,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                 self.apply_record(self.cursor, raw)?;
             }
         }
+        drop(seed);
         let expected = self
             .migration_state
             .take()
@@ -2787,11 +3879,12 @@ impl<S: ObjectStore> PublicWriter<S> {
                     if obj_uint(&m, 4)? != self.player.next() {
                         return Err(fault("stream-recovery", "rollover part number"));
                     }
-                    let baseline = self.generation_baseline()?;
-                    if *id != Value::Bytes(replica::ids::sha256(&baseline).to_vec()) {
+                    let next = self.generation_baseline()?;
+                    if *id != Value::Bytes(replica::ids::sha256(&next).to_vec()) {
                         return Err(fault("stream-recovery", "rollover baseline differs"));
                     }
-                    self.next_generation(baseline, obj_bytes(&m, 9)?, false)?;
+                    self.next_generation(&next, obj_bytes(&m, 9)?, false)?;
+                    baseline = next;
                 }
                 continue;
             }
@@ -2803,12 +3896,16 @@ impl<S: ObjectStore> PublicWriter<S> {
             let Some(Value::Array(records)) = c.get(&2) else {
                 return Err(fault("stream-recovery", "source records missing"));
             };
-            for raw in records {
+            // The part is published: its records' entries are checked and dropped, not held to the part's end (#6010).
+            self.replaying = true;
+            let replayed = records.iter().try_for_each(|raw| {
                 let Value::Bytes(raw) = raw else {
                     return Err(fault("stream-recovery", "source record bytes"));
                 };
-                self.apply_record(self.cursor, raw)?;
-            }
+                self.apply_record(self.cursor, raw)
+            });
+            self.replaying = false;
+            replayed?;
             if self.cursor != obj_uint(&m, 7)? {
                 return Err(fault("stream-recovery", "manifest source cursor"));
             }
@@ -2816,15 +3913,19 @@ impl<S: ObjectStore> PublicWriter<S> {
             if number != self.player.next() {
                 return Err(fault("stream-recovery", "part number"));
             }
-            let bytes = self.get(&obj_bytes(&m, 5)?)?;
+            let part = obj_bytes(&m, 5)?;
+            let bytes = self.get(&part)?;
             self.player.play_deferred(&bytes)?;
             played = true;
             let text = obj_bytes(&m, 6)?;
+            // Each file's name and object, read again when it is written (#6010): a generation's bytes are not held.
             if write {
-                files.push((number.to_string(), bytes.clone()));
+                files.push((number.to_string(), part));
             }
             if write && !text.is_empty() {
-                files.push((format!("{number}.text"), self.get(&text)?));
+                // Read now as before, so a missing text is refused before any file is written.
+                self.get(&text)?;
+                files.push((format!("{number}.text"), text));
             }
             self.last_to = Some(StreamPart::read(&bytes)?.to);
             self.clear_pending();
@@ -2836,18 +3937,96 @@ impl<S: ObjectStore> PublicWriter<S> {
         if played && self.shown(self.canonical.tree())? != *self.player.state() {
             return Err(fault("stream-recovery", "canonical projection differs"));
         }
-        for (name, bytes) in files {
-            immutable(&self.generation_dir().join(name), &bytes)?;
+        for (name, hash) in files {
+            let path = self.generation_dir().join(&name);
+            let bytes = self.get(&hash)?;
+            if name.ends_with(".text") {
+                self.text_again(&path, &bytes)?;
+            } else {
+                immutable(&path, &bytes)?;
+            }
+        }
+        Ok(baseline)
+    }
+    /// Writes a text file again (rule 10, W7 #2826): `recovered` without the rows of references removed since it was
+    /// published, written whole when the disk holds other bytes (a purge, or a hidden reference since restored). With
+    /// no store the file is exact, as a part is.
+    fn text_again(&self, path: &Path, recovered: &[u8]) -> R<()> {
+        text_again(self.text.as_deref(), path, recovered)
+    }
+    /// A node is a row of the public projection when it is live in `t` and public (#3667).
+    fn visible(&self, t: &replica::tree::Tree, id: Id) -> bool {
+        t.handle(id)
+            .and_then(|h| t.node(h))
+            .is_some_and(|n| n.audience() == Audience::Everyone)
+            && !self.hidden(t, id)
+    }
+    /// A part's entries, one at a time, on the writer's own tree, as a viewer applies them; the view steps around each.
+    fn take_in_place(
+        &mut self,
+        part: &Part,
+        kept: &std::collections::BTreeSet<u64>,
+        view: &mut View,
+        duplicates: &mut Vec<(u64, Id)>,
+        migration_state: &mut Option<Value>,
+        was: &mut BTreeMap<Id, bool>,
+    ) -> R<()> {
+        let header = self.header.hash().to_bytes();
+        for effect in &part.effects {
+            // Each node this entry changes that the part's start did not list (`may_change`) is read as it is now,
+            // before the entry: nothing before it in the part changed it, or it would have been listed.
+            for id in self.canonical.touches(effect) {
+                if let std::collections::btree_map::Entry::Vacant(v) = was.entry(id) {
+                    v.insert(self.visible(self.canonical.tree(), id));
+                }
+            }
+            let before = Before::of(self.canonical.tree(), effect);
+            if effect.envelope.audience == Audience::Everyone
+                && let Body::Transfer(replica::effects::TransferRec::Arrive { transfer, .. }) =
+                    &effect.body
+                && self.canonical.tree().arrived().contains(transfer)
+                && !kept.contains(&effect.envelope.sequence)
+            {
+                duplicates.push((effect.envelope.sequence, *transfer));
+            }
+            let one = wire(Value::Map(BTreeMap::from([
+                (1, Value::Bytes(header.clone())),
+                (2, Value::Array(vec![effect.to_value()])),
+            ])))?;
+            self.canonical.apply(&Part::read(&one)?)?;
+            if self.migration_cut == Some(self.canonical.version()) {
+                *migration_state = Some(self.shown(self.canonical.tree())?);
+            }
+            view.step(
+                &before,
+                effect,
+                self.canonical.tree(),
+                &Redactions::default(),
+            )?;
         }
         Ok(())
     }
     fn apply_record(&mut self, record: u64, raw: &[u8]) -> R<()> {
+        if let Some(e) = &self.poisoned {
+            return Err(e.clone());
+        }
         if record != self.cursor {
             return Err(fault(
                 "stream-source-gap",
                 "physical record does not follow",
             ));
         }
+        // A record refused once it began may leave the writer's tree part changed (0.136): the writer is poisoned and
+        // refuses every later record with the same refusal, so nothing is published from it.
+        let taken = self.apply_part_record(record, raw);
+        if let Err(e) = &taken {
+            self.poisoned = Some(e.clone());
+        }
+        taken
+    }
+    fn apply_part_record(&mut self, record: u64, raw: &[u8]) -> R<()> {
+        // Read only by the whole-state reference (tests).
+        let _ = record;
         #[cfg(test)]
         if tests::WHOLE_STATE.get() {
             return self.apply_record_whole_state(record, raw);
@@ -2856,14 +4035,19 @@ impl<S: ObjectStore> PublicWriter<S> {
             let part = Part::read(raw)?;
             // The entries that put a thing into a closed container or touch one in it (#3948): never published.
             let kept = self.kept_out(&part);
-            // Whole canonical validation first. Never publish a partial producer result or private ledger. One copy
-            // takes the part entry by entry, as a viewer applies it (all of it or none); the view, the duplicates and
-            // the cut's state are kept only when every entry applied. The view reads the copy's tree around each
-            // entry: no whole state is built per entry (#3667).
+            let waiting = if self.incremental {
+                self.note_removed(&part)
+            } else {
+                Vec::new()
+            };
+            // Whole canonical validation first. Never publish a partial producer result or private ledger. The part is
+            // taken entry by entry, as a viewer applies it; the view, the duplicates and the cut's state are kept only
+            // when every entry applied, and a part refused part way poisons the writer. The view reads the writer's tree
+            // around each entry: no whole state is built per entry (#3667).
             // A part of motion, fields and timers only (#3799) changes no node's parent and brings no node, so each
             // entry's view reads the same parent chains before and after it: the view steps over the tree as it stands,
             // and the part is applied to the one tree, all of it or none, with no copy. Any other part is taken entry by
-            // entry on a copy, as above.
+            // entry on the one tree too (below); only an empty part or another header's is checked on a copy.
             let simple = self.incremental
                 && self.migration_cut.is_none()
                 && !part.effects.is_empty()
@@ -2892,14 +4076,9 @@ impl<S: ObjectStore> PublicWriter<S> {
                 self.view = view;
                 for (_, record) in self.view.take() {
                     if Carried::read(&record)?.is_none()
-                        && (kept.is_empty()
-                            || !kept.contains(
-                                &stream_effect(&self.header, record.clone())?
-                                    .envelope
-                                    .sequence,
-                            ))
+                        && (kept.is_empty() || !kept.contains(&seq_at(&self.header, &record)?.0))
                     {
-                        self.records.push(record)
+                        self.keep(record)
                     }
                 }
                 let tree = self.canonical.tree();
@@ -2915,6 +4094,63 @@ impl<S: ObjectStore> PublicWriter<S> {
                     })
                     .collect();
                 self.changes.extend(changed);
+            } else if part.header == self.header.hash().to_bytes() && !copy_part() {
+                // Any other part is taken entry by entry on the one tree (0.136: a copy of the whole tree per part made
+                // a rebuild of Eden's 77k records take 906 s); a part with no entries is checked whole on it, as
+                // `Replica::apply` takes a part whole or not at all. Who was public before it is read first, for
+                // every node it can change (`may_change`). An entry refused part way leaves the tree part changed:
+                // the writer is poisoned ([`PublicWriter::apply_record`]), so nothing is published from it; the
+                // world's stream thread ends with it, as it did on any refusal.
+                let mut was: BTreeMap<Id, bool> = self
+                    .canonical
+                    .may_change(&part)
+                    .into_iter()
+                    .map(|id| (id, self.visible(self.canonical.tree(), id)))
+                    .collect();
+                let before_version = self.canonical.version();
+                let mut view = self.view.clone();
+                let (mut duplicates, mut migration_state) = (Vec::new(), None);
+                if part.effects.is_empty() {
+                    self.canonical.apply(&part)?;
+                }
+                self.take_in_place(
+                    &part,
+                    &kept,
+                    &mut view,
+                    &mut duplicates,
+                    &mut migration_state,
+                    &mut was,
+                )?;
+                self.view = view;
+                self.duplicates.extend(duplicates);
+                if migration_state.is_some() {
+                    self.migration_state = migration_state;
+                }
+                for (_, record) in self.view.take() {
+                    if Carried::read(&record)?.is_none() {
+                        let seq = seq_at(&self.header, &record)?.0;
+                        if self.migration_cut.is_none_or(|v| seq >= v) && !kept.contains(&seq) {
+                            self.keep(record)
+                        }
+                    }
+                }
+                let mut changed = Vec::new();
+                for (id, v) in self.canonical.changed_since(before_version) {
+                    let Some(&before) = was.get(&id) else {
+                        return Err(fault(
+                            "stream-poisoned",
+                            format!("a node changed that the part could not change: {id:?}"),
+                        ));
+                    };
+                    if (before || self.visible(self.canonical.tree(), id))
+                        && self.migration_cut.is_none_or(|cut| v > cut)
+                    {
+                        changed.push((id, v));
+                    }
+                }
+                self.changes.extend(changed);
+                self.duplicates
+                    .retain(|(seq, _)| self.migration_cut.is_none_or(|cut| *seq >= cut));
             } else {
                 let mut checked = self.canonical.frozen();
                 if part.effects.is_empty() || part.header != self.header.hash().to_bytes() {
@@ -2953,11 +4189,9 @@ impl<S: ObjectStore> PublicWriter<S> {
                 }
                 for (_, record) in self.view.take() {
                     if Carried::read(&record)?.is_none() {
-                        let seq = stream_effect(&self.header, record.clone())?
-                            .envelope
-                            .sequence;
+                        let seq = seq_at(&self.header, &record)?.0;
                         if self.migration_cut.is_none_or(|v| seq >= v) && !kept.contains(&seq) {
-                            self.records.push(record)
+                            self.keep(record)
                         }
                     }
                 }
@@ -2984,7 +4218,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             }
             // What the cut can be published from (#3799): motion, fields set and nodes set in a slot touch only their
             // rows; links made or ended only theirs; a leave whose arrive is in the same cut only the rows of what it
-            // moved (#4192).
+            // moved (#4192); a remove only the rows of what it took out.
             for e in &part.effects {
                 match &e.body {
                     Body::Changes(cs) => {
@@ -3008,13 +4242,9 @@ impl<S: ObjectStore> PublicWriter<S> {
                                 | replica::effects::Change::Unlink { link } => {
                                     self.links.insert(*link);
                                 }
-                                c => {
-                                    prof::cause(match c {
-                                        replica::effects::Change::Remove { .. } => "remove",
-                                        _ => "other-change",
-                                    });
-                                    self.structural = true
-                                }
+                                // A node taken out with what is under it, its links and its timers: their rows, noted
+                                // before the part applied (`note_removed`).
+                                replica::effects::Change::Remove { .. } => {}
                             }
                         }
                     }
@@ -3046,6 +4276,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                     }
                 }
             }
+            self.note_landed(waiting);
             let at = part.effects.last().map(|e| e.envelope.at);
             if let Some(at) = at {
                 let win = at.div_euclid(stream::PERIOD_US);
@@ -3105,9 +4336,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             }
             for (_, record) in self.view.take() {
                 if Carried::read(&record)?.is_none() {
-                    let seq = stream_effect(&self.header, record.clone())?
-                        .envelope
-                        .sequence;
+                    let seq = seq_at(&self.header, &record)?.0;
                     if self.migration_cut.is_none_or(|v| seq >= v) && !kept.contains(&seq) {
                         self.records.push(record)
                     }
@@ -3140,6 +4369,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         Ok(())
     }
     pub fn push(&mut self, record: u64, raw: &[u8]) -> R<()> {
+        self.whole_on_disk()?;
         let window = self.window;
         let mut lap = prof::Lap::start();
         self.apply_record(record, raw)?;
@@ -3155,15 +4385,18 @@ impl<S: ObjectStore> PublicWriter<S> {
         lap.mark(0);
         prof::count(1, 0, 0);
         if let (Some(before), Some(last)) = (window, self.records.last())
-            && stream_effect(&self.header, last.clone())?
-                .envelope
-                .at
-                .div_euclid(stream::PERIOD_US)
-                > before
+            && seq_at(&self.header, last)?.1.div_euclid(stream::PERIOD_US) > before
         {
             self.flush()?;
         }
         Ok(())
+    }
+    /// Keeps a public entry for the next cut; one of a part a restart replays is dropped, as the part's end clears it
+    /// ([`Self::clear_pending`]), so a whole first generation's picture is never held at once (#6010).
+    fn keep(&mut self, record: Value) {
+        if !self.replaying {
+            self.records.push(record)
+        }
     }
     fn clear_pending(&mut self) {
         self.chunk_start = self.cursor;
@@ -3180,8 +4413,87 @@ impl<S: ObjectStore> PublicWriter<S> {
         self.links.clear();
         self.left.clear();
         self.moved.clear();
+        self.gone.clear();
+    }
+    /// Notes what each remove in `part` takes out, read on the writer's tree before the part applies: the node and
+    /// every node under it in `gone`, the links at any of them in `links` and their timers in `timers`, so the cut can
+    /// publish their rows gone rather than work out the public state whole. A node put under one of them earlier in
+    /// the same part is not noted: one made in the cut was never public, and one moved there is not live at the cut,
+    /// which is then worked out whole.
+    ///
+    /// A node made in the part takes in the links already made to its id (`Tree` rule 7), public until then: the
+    /// nodes made and the links waiting for each are returned, so that those of one taken out in the same part are
+    /// noted once it has applied ([`PublicWriter::note_landed`]). One that stays makes the cut whole (`bare`).
+    fn note_removed(&mut self, part: &Part) -> Vec<(Id, Vec<Id>)> {
+        let tree = self.canonical.tree();
+        let mut gone = std::collections::BTreeSet::new();
+        let mut waiting = Vec::new();
+        let removes = part.effects.iter().any(|e| {
+            matches!(&e.body, Body::Changes(cs)
+                if cs.iter().any(|c| matches!(c.change, replica::effects::Change::Remove { .. })))
+        });
+        if !removes {
+            return waiting;
+        }
+        for e in &part.effects {
+            let Body::Changes(cs) = &e.body else {
+                continue;
+            };
+            for c in cs {
+                if let replica::effects::Change::Create { node, .. } = &c.change {
+                    let links = tree.links_at(*node);
+                    if !links.is_empty() {
+                        waiting.push((*node, links.iter().map(|e| e.link).collect()));
+                    }
+                }
+                let replica::effects::Change::Remove { node } = &c.change else {
+                    continue;
+                };
+                let mut todo: Vec<_> = tree.handle(*node).into_iter().collect();
+                while let Some(h) = todo.pop() {
+                    if let Some(n) = tree.node(h) {
+                        gone.insert(n.id());
+                    }
+                    self.links
+                        .extend(tree.links_of(h).unwrap_or(&[]).iter().map(|e| e.link));
+                    todo.extend_from_slice(tree.children(h).unwrap_or(&[]));
+                }
+            }
+        }
+        self.timers.extend(
+            tree.timers()
+                .iter()
+                .filter(|(_, t)| gone.contains(&t.node))
+                .map(|(id, _)| *id),
+        );
+        self.gone.extend(gone);
+        waiting
+    }
+    /// After a part applied: the links that waited for a node it made ([`PublicWriter::note_removed`]) are noted
+    /// when the part also took that node out, so the cut publishes them gone.
+    fn note_landed(&mut self, waiting: Vec<(Id, Vec<Id>)>) {
+        for (node, links) in waiting {
+            if self.canonical.tree().handle(node).is_none() {
+                self.links.extend(links);
+            }
+        }
+    }
+    /// Refused (`stream-write`) once a part's write was refused after it was played ([`PublicWriter::flush`]): what
+    /// it would write next would name a part, or a chain, that is not on the disk. A restart recovers from the disk.
+    fn whole_on_disk(&self) -> R<()> {
+        if let Some(f) = &self.files {
+            f.refused()?;
+        }
+        if self.broken {
+            return Err(fault(
+                "stream-write",
+                "a part's write was refused after it was played",
+            ));
+        }
+        Ok(())
     }
     pub fn flush(&mut self) -> R<()> {
+        self.whole_on_disk()?;
         if self.chunks.is_empty() && !self.force_remainder {
             return Ok(());
         }
@@ -3213,14 +4525,26 @@ impl<S: ObjectStore> PublicWriter<S> {
                     );
                 }
             }
+            // A node a remove took out: its row gone; one the cut made and took out was never public. Any other not
+            // live here (sent away, or moved under one taken out before it went) is left to the whole cut.
+            ids.extend(&self.gone);
+            let mut sure = true;
             let rows = ids
                 .iter()
-                .filter_map(|id| {
-                    let n = tree.node_state_of(*id)?;
-                    (n.audience == Audience::Everyone && !self.hidden(tree, *id))
-                        .then(|| (*id, n.to_value()))
+                .filter_map(|id| match tree.node_state_of(*id) {
+                    Some(n) => (n.audience == Audience::Everyone && !self.hidden(tree, *id))
+                        .then(|| (*id, Some(n.to_value()))),
+                    None if self.gone.contains(id) || self.made.contains(id) => Some((*id, None)),
+                    None => {
+                        sure = false;
+                        None
+                    }
                 })
                 .collect();
+            // A node taken out while a public flight is open is left to the whole cut: a flight's link to it, or a
+            // flying node framed by it, is in rows (keys 4, 8 and 9) this cut does not hold. No flying node, no flight.
+            sure &= self.gone.is_empty()
+                || replica::stream::public::flying_ids(self.player.state())?.is_empty();
             // A link's row as the public state holds it: public, with no end a node here that is not public or is
             // hidden in a closed container (#3948); none once ended. One with an end not live here (a node in flight,
             // or gone) is left to the whole cut.
@@ -3258,9 +4582,16 @@ impl<S: ObjectStore> PublicWriter<S> {
                 && !self.moved.iter().any(|id| self.hidden(tree, *id));
             // A node made with links or timers already on it (a link made to its id before it was a node is attached
             // to it when it is made, `Tree` rule 7) makes the cut whole: those rows are not in this cut's, and whether
-            // they are public changes with it (T-late review).
+            // they are public changes with it (T-late review). Links and timers set in this cut are in its rows (an
+            // activity offered: its node and the asker's member link, in one entry), so they leave it by rows.
             let bare = self.made.iter().all(|id| {
-                tree.links_at(*id).is_empty() && !tree.timers().values().any(|t| t.node == *id)
+                tree.links_at(*id)
+                    .iter()
+                    .all(|e| self.links.contains(&e.link))
+                    && tree
+                        .timers()
+                        .iter()
+                        .all(|(timer, t)| t.node != *id || self.timers.contains(timer))
             });
             // A timer's row as the public state holds it: of a public live owner; none once cleared. One whose
             // owner is not live here (in flight) is left to the whole cut.
@@ -3288,14 +4619,37 @@ impl<S: ObjectStore> PublicWriter<S> {
                     }
                 })
                 .collect();
-            match (timers, links, landed && bare) {
+            // Why a cut is whole, for the profile (#5282): it changes nothing written.
+            prof::cause(match (&timers, &links, landed, bare, sure) {
+                (None, ..) => "whole:timer-owner-not-live",
+                (_, None, ..) => "whole:link-end-not-live",
+                (_, _, false, ..) => "whole:not-landed",
+                (_, _, _, false, _) => "whole:made-with-links-or-timers",
+                (_, _, _, _, false) => "whole:row-not-live",
+                _ => "rows",
+            });
+            match (timers, links, landed && bare && sure) {
                 (Some(timers), Some(links), true) => {
-                    self.player
-                        .row_delta(tree.next(), rows, timers, links, &self.made)?
+                    let d = self
+                        .player
+                        .row_delta(tree.next(), rows, timers, links, &self.made)?;
+                    if d.is_none() {
+                        prof::cause("whole:rows-not-in-place");
+                    }
+                    d
                 }
                 _ => None,
             }
         } else {
+            prof::cause(if self.structural {
+                "whole:structural"
+            } else if self.force_remainder {
+                "whole:remainder"
+            } else if self.records.is_empty() {
+                "whole:no-records"
+            } else {
+                "whole:other"
+            });
             None
         };
         let (after, after_digest) = match &delta {
@@ -3311,24 +4665,17 @@ impl<S: ObjectStore> PublicWriter<S> {
         self.whole_cuts += after.is_some() as u64;
         if self.records.is_empty()
             && let Some(after) = &after
+            && same_but_version(self.player.state(), after)
+            && !self.force_remainder
         {
-            let mut old = self.player.state().clone();
-            if let Value::Map(m) = &mut old
-                && let Value::Map(a) = after
-            {
-                m.insert(1, a[&1].clone());
-            }
-            if &old == after && !self.force_remainder {
-                return Ok(());
-            }
+            return Ok(());
         }
         let expected = self.player.version();
         let version = self.canonical.version();
         let mut cursor = expected;
         let mut gaps = Vec::new();
         for record in &self.records {
-            let e = stream_effect(&self.header, record.clone())?;
-            let seq = e.envelope.sequence;
+            let seq = seq_at(&self.header, record)?.0;
             if seq < cursor {
                 return Err(fault("stream-sequence", "public entry order"));
             }
@@ -3342,10 +4689,18 @@ impl<S: ObjectStore> PublicWriter<S> {
         if cursor < version {
             gaps.push((cursor, version - cursor));
         }
-        let part = wire(Value::Map(BTreeMap::from([
+        // The records are lent to the part's value, never copied (#5282).
+        let value = Value::Map(BTreeMap::from([
             (1, Value::Bytes(self.header.hash().to_bytes())),
-            (2, Value::Array(self.records.clone())),
-        ])))?;
+            (2, Value::Array(std::mem::take(&mut self.records))),
+        ]));
+        let part = encode(&value).map_err(|e| fault("encoding", e.to_string()));
+        if let Value::Map(mut m) = value
+            && let Some(Value::Array(records)) = m.remove(&2)
+        {
+            self.records = records;
+        }
+        let part = part?;
         let at = self
             .canonical
             .tree()
@@ -3388,13 +4743,11 @@ impl<S: ObjectStore> PublicWriter<S> {
         };
         // The end covers every actual public effect in this cut, even across a still interval.
         if let Some(last) = self.records.last() {
-            sp.to = sp
-                .to
-                .max(stream_effect(&self.header, last.clone())?.envelope.at);
+            sp.to = sp.to.max(seq_at(&self.header, last)?.1);
         }
         // A returned public child can become live without being canonically touched by Return. Bind its
         // actual query version, including zero for an ordinary checkpoint's formerly flying child.
-        // A cut of rows only (#3799) adds and removes no node, so no flying child becomes live in it.
+        // A cut by rows (#3799) lands no flight, so no flying child becomes live in it.
         let flying = replica::stream::public::flying_ids(self.player.state())?;
         if let Some(after) = after.as_ref().filter(|_| !flying.is_empty()) {
             let before = object_map(&wire(self.player.state().clone())?)?;
@@ -3454,12 +4807,31 @@ impl<S: ObjectStore> PublicWriter<S> {
             ids.extend(rows_of(self.player.state()));
             ids
         });
-        let changed = self
-            .changes
-            .iter()
-            .filter(|(i, _)| shown_ids.as_ref().is_none_or(|s| s.contains(i)))
-            .map(|(i, v)| (*i, *v))
-            .collect::<Vec<_>>();
+        // A cut by rows names versions only of nodes in the published state or made with a row in its delta, as a
+        // whole cut names them only of nodes in the state before or after it: one it made and took out again, or one
+        // left out (C5) that a remove took out, is in neither.
+        let made_rows: std::collections::BTreeSet<Id> = match &delta {
+            Some(Value::Map(d)) => match d.get(&2) {
+                Some(Value::Array(rows)) => rows
+                    .iter()
+                    .filter_map(|r| match r {
+                        Value::Array(p) if p.len() == 2 => replica::effects::read_id(&p[0]).ok(),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Default::default(),
+            },
+            _ => Default::default(),
+        };
+        let mut changed = Vec::new();
+        for (i, v) in &self.changes {
+            if shown_ids.as_ref().is_some_and(|s| !s.contains(i))
+                || after.is_none() && !made_rows.contains(i) && !self.player.holds(*i)?
+            {
+                continue;
+            }
+            changed.push((*i, *v));
+        }
         // A whole cut's rows that differ from the published state: its context's delta, and what the words index
         // is brought up to date from (#4192).
         let whole_delta = match &after {
@@ -3469,29 +4841,28 @@ impl<S: ObjectStore> PublicWriter<S> {
             )?),
             None => None,
         };
-        let context = match (&after, &delta) {
-            // The digests are already worked out: the player's state's, and the cut's above (#4192). Hashing either
-            // state again was a sixth of the writer's core at 500 agents.
-            (Some(_), _) => replica::stream::public::context_with(
-                &self.baseline,
-                self.player.digest(),
-                &after_digest,
-                whole_delta.clone().expect("a whole cut has its delta"),
-                self.cursor,
-                &self.duplicates,
-                &changed,
-            )?,
-            (None, Some(delta)) => replica::stream::public::context_with(
-                &self.baseline,
-                self.player.digest(),
-                &after_digest,
-                delta.clone(),
-                self.cursor,
-                &self.duplicates,
-                &changed,
-            )?,
-            (None, None) => unreachable!("a cut is worked out whole or by rows"),
+        lap.mark(2);
+        // The part's words first, read from the deltas the context then takes, never copied (#5282).
+        let text = self.words_after(after.as_ref(), delta.as_ref(), whole_delta.as_ref())?;
+        lap.mark(5);
+        let cut_delta = match (after.is_some(), whole_delta, delta) {
+            (true, whole, _) => whole.expect("a whole cut has its delta"),
+            (false, _, Some(delta)) => delta,
+            (false, _, None) => unreachable!("a cut is worked out whole or by rows"),
         };
+        // The digests are already worked out: the player's state's, and the cut's above (#4192). Hashing either
+        // state again was a sixth of the writer's core at 500 agents.
+        let (baseline_hash, baseline_format) = self.baseline_id();
+        let context = replica::stream::public::context_of(
+            &baseline_hash,
+            baseline_format,
+            self.player.digest(),
+            &after_digest,
+            cut_delta,
+            self.cursor,
+            &self.duplicates,
+            &changed,
+        )?;
         lap.mark(2);
         let mut value = object_map(&sp.to_bytes()?)?;
         value.insert(10, Value::Bytes(context));
@@ -3511,36 +4882,72 @@ impl<S: ObjectStore> PublicWriter<S> {
             ),
         ])))?;
         lap.mark(3);
-        let chunk_hash = self.put(&chunk)?;
-        let part_hash = self.put(&bytes)?;
-        lap.mark(4);
-        let text = self.words_after(after.as_ref(), delta.as_ref(), whole_delta.as_ref())?;
-        lap.mark(5);
-        let text_hash = self.put(&text)?;
-        lap.mark(4);
-        self.player.play(&bytes)?;
-        lap.mark(6);
+        let hash = |b: &[u8]| replica::ids::sha256(b).to_vec();
         let manifest = wire(Value::Map(BTreeMap::from([
             (1, Value::Bytes(self.seed.clone())),
             (2, Value::Bytes(self.head.clone().unwrap_or_default())),
-            (3, Value::Bytes(chunk_hash)),
+            (3, Value::Bytes(hash(&chunk))),
             (4, Value::Uint(number)),
-            (5, Value::Bytes(part_hash)),
-            (6, Value::Bytes(text_hash)),
+            (5, Value::Bytes(hash(&bytes))),
+            (6, Value::Bytes(hash(&text))),
             (7, Value::Uint(self.cursor)),
         ])))?;
-        self.commit(&manifest)?;
+        // A part's files are written, then synced together, one wait, then named (#2803 follow-up): its recovery
+        // objects (named by their hashes, to the spool, R15; a store's are put as before), the chain's head, the part
+        // and text files, and the pointer. Each is synced before its name (B1-7) and named after every file it
+        // names: the objects before the head, the head before the part's files (a killed publication replays the
+        // same committed bytes, never a new cut at an orphan file's address), the files before the pointer. Before,
+        // each of those four steps waited on its own syncs, and on a disk shared with other writers the stream fell
+        // minutes behind the world. With the part writer's thread ([`PublicWriter::write_beside`]) all of that is its
+        // work, in this order, while this thread cuts the next part.
+        let mut files = PartFiles::default();
+        self.put_all_into(&[&chunk, &bytes, &text, &manifest], &mut files)?;
+        lap.mark(4);
+        self.player.play(&bytes)?;
+        // From here a refused write leaves the published state ahead of the disk: final for this writer.
+        self.broken = true;
+        lap.mark(6);
+        self.commit_into(&manifest, &mut files)?;
         lap.mark(7);
-        // Commit exact recovery bytes (to the spool, R15, or else the store) before exposing local immutable files. A
-        // killed publication replays the same committed bytes, never a new cut at an orphan file's address.
-        immutable(&self.generation_dir().join(number.to_string()), &bytes)?;
-        immutable(&self.generation_dir().join(format!("{number}.text")), &text)?;
-        lap.mark(8);
+        let (part_file, text_file) = (
+            self.generation_dir().join(number.to_string()),
+            self.generation_dir().join(format!("{number}.text")),
+        );
+        // A removal while the part was cut (W7, #2826): the local file is written without its rows, derived from the
+        // store as rule 10 says; the recovery object keeps the bytes as cut, never served.
+        let list = self.text.as_ref().map(|store| store.redactions());
+        let derived = match &list {
+            Some(list) => purge_text(&text, list)?,
+            None => None,
+        };
+        files.files.push((part_file, bytes));
+        let with_text = derived.is_none();
+        if with_text {
+            files.files.push((text_file.clone(), text.clone()));
+        }
         self.last_to = Some(sp.to);
+        // The pointer goes with them unless the part starts a generation (its pointer names the new baseline, written
+        // after it) or a removal's text is derived (written on its own below, before the pointer).
+        let generation_full =
+            self.generation_parts > 0 && self.player.next() >= self.generation_parts;
+        let with_pointer = !generation_full && with_text;
+        if with_pointer {
+            let (pointer, at) = self.pointer_bytes(None)?;
+            files.pointer = Some((self.dir.join(POINTER), pointer, at));
+        }
+        files.text = Some(PartText {
+            path: text_file,
+            words: text,
+            derived,
+            list,
+        });
+        files.durable = self.cursor;
+        self.send(Op::Part(Box::new(files)))?;
+        lap.mark(8);
         if let Some(began) = began {
             let wall = trace::now_ms();
             eprintln!(
-                "stream-trace part {number} [{}, {}] ms, {} entries, {}: cut began {} ms after its end, written in {} ms",
+                "stream-trace part {number} [{}, {}] ms, {} entries, {}: cut began {} ms after its end, handed to its writer in {} ms",
                 sp.from.div_euclid(1000),
                 sp.to.div_euclid(1000),
                 sp.entries,
@@ -3550,7 +4957,6 @@ impl<S: ObjectStore> PublicWriter<S> {
             );
         }
         self.clear_pending();
-        self.delete_some(DELETES_PER_PART);
         if self.rollover_due() {
             self.rollover()?;
         }
@@ -3564,13 +4970,29 @@ impl<S: ObjectStore> PublicWriter<S> {
             ));
         }
         lap.mark(9);
-        self.pointer(None)?;
+        if !with_pointer {
+            self.pointer(None)?;
+        }
+        self.quiet_from = self.last_to;
+        self.broken = false;
         lap.mark(10);
+        // Old generations' deletes once the part is out: they never hold it back from the page.
+        self.delete_some(DELETES_PER_PART);
+        lap.mark(9);
         prof::count(0, 1, 0);
         Ok(())
     }
     fn pointer(&self, quiet: Option<i64>) -> R<()> {
-        let real = crate::answers::now();
+        let (bytes, shown) = self.pointer_bytes(quiet)?;
+        self.send(Op::Pointer(self.dir.join(POINTER), bytes, shown))
+    }
+    /// The pointer's bytes now, and the wall time (ms) at which the newest world time it names fell, by its anchor.
+    fn pointer_bytes(&self, quiet: Option<i64>) -> R<(Vec<u8>, Option<i64>)> {
+        // The anchor pairs the world's time with the machine's wall clock, which viewers compare with their own: the
+        // world's clock runs ahead of the machine's by a step (O10, `measures::CLOCK_AHEAD_MS`).
+        let wall = crate::answers::now();
+        let ahead = crate::measures::CLOCK_AHEAD_MS.load(std::sync::atomic::Ordering::Relaxed);
+        let real = wall.saturating_add(ahead.saturating_mul(1000));
         let world =
             mapped_now(self.canonical.tree().time(), self.clock_seed, real).or_else(|_| {
                 if self.canonical.tree().time().is_empty() {
@@ -3585,15 +5007,12 @@ impl<S: ObjectStore> PublicWriter<S> {
             header: self.header.hash().to_bytes(),
             newest_to: self.last_to,
             anchor_world: world,
-            anchor_wall_ms: u64::try_from(real.div_euclid(1000))
+            anchor_wall_ms: u64::try_from(wall.div_euclid(1000))
                 .map_err(|_| fault("stream-clock", "negative wall time"))?,
             quiet_until: quiet,
         };
         let mut value = object_map(&pointer.to_bytes()?)?;
-        value.insert(
-            8,
-            Value::Bytes(replica::ids::sha256(&self.baseline).to_vec()),
-        );
+        value.insert(8, Value::Bytes(self.baseline_id().0.to_vec()));
         if let Some((from, version, number, hash)) = &self.handoff {
             value.insert(
                 9,
@@ -3618,18 +5037,31 @@ impl<S: ObjectStore> PublicWriter<S> {
         if let Some(due) = self.asleep {
             value.insert(11, Value::Array(due.map(int).into_iter().collect()));
         }
-        write_whole(&self.dir.join(POINTER), &wire(Value::Map(value))?)
+        let shown = self.last_to.max(quiet).map(|shown| {
+            wall.div_euclid(1000)
+                .saturating_sub(world.saturating_sub(shown).div_euclid(1000))
+        });
+        Ok((wire(Value::Map(value))?, shown))
+    }
+    /// The wall time, ms, at which the newest world time this stream's pointer names fell; none before its first.
+    pub fn shown_wall_ms(&self) -> Option<i64> {
+        Some(
+            self.shown_wall_ms
+                .load(std::sync::atomic::Ordering::Relaxed),
+        )
+        .filter(|w| *w != i64::MIN)
     }
     /// Before the world exits to sleep (#2731, rule 13): what is open is written, and the pointer says the world is
     /// still up to now and until `next_due`, the world time of its next due change (none: nothing is due). Refused
-    /// (`stream-sleep`) when the published state is not the world's, as then it is not still.
+    /// (`stream-sleep`) when the published state is not the world's, as then it is not still. Answered once that
+    /// pointer is on the disk, the part writer's thread having written all before it.
     pub fn sleep(&mut self, real: i64, next_due: Option<Micros>) -> R<()> {
         self.flush()?;
         self.asleep = Some(next_due);
         let wrote = self.quiet_now(real);
         self.asleep = None;
         if wrote? {
-            Ok(())
+            self.wait_written()
         } else {
             Err(fault("stream-sleep", "the public stream is not still"))
         }
@@ -3639,6 +5071,7 @@ impl<S: ObjectStore> PublicWriter<S> {
     }
     /// [`PublicWriter::idle`]: whether it wrote the pointer quiet.
     fn quiet_now(&mut self, real: i64) -> R<bool> {
+        self.whole_on_disk()?;
         if self.canonical.tree().time().is_empty() && self.clock_seed.is_none() {
             return Ok(false);
         }
@@ -3652,6 +5085,15 @@ impl<S: ObjectStore> PublicWriter<S> {
         if !self.records.is_empty() {
             return Ok(false);
         }
+        // Every PUBLIC_QUIET_EVERY_US of world time (rule 11); a sleeping world's pointer is written when asked for.
+        let quiet = world.saturating_sub(SETTLE_US);
+        if self.asleep.is_none()
+            && self
+                .quiet_from
+                .is_some_and(|q| quiet < q.saturating_add(PUBLIC_QUIET_EVERY_US))
+        {
+            return Ok(false);
+        }
         let mut lap = prof::Lap::start();
         let at = (
             self.canonical.version(),
@@ -3661,19 +5103,16 @@ impl<S: ObjectStore> PublicWriter<S> {
         if self.still_at != Some(at) {
             #[cfg(test)]
             tests::IDLE_PROJECTIONS.set(tests::IDLE_PROJECTIONS.get() + 1);
-            let mut published = self.player.state().clone();
             let current = self.shown(self.canonical.tree())?;
-            if let (Value::Map(a), Value::Map(b)) = (&mut published, &current) {
-                a.insert(1, b[&1].clone());
-            }
-            if published != current {
+            if !same_but_version(self.player.state(), &current) {
                 lap.mark(11);
                 return Ok(false);
             }
             self.still_at = Some(at);
         }
         lap.mark(11);
-        self.pointer(Some(world.saturating_sub(SETTLE_US)))?;
+        self.pointer(Some(quiet))?;
+        self.quiet_from = Some(quiet);
         lap.mark(12);
         Ok(true)
     }

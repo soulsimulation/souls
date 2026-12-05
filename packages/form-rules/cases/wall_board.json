@@ -72,7 +72,7 @@
         "reason": "field_differs",
         "need": 0,
         "fix": {
-          "form": "wipe"
+          "form": "clear"
         }
       }
     },

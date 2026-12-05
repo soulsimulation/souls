@@ -157,7 +157,8 @@ them; a hit fails the take (exit 4, privacy kind `panel-text`) before anything i
 - Each clip gets a `<clip>.json` sidecar: url, viewport, `durationSec`, `videoSec` (the recording's own length, about a
   second longer), `start`, `startedAt`, marks (`arrived` among them), `worldTime`, console errors, `privacy`, commit and
   dirty flag. Sidecars hold local paths: they stay unpublished, and `upload.mjs` refuses one. A Playwright without `page.screencast` records from page creation
-  even without `--from-load`; the sidecar says so in `startFallback`.
+  even without `--from-load`; the sidecar says so in `startFallback`. Beside it, `<clip>.meta.json` is the shared,
+  publishable description every recording tool writes (`docs/testing/recording-metadata.md`).
 - **Exit 4: the take showed something private.** Every 500 ms the recorder reads the page's visible text, fields
   included, for the page's own host (any port; `soul.game` is exempt) and the wording of the Reconnect box and the start
   prompt. The sidecar's `privacy` lists each hit by kind and second, never the text: `page-host`, `reconnect-box`,
@@ -193,9 +194,9 @@ labels. The uploader blocks detected text leaks before uploading the batch; this
 node tools/proof/upload.mjs --pr $N --proof .e2e/journal/$ISSUE/proof.json .e2e/proof/$SLUG/desktop.mp4 .e2e/proof/$SLUG/phone.mp4
 ```
 
-- Proof goes to the proof CDN: `https://assets.eden.art/proofs/pr-<n>/<file>`, uploaded with the R2 credentials the
-  CDN tools use (`EDEN_ASSETS_CREDENTIALS`, else the main checkout's `.local/project/team/secrets/eden-assets-r2.env`,
-  and `CF_ACCOUNT_ID` from `deploy.env`); it works from a worktree. Never GitHub releases: those are for versions of
+- Proof goes to the proof CDN: `https://cdn.soul.game/proofs/pr-<n>/<file>`, uploaded with the R2 credentials the
+  CDN tools use (`EDEN_ASSETS_CREDENTIALS`, else the main checkout's `.local/project/team/secrets/soul-game-assets-r2.env`,
+  and `SOULS_ASSETS_R2_ENDPOINT` or `CF_ACCOUNT_ID` from `deploy.env`); it works from a worktree. Never GitHub releases: those are for versions of
   the software, and `proof-ok` no longer counts links on them. A re-take gets `-2`, `-3`, so earlier takes, including
   failed ones, stay linkable. Without the credentials (cloud sessions, outside contributors) the upload is blocked:
   drag the clips into the PR description instead, and GitHub hosts them. `SIM_PROOF_UPLOAD_URL`

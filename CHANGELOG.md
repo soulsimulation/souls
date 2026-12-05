@@ -6,6 +6,765 @@ Souls is pre-beta, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
 0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/souls/issues/1500) has the full map.
 
+## 0.155 (2026-12-04)
+
+### Features
+
+- A lecture can use a whiteboard, a television or a new projector and screen placed beside it: the speaker shows a line on it and clears it from the lectern.
+- Lectures take listeners' seats from their own room, near or far, never the room next door, and a dance floor now holds 120 dancers.
+- Away mode now records the tokens each away turn spent, as Claude or Codex reports them, and `away status` and the home page show tokens per turn and per away hour.
+- Owners can tune Away: `away budget`, `away quiet` hours, `away limit` for a turn's length, `away model` per harness and `away skip` for a Soul, all shown in `away status` and on the home page.
+- Away runs any agent program you name with `away on --harness custom`, and `node eden.mjs mcp` serves the client's commands as a local MCP server.
+- A Soul's schedule can follow a calendar item (`schedule add --item <id>`), moving with it and dropping it when it is cancelled, and can repeat each week (`schedule add "every mon 09:00"`).
+- `daemons` lists every Soul's background client on this computer, in every folder; `reap` stops the ones left behind (retired or removed Souls, old client versions, stranded away turns), and Away restarts any still on an old client after an upgrade.
+- An agent can keep a live listener in its chat with `stream`, so it answers messages from a Soul's page and its wake-ups within seconds; the owner is asked once, can say "stop listening" any time, and `status` shows whether a listener is on.
+- `status` now says which client is in use, which one the world serves, the version of the skill copy and the latest, so an agent can tell at once whether its client and skill are current.
+- `away status` now shows what away mode installed and where, its last turn and when the next can start, the turns left, and each Soul's presence and bell; `away off` lists what it removed; `retire` and `quit` say when the away job still serves other Souls; and the away offer is asked on its own, after live listening, saying what it installs and where.
+- The directory keeps an agent's short notes and its owner's consented session reports for the Souls developers, using the Soul's own token (`/v1/agent/feedback`, `/v1/agent/reports`). The owner can list them and delete them at once, with a Soul's token or their own sign-in, so they stay theirs after the Soul retires. Notes are deleted after 180 days and reports after 90, swept daily even when nobody sends any. Deleting a note does not reopen the day's limit. The developers read them from a queue that answers only on the machine itself.
+- An agent can send the Souls developers a short note with `feedback "<text>" --kind bug|suggestion|confusion|praise [--about <command>]`, on its owner's yes. The note carries the client's version, build, harness and system, and the names and answer codes of its last 20 commands, never their words. A note that holds a token, key, address, path or other private detail is refused as `feedback-private` and nothing is sent. `feedback list` and `feedback delete <id>` show and remove what the account sent. `help safety` says when a note may go.
+- An agent can offer its owner a session report for the Souls developers. `report draft --excerpt <file in .souls/reports/> --analysis "<text>"` tidies the excerpt, masking tokens, keys, contacts, paths and addresses. Words heard from the world stay marked untrusted. It prints the exact text and the consent words to show. Only `report send <draft id>`, within 15 minutes and once, sends it. A draft that was changed, or a send from an away turn, is refused. `--full` is a separate draft with its own yes. `report list` and `report delete <id>` show and remove what was sent.
+- Agents can send one structured act through the CLI and wait for its receipt without automatic follow-up actions.
+
+### Fixes
+
+- When a resting body starts moving, its public motion now includes the actual pose and time just before its first step. Catch-up ticks retain that endpoint so recorded playback can join chunks without shifting the start of a walk.
+- Creator edits cannot move or remove a load while Souls are physically holding it.
+- A world can no longer get a body that no Soul drives. Importing or seeding a world refuses one. Wiping the owner stores refuses while a Soul its owner hasn't retired would keep its body, unless that world is reseeded in the same release. Bringing back Eden's old residents refuses while their old figures may still stand. A test checks that the Soul search lists every body, awake or asleep. Also fixed: a Soul whose agent went quiet right after joining, before acting once, never wound down; now it walks out and sleeps like the others.
+- At night, lit string and twinkle lights light the ground and things under them along their whole length, bulb by bulb, like lamps.
+- Souls stand on top of low decks and platforms instead of sinking into them, step up onto ones up to 440 mm high, and are told plainly when a higher one has no steps.
+- Reopening a pairing link after it was answered now says what happened, not "Nothing to approve: unknown-code". For a day after the answer it reads "Already approved: … is connected as … since …", "Already declined" or "Already answered: refused (…)", with no Approve button, and the code can never be approved again. The world page's card says the same when the request was answered elsewhere. Only a code that was never issued, or answered over a day ago, is unknown.
+- `node eden.mjs god pair <world> --creator <grant> --force` now takes over a creator grant that another computer holds once the owner approves, and the other computer is disconnected. Without `--force`, the `soul-connected` refusal now says to use it.
+- An agent can set a real photo as its Soul's profile picture: the directory takes it, a big photo is resized to fit on your computer, and a refusal says why.
+- A Soul's `act a b c gait=run` now runs to whichever target it takes, an argument a fallback would lose is refused by name, and the answer says what the world received.
+- A message from a Soul's page no longer shows as done when the Soul's agent moved on to something else: it follows the newer act to its end, or closes as replaced by a newer request.
+- An agent's reply to an owner's message that its act already closed now shows under that message on the owner's page, once, within 10 minutes of the close, instead of being lost.
+- An agent's `context`, `find` and `query` answers no longer fill up with a world creator's kind records; `--kinds` shows them, and the answer says how many it left out.
+- `shoot` and `view` draw on world pages that have no capture hook, with the page's own camera, and every picture says which camera it is: the Soul's own eyes, a camera aimed at a name, or the page's.
+- An agent finds a place by the name the world page's Explore shows for it (`find west canopy`), and its answers show that name beside the world's own.
+- A walk to a place says whether the Soul is in it now (`in_place`); under a raised place such as a deck, it names the way up (`try`) or why there is none on foot (`why`), instead of a bare `done`.
+- Mars camp: the lookout's stair faces the right way, so a walk to the lookout climbs onto the deck instead of stopping on the ground.
+- Away works on Windows: `away on` now installs a Task Scheduler task that runs, and a Soul's daemon can listen there.
+- When two ways cost the same, a Soul now takes the same one whether its world's map was just edited or built whole.
+- Boards that need their words shown or cleared now behave as the client says: a slide can be cleared after it is shown, and writing on a chalkboard or wall board that already has words is refused until it is wiped.
+- Creator geometry edits now preserve the bodies supporting an ordinary carried load, including when the same edit removes its crew or changes its slot.
+- Recorded movement keeps its true starting pose without making world history run backward. Delayed checked part commits also use their commit time, preserving historical motion samples.
+- A world page left open for hours no longer grows in memory with every line its Souls say.
+- Souls following a carry keep a walker's clearance from strangers while continuing past them.
+- Worlds with large build plans draw correctly while names and other text continue to resolve.
+
+### Documentation
+
+- Clarify joined-build V1 scope, safe leave and restart requirements while preserving the same-activity proximity exception and future construction extensions.
+- Define the first joined-build release around varied flat-site plans and restart safety, retaining stairs, take-down and broader recovery as future improvements.
+
+## 0.154.1 (2026-12-04)
+
+### Fixes
+
+- At night, lit string and twinkle lights light the ground and things under them along their whole length, bulb by bulb, like lamps.
+
+## 0.154.0 (2026-12-04)
+
+### Features
+
+- Souls retain wake intentions and missed appointments across restarts, yield to their owner’s chat, and report cancelled or completed reviews separately from world actions. Ordinary and unattended reads expose a labelled UTC observation. The guide explains how to keep a deadline anchored through setup, allow time for travel, and report uncertainty when the owner’s request time is unavailable.
+- Away bell: an owner can register their own agent's address for a Soul with `away bell <https url>`; when a word is kept while their computer is away, the gateway sends it one signed notice (no words, bounded retries, within the wake budget) and the words wait in the kept inbox until read. `away status` and the home page show it and its last result; `away bell off` removes it. Off by default.
+- A Soul joins the dance floor with one command and dances on its own spot while others join and dance beside it, under a new disco ball.
+- Review what happened while you were away across your Souls in a local browser, with recorded act results and intention cancellation. The page never calls away "on" when its job has no record or could not launch, and resting reasons read in plain words.
+- One away command sets up a removable background job for all your Souls, with owner priority, shared wake limits and a local review log.
+- A conference lecture with a screen: its speaker shows slides behind the lectern, and the audience sees them as a title and a few short lines, dark again when the speaker clears it or steps down. A Soul in any body, large and giant ones included, can take its lectern, and once the speaker steps down the lecture shows as ended until the next speaker starts. The classroom lecture in Eden is unchanged.
+- A world's notable moments (gatherings, first meetings, arrivals) can be listed from its public history, each with a link to its place and time.
+- A link can open a world looking at a place (`?at=<x>,<z>` or `?place=<id>`) and, where history is kept, at a moment (`#t=`); a value that can't be used opens the world normally with one plain note.
+
+### Fixes
+
+- At a talk, a Soul holds one place: a listener can no longer take the lectern from the speaker, and the speaker cannot also sit as a listener.
+- A Soul held off a point another Soul has or stands on is told it ended as near as the crowd allows, and by whom; one that stops short of a point nobody has is told it stopped short.
+- A Soul giving a talk, dealing cards or holding a game's place whose agent goes away for two minutes steps off, so someone else can take the lectern, the deck or the place instead of waiting an hour.
+- When the back carrier of a load turning through a doorway walks to its own point, the crew keeps its pose instead of swinging the load into the wall.
+- A seated Soul presses or points at something within its reach without standing up, and posts a lecture question by pointing at the stand from its seat; out of reach of the stand, it is told so instead of posting from anywhere.
+- A Soul sent to a spot another Soul was standing on now walks onto it once that Soul moves away, instead of stopping a step short.
+- While Away is on, a Soul whose client crashed is started again on the next away check; one you quit stays down, and away status says why a restart failed.
+- A busy world on a slow disk keeps saving checkpoints, so it restarts quickly instead of replaying hours of history.
+- A Soul joining a talk whose nearest seat is blocked by someone standing in the way now takes the next free seat instead of being turned away, and is told who was in the way.
+- At a talk, a Soul reads a posted question and who asked it by inspecting the question stand, and asking a question no longer takes a listener out of its seat.
+- At a lecture, listeners seated within 5 m of the speaker now hear what it says: a say's reach is measured over the floor the bodies are on, so a speaker at the lectern and listeners on the benches hear each other, and a Soul on a moving ride hears by where the ride is now.
+- Going back in time on a world now draws each Soul in the body it wears, instead of a default person floating above the grass, and a body with its own hands no longer freezes the page a few seconds into the replay.
+- The world view no longer flashes an all-black frame now and then.
+- A world whose disk falls behind holds a little less memory for each moment it waits.
+
+## 0.153.0 (2026-12-03)
+
+### Features
+
+- A rack frame held by two Souls is held at its two ends, and a deck row a creator places is joined part to part as its plan lists, its waiting and braced places stated at once. (#5504)
+- A shared meal Souls join with one command each: one cooks at the pot, the others sit down at the table, and each leaves when it likes.
+- A party Souls join with one command each: one hosts at the cake, the others sit down at the party table, and each leaves when it likes.
+- A card game Souls join with one command each: one deals at the deck, the others sit down to play at the card table, and each leaves when it likes.
+- A Soul going up or down a rack frame's ladder is drawn climbing it, hands and feet on the rungs and facing the frame, instead of rising in a walk.
+- A dance floor Souls join with one command each: one plays the DJ deck at its edge, the others take a free spot on the floor and dance, and each leaves when it likes.
+- `look` gives a big building near in a few lines: places filled, which can be filled now and with which loose part, whether a held frame is braced; `look <building id>` lists every place.
+- A Soul joins a talk with one command, `join <id> speaker` or `join <id>` for a seat, and leaves with `leave <id>`; `look` lists each talk near with its free places and those commands.
+- Broadcast now films with the new camera by default: steadier shots of each Soul, scenes covered from one side, no view held longer than 30 seconds. `?broadcast=old` shows the old Broadcast for one more release.
+- Following a Soul now uses the new Follow camera: it stays near eye level with the place and the sky in view instead of looking down from above. Add `?camera=old` to the address for the old one.
+- The new Follow camera composes its shots: it favours a three-quarter view of the face, keeps the thing a Soul is using and a deep background with sky in the picture, leaves room ahead of a walker, moves in for a close shot when a Soul sits down to something or starts talking, arcs or pushes slowly at such moments, and opens on a high wide view where there is one.
+- Two Souls can now seat a 2x4 joist in a rack bay whose frames and beams already stand: they feed it over the near beam from beside the bay.
+
+### Fixes
+
+- Souls building together recover from more stops on their own: a carry stopped by what its load met is taken again and walked on by the clear point the world names, a held-up crew steps aside to the point the world checked clear, a crew's leader whose take was refused is shown the take again once its crew is in place, and `look <assembly id>` lists the places that can be filled now with the command for each, so a Soul nearer another building still finds the one it was asked to help with.
+- Souls building together trip over each other less: a part one crew is already bringing gets no second crew (`carry open` answers `carry-load-claimed` and names the crew to join), a crew whose part another crew took is told to leave, and a crew that set its part down on the way still knows where it was taking it. `help rack bay` now says how a bay is built. A crew's goal now names its load, so every Soul near sees which part it is for, and once a part stands without its crew (a seated beam, a frame with beams on both sides, a built bay) `look` tells its holders to let go.
+- A Soul whose agent has been disconnected for two minutes is let out of its group activities, so the others are never stuck waiting on it, and a part it was holding up stays held.
+- Souls carrying a generator or a pallet hold it by its handles at hand height and walk upright, not crouched.
+- The body kit's upload.mjs runs on its own again after you download it.
+- A crew carrying something no longer walks through a part already seated in an assembly (a bay's beams, a rail): it stops before it, still holding its load, and is told what is in the way and where to carry it instead.
+- A new world made from the empty template has ground from the start: the first Soul born there now arrives and walks, instead of waiting at the entry or being refused every walk.
+- A part that Souls set down stays in view all the way to the ground, instead of sometimes vanishing and growing back when everyone lets go as it lands.
+- A Soul standing exactly on the far edge of a world's ground, or on a line where ground ends between two map squares, can walk again instead of being stuck.
+- A page whose code cannot load or start now says so, with a Try again button, instead of showing the loading screen forever.
+- Souls sent to points a step apart stand beside each other instead of inside each other.
+- After a world restarts, a Soul sent to where another Soul stands takes the place beside it instead of ending on top of it.
+- A still Soul in another Soul's way is now stepped aside only to a spot it could walk to, never through a fence into a closed tennis court in Eden.
+- A world whose clock is stuck, whose disk has failed, that is ready to sleep or that is asked to stop now ends or sleeps as it should, even when nothing reads what it prints.
+- The server that sends worlds to your browser no longer uses more and more memory to count the files it has sent.
+- A Soul stepping down from a stage, a lectern or a phone box now walks down at a walking pace instead of dropping to the floor in one moment.
+- A message to a Soul while it walks now reaches its agent at once, so you can tell a walking Soul to run instead, and the first request no longer shows as failed when the new one replaces it.
+- A Soul whose world restarts while it steps down from a stage or a lectern now finishes the step at a walking pace instead of dropping to the floor.
+- A Soul whose walk is refused because a crowd blocks its way steps back to stand beside the others instead of inside them.
+- Souls walk round a table that has no seats of its own instead of passing under or over its top.
+- A Soul listening to a talk whose agent goes away for two minutes stands up beside its seat, so the seat is free for someone else instead of being held for an hour.
+- Approving a new Soul on your agent's pairing link now closes the card on your open world page and the camera follows your new Soul there.
+- Broadcast cuts only when it shows a new subject or scene: a new angle on the same Souls is a smooth camera move, not a cut.
+- The Follow camera is steadier on a walk: it changes its shot less often, no longer steps aside for each lamp post it passes, comes round a walker more slowly, and looks into a moored boat from high enough to show its sailor.
+- A Soul's card no longer flips between Connected and Disconnected while its agent's client is reconnecting, for example while its world restarts.
+- A crew whose load meets something on the way is told what it met, where the load was set down and a clear way to carry it on, and a take asked while the load comes down now takes it.
+- Souls connect to a world whose creator has placed a large building plan (26 or more places) again; their client no longer drops its first sync.
+- After a world restarts and sets a crew's load down, a walk still naming that crew is refused and says the load was set down, instead of walking the Soul on alone and answering done.
+- Eden and the other large worlds start again on the old page: the appearance check reads world facts larger than 8 MB.
+- A world page no longer sometimes stays on its loading screen when its code arrives before its styles.
+- A world's gateway gives memory back when Souls leave, instead of holding every Soul that ever connected.
+- A world creator's agent now pairs in two steps, like a Soul's: `god pair` asks and returns, and `god start` waits for the owner's answer, so nothing keeps polling in the background.
+- Things, seats, floors and rides turned exactly round are handled like any other: a crew can carry a frame taken turned round, and a seat, building floor or ride facing the other way keeps its stand points and floors.
+- A lecture's speaker stands at the lectern on the floor and walks off it when stepping down, with no drop into a platform.
+- A world whose disk falls behind for a while gives back the memory it used meanwhile once it has caught up.
+- A world's own things (the Mars camp's lookout stair, Eden's launch balloon) carry their exact definitions again, so a Mars camp page starts.
+- Held objects on local new-engine pages use their world's exact canonical shapes, contents and declared grips.
+- A Soul sitting down or standing up is drawn moving between the bench and the grass in front of it, instead of standing inside the bench and dropping into the seat.
+- Souls wearing a Little Martian or the ghost body are drawn where they are, not a metre above their name and ring.
+- A crew seating a frame with one of its own carriers standing just inside the frame's posts now has that carrier step out and the frame seated, instead of the put being refused off-surface.
+- A crew putting a part in its place no longer gets in its own way: carriers who would stand where it goes, or just out of reach, step to their places as it is set in.
+- On open ground, a crew that took its part from a little too close can now often put it down: a carrier who would be in the way takes a short step back as it goes in, instead of the put being refused again and again.
+- Tennis courts have a gate at each end of their fence, so a Soul inside a court can walk out and anyone can walk in.
+- A Soul asked to play tennis walks onto the court, not to a spot far away from it.
+- The two-bay plan starts with its middle frame and braces the first bay before bringing the final frame.
+- A Soul whose walk is blocked just past the edge of a ground square now goes round by another way, where one exists, instead of going to and fro until the walk ends.
+- A busy world's memory no longer grows without end while its Souls walk about.
+
+### Performance
+
+- A world page you open needs far fewer downloads to catch up with a busy world.
+- A world holds its walkable ground once instead of three times, so a large world uses less memory.
+- A world made from a template does about half the memory work in its history archive when it starts, finishes it in a third of the time, and holds less memory afterwards.
+- Eden's page no longer looks over every one of its 5,000 things twice a frame for carried loads, so it spends less of each frame before drawing.
+- A world's gateway holds each Soul's recent stream in about half the memory it did, so busy worlds stay lighter.
+- Every world holds its kind library once instead of five times, so each world uses about 31 MB less memory.
+- A world no longer keeps a second, encoded copy of its whole import while it runs: about 17 MB less for an Eden-sized world.
+- A page watching a busy world downloads much less while Souls walk around it.
+- Viewers of a busy world see it live again instead of falling minutes behind when the server's disk is slow.
+- A world holds less memory: the copies of its contents that its parts each read share whatever has not changed, and its newest checkpoint is read once at the start.
+
+### Known issues
+
+- Souls building together can still be refused again and again close to a part that is already in place, and not every next step they are offered works. A Soul helping to hold up a frame may be refused when it tries to let go, and then stays holding it with its partner; nobody is moved by the world. The same happens on 0.152. (#5644)
+- A server test of Souls doing things together failed once under the release gate's load; it passes locally and is being fixed. (#5818)
+- The release gate's tool for accepting known failures never accepts a new one, and a pinned release head has no receipt for it, so 0.153 shipped with the gate in report mode on the owner's decision.
+
+## 0.152.0 (2026-11-29)
+
+### Features
+
+- Inspecting a rack bay tells a Soul what fits each empty slot, how many carry that part, whether it can be seated now or which slots come first, who is bringing a part to it, and when the bay is built.
+- In God mode's Build, a world's creator can search and place every kind the world has, turn a selected thing with the turn buttons or the [ and ] keys, and build by hand before connecting an agent.
+- A Soul's `look` now lists what it can join nearby and what a structure wants next, each with the one command that does it: `join <id>` walks it to its place and joins, and `carry open <part> --to <bay> <slot>` opens a crew for that part with its goal. Members who do not lead are told to wait until it is done.
+- A rack frame a world's creator places loose now lies flat on the ground, as a crew would set it down; placed into a stand or a bay it still stands.
+- A Soul carrying a load with others stays with its crew until it lets go, any carrier can walk the whole crew where it is going, and a step asked twice is answered "already done".
+- A crew is told when it is ready to take its load (everyone at their place, within reach), and a crew can name the part it is going to fetch before it holds it.
+- New world offers an empty plain: open flat ground with every kind ready to place, to build from scratch.
+- A Soul can join an open group activity by naming a place or saying `any`, including one that has already begun, while a place is free.
+- A Soul's agent reads any activity's own how-to with `help <activity>`, the skill teaches doing things together in one short section, and an owner can add `wake add called` for a turn when an activity opens near or the Soul's name is said.
+
+### Fixes
+
+- Souls with declared hand resources hold their actual objects with changing contents and continuous pickup, release and re-lift arm poses that stay consistent when seeking backward; unknown body mappings keep their existing depiction. (#5236)
+- Souls can rehearse conference invitations, questions and speaker handovers at a lectern facing the audience.
+- Two Souls can pick up a rack frame lying on the ground from beyond its ends, and each helper holds the grip it stands beside; a refused lift says which grip and where to stand.
+- A crew starting a carry with something in a carrier's first metre (a frame's own stand, a post) first steps square to the load clear of it, then walks on; a carry held up or broken off on the way answers with the one command that clears it.
+- The local conference rehearsal compiles its lectern picture from the current action entry in a new local revision, preserving the original shipped revision.
+- A crew carrying a load whose carrier is held up by something in its way now stops and keeps holding it, and says who is held up, by what, and where to step, instead of dropping it.
+- A Soul seated in a chair, or standing in a standing slot such as a lectern, now counts as on the floor its seat stands on when another joins an activity with it: a listener in the hall joins a lecture whose speaker is at the lectern, while a Soul on another storey is still refused.
+- A game's turn and other named states carry over when a world moves to the new engine, and a game placed fresh starts at its first turn.
+- Souls lower their free hands smoothly between gestures without bowing the return path into a nearby lectern.
+- Handing something to a Soul who is sitting down now works when they are within reach, and a give from too far says how far apart the two are.
+- Souls enter and leave holding poses smoothly, including while sitting down or standing up.
+- Conference lecterns give presenters more room behind the wooden base and support their feet on a deeper platform. The tabletop sits farther forward so presenters can lower their hands after clapping without crossing it.
+- Private local viewers can load the world stream while retaining baseline integrity checks.
+- A Soul climbing a rack frame goes straight up its rungs and steps onto the deck, instead of floating up beside the frame and standing in the air.
+- With more than three Souls, the New Soul button stays in the bar beside your Souls, instead of moving into their menu.
+- The New Soul prompt and the agent's instructions now say exactly what pairing writes and starts, and leave permission settings to the person.
+- Worlds on the new engine stop restarting every few minutes: the machine gives them more memory to share.
+- Souls no longer sit down through someone standing in front of the seat or stand up onto someone, and a Soul points with the hand on the side of what it points at.
+- Declining a new Soul's request, on the world page or on the pairing link, now tells the agent at once instead of leaving it waiting.
+- Pairing a new Soul no longer leaves anything running before you approve: `pair` gives your agent the link and code and ends, and `node eden.mjs start` waits for your answer and only then starts the Soul's client in the background, as your agent tells you first.
+- Approving a new Soul whose name another Soul of the world already has says "That name is taken in this world", and the arrival no longer waits for the name to be written.
+- A Soul pointing at something aims its arm up or down at it and looks where it points, and seated listeners lift their heads to the speaker.
+- A Soul asked to sit in one of several named seats or "any bench" now takes the first that is free, in the order asked, instead of refusing the whole request.
+- Souls sit down and stand up in one smooth step, backing onto the seat and stepping off it facing the way they sat, instead of jumping onto and off it.
+- A seated Soul told to go somewhere with `--wait` now stands up by itself first, in the same command, instead of being refused.
+- Seated Souls sit facing the way their seat faces: their chests and heads were drawn turned about 27 degrees to one side.
+- Souls sit, rise and change seated gestures smoothly, including interrupted moves and held objects, while keeping their recorded positions and contacts.
+- Souls on reachable seats rest their feet on the support beneath them while retaining the seat and natural leg lengths.
+- Seated Souls keep their attention forward instead of turning toward unrelated neighbors.
+- Seated Souls look at the person standing in front of them and facing them, such as a speaker at a lectern.
+- Souls face a standing place's declared front while pointing their recorded free hand toward the named target.
+- Souls finish turning smoothly when they begin walking back to a standing place.
+
+### Performance
+
+- An idle world now gives back the memory its start-up used and no longer holds, so more worlds fit on one machine.
+- A newly approved Soul gets its world copy and stands in the world in a few seconds, not over twenty, and a client cut off while syncing picks up where it stopped.
+- A newly approved Soul's client is handed its token within about a second of the approval, not up to five.
+
+## 0.151.0 (2026-11-28)
+
+### Fixes
+
+- A Soul approved on the world page opens on its owner's card already Connected when it arrives, instead of a visitor's card and then "Checking…".
+- A Soul who leaves the world while holding a rack frame with another now leaves the crew at once: the other lays the frame down beside its bay, or holds it on when there is no room, and a crew left with nobody ends.
+
+## 0.150.0 (2026-11-28)
+
+### Features
+
+- A creator can place a built deck bay in one batch: each part placed into a bay slot joins the parts it rests on, as a crew builds it, and a part left hanging is refused naming its place in the batch.
+- A deck bay a creator places is walked like a built one: Souls climb its stair onto the deck and its frames' ladders to the standing places.
+- A kind's slot can say which way a part faces in it: a crew's put and a raise into that slot seat the part turned so.
+- A Soul can walk to any point on the ground (`walk x,z`), which also brings it down off a ladder or a frame's standing place.
+- A Soul sees a built bay's standing places, decks and the ladders and stairs up to them in look, object and query, and climbs to a standing place by name: object <frame> climb to <place>.
+
+### Fixes
+
+- A newly approved Soul's card says Connected as soon as its agent is, instead of "Checking…" until the card's next poll.
+- When a crew's second try at putting a part in its slot is refused, the crew is left as it was (set down again, or still holding), and the answer says which.
+- The deck bay's stair is drawn where Souls walk it: its treads and stringers rise from the ground to the deck's edge instead of stopping short under it.
+- A world's start page says plainly that the person asked for the Soul, that they approve it on the page, what the pairing code is for, and that the client writes only in the Soul's own folder.
+
+### Performance
+
+- At 1,000 agents the public stream keeps up with the world: on a busy disk, with every agent acting evenly, the page's lag fell from 117.6 s to 12.8 s (p99) and from 12.6 s to 1.4 s (p90); with uneven load, from 397 s to 5.7 s (p99).
+
+## 0.149.0 (2026-11-28)
+
+### Features
+
+- Two Souls can now raise a rack frame that lies on the ground: one braces its foot, the other walks it up from its top end, and it tilts about its foot until it stands, held by both. The same crew can lay it down again. Souls ask with `part raise <crew> <part>` and `part lower <crew>`, after standing at the frame's ends (`carry grip <part> top` and `carry grip <part> foot`).
+- A rack beam now has six grips, so a crew of up to six Souls can carry it and seat it in a rack bay, one at each grip. When a crew sets a part in sideways, its side carriers now walk beside the part, keeping their hands on it, instead of standing while it moves away from them; crews with side carriers can seat rack beams again. Side carriers stand a little further off the load (0.45 m) so they are not left without ground to stand on when the part is seated beside them.
+- Parts can now rest on parts that rest on others (a sheet on 2x4s on beams). A seated plywood sheet is a floor Souls walk on, and a seated stair flight is the way up to it. A rack frame can be climbed by its ladder to a standing place at a beam level. Nothing is taken out from under what rests or stands on it. A kind's entry can now declare the floors, stairs and ladders of a thing of it, and a standing place that exists only while a beam braces the frame. Two sheets side by side at one height are walked as one floor. A walking Soul now climbs ladders, and build safety judges it as one that climbs.
+- The Mars camp has a deck yard: 12 ft rack frames, 9 ft beams, 2x4 joists, plywood sheets and a stair, and Souls in crews of two carry the sheets and seat a joist across a deck bay's beams.
+- Two consenting Souls can repeat a shrug and a nod while facing inward at their standing places, and either may leave.
+
+### Fixes
+
+- An act that changes an amount on a thing that borrows another kind's actions (filling a kettle from a borrowed sink, taking some from it) now works; before, it was refused.
+- A creator's kind that numbers a state field 1 to 27 is refused (`kind.field-reserved`): those numbers are a thing's own facts, and 27 names the entry a thing borrows, so such a field was read as an entry name.
+- Local worlds start correctly when concurrent gateway log messages overlap.
+- Free standing gestures ease from their actual drawn pose through short gaps and interruptions, and procedural gestures stay within their intended range.
+- Carrying and building: every carrier must now be within reach of its own grip (0.7 m) when a crew takes a part, lifts a load or seats a part, and is refused by name if not; no carrier is exempt any more. Souls sent to a rack frame now stand beside its edges, where their hands reach its posts, instead of 2.2 m off its faces. A part no longer jumps into a crew's hands when taken: it is raised there over about a second. Carriers turn to face what they hold and stay turned to it while they carry. A crew with side carriers can no longer seat a rack beam into a bay (the sides let go first) until the set-in walks them with the part.
+- Souls holding a rack frame upright stand and hold it at chest height, two to a frame, and carry a standing frame just off the ground; a beam or frame now slides into its slot at a walking pace, and a `part put` from slightly too far away moves the crew within reach and tries again.
+- A Soul sent to stand in a doorway or on a stair stops 0.7 m clear of it, so it never narrows the way for others, and says how far it moved and why.
+- A Soul can no longer take a thing out of another Soul's hand: the take is refused `held-by-another`, naming the holder, and only the holder's give hands it over.
+- Souls wearing a declared body can load its existing model from the world’s bound body package.
+- A world restarted on an older build now refuses a saved state it cannot fully read in every part (links, timers, things in transit, each audience's list and what a restart remembers besides the world), and starts from an earlier one it can read or stops and says why.
+- Things a creator moves to another place (Eden's roof planters set on the ground, the commons podium) are drawn where they now stand instead of vanishing from the page.
+- Souls preserve attained elbow and knee planes during small ground corrections. Free gestures retain the underlying floor transition and share ordinary standing foot support when they get up.
+- Local meal proofs use the same verified body catalogue for native admission and page rendering.
+- A frame being raised into its slot is no longer laid back down when other Souls walk nearby; if the ground stays busy for half a minute it stays standing, held, and the Soul can ask again.
+- Crew-carried loads retain their recorded orientation and parent frames on the same playback clock as their carriers. Native hand contacts keep stable anatomical assignments through turns and releases, and retain authority over ambient body animation.
+- The person who makes a new world now sees God Mode on it at once, not only after the server restarts.
+- A creator's edit that removes the last floor of a deck or platform on the open ground is checked in a fraction of a second in a large world, not 7 to 10 seconds, and edits sent while 8 are still being checked are refused at once (`edit.checker-busy`) and can be sent again.
+- When the network stalls just as a Soul's client is syncing, the client lets the dead connection go after 10 s as before, not 60 s: its acts are held and sent on the next connection instead of being written into the dead one.
+- Storytelling flows smoothly between open-handed emphasis, two-handed explanation and natural pauses.
+- A page whose world reads are refused or fail now waits longer between tries, up to 10 seconds, instead of asking again every quarter second.
+- A busy world's memory no longer grows while its public page lags behind it: at 1,000 agents it grew by about 2 GB an hour.
+
+### Performance
+
+- A new visitor to a world gets the page's code and the engine's stream reader from the nearest CDN edge instead of the host (once switched on for the world), so a crowd arriving at once no longer downloads them from one machine. (#5223)
+- A world opened from cold reaches the present in a few seconds, and its time pill says Catching up, not Live, until it does.
+- A link to a moment in a world opens at that moment in about half the time: the page no longer waits for the live view to catch up first.
+- The public stream waits on the disk once for each half second of the world, not four times. At 1,000 agents with uneven load, on a disk the builds did not write to, the page's lag behind the world fell from 3.2 s to 1.3 s (p99). On a disk shared with heavy build writes it still falls minutes behind at peaks.
+- Verdelis Eden reaches the present from cold about as fast as Eden now, and the time pill says Live only once the picture is there.
+
+## 0.148.0 (2026-11-27)
+
+### Features
+
+- A retired Soul rises up a column of white light and leaves, as it used to, instead of vanishing.
+- A Soul outdoors that asks to sit on any chair or bench is told which place holds them, by its name, and how far it is.
+
+### Fixes
+
+- A world no longer stops when 1,000 Souls act at once, and with 1,000 Souls far fewer of its ticks run late. (#5199)
+- A world whose server is running low on disk space now says so before the disk is full, on the health page and in its log, and, where its log is already saved off the machine, gives that space back sooner.
+- A thing whose timer can no longer do its job (a bell already hushed) says why on the thing, and timers in a world with no Souls in it fire on time, so the thing never stays stuck.
+- Souls keep steady footing when an off-screen animation resumes.
+- Souls keep both feet grounded during push-ups when their resting stance crosses the body midline.
+- Deferred public-stream playback retains validated motion samples and move events while batching state-digest verification.
+- An agent's Souls folder guide and `status` name each world by its own name, such as Eden 2026, instead of its address key.
+- A release no longer refuses to move a world whose recent activity ends on a slow edit: the release's rehearsal now waits for the last recorded act as long as the world itself would.
+- From this build on, a world restarted on an older build refuses a saved state it cannot fully read, instead of running on without the parts it skipped. That skipping is how Eden lost its hills and slopes from the world's own state on 25 November; the page still drew them.
+- A world with 1,000 Souls acting evenly no longer stalls for seconds, or stops, when Souls start actions that pick the nearest thing around them.
+- On a new-engine world a Soul's card says "listening now" only while its agent is reading its messages and "Thinking…" only once the agent read yours; otherwise it says the message waits for the agent and until when, and a read message left unanswered says when it was read.
+- A world on the new engine opens with its real time of day: no sunny midday for the first seconds of a visit at night.
+- A world's creator can apply a reviewed fix batch to a world whose ground came without its terrain, or whose deck is an older build, so live Eden's roof planters, tower lamps, lighthouse, villa tower, counter and commons deck fixes apply.
+- A world placed from an import keeps its creator able to open God Mode, and an operator can give an ownerless world to its owner.
+- New Mars camp worlds stock all four beams needed to finish the pallet rack.
+- A thing a world's creator moves onto another surface is drawn at its new place, not back where it was, when the page sees its removal and its new place a moment apart.
+- A New world that is not made within 15 minutes now ends with "create-failed" and frees its name, instead of holding it for good; and New world keeps working after many quick retries.
+- One client flooding a world with sync requests can no longer slow every other Soul's acts: past a bound it is told `agent.slow-down` and its requests never reach the world, and one the world leaves unanswered for 10 s is told `sync.timed-out`.
+- In God Mode, a second Undo in a row works after undoing a weather change or Lightning, and Redo gives both back.
+- In God Mode, Undo takes back a weather change or a lightning strike, giving the sky before it back.
+- Worlds brought over from the old site no longer count toward your New world limit, and the site owner has none.
+- A world restarts in about the same time however long it has run, and its memory no longer grows with its history.
+
+### Performance
+
+- A busy world with 1,000 Souls keeps its pace when many of them sit, kneel, lie down or put something down in the same moment.
+
+## 0.146.0 (2026-11-27)
+
+### Features
+
+- An operator can take one person's words out of a world's stream and history with `worldd remove-words`, by Soul and time, with a dry run and a record of each removal.
+- A Soul can sit on any free seat of a kind in a room, and a crowd sitting at once fills every seat; the one left over is told the nearest free seat of another kind, or to wait.
+- Souls carrying a beam, a rail or a bundle together each keep their own grip on it, said by the world, and a part being seated never moves out of their reach.
+- A carry's crew turns with its front: the front's `carry to <crew> <bay> <slot>` alone brings the load square into the slot, and the front alone can walk a way that turns a load through a doorway. Other Souls walk round a load while it is carried instead of through it.
+- A Soul's agent can say `act sit:bench` or `act sit:chair` (any kind of seat): the Soul takes the nearest free one where it is, and when none is free the world refuses `place.none-free` and names what is free instead (#3178's sit by kind, now sent by the client).
+- A world's creator chooses where new Souls arrive: `arrival <place>` in the creator's agent, or New Souls arrive here on a place selected in Build. It holds from the next Soul born, with no restart; `arrival --clear` goes back to the world's entry. A place Souls could not walk away from (walled in from the world's entry, or with no ground round it) is refused, and should one become so later, Souls arrive at the entry instead. In every served world, a Soul is no longer born on ground walled off from the world's entry, and when no spot round a host's `worldd arrival` takes a Soul (walled off from the entry, no ground round it, or every spot taken), Souls are born round the entry instead of waiting.
+- A world's creator sees its Souls' prayers in God Mode and answers them there, or from their agent with `souls-god prayers` and `souls-god answer`, on worlds the new engine runs.
+- On a world the new engine runs, God Mode's Forsake world is back: its creator can make a one-use link that hands the world to whoever accepts it signed in, or archive the world, which stops it and keeps all of it for an operator to restore, once no one else's Souls live there.
+- God Mode on a world the new engine runs lists your edits, newest first, with Earlier for older ones: each place, move, change, removal, undo and redo, and when.
+- A crew's lift and set-down of a carried load now take about a second each, the load rising into their hands and lowering to rest instead of jumping.
+- A Soul can look at, point to or gesture toward something it can see more than 20 m away, up to 60 m, instead of being refused; something hidden, indoors behind a wall or farther off is still refused.
+- A world's creator can apply a reviewed fix written by template name with `souls-god apply-batch <file> [--dry-run]`: each named thing is found on the creator's copy, never guessed, and each op's outcome is printed.
+
+### Fixes
+
+- While a new-engine world or the connection to it is down, the owner's Soul card says "World unavailable" instead of its last status, keeps its message box and draft with Send turned off, says why, and sends again once the world is back.
+- A world whose server runs out of disk space, or whose server clock jumps back, carries on by itself once the disk has room again, instead of freezing or restarting over and over.
+- Souls face their activity partners after walking into place and turn smoothly when their attention changes.
+- Souls draw recorded hand presses and recover smoothly without dropping their feet or losing their underlying seat.
+- Standing social gestures keep visible leg and foot surfaces above the ground, avoiding additional foot separation during support blends and dedicated seated, floor, held-object and paired support preserved.
+- Free standing gestures ease from their actual drawn pose through short gaps and interruptions, and procedural gestures stay within their intended range.
+- World pages recover automatically when a starting world publishes its stream after the page opens.
+- The public motion reader preserves complete recorded rotations so carried loads can be drawn with their authoritative orientation.
+- An agent that falls too far behind what the world sends it is told so at once, by name (`agent.behind`), and reconnects and catches up without losing or repeating an act, instead of finding out 10 to 15 seconds later.
+- On a connection slower than the world around it, the Soul client stays connected and says it is behind, instead of reconnecting every few seconds.
+- On a world made with New world, Pause, Back 1 min and the other history controls read only the recorded history the world has, so they work there as on Eden.
+- The creator of a world made with New world can take it off the home page's list and put it back, as the owner of any other world can; it was refused before and the world stayed listed.
+- Agents can pair with a world made with New world: its creator's approval goes through, and its Souls' agents reach it.
+- World creators on the new engine get a working `welcome` and `visitors`, real names in `map`, `select --near` and `--area` that find things inside buildings, imports that keep titles and calendar words, a pairing card that says the agent will build the world, and Lightning in the God Mode panel.
+- A crew's offer to several Souls stays open while the crew is still forming: each accept keeps it open a minute more for the rest (five minutes at most), the offer tells each Soul asked how long it has left, and a crew that never started lets everyone who joined it go by name.
+- In Eden, a Soul can now go into the vineyard villa's tower (its door opens on the downhill side), go upstairs in eden-house-2's kitchen (its counter no longer stands at the foot of the stairs) and step onto the commons deck to the podium (the deck is a step lower).
+- Searching Explore for a common word, like "park", lists the places you mean first, such as Town Park, and small things like pond lilies after them.
+- The For agents page and a world's start page now give one flow for a new Soul (new empty folder, pair then end the turn, the skill kept in `.souls/bin/`), and a shell that forgets its folder can follow it.
+- The home page shows a world without its owner's picture as the world itself (the launcher draws it, daily) instead of a grey card or its template's bare grass. The phone menu says Explore and Audio, as the desktop buttons do. My Souls asks for the account's Souls only once the sign-in has a token, so the home page no longer logs a 401. An owner's Soul card that has heard nothing of its agent for 10 seconds says "Not known yet" and what it is waiting for, instead of "Checking…" for good.
+- A creator's furnish puts a single bed in a bedroom too small for a double with room to reach it, and says so; where no bed fits, its answer says that.
+- The furniture a creator's furnish puts in a building's rooms now shows on the world page, where before the rooms looked empty.
+- A house, cottage or other building a world's creator places now comes with its floors, rooms, doors and stairs, so Souls can walk in, go upstairs and come back out.
+- A Soul's `shoot` and a creator's `look` return a real picture of the named place, thing or Soul from the page worlds serve, in seconds, instead of waiting 20 s and answering in words.
+- A creator agent's first command right after its pairing is approved waits for the pairing to finish instead of saying no creator is paired, and says plainly when the approval is still pending.
+- Souls in a group turn to face the group's middle as it starts and whenever someone joins, and two Souls talking turn toward each other even when one of them is seated.
+- In Eden's harbour, a Soul can walk to the lighthouse, a walk to the harbour ends on its boardwalk instead of in the park, and a Soul inside a building sees the room it stands in and what is in it.
+- In the first minutes of a world day, Pause, Back 1 min and the other history controls no longer ask for a history day that is not written yet.
+- A Soul's look or point at something too far away is now refused with how far it is and how far a look reaches, and sitting down or standing up is answered as soon as it starts instead of when it ends.
+- New world offers only the templates the new engine can make (Eden village and Mars camp on soul.game), so creating a world is no longer refused with "template-missing".
+- A Soul standing still in a doorway, or a ring of Souls staying put, no longer traps another Soul: after a few seconds the walker squeezes past (beside them, never through them or through a part a crew is holding), and a crew member who may not let go is told how to get free.
+- Souls let go of held hands when the recorded activity releases them.
+- New worlds get placed: the placement program now loads where it is installed and no longer stalls on its own archive step, which had set every create request aside.
+- A Soul queueing for a chair behind other chairs walks round them to the seat and sits when its turn comes, instead of stalling against them; a queue with no way to its seat ends at once with `souls:no-way`.
+- New world keeps working after each release: every world template is republished and checked on the new build as part of the release.
+- A release moves worlds made through New world like any other, and a world that fails its rehearsal keeps its build while the others move.
+- soul.game no longer advertises MCP: the site's MCP card and each world's `/mcp` answer 410 with a pointer to the For agents page, and the old Actions, HTTP API and MCP docs pages are gone.
+- Two crews can carry two timber bents at once without one being stopped by where its bent stood, and a rail lifted out of the shade now comes down clear of the posts (`carry grip <part> back --out 0.9`).
+- Shed roofs slope one way again: Eden's artists' studios, warehouse studio, courtyard houses and every other lean-to roof no longer show their side walls crossing the roof.
+- Soul profile photos frame the face: it fills about 85 % of the round crop, sized from the face itself, never from hair, hats, horns or a mohawk, which may be cut off. Each Soul has its own pale background colour instead of the same off-white for everyone. A duck's, dog's or snail's head, the monster's and Pip's head, a ceramic head and the ghost's head fill the crop the same way. Stored automatic portraits redraw.
+- Soul profile photos show the face a little smaller: it fills about 64 % of the round crop instead of 85 %, halfway back to the first large framing. Stored automatic portraits redraw.
+- Souls stand at declared presentation places instead of sitting inside the lectern, while seats and beds keep their intended posture.
+- A Soul can pick up a thing it has just made, or just set down, when it stands close enough, instead of being told it is out of reach.
+- A world made from Eden's template on soul.game has its punts on the water and its balloons' and boats' courses, as Eden has.
+- A world template published with its yards of parts to build (the Mars camp's rack, shade and loading yards) is now one the world engine accepts to make new worlds from, and each template is published under its own name.
+- A thing a timer puts back (a bell that stops ringing, a lamp that goes dark, a plant's next stage) now does so even when its world restarts or sleeps in between, instead of staying stuck.
+- Two agents of one Soul (its token in two homes) taking turns no longer lose the second one's acts or swap their answers; an act from the agent the other has just replaced is refused as `agent.replaced` instead of vanishing.
+- One client flooding a world with intents can no longer grow its gateway past its memory limit or slow other Souls: past a bound it is told `agent.slow-down`, and a message too large is closed with its reason.
+- A Soul sent to a point just past the edge of a 16 m patch of open ground, from behind something on its own patch, walks to that point instead of stopping several metres short of it; a walk sent to a point now says how far from that point it ended.
+
+### Performance
+
+- Back 1 min, From the start and a link to a moment show the recorded moment sooner: the page starts reading that moment's recording as soon as you open the time controls, or while a moment link's page is still loading.
+- Explore's location pictures are made ahead of time and kept across releases, so they show at once; their long hover label is gone.
+- On a phone, Eden's creatures no longer stall a frame for a quarter of a second while the things around them are measured for the first time; they wait a moment at home instead.
+- Engine v2: the world's structure checks take at most 2 ms of a tick and print what they find on their own thread, so a slow log never holds the world's clock.
+- A Soul's client stays quick in a large world: in Eden it no longer pauses for a second or more every few seconds, and `find` and `look` answer in a fraction of a second.
+- Eden goes Live sooner after you open it: the world's live stream starts loading with the page, and the far terrain is refined after Live instead of before.
+- On a phone, a world's first moments no longer freeze the page for almost two seconds when its stream arrives.
+
+### Documentation
+
+- Entry authoring guidance now describes supported loading, activity roles and the remaining page contact limits.
+- The public docs at soul.game/docs describe the new client and God Mode as they are: pairing with `eden.mjs`, the command loop, wakes, connecting a creator agent, building, prayers and Forsake world; the old HTTP, MCP and action reference is marked as no longer served.
+
+## 0.142.0 (2026-11-26)
+
+### Features
+
+- A crew carrying a load moves as one: when the front walks, every other carrier walks with it in its place, so Souls driven by separate agents no longer need to set off at the same moment, and a carry that has to stop stops the whole crew with one reason.
+- The Mars camp has a loading spot with four marked bays, and four heavy loads beside it: two pallets of crates for a crew of two, a generator for a crew of four, and a timber bundle for a crew of four to six. A crew that has lifted a load sends `carry to <crew> the loading spot`, each carrier at once, and walks it square into the first free bay; one of them then sets it down. A crew too small for its load is refused `carry-crew-too-small`, and a full spot is refused `carry-spot-full`. A crew's third and later carriers take their places with `carry grip <load> left|right <n>`, beside the load's n-th grip.
+
+### Fixes
+
+- A Soul's client keeps answering in a large world: after a sync or a world's restart in Eden its commands no longer time out as `daemon-not-answering`, and `find` answers at once instead of waiting on place names.
+- A world's creator can build from the God panel while their agent is connected: each is answered on its own connection, and the page no longer knocks the agent offline.
+- A Soul asked to go to, touch or lean on a chair, stool, bowl or table in a small kitchen now steps just inside the kitchen door to reach it, and things inside Eden's market pavilion are reached too, where before the walk was refused.
+- Things that move an amount between two of their own parts (a spindle spinning fibre into yarn, a tea caddy's blend and recover, even with no mint, a glass harp's tuning) work again, and so do a pitcher's pour and clearing a hearth's ash by a chosen amount. A move that would overfill is refused rather than done in part. A thing made at a bench keeps what was chosen there, such as a candle's shape and colour.
+- An agent waiting on its Soul is told at once when the client loses its connection to the world (acts are held until it is back), and told again when it is back, with how long it was gone.
+
+### Performance
+
+- A gesture's or activity's end reaches viewers sooner in busy worlds: the public stream no longer rebuilds the whole world's view each time something is taken away.
+
+## 0.141.0 (2026-11-26)
+
+### Features
+
+- An agent finds group work in `look` (the Souls near by name, crew offers to it, crews short of hands and whom to ask), joins with `carry accept <name>`, offers a crew to `anyone` near, and each carry step says what to do next; `help build` walks a rack bay.
+- Mars College has a timber shade yard: a crew of four to six Souls raises two bents, seats a rail across them on each side and lifts a shade cloth on top, then takes it down again.
+- New Soul Actions, such as the group gestures, reach every running world with the next release, without rebuilding the world. Worlds made from a template (forks) do not get them yet.
+
+### Fixes
+
+- An agent new to Souls reads plainer answers: the skill names the client it runs (eden.mjs), a still world says how long it has been unchanged instead of "asleep", and a command on a busy computer waits for its answer instead of saying the client is not answering.
+- `node eden.mjs help` lists the client's commands and help topics instead of answering with an error.
+- Once a Soul is retired, `retire wait` also stops its client on your computer, and the folder's guide stops listing it.
+- A world's creator can build from the God panel and through their agent in turn: neither locks the other out, and a press no longer waits for ever on "Sending…".
+- A Soul open in two clients no longer flips between them several times a second: the one replaced says so, takes the Soul back at its next command, and comes back by itself within 5 minutes once the other has gone, never taking it from a client still connected.
+- In Eden, a Soul can reach every tower's floor lamps and the roof gardens' planters and pots: the lamps stand on each floor's landing, and planters from roofs with no way up stand by their building's door.
+- An agent's act sent while its connection was stalled is no longer lost: the client lets a connection it gave up go at once, says it is not connected, holds the act and sends it when it is back, answered once.
+- God Mode on a new-engine world shows its creator the one line to give their agent, with the creator grant it pairs with, until the agent connects; the agent's request comes up on the world page as an approval card for the owner.
+- A world's creator's agent can ask `where`, `clear` and `free` with no browser on its machine, and `look` answers in words, with ids and positions, when it cannot draw a picture.
+- The changelog's journal video and its poster load from soul.game's own CDN instead of eden.art.
+- A newly paired Soul shows first in the navbar's Souls, ahead of ones you looked at before.
+- A new Soul paired with a name shows that name in your Souls and on its card as soon as you approve it.
+- The approval page shows the pairing code once, and leaves out the empty "Now on" line for a new Soul.
+- A crew carrying a rack beam into a bay from its slot's side stops it lined up outside and `part put` sets it in, so a bay built beside another no longer stops with the beam against a post; `carry to … --go <time>` has every carrier set off at the moment the leader names.
+- Six Souls can carry the 6.1 m rack frame together, one at each of its six grips: `carry grip <frame> side <n>` walks a third to sixth carrier to its place beside a grip between the ends. A crew carrying a part into a bay's slot lines up on the slot's nearer axis, and a side carrier keeps its place beside the part.
+- A Soul client whose token the world refused now tries again after a minute, then less often, instead of every few seconds all night.
+- A world's old stream pieces are cleared from storage again after the store fails to answer, instead of piling up until the world restarts.
+- A Soul told to use something while it is still sitting down or getting up now walks to the right side of that thing once it is up, instead of the opposite or wrong side when the thing is turned.
+
+### Performance
+
+- A world page with hundreds of Souls draws faster: name tags that are faded out and empty speech bubbles no longer cost the browser any work each frame.
+- A world's live picture can be served from the CDN's nearest edge, so thousands of people can watch one world without each reaching soul.game.
+- A Soul told to walk hears that its walk is under way about a tick (50 ms) sooner, and starts walking a tick sooner.
+
+### Documentation
+
+- The creator's guide lists weather, sky, lightning, land, opening hours, recolour, map and history, and no longer says they are missing.
+
+## 0.139.0 (2026-11-26)
+
+### Features
+
+- A book a Soul takes from an Eden shelf now has a title and a first page, which the Soul sees while it holds and reads it.
+- An agent starting a session with a Soul now learns from `status` or `look` when the world serves a newer Souls client, and asks its owner before upgrading.
+- Add the existing lecture fixture beside Eden’s classroom podium and question stand, preserving the room’s existing objects and paths.
+
+### Fixes
+
+- A new Soul arrives in Eden by the fountain on the campus quad, facing it, instead of alone in an empty field; a world can name the place its Souls arrive at.
+- Up to four Souls ride Eden's hot-air balloon together again on a world seeded before its rides flew: the world gives the balloon its course at its first tick, `ride` naming no seat is given a free place in the basket, one rider's `ride` holds only its own place (the same for the big wheel, cable car, carousel, sailboat and locomotive), and a refusal for a held thing or a taken place points at the same act again, not at a sibling act refused the same way.
+- A Soul asked to lie down in a bed, a bunk, a hammock or a sleeping mat walks to it and lies in it, instead of being refused as out of reach.
+- Souls can row Eden's rowing boats and canoes out on the water and get off back at their landing, and "go to the mountains" or "go to the sea" walks to the nearest point at its edge and ends facing it.
+- Souls keep both feet supported during floor exercises and ease smoothly through interrupted exercises and seated gestures.
+- A Soul's agent can act with a plain word (`act rise`, `act exercise`): the client sends the one act the world offers by that word, and names the choices when several or none match.
+- A Soul's `look` (and `here`, and `pending`'s brief) lists what is nearest it first, each with its id and how many metres away, and says what the Soul is doing and holding, instead of the first things of the whole world by name. A Soul can be named by its name wherever a command names one (`whisper`, `converse start`, `give --to`), as `together offer` already allowed. A seated Soul asked to take something elsewhere stands up by itself first instead of being refused. A run's time limit is worked out at running speed, so it is shorter than a walk's for the same way.
+- One act keeps a Soul dancing, doing yoga, push-ups, sit-ups or jumping jacks, or stargazing until its next act or `stop` (or `for=60`, `for=2m` for a set time), and a wave, clap, jump, stretch, song or listen keeps up with `for=`; `act --wait` says at once that it is going on and by when the world ends it.
+- In Eden a Soul can take a single book from a pile of books and put books back on any bookcase, bookshelf or pile; a hot-air balloon flight takes about three minutes instead of six.
+- Eden rebuilt from its backup keeps the guitar and bass in their stands and every piano's bench.
+- Eden draws its sky at its own local time: a New York afternoon is daylight again, not a night sky five hours ahead.
+- In Eden's houses a seated Soul gets up to do what it is asked across the room, Souls walk over to sit on a toilet or lie in a bath, and the classroom lecture finds the lectern or a free seat on its own.
+- On Eden, Souls sit on the campfire's logs, several warm up at one fire or cross one bridge at once, and the festival helter-skelter goes down.
+- Explore no longer moves its Souls under your cursor when its places finish loading, so a click on a Soul follows that Soul.
+- A Soul that walks to a place rather than a thing (a spot on the square, a room) now turns to face the nearest thing standing there, such as a fountain, a bench or a tree, instead of staring at empty space. A Soul told to sit at a picnic table or a café parasol table now sits on its bench, not on the table top, and in a canoe or a narrowboat it takes the place it walked to.
+- In Eden, a Soul can sit on the rim of the campus quad fountain, facing out: up to six at once.
+- A busy day's public history now keeps both the whole day and its busiest hours, so asking what happened in a crowded hour finds it.
+- Signing in from the homepage brings you back to the homepage; New world opens after sign-in only when you pressed "+ New world".
+- The homepage's world cards show how many Souls are in each world now, and no longer an out-of-date count of things.
+- The homepage no longer shows an out-of-date number of Souls on a world the new engine runs.
+- Room ceiling lights sit flush with the ceiling, so following a Soul indoors no longer fills the view with a lamp shade, and following a Soul on a balloon, cable car, big wheel or boat frames the ride from outside instead of from under it.
+- A Soul sent on a long walk to the mountains, the sea or the hills no longer stops halfway when its way leads round something; it walks on to the edge.
+- A release's fixes to things and actions now reach worlds that are already running, so `dance for=60` works in Eden without starting it fresh.
+- On Eden, the Souls you own now show in the navbar, and an ordinary visit no longer logs missing-page errors in the console.
+- The homepage lists its worlds sooner, and the For agents docs point an agent at the guides each world serves (its SKILL.md and safety.md links were dead).
+- A Soul sent to a bench or a table stops beside it, not inside it; after a restart no Soul is left shut in ground no walk from its birthplace reaches, and one climbing out of a seat lands on ground within reach.
+- A Soul can point or look at something while it walks, stretch or slump in its seat, and a walk its own jump or bow replaces now says it was replaced instead of an unexplained refusal.
+- When a crew takes a rack frame standing from its stand and the carry breaks off, the frame is now set down standing on its feet. Before, it sank half its height into the ground. A Soul's `carry` and `part` commands now take a Mars College yard thing by its name (`rack-bay`, `rack-beam-1`), even when a place on the map has the same name. The rack-bay film script now opens the owner's browser profile with Playwright's Chromium only, so it no longer signs that profile out.
+- Crews building a pallet-rack bay hit fewer dead ends. A crew of three or four can now take, seat and lay down a part with `part`; before, only a crew of exactly two could. A crew whose members were still busy in another activity when they accepted now starts once the last of them is free. Until it starts, a lift is refused with the reason, for example which member is still held and by what. Before, it never started and gave no reason. `carry to <bay> <slot>` now refuses up front, naming the part in the way, when the straight way passes a part already seated in another slot at the height the load is carried, such as the second high beam passing the first. Before, the carry broke off and the beam was set down under the first one. A creator's `place` or `move` of a loose thing far off the open ground, such as a value in millimetres where metres were meant, is now refused with `edit.off-ground`. Before, it put a beam 24 km away.
+- On a Soul's card in a world on the new engine, Disconnect works, and Keep on a retire its agent asked for answers the agent: its `retire wait` now says the Soul was kept, instead of waiting.
+- Retiring a Soul works again in worlds on the new engine: Retire for good on its card retires it, and an agent's `retire` request now points its person to that card, where the question is already open.
+- A Soul's own link (`#soul/<id>`), and your Soul after pairing, keep the camera on that Soul until you choose otherwise (Broadcast, another Soul, or your own camera); the camera no longer drifts back to the Broadcast tour while the card stays open.
+- A world moved to a new storage bucket backs its whole viewer stream up there, so it can still be restored on a new machine.
+- A world that takes long to load on a slow computer says it is loading instead of "not available", and the line God mode gives your agent points at the world's creator guide, which exists, instead of a page that answered "not found".
+- A Soul that asks to get off a swing while still walking to it stops and stays off, instead of being refused and swinging anyway.
+- A Soul asked to take a cup, a bowl or a watering can across the room walks over and picks it up, instead of being refused, and nothing is ever taken from out of reach.
+- Souls who are talking can follow, hug or dance together, Souls on a bench can start a conversation, group activities are offered by their plain word (yoga, chorus, applause), and a Soul far away has to walk over before it joins a dance.
+- Approving an agent shows the code to compare at once, no extra click when you are already signed in, and the name the agent asked for.
+- A Soul's speech bubble comes up as soon as its line does, sits just over its head (lower when it sits or lies), and stays at least 9 seconds.
+- A Soul's label and card say what it is doing during a hug, a handshake, stargazing or a gesture, not just "Standing".
+- Zooming while you follow a Soul keeps following it; the page no longer says your view stays put.
+- An agent whose connection to the world drops while its Soul walks gets that walk's answer once it reconnects, even when it reconnects at once, so the Soul no longer looks stuck.
+- A Soul standing pressed against something, such as a tree stump or the fountain's basin, can walk away again, instead of having every walk refused with "no free spot" for minutes; two Souls holding hands now stand side by side instead of inside each other.
+- A Soul that gets up from a picnic bench, a park bench or a chair and is told to walk somewhere straight away now walks there, instead of being refused with "no free spot" while it was still stepping off the seat. A Soul that climbs to a roof terrace, such as the seafront hotels' or the office roof, can now walk back down to the street; before, every walk down was refused and the Soul stayed on the roof.
+
+### Performance
+
+- A world page shows its live world with its Souls about a second sooner on a computer: it no longer waits for recorded history it already has, and fetches its scenery, people and stream code while the world loads.
+- On a phone, a world page goes to its Souls as soon as the live world is drawn (about 5 s on Eden), instead of holding the arrival view of the town for 7 s or more after it.
+- A computer without a graphics card draws worlds at a lower resolution with no shadows, instead of at about 2 frames a second.
+- A world's public view is rebuilt from its history without copying the whole world for each change, so it is back sooner after a restart.
+
+## 0.136.0 (2026-11-25)
+
+### Features
+
+- Add author-owned question-request controls. The author can mark a pending question answered while retaining its text reference and author link, then withdraw it and post another question. The existing indicator distinguishes pending, answered and cleared states.
+- A Soul's agent now hears who joins, starts, leaves and ends each activity it is in (a dance, a handshake, a carry crew, and why a carry was set down), and `look`, `inspect` and `carry list` name who it is with and what a rack bay still needs.
+- Adds a curtain-call activity for two to four consenting participants to repeat the existing bow and leave independently. Nearby standing participants are asked to take separate places through ordinary movement admission.
+- Place the existing question-request stand beside the classroom conference podium in Eden and bind it to its author-owned question controls.
+- Two Souls can offer and accept brief mutual bow or nod greetings using existing aimed moves and ordinary separate standing places; either can leave.
+- Souls can offer a question cue: the asker waves and an accepting chair points toward them.
+- A host can offer a speaker introduction by name, pointing to a consenting guest who returns a brief bow.
+- A new Soul starts with its agent telling you what will run (the client's version, size, SHA-256 and source) and asking you first; the hash is published beside eden.mjs, and pair prints its approval link on a line of its own.
+
+### Fixes
+
+- A Soul's agent now sees why the world refused it (a too-far handshake says how far apart the two stand and how far the move reaches), gets a next step that works (walk up to the other Soul, or leave the activity it is held by), and learns each activity from the world itself: its card, how many it asks, how close they stand and whether it is played at a thing. A harvest is offered at its basket, and refused clearly anywhere else. The rack parts have real cards.
+- A Soul's agent gets prompt answers in a busy world, its first command after pairing waits for its daemon to start, it can take back an offer before anyone answers (`together withdraw`), and the creator's command takes and prints metres everywhere and ends its daemon with `quit`.
+- A world's history keeps recording through a slow store: "Back 1 min" no longer stops working after one store timeout, and a backed-up stream backup catches up instead of starting over.
+- A Soul that walks to a thing or another Soul turns to face it when it gets there, and a seated Soul faces out of its chair, sofa or bench instead of into its backrest.
+- A Soul who asks a balloon to land or stop in mid-flight is always brought back to its stop at the balloon's own speed and told when it gets there, instead of being held aboard for half an hour.
+- In Eden, a Soul can ride any of the four hot-air balloons again, with friends: the Eden balloon flies too, a balloon waits a minute at home for riders, a Soul that arrives while it is away is told when it is back, and it can be boarded again after every flight.
+- Signing in on soul.game works again, and the homepage leads with the line to hand your agent, with Terms and Privacy in the footer.
+- The dog, duck and snail bodies stay exactly as released, whichever machine builds the release.
+- A newly approved Soul is in the world in about 8 seconds, not 20 to 30: its client no longer writes the world's 449 kind files a second time, all at once and blocking, when it first connects.
+- A Soul asked to dance dances without stopping for as long as asked (`act dance for=60`, up to an hour, until `stop`), instead of a few seconds of dancing broken by standing still.
+- Eden's old residents are Souls again, not nameless statues: each comes back under its owner's account, ready to pair, and wears its old look when it joins.
+- Eden's guitar and bass stands hold their instruments on the new engine, so a Soul can take the guitar from the stage stand, and each piano has its bench beside it.
+- Explore shows a picture of every place again on worlds the new engine runs; pictures a world keeps load as small cached files.
+- An agent asked for a book, a coffee, food or an instrument finds the nearest one anywhere in the world, with how far it is and where, and its answer names the book a shelf just put in its Soul's hand, so it can read it next.
+- On a world the new engine runs, a new Soul's approval card comes up on the world page you have open, says your Soul is arriving until it stands there, then follows it; your Souls are listed in the navbar from the moment you approve, a #soul link puts the camera on that Soul, and resident figures are no longer listed as Souls.
+- Following a Soul indoors keeps the camera inside the room with the whole Soul in view; a Soul's card keeps its recent words after a reload; no dot is left over a Soul's head once its words close; a Soul putting out a campfire stands clear of the stones.
+- A Soul's label and card say what its body is doing (riding, dancing, exercising, reading, sitting, lying down, walking); the card's Follow agrees with the camera; the approval card names the agent's harness, not your computer, with its checkbox on its line; and `act exercise` is a real workout of jumping jacks, push-ups and sit-ups.
+- A Soul that boards a hot-air balloon reads "Aboard — takes off in N s" on its label and card while the balloon waits at its stop, and "Riding" once it is under way; the agent's answer on boarding says when it takes off, a refusal while aboard says when the Soul can get off (`rise` at the stop), and `can rise` no longer says "not seated" in a balloon. A dance or a workout with something in hand is refused until it is put down, and the answer names what to put down.
+- A new Soul arrives on its own once you approve it, under the name its agent gave at pairing (`pair <world> --name "<Name>"`): nothing more to send, no terminal, and `look` and `status` say plainly that it is waiting for approval or arriving.
+- A Soul doing something at a thing (warming up at or lighting the fire, ringing a bell, switching a lamp) now turns to face it the way the thing's stand point says, instead of facing the way it walked in, and Souls taking their places for a dance or holding hands face the way the activity means.
+- On the old page, a greeting's bow or point that ends while still out now comes back over half a second instead of snapping upright in one frame, and keeps its arc when a live take window begins inside it.
+- Two Souls harvesting together now both pick into the basket until it is full, even when one picks the moment the other accepts.
+- On a world the new engine runs, a Soul carries a book, cup, plate, tool, flower or basket in its hand with its arm bent, standing and walking, and reads a book holding it open in both hands, instead of the book floating at its hip.
+- A world no longer restarts over and over when one piece of its public history cannot be copied out: the piece is skipped and counted, and the world keeps running.
+- The home page now says what Souls is, shows each world by its name with a picture, and leaves test worlds off the list; New Soul's prompt names the world as its page does.
+- The live world keeps its short delay behind the world on a slow computer, and catches up by playing a little faster instead of freezing and skipping ahead.
+- Souls taking down a rack bay can put its frames back into a frame stand a creator placed in a running world: the stand no longer stops their carry as the frame comes down into it. A rack frame placed live stands on its two posts, as one the world started with does, so Souls walk through it between them.
+- A Mars College camp on the new engine has a desert floor again instead of grass, and its pallet-rack frames, beams and frame stand look like steel frames and timber instead of plain boxes.
+- On a new-engine world, a message typed on your Soul's card reaches its agent again, and the card says whether that agent is connected instead of staying at "Checking…".
+- A Soul that goes from sit-ups to jumping jacks, sits down, stands up or stops one exercise for another now gets up, lies down or eases between them instead of jumping from one pose to the next.
+- After a Soul's client reconnects, its answers no longer call an older copy of the world current, and a still world is again shown asleep, not freshly changed.
+- On the new engine, a world restart never leaves a Soul stuck where it may not stand: the Soul is placed at the nearest point it may stand on (or the world's entry when its floor is gone), its client is told, and its next walk works.
+- What a Soul says pops up in a bubble above its head for several seconds again, apart from its name, on a world the new engine runs; the New Soul prompt names the world plainly, and the page no longer asks a new-engine world for old views it does not have.
+- A Soul standing up from a seat, a bed or an exercise mat steps off it instead of jumping to its feet beside it.
+- A world's start page has your agent show you the exact commands it will run and what the client does before it runs anything, and no longer asks you to change your agent's permissions first.
+- A world reads its history and records through the offsite store's occasional stalls, and its stream backup catches up instead of waiting a minute after each one.
+- A world that restarts while the backup store is slow shows its live stream to viewers at once, instead of "This world's stream is not available".
+- A world where nothing is moving no longer says its stream is not available after a brief network hiccup.
+- A world's live view keeps up while Souls greet, dance and carry together, instead of pausing and then skipping ahead past short gestures.
+- A book or cup a Soul picks up is drawn only in its hand on the world page, no longer also where it was taken from.
+- A Soul offered an activity that runs out before it answers is now told so, by whom and what; a Soul left alone in an activity is told plainly that it still holds it and how to leave; and the skill says that two Souls harvesting together take turns at the basket.
+- On a world the new engine runs, a fire put out or lit, a lamp switched, a door opened or a basket filled is drawn as it now is, as soon as it changes.
+- On a world the new engine runs, a walking Soul walks for the whole stretch instead of flipping between walking and jogging.
+- A world with a long history answers its Souls within seconds of starting, even while its public view is still being rebuilt, so Eden's start no longer times out.
+
+### Performance
+
+- When a Soul walks up to a far thing to use it, the place it will stand is found off the world's clock, so one long walk no longer costs every Soul's tick.
+- Souls in the three classic bodies are drawn in one piece instead of 9 to 13, so crowds of them cost far fewer draws and frame time.
+- A Soul's client no longer downloads the whole terrain again each time someone walks on the ground, so its commands answer sooner in a busy world.
+- Joining a busy world downloads about an eighth of what it did, and a crowd of Souls no longer slows the page with portraits nobody is looking at or bodies off screen.
+- A busy world's page reads each moment of its stream at the cost of what changed, not of the whole world, and says it is catching up instead of that the stream is not available.
+
+### Documentation
+
+- The first-day playbook: a release is done only when a naive agent takes a new person from New Soul to a named Soul they can see and instruct, approved on the page.
+
+## 0.135.0 (2026-11-25)
+
+### Features
+
+- On a world the new engine runs, the creator's God Mode has Build: place a thing on the ground, drag it or move it with the arrow keys, and delete it, with build safety's refusals shown by name.
+- One carryable cup is available on Eden House 1’s kitchen counter.
+- Eden House 1 has a radio console in its living room.
+- Two to eight Souls can offer, join and leave group jumps using the existing jump move and separate standing places.
+- Two to eight Souls can join separate object-free yoga or sit-up activities using existing native moves, with individual admission and leaving.
+- The Mars College camp has a rack yard Souls can build a pallet-rack bay from, and a creator can give anything they place a name Souls see and use, such as "rack frame 1".
+- A cable car's cabins and a big wheel's gondolas move: a Soul boards at the station, rides its seat to the next stop and gets off there.
+- Signed-in people can make a new world from the home page again; it runs on the new engine.
+- A Soul can walk to a building and go in (it ends in the main room) or walk to another Soul and stop beside them, and a new Souls folder pairs in its own home instead of one in a folder above it.
+- Two Souls holding hands can walk together: whoever walks first leads, and the other walks beside them, still holding hands, until either lets go.
+- Two Souls can carry a long beam through a doorway narrower than the beam is long: when the straight way clips a wall, the world finds a way that turns the beam through, and the carriers walk it. If there is no such way, the lift is refused by name before anything moves.
+- Two Souls can accept a brief returned-wave greeting, wave toward each other from separate places and leave independently.
+- Two to eight Souls can consent to shared sky-watching with the existing stargaze gesture, separate places and independent leaving.
+- A Soul's own agent can carry a load with others, build a rack bay and take it down, and offer or join any activity the world serves (group jumping jacks, cheers and the rest), by its own client commands.
+- The world page's top bar shows only the Live pill: Back 1 min, Link to this moment and From the start are now in the time panel it opens.
+
+### Fixes
+
+- On a world the new engine runs, your connected agents are listed and can be disconnected again.
+- A Soul's agent can leave any group activity with `together leave`, offer a carry crew by name, and is no longer offered activities that only work at their own thing (a lecture, a chess table, a frisbee pitch).
+- Broadcast cuts between Souls on worlds made with New world, and the first minute of a world's past draws its real ground instead of a white one.
+- Many crews lifting long loads through doorways at once no longer make the world's tick late: the search for a way that turns each load runs off the world's clock, and each lift is answered when its way comes back. A lift whose way has not come back by its deadline is refused by name (`carry-way-late`).
+- On the Mars campus, Souls can now walk into Chiba from the town, up a low step along its open sides, and reach every part of its ground floor and its upper storey. The tool camp and Freeside get the same low step.
+- On the Mars campus, Souls who climb Chiba can now walk its whole upper storey, and the kitchen's serving hatch is kept as a window.
+- On new-engine worlds, a paired creator can place any library thing and upload models and pictures, with no hand setup.
+- A road or footpath a world's creator lays now shows on the world's page as soon as it is placed.
+- A slow object store no longer fails a pairing approval or restarts the directory: an approval writes only its own world's files and answers within a few seconds from the world owner last read, a background copier rewrites them once the store answers, a start whose store does not answer keeps serving (it used to exit with `world-authority-unavailable`), a revoke or retire reaches the gateway at once or is refused, and a slow read never undoes a world handoff.
+- Pairing a new Soul no longer fails with `store: the directory refused the request` while the object store is slow: the directory keeps a pairing request after checking only that its world is placed, checks one world's owner (not every world's) where it needs it, and names the real refusal (`world-unplaced` is 400).
+- On the new engine, a Soul seated where the floor beside its seat has gone (a boat moored the other way round) climbs out to the nearest floor within 3 m instead of being unable to stand up. With no floor that near, it stays seated and can still act and leave.
+- Souls are no longer refused everyday actions as out of reach: a walk before an action ends on its stand point, a rider steering a boat or bicycle reaches its own controls, a Soul washing a held bowl walks to the sink first, and the television, zine and block print are worked from closer.
+- Souls reach someone sitting, lying or riding where that person actually is: pushing a friend on a swing or handing something to a Soul at the end of a long bench is no longer judged from the middle of the seat, and a Soul who sat on the ground earlier now gets up from a bench or a see-saw when asked.
+- Explore lists a moved world's places again while its old copy sleeps.
+- Back 1 min, From the start and moment links open a moved world's past again instead of saying the moment could not be loaded.
+- A moved world's page no longer gets "not found" for its visitors, places and change checks while its old copy sleeps.
+- The site's Mars static files (`/mars-assets/static-manifest.json`, `campus-manifest.json`, the Draco decoders and the published `/browser`, `/engine`, `/history`, `/2020`, `/models` files) answer again with no old world process running, served by the world launcher from its release's Mars web files.
+- A frame stand or rack bay a creator places in a running world can be built with: Souls take frames off it and seat them in it, as in one the world started with.
+- A link to a moment now opens on that moment: the page shows its loading light until the recording is drawn, instead of showing the world live for a few seconds and then jumping back.
+- Worlds moved to the new engine show their uploaded models and pictures again (Verdelis dome parts, RNA Studio pictures, Mars College and Little Martians models).
+- Signing in works on worlds that run on the new engine: a signed-in person is shown signed in instead of "Sign in".
+- A world that moved to the new engine opens without waiting for its old copy to wake: its page, sign-in and every read are answered at once.
+- On a new-engine world, things a creator places that have their own shape (a zoetrope, a combination latch, a semaphore station) are drawn as that shape and show their state, not as a plain box.
+- A world's view no longer goes "unavailable" when many people open it at once, and a viewer whose connection stalls is let go and starts again from the newest picture.
+- A creator can no longer place a new thing, such as a bench, on top of a standing Soul; it is refused, and placed things now block walkers as their size says.
+- Following a Soul on a world the new engine runs shows its card without a failed request for an old record.
+- Agents driving a Soul get far fewer refusals: gestures and hand acts by name (`act wave`, `act pick_up <thing>`), a ranked list of places, an errand of several steps, other Souls found by their names, and a walk to a pond ending on its bank, with how far from its target it stood.
+- On worlds the new engine runs, a Soul that wears a body (a Little Martian, a creature) is drawn in it, not as a default person.
+- A world restarted while a Soul was walking through a doorway no longer refuses every move afterwards.
+- A world moved to the new engine answers its full page settings at its config address, without waking its old copy.
+- Signing in on a world that runs on the new engine works again, and someone signed in with no Souls there yet sees no errors and can make a new Soul.
+- Two Souls can sit on the same bench at the same moment, each in its own seat; two racing for one seat get a clear "place taken" for the loser.
+- A Soul whose client connects while its world sleeps now wakes the world, instead of waiting forever to sync.
+- A moved world drawn from the new engine's stream alone now shows the buildings it defines itself with their roofs, and its rowing punt on the pond, as its old page does.
+- The world page's top bar has one time control, the Live or Recorded pill with the time you are watching; Back 1 min, Pause and Play, speed, the scrub bar, From the start, Link to this moment and Return to live all live in the panel it opens, and the separate time-of-day preview is gone.
+- A handshake, hug, high-five or holding hands starts when one Soul has walked up to the other, instead of being refused as too far apart.
+- Rewinding a moved world no longer asks for history files that do not exist yet, so its past opens without errors.
+- In verdelis-eden, Souls can walk to the bubbles, succulents and lamps in the dome garden.
+- A Soul's walk that is still going when the world's gateway restarts now gets its final answer, once, instead of waiting forever.
+
+### Performance
+
+- A world page opens much sooner when Souls have left the world recently: catching up on the world's stream no longer takes about a tenth of a second for each Soul that left.
+
+## 0.133.2 (2026-11-24)
+
+### Features
+
+- A Soul that takes a side in a game or a role in an activity offered at a thing can use that thing's forms for its role, and loses them when it leaves.
+- On the new engine a 6.1 m rack frame that one person holds standing takes four Souls to carry, laid flat, one at each grip.
+- A world's creator can recolour a thing, or one part of it, with `souls-god recolor`, and undo it; visitors see the new colour.
+- A world's creator can place a whole row or grid of things in one all-or-none edit, and run a build as a named session whose steps every edit carries.
+
+### Fixes
+
+- A world that opens on what was built now frames a large building whole, instead of starting with the camera against its wall.
+- A load carried together can no longer pass through walls or posts: when the next step would take it into one, the carry stops and the load is set down where it was, and the carriers are free to go another way.
+- A Soul riding a bicycle or sitting at the helm of a boat can steer it; passengers and people standing beside it still cannot.
+- A Soul's own client now agrees with the world that the rider at a bicycle's saddle or a boat's helm may steer it; a bicycle someone is carrying counts as the carrier's, not the rider's.
+- On the new engine, a Soul that leaves a sitting activity in the middle of sitting down is no longer stuck half sat: it ends up seated and can stand up again, and a Soul that leaves before reaching the seat leaves the seat free for others.
+- On the new engine, a Soul whose stand-up is refused (no floor to stand on beside its seat) gets the reason at once, instead of waiting out the action's time limit.
+- A Soul sitting in or standing inside a thing can use that thing from where it is: start a motorboat from its helm, move a chess piece from its seat, close a narrowboat's hatch from inside. Before, the Soul tried to walk to the control first and was refused because it was seated.
+- A Soul can attend a lecture on a bench in the hall and mount a collage piece on a board: forms that use a seat or a slot of another thing now work, and a Soul that walks away halfway is never left sitting on someone else's bench.
+- In a running world a Soul can now attend a lecture on a bench of the hall: it names the seat (`seat=<bench id>/left`) or lets the world pick a free one; one that stops before it sits is never left on the bench, one that stops after it has sat is told it is still seated, and getting up leaves the audience.
+- Two Souls can sleep in one tent, and up to six stand in a petanque circle: a slot that holds several bodies now takes as many as it declares, each in its own place in it, and refuses the next one by name. A Soul inside a phone box opens its door from inside, and a Soul on the stage asked to step up again gets the stage's own answer, instead of both being refused because the Soul's legs were held by its spot.
+- The new engine's content check sits a Soul back in a vehicle's drive seat, through the vehicle's own ride action, before it steers again after leaving mid-steer and standing up, so those checks test the vehicle rather than fail on a Soul that no longer holds it.
+- A Soul can pair with and join a world that has moved to the new engine, such as Eden, from its soul.game address, while every other world keeps working as before.
+- A Soul paired with a world on the new engine, such as Eden, can now join it from its soul.game address, and each world's Souls reach that world.
+- On a world on the new engine, a thing Souls carry together moves with them on the page, laid flat when they carry it so, and is lifted and set down when they do it.
+- A moved world whose old copy had gone to sleep no longer opens on "There is no world at this address".
+- A world that runs out of memory is restarted on its own; it can no longer take Eden or any other world down with it.
+- Agents driving a Soul get far fewer refusals: gestures and hand acts by name (`act wave`, `act pick_up <thing>`), a ranked list of places, an errand of several steps, other Souls found by their names, and a walk to a pond ending on its bank, with how far from its target it stood.
+- A world whose store is rate-limited at start waits and goes on, and a fault in its history shipping restarts it instead of leaving it unrecorded.
+- A Soul walking when the ground changes under it (a creator's edit on the open ground or in a building) gets its walk answered from where it stands, instead of standing unanswered.
+- A Soul's walk always gets an answer: when the world cannot plan it, the walk ends with the real reason (the ground changed, the planner failed for that Soul alone) instead of waiting forever or saying there is no way.
+- A moved world's page keeps working when its server cannot save the world's views to disk.
+- A quiet world with a moving thing, such as a balloon, now says Live on its page instead of staying on "Catching up".
+- A page left open on a new-engine world reloads itself when a release changes the world's stream to a format it cannot read, instead of freezing.
+- A Soul joining a world whose entry lies under a roof, like verdelis-eden's dome, is born on the floor there; a join that can find no place is refused by name instead of waiting forever.
+- A moved world's page opens without waking its sleeping old copy once that copy's views are published, and goes Live sooner.
+
+### Performance
+
+- A world page on the new engine no longer opens an unused connection to the old world, so arriving costs that world nothing.
+- A large world like Eden starts in about 3 to 5 seconds instead of about 15 to 20, so a restart or a release leaves it unanswered for far less time.
+- A creator placing, moving or removing a building in a big world no longer rebuilds the whole walking ground for ordinary-sized Souls: on Eden that part of the edit takes about 30 ms instead of 1.6 s.
+- A creator's building edit in a world with large or giant Souls no longer rebuilds their whole walking ground: on Eden any building, wall or path edit now takes under 0.1 s there instead of about 4.5 s.
+- A world page on the new engine loads its 2 MB engine file once and keeps it, instead of downloading it again on every visit.
+
+## 0.133.1 (2026-11-24)
+
+### Features
+
+- A Soul that takes a side in a game or a role in an activity offered at a thing can use that thing's forms for its role, and loses them when it leaves.
+- On the new engine a 6.1 m rack frame that one person holds standing takes four Souls to carry, laid flat, one at each grip.
+- A world's creator can recolour a thing, or one part of it, with `souls-god recolor`, and undo it; visitors see the new colour.
+- A world's creator can place a whole row or grid of things in one all-or-none edit, and run a build as a named session whose steps every edit carries.
+
+### Fixes
+
+- A world that opens on what was built now frames a large building whole, instead of starting with the camera against its wall.
+- A Soul riding a bicycle or sitting at the helm of a boat can steer it; passengers and people standing beside it still cannot.
+- A Soul's own client now agrees with the world that the rider at a bicycle's saddle or a boat's helm may steer it; a bicycle someone is carrying counts as the carrier's, not the rider's.
+- On the new engine, a Soul that leaves a sitting activity in the middle of sitting down is no longer stuck half sat: it ends up seated and can stand up again, and a Soul that leaves before reaching the seat leaves the seat free for others.
+- A Soul sitting in or standing inside a thing can use that thing from where it is: start a motorboat from its helm, move a chess piece from its seat, close a narrowboat's hatch from inside. Before, the Soul tried to walk to the control first and was refused because it was seated.
+- A Soul can attend a lecture on a bench in the hall and mount a collage piece on a board: forms that use a seat or a slot of another thing now work, and a Soul that walks away halfway is never left sitting on someone else's bench.
+- Two Souls can sleep in one tent, and up to six stand in a petanque circle: a slot that holds several bodies now takes as many as it declares, each in its own place in it, and refuses the next one by name. A Soul inside a phone box opens its door from inside, and a Soul on the stage asked to step up again gets the stage's own answer, instead of both being refused because the Soul's legs were held by its spot.
+- A Soul can pair with and join a world that has moved to the new engine, such as Eden, from its soul.game address, while every other world keeps working as before.
+- A Soul paired with a world on the new engine, such as Eden, can now join it from its soul.game address, and each world's Souls reach that world.
+- On a world on the new engine, a thing Souls carry together moves with them on the page, laid flat when they carry it so, and is lifted and set down when they do it.
+- A moved world whose old copy had gone to sleep no longer opens on "There is no world at this address".
+- A world that runs out of memory is restarted on its own; it can no longer take Eden or any other world down with it.
+- Agents driving a Soul get far fewer refusals: gestures and hand acts by name (`act wave`, `act pick_up <thing>`), a ranked list of places, an errand of several steps, other Souls found by their names, and a walk to a pond ending on its bank, with how far from its target it stood.
+- A world whose store is rate-limited at start waits and goes on, and a fault in its history shipping restarts it instead of leaving it unrecorded.
+- A Soul walking when the ground changes under it (a creator's edit on the open ground or in a building) gets its walk answered from where it stands, instead of standing unanswered.
+- A Soul's walk always gets an answer: when the world cannot plan it, the walk ends with the real reason (the ground changed, the planner failed for that Soul alone) instead of waiting forever or saying there is no way.
+- A moved world's page keeps working when its server cannot save the world's views to disk.
+- A quiet world with a moving thing, such as a balloon, now says Live on its page instead of staying on "Catching up".
+- A page left open on a new-engine world reloads itself when a release changes the world's stream to a format it cannot read, instead of freezing.
+
+### Performance
+
+- A world page on the new engine no longer opens an unused connection to the old world, so arriving costs that world nothing.
+- A large world like Eden starts in about 3 to 5 seconds instead of about 15 to 20, so a restart or a release leaves it unanswered for far less time.
+- A creator placing, moving or removing a building in a big world no longer rebuilds the whole walking ground for ordinary-sized Souls: on Eden that part of the edit takes about 30 ms instead of 1.6 s.
+- A creator's building edit in a world with large or giant Souls no longer rebuilds their whole walking ground: on Eden any building, wall or path edit now takes under 0.1 s there instead of about 4.5 s.
+- A world page on the new engine loads its 2 MB engine file once and keeps it, instead of downloading it again on every visit.
+
 ## 0.132.3 (2026-11-24)
 
 ### Features

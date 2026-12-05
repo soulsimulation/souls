@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-02 #5737 D1: new revision of mars:deck_row_2. The middle frame is the first place, followed by the near frame and bay 1's four beams, then the far frame and bay 2's four beams; the deck and stair follow. The 3658 mm middle frame can lie toward -z at its foot before the near frame stands; bay 1 is braced before the final frame arrives. Parts are brought from staging to their lay poses in sequence: this does not claim all three frames can lie at their feet simultaneously at 2896 mm spacing. Coordinates, turns, dimensions and joins are unchanged. Ground foot marks follow the same revised order. An entry's reference is the hash of its bytes, so old revisions retain their bytes. No findings, budgets, samples or support rules were relaxed.",
+  "findings": []
+}

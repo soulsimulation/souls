@@ -138,7 +138,7 @@ fn mixed_classes_share_physical_holders_across_different_candidate_keys() {
         (ask(4), Size::Standard),
     ];
     let mut spots = Spots::new();
-    spots.write_sized(&mut Open, &asks, 0).unwrap();
+    spots.write_sized(&mut Open, &asks, &[], 0).unwrap();
     for (i, (a, sa)) in asks.iter().enumerate() {
         let pa = spots.of(a.who, &a.target).unwrap().unwrap();
         for (b, sb) in &asks[i + 1..] {
@@ -155,7 +155,7 @@ fn mixed_classes_share_physical_holders_across_different_candidate_keys() {
         .map(|(a, _)| spots.of(a.who, &a.target))
         .collect();
     spots.invalidate_geometry();
-    spots.write_sized(&mut Open, &asks, 1).unwrap();
+    spots.write_sized(&mut Open, &asks, &[], 1).unwrap();
     assert_eq!(
         asks.iter()
             .map(|(a, _)| spots.of(a.who, &a.target))
@@ -163,6 +163,48 @@ fn mixed_classes_share_physical_holders_across_different_candidate_keys() {
         before,
         "cache rebuild preserves the one physical reservation set"
     );
+}
+
+/// #5617: a body standing on a target's point that holds no place there (its grant lost at a restart, its walk ended
+/// short) keeps both radii from the asker, as a holder of another target does; one the ground gives no start keeps
+/// none. (A seated body is left out before this, by having no mark; here a raised point stands in for one.)
+#[test]
+fn a_body_standing_with_no_place_keeps_its_room_from_an_asker() {
+    struct Open;
+    impl ClassGround for Open {
+        fn stand(&self, _: Size, _: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+            (p.y == 0).then_some((p, p))
+        }
+        fn passage(&self, _: Size, _: Id, _: Vec3) -> bool {
+            false
+        }
+        fn walk(&mut self, _: Size, _: Id, a: Vec3, _: Id, b: Vec3) -> Option<i64> {
+            Some(flat(a, b))
+        }
+    }
+    let id = |n| Id::new(replica::ids::Scope([0x56; 16]), n).unwrap();
+    let ask = Ask {
+        who: id(1),
+        order: id(101),
+        node: node(),
+        from: Vec3::new(-5_000_000, 0, 0),
+        target: target(0),
+        carried: false,
+    };
+    // Both radii, as a holder of another target keeps (#5605).
+    let room = 2 * Size::Standard.radius_mm() * 1000;
+    let at = |others: &[(Id, Id, Vec3, Size)]| {
+        let mut spots = Spots::new();
+        spots
+            .write_sized(&mut Open, &[(ask, Size::Standard)], others, 0)
+            .unwrap();
+        spots.of(ask.who, &ask.target).unwrap().unwrap()
+    };
+    assert_eq!(at(&[]), Vec3::ZERO, "a free point is the asker's own");
+    let standing = at(&[(id(2), node(), Vec3::ZERO, Size::Standard)]);
+    assert!(flat(standing, Vec3::ZERO) >= room, "{standing:?}");
+    let seated = at(&[(id(2), node(), Vec3::new(0, 470_000, 0), Size::Standard)]);
+    assert_eq!(seated, Vec3::ZERO, "a seated body holds no ground place");
 }
 
 /// Open ground beyond 1 m of the origin, and a pocket within 0.2 m of it that no walk from outside reaches: the ground
@@ -230,6 +272,48 @@ fn a_walker_sent_to_a_point_in_a_pocket_is_granted_the_nearest_place_beside_it()
         );
         assert!(flat(p, Vec3::ZERO) <= 2 * PITCH, "beside the point: {p:?}");
     }
+}
+
+/// #2803: tables that keep no record (a served world's, [`Spots::forget_record`]) grant, refuse and release exactly
+/// as tables that keep one, and hold no entry however many passes are written.
+#[test]
+fn tables_that_keep_no_record_answer_the_same_and_hold_no_entry() {
+    let id = |n| Id::new(replica::ids::Scope([0x67; 16]), n).unwrap();
+    let ask = |n: u64, x, t| Ask {
+        who: id(n),
+        order: id(n + 100),
+        node: node(),
+        from: Vec3::new(x, 0, 0),
+        target: target(t),
+        carried: false,
+    };
+    let (mut kept, mut bare) = (Spots::new(), Spots::new());
+    // Forgotten after a first pass: what was kept until then is dropped too.
+    let first = [ask(1, 5_000_000, 0), ask(2, -5_000_000, 0)];
+    kept.write(&mut Pocket, &first, 0).unwrap();
+    bare.write(&mut Pocket, &first, 0).unwrap();
+    assert_eq!(bare.record, kept.record);
+    assert!(!bare.record.is_empty());
+    bare.forget_record();
+    assert!(bare.record.is_empty());
+    for pass in 1..200i64 {
+        // Each pass, each walker asks for the target it did not ask for last: a release and a grant each.
+        let (t1, t2) = ((pass % 2) * 20_000_000, ((pass + 1) % 2) * 20_000_000);
+        let asks = [ask(1, 5_000_000, t1), ask(2, -5_000_000, t2)];
+        kept.write(&mut Pocket, &asks, pass).unwrap();
+        bare.write(&mut Pocket, &asks, pass).unwrap();
+        for a in asks {
+            let place = kept.of(a.who, &a.target);
+            assert!(place.is_some(), "an answer");
+            assert_eq!(bare.of(a.who, &a.target), place, "the same answer");
+        }
+    }
+    assert!(
+        kept.record.len() >= 400,
+        "the record grows with every pass: {}",
+        kept.record.len()
+    );
+    assert!(bare.record.is_empty(), "a record not kept holds no entry");
 }
 
 /// Standable everywhere, but an island within 8 m of the origin no walk from outside reaches (a floor with no way up),
@@ -334,6 +418,59 @@ fn an_ask_from_a_body_mid_crossing_waits_for_its_landing() {
     );
     let mut spots = Spots::new();
     spots.write(&mut g, &[ask(false, mid_stair)], 0).unwrap();
+    assert_eq!(spots.of(id(1), &t), Some(Err("spot-none-free")));
+}
+
+/// [`Block`] whose start, as the town's (`Map::spot_near` within the walk's 20 mm), is the block's nearest edge for a
+/// point no more than 20 mm inside it; and a walk only from where a body stands.
+struct Edged(Block);
+
+impl Ground for Edged {
+    fn stand(&self, n: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        self.0.stand(n, p)
+    }
+    fn passage(&self, _: Id, _: Vec3) -> bool {
+        false
+    }
+    fn walk(&mut self, n: Id, a: Vec3, m: Id, b: Vec3) -> Option<i64> {
+        self.stand(n, a)?;
+        self.0.walk(n, a, m, b)
+    }
+    fn start(&self, n: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        self.stand(n, p).or_else(|| {
+            let h = self.0.half;
+            (p.x.abs() <= h && p.z.abs() <= h && h - p.x.abs() <= 20_000).then(|| {
+                let q = Vec3::new(p.x.signum() * (h + 1), p.y, p.z);
+                (q, q)
+            })
+        })
+    }
+}
+
+/// The 0.137 trial: a body pressed on a stump's edge, its centre a hair inside the stump's cut, was refused every walk
+/// `spot-none-free` (where it stood is no standing point), though its walk leaves from the edge beside it. Its ask
+/// now leaves from there and is granted; a body further in is refused as before.
+#[test]
+fn an_asker_a_hair_off_the_ground_leaves_from_the_edge_beside_it() {
+    let mut g = Edged(Block { half: 1_000_000 });
+    let id = |n| Id::new(replica::ids::Scope([0x69; 16]), n).unwrap();
+    let t = target(5_000_000);
+    let ask = |from| Ask {
+        who: id(1),
+        order: id(2),
+        node: node(),
+        from,
+        target: t,
+        carried: false,
+    };
+    let pressed = Vec3::new(999_500, 0, 0);
+    assert!(g.stand(node(), pressed).is_none(), "not a standing point");
+    let mut spots = Spots::new();
+    spots.write(&mut g, &[ask(pressed)], 0).unwrap();
+    assert_eq!(spots.of(id(1), &t), Some(Ok(t.point())), "granted");
+    let inside = Vec3::new(500_000, 0, 0);
+    let mut spots = Spots::new();
+    spots.write(&mut g, &[ask(inside)], 0).unwrap();
     assert_eq!(spots.of(id(1), &t), Some(Err("spot-none-free")));
 }
 
@@ -838,4 +975,120 @@ fn a2_5_overflow_points_are_released_on_retarget_and_kept_across_a_ground_change
         e,
         Entry::Release { who, why: "spot-left", .. } if *who == asks[1].who
     )));
+}
+
+/// A cottage's kitchen west of a doorway (#5003's Eden audit): its table, chairs and counter leave no standing west of
+/// x = -1 m. The doorway's passage runs from x = -1 m to 1 m: its mouth on the kitchen's side (x up to -0.3 m), the
+/// doorway itself east of that. East of x = 1 m is the living room; with `room`, also a strip of kitchen floor at
+/// z from 1.2 m to 1.6 m, clear of the doorway. Every walk is straight.
+struct Kitchen {
+    room: bool,
+}
+
+impl Ground for Kitchen {
+    fn stand(&self, _: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        let strip = self.room && (1_200_000..=1_600_000).contains(&p.z);
+        (p.x > -1_000_000 || strip).then_some((p, p))
+    }
+    fn passage(&self, _: Id, p: Vec3) -> bool {
+        p.x > -1_000_000 && p.x < 1_000_000
+    }
+    fn mouth(&self, n: Id, p: Vec3) -> bool {
+        self.passage(n, p) && p.x <= -300_000
+    }
+    fn walk(&mut self, _: Id, a: Vec3, _: Id, b: Vec3) -> Option<i64> {
+        Some(flat(a, b))
+    }
+}
+
+#[test]
+fn a_thing_whose_room_has_floor_only_by_its_doorway_is_acted_at_from_the_doorways_mouth() {
+    let mut g = Kitchen { room: false };
+    // A bowl on the table, 1.2 m west of the doorway's mouth.
+    let t = target(-1_500_000);
+    let ring = box_ring(150_000, 150_000).map(|c| Vec3::new(c.x - 1_500_000, 0, c.z));
+    let from = Some((node(), Vec3::new(5_000_000, 0, 0)));
+    for p in [
+        within_footprint(&mut g, t, &ring, false, REACH, from).expect("a place by the outline"),
+        within(&mut g, t, REACH, from).expect("a place by the middle"),
+    ] {
+        assert!(g.mouth(node(), p), "at the doorway's mouth: {p:?}");
+        assert!(p.x <= -300_000, "never in the doorway itself: {p:?}");
+        assert!(to_outline(p, &ring) <= REACH, "within reach: {p:?}");
+    }
+    // A mouth is a walker's only: with no asker, by the gap alone, none.
+    assert_eq!(within_footprint(&mut g, t, &ring, false, REACH, None), None);
+    assert_eq!(within(&mut g, t, REACH, None), None);
+    // Floor clear of the doorway within reach is taken first, though the mouth is nearer the asker.
+    let mut g = Kitchen { room: true };
+    let p = within_footprint(&mut g, t, &ring, false, REACH, from).expect("a place");
+    assert!(!g.passage(node(), p), "clear of the doorway: {p:?}");
+    // The spot tables never give a mouth: a plain walk there is granted a place clear of every passage.
+    let mut g = Kitchen { room: false };
+    let mut spots = Spots::new();
+    let ask = Ask {
+        who: node(),
+        order: node(),
+        node: node(),
+        from: Vec3::new(5_000_000, 0, 0),
+        target: t,
+        carried: false,
+    };
+    spots.write(&mut g, &[ask], 0).unwrap();
+    let granted = spots.of(node(), &t).expect("answered").expect("granted");
+    assert!(!g.passage(node(), granted), "{granted:?}");
+}
+
+/// world-memory-growth: Souls walking about for ten minutes of world time keep only the tables of the last minute and
+/// the ones held, not one for every target ever asked; and every answer is the one a world that rebuilds every table at
+/// every pass gives: a target asked again after its table was dropped, and a table held across every sweep that a
+/// newcomer joins later.
+#[test]
+fn the_tables_no_one_holds_are_dropped_and_answers_stay_the_same() {
+    let mut g = Block { half: 1_000_000 };
+    let id = |n| Id::new(replica::ids::Scope([0x77; 16]), n).unwrap();
+    let (mut spots, mut rebuilt) = (Spots::new(), Spots::new());
+    spots.forget_record();
+    rebuilt.forget_record();
+    let mut most = 0;
+    let mut targets = BTreeSet::new();
+    let ask = |who: u64, order: u64, x: i64| Ask {
+        who: id(who),
+        order: id(order),
+        node: node(),
+        from: Vec3::new(-5_000_000, 0, 0),
+        target: target(x),
+        carried: false,
+    };
+    for tick in 0..600i64 {
+        let phase = tick / 10;
+        // Five walkers, a new target each ten ticks, the same twenty targets again every 200 ticks: two pairs share
+        // one, so places are held beside each other.
+        let mut asks: Vec<Ask> = (0..5u64)
+            .map(|w| {
+                let x = 3_000_000 * ((phase % 20) * 3 + w as i64 / 2);
+                ask(w + 1, 1_000 + phase as u64 * 10 + w, x)
+            })
+            .collect();
+        // One stays the whole time at a target of its own; another joins it from the fourth minute on.
+        asks.push(ask(6, 6, -30_000_000));
+        if tick >= 230 {
+            asks.push(ask(7, 7, -30_000_000));
+        }
+        targets.extend(asks.iter().map(|a| a.target.at));
+        let at = tick * 1_000_000;
+        spots.write(&mut g, &asks, at).unwrap();
+        rebuilt.invalidate_geometry();
+        rebuilt.write(&mut g, &asks, at).unwrap();
+        for a in &asks {
+            let got = spots.granted(a.who, &a.target);
+            assert!(got.is_some_and(|r| r.is_ok()), "tick {tick}: {got:?}");
+            assert_eq!(got, rebuilt.granted(a.who, &a.target), "tick {tick}");
+        }
+        most = most.max(spots.tables());
+    }
+    // A minute holds six phases of three targets, the three held at its start and the one held throughout; without the
+    // sweep every one of the 61 would be kept.
+    assert_eq!(targets.len(), 61);
+    assert!(most <= 6 * 3 + 3 + 1, "at most {most} tables");
 }

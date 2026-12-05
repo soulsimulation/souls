@@ -21,7 +21,7 @@ use replica::intents::{Fallback, Intent, Target};
 use replica::move_check::move_check;
 use replica::moves::Place;
 use replica::pose::{Frame, Quat, Vec3};
-use replica::select::{Spot, resolve};
+use replica::select::{self, Spot, resolve};
 use replica::tree::Tree;
 use sim::links::Doors;
 use sim::log::{Mem, recover};
@@ -135,6 +135,7 @@ fn bodies_with(place: &str, point: Vec3) -> Result<Bodies, replica::effects::Ref
         point,
         facing: Quat::IDENTITY,
         floor: ground,
+        more: Vec::new(),
     })?;
     Ok(b)
 }
@@ -161,6 +162,7 @@ fn bodies_and_bed() -> Result<Bodies, replica::effects::Refusal> {
         point: bed_at(),
         facing: Quat::IDENTITY,
         floor: ground,
+        more: Vec::new(),
     })?;
     Ok(b)
 }
@@ -324,6 +326,13 @@ fn near(p: [i64; 3], q: Vec3, within: i64) -> bool {
     (p[0] - q.x).abs() <= within && (p[2] - q.z).abs() <= within
 }
 
+/// P4d: a rise's move ends before its step off does (`sim::slots::STEP_OFF`, 0.6 s from contact), so at the rise's end
+/// the body is on the straight line from its place in the seat, `from`, to the stand point, past neither.
+fn stepping_off(p: [i64; 3], from: Vec3, stand: Vec3) -> bool {
+    let (lo, hi) = (from.z.min(stand.z), from.z.max(stand.z));
+    (p[0] - stand.x).abs() <= 1_000 && (p[0] - from.x).abs() <= 1_000 && lo < p[2] && p[2] < hi
+}
+
 /// A3, with A2's receipts and names: walk to the chair, sit, a walk refused while seated, rise, and a walk replaced.
 #[test]
 fn a3_a_scripted_client_walks_sits_and_rises_over_the_socket() {
@@ -368,6 +377,14 @@ fn a3_a_scripted_client_walks_sits_and_rises_over_the_socket() {
     );
     c.send(4, "eden:rise", None);
     let rise = c.answer().expect("the rise is done");
+    // #5019 follow-up: the sit and the rise were each answered accepted as their move started, before their receipt
+    // (a rise's first answer was its receipt, 0.93 s after its send).
+    for s in [2, 4] {
+        assert!(
+            PROGRESSED.with(|p| p.borrow().iter().any(|(_, q)| *q == s)),
+            "act {s}: a progress answer before its receipt"
+        );
+    }
     // A walk replaced by the next one ends `claim-taken`; the next walks back to the start.
     c.send(5, "eden:walk", Some(thing()));
     c.send(6, "eden:sit", Some(thing()));
@@ -400,6 +417,11 @@ fn a3_a_scripted_client_walks_sits_and_rises_over_the_socket() {
             (l.last().unwrap().1.as_str(), l.last().unwrap().2.as_deref()),
             (MOVE_ENDED, Some("done"))
         );
+        // Each one's deadline is written as it is answered accepted, and its receipt names it.
+        assert!(
+            l.iter().any(|e| e.1 == answers::ACT_DEADLINE),
+            "{what}: its deadline entry"
+        );
     }
     let end = |id: &Id| log[id].last().cloned().unwrap();
     let ground = end(&walk.0).3;
@@ -413,7 +435,11 @@ fn a3_a_scripted_client_walks_sits_and_rises_over_the_socket() {
     assert_eq!(s.3, thing(), "seated: in the chair's slot");
     let r = end(&rise.0);
     assert_eq!(r.3, ground, "standing on the ground again");
-    assert!(near(r.4, stand, 1_000), "on the stand point: {:?}", r.4);
+    assert!(
+        stepping_off(r.4, seat_at(), stand),
+        "stepping off toward the stand point: {:?}",
+        r.4
+    );
 }
 
 /// E2's follow-up (#2709): a walk aimed at a described spot (selector 2) goes through the world's answer path. A
@@ -604,8 +630,8 @@ fn c4_a2_a_lie_on_a_bed_gets_receipts_like_a_sit() {
     let stand = Vec3::new(bed_at().x, 0, bed_at().z + 300_000);
     let r = log[&rise.0].last().cloned().unwrap();
     assert!(
-        near(r.4, stand, 1_000),
-        "standing on the bed's stand point: {:?}",
+        stepping_off(r.4, bed_at(), stand),
+        "stepping off toward the bed's stand point: {:?}",
         r.4
     );
 }
@@ -999,9 +1025,12 @@ fn walk_planned_late(late: i64) -> (i64, i64, String) {
     cfg.lockstep = true;
     cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
         let mut b = bodies()?;
-        // Body ticks 1..=late take none of the planner's batches: the route arrives after them.
-        for t in 1..=late {
-            b.schedule.insert(t * 50_000, 0);
+        // Body ticks 0..=late take none of the planner's batches: the route arrives after them. The walk's place is
+        // asked in the tick it starts (#4974), so body tick 0 would take it.
+        if late > 0 {
+            for t in 0..=late {
+                b.schedule.insert(t * 50_000, 0);
+            }
         }
         Ok(b)
     }));
@@ -1293,6 +1322,7 @@ fn multi_slot_eligibility(ranked: bool) {
             point: Vec3::new(-38_000_000 + slot as i64 * 1_000_000, 450_000, 30_000_000),
             facing: Quat::IDENTITY,
             floor: ground,
+            more: Vec::new(),
         })
         .unwrap();
     }
@@ -1306,6 +1336,7 @@ fn multi_slot_eligibility(ranked: bool) {
         point: Vec3::new(-34_000_000, 450_000, 30_000_000),
         facing: Quat::IDENTITY,
         floor: ground,
+        more: Vec::new(),
     })
     .unwrap();
     b.begin(0);
@@ -1602,6 +1633,7 @@ fn exact_slot_reach(first_is_near: bool, replace_pending: bool) {
             ),
             facing: Quat::IDENTITY,
             floor: ground,
+            more: Vec::new(),
         })
         .unwrap();
     }
@@ -1650,7 +1682,15 @@ fn exact_slot_reach(first_is_near: bool, replace_pending: bool) {
             "the old order ends before the replacement's admission; its in-flight reply is stale"
         );
     }
-    let started = b.start(Vec::new());
+    let mut started = b.start(Vec::new());
+    // P4e: the far request's way crosses the first body gliding onto the near slot, so it is held in place until
+    // that body is in its seat, then answered.
+    let mut t = 50_000;
+    while first_is_near && started.len() < 2 && t < 1_000_000 {
+        t += 50_000;
+        assert!(b.step(t).iter().all(|(_, r)| r.is_ok()));
+        started.extend(b.start(Vec::new()));
+    }
     assert_eq!(started[0].0, soul(41_000));
     assert!(
         started[0].1.is_ok(),
@@ -1869,7 +1909,11 @@ fn a_seat_one_metre_up_is_walked_to_sat_in_and_risen_from_through_the_gateway() 
     assert_eq!(end(&sit.0).3, thing(), "seated: in the stool's slot");
     let r = end(&rise.0);
     assert_eq!(r.3, w.3, "standing on the ground again");
-    assert!(near(r.4, stand, 1_000), "on the stand point: {:?}", r.4);
+    assert!(
+        stepping_off(r.4, seat, stand),
+        "stepping off toward the stand point: {:?}",
+        r.4
+    );
 }
 
 /// #3700 review: a private thing is its owner's alone on the served path too. A bare lie at a bed private to another
@@ -2226,4 +2270,411 @@ fn a_walks_target_is_kept_until_it_ends_however_it_ends() {
         0,
         "a walk refused at its start keeps nothing"
     );
+}
+
+/// 0.133 Q2: where a walk to a node with no point and no seat ends. A walk to a building ends inside its largest room
+/// (the stair hall, the first by id of the two largest); a walk to the ground stays on the ground at its middle (once
+/// it ended in that room, 62 m off); a walk to another Soul's body ends at speaking distance from it on the walker's
+/// side; a walk to the world's root is refused by name.
+#[test]
+fn q2_a_walk_ends_in_a_buildings_main_room_on_the_ground_or_beside_a_soul() {
+    use worldd::bodies::{Ask, Asked};
+    let im = import_eden::load(&testworld::generate(1, 0).expect("the test world").text)
+        .expect("the test world loads");
+    let n = |k: &str| im.nodes[k];
+    let walk = |b: &mut Bodies, i: u64, to: Id| {
+        b.start(vec![(
+            soul(i),
+            Asked {
+                body: body_id(),
+                actor: Actor::Soul(body_id()),
+                ask: Ask::Walk {
+                    node: to,
+                    point: None,
+                    gait: None,
+                },
+                fallbacks: vec![],
+            },
+        )])
+        .remove(0)
+        .1
+    };
+    let run = |b: &mut Bodies, id: Id| -> Result<(), String> {
+        for _ in 0..4_000 {
+            let now = b.runner.now + b.runner.tick;
+            if let Some((_, r)) = b.step(now).into_iter().find(|(i, _)| *i == id) {
+                return r;
+            }
+        }
+        panic!("the walk never ended");
+    };
+    // Where a walk to `node`'s middle goes, as E2's shared library resolves it.
+    let middle = |node: Id| {
+        let r = resolve(&im.tree, &Spot::Middle(node), None, &|_, _| false).expect("a middle");
+        (r.frame, r.local)
+    };
+    let flat = |p: Vec3, q: Vec3| {
+        (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt() as i64
+    };
+    // A second Soul, standing 6 m north of the walker on the open ground.
+    let other = Id::new(Scope([7; 16]), 9_020).unwrap();
+    let other_at = Vec3::new(-40_000_000, 0, 36_000_000);
+    let mut b = bodies().unwrap();
+    let (town, ground) = town();
+    let placed = town.surfaces[&ground]
+        .place(
+            other,
+            Frame {
+                node: ground,
+                slot: None,
+            },
+            other_at,
+            Quat::IDENTITY,
+        )
+        .unwrap();
+    b.add_body(humanoid(), placed).unwrap();
+    b.begin(0);
+
+    // To the world's root: refused by name as it starts.
+    let root = im.tree.node(im.tree.root()).unwrap().id();
+    let r = walk(&mut b, 1, root);
+    assert_eq!(r.map_err(|e| e.name), Err("move.whole-world"));
+
+    // To another Soul: beside it, about 1.2 m away on the walker's side (south of it).
+    walk(&mut b, 2, other).expect("the walk to the other Soul starts");
+    assert_eq!(run(&mut b, soul(2)), Ok(()));
+    let (frame, at) = b.pose(body_id()).unwrap();
+    let gap = flat(at, other_at);
+    println!("beside: {gap} um from the other Soul, at {at:?}");
+    assert_eq!(frame, ground);
+    assert!(
+        (900_000..=1_600_000).contains(&gap),
+        "speaking distance: {gap} um"
+    );
+    assert!(at.z < other_at.z, "on the walker's side: {at:?}");
+
+    // To the ground: on the ground, at its middle, never in a building's room.
+    let (g_frame, g_mid) = middle(ground);
+    walk(&mut b, 3, ground).expect("the walk to the ground starts");
+    assert_eq!(run(&mut b, soul(3)), Ok(()));
+    let (frame, at) = b.pose(body_id()).unwrap();
+    println!(
+        "ground: on {} at {at:?}, middle {g_mid:?}",
+        replica::world_model::show(frame)
+    );
+    assert_eq!((frame, g_frame), (ground, ground), "still on the ground");
+    assert!(
+        flat(at, g_mid) < 1_000_000,
+        "at the ground's middle: {at:?}"
+    );
+
+    // To the building: inside its main room, the stair hall.
+    let (h_frame, h_mid) = middle(n("building/r0a"));
+    let mut b = bodies().unwrap();
+    b.begin(0);
+    walk(&mut b, 4, n("building")).expect("the walk to the building starts");
+    assert_eq!(run(&mut b, soul(4)), Ok(()));
+    let (frame, at) = b.pose(body_id()).unwrap();
+    println!(
+        "building: on {} at {at:?}, the stair hall's middle {h_mid:?}, after {} ms",
+        replica::world_model::show(frame),
+        b.runner.now / 1000
+    );
+    assert_eq!(frame, h_frame, "on the stair hall's floor");
+    // Inside the stair hall's outline (5.8 m by 11.8 m clear round its middle, in the floor's frame); N9 grants the
+    // nearest free standing spot to its middle, off the stair.
+    assert!(
+        (at.x - h_mid.x).abs() <= 2_900_000 && (at.z - h_mid.z).abs() <= 5_900_000,
+        "inside the stair hall: {at:?}"
+    );
+}
+
+/// 0.135: a walk to a thing or another Soul ends facing it, as a person turns to what they came to; a walk to the
+/// ground (a place it ends in) keeps the facing it had. The body's facing is the world's (its pose's orientation), not
+/// the drawing's: the page reads it from the stream.
+#[test]
+fn a_walk_to_a_thing_or_a_soul_ends_facing_it() {
+    use worldd::bodies::{Ask, Asked};
+    let im = import_eden::load(&testworld::generate(1, 0).expect("the test world").text)
+        .expect("the test world loads");
+    let walk = |b: &mut Bodies, i: u64, to: Id| {
+        b.start(vec![(
+            soul(i),
+            Asked {
+                body: body_id(),
+                actor: Actor::Soul(body_id()),
+                ask: Ask::Walk {
+                    node: to,
+                    point: None,
+                    gait: None,
+                },
+                fallbacks: vec![],
+            },
+        )])
+        .remove(0)
+        .1
+    };
+    let run = |b: &mut Bodies, id: Id| -> Result<(), String> {
+        for _ in 0..8_000 {
+            let now = b.runner.now + b.runner.tick;
+            if let Some((_, r)) = b.step(now).into_iter().find(|(i, _)| *i == id) {
+                // the turn is taken at the next step, as any input is
+                let _ = b.step(b.runner.now + b.runner.tick);
+                return r;
+            }
+        }
+        panic!("the walk never ended");
+    };
+    // How far (µm, on the level, at 1 m out) the body's facing (+x turned by its orientation) is from pointing at `to`.
+    let off = |b: &Bodies, to: Vec3| {
+        let m = b.runner.controller.body(body_id()).unwrap();
+        let f = m
+            .pose
+            .orientation
+            .rotate(Vec3::new(1_000_000, 0, 0))
+            .unwrap();
+        let (dx, dz) = (to.x - m.pose.position.x, to.z - m.pose.position.z);
+        let l = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt() as i64;
+        let (ux, uz) = (dx * 1_000_000 / l, dz * 1_000_000 / l);
+        (i128::from(f.x - ux).pow(2) + i128::from(f.z - uz).pow(2)).isqrt() as i64
+    };
+    // A second Soul 6 m north-east of the walker, so the walk does not already end facing it by chance.
+    let other = Id::new(Scope([7; 16]), 9_020).unwrap();
+    let other_at = Vec3::new(-36_000_000, 0, 34_000_000);
+    let mut b = bodies().unwrap();
+    let (town, ground) = town();
+    let placed = town.surfaces[&ground]
+        .place(
+            other,
+            Frame {
+                node: ground,
+                slot: None,
+            },
+            other_at,
+            Quat::IDENTITY,
+        )
+        .unwrap();
+    b.add_body(humanoid(), placed).unwrap();
+    b.begin(0);
+
+    // To another Soul: it ends beside it, facing it (it started facing +x, and walking never turns the world's body).
+    walk(&mut b, 1, other).expect("the walk to the other Soul starts");
+    assert_eq!(run(&mut b, soul(1)), Ok(()));
+    let o = off(&b, other_at);
+    println!("to the other Soul: facing {o} um off it at 1 m");
+    assert!(o < 20_000, "faces the Soul it walked to: {o} um off at 1 m");
+
+    // To a thing (the yard's frame stand, its origin from the tree): it ends facing the thing's origin.
+    let stand = im.nodes["yard-stand"];
+    walk(&mut b, 2, stand).expect("the walk to the stand starts");
+    assert_eq!(run(&mut b, soul(2)), Ok(()));
+    let (frame, _) = b.pose(body_id()).unwrap();
+    let origin = select::origin_in(&im.tree, stand, frame).unwrap();
+    let o = off(&b, origin);
+    println!("to the stand: facing {o} um off its origin at 1 m");
+    assert!(
+        o < 20_000,
+        "faces the thing it walked to: {o} um off at 1 m"
+    );
+
+    // To a point on the ground, a place, 3.5 m out from the stand on the side it stands, the body first turned to face
+    // away from the stand (its legs' facing, as any driver sets it): it ends facing the stand, the nearest thing there
+    // (0.136: a walk to a place faces what is there, not empty space).
+    let (_, here) = b.pose(body_id()).unwrap();
+    let (dx, dz) = (here.x - origin.x, here.z - origin.z);
+    let l = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt() as i64;
+    let out = Vec3::new(
+        origin.x + dx * 3_500_000 / l,
+        0,
+        origin.z + dz * 3_500_000 / l,
+    );
+    {
+        let away = sim::controller::facing_toward(origin, here).unwrap();
+        let c = &mut b.runner.controller;
+        let shape = replica::bodies::SkillShape {
+            name: name("souls:test-turn"),
+            claims: vec![replica::bodies::Want::All(Class::Locomotion)],
+            blocks: Vec::new(),
+            cancelled_by: Vec::new(),
+        };
+        let d = c.claim(body_id(), &shape).unwrap();
+        c.set(body_id(), d, sim::controller::Part::Facing(away))
+            .unwrap();
+        c.release(body_id(), d).unwrap();
+        let _ = b.step(b.runner.now + b.runner.tick);
+        let o = off(&b, origin);
+        assert!(
+            o > 1_900_000,
+            "turned away from the stand: {o} um off at 1 m"
+        );
+    }
+    let point = |b: &mut Bodies, i: u64, p: Vec3| {
+        b.start(vec![(
+            soul(i),
+            Asked {
+                body: body_id(),
+                actor: Actor::Soul(body_id()),
+                ask: Ask::Walk {
+                    node: ground,
+                    point: Some(p),
+                    gait: None,
+                },
+                fallbacks: vec![],
+            },
+        )])
+        .remove(0)
+        .1
+    };
+    point(&mut b, 3, out).expect("the walk out from the stand starts");
+    assert_eq!(run(&mut b, soul(3)), Ok(()));
+    let o = off(&b, origin);
+    println!("to a point beside the stand: facing {o} um off the stand at 1 m");
+    assert!(
+        o < 20_000,
+        "a walk to a place ends facing the nearest thing there: {o} um off at 1 m"
+    );
+
+    // To a point on the open ground with nothing standing within a few steps: the facing it had is kept.
+    let before = b
+        .runner
+        .controller
+        .body(body_id())
+        .unwrap()
+        .pose
+        .orientation;
+    point(&mut b, 4, start()).expect("the walk back to the start starts");
+    assert_eq!(run(&mut b, soul(4)), Ok(()));
+    let after = b.runner.controller.body(body_id()).unwrap().pose;
+    println!(
+        "to the open ground at {:?}: facing kept {}",
+        after.position,
+        after.orientation == before
+    );
+    // the walk itself never turns the world's body (above), so a kept facing is the one it had at the stand
+    assert_eq!(
+        after.orientation, before,
+        "a walk to a place with nothing near keeps its facing"
+    );
+}
+
+/// I4's durable half (0.133 verification): a walk outlives the gateway connection it came on (the gateway restarted
+/// under it), and its answer comes on the gateway's next connection, once: handed on at once while one is up, held
+/// until one asks while none is (`worldd::handover`).
+#[test]
+#[allow(clippy::disallowed_methods)] // waits in real time for the walk back to end
+fn i4_a_walks_answer_outlives_its_gateway_connection_once() {
+    let store = Mem::with(Vec::new());
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.tick = Duration::from_millis(50);
+    cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| bodies()));
+    let world = answers::start(
+        toggles::World::build(0, 0, 0).replica,
+        toggles::rules(),
+        store.clone(),
+        cfg,
+    )
+    .expect("the world starts");
+    let path = std::env::temp_dir().join(format!("i4-handover-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let listener = UnixListener::bind(&path).unwrap();
+    let door = world.door();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let door = door.clone();
+            std::thread::spawn(move || answers::serve(door, stream));
+        }
+    });
+    // A gateway's connection: its handover ask first.
+    let gateway = || {
+        let mut s = UnixStream::connect(&path).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        let ask = worldd::handover::ask();
+        s.write_all(&u32::try_from(ask.len()).unwrap().to_be_bytes())
+            .unwrap();
+        s.write_all(&ask).unwrap();
+        Client(s)
+    };
+    // The sequence of the next answer that is not a run's progress; `None` when nothing comes.
+    let final_of = |c: &mut Client| -> Option<u64> {
+        loop {
+            let mut len = [0u8; 4];
+            c.0.read_exact(&mut len).ok()?;
+            let mut frame = vec![0u8; u32::from_be_bytes(len) as usize];
+            c.0.read_exact(&mut frame).unwrap();
+            if answers::progress_of(&frame).is_some() {
+                continue;
+            }
+            let Value::Map(m) = decode(&frame).unwrap().value else {
+                panic!("a frame")
+            };
+            let Some(Value::Map(a)) = m.get(&2) else {
+                panic!("an answer")
+            };
+            match a.get(&2) {
+                Some(Value::Uint(s)) => return Some(*s),
+                _ => panic!("an answer names its sequence"),
+            }
+        }
+    };
+    // The walk goes on the first connection, which ends at once; the next one is told how it ended.
+    let mut first = gateway();
+    first.send(1, "eden:walk", Some(thing()));
+    drop(first);
+    let mut second = gateway();
+    assert_eq!(
+        final_of(&mut second),
+        Some(1),
+        "handed on to the next gateway"
+    );
+    // A walk back, sent on the second connection, which ends at once too: the walk ends with no gateway connected.
+    let back = start();
+    let (_, ground) = town();
+    let mut i = Intent::read(&intent_bytes(
+        body_id(),
+        2,
+        "eden:walk",
+        Some(Target::Node(ground)),
+        &[],
+        answers::now() + 60_000_000,
+    ))
+    .unwrap();
+    let int = |n: i64| {
+        if n >= 0 {
+            Value::Uint(n as u64)
+        } else {
+            Value::Nint(n.unsigned_abs() - 1)
+        }
+    };
+    i.parameters.insert(
+        1,
+        Value::Array([back.x, back.y, back.z].into_iter().map(int).collect()),
+    );
+    let bytes = encode(&i.to_value()).unwrap();
+    second
+        .0
+        .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+        .unwrap();
+    second.0.write_all(&bytes).unwrap();
+    drop(second);
+    let ended = || {
+        logged(&store.0.lock().unwrap().bytes)
+            .values()
+            .flatten()
+            .filter(|e| e.1 == MOVE_ENDED)
+            .count()
+    };
+    let by = std::time::Instant::now() + Duration::from_secs(30);
+    while ended() < 2 {
+        assert!(std::time::Instant::now() < by, "the walk back ends");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut third = gateway();
+    assert_eq!(final_of(&mut third), Some(2), "held for the next gateway");
+    third
+        .0
+        .set_read_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
+    assert_eq!(final_of(&mut third), None, "each answer comes once");
+    drop(third);
+    world.stop();
 }

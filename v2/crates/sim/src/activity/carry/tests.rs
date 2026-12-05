@@ -461,6 +461,7 @@ fn a1_a2_a4_two_souls_carry_a_board_100_m_through_a_door() {
         acts.join(
             &mut s.town.tree,
             &mut s.mint,
+            &mut crate::controller::Controller::new(),
             a,
             s.bodies[k],
             activity,
@@ -483,12 +484,24 @@ fn a1_a2_a4_two_souls_carry_a_board_100_m_through_a_door() {
         s.rules.clone(),
     );
     let lift = s.mint.mint().expect("an id");
+    // #5067: the lift's track starts where the board lies.
+    let lay = {
+        let t = &s.town.tree;
+        let at = xform_to(
+            t,
+            t.handle(s.board).expect("the board"),
+            t.handle(ground).expect("the ground"),
+        )
+        .expect("on the ground");
+        (at.pos, at.rot)
+    };
     carry
         .lift(
             &mut s.town.tree,
             0,
             lb.pose.position,
             fb.pose.position,
+            lay,
             lift,
         )
         .expect("lifted");
@@ -589,7 +602,7 @@ fn a1_a2_a4_two_souls_carry_a_board_100_m_through_a_door() {
         last = f;
         grips.push((xz(f), xz(b)));
         carry
-            .step(&mut s.town.tree, tick * TICK, f, b)
+            .step(&mut s.town.tree, tick * TICK, f, b, &s.fixed)
             .unwrap_or_else(|e| panic!("tick {tick}: {}: {}", e.name, e.detail));
     }
     let (lf, ff) = (
@@ -599,16 +612,28 @@ fn a1_a2_a4_two_souls_carry_a_board_100_m_through_a_door() {
     assert_eq!(lf.pose.frame.node, s.door.floor, "the leader is inside");
     assert_eq!(ff.pose.frame.node, s.door.floor, "the follower is inside");
     let down = s.mint.mint().expect("an id");
-    carry
+    // #5067: the set-down's track, a sample a tick, the board on the floor at its end.
+    let (t0, t1) = carry
         .set_down(
-            &mut s.town.tree,
+            &s.town.tree,
             (tick + 1) * TICK,
             s.door.floor,
             lf.pose.position,
             ff.pose.position,
+            None,
             down,
         )
         .expect("set down");
+    let mut lowered = 0;
+    for k in 1..=(t1 - t0) / TICK {
+        lowered += 1;
+        let done = carry
+            .lower(&mut s.town.tree, t0 + k * TICK, || {
+                unreachable!("its own id")
+            })
+            .expect("lowered");
+        assert_eq!(done, t0 + k * TICK >= t1);
+    }
     assert_eq!(parent(&s.town.tree, s.board), s.door.floor);
     let spans: Vec<i64> = grips
         .iter()
@@ -654,7 +679,7 @@ fn a1_a2_a4_two_souls_carry_a_board_100_m_through_a_door() {
         "A2: the board's track in the log: {samples} samples of the carry's node, {} overlap fixed geometry",
         clips.len()
     );
-    assert_eq!(samples, tick as usize + 1);
+    assert_eq!(samples, tick as usize + 1 + lowered as usize);
     assert!(clips.is_empty(), "the board overlaps at {clips:?}");
 
     if let Ok(out) = std::env::var("CARRY_TRACE") {
@@ -762,7 +787,7 @@ fn trace(out: &str, fixed: &Fixed, path: &[Xz], carry: &Carry, walkers: &[(Xz, X
 mod from_entry {
     use replica::rules::json::parse;
 
-    use super::super::{Fixed, GRIP_REACH, Load, REACH};
+    use super::super::{Fixed, GRIP_REACH, Load, REACH, SIDE_REACH};
 
     const M: i64 = 1_000_000;
 
@@ -770,6 +795,176 @@ mod from_entry {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../content/kinds/construction");
         parse(&std::fs::read_to_string(root.join(path)).expect("the entry")).expect("json")
+    }
+
+    /// E202 (#5424, E103 D2): a load too low to block a walker is taken from off its ends, each end carrier
+    /// `max(0.25 m, its grip's distance in from its end + 0.34 m)` beyond its grip, each end by itself (the 0.34 m, a
+    /// body's radius and clearance, the coordinator's refinement of D2): its whole body off the load, within reach of its grip, the same places held the other way round. A load that blocks a walker
+    /// keeps [`REACH`].
+    #[test]
+    fn e202_each_end_carrier_stands_off_its_own_end_of_a_low_load() {
+        for (file, places) in [
+            ("rack_beam.json", [-1_711_500, 1_711_500]),
+            ("two_by_four.json", [-1_254_500, 1_254_500]),
+            ("plywood_sheet.json", [-1_254_500, 1_254_500]),
+            ("rack_upright.json", [-1_559_000, 1_559_000]),
+            ("rack_upright_12ft.json", [-2_169_000, 2_169_000]),
+            ("rack_upright_6m.json", [-3_388_000, 3_388_000]),
+        ] {
+            let load = Load::of(&entry(file)).expect("a load");
+            assert_eq!(load.places(), places, "{file}");
+            assert!(
+                -places[0] > load.half_length && places[1] > load.half_length,
+                "{file}: off its ends"
+            );
+            for (p, g) in places.iter().zip(load.grips) {
+                assert!(
+                    (p - load.hold_along(g)).abs() <= GRIP_REACH,
+                    "{file}: within reach of its grip"
+                );
+            }
+            let r = load.reversed().expect("turned round");
+            assert_eq!(
+                r.places(),
+                [-places[1], -places[0]],
+                "{file}: held the other way round"
+            );
+        }
+        let generator = Load::of(&entry("generator.json")).expect("the generator");
+        assert_eq!(generator.reach(), [REACH; 2], "a load that blocks a walker");
+    }
+
+    /// E202 (#5424): every load in `content/kinds` has its end grips at most 0.36 m in from its ends, so an end carrier
+    /// standing off its end ([`Load::reach`]) is within [`GRIP_REACH`] of its grip.
+    #[test]
+    fn e202_every_load_in_the_library_has_its_end_grips_near_its_ends() {
+        fn files(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for f in std::fs::read_dir(d).expect("the library") {
+                let p = f.expect("a file").path();
+                if p.is_dir() {
+                    files(&p, out);
+                } else if p.extension().is_some_and(|x| x == "json") {
+                    out.push(p);
+                }
+            }
+        }
+        let mut all = Vec::new();
+        files(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds"),
+            &mut all,
+        );
+        all.sort();
+        let mut loads = 0;
+        for p in all {
+            let Ok(e) = parse(&std::fs::read_to_string(&p).expect("read")) else {
+                continue;
+            };
+            let Ok(load) = Load::of(&e) else { continue };
+            loads += 1;
+            let inset = [
+                load.half_length + load.grips[0],
+                load.half_length - load.grips[1],
+            ];
+            assert!(
+                inset.iter().all(|i| *i <= 360_000),
+                "{}: its end grips {inset:?} µm in from its ends",
+                p.display()
+            );
+            for (p_at, g) in load.places().iter().zip(load.grips) {
+                assert!(
+                    (p_at - load.hold_along(g)).abs() <= GRIP_REACH,
+                    "{}: reach",
+                    p.display()
+                );
+            }
+        }
+        assert!(loads >= 12, "the library's loads: {loads}");
+    }
+
+    /// E210 (#5462, E103 D4): a load is carried with its two end grips 1.05 m above its carriers' feet, its node
+    /// [`HEIGHT`] less how far they are above its middle as it is held. The issue's values within 1 mm: the generator
+    /// rises to 1.54 m; the beam, the 2x4, the sheet and the lying frames stay; the stair flight, whose top would be
+    /// 3.03 m so carried, keeps its middle at 1.05 m. Held the other way round, the same; a part taken lying turned its
+    /// own way (`Load::held_at`) by its grips too, one taken standing [`STAND_LIFT`].
+    #[test]
+    fn e210_a_load_is_carried_with_its_grips_at_1_05_m() {
+        use super::super::{HEIGHT, STAND_LIFT};
+        use replica::pose::{Quat, Vec3};
+        let cases = [
+            ("rack_beam.json", 1_050_000, HEIGHT),
+            ("deck_beam.json", 1_050_000, HEIGHT),
+            ("plywood_sheet.json", 1_050_500, HEIGHT),
+            ("two_by_four.json", 1_050_500, HEIGHT),
+            ("rack_upright.json", 1_050_000, HEIGHT),
+            ("rack_upright_12ft.json", 1_050_000, HEIGHT),
+            ("rack_upright_6m.json", 1_050_000, HEIGHT),
+            ("generator.json", 1_540_000, HEIGHT),
+            ("pallet_crates.json", 1_525_000, HEIGHT),
+            ("timber_bundle.json", 1_050_000, HEIGHT),
+            ("stair_flight.json", 1_050_000, 60_000),
+        ];
+        for (file, node, hands) in cases {
+            let l = Load::of(&entry(file)).expect("a load");
+            let grip = l.carried + l.turn.rotate(l.grip_mid).expect("turned").y;
+            println!("{file}: its node {} µm, its grips {grip} µm up", l.carried);
+            assert!(
+                (l.carried - node).abs() <= 1_000,
+                "{file}: its node {}",
+                l.carried
+            );
+            assert!((grip - hands).abs() <= 1_000, "{file}: its grips {grip}");
+            let (_, [low, high]) = l.as_held().expect("held");
+            assert!(low >= 50_000, "{file}: its lowest side {low}");
+            assert!(
+                high <= 2_100_000 || l.carried == HEIGHT,
+                "{file}: its top {high}"
+            );
+            let r = l.reversed().expect("turned round");
+            assert_eq!(r.carried, l.carried, "{file}: held the other way round");
+        }
+        // Taken lying turned its own way: the 2.4 m frame laid flat (its middle on its node), the beam where its origin
+        // is (its middle 51 mm above its node): each as it was, its grips at 1.05 m and 1.101 m. Taken standing, lifted.
+        let frame = Load::of(&entry("rack_upright.json")).expect("the frame");
+        let lying = frame.held_at(Vec3::ZERO, frame.turn).expect("taken lying");
+        assert!(
+            (lying.carried - HEIGHT).abs() <= 1_000,
+            "a lying frame taken: {}",
+            lying.carried
+        );
+        let standing = frame
+            .held_at(Vec3::ZERO, Quat::IDENTITY)
+            .expect("taken standing");
+        assert_eq!(standing.carried, STAND_LIFT, "a frame taken standing");
+        let beam = Load::of(&entry("rack_beam.json")).expect("the beam");
+        let taken = beam.held_at(Vec3::ZERO, beam.turn).expect("taken");
+        assert_eq!(
+            (taken.carried, taken.above),
+            (HEIGHT, 51_000),
+            "a beam taken where its origin is"
+        );
+    }
+
+    /// E202 (#5424, E103 D3): each side carrier holds the free grip between the ends it stands nearest along the load,
+    /// in join order, ties to the lower number; past the grips, none.
+    #[test]
+    fn e202_sides_hold_the_free_grip_they_stand_nearest() {
+        use super::super::pair_sides;
+        let g = [-1_400_000, 0, 1_400_000];
+        assert_eq!(
+            pair_sides(&g, &[1_300_000, -1_500_000, 100_000]),
+            [Some(2), Some(0), Some(1)]
+        );
+        assert_eq!(
+            pair_sides(&g, &[0, 0]),
+            [Some(1), Some(0)],
+            "the second nearest free one, the lower on a tie"
+        );
+        assert_eq!(
+            pair_sides(&[-1, 1], &[0]),
+            [Some(0)],
+            "a tie: the lower number"
+        );
+        assert_eq!(pair_sides(&[5], &[5, 5]), [Some(0), None], "past its grips");
     }
 
     #[test]
@@ -780,7 +975,7 @@ mod from_entry {
             Load {
                 half_length: 1_371_500,
                 half_width: 51_000,
-                grips: [-1_097_000, 1_097_000],
+                grips: [-1_197_000, 1_197_000],
                 crew: 2,
                 ..beam
             }
@@ -791,13 +986,15 @@ mod from_entry {
             Load {
                 half_length: 1_219_000,
                 half_width: 609_500,
-                grips: [-780_000, 780_000],
-                crew: 1,
+                grips: [-900_000, 1_088_000],
+                crew: 2,
                 ..upright
             }
         );
-        assert_eq!(upright.places(), [-780_000 - REACH, 780_000 + REACH]);
-        // 0.135 C6: the 6.1 m frame, held standing by one and carried by four, at its four grips.
+        // E202: on its end braces, 0.319 m and 0.131 m in from its ends; lying, each carrier 0.34 m off its own end.
+        assert_eq!(upright.places(), [-1_559_000, 1_559_000]);
+        // 0.135 C6: the 6.1 m frame, held standing by one and carried by four to six, one at each of its six grips (a
+        // crew of six: its front, its back and four sides).
         let tall = Load::of(&entry("rack_upright_6m.json")).expect("the 6.1 m upright");
         assert_eq!(
             tall,
@@ -805,12 +1002,17 @@ mod from_entry {
                 half_length: 3_048_000,
                 half_width: 609_500,
                 grips: [-2_748_000, 2_748_000],
-                inner: [Some(-916_000), Some(916_000), None, None],
+                inner: [
+                    Some(-1_649_000),
+                    Some(-550_000),
+                    Some(550_000),
+                    Some(1_649_000)
+                ],
                 crew: 4,
                 ..tall
             }
         );
-        assert_eq!(tall.most(), 4);
+        assert_eq!(tall.most(), 6);
     }
 
     /// 0.135 C4: held in the carry's slot, each load's long axis runs along the carry's +x, from the back carrier to
@@ -898,9 +1100,44 @@ mod from_entry {
         );
     }
 
+    /// A frame taken standing from its stand is held upright, not laid flat: set down where a carry breaks off, its
+    /// posts' feet rest on the floor. Before, it kept the flat rest (half its thickness) under its middle, and sank
+    /// 1.18 m, half its height, into the ground. Held as its entry turns it, the rest is as before.
+    #[test]
+    fn a_load_held_standing_is_set_down_on_its_feet() {
+        use replica::pose::{Quat, Vec3};
+        let load = Load::of(&entry("rack_upright.json")).unwrap();
+        let c = Vec3::new(5 * M, 0, -3 * M);
+        let facing = Quat::from_yaw_mdeg(-90_000).unwrap();
+        let standing = load.held_at(Vec3::ZERO, Quat::IDENTITY).unwrap();
+        // #5067: lifted 0.15 m, not carried a metre up; its middle half its height above its node (its foot).
+        assert_eq!(
+            (standing.carried, standing.above),
+            (super::super::STAND_LIFT, load.half.y)
+        );
+        let (p, o) = standing.resting(c, facing).unwrap();
+        assert_eq!(
+            p.y,
+            c.y,
+            "its feet on the floor, not {} µm under it",
+            c.y - p.y
+        );
+        assert_eq!(o.rotate(Vec3::new(0, M, 0)).unwrap().y, M, "still standing");
+        let flat = load.held_at(load.held().unwrap().0, load.turn).unwrap();
+        assert_eq!((flat.carried, flat.above), (super::super::HEIGHT, 0));
+        assert_eq!(
+            flat.rest, load.rest,
+            "laid flat as its entry turns it: rest unchanged"
+        );
+        assert_eq!(
+            flat.resting(c, facing).unwrap(),
+            load.resting(c, facing).unwrap()
+        );
+    }
+
     /// Two walls with a 0.9 m passage between them, across a straight way east: the upright (1.22 m wide) is refused
-    /// `carry-board-clips` before the lift and the beam (0.1 m) is not; a crew of one and a carrier off its grip are
-    /// refused by name.
+    /// before the lift (`carry-unproven` since 0.135 R2: no way that turns it is found within the search's small
+    /// budget) and the beam (0.1 m) is not; a crew of one and a carrier off its grip are refused by name.
     #[test]
     fn c2_a_passage_a_crew_and_a_grip_refused_before_the_lift() {
         let wall = |z0: i64, z1: i64| {
@@ -924,7 +1161,7 @@ mod from_entry {
             let r = load.check(2, [f, 0], [b, 0], [0, 0], None, Some(([20 * M, 0], &fixed)));
             match ok {
                 true => assert!(r.is_ok(), "{name}: {r:?}"),
-                false => assert_eq!(r.map_err(|e| e.name), Err("carry-board-clips"), "{name}"),
+                false => assert_eq!(r.map_err(|e| e.name), Err("carry-unproven"), "{name}"),
             }
         }
         let beam = Load::of(&entry("rack_beam.json")).unwrap();
@@ -988,7 +1225,7 @@ mod from_entry {
             plank.inner,
             [Some(-1_400_000), Some(0), Some(1_400_000), None]
         );
-        let off = 150_000 + REACH;
+        let off = 150_000 + SIDE_REACH;
         assert_eq!(
             plank.side_places(),
             vec![[-1_400_000, off], [0, -off], [1_400_000, off]]
@@ -1014,6 +1251,7 @@ mod from_entry {
                 [0, 0],
                 Some([plank.half_length, 0]),
                 s,
+                &[],
             )
         };
         assert!(check(&sides, 5).is_ok(), "{:?}", check(&sides, 5));
@@ -1036,5 +1274,822 @@ mod from_entry {
             Carry::place_of(turned(fr), turned(bk), turned(Vec3::new(1_400_000, 0, off))),
             [1_400_000, off]
         );
+    }
+}
+
+/// 0.135 C7: every step of a carried load is checked against fixed geometry, with or without a named destination.
+mod each_step {
+    use replica::rules::json::parse;
+
+    use super::super::{Fixed, Load, Quad, SWEEP_STEP, node_bears, node_way, outline, way};
+
+    const M: i64 = 1_000_000;
+
+    /// A 6.1 m frame, 1.2 m wide, its grips 1.75 m from its middle: its ends reach 0.95 m beyond its carriers.
+    fn frame() -> Load {
+        Load::of(
+            &parse(
+                r#"{"kind": "test:frame", "geometry": {"bounds_mm": [1200, 6100, 76]},
+                "points": {"a": {"role": "grip", "at_mm": [0, 1300, 0]}, "b": {"role": "grip", "at_mm": [0, 4800, 0]}}}"#,
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn post(x: i64, z: i64, half: i64) -> Quad {
+        [
+            [x - half, z - half],
+            [x + half, z - half],
+            [x + half, z + half],
+            [x - half, z + half],
+        ]
+    }
+
+    /// Carried lengthways east toward a wall across the way, a tick's walk at a time, with no destination named:
+    /// every step short of the wall passes, and the first whose load would meet it is refused `carry-load-blocked`,
+    /// naming the wall. The load's front end reaches it while its front carrier is still short of it.
+    #[test]
+    fn c7_a_long_load_carried_toward_a_wall_is_stopped_at_it() {
+        let load = frame();
+        assert_eq!(load.half_length, 3_050_000);
+        let wall = [
+            [20 * M, -3 * M],
+            [20 * M + 200_000, -3 * M],
+            [20 * M + 200_000, 3 * M],
+            [20 * M, 3 * M],
+        ];
+        let fixed = Fixed::new(vec![wall]);
+        let [b, f] = load.places();
+        let at = |x: i64| ([x + f, 0], [x + b, 0]);
+        let tick = 70_000;
+        let mut x = 0;
+        let r = loop {
+            match way(&fixed, &load, at(x), at(x + tick), &[]) {
+                Ok(()) => x += tick,
+                Err(r) => break r,
+            }
+            assert!(x < 30 * M, "stopped before 30 m");
+        };
+        assert_eq!(r.name, "carry-load-blocked");
+        assert!(r.detail.contains("(20000, -3000)"), "{}", r.detail);
+        let front_end = x + tick + load.half_length;
+        assert!(
+            front_end > 20 * M && front_end - 20 * M <= tick,
+            "{front_end}"
+        );
+        // E202: a low load's carriers stand off its ends (its grips here 1.75 m in: never on it), so its front carrier
+        // leads it, 75 mm beyond its front end, and meets the wall with it.
+        assert_eq!(
+            f - load.half_length,
+            super::super::END_CLEAR,
+            "the front carrier off its end"
+        );
+    }
+
+    /// One long tick that would sweep a thin load through a post between its carriers, the load clear of it before
+    /// and after: refused, since the way is checked at every [`SWEEP_STEP`], not only where it ends.
+    #[test]
+    fn c7_a_post_between_the_carriers_is_not_jumped() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../content/kinds/construction/rack_beam.json");
+        let beam = Load::of(&parse(&std::fs::read_to_string(root).unwrap()).unwrap()).unwrap();
+        let [b, f] = beam.places();
+        // The beam along z, its carriers north and south of the post; they walk east past it in one step.
+        let at = |x: i64| ([x, f], [x, b]);
+        let fixed = Fixed::new(vec![post(10 * M, 0, 50_000)]);
+        let (from, to) = (at(10 * M - 4 * SWEEP_STEP), at(10 * M + 4 * SWEEP_STEP));
+        assert!(fixed.hit(&outline(from.0, from.1, &beam)).is_none());
+        assert!(fixed.hit(&outline(to.0, to.1, &beam)).is_none());
+        let r = way(&fixed, &beam, from, to, &[]).unwrap_err();
+        assert_eq!(r.name, "carry-load-blocked");
+        // With no post the same step passes; a step that does not move is checked where it stands.
+        assert!(way(&Fixed::new(Vec::new()), &beam, from, to, &[]).is_ok());
+        assert!(way(&fixed, &beam, at(10 * M), at(10 * M), &[]).is_err());
+    }
+
+    /// FOR-FABLE 6: a 2x4 on a set-in's track, its node at any height. Level with the top of a beam it slides over it
+    /// (touching is not meeting) and rests on it; a millimetre lower it meets it; raised beside the beam it meets
+    /// nothing; raised from under it, it meets it.
+    #[test]
+    fn a_part_slides_on_the_top_of_a_beam_and_never_through_it() {
+        let load = Load::of(
+            &parse(
+                r#"{"kind": "test:two_by_four", "geometry": {"bounds_mm": [1829, 89, 38]},
+                "points": {"a": {"role": "grip", "at_mm": [-732, 44, 0]}, "b": {"role": "grip", "at_mm": [732, 44, 0]}}}"#,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        // A beam along z at x = 572 mm, 51 mm wide, its top 1.902 m up.
+        let beam: Quad = [
+            [546_500, -1_372_000],
+            [597_500, -1_372_000],
+            [597_500, 1_372_000],
+            [546_500, 1_372_000],
+        ];
+        let fixed = Fixed::with_heights(vec![beam], vec![[1_800_000, 1_902_000]]);
+        let half = load.held_half().unwrap().y;
+        let at = |x: i64, low: i64| {
+            (
+                replica::pose::Vec3::new(x, low + half, 0),
+                replica::pose::Quat::IDENTITY,
+            )
+        };
+        let (out, top) = (2_200_000, 1_902_000);
+        assert!(node_way(&fixed, &load, 0, at(out, 1_005_500), at(out, top)).is_ok());
+        assert!(node_way(&fixed, &load, 0, at(out, top), at(0, top)).is_ok());
+        let r = node_way(&fixed, &load, 0, at(out, top - 1_000), at(0, top - 1_000)).unwrap_err();
+        assert_eq!(r.name, "part.way-blocked");
+        let r = node_way(&fixed, &load, 0, at(0, 1_005_500), at(0, top)).unwrap_err();
+        assert_eq!(r.name, "part.way-blocked", "raised from under the beam");
+        assert_eq!(node_bears(&fixed, &load, 0, at(out, top)), Ok(false));
+        assert_eq!(node_bears(&fixed, &load, 0, at(1_400_000, top)), Ok(true));
+        assert_eq!(
+            node_bears(&fixed, &load, 0, at(1_400_000, top + 50_000)),
+            Ok(false)
+        );
+    }
+
+    /// Held at its carriers' height (1.05 m), a load passes over a low box (a beam seated low in a bay, and one seated
+    /// in its high slot, whose top is 0.965 m up) and is stopped by one as high as it is carried.
+    #[test]
+    fn c7_a_load_passes_over_a_low_box_not_through_a_high_one() {
+        let load = frame();
+        let [b, f] = load.places();
+        let at = |x: i64| ([x + f, 0], [x + b, 0]);
+        let band = load.as_held().unwrap().1;
+        assert!(
+            band[0] < super::super::HEIGHT && band[1] > super::super::HEIGHT,
+            "{band:?}"
+        );
+        let low = Fixed::with_heights(vec![post(6 * M, 0, 100_000)], vec![[254_000, 356_000]]);
+        assert!(way(&low, &load, at(0), at(8 * M), &[]).is_ok());
+        let seated = Fixed::with_heights(vec![post(6 * M, 0, 100_000)], vec![[863_000, 965_000]]);
+        assert!(way(&seated, &load, at(0), at(8 * M), &[]).is_ok());
+        let high = Fixed::with_heights(
+            vec![post(6 * M, 0, 100_000)],
+            vec![[super::super::HEIGHT - 50_000, super::super::HEIGHT + 50_000]],
+        );
+        let r = way(&high, &load, at(0), at(8 * M), &[]).unwrap_err();
+        assert_eq!(r.name, "carry-load-blocked");
+    }
+
+    /// What a load takes up as it is held: the upright laid flat (its entry's turn) is 2.44 m along the carry, 1.22 m
+    /// across and 76 mm deep; held standing, as a crew takes it from its slot, 1.22 m along, 76 mm across and 2.44 m
+    /// high.
+    #[test]
+    fn c7_a_load_takes_up_what_it_does_as_it_is_held() {
+        use replica::pose::{Quat, Vec3};
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../content/kinds/construction/rack_upright.json");
+        let up = Load::of(&parse(&std::fs::read_to_string(root).unwrap()).unwrap()).unwrap();
+        let near = |a: Vec3, b: Vec3| {
+            (a.x - b.x).abs() <= 2 && (a.y - b.y).abs() <= 2 && (a.z - b.z).abs() <= 2
+        };
+        let flat = up.held_half().unwrap();
+        assert!(
+            near(flat, Vec3::new(1_219_000, 38_000, 609_500)),
+            "{flat:?}"
+        );
+        let standing = Load {
+            turn: Quat::IDENTITY,
+            ..up
+        };
+        let e = standing.held_half().unwrap();
+        assert!(near(e, Vec3::new(609_500, 1_219_000, 38_000)), "{e:?}");
+        let (plan, band) = standing.as_held().unwrap();
+        assert_eq!((plan.half_length, plan.half_width), (e.x, e.z));
+        assert_eq!(
+            band,
+            [super::super::HEIGHT - e.y, super::super::HEIGHT + e.y]
+        );
+    }
+
+    /// What its load already met where the carry began (a part taken from beside the parts of its bay) is passed, so
+    /// it can be carried out from there; any other geometry on the way still stops it.
+    #[test]
+    fn c7_a_load_carried_out_from_beside_what_it_touched() {
+        let load = frame();
+        let [b, f] = load.places();
+        let at = |x: i64| ([x + f, 0], [x + b, 0]);
+        let beside = post(0, 600_000, 100_000);
+        let fixed = Fixed::new(vec![beside, post(10 * M, 0, 100_000)]);
+        let began = fixed.hits(&outline(at(0).0, at(0).1, &load));
+        assert_eq!(began, vec![beside]);
+        assert!(way(&fixed, &load, at(0), at(SWEEP_STEP), &[]).is_err());
+        assert!(way(&fixed, &load, at(0), at(SWEEP_STEP), &began).is_ok());
+        let r = way(&fixed, &load, at(0), at(8 * M), &began).unwrap_err();
+        assert!(r.detail.contains("(9900, -100)"), "{}", r.detail);
+    }
+
+    fn upright() -> Load {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../content/kinds/construction/rack_upright.json");
+        Load::of(&parse(&std::fs::read_to_string(root).unwrap()).unwrap()).unwrap()
+    }
+
+    /// An upright held standing, as a crew takes it from its slot, reaches 2.12 m: a lintel over a doorway (2.1 to
+    /// 2.4 m) and a beam seated high (1.98 to 2.08 m) stop it, though a walking body passes under both.
+    #[test]
+    fn c7_a_load_held_standing_is_stopped_by_a_lintel_and_a_high_beam() {
+        use replica::pose::Quat;
+        let standing = Load {
+            turn: Quat::IDENTITY,
+            ..upright()
+        };
+        assert!(standing.as_held().unwrap().1[1] > 2_100_000);
+        let at = |x: i64| ([x + M, 0], [x - M, 0]);
+        for (name, h) in [
+            ("lintel", [2_100_000, 2_400_000]),
+            ("beam", [1_981_000, 2_083_000]),
+        ] {
+            let fixed = Fixed::with_heights(vec![post(5 * M, 0, 100_000)], vec![h]);
+            let r = way(&fixed, &standing, at(0), at(8 * M), &[]).unwrap_err();
+            assert_eq!(r.name, "carry-load-blocked", "{name}");
+            let clear = outline(at(5 * M).0, at(5 * M).1, &standing.as_held().unwrap().0);
+            assert!(
+                fixed.hit(&clear).is_none(),
+                "{name}: a walking body passes under it"
+            );
+            assert!(fixed.within([4 * M, -M, 6 * M, M]).is_empty(), "{name}");
+        }
+    }
+
+    /// N2's test world, read as fixed geometry: boxes that start above a walking body's height (its lintels and its
+    /// upper floor's walls on the building's lowest floor) are kept, with their heights, and B9's checks still do not
+    /// see them.
+    #[test]
+    fn c7_fixed_geometry_keeps_the_boxes_above_a_body() {
+        let w = testworld::generate(1, 0).unwrap();
+        let im = import_eden::load(&w.text).unwrap();
+        let fixed = Fixed::of(&im.tree, im.nodes["ground"]).unwrap();
+        let high: Vec<usize> = (0..fixed.quads.len())
+            .filter(|k| fixed.heights[*k][0] >= 1_800_000)
+            .collect();
+        println!(
+            "{} boxes, {} start 1.8 m or more above their floor",
+            fixed.quads.len(),
+            high.len()
+        );
+        assert!(!high.is_empty(), "boxes above a body are kept");
+        // A node with no ground of its own (a thing) has no fixed geometry: a carry over it is not stopped for want of
+        // a scene.
+        let thing = Fixed::of(&im.tree, im.nodes["world"]).unwrap();
+        assert!(thing.quads.is_empty());
+        // B9's checks read only the boxes a walking body meets.
+        for k in high {
+            let q = &fixed.quads[k];
+            let b = [
+                q.iter().map(|p| p[0]).min().unwrap(),
+                q.iter().map(|p| p[1]).min().unwrap(),
+                q.iter().map(|p| p[0]).max().unwrap(),
+                q.iter().map(|p| p[1]).max().unwrap(),
+            ];
+            assert!(
+                !fixed.within(b).iter().any(|f| std::ptr::eq(*f, q)),
+                "box {k}"
+            );
+        }
+    }
+
+    /// What its load began in is passed only until it is clear of it: carried away from a wall it touched at the lift,
+    /// then turned back into it, it is stopped.
+    #[test]
+    fn c7_a_load_clear_of_what_it_began_in_is_stopped_by_it_again() {
+        let load = frame();
+        let [b, f] = load.places();
+        let at = |x: i64, z: i64| ([x + f, z], [x + b, z]);
+        // The wall along x, just touching the frame's +z side where it was lifted.
+        let wall = [
+            [-4 * M, 500_000],
+            [4 * M, 500_000],
+            [4 * M, 750_000],
+            [-4 * M, 750_000],
+        ];
+        let fixed = Fixed::new(vec![wall]);
+        let mut but = fixed.hits(&outline(at(0, 0).0, at(0, 0).1, &load));
+        assert_eq!(but, vec![wall]);
+        assert!(
+            super::super::step_way(&fixed, &load, at(0, 0), at(0, -SWEEP_STEP), &mut but).is_ok()
+        );
+        assert_eq!(but, vec![wall], "still touching it");
+        assert!(
+            super::super::step_way(&fixed, &load, at(0, -SWEEP_STEP), at(0, -M), &mut but).is_ok()
+        );
+        assert!(but.is_empty(), "clear of it");
+        // Turned so its front end swings up through the wall.
+        let turned = ([2 * M, 1_500_000], [-2 * M, -M]);
+        let r = super::super::step_way(&fixed, &load, at(0, -M), turned, &mut but).unwrap_err();
+        assert_eq!(r.name, "carry-load-blocked");
+    }
+
+    /// Carried over a low box (a bench, 0.45 m) and stopped by a high one beyond it, it is set down on the bench, not
+    /// through it; stopped clear of the bench, on the floor.
+    #[test]
+    fn c7_a_load_stopped_over_a_low_box_rests_on_it() {
+        let load = frame();
+        let [b, f] = load.places();
+        let at = |x: i64| ([x + f, 0], [x + b, 0]);
+        let bench = post(0, 0, 400_000);
+        let wall = [
+            [5 * M, -3 * M],
+            [5 * M + 200_000, -3 * M],
+            [5 * M + 200_000, 3 * M],
+            [5 * M, 3 * M],
+        ];
+        let fixed = Fixed::with_heights(vec![bench, wall], vec![[0, 450_000], [0, 2_400_000]]);
+        let tick = 70_000;
+        let mut x = -M;
+        loop {
+            match way(&fixed, &load, at(x), at(x + tick), &[]) {
+                Ok(()) => x += tick,
+                Err(r) => {
+                    assert_eq!(r.name, "carry-load-blocked");
+                    break;
+                }
+            }
+        }
+        assert_eq!(
+            super::super::rest_top(&fixed, &load, at(x), &[]).unwrap(),
+            450_000
+        );
+        assert_eq!(
+            super::super::rest_top(&fixed, &load, at(10 * M), &[]).unwrap(),
+            0
+        );
+    }
+
+    /// Every set-down rests the load on a low box under it, not inside it: where a carry broken off last had it (a
+    /// partner left, its carriers drifted apart, the world restarted, a step was blocked: `Carry::set_down_here`) and
+    /// where the crew sets it down (`Carry::set_down`), both through `Carry::rests_on`. On N2's test world with one
+    /// box (0.3 m high) on the open ground: over it, 300 mm up; 12 m off it, on the ground.
+    #[test]
+    fn c7_every_set_down_rests_on_a_low_box_not_in_it() {
+        use replica::pose::{Quat, Vec3};
+        use replica::world_model::Audience;
+
+        use super::super::{Carry, HEIGHT};
+        let w = testworld::generate(1, 40).unwrap();
+        let im = import_eden::load(&w.text).unwrap();
+        let (tree, ground) = (&im.tree, im.nodes["ground"]);
+        // A box on the open ground (the others stand in rooms and the hall).
+        let bx = (1..=40)
+            .map(|n| im.nodes[&format!("box-{n:05}")])
+            .find(|b| tree.node(tree.handle(*b).unwrap()).unwrap().parent() == Some(ground))
+            .expect("a box on the open ground");
+        let gh = tree.handle(ground).unwrap();
+        let at = crate::ground::scene::xform_to(tree, tree.handle(bx).unwrap(), gh)
+            .unwrap()
+            .pos;
+        // Its load a node not in the world's tree: one carried has no boxes there.
+        let load = replica::ids::Id::new(im.nodes["world"].scope(), 999_999).unwrap();
+        let mut carry = Carry::new(
+            im.nodes["world"],
+            load,
+            ground,
+            Audience::Everyone,
+            super::header(im.nodes["world"]),
+            im.rules.clone(),
+        );
+        carry.load = frame();
+        let q = Quat::IDENTITY;
+        // Broken off: its last sample, at carrying height over the box, lowered to the floor.
+        carry.track.push((0, Vec3::new(at.x, HEIGHT, at.z), q));
+        let (c, q) = (carry.track[0].1, carry.track[0].2);
+        let floor = Vec3::new(c.x, c.y - HEIGHT, c.z);
+        assert_eq!(carry.rests_on(tree, ground, floor, q).unwrap(), 300_000);
+        // The crew's set-down between its carriers, 12 m off the box: on the ground.
+        let off = Vec3::new(at.x, 0, at.z + 12 * M);
+        assert_eq!(carry.rests_on(tree, ground, off, q).unwrap(), 0);
+        // A part laid down from where it is seated is not set on its own boxes.
+        carry.board = bx;
+        assert_eq!(carry.rests_on(tree, ground, floor, q).unwrap(), 0);
+        // On another node, what the last step found.
+        carry.raise = 7;
+        assert_eq!(
+            carry.rests_on(tree, im.nodes["world"], floor, q).unwrap(),
+            7
+        );
+    }
+
+    /// A take broken off on its track (#5067, review): a part that rested on the ground goes back along the track to
+    /// where it lay; one taken out of a slot or a stand, unjoined as it was taken, never goes back to hang there. It
+    /// goes straight down from where the node is, to rest on its carriers' floor.
+    #[test]
+    fn a_take_broken_off_sets_a_part_back_only_where_it_rested_on_the_ground() {
+        use replica::pose::{Quat, Vec3};
+        use replica::world_model::Audience;
+
+        use super::super::{Carry, HEIGHT, Phase};
+        let w = testworld::generate(1, 40).unwrap();
+        let im = import_eden::load(&w.text).unwrap();
+        let (tree, ground) = (&im.tree, im.nodes["ground"]);
+        let load = replica::ids::Id::new(im.nodes["world"].scope(), 999_999).unwrap();
+        let carry = || {
+            let mut c = Carry::new(
+                im.nodes["world"],
+                load,
+                ground,
+                Audience::Everyone,
+                super::header(im.nodes["world"]),
+                im.rules.clone(),
+            );
+            c.load = frame();
+            c
+        };
+        let q = Quat::IDENTITY;
+        // 60 m off the world's things. Taken from a slot 1.4 m up and 1 m east of its carriers' middle.
+        let slot = (Vec3::new(-59 * M, 1_400_000, 60 * M), q);
+        let hands = (Vec3::new(-60 * M, HEIGHT, 60 * M), q);
+        let lay = (ground, slot.0, q);
+        let mut rested = carry();
+        rested.take_up(0, slot, hands, 2 * M, lay).unwrap();
+        rested
+            .release(tree, 100_000, ground, None, "souls:test")
+            .unwrap();
+        let h = rested.hoist.expect("its way back");
+        assert_eq!((h.to, h.rest), (slot, lay), "back where it lay");
+        let mut seated = carry();
+        seated.back = false;
+        seated.take_up(0, slot, hands, 2 * M, lay).unwrap();
+        seated
+            .release(tree, 100_000, ground, None, "souls:test")
+            .unwrap();
+        let h = seated.hoist.expect("a set-down's track");
+        assert_eq!(h.phase, Phase::Release("souls:test"));
+        assert_eq!(h.from, slot, "from where the node is");
+        assert_eq!((h.to.0.x, h.to.0.z), (slot.0.x, slot.0.z), "straight down");
+        assert_eq!(
+            (h.rest.0, h.rest.1.y),
+            (ground, frame().rest),
+            "to rest on the ground"
+        );
+        assert_eq!(h.to.0.y, frame().rest);
+    }
+
+    /// #5067 (review of #5268): a frame taken standing out of a stand whose take breaks off on its track comes down to
+    /// rest on its carriers' floor, measured from the carry's own height (0.15 m), not 0.9 m under it.
+    #[test]
+    fn a_standing_take_broken_off_comes_down_onto_the_floor_not_under_it() {
+        use replica::pose::{Quat, Vec3};
+        use replica::world_model::Audience;
+
+        use super::super::{Carry, STAND_LIFT};
+        let w = testworld::generate(1, 40).unwrap();
+        let im = import_eden::load(&w.text).unwrap();
+        let (tree, ground) = (&im.tree, im.nodes["ground"]);
+        let load = replica::ids::Id::new(im.nodes["world"].scope(), 999_998).unwrap();
+        let mut carry = Carry::new(
+            im.nodes["world"],
+            load,
+            ground,
+            Audience::Everyone,
+            super::header(im.nodes["world"]),
+            im.rules.clone(),
+        );
+        carry.load = upright().held_at(Vec3::ZERO, Quat::IDENTITY).unwrap();
+        carry.back = false;
+        // #5067 review of #5268: taken out of a stand 0.1 m up, on its way to its carriers' hands 0.15 m up, broken off.
+        let q = Quat::IDENTITY;
+        let slot = (Vec3::new(-60 * M, 100_000, 60 * M), q);
+        let hands = (Vec3::new(-60 * M, STAND_LIFT, 60 * M), q);
+        carry
+            .take_up(0, slot, hands, 2 * M, (ground, slot.0, q))
+            .unwrap();
+        carry
+            .release(tree, 100_000, ground, None, "souls:test")
+            .unwrap();
+        let h = carry.hoist.expect("a set-down's track");
+        assert_eq!(h.to.0.y, 0, "its foot onto the floor: {:?}", h.to);
+        assert_eq!(h.rest.1.y, 0, "at rest on the floor: {:?}", h.rest);
+    }
+
+    /// #5067: a frame held standing has its own carry height. Its node (its foot) is 0.15 m above its carriers' feet,
+    /// not at the 1.05 m a load is carried by its middle; it spans 0.15 m to 2.59 m; and a carry broken off lowers the
+    /// node those 0.15 m to the floor, where the frame is then put. Before, the set-down measured from its middle: the
+    /// node rose half the frame's height and the frame jumped down at the track's end.
+    #[test]
+    fn a_frame_held_standing_is_lifted_15_cm_and_goes_straight_down_to_its_feet() {
+        use replica::pose::{Quat, Vec3};
+        use replica::world_model::Audience;
+
+        use super::super::{Carry, HEIGHT, STAND_LIFT};
+        let standing = upright().held_at(Vec3::ZERO, Quat::IDENTITY).unwrap();
+        assert_eq!(standing.carried, STAND_LIFT);
+        assert_eq!(
+            standing.as_held().unwrap().1,
+            [STAND_LIFT, STAND_LIFT + 2_438_000]
+        );
+        let (front, back) = (Vec3::new(960_000, 0, 0), Vec3::new(-960_000, 0, 0));
+        let node = Carry::pose_at(front, back, standing.carried).unwrap();
+        assert_eq!(node.0, Vec3::new(0, STAND_LIFT, 0));
+        assert_eq!(Carry::pose(front, back).unwrap().0.y, HEIGHT);
+        let w = testworld::generate(1, 40).unwrap();
+        let im = import_eden::load(&w.text).unwrap();
+        let (tree, ground) = (&im.tree, im.nodes["ground"]);
+        let load = replica::ids::Id::new(im.nodes["world"].scope(), 999_999).unwrap();
+        let mut carry = Carry::new(
+            im.nodes["world"],
+            load,
+            ground,
+            Audience::Everyone,
+            super::header(im.nodes["world"]),
+            im.rules.clone(),
+        );
+        carry.load = standing;
+        // 60 m off the world's things, on open ground.
+        let at = Vec3::new(-60 * M, STAND_LIFT, 60 * M);
+        carry.track.push((0, at, Quat::IDENTITY));
+        let under = Vec3::new(at.x, 0, at.z);
+        assert_eq!(
+            carry.rests_on(tree, ground, under, Quat::IDENTITY).unwrap(),
+            0
+        );
+        carry
+            .release(tree, 50_000, ground, None, "souls:test")
+            .unwrap();
+        let h = carry.hoist.expect("a set-down's track");
+        assert_eq!(h.from.0.y, STAND_LIFT, "from where it is held");
+        assert_eq!(h.to.0.y, 0, "its foot straight down to the floor");
+        assert_eq!(
+            h.rest.1,
+            Vec3::new(at.x, 0, at.z),
+            "put where the track ends"
+        );
+        // A beam taken where its origin is (its underside, 51 mm under its middle) comes down the same way.
+        let beam = super::turning::beam();
+        let taken = beam.held_at(Vec3::ZERO, beam.turn).unwrap();
+        assert_eq!(taken.carried, HEIGHT);
+        assert!((taken.above - 51_000).abs() <= 2, "{}", taken.above);
+        carry.load = taken;
+        carry.hoist = None;
+        carry
+            .track
+            .push((60_000, Vec3::new(at.x, HEIGHT, at.z), Quat::IDENTITY));
+        carry
+            .release(tree, 100_000, ground, None, "souls:test")
+            .unwrap();
+        let end = carry.hoist.expect("a track").to.0.y;
+        assert!(end.abs() <= 2, "its underside on the floor: {end}");
+    }
+}
+
+/// 0.135 R2 (#2814): a long load turned through a door narrower than it is long, by the search over its poses; every
+/// move checked by C7's own check; no way refused by name before the lift, and a search past its budget unproven.
+mod turning {
+    use replica::rules::json::parse;
+
+    use super::super::turn::{BUDGET, Ends, STEP, search, turn_way};
+    use super::super::{Fixed, Load, Quad, len, outline, step_way, sweep_load};
+
+    const M: i64 = 1_000_000;
+
+    pub(super) fn beam() -> Load {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../content/kinds/construction");
+        let e = std::fs::read_to_string(root.join("rack_beam.json")).expect("the entry");
+        Load::of(&parse(&e).expect("json")).expect("the beam")
+    }
+
+    /// A box from (x0, z0) to (x1, z1), µm.
+    fn wall(x0: i64, z0: i64, x1: i64, z1: i64) -> Quad {
+        [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]
+    }
+
+    /// A room 8 m wide and 6 m deep north of a wall along x at z 0 (0.2 m thick), its one doorway `door` wide in the
+    /// middle of that wall; the wall runs on 8 m either way, and south of it is open.
+    fn room(door: i64) -> Fixed {
+        let (d, t) = (door / 2, 200_000);
+        Fixed::new(vec![
+            wall(-8 * M, 0, -d, t),
+            wall(d, 0, 8 * M, t),
+            wall(-4 * M - t, t, -4 * M, 6 * M + t),
+            wall(4 * M, t, 4 * M + t, 6 * M + t),
+            wall(-4 * M, 6 * M, 4 * M, 6 * M + t),
+        ])
+    }
+
+    /// Every move of `way` checked as a carry's step is ([`step_way`], as `Carry::step` calls it, the load as it is
+    /// held, not grown), and each carrier's body (0.28 m about it) clear at each pose: the number of poses.
+    fn walked(fixed: &Fixed, load: &Load, way: &[Ends]) -> usize {
+        let body = Load {
+            half_length: 280_000,
+            half_width: 280_000,
+            ..*load
+        };
+        let mut but = Vec::new();
+        for w in way.windows(2) {
+            step_way(fixed, load, w[0], w[1], &mut but)
+                .unwrap_or_else(|r| panic!("a move through fixed geometry: {r:?}"));
+            let (f, b) = w[1];
+            for p in [f, b] {
+                let q = outline(
+                    [p[0] + f[0] - b[0], p[1] + f[1] - b[1]],
+                    [p[0] - f[0] + b[0], p[1] - f[1] + b[1]],
+                    &body,
+                );
+                assert!(fixed.hit(&q).is_none(), "a carrier in a wall at {p:?}");
+            }
+        }
+        way.len()
+    }
+
+    /// The heading from the back to the front, in whole degrees from +x toward +z.
+    fn heading(e: Ends) -> i64 {
+        let d = [e.0[0] - e.1[0], e.0[1] - e.1[1]];
+        ((d[1] as f64).atan2(d[0] as f64).to_degrees()).round() as i64
+    }
+
+    /// The beam (2.74 m) lying along the wall 1 m south of it, its carriers at its ends: the straight way to a point
+    /// 5 m into the room clips the wall, so the lift's check finds a way that turns it a quarter and carries it
+    /// through the 1.2 m doorway; the front ends within a step of that point, the back inside the room too.
+    #[test]
+    fn r2_the_beam_turns_through_a_door_narrower_than_it_is_long() {
+        let (load, fixed) = (beam(), room(1_200_000));
+        assert!(
+            2 * load.half_length > 2 * 1_200_000,
+            "the door less than half its length"
+        );
+        let [b, f] = load.places();
+        let (front, back, to) = ([f, -M], [b, -M], [0, 5 * M]);
+        assert!(sweep_load(&[back, front, to], &fixed, &load, f - b).is_err());
+        load.check(2, front, back, [0, -M], None, Some((to, &fixed)))
+            .expect("a way that turns it");
+        let way = turn_way(&load, &fixed, front, back, to, BUDGET).expect("a way");
+        let poses = walked(&fixed, &load, &way);
+        let end = *way.last().unwrap();
+        assert!(len([end.0[0] - to[0], end.0[1] - to[1]]) <= STEP, "{end:?}");
+        assert!(end.1[1] > 200_000, "the back inside the room too: {end:?}");
+        assert_eq!(heading(way[0]), 0);
+        assert!(
+            (heading(end) - 90).abs() <= 15,
+            "turned a quarter: {}",
+            heading(end)
+        );
+        println!(
+            "R2: the beam turned through the 1.2 m door in {poses} poses, from 0 to {} degrees",
+            heading(end)
+        );
+    }
+
+    /// #2814 A2: twenty starts along the wall (moved along it and away from it, either end first), each carried into
+    /// the room through the doorway; no move of any of them meets fixed geometry. E202 (#5424): the beam's end carriers
+    /// stand 0.34 m off its ends, 3.42 m apart, and from start 15 the search finds no way within its budget: that lift
+    /// is refused `carry-unproven` before anything moves, and the other nineteen are carried in.
+    #[test]
+    fn r2_twenty_runs_never_meet_fixed_geometry() {
+        let (load, fixed) = (beam(), room(1_200_000));
+        let [b, f] = load.places();
+        let (mut poses, mut tried) = (0, 0);
+        for k in 0..20i64 {
+            let (x, z) = ((k % 5 - 2) * 400_000, -M - (k / 5) * 150_000);
+            let (front, back) = if k % 2 == 0 {
+                ([x + f, z], [x + b, z])
+            } else {
+                ([x + b, z], [x + f, z])
+            };
+            let to = [(k % 3 - 1) * 500_000, 5 * M];
+            let (way, n) = search(&load, &fixed, front, back, to, BUDGET);
+            if k == 15 {
+                let r = way.expect_err("run 15: no way within the budget");
+                assert_eq!(r.name, "carry-unproven", "run 15: {r:?}");
+                continue;
+            }
+            let way = way.unwrap_or_else(|r| panic!("run {k}: {r:?}"));
+            tried = tried.max(n);
+            poses += walked(&fixed, &load, &way);
+            assert!(way.last().unwrap().1[1] > 200_000, "run {k}: inside");
+        }
+        println!(
+            "R2: 19 runs carried in, {poses} poses, none meeting fixed geometry; at most {tried} tried"
+        );
+    }
+
+    /// An L of corridors `width` wide: east along z 0 to a corner at the origin, then north.
+    fn corner(width: i64) -> Fixed {
+        let (h, t) = (width / 2, 200_000);
+        Fixed::new(vec![
+            wall(-20 * M, -h - t, h + t, -h),
+            wall(h, -h - t, h + t, 20 * M),
+            wall(-20 * M, h, -h, 20 * M),
+        ])
+    }
+
+    /// #2814 A3, and the corner #2814 A1 asks: B9's 2 m board, carried in line, cannot round a corner between 0.9 m
+    /// corridors, and is refused `carry-load-blocked` before the lift. Between 1.2 m corridors it is refused too: in
+    /// line, the board, both reaches and both bodies are 3.26 m (the limit there is 2.27 m). That corner needs carriers
+    /// that swing about their grips.
+    #[test]
+    fn r2_a_corner_too_tight_is_refused_before_the_lift() {
+        let board = Load::board();
+        let [b, f] = board.places();
+        for width in [900_000, 1_200_000] {
+            let fixed = corner(width);
+            let (front, back) = ([-3 * M + f, 0], [-3 * M + b, 0]);
+            let r = board.check(
+                2,
+                front,
+                back,
+                [-3 * M, 0],
+                None,
+                Some(([0, 5 * M], &fixed)),
+            );
+            assert_eq!(r.map_err(|e| e.name), Err("carry-load-blocked"), "{width}");
+        }
+        // The corridor itself is no bar: carried on east along it.
+        let fixed = corner(900_000);
+        let (front, back) = ([-6 * M + f, 0], [-6 * M + b, 0]);
+        turn_way(&board, &fixed, front, back, [-M, 0], BUDGET).expect("along the corridor");
+    }
+
+    /// The search runs on the world's clock thread, inside the lift's check (review of #4564): a destination no way
+    /// reaches (a sealed 4 m box 10 m and 40 m away, across a ground of 0.2 m posts every 1.5 m or 0.9 m) is refused
+    /// once [`BUDGET`] poses are tried, `carry-unproven` or `carry-load-blocked`, never more. Measured in release at
+    /// about 20 µs a pose, so a few milliseconds of a 50 ms tick; what is asserted is the count of poses, and the
+    /// time is printed, since a loaded machine's wall clock is no bound.
+    #[test]
+    // The wall clock, to measure the search: the engine never reads it.
+    #[allow(clippy::disallowed_methods)]
+    fn r2_a_sealed_destination_never_holds_the_clock() {
+        let load = beam();
+        let [b, f] = load.places();
+        let mut worst = std::time::Duration::ZERO;
+        for (pitch, far) in [
+            (1_500_000i64, 10 * M),
+            (1_500_000, 40 * M),
+            (900_000, 40 * M),
+        ] {
+            let mut boxes = Vec::new();
+            for i in -12..(far / pitch + 12) {
+                for j in -15..15i64 {
+                    let (x, z) = (i * pitch + pitch / 2, j * pitch + pitch / 2);
+                    if (x.abs() > 3 * M || z.abs() > M) && (x - far).abs() > 3 * M {
+                        boxes.push(wall(x - 100_000, z - 100_000, x + 100_000, z + 100_000));
+                    }
+                }
+            }
+            boxes.extend([
+                wall(far - 2 * M, -2 * M, far + 2 * M, -2 * M + 200_000),
+                wall(far - 2 * M, 2 * M - 200_000, far + 2 * M, 2 * M),
+                wall(far - 2 * M, -2 * M, far - 2 * M + 200_000, 2 * M),
+                wall(far + 2 * M - 200_000, -2 * M, far + 2 * M, 2 * M),
+            ]);
+            let fixed = Fixed::new(boxes);
+            let t = std::time::Instant::now();
+            let (r, n) = search(&load, &fixed, [f, 0], [b, 0], [far, 0], BUDGET);
+            let took = t.elapsed();
+            worst = worst.max(took);
+            println!(
+                "R2: sealed {} m away, posts every {} mm: {:?} after {n} poses in {took:?}",
+                far / M,
+                pitch / 1000,
+                r.as_ref().map_err(|e| e.name)
+            );
+            assert!(r.is_err() && n <= BUDGET + 1, "{n} poses");
+        }
+        // The bound is the poses tried, which the machine's load never changes; its time is printed, never asserted.
+        println!("R2: the longest search took {worst:?}");
+    }
+
+    /// #2814 A4: the same door with a search allowed only twenty poses is refused `carry-unproven`.
+    #[test]
+    fn r2_a_search_past_its_budget_is_unproven() {
+        let (load, fixed) = (beam(), room(1_200_000));
+        let [b, f] = load.places();
+        let r = turn_way(&load, &fixed, [f, -M], [b, -M], [0, 5 * M], 20);
+        assert_eq!(r.map_err(|e| e.name), Err("carry-unproven"));
+    }
+
+    /// The search runs off the clock (the follow-up to #4564's review): searched on eight threads at once, the door's
+    /// way is the way searched here, pose for pose; on a thread marked as the world's clock it is a route search run
+    /// there, which panics in a debug build and is counted in a release build (`crate::commit::off_clock`).
+    #[test]
+    fn r2_the_search_gives_the_same_way_on_any_thread_and_never_on_the_clock() {
+        let (load, fixed) = (beam(), std::sync::Arc::new(room(1_200_000)));
+        let [b, f] = load.places();
+        let (front, back, to) = ([f, -M], [b, -M], [0, 5 * M]);
+        let here = turn_way(&load, &fixed, front, back, to, BUDGET).expect("a way");
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let fixed = std::sync::Arc::clone(&fixed);
+                std::thread::spawn(move || turn_way(&load, &fixed, front, back, to, BUDGET))
+            })
+            .collect();
+        for t in threads {
+            assert_eq!(t.join().unwrap().expect("a way"), here, "the same way");
+        }
+        let on_clock = std::thread::spawn(move || {
+            crate::commit::mark_clock_thread();
+            let before = crate::commit::checks_on_clock();
+            let _ = turn_way(&load, &fixed, front, back, to, BUDGET);
+            crate::commit::checks_on_clock() - before
+        })
+        .join();
+        if cfg!(debug_assertions) {
+            assert!(on_clock.is_err(), "panics on the clock in a debug build");
+        } else {
+            assert!(on_clock.is_ok_and(|n| n >= 1), "counted in a release build");
+        }
     }
 }

@@ -14,7 +14,7 @@
 //!   other Soul with words. The world reads it at its start and on each change (`worldd::directory`): it retires
 //!   the body, or gives it the words as its own describe.
 
-use super::{Pairing, is_name, is_soul_grant};
+use super::{Pairing, is_creator_grant, is_name, is_soul_grant};
 use replica::encode::to_hex;
 use replica::ids::sha256;
 use rusqlite::{OptionalExtension, params};
@@ -26,11 +26,14 @@ pub const PICTURE_BYTES: u64 = 262_144;
 pub const PICTURE_SIDE: u64 = 512;
 /// The most characters a description may have.
 pub const DESCRIPTION_MOST: usize = 280;
+/// How long a pending request shows on the world page of a signed-in person asking from its address (seconds).
+pub const WAITING_WITHIN: u64 = 600;
 
 /// The tables this module adds to the pairing store.
 pub(super) const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS pair_request_worlds_v1(code TEXT PRIMARY KEY, world TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS pair_request_formers_v1(code TEXT PRIMARY KEY, former TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS pair_request_names_v1(code TEXT PRIMARY KEY, name TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS soul_profiles_v1(grant_text TEXT PRIMARY KEY, world TEXT, name TEXT, description TEXT,
       retire_asked INTEGER NOT NULL DEFAULT 0, retired_at INTEGER);
     CREATE TABLE IF NOT EXISTS soul_pictures_v1(grant_text TEXT PRIMARY KEY, format TEXT NOT NULL, hash TEXT NOT NULL,
@@ -117,6 +120,45 @@ impl Pairing {
         store(rows.collect())
     }
 
+    /// How many Souls of other people live in the world that `keys` name (its name, instance and aliases: #5006, a
+    /// creator archives a world only while no one else's Souls live there): unretired Souls paired for it and held by an
+    /// account other than `account`, and Souls brought over for it (`imported`: grant and owning account) that have
+    /// neither paired nor retired. The creator's own Souls and the operator's test Souls do not count.
+    pub fn others_living(
+        &self,
+        keys: &[String],
+        account: &str,
+        imported: &[(String, String)],
+    ) -> Result<u64, &'static str> {
+        let db = self.db.lock().expect("the store");
+        let mut n = 0u64;
+        for key in keys {
+            let here = store(db.query_row(
+                "SELECT COUNT(*) FROM soul_profiles_v1 p JOIN paired_souls_v1 ps ON ps.grant_text = p.grant_text
+                  WHERE p.world = ?1 AND p.retired_at IS NULL AND p.grant_text LIKE 'soul-%'
+                    AND ps.account <> ?2 AND ps.account <> ?3",
+                params![key, account, super::operator::OWNER],
+                |r| r.get::<_, i64>(0),
+            ))?;
+            n += here.max(0) as u64;
+        }
+        let waiting: std::collections::BTreeSet<&str> = imported
+            .iter()
+            .filter(|(_, owner)| owner != account)
+            .map(|(grant, _)| grant.as_str())
+            .collect();
+        for grant in waiting {
+            let gone: bool = store(db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM paired_souls_v1 WHERE grant_text = ?1)
+                     OR EXISTS(SELECT 1 FROM soul_profiles_v1 WHERE grant_text = ?1 AND retired_at IS NOT NULL)",
+                params![grant],
+                |r| r.get(0),
+            ))?;
+            n += u64::from(!gone);
+        }
+        Ok(n)
+    }
+
     /// The world the request with this poll `secret` named, if it named one (#3702: its welcome goes with the token).
     pub fn world_by_secret(&self, secret: &str) -> Option<String> {
         let hash = to_hex(&sha256(secret.as_bytes()));
@@ -152,17 +194,123 @@ impl Pairing {
             .filter(|g| g.starts_with("creator-"))
     }
 
+    /// Notes the address a pending request (by its code) was asked from (first day, 25 Nov: the approval card comes
+    /// up on the world page the owner already has open). Kept in memory, for [`WAITING_WITHIN`] seconds.
+    pub fn ask_from(&self, code: &str, from: std::net::IpAddr, now: u64) {
+        let mut a = self.askers.lock().expect("askers");
+        a.retain(|_, (_, at)| now.saturating_sub(*at) < WAITING_WITHIN);
+        // Only this card's hint is capped; a request past it is still answered by its link.
+        if a.len() < 4096 {
+            a.insert(code.to_string(), (from, now));
+        }
+    }
+
+    /// The Soul requests still pending for `world`, asked from `from` in the last [`WAITING_WITHIN`] seconds, newest
+    /// first: `(code, device, label, soul, age, former, name)`. The card shows the code for the owner to match.
+    /// A creator's request (G7) is listed too, its creator grant as `soul`, but only to the account that `holds` that
+    /// grant (the world's owner, who alone can approve it) and only when it names this world or none (#5006 row 3).
+    #[allow(clippy::type_complexity)]
+    pub fn waiting(
+        &self,
+        world: &str,
+        from: std::net::IpAddr,
+        now: u64,
+        holds: impl Fn(&str) -> bool,
+    ) -> Result<
+        Vec<(
+            String,
+            String,
+            String,
+            Option<String>,
+            u64,
+            Option<String>,
+            Option<String>,
+        )>,
+        &'static str,
+    > {
+        let mut codes: Vec<(String, u64)> = {
+            let a = self.askers.lock().expect("askers");
+            a.iter()
+                .filter(|(_, (ip, at))| *ip == from && now.saturating_sub(*at) < WAITING_WITHIN)
+                .map(|(c, (_, at))| (c.clone(), *at))
+                .collect()
+        };
+        codes.sort_by(|a, b| b.1.cmp(&a.1));
+        let mut out = Vec::new();
+        for (code, _) in codes {
+            let row: Option<(String, String, Option<String>, i64, String)> = {
+                let db = self.db.lock().expect("the store");
+                store(
+                    db.query_row(
+                        "SELECT r.device, r.label, r.soul, r.created_at, r.scope FROM pair_requests_v1 r
+                           LEFT JOIN pair_request_worlds_v1 w ON w.code = r.code
+                          WHERE r.code = ?1 AND r.state = 'pending'
+                            AND ((r.scope = 'soul' AND w.world = ?2)
+                              OR (r.scope = 'creator' AND (w.world IS NULL OR w.world = ?2)))",
+                        params![code, world],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                    )
+                    .optional(),
+                )?
+            };
+            // A creator's request only for the account holding its grant: nobody else could approve it.
+            let row = row.filter(|(.., soul, _, scope)| {
+                scope != "creator"
+                    || soul
+                        .as_deref()
+                        .is_some_and(|g| is_creator_grant(g) && holds(g))
+            });
+            if let Some((device, label, soul, created, _)) = row {
+                let former = self.former_of(&code)?.map(|(_, f)| f);
+                let name = self.name_of(&code)?;
+                let age = now.saturating_sub(created.max(0) as u64);
+                out.push((code, device, label, soul, age, former, name));
+            }
+        }
+        Ok(out)
+    }
+
     /// Keeps the world a pending request (by its code) was made for.
     pub fn ask_world(&self, code: &str, world: &str) -> Result<(), &'static str> {
         if !is_world(world) {
             return Err("world");
         }
-        self.authority(Some(world))?;
+        self.placed(world)?;
         store(self.db.lock().expect("the store").execute(
             "INSERT OR REPLACE INTO pair_request_worlds_v1(code, world) VALUES (?1, ?2)",
             params![code, world],
         ))
         .map(|_| ())
+    }
+
+    /// Keeps the name a new Soul's pending request (by its code) asks for (`souls.mjs pair --name`), for the approval
+    /// card to show (trial of 0.137: the card never showed it). A name that is not one ([`is_name`]) is not kept; the
+    /// request stands.
+    pub fn ask_name(&self, code: &str, name: &str) -> Result<(), &'static str> {
+        let name = name.trim();
+        if !is_name(name) {
+            return Ok(());
+        }
+        store(self.db.lock().expect("the store").execute(
+            "INSERT OR REPLACE INTO pair_request_names_v1(code, name) VALUES (?1, ?2)",
+            params![code, name],
+        ))
+        .map(|_| ())
+    }
+
+    /// The name a request (by its code) asks for, if it asked for one.
+    pub(super) fn name_of(&self, code: &str) -> Result<Option<String>, &'static str> {
+        store(
+            self.db
+                .lock()
+                .expect("the store")
+                .query_row(
+                    "SELECT name FROM pair_request_names_v1 WHERE code = ?1",
+                    params![code],
+                    |r| r.get(0),
+                )
+                .optional(),
+        )
     }
 
     /// Keeps the former id (R18) a pending request (by its code) names; its world is kept by [`Pairing::ask_world`].
@@ -219,6 +367,34 @@ impl Pairing {
             params![code, grant],
         ))
         .map(|_| ())
+    }
+
+    /// At an approval: the Soul `grant` takes the name its request (by its code) asked for, unless it already has one
+    /// or another unretired Soul of its world is called that (first day, 26 Nov: the account's list said no name
+    /// until the world had the body, so the navbar showed "Your new Soul"). The world hears it as an owner's name.
+    pub(super) fn note_name(&self, code: &str, grant: &str) -> Result<(), &'static str> {
+        let Some(name) = self.name_of(code)? else {
+            return Ok(());
+        };
+        if self.name_taken(grant, &name)? {
+            return Ok(());
+        }
+        let db = self.db.lock().expect("the store");
+        let named = store(db.execute(
+            "INSERT INTO soul_profiles_v1(grant_text, name) VALUES (?1, ?2)
+             ON CONFLICT(grant_text) DO UPDATE SET name = excluded.name
+               WHERE soul_profiles_v1.name IS NULL AND soul_profiles_v1.retired_at IS NULL",
+            params![grant, name],
+        ))?;
+        if named == 0 {
+            return Ok(());
+        }
+        let worlds = Self::worlds_of(&db, grant)?;
+        // A file not written now never undoes the approval: the name is kept, and the next write of the file has it.
+        let _ = self.publish(&db, &worlds, || {
+            self.write_souls(&db).map_err(|_| "souls-file")
+        });
+        Ok(())
     }
 
     /// Whether the Soul `grant` was retired.
@@ -338,7 +514,10 @@ impl Pairing {
         }
         Self::import_profile(&tx, grant, &world, &name, &description)?;
         store(tx.commit())?;
-        self.write_souls(&db).map_err(|_| "souls-file")
+        let worlds = Self::worlds_of(&db, grant)?;
+        self.publish(&db, &worlds, || {
+            self.write_souls(&db).map_err(|_| "souls-file")
+        })
     }
 
     /// The owner of the unretired Soul `grant`, if it is `account`'s; refused by name otherwise.
@@ -351,62 +530,78 @@ impl Pairing {
         }
     }
 
+    /// Every placed world's Souls file.
+    pub(super) fn all_world_souls(
+        db: &rusqlite::Connection,
+        rows: &std::collections::BTreeMap<String, super::authority::Authority>,
+    ) -> std::io::Result<()> {
+        for (key, authority) in rows {
+            if key == &authority.world {
+                Self::world_souls(db, rows, authority)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// One placed world's Souls file, beside its tokens file: its Souls' notices only. `rows` (the registry) tells
+    /// which world a Soul's world name, alias or instance is.
+    pub(super) fn world_souls(
+        db: &rusqlite::Connection,
+        rows: &std::collections::BTreeMap<String, super::authority::Authority>,
+        authority: &super::authority::Authority,
+    ) -> std::io::Result<()> {
+        let mut text = String::from("# World-bound Soul lifecycle notices\n");
+        let mut query = db.prepare("SELECT grant_text,world,retired_at IS NOT NULL,name,description FROM soul_profiles_v1 WHERE retired_at IS NOT NULL OR name IS NOT NULL OR description IS NOT NULL ORDER BY 1").map_err(std::io::Error::other)?;
+        let found = query
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, bool>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                ))
+            })
+            .map_err(std::io::Error::other)?;
+        for row in found {
+            let (grant, world, retired, name, description) = row.map_err(std::io::Error::other)?;
+            if world
+                .as_ref()
+                .and_then(|world| rows.get(world))
+                .is_none_or(|bound| bound.world != authority.world)
+            {
+                continue;
+            }
+            if retired {
+                text.push_str(&format!("retired {grant}\n"));
+            } else {
+                let hex = |word: Option<String>| {
+                    word.map_or_else(|| "-".to_owned(), |w| to_hex(w.as_bytes()))
+                };
+                text.push_str(&format!(
+                    "words {grant} {} {}\n",
+                    hex(name),
+                    hex(description)
+                ));
+            }
+        }
+        let name = format!(
+            "{}.souls",
+            authority
+                .tokens
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+        );
+        let file = authority.tokens.with_file_name(name);
+        let temporary = file.with_extension("souls-tmp");
+        crate::durable::replace(&file, &temporary, text.as_bytes())
+    }
+
     /// Writes the Souls file beside the gateway's tokens file (W11b), when there is one.
     pub(super) fn write_souls(&self, db: &rusqlite::Connection) -> std::io::Result<()> {
         if let Some(authorities) = self.authorities().map_err(std::io::Error::other)? {
-            for (key, authority) in authorities.iter() {
-                if key != &authority.world {
-                    continue;
-                }
-                let mut text = String::from("# World-bound Soul lifecycle notices\n");
-                let mut query = db.prepare("SELECT grant_text,world,retired_at IS NOT NULL,name,description FROM soul_profiles_v1 WHERE retired_at IS NOT NULL OR name IS NOT NULL OR description IS NOT NULL ORDER BY 1").map_err(std::io::Error::other)?;
-                let rows = query
-                    .query_map([], |r| {
-                        Ok((
-                            r.get::<_, String>(0)?,
-                            r.get::<_, Option<String>>(1)?,
-                            r.get::<_, bool>(2)?,
-                            r.get::<_, Option<String>>(3)?,
-                            r.get::<_, Option<String>>(4)?,
-                        ))
-                    })
-                    .map_err(std::io::Error::other)?;
-                for row in rows {
-                    let (grant, world, retired, name, description) =
-                        row.map_err(std::io::Error::other)?;
-                    if world
-                        .as_ref()
-                        .and_then(|world| authorities.get(world))
-                        .is_none_or(|bound| bound.world != authority.world)
-                    {
-                        continue;
-                    }
-                    if retired {
-                        text.push_str(&format!("retired {grant}\n"));
-                    } else {
-                        let hex = |word: Option<String>| {
-                            word.map_or_else(|| "-".to_owned(), |w| to_hex(w.as_bytes()))
-                        };
-                        text.push_str(&format!(
-                            "words {grant} {} {}\n",
-                            hex(name),
-                            hex(description)
-                        ));
-                    }
-                }
-                let name = format!(
-                    "{}.souls",
-                    authority
-                        .tokens
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                );
-                let file = authority.tokens.with_file_name(name);
-                let temporary = file.with_extension("souls-tmp");
-                crate::durable::replace(&file, &temporary, text.as_bytes())?;
-            }
-            return Ok(());
+            return Self::all_world_souls(db, &authorities);
         }
         let Some(tokens) = &self.tokens_file else {
             return Ok(());
@@ -495,7 +690,10 @@ impl Pairing {
              ON CONFLICT(grant_text) DO UPDATE SET name = COALESCE(?2, name), description = COALESCE(?3, description)",
             params![grant, p.name, p.description],
         ))?;
-        self.write_souls(&db).map_err(|_| "souls-file")
+        let worlds = Self::worlds_of(&db, grant)?;
+        self.publish(&db, &worlds, || {
+            self.write_souls(&db).map_err(|_| "souls-file")
+        })
     }
 
     /// `account` sets its Soul's picture: G6's check with a portrait's limits, then the hold point. The stripped
@@ -588,6 +786,17 @@ impl Pairing {
         .map(|_| ())
     }
 
+    /// The signed-in `account` keeps its Soul `grant`: its agent's ask to retire it is cleared, so the agent's
+    /// `retire wait` hears the owner kept it. Nothing else changes.
+    pub fn keep(&self, account: &str, grant: &str) -> Result<(), &'static str> {
+        self.owned(account, grant)?;
+        store(self.db.lock().expect("the store").execute(
+            "UPDATE soul_profiles_v1 SET retire_asked = 0 WHERE grant_text = ?1",
+            params![grant],
+        ))
+        .map(|_| ())
+    }
+
     /// The agent holding a Soul's `token` asks for it to be retired. Nothing changes but the ask, which the owner's
     /// list shows until the owner confirms. The Soul's grant.
     pub fn ask_retire(&self, token: &str) -> Result<String, &'static str> {
@@ -615,6 +824,43 @@ impl Pairing {
     pub fn retire(&self, account: &str, grant: &str, now: u64) -> Result<(), &'static str> {
         self.owned(account, grant)?;
         let db = self.db.lock().expect("the store");
+        let worlds = Self::retire_row(&db, account, grant, now)?;
+        self.publish_removal(&db, &worlds, true, || {
+            self.write_tokens(&db).map_err(|_| "tokens-file")?;
+            self.write_souls(&db).map_err(|_| "souls-file")
+        })
+    }
+
+    /// Retires each of `grants` as [`Pairing::retire`] does, in one transaction, then writes each world's files once
+    /// for them all, not once per Soul. The grants are `account`'s active Souls, as the caller read them.
+    pub(super) fn retire_many(
+        &self,
+        account: &str,
+        grants: &[String],
+        now: u64,
+    ) -> Result<(), &'static str> {
+        let mut db = self.db.lock().expect("the store");
+        let tx = store(db.transaction())?;
+        let mut worlds = std::collections::BTreeSet::new();
+        for grant in grants {
+            worlds.extend(Self::retire_row(&tx, account, grant, now)?);
+        }
+        store(tx.commit())?;
+        self.publish_removal(&db, &worlds, true, || {
+            self.write_tokens(&db).map_err(|_| "tokens-file")?;
+            self.write_souls(&db).map_err(|_| "souls-file")
+        })
+    }
+
+    /// The store's half of a retire: the token's hash and world tokens go, the profile is marked retired. The worlds
+    /// whose files then change.
+    fn retire_row(
+        db: &rusqlite::Connection,
+        account: &str,
+        grant: &str,
+        now: u64,
+    ) -> Result<std::collections::BTreeSet<String>, &'static str> {
+        let worlds = Self::worlds_of(db, grant)?;
         store(db.execute(
             "UPDATE paired_souls_v1 SET device = NULL, token_hash = NULL WHERE grant_text = ?1 AND account = ?2",
             params![grant, account],
@@ -628,7 +874,6 @@ impl Pairing {
             "DELETE FROM paired_world_tokens_v1 WHERE grant_text=?1",
             params![grant],
         ))?;
-        self.write_tokens(&db).map_err(|_| "tokens-file")?;
-        self.write_souls(&db).map_err(|_| "souls-file")
+        Ok(worlds)
     }
 }

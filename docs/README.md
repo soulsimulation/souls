@@ -55,10 +55,13 @@ Ownership rules for each directory: [repository layout](development/repository-l
 | work on Souls or the Soul client | [Souls at the edge](architecture/souls.md) |
 | plan where Souls live on a machine, Soul memory, presence and relationships | [Soul context design](design/soul-context.md), [tranche #1133](https://github.com/soulsimulation/souls/issues/1133) |
 | plan custom bodies and non-humanoid actions | [custom body design](design/custom-bodies.md) |
+| plan the move of the Soul client to its own repository, the world kit and the client release | [the `soul` repository](design/soul-repository.md), [tranche #6050](https://github.com/soulsimulation/souls/issues/6050) |
+| build the Soul client's catalog, a creator's place names and labelled parts | [Soul catalog design](design/soul-catalog.md), [tranche #6050](https://github.com/soulsimulation/souls/issues/6050) |
 | diagnose experiences spanning an edge agent and world | [experience report design](design/experience-reports.md) |
 | work on god mode | [god mode](architecture/godmode.md), [safety](architecture/safety.md) |
 | know what Souls do by hand (lamps, doors, water, carrying, boards, music, play, tea) | [Soul Actions](architecture/soul-actions.md) |
 | add something a Soul can do | [adding a Soul action](architecture/adding-an-action.md) |
+| work on Souls building or acting together (rack builds, group activities) | [group builds](architecture/group-builds.md): join once, the world runs the steps |
 | work on worlds or the launcher | [worlds](architecture/worlds.md), [data](architecture/data.md), [load](architecture/load.md), [split](architecture/split.md) |
 | make Souls carry more Souls, agents, viewers or worlds | [scaling](architecture/scaling.md): the goal and the rules, before any plan |
 | touch an engine | [engine contract](architecture/engine-contract.md), the [Mars engine docs](mars/README.md) |

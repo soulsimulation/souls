@@ -93,6 +93,60 @@ fn fixture_sit_dispatch_uses_only_the_declared_approach_without_explicit_args() 
     }
 }
 
+/// A bare lie in a bed, a bunk, a hammock or a sleeping mat (`eden:lie` naming the thing) is the entry's own `lie`
+/// form, walked to before it is lain in, as its `sleep` is: before, it was the bare lie move from where the body stood,
+/// refused `out-of-reach` everywhere but beside the bed. A bare sit on any of them (none declares a sit form) is not.
+#[test]
+fn a_bare_lie_in_a_bed_walks_to_it_by_its_own_form() {
+    use replica::encode::Value;
+    let generated = testworld::generate(1, 0).unwrap();
+    let imported = import_eden::load(&generated.text).unwrap();
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let node = Id::new(Scope([0x74; 16]), 1).unwrap();
+    for kind in ["bed", "bunk", "hammock", "sleeping_mat"] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../content/kinds/rest")
+            .join(format!("{kind}.json"));
+        let entry = replica::rules::json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let kind_name = entry.get("kind").and_then(Json::str).unwrap();
+        let tree = Tree::start(node, Name::new(kind_name).unwrap());
+        let acts = Acts::new(
+            Json::object([(kind_name, entry.clone())]),
+            Vec::new(),
+            header.clone(),
+            node.scope(),
+        );
+        let intent = |verb: &str, parameters| WireIntent {
+            actor: Actor::Soul(node),
+            verb: Name::new(verb).unwrap(),
+            target: Some(Target::Node(node)),
+            parameters,
+            sequence: 1,
+            basis: Value::Array(Vec::new()),
+            expiry: 10_000_000,
+            resources: Vec::new(),
+            fallbacks: Vec::new(),
+            replaces: None,
+            body: None,
+            reflex: false,
+        };
+        assert!(
+            fixture_seat(&entry, "lie").is_some(),
+            "{kind}: its lie's shape"
+        );
+        assert!(
+            acts.fixture_sit(&tree, &intent("eden:lie", BTreeMap::new())),
+            "{kind}: a bare lie walks by its form"
+        );
+        assert!(!acts.fixture_sit(&tree, &intent("souls:lie", BTreeMap::new())));
+        assert!(!acts.fixture_sit(&tree, &intent("eden:sit", BTreeMap::new())));
+        assert!(!acts.fixture_sit(
+            &tree,
+            &intent("eden:lie", BTreeMap::from([(1, Value::Array(Vec::new()))]))
+        ));
+    }
+}
+
 #[test]
 fn same_ground_form_walk_keeps_the_planned_doorway_links() {
     let generated = testworld::generate(1, 0).expect("the synthetic world");
@@ -140,6 +194,7 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
             reach: 0,
             door: None,
             ring: None,
+            aim: None,
         },
     };
     let line = FormQuestion {
@@ -223,6 +278,24 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
         !planning.borrow().answers.contains_key(&line_key),
         "duplicate old line result cannot be reinstalled"
     );
+    // S13d: a walk the planner refuses reaches the form by the planner's own name, not as a walk with no legs.
+    assert_eq!(sight.plan_walk(id, 0, ground, goal, 0), WalkPlan::Pending);
+    let generation = planning.borrow().current[&walk_key].0.generation;
+    planning.borrow_mut().receive(BTreeMap::from([(
+        walk_key,
+        FormAnswer {
+            generation,
+            map: Arc::clone(&map),
+            result: FormResult::Walk(Err(Refusal {
+                name: sim::planner::GROUND_CHANGED,
+                detail: String::new(),
+            })),
+        },
+    )]));
+    assert_eq!(
+        sight.plan_walk(id, 0, ground, goal, 0),
+        WalkPlan::Refused(Name::new(sim::planner::GROUND_CHANGED).unwrap())
+    );
     planning.borrow_mut().keep(&BTreeMap::new());
     assert!(
         planning.borrow().current.is_empty(),
@@ -266,12 +339,13 @@ fn form_answers_reject_old_generation_map_and_cancelled_order() {
         reach: 0,
         door: None,
         ring: None,
+        aim: None,
     };
     planning.ask(key, body, question(Vec3::ZERO), &map);
     let old = FormAnswer {
         generation: 1,
         map: Arc::clone(&map),
-        result: FormResult::Walk(Vec::new()),
+        result: FormResult::Walk(Ok(Vec::new())),
     };
     planning.ask(key, body, question(Vec3::new(1, 0, 0)), &map);
     planning.receive(BTreeMap::from([(key, old.clone())]));
@@ -286,7 +360,7 @@ fn form_answers_reject_old_generation_map_and_cancelled_order() {
     let current = FormAnswer {
         generation: 3,
         map: Arc::clone(&changed),
-        result: FormResult::Walk(Vec::new()),
+        result: FormResult::Walk(Ok(Vec::new())),
     };
     planning.receive(BTreeMap::from([(key, current.clone())]));
     assert!(planning.answer(&key, &map).is_none(), "old map refused");
@@ -354,6 +428,7 @@ fn s8_a_form_walk_question_is_sent_once_while_it_is_out() {
         reach: 0,
         door: None,
         ring: None,
+        aim: None,
     };
     let mut planning = Planning::default();
     let mut out = BTreeMap::new();
@@ -425,6 +500,7 @@ fn s8_an_answered_form_walk_question_is_not_sent_again_before_its_form_reads_it(
         reach: 0,
         door: None,
         ring: None,
+        aim: None,
     };
     let mut planning = Planning::default();
     let (mut out, mut answers, mut sent) = (BTreeMap::new(), BTreeMap::new(), 0);
@@ -444,7 +520,7 @@ fn s8_an_answered_form_walk_question_is_not_sent_again_before_its_form_reads_it(
         FormAnswer {
             generation: first[0].generation,
             map: Arc::clone(&map),
-            result: FormResult::Walk(Vec::new()),
+            result: FormResult::Walk(Ok(Vec::new())),
         },
     );
     planning.ask(key, body, walk.clone(), &map);
@@ -738,7 +814,11 @@ fn a_gateway_walk_is_watched_against_its_legs_end_not_its_granted_place() {
         .granted
         .insert(id, Vec3::new(-40_000_000, 0, 50_000_000));
     let leg_end = Vec3::new(20_000_000, 0, 50_000_000);
-    let mut walk = Walk::new(id, Id::new(Scope([0xc9; 16]), 2).unwrap());
+    let mut walk = Walk::new(
+        id,
+        Id::new(Scope([0xc9; 16]), 2).unwrap(),
+        crate::bodies::WALK,
+    );
     let mut corners = BTreeSet::new();
     for t in 0..2_000i64 {
         let me = *b.runner.controller.body(id).unwrap();
@@ -938,6 +1018,7 @@ fn a_thing_selector_binds_the_nearest_of_its_set() {
     let nearest = select_thing(
         tree,
         &Json::Null,
+        &OnceLock::new(),
         &sel("nearest", Json::Int(1), None),
         this,
         nobody,
@@ -948,6 +1029,7 @@ fn a_thing_selector_binds_the_nearest_of_its_set() {
     let last = select_thing(
         tree,
         &Json::Null,
+        &OnceLock::new(),
         &sel("nearest", Json::Str("last".into()), None),
         this,
         nobody,
@@ -956,6 +1038,7 @@ fn a_thing_selector_binds_the_nearest_of_its_set() {
     let furthest = select_thing(
         tree,
         &Json::Null,
+        &OnceLock::new(),
         &sel("furthest", Json::Int(1), None),
         this,
         nobody,
@@ -966,6 +1049,7 @@ fn a_thing_selector_binds_the_nearest_of_its_set() {
         select_thing(
             tree,
             &Json::Null,
+            &OnceLock::new(),
             &sel("nearest", Json::Int(1), Some("test:no_such_kind")),
             this,
             nobody,
@@ -976,7 +1060,15 @@ fn a_thing_selector_binds_the_nearest_of_its_set() {
     );
     let off = Json::Obj(vec![("of".into(), Json::Str("free_slots".into()))]);
     assert_eq!(
-        select_thing(tree, &Json::Null, &off, this, nobody, None),
+        select_thing(
+            tree,
+            &Json::Null,
+            &OnceLock::new(),
+            &off,
+            this,
+            nobody,
+            None
+        ),
         Err(()),
         "not a thing selector"
     );
@@ -1066,27 +1158,43 @@ fn a_thing_directly_above_or_below_is_out_of_reach() {
                 .unwrap(),
         )
         .unwrap();
-    let outside = {
-        let id = Id::new(Scope([0xca; 16]), 3).unwrap();
+    let on_ground = |n: u64, at: Vec3| {
+        let id = Id::new(Scope([0xca; 16]), n).unwrap();
         let frame = Frame {
             node: ground,
             slot: None,
         };
         let b = town.surfaces[&ground]
-            .place(id, frame, under, Quat::IDENTITY)
+            .place(id, frame, at, Quat::IDENTITY)
             .unwrap();
         (id, b)
     };
+    let outside = on_ground(3, under);
+    // #5063: another Soul on the open ground, 3 m farther out from the building.
+    let further = place
+        .position
+        .plus(
+            place
+                .orientation
+                .rotate(Vec3::new(
+                    i64::try_from(out).unwrap() * 1000 + 3_000_000,
+                    0,
+                    0,
+                ))
+                .unwrap(),
+        )
+        .unwrap();
+    let beside = on_ground(4, further);
     let split = town.split(1);
     let toward = BTreeMap::new();
     let planning = RefCell::new(Planning::default());
     let sight = Sight {
-        bodies: Arc::new(BTreeMap::from([below, on, outside])),
+        bodies: Arc::new(BTreeMap::from([below, on, outside, beside])),
         carrying: Arc::new(BTreeSet::new()),
         tree: split.shared.tree,
         split: Some(RefCell::new(split)),
         builds: Arc::new(
-            [below.0, on.0, outside.0]
+            [below.0, on.0, outside.0, beside.0]
                 .into_iter()
                 .map(|b| (b, Build::STANDARD))
                 .collect(),
@@ -1129,6 +1237,30 @@ fn a_thing_directly_above_or_below_is_out_of_reach() {
     );
     assert!(high > reach, "4 m straight overhead: {high}");
     assert_eq!(low, 0, "1 m up, straight overhead");
+    // #5063: what a look or a point beyond its reach may be made at from afar, from the body's own floor only: a room
+    // of its storey, not one a storey up or a Soul there; from the open ground beside the building, the building but
+    // not a room inside it, behind its walls.
+    assert!(sight.seen(below.0, r0), "a room of its own storey");
+    assert!(!sight.seen(below.0, r1), "a room a storey up");
+    assert!(!sight.seen(below.0, on.0), "a Soul a storey up");
+    assert!(sight.seen(on.0, r1), "upstairs, its own storey's room");
+    assert!(
+        sight.seen(outside.0, building),
+        "the building, from the ground beside it"
+    );
+    assert!(
+        !sight.seen(outside.0, r0),
+        "a room behind the building's walls"
+    );
+    assert!(sight.seen(outside.0, beside.0), "a Soul on the open ground");
+    assert!(
+        !sight.seen(outside.0, below.0),
+        "a Soul inside, from outside"
+    );
+    assert!(
+        !sight.seen(below.0, outside.0),
+        "a Soul outside, from inside"
+    );
 }
 
 /// #4330, #4339: a move at a thing argument names that thing for viewers, unless it is in a closed container: the
@@ -1299,7 +1431,7 @@ fn e13_a_seated_body_reaches_from_its_seat_wherever_the_thing_is() {
     // The press move's reach (content/moves/press.json), the move a motorboat's key and a narrowboat's hatch take.
     let reach = 600_000;
     let mut by_seat = BTreeMap::new();
-    for (body, thing, slot, point) in riders {
+    for &(body, thing, slot, point) in &riders {
         let d = sight
             .distance(
                 body,
@@ -1320,4 +1452,470 @@ fn e13_a_seated_body_reaches_from_its_seat_wherever_the_thing_is() {
             assert_eq!(was, d, "{slot}: the same from another place");
         }
     }
+    // 0.135 E20: a steer is at the thing's control point (the motorboat's wheel, the narrowboat's tiller), so the seat
+    // decides: the helm and the seat beside it reach the wheel, the back seats do not; only the stern reaches the
+    // tiller, not the berth or the galley 7 m off. The steer move's reach (content/moves/steer.json).
+    for &(body, thing, slot, point) in &riders {
+        let control = if point == "key" { "wheel" } else { "tiller" };
+        let d = sight
+            .distance(
+                body,
+                &Effector::Held,
+                None,
+                thing,
+                &Name::new(control).unwrap(),
+            )
+            .expect("measured");
+        println!("E20: seated in {slot}, {d} µm from the {control}");
+        assert_eq!(
+            d <= reach,
+            matches!(slot, "helm" | "front" | "stern"),
+            "{slot} to the {control}: {d} µm"
+        );
+    }
+}
+
+/// 0.135 E21: reach to and from a seated, lying or riding Soul is measured from where its body is, its seat's place
+/// in the world, not its slot frame's zero. The building (60 m west, turned 33°) read as a long bench: a Soul on its
+/// end seat, 1.5 m beyond the east wall and 9.5 m from the bench's origin, is in reach of a Soul standing 0.4 m from
+/// that seat, both ways, and out of reach of one standing 2 m from it; a walk to it is planned to its seat. The ring
+/// (75 m east) read as content's motorboat: its riders are a seat apart, the helm 0.7 m from the front seat and 1.3 m
+/// from the back left, both beyond a press's 0.6 m. Before, every seated body was at its frame's zero: the riders 0
+/// apart, the bench's Soul at the building's origin.
+#[test]
+fn e21_reach_to_a_seated_body_is_from_its_seat() {
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let imported = import_eden::load(&generated.text).expect("the imported world");
+    let ground = imported.nodes["ground"];
+    let (bench, boat) = (imported.nodes["building"], imported.nodes["ring"]);
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let mut town =
+        Town::new(imported.tree, ground, Doors::new(header, imported.rules, 0)).expect("the town");
+    let node = |id: Id| town.tree.node(town.tree.handle(id).unwrap()).unwrap();
+    let end_x = testworld::BUILDING_LENGTH / 2 + 1_500;
+    let bench_entry = replica::rules::json::parse(&format!(
+        r#"{{"slots":{{"middle":{{"admits":"body","at_mm":[0,450,0]}},"end":{{"admits":"body","at_mm":[{end_x},450,0]}}}}}}"#
+    ))
+    .unwrap();
+    let motorboat = content_entry("vehicles/motorboat");
+    let kinds = Json::Obj(vec![
+        (plain(node(bench).kind()).to_owned(), bench_entry),
+        (plain(node(boat).kind()).to_owned(), motorboat.clone()),
+    ]);
+    let slot_of = |entry: &Json, slot: &str| {
+        let slots = entry.get("slots").unwrap().obj().unwrap();
+        1 + slots.iter().position(|(k, _)| k == slot).unwrap() as u64
+    };
+    let id = |n: u64| Id::new(Scope([0xcd; 16]), n).unwrap();
+    let seated = |n: u64, thing: Id, slot: u64| Moved {
+        id: id(n),
+        pose: replica::pose::Pose {
+            frame: Frame {
+                node: thing,
+                slot: Some(slot),
+            },
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: replica::pose::Support::Slot,
+        },
+        linear: Vec3::ZERO,
+        piece: 0,
+        tri: 0,
+    };
+    // On the open ground beside the bench's end seat: a point of the bench's frame carried out.
+    let place = node(bench).place().unwrap();
+    let out = |x: i64, z: i64| {
+        place
+            .position
+            .plus(
+                place
+                    .orientation
+                    .rotate(Vec3::new(x * 1000, 0, z * 1000))
+                    .unwrap(),
+            )
+            .unwrap()
+    };
+    let standing = |n: u64, at: Vec3| {
+        let frame = Frame {
+            node: ground,
+            slot: None,
+        };
+        town.surfaces[&ground]
+            .place(id(n), frame, at, Quat::IDENTITY)
+            .unwrap()
+    };
+    let (near, far) = (standing(2, out(end_x, 400)), standing(3, out(end_x, 2_000)));
+    let bodies = BTreeMap::from([
+        (id(1), seated(1, bench, 2)),
+        (id(2), near),
+        (id(3), far),
+        (id(4), seated(4, boat, slot_of(&motorboat, "helm"))),
+        (id(5), seated(5, boat, slot_of(&motorboat, "front"))),
+        (id(6), seated(6, boat, slot_of(&motorboat, "back_left"))),
+    ]);
+    let split = town.split(1);
+    let toward = BTreeMap::new();
+    let planning = RefCell::new(Planning::default());
+    let sight = Sight {
+        bodies: Arc::new(bodies.clone()),
+        carrying: Arc::new(BTreeSet::new()),
+        tree: split.shared.tree,
+        split: Some(RefCell::new(split)),
+        builds: Arc::new(bodies.keys().map(|b| (*b, Build::STANDARD)).collect()),
+        kind: Name::new("souls:body").unwrap(),
+        kinds: &kinds,
+        toward: &toward,
+        asked: RefCell::new(BTreeMap::new()),
+        context: BTreeMap::new(),
+        walks: BTreeMap::new(),
+        sit_walks: BTreeMap::new(),
+        approaches: Default::default(),
+        goals: BTreeSet::new(),
+        walk_moves: BTreeMap::new(),
+        planning: &planning,
+        map: Arc::new(Versions::default()),
+    };
+    let d = |from: u64, to: u64| {
+        sight
+            .distance(
+                id(from),
+                &Effector::Held,
+                None,
+                id(to),
+                &Name::new("p").unwrap(),
+            )
+            .expect("measured")
+    };
+    let reach = 600_000;
+    let about = |got: i64, want: i64| (got - want).abs() <= 10_000;
+    let (to_near, from_near, to_far) = (d(2, 1), d(1, 2), d(3, 1));
+    println!(
+        "E21: the bench's end {to_near} µm from the near Soul, {from_near} back, {to_far} from the far one"
+    );
+    assert!(
+        to_near <= reach && about(to_near, 400_000),
+        "near to the seated Soul: {to_near}"
+    );
+    assert!(
+        about(from_near, 400_000),
+        "the seated Soul to the near one: {from_near}"
+    );
+    assert!(
+        to_far > reach && about(to_far, 2_000_000),
+        "far to the seated Soul: {to_far}"
+    );
+    let (front, back) = (d(4, 5), d(4, 6));
+    println!("E21: the helm {front} µm from the front place, {back} from the back left");
+    assert!(
+        front > reach && about(front, 700_000),
+        "helm to front: {front}"
+    );
+    assert!(
+        back > reach && about(back, 1_300_961),
+        "helm to back left: {back}"
+    );
+    // A walk to the bench's Soul is planned to its seat, in the bench's frame.
+    let seen = sight.read(id(1)).expect("read");
+    assert_eq!(seen.parent, Some(bench));
+    assert_eq!(seen.position, Vec3::new(end_x * 1000, 450_000, 0));
+}
+
+/// A harvest's basket keeps its count (`picked`, field 28) for F4's sets: its entry's roles are left out with its
+/// forms, as the structure's reader leaves them, so the kind loads. Kept, the loader refused the whole entry, and
+/// `eden:pick` and `eden:pick_too` were refused `field-unknown` after their press.
+#[test]
+fn a_harvests_basket_loads_its_count_with_its_roles_left_out() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../content/kinds/together/harvest_together.json");
+    let entry = replica::rules::json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert!(entry.get("roles").is_some(), "the entry has roles");
+    let kinds = loaded(&Json::object([("eden:harvest_together", entry)]));
+    let names = kinds.admits().into_keys().collect::<Vec<_>>();
+    assert_eq!(
+        names.len(),
+        1,
+        "the basket's kind loaded: {:?}",
+        kinds.refused()
+    );
+    let def = kinds.get(&names[0]).expect("its kind");
+    let picked = def.state.get(&28).expect("field 28");
+    println!("loaded {} with field 28 {}", names[0], picked.name.as_str());
+    assert!(picked.name.as_str().ends_with("picked"));
+}
+
+/// [`ranked_things`] as #5202 left it: a `here` set read from every node of the tree, each node's place walked to the
+/// root on every call. Kept only to show the cells rank the same list.
+fn ranked_by_scan(
+    tree: &Tree,
+    kinds: &Json,
+    select: &Json,
+    node: Id,
+    body: Id,
+    body_at: Option<Vec3>,
+) -> Result<(Ranked, Option<usize>), ()> {
+    let parent = |id: Id| tree.node(tree.handle(id)?)?.parent();
+    let here = select.get("in").and_then(Json::str) == Some("here");
+    let sets: Vec<Id> = match select.get("in").and_then(Json::str) {
+        Some("this") => vec![node],
+        // Every node of the tree, narrowed below by reach, building and closed containers.
+        Some("here") => Vec::new(),
+        Some("parent") => parent(node).into_iter().collect(),
+        _ => return Err(()),
+    };
+    let anchor = match select.get("anchor").and_then(Json::str) {
+        Some("me") => world_at(tree, body).or(body_at),
+        Some("this") => world_at(tree, node),
+        _ => return Err(()),
+    };
+    let furthest = match select.get("order").and_then(Json::str) {
+        Some("nearest") => false,
+        Some("furthest") => true,
+        _ => return Err(()),
+    };
+    let rank = match select.get("rank") {
+        Some(Json::Int(n)) if *n >= 1 => Some(usize::try_from(*n).map_err(|_| ())?),
+        Some(Json::Str(l)) if l == "last" => None,
+        _ => return Err(()),
+    };
+    let kind = select.get("kind").and_then(Json::str);
+    let is_body = |id: Id| {
+        tree.links_at(id)
+            .iter()
+            .any(|e| plain(tree.ty(e)) == "souls:body-of")
+    };
+    let d2 = |a: Vec3, p: Vec3| {
+        let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
+        d(a.x, p.x) + d(a.y, p.y) + d(a.z, p.z)
+    };
+    let reach = i128::from(HERE_REACH_MM * 1_000) * i128::from(HERE_REACH_MM * 1_000);
+    let handles: Vec<replica::tree::Handle> = if here {
+        let mut all = Vec::new();
+        let mut stack = vec![tree.root()];
+        while let Some(h) = stack.pop() {
+            stack.extend(tree.children(h).unwrap_or(&[]));
+            all.push(h);
+        }
+        all
+    } else {
+        sets.iter()
+            .filter_map(|s| tree.children(tree.handle(*s)?))
+            .flatten()
+            .copied()
+            .collect()
+    };
+    // Here: the same building or ground as the act's node, when both say; never inside a closed container.
+    let frame = replica::select::standing(tree, node).ok().map(|f| f.0);
+    let same_place = |id: Id| match (frame, replica::select::standing(tree, id)) {
+        (Some(f), Ok((g, _))) => f == g,
+        _ => true,
+    };
+    let closed_above = |id: Id| {
+        let mut up = parent(id);
+        for _ in 0..64 {
+            let Some(p) = up else { return false };
+            let Some(pn) = tree.node(tree.handle(p).unwrap_or_else(|| tree.root())) else {
+                return false;
+            };
+            if p != node
+                && kinds
+                    .get(plain(pn.kind()))
+                    .and_then(|e| e.get("closed"))
+                    .is_some()
+            {
+                return true;
+            }
+            up = pn.parent();
+        }
+        true
+    };
+    let xz = |a: Vec3, p: Vec3| {
+        let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
+        d(a.x, p.x) + d(a.z, p.z)
+    };
+    let of_kind = |n: &replica::tree::NodeRef<'_>| {
+        kind.is_none_or(|k| plain(n.kind()) == k || entry_of(n).split('@').next() == Some(k))
+    };
+    // Every test is pure, so their order changes only the work. `here` reads every node of the tree: its reach is
+    // asked before the frame and container walks, which then run only for the few things near the anchor (an even
+    // load at 1,000 Souls held the clock for seconds walking every node's frame, many form starts a tick).
+    let mut ranked: Vec<(Option<i128>, Id)> = handles
+        .into_iter()
+        .filter_map(|h| tree.node(h))
+        .filter(|n| n.id() != node && n.id() != body)
+        .filter(|n| n.audience() == replica::world_model::Audience::Everyone)
+        .filter(|n| of_kind(n))
+        .filter_map(|n| {
+            let p = world_at(tree, n.id());
+            if here && anchor.zip(p).is_none_or(|(a, p)| xz(a, p) > reach) {
+                return None;
+            }
+            Some((n, p))
+        })
+        .filter(|(n, _)| !is_body(n.id()))
+        .filter(|(n, _)| !here || (same_place(n.id()) && !closed_above(n.id())))
+        .map(|(n, p)| (anchor.zip(p).map(|(a, p)| d2(a, p)), n.id()))
+        .collect();
+    ranked.sort_by(|(da, a), (db, b)| {
+        let by = match (da, db) {
+            (Some(x), Some(y)) if furthest => y.cmp(x),
+            (Some(x), Some(y)) => x.cmp(y),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        };
+        by.then(a.cmp(b))
+    });
+    Ok((ranked, rank))
+}
+
+/// A `here` selector: `anchor` (`me` or `this`), `order`, `rank`, and `kind` when given.
+fn here_select(anchor: &str, order: &str, rank: Json, kind: Option<&str>) -> Json {
+    let mut o = vec![
+        ("of".into(), Json::Str("things".into())),
+        ("in".into(), Json::Str("here".into())),
+        ("anchor".into(), Json::Str(anchor.into())),
+        ("order".into(), Json::Str(order.into())),
+        ("rank".into(), rank),
+    ];
+    if let Some(k) = kind {
+        o.push(("kind".into(), Json::Str(k.into())));
+    }
+    Json::Obj(o)
+}
+
+/// For each act node of `nodes`: every `here` selector (anchored on a body 1 m east of the node, on a body with no
+/// place, or on the node; nearest and furthest; rank 1 of any kind, and the last of the kind of the nearest other
+/// thing) ranks the same list from the cells, held across all the calls as a batch of starts holds them, and read
+/// afresh, as from every node of the tree. The number of lists compared and of those not empty.
+fn here_same_as_scan(tree: &Tree, kinds: &Json, nodes: &[Id]) -> (usize, usize) {
+    let held = OnceLock::new();
+    let nobody = Id::new(Scope([0xc9; 16]), 1).unwrap();
+    let (mut compared, mut found) = (0, 0);
+    for &node in nodes {
+        let at = world_at(tree, node);
+        let body_at = at.map(|p| Vec3::new(p.x + 1_000_000, p.y, p.z));
+        let any = here_select("this", "nearest", Json::Int(1), None);
+        let nearest_kind = ranked_by_scan(tree, kinds, &any, node, nobody, body_at)
+            .ok()
+            .and_then(|(r, _)| r.first().map(|(_, id)| *id))
+            .and_then(|id| tree.node(tree.handle(id)?))
+            .map(|n| plain(n.kind()).to_owned());
+        for (anchor, body_at) in [("me", body_at), ("me", None), ("this", body_at)] {
+            for order in ["nearest", "furthest"] {
+                for (rank, kind) in [
+                    (Json::Int(1), None),
+                    (Json::Str("last".into()), nearest_kind.as_deref()),
+                ] {
+                    let select = here_select(anchor, order, rank, kind);
+                    let scan = ranked_by_scan(tree, kinds, &select, node, nobody, body_at);
+                    let cells = ranked_things(tree, kinds, &held, &select, node, nobody, body_at);
+                    assert_eq!(cells, scan, "{select:?} from {node:?}");
+                    let fresh = ranked_things(
+                        tree,
+                        kinds,
+                        &OnceLock::new(),
+                        &select,
+                        node,
+                        nobody,
+                        body_at,
+                    );
+                    assert_eq!(fresh, scan, "{select:?} from {node:?}, read afresh");
+                    compared += 1;
+                    found += usize::from(scan.is_ok_and(|(r, _)| !r.is_empty()));
+                }
+            }
+        }
+    }
+    (compared, found)
+}
+
+/// Every node of `tree` with a place, in the tree's order.
+fn placed(tree: &Tree) -> Vec<Id> {
+    let mut out = Vec::new();
+    let mut stack = vec![tree.root()];
+    while let Some(h) = stack.pop() {
+        stack.extend(tree.children(h).unwrap_or(&[]));
+        if let Some(n) = tree.node(h)
+            && world_at(tree, n.id()).is_some()
+        {
+            out.push(n.id());
+        }
+    }
+    out
+}
+
+/// #5202's follow-up: a `here` selector reads the nodes from the cells around its anchor ([`Here`]), and ranks the
+/// same list as from every node of the tree: the synthetic world, from every placed node.
+#[test]
+fn a_here_selector_ranks_the_same_from_the_cells_as_from_every_node() {
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let imported = import_eden::load(&generated.text).expect("the imported world");
+    let nodes = placed(&imported.tree);
+    let (compared, found) = here_same_as_scan(&imported.tree, &Json::Null, &nodes);
+    println!(
+        "{compared} lists compared, {found} not empty, from {} nodes",
+        nodes.len()
+    );
+    assert!(
+        found * 2 >= compared,
+        "most lists find something: {found} of {compared}"
+    );
+}
+
+/// The entries under `content/kinds`, by kind, as the world reads them, and as texts for the import.
+fn content_kinds() -> (Json, Vec<(String, String)>) {
+    fn walk(dir: &std::path::Path, out: &mut Vec<(String, Json)>) {
+        let mut paths: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| Some(e.ok()?.path()))
+            .collect();
+        paths.sort();
+        for p in paths {
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().is_some_and(|x| x == "json") {
+                let text = std::fs::read_to_string(&p).unwrap();
+                let Ok(v) = replica::rules::json::parse(&text) else {
+                    continue;
+                };
+                if v.get("format").and_then(Json::str) == Some("souls-entry/1")
+                    && let Some(kind) = v.get("kind").and_then(Json::str)
+                {
+                    out.push((kind.to_owned(), v.clone()));
+                }
+            }
+        }
+    }
+    let mut all = Vec::new();
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    walk(&dir, &mut all);
+    let texts = all.iter().map(|(k, e)| (k.clone(), e.to_json())).collect();
+    (Json::Obj(all), texts)
+}
+
+/// [`a_here_selector_ranks_the_same_from_the_cells_as_from_every_node`] on the whole of Eden 2026 (about 11,000
+/// nodes) with the world's own entries, from every 40th placed node. Needs the facts file: `$EDEN_FACTS`, else
+/// `.local/import-eden/eden-2026.facts.json` (`v2/tools/import-eden/export`).
+#[test]
+#[ignore = "needs the Eden 2026 facts file"]
+fn a_here_selector_ranks_the_same_from_the_cells_on_all_of_eden() {
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let path = std::env::var("EDEN_FACTS")
+        .unwrap_or_else(|_| format!("{root}/.local/import-eden/eden-2026.facts.json"));
+    let facts = std::fs::read_to_string(path).expect("the Eden 2026 facts file");
+    let (kinds, texts) = content_kinds();
+    let imported = import_eden::load_with(&facts, &texts).expect("Eden imports");
+    let all = placed(&imported.tree);
+    let nodes: Vec<Id> = all.iter().step_by(40).copied().collect();
+    let (compared, found) = here_same_as_scan(&imported.tree, &kinds, &nodes);
+    println!(
+        "{compared} lists compared, {found} not empty, from {} of {} placed nodes",
+        nodes.len(),
+        all.len()
+    );
+    assert!(all.len() > 5_000, "all of Eden: {}", all.len());
+    assert!(
+        found * 2 >= compared,
+        "most lists find something: {found} of {compared}"
+    );
 }

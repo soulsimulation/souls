@@ -455,7 +455,8 @@
      }
     },
     "fix": {
-     "form": "clear_ash"
+     "form": "clear_ash",
+     "takes": ["amount"]
     },
     "says": "clear_first"
    }

@@ -3,6 +3,18 @@
  "kind": "mars:rack_upright_6m",
  "owner": "thing",
  "state": {
+  "symmetry": {
+   "n": 31,
+   "type": "enum",
+   "values": [
+    "none",
+    "front_back"
+   ],
+   "default": "front_back",
+   "audience": {
+    "rule": "everyone"
+   }
+  },
   "hold_crew": {
    "n": 28,
    "type": "int",
@@ -39,19 +51,35 @@
     0
    ]
   },
-  "grip_low": {
+  "grip_1": {
    "role": "grip",
    "at_mm": [
     0,
-    2132,
+    1399,
     0
    ]
   },
-  "grip_high": {
+  "grip_2": {
    "role": "grip",
    "at_mm": [
     0,
-    3964,
+    2498,
+    0
+   ]
+  },
+  "grip_3": {
+   "role": "grip",
+   "at_mm": [
+    0,
+    3598,
+    0
+   ]
+  },
+  "grip_4": {
+   "role": "grip",
+   "at_mm": [
+    0,
+    4697,
     0
    ]
   },
@@ -65,11 +93,28 @@
   }
  },
  "geometry": {
+  "under": "open",
   "bounds_mm": [
    1219,
    6096,
    76
   ]
+ },
+ "looks": {
+  "shape": {
+   "round": 10,
+   "palette": {"steel": "#3f6fa8"},
+   "tags": ["rack", "upright", "frame"],
+   "shapes": [
+    {"kind": "box", "at": [-572, 3048, 0], "size": [76, 6096, 76], "tint": "steel"},
+    {"kind": "box", "at": [572, 3048, 0], "size": [76, 6096, 76], "tint": "steel"},
+    {"kind": "box", "at": [0, 319, 0], "size": [1144, 38, 38], "tint": "steel"},
+    {"kind": "box", "at": [0, 1829, 0], "size": [1144, 38, 38], "tint": "steel"},
+    {"kind": "box", "at": [0, 3339, 0], "size": [1144, 38, 38], "tint": "steel"},
+    {"kind": "box", "at": [0, 4849, 0], "size": [1144, 38, 38], "tint": "steel"},
+    {"kind": "box", "at": [0, 5965, 0], "size": [1144, 38, 38], "tint": "steel"}
+   ]
+  }
  },
  "children": {
   "crew": {
@@ -84,7 +129,7 @@
   "ever": true
  },
  "text": {
-  "card": "A 6.1 m rack frame: four carry it laid flat, one holds it standing."
+  "card": "A 6.1 m rack frame: four to six carry it flat; one holds it standing."
  },
  "card": {
   "text": "card"

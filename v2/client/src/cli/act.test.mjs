@@ -7,7 +7,7 @@
 import { strict as assert } from 'node:assert';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer as netServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { decode } from '../brief/copy.mjs';
 import { DEFAULT_PKG, request } from '../daemon/client.mjs';
 import { runtimeOf } from '../home/home.mjs';
-import { actEnd, lookParams, requestOf, worldOf } from './souls.mjs';
+import { ACT_WAIT_LONGEST_MS, ACT_WAIT_MS, actEnd, actWaitMs, forSeconds, lookParams, pairingState, requestOf, riseFirst, worldOf } from './souls.mjs';
 import { stopThenRemove } from '../../../tools/teardown/stop.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -92,7 +92,7 @@ test('the arguments: pair takes a world url, can and act take act words; a world
   assert.deepEqual(requestOf(['stop']).req, { op: 'halt' });
   assert.deepEqual(requestOf(['stop', '12']).req, { op: 'halt', sequence: 12 });
   assert.equal(requestOf(['stop', 'now']).refused, 'stop-sequence');
-  assert.deepEqual(requestOf(['quit']).req, { op: 'stop' });
+  assert.deepEqual(requestOf(['quit']).req, { op: 'stop', quit: true });
   assert.deepEqual(requestOf(['receipt', '7']).req, { op: 'receipt', sequence: 7 });
   assert.deepEqual(requestOf(['events', '--since', '4']).req, { op: 'events', since: 4 });
   assert.equal(requestOf(['events', '--since', 'c_4']).refused, 'events-since');
@@ -115,9 +115,25 @@ test('the arguments: pair takes a world url, can and act take act words; a world
   assert.deepEqual([waited.req, waited.wait], [{ op: 'act', acts: ['sit:ab-1'], for: 'm1' }, true]);
   assert.equal(requestOf(['act', 'sit:ab-1']).wait, undefined);
   assert.deepEqual(requestOf(['pair', 'https://soul.game/eden']).req, { op: 'pair', url: 'https://soul.game/eden' });
+  // First run: the new Soul's name rides on pair, either side of the url.
+  assert.deepEqual(requestOf(['pair', 'https://soul.game/eden', '--name', 'Ada']).req, { op: 'pair', url: 'https://soul.game/eden', name: 'Ada' });
+  assert.deepEqual(requestOf(['pair', '--name', 'Ada', 'https://soul.game/eden']).req, { op: 'pair', url: 'https://soul.game/eden', name: 'Ada' });
   assert.deepEqual(worldOf('https://soul.game/eden'), { directory: 'https://soul.game', world: 'eden', gateway: 'wss://soul.game/v2/ws' });
   assert.deepEqual(worldOf('http://127.0.0.1:9/local?gateway=ws://127.0.0.1:8/v2/ws'), { directory: 'http://127.0.0.1:9', world: 'local', gateway: 'ws://127.0.0.1:8/v2/ws' });
   assert.throws(() => worldOf('eden'), { code: 'pair-names-a-world' });
+});
+
+test('first run: before approval, look and status say plainly where the pairing stands', () => {
+  const home = mkdtempSync(join(tmpdir(), 'souls-waiting-'));
+  assert.equal(pairingState(home), null); // no pairing started here
+  const line = (v) => JSON.stringify(v) + '\n';
+  writeFileSync(join(home, 'pairing.log'), line({ ok: true, step: 'approve', link: 'https://soul.game/pair?code=ABCD-EFGH', code: 'ABCD-EFGH' }));
+  const waiting = pairingState(home);
+  assert.deepEqual([waiting.in_world, waiting.pairing, waiting.code], [false, 'waiting', 'ABCD-EFGH']);
+  assert.match(waiting.say, /waiting for your owner to approve.*ABCD-EFGH/);
+  writeFileSync(join(home, 'pairing.log'), line({ ok: true, step: 'approve', code: 'ABCD-EFGH' }) + line({ ok: false, code: 'expired_token' }));
+  assert.deepEqual([pairingState(home).pairing, pairingState(home).code], ['refused', 'expired_token']);
+  rmSync(home, { recursive: true, force: true });
 });
 
 test('D1: act --wait returns the final phase, the refusal, or after its window a still-running line with how to check', async () => {
@@ -144,6 +160,148 @@ test('D1: act --wait returns the final phase, the refusal, or after its window a
   assert.equal(await actEnd(async () => assert.fail('nothing asked'), notSent), notSent, 'a local refusal is returned as it is');
 });
 
+test('#5670: a new owner message ends a waited act within one round, the act still running; the message it serves does not', async () => {
+  const sent = { ok: true, sequence: 7, sent: true };
+  // A daemon whose quiet receipt read lists the open messages (`mail`), as `pending` lists them, and keeps them.
+  const daemon = (open) => {
+    const asked = [];
+    let polls = 0;
+    const ask = async (r) => {
+      asked.push(r.quiet ? 'receipt-quiet' : r.op);
+      if (r.quiet) polls++;
+      return { ok: true, receipt: { sequence: 7, answers: [{ answer: 'accepted' }] }, ...(r.quiet ? { mail: open(polls) } : { at: 'v9' }) };
+    };
+    return { ask, asked, polls: () => polls };
+  };
+  const old = { id: 'm1', text: 'walk to the far gate', at: 1 };
+  const served = { id: 'm0', text: 'go to the well', at: 0, serving: true };
+  const fresh = { id: 'm2', text: 'run!', at: 2 };
+  // Open before the act (m1) and the message it serves (m0): no end. m2 arrives at the third read: the wait ends there.
+  const d = daemon((n) => (n < 3 ? [served, old] : [served, old, fresh]));
+  let t = 0;
+  const early = await actEnd(d.ask, sent, { ms: 60_000, now: () => t, sleep: async (ms) => { t += ms; } });
+  assert.equal(d.polls(), 3, 'returned at the read that first listed it');
+  assert.deepEqual([early.ok, early.phase, early.stillRunning, early.sequence, early.at], [true, 'running', true, 7, 'v9']);
+  assert.deepEqual(early.message, { id: 'm2', text: 'run!', at: 2 });
+  assert.match(early.detail, /goes on .*`stop 7`/);
+  assert.ok(d.asked.every((op) => op === 'receipt-quiet' || op === 'receipt'), `only the act's receipt is read, nothing is taken: ${d.asked}`);
+  // The message the act serves, even one first listed after the act was sent, never ends its own wait.
+  const own = daemon((n) => (n < 2 ? [old] : [old, { ...served, id: 'm3' }]));
+  t = 0;
+  const still = await actEnd(own.ask, sent, { ms: 60_000, now: () => t, sleep: async (ms) => { t += ms; } });
+  assert.deepEqual([still.stillRunning, still.message], [true, undefined]);
+  assert.match(still.detail, /still running after 60 s/, 'with no new message the wait is as before');
+  // A step of a command of several steps waits to its end as before (`mail: false`).
+  const step = daemon((n) => (n < 2 ? [] : [fresh]));
+  t = 0;
+  const waited = await actEnd(step.ask, sent, { ms: 60_000, mail: false, now: () => t, sleep: async (ms) => { t += ms; } });
+  assert.deepEqual([waited.message, step.polls() > 3], [undefined, true]);
+  // A message given to the daemon after the act was sent but before the first read (`since_act`) is new too.
+  const quick = daemon(() => [old, { ...fresh, since_act: true }]);
+  t = 0;
+  const first = await actEnd(quick.ask, sent, { ms: 60_000, now: () => t, sleep: async (ms) => { t += ms; } });
+  assert.deepEqual([quick.polls(), first.stillRunning, first.message?.id], [1, true, 'm2'], 'returned at the first read, not after 60 s');
+  // An act that ends is answered as before, whatever is open.
+  const both = await actEnd(async (r) => ({ ok: true, receipt: { sequence: 7, answers: [{ answer: 'receipt' }] }, ...(r.quiet ? { mail: [] } : {}) }), sent, { sleep: async () => {} });
+  assert.equal(both.phase, 'done');
+});
+
+test('first day: seated, an act --wait rises first by itself, once, and says rose; any other refusal is as it was', async () => {
+  // A daemon: each act gets the next sequence; its receipt is what `ends` says for its verbs.
+  const world = (ends) => {
+    const sent = [];
+    const ask = async (r) => {
+      if (r.op === 'act') { sent.push(r.acts.join(' ')); return { ok: true, sequence: sent.length, sent: true }; }
+      const [answer, extra] = ends(sent[r.sequence - 1], r.sequence);
+      return { ok: true, receipt: { sequence: r.sequence, answers: [answer], ...(r.quiet ? {} : extra) } };
+    };
+    return { sent, ask };
+  };
+  const end = (ask, s, o) => actEnd(ask, s, { ...o, sleep: async () => {} });
+  const req = requestOf(['act', 'eden:walk', 'ab-7', '--wait']).req;
+  const hint = { act: 'eden:rise', name: 'rise', checked: 'unknown', then: 'ab-7', why: 'Wren is in the oak bench', from: 'the oak bench' };
+  const seated = (act, n) => (n === 1 ? [{ answer: 'refused', reason: 'resource-held' }, { try: hint }] : [{ answer: 'receipt' }, {}]);
+  const w = world(seated);
+  const out = await riseFirst(w.ask, req, await end(w.ask, await w.ask(req)), { end });
+  assert.deepEqual(w.sent, ['eden:walk ab-7', 'eden:rise', 'eden:walk ab-7'], 'one call: the walk, its rise, the walk again');
+  assert.deepEqual([out.ok, out.phase, out.sequence, out.rose], [true, 'done', 3, { from: 'the oak bench', sequence: 2 }]);
+  // The rise refused (aboard away from its stop): that refusal is the answer, and the act is not sent again.
+  const away = world((act, n) => (n === 1 ? seated(act, n) : [{ answer: 'refused', reason: 'boarding-frame-away' }, {}]));
+  const refused = await riseFirst(away.ask, req, await end(away.ask, await away.ask(req)), { end });
+  assert.deepEqual([away.sent.length, refused.phase, refused.code], [2, 'refused', 'boarding-frame-away']);
+  // Held by someone else's act (no rise hint): returned unchanged, nothing more sent.
+  const other = world(() => [{ answer: 'refused', reason: 'resource-held' }, { try: { act: 'ab-7', name: 'walk', checked: 'unknown', why: 'held by another Soul\'s act' } }]);
+  const first = await end(other.ask, await other.ask(req));
+  assert.equal(await riseFirst(other.ask, req, first, { end }), first);
+  assert.deepEqual(other.sent, ['eden:walk ab-7']);
+  // Never more than one rise: refused resource-held again after rising, that is the answer.
+  const again = world((act, n) => (n === 2 ? [{ answer: 'receipt' }, {}] : [{ answer: 'refused', reason: 'resource-held' }, { try: hint }]));
+  const last = await riseFirst(again.ask, req, await end(again.ask, await again.ask(req)), { end });
+  assert.deepEqual([again.sent.length, last.phase, last.reason, last.rose?.sequence], [3, 'refused', 'resource-held', 2]);
+});
+
+test('#5670: a new message while a seated Soul rises first does not stop the act asked from being sent', async () => {
+  const sent = [];
+  const fresh = { id: 'm2', text: 'run!', at: 2, since_act: true };
+  const hint = { act: 'eden:rise', name: 'rise', checked: 'unknown', then: 'ab-7', from: 'the oak bench' };
+  let risePolls = 0;
+  const ask = async (r) => {
+    if (r.op === 'act') { sent.push(r.acts.join(' ')); return { ok: true, sequence: sent.length, sent: true }; }
+    const n = r.sequence;
+    // 1: the walk, refused seated. 2: the rise, done at its third read, a message given to the daemon meanwhile.
+    // 3: the walk again, still going when the message is listed: it comes back early with it.
+    if (n === 2 && r.quiet) risePolls++;
+    const answers = n === 1 ? [{ answer: 'refused', reason: 'resource-held' }] : n === 2 ? (risePolls < 3 ? [{ answer: 'accepted' }] : [{ answer: 'receipt' }]) : [{ answer: 'accepted' }];
+    return { ok: true, receipt: { sequence: n, answers, ...(!r.quiet && n === 1 ? { try: hint } : {}) }, ...(r.quiet ? { mail: n === 1 ? [] : [fresh] } : {}) };
+  };
+  const end = (a, s, o) => actEnd(a, s, { ...o, sleep: async () => {} });
+  const req = requestOf(['act', 'eden:walk', 'ab-7', '--wait']).req;
+  const out = await riseFirst(ask, req, await end(ask, await ask(req)), { end });
+  assert.deepEqual(sent, ['eden:walk ab-7', 'eden:rise', 'eden:walk ab-7'], 'the rise waits to its end; the walk is sent');
+  assert.deepEqual([out.sequence, out.stillRunning, out.message?.id, out.rose?.sequence], [3, true, 'm2', 2]);
+});
+
+test('0.135: act --wait waits out a declared for=<seconds> and a margin, so a dance for a minute comes back done', async () => {
+  const req = (...words) => requestOf(['act', ...words, '--wait']).req;
+  assert.equal(actWaitMs(req('wave')), ACT_WAIT_MS);
+  assert.equal(actWaitMs(req('dance', 'for=10')), ACT_WAIT_MS, 'a short one keeps the usual window');
+  assert.equal(actWaitMs(req('dance', 'for=60')), 75_000);
+  assert.equal(actWaitMs(req('dance', 'for=3600')), ACT_WAIT_LONGEST_MS, 'an hour is not waited out');
+  // The minute's dance ends 60.8 s after it was sent: inside its window it is `done`, never still running.
+  let t = 0;
+  const sent = { ok: true, sequence: 7, sent: true };
+  const answers = () => (t < 60_800 ? [{ answer: 'accepted' }] : [{ answer: 'accepted' }, { answer: 'receipt' }]);
+  const done = await actEnd(async (r) => ({ ok: true, receipt: { sequence: r.sequence, answers: answers() } }), sent,
+    { ms: actWaitMs(req('dance', 'for=60')), now: () => t, sleep: async (ms) => { t += ms; } });
+  assert.deepEqual([done.phase, done.stillRunning], ['done', undefined]);
+});
+
+test('continuous activities: `for=` takes s, m or h; a held act --wait comes back at once with when the world ends it', async () => {
+  assert.deepEqual(['for=60', 'for=90s', 'for=2m', 'for=1h', 'for=5min', 'for=soon', 'gait=run'].map(forSeconds),
+    ['for=60', 'for=90', 'for=120', 'for=3600', 'for=300', 'for=soon', 'gait=run']);
+  assert.deepEqual(requestOf(['act', 'dance', 'for=1m', '--wait']).req.acts, ['dance', 'for=60']);
+  // A dance held until the next act (the daemon's `lasts_s`, from its form): --wait says so once the world has it under way.
+  let t = 0;
+  const wait = (sent, answers, ms = ACT_WAIT_MS) => actEnd(async (r) => ({ ok: true, receipt: { sequence: r.sequence, answers: answers(t) } }), sent,
+    { ms, now: () => t, sleep: async (d) => { t += d; } });
+  const held = { answer: 'accepted', left_s: 3610, ends_by: '2026-11-25T22:00:10.000Z' };
+  const out = await wait({ ok: true, sequence: 9, sent: true, lasts_s: 3600 }, (now) => (now < 400 ? [] : [held]));
+  assert.deepEqual([out.phase, out.stillRunning, out.ends_by], ['running', true, held.ends_by]);
+  assert.ok(t < 1000, `it came back as soon as the world answered, not after the window: ${t} ms`);
+  assert.match(out.detail, /^running: it goes on until your next act or `stop 9`; the world ends it by 2026-11-25T22:00:10.000Z at the latest$/);
+  // A dance for ten minutes outlasts the 5 min window too, and says how long.
+  t = 0;
+  assert.match((await wait({ ok: true, sequence: 9, sent: true, lasts_s: 600 }, () => [held], ACT_WAIT_LONGEST_MS)).detail, /it goes on 600 s, or until your next act/);
+  // A minute's dance fits its 75 s window, and a sit across a room the world gives half an hour (its walk's deadline)
+  // repeats nothing: each is waited out to its receipt, as before.
+  for (const [sent, ms] of [[{ ok: true, sequence: 9, sent: true, lasts_s: 60 }, 75_000], [{ ok: true, sequence: 10, sent: true }, ACT_WAIT_MS]]) {
+    t = 0;
+    const accepted = { answer: 'accepted', left_s: 1810, ends_by: 'x' };
+    const done = await wait(sent, (now) => (now < 9_000 ? [accepted] : [accepted, { answer: 'receipt' }]), ms);
+    assert.deepEqual([done.phase, done.stillRunning], ['done', undefined], JSON.stringify(sent));
+  }
+});
+
 test('A2: an act carries each candidate\'s own target, and the first one\'s thing arguments in parameter 1 (C2)', async () => {
   const wire = await import(pathToFileURL(join(PKG, 'replica.js')).href);
   wire.initSync({ module: readFileSync(join(PKG, 'replica_bg.wasm')) });
@@ -162,6 +320,12 @@ test('A2: an act carries each candidate\'s own target, and the first one\'s thin
   const steer = decode(wire.wireIntent(Buffer.from(s, 'hex'), 9001n, 'carrier:steer', 2n, new Uint8Array(), 10n ** 15n, a, undefined, undefined, JSON.stringify({ 1: [-59800000, 250000] })));
   assert.equal(steer.get(2), 'carrier:steer');
   assert.deepEqual(steer.get(4).get(1).map(Number), [-59800000, 250000]);
+  // #3178: a sit by kind's target, `<kind>@<node id>`, is I5's free-slot selector (1), nearest (rule 1), not a node.
+  const sitBy = (t) => decode(wire.wireIntent(Buffer.from(s, 'hex'), 9001n, 'eden:sit', 3n, new Uint8Array(), 10n ** 15n, t)).get(3);
+  const free = sitBy(`eden:chair@${b}`);
+  assert.deepEqual([Number(free.get(1)), free.get(2).get(1), id(free.get(2).get(2)), Number(free.get(2).get(3))], [1, 'eden:chair', b, 1]);
+  assert.throws(() => sitBy('eden:chair@the-hall'), /target-not-an-id/);
+  assert.throws(() => sitBy(`chair@${b}`), /target-kind-not-a-name/);
 });
 
 test('A1, A2: can answers from the local check; a walk to a named thing and a sit on a chosen chair each end with their receipt', async () => {
@@ -301,6 +465,12 @@ test('A1, A2: can answers from the local check; a walk to a named thing and a si
   assert.deepEqual([jog.ok, jog.phase], [true, 'done'], `the jog ends with a receipt: ${JSON.stringify(jog)}`);
   const sprint = souls(home, ['act', chair, 'gait=sprint', '--wait']);
   assert.deepEqual([sprint.ok, sprint.phase, sprint.reason], [false, 'refused', 'move.unknown-gait'], JSON.stringify(sprint));
+  // #5919: a gait after the list's last walk is the whole list's, and the answer says what the world received.
+  const square = named['the chair in the square'];
+  const late = souls(home, ['act', chair, square, 'gait=jog', '--wait']);
+  assert.deepEqual([late.ok, late.phase, late.params?.gait, late.params?.targets], [true, 'done', 'jog', [chair, square]], JSON.stringify(late));
+  const twice = souls(home, ['act', chair, 'gait=jog', square, 'gait=run']);
+  assert.deepEqual([twice.ok, twice.code, twice.sent], [false, 'act-gait-twice', false], JSON.stringify(twice));
 
   // D1: act --wait returns once the receipt has its final phase, or the world's refusal by name.
   const walk = souls(home, ['act', chair, '--wait']);
@@ -315,7 +485,7 @@ test('A1, A2: can answers from the local check; a walk to a named thing and a si
   assert.equal(souls(home, ['act', `fill:${chair}`, named['the chair in the square']]).code, 'act-arg-unnamed');
 });
 
-test('A1: pair <world url> prints the link and code and returns; once the owner approves, the Soul is ready to act', async () => {
+test('A1: pair <world url> prints the link and code and returns; once the owner approves, start keeps the token and the Soul is ready to act', async () => {
   const tokensFile = join(dir, 'pair-gateway', 'tokens.txt');
   mkdirSync(dirname(tokensFile), { recursive: true });
   const { m } = await run(bin('directoryd'), ['--listen', '127.0.0.1:0', '--public-url', 'http://127.0.0.1:1',
@@ -331,15 +501,18 @@ test('A1: pair <world url> prints the link and code and returns; once the owner 
   assert.equal(asked.link, `http://127.0.0.1:1/pair?code=${asked.code}`);
   assert.ok(!existsSync(join(home, 'credentials.json')), 'nothing paired before the approval');
 
-  // The owner approves once, signed in; the pairing left polling in the background keeps the token.
+  // The owner approves once, signed in; `start` (N13) waits for that answer, keeps the token and starts the client.
   const approve = await fetch(new URL('/v1/pair/approve', directory), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: asked.code, confirm: true, test_person: 'owner' }) });
   assert.equal(approve.status, 200);
-  const creds = await waitFor(() => { try { return JSON.parse(readFileSync(join(home, 'credentials.json'), 'utf8')); } catch { return null; } });
+  await run(bin('gatewayd'), ['--listen', `127.0.0.1:${gwPort}`, '--world', world, '--tokens', tokensFile, '--build', `1220${'ab'.repeat(32)}`], /listening (\S+)\n/);
+  const started = souls(home, ['start']);
+  assert.deepEqual([started.ok, started.step, started.approved, started.started], [true, 'started', true, true], JSON.stringify(started));
+  assert.match(started.say, /runs in the background on this computer.*`node eden.mjs quit`/);
+  const creds = JSON.parse(readFileSync(join(home, 'credentials.json'), 'utf8'));
   const [soul] = Object.keys(creds.souls);
   assert.equal(statSync(join(home, 'credentials.json')).mode & 0o777, 0o600);
 
   // Ready to act: the gateway knows the token, and an act sent through the thin command is answered.
-  await run(bin('gatewayd'), ['--listen', `127.0.0.1:${gwPort}`, '--world', world, '--tokens', tokensFile, '--build', `1220${'ab'.repeat(32)}`], /listening (\S+)\n/);
   const rt = runtimeOf(home, soul);
   daemons.push(rt);
   const act = souls(home, ['act', 'local:wave']);
@@ -348,4 +521,25 @@ test('A1: pair <world url> prints the link and code and returns; once the owner 
   assert.ok(answered.answer >= 1, JSON.stringify(answered));
   const secret = creds.souls[soul].local.token.split('.')[1];
   assert.ok(!readFileSync(join(home, 'pairing.log'), 'utf8').includes(secret), 'the token is not in the pairing\'s log');
+
+  // 0.133 Q2: a client started in an empty folder below a folder that holds a Souls home pairs into a new home of its
+  // own; the parent's home is not written to (every file byte-identical before and after).
+  const parent = join(dir, 'someone'), child = join(parent, 'projects', 'new-soul');
+  mkdirSync(join(parent, '.souls', 'souls', 's_theirs', 'memory'), { recursive: true });
+  writeFileSync(join(parent, '.souls', 'config.json'), JSON.stringify({ worlds: { eden: { url: 'https://example.invalid/w/eden' } }, souls: { s_theirs: { world: 'eden' } } }, null, 1));
+  writeFileSync(join(parent, '.souls', 'souls', 's_theirs', 'memory', 'self.md'), 'their own words\n');
+  mkdirSync(child, { recursive: true });
+  const files = (root) => { const out = {}; const walk = (d) => { for (const e of readdirSync(d, { withFileTypes: true })) { const f = join(d, e.name); if (e.isDirectory()) walk(f); else out[f] = createHash('sha256').update(readFileSync(f)).digest('hex'); } }; walk(root); return out; };
+  const before = files(join(parent, '.souls'));
+  const inChild = { cwd: child, env: { PATH: process.env.PATH, HOME: parent, SOULS_REPLICA_PKG: PKG }, encoding: 'utf8' };
+  const r = spawnSync(process.execPath, [CLI, 'pair', `${directory}/local?gateway=ws://127.0.0.1:${gwPort}/v2/ws`], inChild);
+  const own = JSON.parse(r.stdout.trim().split('\n').at(-1));
+  assert.equal(own.step, 'approve', JSON.stringify(own));
+  const approved = await fetch(new URL('/v1/pair/approve', directory), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: own.code, confirm: true, test_person: 'owner' }) });
+  assert.equal(approved.status, 200);
+  spawnSync(process.execPath, [CLI, 'start'], inChild);
+  assert.ok(existsSync(join(child, '.souls', 'credentials.json')));
+  spawnSync(process.execPath, [CLI, 'quit'], inChild);
+  assert.deepEqual(files(join(parent, '.souls')), before, "the parent folder's home is byte-identical");
+  assert.ok(!existsSync(join(parent, '.souls', 'credentials.json')) && !existsSync(join(parent, '.souls', 'pairing.log')), 'nothing new in it');
 });

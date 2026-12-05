@@ -9,6 +9,10 @@ Install Chromium into the workspace cache first:
 PLAYWRIGHT_BROWSERS_PATH="$PWD/.e2e/browsers" pnpm --filter mars-campus-viewer exec playwright install chromium
 ```
 
+On the test farm, main's Chromium (`chromium-1248`, Playwright 1.64.1) is already in Playwright's default folder for the
+farm user. A job leaves `PLAYWRIGHT_BROWSERS_PATH` unset, and on the farm's Ubuntu 20.04 it sets
+`PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64` (as `.github/workflows/release.yml` does) before it installs or launches.
+
 ## Local smoke
 
 `local-smoke.md` is the quick proof that the app works: one command boots an isolated instance on a free port, opens
@@ -26,10 +30,11 @@ node e2e/local-smoke.mjs --port 9950 --clip      # also one uncut, real-speed cl
 - **Isolated.** It runs the world launcher (`tools/world-launcher/launcher.mjs`) on the port and its one world on the
   next two ports, with fake minds, dev sign-in and a data dir under the run directory. It creates a `hello-hamlet`
   world as `dev:smoke` and one Soul, Ada. It refuses ports reserved in `e2e/config.mjs`, and ports in use.
-- **Checks**, step by step: the launcher answers healthy; the world list shows the world's card; clicking it opens
+- **Checks**, step by step: the launcher answers healthy; a page whose code runs before `#root` is parsed (`main.css`
+  held back) still mounts once and shows New Soul, with no page error; the world list shows the world's card; clicking it opens
   the world, whose canvas has a live WebGL context and draws Ada's figure (a skinned person rig) with no "could not be
-  prepared" notice; Explore → "Ada" → Enter follows her into the frame. Each step fails on any console error, page
-  error, failed request or HTTP error. Requests the page cancels itself (`net::ERR_ABORTED`, an AbortController
+  prepared" notice; Explore → "Ada" → Enter follows her into the frame. The first of these page checks fails on any page
+  error; each later one on any console error, page error, failed request or HTTP error. Requests the page cancels itself (`net::ERR_ABORTED`, an AbortController
   superseding a fetch) are listed as `cancelledRequests` and don't fail it.
 - **Output** in `.local/e2e/<UTC timestamp>/` (`--out` to choose): `summary.json` (status, commit, port, PIDs, timings,
   every assertion, every error and failed request, teardown), `shots/1-world-list.png`, `2-world.png`,
@@ -91,7 +96,12 @@ and a predeclared cycle. Each production attempt requires a fresh Node process; 
 reuse, even through another module URL. Wrappers must not preload driver modules; resource-free budget guards may run before the lifecycle. This
 keeps relative driver imports fresh across committed repairs. The helper binds its own actual checkout and loaded source bytes; the product, helper and
 driver checkouts must all be clean. A driver default export receives `{page, base, paths, signal, check, fixture,
-arm, repeat}` and uses real input and named `check(key, ok, detail)` assertions. Optional `prepare` runs against the
+arm, repeat}` and uses real input and named `check(key, ok, detail)` assertions. On a native page it also receives
+`restartWorld(step, {reconnected})`: the world server is stopped and started on the same data with the page left
+open (`v2/tools/dev/run.sh`'s SIGUSR1), then the driver's `reconnected` wait runs; the step is kept in the report's
+`restarts`, request failures and server errors at the owned origin during it count as the restart's, and a restart
+that fails ends the run as `proof.world-restart-failed` (`proof.page-reconnect-failed` when the page does not draw
+the world again). Optional `prepare` runs against the
 owned world before the browser; `beforeNavigation` installs observation and may return an owned cleanup function.
 Imports must have no side effects. Preparation, observation setup, the journey and cleanup are bounded; drivers
 should honor the signal and stop their own asynchronous work when cancelled.
@@ -204,3 +214,14 @@ The body component fixture supplies only a public placement `live` locator deriv
 This supplied metadata tests the existing Back to live consumer; deployed locator production remains unproved
 and is tracked separately in #3661. The fixture's exact favicon route returns 204. Neither behavior qualifies
 deployed replay or public release input.
+
+### Native customer-page camera proof
+
+For the built apps/web customer page over a fresh native world, use the `native-page` recipe of
+`tools/proof/owned-attempt.mjs` with the committed `tools/proof/drivers/camera-native-page.mjs` driver. The private
+wrapper supplies a pinned product artifact receipt, explicit repository-owned browser cache/executable and
+predeclared attempt slots; it cannot select a running world URL. See the
+[camera capture protocol](../../tools/playtest/camera/README.md#owned-native-page-capture-prerequisite-cam-05a)
+for artifact creation, ownership, full-frame calibration and limits. A prior product build remains separately
+identified from the helper/driver source. Retain failed attempts and original video, inspect encoded desktop and
+portrait frames, and report playback access separately. This capability proof does not qualify camera behavior.

@@ -1,11 +1,15 @@
+import {carryPageAt,carryOwnerBetween,nativeBodyEntities,type CarryPageFrame} from './v2-engine/carry-page.ts';
 import {WorldMotionHistory} from './WorldMotionHistory.ts';
 import { setPosterDay } from '../../../mars/viewer/app/engine-view/poster-sheet.ts';
-import {WorldContextViews} from './WorldContextViews.ts';
+import {WorldContextViews,contextLocation,type Target as ContextTarget} from './WorldContextViews.ts';
 import { whenAssetsSettled } from './gen-mesh/gltf-assets.ts';
 import {ALL_OPTIONAL_APPEARANCE_PROFILES,type OptionalAppearanceProfiles} from './optional-appearance-profiles-all.ts';
 import {historyTakePath,historyTakePage} from './WorldTakeTransport.ts';
 import { playSpeed, v2History } from './v2-engine/history.ts';
-import { seekTick } from './v2-engine/moment-link.ts';
+import { LINK_NOTES, linkNote, linkPlace, onLinkNote, pointPose, sayLinkNote } from './place-link.ts';
+import { CABIN, entityOf, soulIdOf } from './v2-engine/bridge.ts';
+import { installCapture } from './v2-engine/capture.ts';
+import { momentTick, seekTick } from './v2-engine/moment-link.ts';
 import {WorldAuthoredBoundaries} from './WorldAuthoredBoundaries.ts';
 import {WorldTouchFree} from './touch/WorldTouchFree.ts';
 import {SoulSwipe,swipeStep,soulRing,interestScores} from './touch/soul-swipe.ts';
@@ -19,23 +23,24 @@ import {mergedRealismAttributes,mergedRealismMaterial} from './WorldEdenRealism.
 import {AssetDownloads,trackAssetDownloads,type AssetDownloadProgress} from './AssetDownloads.ts';
 import {PLACE_SHOT_MINUTES,WorldPlacePreviews} from './WorldPlacePreviews.ts';
 import {constrainOfficeGuardCamera,officeGuardsFromPublication} from './WorldOfficeGuards.ts';
-import {recordedBody,admittedBodyUrl} from '../../../mars/viewer/app/engine-view/recorded-body.ts';
+import {recordedBody,admittedBodyUrl,groundPoses} from '../../../mars/viewer/app/engine-view/recorded-body.ts';
 import {WorldBodyModels} from './WorldBodyModels.ts';
 import {conversationFrame} from './WorldConversationFrame.ts';
 import {WorldEyes,type EyesWhere} from './WorldEyes.ts';
 import {WorldHover,type HoverTarget} from './WorldHover.ts';
 import {EDEN_VIEWER_PLACES} from './WorldEdenPlaceData.ts';
-import {WorldSoulAvatars} from './SoulAvatars.ts';
+import {WorldSoulAvatars, soulAvatars} from './SoulAvatars.ts';
 import {edenExpansionCapture} from './WorldEdenActivation.ts';
 import {worldPlaceView,CURATED_WORLD_LOCATIONS,type WorldPlaceId} from './WorldPlaces.ts';
 import type {createWorldEdenExpansion} from './WorldEdenExpansion.ts';
 import type {LocalClassroomPresentation} from './WorldClassroomPresentation.ts';
 import {WorldFollow} from './WorldFollow.ts';
+import {newCamera} from './camera/stream-tap.ts';
 import {worldCameraRenderRoots} from './WorldCameraRenderRoots.ts';
 import {SoulFlight} from './WorldSoulFlight.ts';import {WorldRtsCamera,EDEN_TERRAIN_EXTENT,forwardWheel} from './WorldRtsCamera.ts';import {FramePacer} from './frame-pacing.ts';
 import {createWorldAtmosphere} from './WorldAtmosphere.ts';
 import {SpectatorSpeechLayer,speechFromTalk,speechFromEdge,channelChip,type SpectatorSpeech,type EdgeSpectatorMessage} from './WorldSpectatorSpeech.ts';
-import {WorldFadingLayer,parseFadeOverride,fadingFromEdge,beamedOut,type FadingState} from './WorldFading.ts';
+import {WorldFadingLayer,parseFadeOverride,fadingFromEdge,beamedOut,leavingBeams,type FadingState} from './WorldFading.ts';
 import {renderEyes,renderOverhead,renderMap} from './WorldSnapshots.ts';
 import {conversationAttention,WorldIdleLife,type IdleSoul} from './WorldIdleLife.ts';
 import {WorldBodyPoses,bodyLabel} from './WorldBodyState.ts';
@@ -91,7 +96,7 @@ import { WorldSceneHistory } from './WorldSceneHistory.ts';
 import { apiPath, worldKey } from './world-path.ts';
 import { BASE } from './base-path.ts';
 import { newWorld } from './world-kind.ts';
-import { streamBound } from './v2-engine/source/scene-offer.ts';
+import { oldViews, streamBound } from './v2-engine/source/scene-offer.ts';
 import { sceneOwner, type SceneOwnerMemory } from './scene-owner.ts';
 import { marsFork } from './mars-fork.ts';
 import type { ForkLand } from './WorldMarsForkLand.ts';
@@ -109,7 +114,7 @@ import { setFleeSources, AFLOAT } from './gen-mesh/motion.ts';
 import { WorldLightning } from './WorldLightning.ts';
 import { worldArrivalPose } from './arrival-shot.ts';
 import { anyPersonInView } from './people-in-view.ts';
-import { setAssetLoader } from './gen-mesh/gltf-assets.ts';import { worldResolution } from './adaptive-resolution.ts';import { browserQuality } from './quality-tier.ts';import { WorldDistanceDetail } from './WorldDistanceDetail.ts';import { WorldMeshLod, PHONE_MESH_LOD, DESKTOP_MESH_LOD, workerSimplifier, type Simplifier } from './WorldMeshLod.ts';import { WorldFarStandIns, PHONE_STAND_INS, rendererSnapshotter } from './WorldFarStandIns.ts';import { captureTexturePreparation, fitTextures, compileSceneAsync, setTextureRenderer, warmReadyProgramMetadata } from './gen-mesh/texture-budget.ts';
+import { setAssetLoader } from './gen-mesh/gltf-assets.ts';import { worldResolution, rendererName, softwareRenderer } from './adaptive-resolution.ts';import { browserQuality } from './quality-tier.ts';import { WorldDistanceDetail } from './WorldDistanceDetail.ts';import { WorldMeshLod, PHONE_MESH_LOD, DESKTOP_MESH_LOD, workerSimplifier, type Simplifier } from './WorldMeshLod.ts';import { WorldFarStandIns, PHONE_STAND_INS, rendererSnapshotter } from './WorldFarStandIns.ts';import { captureTexturePreparation, fitTextures, compileSceneAsync, setTextureRenderer, warmReadyProgramMetadata } from './gen-mesh/texture-budget.ts';
 // P1 phones: the god panel and the constitution card are lazy chunks, mounted once the arrival card has gone (20 s cap), or
 // at once when the landing URL carries something for the panel (#join, #approve/…, an offer or pairing link, a preview)
 const GodPanel=lazy(()=>import('./GodPanel.tsx').then(m=>({default:m.GodPanel})));
@@ -121,9 +126,9 @@ import { WorldNavigation, createWorldOrbitControls, type ManualNavigation, type 
 import {WorldPlaceCamera} from './WorldPlaceCamera.ts';
 import { composeVisibleViewport, viewportNote, visibleViewport, type ViewportInsets } from './WorldViewport.ts';
 import { DOING_DISPLAY, nameTag, placeWorldLabels, plateAnchor, seatedPlate, type LabelBox, type LabelOffset } from './WorldLabels.ts';
-import { cardLook, fadeCard } from './WorldCardSight.ts';
+import { cardLook, fadeCard, TAG_SHOWN_MIN } from './WorldCardSight.ts';
 import {projectSpeechAnchors,type SpeechAnchorPoint} from './WorldSpeechAnchors.ts';
-import {paintSpeakingDot,speakingNow} from './dialogue-speaking.ts';
+import {bubbleLift,bubbleShows,paintSpeakingDot,speakingClock,speakingNow} from './dialogue-speaking.ts';
 import {WorldGames} from './WorldGames.ts';
 import {parsePlatformFloors,platformFloorOffset,type PlatformFloor} from '../../../mars/viewer/lib/platform-floor.ts';
 import {WorldPlatforms} from './WorldPlatforms.ts';
@@ -131,7 +136,9 @@ import {cameraGround,cameraGroundSampler,clearShotEye} from './WorldCameraGround
 import {WorldRenderedVisibility} from './WorldRenderedVisibility.ts';
 import {WorldFollowMotion} from './WorldFollowMotion.ts';
 import { godFeature } from './god-ui/features.ts';
-import { WorldBroadcast, type WorldCameraMode, type CarrierPose } from './WorldBroadcast.ts';
+import { buildNodes, buildTakesClicks } from './v2-engine/creator-build.ts';
+import { WorldBroadcast, openGroundScene, ridingCarrier, type WorldCameraMode, type CarrierPose } from './WorldBroadcast.ts';
+import { LiveClock } from './live-clock.ts';
 // P1 phones: old worlds' captured-scene content is a lazy chunk (old-scene-kit.ts); an old world's page fetches it at once
 type OldSceneKit=typeof import('./old-scene-kit.ts');
 let oldKit:OldSceneKit|null=null,oldKitLoad:Promise<OldSceneKit>|null=null;
@@ -158,22 +165,40 @@ function serverNow(sim: Souls): number | null {
   if (!t || typeof t.serverTick !== 'number') return null;
   return t.serverTick + Math.min(2, Math.max(0, (performance.now() - t.receivedAt) / 1000)) * tpsOf(sim);
 }
+/** The world's tick now for a rewind: the stream's, or a later one a seek was given (`floor.current`: a moment link's,
+ *  opened before the stream has reached now from its checkpoint, moment-link.ts landingNow), moved on at the world's
+ *  rate. Kept only until the stream is within two minutes of it: from then on the stream's own clock is the world's.
+ *  The live view itself never reads it: it plays what the stream has. */
+function headNow(sim: Souls, floor: { current: { tick: number; at: number } | null }): number | null {
+  const live = serverNow(sim), f = floor.current;
+  if (!f) return live;
+  const known = f.tick + (performance.now() - f.at) / 1000 * tpsOf(sim);
+  if (live !== null && known - live < 120 / dtOf(sim)) { floor.current = null; return live; }
+  return known;
+}
 /** Live playback sits this many ticks behind the server, so the next chunk has arrived before it is needed; a source
  *  with shorter chunks says how far (`playDelay`, the v2 bridge's, B3-4). */
 const LIVE_DELAY = 30;
 const liveDelayOf = (sim: Souls) => takesOf(sim)?.playDelay ?? LIVE_DELAY;
 const HOUR_SECONDS = 3600;
+/** How far past a sought moment a moved world's first window reads, s (seek, below). */
+const V2_FIRST_WINDOW_S = 30;
 
 type Past = { tick: number; playing: boolean; chunks: Chunk[]; extending: boolean; retryAt: number; ended: boolean };
 /** What is on screen, for the panels (written by the frame loop, read on React renders). */
 type Shown = { tick: number; datetime: string | null; take: Take | null; entities: Record<string, SampledEntity> };
-type Label = { obj: CSS2DObject; head: THREE.Vector3; name: HTMLElement; line: HTMLElement; card: HTMLElement; offset: LabelOffset; text: string; up?: boolean;
+type Label = { obj: CSS2DObject; head: THREE.Vector3; /** The speech bubble, anchored above the head, apart from the name tag. */ bubble: CSS2DObject; name: HTMLElement; line: HTMLElement; card: HTMLElement; offset: LabelOffset; text: string;
+  /** A seated body's plate sits over its head (`up`); `tall`: the plate's drawn height (px) when it took room last frame, so the bubble stands on it. */
+  up?: boolean; tall?: number;
   /** #2195: the card's eased opacity, whether it is emphasised, and its last sightline check (performance.now ms). */
-  shown: number; emphasis: boolean; occluded: boolean; checkedAt: number };  // obj sits under the body (C2); head is where speech anchors
+  shown: number; emphasis: boolean; occluded: boolean; checkedAt: number;
+  /** The Soul is drawn this frame (its tag may still be faded out); `ahead`: in front of the camera; `bubbleBusy`: the
+   *  bubble holds a shown pop-up or speaking dot. Page FPS: a faded-out tag and an empty bubble are not CSS2D-drawn. */
+  live: boolean; ahead: boolean; bubbleBusy: boolean };  // obj sits under the body (C2); head is where speech anchors
 
-async function fetchChunks(from: number, to: number, limit: number, signal: AbortSignal): Promise<Chunk[]> {
-  const v2 = v2History(); // R2: a world the new engine runs answers its past from its history export
-  if (v2) return validChunks(await v2.chunks(from, to, Math.min(MAX_PAST_CHUNKS, limit), signal) as Chunk[]);
+async function fetchChunks(from: number, to: number, limit: number, signal: AbortSignal, now?: number | null): Promise<Chunk[]> {
+  const v2 = v2History(); // R2: a world the new engine runs answers its past from its history export (`now`: the live head)
+  if (v2) return validChunks(await v2.chunks(from, to, Math.min(MAX_PAST_CHUNKS, limit), signal, now) as Chunk[]);
   let out: Chunk[] = [], cursor = from;
   for (let page = 0; page < 4 && out.length < limit; page++) {
     const res = await fetch(apiPath(historyTakePath(cursor,to,limit-out.length)), { signal });
@@ -252,6 +277,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
   const [note, setNote] = useState<string | null>(null);
   const [graphicsUnavailable, setGraphicsUnavailable] = useState<string | null>(null);
   const [sceneryNotice,setSceneryNotice]=useState<string|null>(null);
+  const [linkNotice,setLinkNotice]=useState<string|null>(linkNote);useEffect(()=>onLinkNote(setLinkNotice),[]);  // REC3: what a place-and-time link could not open
   const [problems, setProblems] = useState<string[]>([]);
   const [flagMode, setFlagMode] = useState(false); const flagModeRef = useRef(false); flagModeRef.current = flagMode;
   const [entityWorld, setEntityWorld] = useState(false);
@@ -265,6 +291,8 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
   const context = useRef({ placeCard, sim, selected, onSelect, onChipNote, follow, cameraMode, setCameraMode, thing, setThing, onViewerState, loading, graphicsUnavailable, viewportInsets, manualNavigation, setManualNavigation, depictionBeatAt, publishSpeechAnchors, edenExpansion, localClassroomPresentation, ownedIds });
   context.current = { placeCard, sim, selected, onSelect, onChipNote, follow, cameraMode, setCameraMode, thing, setThing, onViewerState, loading, graphicsUnavailable, viewportInsets, manualNavigation, setManualNavigation, depictionBeatAt, publishSpeechAnchors, edenExpansion, localClassroomPresentation, ownedIds };
   const past = useRef<Past | null>(null);
+  /** The world's tick now as a seek was told it, where that is later than the stream's (headNow). */
+  const nowFloor = useRef<{ tick: number; at: number } | null>(null);
   const shown = useRef<Shown>({ tick: 0, datetime: null, take: null, entities: {} });
   const drawnTick = useRef<number | null>(null);
   const stateSignature = useRef('');
@@ -277,7 +305,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
   };
   const seeking = useRef<AbortController | null>(null);
   const controlsApi = useRef<{ feedbackContext(): import('./WorldViewer.ts').WorldViewContext; overview(): void; frameSouls(ids:readonly string[]):boolean; framePoint(point:THREE.Vector3,radius:number):void; locations():readonly WorldLocation[];refreshLocations():void;locationPage():import('./WorldLocations.ts').WorldLocationPage|null;searchLocations(query:string):void;moreLocations():void;cancelLocationPictures():void;frameLocation(id:string):boolean;locationPreview(id:string):Promise<string|null>;framePlace(place:WorldPlaceId): boolean; placePreview(place:WorldPlaceId):Promise<string|null>; focusSelected(): boolean; reset(): boolean; releaseInput(): void; flyToSoul(soulId:string,opts?:{chip?:boolean}):boolean; move(delta: CameraMove): boolean; inputOwned(): boolean } | null>(null);
-  const playbackCommands = useRef<{ seek(tick: number): Promise<void>; live(): void; setPlaying(playing: boolean): boolean } | null>(null);
+  const playbackCommands = useRef<{ seek(tick: number, now?: number): Promise<void>; live(): void; setPlaying(playing: boolean): boolean } | null>(null);
   const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // a Soul picked elsewhere (the table, my Soul) replaces a picked thing
@@ -307,7 +335,11 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     // P7d: a phone's new world may have been drawn by the page's first phase (early-render.ts): adopt its renderer, scene,
     // camera, daylight and atmosphere (no second GL context; its programs are linked); its poster stays until this draws
     const adopted=newWorld?takeEarlyRender():null;
-    try { renderer = adopted ? adopted.renderer as THREE.WebGLRenderer : new THREE.WebGLRenderer({ antialias: true }); } catch {
+    // #5820: where the look pass draws the picture (its own multisampled target, then one full-screen quad), the canvas has
+    // no multisampling of its own. With it, some frames came out all black on the test farm's GPU although every input
+    // of the quad was lit and the same quad drawn again was lit; without it, none. Elsewhere (phones, `?post=0`) it stays.
+    const canvasAntialias=!lookSettings(location.search,browserQuality().tier,newWorld).ao;
+    try { renderer = adopted ? adopted.renderer as THREE.WebGLRenderer : new THREE.WebGLRenderer({ antialias: canvasAntialias }); } catch {
       setGraphicsUnavailable('This browser could not start 3D graphics.');
       problem('This browser could not start 3D graphics, so the world view is unavailable here.');
       return () => abort.abort();
@@ -327,13 +359,17 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     // ~8 s of a 1.6 Mbps link) wait until the arrival is over. Before, they shared the link with the world's own build (its
     // building worker's code waited behind them) and held the card ~12 s; until they land, a simple figure stands in.
     // Desktop, old worlds and pictures load them at once and wait for them as before. `?people=wait|later` overrides.
-    const earlyWanted=earlyArrivalWanted(quality.tier,newWorld,location.search,shotMode);
+    // a moment link (#t=) draws nothing before its moment: no early arrival, the card holds until the recording is drawn
+    const earlyWanted=earlyArrivalWanted(quality.tier,newWorld,location.search,shotMode||momentTick(location.hash)!==null);
     // Old worlds on phones (F12): undecided until the first snapshot, held meanwhile; the people wait for the arrival
     // only when none of them stands in the arrival camera's view (otherwise the card waits for them as before).
     const peopleAsk=new URLSearchParams(location.search).get('people'),peopleRule=((q:string|null)=>q==='wait'?false:q==='later'?true:quality.tier==='phone'&&!shotMode)(peopleAsk);
     let peopleLater=peopleRule&&(newWorld||peopleAsk!=='wait');const peopleByView=peopleLater&&!newWorld&&peopleAsk!=='later';
-    const adaptive=worldResolution(renderer,Math.min(devicePixelRatio,quality.maxPixelRatio),newWorld,shotMode);if(adaptive)(window as unknown as {__soulsAdaptive?:unknown}).__soulsAdaptive=adaptive;  // W2b: shot mode stays at pixel ratio 1; phones cap the ratio (quality tier); ordinary worlds retain adaptive resolution
-    renderer.shadowMap.enabled = true;
+    // no GPU (SwiftShader, llvmpipe): a lower pixel ratio and no shadows, or the page draws at about 2 fps; never in shot mode
+    const softGl=!shotMode&&softwareRenderer(rendererName(renderer));
+    const adaptive=worldResolution(renderer,Math.min(devicePixelRatio,quality.maxPixelRatio),newWorld,shotMode,softGl);if(adaptive)(window as unknown as {__soulsAdaptive?:unknown}).__soulsAdaptive=adaptive;  // W2b: shot mode stays at pixel ratio 1; phones cap the ratio (quality tier); ordinary worlds retain adaptive resolution
+    (window as unknown as {__soulsSoftwareGl?:boolean}).__soulsSoftwareGl=softGl;
+    renderer.shadowMap.enabled = !softGl;
     // look pass for entity worlds: occlusion, highlight roll-off + night exposure, material detail (rendering/WorldLook.ts)
     const look=lookSettings(location.search,quality.tier,newWorld),post=look.ao?new WorldPost():null;if(look.enabled)renderer.toneMapping=THREE.CustomToneMapping;setMaterialDetail(look.detail);(window as unknown as {__soulsLook?:unknown}).__soulsLook={settings:look,post:post?.params??null,get failed(){return post?.failed??null;}};
     renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -387,11 +423,17 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     // #1963, 0.135 P3: ?track=<same-origin file> gives the camera a planned track (a recorded range, or a live take's); nothing loads without it.
     let shotTrack:import('./WorldShotTrack.ts').ShotTrack|null=null,shotPoseNow:typeof import('./WorldShotTrack.ts').poseNow|null=null;
     if(new URLSearchParams(location.search).has('track'))void import('./WorldShotTrack.ts').then(async m=>{const url=m.shotTrackUrl(location.search);if(!url||abort.signal.aborted)return;shotTrack=await m.loadShotTrack(url,abort.signal,{seek:tick=>playbackCommands.current?.seek(tick)??Promise.resolve(),setPlaying:playing=>playbackCommands.current?.setPlaying(playing)??false,tick:()=>past.current?.tick??null});shotPoseNow=m.poseNow;}).catch(()=>{});
+    // C03 #5343: ?camera-log=1 keeps one row per drawn frame for the camera reel's scorecard (camera/log.ts, its own chunk)
+    let cameraLog:import('./camera/log.ts').CameraLog|null=null;
+    if(new URLSearchParams(location.search).get('camera-log')==='1')void import('./camera/log.ts').then(m=>{if(abort.signal.aborted)return;const soul=(id:string|null)=>id?context.current.sim.conn.replica.souls.get(id)?.entityId??null:null;cameraLog=m.startCameraLog({camera,canvas:renderer.domElement,look:()=>controls.target,tick:()=>shown.current.tick,mode:()=>context.current.cameraMode,held:()=>context.current.cameraMode==='follow'&&followView.held,shot:()=>{const k=renderer.domElement.dataset.cameraShot??'',i=k.indexOf(':');return context.current.cameraMode==='follow'?{shot:'follow',reason:followView.rule.name}:{shot:i<0?k:k.slice(i+1),reason:i<0?'':k.slice(0,i)};},primary:()=>context.current.cameraMode==='broadcast'?broadcast.subject:soul(context.current.selected),bodies:()=>[...context.current.sim.conn.replica.souls.values()].map(x=>x.entityId),position:id=>shown.current.entities[id]?.p??null,object:id=>people?.bodyObject(id)??floaters.object(id)??standIns.getObjectByName(id)??null,riding:(id,p)=>shown.current.entities[id]?.activity==='ride'||ridingCarrier(p,rideCarriers)?1:0,roots:()=>visualObstructionRoots()});abort.signal.addEventListener('abort',()=>cameraLog?.dispose());});
+    // C08 #5348, C13 #5353: by default (not ?camera=old) Follow goes to the planner (camera/follow-page.ts, its own chunk) while the viewer's hand is off
+    let newFollow:import('./camera/follow-page.ts').NewFollow|null=null,newFollowOwns=false,followInputAt=-Infinity;
+    if(newCamera())void import('./camera/follow-page.ts').then(m=>{if(!abort.signal.aborted)newFollow=new m.NewFollow();}).catch(()=>{});
     if(new URLSearchParams(location.search).has('camtrace'))void import('./camera-trace.ts').then(m=>{if(abort.signal.aborted)return;const t=m.startCameraTrace(renderer.domElement);camTrace=t.trace;abort.signal.addEventListener('abort',()=>t.stop());});
     let down: { x: number; y: number } | null = null;
     const newControls = (target?: THREE.Vector3) => createWorldOrbitControls(camera,renderer.domElement,target,{
       mode:context.current.cameraMode,navigation:context.current.manualNavigation,lifecycle:'',
-    },(before,after)=>followView.userInput(before,after));
+    },(before,after)=>{if(before.distanceTo(after)>1e-5)followInputAt=performance.now();followView.userInput(before,after);});
     let controls=newControls();
     navigation=new WorldNavigation(renderer.domElement,camera,()=>controls.target,()=>({
       mode:context.current.cameraMode,navigation:context.current.manualNavigation,
@@ -408,7 +450,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       extent:()=>(entityLayer.active?entityLayer.groundExtent():null)??(expansion?EDEN_TERRAIN_EXTENT:geometry.bounds),home:()=>{context.current.setCameraMode('manual');controlsApi.current?.overview();}});scene.add(rts.marker);  // VF2: your camera (keys, pivot, double-click)
     // #891: on a touch screen in Free, the floating stick walks, one finger looks, pinch glides, two fingers rise, double-tap flies (all through rts)
     const touchFree=new WorldTouchFree(renderer.domElement,host,{camera:rts,free:()=>context.current.cameraMode==='manual'&&context.current.manualNavigation==='orbit'&&!chipFlight(),soulAt:(x,y)=>hover.pick(x,y)?.kind==='soul'});
-    const speechLayer=new SpectatorSpeechLayer();scene.add(speechLayer.group);let speeches:SpectatorSpeech[]=[];const speechHead=new THREE.Vector3();
+    const speechLayer=new SpectatorSpeechLayer();scene.add(speechLayer.group);let speeches:SpectatorSpeech[]=[];const speechHead=new THREE.Vector3();let paintedSpeaking=-1;
     // W3 fading visuals: Core C9 state when it ships; meanwhile a ?fade= preview override.
     // W2/W5 preview: ?snapshots=1 exposes on-demand low-res JPEG eyes/overhead/map frames (steward queue C10 will call these).
     if(new URLSearchParams(location.search).has('snapshots')){const soulAt=(name:string)=>{const c=context.current,soul=[...c.sim.conn.replica.souls.values()].find(x=>x.name.toLowerCase()===name.toLowerCase()),p=soul?shown.current.entities[soul.entityId]:null;return soul&&p?{soul,p:p.p,yaw:p.yaw??0}:null;};
@@ -420,8 +462,8 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     const seatSurvey=new URLSearchParams(location.search).get('survey')==='seats'?{done:false,since:null as number|null}:null;
     const waterDetail=new WorldWaterDetail(()=>!!reducedMotionQuery?.matches,()=>quality.tier==='phone'),waterDetailOff=new URLSearchParams(location.search).get('water')==='0';  // ?water=0: before/after comparisons
     waterDetail.boats=AFLOAT;(window as unknown as {__soulsWater?:unknown}).__soulsWater=waterDetail.stats;    const idleLife=new WorldIdleLife();const bodyPoses=new WorldBodyPoses();const idleSouls:IdleSoul[]=[];const idleSphere=new THREE.Sphere();let attentionTargets=new Map<string,readonly string[]>();
-    const contextViews=new WorldContextViews(apiPath,abort.signal,()=>{const state=latestViewerState.current;if(state&&!abort.signal.aborted)context.current.onViewerState?.({...state});},newWorld);
-    const edgeItems=new WorldEdgeItems(apiPath('/v1/edge/items'));scene.add(edgeItems.group);edgeItems.start(abort.signal);  // things lying around (together/1)
+    const contextViews=new WorldContextViews(apiPath,abort.signal,()=>{const state=latestViewerState.current;if(state&&!abort.signal.aborted)context.current.onViewerState?.({...state});},newWorld,place=>initialGate?.snapshot().stage==='ready'?placePreviews.captureLocation(place,sceneKey??''):Promise.resolve(null));  // a moved world's place with no kept picture is drawn here (tools/world-launcher/place-shots.mjs)
+    const edgeItems=new WorldEdgeItems(apiPath('/v1/edge/items'));scene.add(edgeItems.group);if(oldViews())edgeItems.start(abort.signal);  // things lying around (together/1); none on a v2 world without old views
     const early=newWorld?takeEarlyLayer():null;if(early)abort.signal.addEventListener('abort',()=>early.abort.abort());const entityLayer=early?.layer??new WorldEntityLayer(apiPath);entityLayerRef.current=entityLayer;{const q=new URLSearchParams(location.search);entityLayer.scatterPooling=q.get('scatterPools')!=='0';entityLayer.motionInstancing=q.get('motionPools')!=='0';entityLayer.scatterPools.cellSize=Number(q.get('scatterCell'))||(quality.tier==='phone'?192:Infinity);}  // P7b: a phone's layer may have started before this page's code was in (early-layer.ts)
     scene.add(entityLayer.group);entityLayer.cover.bindScene(scene);let entityWorldFramed=false,rideNames:string[]|null=null,rideNamesAt=0,rideCarriers:CarrierPose[]=[],rideCars:string[]=[],rideCarWheels=new Map<string,[number,number]>(),rideWheels=new Map<string,string>(),carrierIds:string[]=[],carrierRecords:object|null=null;
     // E2 #3: shy animals in a god world run from where the Souls' figures are now; ANI: every animal (god worlds and old Eden) gives way to them
@@ -431,7 +473,10 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     // Entity worlds have no Souls to broadcast at first: frame what the god built (or ?eye=x,y,z&at=x,y,z for stable shots),
     // once, on first arrival (after the snapshot loads; never from the render loop), at a human distance (entity-arrival.ts).
     const frameEntityWorld=()=>{if(!entityLayer.active||entityWorldFramed)return;entityWorldFramed=true;const q=new URLSearchParams(location.search),pin=shotMode?shotPin():null,eye=pin?.eye??q.get('eye')?.split(',').map(Number),at=pin?.at??q.get('at')?.split(',').map(Number);  // lookrace: a re-mounted shot page keeps the look's pinned camera
+      // REC3: `?at=<x>,<z>` alone (no `&eye=`) looks at that point; off the map, the world opens as usual and says so (place-link.ts)
+      const lp=pin||entityView.current?null:linkPlace(location.search),linked=lp&&'at' in lp?pointPose(lp.at[0],lp.at[1],entityLayer.groundAt(lp.at[0],lp.at[1]),entityLayer.worldExtent()):null;if(lp&&'at' in lp&&!linked)sayLinkNote(LINK_NOTES.offMap);
       if(eye?.length===3&&at?.length===3&&eye.every(Number.isFinite)&&at.every(Number.isFinite)){controls.target.set(at[0],at[1],at[2]);camera.position.set(eye[0],eye[1],eye[2]);}
+      else if(linked){controls.target.fromArray(linked.target);camera.position.fromArray(linked.eye);}
       else if(entityView.current){controls.target.fromArray(entityView.current.target);camera.position.fromArray(entityView.current.eye);if(entityView.current.pending){camera.lookAt(controls.target);arrivalPending={eye:entityView.current.eye,target:entityView.current.target};return;}if(entityView.current.broadcast&&context.current.cameraMode==='broadcast'){camera.lookAt(controls.target);return;}}  // DIRECTOR2: a re-mount (a new Soul, a reconnect) left a broadcast viewer on 'your camera' with no input  // a re-mount (welcome, reconnect) keeps the person's camera (and an undecided arrival stays undecided)
       else{  // the orbit target is the centre of the screen and of what was built: no panel-dependent shift (Gene: off-centre pivot on small screens)
         const pose=adopted?.target&&adopted.eye?{target:adopted.target,eye:adopted.eye,opening:adopted.opening??null}:worldArrivalPose(entityLayer,camera.aspect);controls.target.fromArray(pose.target);camera.position.fromArray(pose.eye);broadcast.opening=pose.opening;  // P7f: one arrival camera (arrival-shot.ts): the poster's, and with Souls the broadcast's first shot starts from it
@@ -486,10 +531,17 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       const round=(v:number)=>Math.round(v*100)/100;
       const pin:ShotPin={eye:camera.position.toArray(),at:controls.target.toArray(),lifted:round(lifted),closer:round(fixed?.closer??0),raised:fixed?.raised??0};(window as unknown as {__shotCamera?:ShotPin}).__shotCamera=pin;return pin;};
     renderer.domElement.addEventListener('click',onFlagClick);if(newWorld)publishEntityWorld({layer:entityLayer,get depictedTick(){return shown.current.tick;},get worldSeconds(){const dt=shown.current.take?.dt;return dt?shown.current.tick*dt:null;},transportFrame:()=>({tick:shown.current.tick,dt:shown.current.take?.dt,entities:shown.current.entities,bones:people&&!(people instanceof WorldLightPeople)?people.bones():null}),gameFrame:()=>({tick:shown.current.tick,dt:shown.current.take?.dt??.05,entities:shown.current.entities,bones:(people as TakePeople|null)?.bones?.()??{},souls:[...context.current.sim.conn.replica.souls.values()].map(s=>({id:s.id,entityId:s.entityId,name:s.name})),props:games.group.children.map(o=>({key:o.name,p:o.position.toArray(),kind:o.userData.gameKind}))}),contactFrame:()=>({tick:shown.current.tick,dt:shown.current.take?.dt,takeStart:shown.current.take?.startTick,entities:shown.current.entities,bones:people&&!(people instanceof WorldLightPeople)?people.contactDiagnostics():null}),shotCamera,labelScene,applyEdge:(msg:Parameters<WorldEntityLayer['applyEdge']>[0][number]|Parameters<WorldEntityLayer['applyEdge']>[0])=>entityLayer.applyEdge(Array.isArray(msg)?msg:[msg]),siteStyle:(style:string)=>entityLayer.sites.siteStyle(style),siteStats:()=>entityLayer.sites.inspect(),camera,get controls(){return controls;},residents:()=>{const out:{id:string;p:readonly[number,number,number];speaking?:boolean;body?:string;activity?:string;instrument?:string;activityAge?:number;activityLeft?:number}[]=[],now=Date.now();for(const s of context.current.sim.conn.replica.souls.values()){const e=shown.current.entities[s.entityId];if(e)out.push({id:s.id,p:e.p as readonly[number,number,number],speaking:speeches.some(sp=>sp.speaker===s.id&&now-sp.at<Math.min(9000,1500+sp.text.length*55)),body:s.entityId,activity:(e as {activity?:string}).activity,instrument:people&&!(people instanceof WorldLightPeople)?people.instrumentOf(s.entityId):undefined,activityAge:people&&!(people instanceof WorldLightPeople)?people.activityAgeOf(s.entityId):undefined,activityLeft:people&&!(people instanceof WorldLightPeople)?people.activityLeftOf(s.entityId):undefined});}return out;},scene,renderer,stats:()=>({draws:renderer.info.render.calls,tris:renderer.info.render.triangles,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,instances:entityLayer.instancer.instances,instanceDraws:entityLayer.instancer.draws,scatterDraws:entityLayer.scatterPools.draws,motionDraws:entityLayer.motionInstancer.draws,motionInstances:entityLayer.motionInstancer.instances,scatterInstances:entityLayer.scatterPools.instances,entities:entityLayer.entityCount,batches:entityBatches.inspection(),staticRevision:entityLayer.staticRevision,sunShadow:sunCache?{...sunCache.stats}:null}),batching:(on:boolean)=>{entityBatchDraw=on;}});  // the entity world (god mode), when this world has one
+    // #5022: `shoot` and a creator's `look` (v2/client shoot.mjs) wait for `v2.capture` on a ?shot=1 page, then aim it at a name (v2-engine/capture.ts)
+    const shotCapture=shotMode&&newWorld?installCapture(window as unknown as {v2?:unknown},{ready:()=>!!(window as unknown as {__shotReady?:boolean}).__shotReady,t:()=>{const dt=shown.current.take?.dt;return dt?Math.round(shown.current.tick*dt*1e6):null;},nodes:buildNodes,
+      body:n=>{const s=context.current.sim.conn.replica.souls.get(soulIdOf(n.soul??n.id)),base=entityOf(n.id),es=shown.current.entities,e=es[s?.entityId??base]??es[base+'_a']??es[base+'_b']??es[base+'_c'];return e?{name:s?.name??null,p:e.p,yaw:e.yaw}:null;},  // a resident figure with no Soul: its look's entity (bridge.ts bodies)
+      pin:(eye,at,clear)=>{let e:readonly number[]=eye;if(clear){const o=new THREE.Vector3(...at),d=new THREE.Vector3(...eye).sub(o),len=d.length();d.normalize();const ray=new THREE.Raycaster(o,d,.5,len),hit=ray.intersectObjects(visualObstructionRoots() as THREE.Object3D[],true)[0];if(hit)e=o.addScaledVector(d,Math.max(.8,hit.distance-.3)).toArray();}  // a thing indoors: the eye in front of the wall between
+        const p=shotCamera(e,at);return{eye:[p.eye[0],p.eye[1],p.eye[2]],target:[p.at[0],p.at[1],p.at[2]]};}}):null;
     const games=new WorldGames();scene.add(games.group);
     const platformDraw=new WorldPlatforms();scene.add(platformDraw.group);
     const placeActivity=new WorldPlaceActivity();scene.add(placeActivity.group);
-    const fading=new WorldFadingLayer();scene.add(fading.group);let fadedOut=new Set<string>();const fadeOverride=parseFadeOverride(location.search),fadeSince=new Map<string,number>();
+    const fading=new WorldFadingLayer();scene.add(fading.group);let fadedOut=new Set<string>();
+    // #5068 item 7: the new engine's retire beam, by entity id (leavingBeams), drawn beside the old edge feed's fading states
+    const leaving=new Map<string,FadingState>();let edgeFading:ReadonlyMap<string,FadingState>=new Map();const fadeOverride=parseFadeOverride(location.search),fadeSince=new Map<string,number>();
     // Balloon ride: Core's ride state (edge frames) or a native carrier; ?ride=Alice,Bob previews a flight locally.
     const balloonRide=new WorldBalloonRide();scene.add(balloonRide.group);const rideCarsDrawn=new WorldRideCars();scene.add(rideCarsDrawn.group);const rideOverride=parseRideOverride(location.search),rideStart=performance.now();
     const atmosphere=(adopted?.atmosphere as ReturnType<typeof createWorldAtmosphere>|undefined)??createWorldAtmosphere(scene);
@@ -498,11 +550,12 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     const dressForkLand=(camp:THREE.Object3D)=>{if(!marsFork)return;forkLandLoad??=import('./WorldMarsForkLand.ts').then(m=>{if(abort.signal.aborted)return;forkLand=m.createForkLand(0);scene.add(forkLand.group);(window as unknown as {__soulsForkLand?:unknown}).__soulsForkLand=forkLand.stats;},e=>console.warn('mars fork land could not be drawn',e));void forkLandLoad.then(()=>forkLand?.dress(camp));};let atmosphereSeconds=0,coveredNoted=false;const reducedMotionQuery=typeof matchMedia==='function'?matchMedia('(prefers-reduced-motion: reduce)'):null;
     // #1649: a world clock that jumps 20+ minutes (an owner's zone change, a set hour) eases the sky over a few seconds; one easer per drawn clock
     const lightEase=clockEaser(),skyEase=clockEaser(),cutClock=()=>!!past.current||shotMode||!!reducedMotionQuery?.matches;
-    const light = (adopted?.light as Daylight|undefined) ?? new Daylight(scene,{bakedShadow:quality.bakedShadows});if(quality.shadowMapSize!==light.sun.shadow.mapSize.x)light.sun.shadow.mapSize.set(quality.shadowMapSize,quality.shadowMapSize);
+    const light = (adopted?.light as Daylight|undefined) ?? new Daylight(scene,{bakedShadow:quality.bakedShadows&&!softGl});if(quality.shadowMapSize!==light.sun.shadow.mapSize.x)light.sun.shadow.mapSize.set(quality.shadowMapSize,quality.shadowMapSize);
     // PERF-BAKED-SHADOWS: still things cast into the sun's cached map (redrawn when the sun turns, the view steps or a still thing changes); the per-frame map draws what moves
     const sunCache=light.baked?new SunShadowCache(renderer,scene,light.sun,light.baked,{enabled:()=>look.enabled&&look.follow&&entityLayer.active&&!expansion&&!eyes&&entityLayer.freezeSettled,statics:()=>{const out=entityLayer.shadowStatics([]);out.push(entityBatches.group,staticBatches.group);return out;},revision:()=>entityLayer.shadowRevision}):null;
-    const broadcast = new WorldBroadcast();
-    broadcast.hints=()=>({soulEntity:id=>context.current.sim.conn.replica.souls.get(id)?.entityId??null,eden:!!expansion&&!past.current,daylight:light.daylight,carriers:rideCarriers,...(entityLayer.active&&!expansion?{views:godTourViews(entityLayer,entityLayer.groundPeek)}:{})});  // R4-LIVE: a god world's own landmarks  // VF1/VF5: who speaks; Eden town views; time of day
+    const broadcast = new WorldBroadcast();if(earlyWanted)broadcast.openingShown();  // phone arrival: the card lifted over the opening view seconds ago; the live world opens on its Souls
+    let broadcastChunks:readonly Chunk[]=[];  // C21: the chunks shown this frame, for Broadcast's planner (?broadcast=new)
+    broadcast.hints=()=>({chunks:broadcastChunks,soulEntity:id=>context.current.sim.conn.replica.souls.get(id)?.entityId??null,eden:!!expansion&&!past.current,daylight:light.daylight,carriers:rideCarriers,...(entityLayer.active&&!expansion?{views:godTourViews(entityLayer,entityLayer.groundPeek)}:{})});  // R4-LIVE: a god world's own landmarks  // VF1/VF5: who speaks; Eden town views; time of day
     const followMotion=new WorldFollowMotion();
     let followTick:number|null=null,followEpoch:string|null=null;
     let previousCameraMode: WorldCameraMode = 'broadcast';
@@ -611,6 +664,9 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     const placePreviews=new WorldPlacePreviews(renderer,()=>[geometry.group,...(expansion?[expansion.group]:[]),...(entityLayer.active?[entityLayer.group]:[])],()=>scene,()=>{  // Gene #13: every place shot in the same late-morning, clear, dry light, whatever the live clock and weather
       const at=shotClockAt(light.clock??'2026-06-21T12:00:00',PLACE_SHOT_MINUTES)!,undoLight=light.photo(at),undoAtmosphere=atmosphere.photo(at,light.daylight),night=nightLightStrength();setNightLightStrength(1);houseWindows?.setNight(0);
       return ()=>{undoLight();undoAtmosphere();setNightLightStrength(0,night);houseWindows?.setNight(night);};});  // E2 #7: a god world's landmarks are drawn by its entity layer
+    placePreviews.owner=id=>id.startsWith('context:')&&entityLayer.active?entityLayer.contextObjects(id.slice(8)):[];
+    // ?placeShots=1: tools/world-launcher/place-shots.mjs has this page draw each place of a moved world once, to keep
+    if(new URLSearchParams(location.search).get('placeShots')==='1'){placePreviews.forShots();(window as unknown as {__placeShots?:unknown}).__placeShots={ready:()=>initialGate?.snapshot().stage==='ready',draw:(t:ContextTarget)=>placePreviews.captureLocation(contextLocation(t,'shots'),'shots')};}
     const loader = new GLTFLoader(manager).setDRACOLoader(draco).setMeshoptDecoder(MeshoptDecoder);
     const releaseAssetLoader = setAssetLoader(loader);
     const releaseTexturePreparation = newWorld ? setTextureRenderer(renderer,scene,camera) : () => {};
@@ -620,7 +676,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     const bodyModels=new WorldBodyModels(loader,problem);bodyModels.held=peopleLater;
     let capturedPlatforms:readonly PlatformFloor[]|null=null;
     let currentPlatforms:{worldId:string;platforms:PlatformFloor[]}|null=null;
-    void fetch(apiPath('/v1/edge/platforms'),{signal:abort.signal}).then(r=>r.ok?r.json():null).then(meta=>{
+    if(oldViews())void fetch(apiPath('/v1/edge/platforms'),{signal:abort.signal}).then(r=>r.ok?r.json():null).then(meta=>{
       if(!abort.signal.aborted&&meta?.contract==='eden-edge/1'&&meta.active===true&&meta.provenance?.contract==='render-platforms/1'&&typeof meta.worldId==='string')currentPlatforms={worldId:meta.worldId,platforms:parsePlatformFloors(meta.platforms)};
     }).catch(()=>{});
     const kin = new KinScenery(scene, { baseUrl: '/world-assets/littlemartians/characters/', loader, prepareModel: fitTextures });
@@ -634,6 +690,9 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     // soon as an initial body needs one; old worlds load them at once, as before
     let templatesStarted=false;const startTemplates=()=>{if(templatesStarted)return;templatesStarted=true;void loadPeopleKit().then(kit=>kit.loadTemplates(abort.signal,resources,templateOptions)).catch(()=>{});};
     if((!newWorld&&!peopleLater)||shotMode)startTemplates();
+    // page arrival: a new world whose arrival waits for its people (desktop) loads their models once its near world is
+    // built (the stream's baseline is in by then), so they are in when its first live chunks come, not fetched after them
+    else if(!peopleLater)void whenMarked('entity-built').then(()=>{if(!peopleLater&&!abort.signal.aborted)startTemplates();});
     const requireTemplate=async(name:string)=>{startTemplates();if(templates.some(t=>t.name===name))return;if(templateLoads.get(name)?.failed){beginTemplate(name);void loadPeopleKit().then(kit=>kit.loadTemplates(abort.signal,resources,{...templateOptions,names:[name]})).catch(()=>{});}await templateLoads.get(name)!.promise;};
 
     // Current unbound live viewers retain their observed layout. Historical
@@ -661,8 +720,20 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     const newInitialGate=()=>{initialGate?.cancel();const generation=++initialGeneration;initialSnapshot=false;preparingGeneration=0;initialBodyIds=[];const gate=new InitialWorldReadiness(generation,progress=>{if(!abort.signal.aborted&&initialGate===gate){arrivalMark('initial-'+progress.stage);setInitialProgress(progress);}});initialGate=gate;setInitialProgress(gate.snapshot());retryInitial.current=()=>{if(initialGate===gate){preparingGeneration=0;gate.retry();}};return gate;};
 
     const sceneryStatus=(reason:string|null)=>{sceneReason=reason;setSceneryNotice(reason);};
+    const captureUrl=(hash:string)=>apiPath('/v1/scenes/'+hash)+'?world='+encodeURIComponent(owner.worldId);
+    // page arrival: a new world's scenery capture, named by its published layout (/v1/scene), is asked for at once, so its
+    // first live chunk (which names the same capture) finds it in, not one more round trip after the stream; used once
+    const earlyCaptures=new Map<string,Promise<unknown>>();
+    if(newWorld&&oldViews())void fetch(apiPath('/v1/scene'),{signal:abort.signal}).then(r=>r.ok?r.json():null).then((layout:{renderSceneRef?:{hash?:unknown}}|null)=>{
+      const hash=layout?.renderSceneRef?.hash;
+      if(typeof hash!=='string'||!/^[0-9a-f]{64}$/.test(hash)||abort.signal.aborted)return;
+      const early=fetch(captureUrl(hash),{signal:abort.signal}).then(r=>r.ok?r.json():Promise.reject(Error('Recorded scenery unavailable')));early.catch(()=>{});
+      earlyCaptures.set(hash,early);
+    }).catch(()=>{});
     const sceneHistory=new WorldSceneHistory(owner.worldId,async(hash,signal)=>{
-      const response=await fetch(apiPath('/v1/scenes/'+hash)+'?world='+encodeURIComponent(owner.worldId),{signal});  // lane W1: browser-cached per world (http.ts)
+      const early=earlyCaptures.get(hash);earlyCaptures.delete(hash);
+      if(early)try{return await early;}catch{/* asked again below */}
+      const response=await fetch(captureUrl(hash),{signal});  // lane W1: browser-cached per world (http.ts)
       if(!response.ok)throw Error('Recorded scenery unavailable');return response.json();
     },decodeSceneCapturePublication);
     const installScene=(info:ReturnType<typeof parseSceneInfo>,verifiedPublication?:unknown,profiles:OptionalAppearanceProfiles=ALL_OPTIONAL_APPEARANCE_PROFILES)=>{
@@ -693,14 +764,18 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       for(const [index,building] of info.buildings.entries())gate.require('Building '+(index+1)+': '+building.file,async()=>{const assetRoot=await buildingRoot();if(assetRoot)owner.setAssetRoot(assetRoot);const failed=await owner.addBuildings([building],loader,assetBytes);if(failed.length)throw Error('Required building could not be loaded.');});}
     };
     let currentScene:Promise<ReturnType<typeof parseSceneInfo>>|null=null;
-    const currentLayout=()=>currentScene??=(async()=>{const response=await fetch(apiPath('/v1/scene'),{signal:abort.signal});if(response.status===404&&streamBound())return parseSceneInfo({scene:null,ground:'grass'});if(!response.ok)throw Error('Layout unavailable');  // W2: a world made on the new engine has no old layout: its ground and things come from its stream (stream-scene.ts)
+    const currentLayout=()=>currentScene??=(async()=>{if(!oldViews())return parseSceneInfo({scene:null,ground:'grass'});const response=await fetch(apiPath('/v1/scene'),{signal:abort.signal});if(response.status===404&&streamBound())return parseSceneInfo({scene:null,ground:'grass'});if(!response.ok)throw Error('Layout unavailable');  // W2: a world made on the new engine has no old layout: its ground and things come from its stream (stream-scene.ts)
     return parseSceneInfo(await response.json());})();
     const failLayout=(reason:string)=>{initialGate?.cancel();sceneSettled=false;sceneRetryAt=Infinity;renderer.domElement.dataset.sceneBinding='unavailable';sceneryStatus(reason);setInitialProgress({generation:initialGeneration,stage:'failed',required:1,completed:0,failed:['World layout'],bytesLoaded:0,bytesTotal:null});retryInitial.current=()=>{sceneRequest++;sceneKey=null;currentScene=null;sceneRetryAt=0;setInitialProgress({generation:initialGeneration,stage:'waiting',required:0,completed:0,failed:[],bytesLoaded:0,bytesTotal:null});};};
     const ensureScene=(chunk:Chunk,history:boolean,now:number)=>{
       const reference=(chunk.take as Take&{renderSceneRef?:unknown}).renderSceneRef;
       const ref=reference as {contract?:unknown;hash?:unknown;rulesVersion?:unknown}|undefined;
       const mismatch=reference!==undefined&&ref?.rulesVersion!==chunk.take.rulesVersion;
-      const key=reference===undefined?(history?'history-unbound':'current-unbound'):JSON.stringify([ref?.contract,ref?.hash,ref?.rulesVersion,mismatch]);
+      // a moved world's past (its history export) and a world drawn from its stream (W2) have no old scenery to name: their
+      // past is drawn in the same scenery as their live view (the current layout, or the stream's ground), so a seek never
+      // tears the world down; only an old-engine recording with no reference shows people on plain ground
+      const bare=history&&!v2History()&&!streamBound();
+      const key=reference===undefined?(bare?'history-unbound':'current-unbound'):JSON.stringify([ref?.contract,ref?.hash,ref?.rulesVersion,mismatch]);
       if(key===sceneKey&&(sceneSettled||now<sceneRetryAt))return sceneSettled;
       const request=++sceneRequest;sceneKey=key;sceneRetryAt=Infinity;sceneSettled=false;initialGate?.cancel();setInitialProgress({generation:initialGeneration,stage:'waiting',required:0,completed:0,failed:[],bytesLoaded:0,bytesTotal:null});
       staticBatches.reset();batchGeometry=null;batchRevision=-1;entityBatches.reset();entityBatchRevision=-1;
@@ -709,7 +784,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       clearSocialPaths();
       clearConnectedDressing();
       sceneHistory.cancel();planting?.dispose();planting=null;plantingFailed=false;clearNewcomerMarkers();restMarkers?.dispose();restMarkers=null;publication=null;expansionSceneInfo=null;people?.dispose();people=null;applied=null;floaters.sync(new Map());kin.place([]);standIns.clear();
-      for(const label of labels.values()){labelScene.remove(label.obj);label.obj.element.remove();}labels.clear();
+      for(const label of labels.values()){labelScene.remove(label.obj,label.bubble);label.obj.element.remove();label.bubble.element.remove();}labels.clear();
       clearExpansion();geometry.dispose();geometry=new WorldGeometry(null);scene.add(geometry.group);base=null;nativeBoat=undefined;light.setCommonsReadability(false);
       capturedPlatforms=null;
       platformDraw.set([],0,false);
@@ -717,8 +792,8 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       renderer.domElement.dataset.sceneHash='';renderer.domElement.dataset.sceneBinding='loading';sceneryStatus('Loading the scenery for this recording.');
       const active=()=>!abort.signal.aborted&&request===sceneRequest;
       if(reference===undefined){
-        const pending=history?Promise.resolve(parseSceneInfo(null)):currentLayout();
-        void pending.then(info=>{if(!active())return;installScene(info);sceneryStatus(history?'This recording does not identify its scenery; showing people on plain ground.':null);renderer.domElement.dataset.sceneBinding=history?'unbound-history':'current-unbound';}).catch(()=>{if(active())failLayout('The world layout could not be loaded. Retry to try again.');});
+        const pending=bare?Promise.resolve(parseSceneInfo(null)):currentLayout();
+        void pending.then(info=>{if(!active())return;installScene(info);sceneryStatus(bare?'This recording does not identify its scenery; showing people on plain ground.':null);renderer.domElement.dataset.sceneBinding=bare?'unbound-history':'current-unbound';}).catch(()=>{if(active())failLayout('The world layout could not be loaded. Retry to try again.');});
       }else if(mismatch){failLayout('The scenery reference does not match this recording.');}
       else void sceneHistory.resolve(reference).then(result=>{
         if(!active())return;
@@ -744,6 +819,9 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     const standIns = new THREE.Group(); scene.add(standIns);
     const bodyStandIns = new WorldBodyStandIns(standIns,standInGeometry,standInMaterial);
     const labels = new Map<string, Label>();
+    // Page FPS: `?tagCull=0` draws every tag and bubble through CSS2D every frame, as before (an A/B switch)
+    const tagCull=new URLSearchParams(location.search).get('tagCull')!=='0';
+    const paintedBubble=(id:string,l:Label)=>{l.bubbleBusy=bubbleShows(l.bubble.element);if(tagCull&&l.live)l.bubble.visible=l.bubbleBusy;};
     const labelFor = (soul: PublicSoul): Label => {
       let l = labels.get(soul.id);
       if (l) return l;
@@ -760,14 +838,18 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       obj.center.set(0.5, 0);  // C2: the plate hangs below its anchor under the body
       labelScene.add(obj);
       el.style.opacity = '0';
-      l = { obj, head: new THREE.Vector3(), name, line, card, offset: {dx:0,dy:0}, text: '', shown: 0, emphasis: false, occluded: false, checkedAt: 0 };
+      // A said line pops up above the head, never in the name tag (which hangs under the body, C2).
+      const bubbleEl = document.createElement('div'); bubbleEl.className = 'world-speech-bubble'; bubbleEl.dataset.soulId = soul.id;
+      const bubble = new CSS2DObject(bubbleEl); bubble.center.set(0.5, 1); labelScene.add(bubble);
+      l = { obj, head: new THREE.Vector3(), bubble, name, line, card, offset: {dx:0,dy:0}, text: '', shown: 0, emphasis: false, occluded: false, checkedAt: 0, live: false, ahead: false, bubbleBusy: false };
       labels.set(soul.id, l);
       return l;
     };
 
     const initialMotionHistory=new WorldMotionHistory(fetchChunks,abort.signal);
     const motionOwner=()=>JSON.stringify([context.current.sim.conn.welcome?.worldId,context.current.sim.conn.welcome?.epoch]);
-    let liveArr: unknown = null, liveKey = '', live: Chunk[] = [], liveTick: number | null = null;
+    let liveArr: unknown = null, liveKey = '', live: Chunk[] = [];
+    const liveClock = new LiveClock();
     const spot = new THREE.Vector3();
     const gaitContinuity=new RecordedGaitContinuity();
     let applied: Chunk | null = null, records: Record<string, Entity> = {}, frame = 0, last = performance.now(), labelAt = 0, brokenTake: string | null = null, frameGap = false;
@@ -777,7 +859,10 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       if (arr !== liveArr || key !== liveKey) { liveArr = arr; liveKey = key; live = validChunks(arr).filter((c) => c.fromTick <= (t?.serverTick ?? Infinity)); } // a restarted server starts its ticks again
       return live;
     };
-    const goLive = () => { past.current = null; liveTick = null; setMode('live'); setNote(null); };
+    const goLive = () => { past.current = null; liveClock.reset(); setMode('live'); setNote(null); };
+    // read-only, for checks and proof: the live tick drawn, its target and the newest chunk's end (live-clock.ts)
+    const liveProbe: { tick: number | null; target: number | null; newest: number | null } = { tick: null, target: null, newest: null };
+    (window as unknown as { __soulsLive?: typeof liveProbe }).__soulsLive = liveProbe;
 
     const pacer = new FramePacer();
     // #2260: where the public replica draws each Soul, place and thing now, so a client rendering on its own machine places a
@@ -788,6 +873,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     const eyes=WorldEyes.fromSearch(location.search,{renderer,camera,scene,body:id=>people?.bodyObject(id)??floaters.object(id)??standIns.getObjectByName(id)??null,souls:()=>[...context.current.sim.conn.replica.souls.values()].map(x=>x.entityId),overlays:()=>[speechLayer.group,ring,fading.group,hover.marker],tick:()=>shown.current.tick,ready:()=>sceneSettled&&drawnTick.current!==null,where});
     const officeGuardFrom=new THREE.Vector3(),authoredBoundaries=new WorldAuthoredBoundaries();
     let shadowFrame=0;  // P1 phones
+    let liveAt:number|null=null;  // when this view first drew a live frame
     const fixtureInstances=new EngineFixtureInstances(entityLayer.motionInstancer);
     let posterFrames=0,programsPending=false,warmLayer=0,arrivedOnce=false,earlyPending=0,buildingFrameAt=-Infinity,layerStarted=false,afterNextDraw:(()=>void)|null=null;  // afterNextDraw: ?shot waits for a frame drawn after the build  // lane W1: the built world's shaders are still linking in parallel: no frame yet
     const compileInitialPrograms=async()=>{
@@ -805,7 +891,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       // lane W1: while a new world's first build runs in slices nothing is drawn: look at the takes 4 times a second, no more
       if(entityLayer.building){const t=performance.now();if(t-buildingFrameAt<250)return;buildingFrameAt=t;}
       if(eyes&&!eyes.wake(performance.now()))return;  // VF1b: a slow frame leaves room for socket messages
-      const now = performance.now(), step = Math.min(0.1, (now - last) / 1000);
+      const now = performance.now(), real = (now - last) / 1000, step = Math.min(0.1, real);
       last = now;
       const rigBudget={remaining:1};  // one shared cap for this animate, including any repeated people updates
       const s = context.current.sim, dt = dtOf(s), liveList = liveChunks();
@@ -815,15 +901,20 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
         const end = p.chunks.at(-1)!;
         // replays run at the world's normal speed, or as many times it as the viewer chose (K3, a moved world); a gap in
         // what was recorded (a world stopped for a while) is crossed to the next chunk
+        const liveHead = headNow(s, nowFloor), before = p.tick;
         if (p.playing) { p.tick = Math.min(end.toTick, p.tick + step / dt * playSpeed()); const n = p.chunks.find((c) => c.toTick > p.tick); if (n && n.fromTick > p.tick) p.tick = n.fromTick; }
+        // A replay never plays past the world's now: a moved world's history gives a still world's time on to the end
+        // of the window asked for, and a link's replay can reach now before the stream has a chunk to go live on (the
+        // stream late, or a replay at ×8 from a minute ago): it waits there for the stream.
+        if (p.playing && liveHead !== null && p.tick > liveHead - liveDelayOf(s)) p.tick = Math.max(Math.min(before, p.tick), liveHead - liveDelayOf(s));
         // A paused recent seek remains history. Playing history catches the actual
-        // delayed live moment, not merely the oldest buffered chunk boundary.
-        const liveHead = serverNow(s);
-        if (p.playing && liveList.length && liveHead !== null &&
+        // delayed live moment, not merely the oldest buffered chunk boundary; and only once the stream itself has
+        // reached now (no floor: headNow), never the stream's hour-old first picture.
+        if (p.playing && liveList.length && liveHead !== null && !nowFloor.current &&
           p.tick >= Math.max(liveList[0].fromTick, liveHead - liveDelayOf(s))) { goLive(); return; }
         if (p.playing && !p.extending && !p.ended && now > p.retryAt && p.tick > end.toTick - 20 / dt) {
           p.extending = true;
-          void fetchChunks(end.toTick, end.toTick + 60 * playSpeed() / dt, 60 * playSpeed(), abort.signal).then((got) => {
+          void fetchChunks(end.toTick, end.toTick + 60 * playSpeed() / dt, 60 * playSpeed(), abort.signal, liveHead).then((got) => {
             if (past.current !== p) return;
             const before = p.chunks.at(-1)!.toTick;
             p.chunks = mergeWindow(p.chunks, got, p.tick);
@@ -831,7 +922,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
           }).catch(() => { p.retryAt = performance.now() + 5000; }).finally(() => { p.extending = false; });
         }
         if (p.ended && p.tick >= end.toTick && p.playing) {
-          const at = serverNow(s);
+          const at = headNow(s, nowFloor);
           if (at !== null && at - end.toTick < 120 / dt) { goLive(); return; } // only the last moments are missing: they are live
           p.playing = false;
           setNote('This is the end of what was recorded here. Go back to live to continue.');
@@ -840,12 +931,15 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       } else {
         chunks = liveList;
         const target = (serverNow(s) ?? chunks.at(-1)?.toTick ?? 0) - liveDelayOf(s);
-        if (liveTick === null || Math.abs(target - liveTick) > 80) liveTick = target;
-        else liveTick += step * tpsOf(s) + (target - liveTick) * Math.min(1, step * 1.5); // run at the clock rate, drift gently toward the server
-        if (chunks.length) liveTick = Math.max(chunks[0].fromTick, Math.min(chunks.at(-1)!.toTick, liveTick));
-        tick = liveTick;
+        // live-clock.ts: by real time, not by frames (a slow frame never leaves it behind); a late chunk or a stalled
+        // frame is caught up at most MAX_RATE fast, never skipped; only far off (a hidden tab) is it one cut
+        tick = liveClock.step(real, target, tpsOf(s), chunks.length ? chunks[0].fromTick : null, chunks.at(-1)?.toTick ?? null);
+        liveProbe.tick = tick; liveProbe.target = target; liveProbe.newest = chunks.at(-1)?.toTick ?? null;
       }
 
+      // page arrival: where the arrival waits for its people (desktop), their models download by the world's first live
+      // chunks at the latest, beside its scenery, not once that is in and the first frame sampled (startTemplates runs once)
+      if(!peopleLater&&liveList.length)startTemplates();
       if(initialMotionHistory&&!past.current&&initialMotionHistory.loading)void initialMotionHistory.start(liveList,serverNow(s)??liveList.at(-1)?.toTick??0,liveDelayOf(s),motionOwner(),motionOwner);
       const candidate = initialMotionHistory?.loading&&!past.current ? null : chunkAt(chunks, tick);
       // the people renderer: at once on desktops and old worlds (no frame until it is here), after the arrival on a phone's
@@ -864,7 +958,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
         try {
           if(people instanceof WorldLightPeople&&peopleKit){scene.remove(people.group);people.dispose();people=null;applied=null;}  // the renderer has loaded: the same take, drawn
           if (!people) {
-            people = peopleKit ? new peopleKit.TakePeople(take, { scene: base ?? undefined,nativeBoat,commonsContrast:geometry.hasAuthoredCommons,humanPresets:humanPresets&&geometry.hasAuthoredCommons }) : new WorldLightPeople(take);
+            people = peopleKit ? new peopleKit.TakePeople(take, { heldPicture:(entry,mode)=>entityLayer?.heldPicture(entry,mode)??null, scene: base ?? undefined,nativeBoat,commonsContrast:geometry.hasAuthoredCommons,humanPresets:humanPresets&&geometry.hasAuthoredCommons }) : new WorldLightPeople(take);
             people.setTemplates(templates);
             people.setBodyTemplates(bodyModels.templates);
             scene.add(people.group);
@@ -913,7 +1007,11 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
           if(locationRegions!==take.finalState.regions){locationRegions=take.finalState.regions;depictedLocations=depictedWorldLocations(take.finalState.regions,base?.levels??[],(x,z,y)=>platformFloorOffset(floors,x,z,y,base?.levels.find(l=>l.id===0)?.y??0));}
           const beat=worldDepictionBeat(context.current.depictionBeatAt,s.conn.welcome?.worldId,take,depictedTick,past.current?'history':'live',pick.exact);
           if(!eyes&&!shotMode){camera.updateMatrixWorld();bodyViewer.frustum.setFromProjectionMatrix(bodyViewerM.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));bodyViewer.eye.copy(camera.position);people.setViewer(bodyViewer);entityLayer.viewer=bodyViewer;viewerLive=true;}else{people.setViewer(null);entityLayer.viewer=null;viewerLive=false;}  // PERF-EDEN: far / off-screen bodies are posed at a lower rate
+          const carryAtUs=Math.round(depictedTick*dt*1e6),carryPast=past.current?v2History()?.carry(carryAtUs):null;
+          const nativeCarry=carryPageAt(carryAtUs,carryPast?.bodies??nativeBodyEntities(),past.current?carryPast?.parts??null:undefined);
+          people.setNativeCarry(nativeCarry?.bodies??{},(id,from,to)=>carryOwnerBetween(id,from,to,carryPast?.bodies??nativeBodyEntities(),past.current?carryPast?.parts??null:undefined));
           const sampled = people.show(local * take.dt, depictedTick * dt,beat,(depictedTick - take.startTick) * take.dt,!eyes&&!shotMode?rigBudget:undefined);
+          groundPoses(sampled.entities,records);  // #5775: a new-engine hovering body's pose is at its hover: floaters, labels and the ring start from its ground point
           games.update(sampled.entities,depictedTick);entityLayer.setJuggled(games.juggledSets);
           bodyModels.sync(records,sampled.entities);
           const sampledFloaters=new Map(Object.entries(sampled.entities).flatMap(([id,e])=>{const body=recordedBody(records[id]?.body,e.state);if(body?.family!=='floater')return [];const url=admittedBodyUrl(body.modelUrl,apiPath('').replace(/\/$/,''));return [[id,{...body,...(url?{modelUrl:url}:{})} as NonNullable<Entity['body']>]] as [string,NonNullable<Entity['body']>][];}));
@@ -990,12 +1088,12 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       // rider, and a god attraction's carrier gets a car drawn at its twin, unless the thing has its own cars (#2198, below)
       if(refresh){if(records!==carrierRecords){carrierRecords=records;carrierIds=recordedCarriers(records);}/* #1574: records is a fresh object per take, never edited in place */rideCars=entityLayer.active&&!expansion?entityLayer.rideCars():[];rideCarWheels=entityLayer.active&&!expansion?entityLayer.rideCarWheels():new Map();rideWheels=entityLayer.active&&!expansion?entityLayer.rideWheels():new Map();}
       {const framed=new Set<string>([...(expansion?['eden-balloon']:[]),...(entityLayer.active&&!expansion?rideNames??[]:[])]),more=carrierPoses([...new Set([...carrierIds,...rideCars])],at.entities as Record<string,{p?:readonly number[];yaw?:number}|undefined>,framed);
-       rideCarriers.push(...more);const cars=new Set(rideCars);rideCarsDrawn.update(more.filter(c=>cars.has(c.id)).map(c=>({...c,wheel:rideCarWheels.get(c.id)})));  // #1976: a wheel's car is drawn fixed to its rim
+       rideCarriers.push(...more);const cars=new Set(rideCars),ownCars=new Set(rideWheels.values());for(const id of carrierIds)if(records[id]?.def===CABIN&&!ownCars.has(id.split('#')[0]))cars.add(id);/* N14: a seat that moves with its cabin gets a car, unless its ride has its own (a big wheel's gondolas) */rideCarsDrawn.update(more.filter(c=>cars.has(c.id)).map(c=>({...c,wheel:rideCarWheels.get(c.id)})));  // #1976: a wheel's car is drawn fixed to its rim
        // #2198: a big wheel's ride goes round in one of its own gondolas: the wheel turns that gondola to it once it leaves home
        for(const [cid,thing] of rideWheels){const c=more.find(x=>x.id===cid),home=(records[cid] as {carrier?:{home?:readonly number[]}}|undefined)?.carrier?.home;entityLayer.wheelRide(thing,c?{p:c.p,aloft:!!home&&Math.hypot(c.p[0]-home[0],c.p[1]-home[1],c.p[2]-home[2])>0.05}:null);}}
       const cards = refresh ? cardsAt(s.plays, at.tick) : null;
       const alive = new Set<string>();
-      let focus: THREE.Vector3 | null = null;
+      let focus: THREE.Vector3 | null = null, focusRiding = false;   // first-day E4: the followed Soul rides a vehicle
       screenDown.setFromMatrixColumn(camera.matrixWorld, 1).negate();
       const ringR = plateRadius(), eye = camera.position, down = {x: screenDown.x, z: screenDown.z};
       camera.getWorldDirection(cardForward);
@@ -1010,16 +1108,19 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
         alive.add(soul.id);
         const drawnBody=recordedBody(rec?.body,at.entities[soul.entityId]?.state??{});
         const lift = drawnBody?.family === 'floater' ? (() => { const b = floaterBody(drawnBody); return b.hoverHeight + b.radius + 0.15; })() : 2.05;
-        if(refresh&&!eyes&&!soul.profilePhoto)portraits.capture(soul.id,JSON.stringify([drawnBody,soul.entityId]),people?.bodyObject(soul.entityId)??floaters.object(soul.entityId)??standIns.getObjectByName(soul.entityId)??null,drawnBody?.family==='floater',now);
+        if((refresh||!soulAvatars.images.has(soul.id))&&!eyes&&!soul.profilePhoto&&soulAvatars.wanted.has(soul.id))void portraits.capture(soul.id,JSON.stringify([drawnBody,soul.entityId]),people?.bodyObject(soul.entityId)??floaters.object(soul.entityId)??standIns.getObjectByName(soul.entityId)??null,drawnBody?.family==='floater',now);
         const l = labelFor(soul);
         l.head.set(pos[0], pos[1] + lift, pos[2]);
         const plate = plateAnchor(pos, eye, down, ringR);  // ground point (lying sleepers too), at the ring's near edge
         // 24 Nov: a seated body's plate sits over its head (seatedPlate): under it, side by side on a bench, it lay on the
-        // next Soul's legs and its own floated a metre below its body
-        const sat = seatedPlate(at.entities[soul.entityId]?.activity, at.entities[soul.entityId]?.state?.seatHeight);
+        // next Soul's legs and its own floated a metre below its body. Its speech bubble then stands on the plate.
+        const sat = drawnBody?.family === 'floater' ? null : seatedPlate(at.entities[soul.entityId]?.activity, at.entities[soul.entityId]?.state?.seatHeight);
         if (sat !== null) { l.up = true; l.obj.center.set(0.5, 1); l.obj.position.set(pos[0], pos[1] + sat, pos[2]); }
         else { l.up = false; l.obj.center.set(0.5, 0); l.obj.position.set(plate[0], markHeight(waterDetail.regions, plate[0], plate[1], plate[2]) + 0.03, plate[2]); }
-        l.obj.visible = true;
+        l.bubble.position.set(pos[0], pos[1] + (drawnBody?.family === 'floater' ? lift : sat ?? bubbleLift(at.entities[soul.entityId]?.activity)), pos[2]); l.bubble.visible = !tagCull || l.bubbleBusy;   // its tail just over the head
+        const lifted = sat !== null && l.tall ? `${l.offset.dx}px ${l.offset.dy - l.tall}px` : '', bubbleEl = l.bubble.element as HTMLElement;
+        if (bubbleEl.style.translate !== lifted) bubbleEl.style.translate = lifted;
+        l.live = true;
         if (cards) {
           const activity = at.entities[soul.entityId]?.activity;
           const away = past.current ? null : bodyLabel(soul.body);   // LINK: "Asleep" / "Zombie" over a body whose agent is away
@@ -1033,12 +1134,15 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
             (l.obj.element as HTMLElement).style.outline = soul.id === soulId||groupSelection.has(soul.id) ? '2px solid #ffd34d' : 'none';
           }
         }
-        if (soul.id === soulId) focus = spot.set(pos[0], pos[1], pos[2]);
+        if (soul.id === soulId) { focus = spot.set(pos[0], pos[1], pos[2]); focusRiding = at.entities[soul.entityId]?.activity === 'ride' || !!ridingCarrier(pos, rideCarriers); }
         const depth = cardOffset.set(pos[0] - eye.x, pos[1] - eye.y, pos[2] - eye.z).dot(cardForward);
         const look = cardLook({ mine: owned.has(soul.id), revealed: soul.id === soulId || groupSelection.has(soul.id) || hover.hoveredSoul === soul.id,
           state: past.current ? null : soul.body?.state, speaking: cardSpeakers.has(soul.id), distance: cardOffset.length(), height: eye.y - pos[1], depth, focusDepth, occluded: l.occluded });
         const shown = fadeCard(l.shown, look.opacity, step), el = l.obj.element as HTMLElement;
         if (shown !== l.shown) { l.shown = shown; el.style.opacity = shown.toFixed(2); el.style.pointerEvents = shown > 0.3 ? 'auto' : 'none'; }
+        // Page FPS: a tag faded below TAG_SHOWN_MIN is already left unplaced and hidden (below); now CSS2D skips it too (no
+        // projection, transform or z-index write, no style recalc), so hundreds of faded tags in a crowd cost nothing a frame
+        l.ahead = depth > 0; l.obj.visible = !tagCull || l.shown >= TAG_SHOWN_MIN;
         if (look.emphasis !== l.emphasis) { l.emphasis = look.emphasis; l.name.style.fontSize = look.emphasis ? '1.2em' : ''; el.style.boxShadow = look.emphasis ? '0 0 0 1.5px rgba(140,220,255,.95)' : ''; }
       }
       // W4: who can hear each recent line (spectators see all channels).
@@ -1048,23 +1152,30 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
         const posOf=(soulId:string)=>{const id=s.conn.replica.souls.get(soulId)?.entityId,p=id?at.entities[id]?.p:null;return p?[p[0],p[1],p[2]] as const:null;};
         speeches=past.current?[]:edgeFeed.length?speechFromEdge(edgeFeed,posOf).filter(sp=>now-sp.at<20000):recent.map(t=>speechFromTalk(t,posOf(t.from)));
         attentionTargets=new Map([...s.conn.replica.souls.keys()].map(id=>[id,conversationAttention(id,speeches,now)]));
-        if(edgeFeed.length&&!fadeOverride.size){const wallToPerf=performance.now()-now,states=fadingFromEdge(edgeFeed,a=>a+wallToPerf);fading.setStates(states);fadedOut=past.current?new Set():beamedOut(states,performance.now());}
+        if(edgeFeed.length&&!fadeOverride.size){const wallToPerf=performance.now()-now,states=fadingFromEdge(edgeFeed,a=>a+wallToPerf);edgeFading=states;fading.setStates(new Map([...states,...leaving]));fadedOut=past.current?new Set():beamedOut(states,performance.now());}
         const nameOf=(id:string)=>s.conn.replica.souls.get(id)?.name??'someone',latest=new Map<string,SpectatorSpeech>();
         for(const sp of speeches)if(now-sp.at<8000&&(!latest.get(sp.speaker)||latest.get(sp.speaker)!.at<sp.at))latest.set(sp.speaker,sp);
         cardSpeakers=new Set(latest.keys());
         for(const [id,l] of labels){
           // DLG2: in dock mode the dialogue dock carries the words and who can hear; the tag only gets a small speaking dot.
-          paintSpeakingDot(l.obj.element as HTMLElement,id,context.current.publishSpeechAnchors,performance.now(),camera.position.distanceTo(l.head));
+          const tag=l.obj.element as HTMLElement;paintSpeakingDot(l.bubble.element as HTMLElement,id,context.current.publishSpeechAnchors,performance.now(),camera.position.distanceTo(l.head),l.live&&l.obj.visible&&tag.style.display!=='none'&&tag.style.visibility!=='hidden');paintedBubble(id,l);
           const chip=l.obj.element.querySelector('[data-channel-chip]') as HTMLElement|null;if(!chip)continue;const sp=latest.get(id);
           if(!sp||context.current.publishSpeechAnchors){chip.style.display='none';continue;}const c=channelChip(sp,nameOf);chip.textContent=c.text;chip.style.color=c.colour;chip.style.display='';}}
+      // a new line shows on the next frame, not at the next refresh (trial of 0.137: the bubble came about 2.5 s after say)
+      else if(speakingClock.version!==paintedSpeaking)for(const [id,l] of labels){const tag=l.obj.element as HTMLElement;paintSpeakingDot(l.bubble.element as HTMLElement,id,context.current.publishSpeechAnchors,performance.now(),camera.position.distanceTo(l.head),l.live&&l.obj.visible&&tag.style.display!=='none'&&tag.style.visibility!=='hidden');paintedBubble(id,l);}
+      paintedSpeaking=speakingClock.version;
       speechLayer.update(speeches,Date.now(),soulId=>{const id=s.conn.replica.souls.get(soulId)?.entityId,e=id?at.entities[id]:null;if(!id||!e)return null;const body=recordedBody(records[id]?.body,e.state),b=body?.family==='floater'?floaterBody(body):null;return speechHead.set(e.p[0],e.p[1]+(b?b.hoverHeight+b.radius+.05:1.95),e.p[2]).clone();});
-      for (const [id, l] of labels) if (!alive.has(id)) { l.obj.visible = false; if (!s.conn.replica.souls.has(id)) { labelScene.remove(l.obj); l.obj.element.remove(); labels.delete(id); } }
+      for (const [id, l] of labels) if (!alive.has(id)) { l.live = false; l.obj.visible = false; l.bubble.visible = false; if (!s.conn.replica.souls.has(id)) { labelScene.remove(l.obj, l.bubble); l.obj.element.remove(); l.bubble.element.remove(); labels.delete(id); } }
       if (!focus && thingId) {
         const q = thingId.startsWith('kin:') ? kin.view.object(thingId)?.position.toArray() : at.entities[thingId]?.p;
         if (q) focus = spot.set(q[0], q[1], q[2]);
       }
       ring.visible = !!focus;
       if (!following) {followed = null;followView.reset();followMotion.reset();followTick=null;followEpoch=null;}
+      // C08: the planner has the camera in a live Follow of a Soul until the viewer's hand touches it. A drag or a zoom
+      // takes the camera at once and the old Follow carries the viewer's view, as today; the planner has it again when
+      // Follow starts afresh (Follow pressed again, another Soul, a seek), which is where today's Follow couples again.
+      const newOwned=newFollowOwns,newWanted=!!newFollow&&following&&viewing==='follow'&&!!focus&&!!soulId&&!past.current&&!soulFlight&&!shotTrack&&!shotMode&&!eyes;newFollowOwns=false;
       if (focus) {
         ring.position.set(focus.x, markHeight(waterDetail.regions, focus.x, thingId?.startsWith('kin:') ? 0 : focus.y, focus.z) + 0.03, focus.z);  // on the water around a swimmer
         if (following) {
@@ -1073,6 +1184,12 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
           const focusId = soulId ?? thingId;
           const epoch=JSON.stringify([s.conn.welcome?.worldId,s.conn.welcome?.epoch,sceneKey,!!past.current]);
           const discontinuity=followTick!==null&&(at.tick<followTick||Math.abs(at.tick-followTick)*dt>1);
+          const fresh=followed!==focusId||followEpoch!==epoch||discontinuity;
+          if(fresh)followInputAt=-Infinity;
+          newFollowOwns=newWanted&&followInputAt===-Infinity;
+          if(newFollowOwns){if(fresh){followView.reset();newFollow?.release();}followed=focusId;followTick=at.tick;followEpoch=epoch;}
+          else if(newOwned){followMotion.reset(target.toArray(),target.toArray());controls.target.copy(target);camera.position.copy(target).add(offset);followTick=at.tick;}  // the viewer took the camera from the planner: the old Follow carries their view from here
+          else {
           if (followed !== focusId||followEpoch!==epoch||discontinuity) {
             followView.reset();if(offset.length()>12)offset.setLength(12);
             // Explicit selection/seek/scene changes frame the chosen moment.
@@ -1086,8 +1203,12 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
             camera.position.add(new THREE.Vector3(...tracked.translation));controls.target.fromArray(tracked.aim);
             followView.shiftFrame(new THREE.Vector3(...tracked.offsetTranslation));
           }
+          // first-day E4: a vehicle moves smoothly, and a lagging pivot left the camera under a climbing balloon's basket
+          if(focusRiding){followMotion.reset(target.toArray());controls.target.copy(target);}
+          }
         }
       }
+      if(newOwned&&!newFollowOwns)newFollow?.release();
       if(viewing==='follow' && at.take && !focus&&initialGate?.snapshot().stage==='ready'){navigation?.release();context.current.setCameraMode('manual');followed=null;}
       if(arrivalPending&&s.conn.welcome&&(s.conn.replica.souls.size||(arrivalWelcome??=now)<now-4000)){const framed=arrivalPending;arrivalPending=null;if(!s.conn.replica.souls.size&&context.current.cameraMode==='broadcast'){controls.target.fromArray(framed.target);camera.position.fromArray(framed.eye);camera.lookAt(controls.target);context.current.cameraMode='manual';context.current.setCameraMode('manual');autoFrame='pending';}}
       if(autoFrame&&context.current.cameraMode!=='manual')autoFrame=null;
@@ -1107,6 +1228,10 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       // (never for ?shot pictures or a Soul's eyes: those tools time their own frames)
       const holdDraw=!shotMode&&!eyes&&(programsPending||(arrivalStage!==undefined&&!arrivedOnce)),warmFrame=warmLayer===1;
       {const still=quality.freezeStill&&!eyes&&!shotMode;entityLayer.interiorFrom=still&&quality.tier==='phone'?camera.position:null;entityLayer.freezeSettled=still;}  // P1 phones: far buildings' furniture is not drawn; PERF-EDEN: still things freeze and cull on every tier
+      const loadAtUs=Math.round(shown.current.tick*dt*1e6),loadPast=past.current?v2History()?.carry(loadAtUs):null;
+      const nativeLoads=carryPageAt(loadAtUs,loadPast?.bodies??nativeBodyEntities(),past.current?loadPast?.parts??null:undefined);
+      entityLayer.nativeTransportPoses(nativeLoads?.loads??{});
+      (window as unknown as {__soulsCarry?:CarryPageFrame|null}).__soulsCarry=nativeLoads;
       entityLayer.applyEdge(context.current.sim.edge??[],shown.current?.tick??-Infinity);if(!holdDraw||warmFrame){entityLayer.streamFrom(camera.position);entityLayer.itemPoses(shown.current.entities);entityLayer.update(step,now,geometry.group);}
       // PERF-LOAD: the built layer's first update runs under the card and its programs (scatter and kit pools, creatures,
       // atmosphere: ~0.3 s of links on the first drawn frame) link in parallel before any frame draws them
@@ -1125,9 +1250,14 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       atmosphereSeconds+=step;godLiving?.update(now,light.daylight,!!reducedMotionQuery?.matches||(look.enabled&&shotMode));const godSky=godLiving&&entityLayer.active&&!expansion?godLiving.atmosphere(shown.current?.tick??NaN):forkLand&&!expansion?forkLand.atmosphere():null;  // look pass: a still picture shows patterned lamps at their steady level (repeatable shots)
       if(!holdDraw||warmFrame)try{atmosphere.update({seconds:atmosphereSeconds,dt:step,daylight:light.daylight,camera,eden:(!!expansion||!!godSky)&&!past.current,reducedMotion:!!reducedMotionQuery?.matches,clock:shotClockAt(skyEase(shown.current?.datetime??adopted?.clock??null,{cut:cutClock()}),shotHour??visitorPreviewHour()),...(godSky?{profile:'world' as const,weather:godSky.weather,indoors:godSky.indoors}:{})});}catch{}
       try{godLightning?.update(shown.current?.tick??NaN,camera,step,!!reducedMotionQuery?.matches);}catch{}
+      cameraLog?.begin();
       if(controls.enabled)controls.update();
       rts.afterControls();  // B2: the head offset over the pivot (controls.update aims at the pivot)
-      if(context.current.cameraMode==='follow'&&focus){renderer.domElement.dataset.cameraShot='follow:'+(soulId?s.conn.replica.souls.get(soulId)?.entityId??'':thingId??'');followView.view={sun:light.sun.position.clone().sub(light.sun.target.position).normalize(),daylight:light.daylight,fov:camera.fov};const metered=camTrace?performance.now():0;const offset=followView.resolve(controls.target,camera.position.clone().sub(controls.target),visualObstructionRoots(),step);camTrace?.cost(performance.now()-metered,followView.rays);camera.position.copy(controls.target).add(offset);camera.lookAt(controls.target);}
+      let newFollowed=false;
+      if(newFollowOwns&&newFollow&&soulId){const id=s.conn.replica.souls.get(soulId)?.entityId??'';newFollowed=newFollow.frame({id,entities:at.entities,chunks,tick,dt,step:Math.min(.5,real),camera,target:controls.target,fov:logicalFov,aspect:camera.aspect,box:{width:host.clientWidth,height:host.clientHeight,insets:entityLayer.active?context.current.viewportInsets:undefined},roots:visualObstructionRoots()});
+        if(newFollowed){renderer.domElement.dataset.cameraShot='follow:'+id;const p=newFollow.pose;if(p)cameraLog?.mark({shot:p.shot,reason:p.reason,high:p.high,cut:p.cut});}}
+      if(newFollowed){/* the planner set the camera */}
+      else if(context.current.cameraMode==='follow'&&focus){renderer.domElement.dataset.cameraShot='follow:'+(soulId?s.conn.replica.souls.get(soulId)?.entityId??'':thingId??'');followView.riding=focusRiding;followView.view={sun:light.sun.position.clone().sub(light.sun.target.position).normalize(),daylight:light.daylight,fov:camera.fov};const metered=camTrace?performance.now():0;const offset=followView.resolve(controls.target,camera.position.clone().sub(controls.target),visualObstructionRoots(),step);camTrace?.cost(performance.now()-metered,followView.rays);camera.position.copy(controls.target).add(offset);camera.lookAt(controls.target);}
       if(camTrace){const tracing=context.current.cameraMode==='follow'&&!!focus;camTrace.frame({mode:context.current.cameraMode,target:controls.target.toArray(),eye:camera.position.toArray(),desired:tracing?followView.desired?.toArray()??null:null,rule:tracing?followView.rule:null,dt:Math.round(step*1e5)/1e5});}  // #1317
       const area = visibleViewport(host.clientWidth, host.clientHeight, context.current.viewportInsets);
       // #3374: a box with no size waits quietly; panels that cover a sized box get the note, and the console names why once
@@ -1136,39 +1266,49 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       // P7 lever D: an early arrival stays on the near world it drew until the rest is built (a cut to a Soul before that
       // showed hollow ground)
       // P7f: nor before it knows whether Souls live here (a world without them stays on its arrival view; the welcome decides)
-      if (context.current.cameraMode === 'broadcast' && !(earlyWanted && entityLayer.filling) && !(arrivalPending && !s.conn.replica.souls.size)) {
-        const shot = broadcast.sample(at.entities, records, base, at.tick, dt, area?.aspect ?? camera.aspect, now / 1000, step,visualObstructionRoots());
+      // phone arrival: nor, in a world with Souls, until its first live frame and no Soul marked by a stand-in (1.5 s at
+      // most; 20 s in all): the arrival view holds, then cuts to a Soul drawn as itself, with no town tour between (its
+      // scene's reset jumped to a random view ~0.5 s before) and no Soul as a stand-in
+      const firstLivePending=earlyWanted&&!past.current&&s.conn.replica.souls.size>0&&now<20_000&&(liveAt===null?!['failed','cancelled'].includes(initialGate?.snapshot().stage??''):standIns.children.length>0&&now<liveAt+1500);
+      // a recording drawn before the stream has listed anyone (a moment link's, moment-link.ts landingNow) has its own
+      // people: the broadcast frames them from its first frame, not from the arrival's view until the stream speaks (one cut)
+      broadcastChunks=chunks;  // C21: read by Broadcast's planner (?broadcast=new) in the sample below
+      if (context.current.cameraMode === 'broadcast' && !(earlyWanted && entityLayer.filling) && !firstLivePending && !(arrivalPending && !s.conn.replica.souls.size && !past.current)) {
+        const shot = broadcast.sample(at.entities, records, base ?? (entityLayer.active ? openGroundScene(entityLayer.groundExtent()) : null), at.tick, dt, area?.aspect ?? camera.aspect, now / 1000, step,visualObstructionRoots());
         if (shot?.pose) {
           camera.position.fromArray(shot.pose.position);
           controls.target.fromArray(shot.pose.target);
           logicalFov = shot.pose.fov;
           camera.lookAt(controls.target);
           renderer.domElement.dataset.cameraShot = shot.shot ?? '';
+          if('planned' in shot&&shot.planned)cameraLog?.mark(shot.planned);  // C21: the planner's shot, reason and cut
         }
       }
       if(shotTrack&&shotPoseNow){const pose=shotPoseNow(shotTrack,past.current?.tick??null,now);if(pose){camera.position.fromArray(pose.position);controls.target.fromArray(pose.target);logicalFov=pose.fov;camera.up.set(0,1,0);camera.lookAt(controls.target);renderer.domElement.dataset.cameraShot='track:'+shotTrack.move;}}  // #1963: a planned camera
       refreshCameraGround();
-      if(cameraGround.apply(camera,scene)>0&&!(viewing==='manual'&&context.current.manualNavigation==='free'))camera.lookAt(controls.target);  // never underground (Gene)
+      if(!newFollowed&&cameraGround.apply(camera,scene)>0&&!(viewing==='manual'&&context.current.manualNavigation==='free'))camera.lookAt(controls.target);  // never underground (Gene)
       if(context.current.cameraMode==='manual'&&expansion?.group.visible)constrainOfficeGuardCamera(camera,controls.target,officeGuardFrom,expansion.officeGuards);
       authoredBoundaries.bind(publication);if(context.current.cameraMode==='manual')authoredBoundaries.constrain(camera,controls.target,officeGuardFrom,at.tick);
       if(shotMode){const pin=shotPin();if(pin){controls.target.fromArray(pin.at);camera.position.fromArray(pin.eye);camera.up.set(0,1,0);camera.lookAt(controls.target);}}  // lookrace: a look's camera is held exactly until the capture
-      composeVisibleViewport(camera, host.clientWidth, host.clientHeight, entityLayer.active ? undefined : context.current.viewportInsets, logicalFov);  // new worlds: a centred projection (no inset view offset: it skews the view and moves the pivot off the screen centre)
+      composeVisibleViewport(camera, host.clientWidth, host.clientHeight, entityLayer.active ? undefined : context.current.viewportInsets, newFollowed ? newFollow?.pose?.fov ?? logicalFov : logicalFov);  // new worlds: a centred projection (no inset view offset: it skews the view and moves the pivot off the screen centre)
+      cameraLog?.end();
       if(fadeOverride.size&&!past.current){const states=new Map<string,FadingState>(),now=performance.now();
         for(const soul of s.conn.replica.souls.values()){const v=fadeOverride.get(soul.name.toLowerCase());if(!v)continue;if(!fadeSince.has(soul.id))fadeSince.set(soul.id,now);
           states.set(soul.id,v==='beam'?{idleMinutes:60,beamedAt:fadeSince.get(soul.id)}:v==='reclaim'?{idleMinutes:0,reclaimedAt:fadeSince.get(soul.id)}:{idleMinutes:Number(v)||0});}
         fading.setStates(states);}
+      else if(!past.current&&leavingBeams(at.entities,leaving,performance.now()))fading.setStates(new Map([...edgeFading,...leaving]));
       balloonRide.pose(id=>people?.bodyObject(id)??null);
-      fading.update(performance.now(),atmosphereSeconds,soulId=>{const id=s.conn.replica.souls.get(soulId)?.entityId,p=id?at.entities[id]?.p:null;return p?new THREE.Vector3(p[0],p[1],p[2]):null;},
+      fading.update(performance.now(),atmosphereSeconds,soulId=>{const id=s.conn.replica.souls.get(soulId)?.entityId??(leaving.has(soulId)?soulId:undefined),p=id?at.entities[id]?.p:null;return p?new THREE.Vector3(p[0],p[1],p[2]):null;},
         // travel keeps the departed Soul's entity (idle fades remove it), so every way a body is drawn must be hidden:
         // a humanoid, a rigid floater (creatures) or the simple stand-in figure
-        soulId=>{const id=s.conn.replica.souls.get(soulId)?.entityId;return id?people?.bodyObject(id)??floaters.object(id)??standIns.getObjectByName(id)??null:null;});
+        soulId=>{const id=s.conn.replica.souls.get(soulId)?.entityId??(leaving.has(soulId)?soulId:undefined);return id?people?.bodyObject(id)??floaters.object(id)??standIns.getObjectByName(id)??null:null;});
       // Idle life: breathing, weight shifts, head turns, speaking nods (render-time only).
       idleSouls.length=0;if(!past.current){const nowMs=Date.now();for(const soul of s.conn.replica.souls.values()){const e=at.entities[soul.entityId];if(!e)continue;
         const offscreen=viewerLive&&!bodyViewer.frustum.intersectsSphere(idleSphere.set(idleSphere.center.set(e.p[0],e.p[1]+.9,e.p[2]),1.3));  // PERF-PASSES: no idle offsets for a body outside the view
-        idleSouls.push({id:soul.id,root:people?.bodyObject(soul.entityId)??null,p:e.p,yaw:e.yaw??0,activity:String(e.activity??'idle'),speaking:speeches.some(sp=>sp.speaker===soul.id&&nowMs-sp.at<4000),attention:attentionTargets.get(soul.id),offscreen});}}
+        idleSouls.push({id:soul.id,root:people?.bodyObject(soul.entityId)??null,p:e.p,yaw:e.yaw??0,activity:String(e.activity??'idle'),seated:e.state.baseActivity==='sit'||/^sit/.test(String(e.activity??'')),speaking:speeches.some(sp=>sp.speaker===soul.id&&nowMs-sp.at<4000),attention:attentionTargets.get(soul.id),offscreen,contactOwned:!!e.state.nativeCarry});}}
       if(refresh)idleLife.forget(new Set(idleSouls.map(s=>s.id)));
       idleLife.apply(idleSouls,atmosphereSeconds,step,!!reducedMotionQuery?.matches);
-      bodyPoses.apply(idleSouls.map(x=>({...x,body:s.conn.replica.souls.get(x.id)?.body})),atmosphereSeconds,!!reducedMotionQuery?.matches);  // LINK: zombie arms/lurch, floating sleepers
+      bodyPoses.apply(idleSouls.filter(x=>!x.contactOwned).map(x=>({...x,body:s.conn.replica.souls.get(x.id)?.body})),atmosphereSeconds,!!reducedMotionQuery?.matches);  // LINK: zombie arms/lurch, floating sleepers
       if(seatSurvey&&!seatSurvey.done&&sceneSettled&&(!initialGate||initialGate.snapshot().stage==='ready')&&(seatSurvey.since??=now)<now-12000){seatSurvey.done=true;try{const seats=findSeats(scene),solids=scene.children.filter(o=>o!==people?.group&&!o.name.startsWith('atmosphere'));(window as unknown as {__soulsSeatSurvey?:unknown}).__soulsSeatSurvey=surveySeats(seats,solids,(x,z)=>cameraGround.heightAt(scene,x,z));}catch(e){(window as unknown as {__soulsSeatSurvey?:unknown}).__soulsSeatSurvey={error:String(e)};}}  // W8 ?survey=seats
       if(!waterDetailOff)try{waterDetail.update(scene,camera,idleSouls,shown.current.take?shown.current.tick*dt:atmosphereSeconds,light.daylight,undefined,soulId=>{const e=s.conn.replica.souls.get(soulId)?.entityId;return e?floaters.object(e)??standIns.getObjectByName(e)??null:null;});}catch{}  // W11: ripples, glitter, underwater fade (render-time only)
       people?.setSpeaking(new Set(idleSouls.flatMap(x=>{const id=x.speaking?s.conn.replica.souls.get(x.id)?.entityId:undefined;return id?[id]:[];})));  // speakers talk with their hands (library clips)
@@ -1190,6 +1330,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       if((!holdDraw||warmFrame)&&entityLayer.motionInstancing){fixtureInstances.track(scene);entityLayer.motionInstancer.sync();}  /* PERF-BATCH round 2: moving things and the engine's boats draw as instances */
       if(holdDraw){/* nothing to show yet */}else{
 if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer.decideCuts(camera);if(batchEnabled)staticBatches.withRender(()=>entityBatchEnabled&&entityBatchDraw?entityBatches.withRender(draw,entityLayer.staticRevision):draw());else if(entityBatchEnabled&&entityBatchDraw)entityBatches.withRender(draw,entityLayer.staticRevision);else draw();if(afterNextDraw){const f=afterNextDraw;afterNextDraw=null;f();}if(posterFrames<2&&earlyPosterShown()&&mount.current?.style.visibility==='visible'&&!mount.current.parentElement?.querySelector('.world-initial-loading')&&++posterFrames===2)requestAnimationFrame(removeEarlyPoster);/* P7d: the early renderer's poster goes once two frames of ours are on screen under it */if(earlyPending&&mount.current?.style.visibility==='visible'&&!mount.current.parentElement?.querySelector('.world-initial-loading')&&--earlyPending===0)requestAnimationFrame(()=>{if(!abort.signal.aborted)earlyArrival.mark();});}  // P7 fix: two frames drawn with nothing covering the canvas, then the next frame (the second is on screen) lifts the card
+      if(!holdDraw)cameraLog?.frame();  // C03: the frame just drawn
       shadowDetail?.restore();
       waterDetail.restoreUnderwater();
       bodyPoses.restore();
@@ -1201,22 +1342,23 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       // separate CSS translation, so packing never changes a body's anchor.
       const hostBox = labels2d.domElement.getBoundingClientRect(), boxes: LabelBox[] = [];
       for (const [id,l] of labels) {
-        if (!l.obj.visible || l.obj.element.style.display === 'none' || l.shown < 0.04) continue;   // #2195: a faded-out card takes no room
-        const b=l.obj.element.getBoundingClientRect();
+        l.tall = 0;
+        if (!l.obj.visible || l.obj.element.style.display === 'none' || l.shown < TAG_SHOWN_MIN) continue;   // #2195: a faded-out card takes no room
+        const b=l.obj.element.getBoundingClientRect(); if (l.up) l.tall = b.height;
         boxes.push({id,x:b.left-hostBox.left-l.offset.dx,y:b.top-hostBox.top-l.offset.dy,width:b.width,height:b.height,selected:id===soulId,previous:l.offset,...(l.up?{up:true}:{})});
       }
       const placements=placeWorldLabels(boxes,area);
       for(const [id,l] of labels) {
         const offset=placements.get(id), el=l.obj.element;
         el.style.visibility=offset?'visible':'hidden';
-        if(!offset) continue;
+        if(!offset) { l.tall = 0; continue; }
         l.offset=offset; el.style.translate=`${offset.dx}px ${offset.dy}px`;
       }
       // #2195: sightlines for a few cards every other refresh, oldest check first: a card whose Soul is hidden behind
       // scenery fades. One evaluation (one bounds pass) for the batch, two points per body (chest, top of the head).
       if(refresh&&!holdDraw&&(++cardChecks&1)===0)try{
         const due:Label[]=[],ids=new Map<Label,string>();
-        for(const [id,l] of labels)if(alive.has(id)&&l.obj.visible&&l.obj.element.style.display!=='none'){due.push(l);ids.set(l,id);}
+        for(const [id,l] of labels)if(alive.has(id)&&l.live&&(tagCull?l.ahead:l.obj.element.style.display!=='none')){due.push(l);ids.set(l,id);}  // a culled tag is display:none, yet its sightline is still checked (it may come back)
         due.sort((a,b)=>a.checkedAt-b.checkedAt);due.length=Math.min(due.length,8);
         if(due.length){cardVisibility.prepareFresh(visualObstructionRoots());const pose={position:camera.position.toArray(),target:controls.target.toArray(),fov:camera.fov};
           cardVisibility.evaluate(()=>{for(const l of due){const e=at.entities[s.conn.replica.souls.get(ids.get(l)!)?.entityId??''];if(!e)continue;const p=e.p;
@@ -1230,7 +1372,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
         // on a 4x phone: the town appeared ~1.5 s after the card) and the compile below covers its lights
         if(context.current.edenExpansion){const until=performance.now()+15_000;while(expansionWantedNow!==false&&!expansionFailed&&!past.current&&!expansion?.group.visible&&performance.now()<until){await new Promise(r=>setTimeout(r,100));if(abort.signal.aborted||initialGate!==gate||!gate.attached)return;}}
         await prepareStaticRendering();if(abort.signal.aborted||initialGate!==gate||!gate.attached)return;await compileInitialPrograms();})();void prepared.then(()=>{if(!abort.signal.aborted&&initialGate===gate)gate.preparationComplete(gate.generation);},()=>{if(!abort.signal.aborted&&initialGate===gate)gate.preparationFailed('Rendering preparation');});}
-      if (!renderer.getContext().isContextLost()) {if(at.take&&!holdDraw&&initialGate?.snapshot().stage==='first-frame')initialGate.firstFrame(initialGate.generation);drawnTick.current = at.take&&initialGate?.snapshot().stage==='ready' ? at.tick : null;if(drawnTick.current!==null)arrivalMark('first-live-frame');}
+      if (!renderer.getContext().isContextLost()) {if(at.take&&!holdDraw&&initialGate?.snapshot().stage==='first-frame')initialGate.firstFrame(initialGate.generation);drawnTick.current = at.take&&initialGate?.snapshot().stage==='ready' ? at.tick : null;if(drawnTick.current!==null){arrivalMark('first-live-frame');liveAt??=now;}}
       // A paused seek is a discrete displayed moment. Publish its first drawn
       // frame immediately; moving playback retains the existing 250ms cadence.
       const pausedFrameChanged = !!past.current && !past.current.playing &&
@@ -1240,7 +1382,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       if (refresh || pausedFrameChanged || firstShown) {
         const points:SpeechAnchorPoint[]=context.current.publishSpeechAnchors?souls.flatMap(soul=>{
           const label=labels.get(soul.id),rec=records[soul.entityId];
-          if(!at.take||!at.entities[soul.entityId]||!label?.obj.visible||rec?.kind!=='human')return [];
+          if(!at.take||!at.entities[soul.entityId]||!label?.live||rec?.kind!=='human')return [];
           const rendered=!!floaters.object(soul.entityId)||!!people?.bodyObject(soul.entityId)||!!standIns.getObjectByName(soul.entityId);
           return [{soulId:soul.id,point:label.head.toArray() as [number,number,number],rendered}];
         }):[];
@@ -1255,7 +1397,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
         else speechVisibility.reset();
         emitState(viewerPresentation({room:context.current.edenExpansion?exploreRoom(camera.position.toArray(),EDEN_VIEWER_PLACES,s.conn.replica.souls,at.entities):null,assetDownloads:downloads.snapshot(),soulIds:[...groupSelection],
           drawnTick: drawnTick.current, history: !!past.current, playing: past.current?.playing ?? false,
-          cameraMode: viewing, cameraAuto: !!autoFrame&&viewing==='manual',flyingTo:soulFlight?.soulId??null,followHeld:followView.held,broadcastSoulId:viewing==='broadcast'&&broadcast.subject?[...s.conn.replica.souls.values()].find(x=>x.entityId===broadcast.subject)?.id??null:null, manualNavigation: context.current.manualNavigation, inputOwned: navigation?.inputOwned ?? false, soulId, entityId: soulId ? s.conn.replica.souls.get(soulId)?.entityId ?? null : thingId,
+          cameraMode: viewing, cameraAuto: !!autoFrame&&viewing==='manual',flyingTo:soulFlight?.soulId??null,followHeld:followView.turnedAway,broadcastSoulId:viewing==='broadcast'&&broadcast.subject?[...s.conn.replica.souls.values()].find(x=>x.entityId===broadcast.subject)?.id??null:null, manualNavigation: context.current.manualNavigation, inputOwned: navigation?.inputOwned ?? false, soulId, entityId: soulId ? s.conn.replica.souls.get(soulId)?.entityId ?? null : thingId,
           loading: initialGate?.snapshot().stage!=='ready'||context.current.loading || (!at.take && renderer.domElement.dataset.sceneBinding!=='unavailable'),
           unavailableReason: context.current.graphicsUnavailable ?? context.current.sim.streamNotice ?? sceneReason ?? (coveredNote || (brokenTake ? 'A recorded moment could not be drawn.' : frameGap ? 'No recording covers that moment; displaying the nearest recorded frame.' : !at.take ? 'Waiting for a recorded world frame.' : connectionLost(s.conn) && !past.current ? 'Reconnecting; displaying the last recorded frame.' : null)),
           speechAnchors,
@@ -1298,6 +1440,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) { down = null; return; }
       down = null;
       if (entityLayer.active && godFeature('flags') && (e.altKey || flagModeRef.current)) return;  // a flag drop (onFlagClick), not a selection: no place card over the god panel
+      if (buildTakesClicks()) return;  // 0.133 item 6: the creator panel's Build places or selects (god-ui/BuildBar.tsx), not a card
       const target=hover.pick(e.clientX,e.clientY);
       if(touch&&target?.kind==='soul'&&controlsApi.current?.flyToSoul(target.id,{chip:true}))return;  // #892: one tap follows (the card's flight)
       if(touch&&(!target||target.kind==='place')&&(context.current.cameraMode==='follow'||chipFlight())){setPlaceCard(null);soulFlight=null;rts.flyToGround(e);return;}  // #892: a tap on the ground frees the camera there
@@ -1347,11 +1490,11 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       navigation?.dispose();
       controls.dispose();
       controlsApi.current = null;
-      for (const l of labels.values()) { labelScene.remove(l.obj); l.obj.element.remove(); }
+      for (const l of labels.values()) { labelScene.remove(l.obj, l.bubble); l.obj.element.remove(); l.bubble.element.remove(); }
       labels.clear();
       people?.dispose();
       if(entityWorldFramed)entityView.current={eye:camera.position.toArray(),target:controls.target.toArray(),pending:!!arrivalPending,broadcast:context.current.cameraMode==='broadcast'};  // entity worlds only: the camera survives the scene re-mount
-      edgeItems.dispose();entityLayer.dispose();retireEntityWorld(entityLayer);setFleeSources(null);
+      edgeItems.dispose();entityLayer.dispose();retireEntityWorld(entityLayer);shotCapture?.retire();setFleeSources(null);
       initialGate?.cancel();retryInitial.current=null;staticBatches.dispose();entityBatches.dispose();distanceDetail?.dispose();meshLod?.dispose();farStandIns?.dispose();diagnostics.dispose();placePreviews.dispose();bodyModels.dispose();
       floaters.dispose();
       kin.dispose();
@@ -1385,14 +1528,19 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
   useEffect(() => () => { seeking.current?.abort(); if (commitTimer.current) clearTimeout(commitTimer.current); }, []);
 
   // ------------------------------------------------------------------ rewind
-  const dt = dtOf(sim), now = serverNow(sim), hour = HOUR_SECONDS / dt;
+  const dt = dtOf(sim), now = headNow(sim, nowFloor), hour = HOUR_SECONDS / dt;
   const p = past.current;
   const shownTick = p ? p.tick : (now ?? 0);
   const lo = Math.max(0, Math.floor((now ?? 0) - hour)), hi = Math.max(lo + 1, Math.floor(now ?? 0));
   const goLive = () => { controlsApi.current?.releaseInput(); seeking.current?.abort(); seeking.current = null; setLoading(false); past.current = null; setDraft(null); setNote(null); setMode('live'); };
-  const seek = async (wanted: number) => {
+  const seek = async (wanted: number, knownNow?: number) => {
     controlsApi.current?.releaseInput();
-    const s = context.current.sim, at = serverNow(s), dts = dtOf(s);
+    const s = context.current.sim, dts = dtOf(s);
+    // a now the caller knows better than the stream (a moment link's) holds for later seeks too, unless this one finds nothing
+    const floorBefore = nowFloor.current, given = knownNow !== undefined && Number.isFinite(knownNow) && knownNow > (serverNow(s) ?? -Infinity) ? { tick: knownNow, at: performance.now() } : null;
+    if (given) nowFloor.current = given;
+    const ungive = () => { if (given && nowFloor.current === given) nowFloor.current = floorBefore; };
+    const at = headNow(s, nowFloor);
     if (at === null) { setDraft(null); return; }
     // An explicit seek chooses a recorded moment even inside the live buffer.
     // The separate live command resumes the delayed live view.
@@ -1406,14 +1554,20 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
     seeking.current = ctl;
     setLoading(true); setNote(null);
     try {
-      const { from, to } = rewindWindow(tick, 1 / dts);
-      const got = await fetchChunks(from, to, MAX_PAST_CHUNKS, ctl.signal);
+      const { from, to: whole } = rewindWindow(tick, 1 / dts);
+      // A moved world's past is read a bundle at a time, each the world whole (Eden on soul.game: about 1.8 MB for a
+      // minute or three), one after the other: the first picture waits for the bundles of the next 30 s, not of two
+      // minutes (a day-old moment: one bundle, not three, about 1.5 s less). The rest is read as it plays (the frame
+      // loop extends a playing recording 20 s before its end).
+      const to = v2History() ? Math.min(whole, Math.ceil(tick + V2_FIRST_WINDOW_S / dts)) : whole;
+      const got = await fetchChunks(from, to, MAX_PAST_CHUNKS, ctl.signal, at);
       if (ctl.signal.aborted) return;
-      if (!got.length) { setNote('Nothing was recorded at that moment. Try a later time.'); return; }
+      if (!got.length) { ungive(); setNote('Nothing was recorded at that moment. Try a later time.'); return; }
       past.current = { tick: Math.max(got[0].fromTick, Math.min(got.at(-1)!.toTick, tick)), playing: cur?.playing ?? true, chunks: got, extending: false, retryAt: 0, ended: false };
       setMode('past');
       if (got[0].fromTick > tick + 5 / dts) setNote('The recording starts later than that, so this is the earliest moment kept.');
     } catch {
+      ungive();
       if (!ctl.signal.aborted) setNote('That moment could not be loaded. Check the connection and try again.');
     } finally {
       if (seeking.current === ctl) { seeking.current = null; setLoading(false); setDraft(null); }
@@ -1459,7 +1613,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       },
       hasEntity: id => !!shown.current.entities[id],
       select: (soulId, entityId) => { context.current.onSelect(soulId); context.current.setThing(entityId); },
-      seek: tick => playbackCommands.current?.seek(tick) ?? Promise.resolve(),
+      seek: (tick, now) => playbackCommands.current?.seek(tick, now) ?? Promise.resolve(),
       live: () => playbackCommands.current?.live(),
       setPlaying: playing => playbackCommands.current?.setPlaying(playing) ?? false,
     }));
@@ -1478,7 +1632,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
   const cards = cardsAt(sim.plays, s.tick);
   return (
     <section className="wide world-viewer" data-world-viewer="1" style={embedded ? { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, ...(entityWorld ? { position: 'relative' as const } : {}) } : (entityWorld ? { position: 'relative' } : undefined)}>
-      {entityWorld && godUi && <Suspense fallback={null}><GodPanel flagMode={flagMode} onFlagMode={setFlagMode} entitiesAt={entitiesAt} /></Suspense>}
+      {entityWorld && godUi && <Suspense fallback={null}><GodPanel flagMode={flagMode} onFlagMode={setFlagMode} entitiesAt={entitiesAt} soulName={(id) => context.current.sim.conn.replica.souls.get(id)?.name ?? null} /></Suspense>}
       {!hideControls && <div className="row">
         <h2 style={{ margin: 0 }}>World</h2>
         {mode === 'live' && !status ? <span className="ok"><b>● Live</b></span> : null}
@@ -1506,6 +1660,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
         {initialProgress.stage!=='ready'&&(!earlyShown||initialProgress.stage==='failed')&&<div role={initialProgress.stage==='failed'?'alert':progressInCard?undefined:'status'} aria-live={progressInCard?undefined:'polite'} data-initial-stage={initialProgress.stage} data-initial-generation={initialProgress.generation} className="world-initial-loading" style={{position:'absolute',inset:0,display:'grid',placeContent:'center',gap:12,background:'var(--bg, #d3c4aa)',textAlign:'center',padding:24}}>{!progressInCard&&<><strong>{initialProgress.stage==='failed'?'The world could not be prepared':initialProgress.stage==='preparing'||initialProgress.stage==='first-frame'?'Preparing the world…':'Arriving in '+'your world'+'…'}</strong>{initialProgress.stage==='failed'?<><span>{initialProgress.failed.join(', ')} could not be prepared.</span><button onClick={()=>retryInitial.current?.()}>Retry</button></>:<><progress aria-label={initialProgress.bytesTotal!==null?"Initial assets downloaded":"Initial assets prepared"} max={initialProgress.bytesTotal??(initialProgress.required||1)} value={initialProgress.stage==='downloading'?(initialProgress.bytesTotal!==null?initialProgress.bytesLoaded:initialProgress.required?initialProgress.completed:undefined):undefined} style={{width:240}}/><span>{initialProgress.bytesLoaded>0?(initialProgress.bytesLoaded/1048576).toFixed(1)+' MB downloaded · ':''}{initialProgress.completed} of {initialProgress.required||'…'} world parts prepared</span></>}</>}</div>}
 
         {placeCard&&<article className="world-place-card" aria-label="Selected place"><button className="panel-close" aria-label="Close place" onClick={()=>setPlaceCard(null)}>×</button><h2>{placeCard.name}</h2>{placeCard.detail&&<p>{placeCard.detail}</p>}<p>{[...sim.conn.replica.souls.values()].filter(soul=>{const e=shown.current.entities[soul.entityId];return e&&Math.hypot(e.p[0]-placeCard.point.x,e.p[2]-placeCard.point.z)<placeCard.radius;}).map(soul=>soul.name).join(', ')||'No Souls nearby in the current frame.'}</p><button onClick={()=>{controlsApi.current?.framePoint(placeCard.point,placeCard.radius);setPlaceCard(null);}}>Go to</button></article>}
+        {linkNotice&&<div role="status" className="world-link-note" style={{position:'absolute',left:'50%',top:'calc(var(--app-hud-bottom, 56px) + 8px)',transform:'translateX(-50%)',maxWidth:'min(420px, calc(100% - 24px))',padding:'8px 12px',background:'rgba(238,233,221,.94)',color:'#463f32',borderRadius:6,display:'flex',gap:8,alignItems:'baseline',zIndex:5}}><span>{linkNotice}</span><button type="button" aria-label="Dismiss" onClick={()=>setLinkNotice(null)} style={{background:'none',border:0,color:'inherit',cursor:'pointer',padding:0}}>×</button></div>}
         {sceneryNotice&&<div role="status" className="world-scenery-note" style={{position:'absolute',left:12,bottom:12,maxWidth:'min(420px, calc(100% - 24px))',padding:'8px 12px',background:'rgba(238,233,221,.94)',color:'#463f32',borderRadius:6,pointerEvents:'none'}}>{sceneryNotice}</div>}
         {(soul ? !hideSoulInfo : !!thing) && <InfoPanel sim={sim} soul={soul ?? null} thing={thing} shown={s} card={soul ? cardText(cards.get(soul.id)) : ''} past={!!p} close={() => { setThing(null); if (soul) onSelect(null); }} />}
       </div>

@@ -8,7 +8,7 @@ import {ApprovalCard} from './god-ui/ApprovalDialog.tsx';
 import {useCardOpen,useShownApproval} from './pairing-slot.ts';
 import {bodiesFromEvents} from './soul-state.ts';
 import {useV2OwnedSouls} from './v2-engine/owner-mailbox.ts';
-type FocusProps={sim:Souls;api:Api;auth:AuthCtx;selected:string|null;select(id:string|null):void;manage():void;active?:boolean;camera?:{following:boolean;follow():void;stop():void}};
+type FocusProps={sim:Souls;api:Api;auth:AuthCtx;selected:string|null;select(id:string|null):void;manage():void;active?:boolean;camera?:{following:boolean;held?:boolean;follow():void;stop():void}};
 export function SoulFocus(props:FocusProps){
  // B3-2: on a v2 world the Souls the signed-in person owns come from the directory's view token (sim.me is null there)
  const v2Owned=useV2OwnedSouls();
@@ -22,5 +22,5 @@ function FocusCard({sim,api,auth,selected,select,manage,camera,own,active=false}
  const shown=useShownApproval(),soul=selected?sim.conn.replica.souls.get(selected):null;
  if(active&&shown&&auth.authed)return <section className="soul-card" aria-label="Pairing" data-soul-state="pairing"><ApprovalCard key={shown.id} id={shown.id} signedIn embedded onDone={shown.done}/></section>;
  if(!soul)return <><h1>Meet its Souls</h1><p>Each Soul is run by its owner’s AI agent. Choose someone to watch.</p><VisitorsLine/><SoulChoices souls={[...sim.conn.replica.souls.values()]} ownedIds={approvedMe(auth,sim.me)?.souls??[]} select={select}/><button onClick={manage}>Your account</button></>;
- return <SoulCard api={api} soul={soul} owner={own} signedIn={auth.authed} bodyEvent={bodiesFromEvents(sim.edge??[]).get(soul.id)??null} camera={camera}/>;
+ return <SoulCard api={api} soul={soul} owner={own} signedIn={auth.authed} bodyEvent={bodiesFromEvents(sim.edge??[]).get(soul.id)??null} camera={camera} activity={(sim.conn.replica.entities[soul.entityId] as {activity?:string}|undefined)?.activity}/>;
 }

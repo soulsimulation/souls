@@ -7,12 +7,20 @@
 // Timeline (s): 15 a world killed and held down; 40 a planned stop; 70 a deploy restarts two worlds and one look
 // server; 130 the killed world back and another's clock stalls; 250 the clock runs again and instance b is gone;
 // 370 instance b back. A sleeping world sits in the directory's alarm record throughout.
+//
+//   node v2/tools/ops/watch/drill.mjs --memory --dir <empty folder> [--memory-pct 85]
+// M10's proof run (#5490), about 4.5 minutes: one instance whose slice files (memory.stat, memory.max, memory.events)
+// and restart records are written as the kernel and the supervisor write them, the watcher each minute with the file
+// sink. Timeline (s): 15 the slice passes 85 % of its cap; 75 the kernel ends a world (the slice's counter rises, its
+// restart record says `exit oom-kill`, the world starts again); 135 another world starts three more times; 195 the
+// memory falls back. Expected: one message for each of the three, and the memory's recovery.
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { serve } from './look.mjs';
 import { run, sink } from './watch.mjs';
 
 const argv = process.argv.slice(2), dir = argv[argv.indexOf('--dir') + 1];
+const opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i < 0 ? d : argv[i + 1]; };
 const t0 = Date.now(), at = (s) => new Promise((r) => setTimeout(r, Math.max(0, t0 + s * 1000 - Date.now())));
 const rel = (ms) => +((ms - t0) / 1000).toFixed(1);
 
@@ -37,10 +45,74 @@ async function instance(name) {
   for (const d of ['health', 'worlds', 'cache', 'directory/alarms']) mkdirSync(join(root, d), { recursive: true });
   writeFileSync(alarms, '');
   const inst = { name, root, alarms, port: 0, server: null };
-  inst.up = () => new Promise((r) => { inst.server = serve({ root, alarms, token: 'drill' }); inst.server.listen(inst.port, '127.0.0.1', () => { inst.port = inst.server.address().port; r(); }); });
+  inst.up = () => new Promise((r) => { inst.server = serve({ root, alarms, cgroup: join(root, 'cgroup'), routes: join(root, 'routes.json'), token: 'drill' }); inst.server.listen(inst.port, '127.0.0.1', () => { inst.port = inst.server.address().port; r(); }); });
   inst.down = () => { inst.server.close(); inst.server.closeAllConnections(); };
   await inst.up();
   return inst;
+}
+
+if (argv.includes('--memory')) await memoryDrill();
+
+/** M10: memory, killed and restarting, each told once; the memory's end told once. */
+async function memoryDrill() {
+  const GiB = 2 ** 30, cap = 24 * GiB, pct = Number(opt('memory-pct', 85));
+  const M = await instance('m'), cg = join(M.root, 'cgroup');
+  mkdirSync(cg, { recursive: true });
+  let kills = 0;
+  const slice = (anon) => {
+    writeFileSync(join(cg, 'memory.stat'), `anon ${Math.round(anon)}\nfile 0\n`);
+    writeFileSync(join(cg, 'memory.max'), `${cap}\n`);
+    writeFileSync(join(cg, 'memory.events'), `low 0\nhigh 0\nmax 0\noom ${kills}\noom_kill ${kills}\noom_group_kill 0\n`);
+  };
+  const log = (name, line) => writeFileSync(join(M.root, 'health', `${name}.log`), `${Date.now()} ${line}\n`, { flag: 'a' });
+  const killed = world(M.root, '00c1-01-0', M.alarms), restarts = world(M.root, '00c2-01-0', M.alarms), calm = world(M.root, '00c3-01-0', M.alarms);
+  writeFileSync(join(M.root, 'routes.json'), JSON.stringify({ schema: 'souls/world-routes/1', worlds: { 'drill-eden': { stream: '/s/w/00c1-01-0/views/x/' } } }));
+  const start = (w, name) => { log(name, 'start'); w.start(); log(name, 'ready'); };
+  slice(0.5 * cap);
+  start(killed, '00c1-01-0'); start(restarts, '00c2-01-0'); start(calm, '00c3-01-0');
+  const events = [];
+  const ev = (s, what, fn) => at(s).then(async () => { await fn(); events.push({ t: rel(Date.now()), what }); console.log(`${rel(Date.now())} s  ${what}`); });
+  const outbox = join(dir, 'messages.jsonl');
+  writeFileSync(outbox, '');
+  const send = sink(`file:${outbox}`);
+  process.env.DRILL_TOKEN = 'drill';
+  const instances = [{ name: 'm', url: `http://127.0.0.1:${M.port}/ops/watch`, token_env: 'DRILL_TOKEN' }];
+  const script = Promise.all([
+    ev(15, `memory: the slice at 90 % of its cap`, () => slice(0.9 * cap)),
+    ev(75, 'kill: the kernel ends world 00c1-01-0, which starts again', () => {
+      killed.kill(); kills += 1; slice(0.8 * cap);
+      log('00c1-01-0', 'exit oom-kill (killed KILL)'); start(killed, '00c1-01-0');
+      slice(0.9 * cap);
+    }),
+    ev(135, 'restarting: world 00c2-01-0 starts three more times', async () => {
+      for (let i = 0; i < 3; i++) { restarts.kill(); log('00c2-01-0', 'exit signal (killed TERM)'); start(restarts, '00c2-01-0'); await new Promise((r) => setTimeout(r, 1000)); }
+    }),
+    ev(195, 'recover: the slice back to 50 %', () => slice(0.5 * cap)),
+  ]);
+  let state = {};
+  for (let s = 5; s <= 245; s += 60) {
+    await at(s);
+    state = await run(instances, state, send, { memoryPct: pct });
+    console.log(`${rel(Date.now())} s  run from ${s} s: down ${JSON.stringify(Object.keys(state.checks))}, sent ${state.last.sent.length}`);
+  }
+  await script;
+  M.down();
+  for (const w of [killed, restarts, calm]) clearInterval(w.timer);
+  const messages = readFileSync(outbox, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)).map((m) => ({ t: rel(m.at_unix_ms), text: m.text }));
+  const delay = (what, re) => { const e = events.find((x) => x.what.startsWith(what)); const ms = messages.filter((x) => x.t > e.t && re.test(x.text)); return ms.length === 1 ? +(ms[0].t - e.t).toFixed(1) : (ms.length ? `${ms.length} messages` : null); };
+  const table = [
+    { what: 'memory at 85 % or more', alert_after_s: delay('memory', /alert[\s\S]*- memory on m: memory: 90 %/), recovery_after_s: delay('recover', /recovered[\s\S]*- memory on m/) },
+    { what: 'killed, with its name', alert_after_s: delay('kill', /kernel ended a world[\s\S]*- killed: drill-eden \(world 00c1-01-0\)/), recovery_after_s: 'none (an event)' },
+    { what: 'restarting (3 in 15 min)', alert_after_s: delay('restarting', /alert[\s\S]*- restarts of world 00c2-01-0 on m: restarting/), recovery_after_s: 'after 15 min (past the drill)' },
+  ];
+  const report = { messages, events, table, calm_world_mentions: messages.filter((m) => m.text.includes('00c3-01-0')).length };
+  writeFileSync(join(dir, 'drill-memory.json'), JSON.stringify(report, null, 2));
+  console.log(JSON.stringify({ table, calm_world_mentions: report.calm_world_mentions, messages: messages.length }, null, 2));
+  for (const m of messages) console.log(`--- ${m.t} s\n${m.text}`);
+  const ok = table.every((r) => typeof r.alert_after_s === 'number' && r.alert_after_s <= 120) && typeof table[0].recovery_after_s === 'number'
+    && table[0].recovery_after_s <= 120 && messages.length === 4 && report.calm_world_mentions === 0;
+  console.log(ok ? 'PASS' : 'FAIL');
+  process.exit(ok ? 0 : 1);
 }
 
 const A = await instance('a'), B = await instance('b');

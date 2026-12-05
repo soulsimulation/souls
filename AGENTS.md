@@ -61,8 +61,24 @@ edge, god mode for world creators, and a vendored deterministic engine under `ma
   zod as its only dependency, named diagnostics. Kernel changes apply or are refused with a reason.
 - Never bypass support, ownership or admission; never move through forbidden geometry, teleport or silently respawn.
   Renderers, pose adapters and cameras observe state and never own a second movement path.
+- **Taking part is a fifth order.** A Soul that joins a started activity asks for that activity's moves until it
+  leaves. Each move the world gives it names its join as the cause. Leave is always accepted and leaves the Soul
+  free where it stands, with any load supported. If it is the last physical holder of an unbraced standing part or carried load
+  and nobody can take over, leave safely lowers the part first, then frees the Soul automatically. If lowering
+  cannot proceed, the world publishes why; it never invents a remaining holder.
+- **Joined-build V1:** [the approved scope](docs/architecture/group-builds-v1.md) requires actual-state progress,
+  safe recoverable pauses and consistent restart of physical work. It narrows completion scenarios, not safety;
+  the specification is acceptance, not evidence that a runner has landed or passed.
 - A local failure never stops the clock, the UI or unrelated actors; invariant corruption stays visible and contained.
 - Skipped, `FIXME` and `TODO` checks count as unproved. Golden baselines change only with proof of an intended change.
+- **No mechanism for one family.** Engine code names no kind and no part's role; what a kind needs, its entry says.
+  A mechanism only racks could use is sent back in review. CI fails on a kind name in engine source.
+- **General names.** A new fact, field, record or refusal is named for what it is (assembly, place, join point, open
+  joins, holder, contact), never bay, beam or joist. Old names change when their code is touched.
+- **Drawing follows the world's contacts.** Where the world says a hand or foot touches, the page puts it there. Each
+  new visible action publishes its contacts. A page-side offset is a listed stand-in and never contradicts a world fact.
+- **Racks first, never racks only.** Each design names one assembly that is not a rack and checks its rule on it.
+- **Agents build from facts.** Every step is a published fact with its command; one only a test driver knows is a defect.
 - Contract: [docs/architecture/engine-contract.md](docs/architecture/engine-contract.md).
 
 ## Checks
@@ -118,7 +134,7 @@ edge, god mode for world creators, and a vendored deterministic engine under `ma
   changes get one independent read first. Nothing else needs a label, a tier or a sign-off.
 - **Done** means seen working on the real address with real input.
 - Never commit secrets or bypass the secret scanner. Never publish device details (see above).
-- Repo skills in `.claude/skills/`: `e2e`, `souls-director`, `entry`, `coordinator-handoff`. Agent definitions in
+- Repo skills in `.claude/skills/`: `first-day`, `e2e`, `souls-director`, `entry`, `coordinator-handoff`. Agent definitions in
   `.claude/agents/`: `coordinator`, `lane`, `reviewer`.
 
 ## Development coordinator
@@ -139,7 +155,17 @@ edge, god mode for world creators, and a vendored deterministic engine under `ma
 
 - A release is main at a green nightly, built once, deployed, then looked at in a real browser on the real
   address: the world draws, a Soul moves, sign-in works, the home page is intact. If not, switch back and fix.
-- No freeze, no gate receipt, no rehearsal. The coordinator releases when a release's tasks are done.
+- **First day comes first.** A release is not done until the `first-day` skill passes on the real address: a fresh
+  agent that knows nothing of this repository takes a new person from New Soul to a named Soul they can see and
+  instruct, approved on the page. Judge by the screen, never by a client's or another agent's report.
+- No freeze, no gate receipt, no rehearsal.
+- **When to release:** only for a significant upgrade, or a critical fix: a core path broken on the live site (a world
+  won't draw, sign-in fails, a new person can't get a Soul at all, data is lost or corrupted). Everything else
+  (first-day polish, timing, wording, tests) merges to main and waits for the next real release, about once a day,
+  in the morning EST. Prove a fix works on the real address or a production-like setup before releasing it. A
+  release costs about two hours and real usage, so never release because a lane finished; at most one a night
+  unless a core path is broken, and say why in the morning report.
+  [Release cadence](docs/process/development-coordinator.md#release-cadence)
 - Never touch services, users, DNS or proxies on the host that aren't Soul's. [docs/operations.md](docs/operations.md)
 
 ## Visitor analytics

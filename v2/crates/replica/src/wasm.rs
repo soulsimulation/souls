@@ -18,7 +18,7 @@
 
 use crate::apply::Replica;
 use crate::edit::{OPS_MOST, Op, Ref, Spot};
-use crate::effects::{Actor, Body, Effect, read_id};
+use crate::effects::{Actor, Body, Change, Effect, read_id};
 use crate::encode::{Name, Value, decode, encode, from_hex, to_hex};
 use crate::ids::{Id, Scope, Version};
 use crate::intents::{Fallback, Hello, Intent, PROTOCOL, Target};
@@ -116,7 +116,9 @@ pub fn wire_sign_in(token: &str, cursor: &[u8], seen: Option<u32>) -> Result<Vec
 }
 
 /// One frame from the gateway as a line: `outcome <name>`, `answer <sequence> <version hex> <kind> <reason or
-/// outcome>`, with `-` for any the frame has none of (an answer the gateway gives itself has no version), or
+/// outcome> <names> <op>[ <detail>]`, with `-` for any the frame has none of (an answer the gateway gives itself has
+/// no version), a refusal's detail (its words, with spaces) or a progress answer's `left_us=<µs>` last when it has
+/// one, or
 /// `sync <n> <refusal name or ->` for the answer to sync request `n` (R5b), which [`WasmCopy`] reads.
 #[wasm_bindgen(js_name = wireFrame)]
 pub fn wire_frame(frame: &[u8]) -> Result<String, JsError> {
@@ -164,8 +166,16 @@ pub fn wire_frame(frame: &[u8]) -> Result<String, JsError> {
             .join(","),
         _ => "-".to_owned(),
     };
+    // A refusal's detail (8), its own words, last: everything after the seventh space, when it has one. An act's
+    // progress answer (accepted, with the µs it has left until its deadline in 5: worldd's `answers::progress`) says
+    // that there as `left_us=<µs>`: the longest the world gives the act (a dance for a minute, an hour's held one).
+    let detail = match (a.get(&8), a.get(&5)) {
+        (Some(Value::Bytes(b)), _) if kind == "2" => format!(" {}", String::from_utf8_lossy(b)),
+        (_, Some(Value::Uint(left))) if kind == "3" => format!(" left_us={left}"),
+        _ => String::new(),
+    };
     Ok(format!(
-        "answer {sequence} {version} {kind} {name} {names} {}",
+        "answer {sequence} {version} {kind} {name} {names} {}{detail}",
         field(7)
     ))
 }
@@ -252,9 +262,9 @@ fn json_value(v: &Value) -> Result<String, JsError> {
 
 /// An entry in a view item frame (R4's `{1: 1, 2: entry}` or an addressed activity notification's
 /// `{1: 9, 2: entry bytes}`) as JSON, for the
-/// daemon to follow (R9b, #3201): `{"sequence":n,"at":n,"actor":"<id>"|null,"node":"<id>","changes":n,"events":
-/// [{"name":"..","fields":{"<n>":<value>}}]}`, `actor` null for the world or a creator; empty when the item is not
-/// an entry.
+/// daemon to follow (R9b, #3201): `{"sequence":n,"at":n,"actor":"<id>"|null,"node":"<id>","changes":n,"removed"?:
+/// ["<id>",..],"events":[{"name":"..","fields":{"<n>":<value>}}]}`, `actor` null for the world or a creator, `removed`
+/// the nodes it removes (none, absent); empty when the item is not an entry.
 #[wasm_bindgen(js_name = wireEntry)]
 pub fn wire_entry(frame: &[u8]) -> Result<String, JsError> {
     let Value::Map(mut m) = decode(frame).map_err(js)?.value else {
@@ -286,11 +296,10 @@ pub fn wire_entry(frame: &[u8]) -> Result<String, JsError> {
             .iter()
             .flatten()
             .any(|ev| ev.name.as_str() == crate::speech::SAID)
-            || !e
-                .events
-                .iter()
-                .flatten()
-                .any(|ev| crate::activity::addressed(ev.name.as_str(), &ev.fields).is_some()))
+            || !e.events.iter().flatten().any(|ev| {
+                crate::activity::addressed(ev.name.as_str(), &ev.fields).is_some()
+                    || crate::activity::to_members(ev.name.as_str())
+            }))
     {
         return Ok(String::new());
     }
@@ -301,6 +310,22 @@ pub fn wire_entry(frame: &[u8]) -> Result<String, JsError> {
     let changes = match &e.body {
         Body::Changes(c) => c.len(),
         _ => 0,
+    };
+    // 0.135: the nodes the entry removes, so a member told of a leave knows when it ended its activity.
+    let removed: Vec<String> = match &e.body {
+        Body::Changes(c) => c
+            .iter()
+            .filter_map(|c| match c.change {
+                Change::Remove { node } => Some(format!("\"{}\"", id_text(node))),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let removed = if removed.is_empty() {
+        String::new()
+    } else {
+        format!(r#","removed":[{}]"#, removed.join(","))
     };
     let mut events = Vec::new();
     for ev in e.events.iter().flatten() {
@@ -315,7 +340,7 @@ pub fn wire_entry(frame: &[u8]) -> Result<String, JsError> {
         ));
     }
     Ok(format!(
-        r#"{{"sequence":{},"at":{},"actor":{actor},"node":"{}","changes":{changes},"events":[{}]}}"#,
+        r#"{{"sequence":{},"at":{},"actor":{actor},"node":"{}","changes":{changes}{removed},"events":[{}]}}"#,
         e.envelope.sequence,
         e.envelope.at,
         id_text(e.envelope.node),
@@ -331,7 +356,8 @@ pub fn wire_entry(frame: &[u8]) -> Result<String, JsError> {
 /// parameter 1 as C2's `[[name, id], ...]`. E26 (#3329): `params`, a JSON object of numbered parameters for an engine
 /// act (`activity:offer`): a whole number, a name, an id (`<scope hex>-<counter>`), or a list of those. `reflex`, when
 /// true, marks it as sent by the client on its own standing consent, not by its agent (field 12, #3764). `replaces`, an
-/// earlier sequence of the same Soul, is field 10: what a `souls:cancel` ends (#3705).
+/// earlier sequence of the same Soul, is field 10: what a `souls:cancel` ends (#3705). A target `<kind>@<node id>` is
+/// I5's free-slot selector instead of a node: any free slot of that kind in that node, nearest (a sit by kind, #3178).
 #[wasm_bindgen(js_name = wireIntent)]
 // JS calls it with positional arguments; the words came last (C4, #3368), then the arguments (C10, #3414).
 #[allow(clippy::too_many_arguments)]
@@ -363,9 +389,30 @@ pub fn wire_intent(
             }
         })
     };
+    // #3178: `<kind>@<node id>`, any free slot of that kind in that node, nearest the body.
+    let aimed = |t: &str| -> Result<Option<Target>, JsError> {
+        let Some((kind, at)) = t.split_once('@') else {
+            return node(t);
+        };
+        let kind = Name::new(kind)
+            .filter(|k| k.as_str().contains(':'))
+            .ok_or_else(|| JsError::new("target-kind-not-a-name"))?;
+        let Some(Target::Node(room)) = node(at)? else {
+            return Err(JsError::new("target-not-an-id"));
+        };
+        let rule = crate::selector::Rule::Nearest;
+        Ok(Some(
+            crate::selector::Selector::FreeSlot {
+                kind,
+                node: room,
+                rule,
+            }
+            .target(),
+        ))
+    };
     let mut targets = target
         .split(' ')
-        .map(node)
+        .map(aimed)
         .collect::<Result<Vec<_>, _>>()?
         .into_iter();
     let target = targets.next().flatten();
@@ -765,6 +812,11 @@ fn ops_in(v: &json::Value) -> Result<Vec<Op>, String> {
                     if ends.len() != 2 {
                         return Err("a link's ends are [node, node]".into());
                     }
+                    // A bare link (`"bare": true`, a creator's joint): the link alone, no field, row or door.
+                    let bare = matches!(o.get("bare"), Some(json::Value::Bool(true)));
+                    if bare && ["field", "row", "door"].iter().any(|k| o.get(k).is_some()) {
+                        return Err("a bare link has no field, row or door".into());
+                    }
                     Op::Link {
                         name: uint_of(o.get("name"), "a link's name")?,
                         ty: o
@@ -778,15 +830,22 @@ fn ops_in(v: &json::Value) -> Result<Vec<Op>, String> {
                             1 => crate::world_model::End::Second,
                             _ => return Err("a link's owner is 0 or 1".into()),
                         },
-                        field: uint_of(o.get("field"), "a link's field")?,
-                        row: match field_value(o.get("row").ok_or("a link's row")?)? {
-                            Value::Array(row) => row,
-                            _ => return Err("a link's row is an array".into()),
+                        field: match bare {
+                            true => 0,
+                            false => uint_of(o.get("field"), "a link's field")?,
+                        },
+                        row: match bare {
+                            true => Vec::new(),
+                            false => match field_value(o.get("row").ok_or("a link's row")?)? {
+                                Value::Array(row) => row,
+                                _ => return Err("a link's row is an array".into()),
+                            },
                         },
                         door: match o.get("door") {
                             None | Some(json::Value::Null) => None,
                             d => Some(ref_of(d)?),
                         },
+                        bare,
                     }
                 }
                 // #3728: rows into an array field (a land edit's changed terrain tiles).
@@ -1082,22 +1141,20 @@ fn held(copy: &Copy, wanted: &BTreeSet<(Id, u64)>) -> Result<BTreeMap<Id, Held>,
                 _ => None,
             }));
         }
-        let mut kept = BTreeMap::new();
-        if let Some(Value::Map(fields)) = m.get(&6) {
-            if let Some(link) = fields.get(&7).and_then(|v| read_id(v).ok()) {
-                names_link.insert(id, link);
-            }
-            kept.extend(
-                fields
-                    .iter()
-                    .filter(|(f, _)| wanted.contains(&(id, **f)))
-                    .map(|(f, v)| (*f, v.clone())),
-            );
+        if let Some(Value::Map(fields)) = m.get(&6)
+            && let Some(link) = fields.get(&7).and_then(|v| read_id(v).ok())
+        {
+            names_link.insert(id, link);
         }
+        // A wanted field may be a big field, in a record of its own (#4713): `Copy::field` reads either.
+        let kept: BTreeMap<u64, Value> = wanted
+            .range((id, 0)..=(id, u64::MAX))
+            .filter_map(|(_, f)| copy.field(&m, *f).map(|v| (*f, v)))
+            .collect();
         let definition = match m.get(&6) {
             Some(Value::Map(fields)) if defined::is_definition(&kind) => {
-                match (defined::named(fields), fields.get(&defined::ENTRY)) {
-                    (Some(full), Some(Value::Bytes(b))) => Some((full.to_owned(), b.clone())),
+                match (defined::named(fields), copy.field(&m, defined::ENTRY)) {
+                    (Some(full), Some(Value::Bytes(b))) => Some((full.to_owned(), b)),
                     _ => None,
                 }
             }
@@ -1311,6 +1368,12 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                             "owned geometry is written only by the doorway operation".into(),
                         ));
                     }
+                    if fields.contains_key(&crate::bodies::F_DEFAULT_FAMILY) {
+                        return Err((
+                            crate::bodies::DEFAULT_FAMILY_REFUSED,
+                            "what the default body is made of is written only by the world".into(),
+                        ));
+                    }
                     if kinds
                         .as_ref()
                         .is_some_and(|k| !k.contains_key(kind.as_str()))
@@ -1360,6 +1423,12 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                             "owned geometry is written only by the doorway operation".into(),
                         ));
                     }
+                    if *field == crate::bodies::F_DEFAULT_FAMILY {
+                        return Err((
+                            crate::bodies::DEFAULT_FAMILY_REFUSED,
+                            "what the default body is made of is written only by the world".into(),
+                        ));
+                    }
                     named(*node)?;
                     written = crate::edit::write_size(None, written, to)
                         .map_err(|r| (r.name, r.detail))?;
@@ -1369,6 +1438,12 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                     Ok(())
                 }
                 Op::Rows { node, field, rows } => {
+                    if *field == crate::bodies::F_DEFAULT_FAMILY {
+                        return Err((
+                            crate::bodies::DEFAULT_FAMILY_REFUSED,
+                            "what the default body is made of is written only by the world".into(),
+                        ));
+                    }
                     if *field == crate::edit::DOOR_GEOMETRY || *field == 7 {
                         return Err((
                             "edit.rows",
@@ -1697,6 +1772,24 @@ fn numbered(
                 },
                 _ => return Err(JsError::new("param-unsupported")),
             },
+            // E14b: a slot of another thing, `{"node": "<id>", "slot": n}` (the slot's number in that thing's entry,
+            // 1, 2, ...), goes as `[id, n]`.
+            Json::Obj(m) if m.len() == 2 => {
+                let get = |k: &str| m.iter().find(|(n, _)| n == k).map(|(_, v)| v);
+                match (get("node"), get("slot")) {
+                    (Some(Json::Str(id)), Some(Json::Int(n))) if *n >= 1 => match node(id)? {
+                        Some(Target::Node(id)) => Value::Array(vec![
+                            id.to_value(),
+                            Value::Uint(
+                                u64::try_from(*n)
+                                    .map_err(|_| JsError::new("param-out-of-range"))?,
+                            ),
+                        ]),
+                        _ => return Err(JsError::new("param-unsupported")),
+                    },
+                    _ => return Err(JsError::new("param-unsupported")),
+                }
+            }
             _ => return Err(JsError::new("param-unsupported")),
         })
     }
@@ -1746,13 +1839,14 @@ pub fn wire_sync_scope(n: u64) -> Result<Vec<u8>, JsError> {
     .map_err(js)
 }
 
-/// The daemon's copy of its scope (R5's `sync::Copy`), synced one request at a time through the gateway (R5b).
+/// The daemon's copy of its scope (R5's `sync::Copy`), synced through the gateway (R5b) with several records
+/// requests in flight (N12): each request's hashes are kept by its number until its answer comes.
 #[wasm_bindgen(js_name = Copy)]
 #[derive(Default)]
 pub struct WasmCopy {
     copy: Copy,
     descent: Option<Descent>,
-    asked: Vec<Vec<u8>>,
+    asked: BTreeMap<u64, Vec<Vec<u8>>>,
 }
 
 #[wasm_bindgen(js_class = Copy)]
@@ -1775,42 +1869,89 @@ impl WasmCopy {
         let version = m.get(&1).ok_or_else(|| JsError::new("sync-answer"))?;
         let version = to_hex(&encode(version).map_err(js)?);
         // A sync cut off before it finished (its socket closed) is let go first (#3424).
+        // Its records are kept loose: the next sync takes them without asking again (`sync::Copy::abandon`).
         if let Some(old) = self.descent.take() {
             self.copy.abandon(old);
         }
+        self.asked.clear();
         self.descent = Some(self.copy.compare(&ids, hashes));
         Ok(version)
     }
 
-    /// The next records request `{20: n, 22: [hashes]}`, or nothing once the copy holds its scope.
+    /// The next records request `{20: n, 22: [hashes]}`, or nothing when nothing more is to be asked for now: the
+    /// copy holds its scope once no request is in flight either ([`WasmCopy::in_flight`]).
     pub fn next(&mut self, n: u64) -> Result<Vec<u8>, JsError> {
         let d = self
             .descent
             .as_mut()
             .ok_or_else(|| JsError::new("sync-not-started"))?;
-        self.asked = self.copy.ask(d, wire::RECORDS_MOST);
-        if self.asked.is_empty() {
+        let asked = self.copy.ask(d, wire::RECORDS_MOST);
+        if asked.is_empty() {
             return Ok(Vec::new());
         }
-        encode(&Value::Map(BTreeMap::from([
+        let frame = encode(&Value::Map(BTreeMap::from([
             (wire::ASK, Value::Uint(n)),
             (
                 wire::RECORDS,
-                Value::Array(self.asked.iter().cloned().map(Value::Bytes).collect()),
+                Value::Array(asked.iter().cloned().map(Value::Bytes).collect()),
             ),
         ])))
-        .map_err(js)
+        .map_err(js)?;
+        self.asked.insert(n, asked);
+        Ok(frame)
     }
 
-    /// A records answer: each record checked against the hash that named it, and kept.
-    #[wasm_bindgen(js_name = onRecords)]
-    pub fn on_records(&mut self, frame: &[u8]) -> Result<(), JsError> {
-        let got = read_records(&sync_map(frame)?).map_err(js)?;
+    /// Another client's records request `{20: n, 22: [hashes]}`, seen on its way: its answer, under the same number,
+    /// is taken by [`WasmCopy::on_records`]. For a copy that mirrors a client's sync from its frames.
+    pub fn expect(&mut self, frame: &[u8]) -> Result<(), JsError> {
+        let m = match decode(frame).map_err(js)?.value {
+            Value::Map(m) => m,
+            _ => return Err(JsError::new("frame-not-a-record")),
+        };
+        let (Some(Value::Uint(n)), Some(Value::Array(hs))) =
+            (m.get(&wire::ASK), m.get(&wire::RECORDS))
+        else {
+            return Err(JsError::new("sync-ask"));
+        };
+        let hs = hs
+            .iter()
+            .map(|h| match h {
+                Value::Bytes(b) => Ok(b.clone()),
+                _ => Err(JsError::new("sync-ask")),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let d = self
             .descent
             .as_mut()
             .ok_or_else(|| JsError::new("sync-not-started"))?;
-        self.copy.take(d, &self.asked, got).map_err(js)
+        self.copy.expect(d, &hs);
+        self.asked.insert(*n, hs);
+        Ok(())
+    }
+
+    /// Whether the sync under way is done: nothing in flight and nothing more to ask for ([`WasmCopy::finish`] next).
+    pub fn done(&self) -> bool {
+        self.descent.as_ref().is_some_and(|d| self.copy.done(d))
+    }
+
+    /// A records answer, to the request its key 20 numbers: each record checked against the hash that named it, and
+    /// kept.
+    #[wasm_bindgen(js_name = onRecords)]
+    pub fn on_records(&mut self, frame: &[u8]) -> Result<(), JsError> {
+        let m = sync_map(frame)?;
+        let Some(Value::Uint(n)) = m.get(&wire::ASK) else {
+            return Err(JsError::new("sync-answer"));
+        };
+        let asked = self
+            .asked
+            .remove(n)
+            .ok_or_else(|| JsError::new("sync-answer"))?;
+        let got = read_records(&m).map_err(js)?;
+        let d = self
+            .descent
+            .as_mut()
+            .ok_or_else(|| JsError::new("sync-not-started"))?;
+        self.copy.take(d, &asked, got).map_err(js)
     }
 
     /// Ends the sync: lets go what the scope no longer reaches, and gives R5's counts as JSON, with `heldBytes`, the
@@ -1820,12 +1961,15 @@ impl WasmCopy {
             .descent
             .take()
             .ok_or_else(|| JsError::new("sync-not-started"))?;
+        self.asked.clear();
         let s = self.copy.finish(d).map_err(js)?;
         Ok(format!(
-            r#"{{"rounds":{},"changed":{},"fetched":{},"sent":{},"got":{},"held":{},"heldBytes":{}}}"#,
+            r#"{{"rounds":{},"changed":{},"fetched":{},"reused":{},"inFlight":{},"sent":{},"got":{},"held":{},"heldBytes":{}}}"#,
             s.rounds,
             s.changed,
             s.fetched,
+            s.reused,
+            s.in_flight,
             s.sent,
             s.got,
             s.held,

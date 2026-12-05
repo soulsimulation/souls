@@ -11,7 +11,11 @@
 //! - A Soul connected to a device is refused, naming the device, unless the request is forced; a forced pairing
 //!   replaces the old device's token. An unconnected Soul moves freely. No browser click takes a Soul: the owner
 //!   only approves what an agent asked for, and only for a Soul the owner holds.
-//! - Requests never expire (#2258); the card shows a request's age instead.
+//! - Requests never expire (#2258); the card shows a request's age instead. The owner may decline one instead of
+//!   approving it (first day, 28 Nov): it is refused `declined`, and its daemon learns that at its next poll.
+//! - An answered request's code is a tombstone for [`TOMBSTONE`] seconds after its answer (#5914): the card shows it
+//!   was approved, declined or refused (by name), never `unknown-code`, and it is never approved again. After that, or
+//!   for a code never issued, the answer is `unknown-code`. A tombstone holds no secret or token.
 //! - Polls closer than the interval are answered `slow_down`, and the interval grows by 5 s (RFC 8628 §3.5).
 //! - The account page (W9, #2827) lists an account's Souls, each with the device that holds it, and revokes one: its
 //!   token's hash leaves the store and the gateway's tokens file, so the gateway refuses its next intent
@@ -23,6 +27,7 @@
 mod account;
 mod authority;
 pub mod operator;
+pub mod removal;
 pub mod route;
 pub mod souls;
 #[cfg(test)]
@@ -36,11 +41,15 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// The seconds between polls a request starts with (RFC 8628 §3.2's default).
-pub const INTERVAL: u64 = 5;
+/// The seconds between polls a request starts with (N12: 1 s, not RFC 8628 §3.2's default of 5, which kept a newly
+/// approved Soul waiting 2.5 s on average for its token). At 100 clients pairing at once that is 100 polls a second,
+/// each one indexed row read.
+pub const INTERVAL: u64 = 1;
 /// Wrong short codes one account may send in [`GUESS_WINDOW`] seconds.
 pub const GUESSES_MOST: usize = 5;
 pub const GUESS_WINDOW: u64 = 600;
+/// The seconds an answered request's code is shown as answered (#5914): a day.
+pub const TOMBSTONE: u64 = 86_400;
 /// The short code's letters: no vowels, so no words, and none that look alike (RFC 8628 §6.1).
 const LETTERS: &[u8; 20] = b"BCDFGHJKLMNPQRSTVWXZ";
 
@@ -79,6 +88,55 @@ pub enum Poll {
     },
 }
 
+/// What a decline answers (first day, 28 Nov).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Declined {
+    /// Declined, now or before.
+    Done,
+    /// Refused before for another reason: its name.
+    Refused(String),
+    /// Approved before (its token may have been handed over): left as it is.
+    Approved,
+}
+
+/// An answered request, as its card shows it for [`TOMBSTONE`] seconds after its answer (#5914).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answered {
+    pub code: String,
+    /// `approved`, `declined`, or `refused` for any other refusal (named in `refusal`).
+    pub state: &'static str,
+    pub refusal: Option<String>,
+    pub device: String,
+    pub label: String,
+    pub scope: String,
+    pub world: Option<String>,
+    /// The Soul's name on its profile, for an approved Soul that has one.
+    pub name: Option<String>,
+    /// Its token was handed over: the agent is connected.
+    pub connected: bool,
+    /// When it was answered (seconds since the epoch).
+    pub at: u64,
+}
+
+impl Answered {
+    /// The refusal an approval of this code gets, and the card's: `already-approved`, `already-declined` or
+    /// `already-refused`.
+    pub fn already(&self) -> &'static str {
+        match self.state {
+            "approved" => "already-approved",
+            "declined" => "already-declined",
+            _ => "already-refused",
+        }
+    }
+}
+
+/// What a code shows: its pending request's card, or its tombstone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Shown {
+    Pending(Card),
+    Answered(Answered),
+}
+
 /// What the approval card shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Card {
@@ -94,6 +152,8 @@ pub struct Card {
     pub connected: Option<String>,
     /// The id today's client knew the Soul by, for a Soul X11 brought over (R18), if the request named one.
     pub former: Option<String>,
+    /// The name a new Soul's request asks for (`souls.mjs pair --name`), if it asked for one.
+    pub name: Option<String>,
 }
 
 type OwnerReader = std::sync::Arc<
@@ -108,10 +168,18 @@ pub struct Pairing {
     tokens_file: Option<PathBuf>,
     authority_file: Option<PathBuf>,
     owner_reader: std::sync::OnceLock<OwnerReader>,
+    /// Each placed world's owner as last read from the world store, by instance, and the reads in flight: a request
+    /// waits at most [`authority::OWNER_WITHIN`] for a read, then uses this (local-first, as R15's stream).
+    owners: std::sync::Arc<Mutex<authority::Owners>>,
+    /// The world files a slow store kept back, for the copier ([`Pairing::copy_owed`]) to write.
+    owed: Mutex<authority::Owed>,
     /// Per account, the times of its wrong short codes.
     guesses: Mutex<BTreeMap<String, Vec<u64>>>,
     /// Per secret hash, the last poll and the interval.
     polls: Mutex<BTreeMap<[u8; 32], (u64, u64)>>,
+    /// Per pending request's code, the address it was asked from and when, in memory only: the world page of a
+    /// signed-in person on the same address shows it ([`Pairing::waiting`]).
+    askers: Mutex<BTreeMap<String, (std::net::IpAddr, u64)>>,
     /// The most unretired Souls one account may hold (#3720): today's `MAX_SOULS_PER_USER`, 20 unless
     /// `DIRECTORYD_SOULS_PER_ACCOUNT` says otherwise. A new Soul past it is refused `too-many`, as today.
     pub(crate) soul_cap: usize,
@@ -202,7 +270,8 @@ impl Pairing {
                created_at INTEGER NOT NULL, state TEXT NOT NULL, account TEXT, grant_text TEXT, refusal TEXT,
                refusal_device TEXT);
              CREATE TABLE IF NOT EXISTS paired_souls_v1(grant_text TEXT PRIMARY KEY, account TEXT NOT NULL,
-               device TEXT, token_hash TEXT);",
+               device TEXT, token_hash TEXT);
+             CREATE TABLE IF NOT EXISTS pair_answered_v1(code TEXT PRIMARY KEY, at INTEGER NOT NULL);",
         )?;
         db.execute_batch(souls::SCHEMA)?;
         db.execute_batch(authority::SCHEMA)?;
@@ -214,8 +283,11 @@ impl Pairing {
             tokens_file,
             authority_file: std::env::var_os("DIRECTORYD_AUTHORITY_MAP").map(PathBuf::from),
             owner_reader: std::sync::OnceLock::new(),
+            owners: std::sync::Arc::default(),
+            owed: Mutex::default(),
             guesses: Mutex::default(),
             polls: Mutex::default(),
+            askers: Mutex::default(),
             soul_cap: std::env::var("DIRECTORYD_SOULS_PER_ACCOUNT")
                 .ok()
                 .and_then(|v| v.parse().ok())
@@ -308,29 +380,16 @@ impl Pairing {
 
     /// Counts a wrong code against `account`; refuses every code while the account is over its limit.
     fn guess(&self, account: &str, code: &str, now: u64) -> Result<Row, &'static str> {
-        // The guesses lock is held only to count, never while a code is read or the store is asked.
-        let over = {
-            let mut guesses = self.guesses.lock().unwrap_or_else(|e| e.into_inner());
-            let mine = guesses.entry(account.to_string()).or_default();
-            mine.retain(|&t| t + GUESS_WINDOW > now);
-            mine.len() >= GUESSES_MOST
-        };
-        if over {
-            return Err("code-guesses");
+        let code = self.checked(account, code, now)?;
+        match self.pending(&code)? {
+            Some(row) => Ok(row),
+            None => Err(self.wrong(account, now)),
         }
-        let wrong = || {
-            let mut guesses = self.guesses.lock().unwrap_or_else(|e| e.into_inner());
-            guesses.entry(account.to_string()).or_default().push(now);
-            Err("unknown-code")
-        };
-        // Exactly 8 of the code's ASCII letters, checked before any slicing; anything else is a wrong guess.
-        let code = plain(code);
-        if code.len() != 8 || !code.bytes().all(|b| LETTERS.contains(&b)) {
-            return wrong();
-        }
-        let code = format!("{}-{}", &code[..4], &code[4..]);
-        let found = self
-            .db
+    }
+
+    /// The pending request with `code` (as stored), if there is one.
+    fn pending(&self, code: &str) -> Result<Option<Row>, &'static str> {
+        self.db
             .lock()
             .expect("the store")
             .query_row(
@@ -350,10 +409,150 @@ impl Pairing {
                 },
             )
             .optional()
+            .map_err(|_| "store")
+    }
+
+    /// The request with `code` (as stored) answered less than [`TOMBSTONE`] seconds before `now`, if there is one
+    /// (#5914): what its card shows instead of `unknown-code`.
+    fn answered(&self, code: &str, now: u64) -> Result<Option<Answered>, &'static str> {
+        let db = self.db.lock().expect("the store");
+        type Tomb = (
+            String,
+            Option<String>,
+            String,
+            String,
+            String,
+            Option<String>,
+            i64,
+        );
+        let row: Option<Tomb> = db
+            .query_row(
+                "SELECT r.state, r.refusal, r.device, r.label, r.scope, r.grant_text, a.at FROM pair_requests_v1 r
+                 JOIN pair_answered_v1 a ON a.code = r.code WHERE r.code = ?1 AND r.state != 'pending' AND a.at > ?2",
+                params![code, now.saturating_sub(TOMBSTONE) as i64],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
+            )
+            .optional()
             .map_err(|_| "store")?;
-        match found {
-            Some(row) => Ok(row),
-            None => wrong(),
+        let Some((state, refusal, device, label, scope, grant, at)) = row else {
+            return Ok(None);
+        };
+        let world = Self::request_world(&db, code)?;
+        let name = match &grant {
+            Some(g) => db
+                .query_row(
+                    "SELECT name FROM soul_profiles_v1 WHERE grant_text = ?1",
+                    params![g],
+                    |r| r.get::<_, Option<String>>(0),
+                )
+                .optional()
+                .map_err(|_| "store")?
+                .flatten(),
+            None => None,
+        };
+        let connected = state == "delivered";
+        let (state, refusal) = match (state.as_str(), refusal) {
+            ("approved" | "delivered", _) => ("approved", None),
+            (_, Some(r)) if r == "declined" => ("declined", None),
+            (_, r) => ("refused", r),
+        };
+        Ok(Some(Answered {
+            code: code.to_string(),
+            state,
+            refusal,
+            device,
+            label,
+            scope,
+            world,
+            name,
+            connected,
+            at: u64::try_from(at).unwrap_or(0),
+        }))
+    }
+
+    /// Notes that the request with `code` was answered at `now`; its first answer stays (#5914).
+    fn note_answered(db: &Connection, code: &str, now: u64) -> rusqlite::Result<usize> {
+        db.execute(
+            "INSERT OR IGNORE INTO pair_answered_v1(code, at) VALUES (?1, ?2)",
+            params![code, now as i64],
+        )
+    }
+
+    /// What `code` shows the signed-in `account` (#5914): its pending request's card, or for a request answered in
+    /// the last [`TOMBSTONE`] seconds, what its answer was. A tombstone is not a wrong guess; anything else is.
+    pub fn shown(&self, account: &str, code: &str, now: u64) -> Result<Shown, &'static str> {
+        let code = self.checked(account, code, now)?;
+        if self.pending(&code)?.is_some() {
+            return self.show(account, &code, now).map(Shown::Pending);
+        }
+        match self.answered(&code, now)? {
+            Some(a) => Ok(Shown::Answered(a)),
+            None => Err(self.wrong(account, now)),
+        }
+    }
+
+    /// The code as it is stored (`XXXX-XXXX`), while `account` is under its guess limit; a code that is not one is a
+    /// wrong guess.
+    fn checked(&self, account: &str, code: &str, now: u64) -> Result<String, &'static str> {
+        // The guesses lock is held only to count, never while a code is read or the store is asked.
+        let over = {
+            let mut guesses = self.guesses.lock().unwrap_or_else(|e| e.into_inner());
+            let mine = guesses.entry(account.to_string()).or_default();
+            mine.retain(|&t| t + GUESS_WINDOW > now);
+            mine.len() >= GUESSES_MOST
+        };
+        if over {
+            return Err("code-guesses");
+        }
+        // Exactly 8 of the code's ASCII letters, checked before any slicing; anything else is a wrong guess.
+        let code = plain(code);
+        if code.len() != 8 || !code.bytes().all(|b| LETTERS.contains(&b)) {
+            return Err(self.wrong(account, now));
+        }
+        Ok(format!("{}-{}", &code[..4], &code[4..]))
+    }
+
+    /// Counts a wrong code against `account`: `unknown-code`.
+    fn wrong(&self, account: &str, now: u64) -> &'static str {
+        let mut guesses = self.guesses.lock().unwrap_or_else(|e| e.into_inner());
+        guesses.entry(account.to_string()).or_default().push(now);
+        "unknown-code"
+    }
+
+    /// The signed-in `account` declines the request with `code` (first day, 28 Nov): a pending request is refused
+    /// `declined`, its daemon learns it at its next poll, and the world page's list drops it. Any account that holds
+    /// the code may decline, as any may approve: the code is the proof. Declining again answers the same; a request
+    /// already approved, or refused for another reason, is left as it is and says so. A code that names no request is
+    /// a wrong guess, counted as [`Pairing::show`] counts it.
+    pub fn decline(&self, account: &str, code: &str, now: u64) -> Result<Declined, &'static str> {
+        let code = self.checked(account, code, now)?;
+        let row: Option<(String, Option<String>)> = {
+            let db = self.db.lock().expect("the store");
+            // One change, only to a request still pending, and its state read under the same lock.
+            let changed = db.execute(
+                "UPDATE pair_requests_v1 SET state = 'refused', refusal = 'declined' WHERE code = ?1 AND state = 'pending'",
+                params![code],
+            )
+            .map_err(|_| "store")?;
+            if changed > 0 {
+                Self::note_answered(&db, &code, now).map_err(|_| "store")?;
+            }
+            db.query_row(
+                "SELECT state, refusal FROM pair_requests_v1 WHERE code = ?1",
+                params![code],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|_| "store")?
+        };
+        self.askers.lock().expect("askers").remove(&code);
+        match row {
+            None => Err(self.wrong(account, now)),
+            Some((state, refusal)) if state == "refused" => match refusal {
+                Some(r) if r == "declined" => Ok(Declined::Done),
+                r => Ok(Declined::Refused(r.unwrap_or_default())),
+            },
+            Some(_) => Ok(Declined::Approved),
         }
     }
 
@@ -379,6 +578,7 @@ impl Pairing {
             None => None,
         };
         let former = self.former_of(&code)?.map(|(_, f)| f);
+        let name = self.name_of(&code)?;
         Ok(Card {
             device,
             label,
@@ -389,6 +589,7 @@ impl Pairing {
             force,
             connected,
             former,
+            name,
         })
     }
 
@@ -433,6 +634,13 @@ impl Pairing {
         imported: Imported<'_>,
         holds: impl Fn(&str) -> bool,
     ) -> Result<String, (&'static str, Option<String>)> {
+        // #5914: a code answered in the last day is never approved again, and says how it was answered
+        let plain = self.checked(account, code, now).map_err(|e| (e, None))?;
+        if self.pending(&plain).map_err(|e| (e, None))?.is_none()
+            && let Some(a) = self.answered(&plain, now).map_err(|e| (e, None))?
+        {
+            return Err((a.already(), None));
+        }
         let (code, _, soul, _, force, _, _) =
             self.guess(account, code, now).map_err(|e| (e, None))?;
         if let Some(g) = soul.as_deref().filter(|g| is_creator_grant(g) && holds(g)) {
@@ -440,11 +648,15 @@ impl Pairing {
         }
         // Each change is made only to a request still pending: of two approvals at once, one finds it gone.
         let refuse = |name: &'static str, device: Option<String>| {
-            let changed = self.db.lock().expect("the store").execute(
-                "UPDATE pair_requests_v1 SET state = 'refused', refusal = ?2, refusal_device = ?3
-                 WHERE code = ?1 AND state = 'pending'",
-                params![code, name, device],
-            );
+            let changed = {
+                let db = self.db.lock().expect("the store");
+                db.execute(
+                    "UPDATE pair_requests_v1 SET state = 'refused', refusal = ?2, refusal_device = ?3
+                     WHERE code = ?1 AND state = 'pending'",
+                    params![code, name, device],
+                )
+                .and_then(|n| if n > 0 { Self::note_answered(&db, &code, now).map(|_| n) } else { Ok(n) })
+            };
             match changed {
                 Ok(0) => Err(("unknown-code", None)),
                 Ok(_) => Err((name, device)),
@@ -539,9 +751,14 @@ impl Pairing {
         if changed == 0 {
             return Err(("unknown-code", None));
         }
+        Self::note_answered(&tx, &code, now).map_err(|_| ("store", None))?;
         tx.commit().map_err(|_| ("store", None))?;
         drop(db);
         self.note_world(&code, &grant).map_err(|e| (e, None))?;
+        // The asked-for name is best-effort: the approval is committed, and its daemon posts the name again.
+        if let Err(e) = self.note_name(&code, &grant) {
+            eprintln!("directoryd: degraded: pair-name {e}");
+        }
         Ok(grant)
     }
 
@@ -591,10 +808,14 @@ impl Pairing {
                     Ok(world) => world,
                     Err(e) => return refused(e),
                 };
+                // A world store that cannot say who owns the world yet leaves the approval as it is: the daemon
+                // polls again, and the token is minted when the owner can be had.
                 let authority = match self.authority(world.as_deref()) {
                     Ok(authority) => authority,
+                    Err("world-authority-unavailable") => return Poll::Pending,
                     Err(e) => return refused(e),
                 };
+                let unpublished = std::cell::Cell::new(false);
                 if let Some(authority) = &authority
                     && is_creator_grant(&grant)
                     && grant != authority.creator_grant()
@@ -635,17 +856,38 @@ impl Pairing {
                             ON CONFLICT(grant_text,world) DO UPDATE SET device=excluded.device,token_hash=excluded.token_hash", params![grant, authority.world, device, token_hash])?;
                     }
                     // Publish the exact world's authority before the request can become delivered. A failed file
-                    // write rolls back the SQL approval transition and the same request remains recoverable.
-                    self.write_tokens(&tx)
-                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-                    tx.execute(
-                        "UPDATE pair_requests_v1 SET state = 'delivered' WHERE secret_hash = ?1",
+                    // write rolls back the SQL approval transition and the same request remains recoverable: the
+                    // daemon is told to keep polling. Only that world's files are written.
+                    match &authority {
+                        Some(authority) => self.publish_world(&tx, authority),
+                        None => self.write_tokens(&tx),
+                    }
+                    .map_err(|e| {
+                        unpublished.set(true);
+                        rusqlite::Error::ToSqlConversionFailure(Box::new(e))
+                    })?;
+                    // Of two polls at once, one delivers.
+                    if tx.execute(
+                        "UPDATE pair_requests_v1 SET state = 'delivered' WHERE secret_hash = ?1 AND state = 'approved'",
                         params![to_hex(&hash)],
-                    )?;
+                    )? == 0
+                    {
+                        return Err(rusqlite::Error::QueryReturnedNoRows);
+                    }
                     tx.commit()?;
                     Ok(Ok(()))
                 })();
+                if let Some(authority) = authority.as_ref().filter(|a| !a.fresh) {
+                    self.owe(Some(&authority.world));
+                }
                 match stored {
+                    Err(_) if unpublished.get() => {
+                        if let Some(authority) = &authority {
+                            self.owe(Some(&authority.world));
+                        }
+                        return Poll::Pending;
+                    }
+                    Err(rusqlite::Error::QueryReturnedNoRows) => return refused("delivered"),
                     Err(_) => return refused("store"),
                     Ok(Err(other)) => return Poll::Refused("soul-connected".into(), Some(other)),
                     Ok(Ok(())) => {}
@@ -707,6 +949,7 @@ impl Pairing {
             Some(_) => {}
         }
         let db = self.db.lock().expect("the store");
+        let worlds = Self::worlds_of(&db, grant)?;
         db.execute(
             "UPDATE paired_souls_v1 SET device = NULL, token_hash = NULL WHERE grant_text = ?1 AND account = ?2",
             params![grant, account],
@@ -717,7 +960,9 @@ impl Pairing {
             params![grant],
         )
         .map_err(|_| "store")?;
-        self.write_tokens(&db).map_err(|_| "tokens-file")
+        self.publish_removal(&db, &worlds, false, || {
+            self.write_tokens(&db).map_err(|_| "tokens-file")
+        })
     }
 
     /// Every hash the store holds for a Soul's token, for a test to read.

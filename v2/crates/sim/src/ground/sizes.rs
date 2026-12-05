@@ -12,7 +12,7 @@
 //!
 //! Integers only: µm and mm.
 
-use super::exits::{Finding, check};
+use super::exits::{Finding, check, piece_of};
 use super::{MARGIN, OpenGround, SQUARE, Scene, Turn, cut_floor};
 use crate::links::{Building, Kind};
 use replica::effects::Refusal;
@@ -46,8 +46,25 @@ pub fn change_size(
     let fail = |e: String| refusal("size-not-checked", e);
     let (patch, ends) = if node == ground {
         let open = OpenGround::prepare(&Scene::of(tree, ground).map_err(fail)?, r).map_err(fail)?;
-        let sq = |v: i64| (v / 1000).div_euclid(SQUARE) as i32;
-        (open.cut_square(sq(at.x), sq(at.z)), Vec::new())
+        // The body's own square, to the micrometre as the mover stands it (truncating to the millimetre took the
+        // square after it below zero), and on a square's line the squares before it, which reach the line too: the
+        // first whose ground holds the body (#5603).
+        let s = SQUARE * 1000;
+        let own = (at.x.div_euclid(s) as i32, at.z.div_euclid(s) as i32);
+        let (on_x, on_z) = (at.x.rem_euclid(s) == 0, at.z.rem_euclid(s) == 0);
+        // The own square, cut once: kept when no square holds the body.
+        let mine = open.cut_square(own.0, own.1);
+        let patch = if piece_of(&mine.pieces, at).is_some() {
+            mine
+        } else {
+            [(-1, 0, on_x), (0, -1, on_z), (-1, -1, on_x && on_z)]
+                .into_iter()
+                .filter(|&(.., on)| on)
+                .map(|(di, dj, _)| open.cut_square(own.0 + di, own.1 + dj))
+                .find(|p| piece_of(&p.pieces, at).is_some())
+                .unwrap_or(mine)
+        };
+        (patch, Vec::new())
     } else {
         let h = tree
             .handle(node)

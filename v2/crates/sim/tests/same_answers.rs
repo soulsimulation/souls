@@ -3,7 +3,8 @@
 //! and routes as testing every building's links and every triangle. A fixed set of questions on the test world, every
 //! answer written out and hashed; the hash is the one the code before S7 gave (main at e582779a7).
 //!
-//! `cargo test -p sim --release --test same_answers -- --nocapture` (`SAME_ANSWERS_PRINT=1` prints the hash only).
+//! `cargo test -p sim --release --test same_answers -- --nocapture` (`SAME_ANSWERS_PRINT=1` prints the hash only,
+//! `SAME_ANSWERS_PRINT=all` every answer and then the hash).
 
 use replica::encode::to_hex;
 use replica::ids::sha256;
@@ -14,8 +15,17 @@ use sim::spots::{Target, within};
 use sim::walk::town::Town;
 use std::fmt::Write;
 
-/// The hash of every answer before S7.
-const BEFORE: &str = "28bb80e1f5271572f9c62da73db750d789e2245f0f7a806008ea9e79b2694511";
+/// The hash of every answer before S7. Re-pinned by #5034: a route carries the portals it crossed (`Route::crossed`), and
+/// the spot tables' walk is measured as a body could walk it (`Map::walked`). Of 1,237 answers, 47 route lines differ
+/// only by the new field (none once it is left out) and 12 walks measure 0.5 m to 6.5 m shorter (157.7 m to 151.2 m,
+/// the most); no spot, passage or place to stand changed. With that one walk measure taken out the 47 route lines are
+/// the whole remaining difference (8156e31a...). Re-pinned by #5256: a walking body climbs (`HANDS | CLIMB`); one walk of
+/// 1,237 answers changed, from a point 6 m up (node 20) to node 18's ground, `None` to 37.586 m; with the walk's mask
+/// back to `HANDS` the hash is fd54ebed... again. Re-pinned by #5963: ties between ways of one cost are broken by where
+/// portals are, not their numbers. Of 1,237 answers, 11 routes cross other squares at the same length and number of
+/// patches, and the 4 walks measured along them (the walked line, not the cost) are 1.4 m shorter to 1.1 m longer; with
+/// the old tie-break the hash is 6a62e0d1... again.
+const BEFORE: &str = "d70a15d31c4695ec4dac11a9f58e338e90a4ba502a9b6f7b949a155bee78a57e";
 
 #[test]
 fn s7_the_planner_answers_the_same_questions_the_same_way() {
@@ -94,6 +104,9 @@ fn s7_the_planner_answers_the_same_questions_the_same_way() {
         }
     });
     let hash = to_hex(&sha256(out.as_bytes()));
+    if std::env::var("SAME_ANSWERS_PRINT").as_deref() == Ok("all") {
+        print!("{out}");
+    }
     if std::env::var_os("SAME_ANSWERS_PRINT").is_some() {
         println!("{hash}");
         return;

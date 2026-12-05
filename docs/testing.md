@@ -98,6 +98,40 @@ The comparison runs in two places: the CI job `types-web`, on the build it alrea
 PR that causes it; and V3-bundle in the release gate. A PR that changes only the baseline or the budget tool also selects
 `types-web`.
 
+## Controls gate
+
+`tools/test-harness/e2e-controls/controls.mjs` opens every moved world's page (`/w/<slug>/` whose config carries
+`v2Stream`) in headless Chromium and clicks each main header control. Time: the header's one time control is the pill
+(it must read "Live", with no other time control beside it); every time control is pressed in the panel it opens: Pause
+(the pill reads "Recorded · <clock>" and the clock holds), Play (it runs), Back 1 min (it must land about 60 s earlier
+on the same page, never "could not be loaded"), Back again, From the start, Link to this moment (the button says
+"Copied"; the link opened in a new tab must show that moment) and Return to live (the pill reads "Live"). Then the
+Broadcast menu, the sound switch, Explore, its places, following a Soul from
+Explore (a world whose Explore lists no Soul passes that step with "no Soul listed in Explore: nothing to follow"),
+New Soul (the dialog opens; nothing is submitted) and Sign in (a sign-in form must appear). A world fails on a
+failed step, any console error, or any 4xx/5xx answered by the page's own origin; the `ALLOW` list in the script is the
+only exception and is empty. A world still for days has no history index for those days, and the page's walk asks for each on its way back to
+the newest day that has one (v2/docs/archive.md rule 8): such a 404 passes when the page found an index on the nearest
+day it read below it with every day between read, the day is not after the world's own today, and the world had no
+public event that day (its `history/everyone/events/<day>` is not there). A day index missing for a day with public
+events, past the world's first day (no index found below) or after its today still fails (`walkBackMiss`). A world whose `load` step fails has nothing to click: its remaining steps are not run and
+are reported as `skipped-after-load-failure`, which fails the world as a failed step does. Site probes: `POST /v1/account/view-token` with no token is 401, `GET /w/<slug>/v1/me` is
+401, `/mars-assets/static-manifest.json` is 200. It only clicks: it never submits a form or signs in, so run it against
+production any time:
+
+```sh
+node tools/test-harness/e2e-controls/controls.mjs                       # production, every moved world
+node tools/test-harness/e2e-controls/controls.mjs --slugs eden --origin https://soul.game --out .local/e2e-controls/now
+```
+
+It writes `<out>/<slug>/verdict.json`, one screenshot per step and `<out>/summary.json` (default out
+`.local/e2e-controls/<time>`), and exits 1 on any failure. Playwright comes from `mars/viewer` (`SHIP_PLAYWRIGHT_FROM`
+points elsewhere; `SHIP_GPU=<label>` launches with that hardware GL renderer). In a release it is the `controls` job of
+`release.yml`, on a `souls-timed` runner's GPU as the eyes job (a hardware renderer or nothing: on a hosted runner's
+SwiftShader the page draws at about 2 fps and the walk never finished), after the activation and the engine move,
+and `publish` needs it: a failure publishes nothing and the summary gives the rollback. `eyes_only=true` runs it alone
+against the live site.
+
 ## Replay corpus
 
 Old history must keep its meaning. `apps/server/test/fixtures/replay-corpus/` holds frozen event logs from fake-mind
@@ -154,6 +188,22 @@ runs and authors them. Rendering diagnostics for camera follow and temporal stab
 holds the camera still and fails on any region that flips between frames (#1265).
 The engine's own browser tests are in `mars/viewer/e2e/`.
 
+A page that cannot start (#5604): `node apps/web/test/boot-failure.browser.mjs [--dist apps/web/dist] [--shots]` serves
+a built app on 127.0.0.1 with forced faults (the entry missing at the host or the app CDN, the entry throwing, a needed
+chunk missing; a world page and the homepage; desktop and the two-phase phone load) and checks that `index.html`'s boot
+watch shows its message with a working Try again, and that a slow load, a CDN-to-host fallback, or another module
+script failing still opens with no message. The CI `smoke` job runs it after the local smoke.
+
+### Browser channel
+
+Scripts launch Playwright's own Chromium with `channel: 'chromium'` (the full build in new headless mode), never the
+installed Google Chrome (`channel: 'chrome'` or an `executablePath` into Chrome.app). On macOS it draws WebGL on the
+hardware GPU (ANGLE Metal); the bare default, the headless shell, falls back to SwiftShader, so always name the
+channel. A run that hangs on real Chrome leaves a headless copy of Chrome.app alive; macOS then treats the user's
+Chrome as open and shows no window. Install once per Playwright version in use:
+`pnpm --filter mars-campus-viewer exec playwright install chromium`. `tools/test-harness/browser-channel.test.mjs`
+fails on any new real-Chrome launch outside its short allowlist (renderers whose last fallback is Chrome).
+
 ## CI window
 
 Since 0.132 (task F1), **every push to a ready (non-draft) pull request runs `ci` once, with no label**:
@@ -188,7 +238,7 @@ Since 0.132 (task F1), **every push to a ready (non-draft) pull request runs `ci
 `content/asks/`, `content/moves/`, `packages/form-rules/`, `docs/`, `changes/`, or is a root `*.md` other than
 `AGENTS.md` and `CLAUDE.md`, CI skips the server shards, `latency`, the smoke, `packages` (the walk) and `types-web` (the
 bundle). It runs `repo`, `soul-tools` (the one launcher test that reads `content/kinds`, among others), `kinds` (the
-entry tests and the form-rules tests) and, for `docs/site` reference pages, `docs-reference`. A change under `packages/form-rules/src/` also
+entry tests and the form-rules tests). A change under `packages/form-rules/src/` also
 keeps `types-web` and `web`, because `apps/web` imports it. One file outside the list, or an empty or unreadable diff,
 and the usual path map decides; a changelog fragment beside other files selects nothing itself (since 21 Nov; before,
 it read as an unmapped path and every PR with a fragment ran every job). `content/kinds` and `content/moves` also run
@@ -204,7 +254,10 @@ share one concurrency group, `ci-main`, and a newer push cancels an older one st
 quickly only the newest main commit is tested. The full battery, every leg, runs once a day on main: the scheduled run
 at 06:23 UTC (`schedule` in `ci.yml`), in its own group, `ci-daily`, which nothing cancels. A manual run
 (`gh workflow run ci.yml --ref main`) is full scope too. Main's CI blocks nothing: the merge queue doesn't read it. A
-red daily run gets a same-day fix lane. Cancelled runs say nothing. The merge train's `mainCiState` (used only when the
+red daily run gets a same-day fix lane: a red full run (daily, or manual with no `pr`) posts one comment on the open
+issue titled "Nightly battery", naming each failed job and the tests that failed in it (`nightly-report` in `ci.yml`,
+`.github/scripts/nightly-report.mjs`). GitHub starts the scheduled run hours late (between 14:44 and 18:29 UTC, 22 to
+28 Nov). Cancelled runs say nothing. The merge train's `mainCiState` (used only when the
 merge queue is off) reads the newest completed full run, daily or manual, and a red light push after it still counts.
 The release gate's CI evidence takes the fullest successful run at the exact candidate: a daily or manual run on main,
 then a push, then a merge group. A candidate with only a light run there leaves the heavy steps to the remote gate,
@@ -212,26 +265,28 @@ which runs everything before a release. Until 18 Nov a push covered by a full me
 `merge-group-covered` instead; `ci.yml` no longer has it, and readers accept the marker only on those older runs
 (`.github/scripts/ci-main.mjs`).
 
-**Soul Action tests.** `tools/soul-actions/*.test.mjs` runs in four parallel CI legs, `soul-actions-0` to `-3`, about
-10 minutes each on hosted runners (one file, `shared-bay.test.mjs`, has a leg to itself). The launcher's unit tests
-(V3-launcher-unit) run the same way in three legs, `launcher-0` to `-2`, each file one at a time as before.
-`.github/scripts/test-legs.mjs` splits each directory listing by the seconds per file measured on one hosted run
-(`test-leg-durations.json`); a missing or stale entry only unbalances the legs, never drops or repeats a file. The
-Soul Action job is picked by its own paths (`tools/soul-actions`, `apps/server`, `packages/world-compiler`,
-`packages/engine-*`) and by every full-scope run, but it is a `heavy: true` leg, so since 18 Nov it runs only in the
-daily run on main and in manual runs. It is not a gate step, so the remote gate doesn't run it, and the gate's suite
-tree and cached baseline don't change.
+**Launcher test legs.** The launcher's unit tests (V3-launcher-unit) run in three parallel CI legs, `launcher-0` to
+`-2`, each file one at a time. `.github/scripts/test-legs.mjs` splits the directory listing by the seconds per file
+measured on one hosted run (`test-leg-durations.json`); a missing or stale entry only unbalances the legs, never drops
+or repeats a file. The old engine's Soul Action tests (`tools/soul-actions`, legs `soul-actions-0` to `-3`) were
+removed with the old engine (#2839).
 
 **Soul runtime and trace tests.** `tools/soul-runtime/*.test.mjs` and `tools/soul-trace/*.test.mjs` run as the CI job
 `soul-tools`, about 17 s measured on a loaded laptop. It is picked by its own paths (`tools/soul-runtime`,
 `tools/soul-trace`, `tools/world-launcher/soul`, `apps/server`) and by every full-scope run, and a failure blocks through
 `ci-ok`. Like `soul-actions`, it is not a gate step.
 
-**Engine v2 (`v2/`).** Five parallel CI legs build and test the Rust workspace under `v2/` with `v2/tools/ci.sh <leg>`,
+**Engine v2 (`v2/`).** Six parallel CI legs build and test the Rust workspace under `v2/` with `v2/tools/ci.sh <leg>`,
 on the toolchain `v2/rust-toolchain.toml` pins, with a cargo cache keyed on that file and `v2/Cargo.lock` (every leg
 restores it; `v2-rust` saves it on a miss); they skip the pnpm install. `v2-rust` runs format, Clippy, the small checks
-and every package's tests but sim's and worldd's; `v2-sim` and `v2-worldd` run those two packages' tests; `v2-wasm` the
-WASM build against the native answers; `v2-client` the client and page tests against the built binaries, among them
+and every package's tests but sim's and worldd's; `v2-sim` and `v2-worldd` run those two packages' tests, all but
+worldd's `tests/edit_served.rs`, which runs on its own as `v2-worldd-edit` (about 23 minutes on 29 Nov: in one job
+worldd's tests came within minutes of the 45-minute limit). A test over about 5 minutes is
+`#[ignore = "nightly: …"]` and runs only in the daily full run and a manual full run (`v2/tools/ci.sh` `full`, by name,
+on a seventh leg of its own, `v2-worldd-nightly`, which only those runs have): a3 and a4, the bay builds, about 6 and 15
+to 23 minutes, and the real-grips step-out, about 15 (on 2 Dec, after edit_served's 23 minutes in one job, they ran
+into its 45-minute limit). On those runs only, `v2-worldd` also runs `tests/slot_exits.rs`'s served tests, `#[ignore]`
+for their own world each, one at a time (about 14 minutes; #5695); `v2-wasm` the WASM build against the native answers; `v2-client` the client and page tests against the built binaries, among them
 the served-world gate (`v2/client/served/e2e/world.test.mjs`): a served Eden slice, two paired Souls acting through
 the thin command, the page's worker on the public stream and the client's copy, across a restart. Its assertions that
 wait on an open fix run under a named `PENDING #<issue>` marker: printed while they fail, and failing the run once
@@ -239,7 +294,7 @@ they pass, so the fix's PR removes the marker. Together they
 run exactly what `ci.sh` with no argument runs, and `ci-ok` needs each leg that ran. Each leg is picked by its own
 inputs (`V2_PATHS` in `.github/scripts/ci-scope.mjs`), in pull request and merge group runs alike, and every leg by a
 full-scope run. `v2/crates`, `v2/tools`, the files at `v2/`'s root and `content/kinds`, `moves` and `worlds` run all
-five. A change only under `v2/client` or `v2/web` runs `v2-rust` (its origin tests import both) and `v2-client`, plus
+six. A change only under `v2/client` or `v2/web` runs `v2-rust` (its origin tests import both) and `v2-client`, plus
 `v2-sim` for `src/hatch` and `v2-wasm` for `v2/client/src/history`; `v2/docs` runs none but `docs/site` (the client's
 MCP page, `v2-client`). When in doubt a path runs the leg. A change only under `v2/` runs v2 legs
 alone, has release-gate scope `none` (no walk, bundle, conformance or remote gate) and is T1, its docs included. The
@@ -393,6 +448,54 @@ gh run download <run-id> -D .local/check-0132-<run-id>   # report.json, table.md
 
 The table is also in the run's summary.
 
+## Away on each OS's own scheduler (#5891)
+
+`away-native.yml` runs `v2/tools/away-native/native.mjs` on hosted Linux, Windows and macOS runners: `away on` installs
+the real job (systemd user timer, Task Scheduler task, launchd agent), an owner message is served by a turn the job
+starts, an idle stretch (60 minutes for the proof) starts no turn while the job keeps firing, and `away off` removes the
+job and nothing fires after. The Soul's daemon is a stand-in on the Soul's socket and the harness calls no model. The
+tool refuses to run outside CI, because it installs a real OS job. Restart and logout survival on macOS needs a real Mac.
+
+```sh
+gh workflow run away-native.yml --ref main -f idle_minutes=60
+```
+
+## Away at scale (#5888)
+
+`node v2/tools/bench/away-scale/away-scale.mjs` measures Away with many Souls in one home: one daemon per Soul, at 5, 20
+and 50 Souls, under even (`uniform`) and uneven (`event`) owner load from `tools/bench/capacity/profiles/`. Each arm has
+its own fake-mind world (`worldd gateway-link`, `gatewayd --mailbox`, `directoryd`) and home. Away is switched on
+through the client, with no OS job. The dispatcher runs once a tick, in its own process, as the job's launcher would.
+The harness is a stub that reads each claimed Soul's brief, confirms and acks its wakes, and exits.
+
+The table puts each arm's numbers beside the bench's `EXPECTED`:
+
+- each daemon's memory and CPU, and the world's three programs' memory. RSS counts node's own file-backed pages, which
+  every daemon shares, once per process, so a sum of RSS overstates what the daemons hold. On Linux the table also
+  gives each daemon's proportional share (PSS) and private anonymous memory, and report.json a bare `node` beside them;
+- the dispatcher's start to the harness's spawn, and its own peak memory;
+- each owner message's send to the turn that served it;
+- the prompt's and the briefs' bytes.
+
+`--plan` prints the arms and their schedules without starting anything. On a timed runner:
+
+```sh
+gh workflow run timed-run.yml --ref main -f command=away-scale -f ref=main -f repeats=2 -f args='--souls 5,20,50 --shapes uniform,event'
+gh run download <run-id> -D .local/away-scale-<run-id>   # report.json, table.md, bench.log
+```
+
+## Engine builds on your machine
+
+A local world (`v2/tools/dev/run.sh`, and everything that starts one: `old-page.mjs`, `world.mjs`, the playtest,
+proof and test-harness tools) runs this engine version's shared build, not its own: `v2/tools/dev/engine-build.mjs`
+builds the release programs and replica's WASM package once per version (the tree hash of `v2/` and `content/` as they
+are on disk) into `.local/engine-builds/<key>/` beside the main checkout, publishes it with one rename, and clones it
+into a checkout's `v2/target` (`release/`, `wasm-load/pkg/`), where every tool looks. A fresh worktree that does not
+change `v2/` builds nothing; one that does builds once, through `sccache` (one cache, `.local/sccache`, 20 GB; without
+sccache it says so and builds plainly), and shares the result. Run `node v2/tools/dev/engine-build.mjs` alone to
+fetch a checkout's build for a tool that does not start a world (a bench). V2_BIN and V2_REPLICA_PKG still name
+other builds; in CI (`CI` set) nothing is shared and the builds are as before.
+
 ## Playtests and the swarm director
 
 - [testing/playtests.md](testing/playtests.md): batteries, personas and casts play Souls and gods as coding-agent
@@ -449,8 +552,21 @@ The kit and the recorder come from the workflow's branch, the app from `ref`. Th
 name the renderer. The log also prints the clip's frame timing (frames, mean fps, largest gap) beside the take's wall
 clock. The job holds no write token, so the clip comes back as the run's artifact and `upload.mjs` attaches it.
 
+A carry page survey (`runOwnedAttempt` with `tools/proof/drivers/carry-native-page.mjs`, #5418) runs wholly on the
+farm machine: world, page and a headless browser, in a farm lane checkout of the tool beside one of the product with
+its natives, replica and page built there. On Linux `launchArgs` (`tools/playtest/lib/platform.mjs`) draws on the
+graphics card through ANGLE over EGL when an NVIDIA card is found and on SwiftShader otherwise (a caller asking for
+`swiftshader` keeps it; macOS is unchanged); the run records the WebGL renderer in `browserProvenance.gl`. It counts
+the distinct pictures in its own film (`node tools/proof/distinct-pictures.mjs <film> [from to]`) and fails under 15 a
+second over the seconds in which the picture moves: a film drawn slower cannot show whether a climb or a carry is
+smooth. A ledger moved to another machine with its evidence records the move once (`ledgerMove`); its earlier records
+keep their paths and are read at the new place.
+
 The page with many Souls ([#2554](https://github.com/soulsimulation/souls/issues/2554)) is measured the same way:
 `-f command=page -f args='--souls 12,50,200,500 --shape event' -f repeats=2 -f cores=world=1` runs
 `tools/test-harness/page-souls.mjs`, which grows one fake-mind Eden 2026 to each size with raw Souls on a load shape
 and records frame time, draws, GPU time, heap and long tasks for desktop and phone, Broadcast and a high Free view. Its
-`REPORT.md` holds the table; the frame times are relative to the runner's GPU, not a visitor's.
+`REPORT.md` holds the table; the frame times are relative to the runner's GPU, not a visitor's. `--ab name=query;name2=query2`
+runs every arm once per variant on the same world, alternating (the page's own A/B switches, such as `tagCull=0`), and
+`--tiers`, `--cameras`, `--profile-at` and `--trace-sec` pick the arms, the sizes profiled and a main-thread trace (style,
+layout and script time per second).

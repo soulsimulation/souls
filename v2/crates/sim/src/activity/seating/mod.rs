@@ -2,10 +2,10 @@
 //! part's joints made, and starts from one with its joints undone. No code here names a kind; which parts stand and
 //! which join is B18's reading of the kinds (`crate::structure`).
 //!
-//! - **The crew is a joint activity** (B5) of two members, its node the carry's frame (B9): the part rides the node's
-//!   slot [`SLOT`], a frame standing with a carrier at each column, a beam level with a carrier at each end. Every
-//!   step below asks for exactly [`CREW`] members of a started activity (`crew.size`, `crew.not-started`), so no part
-//!   moves without its crew.
+//! - **The crew is a joint activity** (B5) of two members or more, its node the carry's frame (B9): the part rides the
+//!   node's slot [`SLOT`], a frame standing with a carrier at each column, a beam level with a carrier at each end; a
+//!   crew's sides (0.135 C5, the members after its first two) walk beside it. Every step below asks for at least
+//!   [`CREW`] members of a started activity (`crew.size`, `crew.not-started`), so no part moves without its crew.
 //! - **Taking** ([`Seating::take`]): from wherever the part is (a stand's slot, the ground, a bay's slot) into the
 //!   crew node's slot, in one commit: each joint at the part undone (written by the node that owns the link), the
 //!   crew's node set on the ground where the carry starts (moved off the part when the crew held it), and the part's
@@ -23,6 +23,12 @@
 //!   would be committed, and `site.occupied` when a body stands where the part would be (N19, #3341). Every commit
 //!   here goes through [`Seating::write`], the structure rule's guarded write, which asks for G3's rebuild of the
 //!   ground when one is kept ([`Seating::rebuild`]): a seated part is fixed geometry to walkers.
+//! - **A way out is G2's, not this check's.** [`Seating::check`] finds only a body standing where the part would be.
+//!   Whether the seating would leave a Soul with no way out (a bay's last beam closing round it) is judged where the
+//!   walkers' ground is: a running world commits every take and seating through the walkers' maps, and G2's rule
+//!   (`crate::edit::safety::check_on`, the one creator edits use) refuses it there by name, `edit.would-cut-off`
+//!   naming the Soul, before it commits (`worldd::answers`, the part check; worldd's
+//!   `a2_souls_take_put_and_unseat_rack_parts_by_intents`).
 //!
 //! Not here: ladders, raising from lying, three carriers, decks and stairs, the gathering walk, a crew member who leaves
 //! between steps (B5's leave; a new member joins the next activity).
@@ -46,7 +52,7 @@ use replica::world_model::{Audience, End, show};
 use super::Activities;
 pub use super::carry::SLOT;
 use crate::ground::HUMAN_RADIUS;
-use crate::ground::scene::stands_in;
+use crate::ground::scene::stands_in_but;
 use crate::slots::hands::{Entry, in_slot};
 use crate::structure::Structure;
 
@@ -66,7 +72,8 @@ fn minted(mint: &mut Minter) -> R<Id> {
     })
 }
 
-/// A crew's size: two carriers, one at each column of a frame or each end of a beam.
+/// A crew's least size: two carriers, one at each column of a frame or each end of a beam. The carry's kind bounds the
+/// most (a crew carrying with its sides, 0.135 C5).
 pub const CREW: usize = 2;
 
 /// Where a part goes, and what it joins there.
@@ -205,20 +212,21 @@ impl Seating {
         Ok(())
     }
 
-    /// The crew of `activity`: exactly [`CREW`] members of a started activity.
+    /// The crew of `activity`: at least [`CREW`] members of a started activity.
     fn crew(acts: &Activities, activity: Id) -> R<()> {
         let n = acts.members(activity).map_or(0, <[_]>::len);
-        if n != CREW {
+        if n < CREW {
             return refuse(
                 "crew.size",
                 format!(
-                    "{} has {n} members; a part is moved by {CREW}",
+                    "{} has {n} members; a part is moved by {CREW} or more",
                     show(activity)
                 ),
             );
         }
         if !acts.started(activity) {
-            return refuse("crew.not-started", show(activity));
+            let why = acts.unstarted_why(activity).unwrap_or_default();
+            return refuse("crew.not-started", format!("{}: {why}", show(activity)));
         }
         Ok(())
     }
@@ -261,7 +269,8 @@ impl Seating {
 
     /// The refusals before anyone moves, for `part` to go to `target` with `activity`'s crew, whose standing reach is
     /// `reach` µm: `crew.size`, `crew.over-most` (B19's bound, section 11), `slot.occupied`, `reach.too-high`, `site.occupied` (a body stands where the part would
-    /// be, N19), then B18's on the seating as it would be committed.
+    /// be, N19; `walking`, the crew's carriers who will walk beside the part on its set-in track, are left out until the
+    /// track ends, #5067), then B18's on the seating as it would be committed. Not a way out: G2 judges that at the commit.
     #[allow(clippy::too_many_arguments)]
     pub fn check(
         &self,
@@ -272,13 +281,14 @@ impl Seating {
         part: Id,
         target: &Target,
         reach: i64,
+        walking: &[Id],
     ) -> R<()> {
         let n = acts.members(activity).map_or(0, <[_]>::len);
-        if n != CREW {
+        if n < CREW {
             return refuse(
                 "crew.size",
                 format!(
-                    "{} has {n} members; a part is moved by {CREW}",
+                    "{} has {n} members; a part is moved by {CREW} or more",
                     show(activity)
                 ),
             );
@@ -310,7 +320,7 @@ impl Seating {
         }
         let body = |k: &str| self.rules.kinds.get(k).is_some_and(|d| d.owner == "family");
         let (to, place, turn) = (target.to, target.place, target.turn);
-        let r = stands_in(
+        let r = stands_in_but(
             tree,
             self.ground,
             part,
@@ -319,6 +329,7 @@ impl Seating {
             turn,
             HUMAN_RADIUS,
             &body,
+            walking,
         );
         if let Some(who) = r.or_else(|e| refuse("seating.unread", e))? {
             return refuse(
@@ -332,7 +343,8 @@ impl Seating {
     }
 
     /// Takes `part` into `activity`'s slot, the crew's node set on the ground at `frame` (its position and turn, µm in
-    /// the ground's frame) and the part turned `inside` in the slot: one commit, its joints undone with it.
+    /// the ground's frame) and the part at `inside` in the slot (its position, µm, and its turn there: a part that lies
+    /// is held by its middle between its carriers, #5067): one commit, its joints undone with it.
     #[allow(clippy::too_many_arguments)]
     pub fn take(
         &mut self,
@@ -343,7 +355,7 @@ impl Seating {
         activity: Id,
         part: Id,
         frame: (Vec3, Quat),
-        inside: Quat,
+        inside: (Vec3, Quat),
     ) -> R<()> {
         Self::crew(acts, activity)?;
         let a = self.audience;
@@ -399,8 +411,8 @@ impl Seating {
                 node: activity,
                 slot: Some(SLOT),
             },
-            position: Vec3::ZERO,
-            orientation: inside,
+            position: inside.0,
+            orientation: inside.1,
             support: Support::Slot,
         };
         out.push((part, a, leave(&self.header, id, part, into)));

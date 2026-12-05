@@ -1,0 +1,194 @@
+// Camera C21 (#5361): Broadcast's programme, the beats within one choice. WorldDirector chooses what to show (a Soul,
+// several Souls); this decides how that choice is covered, shot by shot, and when a shot may change:
+// - one Soul (or Souls not yet a group, C19's GroupFinder, for SCENE_AGE seconds): a plain Soul beat on the focus;
+// - a scene of several Souls: the scene (wide, unless it was shown in the last `rewide` seconds), then one member
+//   closer, then the scene again, then the next member of the cast, ... Lengths are drawn from the seed within ranges,
+//   so it is no fixed beat; a pair (a hug: a few seconds) is the scene only;
+// - one cut rule for everything: a beat with another lead waits until `cut` seconds after the last cut on screen
+//   (Broadcast's one cut clock: the planner's cuts, the director's, a switch to or from the old path), and a beat of
+//   the scene's own timetable until `shot` seconds, unless the old lead is gone;
+// - a choice the planner has been `stuck` on for `stuck` seconds is answered `{ why: 'stuck' }`: the caller rejects it;
+// - #5708: no framing is held past `hold` seconds after the last cut: the next beat (a member closer, the scene again,
+//   or the same Soul from another angle) is `fresh`, a clearly different framing (#5771: within one scene, or of the
+//   same Soul, the planner moves to it: a cut is for a new subject or scene); and a group of three or more
+//   Souls is filmed whole (its scene) at least every `whole` seconds while it stands, whatever the choice.
+// Plain logic over plain data: no page, no three.js, no clock of its own (the caller's `t`).
+
+export type ProgrammeChoice = { key: string; focus: string; members: readonly string[] };
+/** The group (planner/subject-group.ts) that holds the choice's members: its id, how long it has stood (seconds), its
+ *  cast (the most active first) and its members. */
+export type ProgrammeGroup = { id: string; age: number; cast: readonly string[]; members: readonly string[] };
+/** One shot: on one Soul (`soul`), a scene (`scene`, `lead` the group's id, `wide` to open on its high wide), or a
+ *  member of a scene filmed closer (`member`). `scene`: the group's id for a scene or a member beat. `why`: what began
+ *  it, for the cut log. */
+export type Beat = { kind: 'soul' | 'scene' | 'member'; lead: string; wide: boolean; scene: string | null; why: string;
+  /** #5708: made because the framing on screen was held `hold` seconds: the planner moves to a clearly different one. */
+  fresh?: true };
+export type Reject = { why: 'stuck' };
+
+export const PROGRAMME = {
+  /** A group is a scene once it has stood this long (seconds). */
+  age: 3,
+  /** A scene shown within this many seconds does not open on its wide again. */
+  rewide: 120,
+  /** Scene beats and member beats last a seeded time within these ranges (seconds). */
+  scene: [10, 14] as const, member: [8, 12] as const,
+  /** Never a change of lead within this long after the last cut on screen, whatever path made it (seconds). */
+  cut: 6,
+  /** A beat of the programme's own (the next one in a scene's timetable) waits until the shot on screen has run this
+   *  long since the last cut (seconds): the low end of the 10 to 30 s wanted (the MVP's median on busy Eden was 6 to
+   *  8 s). A new choice keeps `cut`; a lead that is gone is left at once. */
+  shot: 10,
+  /** The planner stuck this long rejects the choice (seconds). */
+  stuck: 5,
+  /** #5708 (the owner: no framing held longer than 30 s): a shot that has run this long since the last cut gives way
+   *  to a fresh beat, another framing (seconds; the margin is the planner's few frames to decide). */
+  hold: 25,
+  /** #5708: a group of at least `big` Souls is filmed whole at least every `whole` seconds while it stands (the owner:
+   *  once a minute). */
+  whole: 40, big: 3,
+};
+
+/** Whether a Soul standing at `p` is in the picture from `eye` looking at `look` (vertical `fov` degrees, `aspect`):
+ *  its head inside the frame and within 20 m (the reel's own count of Souls shown, without the occlusion test). The
+ *  stage asks it of every Soul of a new subject: all of them in the picture already means it is reached by a move,
+ *  never a cut (planner.ts `same`, #5771). */
+export function inView(eye: readonly number[], look: readonly number[], fov: number, aspect: number, p: readonly number[]): boolean {
+  const hx = p[0] - eye[0], hy = p[1] + 1.6 - eye[1], hz = p[2] - eye[2];
+  if (Math.hypot(hx, hy, hz) > 20) return false;
+  let fx = look[0] - eye[0], fy = look[1] - eye[1], fz = look[2] - eye[2];
+  const fl = Math.hypot(fx, fy, fz) || 1; fx /= fl; fy /= fl; fz /= fl;
+  // right = forward x up (0, 1, 0); up' = right x forward
+  let rx = -fz, rz = fx; const rl = Math.hypot(rx, rz) || 1; rx /= rl; rz /= rl;
+  const ux = -rz * fy, uy = rz * fx - rx * fz, uz = rx * fy;
+  const z = hx * fx + hy * fy + hz * fz;
+  if (z <= 0.3) return false;
+  const half = Math.tan((fov * Math.PI) / 360);
+  return Math.abs((hx * rx + hz * rz) / (z * half * aspect)) <= 1 && Math.abs((hx * ux + hy * uy + hz * uz) / (z * half)) <= 1;
+}
+
+/** A number in [0, 1) from the seed and some text (the same seed films alike). */
+function unit(seed: number, text: string): number {
+  let h = (2166136261 ^ seed) | 0;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d); h ^= h >>> 12; h = Math.imul(h ^ (h >>> 7), 0x297a2d39); h ^= h >>> 15;
+  return (h >>> 0) / 4294967296;
+}
+
+type Held = Beat & { key: string; until: number; n: number; order: readonly string[]; group?: true };
+
+export class Programme {
+  private cur: Held | null = null;
+  /** When each scene was last on screen (seconds), kept across choices and town views, and its members: a group that
+   *  breaks up and forms again gets a new id, and two of the same Souls make it the scene already shown. */
+  private readonly shownAt = new Map<string, number>();
+  private readonly sceneMembers = new Map<string, readonly string[]>();
+  /** #5708: when a scene beat last showed each group whole (seconds), and when the last fresh beat was made. */
+  private readonly wholeAt = new Map<string, number>();
+  private forcedAt = -Infinity; private startedAt = -Infinity;
+  private readonly seed: number;
+  constructor(seed = 0) { this.seed = seed | 0; }
+
+  /** The running beat, or null. */
+  get beat(): Beat | null { return this.cur; }
+  /** Broadcast left the planner (a town view, a ride, the old path): the next beat is made at once. */
+  reset(): void { this.cur = null; }
+
+  /** The beat for this frame. `lastCutAt`: when the planner last cut (`Pose.cut`); `stuckFor`: seconds its reason has
+   *  been `stuck`; `drawn`: whether a lead (a body, or a group's id) is still there; `big`: the groups standing now
+   *  (#5708: those of `PROGRAMME.big` Souls or more are filmed whole now and then). */
+  next(t: number, choice: ProgrammeChoice, group: ProgrammeGroup | null, lastCutAt: number, stuckFor: number, drawn: (id: string) => boolean = () => true, big: readonly ProgrammeGroup[] = []): Beat | Reject {
+    if (stuckFor >= PROGRAMME.stuck) { this.cur = null; return { why: 'stuck' }; }
+    const cur = this.cur;
+    // (#5708: the shot on screen runs from the last cut, or from when the programme started: a start is a cut too)
+    if (!cur) this.startedAt = t;
+    const last = Math.max(lastCutAt, this.startedAt);
+    // #5708: a group of three or more filmed whole runs its scene beat's length; one not shown whole for `whole` seconds
+    // is cut to from a running shot once it has had `shot` seconds (a new choice is shown first)
+    if (cur?.group && t < cur.until && drawn(cur.lead)) return this.shown(cur, t);
+    const due = big.find((g) => g.age >= PROGRAMME.age && g.members.length >= PROGRAMME.big && t - this.lastWhole(g) >= PROGRAMME.whole);
+    if (due && cur && t - last >= PROGRAMME.shot) {
+      const wide = this.lastShown(due, t) === -Infinity;
+      this.sceneMembers.set(due.id, due.members);
+      this.cur = { kind: 'scene', lead: due.id, wide, scene: due.id, why: 'whole', key: choice.key, until: t + this.length('scene', due.id, 0), n: 0, order: due.cast, group: true };
+      return this.shown(this.cur, t);
+    }
+    let want = this.want(t, choice, group, drawn);
+    // #5708: the framing on screen has run `hold` seconds since the last cut: the next beat of the scene, or the same
+    // Soul again, as a fresh cut (at most one try a `hold`: a planner that finds no other framing is not asked each frame)
+    if (cur && drawn(cur.lead) && t - Math.max(last, this.forcedAt) >= PROGRAMME.hold) {
+      if (want === cur) want = cur.scene && group && cur.scene === group.id ? this.after(t, cur, choice, group, drawn) : { ...cur };
+      this.forcedAt = t; this.cur = { ...want, fresh: true };
+      return this.shown(this.cur, t);
+    }
+    const own = !!cur && want.key === cur.key && want.scene !== null && want.scene === cur.scene;
+    if (cur && want !== cur && want.lead !== cur.lead && t - lastCutAt < (own ? PROGRAMME.shot : PROGRAMME.cut) && drawn(cur.lead)) return this.shown(cur, t);
+    this.cur = want;
+    return this.shown(want, t);
+  }
+
+  private shown(b: Held, t: number): Held { if (b.scene) this.shownAt.set(b.scene, t); if (b.kind === 'scene' && b.scene) this.wholeAt.set(b.scene, t); return b; }
+
+  /** #5708: when a scene beat last showed this group whole: its own id, or a group that then held all its members. */
+  private lastWhole(group: ProgrammeGroup): number {
+    let last = -Infinity;
+    for (const [id, at] of this.wholeAt) {
+      const was = this.sceneMembers.get(id) ?? [];
+      if (at > last && (id === group.id || group.members.every((m) => was.includes(m)))) last = at;
+    }
+    return last;
+  }
+
+  /** When this group, or one with at least two of its members, was last on screen (-Infinity: never, or longer ago
+   *  than `rewide`; those are let go, so the record stays small over a long session). */
+  private lastShown(group: ProgrammeGroup, t: number): number {
+    let last = -Infinity;
+    for (const [id, at] of this.shownAt) {
+      if (t - at > PROGRAMME.rewide) { this.shownAt.delete(id); this.sceneMembers.delete(id); this.wholeAt.delete(id); continue; }
+      const was = this.sceneMembers.get(id) ?? [];
+      if (at > last && (id === group.id || was.filter((m) => group.members.includes(m)).length >= 2)) last = at;
+    }
+    return last;
+  }
+
+  private length(kind: 'scene' | 'member', scene: string, n: number): number {
+    const [lo, hi] = PROGRAMME[kind];
+    return lo + (hi - lo) * unit(this.seed, `${scene}#${n}`);
+  }
+
+  private want(t: number, choice: ProgrammeChoice, group: ProgrammeGroup | null, drawn: (id: string) => boolean): Held {
+    const cur = this.cur;
+    const isScene = !!group && choice.members.length > 1 && group.age >= PROGRAMME.age && choice.members.filter((id) => group.members.includes(id)).length >= 2;
+    if (!isScene || !group) {
+      if (cur && cur.kind === 'soul' && cur.lead === choice.focus) { cur.key = choice.key; return cur; }
+      return { kind: 'soul', lead: choice.focus, wide: false, scene: null, why: 'soul', key: choice.key, until: Infinity, n: 0, order: [] };
+    }
+    const pair = choice.key.startsWith('pair:');
+    if (!cur || cur.key !== choice.key || cur.scene !== group.id) {
+      // a new scene: its members in order, the choice's focus first (else the most active), then the rest of the cast
+      // from a seeded place, so the order differs from session to session
+      const first = group.members.includes(choice.focus) ? choice.focus : group.cast[0] ?? group.members[0];
+      const rest = group.cast.filter((id) => id !== first), k = rest.length ? Math.floor(unit(this.seed, group.id + '@order') * rest.length) : 0;
+      const order = [first, ...rest.slice(k), ...rest.slice(0, k)];
+      const wide = this.lastShown(group, t) === -Infinity;
+      this.sceneMembers.set(group.id, group.members);
+      return { kind: 'scene', lead: group.id, wide, scene: group.id, why: wide ? 'scene' : 'scene-again', key: choice.key, until: pair ? Infinity : t + this.length('scene', group.id, 0), n: 0, order };
+    }
+    if (t < cur.until && drawn(cur.lead)) return cur;
+    return this.after(t, cur, choice, group, drawn);
+  }
+
+  /** The beat after `cur` in its scene's timetable: a member closer (in turn through the order, skipping one no longer
+   *  drawn), else the scene again. */
+  private after(t: number, cur: Held, choice: ProgrammeChoice, group: ProgrammeGroup, drawn: (id: string) => boolean): Held {
+    const n = cur.n + 1, base = { key: choice.key, n, order: cur.order, scene: group.id, wide: false };
+    if (n % 2 === 1) {
+      const turn = (n - 1) / 2;
+      for (let i = 0; i < cur.order.length; i++) {
+        const id = cur.order[(turn + i) % cur.order.length];
+        if (group.members.includes(id) && drawn(id)) return { ...base, kind: 'member', lead: id, why: 'closer', until: t + this.length('member', group.id, n) };
+      }
+    }
+    return { ...base, kind: 'scene', lead: group.id, why: 'back', until: t + this.length('scene', group.id, n) };
+  }
+}

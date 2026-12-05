@@ -109,11 +109,14 @@ jobs:
           tools/assets/mars-web.test.mjs
           .github/scripts/ci-scope.test.mjs
           .github/scripts/ci-main.test.mjs
+          .github/scripts/codex-files.test.mjs
           .github/scripts/gate-renames.test.mjs
           .github/scripts/server-test-files.test.mjs
           .github/scripts/server-test-durations.test.mjs
           .github/scripts/guards.test.mjs
+          tools/test-harness/browser-channel.test.mjs
           .github/scripts/merge-train.test.mjs
+          .github/scripts/nightly-report.test.mjs
           .github/scripts/restack.test.mjs
           .github/scripts/install-hooks.test.mjs
           tools/proof/tier.test.mjs
@@ -123,6 +126,33 @@ jobs:
           tools/coordinator/status.test.mjs
           tools/changelog/compile.test.mjs
           e2e/local-smoke.test.mjs
+
+  # Codex's files (Gene, 26 Nov; #5068): a lane's PR (a commit with a `Co-Authored-By: Claude` trailer) fails when it
+  # changes a file in tools/ci/codex-files.txt (a `warn` entry only reports); Codex's PRs pass. It reads the PR's
+  # changed files, commits and labels from the API
+  # and checks out just the script and the list. Labels start no run: after the coordinator adds `codex:files-ok`,
+  # re-run the failed jobs; the labels are read when the job runs. .github/scripts/codex-files.mjs
+  codex-files:
+    if: github.event_name == 'pull_request' || inputs.pr != ''
+    runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .github/scripts/codex-files.mjs
+            tools/ci/codex-files.txt
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - name: No Codex files changed outside Codex's PRs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
+        run: node .github/scripts/codex-files.mjs --repo "$GITHUB_REPOSITORY" --pr "$PR"
 
   qualify:
     name: ${{ matrix.name }}
@@ -138,9 +168,9 @@ jobs:
     # a launcher leg passes in about 9 min on hosted runners; 40 fails a hung test file in time to keep the merge queue moving.
     # Every other kind: about 2x the p95 of its green runs, and never under 1.5x the slowest (the 100 green runs before
     # 21 Nov, job wall time in minutes, p95/max): native 15.0/17.8 -> 30; v2 10.0/29.6 (a cold cargo build) -> 45;
-    # soul-actions legs 14.5/15.5 -> 30; packages 9.2/9.3 and web 8.0/8.1 -> 20; types-web, client-cli, latency,
-    # docs-reference and soul-tools all under 2.3 -> 15, room for a cold install. Re-measure before tightening.
-    timeout-minutes: ${{ matrix.kind == 'server' && 45 || matrix.kind == 'launcher' && 40 || matrix.kind == 'v2' && 45 || matrix.kind == 'native' && 30 || matrix.kind == 'soul-actions' && 30 || matrix.kind == 'packages' && 20 || matrix.kind == 'web' && 20 || 15 }}
+    # packages 9.2/9.3 and web 8.0/8.1 -> 20; types-web, client-cli, latency
+    # and soul-tools all under 2.3 -> 15, room for a cold install. Re-measure before tightening.
+    timeout-minutes: ${{ matrix.kind == 'server' && 45 || matrix.kind == 'launcher' && 40 || matrix.kind == 'v2' && 45 || matrix.kind == 'native' && 30 || matrix.kind == 'packages' && 20 || matrix.kind == 'web' && 20 || 15 }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.scope.outputs.matrix) }}
@@ -239,6 +269,9 @@ jobs:
           SERVER_SHARD: ${{ matrix.shard }}
           TEST_LEG: ${{ matrix.shard }}
           GOD_SKILL: ${{ matrix.godSkill || false }}
+          # The v2 legs' full-run steps (v2/tools/ci.sh `full`: the nightly tests, the speed bars) on a manual full run
+          # too; the daily run sets them by its event.
+          V2_FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.pr == '' && '1' || '' }}
         shell: bash
         run: |
           case "$CHECK_KIND" in
@@ -253,7 +286,9 @@ jobs:
               node tools/assets/mars-web.mjs --check
               ;;
             packages)
-              pnpm -r --filter '!mars-campus-viewer' --filter '!@souls/server' test
+              # --no-bail: every package's tests run and a red one fails the job at the end; with pnpm's default the first
+              # red package stopped the rest (28 Nov: camera's red left conformance and others unrun).
+              pnpm -r --no-bail --filter '!mars-campus-viewer' --filter '!@souls/server' test
               ;;
             native)
               pnpm test:mars
@@ -264,12 +299,8 @@ jobs:
               pnpm --filter @souls/web build
               bash tools/test-harness/web-suite.sh
               ;;
-            docs-reference)
-              # #898: the generator of the reference pages (docs/site actions, api, mcp) runs, and writes all the server answers
-              node --test --test-concurrency=1 tools/docs/generate.test.mjs
-              ;;
             launcher)
-              # V3-launcher-unit; each test file takes a free block of ports (apps/server/test/test-port.ts).
+              # V3-launcher-unit; each test file takes a free block of ports (tools/lib/test-port.ts).
               # restic for backup-restic.test.mjs, the same pinned release binary the gate's image installs
               # (modal_suite.py); without it that test skips (#1463: a skip is not proof). x86_64 only; elsewhere it skips
               # and the release gate runs the step on Modal.
@@ -298,13 +329,6 @@ jobs:
               ;;
             latency)
               pnpm --filter @souls/server exec node --test --test-concurrency=1 src/owner-response-milestones.test.ts
-              ;;
-            soul-actions)
-              # #1061: not a gate step; picked by ci-scope.mjs from its own paths
-              # this leg's share of tools/soul-actions/*.test.mjs (test-legs.mjs)
-              list=$(node .github/scripts/test-legs.mjs soul-actions "$TEST_LEG"); mapfile -t files <<< "$list"
-              echo "soul-actions leg $TEST_LEG: ${#files[@]} files"
-              node --test --test-concurrency=4 "${files[@]}"
               ;;
             soul-tools)
               # #1111: not a gate step; picked by ci-scope.mjs from its own paths
@@ -428,6 +452,10 @@ jobs:
       - name: Local smoke
         timeout-minutes: 10
         run: node e2e/local-smoke.mjs --build --port 9950 --out .local/e2e/ci
+      # #5604: forced start failures against the build the smoke used: each shows its message and Try again opens the page
+      - name: Start failures
+        timeout-minutes: 8
+        run: node apps/web/test/boot-failure.browser.mjs --dist apps/web/dist --out .local/e2e/ci/boot-failure
       - name: Upload the summary and screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -437,6 +465,7 @@ jobs:
             .local/e2e/ci/summary.json
             .local/e2e/ci/shots/
             .local/e2e/ci/launcher.log
+            .local/e2e/ci/boot-failure/results.json
           if-no-files-found: warn
           retention-days: 14
 
@@ -496,6 +525,27 @@ jobs:
           npx tsc --noEmit -p apps/web
           echo "install and tsc: $(( $(date +%s) - start )) s"
 
+  # A red full run (the daily run on main, a manual run with no `pr`) posts one comment on the "Nightly battery" issue,
+  # naming each failed job and the tests that failed in it (.github/scripts/nightly-report.mjs, #5536). Green or
+  # cancelled, nothing is posted. It stays above ci-ok: ci-scope.test.mjs reads ci-ok's script to the end of the file.
+  nightly-report:
+    needs: [ci-ok]
+    if: always() && needs.ci-ok.result == 'failure' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
+    runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { sparse-checkout: .github/scripts }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/nightly-report.mjs
+
   # The one required check: passes when every selected job passed (or none was needed). A deferred run (a draft with
   # heavy jobs selected) fails it: skipped heavy jobs never count as passing. On a pull_request and on a push the
   # `heavy: true` legs are never selected (the daily run and the release gate run them), so there it covers the jobs
@@ -503,7 +553,7 @@ jobs:
   # head, and the group's combined code must compile (B1-8).
   ci-ok:
     runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
-    needs: [scope, repo, qualify, smoke, group-check]
+    needs: [scope, repo, codex-files, qualify, smoke, group-check]
     if: always()
     timeout-minutes: 5
     steps:
@@ -524,10 +574,12 @@ jobs:
           GREEN: ${{ needs.scope.outputs.green }}
           EVENT: ${{ github.event_name }}
           GROUP: ${{ needs.group-check.result }}
+          CODEX_FILES: ${{ needs.codex-files.result }}
         run: |
-          echo "scope=$SCOPE repo=$REPO qualify=$QUALIFY jobs_selected=$ANY smoke=$SMOKE smoke_selected=$SMOKE_SELECTED green_at_head=$GREEN"
+          echo "scope=$SCOPE repo=$REPO codex_files=$CODEX_FILES qualify=$QUALIFY jobs_selected=$ANY smoke=$SMOKE smoke_selected=$SMOKE_SELECTED green_at_head=$GREEN"
           if [ "$EVENT" = merge_group ]; then echo "merge group: the PR's own ci-ok passed at its head; the combined code compiles: group-check=$GROUP"; test "$GROUP" = success; exit 0; fi
           test "$SCOPE" = success
+          case "$CODEX_FILES" in failure|cancelled) echo "codex-files: $CODEX_FILES (#5068)"; exit 1;; esac
           if [ "$GREEN" = true ]; then test "$REPO" = skipped; else test "$REPO" = success; fi
           if [ "$ANY" = true ]; then test "$QUALIFY" = success; else test "$QUALIFY" = skipped; fi
           if [ "$SMOKE_SELECTED" = true ]; then test "$SMOKE" = success; else test "$SMOKE" = skipped; fi

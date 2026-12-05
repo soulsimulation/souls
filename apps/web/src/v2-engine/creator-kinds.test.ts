@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WorldModel } from '@souls/world-compiler';
 import { CreatorKinds, entityId, kindDef } from './creator-kinds.ts';
+import { WorldState, type LayerLike } from './world-state.ts';
 
 const Q = 2 ** 30;
 const bytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
@@ -110,4 +111,183 @@ test('W2: a content kind\'s own shape draws only what no old or library def draw
   const ups = k.next(layer, 1)!.diff.upserts as { id: string; def: string }[];
   assert.equal(ups.find((u) => u.id === entityId('bb.2'))?.def, 'mars-stump@2', 'the world\'s own stumps\' def, not the entry\'s box');
   assert.match(ups.find((u) => u.id === entityId('cc.3'))?.def ?? '', /^v2-mars-crate-x-/, 'a kind nothing else draws: its entry\'s box');
+});
+
+test('a content kind with its own shape (looks.shape) draws as it, in its state; one arriving later replaces its box', async () => {
+  const { readFileSync } = await import('node:fs');
+  const zoe = JSON.parse(readFileSync(new URL('../../../../content/kinds/optical_toys/zoetrope.json', import.meta.url), 'utf8'));
+  const d = kindDef('eden:zoetrope@1220abcdef012345', bytes(zoe))!;
+  const args = (d.def.make as unknown as { args: { shapes: Record<string, unknown>[]; looks_table?: unknown[] } }).args;
+  assert.equal(args.shapes.length, zoe.looks.shape.shapes.length, 'every shape of the entry, not one box');
+  assert.deepEqual(args.shapes[0], { kind: 'box', at: [0, 0.45, 0], size: [0.1, 0.9, 0.1], tint: 'wood' }, 'in metres, its palette key kept');
+  assert.equal(args.shapes[4].yaw, Math.PI / 6, 'millidegrees as radians');
+  assert.equal(args.shapes.at(-1)!.role, 'lid', 'a role the looks table moves is kept');
+  assert.equal(args.looks_table?.length, 2, 'the looks table rides in the make');
+  assert.equal(d.def.palette?.wood, '#79563c');
+  assert.deepEqual(Object.keys(d.def.state ?? {}).sort(), ['released', 'strip']);
+  assert.doesNotMatch(d.def.ref, /-box@/);
+  // its state from its node's fields (by the entry's numbers), as the picture reads it
+  const k = new CreatorKinds();
+  const layer = { seq: 1, model: { entities: new Map<string, { id: string }>(), defs: new Map<string, unknown>() } };
+  const plainEntry = bytes({ format: 'souls-entry/1', kind: 'eden:zoetrope', geometry: { bounds_mm: [500, 1400, 400] } });
+  k.apply([root, node('entry:eden:zoetrope@1220ab', 'souls:kind', [0, 0, 0], { defines: 'eden:zoetrope@1220ab', entry: plainEntry }),
+    node('z.1', 'eden:zoetrope@1220ab', [1_000_000, 0, 0], { fields: { 28: 2, 29: 1 } })], []);
+  const first = k.next(layer, 1)!.diff.upserts as { def: string; state?: unknown }[];
+  assert.match(first[0].def, /-box@1$/, 'its bounds as one box until its look is here');
+  for (const e of first) layer.model.entities.set(entityId('z.1'), e as never);
+  k.apply([node('entry:eden:zoetrope@1220ab', 'souls:kind', [0, 0, 0], { defines: 'eden:zoetrope@1220ab', entry: bytes(zoe) })], []);
+  const then = k.next(layer, 2)!;
+  const up = then.diff.upserts as { def: string; state?: Record<string, unknown> }[];
+  assert.doesNotMatch(up[0].def, /-box@/, 'drawn again from its shape');
+  assert.deepEqual(up[0].state, { strip: 2, released: true });
+  assert.equal(then.diff.defs.length, 1, 'the new def goes with it');
+  k.apply([node('z.1', 'eden:zoetrope@1220ab', [1_000_000, 0, 0], { fields: { 28: 0, 29: 0 } })], []);
+  assert.deepEqual((k.next(layer, 3)!.diff.upserts as { state?: unknown }[])[0].state, { strip: 0, released: false }, 'a changed state is sent');
+});
+
+test('a road a creator lays (place --path) is drawn along its line by its library def; on a world with roads, by theirs', () => {
+  const k = new CreatorKinds();
+  const layer = { seq: 2, model: { entities: new Map<string, { id: string; def?: string }>(), defs: new Map<string, unknown>() } };
+  // as shapes.mjs lays it: at the ground's origin, its line (16), width (17) and ribbon outline (11) in mm
+  const road = node('ee44.1', 'eden:footpath@1220ab', [0, 0, 0], { line: [[0, 0], [9000, 0]], lineWidth: 2000, outline: [[0, 1000], [9000, 1000], [9000, -1000], [0, -1000]] });
+  k.apply([root, road], []);
+  const d = k.next(layer, 1)!;
+  const up = d.diff.upserts as { id: string; def: string; shape: unknown; p?: unknown }[];
+  assert.equal(up.length, 1);
+  assert.match(up[0].def, /^core-footpath@\d+$/);
+  assert.deepEqual(up[0].shape, { path: [[0, 0], [9, 0]], width: 2 }, 'its line in metres, world, and its width');
+  assert.equal(up[0].p, undefined, 'world-frame geometry: no pose of its own');
+  assert.deepEqual((d.diff.defs as { ref: string }[]).map((x) => x.ref), [up[0].def]);
+  layer.model.entities.set(up[0].id, up[0]);
+  for (const x of d.diff.defs as { ref: string }[]) layer.model.defs.set(x.ref, x);
+  assert.equal(k.next(layer, 2), null, 'drawn already');
+  // on a world whose own roads the layer draws (Eden's), the creator's road takes their def
+  const k2 = new CreatorKinds(), eden = { id: 'e_path01', def: 'core-footpath@1', in: { parent: 'world' }, shape: { path: [[0, 5], [5, 5]] } };
+  const layer2 = { seq: 1, model: { entities: new Map<string, { id: string; def?: string }>([['e_path01', eden]]), defs: new Map<string, unknown>() } };
+  k2.apply([root, node('ab.1', 'eden:footpath@1220ab', [0, 0, 0], { origin: 'e_path01', line: [[0, 5000], [5000, 5000]] }), road], []);
+  const d2 = k2.next(layer2, 1)!;
+  assert.deepEqual(d2.diff.defs, []);
+  assert.deepEqual((d2.diff.upserts as { def: string }[]).map((u) => u.def), ['core-footpath@1']);
+});
+
+test('a piece furnish places in a room (named `<room>-<item>` in field 1, as today names it) is drawn, at its world pose; the building\'s rooms and windows are not', () => {
+  const k = new CreatorKinds();
+  const cottage = { id: 'e_cot1', def: 'core-cottage@3', in: { parent: 'world' }, p: [44, 0, 10] };
+  const layer = { seq: 4, model: { entities: new Map<string, { id: string }>([['e_cot1', cottage]]), defs: new Map<string, unknown>() } };
+  // as import-eden writes a cottage: the thing (its old entity), its floor, its bedroom and a window, under the bedroom
+  // the bunk furnish placed (#5006: `e_…/bedroom-bed`) and a lamp a creator placed there by hand (no name)
+  const under = (id: string, kind: string, parent: string, pos: [number, number, number], origin?: string) => ({ ...node(id, kind, pos, origin ? { origin } : {}), parent });
+  k.apply([root, under('c.1', 'eden:cottage@1220c1', 'root', [44_000_000, 0, 10_000_000], 'e_cot1'),
+    under('c.2', 'eden:floor@1220c2', 'c.1', [0, 0, 0], 'e_cot1/floor-0'), under('c.3', 'eden:room@1220c3', 'c.2', [-2_665_000, 100_000, -1_420_000], 'e_cot1/bedroom'),
+    under('c.4', 'eden:window@1220c4', 'c.3', [1_000_000, 900_000, 1_300_000], 'e_cot1/window-1'),
+    under('f.82', 'eden:bunk@1220b5', 'c.3', [-228_000, 0, -315_000], 'e_cot1/bedroom-bed'), under('h.1', 'eden:lamp_post@1220dd', 'c.3', [500_000, 0, 500_000])], []);
+  const d = k.next(layer, 1)!;
+  const up = d.diff.upserts as { id: string; def: string; p: number[] }[];
+  assert.deepEqual(up.map((e) => e.id).sort(), [entityId('f.82'), entityId('h.1')].sort(), 'the furnished bunk and the hand-placed lamp; not the cottage, its floor, room or window');
+  const bunk = up.find((e) => e.id === entityId('f.82'))!;
+  assert.match(bunk.def, /^core-bunk@\d+$/, 'drawn by its library def, as the template\'s own furniture is');
+  assert.deepEqual(bunk.p.map((v) => +v.toFixed(3)), [41.107, 0.1, 8.265], 'in the bedroom, through the cottage\'s floor');
+  for (const e of up) layer.model.entities.set(e.id, e);
+  k.apply([], ['f.82']);
+  assert.deepEqual(k.next(layer, 2)!.diff.removes, [entityId('f.82')], 'removed with its node');
+});
+
+// A creator's move to another parent is a remove and a new place under the same origin (live Eden, 27 Nov: 35 roof
+// planters and the commons podium set on the ground). The removed node's origin is still a held node's: the layer's
+// entity is that thing's, and world-state.ts moves it. Removing it here left nothing to draw it again.
+test('a thing of the world\'s own removed and placed again under its origin in one part keeps its entity', () => {
+  const k = new CreatorKinds();
+  const planter = { id: 'e_planter1', def: 'core/planter@1', in: { parent: 'world' }, p: [1, 3, 1] };
+  const layer = { seq: 3, model: { entities: new Map<string, { id: string }>([['e_planter1', planter]]), defs: new Map<string, unknown>() } };
+  k.apply([root, node('aa11.5', 'eden:planter@1220aa', [1_000_000, 3_000_000, 1_000_000], { origin: 'e_planter1' })], []);
+  assert.equal(k.next(layer, 1), null, 'as captured');
+  k.apply([node('cc22.9', 'eden:planter@1220aa', [6_000_000, 0, 2_000_000], { origin: 'e_planter1' })], ['aa11.5']);
+  assert.equal(k.next(layer, 2), null, 'a held node has the origin: its entity stays in the layer');
+  assert.ok(layer.model.entities.has('e_planter1'));
+  // removed for good later: it goes, as any of the world's own things a creator removes
+  k.apply([], ['cc22.9']);
+  assert.deepEqual(k.next(layer, 3)!.diff.removes, ['e_planter1']);
+});
+
+// The same, through the page's two readers in the order use-v2-souls.ts runs them (WorldState's diff, then this
+// module's after it), against a layer that applies each diff in sequence as WorldEntityLayer's applyDiff does.
+test('a thing moved from a roof to the ground in one part is drawn once, on the ground (WorldState and CreatorKinds together)', () => {
+  const ws = new WorldState(), k = new CreatorKinds();
+  const poses: Record<string, { x: number; y: number; z: number; yaw: number; s: number }> = { e_planter1: { x: 1, y: 3, z: 1, yaw: 0, s: 1 } };
+  const l = { seq: 7, model: { entities: new Map<string, { id: string; in?: unknown; p?: number[] }>([['e_planter1', { id: 'e_planter1', in: { parent: 'world' }, p: [1, 3, 1] }]]),
+    defs: new Map<string, unknown>(), state: {}, worldPose: (e: { id: string }) => poses[e.id] } };
+  const layer = l as unknown as LayerLike;
+  const turn = (nodes: unknown[], removed: string[]) => {
+    ws.receive({ t: 'part', p: { number: 1, from: 0, to: 500_000, nodes, removed, samples: [] } } as never);
+    k.apply(nodes as never, removed);
+    const diff = ws.next(layer, 0), made = k.next(layer, 0, diff?.seq);
+    for (const d of [diff, made]) {
+      if (!d) continue;
+      assert.equal(d.seq, l.seq + 1, 'next in the layer\'s sequence');
+      l.seq = d.seq;
+      for (const id of d.diff.removes) l.model.entities.delete(id);
+      for (const e of d.diff.upserts as { id: string }[]) l.model.entities.set(e.id, { ...l.model.entities.get(e.id), ...e });
+    }
+    return { diff, made };
+  };
+  const ground = { id: 'g.1', kind: 'souls:ground', parent: 'root', pos: [0, 0, 0], rot: [Q, 0, 0, 0], slot: null };
+  const roof = { ...node('r.1', 'eden:house@1220bb', [1_000_000, 0, 1_000_000], { origin: 'e_house' }), parent: 'g.1' };
+  const on = (id: string, parent: string, pos: [number, number, number]) => ({ ...node(id, 'eden:planter@1220aa', pos, { origin: 'e_planter1' }), parent });
+  assert.deepEqual(turn([root, ground, roof, on('aa11.5', 'r.1', [0, 3_000_000, 0])], []), { diff: null, made: null }, 'as captured: on the roof');
+  const moved = turn([on('cc22.9', 'g.1', [6_000_000, 0, 2_000_000])], ['aa11.5']);
+  assert.equal(moved.made, null, 'CreatorKinds does not remove an origin a held node has');
+  const e = l.model.entities.get('e_planter1');
+  assert.ok(e, 'still drawn');
+  assert.deepEqual([e.in, e.p!.map((v) => +v.toFixed(3))], [{ parent: 'world' }, [6, 0, 2]], 'on the ground, where v2 placed it');
+  assert.deepEqual(turn([], []), { diff: null, made: null }, 'once drawn there, nothing more');
+});
+
+test('held pictures resolve the exact loaded bowl revision, canonical grip and changing soup state', async () => {
+  const {readFileSync} = await import('node:fs');
+  const bowl = JSON.parse(readFileSync(new URL('../../../../content/kinds/food/soup_bowl.json',import.meta.url),'utf8'));
+  const k = new CreatorKinds();
+  k.apply([node('entry:bowl','souls:kind',[0,0,0],{defines:'eden:soup_bowl@aa',entry:bytes(bowl)})],[]);
+  const entry = {id:'bowl',kind:'eden:soup_bowl@aa',parent:'body',slot:7,pos:[0,0,0],rot:[Q,0,0,0]} as const;
+  for (const quantity of [2,1,0,2]) {
+    const held = k.held({...entry,fields:{28:quantity}})!;
+    assert.deepEqual(held.grip,[.12,.06,0]); assert.equal(held.state.soup,quantity);
+    assert.deepEqual(held.points.bite.at,[-.11,.1,0]);
+    assert.equal(held.def.make.kind,'gen'); assert.doesNotMatch(held.def.ref,/-box@/);
+  }
+  assert.equal(k.held({...entry,fields:{28:{big:'9007199254740993'}}}),null,'lossless large integer is unsupported, never default full soup');
+  assert.equal(k.held({...entry,fields:{28:{value:{big:'9007199254740993'},per_s:-1,set_us:{big:'10000000'}}}}),null,'timed state requires its authoritative clock, not a default');
+  assert.equal(k.held({...entry,kind:'eden:soup_bowl@bb'}),null);
+  assert.equal(k.held({...entry,kind:'eden:soup_bowl'}),null);
+  k.apply([],['entry:bowl']); assert.equal(k.held(entry),null);
+});
+
+test('#5766: a text face (looks.shape.faces) draws through the sign mesh, and a thing\'s text field goes to its faces, not its state', async () => {
+  const { readFileSync } = await import('node:fs');
+  const board = JSON.parse(readFileSync(new URL('../../../../content/kinds/hall/board.json', import.meta.url), 'utf8'));
+  const d = kindDef('eden:hall_board@1220abcdef012345', bytes(board))!;
+  assert.ok(d.def.tags.includes('sign-text'), 'drawn by the sign mesh');
+  const faces = (d.def.make as unknown as { args: { faces: Record<string, unknown>[] } }).args.faces;
+  assert.equal(faces.length, 1);
+  assert.deepEqual({ ...faces[0], pitch: Math.round((faces[0].pitch as number) * 1e6) }, { shows: 'page', at: [0, 1.397, -0.118], w: 1.5, h: 1, pitch: Math.round(Math.PI / 30 * 1e6), lit: true, bg: '#f4f1e8', ink: '#1d2a3a', off: '#f2efe6', slide: true });
+  assert.deepEqual(d.texts, { page: 28 });
+  assert.equal(kindDef('eden:x@1', bytes({ ...board, looks: { shape: { ...board.looks.shape, faces: [{ ...board.looks.shape.faces[0], shows: 'presenter' }] } } }))!.texts, undefined, 'a face naming no text field is left out');
+  const heard: [string, string, string | null | undefined][] = [];
+  const k = new CreatorKinds(undefined, undefined, (e, f, w) => heard.push([e, f, w]));
+  const layer = { seq: 1, model: { entities: new Map<string, { id: string }>(), defs: new Map<string, unknown>() } };
+  k.apply([root, node('entry:eden:hall_board@1220ab', 'souls:kind', [0, 0, 0], { defines: 'eden:hall_board@1220ab', entry: bytes(board) }),
+    node('w.1', 'eden:hall_board@1220ab', [0, 0, 0], { texts: { 28: 'Tides\nTwice a day' } })], []);
+  const up = k.next(layer, 1)!.diff.upserts as { state?: Record<string, unknown> }[];
+  assert.equal(up[0].state, undefined, 'the words are not its state: a slide rebuilds nothing');
+  assert.deepEqual(heard.at(-1), [entityId('w.1'), 'page', 'Tides\nTwice a day']);
+  k.apply([node('w.1', 'eden:hall_board@1220ab', [0, 0, 0])], []);
+  k.next(layer, 2);
+  assert.deepEqual(heard.at(-1), [entityId('w.1'), 'page', undefined], 'a cleared page: the field is no longer held');
+  const { faceShows, showWords, textHeld, forgetAllText } = await import('../gen-mesh/kits/slide.ts');
+  forgetAllText();
+  let disposed = 0;
+  faceShows(entityId('w.1'), 'page', 0, { redraw: () => {}, dispose: () => disposed++ });
+  showWords(entityId('w.1'), 'page', 'Tides');
+  k.apply([], ['w.1']);
+  assert.equal(disposed, 1, 'a removed board lets go of its slide\'s picture');
+  assert.deepEqual(textHeld(), { words: 0, faces: 0 }, 'and of its words');
 });

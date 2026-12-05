@@ -12,14 +12,23 @@
 //!    (R4: a node held, or the room a body follows), then fetches every record it does not
 //!    hold, one round per level: a subtree whose hash it holds is the same, and is not opened.
 //! 3. **Every record is checked against the hash that named it** (`sync-hash`), with its audience's label, so a
-//!    world or a cache that sends a wrong record is refused by name. Records the scope no longer reaches are let go,
-//!    so the copy is exactly the scope.
+//!    world or a cache that sends a wrong record is refused by name, once: when it is taken. Records the scope no
+//!    longer reaches are let go, so the copy is exactly the scope. A node's big fields are records of their own,
+//!    named from its record (key 0, `tree::BIG_FIELD`, #4713), fetched like its children: a Soul walking on the
+//!    ground changes the ground's record, which names its children, but not its terrain's.
 //! 4. **The bytes are counted** ([`Synced`]): a room of 5,000 children lists 5,000 hashes (34 bytes each) to find one
 //!    change.
 //!
 //! Over the gateway (R5b, #3164), the same steps ([`Copy::compare`], [`Copy::ask`], [`Copy::take`], [`Copy::finish`])
-//! run one request at a time: `gatewayd/src/lib.rs` names the frames, and the world answers for the asking actor's
-//! scope.
+//! run with several requests in flight (N12): a request's answer may come while others are out, and the records it
+//! names below are asked for at once, whatever level they are on; a hash asked and not yet answered is never asked
+//! again. Over a link with a long round trip the rounds overlap: Eden's first sync is about 156 requests of
+//! [`wire::RECORDS_MOST`], one after another 22 s at soul.game's 140 ms. `gatewayd/src/lib.rs` names the frames, and
+//! the world answers for the asking actor's scope.
+//!
+//! 5. **A sync cut off resumes** ([`Copy::abandon`]): the records it took and checked are kept aside, loose, and the
+//!    next sync takes each one it reaches from there instead of asking for it again; what it does not reach is let go
+//!    when it finishes. A hash names the same record for ever, so a loose record is still the one it names.
 //!
 //! Not here: missed events (speech to me) are not state and are not restored. The library a client checks with is loaded by its build hash in `v2/client/src/sync/library.mjs`.
 
@@ -73,7 +82,7 @@ pub trait Source {
 /// A replaced record this large or larger is a big one ([`BIG_SEALS`]).
 pub const BIG_RECORD: usize = 64 * 1024;
 /// How many seals a replaced big record is still served after (#1960). A record re-sealed often and big is a moving
-/// body's ancestor near the top (Eden's ground: its terrain and every child's hash, megabytes), which a descent asks
+/// body's ancestor near the top (Eden's ground, before its terrain became a record of its own, #4713), which a descent asks
 /// for in its first rounds, right after the hashes answer.
 pub const BIG_SEALS: u64 = 16;
 /// How many seals a replaced small record (a body, a room) is still served after: a descent of a large scope asks for
@@ -85,7 +94,7 @@ pub const SMALL_BYTES: usize = 64 << 20;
 /// A record a seal replaced: when, whose, its hash and its size.
 struct Replaced {
     seal: u64,
-    node: Id,
+    node: (Id, u64),
     hash: Vec<u8>,
     size: usize,
 }
@@ -98,8 +107,8 @@ struct Replaced {
 #[derive(Default)]
 pub struct Records {
     by_hash: BTreeMap<Vec<u8>, Vec<u8>>,
-    /// Each node's record hash as last kept.
-    current: BTreeMap<Id, Vec<u8>>,
+    /// Each node's record hash as last kept, and each of its big fields' (`(id, 0)` its own, `(id, field)` a field's).
+    current: BTreeMap<(Id, u64), Vec<u8>>,
     /// Big and small records seals replaced, oldest first, and the small ones' bytes.
     big: VecDeque<Replaced>,
     small: VecDeque<Replaced>,
@@ -246,6 +255,13 @@ pub struct Synced {
     pub sent: u64,
     pub got: u64,
     pub held: usize,
+    /// Names the let go looked at ([`Copy::finish`]): the scope's old hashes and what each record let go named, so a
+    /// sync that changed little looks at little, however much the copy holds.
+    pub walked: usize,
+    /// Records taken from a sync cut off before ([`Copy::abandon`]) instead of being asked for again.
+    pub reused: usize,
+    /// The most requests that were in flight at once.
+    pub in_flight: usize,
 }
 
 /// A sync under way ([`Copy::compare`]): the records still to ask for in this level, the next level's, the count,
@@ -253,10 +269,25 @@ pub struct Synced {
 pub struct Descent {
     want: Vec<Vec<u8>>,
     next: Vec<Vec<u8>>,
+    /// Asked and not yet answered, and the requests they are in.
+    pending: BTreeSet<Vec<u8>>,
+    requests: usize,
+    /// Answered withheld in this sync: held empty, never asked for again in it however often they are named.
+    withheld: BTreeSet<Vec<u8>>,
     s: Synced,
     roots: BTreeMap<Id, Vec<u8>>,
     taken: Vec<Vec<u8>>,
 }
+
+impl Descent {
+    /// Requests asked ([`Copy::ask`]) and not yet answered ([`Copy::take`]).
+    pub fn in_flight(&self) -> usize {
+        self.requests
+    }
+}
+
+/// A loose record ([`Copy::abandon`]): its bytes, and the hashes it names below it.
+type Loose = (Vec<u8>, Vec<Vec<u8>>);
 
 /// A client's copy of its scope: each scope node's hash, and the records it reaches, by hash. A record the world
 /// withheld (empty bytes in its answer: under a closed container this asker may not see into, #3915) is held as
@@ -265,9 +296,22 @@ pub struct Descent {
 pub struct Copy {
     roots: BTreeMap<Id, Vec<u8>>,
     records: BTreeMap<Vec<u8>, Vec<u8>>,
+    /// The hashes each held record names below it, as [`check`] gave them when it was taken: what the let go follows,
+    /// without decoding or hashing a record again (#4713).
+    below: BTreeMap<Vec<u8>, Vec<Vec<u8>>>,
+    /// How many times each hash is named: once for each scope node at it, and once by each held record that names it
+    /// below. A record named by nothing is let go, with what only it named: a sync's let go follows what the sync
+    /// changed, not every record held (Eden's 9,588, walked at each confirm, held a daemon's loop for half a second).
+    named: BTreeMap<Vec<u8>, u32>,
+    /// The bytes of every record held.
+    bytes: u64,
+    /// Records a sync cut off had taken, checked, with the hashes each names below it: the next sync takes them from
+    /// here (rule 5), and lets go of the rest when it finishes.
+    loose: BTreeMap<Vec<u8>, Loose>,
 }
 
-/// Checks a record against the hash that named it (rule 3) and gives its children's hashes (field 10).
+/// Checks a record against the hash that named it (rule 3) and gives the hashes it names below it: its big fields'
+/// records (key 0) and its children's (field 10).
 fn check(want: &[u8], bytes: &[u8]) -> R<Vec<Vec<u8>>> {
     if bytes.is_empty() {
         return Ok(Vec::new());
@@ -290,17 +334,35 @@ fn check(want: &[u8], bytes: &[u8]) -> R<Vec<Vec<u8>>> {
             format!("{} does not hash to its name", crate::encode::to_hex(want)),
         );
     }
-    match m.get(&10) {
-        None => Ok(Vec::new()),
-        Some(Value::Array(a)) => a
-            .iter()
-            .map(|v| match v {
-                Value::Bytes(b) if b.len() == 34 => Ok(b.clone()),
-                _ => refuse("sync-record", "a child's hash is not 34 bytes"),
-            })
-            .collect(),
-        Some(_) => refuse("sync-record", "children are not a list"),
+    let mut below = Vec::new();
+    match m.get(&0) {
+        None => {}
+        Some(Value::Array(a)) => {
+            for v in a {
+                let Value::Array(p) = v else {
+                    return refuse("sync-record", "a big field is not [field, hash]");
+                };
+                match p.as_slice() {
+                    [Value::Uint(_), Value::Bytes(b)] if b.len() == 34 => below.push(b.clone()),
+                    _ => return refuse("sync-record", "a big field is not [field, hash]"),
+                }
+            }
+        }
+        Some(_) => return refuse("sync-record", "big fields are not a list"),
     }
+    match m.get(&10) {
+        None => {}
+        Some(Value::Array(a)) => {
+            for v in a {
+                match v {
+                    Value::Bytes(b) if b.len() == 34 => below.push(b.clone()),
+                    _ => return refuse("sync-record", "a child's hash is not 34 bytes"),
+                }
+            }
+        }
+        Some(_) => return refuse("sync-record", "children are not a list"),
+    }
+    Ok(below)
 }
 
 fn size(v: &Value) -> u64 {
@@ -376,24 +438,91 @@ impl Copy {
         Descent {
             want: Vec::new(),
             next: want,
+            pending: BTreeSet::new(),
+            requests: 0,
+            withheld: BTreeSet::new(),
             s,
             roots,
             taken: Vec::new(),
         }
     }
 
-    /// The next records to ask for, at most `most`: the rest of this level, else the next level's not yet held.
-    /// Empty when the descent is done.
-    pub fn ask(&self, d: &mut Descent, most: usize) -> Vec<Vec<u8>> {
-        if d.want.is_empty() {
-            // A child named twice in one level, or also asked for in it, is fetched once.
-            d.want = std::mem::take(&mut d.next);
-            d.want.retain(|c| !self.holds(c));
-            d.want.sort();
-            d.want.dedup();
+    /// The next records to ask for, at most `most`: the rest of what is known to be wanted, else what the answers
+    /// since named below, not held and not asked already. A record a sync cut off took (rule 5) is taken here, not
+    /// asked for. Empty when nothing more is to be asked for now: the descent is done once no request is in flight
+    /// ([`Descent::in_flight`]) either.
+    pub fn ask(&mut self, d: &mut Descent, most: usize) -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        while out.len() < most {
+            if d.want.is_empty() {
+                // A child named twice, or asked for already, is fetched once.
+                d.want = std::mem::take(&mut d.next);
+                d.want.retain(|c| {
+                    !self.holds(c) && !d.pending.contains(c) && !d.withheld.contains(c)
+                });
+                d.want.sort();
+                d.want.dedup();
+                d.want.reverse(); // taken from the end, in order
+                if d.want.is_empty() {
+                    break;
+                }
+            }
+            let Some(h) = d.want.pop() else { break };
+            if self.holds(&h) || d.pending.contains(&h) || d.withheld.contains(&h) {
+                continue;
+            }
+            if let Some((bytes, below)) = self.loose.remove(&h) {
+                d.s.reused += 1;
+                self.keep(d, h, bytes, below);
+                continue;
+            }
+            d.pending.insert(h.clone());
+            out.push(h);
         }
-        let n = most.min(d.want.len());
-        d.want.drain(..n).collect()
+        if !out.is_empty() {
+            d.requests += 1;
+            d.s.in_flight = d.s.in_flight.max(d.requests);
+        }
+        out
+    }
+
+    /// Records asked for by someone else's [`Copy::ask`], whose answer this copy will take: a mirror of another
+    /// client's sync, which sees its requests and their answers go by (`v2/client/served`'s relays).
+    pub fn expect(&mut self, d: &mut Descent, asked: &[Vec<u8>]) {
+        d.pending.extend(asked.iter().cloned());
+        d.requests += 1;
+        d.s.in_flight = d.s.in_flight.max(d.requests);
+    }
+
+    /// Whether the descent is done: nothing in flight, and every record it knows of held or answered withheld.
+    pub fn done(&self, d: &Descent) -> bool {
+        d.requests == 0
+            && d.want
+                .iter()
+                .chain(&d.next)
+                .all(|h| self.holds(h) || d.withheld.contains(h))
+    }
+
+    /// A record checked against its hash, kept, and what it names below asked for next if not held.
+    fn keep(&mut self, d: &mut Descent, h: Vec<u8>, bytes: Vec<u8>, below: Vec<Vec<u8>>) {
+        for c in &below {
+            if !self.holds(c) {
+                d.next.push(c.clone());
+            }
+        }
+        if self.holds(&h) {
+            return; // held already: a hash names the same record for ever
+        }
+        // Withheld before (an empty record, naming nothing), or not held: kept as it came.
+        for c in &below {
+            *self.named.entry(c.clone()).or_default() += 1;
+        }
+        self.bytes += bytes.len() as u64;
+        if let Some(old) = self.records.insert(h.clone(), bytes) {
+            self.bytes -= old.len() as u64;
+        }
+        self.below.insert(h.clone(), below);
+        d.taken.push(h);
     }
 
     /// The records `asked` came back as: each checked against its hash (rule 3), kept, and its children not held
@@ -402,49 +531,137 @@ impl Copy {
         if got.len() != asked.len() {
             return refuse("sync-record", "an answer of another length");
         }
+        if !asked.iter().all(|h| d.pending.contains(h)) {
+            return refuse("sync-record", "an answer to records not asked for");
+        }
+        d.requests = d.requests.saturating_sub(1);
         d.s.rounds += 1;
         d.s.sent += asked.iter().map(|h| h.len() as u64).sum::<u64>();
         for (h, bytes) in asked.iter().zip(got) {
-            for c in check(h, &bytes)? {
-                if !self.holds(&c) {
-                    d.next.push(c);
-                }
+            let below = check(h, &bytes)?;
+            d.pending.remove(h);
+            if bytes.is_empty() {
+                d.withheld.insert(h.clone());
             }
             d.s.got += bytes.len() as u64;
             d.s.fetched += 1;
-            self.records.insert(h.clone(), bytes);
-            d.taken.push(h.clone());
+            self.keep(d, h.clone(), bytes, below);
         }
         Ok(())
     }
 
-    /// Rule 3's let go, once [`Copy::ask`] gives nothing more: the scope's new hashes become the copy's.
+    /// Rule 3's let go, once [`Copy::ask`] gives nothing more: the scope's new hashes become the copy's, and a record
+    /// no longer named is let go with what only it named. A record held before this sync holds everything below it
+    /// (the copy is whole after each finish), so the scope is whole when each new hash and everything named by a
+    /// record taken now is held: nothing else is looked at, and nothing is decoded or hashed again.
     pub fn finish(&mut self, mut d: Descent) -> R<Synced> {
-        let reached = match self.reach_from(&d.roots) {
-            Ok(r) => r,
-            Err(e) => {
-                self.abandon(d);
-                return Err(e);
+        let missing = d
+            .roots
+            .values()
+            .chain(
+                d.taken
+                    .iter()
+                    .flat_map(|t| self.below.get(t).into_iter().flatten()),
+            )
+            .find(|h| !self.below.contains_key(*h))
+            .cloned();
+        if let Some(h) = missing {
+            self.abandon(d);
+            return refuse("sync-missing", crate::encode::to_hex(&h));
+        }
+        // Loose records this sync did not reach are no longer the scope's.
+        self.loose.clear();
+        let old = std::mem::replace(&mut self.roots, std::mem::take(&mut d.roots));
+        for h in self.roots.values() {
+            *self.named.entry(h.clone()).or_default() += 1;
+        }
+        let mut stack: Vec<Vec<u8>> = old.into_values().collect();
+        while let Some(h) = stack.pop() {
+            d.s.walked += 1;
+            if !self.unname(&h) {
+                continue;
             }
-        };
-        self.roots = std::mem::take(&mut d.roots);
-        self.records.retain(|h, _| reached.contains(h));
-        d.s.held = reached.len();
+            if let Some(below) = self.below.remove(&h) {
+                self.bytes -= self.records.remove(&h).map_or(0, |b| b.len() as u64);
+                stack.extend(below);
+            }
+        }
+        d.s.held = self.below.len();
         Ok(d.s)
+    }
+
+    /// One name of `h` gone; whether it is named no more.
+    fn unname(&mut self, h: &[u8]) -> bool {
+        match self.named.get_mut(h) {
+            Some(n) if *n > 1 => {
+                *n -= 1;
+                false
+            }
+            Some(_) => {
+                self.named.remove(h);
+                true
+            }
+            None => true,
+        }
     }
 
     /// A sync that will not finish (its socket closed, or an answer was refused): the records it took are let go and
     /// the copy is as it was. Compare only descends from a hash it does not hold, so it must never hold a record
-    /// without the records below it, or the next sync would stop short of them (`sync-missing`, #3424).
+    /// without the records below it, or the next sync would stop short of them (`sync-missing`, #3424). A record it
+    /// took that something held before still names was withheld before (only those are asked for again), and is
+    /// withheld again. What it took is kept loose (rule 5): the next sync takes it from there, never asking twice.
     pub fn abandon(&mut self, d: Descent) {
+        for h in &d.taken {
+            let Some(below) = self.below.remove(h) else {
+                continue;
+            };
+            let bytes = self.records.remove(h).unwrap_or_default();
+            self.bytes -= bytes.len() as u64;
+            for c in &below {
+                self.unname(c);
+            }
+            if !bytes.is_empty() {
+                self.loose.insert(h.clone(), (bytes, below));
+            }
+        }
         for h in d.taken {
-            self.records.remove(&h);
+            if self.named.contains_key(&h) && !self.below.contains_key(&h) {
+                self.records.insert(h.clone(), Vec::new());
+                self.below.insert(h, Vec::new());
+            }
+        }
+    }
+
+    /// Field `n` of a node whose record is `record`: from its field 6, or from its big field's own record (key 0,
+    /// `tree::BIG_FIELD`) if held. None when it has no such field or that record is not held.
+    pub fn field(&self, record: &BTreeMap<u64, Value>, n: u64) -> Option<Value> {
+        if let Some(Value::Map(f)) = record.get(&6)
+            && let Some(v) = f.get(&n)
+        {
+            return Some(v.clone());
+        }
+        let Some(Value::Array(bigs)) = record.get(&0) else {
+            return None;
+        };
+        let h = bigs.iter().find_map(|p| match p {
+            Value::Array(p) => match p.as_slice() {
+                [Value::Uint(f), Value::Bytes(h)] if *f == n => Some(h),
+                _ => None,
+            },
+            _ => None,
+        })?;
+        match decode(self.record(h)?).ok()?.value {
+            Value::Map(mut r) => match r.remove(&6) {
+                Some(Value::Map(mut f)) => f.remove(&n),
+                _ => None,
+            },
+            _ => None,
         }
     }
 
     /// The bytes of every record held: what a snapshot of the scope (a sync from nothing) would fetch.
     pub fn held_bytes(&self) -> u64 {
-        self.records.values().map(|b| b.len() as u64).sum()
+        self.bytes
     }
 
     /// The hashes the scope reaches, each record held and checked; refused by name if one is missing.

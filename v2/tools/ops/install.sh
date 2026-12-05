@@ -8,10 +8,15 @@
 #   bash install.sh check                       the test: nothing it writes is today's system's (a repo checkout)
 #   bash install.sh bundle <out> <cargo release dir> <page dist dir> [<templates> [<served client>]]
 #                                               puts a bundle together (the workflow)
+#   bash install.sh origin <out>                the origin's files alone (release.sh bundle's origin.tar)
+#   bash install.sh ops <out>                   the placement scripts alone, as $LIB/ops holds them (release.sh bundle)
+#   bash install.sh watch <out>                 the watcher's look alone, as $LIB/watch holds it (release.sh bundle's
+#                                               watch.tar; v2/docs/runbook/alerts.md)
 #   INSTALL_TARGET=<ssh target> bash install.sh remote <plan|apply|uninstall> <bundle>
 #                                               runs it on another machine through `$INSTALL_SSH <target> <command>`
 #
-# What it makes: the unprivileged user souls; the programs in /usr/local/lib/souls (supervisor, worldd, gatewayd,
+# What it makes: the unprivileged user souls; the programs in /usr/local/lib/souls (supervisor, worldd, gatewayd and
+# its uploads checker assets-check,
 # directoryd, register-world, deploy, gateway-upgrade, import-world, publish-template, the origin and the page's files); data in
 # /var/lib/souls; settings in /etc/souls (751), the secrets file root-owned; the units souls.slice, worldd@ (with its drop-in), souls-gateway@,
 # souls-directory, souls-origin, souls-agents and souls-alarms (with its drop-in).
@@ -30,7 +35,7 @@ DATA=/var/lib/souls
 ETC=/etc/souls
 UNITS=/etc/systemd/system
 STATE=$ETC/install.state
-PROGRAMS=(supervisor worldd gatewayd directoryd register-world deploy gateway-upgrade import-world publish-template)
+PROGRAMS=(supervisor worldd gatewayd assets-check directoryd register-world deploy gateway-upgrade import-world publish-template)
 # A program's cargo binary: the `templates` crate's is installed as publish-template, since $LIB/templates is the
 # catalogue it writes (W3b's placement.json `templates`).
 built() { if [ "$1" = publish-template ]; then echo templates; else echo "$1"; fi; }
@@ -120,6 +125,15 @@ ensure_once() {
   act "file $p $m $o:$g (once)" bash -c 'umask 077; printf "%s\n" "$1" > "$2" && chown "$3" "$2" && chmod "$4" "$2"' _ "$text" "$p" "$o:$g" "$m"
 }
 
+# ensure_key <path>: 64 random hex digits, root:souls 640, written when absent and never overwritten. The view key
+# (V13b): the directory signs a signed-in page's view tokens with it and every world's gateway checks them, so all of
+# them name this one file (directory.args, gateway-<world>.env). Without it the page's sign-in gets no view token.
+ensure_key() {
+  local p=$1
+  [ -e "$R$p" ] && return 0
+  act "file $p 640 root:$ACCOUNT (once, a new key)" bash -c 'umask 077; od -An -tx1 -N32 /dev/urandom | tr -d " \n" > "$1" && chown "root:$2" "$1" && chmod 640 "$1"' _ "$p" "$ACCOUNT"
+}
+
 # ensure_tree <source dir> <path>: every file of the source, root-owned and world-readable; files the source lacks go.
 ensure_tree() {
   local src=$1 dst=$2 f rel
@@ -151,7 +165,7 @@ directory_args() {
 # Arguments for souls-directory.service (directoryd; v2/crates/directoryd/src/accounts/start.rs). Written once by
 # the install, never overwritten. Add the sign-in provider (--issuer <https origin> --parties <origin,...>) before
 # starting it; only the configured origin mounts sign-in (docs/operations/auth.md).
-DIRECTORYD_ARGS=--listen $lo:$DIRECTORY_PORT --public-url https://soul.game --store $DATA/directory
+DIRECTORYD_ARGS=--listen $lo:$DIRECTORY_PORT --public-url https://soul.game --store $DATA/directory --view-key $ETC/view.key --mailbox-key $ETC/mailbox.key
 EOF
 }
 SECRETS="# Secrets for Engine v2's programs, KEY=value lines (root only; systemd reads it before a unit drops to souls)."
@@ -195,6 +209,9 @@ install_all() {
   # below stays 750.
   ensure_dir "$DATA" 751 "$ACCOUNT" "$ACCOUNT" "tree $DATA"
   for p in worlds directory views; do ensure_dir "$DATA/$p" 750 "$ACCOUNT" "$ACCOUNT"; done
+  # The views' links by world name (place-world.sh: views/w/<name>/{views,history}): the account's, since a placement
+  # runs as it and makes each world's folder here (a root-owned views/w refused Mars Lab's, 26 Nov).
+  ensure_dir "$DATA/views/w" 755 "$ACCOUNT" "$ACCOUNT"
   # The world route file (placement, the cut-over and the origin write or read it): Souls-owned, so a root-run
   # cut-over write never leaves a folder the placement child cannot lock.
   ensure_dir "$DATA/routes" 755 "$ACCOUNT" "$ACCOUNT"
@@ -214,6 +231,10 @@ install_all() {
   local build
   build=$(node -e 'const f=require("node:fs"),c=require("node:crypto");process.stdout.write("1220"+c.createHash("sha256").update(f.readFileSync(process.argv[1])).digest("hex"))' "$from/bin/worldd")
   ensure_once "$ETC/placement.json" 640 root "$ACCOUNT" "{\"format\":\"souls/placement/1\",\"build\":\"$build\",\"worldsRoot\":\"$DATA/worlds\",\"templates\":\"$LIB/templates\",\"library\":\"$LIB\",\"placement\":\"$ETC/placement-data\",\"backup\":\"$DATA/directory/placement-backup\",\"directory\":\"http://localhost:$DIRECTORY_PORT\",\"originUpstream\":\"http://localhost:7320\",\"worldRoutes\":\"$DATA/routes/worlds.json\",\"routesOut\":\"/var/lib/souls-routes\",\"portFirst\":7500,\"portLast\":7999}"
+  ensure_key "$ETC/view.key"
+  # The mailbox key (R13): the gateways' bearer for the directory's /v1/mailbox/*, so an owner's message from the page
+  # reaches the Soul's client; without it every send is refused `no-mailbox`.
+  ensure_key "$ETC/mailbox.key"
   ensure_once "$ETC/directory.args" 640 root "$ACCOUNT" "$args"
   ensure_once "$ETC/origin.env" 640 root "$ACCOUNT" "# Browser provider: AUTH_PROVIDER=clerk, CLERK_PUBLISHABLE_KEY, CLERK_ISSUER_URL.
 # Optional CLERK_SATELLITE_DOMAIN and CLERK_SIGN_IN_URL. Never put secrets or tokens here.
@@ -337,6 +358,9 @@ check() {
   bundle "$tmp/b" "$tmp/bins" "$tmp/page" "" "$tmp/client" > "$tmp/bundle"
   INSTALL_ROOT=$tmp/root bash "$0" plan --from "$tmp/b" > "$tmp/plan"
   grep -qxF "would client $LIB/client (once; a release's move replaces it)" "$tmp/plan" || die "check: the served client missing from plan"
+  grep -qxF "would file $ETC/view.key 640 root:$ACCOUNT (once, a new key)" "$tmp/plan" || die "check: the view key missing from plan"
+  grep -qxF "would file $ETC/mailbox.key 640 root:$ACCOUNT (once, a new key)" "$tmp/plan" || die "check: the mailbox key missing from plan"
+  grep -qxF "would dir $DATA/views/w 755 $ACCOUNT:$ACCOUNT" "$tmp/plan" || die "check: views/w is not the account's in the plan"
   cp -R "$tmp/root" "$tmp/placed"
   mkdir -p "$tmp/placed$LIB/client" "$tmp/placed$ETC"
   printf '%s\n' "${OWNED[@]}" > "$tmp/placed$STATE"
@@ -425,19 +449,45 @@ check() {
   return $bad
 }
 
+# The origin's files, as the install and a release's move (v2/tools/ops/release/release.sh) put them in $LIB/origin.
+origin_files() {
+  local out=${1:?origin <out>}
+  rm -rf "$out"
+  mkdir -p "$out"
+  cp "$HERE/../origin/origin.mjs" "$HERE/../origin/cache.mjs" "$HERE/../origin/site.mjs" "$HERE/../origin/ops.mjs" "$HERE/../origin/owner-auth.mjs" "$HERE/../origin/world-routes.mjs" "$HERE/../origin/upgrade-refusal.mjs" "$HERE/../origin/agents.mjs" "$HERE/../../client/served/serve.mjs" "$out/"
+  cp "$HERE/../../../tools/world-launcher/owner-overview-data.mjs" "$out/"
+}
+
+# The placement and archive scripts (and give-world.mjs, an operator's, docs/operations.md), as the install and each release (release.sh placement) put them in $LIB/ops.
+ops_files() {
+  local out=${1:?ops <out>}
+  rm -rf "$out"
+  mkdir -p "$out/proxy"
+  # is-main.mjs is tools/lib's, kept beside the scripts: their import of it resolves where they are installed ($LIB/ops).
+  cp "$HERE/place-created-world.mjs" "$HERE/archive-world.mjs" "$HERE/place-world.sh" "$HERE/world-limits.mjs" "$HERE/is-main.mjs" "$HERE/give-world.mjs" "$out/"
+  cp "$HERE/proxy/route-config.mjs" "$HERE/proxy/routes.mjs" "$out/proxy/"
+}
+
+# The watcher's look and what it imports, in the ops folder's own layout so its relative imports hold, as each release
+# (release.sh move, from watch.tar) puts them in $LIB/watch: souls-watch-look.service runs $LIB/watch/watch/look.mjs.
+watch_files() {
+  local out=${1:?watch <out>}
+  rm -rf "$out"
+  mkdir -p "$out/watch" "$out/health"
+  cp "$HERE/is-main.mjs" "$out/"
+  cp "$HERE/watch/look.mjs" "$out/watch/"
+  cp "$HERE/health/read.mjs" "$out/health/"
+}
+
 bundle() {
   local out=$1 bins=$2 page=$3 p
   [ -d "$page" ] || die "no page build at $page"
   mkdir -p "$out/bin" "$out/units"
   for p in "${PROGRAMS[@]}"; do install -m 755 "$bins/$(built "$p")" "$out/bin/$p"; done
-  rm -rf "$out/origin" "$out/web"
-  mkdir -p "$out/origin"
-  cp "$HERE/../origin/origin.mjs" "$HERE/../origin/cache.mjs" "$HERE/../origin/site.mjs" "$HERE/../origin/ops.mjs" "$HERE/../origin/owner-auth.mjs" "$HERE/../origin/world-routes.mjs" "$HERE/../origin/upgrade-refusal.mjs" "$HERE/../origin/agents.mjs" "$HERE/../../client/served/serve.mjs" "$out/origin/"
-  cp "$HERE/../../../tools/world-launcher/owner-overview-data.mjs" "$out/origin/"
+  rm -rf "$out/web"
+  origin_files "$out/origin"
   cp -R "$page" "$out/web"
-  mkdir -p "$out/ops/proxy"
-  cp "$HERE/place-created-world.mjs" "$HERE/archive-world.mjs" "$HERE/place-world.sh" "$HERE/world-limits.mjs" "$out/ops/"
-  cp "$HERE/proxy/route-config.mjs" "$HERE/proxy/routes.mjs" "$out/ops/proxy/"
+  ops_files "$out/ops"
   if [ -n "${4:-}" ]; then cp -R "$4" "$out/templates"; fi
   rm -rf "$out/client"
   if [ -n "${5:-}" ]; then
@@ -498,8 +548,11 @@ main() {
       ;;
     check) check ;;
     bundle) bundle "$@" ;;
+    origin) origin_files "$@" ;;
+    ops) ops_files "$@" ;;
+    watch) watch_files "$@" ;;
     remote) remote "$@" ;;
-    *) die "plan|apply|uninstall|check|bundle|remote (see the top of $0)" ;;
+    *) die "plan|apply|uninstall|check|bundle|origin|ops|watch|remote (see the top of $0)" ;;
   esac
 }
 

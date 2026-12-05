@@ -7,6 +7,8 @@ Modal client and read-only GitHub API calls. The gate
 never merges, pushes or deploys. A release attaches its receipt; see [release](../release.md).
 
 Requirements: `pip install modal && modal token new`, and a committed checkout (only committed files are shipped).
+`remote-suite.sh` builds the image with Modal's image builder 2025.06 unless `MODAL_IMAGE_BUILDER_VERSION` is set;
+current Modal clients refuse the older 2023.12 builder.
 
 ## The contract
 
@@ -66,7 +68,7 @@ table.
 | V3-packages | Modal | CI's `pnpm -r test` does not run `protocol` and `engine-native` |
 | V3-mars-engine | Modal | CI skips the full campus re-extraction |
 | V6 (every scenario) | Modal | no CI job runs the scenarios |
-| V7 | local, required | real Chrome on a GPU ([below](#v7-and-the-ship-receipt)) |
+| V7 | local, required | Playwright Chromium on a hardware GPU ([below](#v7-and-the-ship-receipt)) |
 
 The Modal steps run with `--only` and are compared assertion by assertion with the baseline: removed assertions,
 renames, new failures, skips and quarantine work as before. For the CI-covered steps a green CI means every test
@@ -121,7 +123,12 @@ it builds on. It shares release.yml's `release` concurrency group (one gate at a
 both workflows reach `modal_gates_per_day` (PROOF-POLICY.yml), keeps the baseline cache across runs with
 `actions/cache` keyed by baseline commit and Node version, and uploads `gate.log`, `receipt.json` and the last 200
 lines of each Modal driver's log (`gate-driver.tail.txt`, also printed in the job log, Modal URLs removed) as the
-`gate-<sha>` artifact. Before a real run it fetches the two pinned campus inputs (`campus-assets.json`) from the public
+`gate-<sha>` artifact. The cache is saved whatever the job's result, passed, blocked, failed or cancelled, whenever
+the gate stored something new in it (the receipt's `cache.stored`): a fresh baseline that validated is stored even
+when the candidate is blocked. If the job ends before the gate writes its receipt (cancelled, or the time limit), a
+baseline side that finished is validated and stored with `release-gate.sh cache-add` first (#5817). A blocked gate also
+writes `new-failures.txt` beside the receipt: each new failing test's TAP block from the candidate's step log (for a
+V6 scenario, the log lines around its name), Modal URLs removed; it is in the artifact and decides nothing. Before a real run it fetches the two pinned campus inputs (`campus-assets.json`) from the public
 asset CDN, checks bytes and sha256 and sets `CAMPUS_ASSETS_SRC`; without them `remote-suite.sh` exits 2 before
 contacting Modal (#1303). It ships nothing; the ship step is tracked by #519.
 
@@ -158,6 +165,11 @@ from the baseline) and ran and passed in the candidate's same step. If a replace
 TODO, or already ran in the baseline, the id stays under `removed` with `rename.notPassing` or `rename.inBaseline`
 naming it, and the gate still blocks. Several old ids may name the same new replacement (tests merged into one). Anything unlisted blocks as before. The receipt lists
 `renamed` and records `renamesSha256` beside `quarantineSha256`.
+
+**Recorded removals (#5539).** A test deleted on purpose, with nothing replacing it (for example one that tests only the
+old engine), gets an entry with `removed: true` in place of `to`, plus `step`, `from`, `reason` and `pr`. The reason is
+required, so nothing disappears silently. The gate lists the id under `retired`, with its reason, and does not block on
+it. The PR check accepts the entry as it accepts a rename.
 
 **Declared in the PR (#1462).** CI's `repo` job runs `.github/scripts/gate-renames.mjs` on every pull request and merge
 group. It reads the literal titles of `test()`, `it()`, `describe()`, `suite()` and `t.test()` in each changed test file

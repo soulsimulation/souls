@@ -5,9 +5,10 @@ import { isAbsolute, join } from 'node:path';
 import { worldIdOf } from './registry.mjs';
 import { scriptJson } from './page-meta.mjs';
 
-const files = new Set(['/v1/config', '/eden.mjs', '/skill.md', '/creator.md', '/instructions.md', '/llms.txt', '/replica.js', '/replica_bg.wasm']);
+const files = new Set(['/v1/config', '/eden.mjs', '/eden.mjs.sha256', '/skill.md', '/creator.md', '/instructions.md', '/llms.txt', '/replica.js', '/replica_bg.wasm']);
 const types = { 'eden.mjs': 'text/javascript; charset=utf-8', 'replica.js': 'text/javascript; charset=utf-8', 'replica_bg.wasm': 'application/wasm',
-  'skill.md': 'text/markdown; charset=utf-8', 'creator.md': 'text/markdown; charset=utf-8', 'instructions.md': 'text/markdown; charset=utf-8' };
+  'skill.md': 'text/markdown; charset=utf-8', 'creator.md': 'text/markdown; charset=utf-8', 'instructions.md': 'text/markdown; charset=utf-8',
+  'eden.mjs.sha256': 'text/plain; charset=utf-8' };
 // Installed artifacts and operator activation are data. The old runtime never imports or evaluates v2 code.
 function readBounded(file, maximum) {
   const fd = openSync(file, 'r');
@@ -37,11 +38,99 @@ function answer(dir, path) {
 }
 // The same public stream path the v2 origin's routes accept (v2/tools/origin/world-routes.mjs): `/s/…/`, no dot segments.
 const publicStream = (s) => typeof s === 'string' && /^\/s\/[A-Za-z0-9._/-]+\/$/.test(s) && !s.split('/').some(p => p === '.' || p === '..');
+// A world's gateway paths its agents use (the front door's `moved-gateway`): the socket, a creator's posts, the entries,
+// the kinds text and allowed uploads, each at `/v2/<path>` on that world's gatewayd.
+const AGENT_PATH = /^\/v2\/(ws|creator-token|creator-upload|creator-edit|creator-helper|entries|kinds|uploads\/1220[0-9a-f]{64})$/;
+// The routes file's gateway, `http://127.0.0.1:<port>` (or localhost), as the v2 origin accepts it: its port, else null.
+const loopbackPort = (s) => {
+  let u; try { u = new URL(s); } catch { return null; }
+  const ok = u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost') && u.port && !u.username && !u.password && u.pathname === '/' && !u.search && !u.hash && s === u.origin;
+  return ok ? Number(u.port) : null;
+};
 // B3-2b: the owner's box reaches the world's gateway (a same-origin WebSocket path) and the directory (this origin's
 // `/v1/account/*`, which the front door sends to it), as the v2 page does on soul.game (v2/tools/ops/proxy/soul-game.caddy)
 const samePath = (s) => typeof s === 'string' && /^\/[A-Za-z0-9._/-]*$/.test(s) && !s.startsWith('//') && !s.split('/').some(p => p === '.' || p === '..');
 const sameOriginDir = (s) => typeof s === 'string' && /^\/[A-Za-z0-9._/-]*\/$/.test(s) && !s.startsWith('//') && !s.split('/').some(p => p === '.' || p === '..');
+// #4159: the CDN origin the page reads the live stream from (`https://<host>`, nothing after it); apps/web stream-cdn.ts
+// follows only the one it knows, so a binding naming any other is read from the page's origin as before.
+const httpsOrigin = (s) => typeof s === 'string' && /^https:\/\/[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/.test(s);
 const CONFIG = /<script>window\.__simConfig=(\{.*?\})<\/script>/s;
+// #4986: copies on the asset CDN of what a new viewer downloads first, so those bytes come from an edge and not from
+// this host. The binding names the CDN (`firstLoadOrigin`); tools/cdn/mirror-first-load.mjs puts the copies there:
+// - the replica this launcher serves, at `<origin>/assets/replica/<version>/` (the same version, so the same bytes);
+// - the web build's own files (its `assets/` folder: scripts, styles, data), at `<origin>/assets/app/<name>`, with a
+//   marker `<origin>/assets/app/sets/<set>.json` written last, `<set>` naming exactly this build's files (app-files.mjs).
+// The page is told of a copy (`v2ReplicaCdn`, `appCdn`) only once this launcher has seen it answer there as a browser
+// needs it (the right type, immutable); until then, and after a release whose files are not mirrored yet, the page loads
+// this host's copies as before. Asked at most once a minute per version until it is there; a version seen is never
+// asked again (the objects are never removed).
+export const EDGE_LOOK_MS = 60_000;
+/** -> `seen(key, files)`: true once every `[url, type]` of `files` has answered 200 as that type, immutable. */
+export function edgeLook({ fetcher = globalThis.fetch, now = () => Date.now() } = {}) {
+  const looks = new Map(); // key -> { ok, at, flight }
+  return (key, files) => {
+    let s = looks.get(key);
+    if (!s) { if (looks.size >= 32) looks.clear(); looks.set(key, s = { ok: false, at: -Infinity, flight: null }); }
+    if (s.ok) return true;
+    if (!s.flight && now() - s.at >= EDGE_LOOK_MS && typeof fetcher === 'function') {
+      s.at = now();
+      s.flight = Promise.all(files.map(async ([url, type]) => {
+        const r = await fetcher(url, { method: 'HEAD', redirect: 'error', signal: AbortSignal.timeout(5000) });
+        return r.status === 200 && type.test(r.headers.get('content-type') ?? '') && /\bimmutable\b/.test(r.headers.get('cache-control') ?? '');
+      })).then((all) => { s.ok = all.every(Boolean); }, () => { /* unreachable: this host's copy stays */ }).finally(() => { s.flight = null; });
+    }
+    return false;
+  };
+}
+// 24 Nov: Explore's places of a moved world, from its published snapshot: the model the new engine's world was imported
+// from (W4), so the same things by the same ids. Each thing at the world root, as the old process lists it
+// (apps/server god/context-view-scene.ts contextTargetRows: its point, radius and viewpoint; meaning.ts humanTitle):
+// `about` marks the ones a plain listing shows (context-views.ts `discoverable`); a search reads them all.
+export const searchText = (text) => String(text).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const humanTitle = (ref) => { const t = ref.replace(/^(land|place|region|g)-/, '').replace(/[-_]+/g, ' ').replace(/\//g, ' / '); return t.charAt(0).toUpperCase() + t.slice(1); };
+const num = (v) => (Number.isFinite(v) ? v : 0);
+export function snapshotPlaces(s) {
+  const box = new Map((Array.isArray(s?.defs) ? s.defs : []).map((d) => [`${d?.name}@${d?.version}`, d?.size?.box]));
+  const out = [];
+  for (const e of Array.isArray(s?.entities) ? s.entities : []) {
+    if (typeof e?.id !== 'string' || e.id.startsWith('h_') || e.in?.parent !== 'world' || !Array.isArray(e.p) || e.p.length !== 3) continue;
+    const [x, y, z] = e.p.map(num), yaw = num(e.r), sc = Number.isFinite(e.s) && e.s > 0 ? e.s : 1, b = box.get(e.def);
+    const [bx, by, bz] = Array.isArray(b) ? b.map(num) : [1, 1, 1];
+    // a thing-local point (an authored viewpoint's eye and at) in the world, as localContextPoint carries it
+    const at = (v) => { const [u, h, w] = v.map(num), c = Math.cos(yaw), si = Math.sin(yaw); return [x + (u * c + w * si) * sc, y + h * sc, z + (-u * si + w * c) * sc]; };
+    let point = [x, y + by * sc / 2, z], radius = Math.max(0.5, Math.hypot(bx, bz) * sc / 2);
+    const area = Array.isArray(e.shape?.area) && e.shape.area.length ? e.shape.area : null;
+    if (area) {
+      point = [area.reduce((n, q) => n + num(q[0]), 0) / area.length, num(e.params?.level), area.reduce((n, q) => n + num(q[1]), 0) / area.length];
+      radius = Math.max(...area.map((q) => Math.hypot(num(q[0]) - point[0], num(q[1]) - point[2])));
+    }
+    const a = e.about && typeof e.about === 'object' ? e.about : null, v = a?.viewpoint;
+    const viewpoint = Array.isArray(v?.eye) && Array.isArray(v?.at) && v.eye.length === 3 && v.at.length === 3 ? { eye: at(v.eye), at: at(v.at) } : undefined;
+    const title = typeof a?.title === 'string' && a.title ? a.title : humanTitle(typeof e.name === 'string' && e.name ? e.name : e.id);
+    const aliases = Array.isArray(a?.aliases) ? a.aliases.filter((s) => typeof s === 'string') : [];
+    out.push({ target: { ref: e.id, title, ...(typeof a?.what === 'string' ? { what: a.what } : {}), point, radius, enclosed: false, ...(viewpoint ? { viewpoint } : {}) },
+      shown: !!a, text: searchText(`${title} ${a?.what ?? ''} ${aliases.join(' ')}`) });
+  }
+  return out;
+}
+/** 27 Nov (first day): Explore's search, `places` (snapshotPlaces) that match `q` (searchText), best first. A search for
+ *  "park" listed 51 things in id order, "Park pond lilies 3" first and Town Park 26th. Now the places with an authored
+ *  meaning (`shown`) come before things with none (a lily, a drinking fountain: still found, after them), and within
+ *  each, by how the title matches: the title itself, then its last words (English names a thing last: "Town Park" is a
+ *  park, "Park Gazebo" a gazebo), then a word of it, then any part of it, then only the description or an alias; then
+ *  the shorter title, then by title. */
+export function searchPlaces(places, q) {
+  const word = new RegExp(`(^|[^a-z0-9])${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`);
+  const rank = (title) => {
+    if (title === q) return 0;
+    if (title.endsWith(q) && word.test(title.slice(-q.length - 1))) return 1;
+    return word.test(title) ? 2 : title.includes(q) ? 3 : 4;
+  };
+  return places.filter((p) => p.text.includes(q))
+    .map((p) => { const title = searchText(p.target.title); return { p, title, key: [p.shown ? 0 : 1, rank(title), title.length] }; })
+    .sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1] || a.key[2] - b.key[2] || (a.title < b.title ? -1 : a.title > b.title ? 1 : 0) || (a.p.target.ref < b.p.target.ref ? -1 : 1))
+    .map((x) => x.p);
+}
 /** #4177: the world page with `v2Stream` (and `v2Bodies`, when given) written into its inline config
  *  (page-meta.mjs writes that `<script>` first in <head>; the page's v2-engine reads the fields).
  *  `fields` is the body catalogue's directory, or (B3-2b) an object of the page's other v2 fields (`v2Bodies`,
@@ -76,8 +165,10 @@ const bodyType = (name) => ({ json: 'application/json', glb: 'model/gltf-binary'
  *  /etc/souls/cutover-binding.json), read again when it changes (looked at once a second), so the switch command
  *  (v2-switch.mjs) takes effect without a restart. No file: an ordinary old launcher until one is written. An invalid
  *  file refuses startup; written invalid later, the last valid binding stays and `log` says so. */
-export function cutoverFence({ binding, file = process.env.SOULS_CUTOVER_BINDING || '/etc/souls/cutover-binding.json', log = () => {}, now = () => Date.now() } = {}) {
-  if (binding !== undefined) return fenceOf(binding);
+export function cutoverFence({ binding, file = process.env.SOULS_CUTOVER_BINDING || '/etc/souls/cutover-binding.json', log = () => {}, now = () => Date.now(), fetcher = globalThis.fetch, appSet = () => null } = {}) {
+  // #4986: one memory of what the CDN holds, kept across binding reloads; `appSet()` names the web build's files (app-files.mjs)
+  const edge = { seen: edgeLook({ fetcher, now }), appSet };
+  if (binding !== undefined) return fenceOf(binding, edge);
   let seen, current = null, checked = -Infinity;
   const load = (first = false) => {
     if (!first && now() - checked < 1000) return current;
@@ -87,20 +178,25 @@ export function cutoverFence({ binding, file = process.env.SOULS_CUTOVER_BINDING
     if (key === seen) return current;
     seen = key;
     if (!st) return (current = null);
-    try { current = fenceOf(JSON.parse(readFileSync(file, 'utf8'))); }
+    try { current = fenceOf(JSON.parse(readFileSync(file, 'utf8')), edge); }
     catch { if (first) throw Error('cutover.binding-invalid'); log(`cutover: ${file} is not a valid binding; the last valid one stays`); }
     return current;
   };
   load(true);
   return {
+    bound: () => !!load(),
     routeOnly: () => load()?.routeOnly() ?? [],
+    agent: (slug, path) => load()?.agent(slug, path) ?? null,
     inspect: (registry) => load()?.inspect(registry),
     v2Stream: (w) => load()?.v2Stream(w) ?? null,
     v2World: (w) => load()?.v2World(w) ?? null,
     v2Bodies: (w) => load()?.v2Bodies(w) ?? null,
     v2Fields: (w) => load()?.v2Fields(w) ?? null,
     publish: (w, read) => load()?.publish(w, read) ?? Promise.resolve(null),
-    handle: (req, res, w, url) => load()?.handle(req, res, w, url) ?? false,
+    published: (w) => load()?.published(w) ?? false,
+    publishedSeq: (w) => load()?.publishedSeq(w) ?? null,
+    publishedPlaces: (w) => load()?.publishedPlaces(w) ?? null,
+    handle: (req, res, w, url, o) => load()?.handle(req, res, w, url, o) ?? false,
   };
 }
 
@@ -116,38 +212,59 @@ export const routeOnlyId = (slug) => `v2:${slug}`;
  *  `archived`, a public stream) that no binding binds is served as one: the launcher builds its page (the old page) and
  *  lists it, and the fence answers its client, body and refused-write reads as for a bound world. It takes the first
  *  binding's routes file, client and body folders; it has no static folder (no old views: the page draws from the stream). */
-function withRouteOnly(fence, bindings) {
+function withRouteOnly(fence, bindings, edge) {
   const first = bindings[0], bound = new Set(bindings.map((b) => b.canonicalSlug)), fences = new Map();
-  const routeOnly = () => {
-    let value; try { value = JSON.parse(readBounded(first.routesFile, 32 * 1024 * 1024)); } catch { return []; }
-    if (value?.schema !== 'souls/world-routes/1' || !value.worlds || typeof value.worlds !== 'object' || Array.isArray(value.worlds)) return [];
-    return Object.entries(value.worlds).filter(([slug, r]) => !bound.has(slug) && /^[a-z0-9][a-z0-9-]{0,62}$/.test(slug) && r && typeof r === 'object'
-      && r.canonical === true && r.archived !== true && publicStream(r.stream)).map(([slug]) => slug);
+  const table = () => {
+    let value; try { value = JSON.parse(readBounded(first.routesFile, 32 * 1024 * 1024)); } catch { return {}; }
+    if (value?.schema !== 'souls/world-routes/1' || !value.worlds || typeof value.worlds !== 'object' || Array.isArray(value.worlds)) return {};
+    return value.worlds;
+  };
+  const routed = (slug, r) => !bound.has(slug) && /^[a-z0-9][a-z0-9-]{0,62}$/.test(slug) && r && typeof r === 'object'
+    && r.canonical === true && r.archived !== true && publicStream(r.stream);
+  const routeOnly = () => Object.entries(table()).filter(([slug, r]) => routed(slug, r)).map(([slug]) => slug);
+  // 26 Nov: a world with no old twin answers its agents here, as the front door's own routes answer a moved world's
+  // (v2/tools/ops/proxy/soul-game-moved.caddy `moved-world`): the bootstrap (and world.json) the client pairs from,
+  // built from the routes file as the v2 origin builds it (v2/tools/origin/world-routes.mjs), and its gateway's agent
+  // paths, which the launcher passes to that world's gatewayd. A created world is in no caddy line, so without this its
+  // bootstrap was this launcher's 404 and no agent could pair with it or reach its gateway.
+  const agent = (slug, path) => {
+    const bootstrap = path === '/v1/bootstrap' || path === '/views/world.json';
+    if (!bootstrap && !AGENT_PATH.test(path)) return null;
+    const worlds = table(), r = Object.hasOwn(worlds, slug) ? worlds[slug] : null;
+    if (!routed(slug, r)) return null;
+    const base = `/w/${slug}`;
+    if (bootstrap) return { bootstrap: { world: slug, stream: r.stream, ...(publicStream(r.history) ? { history: r.history } : {}), directory: '/', gateway: `${base}/v2/ws`, creatorToken: `${base}/v2/creator-token` } };
+    return { port: loopbackPort(r.gateway) };
   };
   const of = (w) => {
     const slug = typeof w?.worldId === 'string' && w.worldId.startsWith('v2:') ? w.worldId.slice(3) : null;
     if (!slug || bound.has(slug) || !routeOnly().includes(slug)) return null;
     let f = fences.get(slug);
     if (!f) fences.set(slug, f = oneFence({ oldWorldId: routeOnlyId(slug), canonicalSlug: slug, routesFile: first.routesFile, clientDir: first.clientDir,
-      ...(first.bodiesDir ? { bodiesDir: first.bodiesDir } : first.v2Bodies ? { v2Bodies: first.v2Bodies } : {}), ...(first.v2Directory ? { v2Directory: first.v2Directory } : {}) }));
+      ...(first.bodiesDir ? { bodiesDir: first.bodiesDir } : first.v2Bodies ? { v2Bodies: first.v2Bodies } : {}), ...(first.v2Directory ? { v2Directory: first.v2Directory } : {}),
+      ...(first.firstLoadOrigin ? { firstLoadOrigin: first.firstLoadOrigin } : {}) }, edge));
     return f;
   };
   return {
     routeOnly,
+    agent,
     inspect: (registry) => ({ ...fence.inspect(registry), routeOnly: routeOnly() }),
     v2Stream: (w) => (of(w) ?? fence).v2Stream(w),
     v2World: (w) => (of(w) ?? fence).v2World(w),
     v2Bodies: (w) => (of(w) ?? fence).v2Bodies(w),
     v2Fields: (w) => (of(w) ?? fence).v2Fields(w),
     publish: (w, read) => (of(w) ? Promise.resolve(null) : fence.publish(w, read)),
-    handle: (req, res, w, url) => (of(w) ?? fence).handle(req, res, w, url),
+    published: (w) => (of(w) ? false : fence.published(w)),
+    publishedSeq: (w) => (of(w) ? null : fence.publishedSeq(w)),
+    publishedPlaces: (w) => (of(w) ? null : fence.publishedPlaces(w)),
+    handle: (req, res, w, url, o) => (of(w) ?? fence).handle(req, res, w, url, o),
   };
 }
 
-function fenceOf(binding) {
-  if (!binding || typeof binding !== 'object' || (binding.worlds === undefined && binding.schema === undefined)) return withRouteOnly(oneFence(binding), [binding]);
+function fenceOf(binding, edge) {
+  if (!binding || typeof binding !== 'object' || (binding.worlds === undefined && binding.schema === undefined)) return withRouteOnly(oneFence(binding, edge), [binding], edge);
   if (binding.schema !== BINDINGS || !Array.isArray(binding.worlds) || !binding.worlds.length) throw Error('cutover.binding-invalid');
-  const fences = binding.worlds.map(oneFence);
+  const fences = binding.worlds.map((b) => oneFence(b, edge));
   const distinct = (key) => { const v = binding.worlds.map((b) => b[key]).filter((x) => x !== undefined); return new Set(v).size === v.length; };
   // one entry per world, and never two worlds publishing into one static folder (each clears its own on rollback)
   if (!distinct('canonicalSlug') || !distinct('oldWorldId') || !distinct('staticDir')) throw Error('cutover.binding-invalid');
@@ -159,14 +276,20 @@ function fenceOf(binding) {
     v2Bodies: (w) => of(w)?.v2Bodies(w) ?? null,
     v2Fields: (w) => of(w)?.v2Fields(w) ?? null,
     publish: (w, read) => of(w)?.publish(w, read) ?? Promise.resolve(null),
-    handle: (req, res, w, url) => of(w)?.handle(req, res, w, url) ?? false,
-  }, binding.worlds);
+    published: (w) => of(w)?.published(w) ?? false,
+    publishedSeq: (w) => of(w)?.publishedSeq(w) ?? null,
+    publishedPlaces: (w) => of(w)?.publishedPlaces(w) ?? null,
+    handle: (req, res, w, url, o) => of(w)?.handle(req, res, w, url, o) ?? false,
+  }, binding.worlds, edge);
 }
 
-function oneFence(binding) {
+function oneFence(binding, edge = { seen: () => false, appSet: () => null }) {
   if (!binding || typeof binding.oldWorldId !== 'string' || !binding.oldWorldId.length || binding.oldWorldId.length > 256 || /[\x00-\x1f\x7f]/.test(binding.oldWorldId) || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(binding.canonicalSlug)
       || !isAbsolute(binding.routesFile ?? '') || !isAbsolute(binding.clientDir ?? '') || (binding.staticDir !== undefined && !isAbsolute(binding.staticDir)) || (binding.v2Bodies !== undefined && !sameOriginDir(binding.v2Bodies)) || (binding.bodiesDir !== undefined && !isAbsolute(binding.bodiesDir))
-      || (binding.v2Gateway !== undefined && !samePath(binding.v2Gateway)) || (binding.v2Directory !== undefined && binding.v2Directory !== '/')) throw Error('cutover.binding-invalid');
+      || (binding.appearance !== undefined && (!isAbsolute(binding.appearance.file ?? '') || !/^[a-f0-9]{64}$/.test(binding.appearance.sha256 ?? '') || binding.appearance.world !== binding.canonicalSlug || !publicStream(binding.appearance.stream)))
+      || (binding.v2Gateway !== undefined && !samePath(binding.v2Gateway)) || (binding.v2Directory !== undefined && binding.v2Directory !== '/')
+      || (binding.v2StreamOrigin !== undefined && !httpsOrigin(binding.v2StreamOrigin))
+      || (binding.firstLoadOrigin !== undefined && !httpsOrigin(binding.firstLoadOrigin))) throw Error('cutover.binding-invalid');
   // v2Bodies: the same-origin directory serving the v2 body catalogue (bodies.json and its models), as the operator places it.
   // bodiesDir (B3-1): a built body-assets folder (V2_BODY_ASSETS) this launcher serves at the world's `v2/bodies/` while
   // routed; v2Bodies then defaults to that path.
@@ -175,7 +298,7 @@ function oneFence(binding) {
   let publishing = null, published = null; // the flight, and the stream the files in staticDir were published for
   // 24 Nov: a static folder the launcher cannot write (its unit's ProtectSystem=strict sandbox) never leaves a routed page
   // without its views: they are held here instead, for the stream they were read for, and served as the files would be
-  let held = null;
+  let held = null, seqOf = null; // seqOf: the published snapshot's seq answer and places, by its sha256 (publishedSnapshot)
   // The manifest goes first: without it nothing here is served, so a reader never mixes one routing's files with another's
   // while they are removed or rewritten. Then the six files (and any `.tmp` a stopped publish left).
   const clear = () => {
@@ -251,16 +374,30 @@ function oneFence(binding) {
     /** #4177: the body catalogue's directory for the page, under the same rule as `v2Stream` (routed, else null). */
     v2Bodies(w) { return v2Bodies && this.v2Stream(w) ? v2Bodies : null; },
     /** B3-2b: every v2 field the routed page's inline config carries beside `v2Stream` (null when not routed): the body
-     *  catalogue's directory, and where the owner's box finds the gateway and the directory (the binding's, else the
+     *  catalogue's directory, the world's name in the new engine, and where the owner's box finds the gateway and the directory (the binding's, else the
      *  front door's paths: `/w/<world>/v2/ws` and `/`). */
     v2Fields(w) {
       if (!this.v2Stream(w)) return null;
       // R2 (0.133): the world's public history export (its route's `history`, `/s/…/`), for the page's past time
       let history = null;
       try { const r = route(); history = publicStream(r.history) ? r.history : null; } catch { /* none */ }
-      const version = replicaVersion();
-      return { ...(v2Bodies ? { v2Bodies } : {}), v2Gateway: binding.v2Gateway ?? `/w/${canonicalSlug}/v2/ws`, v2Directory: binding.v2Directory ?? '/', ...(history ? { v2History: history } : {}),
-        ...(version ? { v2Replica: `/w/${canonicalSlug}/v2/replica/${version}/replica.js` } : {}) };
+      const version = replicaVersion(), cdn = binding.firstLoadOrigin ?? null;
+      let set = null; try { set = cdn ? edge.appSet() : null; } catch { set = null; }
+      if (typeof set !== 'string' || !/^[0-9a-f]{32}$/.test(set)) set = null;
+      // v2Views: whether the old views (snapshot, scene, items, platforms, kernel) are published; the page asks for none
+      // when they are not (apps/web scene-offer.ts oldViews), since each would answer 404
+      // v2World: the world's name in the new engine, which the navbar's "your Souls" asks the directory by (the stream's
+      // folder is the world's id, not its name)
+      // v2StreamOrigin (#4159): the CDN in front of the stream, when the binding names one (docs/operations/cdn.md)
+      return { ...(v2Bodies ? { v2Bodies } : {}), ...(binding.v2StreamOrigin ? { v2StreamOrigin: binding.v2StreamOrigin } : {}), v2World: canonicalSlug, v2Gateway: binding.v2Gateway ?? `/w/${canonicalSlug}/v2/ws`, v2Directory: binding.v2Directory ?? '/', ...(history ? { v2History: history } : {}),
+        v2Views: this.published(w),
+        ...(binding.appearance?.stream === this.v2Stream(w) ? {v2Appearance:{url:`/w/${canonicalSlug}/v2/appearance/${binding.appearance.sha256}.json`,sha256:binding.appearance.sha256,world:canonicalSlug,stream:binding.appearance.stream}} : {}),
+        ...(version ? { v2Replica: `/w/${canonicalSlug}/v2/replica/${version}/replica.js` } : {}),
+        // #4986: the copies on the asset CDN, each once this launcher has seen it there (edgeLook): the same version's
+        // replica (`v2ReplicaCdn`), and the folder holding this web build's own files (`appCdn`)
+        ...(version && cdn && edge.seen(`replica ${cdn} ${version}`, [[`${cdn}/assets/replica/${version}/replica.js`, /^text\/javascript\b/], [`${cdn}/assets/replica/${version}/replica_bg.wasm`, /^application\/wasm\b/]])
+          ? { v2ReplicaCdn: `${cdn}/assets/replica/${version}/replica.js` } : {}),
+        ...(set && edge.seen(`app ${cdn} ${set}`, [[`${cdn}/assets/app/sets/${set}.json`, /^application\/json\b/]]) ? { appCdn: `${cdn}/assets/app/` } : {}) };
     },
     /** #4177: at route time, the old world's static views (`read(path)` -> `{ status, body }` from its process) written
      *  into staticDir, each file whole (`.tmp`, then renamed; the origin never serves a `.tmp`), the manifest last. Once
@@ -297,17 +434,48 @@ function oneFence(binding) {
         return m;
       })().finally(() => { publishing = null; });
     },
-    handle(req, res, w, url) {
+    /** `o.config()`: the routed world's page config, which its `/v1/config` answers beside `soulClient` (else only that).
+     *  `o.cold`: the world has no old process to ask (24 Nov; D2b: every moved world, launcher.mjs oldCold): a view not
+     *  published for this stream is then answered 404 `world.new-engine`, as for a world with no old twin, and the page
+     *  draws the world from its stream (W2, stream-scene.ts). */
+    /** Whether the old views are published for the world's current stream (its snapshot, in staticDir or held). */
+    published(w) {
+      const stream = this.v2Stream(w);
+      if (!stream || !staticDir) return false;
+      const m = manifest();
+      return (m?.stream === stream && !!m.files?.['snapshot.json']) || (held?.m.stream === stream && !!held.m.files['snapshot.json']);
+    },
+    /** 24 Nov: the published snapshot's `/v1/world/seq` answer ({seq, entities, builds}, as apps/server god/routes.ts
+     *  gives it), for the page's heartbeat while the old process sleeps (launcher.mjs oldCold); null when none is
+     *  published. Parsed once per published snapshot (its sha256), not once per poll. */
+    publishedSeq(w) { return this.publishedSnapshot(w)?.v ?? null; },
+    /** 24 Nov: the published snapshot's places (`snapshotPlaces`) and its seq, for Explore's `/v1/world/context` while
+     *  the old process sleeps; null when none is published. Read with the seq, once per published snapshot. */
+    publishedPlaces(w) { const p = this.publishedSnapshot(w); return p ? { seq: p.v.seq, places: p.places } : null; },
+    publishedSnapshot(w) {
+      const stream = this.v2Stream(w);
+      if (!stream || !staticDir) return null;
+      const m = manifest(), f = m?.stream === stream ? m.files?.['snapshot.json'] : held?.m.stream === stream ? held.m.files['snapshot.json'] : null;
+      if (!f) return null;
+      if (seqOf && seqOf.stream === stream && f.sha256 && seqOf.sha === f.sha256) return seqOf;
+      let s; try { s = JSON.parse(view(stream, 'snapshot.json')); } catch { return null; }
+      const v = { seq: Number.isFinite(s?.seq) ? s.seq : 0, entities: Array.isArray(s?.entities) ? s.entities.length : 0, ...(Number.isFinite(s?.buildsRev) ? { builds: s.buildsRev } : {}) };
+      seqOf = { stream, sha: f.sha256 ?? null, v, places: snapshotPlaces(s) };
+      return seqOf;
+    },
+    handle(req, res, w, url, o) {
       if (!bound(w)) return false; // A damaged Eden activation never prevents another world from operating.
       const path = url.pathname.replace(/^.*\/(?:w|__sim\/worlds)\/[^/]+/, '') || '/';
       const read = req.method === 'GET' || req.method === 'HEAD';
       // V4 (0.133): Explore's place pictures are asked for by POST but change nothing: the old world renders its own
       // architecture, which a moved world keeps (its ground and buildings are the old twin's), so they pass through.
       const mutating = (!read && !(req.method === 'POST' && path === '/v1/world/context/views')) || (path === '/v1/edge/view' && url.searchParams.has('gaze'));
+      const appearance = binding.appearance && path.startsWith('/v2/appearance/') ? binding.appearance : null;
       const body = bodiesDir && !mutating && path.startsWith('/v2/bodies/') ? path.slice('/v2/bodies/'.length) : null;
+      const bodyAsset = bodiesDir && read && !url.search ? /^\/v1\/edge\/body\/assets\/body_([a-f0-9]{64})\.glb$/.exec(path)?.[1] ?? null : null;
       const capture = mutating ? null : /^\/v1\/scenes\/([a-f0-9]{64})$/.exec(path)?.[1] ?? null;
       const versioned = mutating ? null : /^\/v2\/replica\/([0-9a-f]{16})\/(replica\.js|replica_bg\.wasm)$/.exec(path);
-      if (!mutating && !files.has(path) && !SERVED.has(path) && body === null && capture === null && !versioned) return false;
+      if (!mutating && !files.has(path) && !SERVED.has(path) && body === null && bodyAsset === null && capture === null && !versioned && !appearance) return false;
       let on;
       try { on = active(); } catch {
         res.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' });
@@ -317,6 +485,29 @@ function oneFence(binding) {
       if (!on) {
         if (read && path === '/v1/config') res.setHeader('x-souls-engine', 'old');
         return false;
+      }
+      if (appearance && read) {
+        if (appearance.stream !== this.v2Stream(w) || path !== `/v2/appearance/${appearance.sha256}.json` || url.search) {
+          res.writeHead(404, {'content-type':'application/json','cache-control':'no-store'}).end(req.method==='HEAD'?undefined:JSON.stringify({ok:false,code:'not-found'})); return true;
+        }
+        let bytes; try { bytes=readBounded(appearance.file,8*1024*1024); } catch { /* Invalid bound bytes fail closed. */ }
+        if (!bytes || createHash('sha256').update(bytes).digest('hex') !== appearance.sha256) {
+          res.writeHead(503, {'content-type':'application/json','cache-control':'no-store'}).end(req.method==='HEAD'?undefined:JSON.stringify({ok:false,code:'cutover.appearance-invalid'})); return true;
+        }
+        res.writeHead(200, {'content-type':'application/json','content-length':bytes.length,'cache-control':'no-cache'}).end(req.method==='HEAD'?undefined:bytes); return true;
+      }
+      if (bodyAsset !== null) {
+        // The catalogue's legacy look uses the admitted upload URL. Its bound package contains the SAME bytes.
+        // Unknown hashes still belong to the old upload handler; a present but damaged package is never substituted.
+        let bytes;
+        try { bytes = readBounded(join(bodiesDir, 'models', `${bodyAsset}.glb`), 64 * 1024 * 1024); }
+        catch (error) { if (error.code === 'ENOENT') return false; }
+        if (!bytes || createHash('sha256').update(bytes).digest('hex') !== bodyAsset) {
+          res.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(req.method === 'HEAD' ? undefined : JSON.stringify({ ok: false, code: 'cutover.body-asset-invalid' }));
+          return true;
+        }
+        res.writeHead(200, { 'content-type': 'model/gltf-binary', 'content-length': bytes.length, 'cache-control': 'no-cache' }).end(req.method === 'HEAD' ? undefined : bytes);
+        return true;
       }
       if (body !== null) {
         // B3-1: the routed page's body catalogue, from the binding's bodiesDir; a name outside the catalogue's is not here
@@ -356,11 +547,18 @@ function oneFence(binding) {
         return true;
       }
       if (SERVED.has(path)) {
-        // #4177: published for this stream: the page reads the file; not yet (or none): the old world's live view answers.
-        // Only the query-less form is published: the snapshot's wire forms (`?defs=ref`, `&cols=1`; apps/server/src/god/
-        // routes.ts) differ in body and headers (x-defs-ref, x-ground-ref, column-packed entities), so they pass through.
+        // #4177: published for this stream: the page reads the file; not yet (or none): the old world's live view answers,
+        // or, its process not running, none does (the page draws from the stream). The snapshot's wire forms (`?defs=ref`,
+        // `&cols=1`, `&v=<key>`; apps/web/src/snapshot-wire.ts) are answered with the plain one: an answer without
+        // x-defs-ref and x-ground-ref is the plain snapshot to the page. Any other query passes through.
+        const plain = !url.search || (path === '/v1/world/snapshot' && [...url.searchParams.keys()].every((k) => k === 'defs' || k === 'cols' || k === 'v'));
         let body = null;
-        try { if (!url.search) body = view(this.v2Stream(w), SERVED.get(path)); } catch { body = null; }
+        try { if (plain) body = view(this.v2Stream(w), SERVED.get(path)); } catch { body = null; }
+        if (!body && plain && o?.cold) {
+          res.writeHead(404, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+            .end(req.method === 'HEAD' ? undefined : JSON.stringify({ ok: false, code: 'world.new-engine', message: 'This world runs on the new engine; its old view is not published, and the page draws it from its stream.' }));
+          return true;
+        }
         if (!body) return false;
         res.writeHead(200, { 'content-type': 'application/json', 'content-length': body.length, 'cache-control': 'no-cache', 'x-souls-static': 'published' }).end(req.method === 'HEAD' ? undefined : body);
         return true;
@@ -370,7 +568,13 @@ function oneFence(binding) {
         res.end(req.method === 'HEAD' ? undefined : JSON.stringify({ ok: false, code: 'world.new-engine', message: 'This world uses the new engine. Run: node eden.mjs upgrade' }));
         return true;
       }
-      const a = answer(clientDir, path);
+      let a = answer(clientDir, path);
+      // the routed world's page config (launcher.mjs movedConfig, `o.config`) beside the client's `soulClient`, as an old
+      // world's /v1/config gives both: a page that reads the route gets what its inline config says
+      if (a && path === '/v1/config' && o?.config) {
+        let page = null; try { page = o.config(); } catch { page = null; }
+        if (page) a = { ...a, body: Buffer.from(JSON.stringify({ ...page, soulClient: JSON.parse(a.body).soulClient })) };
+      }
       if (!a) {
         res.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' });
         res.end(req.method === 'HEAD' ? undefined : JSON.stringify({ ok: false, code: 'cutover.client-unavailable', message: 'The new engine client is unavailable. Ask the operator to restore the served bundle.' }));

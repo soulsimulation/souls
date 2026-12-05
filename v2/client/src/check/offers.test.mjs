@@ -4,7 +4,7 @@
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { actWords, nearestIds, nearestOffers, offerNamed, offersOf } from './offers.mjs';
+import { actWords, isGesture, nearestIds, nearestOffers, needsOf, offerNamed, offersOf, repeatsOf, rowOfId } from './offers.mjs';
 import { argsOf, requestOf } from '../cli/souls.mjs';
 
 const ID = `${'ab'.repeat(16)}-7`;
@@ -93,4 +93,56 @@ test('#3603: a thing moving on a course with seats offers its rider steer, stop 
   assert.deepEqual(offersOf(ID, punt).map((o) => o.name), ['walk', 'sit', 'row'], 'not moving: no steering');
   assert.deepEqual(offersOf(ID, { ...garden, slots: { shelf: { admits: 'thing' } } }, { moving: true }).map((o) => o.name),
     ['walk', 'brush', 'fill', 'rake'], 'a moving thing with no seat has no rider');
+});
+
+test('continuous activities: a held activity says it goes on until the next act, a gesture that it is done once, each with `for=<seconds>`', () => {
+  const humanoid = JSON.parse(readFileSync(new URL('../../../../content/kinds/body/humanoid.json', import.meta.url), 'utf8'));
+  const offers = offersOf(ID, humanoid), of = (n) => offers.find((o) => o.name === n);
+  for (const held of ['dance', 'yoga', 'jumping_jacks', 'push_ups', 'sit_ups', 'stargaze']) {
+    assert.match(of(held).lasts, /^unbroken until your next act or `stop` \(an hour at most\); for=<seconds> for a set time$/, held);
+    assert.match(of(held).usage, /\[for=<seconds>\]$/, held);
+    assert.equal(of(held).params.for.default, undefined, `${held}: the world's own default, not sent`);
+  }
+  for (const once of ['wave', 'clap', 'jump', 'stretch', 'sing', 'listen']) assert.match(of(once).lasts, /^once; for=<seconds> keeps it up/, once);
+  assert.equal(of('exercise').lasts, '10 s for each of its 3 moves, back to back, unless each=<seconds>');
+  assert.equal(of('bow').lasts, undefined, 'a bow is a bow');
+  // `say --gesture` still plays each, though it now takes how long it lasts; never a walk or a form taking a thing.
+  for (const g of ['clap', 'jump', 'stretch', 'sing', 'listen', 'wave', 'wave_at', 'bow']) assert.ok(isGesture(humanoid.forms[g]), g);
+  for (const g of ['dance', 'yoga', 'go_to', 'touch', 'pick_up', 'stand']) assert.ok(!isGesture(humanoid.forms[g]), g);
+  // How long each keeps up, s, as `act --wait` reads it: held, a set time, once, a workout's three, nothing repeated.
+  const f = humanoid.forms;
+  assert.deepEqual([repeatsOf(f.dance), repeatsOf(f.dance, { for: 60 }), repeatsOf(f.wave), repeatsOf(f.wave, { for: 20 }), repeatsOf(f.exercise), repeatsOf(f.exercise, { each: 5 }), repeatsOf(f.bow), repeatsOf(f.go_to)],
+    [3600, 60, 0, 20, 30, 15, undefined, undefined]);
+});
+
+test('K12: inspect shows what each act needs before it can be taken, in plain words from the entry', () => {
+  const repo = new URL('../../../../', import.meta.url);
+  const harp = JSON.parse(readFileSync(new URL('content/kinds/music/glass_harp.json', repo), 'utf8'));
+  const strike = offersOf(ID, harp).find((o) => o.name === 'strike_1');
+  assert.deepEqual(strike.needs, ['empty hands'], 'the glass harp is struck with both hands empty');
+  assert.deepEqual(offersOf(ID, harp).find((o) => o.name === 'fill_1').needs, ['empty hands', 'enough for what it gives', 'room for what it moves']);
+  const cup = JSON.parse(readFileSync(new URL('v2/crates/replica/cases/kinds/cup.json', repo), 'utf8'));
+  const byName = Object.fromEntries(offersOf(ID, cup).map((o) => [o.name, o.needs]));
+  assert.deepEqual(byName.take, ['a free hand']);
+  assert.deepEqual(byName.drink, ['it in your hand', 'its water_g is at least 1']);
+  assert.deepEqual(byName.fill, ["within reach of the tap's outlet"]);
+  assert.deepEqual(byName.clink, ['a hand holding a cup']);
+  assert.equal(byName.walk, undefined, 'the walk needs nothing of the entry');
+  assert.equal(offersOf(ID, garden).find((o) => o.name === 'brush').needs, undefined, 'a form with no needs carries none');
+  assert.deepEqual(needsOf({ links: { vote: { most_per: 1 } } }, { needs: [
+    { need: 'state', field: 'on', is: false }, { need: 'state', field: 'level', at_least: 1, at_most: 3 }, { need: 'slot_free', slot: { arg: 'seat' } },
+    { need: 'unlinked', link: 'speaker', end: 'actor' }, { need: 'linked', link: 'sleeper' }, { need: 'most_per', link: 'vote' },
+    { need: 'held_by_actor', thing: { arg: 'pail' } }, { need: 'not_in_hand' }, { need: 'moves', thing: { arg: 'bike' }, by: 'push' },
+    { need: 'sum', fields: ['red', 'blue'], at_most: 6, after_moves: true }, { need: 'any', fields: ['a', 'b', 'c', 'd', 'e'], not: 'rest' },
+  ] }), ['its on is false', 'its level is 1 to 3', 'the seat given is free', 'you are not its speaker', 'it has a sleeper',
+    'your vote links on things like it here are fewer than 1', 'the pail in your hand', 'it in no one\'s hand', 'the bike moved by push',
+    'red + blue is at most 6 after it', 'one of 5 fields (a to e) is not rest']);
+});
+
+test('#6062: inspect takes a node\'s id, or a Soul\'s id for its body, as memory names people', () => {
+  const rows = new Map([['ab-12', { id: 'ab-12', name: 'Kofi', kind: 'souls:body', soul: 'ab-9' }], ['ab-33', { id: 'ab-33', name: 'chair', kind: 'eden:chair' }]]);
+  assert.equal(rowOfId(rows, 'ab-33').id, 'ab-33');
+  assert.equal(rowOfId(rows, 'ab-9').id, 'ab-12', 'the Soul\'s body');
+  assert.equal(rowOfId(rows, 'ab-7'), undefined);
+  assert.equal(rowOfId(rows, ''), undefined);
 });

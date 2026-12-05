@@ -4,9 +4,10 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, 
 import { join, resolve } from 'node:path';
 import { request } from '../daemon/client.mjs';
 import { CREDENTIALS, Refused, runtimeOf } from '../home/home.mjs';
-import { pairAddress } from '../pair/address.mjs';
+import { pairAddress, worldNameOf } from '../pair/address.mjs';
 import { localId } from '../pair/pair.mjs';
 import { writeGuide } from '../home/guide.mjs';
+import { fitPhoto, LIMITS, profileRefusal } from './photo.mjs';
 
 const ALIAS = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$/;
 const fail = (code, detail) => { throw new Refused(code, detail); };
@@ -146,7 +147,8 @@ export async function accountPair(home, named, url, { as, move = false, fresh = 
   if (!/^soul-[0-9a-f]{32}-\d+$/.test(b.grant) || typeof b.token !== 'string' || !b.token.startsWith(`${b.grant}.`)) fail('pair-answer', 'invalid Soul credential answer');
   const soul = localId(b.grant), creds = read(home, CREDENTIALS), config = read(home, 'config.json');
   creds.souls = { ...creds.souls, [soul]: { ...creds.souls?.[soul], [address.world]: { token: b.token } } }; put(home, CREDENTIALS, creds);
-  config.worlds = { ...config.worlds, [address.world]: { ...config.worlds?.[address.world], url: address.url, gateway: address.gateway } };
+  const worldName = await worldNameOf(address.directory, address.world, { get });
+  config.worlds = { ...config.worlds, [address.world]: { ...config.worlds?.[address.world], url: address.url, gateway: address.gateway, ...(worldName ? { name: worldName } : {}) } };
   config.souls = { ...config.souls, [soul]: { ...config.souls?.[soul], id: soul, account: a.alias, world: address.world, ...(row?.name ? { name: row.name } : {}) } }; put(home, 'config.json', config);
   privateState = read(home, CREDENTIALS); if (privateState.pendingAccountPair?.idempotencyKey === pending.idempotencyKey) delete privateState.pendingAccountPair; put(home, CREDENTIALS, privateState);
   let guide; try { guide = writeGuide(home); } catch { guide = { failed: 'guide unavailable; credentials are paired' }; }
@@ -156,14 +158,13 @@ export const hasAccount = (home) => connectedAccounts(home).accounts.length > 0;
 
 // #3707: the agent's own profile, retire and revoke, as today's client has them.
 const grantOf = (soul) => (soul.startsWith('s_') ? `soul-${soul.slice(2)}` : soul);
-const PICTURE_MOST = 262_144;
 /** A Soul this home holds a token for: its token and the directory it was paired at. */
-function seatOf(home, soul) {
+export function seatOf(home, soul) {
   const worlds = read(home, CREDENTIALS).souls?.[soul] ?? {}, config = read(home, 'config.json');
   const key = Object.keys(worlds).find((k) => typeof worlds[k]?.token === 'string');
   if (!key) return null;
   let directory; try { directory = new URL(config.worlds?.[key]?.url).origin; } catch { fail('soul-world-unknown', 'this home does not know where the Soul was paired; adopt it again'); }
-  return { token: worlds[key].token, address: { directory } };
+  return { token: worlds[key].token, address: { directory }, world: key };
 }
 /** A Soul of the connected account, by its local id, grant or name: its row in `list --account`. */
 async function accountSoul(home, named, as, io) {
@@ -178,36 +179,53 @@ export async function soulProfile(home, soul, args, io = {}) {
   const seat = seatOf(home, soul);
   if (!seat) fail('not-paired', 'this Soul has no token here; adopt it first');
   const [field, ...rest] = args, value = rest.join(' ').trim(), body = { token: seat.token };
+  let resized = null;
   if (field !== undefined) {
     if (!['name', 'description', 'photo'].includes(field) || !value) fail('profile-usage', 'profile | profile name "Name" | profile description "Text" | profile photo <file.png|file.jpg|auto>');
     if (field === 'photo' && value === 'auto') body.picture = null;
     else if (field === 'photo') {
       const file = resolve(value);
       let st; try { st = lstatSync(file); } catch { fail('profile-photo', 'no such file'); }
-      if (!st.isFile() || st.size > PICTURE_MOST || !/\.(png|jpe?g)$/i.test(file)) fail('profile-photo', 'profile photo takes a local PNG or JPEG of at most 256 KiB, max 512×512');
-      body.picture = readFileSync(file).toString('base64url');
+      if (!st.isFile()) fail('profile-photo', `profile photo takes a local file: ${LIMITS}`);
+      // #5917: a bigger photo is resized and compressed here to fit, and the answer says so.
+      const fitted = await fitPhoto(file, home, io.photo);
+      body.picture = fitted.bytes.toString('base64url');
+      resized = fitted.resized;
     } else body[field] = value;
   }
-  const b = await post(seat.address, '/v1/pair/profile', body, null, io.send);
+  let b;
+  try { b = await post(seat.address, '/v1/pair/profile', body, null, io.send); } catch (e) {
+    // #5917: the directory's code stays; its words say what it means.
+    const plain = profileRefusal(e.code);
+    if (plain) fail(e.code, plain);
+    throw e;
+  }
   // The home knows the Soul by its new name too (list, and a retire by name).
   if (body.name && b.profile?.name) { const c = read(home, 'config.json'); c.souls = { ...c.souls, [soul]: { ...c.souls?.[soul], id: soul, name: b.profile.name } }; put(home, 'config.json', c); }
-  return { ok: true, soul, profile: { name: b.profile?.name ?? null, description: b.profile?.description ?? null, photo: b.profile?.picture ?? 'auto', retireAsked: !!b.profile?.retire_asked } };
+  return { ok: true, soul, profile: { name: b.profile?.name ?? null, description: b.profile?.description ?? null, photo: b.profile?.picture ?? 'auto', retireAsked: !!b.profile?.retire_asked },
+    ...(resized ? { resized: { ...resized, note: `resized from ${resized.from.side?.join('×') ?? '?'} px, ${Math.ceil(resized.from.bytes / 1024)} KiB to ${resized.to.side.join('×')} px, ${Math.ceil(resized.to.bytes / 1024)} KiB JPEG to fit (${LIMITS})` } } : {}) };
 }
-/** `retire <name|id>` asks; the owner's click on their Souls page decides. `retire wait` waits for that click. */
+/** Where the owner confirms a retire (0.137): the Soul's card on its world's page, signed in (there is no separate
+ *  Souls page). `#soul/<id>` opens that card. */
+const confirmAt = (directory, world, soul) => (directory && world ? `${directory}/w/${encodeURIComponent(world)}/${soul ? `#soul/${soul}` : ''}` : null);
+/** `retire <name|id>` asks; the owner's click on the Soul's card decides. `retire wait` waits a minute for that click. */
 export async function soulRetire(home, soul, named, { as, ...io } = {}) {
   const seat = soul ? seatOf(home, soul) : null;
-  let grant;
-  if (seat) grant = (await post(seat.address, '/v1/pair/retire', { token: seat.token }, null, io.send), grantOf(soul));
+  let grant, page;
+  if (seat) { grant = (await post(seat.address, '/v1/pair/retire', { token: seat.token }, null, io.send), grantOf(soul)); page = confirmAt(seat.address.directory, seat.world, soul); }
   else {
     const { a, row } = await accountSoul(home, named, as, io);
     if (!row) fail('not-yours', 'choose a Soul from list --account');
     await post(a.address, '/v1/agent/account/retire', { soul: row.id }, a.token, io.send);
     grant = row.id;
+    let origin = null; try { origin = new URL(a.address.directory).origin; } catch { origin = null; }
+    page = confirmAt(origin, row.world, null);
   }
   const c = read(home, 'config.json'); c.pendingRetire = { soul: soul ?? null, grant, account: seat ? null : aliasOf(c, as) }; put(home, 'config.json', c);
-  return { ok: true, retire: 'asked', soul: soul ?? grant, next: 'Ask your person to confirm it on their Souls page. Nothing is retired until they click. Then: retire wait' };
+  return { ok: true, retire: 'asked', soul: soul ?? grant, ...(page ? { page } : {}),
+    next: `Ask your person to open ${page ?? "the Soul's world page"} signed in, click the Soul and press Retire for good on its card. Nothing is retired until they do. Then: retire wait` };
 }
-export async function soulRetireWait(home, { within = 600_000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ...io } = {}) {
+export async function soulRetireWait(home, { within = 60_000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ...io } = {}) {
   const p = read(home, 'config.json').pendingRetire;
   if (!p) fail('no-retire', 'no retire waits here; ask for one: retire <name>');
   const clear = (c = read(home, 'config.json')) => { delete c.pendingRetire; put(home, 'config.json', c); };
@@ -215,10 +233,10 @@ export async function soulRetireWait(home, { within = 600_000, sleep = (ms) => n
     let state;
     if (p.account) {
       const { row } = await accountSoul(home, p.grant, p.account, io);
-      state = !row ? 'retired' : row.retireAsked ? 'pending' : 'declined';
+      state = !row ? 'retired' : row.retireAsked ? 'pending' : 'kept';
     } else {
       const seat = seatOf(home, p.soul);
-      try { state = seat ? ((await post(seat.address, '/v1/pair/profile', { token: seat.token }, null, io.send)).profile?.retire_asked ? 'pending' : 'declined') : 'retired'; } catch (e) { if (e.code !== 'unknown-token') throw e; state = 'retired'; }
+      try { state = seat ? ((await post(seat.address, '/v1/pair/profile', { token: seat.token }, null, io.send)).profile?.retire_asked ? 'pending' : 'kept') : 'retired'; } catch (e) { if (e.code !== 'unknown-token') throw e; state = 'retired'; }
     }
     if (state === 'retired') {
       const creds = read(home, CREDENTIALS);
@@ -226,9 +244,14 @@ export async function soulRetireWait(home, { within = 600_000, sleep = (ms) => n
       const c = read(home, 'config.json');
       if (p.soul) c.souls = { ...c.souls, [p.soul]: { ...c.souls?.[p.soul], retiredAt: new Date().toISOString() } };
       clear(c);
-      return { ok: true, retire: 'done', soul: p.soul ?? p.grant, retired: true, ...(p.soul ? { here: 'its token is gone; its memory stays here' } : {}) };
+      // First day (26 Nov): its daemon stops and the folder's guide stops listing it, so nothing of it keeps running
+      // (a plain `quit` no longer finds a retired Soul) and the next chat is not told it lives here.
+      if (p.soul) await request(runtimeOf(home, p.soul).socket, { op: 'stop' }).catch(() => {});
+      try { writeGuide(home); } catch { /* the guide is a convenience; the retire is done */ }
+      return { ok: true, retire: 'done', soul: p.soul ?? p.grant, retired: true, ...(p.soul ? { here: 'its token is gone and its client stopped; its memory stays here' } : {}) };
     }
-    if (state === 'declined') { clear(); return { ok: true, retire: 'declined', soul: p.soul ?? p.grant, retired: false, why: 'Your person did not retire it. Nothing changed.' }; }
+    // The owner's Keep on its card clears the ask (directory `/v1/account/souls/keep`).
+    if (state === 'kept') { clear(); return { ok: true, retire: 'kept', soul: p.soul ?? p.grant, retired: false, why: 'Your person kept it. Nothing changed.' }; }
     if (Date.now() > until) return { ok: true, retire: 'pending', soul: p.soul ?? p.grant, next: 'retire wait' };
     await sleep(3000);
   }
@@ -242,6 +265,7 @@ export async function soulRevoke(home, named, { as, ...io } = {}) {
   if (held) {
     await request(runtimeOf(home, id).socket, { op: 'stop' }).catch(() => {});
     delete creds.souls[id]; put(home, CREDENTIALS, creds);
+    try { writeGuide(home); } catch { /* as retire's */ }
   }
   return { ok: true, revoked: true, soul: { id: row.id, name: row.name ?? null }, account: a.alias, ...(held ? { here: 'unpaired; its memory stays here' } : {}), next: `adopt ${row.name ?? row.id}   (brings it back here)` };
 }

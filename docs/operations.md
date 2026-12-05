@@ -1,7 +1,7 @@
 # Operations
 
 How the public site runs: `https://soul.game` on the root-only production host, with immutable assets on
-`https://assets.eden.art`. Hosts, SSH users, keys and credentials live in deployment secrets and host settings, never
+`https://cdn.soul.game`. Hosts, SSH users, keys and credentials live in deployment secrets and host settings, never
 in the repository.
 
 | Page | For |
@@ -9,7 +9,8 @@ in the repository.
 | [release](release.md) | Shipping a commit: gate receipt, `ship.sh`, `release.sh`, handover, rollback |
 | [runbook](operations/runbook.md) | Day-to-day commands: health, logs, backups, worlds, the legacy stage |
 | [disaster recovery](operations/disaster-recovery.md) | A blank host to a serving site |
-| [CDN](operations/cdn.md) | `assets.eden.art`: publishing, verification, the uploads Worker |
+| [CDN](operations/cdn.md) | `cdn.soul.game`: publishing, verification, the uploads Worker |
+| [soul.game migration](operations/soul-game-migration.md) | Moving the CDN, links and the worlds' bucket off eden.art: order, checks, rollback |
 | [auth](operations/auth.md) | Clerk sign-in and the shared account registry |
 | [analytics](operations/analytics.md) | Cookieless visitor counts |
 
@@ -176,6 +177,18 @@ or proxy examples to this host. Internal `sim-*` service and data names remain u
   and healthz raises the host code `disk` at once. It is off when absent (development machines, hosted CI);
   `install.sh` writes `--disk-min-free-mb 4096` into a new production file, and on a host whose file already exists the
   operator adds it to `SIM_WORLDS_ARGS` once (it takes effect at the next restart).
+- **Low disk on the new engine (`disk.low`, #2806).** Each `worldd` reads the free space under its world each second.
+  Under `WORLDD_DISK_LOW_BYTES` (default 1 GiB) or `WORLDD_DISK_LOW_PCT` (default 5 %) free, set in
+  `/etc/souls/directory.env` (read at the world's start; a value that does not parse is the default), it says `worldd:
+  disk.low: <free> bytes free under the world …` once in the journal (`journalctl -u worldd@<world>`), and
+  `health.json` and the owner's health page (`/ops/health`) show `disk: low`; it says `disk.low cleared` once free
+  space is back past both by a tenth. Nothing is refused: acts, ticks and viewers go on. What it sheds by itself: with
+  a store, the log's bytes the store already holds are given back once 1 MiB has passed every reader (normally 64
+  MiB). Nothing else is shed: world history, checkpoints and anything not yet in the store stay. **What to do:** read
+  `df -h /var/lib/souls` and `du -sh /var/lib/souls/worlds/worlds/*` for what fills the disk; remove what is not
+  Souls' or not needed (old builds, old lane folders, logs), or grow the disk. Never delete a world's `log`,
+  `checkpoints` or stream folders by hand. If the disk fills anyway, the world ends once and waits as `disk.full`
+  until there is room ([a world restarting](../v2/docs/runbook/world-restarting.md)).
 
 ## Soul API ceilings
 
@@ -250,22 +263,32 @@ Run one again after any change to the backup settings.
 
 ## Platform feed
 
-Every client pulls site news from `<base>/v1/feed?after=<id>&limit=N` (public, cached 60 s, no credentials). Post from
-the host: `op.mjs feed-post --port <port> --base / --kind announcement|release|world|event --title "…" [--body …]
-[--url https://…] [--starts-at …] [--replaces <id>]`. `<data>/feed.jsonl` is append-only: correct an item by posting one
-that replaces it. `op.mjs feed-stats` prints reads per UTC day by client version (`x-soul-client`); no ids are kept.
+Every client pulls site news from `<base>/v1/feed?after=<id>&limit=N` (public, cached 60 s, no credentials) when its agent
+asks (`news`, `news --new`); nobody is subscribed. Post from the host: `op.mjs feed-post --port <port> --base / --kind
+service|release|event --title "…" [--body …] [--url https://…] [--starts-at …] [--version <x.y.z>] [--replaces <id>]`.
+A release names the client version it announces (`--version`, as the client's `version` reports it; the release
+workflow posts it). At most one item a UTC day: a second is refused (`one-a-day`) unless it is a correction.
+`<data>/feed.jsonl` is append-only: correct an item by posting one that replaces it. `op.mjs feed-stats` prints reads
+per UTC day by client version (`x-soul-client`); no ids are kept.
 
 ## CDN
 
 Reviewed immutable assets (models, textures, the Mars campus, the humanoid kit) are content-addressed objects on
-`assets.eden.art`. The web build carries a manifest that maps origin URLs to CDN keys; the client checks length and
+`cdn.soul.game`. The web build carries a manifest that maps origin URLs to CDN keys; the client checks length and
 SHA-256 and falls back to the origin on any failure. God uploads go through a pull-through Cloudflare Worker on
-`assets.eden.art/w/*`. See [CDN](operations/cdn.md).
+`cdn.soul.game/w/*`. See [CDN](operations/cdn.md).
 
 ## Auth
 
 Signed-in actions use Clerk. The launcher reads only the public Clerk settings from the stage's auth env file and all
 worlds of a stage share one account registry. See [auth](operations/auth.md).
+
+A world no account owns (its creator principal held by no account, as the 25 Nov 2026 wipe left every imported world)
+cannot be handed off from the page. As root on the production host, `node /usr/local/lib/souls/ops/give-world.mjs <world>
+<account id> check`, then `run`, gives its creator to that account and installs its gateway's creator flags, with
+backups; it refuses a principal another account holds (that account hands the world off from its page) and an account
+whose own principal creates another world. `place-world.sh` writes those flags for any world whose `world.json` names a
+creator, and no release step rewrites a gateway's file.
 
 ## Analytics
 

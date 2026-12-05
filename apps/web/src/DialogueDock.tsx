@@ -2,8 +2,8 @@ import {useEffect,useLayoutEffect,useMemo,useRef,useState,type RefObject} from '
 import {createPortal} from 'react-dom';
 import type {TalkLine} from '@souls/protocol';
 import type {WorldViewerHandle,WorldViewerState} from './WorldViewer.ts';
-import {createDialogueStore,hearingLabel,ingestDialogue,joinNames,participants,threadSoulColours,type DialogueEdgeMessage,type DialogueLine,type DialogueStore,type DialogueThread} from './dialogue-threads.ts';
-import {dialogueRequests,speakingNow} from './dialogue-speaking.ts';
+import {createDialogueStore,hearingLabel,ingestDialogue,keepDialogue,keptDialogue,joinNames,participants,threadSoulColours,type DialogueEdgeMessage,type DialogueLine,type DialogueStore,type DialogueThread} from './dialogue-threads.ts';
+import {dialogueRequests,speakingNow,speakNow} from './dialogue-speaking.ts';
 import './DialogueDock.css';
 
 /** A thread counts as current (auto-expanded) while its last line is this recent. */
@@ -18,10 +18,12 @@ type Props={root:RefObject<HTMLDivElement|null>;scope:string;edge:readonly Dialo
 
 /** Threads open only from a selected Soul or a nearby group marker. */
 export function DialogueDock({root,scope,edge,talk,state,active,handle,nameOf}:Props){
- const stores=useRef<{scope:string;store:DialogueStore}|null>(null);
- if(stores.current?.scope!==scope)stores.current={scope,store:createDialogueStore()};
+ const stores=useRef<{scope:string;store:DialogueStore;kept:DialogueEdgeMessage[]}|null>(null);
+ // the aloud lines this tab kept for the world (a reload), folded in first as replay
+ if(stores.current?.scope!==scope){const store=createDialogueStore(),kept=scope?keptDialogue(scope):[];ingestDialogue(store,kept);stores.current={scope,store,kept};}
  const store=stores.current.store;
  const version=useMemo(()=>{ingestDialogue(store,edge??[],talk);return store.version;},[store,edge,talk]);
+ useEffect(()=>{const s=stores.current;if(s?.scope)s.kept=keepDialogue(s.scope,s.kept,edge??[]);},[version]);
  const [focus,setFocus]=useState<string|null>(null);
  const [soulContext,setSoulContext]=useState<string|null>(null);
  const [top,setTop]=useState(90);
@@ -42,7 +44,7 @@ export function DialogueDock({root,scope,edge,talk,state,active,handle,nameOf}:P
  useEffect(()=>{
   if(!active)return;const t0=performance.now(),wall=Date.now();
   for(const s of shown)for(const l of s.lines.slice(-6)){if(announced.current.has(l.key))continue;announced.current.add(l.key);
-   if(!l.replay&&wall-l.at<20_000)speakingNow.set(l.soulId,{colour:s.t.colour,since:t0,thread:s.t.id,text:l.text,private:!!s.t.sealed,key:l.key});}
+   if(!l.replay&&wall-l.at<20_000)speakNow(l.soulId,{colour:s.t.colour,since:t0,thread:s.t.id,text:l.text,private:!!s.t.sealed,key:l.key});}
   if(announced.current.size>2000)announced.current=new Set([...announced.current].slice(-1000));
  },[shown,active]);
  useEffect(()=>{setFocus(null);setSoulContext(null);announced.current.clear();speakingNow.clear();},[scope]);

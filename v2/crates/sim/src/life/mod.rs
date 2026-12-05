@@ -6,9 +6,13 @@
 //!   log. A birth names its Soul and its entry, nothing else: no account id reaches its effects (T8).
 //! - **The standing place** comes from [`Standing`]: a [`Ring`] of spots round each entry for now (N9 later), tried
 //!   nearest first. A spot is held while a body stands closer to it than two body radii (the spatial index walks use),
-//!   and a held spot is passed over, as is one the ground does not hold (#4216). When every entry spot is held the
+//!   and a held spot is passed over, as is one the ground does not hold (#4216) and one on ground sealed off from the
+//!   main ground ([`crate::mover::Floors::sealed`], #5006). When every entry spot is held the
 //!   birth takes the nearest free place on further rings ([`Standing::beyond`]); with none, it waits, named
-//!   [`NO_FREE_PLACE`] ([`Life::held_back`]). Two bodies are never born on one point.
+//!   [`NO_FREE_PLACE`] ([`Life::held_back`]), or [`OFF_SURFACE`] when no spot tried was held and the ground held none
+//!   of them. Two bodies are never born on one point. Each faces its entry's point ([`Standing::faces`]), so a body
+//!   arrives looking into the place it comes to, not at a wall. A world answers a birth so named and withdraws it
+//!   ([`Life::withdraw`]): a join is never left waiting with no answer (verdelis-eden, 24 Nov).
 //! - **Carried, never dropped.** Births are taken in the order asked, at most [`Life::per_tick`] a tick; the rest wait
 //!   for the next tick. Each born body says how long it waited. The budget is a count, not a reading of the clock: a
 //!   birth's cost is measured (the `joins` bench), and the engine never reads wall time (K7).
@@ -56,10 +60,47 @@ pub trait Standing {
     fn beyond(&self) -> u64 {
         0
     }
+    /// The point a body born at the `i`-th place by `entry` faces, in that place's frame: the place it arrives in, so
+    /// it looks into it, not at a wall. None keeps the frame's own facing.
+    fn faces(&self, _entry: Id, _i: u64) -> Option<Vec3> {
+        None
+    }
+}
+
+/// The places of `.0`, then, once every one of those is tried, those of `.1` for the same entry: births by an entry on
+/// the open ground take the floor that holds it ([`crate::walk::town::Town::entry_floor`]) only when the ground round
+/// it holds no free place.
+pub struct Then<'a, A, B>(pub &'a A, pub Option<&'a B>);
+
+impl<A: Standing, B: Standing> Standing for Then<'_, A, B> {
+    fn spot(&self, entry: Id, i: u64) -> Option<(Id, Vec3)> {
+        let n = self.0.tries() + self.0.beyond();
+        if i < n {
+            self.0.spot(entry, i)
+        } else {
+            self.1?.spot(entry, i - n)
+        }
+    }
+    fn tries(&self) -> u64 {
+        self.0.tries()
+    }
+    fn beyond(&self) -> u64 {
+        self.0.beyond() + self.1.map_or(0, |b| b.tries() + b.beyond())
+    }
+    fn faces(&self, entry: Id, i: u64) -> Option<Vec3> {
+        let n = self.0.tries() + self.0.beyond();
+        if i < n {
+            self.0.faces(entry, i)
+        } else {
+            self.1?.faces(entry, i - n)
+        }
+    }
 }
 
 /// Why a birth waits when every place by its entry, and every further one, is held.
 pub const NO_FREE_PLACE: &str = "birth-no-free-place";
+/// Why a birth waits when the ground holds none of the places by its entry or further, and none was held by a body.
+pub const OFF_SURFACE: &str = "birth-off-surface";
 
 /// Rings tried past an entry's own when all of those are held.
 pub const FAR_RINGS: u64 = 8;
@@ -144,6 +185,10 @@ impl Standing for Ring {
         (near..near + FAR_RINGS)
             .map(|r| 12 * self.per_sector(r))
             .sum()
+    }
+    /// Every spot faces its entry's point: a body born on the ring looks into the place it arrives at.
+    fn faces(&self, entry: Id, _i: u64) -> Option<Vec3> {
+        self.entries.get(&entry).map(|&(_, c)| c)
     }
 }
 
@@ -234,7 +279,16 @@ impl Life {
         self.waiting.len()
     }
 
-    /// Why `soul`'s birth waits, when its last try found every place held ([`NO_FREE_PLACE`]).
+    /// Takes `soul`'s waiting birth back, if it waits: true when it did.
+    pub fn withdraw(&mut self, soul: Id) -> bool {
+        self.held_back.remove(&soul);
+        let before = self.waiting.len();
+        self.waiting.retain(|w| w.soul != soul);
+        self.waiting.len() < before
+    }
+
+    /// Why `soul`'s birth waits, when its last try found no place: every place held ([`NO_FREE_PLACE`]), or none on
+    /// the ground ([`OFF_SURFACE`]).
     pub fn held_back(&self, soul: Id) -> Option<&'static str> {
         self.held_back.get(&soul).copied()
     }
@@ -306,41 +360,55 @@ impl Life {
         standing: &impl Standing,
         family: &Family,
     ) -> Option<Born> {
-        let surfaces = floors.for_build(build)?;
+        let Some(surfaces) = floors.for_build(build) else {
+            self.held_back.insert(b.soul, OFF_SURFACE);
+            return None;
+        };
         let mut placed: Option<Moved> = None;
         let next = self.minter.next();
         let body = Id::new(self.minter.scope(), next)?;
         // Held: a body closer than two body radii to the spot, as the index has it (bodies born this tick included).
         let clear = 2 * build.size.radius_mm().max(Size::Standard.radius_mm()) * 1000;
-        let mut any = false;
+        let mut held = false;
         for i in 0..standing.tries() + standing.beyond() {
             let Some((node, at)) = standing.spot(b.entry, i) else {
-                if i == 0 {
-                    return None;
-                }
                 break;
             };
-            any = true;
             if !runner
                 .controller
                 .near()
                 .bodies_within(node, [at.x, at.z], clear)
                 .is_empty()
             {
+                held = true;
                 continue;
             }
             let frame = Frame { node, slot: None };
+            // Placing reads no facing: the spot is accepted first, and the facing worked out once, for it alone. Never
+            // on ground sealed off from the main ground (#5006): a body born there could not walk away. Asked only of
+            // a spot the ground holds, so a spot off the ground costs no reach.
             if let Some(s) = surfaces.get(&node)
-                && let Ok(m) = s.place_built(body, frame, at, Quat::IDENTITY, build)
+                && let Ok(mut m) = s.place_built(body, frame, at, Quat::IDENTITY, build)
+                && !floors.sealed(node, at, build)
             {
+                if let Some(q) = standing
+                    .faces(b.entry, i)
+                    .and_then(|c| crate::controller::facing_toward(at, c))
+                {
+                    m.pose.orientation = q;
+                }
                 placed = Some(m);
                 break;
             }
         }
         let Some(moved) = placed else {
-            if any {
-                self.held_back.insert(b.soul, NO_FREE_PLACE);
-            }
+            // An entry that declares no place has none free.
+            let why = if held || standing.spot(b.entry, 0).is_none() {
+                NO_FREE_PLACE
+            } else {
+                OFF_SURFACE
+            };
+            self.held_back.insert(b.soul, why);
             return None;
         };
         self.held_back.remove(&b.soul);

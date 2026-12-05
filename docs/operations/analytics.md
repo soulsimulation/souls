@@ -73,3 +73,5 @@ visitor who only watched is not counted.
 To roll one day up by hand: `node tools/world-launcher/usage.mjs --data <launcher data dir> --day YYYY-MM-DD`.
 
 Tests: `tools/world-launcher/usage.test.mjs`.
+
+The same use as counts only, with no id of any kind, one file a day: [daily usage counts](usage-counts.md).

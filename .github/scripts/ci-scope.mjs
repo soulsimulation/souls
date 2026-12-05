@@ -36,9 +36,11 @@ import { TEST_LEGS } from './test-legs.mjs';
 // `heavy: true` sends the job to the self-hosted pool CI_HEAVY_RUNNER when that variable is set (runnerFor, ci.yml's
 // qualify runs-on): the server shards and the legs whose hosted median is over about 8 minutes. The short legs stay on
 // ubuntu-latest, so one run uses both pools at once (docs/testing.md#self-hosted-runners). `native` never is heavy (#1162).
-/** v2/tools/ci.sh's legs: lints and every package's tests but sim's and worldd's; sim's tests; worldd's tests; the WASM
- * build against the native answers; the client and page tests against the built binaries. */
-export const V2_LEGS = ['rust', 'sim', 'worldd', 'wasm', 'client'];
+/** v2/tools/ci.sh's legs: lints and every package's tests but sim's and worldd's; sim's tests; worldd's tests but
+ * tests/edit_served.rs; tests/edit_served.rs on its own (about 23 minutes on 29 Nov, so worldd's tests in one job ran
+ * into the v2 jobs' 45-minute limit); the WASM build against the native answers; the client and page tests against the
+ * built binaries. */
+export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-edit', 'wasm', 'client'];
 
 /** What each v2 leg reads, so a change runs only the legs it can affect (when in doubt, a path runs the leg).
  * Every leg: the Rust workspace (v2/crates, v2/tools, the files at v2/'s root, any v2 folder not named below) and the
@@ -54,6 +56,7 @@ export const V2_PATHS = {
   rust: v2Paths(String.raw`v2/(?:client|web)/`),
   sim: v2Paths(String.raw`v2/(?:client|web)/src/hatch/`),
   worldd: v2Paths(''),
+  'worldd-edit': v2Paths(''),
   wasm: v2Paths(String.raw`v2/client/src/history/`),
   client: v2Paths(String.raw`v2/(?:client|web|docs/site)/`),
 };
@@ -68,17 +71,10 @@ export const JOBS = [
   { name: 'client-cli', kind: 'client-cli', light: true, assets: true, steps: ['V3-client-cli'] },
   { name: 'native', kind: 'native', assets: true, steps: ['V3-mars-engine'] },
   { name: 'latency', kind: 'latency', assets: false, steps: ['V5-server-full'] },
-  // #898: the generator of the reference pages (docs/site actions, api, mcp) still runs against the server's code. Server
-  // and package changes can break it; so can the generator and the pages' own prose, which the gate's scope map leaves free
-  // (docs and tools never gate on Modal), so `paths` adds the job for those in CI only.
-  { name: 'docs-reference', kind: 'docs-reference', light: true, assets: false, steps: ['V5-server-full', 'V3-walk'], paths: /^(?:tools\/docs\/|docs\/site\/(?:actions|api|mcp)\.md$)/ },
   // the server inventory in SERVER_SHARDS duration-balanced shards (server-test-files.mjs). Shard 0 also runs every
   // god-skill unit test (GOD_SKILL_TESTS, the replay corpus among them; none needs a browser or a live server): about
   // 35 s, and some need the pulled media, so they ride on a leg that god paths already select (#918).
   ...Array.from({ length: SERVER_SHARDS }, (_, shard) => ({ name: `server-${shard}`, kind: 'server', shard, assets: true, heavy: true, ...(shard === 0 ? { godSkill: true } : {}), steps: ['V5-server-full', 'V6-'] })),
-  // No gate step on purpose: picked by its own paths, so the gate's suite tree and cached baseline stay as they are (#1061).
-  // In TEST_LEGS['soul-actions'].legs duration-balanced legs (test-legs.mjs).
-  ...Array.from({ length: TEST_LEGS['soul-actions'].legs }, (_, shard) => ({ name: `soul-actions-${shard}`, kind: 'soul-actions', shard, assets: false, heavy: true, steps: [], paths: /^(tools\/soul-actions|apps\/server|packages\/world-compiler|packages\/engine-[^/]+)\// })),
   // Also no gate step (#1111). soul-trace drives the thin CLI in tools/world-launcher/soul; soul-runtime's native client test uses the server's comms fixture.
   { name: 'soul-tools', kind: 'soul-tools', light: true, assets: false, steps: [], paths: /^(tools\/soul-runtime|tools\/soul-trace|tools\/world-launcher\/soul|content|packages\/form-rules|apps\/server)\// },
   // The kinds' case files (packages/form-rules/cases) and the entry gates that run them (tools/entry): only when a kind,
@@ -90,6 +86,11 @@ export const JOBS = [
   // V2_LEGS parallel legs (`ci.sh <leg>`): together the same checks as one `ci.sh` run, in about half the wall time.
   // Each leg by its own inputs (V2_PATHS): a client or page change skips the sim, worldd and WASM legs.
   ...V2_LEGS.map(leg => ({ name: `v2-${leg}`, kind: 'v2', leg, assets: false, steps: [], paths: V2_PATHS[leg] })),
+  // worldd's nightly tests (`ci.sh worldd-nightly`: a3, a4 and the real-grips step-out, about 20 minutes together), on
+  // their own runner so neither they nor tests/edit_served.rs (about 23 minutes, v2-worldd-edit) runs into the v2 jobs'
+  // 45-minute limit. `fullOnly`: no diff selects it, and only the daily and manual full runs (FULL_EVENTS) run it, the
+  // runs where ci.sh runs those tests.
+  { name: 'v2-worldd-nightly', kind: 'v2', leg: 'worldd-nightly', assets: false, steps: [], fullOnly: true },
 ];
 
 /** The runner a qualify job gets, as ci.yml's runs-on computes it: a heavy job goes to CI_HEAVY_RUNNER (one label, or a
@@ -111,6 +112,10 @@ export function lightOnly(include, event) {
   if (!LIGHT_EVENTS.includes(event)) return { include, daily: [] };
   return { include: include.filter(j => !j.heavy), daily: include.filter(j => j.heavy).map(j => j.name) };
 }
+
+/** The jobs a run of `event` does, less the `fullOnly` ones unless it is a full run (FULL_EVENTS): a pull request with
+ * no usable base checks every job too, but its run would find nothing to do on a full-only leg. */
+export const fullOnly = (include, event) => FULL_EVENTS.includes(event) ? include : include.filter(j => !j.fullOnly);
 
 /** The god-skill unit tests (every *.test.mjs under tools/god-skill), run by the job with `godSkill` (ci.yml). */
 export const GOD_SKILL_TESTS = 'tools/god-skill/*.test.mjs tools/god-skill/lib/*.test.mjs tools/god-skill/scripts/*.test.mjs tools/god-skill/e2e/*.test.mjs';
@@ -134,7 +139,7 @@ export const LOW_RISK_WEB = /^packages\/form-rules\/src\//;
 export const FRAGMENT = /^changes\//;
 
 /** The jobs a diff needs. No diff (null: no usable base, or an unreadable one) and an empty diff run every job. A diff
- * confined to the low-risk paths runs only the jobs their own `paths` pick (soul-tools, docs-reference, the v2 legs for
+ * confined to the low-risk paths runs only the jobs their own `paths` pick (soul-tools, the v2 legs for
  * content/kinds and moves) and, for form-rules source, the web jobs; any other diff is picked by the release gate's path
  * map, where an unmapped path (the lockfile, .github, content/ outside the low-risk folders ...) runs every job. */
 export function jobsFor(all, reason = all === null ? 'no usable base' : 'an empty diff') {
@@ -149,7 +154,7 @@ export function jobsFor(all, reason = all === null ? 'no usable base' : 'an empt
   }
   const scope = scopeFor(files);
   const byPaths = job => files.some(f => job.paths?.test(f));
-  const include = JOBS.filter(job => job.pathsOnly ? byPaths(job) : scope.resolved === 'full' || relevant(job, scope.steps) || byPaths(job));
+  const include = JOBS.filter(job => job.pathsOnly ? byPaths(job) : !job.fullOnly && (scope.resolved === 'full' || relevant(job, scope.steps) || byPaths(job)));
   return { scope: scope.resolved, steps: scope.steps, include: include.map(strip), diff: scope.diff };
 }
 
@@ -328,7 +333,7 @@ async function main(argv) {
     : opt('--files') !== undefined ? opt('--files').split(',').filter(Boolean) : changedFiles(opt('--base'), opt('--head'));
   const full = FULL_EVENTS.includes(event) ? jobsFor(null, `${event} runs check everything`) : jobsFor(files);
   const win = windowFor({ event, draft: opt('--draft') === 'true' });
-  const own = lightOnly(full.include, event);
+  const own = lightOnly(fullOnly(full.include, event), event);
   const plan = { ...full, ...windowed({ include: own.include, smoke: smokeFor(files) }, win, { greenAtHead: opt('--green-at-head') === 'true' }) };
   const out = { matrix: JSON.stringify({ include: plan.include }), any: String(plan.include.length > 0), scope: plan.scope, smoke: String(plan.smoke), deferred: String(plan.deferred), green: String(plan.green === true), window: plan.why };
   console.log(JSON.stringify({ ...out, matrix: plan.include.map(j => j.name), selected: own.include.map(j => j.name), daily: own.daily, diff: plan.diff }, null, 2));

@@ -3,8 +3,10 @@
 // (a snapshot) and what changed (parts). V1's stream of numbered files is the first; V9 (history) and V13 add theirs
 // by implementing `Source`. Times are world microseconds; positions micrometres in the node's parent frame (T4).
 
+import type { CarryChange, CarryGrips, CrewMember } from './carry-record.ts';
 import type { Happened } from './sound-record.ts';
 import type { SkyFields } from './sky-record.ts';
+import type { DefaultFamily } from './family-record.ts';
 import type { Fields } from './kinds-state.ts';
 
 /** One node as the page needs it, read from R1's replica after a part. */
@@ -23,6 +25,9 @@ export type NodeRec = {
   origin?: string;
   /** Soul grant from the existing public body-of link; null when missing or ambiguous. */
   soul?: string | null;
+  /** C05 (#5345): its public links the camera reads (`WORLD_LINKS`), each `[type, other end]`: a body's `souls:member`
+   *  to its activity's node and `souls:reserves` to the thing it is using. Absent when it has none. */
+  links?: [string, string][];
   /** Solids `[cx, cz, hx, hz, yaw mdeg, y0, y1, tag, abs]` mm in its own frame (import-eden's field 12). */
   solids?: number[][];
   /** Slots `[n, x, y, z, yaw mdeg, capacity]` mm (field 13). */
@@ -31,16 +36,26 @@ export type NodeRec = {
   outline?: number[][];
   /** A floor's surfaces `[y, [[x, z] …]]` mm in its thing's frame (field 14). */
   surfaces?: [number, number[][]][];
+  /** E205: a floor's stair and ladder links (field 21, `sim::links::F_STAIRS`), each the world's own row: the link, its
+   *  kind (`eden:ladder` …), its width and bottom and top heights mm, and its points `[x, z]` mm in the floor's frame (a
+   *  face's rungs give the foot twice: climbed straight up there, then across to the face). */
+  ways?: WayRow[];
   /** Today's def ref of an imported thing (import-eden's field 2, `name@version`). */
   def?: string;
   /** Its def's params (import-eden's field 19, W3), when it has any. */
   params?: Record<string, unknown>;
+  /** The open ground's: the defs the world defines itself (import-eden's field 102), `[ref, stored def's JSON text]`. */
+  defBodies?: [string, string][];
+  /** The open ground's palette (import-eden's field 103, `souls:<palette>`: desert, playa, grass …), when it names one. */
+  groundPalette?: string;
   /** R4 (0.134): a creator's tint (replica `tint::F_TINT`, field 145): `[part, rgb]` rows, `tint:whole` for the whole
    *  thing and `part:<name>` for a part; empty once undone. Absent when the thing was never recoloured. */
   tint?: [string, number][];
   /** A path thing's or a river's line `[x, z]` mm, world (field 16), and its width mm (field 17). */
   line?: number[][];
   lineWidth?: number;
+  /** Doorways it owns `[x, z, yaw mdeg, width, height]` mm in its frame (field 22). */
+  doorways?: number[][];
   /** A water's level, mm (field 18). */
   waterLevel?: number;
   /** Scale in parts per million (field 23). */
@@ -58,17 +73,50 @@ export type NodeRec = {
   placeName?: string | null;
   /** The world node's day, night and weather fields (E6; V19, `sky/record.ts`). */
   sky?: SkyFields;
+  /** The world node's default body family (#5068, field 146; `family-record.ts`): which slot of a default body is which hand. */
+  family?: DefaultFamily;
   /** A moving node's course (field 80, `replica::schedule::F_COURSE`), its value's canonical bytes, for the replica's
    *  `courseAt` (#3603). */
   course?: Uint8Array;
+  /** N14: the courses of a ride's seats that move with their cabins (field 88, `replica::schedule::F_SEAT_COURSES`), by
+   *  slot, each its value's canonical bytes for `courseAt`: the slot's point in the thing's frame. */
+  seats?: Record<number, Uint8Array>;
   /** Its plain fields by number (record key 6: whole numbers, texts, timed values), which hold its kind's state by each
    *  state field's `n` (#3871, `kinds/state.ts`); absent when it has none. */
   fields?: Fields;
+  /** #5766: its kind's text fields (a board's `page`), by field number: the words of each `{21: id}` reference, from the
+   *  part's text file, null while unknown. Absent when it holds none. */
+  texts?: Record<number, string | null>;
+  /** Public native activity membership and load-local two-hand records. */
+  crewMembers?: CrewMember[];
+  carryGrips?: CarryGrips;
+  /** Validated node field presence, distinct from an unknown or undecodable contact record. */
+  carryField?: 'absent'|'valid'|'invalid';
   /** A creator's kind (`souls:kind`, #3697): the full name it defines (field 1) and its canonical `souls-entry/1`
    *  record (field 2), for the page's kind catalogue (`kinds/catalogue.ts`). */
   defines?: string;
   entry?: Uint8Array;
 };
+
+/** E205: one stair or ladder row of a floor (`NodeRec.ways`). */
+export type WayRow = { link: string; kind: string; width: number; y0: number; y1: number; points: [number, number][] };
+
+/** E205: a floor's field 21 as `WayRow`s, read only in the shape the importer writes it (`[[link, kind, to, width, y0,
+ *  y1, [[x, z] …]] …]`); a row in any other shape says nothing. Undefined when there is none. */
+export function wayRows(v: unknown, key: (id: unknown) => string): WayRow[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const n = (x: unknown) => (typeof x === 'bigint' ? Number(x) : typeof x === 'number' ? x : NaN);
+  const text = (t: unknown) => (typeof t === 'string' ? t : t instanceof Uint8Array ? new TextDecoder().decode(t) : null);
+  let out: WayRow[] | undefined;
+  for (const r of v) {
+    if (!Array.isArray(r) || r.length < 7 || !Array.isArray(r[6])) continue;
+    const kind = text(r[1]), [width, y0, y1] = [n(r[3]), n(r[4]), n(r[5])];
+    const points = (r[6] as unknown[]).map((p) => (Array.isArray(p) && p.length >= 2 ? [n(p[0]), n(p[1])] as [number, number] : null));
+    if (!kind || ![width, y0, y1].every(Number.isFinite) || points.some((p) => !p || !p.every(Number.isFinite))) continue;
+    try { (out ??= []).push({ link: key(r[0]), kind, width, y0, y1, points: points as [number, number][] }); } catch { /* a link the page cannot name says nothing */ }
+  }
+  return out;
+}
 
 /** Where the world is: its newest part's end, world time against wall time, and the world time up to which a still
  * world wrote nothing (V5b, #3460); the worker gives the latest `quietUntil` it found with every part before it
@@ -76,7 +124,7 @@ export type NodeRec = {
 export type Pointer = { newest: number | null; newestTo: number | null; period: number; anchorWorld: number; anchorWallMs: number; quietUntil: number | null };
 
 /** One motion sample, as the part carried it: node, frame (parent node and slot), world time µs, position µm (V6). */
-export type SampleRec = [string, string, number | null, number, number, number, number];
+export type SampleRec = [string, string, number | null, number, number, number, number, [number, number, number, number]?];
 
 /** One `souls:said` event (V1b): the speaker's body, world time µs, length µs, reach mm, its words' reference and the
  * words from the part's text file (null when the file does not hold them, e.g. removed). */
@@ -86,14 +134,24 @@ export type Private = { conversation: string; members: string[] };
 
 /** A run's move as it started (`souls:form-move`, #3741): the body, B2's record (times world µs) and the thing it acts
  * on; and a run's ending (`souls:form-ended`): the body, when and how. The page draws gestures from these alone. */
-export type MoveRec = { body: string; name: string; start: number; ends: number[]; target: string | null };
-export type RunEndRec = { body: string; at: number; how: string };
+export type MoveRec = { body: string; name: string; start: number; ends: number[]; target: string | null; run?: string;
+  /** Recorded resource names and target point name; no inferred hand or point coordinates. */
+  limbs?: string[]; contact?: string;
+  /** The move's authoritative field9 release, when present; time is world µs. */
+  ended?: { at: number; how: string } };
+export type RunEndRec = { body: string; at: number; how: string; run?: string };
 
 /** What one part changed, in the order played; `samples` is every motion sample in it, in entry order; `said` every
  * utterance in it (V1b). */
-export type PartRec = { number: number; from: number; to: number; nodes: NodeRec[]; removed: string[]; samples: SampleRec[]; hash: boolean | null; said?: SaidRec[]; happened?: Happened[]; moves?: MoveRec[]; runEnds?: RunEndRec[];
+export type PartRec = { number: number; from: number; to: number; nodes: NodeRec[]; removed: string[]; samples: SampleRec[]; hash: boolean | null; said?: SaidRec[]; happened?: Happened[]; moves?: MoveRec[]; runEnds?: RunEndRec[]; carryChanges?: CarryChange[];
+  carryError?: string;
+  /** #5584: the samples, in this part, of the drawn nodes it removed (`samples` has none of theirs), in entry order; absent
+   *  when there are none. Only the carry recording reads them: a load's way down with a crew that goes as it lands. */
+  removedSamples?: SampleRec[];
   /** K4 (0.135): where each node on a course is over the part (../course-samples.ts). */
-  courses?: Record<string, number[]> };
+  courses?: Record<string, number[]>;
+  /** First-day round 4: when each still node on a course moves on, world µs (../course-samples.ts `courseLeaves`). */
+  leaves?: Record<string, number> };
 
 /** The COMPLETE currently drawable public state, including no opaque-frame descendants. A new source/worker
  * cannot know the caller's previous nodes. No invented part time, effects, events or motion. */
@@ -135,4 +193,21 @@ export function publicSoul(links: unknown): string | null {
     souls.add(`soul-${scope}-${id[1]}`);
   }
   return souls.size === 1 ? [...souls][0] : null;
+}
+
+/** C05 (#5345): the link types a node's record keeps for the page (`camera/world-facts.ts`). */
+export const WORLD_LINKS = new Set(['souls:member', 'souls:reserves']);
+
+/** C05: the public links of `WORLD_LINKS` types in a query node's key 9, `[type, other end]` (the other end as `key`
+ *  names a node); undefined when there are none. A row not readable, or not for everyone, says nothing. */
+export function publicLinks(links: unknown, key: (id: unknown) => string): [string, string][] | undefined {
+  if (!Array.isArray(links)) return undefined;
+  let out: [string, string][] | undefined;
+  for (const link of links) {
+    if (!Array.isArray(link) || typeof link[1] !== 'string') continue;
+    const type = link[1].split('@')[0], audience = link[3];
+    if (!WORLD_LINKS.has(type) || !(audience instanceof Map) || audience.size !== 1 || audience.get(1) !== 1) continue;
+    try { (out ??= []).push([type, key(link[2])]); } catch { /* an end the page cannot name says nothing */ }
+  }
+  return out;
 }

@@ -54,7 +54,13 @@ removal end to end (W7) and who may act (F6) are not here.
    `v2/crates/worldd/src/view_out/mod.rs`.
 4. **How far a voice reaches is not who may read it** (E13). Speech is an event, `souls:said {1: reference, 2: reach
    in mm}`. Ordinary speech has the public audience and a short reach; a whisper has an audience of one, the
-   listener. The speaker's own client keeps what it said.
+   listener. The speaker's own client keeps what it said. Reach is measured over the floor the bodies are on: a body
+   resting in a slot (a bench, a lectern, a ride's seat) counts where its thing is now (#5788). Who hears a `say` is
+   the speaker's activity, not distance (#5880): a member of an activity with another member is heard by its
+   activities' members within 30 m (`CIRCLE_REACH_MM`) and by nobody else, however near (a member links to the
+   activity, or holds one of its kind's role links on its thing, as a lecture's speaker and listeners do); one in
+   no activity hails, heard within the say's 5 m. A turn into an activity reaches its members within the same 30 m
+   on the speaker's floor. Shouts and whispers keep their reach. The speaker's own copy counts the others who heard it.
 5. **Account ids stay out of the log.** An actor is a Soul, a creator's principal id or the world (T6 rule 6).
    Re-checking links at a node when its audience changes (T2 rule 11) is the commit's (K3); it never rewrites a
    record.
@@ -82,7 +88,13 @@ removal end to end (W7) and who may act (F6) are not here.
 
 9. **Removal deletes the words from the store and adds the reference to the redaction list.** The log is not an input
    to removal: no byte and no hash of it changes. Every view built with the list marks the reference `{21: id, 22:
-   1}`. Copies outside the store (a reader's, a cache's) outlive the delete until purged; purging is W7's and V2's.
+   1}`. Copies outside the store (a reader's, a cache's) outlive the delete until purged. W7 (#2826,
+   `worldd remove-words`, `v2/crates/worldd/src/removal.rs`) removes one person's words by author and time on a
+   stopped world, or on a running one, which takes the ask on a thread of its own and never stops its clock. Who
+   may ask (the person for their own Souls, the world's creator, a site owner) is the directory's to say
+   (`directoryd::pairing::removal`). The stream's text files are written again without them (a cache keeps one a
+   minute at most), a start writes recovered text files without them, and a fork's history views are re-derived with the list at its
+   start. A body's current name and description are kept: the directory holds them and a start sets them again.
    The list is a lineage family's (a world and its forks); views name it by hash.
 10. **A fork is a view of a checkpoint through one principal's audiences:** everyone's, its own and those it is a
     member of at the checkpoint. It keeps the ids and the nodes and links it sees; nothing under a node it drops; no

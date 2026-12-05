@@ -8,7 +8,9 @@ import { SCOPE_RULES, scopeFor } from '../../tools/test-harness/release-gate.mjs
 
 const names = files => jobsFor(files).include.map(j => j.name);
 /** Full scope from a diff: every job but the path-only ones (the kinds' case files, F1). */
-const FULL = JOBS.filter(j => !j.pathsOnly).map(j => j.name);
+const FULL = JOBS.filter(j => !j.pathsOnly && !j.fullOnly).map(j => j.name);
+// Every job a diff can select: all but the full-run-only ones (v2-worldd-nightly).
+const BY_DIFF = JOBS.filter(j => !j.fullOnly).map(j => j.name);
 
 /** The parallel legs of a kind split by test-legs.mjs (launcher-0 ...), in matrix order. */
 const LEGS = kind => JOBS.filter(j => j.kind === kind).map(j => j.name);
@@ -16,14 +18,6 @@ const LEGS = kind => JOBS.filter(j => j.kind === kind).map(j => j.name);
 test('docs and plain tools changes run no job', () => {
   assert.deepEqual(names(['README.md', 'docs/TESTING.md', 'tools/playtest/x.mjs']), []);
   assert.equal(jobsFor(['docs/a.md']).scope, 'none');
-});
-
-test('the reference pages\' generator: checked when the server, packages, generator or the pages change; not for other docs', () => {
-  for (const f of ['apps/server/src/mcp.ts', 'packages/engine-mars/src/engine.ts', 'tools/docs/generate.mjs', 'tools/docs/reference/collect.mjs', 'docs/site/api.md'])
-    assert.ok(names([f]).includes('docs-reference'), f);
-  assert.deepEqual(names(['tools/docs/generate.mjs']), ['docs-reference']);
-  for (const f of ['docs/site/concepts.md', 'docs/README.md', 'apps/web/src/main.ts']) assert.ok(!names([f]).includes('docs-reference'), f);
-  assert.ok(!('paths' in jobsFor(['tools/docs/generate.mjs']).include[0]));
 });
 
 test('web changes run the typecheck/build and the web unit suite', () => {
@@ -57,12 +51,11 @@ test('server changes run server shards and latency, not native', () => {
 });
 
 // tools/body-authoring builds the pinned shared presets the server serves (D028): the server legs, including the
-// renderer step on server-0, latency, and docs-reference, which every V5-server-full change selects since #898 because it
-// runs the reference pages' generator against the server; nothing else, and no browser smoke.
-test('body-authoring changes run every server shard, latency and docs-reference, and nothing else', () => {
+// renderer step on server-0, and latency; nothing else, and no browser smoke.
+test('body-authoring changes run every server shard and latency, and nothing else', () => {
   const files = ['tools/body-authoring/pip/robot.mjs'], server = JOBS.filter(j => j.kind === 'server').map(j => j.name);
   assert.ok(server.includes('server-0') && server.length > 1, server.join());
-  assert.deepEqual(names(files).sort(), ['docs-reference', 'latency', ...server].sort());
+  assert.deepEqual(names(files).sort(), ['latency', ...server].sort());
   assert.equal(jobsFor(files).scope, 'scoped');
   assert.equal(smokeFor(files), false);
 });
@@ -75,7 +68,7 @@ test('the types-web job, which runs the bundle comparison, covers what can move 
 
 test('routing: the server shards and the long legs go to CI_HEAVY_RUNNER; the short legs, native and smoke stay hosted', () => {
   const heavy = JOBS.filter(j => j.heavy).map(j => j.name).sort();
-  assert.deepEqual(heavy, [...LEGS('launcher'), 'packages', ...JOBS.filter(j => j.kind === 'server').map(j => j.name), ...LEGS('soul-actions')].sort());
+  assert.deepEqual(heavy, [...LEGS('launcher'), 'packages', ...JOBS.filter(j => j.kind === 'server').map(j => j.name)].sort());
   for (const job of JOBS) assert.deepEqual(runnerFor(job, '["self-hosted","souls-heavy"]'), job.heavy ? ['self-hosted', 'souls-heavy'] : 'ubuntu-latest', job.name);
   assert.equal(runnerFor(JOBS.find(j => j.kind === 'native'), '["self-hosted","souls-heavy"]'), 'ubuntu-latest');
   assert.equal(runnerFor(JOBS.find(j => j.kind === 'server'), 'souls-ci'), 'souls-ci');
@@ -84,7 +77,7 @@ test('routing: the server shards and the long legs go to CI_HEAVY_RUNNER; the sh
 
 test('routing: the short legs go to CI_LIGHT_RUNNER when set; native and latency keep their wall-time budgets hosted', () => {
   const light = JOBS.filter(j => j.light).map(j => j.name).sort();
-  assert.deepEqual(light, ['client-cli', 'docs-reference', 'kinds', 'soul-tools', 'types-web', 'web']);
+  assert.deepEqual(light, ['client-cli', 'kinds', 'soul-tools', 'types-web', 'web']);
   for (const job of JOBS) assert.deepEqual(runnerFor(job, 'souls-heavy', 'souls-light'), job.heavy ? 'souls-heavy' : job.light ? 'souls-light' : 'ubuntu-latest', job.name);
   for (const kind of ['native', 'latency']) assert.equal(runnerFor(JOBS.find(j => j.kind === kind), 'souls-heavy', 'souls-light'), 'ubuntu-latest', kind);
   assert.ok(jobsFor(['package.json']).include.some(j => j.light === true), 'the flag reaches the matrix');
@@ -101,16 +94,9 @@ test('ci.yml: qualify runs-on reads the matrix flag, and smoke stays hosted (#11
   assert.equal(/^  smoke:[\s\S]*?^    runs-on: (.*)$/m.exec(workflow)?.[1], 'ubuntu-latest');
 });
 
-test('the soul-actions job runs on its own paths, full scope included, and on nothing else (#1061)', () => {
-  for (const f of ['tools/soul-actions/shared-crew.test.mjs', 'apps/server/src/edge/ledger/together.ts', 'apps/server/test/native-owner-fixture.ts', 'packages/world-compiler/src/model.ts', 'packages/engine-mars/src/x.ts']) assert.deepEqual(names([f]).filter(n => n.startsWith('soul-actions')), LEGS('soul-actions'), f);
-  for (const f of ['apps/web/src/App.tsx', 'docs/testing.md', 'tools/world-launcher/launcher.mjs', 'packages/edge-cli/x.ts']) assert.ok(!names([f]).some(n => n.startsWith('soul-actions')), f);
-  assert.ok(names(['pnpm-lock.yaml']).includes('soul-actions-0'));
-  assert.ok(!('paths' in jobsFor(['tools/soul-actions/x.test.mjs']).include.find(j => j.name === 'soul-actions-0')));
-});
-
 test('the soul-tools job runs on its own paths, full scope included, and on nothing else (#1111)', () => {
   for (const f of ['tools/soul-runtime/run.test.mjs', 'tools/soul-trace/tap.mjs', 'tools/world-launcher/soul/eden.mjs', 'apps/server/src/edge/comms/testing.ts', 'content/kinds/chair.json', 'packages/form-rules/src/index.ts']) assert.ok(names([f]).includes('soul-tools'), f);
-  for (const f of ['apps/web/src/App.tsx', 'docs/testing.md', 'tools/world-launcher/launcher.mjs', 'tools/edge-skill/client.mjs', 'tools/soul-actions/shared-crew.test.mjs']) assert.ok(!names([f]).includes('soul-tools'), f);
+  for (const f of ['apps/web/src/App.tsx', 'docs/testing.md', 'tools/world-launcher/launcher.mjs', 'tools/edge-skill/client.mjs']) assert.ok(!names([f]).includes('soul-tools'), f);
   assert.ok(names(['pnpm-lock.yaml']).includes('soul-tools'));
   assert.ok(!('paths' in jobsFor(['tools/soul-trace/x.test.mjs']).include.find(j => j.name === 'soul-tools')));
 });
@@ -124,7 +110,7 @@ test('the kinds job (case files) runs only when a kind, the form rules or the en
   assert.ok(!('paths' in job) && !('pathsOnly' in job));
 });
 
-const V2_NAMES = ['v2-rust', 'v2-sim', 'v2-worldd', 'v2-wasm', 'v2-client'];
+const V2_NAMES = ['v2-rust', 'v2-sim', 'v2-worldd', 'v2-worldd-edit', 'v2-wasm', 'v2-client'];
 test('a v2/-only change runs the v2 legs alone, scope none; v2 runs on nothing else (K15, #2637)', () => {
   for (const files of [['v2/x.rs'], ['v2/crates/seed/src/lib.rs', 'v2/docs/TRUNK.md', 'v2/Cargo.lock']]) {
     assert.deepEqual(names(files), V2_NAMES, files.join());
@@ -324,13 +310,13 @@ const HEAVY = JOBS.filter(j => j.heavy).map(j => j.name);
 const SERVER = ['--files', 'apps/server/src/world.ts'];
 
 test('heavy legs: pull_request, merge_group and push runs select none; the daily, manual and requested runs select them', () => {
-  assert.deepEqual(HEAVY, ['packages', ...LEGS('launcher'), ...Array.from({ length: JOBS.filter(j => j.kind === 'server').length }, (_, i) => `server-${i}`), ...LEGS('soul-actions')]);
+  assert.deepEqual(HEAVY, ['packages', ...LEGS('launcher'), ...Array.from({ length: JOBS.filter(j => j.kind === 'server').length }, (_, i) => `server-${i}`)]);
   for (const event of ['pull_request', 'merge_group', 'push']) {
     assert.deepEqual(lightOnly(JOBS, event).daily, HEAVY, event);
     assert.equal(lightOnly(JOBS, event).include.some(j => j.heavy), false, event);
   }
   for (const event of ['schedule', 'workflow_dispatch', 'request']) assert.deepEqual(lightOnly(JOBS, event), { include: JOBS, daily: [] }, event);
-  const light = ['types-web', 'latency', 'docs-reference', 'soul-tools'];
+  const light = ['types-web', 'latency', 'soul-tools'];
   const pr = run(...SERVER, '--event', 'pull_request', '--draft', 'false', '--labels', '["merge:ready"]');
   assert.deepEqual(pr.matrix, light, 'the light legs the paths pick still run on the PR');
   assert.equal(pr.smoke, 'true', 'and the smoke');
@@ -345,9 +331,9 @@ test('heavy legs: pull_request, merge_group and push runs select none; the daily
     assert.deepEqual([main.matrix, main.daily], [JOBS.map(j => j.name), []], `${event}: every heavy leg runs`);
   }
   // a change whose paths pick only heavy legs has nothing of its own to run, so it is never deferred
-  const only = run('--files', 'tools/soul-actions/a.test.mjs', '--event', 'pull_request', '--draft', 'true', '--labels', '[]');
-  assert.deepEqual([only.matrix, only.daily, only.deferred], [[], LEGS('soul-actions'), 'false']);
-  assert.deepEqual(run('--files', 'tools/soul-actions/a.test.mjs', '--event', 'merge_group').matrix, []);
+  const only = run('--files', 'tools/world-launcher/a.test.mjs', '--event', 'pull_request', '--draft', 'true', '--labels', '[]');
+  assert.deepEqual([only.matrix, only.daily, only.deferred], [[], names(['tools/world-launcher/a.test.mjs']), 'false']);
+  assert.deepEqual(run('--files', 'tools/world-launcher/a.test.mjs', '--event', 'merge_group').matrix, []);
 });
 
 test('ci-ok: a ready pull_request with only light legs green passes; a failed leg or a deferred run still fails', () => {
@@ -362,7 +348,9 @@ test('ci-ok: a ready pull_request with only light legs green passes; a failed le
   assert.equal(verdict(needs), 'pass');
   assert.equal(verdict({ ...needs, QUALIFY: 'failure' }), 'fail', 'a light leg that failed');
   assert.equal(verdict({ ...needs, SMOKE: 'failure' }), 'fail');
-  const none = run('--files', 'tools/soul-actions/a.test.mjs', '--event', 'pull_request', '--draft', 'false', '--labels', '["ci:run"]');
+  assert.equal(verdict({ ...needs, CODEX_FILES: 'failure' }), 'fail', 'a PR that changes Codex files (#5068)');
+  assert.equal(verdict({ ...needs, CODEX_FILES: 'success' }), 'pass');
+  const none = run('--files', 'tools/world-launcher/a.test.mjs', '--event', 'pull_request', '--draft', 'false', '--labels', '["ci:run"]');
   assert.equal(verdict({ ...needs, ANY: none.any, QUALIFY: 'skipped', SMOKE_SELECTED: none.smoke, SMOKE: 'skipped' }), 'pass', 'nothing of its own to run');
   assert.match(ok, /if: needs\.scope\.outputs\.deferred == 'true'[\s\S]*?exit 1/, 'outside the window a deferred run still fails');
 });
@@ -431,7 +419,7 @@ test('ci.yml: a merge group runs no test again; ci-ok there waits only for group
 // Low-risk paths (Gene, 17 Nov): a change confined to entry, content, form-rules, docs or changelog fragments runs no
 // server, smoke (e2e), walk (packages) or bundle (types-web) job; it keeps repo (always), the entry tests and the
 // form-rules tests (soul-tools).
-const SKIPPED = JOBS.filter(j => j.kind === 'server' || ['latency', 'packages', 'types-web', 'launcher', 'native', 'client-cli', 'soul-actions'].includes(j.kind)).map(j => j.name);
+const SKIPPED = JOBS.filter(j => j.kind === 'server' || ['latency', 'packages', 'types-web', 'launcher', 'native', 'client-cli'].includes(j.kind)).map(j => j.name);
 const LOW = ['tools/entry/check.mjs', 'content/kinds/seating/bench.json', 'content/asks/a.json', 'content/moves/a.json', 'packages/form-rules/cases/kettle.json', 'docs/testing.md', 'changes/a-fragment.md', 'README.md'];
 
 test('low-risk: a diff confined to the allowlist runs soul-tools, kinds (and the v2 legs, which read content/kinds and moves) only: no server, smoke, walk or bundle job', () => {
@@ -443,7 +431,7 @@ test('low-risk: a diff confined to the allowlist runs soul-tools, kinds (and the
   assert.equal(smokeFor(LOW), false);
   for (const f of LOW) assert.deepEqual(names([f]).filter(n => SKIPPED.includes(n)), [], f);
   assert.deepEqual(names(['changes/a.md']), [], 'a fragment alone runs no job');
-  assert.deepEqual(names(['docs/site/api.md']), ['docs-reference'], 'the reference pages still run their generator');
+  assert.deepEqual(names(['docs/site/limits.md', 'tools/docs/lint.mjs']), [], 'no docs page or docs tool runs a job (the reference generator is retired)');
   // the soul-tools job runs the launcher test that reads content/kinds; the kinds job the entry and form-rules tests
   const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
   const tools = workflow.slice(workflow.indexOf('            soul-tools)'), workflow.indexOf('            kinds)'));
@@ -463,8 +451,8 @@ test('low-risk: exact prefixes; one file outside the allowlist runs the full bat
     assert.notEqual(jobsFor([...LOW, f]).scope, 'low-risk', f);
   // a PR carries a changelog fragment, which the path map does not name: beside any outside file, every job runs
   for (const f of ['apps/server/src/world.ts', 'tools/proof/tier.mjs', 'AGENTS.md', 'pnpm-lock.yaml', '.github/workflows/ci.yml'])
-    assert.deepEqual(names([...LOW, f]), JOBS.map(j => j.name), f);
-  assert.deepEqual(names(['tools/entry/check.mjs', 'mars/viewer/x.js']), JOBS.map(j => j.name), 'an unmapped path, no fragment');
+    assert.deepEqual(names([...LOW, f]), BY_DIFF, f);
+  assert.deepEqual(names(['tools/entry/check.mjs', 'mars/viewer/x.js']), BY_DIFF, 'an unmapped path, no fragment');
   assert.equal(smokeFor([...LOW, 'apps/server/src/world.ts']), true);
 });
 
@@ -475,7 +463,7 @@ test('low-risk: an empty, missing or unreadable diff runs the full battery', () 
     assert.equal(smokeFor(files), true, String(files));
   }
   assert.equal(changedFiles('abc', 'def', () => { throw Error('bad object'); }), null);
-  const light = JOBS.filter(j => !j.heavy).map(j => j.name);
+  const light = JOBS.filter(j => !j.heavy && !j.fullOnly).map(j => j.name);
   for (const [event, matrix] of [['pull_request', light], ['merge_group', light], ['push', light], ['schedule', JOBS.map(j => j.name)]]) {
     const empty = run('--files', '', '--event', event, '--labels', '["ci:run"]');
     assert.deepEqual([empty.scope, empty.matrix, empty.smoke], ['full', matrix, 'true'], event);
@@ -487,7 +475,13 @@ test('low-risk: a merge group of two allowlist PRs is scoped; one with a server 
   const group = run('--files', [...a, ...b].join(','), '--event', 'merge_group');
   assert.deepEqual([group.scope, group.matrix, group.smoke, group.deferred, group.any], ['low-risk', ['soul-tools', 'kinds', ...V2_NAMES], 'false', 'false', 'true']);
   const mixed = run('--files', [...a, ...b, 'apps/server/src/world.ts', 'changes/server.md'].join(','), '--event', 'merge_group');
-  assert.deepEqual([mixed.scope, mixed.matrix, mixed.smoke], ['full', JOBS.filter(j => !j.heavy).map(j => j.name), 'true']);
+  assert.deepEqual([mixed.scope, mixed.matrix, mixed.smoke], ['full', JOBS.filter(j => !j.heavy && !j.fullOnly).map(j => j.name), 'true']);
+});
+
+test('v2-worldd-nightly runs only in the daily and manual full runs, the runs where ci.sh runs the nightly tests', () => {
+  for (const event of ['schedule', 'workflow_dispatch']) assert.ok(run('--files', '', '--event', event).matrix.includes('v2-worldd-nightly'), event);
+  for (const event of ['pull_request', 'merge_group', 'push', 'request']) assert.ok(!run('--files', '', '--event', event, '--labels', '["ci:run"]').matrix.includes('v2-worldd-nightly'), event);
+  for (const f of ['v2/crates/worldd/tests/edit_served.rs', '.github/workflows/ci.yml']) assert.ok(!names([f]).includes('v2-worldd-nightly'), f);
 });
 
 
@@ -642,6 +636,6 @@ test('a merge group compiles what it changed: v2 with cargo check, the web app w
   assert.match(job, /self-hosted/);
   assert.doesNotMatch(job, /cargo test|node --test|pnpm test/, 'compile only');
   const ok = workflow.slice(workflow.indexOf('\n  ci-ok:'));
-  assert.match(ok, /needs: \[scope, repo, qualify, smoke, group-check\]/, 'ci-ok waits for it');
+  assert.match(ok, /needs: \[scope, repo, codex-files, qualify, smoke, group-check\]/, 'ci-ok waits for it');
   assert.match(ok, /merge_group \]; then [^\n]*test "\$GROUP" = success/, 'a merge group passes only when the group compiles');
 });

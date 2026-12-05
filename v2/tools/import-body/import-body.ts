@@ -73,15 +73,15 @@ function kit(): string {
   const dir = mkdtempSync(join(root, 'kit-'));
   const files: [string, string][] = [
     ['validate.mjs', 'tools/body-authoring/validate.mjs'],
-    ['rig.ts', 'apps/server/src/edge/body/rig.ts'],
-    ['upload-validation.ts', 'apps/server/src/moderation/validate.ts'],
+    ['rig.ts', 'tools/body-authoring/admit/rig.ts'],
+    ['upload-validation.ts', 'tools/body-authoring/admit/validate.ts'],
     ['action-profile.ts', 'mars/viewer/engine/bodies/action-profile.ts'],
     ['motion.ts', 'mars/viewer/engine/bodies/motion.ts'],
   ];
   for (const [to, from] of files) copyFileSync(join(REPO, from), join(dir, to));
-  const admission = readFileSync(join(REPO, 'apps/server/src/edge/body/admission.ts'), 'utf8')
-    .replace('../../../../../mars/viewer/engine/bodies/motion.ts', './motion.ts')
-    .replace('../../../../../mars/viewer/engine/bodies/action-profile.ts', './action-profile.ts');
+  const admission = readFileSync(join(REPO, 'tools/body-authoring/admit/admission.ts'), 'utf8')
+    .replace('../../../mars/viewer/engine/bodies/motion.ts', './motion.ts')
+    .replace('../../../mars/viewer/engine/bodies/action-profile.ts', './action-profile.ts');
   writeFileSync(join(dir, 'admission.ts'), admission);
   return dir;
 }
@@ -155,7 +155,8 @@ function geometryOnly(bytes: Buffer): ArrayBuffer {
   return out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength);
 }
 
-export type Measure = { radius: number; height: number; hover: number; clips: string[]; mesh: LodMesh };
+/** `simple`: an already released simple mesh, kept byte for byte instead of simplifying `mesh` again. */
+export type Measure = { radius: number; height: number; hover: number; clips: string[]; mesh: LodMesh; simple?: Uint8Array };
 
 /** Measures the body: footprint radius and height (m), hover (m) and the clips posed, and its merged mesh. */
 export async function measure(bytes: Buffer, motion?: BodyMotion): Promise<Measure> {
@@ -255,7 +256,7 @@ export async function importBody(glb: string, manifest: string): Promise<Importe
 export function imported(bytes: Buffer, v: Report, m: Measure): Imported {
   const radiusMm = Math.ceil(m.radius * 1000), heightMm = Math.ceil(m.height * 1000), hoverMm = Math.round(m.hover * 1000);
   const size = sizeFor(radiusMm);
-  const simple = encodeMesh(simplify(m.mesh, SIMPLE_TRIANGLES));
+  const simple = m.simple ?? encodeMesh(simplify(m.mesh, SIMPLE_TRIANGLES));
   const profile = v.report.profile, res = resources(profile), actions = v.report.actions.supported.map((a) => a.action);
   const kind = `body:${slug(v.admitted.name ?? v.admitted.assetId)}`;
   const full = { hash: `sha256:${sha(bytes)}`, bytes, triangles: v.admitted.triangles };
@@ -275,6 +276,11 @@ export function imported(bytes: Buffer, v: Report, m: Measure): Imported {
   return { kind, text, size, radiusMm, heightMm, hoverMm, resources: res, actions, clips: m.clips, assetId: v.admitted.assetId, profile, full, simple: low };
 }
 
+/** Additive companion metadata comes from the same admitted body as its native kind; model and diag bytes stay exact. */
+export function bodyCompanion(b: Imported, full: string, simple: string) {
+  return { kind: b.kind, kindHash: sha(b.text), resources: b.resources.map(r => [...r]), full, simple, clips: b.clips, format: b.full.format ?? 'gltf', rigid: b.profile === 'rigid' };
+}
+
 /** Writes the kind, the crowd's entry and both models under `out`; returns the summary. */
 export function write(b: Imported, out: string) {
   const name = b.kind.slice(b.kind.indexOf(':') + 1), models = join(out, 'models');
@@ -283,7 +289,7 @@ export function write(b: Imported, out: string) {
   writeFileSync(join(out, fullFile), b.full.bytes);
   writeFileSync(join(out, simpleFile), b.simple.bytes);
   writeFileSync(join(out, `${name}.diag`), b.text);
-  const crowd = { kind: b.kind, full: fullFile, simple: simpleFile, clips: b.clips, format: b.full.format ?? 'gltf', rigid: b.profile === 'rigid' };
+  const crowd = bodyCompanion(b, fullFile, simpleFile);
   writeFileSync(join(out, `${name}.json`), JSON.stringify(crowd, null, 1) + '\n');
   return {
     kind: b.kind, file: `${name}.diag`, assetId: b.assetId, profile: b.profile, size: b.size, radiusMm: b.radiusMm, heightMm: b.heightMm, hoverMm: b.hoverMm,

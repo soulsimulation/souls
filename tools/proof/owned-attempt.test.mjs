@@ -6,7 +6,7 @@ import { resolve, join } from 'node:path';
 import { createServer } from 'node:net';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { createTestRunner, runOwnedAttempt } from './owned-attempt.mjs';
+import { createTestRunner, runOwnedAttempt, journeyCap } from './owned-attempt.mjs';
 import { verifyAccountArtifacts } from './v2-account-fixture.mjs';
 import { createHash } from 'node:crypto';
 
@@ -72,6 +72,111 @@ test('third attempt requires fresh independent evidence-bound review and is the 
   changedLine = false; await assert.rejects(f.runner(f.o), /review-line-not-changed/); changedLine = true;
   const third = await f.runner(f.o); assert.equal(third.repairAttempt, 3); assert.equal(third.status, 'FAIL');
   f.change('p4'); await assert.rejects(f.runner(f.o), /repair-ceiling/);
+});
+function continuation(f, {current,relocations=[],maximum=4}={}) {
+  const file=join(f.root,'continuation.json'),value={schema:'owned-proof-continuation/1',authorizer:'/test/coordinator',
+    grant:'https://github.com/soulsimulation/souls/issues/4379#issuecomment-1',at:new Date(f.now()).toISOString(),owner:f.o.owner,
+    ledger:{file:f.o.ledger,hash:createHash('sha256').update(readFileSync(f.o.ledger)).digest('hex')},cycle:f.o.cycle,
+    current:current??{product:f.identity(f.product),tool:f.identity(f.root)},importedBudget:null,
+    slot:{arm:f.o.arm,repeat:f.o.repeat,maxTotalAttempts:maximum},relocations,
+    frozenEvidence:f.ledger().attempts.map(a=>({file:a.report,hash:a.reportHash}))};
+  writeFileSync(file,JSON.stringify(value));f.o.continuationAuthority={file,hash:createHash('sha256').update(readFileSync(file)).digest('hex')};
+  return value;
+}
+function latestReview(f) {
+  const rows=f.ledger().attempts.slice(-2);
+  return {reviewer:'/test/independent-reviewer',evidenceOnly:true,decision:'TRY',at:new Date(f.now()).toISOString(),
+    evidence:rows.map(a=>a.reportHash),source:{product:f.identity(f.product),tool:f.identity(f.root)},
+    hypothesis:'new independently diagnosed correction '+rows.length+' '+rows.at(-1).reportHash,change:{path:'fix.ts',line:1}};
+}
+test('an exact one-prestate authority permits a fourth correction without resetting the chain or old evidence',async t=>{
+  const f=setup(t);f.o.journey=async c=>c.check('contact',false);
+  const one=await f.runner(f.o);f.change('p2');await f.runner(f.o);f.change('p3');f.o.review=latestReview(f);await f.runner(f.o);
+  const old=readFileSync(join(one.paths.dir,'report.json'));f.change('p4');f.o.review=latestReview(f);
+  await assert.rejects(f.runner(f.o),/repair-ceiling/);continuation(f);
+  const prior=f.o.review.evidence;f.o.review.evidence=f.ledger().attempts.map(a=>a.reportHash);
+  await assert.rejects(f.runner(f.o),/review-evidence-mismatch/);f.o.review.evidence=prior;
+  f.o.journey=async c=>c.check('contact',true);const four=await f.runner(f.o);
+  assert.equal(four.status,'PASS');assert.equal(four.repairAttempt,4);assert.equal(f.ledger().attempts.length,4);
+  assert.equal(f.ledger().cycles.length,1);assert.deepEqual(readFileSync(join(one.paths.dir,'report.json')),old);
+  assert.deepEqual(four.continuationAuthority,f.o.continuationAuthority);assert.equal(f.ledger().continuationAuthorities.length,1);
+});
+test('authorized product relocation verifies the frozen root and still requires a relevant source repair',async t=>{
+  let identity;const f=setup(t,{source:r=>identity(r)});identity=f.identity;
+  f.o.journey=async c=>c.check('contact',false);const first=await f.runner(f.o),old=readFileSync(join(first.paths.dir,'report.json'));
+  const to=join(f.root,'relocated');mkdirSync(to);writeFileSync(join(to,'fix.ts'),'export const repaired = 2;');
+  identity=r=>resolve(r)===to?{root:to,head:'p2'}:f.identity(r);f.o.sourceRoot=to;
+  f.o.repair={root:to,from:'p1',to:'p2',paths:['fix.ts'],scope:'reviewed source relocation and correction',hypothesis:'actual corrected current source'};
+  await assert.rejects(f.runner(f.o),/planned-source-mismatch/);
+  continuation(f,{maximum:3,current:{product:identity(to),tool:identity(f.root)},relocations:[{from:f.identity(f.product),to:identity(to),
+    sourceFiles:[{path:'fix.ts',hash:createHash('sha256').update(readFileSync(join(f.product,'fix.ts'))).digest('hex')}]}]});
+  f.o.journey=async c=>c.check('contact',true);const second=await f.runner(f.o);
+  assert.equal(second.status,'PASS');assert.equal(second.repairAttempt,2);assert.equal(f.ledger().cycles.length,1);
+  assert.deepEqual(readFileSync(join(first.paths.dir,'report.json')),old);
+  assert.equal(readFileSync(join(f.product,'fix.ts'),'utf8'),'export const repaired = true;\n');
+});
+async function relocatedNewCycle(t) {
+  let identity;const f=setup(t,{source:r=>identity(r)});identity=f.identity;
+  f.o.history={count:7,evidence:[]};const first=await f.runner(f.o),prior=f.ledger();
+  const to=join(f.root,'new-product');mkdirSync(to);writeFileSync(join(to,'fix.ts'),'export const differentDepiction = true;');
+  const identities=new Map([[to,{root:to,head:'p2'}]]);identity=r=>identities.get(resolve(r))??f.identity(r);
+  f.o.sourceRoot=to;f.o.cycle={id:'different-depiction',fix:{root:to,from:'p1',to:'p2',paths:['fix.ts'],scope:'new declared-body depiction concern'},
+    arms:{candidate:identity(to)},plan:[{arm:'candidate',repeat:1}]};
+  const relocation={kind:'product',from:f.identity(f.product),to:identity(to),sourceFiles:[{path:'fix.ts',hash:createHash('sha256').update(readFileSync(join(f.product,'fix.ts'))).digest('hex')}]};
+  const grant=()=>continuation(f,{maximum:3,current:{product:identity(to),tool:identity(f.root)},relocations:[relocation]});
+  return {f,to,first,prior,relocation,grant,identities};
+}
+test('a separately authorized material cycle preserves the completed cycle, reports, attempts and capture counts across protected roots',async t=>{
+  const {f,first,prior,grant}=await relocatedNewCycle(t),old=readFileSync(join(first.paths.dir,'report.json'));
+  await assert.rejects(f.runner(f.o),/cycle-change-from-mismatch/);grant();const next=await f.runner(f.o),after=f.ledger();
+  assert.equal(next.status,'PASS');assert.equal(next.captureOrdinal,9);assert.equal(next.repairAttempt,1);
+  assert.equal(after.historicalCaptures,7);assert.equal(after.captures,2);assert.equal(after.cycles.length,2);
+  assert.deepEqual(after.cycles[0],prior.cycles[0]);assert.deepEqual(after.attempts[0],prior.attempts[0]);assert.equal(after.attempts.length,2);
+  assert.deepEqual(readFileSync(join(first.paths.dir,'report.json')),old);assert.equal(readFileSync(join(f.product,'fix.ts'),'utf8'),'export const repaired = true;\n');
+});
+for(const defect of ['old root','old head','new root','new head','kind','old bytes','unchanged fix'])
+test(`new material cycle rejects a relocation with ${defect}`,async t=>{
+  const {f,to,prior,relocation,grant,identities}=await relocatedNewCycle(t);
+  if(defect==='old root'){
+    const other=join(f.root,'unrecorded-product');mkdirSync(other);writeFileSync(join(other,'fix.ts'),'export const repaired = true;\n');
+    identities.set(other,{root:other,head:'p1'});relocation.from=identities.get(other);
+  }
+  if(defect==='old head'){
+    identities.set(f.product,{root:f.product,head:'unrecorded'});relocation.from=identities.get(f.product);f.o.cycle.fix.from='unrecorded';
+  }
+  if(defect==='new root')relocation.to={root:f.product,head:'p2'};
+  if(defect==='new head')relocation.to={root:to,head:'unrecorded'};
+  if(defect==='kind'){relocation.kind='tool';relocation.to=f.identity(f.root);}
+  grant();
+  if(defect==='old bytes')writeFileSync(join(f.product,'fix.ts'),'changed frozen source');
+  if(defect==='unchanged fix'){f.o.cycle.fix.to='p1';identities.set(to,{root:to,head:'p1'});relocation.to=identities.get(to);grant();}
+  const why=defect.startsWith('new ')?/continuation-old-source/:defect==='old bytes'?/continuation-old-source-files/:defect==='unchanged fix'?/material-change-required/:/cycle-change-from-mismatch/;
+  await assert.rejects(f.runner(f.o),why);assert.deepEqual(f.ledger(),prior);assert.equal(f.children.length,1,'rejection launches no additional resource');
+});
+test('an explicitly relocated tool and identical ledger retain counts and require a material tool correction',async t=>{
+  let identity;const f=setup(t,{source:r=>identity(r)});identity=f.identity;
+  writeFileSync(join(f.root,'fix.ts'),'frozen helper');f.o.journey=async c=>c.check('contact',false);await f.runner(f.o);
+  const fromFile=f.o.ledger,old=readFileSync(fromFile),to=join(f.root,'new-tool');mkdirSync(to);writeFileSync(join(to,'fix.ts'),'corrected helper');
+  identity=r=>resolve(r)===to?{root:to,head:'t2'}:f.identity(r);
+  f.o.toolRoot=to;f.o.ledger=join(to,'ledger.json');writeFileSync(f.o.ledger,old);
+  f.o.repair={root:to,from:'t1',to:'t2',paths:['fix.ts'],scope:'actual helper compatibility correction'};
+  const options={current:{product:identity(f.product),tool:identity(to)}};
+  continuation(f,options);await assert.rejects(f.runner(f.o),/repair-from-mismatch/);
+  options.relocations=[{kind:'tool',from:identity(f.root),to:identity(to),sourceFiles:[{path:'fix.ts',hash:createHash('sha256').update(readFileSync(join(f.root,'fix.ts'))).digest('hex')}]}];
+  const a=continuation(f,options);a.ledgerRelocation={fromFile,hash:createHash('sha256').update(old).digest('hex'),toFile:f.o.ledger};
+  writeFileSync(f.o.continuationAuthority.file,JSON.stringify(a));f.o.continuationAuthority.hash=createHash('sha256').update(readFileSync(f.o.continuationAuthority.file)).digest('hex');
+  f.o.journey=async c=>c.check('contact',true);const report=await f.runner(f.o);
+  assert.equal(report.status,'PASS');assert.equal(report.repairAttempt,2);assert.equal(f.ledger().attempts.length,2);assert.equal(f.ledger().cycles.length,1);
+  assert.deepEqual(readFileSync(fromFile),old);assert.equal(report.source.tool.root,to);
+});
+test('a continuation cannot bypass stopped, unfinished or cleanup-failed ownership',async t=>{
+  const f=setup(t);f.o.journey=async c=>c.check('contact',false);await f.runner(f.o);f.change('p2');
+  const state=f.ledger();state.cycles[0].stopped='cleanup failed';writeFileSync(f.o.ledger,JSON.stringify(state));continuation(f);
+  await assert.rejects(f.runner(f.o),/repair-ceiling/);
+  delete state.cycles[0].stopped;state.cycles[0].inFlight='owned';writeFileSync(f.o.ledger,JSON.stringify(state));continuation(f);
+  await assert.rejects(f.runner(f.o),/unfinished-attempt/);
+  const g=setup(t,{stop:async()=>{throw Error('cleanup failed');}});await g.runner(g.o);g.change('p2');continuation(g);
+  await assert.rejects(g.runner(g.o),/EEXIST/);assert.ok(existsSync(g.o.ledger+'.lock'));
 });
 test('two predeclared repeats per arm allow passes, but a failure cannot be sidestepped and counts all three tries', async t => {
   const f = setup(t); f.o.cycle.arms.baseline = { root: f.product, head: 'p1' };
@@ -447,4 +552,166 @@ test('an undeclared abort not in flight at a driver navigation still fails, as d
     const {report,network}=await abortSample(t,journey);
     assert.equal(report.status,'FAIL',name);assert.match(report.error,/unexpected-network-error/,name);assert.equal(network[0].expected,false,name);
   }
+});
+
+test('native customer page owns finite commands and service groups without qualifying injected proof', async t => {
+  const services = []; let verified = false;
+  const f = setup(t, { boot: async o => {
+    const finite = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null }); o.onSpawn(finite, { transient: true, processGroup: true }); finite.exitCode = 0; finite.emit('exit', 0);
+    for (let i = 0; i < 3; i++) { const c = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null }); services.push(c); o.onSpawn(c, { processGroup: true }); }
+    return { child: services[0], children: services, base: `https://example.com:${o.port}`, viewer: `https://example.com:${o.port}/w/fixture/`, dataDir: o.data, recipe: { verify() { verified = true; } } };
+  } });
+  f.o.world.kind = 'native-page'; const report = await f.runner(f.o);
+  assert.equal(report.status, 'PASS'); assert.equal(report.qualified, false); assert.equal(verified, true);
+  assert.equal(report.teardown.children.length, 4); assert.ok(report.teardown.children.every(c => c.exited));
+});
+test('native customer-page partial startup closes registered services before a browser can exist', async t => {
+  const f = setup(t, { boot: async o => {
+    for (let i = 0; i < 2; i++) { const c = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null }); o.onSpawn(c, { processGroup: true }); }
+    throw Error('native-page startup failure');
+  } });
+  f.o.world.kind = 'native-page'; const report = await f.runner(f.o);
+  assert.equal(report.status, 'BOOT_ABORT'); assert.equal(report.browserStarted, false);
+  assert.equal(report.teardown.children.length, 2); assert.ok(report.teardown.children.every(c => c.exited)); assert.equal(report.qualified, false);
+});
+
+test('browser ownership and observation count survive calibration rejection, including failed close', async t => {
+  for (const closeFails of [false, true]) {
+    let closeCalls = 0;
+    const f = setup(t, { browser: async o => {
+      o.onOpened({ close: async () => { closeCalls++; if (closeFails) throw Error('context-close-failed'); } });
+      throw Error('capture-calibration-failed');
+    } });
+    const report = await f.runner(f.o);
+    assert.equal(report.status, closeFails ? 'CLEANUP_FAIL' : 'BOOT_ABORT');
+    assert.equal(report.browserObservationStarted, true); assert.equal(report.browserStarted, false);
+    assert.equal(report.captureOrdinal, 1); assert.equal(f.ledger().captures, 1); assert.equal(closeCalls, 1);
+    assert.equal(report.teardown.browserClosed, closeFails ? undefined : true);
+    assert.equal(report.teardown.worldStopped, true); assert.equal(report.qualified, false);
+    if (closeFails) assert.match(report.teardown.browserError, /context-close-failed/);
+  }
+});
+
+test('late onOpened then setup rejection closes the real context without rewriting frozen evidence', async t => {
+  for (const closeFails of [false, true]) {
+    const controller = new AbortController(); let onOpened, rejectSetup, closes = 0;
+    const f = setup(t, { browser: async o => {
+      onOpened = o.onOpened; setTimeout(() => controller.abort(Error('launch interrupted')), 1);
+      return await new Promise((_, reject) => { rejectSetup = reject; });
+    } });
+    f.o.signal = controller.signal;
+    const report = await f.runner(f.o);
+    assert.equal(report.status, 'CLEANUP_FAIL'); assert.equal(report.teardown.browserClosed, false);
+    const original = readFileSync(join(report.paths.dir, 'report.json')), ledger = readFileSync(f.o.ledger);
+    onOpened({ close: async () => { closes++; if (closeFails) throw Error('late-close-failed'); } });
+    rejectSetup(Error('calibration-aborted-after-open'));
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(closes, 1); assert.deepEqual(readFileSync(join(report.paths.dir, 'report.json')), original);
+    assert.deepEqual(readFileSync(f.o.ledger), ledger); assert.equal(report.browserObservationStarted, undefined);
+    const evidence = JSON.parse(readFileSync(join(report.paths.dir, 'late-browser-cleanup.json')));
+    assert.equal(evidence.browserOpenedAfterAbort, true); assert.equal(evidence.closed, !closeFails);
+    assert.match(evidence.setupError, /calibration-aborted-after-open/);
+    if (closeFails) assert.match(evidence.error, /late-close-failed/);
+  }
+});
+test('a survey cycle may run its journey for up to 600 s; any other cycle keeps 90 s', async t => {
+  const f = setup(t);
+  await assert.rejects(f.runner({ ...f.o, journeyTimeoutMs: 90001 }), /timeout-out-of-bounds/);
+  const survey = { ...f.o, cycle: { ...f.o.cycle, id: 'survey-long-build' } };
+  await assert.rejects(f.runner({ ...survey, journeyTimeoutMs: 600001 }), /timeout-out-of-bounds/);
+  const r = await f.runner({ ...survey, journeyTimeoutMs: 600000 }); assert.equal(r.status, 'PASS');
+  assert.equal(journeyCap(survey), 600000); assert.equal(journeyCap(f.o), 90000); assert.equal(journeyCap({ cycle: { id: 'corrective-survey-' } }), 90000);
+});
+test('a ledger moved to another machine keeps its records, reads them at the new place and needs a new cycle there', async t => {
+  let identity; const f = setup(t, { source: r => identity(r) }); identity = f.identity;
+  f.o.journey = async c => c.check('contact', false); await f.runner(f.o);
+  // The whole tool folder (ledger and evidence) is copied to another place; the product is checked out there too.
+  const to = join(f.root, 'farm'), tool = join(to, 'tool'), product = join(to, 'product'); mkdirSync(to);
+  execFileSync('cp', ['-R', f.product, product]);
+  mkdirSync(tool); for (const name of ['ledger.json', 'runs']) execFileSync('cp', ['-R', join(f.root, name), join(tool, name)]);
+  const fromFile = f.o.ledger, hash = createHash('sha256').update(readFileSync(fromFile)).digest('hex');
+  identity = r => resolve(r) === product ? { root: product, head: 'p2' } : resolve(r) === tool ? { root: tool, head: 't1' } : f.identity(r);
+  Object.assign(f.o, { toolRoot: tool, sourceRoot: product, ledger: join(tool, 'ledger.json'), journey: async c => c.check('contact', true),
+    cycle: { id: 'farm-1', fix: { root: product, from: 'p1', to: 'p2', paths: ['fix.ts'], scope: 'next product head, on the farm' },
+      arms: { candidate: { root: product, head: 'p2' } }, plan: [{ arm: 'candidate', repeat: 1 }] } });
+  rmSync(join(f.root, 'runs'), { recursive: true });   // the old place's evidence is gone: only the copy can be read
+  await assert.rejects(f.runner(f.o), /ENOENT/);
+  f.o.ledgerMove = { from: fromFile, hash: '0'.repeat(64), roots: [{ from: f.root, to: tool }, { from: f.product, to: product }] };
+  await assert.rejects(f.runner(f.o), /ledger-move-hash/);
+  f.o.ledgerMove.hash = hash;
+  const r = await f.runner(f.o), after = f.ledger();
+  assert.equal(r.status, 'PASS'); assert.equal(after.attempts.length, 2); assert.equal(after.cycles.length, 2);
+  assert.equal(after.attempts[0].runDir.startsWith(f.root + '/runs/'), true);   // the old record keeps its own paths
+  assert.deepEqual(after.moves.map(m => [m.from, m.to, m.hash]), [[fromFile, f.o.ledger, hash]]);
+  await assert.rejects(f.runner(f.o), /ledger-move-hash|passing-scenario-rerun/);
+  delete f.o.ledgerMove; await assert.rejects(f.runner(f.o), /passing-scenario-rerun/);
+});
+
+// E206: a survey step restarts the world server with the page open; the step is in the report, a failure is named.
+async function restartSample(t, { restart = async () => {}, journey }) {
+  const services = [], ctx = {};
+  const browser = async (o, paths, base) => {
+    let url = base; const page = Object.assign(new EventEmitter(), { url: () => url, screenshot: async () => Buffer.from('PNG'), locator: () => ({ ariaSnapshot: async () => '- world' }), goto: async v => { url = v; } });
+    return { page, close: async () => {} };
+  };
+  const f = setup(t, { browser, restart: (...a) => restart({ ...ctx, services }, ...a), boot: async o => {
+    for (let i = 0; i < 3; i++) { const c = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null }); services.push(c); o.onSpawn(c, { processGroup: true }); }
+    return { child: services[0], children: services, base: `https://example.com:${o.port}`, viewer: `https://example.com:${o.port}/w/fixture/`, dataDir: o.data, recipe: { verify() {} } };
+  } });
+  f.o.world.kind = 'native-page';
+  f.o.journey = async c => { ctx.page = c.page; ctx.origin = new URL(c.base).origin; await journey(c); c.check('observed', true); };
+  const report = await f.runner(f.o);
+  return { report, network: JSON.parse(readFileSync(join(report.paths.dir, 'network.json'))), console: JSON.parse(readFileSync(join(report.paths.dir, 'console.json'))) };
+}
+const reset = (origin, path) => ({ method: () => 'GET', url: () => origin + path, failure: () => ({ errorText: 'net::ERR_CONNECTION_RESET' }) });
+const reconnectErrors = async ({ page, origin }) => {
+  page.emit('requestfailed', reset(origin, '/w/fixture/v1/bootstrap')); page.emit('response', { status: () => 502, url: () => origin + '/w/fixture/v1/live' });
+  page.emit('console', { type: () => 'error', text: () => 'WebSocket connection closed', location: () => null });
+};
+test('a restart step keeps the page open, records the step and treats its own reconnect errors as the restart\'s', async t => {
+  let answer, reconnected = 0;
+  const { report, network, console } = await restartSample(t, { restart: reconnectErrors, journey: async c => {
+    answer = await c.restartWorld('world-restarted', { reconnected: async () => { reconnected++; } }); } });
+  assert.equal(report.status, 'PASS', report.error); assert.equal(reconnected, 1);
+  assert.equal(report.restarts.length, 1); assert.equal(report.restarts[0].step, 'world-restarted'); assert.equal(report.restarts[0].ok, true);
+  assert.ok(report.restarts[0].restartedAt && report.restarts[0].reconnectedAt); assert.equal(answer.ok, true);
+  assert.deepEqual(network.map(e => [e.duringRestart, e.expected]), [['world-restarted', true], ['world-restarted', true]]);
+  assert.equal(console[0].duringRestart, 'world-restarted');
+});
+test('outside a restart the same errors fail the run, and a page error during one still fails it', async t => {
+  const outside = await restartSample(t, { journey: async c => reconnectErrors({ page: c.page, origin: new URL(c.base).origin }) });
+  assert.equal(outside.report.status, 'FAIL'); assert.match(outside.report.error, /unexpected-network-error/);
+  const crashed = await restartSample(t, { restart: async ({ page }) => page.emit('pageerror', Error('page broke on reconnect')),
+    journey: c => c.restartWorld('world-restarted', { reconnected: async () => {} }) });
+  assert.equal(crashed.report.status, 'FAIL'); assert.match(crashed.report.error, /unexpected-console-error/);
+});
+test('a restart that fails, a world that ends during one and a page that never reconnects end the run by name', async t => {
+  const refused = await restartSample(t, { restart: async () => { throw Error('worldd: no such folder'); },
+    journey: c => c.restartWorld('world-restarted', { reconnected: async () => {} }) });
+  assert.equal(refused.report.status, 'FAIL'); assert.equal(refused.report.assertion, 'proof.world-restart-failed');
+  assert.match(refused.report.error, /world-restarted: worldd: no such folder/); assert.equal(refused.report.restarts[0].ok, false);
+  const ended = await restartSample(t, { restart: ({ services }) => new Promise(() => { services[0].exitCode = 1; services[0].emit('exit', 1); }),
+    journey: c => c.restartWorld('world-restarted', { reconnected: async () => {} }) });
+  assert.equal(ended.report.status, 'FAIL'); assert.equal(ended.report.assertion, 'proof.world-restart-failed');
+  const stuck = await restartSample(t, { journey: c => c.restartWorld('world-restarted', { reconnected: async () => { throw Error('carry-proof.page-still-arriving'); } }) });
+  assert.equal(stuck.report.status, 'FAIL'); assert.equal(stuck.report.assertion, 'proof.page-reconnect-failed');
+  assert.ok(stuck.report.restarts[0].restartedAt); assert.equal(stuck.report.restarts[0].ok, false);
+  const notPage = setup(t); notPage.o.journey = c => c.restartWorld('world-restarted', { reconnected: async () => {} });
+  const r = await notPage.runner(notPage.o); assert.equal(r.status, 'FAIL'); assert.match(r.error, /restart-invalid/);
+});
+test('run.sh\'s restart answers: restarted, restart-failed, ended; a child that is not run.sh is refused', async () => {
+  const { spawn } = await import('node:child_process'), { restartRunShWorld } = await import('./owned-attempt.mjs');
+  const dir = mkdtempSync(join(parent, 'run-sh-')), script = join(dir, 'v2/tools/dev/run.sh'); mkdirSync(join(dir, 'v2/tools/dev'), { recursive: true });
+  try {
+    const answer = async line => {
+      writeFileSync(script, `trap '${line}' USR1\necho up\nwhile sleep 0.05; do :; done\n`);
+      const child = spawn('bash', [script], { stdio: ['ignore', 'pipe', 'ignore'] });
+      await new Promise(ok => child.stdout.once('data', ok));
+      try { return await restartRunShWorld(child, { timeoutMs: 3000 }).then(() => 'restarted', e => e.message); } finally { child.kill(); }
+    };
+    assert.equal(await answer('echo "restarted worldd"'), 'restarted');
+    assert.equal(await answer('echo "restart-failed worldd: no socket"; exit 1'), 'worldd: no socket');
+    assert.equal(await answer('exit 1'), 'run.sh ended');
+    assert.throws(() => restartRunShWorld(Object.assign(new EventEmitter(), { pid: 1, stdout: new EventEmitter(), spawnargs: ['bash', 'other.sh'] })), /restart-unavailable/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

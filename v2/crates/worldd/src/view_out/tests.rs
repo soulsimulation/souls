@@ -12,6 +12,7 @@ use replica::effects::{
 use replica::ids::{Id, Scope};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::stream::Player;
+use replica::stream::public::read_context;
 use replica::views::Level;
 use replica::world_model::Audience;
 use std::process::Command;
@@ -19,8 +20,16 @@ use std::process::Command;
 thread_local! {
     /// Replays with the whole-state reference path instead of the tree-reading one (#3667's regression).
     pub(super) static WHOLE_STATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Takes every structural part on a copy of the whole tree, as before 0.136: the in-place path's reference.
+    pub(super) static COPY_PART: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// How many whole-tree projections the public writer's idle has made (#3603).
     pub(super) static IDLE_PROJECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// How many copies of the whole published state the public writer has made where it reads it (#6012).
+    pub(super) static STATE_COPIES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// How many times the public writer has read a new generation's baseline into a player (#6012).
+    pub(super) static BASELINE_STARTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// The OS makes no thread for the writer's side-by-side writes ([`super::beside`]).
+    pub(super) static NO_THREADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn header() -> Header {
@@ -235,6 +244,7 @@ fn kill_child() {
 }
 
 #[test]
+#[allow(clippy::disallowed_methods)] // A child process on the real clock: the wait for its rewrites is real time.
 fn a_writer_killed_mid_write_leaves_no_broken_part() {
     let h = header();
     let base = scratch("kill");
@@ -248,13 +258,24 @@ fn a_writer_killed_mid_write_leaves_no_broken_part() {
             .stdout(std::process::Stdio::null())
             .spawn()
             .expect("the child");
-        std::thread::sleep(Duration::from_millis(150 + (round * 37) % 250));
+        // On the child, not the wall clock (on a loaded machine a debug child takes longer than a fixed sleep to pack its
+        // parts): killed once it is rewriting the last part (its part 4 is there), at a moment that varies by round.
+        let dir = root.join(stream::dir(&h, &key(&h)));
+        let until = std::time::Instant::now() + Duration::from_secs(60);
+        while !dir.join("4").exists() {
+            assert!(
+                child.try_wait().expect("the child's state").is_none(),
+                "the child ended before its rewrites"
+            );
+            assert!(
+                std::time::Instant::now() < until,
+                "the child rewrites its last part"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis((round * 37) % 50));
         child.kill().expect("killed");
         let _ = child.wait();
-        let dir = root.join(stream::dir(&h, &key(&h)));
-        if !dir.exists() {
-            continue;
-        }
         let hb = fs::read(root.join(stream::header_path(&h))).expect("the header");
         Header::read(&hb).expect("the header is whole");
         for (name, bytes) in files(&dir) {
@@ -1740,7 +1761,7 @@ fn w3e_public_and_private_root_flights_return_settle_arrive_and_duplicate_events
                     let before_version = reader.version();
                     let before_next = reader.next();
                     let mut part = object_map(&bytes).unwrap();
-                    let mut context = object_map(&obj_bytes(&part, 10).unwrap()).unwrap();
+                    let mut context = read_context(&obj_bytes(&part, 10).unwrap()).unwrap();
                     let Value::Array(rows) = context.get_mut(&8).unwrap() else {
                         panic!("version rows")
                     };
@@ -1974,7 +1995,7 @@ fn w3e_store_only_restart_preserves_old_bytes_cursor_and_live_reader() {
     );
     assert_eq!(untouched.hash().unwrap(), before);
     let mut corrupted = object_map(&old).unwrap();
-    let mut context = object_map(&obj_bytes(&corrupted, 10).unwrap()).unwrap();
+    let mut context = read_context(&obj_bytes(&corrupted, 10).unwrap()).unwrap();
     context.insert(2, Value::Bytes(vec![0; 32]));
     corrupted.insert(10, Value::Bytes(wire(Value::Map(context)).unwrap()));
     assert_eq!(
@@ -2771,7 +2792,13 @@ fn replay_output(whole_state: bool) -> Vec<u8> {
     use replica::effects::TransferRec;
     WHOLE_STATE.set(whole_state);
     let h = header();
-    let d = scratch(&format!("3667-replay-{whole_state}"));
+    // Two tests replay it at once: each its own folder.
+    let thread =
+        format!("{:?}", std::thread::current().id()).replace(|c: char| !c.is_ascii_digit(), "");
+    let d = scratch(&format!(
+        "3667-replay-{whole_state}-{}-{thread}",
+        COPY_PART.get()
+    ));
     let views = d.join("views");
     let n = |s: u8| Id::new(Scope([0x90 + s; 16]), 1).unwrap();
     let (body, hidden, carrier, child, foreign) = (n(1), n(2), n(3), n(4), n(5));
@@ -3132,16 +3159,18 @@ fn i3822_deferred_parts_make_the_checked_state_and_a_wrong_one_is_refused_once_v
             .unwrap()
     );
     // A part whose delta does not make the state its digest claims: played deferred it is taken, and refused at verify.
+    // The delta, version and effects stay as written (a valid stream record); only the claimed result digest, in the
+    // context (4) and the part's hash (7) alike, is not the state's.
     let last = parts.len() - 1;
     let mut corrupted = object_map(&parts[last]).unwrap();
-    let mut context = object_map(&obj_bytes(&corrupted, 10).unwrap()).unwrap();
-    let Some(Value::Map(delta)) = context.get_mut(&5) else {
-        panic!("a part's context holds its delta")
+    let mut context = read_context(&obj_bytes(&corrupted, 10).unwrap()).unwrap();
+    let Some(Value::Bytes(claimed)) = context.get(&4).cloned() else {
+        panic!("a part's context holds its result digest")
     };
-    let Some(Value::Uint(v)) = delta.get(&1).cloned() else {
-        panic!("the delta holds the version")
-    };
-    delta.insert(1, Value::Uint(v + 7));
+    assert_eq!(claimed.len(), 32);
+    let wrong_digest = Value::Bytes(claimed.iter().map(|b| !b).collect());
+    context.insert(4, wrong_digest.clone());
+    corrupted.insert(7, wrong_digest);
     corrupted.insert(10, Value::Bytes(wire(Value::Map(context)).unwrap()));
     let corrupted = wire(Value::Map(corrupted)).unwrap();
     let mut wrong = PublicPlayer::start(h.stored(), &baseline).unwrap();
@@ -3505,7 +3534,12 @@ fn i3948_set(seq: u64, node: Id, to: u64) -> Effect {
 /// Whether `bytes` hold `id` as a record names it.
 fn i3948_names(bytes: &[u8], id: Id) -> bool {
     let pat = encode(&id.to_value()).unwrap();
-    bytes.windows(pat.len()).any(|w| w == pat)
+    let has = |b: &[u8]| b.windows(pat.len()).any(|w| w == pat);
+    // A part's context (10) may travel packed: it is searched unpacked as well.
+    let context = object_map(bytes)
+        .and_then(|p| obj_bytes(&p, 10))
+        .and_then(|c| read_context(&c));
+    has(bytes) || context.is_ok_and(|c| has(&wire(Value::Map(c)).unwrap()))
 }
 /// Whether a public player's node rows name node `id`.
 fn i3948_holds(p: &PublicPlayer, id: Id) -> bool {
@@ -3781,8 +3815,78 @@ fn i3948_a_stream_begun_before_drops_closed_contents_at_its_next_generation() {
     assert_eq!(again.player.state(), &state);
 }
 
+#[test]
+/// stream-bytes-t3: a generation whose baseline is in format 1 rolls over into format 2 with no hand-off, so a reader
+/// of format 1 (a page from before) re-installs from the new baseline, where it finds a format it cannot read and
+/// reloads, instead of crossing into packed parts; a restart recovers that; the next rollover hands off again.
+fn t3_a_baseline_format_change_has_no_hand_off() {
+    use replica::stream::public::{FORMAT, PLAIN_FORMAT, baseline_format};
+    let h = header();
+    let d = scratch("t3-format");
+    let views = d.join("views");
+    let store = directoryd::directory::store::Memory::default();
+    let thing = Id::new(Scope([0x73; 16]), 1).unwrap();
+    let mut actual = Replica::start(h.stored()).unwrap();
+    actual
+        .apply_bytes(&w3e_packet(&h, vec![i3948_create(&h, 0, thing, h.zone, 3)]))
+        .unwrap();
+    let initial = actual.frozen();
+    let start = |initial: Replica| PublicStart {
+        root: &views,
+        header: &h,
+        key: key(&h),
+        initial,
+        record: 0,
+        checkpoint: None,
+        text: None,
+        names: None,
+        clock_seed: None,
+        history: None,
+    };
+    let mut out = PublicWriter::open(start(actual.frozen()), &store).unwrap();
+    // As a writer before this change wrote it: the generation's baseline names format 1.
+    let mut old = object_map(&out.baseline).unwrap();
+    old.insert(1, Value::Uint(PLAIN_FORMAT));
+    out.set_baseline(&wire(Value::Map(old)).unwrap());
+    out.player = PublicPlayer::start(h.stored(), &out.baseline).unwrap();
+    let first = out.baseline.clone();
+    out.generation_parts = 1;
+    let gen0 = out.generation_dir();
+    let p = w3e_packet(&h, vec![i3948_set(1, thing, 1)]);
+    actual.apply_bytes(&p).unwrap();
+    out.push(0, &p).unwrap();
+    out.flush().unwrap();
+    assert_ne!(out.generation_dir(), gen0, "rolled over");
+    let late = fs::read(out.generation_dir().join("baseline")).unwrap();
+    assert_eq!(baseline_format(&late), Some(FORMAT));
+    assert!(out.handoff.is_none(), "no hand-off across a format change");
+    let pointer = object_map(&fs::read(out.dir.join(POINTER)).unwrap()).unwrap();
+    assert!(
+        !pointer.contains_key(&9) && !pointer.contains_key(&10),
+        "a viewer re-installs from the new baseline"
+    );
+    let state = out.player.state().clone();
+    drop(out);
+    let mut again = PublicWriter::open(start(initial), &store).unwrap();
+    assert!(again.handoff.is_none(), "a restart recovers no hand-off");
+    assert_eq!(again.player.state(), &state);
+    // A baseline whose state is not the last one is refused whatever its format: only the hand-off is skipped.
+    let refused = again.next_generation(first, Vec::new(), false).unwrap_err();
+    assert_eq!(refused.name, "stream-rollover");
+    // Format 2 to format 2: a viewer crosses as before.
+    again.generation_parts = 1;
+    let p = w3e_packet(&h, vec![i3948_set(2, thing, 2)]);
+    actual.apply_bytes(&p).unwrap();
+    again.push(1, &p).unwrap();
+    again.flush().unwrap();
+    assert!(again.handoff.is_some(), "the same format hands off again");
+    let pointer = object_map(&fs::read(again.dir.join(POINTER)).unwrap()).unwrap();
+    assert!(pointer.contains_key(&9) && pointer.contains_key(&10));
+}
+
 /// #4192: a take or a sit (a leave and its arrive in one cut), links made and ended (one to a private node, which is
-/// never public), and a node moved with what is under it are each published from their rows, not as a whole cut, and
+/// never public), a node moved with what is under it, and a node made with a link to it (an activity offered) are
+/// each published from their rows, not as a whole cut, and
 /// the parts and words are the same bytes as when every cut is worked out whole.
 #[test]
 fn i4192_takes_sits_and_links_are_cuts_by_rows_with_the_same_bytes_as_whole_cuts() {
@@ -3790,11 +3894,32 @@ fn i4192_takes_sits_and_links_are_cuts_by_rows_with_the_same_bytes_as_whole_cuts
     let (whole, whole_whole) = i4192_run(false);
     assert!(whole.len() > 1000, "the log published");
     assert!(rows == whole, "the cuts by rows differ from the whole cuts");
-    assert_eq!(whole_whole, 5, "every reference cut is whole");
-    assert_eq!(rows_whole, 0, "a take, a sit or a link is a cut by rows");
+    assert_eq!(whole_whole, 6, "every reference cut is whole");
+    assert_eq!(
+        rows_whole, 0,
+        "a take, a sit, a link or a node made with its link is a cut by rows"
+    );
 }
 
 fn i4192_run(incremental: bool) -> (Vec<u8>, u64) {
+    i4192_run_with(incremental, false)
+}
+
+/// The writer's side-by-side writes (a part's recovery objects to the spool, its two files) are done in turn on its own
+/// thread when the OS makes none, never a panic of the stream's thread: the same files and spool, byte for byte.
+#[test]
+fn a_writer_with_no_thread_to_spare_writes_the_same_parts_in_turn() {
+    let (beside, _) = i4192_run_with(true, true);
+    NO_THREADS.set(true);
+    let (in_turn, _) = i4192_run_with(true, true);
+    NO_THREADS.set(false);
+    assert!(beside.len() > 1000, "the log published");
+    assert!(beside == in_turn, "the parts written in turn differ");
+}
+
+/// `spooled`: the recovery chain goes to a spool beside the views (R15), as a served world's does, and the spool's
+/// files are compared too.
+fn i4192_run_with(incremental: bool, spooled: bool) -> (Vec<u8>, u64) {
     use replica::effects::TransferRec;
     let h = header();
     let mut actual = Replica::restored(
@@ -3802,7 +3927,10 @@ fn i4192_run(incremental: bool) -> (Vec<u8>, u64) {
         replica::tree::Tree::start(h.zone, h.kinds[0].clone()),
         0,
     );
-    let d = scratch(&format!("4192-rows-{incremental}"));
+    let d = scratch(&format!(
+        "4192-rows-{incremental}-{spooled}-{}",
+        NO_THREADS.get()
+    ));
     let cp = w3e_checkpoint(&d.join("cp"), &h, &mut actual, 0);
     let store = directoryd::directory::store::Memory::default();
     let words = Arc::new(
@@ -3815,10 +3943,11 @@ fn i4192_run(incremental: bool) -> (Vec<u8>, u64) {
     let n = |s: u8| Id::new(Scope([0x90 + s; 16]), 1).unwrap();
     let (carrier, child, foreign, hidden) = (n(1), n(2), n(3), n(4));
     let (l1, l2, t1, t2) = (n(5), n(6), n(7), n(8));
+    let (offered, l3) = (n(9), n(10));
     let said = words
         .write(b"words on the child", Audience::Everyone, child)
         .unwrap();
-    let mut out = PublicWriter::open(
+    let mut out = PublicWriter::open_spooled(
         PublicStart {
             root: &d.join("views"),
             header: &h,
@@ -3832,6 +3961,8 @@ fn i4192_run(incremental: bool) -> (Vec<u8>, u64) {
             history: None,
         },
         &store,
+        Closed::default(),
+        spooled.then(|| (d.join("spool"), "test-store".to_owned())),
     )
     .unwrap();
     out.incremental = incremental;
@@ -3913,6 +4044,11 @@ fn i4192_run(incremental: bool) -> (Vec<u8>, u64) {
         vec![link(9, l2, hidden)],
         vec![unlink(10, l1), unlink(11, l2)],
         vec![move_to(12, foreign, t2, carrier), arrive(13, t2, carrier)],
+        // An activity offered: its node and the asker's member link to it, in one entry.
+        vec![
+            w3e_create(&h, 14, offered, h.zone, everyone),
+            link(15, l3, offered),
+        ],
     ];
     let mut whole = 0;
     for (i, effects) in log.into_iter().enumerate() {
@@ -3935,6 +4071,32 @@ fn i4192_run(incremental: bool) -> (Vec<u8>, u64) {
         all.extend(bytes);
     }
     all.extend(wire(out.public_player().state().clone()).unwrap());
+    if spooled {
+        // Every file under the spool, by its path there.
+        let mut todo = vec![d.join("spool")];
+        let mut spool = Vec::new();
+        while let Some(dir) = todo.pop() {
+            for e in fs::read_dir(&dir).expect("the spool") {
+                let path = e.expect("an entry").path();
+                if path.is_dir() {
+                    todo.push(path);
+                } else {
+                    let name = path
+                        .strip_prefix(d.join("spool"))
+                        .unwrap()
+                        .display()
+                        .to_string();
+                    spool.push((name, fs::read(&path).expect("its bytes")));
+                }
+            }
+        }
+        spool.sort();
+        assert!(!spool.is_empty(), "the recovery chain went to the spool");
+        for (name, bytes) in spool {
+            all.extend(name.into_bytes());
+            all.extend(bytes);
+        }
+    }
     (all, out.whole_cuts - whole)
 }
 
@@ -4028,6 +4190,182 @@ fn t_late_run(incremental: bool) -> (Vec<u8>, u64) {
     (all, out.whole_cuts - whole)
 }
 
+/// A remove (a gesture's end, a thing taken away) is published from its rows, not as a whole cut (about 0.6 s of the
+/// writer's time a part on Eden's 10,000 nodes): a node taken out with the nodes under it (one private), the links at
+/// them (one to a private node, never public) and their timers; an activity's node taken out in the cut that makes
+/// another node; a node made under one and taken out with it in one part; a node made with a link and a timer in one
+/// part and taken out in the next, one cut; a node made and taken out in one part with a link already made to its id
+/// (`Tree` rule 7); a node holding words taken out; and a node alone. The parts, the words and the reader's state are
+/// the same bytes as when every cut is whole.
+#[test]
+fn removes_are_cuts_by_rows_with_the_same_bytes_as_whole_cuts() {
+    let (rows, rows_whole) = removes_run(true);
+    let (whole, whole_whole) = removes_run(false);
+    assert!(rows == whole, "the cuts by rows differ from the whole cuts");
+    assert_eq!(whole_whole, 7, "every reference cut is whole");
+    assert_eq!(rows_whole, 0, "a remove is a cut by rows");
+}
+
+fn removes_run(incremental: bool) -> (Vec<u8>, u64) {
+    use replica::effects::TimerRec;
+    let h = header();
+    let mut actual = Replica::restored(
+        h.clone(),
+        replica::tree::Tree::start(h.zone, h.kinds[0].clone()),
+        0,
+    );
+    let d = scratch(&format!("removes-rows-{incremental}"));
+    let cp = w3e_checkpoint(&d.join("cp"), &h, &mut actual, 0);
+    let store = directoryd::directory::store::Memory::default();
+    let n = |s: u8| Id::new(Scope([0xB0 + s; 16]), 1).unwrap();
+    let (carrier, child, grand, secret, other, activity, stand, fresh, late) =
+        (n(1), n(2), n(3), n(4), n(5), n(6), n(7), n(8), n(9));
+    let (l1, l2, l3, t1, t2) = (n(10), n(11), n(12), n(13), n(14));
+    let (brief, l4, t3) = (n(15), n(16), n(17));
+    let (ghost, l5) = (n(18), n(19));
+    let words = Arc::new(
+        Store::open_dir(
+            &d.join("words"),
+            replica::ids::Minter::at(Scope([59; 16]), 0),
+        )
+        .unwrap(),
+    );
+    let said = words
+        .write(b"words on the fresh node", Audience::Everyone, fresh)
+        .unwrap();
+    let mut out = PublicWriter::open(
+        PublicStart {
+            root: &d.join("views"),
+            header: &h,
+            key: key(&h),
+            initial: actual.frozen(),
+            record: 0,
+            checkpoint: Some(cp),
+            text: Some(words),
+            names: None,
+            clock_seed: None,
+            history: None,
+        },
+        &store,
+    )
+    .unwrap();
+    out.incremental = incremental;
+    let everyone = Audience::Everyone;
+    let private = Audience::Of(secret);
+    let change = |seq: u64, node: Id, audience: Audience, c: Change| {
+        w3e_effect(
+            seq,
+            node,
+            audience,
+            Body::Changes(vec![ChangeRec {
+                change: c,
+                rest: Rest::new(),
+            }]),
+        )
+    };
+    let link = |seq: u64, link: Id, ends: [Id; 2]| {
+        change(
+            seq,
+            ends[0],
+            everyone,
+            Change::Link {
+                link,
+                ty: h.kinds[0].clone(),
+                ends,
+                owner: replica::world_model::End::First,
+                audience: everyone,
+            },
+        )
+    };
+    let timer = |seq: u64, timer: Id, node: Id, audience: Audience| {
+        w3e_effect(
+            seq,
+            node,
+            audience,
+            Body::Timers(vec![TimerRec::Set {
+                timer,
+                due: 10_000_000,
+                name: Name::new("souls:light").unwrap(),
+            }]),
+        )
+    };
+    let remove = |seq: u64, node: Id| change(seq, node, everyone, Change::Remove { node });
+    let log = vec![
+        vec![
+            w3e_create(&h, 0, carrier, h.zone, everyone),
+            w3e_create(&h, 1, child, carrier, everyone),
+            w3e_create(&h, 2, grand, child, everyone),
+            w3e_create(&h, 3, secret, carrier, private),
+            w3e_create(&h, 4, other, h.zone, everyone),
+            w3e_create(&h, 5, activity, h.zone, everyone),
+            w3e_create(&h, 6, stand, h.zone, everyone),
+            link(7, l1, [other, child]),
+            link(8, l2, [carrier, secret]),
+            // A member's link to an activity's node.
+            link(9, l3, [other, activity]),
+            timer(10, t1, child, everyone),
+            timer(11, t2, secret, private),
+        ],
+        // The carrier with its child, the child's child, the private node, the links at them and their timers.
+        vec![remove(12, carrier)],
+        // An activity ends as another node is made, and its member's row changes.
+        vec![
+            w3e_create(&h, 13, fresh, h.zone, everyone),
+            remove(14, activity),
+            change(15, other, everyone, set(other, 1, Value::Uint(7))),
+        ],
+        // A node made under one taken out with it, in one part: never public.
+        vec![w3e_create(&h, 16, late, stand, everyone), remove(17, stand)],
+        // A node made with a link to it and a timer, then taken out in the next part of the same cut: never public.
+        vec![
+            w3e_create(&h, 18, brief, h.zone, everyone),
+            link(19, l4, [fresh, brief]),
+            timer(20, t3, brief, everyone),
+        ],
+        vec![remove(21, brief)],
+        vec![remove(22, other)],
+        // A link to an id no node has yet, and words on the node that owns it.
+        vec![
+            link(23, l5, [fresh, ghost]),
+            change(24, fresh, everyone, set(fresh, 5, said.to_value())),
+        ],
+        // The node is made, which takes the link in, and taken out with it, in one part.
+        vec![
+            w3e_create(&h, 25, ghost, h.zone, everyone),
+            remove(26, ghost),
+        ],
+        vec![remove(27, fresh)],
+    ];
+    // The whole cuts of the cuts that take nothing out are not counted: the first, and the one that links to an id
+    // that is no node yet (a cut whole, as before).
+    let mut other_cuts = 0;
+    for (i, effects) in log.into_iter().enumerate() {
+        let bytes = w3e_packet(&h, effects);
+        actual.apply_bytes(&bytes).unwrap();
+        out.push(i as u64, &bytes).unwrap();
+        let before = out.whole_cuts;
+        // The part that makes `brief` is cut with the one that takes it out.
+        if i != 4 {
+            out.flush().unwrap();
+        }
+        if i == 0 || i == 7 {
+            other_cuts += out.whole_cuts - before;
+        }
+    }
+    // The reader holds the source's public state.
+    assert_eq!(
+        out.public_player().state(),
+        &project(&h, &actual.tree().to_state()).unwrap()
+    );
+    let mut all = Vec::new();
+    for (name, bytes) in files(&out.generation_dir()) {
+        all.extend(name.into_bytes());
+        all.extend(bytes);
+    }
+    all.extend(wire(out.public_player().state().clone()).unwrap());
+    (all, out.whole_cuts - other_cuts)
+}
+
 /// #2731 (0.133 S4): before a still world exits to sleep, its writer writes what is open and leaves a pointer that
 /// says the world is quiet up to now and still until its next due change (field 11: `[t]`, or `[]` when nothing is
 /// due); once it is awake again its pointer has no field 11.
@@ -4118,11 +4456,20 @@ fn s4_a_sleeping_worlds_pointer_says_it_is_still_until_its_next_due_change() {
     let (p, asleep) = pointer(&out);
     assert_eq!(p.quiet_until, Some(7_000_000 - SETTLE_US));
     assert_eq!(asleep, None);
+    // Rule 11: a still world's public pointer moves on every PUBLIC_QUIET_EVERY_US of world time, not at each idle
+    // (every 20 ms): each write is synced, and a storm of them held back the parts after an activity accept.
+    out.idle(real + 7_050_000).unwrap();
+    assert_eq!(pointer(&out).0.quiet_until, Some(7_000_000 - SETTLE_US));
+    out.idle(real + 7_000_000 + PUBLIC_QUIET_EVERY_US).unwrap();
+    assert_eq!(
+        pointer(&out).0.quiet_until,
+        Some(7_000_000 + PUBLIC_QUIET_EVERY_US - SETTLE_US)
+    );
 }
 
 /// C5: a creator defining a kind never stops the public stream. A `souls:kind` node the header does not pin is public,
 /// and so is a thing of the kind it defines; a thing of a kind only a private definition names (which a public reader
-/// cannot check) is left out, logged by name, and the stream goes on, touched or not.
+/// cannot check) is left out, logged by name, and the stream goes on, touched or taken out.
 #[test]
 fn c5_a_kind_defined_in_the_world_never_stops_the_public_stream() {
     let h = header();
@@ -4200,15 +4547,34 @@ fn c5_a_kind_defined_in_the_world_never_stops_the_public_stream() {
             BTreeMap::new(),
         )],
         vec![i3948_set(4, secret, 1), i3948_set(5, boxed, 2)],
+        // The left-out node taken out: by rows, naming no version for it, as the whole cut names none.
+        vec![w3e_effect(
+            6,
+            secret,
+            Audience::Everyone,
+            Body::Changes(vec![ChangeRec {
+                change: Change::Remove { node: secret },
+                rest: Rest::new(),
+            }]),
+        )],
     ];
+    let mut whole = 0;
     // The private definition changes nothing public: no part for it.
-    for (n, (effects, parts)) in records.into_iter().zip([1, 2, 2, 3, 4]).enumerate() {
+    for (n, (effects, parts)) in records.into_iter().zip([1, 2, 2, 3, 4, 5]).enumerate() {
+        if n == 5 {
+            whole = out.whole_cuts;
+        }
         let p = w3e_packet(&h, effects);
         actual.apply_bytes(&p).unwrap();
         out.push(n as u64, &p).unwrap();
         out.flush().unwrap();
         assert_eq!(out.player.next(), parts, "after record {n}");
     }
+    assert_eq!(out.whole_cuts, whole, "the remove is a cut by rows");
+    assert_eq!(
+        out.player.state(),
+        &out.shown(out.canonical.tree()).unwrap()
+    );
     assert!(i3948_holds(&out.player, def) && i3948_holds(&out.player, boxed));
     assert!(
         !i3948_holds(&out.player, secret),
@@ -4220,7 +4586,7 @@ fn c5_a_kind_defined_in_the_world_never_stops_the_public_stream() {
     );
     // A reader that plays the parts from the baseline holds the same state.
     let mut reader = PublicPlayer::start(h.stored(), &out.baseline).unwrap();
-    for n in 0..4 {
+    for n in 0..5 {
         reader
             .play(&fs::read(out.generation_dir().join(n.to_string())).unwrap())
             .unwrap();
@@ -4440,4 +4806,1332 @@ fn t_late_a_thing_taken_out_of_a_closed_container_is_still_a_whole_cut() {
     assert_eq!(rows_state, whole_state);
     assert!(rows == whole, "the cuts by rows differ from the whole cuts");
     assert_eq!(rows_whole, 1, "taking out is a whole cut");
+}
+
+/// soul.game's store move (25 Nov 2026): a world whose store moves to a new bucket, with no copy of its recovery chain
+/// there, restarts on this machine from its spool and backs its whole chain up to the new store: after one pass the new
+/// store holds a head and every object of the chain, and a writer on a fresh disk (a new machine) recovers from it.
+/// Before, the new store got the head alone (its objects were already in `kept/`, never queued again), and a new
+/// machine's recovery was refused `stream-recovery-missing`.
+#[test]
+fn a_store_move_backs_the_whole_chain_up_to_the_new_store() {
+    use directoryd::directory::store::{Memory, Store as _};
+    let h = header();
+    let d = scratch("store-move");
+    let (views, spool) = (d.join("views"), d.join("spool"));
+    let old: &'static Memory = Box::leak(Box::default());
+    let new: &'static Memory = Box::leak(Box::default());
+    fn start<'a>(
+        root: &'a Path,
+        h: &'a Header,
+        initial: Replica,
+        record: u64,
+        checkpoint: Option<Vec<u8>>,
+    ) -> PublicStart<'a> {
+        PublicStart {
+            root,
+            header: h,
+            key: key(h),
+            initial,
+            record,
+            checkpoint,
+            text: None,
+            names: None,
+            clock_seed: None,
+            history: None,
+        }
+    }
+    let mut actual = Replica::start(h.stored()).unwrap();
+    let mut out = PublicWriter::open_spooled(
+        start(&views, &h, actual.frozen(), 0, None),
+        old,
+        Closed::default(),
+        Some((spool.clone(), "old-store".to_owned())),
+    )
+    .unwrap();
+    let body = Id::new(Scope([72; 16]), 1).unwrap();
+    let first = w3e_packet(
+        &h,
+        vec![w3e_create(&h, 0, body, h.zone, Audience::Everyone)],
+    );
+    actual.apply_bytes(&first).unwrap();
+    out.push(0, &first).unwrap();
+    out.flush().unwrap();
+    out.back_up(old, old, Box::new(|_| {})).unwrap();
+    assert!(
+        out.drainer().unwrap().drain(Duration::from_secs(20)),
+        "the old store holds the spool's head"
+    );
+    drop(out);
+    let chain = old.list("").unwrap();
+    assert!(chain.iter().any(|k| k.ends_with("head")), "{chain:?}");
+    assert!(
+        chain.iter().filter(|k| k.contains("objects/")).count() > 1,
+        "{chain:?}"
+    );
+    // The move: the same machine, its views and spool, on a new and empty store.
+    let cp = w3e_checkpoint(&d.join("cp"), &h, &mut actual, 1);
+    let mut moved = PublicWriter::open_spooled(
+        start(&views, &h, actual.frozen(), 1, Some(cp.clone())),
+        new,
+        Closed::default(),
+        Some((spool.clone(), "new-store".to_owned())),
+    )
+    .unwrap();
+    moved.back_up(new, new, Box::new(|_| {})).unwrap();
+    assert!(
+        moved.drainer().unwrap().drain(Duration::from_secs(20)),
+        "the new store holds the spool's head"
+    );
+    let state = moved.public_player().state().clone();
+    drop(moved);
+    let there = new.list("").unwrap();
+    for key in &chain {
+        assert!(there.contains(key), "the new store lacks {key}: {there:?}");
+    }
+    // A new machine: no views, no spool; the chain from the new store alone.
+    let fresh = PublicWriter::open_spooled(
+        start(&d.join("fresh-views"), &h, actual.frozen(), 1, Some(cp)),
+        new,
+        Closed::default(),
+        Some((d.join("fresh-spool"), "new-store".to_owned())),
+    )
+    .unwrap();
+    assert_eq!(fresh.public_player().state(), &state);
+    assert_eq!(fresh.source_cursor(), 1);
+}
+
+/// 0.136 review: a subtree in flight across parts (its leave in one record, its arrive in the next) is landed and then
+/// walked again in the same part, removed or sent off. The writer takes the part on its own tree, reading who was
+/// public before it only for what the part can change: it must take both as a copy of the whole tree did, byte for
+/// byte, and never refuse them (`stream-poisoned`).
+#[test]
+fn a_flight_landed_and_walked_in_one_part_is_taken_as_a_copy_took_it() {
+    for linked in [false, true] {
+        for then in ["remove", "leave"] {
+            let reference = flight_output(true, then, linked);
+            let tree = flight_output(false, then, linked);
+            assert!(
+                reference == tree,
+                "{then} (linked {linked}): the in-place part differs"
+            );
+        }
+    }
+}
+
+/// 0.136: #3667's replay log (moves, leaves, arrives, returns, settles, carried arrives, creates), taken in place,
+/// publishes the same bytes as taken on a copy of the whole tree per part.
+#[test]
+fn replay_in_place_publishes_the_same_bytes_as_a_copy_per_part() {
+    COPY_PART.set(true);
+    let reference = replay_output(false);
+    COPY_PART.set(false);
+    let tree = replay_output(false);
+    assert!(reference.len() > 1000, "the log published");
+    assert!(reference == tree, "the in-place replay differs");
+}
+
+fn flight_output(copy: bool, then: &str, linked: bool) -> Vec<u8> {
+    use replica::effects::TransferRec;
+    COPY_PART.set(copy);
+    let h = header();
+    let views = scratch(&format!("flight-{copy}-{then}-{linked}")).join("views");
+    let store = directoryd::directory::store::Memory::default();
+    let n = |s: u8| Id::new(Scope([0xA0 + s; 16]), 1).unwrap();
+    let (carrier, child, t1, t2, stay) = (n(1), n(2), n(3), n(4), n(5));
+    let everyone = Audience::Everyone;
+    let mut source = Replica::start(h.stored()).unwrap();
+    let mut out = PublicWriter::open(
+        PublicStart {
+            root: &views,
+            header: &h,
+            key: key(&h),
+            initial: source.frozen(),
+            record: 0,
+            checkpoint: None,
+            text: None,
+            names: None,
+            clock_seed: None,
+            history: None,
+        },
+        &store,
+    )
+    .unwrap();
+    let destination = Pose {
+        frame: Frame {
+            node: h.zone,
+            slot: None,
+        },
+        position: Vec3::new(5, 0, 5),
+        orientation: Quat::IDENTITY,
+        support: Support::Surface {
+            surface: h.zone,
+            height: 0,
+        },
+    };
+    let leave = |seq: u64, transfer: Id| {
+        w3e_effect(
+            seq,
+            carrier,
+            everyone,
+            Body::Transfer(TransferRec::Leave {
+                transfer,
+                node: carrier,
+                lineage: h.lineage,
+                zone: h.zone,
+                pose: destination,
+            }),
+        )
+    };
+    // With `linked`, a node that stays owns a link to the child, which stays indexed at both ends while it flies.
+    let o = if linked { 2 } else { 0 };
+    let last = if then == "remove" {
+        w3e_effect(
+            4 + o,
+            carrier,
+            everyone,
+            Body::Changes(vec![ChangeRec {
+                change: Change::Remove { node: carrier },
+                rest: Rest::new(),
+            }]),
+        )
+    } else {
+        leave(4 + o, t2)
+    };
+    let arrive = w3e_effect(
+        3 + o,
+        h.zone,
+        everyone,
+        Body::Transfer(TransferRec::Arrive {
+            transfer: t1,
+            carried: Vec::new(),
+        }),
+    );
+    let mut first = vec![
+        w3e_create(&h, 0, carrier, h.zone, everyone),
+        w3e_create(&h, 1, child, carrier, everyone),
+    ];
+    if linked {
+        first.push(w3e_create(&h, 2, stay, h.zone, everyone));
+        first.push(w3e_effect(
+            3,
+            stay,
+            everyone,
+            Body::Changes(vec![ChangeRec {
+                change: Change::Link {
+                    link: n(6),
+                    ty: Name::new("souls:near").unwrap(),
+                    ends: [stay, child],
+                    owner: replica::world_model::End::First,
+                    audience: everyone,
+                },
+                rest: Rest::new(),
+            }]),
+        ));
+    }
+    let log = vec![first, vec![leave(2 + o, t1)], vec![arrive, last]];
+    for (i, effects) in log.into_iter().enumerate() {
+        let bytes = w3e_packet(&h, effects);
+        source.apply_bytes(&bytes).unwrap();
+        out.push(i as u64, &bytes)
+            .unwrap_or_else(|e| panic!("{then} record {i}: {e}"));
+        out.flush().unwrap();
+    }
+    let mut all = Vec::new();
+    for (name, bytes) in files(&out.generation_dir()) {
+        all.extend(name.into_bytes());
+        all.extend(bytes);
+    }
+    all.extend(wire(out.public_player().state().clone()).unwrap());
+    COPY_PART.set(false);
+    all
+}
+
+/// W7 (#2826): a text file purged of a removed reference stays purged when the writer starts again from its recovery
+/// chain (never refused as `stream-immutable`), its part and the other words untouched; a restored reference's row is
+/// written again by the next start.
+#[test]
+fn w7_a_purged_text_file_is_written_again_without_its_removed_words_on_a_start() {
+    use sim::text::Grade;
+    let h = header();
+    let d = scratch("w7-purge");
+    let views = d.join("views");
+    let store = directoryd::directory::store::Memory::default();
+    let words = Arc::new(
+        Store::open_dir(
+            &d.join("words"),
+            replica::ids::Minter::at(Scope([59; 16]), 0),
+        )
+        .unwrap(),
+    );
+    let (a, b) = (
+        Id::new(Scope([93; 16]), 1).unwrap(),
+        Id::new(Scope([94; 16]), 1).unwrap(),
+    );
+    let gone = words
+        .write(b"words to be removed", Audience::Everyone, a)
+        .unwrap();
+    let kept = words
+        .write(b"words that stay", Audience::Everyone, b)
+        .unwrap();
+    let open = || {
+        PublicWriter::open(
+            PublicStart {
+                root: &views,
+                header: &h,
+                key: key(&h),
+                initial: Replica::start(h.stored()).unwrap(),
+                record: 0,
+                checkpoint: None,
+                text: Some(words.clone()),
+                names: None,
+                clock_seed: None,
+                history: None,
+            },
+            &store,
+        )
+        .unwrap()
+    };
+    let mut out = open();
+    for (seq, body, reference) in [(0, a, gone), (1, b, kept)] {
+        let mut e = w3e_create(&h, seq, body, h.zone, Audience::Everyone);
+        e.events = Some(vec![replica::effects::Event {
+            name: Name::new("souls:said").unwrap(),
+            fields: BTreeMap::from([(1, Value::Map(BTreeMap::from([(21, reference.to_value())])))]),
+            changes: Vec::new(),
+            rest: Rest::new(),
+        }]);
+        out.push(seq, &w3e_packet(&h, vec![e])).unwrap();
+        out.flush().unwrap();
+    }
+    let g = out.generation_dir();
+    drop(out);
+    let rows = |name: &str| -> Vec<Id> {
+        let Value::Array(rows) = decode(&fs::read(g.join(name)).unwrap()).unwrap().value else {
+            panic!("a text file is a list")
+        };
+        rows.iter()
+            .map(|r| match r {
+                Value::Array(p) => replica::effects::read_id(&p[0]).unwrap(),
+                _ => panic!("a row"),
+            })
+            .collect()
+    };
+    let parts = || {
+        (
+            fs::read(g.join("0")).unwrap(),
+            fs::read(g.join("1")).unwrap(),
+        )
+    };
+    assert_eq!((rows("0.text"), rows("1.text")), (vec![gone], vec![kept]));
+    let (before, baseline) = (parts(), fs::read(g.join("baseline")).unwrap());
+
+    words.remove(gone, a, 1, Grade::Hidden).unwrap();
+    assert_eq!(
+        crate::removal::purge(&views, &words.redactions(), true).unwrap(),
+        (1, 1),
+        "a dry run counts"
+    );
+    assert_eq!(rows("0.text"), vec![gone], "and writes nothing");
+    assert_eq!(
+        crate::removal::purge(&views, &words.redactions(), false).unwrap(),
+        (1, 1)
+    );
+    assert_eq!((rows("0.text"), rows("1.text")), (vec![], vec![kept]));
+
+    // A start recovers from the chain, whose object still holds the row: the file stays without it.
+    let again = open();
+    assert_eq!((rows("0.text"), rows("1.text")), (vec![], vec![kept]));
+    assert_eq!(parts(), before, "parts never change");
+    assert_eq!(fs::read(g.join("baseline")).unwrap(), baseline);
+    drop(again);
+
+    // Hidden words shown again come back in the next start's files.
+    words.restore(gone, a, 2).unwrap();
+    let again = open();
+    assert_eq!((rows("0.text"), rows("1.text")), (vec![gone], vec![kept]));
+    drop(again);
+}
+
+/// W7 (#2826): a text file whose words and list were read before a removal, and written after it (a part cut as the
+/// removal ran, so the removal's own pass found no file), is settled by its writer without the removed row.
+#[test]
+fn w7_a_text_file_written_as_a_removal_lands_is_settled_without_its_words() {
+    use sim::text::Grade;
+    let d = scratch("w7-settle");
+    let words = Store::open_dir(
+        &d.join("words"),
+        replica::ids::Minter::at(Scope([60; 16]), 0),
+    )
+    .unwrap();
+    let a = Id::new(Scope([95; 16]), 1).unwrap();
+    let gone = words
+        .write(b"cut before the removal", Audience::Everyone, a)
+        .unwrap();
+    let kept = words.write(b"stays", Audience::Everyone, a).unwrap();
+    let row = |r: Id, w: &[u8]| Value::Array(vec![r.to_value(), Value::Bytes(w.to_vec())]);
+    let bytes = wire(Value::Array(vec![
+        row(gone, b"cut before the removal"),
+        row(kept, b"stays"),
+    ]))
+    .unwrap();
+    let path = d.join("g").join("7.text");
+    let rows = || -> Vec<Id> {
+        let Value::Array(rows) = decode(&fs::read(&path).unwrap()).unwrap().value else {
+            panic!("a text file is a list")
+        };
+        rows.iter()
+            .map(|r| match r {
+                Value::Array(p) => replica::effects::read_id(&p[0]).unwrap(),
+                _ => panic!("a row"),
+            })
+            .collect()
+    };
+    let list = words.redactions();
+    words.remove(gone, a, 1, Grade::Hidden).unwrap();
+    derive(
+        &path,
+        purge_text(&bytes, &list)
+            .unwrap()
+            .as_deref()
+            .unwrap_or(&bytes),
+    )
+    .unwrap();
+    assert_eq!(
+        rows(),
+        vec![gone, kept],
+        "written with the list read before"
+    );
+    settle(&words, &path, &bytes, list).unwrap();
+    assert_eq!(rows(), vec![kept], "settled with the list now");
+    let settled = fs::read(&path).unwrap();
+    settle(&words, &path, &bytes, words.redactions()).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), settled, "nothing changed since");
+    words.close();
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// A part's group (#2803 follow-up, review finding 4) names its files in the order they were added, each synced
+/// first, and the pointer (`last`) only once every other is named. A rename refused part way leaves the files before
+/// it named, none after it, and no temporary file at all.
+#[test]
+fn a_group_names_its_files_in_order_and_a_refused_one_leaves_no_temporary() {
+    NO_THREADS.set(true);
+    let d = scratch("group-order");
+    let (a, b, c, p) = (d.join("a"), d.join("b"), d.join("c"), d.join("pointer"));
+    let mut g = Group::default();
+    g.whole(&a, b"a").unwrap();
+    g.immutable(&b, b"b").unwrap();
+    g.whole(&c, b"c").unwrap();
+    g.last(&p, b"p").unwrap();
+    g.sync().unwrap();
+    for f in [&a, &b, &c, &p] {
+        assert!(!f.exists(), "{f:?} named before the group is");
+    }
+    g.name().unwrap();
+    assert_eq!(fs::read(&a).unwrap(), b"a");
+    assert_eq!(fs::read(&b).unwrap(), b"b");
+    assert_eq!(fs::read(&c).unwrap(), b"c");
+    assert!(!p.exists(), "the pointer named with the others");
+    g.name_last().unwrap();
+    assert_eq!(fs::read(&p).unwrap(), b"p");
+    drop(g);
+    // The second file's name is a folder holding a file, so its rename is refused.
+    let (x, y, z, q) = (d.join("x"), d.join("y"), d.join("z"), d.join("q"));
+    fs::create_dir_all(y.join("in")).unwrap();
+    let mut g = Group::default();
+    g.whole(&x, b"x").unwrap();
+    g.whole(&y, b"y").unwrap();
+    g.whole(&z, b"z").unwrap();
+    g.last(&q, b"q").unwrap();
+    g.sync().unwrap();
+    assert!(g.name().is_err(), "a folder is not renamed over");
+    drop(g);
+    NO_THREADS.set(false);
+    assert_eq!(fs::read(&x).unwrap(), b"x", "the file before it is named");
+    assert!(y.is_dir() && !z.exists() && !q.exists(), "none after it is");
+    let left: Vec<_> = fs::read_dir(&d)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.ends_with(".tmp"))
+        .collect();
+    assert!(left.is_empty(), "temporary files left: {left:?}");
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// A writer killed during a part's group (#2803 follow-up, review finding 6) leaves up to one temporary file a file of
+/// the group: the next open removes them, in the spool and in the views, and leaves a text write's own, which a
+/// removal may be writing at once.
+#[test]
+fn a_writer_opening_removes_what_a_killed_group_left() {
+    use directoryd::directory::store::Memory;
+    let h = header();
+    let d = scratch("group-temporaries");
+    let (views, spool) = (d.join("views"), d.join("spool"));
+    let store = Memory::default();
+    let start = |initial, record, checkpoint| PublicStart {
+        root: &views,
+        header: &h,
+        key: key(&h),
+        initial,
+        record,
+        checkpoint,
+        text: None,
+        names: None,
+        clock_seed: None,
+        history: None,
+    };
+    let mut actual = Replica::start(h.stored()).unwrap();
+    let mut out = PublicWriter::open_spooled(
+        start(actual.frozen(), 0, None),
+        &store,
+        Closed::default(),
+        Some((spool.clone(), "store".to_owned())),
+    )
+    .unwrap();
+    let body = Id::new(Scope([73; 16]), 1).unwrap();
+    let first = w3e_packet(
+        &h,
+        vec![w3e_create(&h, 0, body, h.zone, Audience::Everyone)],
+    );
+    actual.apply_bytes(&first).unwrap();
+    out.push(0, &first).unwrap();
+    out.flush().unwrap();
+    let base = spool.join(&out.prefix);
+    let (stream_dir, generation) = (out.dir.clone(), out.generation_dir());
+    drop(out);
+    let left = [
+        base.join("objects")
+            .join(format!("{}.tmp", "ab".repeat(32))),
+        base.join("head.tmp"),
+        stream_dir.join(format!("{POINTER}.tmp")),
+        generation.join("7.tmp"),
+        generation.join("7.text.tmp"),
+    ];
+    let text_write = generation.join("7.text.123-0.tmp");
+    for f in left.iter().chain([&text_write]) {
+        fs::write(f, b"torn").unwrap();
+    }
+    let cp = w3e_checkpoint(&d.join("cp"), &h, &mut actual, 1);
+    let again = PublicWriter::open_spooled(
+        start(actual.frozen(), 1, Some(cp)),
+        &store,
+        Closed::default(),
+        Some((spool.clone(), "store".to_owned())),
+    )
+    .unwrap();
+    drop(again);
+    for f in &left {
+        assert!(!f.exists(), "{f:?} is left");
+    }
+    assert!(
+        text_write.exists(),
+        "a text write's temporary is not the group's"
+    );
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// #5282: the stream writer's cuts at 1,000 agents were made cheaper without changing a byte. A fixed seed's log (Souls
+/// made, words said, fields set, links and timers made and ended, things taken out, parts cut by world time) is
+/// written by the public writer, and every file of its generation, its baseline and the reader's state hash to what
+/// main wrote before the change (e72df671e). Also: every part read back in place says the sequences and times
+/// `stream_effect` reads whole, and the references found in place are `references`'.
+///
+/// The pin was taken by running this test on main's writer: `view_out/mod.rs` as at e72df671e, with this branch's
+/// `seq_at`, `refs_into` and `refs_of` appended (the test calls them; the writer there does not), and this
+/// `tests.rs`. The test then fails only on the pin, printing main's hash.
+#[test]
+fn i5282_a_fixed_seed_writes_the_parts_main_wrote() {
+    let (all, parts, whole) = i5282_run();
+    assert!(parts > 40, "parts written: {parts}");
+    assert!(
+        whole > 0 && whole < parts,
+        "both kinds of cut: {whole} whole of {parts}"
+    );
+    let got = replica::encode::to_hex(&replica::ids::sha256(&all));
+    println!(
+        "5282 fixed seed: {parts} parts, {whole} whole, {} bytes, sha256 {got}",
+        all.len()
+    );
+    assert_eq!(got, I5282_MAIN, "the parts differ from main's");
+}
+
+/// The SHA-256 of [`i5282_run`]'s files: as on main (e72df671e) before #5282, except that contexts travel packed in
+/// baseline format 2 and parts take the chain packer (stream-bytes-t3).
+const I5282_MAIN: &str = "78fb99450f7fbc357cbc4604b0422b77616705eab8e66dbd2b7aa1e2d908d42f";
+
+fn i5282_run() -> (Vec<u8>, u64, u64) {
+    let h = header();
+    let mut actual = Replica::restored(
+        h.clone(),
+        replica::tree::Tree::start(h.zone, h.kinds[0].clone()),
+        0,
+    );
+    let d = scratch("5282-fixed-seed");
+    let cp = w3e_checkpoint(&d.join("cp"), &h, &mut actual, 0);
+    let store = directoryd::directory::store::Memory::default();
+    let words = Arc::new(
+        Store::open_dir(
+            &d.join("words"),
+            replica::ids::Minter::at(Scope([59; 16]), 0),
+        )
+        .unwrap(),
+    );
+    let mut out = PublicWriter::open_spooled(
+        PublicStart {
+            root: &d.join("views"),
+            header: &h,
+            key: key(&h),
+            initial: actual.frozen(),
+            record: 0,
+            checkpoint: Some(cp),
+            text: Some(words.clone()),
+            names: None,
+            clock_seed: None,
+            history: None,
+        },
+        &store,
+        Closed::default(),
+        None,
+    )
+    .unwrap();
+    let everyone = Audience::Everyone;
+    let id = |space: u8, n: u64| Id::new(Scope([space; 16]), n + 1).unwrap();
+    let change = |seq: u64, node: Id, audience: Audience, c: Change| {
+        w3e_effect(
+            seq,
+            node,
+            audience,
+            Body::Changes(vec![ChangeRec {
+                change: c,
+                rest: Rest::new(),
+            }]),
+        )
+    };
+    // A fixed seed (a 64-bit LCG): which Soul acts, and how.
+    let mut seed: u64 = 5282;
+    let mut next = |n: u64| {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (seed >> 33) % n
+    };
+    let souls = 24u64;
+    let (mut live, mut links, mut timers) = (
+        vec![false; souls as usize],
+        std::collections::BTreeMap::new(),
+        std::collections::BTreeMap::new(),
+    );
+    // Soul 0 now and then flies to a spot of the zone and lands a second later: the cuts it spans are whole.
+    let destination = Pose {
+        frame: Frame {
+            node: h.zone,
+            slot: None,
+        },
+        position: Vec3::new(5, 0, 5),
+        orientation: Quat::IDENTITY,
+        support: Support::Surface {
+            surface: h.zone,
+            height: 0,
+        },
+    };
+    let mut flight: Option<(Id, u64)> = None;
+    // Souls 20 to 23 hold no links or timers; now and then one is taken out, for good.
+    let mut gone = vec![false; souls as usize];
+    let mut seq = 0u64;
+    for record in 0..400u64 {
+        let mut effects = Vec::new();
+        if let Some((transfer, due)) = flight
+            && record == due
+        {
+            effects.push(w3e_effect(
+                seq,
+                h.zone,
+                everyone,
+                Body::Transfer(replica::effects::TransferRec::Arrive {
+                    transfer,
+                    carried: Vec::new(),
+                }),
+            ));
+            seq += 1;
+            flight = None;
+        } else if flight.is_none() && live[0] && record % 37 == 36 {
+            let transfer = id(0xd0, seq);
+            let node = id(0xa0, 0);
+            effects.push(w3e_effect(
+                seq,
+                node,
+                everyone,
+                Body::Transfer(replica::effects::TransferRec::Leave {
+                    transfer,
+                    node,
+                    lineage: h.lineage,
+                    zone: h.zone,
+                    pose: destination,
+                }),
+            ));
+            seq += 1;
+            flight = Some((transfer, record + 20));
+        }
+        for _ in 0..1 + next(4) {
+            let mut s = next(souls);
+            if s == 0 && flight.is_some() || gone[s as usize] {
+                s = 1;
+            }
+            let node = id(0xa0, s);
+            if !live[s as usize] {
+                // A Soul made, public or (one in five) private, with words on it.
+                let audience = if s % 5 == 4 {
+                    Audience::Of(node)
+                } else {
+                    everyone
+                };
+                effects.push(w3e_create(&h, seq, node, h.zone, audience));
+                seq += 1;
+                let said = words
+                    .write(
+                        format!("words of {s} at {record}").as_bytes(),
+                        audience,
+                        node,
+                    )
+                    .unwrap();
+                effects.push(change(seq, node, audience, set(node, 5, said.to_value())));
+                seq += 1;
+                live[s as usize] = true;
+            } else {
+                let audience = if s % 5 == 4 {
+                    Audience::Of(node)
+                } else {
+                    everyone
+                };
+                let plain = s < 20;
+                if !plain && record % 53 == 52 {
+                    effects.push(change(seq, node, audience, Change::Remove { node }));
+                    gone[s as usize] = true;
+                    seq += 1;
+                    continue;
+                }
+                match next(20) {
+                    0..=11 => effects.push(change(
+                        seq,
+                        node,
+                        audience,
+                        set(node, 1, Value::Uint(next(1000))),
+                    )),
+                    12..=13 => {
+                        let said = words
+                            .write(
+                                format!("more of {s} at {record}").as_bytes(),
+                                audience,
+                                node,
+                            )
+                            .unwrap();
+                        effects.push(change(seq, node, audience, set(node, 5, said.to_value())));
+                    }
+                    14..=15 => {
+                        // A link between two public Souls.
+                        let t = next(souls);
+                        let to = id(0xa0, t);
+                        if t != s
+                            && live[t as usize]
+                            && s % 5 != 4
+                            && t % 5 != 4
+                            && s != 0
+                            && t != 0
+                            && plain
+                            && t < 20
+                        {
+                            let link = id(0xb0, seq);
+                            links.insert(link, node);
+                            effects.push(change(
+                                seq,
+                                node,
+                                everyone,
+                                Change::Link {
+                                    link,
+                                    ty: h.kinds[0].clone(),
+                                    ends: [node, to],
+                                    owner: replica::world_model::End::First,
+                                    audience: everyone,
+                                },
+                            ));
+                        } else {
+                            effects.push(change(seq, node, audience, set(node, 1, Value::Uint(1))));
+                        }
+                    }
+                    16 => match links.pop_first() {
+                        Some((link, owner)) => {
+                            effects.push(change(seq, owner, everyone, Change::Unlink { link }))
+                        }
+                        None => {
+                            effects.push(change(seq, node, audience, set(node, 1, Value::Uint(2))))
+                        }
+                    },
+                    17..=18 if s != 0 && plain => {
+                        let timer = id(0xc0, seq);
+                        timers.insert(timer, node);
+                        effects.push(w3e_effect(
+                            seq,
+                            node,
+                            audience,
+                            Body::Timers(vec![replica::effects::TimerRec::Set {
+                                timer,
+                                due: 100_000_000 + seq as i64,
+                                name: Name::new("souls:light").unwrap(),
+                            }]),
+                        ));
+                    }
+                    17..=18 => {
+                        effects.push(change(seq, node, audience, set(node, 1, Value::Uint(4))))
+                    }
+                    _ => match timers.pop_first() {
+                        Some((timer, owner)) => effects.push(w3e_effect(
+                            seq,
+                            owner,
+                            if (0..souls).any(|i| id(0xa0, i) == owner && i % 5 == 4) {
+                                Audience::Of(owner)
+                            } else {
+                                everyone
+                            },
+                            Body::Timers(vec![replica::effects::TimerRec::Clear { timer }]),
+                        )),
+                        None => {
+                            effects.push(change(seq, node, audience, set(node, 1, Value::Uint(3))))
+                        }
+                    },
+                }
+                seq += 1;
+            }
+        }
+        let bytes = w3e_packet(&h, effects);
+        actual.apply_bytes(&bytes).unwrap();
+        // Each record read back in place says what it says whole.
+        for e in &Part::read(&bytes).unwrap().effects {
+            let v = e.to_value();
+            assert_eq!(
+                seq_at(&h, &v).unwrap(),
+                (e.envelope.sequence, e.envelope.at)
+            );
+            assert_eq!(refs_of(&v), references(&v));
+        }
+        out.push(record, &bytes).unwrap();
+    }
+    out.flush().unwrap();
+    assert_eq!(
+        out.public_player().state(),
+        &project(&h, &actual.tree().to_state()).unwrap()
+    );
+    let state = out.public_player().state().clone();
+    assert_eq!(refs_of(&state), references(&state));
+    let mut all = Vec::new();
+    for (name, bytes) in files(&out.generation_dir()) {
+        all.extend(name.into_bytes());
+        all.extend(bytes);
+    }
+    all.extend(&out.baseline);
+    all.extend(wire(state).unwrap());
+    let parts = out.public_player().next();
+    let _ = fs::remove_dir_all(&d);
+    (all, parts, out.whole_cuts)
+}
+
+/// The part writer's tests (2 Dec: at 1,000 agents the stream's thread was busy 98 % of its time, mostly waiting on
+/// its parts' syncs, and viewers fell minutes behind): a spooled public writer, `generation_parts` a part (0: never),
+/// and record `r` of a fixed log (a node made, then a field set to `r`).
+fn beside_writer<'a>(
+    views: &Path,
+    spool: &Path,
+    store: &'a directoryd::directory::store::Memory,
+    h: &Header,
+    generation_parts: u64,
+) -> PublicWriter<&'a directoryd::directory::store::Memory> {
+    let mut w = PublicWriter::open_spooled(
+        PublicStart {
+            root: views,
+            header: h,
+            key: key(h),
+            initial: Replica::start(h.stored()).unwrap(),
+            record: 0,
+            checkpoint: None,
+            text: None,
+            names: None,
+            clock_seed: None,
+            history: None,
+        },
+        store,
+        Closed::default(),
+        Some((spool.to_owned(), "store".to_owned())),
+    )
+    .unwrap();
+    w.generation_parts = generation_parts;
+    // As a writer opened with this generation size: one stopped between a generation's last part and its rollover
+    // rolls over at the open, at the same place (`open_spooled`).
+    if w.rollover_due() && !w.fresh {
+        w.rollover().unwrap();
+        w.prune().unwrap();
+        w.prune_store().unwrap();
+        w.pointer(None).unwrap();
+    }
+    w
+}
+
+/// What a viewer reads now is on the disk: the generation the pointer names has its baseline, and its newest part,
+/// with its text.
+fn beside_shown_is_written(views: &Path, at: &str) {
+    let pointer = fs::read(views.join(POINTER)).unwrap();
+    let generation = match object_map(&pointer).unwrap().get(&8) {
+        Some(Value::Bytes(id)) => replica::encode::to_hex(id),
+        other => panic!("{at}: the pointer names no generation: {other:?}"),
+    };
+    let dir = views.join("g").join(generation);
+    assert!(
+        dir.join("baseline").is_file(),
+        "{at}: the pointer's baseline"
+    );
+    if let Some(n) = stream::Pointer::read(&pointer).unwrap().newest {
+        assert!(
+            dir.join(n.to_string()).is_file(),
+            "{at}: the pointer's part {n}"
+        );
+        assert!(
+            dir.join(format!("{n}.text")).is_file(),
+            "{at}: the pointer's part {n}'s text"
+        );
+    }
+}
+
+fn beside_record(h: &Header, r: u64) -> Vec<u8> {
+    let body = Id::new(Scope([74; 16]), 1).unwrap();
+    let effect = if r == 0 {
+        w3e_create(h, 0, body, h.zone, Audience::Everyone)
+    } else {
+        w3e_effect(
+            r,
+            body,
+            Audience::Everyone,
+            Body::Changes(vec![ChangeRec {
+                change: set(body, 40, Value::Uint(r)),
+                rest: Rest::new(),
+            }]),
+        )
+    };
+    w3e_packet(h, vec![effect])
+}
+
+/// Every file of every generation, by generation: what a viewer can read (the pointer aside, whose anchor is the
+/// wall clock's).
+fn beside_generations<S>(w: &PublicWriter<S>) -> BTreeMap<String, Vec<(String, Vec<u8>)>> {
+    let mut out = BTreeMap::new();
+    for e in fs::read_dir(w.dir.join("g")).unwrap() {
+        let e = e.unwrap();
+        out.insert(e.file_name().into_string().unwrap(), files(&e.path()));
+    }
+    out
+}
+
+/// A slow disk holds back the part writer's thread, never the stream's: with the part writer's own syncs taking 300 ms
+/// each (at least one a part), the stream's thread cuts eight parts in far less time than one such sync a part would
+/// take, while its parts are still being written; no record is acknowledged before its part is named; once written,
+/// every part is on the disk, in order, and the pointer names the last.
+#[test]
+#[allow(clippy::disallowed_methods)]
+fn a_slow_disk_holds_the_part_writer_not_the_stream_thread() {
+    use directoryd::directory::store::Memory;
+    let h = header();
+    let d = scratch("beside-slow-disk");
+    let store = Memory::default();
+    let mut out = beside_writer(&d.join("views"), &d.join("spool"), &store, &h, 0);
+    let opened = out.durable_cursor();
+    super::io::SLOW_SYNC_MS.set(300);
+    out.write_beside().unwrap();
+    assert_eq!(
+        super::io::SLOW_SYNC_MS.get(),
+        0,
+        "the slow disk is the part writer's"
+    );
+    let began = std::time::Instant::now();
+    for r in 0..8 {
+        out.push(r, &beside_record(&h, r)).unwrap();
+        out.flush().unwrap();
+        let acked = out.durable_cursor();
+        assert!(acked <= out.source_cursor());
+        // A record a part, record `n` in part `n`: an acknowledged record's part is named.
+        if acked > opened {
+            assert!(
+                out.generation_dir().join((acked - 1).to_string()).is_file(),
+                "record {} acknowledged before its part is named",
+                acked - 1
+            );
+        }
+    }
+    let cut = began.elapsed();
+    let behind = out.durable_cursor();
+    out.wait_written().unwrap();
+    let written = began.elapsed();
+    println!(
+        "8 parts cut in {cut:?}, written in {written:?}; acknowledged at the last cut: {behind}"
+    );
+    assert_eq!(out.public_player().next(), 8, "a part a record");
+    assert!(
+        written >= Duration::from_millis(8 * 300),
+        "each part waited on a slow sync: {written:?}"
+    );
+    assert!(
+        cut < Duration::from_millis(4 * 300),
+        "the stream's thread waited on the disk: {cut:?} for 8 parts"
+    );
+    assert!(
+        behind < 8 && behind >= opened,
+        "acknowledged ahead of the disk: {behind}"
+    );
+    assert_eq!(
+        out.durable_cursor(),
+        8,
+        "every record acknowledged once written"
+    );
+    for n in 0..8 {
+        assert!(
+            out.generation_dir().join(n.to_string()).is_file(),
+            "part {n}"
+        );
+    }
+    let pointer = stream::Pointer::read(&fs::read(out.dir.join(POINTER)).unwrap()).unwrap();
+    assert_eq!(pointer.newest, Some(7), "the pointer names the last part");
+    drop(out);
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// A kill anywhere in the part writer's work (before any of its files is named, between a part's recovery objects,
+/// its head, its files and its pointer, inside a rollover) loses nothing it acknowledged: the records it said were in
+/// published parts ([`PublicWriter::durable_cursor`]) are in what a restart recovers from the disk, and once the
+/// restart has taken the log again from there, every generation's files are, byte for byte, those of a writer that
+/// was never killed (none lost, none twice, in the same order), and its public state is the same.
+#[test]
+fn a_kill_in_the_part_writer_loses_nothing_it_acknowledged() {
+    use directoryd::directory::store::Memory;
+    const RECORDS: u64 = 10;
+    let h = header();
+    let d = scratch("beside-kill");
+    // The reference: written here, never killed, a generation every 3 parts (so rollovers are among the kill points).
+    let reference = {
+        let store = Memory::default();
+        let mut w = beside_writer(&d.join("ref-views"), &d.join("ref-spool"), &store, &h, 3);
+        for r in 0..RECORDS {
+            w.push(r, &beside_record(&h, r)).unwrap();
+            w.flush().unwrap();
+        }
+        (
+            beside_generations(&w),
+            w.public_player().hash().unwrap(),
+            w.public_player().next(),
+        )
+    };
+    assert!(reference.0.len() >= 3, "rollovers: {}", reference.0.len());
+    let mut kills = 0;
+    for at in 1..=120u64 {
+        let run = d.join(format!("kill-{at}"));
+        let (views, spool) = (run.join("views"), run.join("spool"));
+        let store = Memory::default();
+        let mut out = beside_writer(&views, &spool, &store, &h, 3);
+        super::io::KILL_AT.set(at);
+        out.write_beside().unwrap();
+        let mut stopped = None;
+        for r in 0..RECORDS {
+            let step = out
+                .push(r, &beside_record(&h, r))
+                .and_then(|()| out.flush());
+            if let Err(e) = step {
+                stopped = Some(e);
+                break;
+            }
+        }
+        if stopped.is_none()
+            && let Err(e) = out.wait_written()
+        {
+            stopped = Some(e);
+        }
+        let acknowledged = out.durable_cursor();
+        if let Some(e) = &stopped {
+            kills += 1;
+            assert_eq!(e.name, "stream-write", "a kill stops the stream: {e:?}");
+            assert!(acknowledged < RECORDS, "kill {at}: all acknowledged");
+        }
+        // The disk at the kill, before a restart writes anything: what the pointer shows is there.
+        beside_shown_is_written(&out.dir, &format!("kill at name {at}"));
+        drop(out);
+        let mut again = beside_writer(&views, &spool, &store, &h, 3);
+        assert!(
+            again.source_cursor() >= acknowledged,
+            "kill at name {at}: {acknowledged} acknowledged, {} recovered",
+            again.source_cursor()
+        );
+        for r in again.source_cursor()..RECORDS {
+            again.push(r, &beside_record(&h, r)).unwrap();
+            again.flush().unwrap();
+        }
+        assert_eq!(
+            again.public_player().next(),
+            reference.2,
+            "kill at name {at}: parts"
+        );
+        assert_eq!(
+            again.public_player().hash().unwrap(),
+            reference.1,
+            "kill at name {at}: public state"
+        );
+        assert_eq!(
+            beside_generations(&again),
+            reference.0,
+            "kill at name {at}: the files on the disk"
+        );
+    }
+    println!("{kills} kills, each recovered to the reference");
+    assert!(kills >= 10, "kills staged: {kills}");
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// #6010 M23.3: a writer killed mid-part (records pushed, not yet cut) and reopened from the Store with its views gone
+/// writes every part of its generation again byte for byte, holding none of the replayed parts' entries, and with the
+/// killed records pushed again cuts what a writer never stopped cuts. Parts of several records each, structural
+/// (creates) and simple (fields set), so both ways a record is taken are replayed.
+#[test]
+fn m23_a_writer_killed_mid_part_writes_the_same_files_again() {
+    let h = header();
+    let a = Id::new(Scope([73; 16]), 1).unwrap();
+    let b = Id::new(Scope([74; 16]), 1).unwrap();
+    let record = |r: u64| {
+        let node = if r.is_multiple_of(2) { a } else { b };
+        let effect = match r {
+            0 | 1 => w3e_create(&h, r, node, h.zone, Audience::Everyone),
+            _ => w3e_effect(
+                r,
+                node,
+                Audience::Everyone,
+                Body::Changes(vec![ChangeRec {
+                    change: set(node, 40, Value::Uint(r)),
+                    rest: Rest::new(),
+                }]),
+            ),
+        };
+        w3e_packet(&h, vec![effect])
+    };
+    // Cut after records 1, 3 and 4; records 5 and 6 are pushed when the writer is killed.
+    const CUTS: [u64; 3] = [1, 3, 4];
+    const RECORDS: u64 = 7;
+    let run = |tag: &str, kill: bool| {
+        let d = scratch(tag);
+        let views = d.join("views");
+        let store = directoryd::directory::store::Memory::default();
+        let open = || {
+            PublicWriter::open(
+                PublicStart {
+                    root: &views,
+                    header: &h,
+                    key: key(&h),
+                    initial: Replica::start(h.stored()).unwrap(),
+                    record: 0,
+                    checkpoint: None,
+                    text: None,
+                    names: None,
+                    clock_seed: None,
+                    history: None,
+                },
+                &store,
+            )
+            .unwrap()
+        };
+        let mut out = open();
+        for r in 0..RECORDS {
+            out.push(r, &record(r)).unwrap();
+            if CUTS.contains(&r) {
+                out.flush().unwrap();
+            }
+        }
+        if kill {
+            let dir = out.generation_dir();
+            let published = files(&dir);
+            assert!(published.len() >= 3, "parts published: {published:?}");
+            assert!(!out.records.is_empty(), "the killed part holds entries");
+            drop(out);
+            fs::remove_dir_all(&views).unwrap();
+            out = open();
+            assert_eq!(files(&dir), published, "the parts written again");
+            assert!(out.records.is_empty(), "no replayed entry is held");
+            assert_eq!(out.source_cursor(), 5);
+            for r in out.source_cursor()..RECORDS {
+                out.push(r, &record(r)).unwrap();
+            }
+        }
+        out.flush().unwrap();
+        let written = (
+            files(&out.generation_dir()),
+            out.public_player().hash().unwrap(),
+        );
+        drop(out);
+        fs::remove_dir_all(&d).unwrap();
+        written
+    };
+    assert_eq!(run("m23-killed", true), run("m23-straight", false));
+}
+
+/// #6010 M23.3: a legacy seed's bootstrap records keep their entries through a restart: a writer killed before it cut
+/// the remainder, reopened from the Store, cuts the same remainder as one never stopped, its public entry in it.
+#[test]
+fn m23_a_legacy_seed_still_cuts_its_remainder_after_a_restart() {
+    let h = header();
+    let body = Id::new(Scope([75; 16]), 1).unwrap();
+    let hidden = Id::new(Scope([76; 16]), 1).unwrap();
+    let public = w3e_create(&h, 0, body, h.zone, Audience::Everyone);
+    let later = w3e_effect(
+        2,
+        body,
+        Audience::Everyone,
+        Body::Changes(vec![ChangeRec {
+            change: set(body, 40, Value::Uint(7)),
+            rest: Rest::new(),
+        }]),
+    );
+    let original = w3e_packet(
+        &h,
+        vec![
+            public.clone(),
+            w3e_create(&h, 1, hidden, h.zone, Audience::Of(hidden)),
+            later,
+        ],
+    );
+    let run = |tag: &str, kill: bool| {
+        let d = scratch(tag);
+        let views = d.join("views");
+        let mut legacy = Writer::create(&views, &h, &key(&h), (0, 0)).unwrap();
+        legacy.frame(&frame(vec![public.to_value()])).unwrap();
+        legacy.flush().unwrap();
+        let history = sim::log::Recovered {
+            header: None,
+            first: 0,
+            start: 0,
+            records: vec![original.clone()],
+            end: 0,
+            last_crc: 0,
+            torn: None,
+        };
+        let store = directoryd::directory::store::Memory::default();
+        let open = |history| {
+            PublicWriter::open(
+                PublicStart {
+                    root: &views,
+                    header: &h,
+                    key: key(&h),
+                    initial: Replica::start(h.stored()).unwrap(),
+                    record: 0,
+                    checkpoint: None,
+                    text: None,
+                    names: None,
+                    clock_seed: None,
+                    history,
+                },
+                &store,
+            )
+            .unwrap()
+        };
+        let mut out = open(Some(&history));
+        if kill {
+            drop(out);
+            fs::remove_dir_all(&views).unwrap();
+            out = open(None);
+        }
+        out.flush().unwrap();
+        let remainder = fs::read(out.generation_dir().join("0")).unwrap();
+        drop(out);
+        fs::remove_dir_all(&d).unwrap();
+        remainder
+    };
+    let remainder = run("m23-legacy-straight", false);
+    assert_eq!(StreamPart::read(&remainder).unwrap().entries, 1);
+    assert_eq!(run("m23-legacy-killed", true), remainder);
+}
+
+#[test]
+/// M25 (#6012): a still interval projects the world once and reads the published state in place, never a copy of it;
+/// a rollover reads its new baseline into a player once and copies the published state once, for that baseline.
+fn m25_a_still_interval_and_a_rollover_copy_the_published_state_at_most_once() {
+    let h = header();
+    let d = scratch("m25-copies");
+    let views = d.join("views");
+    let real = 1_000_000_000_000;
+    let mapping = Mapping::new(0, real, 1, 1).unwrap();
+    let mut actual = Replica::start(h.stored()).unwrap();
+    let cp = w3e_checkpoint(&d.join("cp"), &h, &mut actual, 0);
+    let store = directoryd::directory::store::Memory::default();
+    let initial = actual.frozen();
+    let start = |initial: Replica| PublicStart {
+        root: &views,
+        header: &h,
+        key: key(&h),
+        initial,
+        record: 0,
+        checkpoint: Some(cp.clone()),
+        text: None,
+        names: None,
+        clock_seed: Some(mapping),
+        history: None,
+    };
+    let mut out = PublicWriter::open(start(actual.frozen()), &store).unwrap();
+    // What the writer keeps of its baseline is that of the bytes it wrote, at the open and at each rollover.
+    let kept = |out: &PublicWriter<_>| {
+        let file = fs::read(out.generation_dir().join("baseline")).unwrap();
+        assert_eq!(file, out.baseline, "the baseline file is the generation's");
+        assert_eq!(out.baseline_id, baseline_identity(&file));
+    };
+    kept(&out);
+    let thing = Id::new(Scope([0x25; 16]), 1).unwrap();
+    let first = w3e_packet(
+        &h,
+        vec![
+            w3e_effect(
+                0,
+                h.zone,
+                Audience::Everyone,
+                Body::Time(vec![TimeEffect::Mapping(mapping)]),
+            ),
+            w3e_create(&h, 1, thing, h.zone, Audience::Everyone),
+        ],
+    );
+    actual.apply_bytes(&first).unwrap();
+    out.push(0, &first).unwrap();
+    out.flush().unwrap();
+    let counts = || {
+        (
+            tests::IDLE_PROJECTIONS.get(),
+            tests::STATE_COPIES.get(),
+            tests::BASELINE_STARTS.get(),
+        )
+    };
+    // One still interval: the world is projected once and compared with the published state in place.
+    out.still_at = None;
+    let before = counts();
+    assert!(out.quiet_now(real + 2_000_000).unwrap(), "still");
+    let after = counts();
+    assert_eq!(after.0 - before.0, 1, "one projection");
+    assert_eq!(after.1 - before.1, 0, "no copy of the published state");
+    // One rollover, after the next part: its baseline is read into a player once, the state copied once for it.
+    out.generation_parts = 2;
+    let gen0 = out.generation_dir();
+    let p = w3e_packet(&h, vec![i3948_set(2, thing, 1)]);
+    actual.apply_bytes(&p).unwrap();
+    out.push(1, &p).unwrap();
+    let before = counts();
+    out.flush().unwrap();
+    let after = counts();
+    assert_ne!(out.generation_dir(), gen0, "rolled over");
+    assert_eq!(after.2 - before.2, 1, "one start of the new baseline");
+    assert_eq!(after.1 - before.1, 1, "one copy of the published state");
+    kept(&out);
+    let state = out.player.state().clone();
+    drop(out);
+    // A restart reads the baseline from the generation's seed: the same one, and the same state.
+    let again = PublicWriter::open(start(initial), &store).unwrap();
+    kept(&again);
+    assert_eq!(again.player.state(), &state);
+    drop(again);
+    fs::remove_dir_all(&d).unwrap();
 }

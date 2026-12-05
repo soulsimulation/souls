@@ -6,15 +6,24 @@
 # 24 GB, docs/operations.md); 2 GiB for the OS, Caddy and the rest leaves 14 GiB. On the new engine Eden peaks at
 # 1.7 GB and a small world at 0.85 GB; eleven worlds (Eden and ten others) at those peaks are 10.2 GB, the gateways,
 # directory and origin about 0.1 GB, so 14 GB is that with 40 % to spare, and Eden at its 4 GB cap with the ten others
-# at their peaks (12.6 GB) still fits. MemoryLow is Eden's (2 GB): a child's MemoryLow only counts up to its parent's.
+# at their peaks (12.6 GB) still fits. Raised to 18 GB on 24 Nov (Gene's choice): the eleven worlds, idle, already held
+# 10.4 GB, 74 % of 14, too little room for the limits run (limits-run.md), and 20 GB of the machine was free. Both caps
+# full at once (18 + today's 14.2 GiB peak) would pass the machine; that is now the margin, not the cap.
+# Raised to 24 GB on 29 Nov (Gene's choice), a stop-gap while worlds learn to sleep and to use less: 17 worlds ran,
+# none sleeping, and a new world holds about 1.9 GB soon after it starts, so the 18 GB slice was full and the kernel
+# ended its biggest world about every 35 s (Eden every 12 min). 24 GB is what the machine's 31 GB leaves after the old
+# system's use now (about 2 GB) and the OS; the old system at its 14.2 GiB peak would no longer fit beside it.
+# MemoryLow is Eden's (2 GB): a child's MemoryLow only counts up to its parent's.
 # The processor and the disk are shared, never capped: at weight 20 against the default 100 the new system gets a
 # fifth of what today's gets when both are busy, and all of it when today's is idle, so neither system's world time is
 # throttled. Applied live, restarting nothing: memory-bounds.sh.
+# Idle worlds hold less since M2 (#5482, farm box, Eden content, no Souls): two arenas and one give-back after start
+# took a world from 1,057-1,061 MB to 597-627 MB, flat over 10 minutes. The peaks above were measured before it.
 [Unit]
 Description=Souls Engine v2 programs
 
 [Slice]
-MemoryMax=14G
+MemoryMax=24G
 MemoryLow=2G
 MemorySwapMax=0
 CPUWeight=20

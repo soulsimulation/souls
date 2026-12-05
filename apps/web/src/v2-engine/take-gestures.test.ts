@@ -5,7 +5,7 @@ import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { readFileSync } from 'node:fs';
 import { ACTIVITY_OVERLAYS, CYCLES, FACE_DOWN, LYING } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
-import { cut, endGesture, gestureAt, gestureFrom, gestureOf, LOOP_HOLD } from './take-gestures.ts';
+import { cut, endGesture, endReading, gestureAt, gestureFrom, gestureOf, LOOP_HOLD, readingFrom } from './take-gestures.ts';
 import { chunkOf, TICK_US, type Body } from './takes.ts';
 
 const FROM = 2000, t0 = FROM * TICK_US, frame = { rulesVersion: 'test/1', datetime: null };
@@ -42,12 +42,20 @@ test('a standing body plays the gesture from the move start to its end, then sta
   assert.equal(gestureAt(body.gestures, t0 + 250_000), 'clap');
 });
 
-test('a seated body keeps sitting through a gesture', () => {
+test('a seated overlay keeps its authoritative seat and heading', () => {
   const g = gestureFrom({ name: 'eden:nod', start: t0, ends: [t0 + 900_000] })!;
   const body: Body = { entity: 'v2_a_2', soul: 'soul-a-2', name: 'Bo', heading: 0, gestures: [g],
     samples: [{ at: t0 - 1_000_000, p: [0, 0, 0], seat: { height: 450, lie: false } }] };
   const take = chunkOf([body], FROM, frame).take as unknown as Take;
-  assert.equal(sampleTake(take, 0.5).entities.v2_a_2.activity, 'sit');
+  const drawn = sampleTake(take, 0.5).entities.v2_a_2;
+  assert.equal(drawn.activity, 'nod');
+  assert.equal(drawn.state.baseActivity, 'sit');
+  assert.equal(drawn.state.seatHeight, .45);
+  assert.deepEqual(drawn.p, [0, 0, 0]);
+  assert.equal(drawn.yaw, 0);
+  body.gestures = [gestureFrom({ name: 'eden:push_ups', start: t0, ends: [t0 + 900_000] })!];
+  const floor = chunkOf([body], FROM, frame).take as unknown as Take;
+  assert.equal(sampleTake(floor, .5).entities.v2_a_2.activity, 'sit', 'a floor gesture cannot replace the seat');
 });
 
 test('0.134 B4: a handshake aimed at another body faces it and names it the partner; a held hand is a hand hold', () => {
@@ -132,4 +140,70 @@ test('0.134 T2: a held hand let go (its record again, ended) ends that hold then
   endGesture(gestures, t0, t0 + 2_000_000);
   assert.equal(g.end, t0 + 2_000_000);
   assert.equal(other.end, t0 + 900_000, 'another move is left as it was');
+});
+
+test('0.135: a dance for a while is one record planned to its latest end; it dances throughout and stops where its run ended', () => {
+  // `act dance for=60`: one record, its contact 0.4 s in, planned to 60 s and one more move; the run ends at 60.8 s.
+  const g = [gestureFrom({ name: 'eden:dance', start: 0, ends: [400_000, 61_600_000], target: 'v2_a', run: 'run-1' })!];
+  for (let t = 0; t < 60_800_000; t += 100_000) assert.equal(gestureAt(g, t), 'dance', `dancing at ${t / 1e6} s`);
+  cut(g, 60_800_000);
+  assert.equal(gestureAt(g, 60_800_000), null, 'standing once its run ended');
+  // A stop 20.1 s into an hour's dance ends its run at the next phase, 20.4 s: the dance stops there.
+  const h = [gestureFrom({ name: 'eden:dance', start: 0, ends: [400_000, 3_600_800_000], run: 'run-2' })!];
+  assert.equal(gestureAt(h, 20_300_000), 'dance');
+  cut(h, 20_400_000);
+  assert.equal(gestureAt(h, 20_400_000), null);
+});
+
+test('a move at a book the body holds is reading it: the old read pose with the book, to the run\'s end or the let-go', () => {
+  assert.equal(readingFrom({ start: t0 }, 'cup'), null, 'a look at a cup in the hand is a look');
+  assert.equal(readingFrom({ start: t0 }, null), null, 'a look at a book on a shelf is a look');
+  const g = readingFrom({ start: t0, run: 'r1' }, 'book')!;
+  assert.equal(g.activity, 'read');
+  const body: Body = { entity: 'v2_r', soul: 's-r', name: 'Ri', heading: 0, gestures: [g], held: [{ at: t0 - 500_000, prop: 'book' }],
+    samples: [{ at: t0 - 1_000_000, p: [0, 0, 0] }] };
+  cut(body.gestures!, t0 + 2_000_000); // the read form ended at 2 s
+  const take = chunkOf([body], FROM, frame, 60).take as unknown as Take, at = (s: number) => sampleTake(take, s).entities.v2_r;
+  assert.equal(at(1).activity, 'read', 'reading while the run lasts (past the look move\'s own end)');
+  assert.equal(at(1).state.prop, 'book', 'the book is the prop the read pose holds open');
+  assert.equal(at(2.5).activity, 'idle', 'standing again once the run ended, the book still held');
+  assert.equal(at(2.5).state.prop, 'book');
+  const put = [readingFrom({ start: t0 }, 'book')!];
+  endReading(put, t0 + 700_000);
+  assert.equal(gestureAt(put, t0 + 800_000), null, 'the book put down ends the reading');
+});
+
+
+test('run-owned ends preserve a different run at the same tick, but cut their own same-tick start', () => {
+  const gestures = [gestureFrom({ name: 'eden:stargaze', start: 0, ends: [2_000_000], run: 'old' })!, gestureFrom({ name: 'eden:sit_ups', start: 1_000_000, ends: [2_000_000], run: 'new' })!];
+  cut(gestures, 1_000_000, 'old');
+  assert.equal(gestures[0].end, 1_000_000);
+  assert.equal(gestures[1].end, 2_000_000);
+  cut(gestures, 1_000_000, 'new');
+  assert.equal(gestures[1].end, 1_000_000);
+  const legacy = [gestureFrom({ name: 'eden:wave', start: 0, ends: [2_000_000] })!];
+  cut(legacy, 500_000);
+  assert.equal(legacy[0].end, 500_000, 'an old stream without run identity retains its body-wide behavior');
+});
+
+test('press keeps the actual hand and phase times, including cosmetic cancellation recovery across chunks',async()=>{
+  const {pressAt}=await import('./take-gestures.ts');
+  const move={name:'souls:press',start:t0+100_000,ends:[t0+350_000,t0+650_000],limbs:['souls:hand-left'],run:'press-1'};
+  const g=gestureFrom(move)!;
+  assert.deepEqual(g.press,{hand:'left',start:move.start,contact:move.ends[0],end:move.ends[1]});
+  assert.equal(gestureFrom({...move,limbs:['some-other-resource']})!.press,undefined,'unknown resources never become guessed hands');
+  assert.equal(gestureFrom({...move,limbs:[]})!.press,undefined);
+  assert.equal(gestureFrom({...move,limbs:['souls:hand-right']})!.press!.hand,'right');
+  cut([g],t0+250_000,'press-1');
+  assert.equal(gestureAt([g],t0+300_000),null,'cosmetic recovery does not extend the native activity');
+  assert.equal(pressAt([g],t0+300_000)![0].cut,t0+250_000);
+  assert.equal(pressAt([g],t0+550_000),null);
+  const fallback=gestureFrom({...move,start:t0+300_000,limbs:[]})!;
+  assert.equal(pressAt([g,fallback],t0+350_000)![0].current,false,'old recovery cannot own the newer generic operate');
+  const b:Body={entity:'press-body',node:'press-node',soul:'press-soul',name:'Press test',heading:0,samples:[{at:t0-1_000_000,p:[0,0,0]}],gestures:[g]};
+  const take=chunkOf([b],FROM,frame).take as unknown as Take;
+  const at=(s:number)=>sampleTake(take,s).entities[b.entity];
+  assert.equal(at(.2).activity,'operate');assert.equal(at(.3).activity,'idle');
+  assert.deepEqual(at(.3).state.formPress,pressAt([g],t0+300_000));
+  assert.equal(at(.6).state.formPress,null);
 });

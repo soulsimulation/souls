@@ -17,7 +17,8 @@ use replica::rules::json::{Value, parse};
 use replica::time::Micros;
 
 use skills::form_runner::{
-    Arg, Args, Effect, Limits, Next, Runner, Step, Woke, bind_effects_args, bind_with, check,
+    Amount, Arg, Args, Effect, Limits, Next, Of, Runner, Step, Woke, bind_effects_args, bind_with,
+    check,
 };
 
 const ENTRY: &str = r#"{
@@ -231,7 +232,11 @@ fn a1_a_move_with_no_point_and_a_take_with_no_move() {
         }]
     ));
     let grab = bind_with(&e, "grab", &Args::new()).expect("binds");
-    assert_eq!(grab, vec![Step::Hand]);
+    assert_eq!(
+        &grab[1..],
+        &[Step::Hand],
+        "after the walk to its thing (#4086)"
+    );
     // A hand step with no move: its contact, the effect's instant, is its start, and the run ends done.
     let mut h = Fake {
         places: BTreeMap::from([(node(), Vec3::ZERO)]),
@@ -239,7 +244,8 @@ fn a1_a_move_with_no_point_and_a_take_with_no_move() {
         reads: RefCell::default(),
     };
     let mut r = Runner::new(grab, node(), Limits::default());
-    let next = r.wake(&mut h, Woke::Start);
+    assert!(matches!(r.wake(&mut h, Woke::Start), Next::Walk(_)));
+    let next = r.wake(&mut h, Woke::Walked(replica::host::Progress::Done));
     assert!(matches!(next, Next::End(n) if n.as_str() == "done"));
     assert!(r.take_effect(), "the effect's instant came");
     assert!(!r.take_effect(), "once");
@@ -330,6 +336,54 @@ fn a3_a_point_the_kind_does_not_declare_is_refused_at_import() {
     let chosen = ENTRY.replace(r#""of": ["left", "right"]"#, r#""of": ["left", "top"]"#);
     let r = check(&parse(&chosen).expect("JSON")).expect_err("refused");
     assert_eq!((r.name, r.detail.as_str()), ("point-unknown", "tap: top"));
+}
+
+/// Content's transfers by a count argument bind as that number (#4103): the tea caddy's blend of one green and no
+/// mint (the reference case `food_tea_caddy.json` `rt3`, a count of 0 admitted), and the two between-thing transfers
+/// the count argument newly lets bind, the pitcher's `pour` and the ash hearth's `clear_ash`.
+#[test]
+fn content_transfers_by_a_count_argument_bind_as_that_number() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let load =
+        |f: &str| parse(&std::fs::read_to_string(root.join(f)).expect("read")).expect("JSON");
+    let amounts = |file: &str, form: &str, a: &[(&str, Arg)]| -> Vec<(Of, Of, Amount)> {
+        bind_effects_args(&load(file), form, &args(a))
+            .expect("binds")
+            .into_iter()
+            .filter_map(|e| match e {
+                Effect::Transfer {
+                    from, into, amount, ..
+                } => Some((from, into, amount)),
+                _ => None,
+            })
+            .collect()
+    };
+    let blend = [("green", Arg::Int(1)), ("mint", Arg::Int(0))];
+    assert_eq!(
+        amounts("food/tea_caddy.json", "blend", &blend),
+        vec![
+            (Of::This, Of::This, Amount::Units(1)),
+            (Of::This, Of::This, Amount::Units(0))
+        ]
+    );
+    let pour = [("into", Arg::Node(other())), ("amount", Arg::Int(2))];
+    assert_eq!(
+        amounts("water/pitcher.json", "pour", &pour),
+        vec![(Of::This, Of::Node(other()), Amount::Units(2))]
+    );
+    let clear = [("bucket", Arg::Node(other())), ("amount", Arg::Int(3))];
+    assert_eq!(
+        amounts("camp/ash_hearth.json", "clear_ash", &clear),
+        vec![(Of::This, Of::Node(other()), Amount::Units(3))]
+    );
+    // A negative count is no amount.
+    let less = [("green", Arg::Int(-1)), ("mint", Arg::Int(0))];
+    assert_eq!(
+        bind_effects_args(&load("food/tea_caddy.json"), "blend", &args(&less))
+            .expect_err("refused")
+            .name,
+        "effect-malformed"
+    );
 }
 
 #[test]
@@ -449,4 +503,60 @@ fn deferred_walk_keeps_its_deadline_and_reads_a_moved_target_again() {
     assert!(
         matches!(runner.wake(&mut host, Woke::Timer(fixture(101))), Next::End(n) if n.as_str() == "deadline-passed")
     );
+}
+
+/// S13d: a walk the planner refuses by name (the ground changed under it, its answer failed) ends the form with that
+/// name, not `souls:no-way`.
+#[test]
+fn a_walk_the_planner_refuses_ends_the_form_with_the_planners_name() {
+    use replica::host::WalkPlan;
+    struct Refusing(Fake);
+    impl Host for Refusing {
+        fn now(&self) -> Micros {
+            self.0.now()
+        }
+        fn body(&self) -> Id {
+            self.0.body()
+        }
+        fn read(&self, n: Id) -> Option<Seen> {
+            let mut seen = self.0.read(n)?;
+            seen.parent = Some(fixture(0));
+            Some(seen)
+        }
+        fn ask(&self, q: &Ask) -> Option<Answer> {
+            self.0.ask(q)
+        }
+        fn plan_walk(&self, _: usize, _: Id, _: Vec3, _: i64) -> WalkPlan {
+            WalkPlan::Refused(Name::new("walk.ground-changed").unwrap())
+        }
+        fn set_timer(&mut self, after: Micros, n: Name) -> Id {
+            self.0.set_timer(after, n)
+        }
+        fn clear_timer(&mut self, id: Id) {
+            self.0.clear_timer(id);
+        }
+        fn draw(&mut self) -> u64 {
+            self.0.draw()
+        }
+        fn control(&mut self, input: ControllerInput) {
+            self.0.control(input);
+        }
+        fn cross(&mut self, id: Id, speed: i64) {
+            self.0.cross(id, speed);
+        }
+        fn emit(&mut self, c: Vec<Change>, e: Option<Event>) -> Result<(), Refusal> {
+            self.0.emit(c, e)
+        }
+    }
+    let steps = bind_with(&entry(), "visit", &args(&[("other", Arg::Node(other()))])).unwrap();
+    let mut host = Refusing(Fake {
+        places: BTreeMap::from([(other(), mm(5, 0, 5))]),
+        next: 0,
+        reads: RefCell::default(),
+    });
+    let mut runner = Runner::new(steps, node(), Limits::default());
+    assert!(matches!(
+        runner.wake(&mut host, Woke::Start),
+        Next::End(n) if n.as_str() == "walk.ground-changed"
+    ));
 }

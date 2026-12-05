@@ -6,8 +6,9 @@ import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { PEOPLE, templateNameFor } from '../../../../mars/viewer/app/engine-view/people-light.ts';
 import { entityOf, V2Bridge } from './bridge.ts';
 import { TICK_US } from './takes.ts';
-import { bodiesUrl, catalogueOf, defaultLookOf, entityWithLook, heldAt, legacyBodyOf, lookBodyOf, LOOKS, postureOf, propOf, seatOf } from './take-bodies.ts';
+import { bodySlotsOf, bodiesUrl, catalogueOf, defaultLookOf, entityWithLook, heldAt, legacyBodyOf, lookBodyOf, LOOKS, postureOf, propOf, seatOf } from './take-bodies.ts';
 import { lookBody } from '../humanoid/look.ts';
+import { PROPS, carriedProp, carrySide } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
 
 const E = entityWithLook('v2_b_7', defaultLookOf('b.7'));
 
@@ -72,6 +73,8 @@ test('a thing in a body\'s frame is drawn in its hand while held, and gone when 
 
 test('the pure parts: seats, postures, props and what is held when', () => {
   assert.deepEqual(seatOf('eden:bench@3', [1, 0, 420, 0, 0, 2]), { height: 420, lie: false });
+  // the fountain's rim seat 1 (core-fountain@2's row, as the import writes it): sat on at the rim's height
+  assert.deepEqual(seatOf('eden:fountain@1', [1, 1925, 575, 0, 90000, 1]), { height: 575, lie: false });
   assert.equal(seatOf('eden:hammock@1', [0, 0, 900, 0, 0, 1]).lie, true);
   assert.equal(seatOf('eden:sleeping_mat@1', [0, 0, 40, 0, 0, 1]).lie, true, 'a sleeping mat is lain on');
   assert.equal(seatOf('eden:bedside-table@1', [0, 0, 600, 0, 0, 1]).lie, false, 'a bedside table is not a bed');
@@ -80,6 +83,8 @@ test('the pure parts: seats, postures, props and what is held when', () => {
   assert.equal(propOf('eden:tea-cup@1'), 'cup');
   assert.equal(propOf('eden:paperback_book@2'), 'book');
   assert.equal(propOf('eden:crate@1'), 'tool');
+  assert.equal(propOf('eden:basket@1'), 'basket', 'a basket is drawn as one, not as a tool');
+  assert.equal(propOf('eden:dumbbell_2kg@1'), 'dumbbell');
   const held = [{ at: 10, prop: 'cup' }, { at: 20, prop: null }];
   assert.deepEqual([5, 10, 15, 20, 25].map((t) => heldAt(held, t)), [null, 'cup', 'cup', null, null]);
 });
@@ -194,4 +199,80 @@ test('V5: a state that lists a seated body before its chair (a history bundle\'s
   const seated = on(b, 1);
   assert.equal(seated?.activity, 'sit');
   assert.deepEqual(seated.p.map((x) => +x.toFixed(3)), [2, 0, 0]);
+});
+
+test('every prop the page hands the old renderer is one it draws; a held book is carried closed and read open', () => {
+  for (const k of ['book', 'cup', 'mug', 'plate', 'hammer', 'tulip', 'basket', 'letter', 'pen', 'brush', 'spoon', 'bread', 'apple', 'guitar', 'dumbbell_2kg'])
+    assert.ok((PROPS as readonly string[]).includes(propOf(`eden:${k}@1`)), `${k}: ${propOf(`eden:${k}@1`)}`);
+  assert.equal(carriedProp('book', 'idle'), 'tome');
+  assert.equal(carriedProp('book', 'walk'), 'tome', 'walking with it, the book is closed');
+  assert.equal(carriedProp('book', 'read'), 'book', 'read, it is open in both hands');
+  assert.equal(carriedProp('cup', 'idle'), 'cup');
+  assert.equal(carrySide('plate'), 'left');
+  assert.equal(carrySide('tome'), 'right');
+});
+
+const entryNode = (kind: string, entry: unknown) => node('entry.1', 'souls:kind', null, [0, 0, 0], { defines: kind, entry: new TextEncoder().encode(JSON.stringify(entry)) });
+
+test('declared standing slots retain their actual platform root; physical role slots are not seats', () => {
+  const kind = 'example:platform@1', entry = { owner: 'thing', roles: { speaker: {} }, slots: { item: { admits: 'thing', at_mm: [0, 0, 0] }, podium: { admits: 'body', at_mm: [100, 100, -350] } } };
+  assert.deepEqual(bodySlotsOf(entry), [{ row: [2, 100, 100, -350, 0, 1], posture: 'stand' }]);
+  const b = new V2Bridge({ rulesVersion: 'test/1' });
+  // No field-13 coordinates: as with the lecture, the entry must supply its declared place. Body precedes definition.
+  b.receive({ t: 'snapshot', s: { nodes: [world, node('lectern.1', kind, world.id, [2_000_000, 0, 0]), { ...body, parent: 'lectern.1', slot: 2, pos: [0, 0, 0] }, entryNode(kind, entry)], removed: [] } } as never);
+  for (let n = 0; n < 10; n++) b.receive(part(n));
+  const standing = on(b, .5);
+  assert.equal(standing.activity, 'idle');
+  assert.equal(standing.state.seatHeight, undefined);
+  assert.deepEqual(standing.p, [2.1, .1, -.35], 'the entry slot is a transform, not a cosmetic body offset');
+});
+
+test('declared sit and lie take precedence over kind names and preserve recorded slot coordinates', () => {
+  for (const [posture, kind, activity] of [['sit', 'example:bed', 'sit'], ['lie', 'example:chair', 'lie']] as const) {
+    const b = new V2Bridge({ rulesVersion: 'test/1' });
+    const entry = { owner: 'thing', slots: { place: { admits: 'body', posture, at_mm: [100, 200, 300] } } };
+    b.receive({ t: 'snapshot', s: { nodes: [world, entryNode(kind, entry), node('place.1', kind, world.id, [2_000_000, 0, 0], { slots: [[1, 0, 450, 0, 90000, 1]] }), { ...body, parent: 'place.1', slot: 1, pos: [0, 0, 0] }], removed: [] } } as never);
+    for (let n = 0; n < 10; n++) b.receive(part(n));
+    const resting = on(b, .5);
+    assert.equal(resting.activity, activity);
+    assert.equal(resting.state.seatHeight, .45);
+    assert.deepEqual(resting.p, [2, 0, 0], 'recorded coordinates take precedence over entry defaults');
+  }
+});
+
+test('canonical body resources require the exact verified companion; defaults and digest mismatches stay unknown', async () => {
+  const { createHash } = await import('node:crypto');
+  const { loadBodyResources, legacyBodyOf, bodyResources, catalogueOf } = await import('./take-bodies.ts');
+  const raw = JSON.stringify({kind:'body:declared', kindHash:'ab'.repeat(32), resources:[['souls:hand-left',2,7],['souls:hand-right',2,4]]});
+  const hash = 'ab'.repeat(32), entryHash = createHash('sha256').update(raw).digest('hex');
+  const row = { hash, entry:'declared.json', entryHash, legacy:[{family:'humanoid'}] };
+  const read = (async () => new Response(raw)) as typeof fetch;
+  const inline=catalogueOf({format:'souls/bodies/1',bodies:[{...row,resources:[['souls:hand-left',2,99]]}]})!;
+  assert.equal(inline[0].resources,undefined,'unverified catalogue metadata cannot preempt companion verification');
+  assert.equal(legacyBodyOf(hash,new Map(inline.map(r=>[r.hash,r])))?.nativeResources,undefined);
+  const nested=catalogueOf({format:'souls/bodies/1',bodies:[{...row,legacy:[{family:'humanoid',nativeResources:[['souls:hand-left',2,99]],nativeKindHash:hash,nativeBody:'unverified'}]}]})!;
+  const cleanLook=legacyBodyOf(hash,new Map(nested.map(r=>[r.hash,r])))!;
+  for(const name of ['nativeResources','nativeKindHash','nativeBody'])assert.equal(cleanLook[name],undefined,'legacy look cannot supply '+name);
+  const verifiedNested=await loadBodyResources(nested,'/',read);
+  assert.deepEqual(legacyBodyOf(hash,new Map(verifiedNested.map(r=>[r.hash,r])))?.nativeResources,[['souls:hand-left',2,7],['souls:hand-right',2,4]],'only verified companion can replace malicious legacy metadata');
+  const failed=await loadBodyResources(inline,'/',(async()=>new Response('',{status:404})) as typeof fetch);
+  assert.equal(legacyBodyOf(hash,new Map(failed.map(r=>[r.hash,r])))?.nativeResources,undefined,'failed companion never revives unverified inline metadata');
+  const loaded = await loadBodyResources([row], '/assets/bodies/', read);
+  assert.deepEqual(loaded[0].resources,[['souls:hand-left',2,7],['souls:hand-right',2,4]]);
+  const catalog = new Map(loaded.map(r => [r.hash,r]));
+  assert.equal(legacyBodyOf(undefined,catalog),null,'native default is not a catalogue kind');
+  assert.equal(legacyBodyOf('cd'.repeat(32),catalog),null,'no crossrevision lookup');
+  assert.deepEqual(legacyBodyOf(hash,catalog)?.nativeResources,loaded[0].resources);
+  assert.equal((await loadBodyResources([{...row,entryHash:'00'.repeat(32)}], '/', read))[0].resources,undefined);
+  assert.equal(bodyResources([['souls:hand-left',2,7],['souls:hand-right',2,7]]),undefined,'ambiguous slot');
+});
+
+test('#5068: a default body\'s hands are the world\'s default family\'s, never guessed', async () => {
+  const { defaultHandsOf } = await import('./take-bodies.ts');
+  const family = { kind: 'souls:humanoid@1', resources: [{ name: 'souls:leg-left', class: 1 as const }, { name: 'souls:hand-left', class: 2 as const, slot: 1 }, { name: 'souls:hand-right', class: 2 as const, slot: 2 }] };
+  assert.deepEqual(defaultHandsOf({ kind: 'souls:humanoid@1' }, family), { nativeKind: 'souls:humanoid@1', nativeResources: [['souls:leg-left', 1], ['souls:hand-left', 2, 1], ['souls:hand-right', 2, 2]] });
+  assert.equal(defaultHandsOf({ kind: 'souls:humanoid@1' }, undefined), null);
+  assert.equal(defaultHandsOf({ kind: 'souls:humanoid@2' }, family), null, 'only the exact pinned kind');
+  assert.equal(defaultHandsOf({ kind: 'souls:humanoid@1', body: 'ab'.repeat(32) }, family), null, 'a worn catalogue body comes first');
+  assert.equal(defaultHandsOf({ kind: 'souls:humanoid@1' }, { ...family, resources: family.resources.slice(0, 1) }), null, 'no hand named');
 });

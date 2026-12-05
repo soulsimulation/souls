@@ -2,8 +2,9 @@
 #   gate   tools/test-harness/release-gate.sh <sha> --baseline <ref> [--scope full|auto] [--dry-run]
 #          against the last release tag reachable from the candidate by default (release-pin.mjs last: git describe
 #          --tags --abbrev=0 --match 'v0.*' <sha>, so a pinned candidate behind main and a stray tag such as v4.18 both
-#          get the release it builds on); uploads gate.log, receipt.json and each driver log's last lines (Modal URLs
-#          removed) as the `gate-<sha>` artifact. The pinned campus inputs come from the asset CDN (#1303).
+#          get the release it builds on); uploads gate.log, receipt.json, each driver log's last lines and, when the
+#          gate is blocked, new-failures.txt (each new failing test's output) as the `gate-<sha>` artifact, Modal URLs
+#          removed. The pinned campus inputs come from the asset CDN (#1303).
 #
 # Why: the laptop path is denied for agents (.claude/settings.json denies release-gate.sh, modal and ssh), so every
 # gate has needed Gene's terminal. This runs it where MODAL_TOKEN_ID/SECRET already live (repo secrets). It ships
@@ -14,7 +15,8 @@
 #   - at most modal_gates_per_day full gates per UTC day across gate.yml and release.yml (dry runs and scoped
 #     candidates count too, conservatively); the check reads the knob from PROOF-POLICY.yml
 #   - the baseline cache (SIM_GATE_CACHE) is restored and saved with actions/cache keyed by baseline and Node, so a
-#     cached baseline is not re-run (policy rule 1). First run on a new baseline runs it once and caches it.
+#     cached baseline is not re-run (policy rule 1). First run on a new baseline runs it once and caches it, whether
+#     the gate passes, blocks, fails or is cancelled, once the baseline side finished (#5817).
 # Dispatch: `gh workflow run gate.yml -f sha=<full sha> [-f baseline=<ref>] [-f scope=auto] [-f dry_run=true]`.
 # A dry run contacts Modal for nothing and costs nothing; use it to validate inputs and the cache hit.
 name: gate
@@ -45,7 +47,7 @@ concurrency:
 jobs:
   gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 240   # a first run on a new baseline runs both sides, and the full suite runs past 2 h
     steps:
       - name: Required secrets
         env:
@@ -93,7 +95,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with: { node-version: 22 }
       - name: Baseline cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # restore only; "Save the gate cache" below saves it whatever the gate's result (#5817)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/gate-cache
           key: gate-cache-${{ steps.refs.outputs.baseline }}-node${{ steps.refs.outputs.node }}-${{ github.run_id }}
@@ -111,7 +114,7 @@ jobs:
           dir="$RUNNER_TEMP/campus"; mkdir -p "$dir"
           node --input-type=module - "$dir" <<'JS'
           import { createHash } from 'node:crypto'; import { existsSync, readFileSync, writeFileSync } from 'node:fs'; import { extname, join } from 'node:path';
-          const dir = process.argv[2], cdn = 'https://assets.eden.art', pins = JSON.parse(readFileSync('tools/test-harness/campus-assets.json', 'utf8')).files;
+          const dir = process.argv[2], cdn = 'https://cdn.soul.game', pins = JSON.parse(readFileSync('tools/test-harness/campus-assets.json', 'utf8')).files;
           const keys = existsSync('apps/web/src/cdn-manifest.json') ? readFileSync('apps/web/src/cdn-manifest.json', 'utf8').match(/assets\/[a-z0-9/_-]+\.[a-z0-9]+/g) ?? [] : [];
           for (const [name, pin] of Object.entries(pins)) {
             const urls = [...new Set([...keys.filter(k => k.includes(pin.sha256)), `assets/br/${pin.sha256.slice(0, 2)}/${pin.sha256}${extname(name)}`])].map(k => `${cdn}/${k}`);
@@ -143,6 +146,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          # current Modal clients refuse builder 2023.12; set here so a candidate with an older remote-suite.sh gets it too
+          MODAL_IMAGE_BUILDER_VERSION: '2025.06'
           SIM_GATE_CACHE: ${{ runner.temp }}/gate-cache
           SHA: ${{ steps.refs.outputs.sha }}
           BASELINE: ${{ steps.refs.outputs.baseline }}
@@ -159,6 +164,34 @@ jobs:
           kill $beat
           grep -E '^RELEASE_GATE ' "$RUNNER_TEMP/gate.log" | tail -1 >> "$GITHUB_STEP_SUMMARY" || true
           exit $status
+      - id: cache_new
+        name: Anything new for the gate cache
+        # #5817: actions/cache saved only when the whole job succeeded, so a blocked gate (any new failure) threw away
+        # the baseline it had just run and the next gate ran it again (policy rule 1). The gate stores what it proved in
+        # SIM_GATE_CACHE (a validated fresh baseline whatever the candidate's result; the candidate of a passing gate) and
+        # lists it in receipt.json cache.stored. With no receipt the job was cancelled or timed out before the gate
+        # finished; a baseline side that completed is then validated and stored with the harness's own cache-add.
+        if: always()
+        env:
+          SIM_GATE_CACHE: ${{ runner.temp }}/gate-cache
+        run: |
+          receipt="$RUNNER_TEMP/gate/receipt.json" baseline="$RUNNER_TEMP/gate/baseline" save=false
+          if [ -f "$receipt" ]; then
+            n=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).cache?.stored?.length || 0)' "$receipt" || echo 0)
+            echo "The gate stored $n cache entr(ies)."
+            [ "$n" = 0 ] || save=true
+          elif [ -f "$baseline/out/RUN-METADATA.json" ]; then
+            added=$(tools/test-harness/release-gate.sh cache-add "$baseline" --cache "$SIM_GATE_CACHE" 2>&1 || true)
+            echo "$added"
+            case "$added" in *"GATE_CACHE STORED"*) save=true ;; esac
+          fi
+          echo "save=$save" >> "$GITHUB_OUTPUT"
+      - name: Save the gate cache
+        if: ${{ always() && steps.cache_new.outputs.save == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gate-cache
+          key: gate-cache-${{ steps.refs.outputs.baseline }}-node${{ steps.refs.outputs.node }}-${{ github.run_id }}
       - name: Driver log tails
         # release-gate.mjs sends each Modal driver's stdout and stderr to <out>/gate-driver.log, not to the job log, so a
         # driver that exits early used to leave only "Modal driver failed (n)" (#1303). Print and keep the last lines of
@@ -179,4 +212,5 @@ jobs:
             ${{ runner.temp }}/gate.log
             ${{ runner.temp }}/gate/**/*.json
             ${{ runner.temp }}/gate/*/gate-driver.tail.txt
+            ${{ runner.temp }}/gate/new-failures.txt
           if-no-files-found: ignore

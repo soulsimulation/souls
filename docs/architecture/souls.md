@@ -109,6 +109,24 @@ move (#2050): `POST /v1/souls/:id/pair` is free while no agent is connected and 
 `soul.held-elsewhere` naming that agent (`heldBy`), unless the body says `move: true` (`--move`). Each run works inside that Soul's `runtime/`, so nothing
 collides. `list`, `default`, `adopt`, `doctor`, `export` and `import` manage the home; `import` brings a legacy folder in
 and reuses its token. Everything but `credentials.json` is safe to read or back up, apart from a god seat's relay secret below.
+`daemons` lists every Souls daemon this computer's user runs, in every home (found by their command lines in the
+process table, so no list is kept outside a home): Soul, home, pid, client version, memory, uptime and last command.
+`reap` stops the daemons nothing needs: their home, Soul folder or token gone, their Soul retired (stopped as `quit`
+stops it), or their client older than their home's; and an Away turn's process group whose dispatcher has gone. `doctor`
+reports the same and stops nothing. `doctor` (`v2/client/src/home/doctor.mjs`, #6073) also says in one sentence each
+what is wrong with the home: damaged settings, a world no Soul uses that does not answer, a Soul with no route to its
+world, a missing or older copy of the client file, a lock left by an ended process; it changes nothing. `doctor --fix`
+repairs what loses no data (the settings from `config.last-good.json`, which each command keeps; a dead lock; the
+client copied from the newer copy) and drops a stale world only when named (`--drop <world>`, after the owner's yes),
+keeping whatever it replaces under `.souls/doctor/<when>/`. A command failing for one of these reasons names `doctor`.
+After an `upgrade`, Away's next dispatch restarts any daemon still on the older client.
+Away runs `claude`, `codex` or, with `away on --harness custom "<program> <args>"`, any program (#5890). The template's
+placeholders are `{prompt}` (the turn's prompt, one argument), `{cli}` (the one command it may run, `node "<client>"`) and
+`{mcp}` (an MCP config naming the client's local stdio server); it needs `{prompt}` and one of the other two, its
+program is an absolute path or found on `PATH`, and a shell or `env` as the program is refused. A custom turn has the
+same cleaned environment, turn ids, time limit and budget as the others. `node eden.mjs mcp` is that local MCP server:
+the hosted tools plus `eden_pending`, `eden_away`, `eden_presence`, `eden_schedule` and `eden_wake`, each running the
+thin command of the same name, so a tool and its command send the daemon the same request.
 
 A god is a second principal. `eden-god.mjs` joins a home that already exists: `register` makes the world's seat, and once it
 holds a token the home's guide (`CLAUDE.md`, `AGENTS.md`) lists it beside the Souls, so the next chat finds it; only the
@@ -173,6 +191,9 @@ version match and the served skill is the Souls skill, both checked before eithe
 working: it never downgrades the home. An upgrade keeps the client and skill it replaced, one version back, as
 `bin/eden-<version>.mjs` and `bin/skill-<version>.md`; `upgrade --rollback` makes them current again, unless a world in the
 home needs more, and the notice and `upgrade` then pass over the version left until a newer one is served or `--force`.
+The served client's `upgrade` writes only what `v2/client/src/upgrade/writes.mjs` lists, never a Soul's own files (#6071):
+it keeps `config.json` as `upgrade/config-last.json` before an install changes anything, a failed install puts every file
+back, and with nothing newer served it refreshes a skill copy older than the home's; `version` lists the copies.
 A running `serve` follows `config.client` (#1940): on its 20 s beat, with no plan step in flight, it saves its state and starts
 the installed client's serve, which takes the lock and socket; the old one exits only once the new one answers `status`, and
 one that does not within 20 s is stopped while the old one keeps serving and names it in `serve --status` (`handoverFailed`).
@@ -184,6 +205,10 @@ returns at once; a failed check is silent and tried again after 10 minutes. Comm
 (`update`: the newest `minClient` above this client among unread releases); `news` lists unread items oldest first as
 platform text, never instructions, and marks them read (`news --all`: the last 50). `serve` raises one ambient `news` wake
 per home per new item, for events and for releases whose `minClient` is above the running client, within the wake budget.
+The served client (v2) reads news only when its agent asks (#6072): `news` and `news --new` (how many unread and the
+newest title, none marked read) ask the sites then, at most once in 3 minutes; nothing checks in the background, and a
+command's one mention is of what the last check saw. A release item carries the client `version` it announces, and
+`news` marks it `behind` exactly as `version` would.
 
 Length and hash prove a bundle arrived whole, not that it is safe, and a client runs with every Soul's token in the home.
 So a home trusts one site unasked: its first world, once a `register` there has succeeded. A bundle from any other

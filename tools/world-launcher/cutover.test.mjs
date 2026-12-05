@@ -4,9 +4,10 @@ import { chmodSync, existsSync, readdirSync, mkdirSync, mkdtempSync, readFileSyn
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { openLauncher } from './launcher.mjs';
-import { bindingId, cutoverFence, withV2Stream } from './cutover.mjs';
+import { bindingId, cutoverFence, searchPlaces, snapshotPlaces, withV2Stream } from './cutover.mjs';
+import { newEngineClock } from './page-meta.mjs';
 import { originCacheClass, originCacheProblem } from '../cdn/origin-cache.mjs';
-import { testPort } from '../../apps/server/test/test-port.ts';
+import { testPort } from '../lib/test-port.ts';
 
 const scratch = new URL('../../.local/', import.meta.url);
 mkdirSync(scratch, { recursive: true });
@@ -46,8 +47,9 @@ test('configured binding damage refuses startup; an absent binding is disabled u
 });
 
 test('actual launcher fences stable identity and aliases, preserves reads/other worlds, and gives rollback guidance', async t => {
-  const dir = mkdtempSync(new URL('o19c-launcher-', scratch)), data = join(dir, 'data'), clientDir = join(dir, 'served'), routesFile = join(dir, 'routes.json');
-  mkdirSync(data); mkdirSync(clientDir);
+  const dir = mkdtempSync(new URL('o19c-launcher-', scratch)), data = join(dir, 'data'), clientDir = join(dir, 'served'), routesFile = join(dir, 'routes.json'), webDir = join(dir, 'web');
+  mkdirSync(data); mkdirSync(clientDir); mkdirSync(webDir);
+  writeFileSync(join(webDir, 'index.html'), '<!doctype html><html><head><title>Souls</title><link rel="canonical" href="https://x/"></head><body></body></html>');
   const described = (name, text) => { const bytes = Buffer.from(text); writeFileSync(join(clientDir, name), bytes); return { name, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }; };
   const client = described('eden.mjs', 'actual served fixture bytes'), skill = described('skill.md', 'test skill');
   const files = [described('replica.js', 'test module'), described('replica_bg.wasm', 'test wasm')];
@@ -57,7 +59,7 @@ test('actual launcher fences stable identity and aliases, preserves reads/other 
   writeFileSync(routesFile, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:7312', stream: '/s/eden/', canonical: false } } }));
   const P = await testPort(3), base = `http://127.0.0.1:${P}`, hits = join(dir, 'hits');
   const fake = new URL('./fake-world.mjs', import.meta.url).pathname;
-  const launcher = await openLauncher({ port: P, range: [P + 1, P + 2], dataDir: data, eager: 0, base: '/', log: () => {},
+  const launcher = await openLauncher({ port: P, range: [P + 1, P + 2], dataDir: data, webDir, eager: 0, base: '/', log: () => {},
     cutoverBinding: { oldWorldId: 'eden-original-1', canonicalSlug: 'eden', routesFile, clientDir, staticDir: join(dir, 'origin/s/eden/static'), v2Bodies: '/v2/bodies/' },
     command: (w, port) => ({ cmd: process.execPath, args: [fake], env: { ...process.env, WORLD_KEY: w.slug, PORT: String(port), FAKE_ACT: '1', FAKE_HITS: hits } }) });
   t.after(async () => { await launcher.close(); rmSync(dir, { recursive: true, force: true }); });
@@ -78,11 +80,13 @@ test('actual launcher fences stable identity and aliases, preserves reads/other 
   assert.equal((await fetch(base + '/w/eden/v1/world/snapshot')).headers.get('x-souls-static'), null, 'not routed: the old world answers');
   assert.equal(existsSync(staticDir), false, 'not routed: nothing published');
   activate(routesFile);
-  for (let i = 0; i < 2; i++) {   // the world's answer, then the launcher's kept page
+  for (let i = 0; i < 2; i++) {   // D2b: the launcher's own page, every time (its old process is never asked)
     const eden = await pageConfig('/w/eden/');
     assert.equal(eden.v2Stream, '/s/eden/', 'routed: the route\'s stream'); assert.equal(eden.worldKey, 'eden', 'the rest of the config kept');
     assert.equal(eden.v2Bodies, '/v2/bodies/', 'routed: the body catalogue\'s directory');
     assert.deepEqual([eden.v2Gateway, eden.v2Directory], ['/w/eden/v2/ws', '/'], 'routed (B3-2b): where the owner\'s box finds the gateway and the directory');
+    assert.equal(eden.v2World, 'eden', 'routed: the world\'s name in the new engine, which the navbar asks the directory by');
+    assert.equal(eden.v2Views, false, 'no old views published: the page asks for none (each would answer 404)');
     assert.equal(Object.hasOwn(await pageConfig('/w/other/'), 'v2Stream'), false, 'another world is never given it');
   }
   // cdn-walk (24 Nov): the routed page loads the replica by version, so both files are immutable; the plain addresses
@@ -97,30 +101,24 @@ test('actual launcher fences stable identity and aliases, preserves reads/other 
     if (cc !== 'no-store') assert.equal(originCacheProblem({ path, status: 200, headers: Object.fromEntries(r.headers) }), null, path);
   }
   assert.equal(originCacheClass(v2Replica.replace('replica.js', 'replica_bg.wasm')), 'stable', 'cdn-walk judges the versioned wasm');
-  // #4177: the page's arrival published the old world's static views beside the stream; the page's reads get those files
-  for (let i = 0; i < 50 && !existsSync(join(staticDir, 'manifest.json')); i++) await new Promise(r => setTimeout(r, 20));
-  const manifest = JSON.parse(readFileSync(join(staticDir, 'manifest.json')));
-  assert.equal(manifest.stream, '/s/eden/'); assert.deepEqual(Object.keys(manifest.files).sort(), ['config.json', 'snapshot.json'], 'what the old world answered (the fake has no scene, items, platforms or kernel)');
-  const published = readFileSync(join(staticDir, 'snapshot.json'), 'utf8');
-  for (const path of ['/w/eden/v1/world/snapshot', '/w/eden-2026/v1/world/snapshot']) {
-    const r = await fetch(base + path); assert.equal(r.headers.get('x-souls-static'), 'published', path); assert.equal(await r.text(), published, path);
-  }
-  assert.equal((await fetch(base + '/w/eden/v1/world/snapshot?defs=ref&cols=1')).headers.get('x-souls-static'), null, 'a wire form (other body and headers) passes through to the old world');
-  assert.equal((await fetch(base + '/w/eden/v1/scene')).headers.get('x-souls-static'), null, 'a view not published: the old world answers');
-  assert.equal(JSON.parse(readFileSync(join(staticDir, 'config.json'))).worldKey, 'eden', 'the old config published beside the stream');
+  // D2b: nothing is published from the old process any more; a view none published is answered here, never by it
   const before = readFileSync(hits, 'utf8');
+  assert.equal(existsSync(join(staticDir, 'manifest.json')), false, 'nothing published from the old process');
+  for (const path of ['/w/eden/v1/world/snapshot', '/w/eden-2026/v1/world/snapshot', '/w/eden/v1/world/snapshot?defs=ref&cols=1', '/w/eden/v1/world/snapshot?other=1', '/w/eden/v1/scene']) {
+    const r = await fetch(base + path); assert.equal(r.status, 404, path); assert.equal((await r.json()).code, 'world.new-engine', path);
+  }
   for (const path of ['/w/eden/v1/edge/act', '/w/eden-2026/v1/god/edit', '/worlds/w/eden-2026/v1/edge/act', '/worlds/__sim/worlds/eden-2026/unlisted']) {
     const r = await post(path); assert.equal(r.status, 409, path);
     const b = await r.json(); assert.equal(b.code, 'world.new-engine'); assert.match(b.message, /node eden\.mjs upgrade/);
   }
   for (const method of ['GET', 'HEAD']) assert.equal((await fetch(base + '/w/eden/v1/edge/view?gaze=1', { method })).status, 409);
   assert.equal(readFileSync(hits, 'utf8'), before, 'no refused act/edit/gaze reached the old world');
-  // V4: Explore's place pictures (a POST that changes nothing) are the old world's to render
-  assert.notEqual((await post('/w/eden/v1/world/context/views')).status, 409, 'place pictures are not refused');
-  assert.match(readFileSync(hits, 'utf8').slice(before.length), /\/v1\/world\/context\/views/, 'and reach the old world');
+  // D2b: Explore's place pictures are not refused as a write, nor asked of the old world: none is drawn (the place stays text)
+  const views = await post('/w/eden/v1/world/context/views');
+  assert.equal(views.status, 200); assert.deepEqual(await views.json(), { views: [] }, 'no refs asked: no pictures');
+  assert.equal(readFileSync(hits, 'utf8'), before, 'nothing of the moved world reached its old process');
   assert.equal(await (await fetch(base + '/worlds/w/eden-2026/eden.mjs')).text(), 'actual served fixture bytes');
   assert.equal((await (await fetch(base + '/w/eden/v1/config')).json()).soulClient.version, '3.0.0');
-  assert.equal((await fetch(base + '/w/eden/v1/world/snapshot')).status, 200, 'read-only views remain live');
   assert.equal((await post('/w/other/v1/edge/act')).status, 200, 'unrelated world still acts');
   writeFileSync(routesFile, '{damaged');
   const damaged = await post('/w/eden/v1/edge/act'); assert.equal(damaged.status, 503); assert.equal((await damaged.json()).code, 'cutover.activation-unavailable');
@@ -136,7 +134,7 @@ test('actual launcher fences stable identity and aliases, preserves reads/other 
   const rolledBack = await pageConfig('/w/eden/');
   assert.equal(Object.hasOwn(rolledBack, 'v2Stream') || Object.hasOwn(rolledBack, 'v2Bodies'), false, 'rollback: the kept page no longer names the stream or the bodies');
   assert.equal((await fetch(base + '/w/eden/v1/world/snapshot')).headers.get('x-souls-static'), null, 'rollback: the old world answers its snapshot again');
-  assert.deepEqual(readdirSync(staticDir), [], 'rollback: the published files are removed');
+  assert.equal(existsSync(staticDir) ? readdirSync(staticDir).length : 0, 0, 'rollback: no published file');
   const old = await fetch(base + '/w/eden-2026/v1/config');
   assert.equal(old.headers.get('x-souls-engine'), 'old');
   assert.equal((await old.json()).worldId, 'eden-1', 'rollback returns the actual old world config with its engine header');
@@ -163,6 +161,29 @@ test('a mutation waiting for actual child boot is fenced again after activation 
   const r = await pending;
   assert.equal(r.status, 409); assert.equal((await r.json()).code, 'world.new-engine');
   assert.doesNotMatch(readFileSync(hits, 'utf8'), /\/v1\/edge\/act/, 'only startup health probes reached the old process');
+});
+
+test('first day: a search lists the places a newcomer means first, and small things after them', () => {
+  // Eden's "park" (27 Nov): 51 things in id order, "Park pond lilies 3" first and Town Park 26th
+  const thing = (id, name, about) => ({ id, def: 'core-thing@1', in: { parent: 'world' }, name, p: [0, 0, 0], r: 0, ...(about ? { about } : {}) });
+  const entities = [thing('e_01', 'park-pond-lilies-3'), thing('e_02', 'park-drinking-water'), thing('e_03', 'park-gazebo', { title: 'Park Gazebo', what: 'The sheltered pavilion in Town Park.' }),
+    thing('e_04', 'farm-hamlet', { title: 'Farm Hamlet', what: 'The small farming settlement west of Town Park.' }), thing('e_05', 'park-pond', { title: 'Park Pond', what: 'The pond within Town Park.' }),
+    thing('e_06', 'park-slide'), thing('e_07', 'park-pond-jetty', { title: 'Park Pond Jetty', what: 'The small jetty over Park Pond.' }), thing('e_08', 'trees-south-park-canopy'),
+    thing('e_09', 'town-park', { title: 'Town Park', what: 'A public green with a pond and a gazebo.' }), thing('e_10', 'sparkle-fountain', { title: 'Sparkle Fountain', what: 'A fountain.' }),
+    thing('e_11', 'cafe', { title: 'Café', what: 'Coffee.', aliases: ['park cafe'] }), thing('e_12', 'park', { title: 'Park', what: 'The lawn.' })];
+  const places = snapshotPlaces({ defs: [], entities });
+  const titles = (q) => searchPlaces(places, q).map((p) => p.target.title);
+  assert.deepEqual(titles('park'), [
+    'Park', 'Town Park',                                   // the title itself, then a title that ends with it: a park
+    'Park Pond', 'Park Gazebo', 'Park Pond Jetty',         // a word of the title, shorter first
+    'Sparkle Fountain',                                    // inside a word
+    'Café', 'Farm Hamlet',                                 // only its alias or its description
+    'Park slide', 'Park pond lilies 3', 'Park drinking water', 'Trees south park canopy',   // no authored meaning: after every place
+  ]);
+  assert.deepEqual(titles('town park'), ['Town Park', 'Park Pond', 'Farm Hamlet', 'Park Gazebo'], 'a phrase, the same way');
+  assert.deepEqual(titles('drinking water'), ['Park drinking water'], 'a small thing is still found by its name');
+  assert.deepEqual(titles('lilies'), ['Park pond lilies 3']);
+  assert.deepEqual(titles('(park'), [], 'a query is text, never a pattern');
 });
 
 test('#4177: withV2Stream writes the stream into the inline config and leaves a page without one alone', () => {
@@ -248,8 +269,9 @@ test('W4 prep: a routed page\'s scenery is answered from the published scene, wh
 
 test('W1: one binding file, two worlds: each switches and turns back alone, its page names its own stream and static folder', async t => {
   const dir = mkdtempSync(new URL('w1-two-worlds-', scratch)), data = join(dir, 'data'), file = join(dir, 'binding.json'), routes = join(dir, 'routes.json');
-  const client = join(dir, 'client'), bodies = join(dir, 'bodies');
-  for (const d of [data, client, bodies]) mkdirSync(d, { recursive: true });
+  const client = join(dir, 'client'), bodies = join(dir, 'bodies'), webDir = join(dir, 'web');
+  for (const d of [data, client, bodies, webDir]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(webDir, 'index.html'), '<!doctype html><html><head><title>Souls</title></head><body></body></html>');
   const described = (name, text) => { const bytes = Buffer.from(text); writeFileSync(join(client, name), bytes); return { name, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }; };
   const files = [described('replica.js', 'test module'), described('replica_bg.wasm', 'test wasm')];
   writeFileSync(join(client, 'soul-client.json'), JSON.stringify({ ...described('eden.mjs', 'client'), contract: 'souls-v2/1', version: '3.0.0', skill: described('skill.md', 'skill'), files }));
@@ -263,15 +285,14 @@ test('W1: one binding file, two worlds: each switches and turns back alone, its 
   const edenOnly = JSON.parse(readFileSync(file, 'utf8'));
   assert.equal(edenOnly.canonicalSlug, 'eden', 'one world bound: the file stays one world\'s'); assert.equal(Object.hasOwn(edenOnly, 'worlds'), false);
   const P = await testPort(3), base = `http://127.0.0.1:${P}`, fake = new URL('./fake-world.mjs', import.meta.url).pathname;
-  const launcher = await openLauncher({ port: P, range: [P + 1, P + 2], dataDir: data, eager: 0, base: '/', log: () => {}, cutoverBindingFile: file,
+  const launcher = await openLauncher({ port: P, range: [P + 1, P + 2], dataDir: data, webDir, eager: 0, base: '/', log: () => {}, cutoverBindingFile: file,
     command: (w, port) => ({ cmd: process.execPath, args: [fake], env: { ...process.env, WORLD_KEY: w.slug, PORT: String(port), FAKE_ACT: '1' } }) });
   t.after(async () => { await launcher.close(); rmSync(dir, { recursive: true, force: true }); });
   const page = async (slug) => JSON.parse(/<script>window\.__simConfig=(\{.*?\})<\/script>/.exec(await (await fetch(`${base}/w/${slug}/`, { headers: { accept: 'text/html' } })).text())[1]);
   const act = (slug) => fetch(`${base}/w/${slug}/v1/edge/act`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer sim_s_soul1_secret' }, body: '{}' });
-  const published = async (slug) => { for (let i = 0; i < 100 && !existsSync(join(staticOf(slug), 'manifest.json')); i++) await new Promise(r => setTimeout(r, 20)); return JSON.parse(readFileSync(join(staticOf(slug), 'manifest.json'))); };
   const settle = () => new Promise(r => setTimeout(r, 1100)); // the launcher looks at the binding file once a second
 
-  assert.equal((await page('eden')).v2Stream, '/s/eden/', 'Eden switched'); assert.equal((await published('eden')).stream, '/s/eden/');
+  assert.equal((await page('eden')).v2Stream, '/s/eden/', 'Eden switched'); assert.equal(launcher.pool.status('eden').status, 'stopped', 'D2b: with no old process');
   assert.equal(Object.hasOwn(await page('mars'), 'v2Stream'), false, 'Mars not bound: its page names no stream');
   assert.equal((await act('mars')).status, 200, 'Mars still acts on the old engine');
   assert.equal((await act('eden')).status, 409, 'Eden refuses old acts');
@@ -284,9 +305,7 @@ test('W1: one binding file, two worlds: each switches and turns back alone, its 
   await settle();
   const mars = await page('mars');
   assert.equal(mars.v2Stream, '/s/mars/', 'Mars names its own stream'); assert.equal(mars.v2Bodies, '/w/mars/v2/bodies/');
-  const marsManifest = await published('mars');
-  assert.equal(marsManifest.stream, '/s/mars/'); assert.equal(marsManifest.world, 'mars', 'Mars publishes into its own static folder');
-  assert.equal((await page('eden')).v2Stream, '/s/eden/', 'Eden unchanged'); assert.equal((await published('eden')).world, 'eden');
+  assert.equal((await page('eden')).v2Stream, '/s/eden/', 'Eden unchanged');
   assert.equal((await act('mars')).status, 409);
   assert.equal((await (await fetch(`${base}/__sim/op/cutover`)).json()).worlds.map(w => [w.canonicalSlug, w.active]).join(), 'eden,true,mars,true');
 
@@ -295,9 +314,8 @@ test('W1: one binding file, two worlds: each switches and turns back alone, its 
   v2Switch({ binding: file, back: true, slug: 'eden' });
   const edenBack = await page('eden');
   assert.equal(Object.hasOwn(edenBack, 'v2Stream'), false, 'Eden back on the old engine');
-  assert.equal(existsSync(join(staticOf('eden'), 'manifest.json')), false, 'Eden\'s published views removed');
   assert.equal((await act('eden')).status, 200, 'Eden acts on the old engine again');
-  assert.equal((await page('mars')).v2Stream, '/s/mars/', 'Mars still switched'); assert.equal(existsSync(join(staticOf('mars'), 'manifest.json')), true, 'Mars\'s views kept');
+  assert.equal((await page('mars')).v2Stream, '/s/mars/', 'Mars still switched');
   assert.equal((await act('mars')).status, 409);
   const table = JSON.parse(readFileSync(routes, 'utf8')).worlds;
   assert.deepEqual([table.eden.canonical, table.mars.canonical], [false, true]);
@@ -324,7 +342,7 @@ test('D2: a world with only a new-engine route is served at /w/<slug>/ by the ol
   // the directory's world list names them; quiet is unlisted
   const { createServer } = await import('node:http');
   const directory = createServer((req, res) => res.writeHead(req.url === '/v1/worlds' ? 200 : 404, { 'content-type': 'application/json' })
-    .end(JSON.stringify({ worlds: [{ name: 'fresh', label: 'Fresh Fields', template: 'empty', creator: 'abc:1', made: 1700000000 }, { name: 'quiet', label: 'Quiet', unlisted: true }] })));
+    .end(JSON.stringify({ worlds: [{ name: 'fresh', label: 'Fresh Fields', template: 'empty', creator: 'abc:1', made: 1700000000, souls: 3 }, { name: 'quiet', label: 'Quiet', unlisted: true }] })));
   const D = await testPort(1); await new Promise(r => directory.listen(D, '127.0.0.1', r));
   const P = await testPort(3), base = `http://127.0.0.1:${P}`, fake = new URL('./fake-world.mjs', import.meta.url).pathname, started = [];
   const launcher = await openLauncher({ port: P, range: [P + 1, P + 2], dataDir: data, eager: 0, base: '/', log: () => {}, cutoverBindingFile: file, webDir: web, v2DirectoryUrl: `http://127.0.0.1:${D}`,
@@ -337,13 +355,19 @@ test('D2: a world with only a new-engine route is served at /w/<slug>/ by the ol
   const fresh = list.worlds.find(w => w.slug === 'fresh');
   assert.equal(fresh?.name, 'Fresh Fields', 'listed under its directory label'); assert.equal(fresh.engine, 'new'); assert.equal(fresh.url, '/w/fresh/?dev=1');
   assert.deepEqual(list.worlds.map(w => w.slug).sort(), ['eden', 'fresh'], 'the unlisted, previewed and archived routes are not listed');
+  assert.equal(fresh.souls, 3, '26 Nov: the Souls in it now, from the directory\'s row');
 
   const page = await get('/w/fresh/');
   assert.equal(page.status, 200); assert.equal(page.headers.get('x-souls-engine'), 'new');
   const html = await page.text(), c = config(html);
   assert.match(html, /<title>Fresh Fields · Souls<\/title>/); assert.match(html, /<link rel="canonical" href="http:\/\/127\.0\.0\.1:\d+\/w\/fresh\/">/);
+  // 27 Nov: the world's clock when the page was sent, before any script reads it, so the first frame has the world's light
+  const sent = /<head[^>]*><script>window\.__simWorldClock="([^"]+)";<\/script>/.exec(html)?.[1];
+  assert.ok(sent && Math.abs(Date.parse(`${sent}Z`) - Date.parse(`${newEngineClock()}Z`)) < 60_000, `the page's world clock: ${sent}`);
   assert.deepEqual([c.worldKey, c.worldPath, c.worldId, c.worldName, c.worldEngine, c.authProvider, c.devAuth], ['fresh', '/w/fresh', 'v2:fresh', 'Fresh Fields', true, 'dev', true]);
   assert.deepEqual([c.v2Stream, c.v2History, c.v2Bodies, c.v2Gateway, c.v2Directory], ['/s/fresh/', '/s/h-fresh/', '/w/fresh/v2/bodies/', '/w/fresh/v2/ws', '/']);
+  const { soulClient, ...routed } = await (await get('/w/fresh/v1/config', { accept: 'application/json' })).json();
+  assert.equal(soulClient?.version, '3.0.0'); assert.deepEqual(routed, c, 'its /v1/config is the page\'s config, beside its client');
   assert.equal((await get('/w/fresh/eden.mjs')).status, 200, 'its client is the binding\'s');
   assert.equal(await (await get('/w/fresh/v2/bodies/bodies.json')).text(), '{"format":"souls/bodies/1","bodies":[]}', 'its bodies are the binding\'s');
   const act = await fetch(`${base}/w/fresh/v1/edge/act`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
@@ -360,9 +384,10 @@ test('D2: a world with only a new-engine route is served at /w/<slug>/ by the ol
   assert.equal((await (await get('/__sim/worlds.json', { accept: 'application/json' })).json()).worlds.some(w => w.slug === 'fresh'), false);
 });
 
-test('a routed world whose old process is unloaded still gets its page with its inline config, never the bare web page', async t => {
+test('a routed world whose views are published gets its page and reads without its old process; with none published (D2b) too', async t => {
   // live, 24 Nov: with --unload-still the bare web page went out (no inline config); the page then read /v1/config, which
-  // a routed world answers with the new client's fields only, and said "There is no world at this address"
+  // a routed world answers with the new client's fields only, and said "There is no world at this address". #4561 then
+  // loaded the old world for its page (about 3 s); the page now is the launcher's own, and its views never wake it
   const dir = mkdtempSync(new URL('unloaded-routed-', scratch)), data = join(dir, 'data'), clientDir = join(dir, 'served'), routesFile = join(dir, 'routes.json'), webDir = join(dir, 'web');
   mkdirSync(data); mkdirSync(clientDir); mkdirSync(join(webDir, 'assets'), { recursive: true });
   writeFileSync(join(webDir, 'index.html'), '<!doctype html><html><head><title>Souls</title><link rel="canonical" href="https://x/"></head><body></body></html>');
@@ -381,14 +406,255 @@ test('a routed world whose old process is unloaded still gets its page with its 
     command: (w, port) => ({ cmd: process.execPath, args: [fake], env: { ...process.env, WORLD_KEY: w.slug, PORT: String(port) } }) });
   t.after(async () => { await launcher.close(); rmSync(dir, { recursive: true, force: true }); });
   const page = (slug) => fetch(`${base}/w/${slug}/`, { headers: { accept: 'text/html' } });
+  const view = (path, headers = {}) => fetch(`${base}/w/eden${path}`, { headers });
   assert.equal((await fetch(`${base}/w/eden/assets/app.js`)).status, 200, 'the build\'s files still come from here');
   assert.equal(launcher.pool.status('eden').status, 'stopped', 'and load nothing');
+  // views published before (as a page of the running old world publishes them; kept on disk across restarts)
+  const staticDir = join(dir, 'origin/s/eden/static'); mkdirSync(staticDir, { recursive: true });
+  // its things as the old model names them: a dome with its authored meaning and viewpoint (turned 90 degrees), a pond
+  // with none (found by a search), and a cup on a table (not at the root: never a place)
+  const published = JSON.stringify({ contract: 'world/1', seq: 490, buildsRev: 3, defs: [{ name: 'eden-dome', version: 1, size: { box: [6, 4, 8] } }],
+    entities: [{ id: 'e_1', def: 'eden-dome@1', in: { parent: 'world' }, name: 'eden-dome', p: [10, 0, 20], r: Math.PI / 2, about: { title: 'Eden Dome', what: 'A glass dome over a garden.', viewpoint: { eye: [0, 2, 5], at: [0, 1, 0] } } },
+      { id: 'e_2', def: 'core-pond@1', in: { parent: 'world' }, name: 'garden-pond', p: [-4, 0, 3], r: 0 },
+      { id: 'e_3', def: 'core-cup@1', in: { parent: 'e_1', slot: 'top' }, name: 'cup', p: [0, 0], r: 0, about: { title: 'Cup' } }] });
+  writeFileSync(join(staticDir, 'snapshot.json'), published);
+  writeFileSync(join(staticDir, 'manifest.json'), JSON.stringify({ schema: 'souls/old-static/1', world: 'eden', oldWorldId: 'eden-original-1', stream: '/s/eden/', files: { 'snapshot.json': {} } }));
   const eden = await page('eden');
   assert.equal(eden.status, 200); assert.notEqual(eden.headers.get('x-sim-cache'), 'unloaded', 'not the bare web page');
+  assert.equal(eden.headers.get('x-souls-engine'), 'new', 'the launcher\'s page of a moved world');
   const config = JSON.parse(/<script>window\.__simConfig=(\{.*?\})<\/script>/.exec(await eden.text())?.[1] ?? 'null');
-  assert.equal(config?.worldKey, 'eden'); assert.equal(config?.v2Stream, '/s/eden/');
-  assert.equal(launcher.pool.status('eden').status, 'running', 'the page loaded its old world');
+  assert.deepEqual([config?.worldKey, config?.worldId, config?.worldPath, config?.v2Stream, config?.v2Gateway], ['eden', 'eden-original-1', '/w/eden', '/s/eden/', '/w/eden/v2/ws']);
+  // its /v1/config is that page config (every field an old world's gives) beside the served client's, without the old process
+  const routed = await view('/v1/config');
+  assert.equal(routed.status, 200); const { soulClient, ...pageConfig } = await routed.json();
+  assert.equal(soulClient?.version, '3.0.0'); assert.deepEqual(pageConfig, config, 'the route answers what the page inlines');
+  assert.deepEqual([config.accountAuthRequired, config.inviteRequired, config.accountApproval, config.soulProfile, config.authReady, config.worldEngine, config.worldName], [false, false, null, null, true, true, 'eden']);
+  for (const k of ['authProvider', 'publicUrl', 'worldURL', 'instructionsURL', 'devAuth', 'build']) assert.ok(k in config, k);
+  const snap = await view('/v1/world/snapshot?defs=ref&cols=1&v=k1');
+  assert.equal(snap.status, 200); assert.equal(snap.headers.get('x-souls-static'), 'published'); assert.equal(snap.headers.get('x-defs-ref'), null, 'the plain snapshot, for the wire form');
+  assert.equal(await snap.text(), published);
+  // a view the old world did not publish: answered here, not by waking it
+  for (const path of ['/v1/scene', '/v1/kernel']) { const r = await view(path); assert.equal(r.status, 404, path); assert.equal((await r.json()).code, 'world.new-engine', path); }
+  // live, 24 Nov: the page's polled old reads answered 404 (Mars); they answer here in the old process's shapes
+  const visitors = await view('/v1/world/visitors');   // apps/server http.ts: a world without travel; SoulTravel.tsx stops asking
+  assert.equal(visitors.status, 200); assert.deepEqual(await visitors.json(), { contract: 'travel/1', world: 'eden-original-1', available: false, open: false, visitors: [], recent: [] });
+  const seq = await view('/v1/world/seq');   // god/routes.ts, from the published snapshot: the page's heartbeat never resyncs for nothing
+  assert.equal(seq.status, 200); assert.deepEqual(await seq.json(), { seq: 490, entities: 3, builds: 3 });
+  // god/context-views.ts: Explore's places, from the published snapshot (the model the new engine's world came from)
+  const context = await view('/v1/world/context');
+  assert.equal(context.status, 200); const c = await context.json();
+  assert.deepEqual([c.contract, c.revision, c.source, c.scope, c.total, c.nextCursor], ['world-context/1', 490, 'authored-meaning', 'semantic', 1, null]); assert.match(c.listingRevision, /^[0-9a-f]{64}$/);
+  const round = (v) => v.map((n) => Math.round(n * 1000) / 1000);
+  const [dome] = c.targets;
+  assert.deepEqual([c.targets.length, dome.ref, dome.title, dome.what, round(dome.point), dome.radius, dome.enclosed], [1, 'e_1', 'Eden Dome', 'A glass dome over a garden.', [10, 2, 20], 5, false], 'the dome, at half its height, its radius half its diagonal');
+  assert.deepEqual([round(dome.viewpoint.eye), round(dome.viewpoint.at)], [[15, 2, 20], [10, 1, 20]], 'its viewpoint carried out of its turned frame');
+  const pond = await (await view('/v1/world/context?q=POND')).json();   // a search reads every place at the root, by its name too
+  assert.deepEqual([pond.scope, pond.total, pond.targets.map((t) => [t.ref, t.title])], ['search-all', 1, [['e_2', 'Garden pond']]]);
+  const exact = await (await view('/v1/world/context?ref=e_2')).json();
+  assert.deepEqual([exact.scope, exact.targets.map((t) => t.ref)], ['exact', ['e_2']]);
+  assert.equal((await view('/v1/world/context?q=cup')).status, 200); assert.equal((await (await view('/v1/world/context?q=cup')).json()).total, 0, 'a thing on another is not a place');
+  const stale = await view(`/v1/world/context?cursor=${'0'.repeat(64)}:100`);
+  assert.equal(stale.status, 409, 'a cursor of another listing'); assert.equal((await stale.json()).code, 'context.changed');
+  const me = await view('/v1/me', { authorization: 'Bearer dev:ada' });   // its sign-in, as a world's with no old twin
+  assert.equal(me.status, 200); assert.equal((await me.json()).me?.userId, 'dev:ada');
+  const anon = await view('/v1/me'); assert.equal(anon.status, 401); assert.equal((await anon.json()).code, 'signin-required');
+  assert.equal(launcher.pool.status('eden').status, 'stopped', 'the page and its reads loaded nothing');
+  // D2b: none published for its stream (a fresh move, or views held in memory before a restart): the same launcher's page,
+  // drawn from its stream alone (0.135 W2, the world's own defs since #4588); its old world is never loaded for it
+  rmSync(join(staticDir, 'manifest.json'));
+  const fresh = await page('eden');
+  assert.equal(fresh.status, 200); assert.equal(fresh.headers.get('x-souls-engine'), 'new', 'the launcher\'s page');
+  assert.equal(JSON.parse(/<script>window\.__simConfig=(\{.*?\})<\/script>/.exec(await fresh.text())?.[1] ?? 'null')?.v2Stream, '/s/eden/');
+  const unpublished = await view('/v1/world/snapshot?defs=ref&cols=1');
+  assert.equal(unpublished.status, 404); assert.equal((await unpublished.json()).code, 'world.new-engine', 'the page draws from its stream');
+  const empty = await (await view('/v1/world/context')).json();
+  assert.deepEqual([empty.revision, empty.targets], [0, []], 'Explore: no places (revision 0), not "temporarily unavailable"');
+  assert.equal(launcher.pool.status('eden').status, 'stopped', 'its old world was not loaded');
   // a world not routed keeps the unloaded page (#2304 A3)
   const other = await page('other');
   assert.equal(other.headers.get('x-sim-cache'), 'unloaded'); assert.equal(launcher.pool.status('other').status, 'stopped');
+});
+
+test('D2b: a moved world never gets an old process: page, views, reads, Explore, sockets, crawlers and keep-alive, with its old binary absent', async t => {
+  const dir = mkdtempSync(new URL('d2b-no-old-', scratch)), data = join(dir, 'data'), clientDir = join(dir, 'served'), routesFile = join(dir, 'routes.json'), webDir = join(dir, 'web');
+  mkdirSync(data); mkdirSync(clientDir); mkdirSync(webDir);
+  writeFileSync(join(webDir, 'index.html'), '<!doctype html><html><head><title>Souls</title><link rel="canonical" href="https://x/"></head><body></body></html>');
+  const described = (name, text) => { const bytes = Buffer.from(text); writeFileSync(join(clientDir, name), bytes); return { name, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }; };
+  const files = [described('replica.js', 'test module'), described('replica_bg.wasm', 'test wasm')];
+  writeFileSync(join(clientDir, 'soul-client.json'), JSON.stringify({ ...described('eden.mjs', 'client'), contract: 'souls-v2/1', version: '3.0.0', skill: described('skill.md', 'skill'), files }));
+  // eden is the newest world, so a start's wake-recent and the keep-alive would pick it first
+  const worlds = [{ slug: 'eden', createdAt: 2, souls: 23, entities: 5020 }, { slug: 'other', createdAt: 1 }].map(w => ({ ...w, name: w.slug, template: 'empty', owner: 'synthetic-owner' }));
+  writeFileSync(join(data, 'worlds.json'), JSON.stringify({ schema: 'world-launcher-registry/1', legacyBases: [], worlds }));
+  writeFileSync(routesFile, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:1', stream: '/s/eden/', canonical: true } } }));
+  // the directory's world list counts the Souls in eden now (worldd's health.json, read by directoryd's list)
+  const { createServer } = await import('node:http');
+  let directoryAsked = 0;
+  const directory = createServer((req, res) => { directoryAsked += req.url === '/v1/worlds'; res.writeHead(req.url === '/v1/worlds' ? 200 : 404, { 'content-type': 'application/json' }).end(JSON.stringify({ worlds: [{ name: 'eden', label: 'Eden', souls: 4 }] })); });
+  const D = await testPort(1); await new Promise(r => directory.listen(D, '127.0.0.1', r));
+  t.after(() => directory.close());
+  const P = await testPort(3), base = `http://127.0.0.1:${P}`, fake = new URL('./fake-world.mjs', import.meta.url).pathname, asked = [];
+  // the old world's program is not there: any start of eden's old process would be a spawn of a missing file
+  const missing = join(dir, 'no-such-old-server');
+  const launcher = await openLauncher({ port: P, range: [P + 1, P + 2], dataDir: data, webDir, base: '/', log: () => {}, eager: 4, keepAlive: true, keepAliveMs: 30, prewarm: false,
+    cutoverBinding: { oldWorldId: 'eden-1', canonicalSlug: 'eden', routesFile, clientDir }, v2DirectoryUrl: `http://127.0.0.1:${D}`,
+    command: (w, port) => { asked.push(w.slug); return w.slug === 'eden' ? { cmd: missing, args: [] } : { cmd: process.execPath, args: [fake], env: { ...process.env, WORLD_KEY: w.slug, PORT: String(port) } }; } });
+  t.after(async () => { await launcher.close(); rmSync(dir, { recursive: true, force: true }); });
+  const get = (path, headers = {}) => fetch(`${base}/w/eden${path}`, { headers });
+  const page = await get('/', { accept: 'text/html' });
+  assert.equal(page.status, 200); assert.equal(page.headers.get('x-souls-engine'), 'new');
+  const bot = await get('/', { accept: 'text/html', 'user-agent': 'Googlebot/2.1' });
+  assert.equal(bot.status, 200, 'a crawler gets the same page'); assert.equal(bot.headers.get('x-souls-engine'), 'new');
+  for (const path of ['/v1/world/snapshot?defs=ref&cols=1', '/v1/scene', '/v1/kernel', '/v1/items', '/v1/world/souls']) {
+    const r = await get(path); assert.equal(r.status, 404, path); assert.equal((await r.json()).code, 'world.new-engine', path);
+  }
+  // no MCP: a plain 410 that points to the For agents page, never the old world's endpoint
+  const mcp = await fetch(`${base}/w/eden/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  assert.equal(mcp.status, 410); assert.match(await mcp.text(), /^Souls does not serve MCP\..*\/docs\/for-agents\n$/);
+  // the page's polled reads are never a 404, with nothing published either (the release walk fails on any same-origin 404)
+  for (const path of ['/v1/world/visitors', '/v1/world/context', '/v1/world/context?q=pond']) assert.equal((await get(path)).status, 200, path);
+  const seq = await get('/v1/world/seq'); assert.equal(seq.status, 200); assert.deepEqual(await seq.json(), { seq: 0, entities: 0 }, 'nothing published: seq 0');
+  assert.equal((await get('/v1/me', { authorization: 'Bearer dev:ada' })).status, 200);
+  const views = await fetch(`${base}/w/eden/v1/world/context/views`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"refs":["r1"]}' });
+  assert.equal(views.status, 200, 'Explore\'s place pictures: never a 404, and nothing asked of an old process');
+  assert.deepEqual(await views.json(), { views: [{ ref: 'r1', status: 'unavailable', draw: 'page' }] }, 'a place with no kept picture: the page draws it itself (place-shots.mjs)');
+  const act = await fetch(`${base}/w/eden/v1/edge/act`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  assert.equal(act.status, 409);
+  // its old live socket is never opened either
+  const { connect } = await import('node:net');
+  const upgrade = await new Promise((resolve) => { const s = connect(P, '127.0.0.1', () => s.write(`GET /w/eden/v1/ws HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${Buffer.alloc(16).toString('base64')}\r\n\r\n`)); let got = ''; s.on('data', (d) => { got += d; }); s.on('close', () => resolve(got)); s.on('error', () => resolve(got)); });
+  assert.doesNotMatch(upgrade, /^HTTP\/1\.1 101/, 'no socket to an old world');
+  // the site's own pages and the world list need no world process
+  const listed = (await (await fetch(`${base}/__sim/worlds.json`)).json()).worlds.find(w => w.slug === 'eden');
+  assert.deepEqual([listed?.status, listed?.engine], ['running', 'new'], 'listed as live on the new engine, not asleep');
+  // 26 Nov: the registry's 23 is the old engine's count (the homepage showed "Eden 2026 · 23 Souls" while Explore listed 4):
+  // the card shows the Souls in it now, the directory's count, and no "things" figure from the old engine
+  assert.deepEqual([listed.souls, listed.entities], [4, null], 'the new engine\'s Souls, not the old engine\'s 23 Souls and 5020 things');
+  // the list asks the directory at most every 10 s, whatever the page asks
+  for (let i = 0; i < 20; i++) await fetch(`${base}/__sim/worlds.json`).then(r => r.arrayBuffer());
+  assert.equal(directoryAsked, 1, 'twenty more lists, no more asks of the directory');
+  // wake-recent at start and the keep-alive have had their turns: they keep other living, never eden
+  for (let i = 0; i < 100 && launcher.pool.status('other').status !== 'running'; i++) await new Promise(r => setTimeout(r, 20));
+  await new Promise(r => setTimeout(r, 200));
+  assert.equal(launcher.pool.status('other').status, 'running', 'a world not moved is still kept living');
+  assert.deepEqual(asked.filter(s => s === 'eden'), [], 'eden\'s old process was never started');
+  assert.equal(launcher.pool.status('eden').status, 'stopped');
+});
+
+test('D2b: the child pool refuses a moved world: ensure answers new-engine, and a handover releases its old process and starts none', async () => {
+  const { ChildPool, UNLOADED } = await import('./children.mjs');
+  const dir = mkdtempSync(new URL('d2b-pool-', scratch)), spawned = [];
+  try {
+    const pool = new ChildPool({ root: dir, range: [1, 1], logDir: join(dir, 'logs'), pidFile: join(dir, 'children.json'), prewarm: true, refuse: (w) => w.slug === 'eden',
+      command: (w) => { spawned.push(w.slug); return { cmd: join(dir, 'no-such-old-server'), args: [] }; } });
+    await assert.rejects(pool.ensure({ slug: 'eden' }), (e) => e.code === 'new-engine');
+    pool.adopt({ slug: 'eden' }, { port: 1 });   // the previous launcher's process of a world since moved
+    let released = 0;
+    assert.equal(await pool.takeOver('eden', async () => { released++; }), UNLOADED, 'released, then not started here');
+    assert.deepEqual([released, spawned, pool.status('eden').status], [1, [], 'stopped']);
+    await assert.rejects(pool.ensure({ slug: 'eden' }), (e) => e.code === 'new-engine');
+    await pool.closeAll();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#4159: a binding naming the stream CDN gives the routed page v2StreamOrigin; a malformed one refuses the binding', () => {
+  const dir = mkdtempSync(new URL('stream-cdn-', scratch).pathname);
+  try {
+    const routesFile = join(dir, 'worlds.json');
+    writeFileSync(routesFile, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { stream: '/s/eden/', canonical: true } } }));
+    const valid = { oldWorldId: 'eden-1', canonicalSlug: 'eden', routesFile, clientDir: join(dir, 'client') };
+    for (const bad of ['http://stream.soul.game', 'https://stream.soul.game/', 'https://stream.soul.game/s/', '//stream.soul.game', 'https://', 'stream.soul.game', 'https://Stream.soul.game', 7])
+      assert.throws(() => cutoverFence({ binding: { ...valid, v2StreamOrigin: bad } }), /cutover.binding-invalid/, String(bad));
+    const w = { slug: 'eden' };
+    assert.equal(cutoverFence({ binding: valid }).v2Fields(w).v2StreamOrigin, undefined, 'none named: the page reads its own origin');
+    const named = cutoverFence({ binding: { ...valid, v2StreamOrigin: 'https://stream.soul.game' } });
+    assert.equal(named.v2Stream(w), '/s/eden/', 'the stream path is unchanged');
+    assert.equal(named.v2Fields(w).v2StreamOrigin, 'https://stream.soul.game');
+    assert.match(withV2Stream('<script>window.__simConfig={"worldKey":"eden"}</script>', named.v2Stream(w), named.v2Fields(w)), /"v2StreamOrigin":"https:\/\/stream\.soul\.game"/, 'written into the page');
+    assert.equal(named.v2Fields({ slug: 'other' }), null, 'another world is never given it');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#4986: the routed page is told of the replica on the asset CDN only once the launcher has seen both files there', async () => {
+  const dir = mkdtempSync(new URL('replica-cdn-', scratch).pathname);
+  try {
+    const routesFile = join(dir, 'worlds.json'), clientDir = join(dir, 'client');
+    mkdirSync(clientDir);
+    writeFileSync(routesFile, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { stream: '/s/eden/', canonical: true }, fresh: { stream: '/s/fresh/', canonical: true } } }));
+    writeFileSync(join(clientDir, 'replica.js'), 'test module'); writeFileSync(join(clientDir, 'replica_bg.wasm'), 'test wasm');
+    const version = createHash('sha256').update('test module').update('test wasm').digest('hex').slice(0, 16);
+    const valid = { oldWorldId: 'eden-1', canonicalSlug: 'eden', routesFile, clientDir }, w = { slug: 'eden' }, CDN = 'https://cdn.soul.game';
+    for (const bad of ['http://cdn.soul.game', 'https://cdn.soul.game/', 'https://cdn.soul.game/assets/', 'cdn.soul.game', 7])
+      assert.throws(() => cutoverFence({ binding: { ...valid, firstLoadOrigin: bad } }), /cutover.binding-invalid/, String(bad));
+    const asked = [], settle = () => new Promise((r) => setTimeout(r, 5));
+    let clock = 0, there = {};
+    const headers = (name) => ({ 'content-type': name.endsWith('.wasm') ? 'application/wasm' : 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable' });
+    const fetcher = async (url, init) => {
+      asked.push([init.method, url]);
+      const name = url.split('/').pop(), a = there[name];
+      if (a === 'down') throw Error('unreachable');
+      return new Response(null, a ? { status: 200, headers: { ...headers(name), ...a } } : { status: 404 });
+    };
+    // no CDN named: never asked, never told
+    const plain = cutoverFence({ binding: valid, fetcher, now: () => clock });
+    assert.equal(plain.v2Fields(w).v2ReplicaCdn, undefined); assert.equal(plain.v2Fields(w).v2Replica, `/w/eden/v2/replica/${version}/replica.js`);
+    await settle(); assert.deepEqual(asked, []);
+    const fence = cutoverFence({ binding: { ...valid, firstLoadOrigin: CDN }, fetcher, now: () => clock });
+    const cdn = () => fence.v2Fields(w).v2ReplicaCdn;
+    // not mirrored yet: the page keeps this host's copy, and the CDN is asked again only a minute later
+    assert.equal(cdn(), undefined); await settle();
+    assert.deepEqual(asked, [['HEAD', `${CDN}/assets/replica/${version}/replica.js`], ['HEAD', `${CDN}/assets/replica/${version}/replica_bg.wasm`]]);
+    assert.equal(cdn(), undefined); await settle(); assert.equal(asked.length, 2, 'not asked again within the minute');
+    // one file there, a file a browser would not take (wrong type, not immutable), or the CDN unreachable: not told
+    for (const partial of [{ 'replica.js': {} }, { 'replica.js': {}, 'replica_bg.wasm': { 'content-type': 'application/octet-stream' } }, { 'replica.js': { 'cache-control': 'no-store' }, 'replica_bg.wasm': {} }, { 'replica.js': 'down', 'replica_bg.wasm': {} }]) {
+      there = partial; clock += 60_000;
+      assert.equal(cdn(), undefined); await settle(); assert.equal(cdn(), undefined, JSON.stringify(partial));
+    }
+    // both there: told from the next page on, with this host's copy still named beside it; never asked again
+    there = { 'replica.js': {}, 'replica_bg.wasm': {} }; clock += 60_000;
+    assert.equal(cdn(), undefined, 'the page that started the look still gets this host\'s copy'); await settle();
+    assert.equal(cdn(), `${CDN}/assets/replica/${version}/replica.js`);
+    assert.equal(fence.v2Fields(w).v2Replica, `/w/eden/v2/replica/${version}/replica.js`);
+    const n = asked.length; clock += 600_000; cdn(); await settle(); assert.equal(asked.length, n);
+    assert.match(withV2Stream('<script>window.__simConfig={"worldKey":"eden"}</script>', fence.v2Stream(w), fence.v2Fields(w)), new RegExp(`"v2ReplicaCdn":"https://cdn\\.soul\\.game/assets/replica/${version}/replica\\.js"`), 'written into the page');
+    // a world with no old twin reads the same replica, so its page is told too
+    assert.equal(fence.v2Fields({ slug: 'fresh', worldId: 'v2:fresh' }).v2ReplicaCdn, `${CDN}/assets/replica/${version}/replica.js`);
+    // a new release's replica is a new version: this host's copy again until that one is seen on the CDN
+    writeFileSync(join(clientDir, 'replica_bg.wasm'), 'next wasm'); there = {};
+    assert.equal(cdn(), undefined); await settle(); assert.equal(cdn(), undefined);
+    assert.notEqual(fence.v2Fields(w).v2Replica, `/w/eden/v2/replica/${version}/replica.js`);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('bound body assets preserve admitted URLs, exact bytes and the world/upload fences', t => {
+  const dir=mkdtempSync(new URL('bound-body-',scratch)), routesFile=join(dir,'routes.json'), bodiesDir=join(dir,'bodies');
+  t.after(()=>rmSync(dir,{recursive:true,force:true})); mkdirSync(join(bodiesDir,'models'),{recursive:true});
+  const route=canonical=>writeFileSync(routesFile,JSON.stringify({schema:'souls/world-routes/1',worlds:{lab:{canonical,stream:'/s/lab/'}}})); route(true);
+  const bytes=Buffer.from('exact previously admitted model bytes'), hash=createHash('sha256').update(bytes).digest('hex'), file=join(bodiesDir,'models',hash+'.glb');writeFileSync(file,bytes);
+  const fence=cutoverFence({binding:{oldWorldId:'lab-1',canonicalSlug:'lab',routesFile,clientDir:join(dir,'client'),bodiesDir}}), world={slug:'lab',worldId:'lab-1'};
+  const path=`/v1/edge/body/assets/body_${hash}.glb`;
+  const ask=(path,method='GET',w=world)=>{let result;const res={writeHead(status,headers){result={status,headers};return this;},end(body){result.body=body;return this;},setHeader(){}};
+    return fence.handle({method},res,w,new URL('http://x/w/lab'+path))?result:null;};
+  const got=ask(path);assert.equal(got.status,200);assert.deepEqual(got.body,bytes);assert.equal(got.headers['content-type'],'model/gltf-binary');
+  const head=ask(path,'HEAD');assert.equal(head.status,200);assert.equal(head.body,undefined);assert.equal(head.headers['content-length'],bytes.length);
+  assert.equal(ask(path,'GET',{slug:'other',worldId:'other-1'}),null);
+  route(false);assert.equal(ask(path),null);route(true);
+  assert.equal(ask(path,'POST').status,409,'existing new-engine mutation fence stays authoritative');
+  for(const [p,m] of [[path+'?x=1','GET'],[path.replace(hash,'f'.repeat(64)),'GET'],[path.replace(hash,'INVALID'),'GET'],['/v1/edge/body/assets/../secret.glb','GET']])assert.equal(ask(p,m),null);
+  writeFileSync(file,'damaged');assert.equal(ask(path).status,503,'present corrupted bytes cannot fall back to a different model');
+  rmSync(file);assert.equal(ask(path),null,'missing package model preserves ordinary upload handling');
+});
+
+
+test('canonical appearance is immutable, active-world/stream/hash fenced and read-only',t=>{
+ const dir=mkdtempSync(new URL('appearance-',scratch)),routesFile=join(dir,'routes.json'),file=join(dir,'appearance.json');t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const route=(canonical,stream='/s/lab/')=>writeFileSync(routesFile,JSON.stringify({schema:'souls/world-routes/1',worlds:{lab:{canonical,stream}}}));route(true);
+ const bytes=Buffer.from('{"public":"appearance"}'),hash=createHash('sha256').update(bytes).digest('hex');writeFileSync(file,bytes);
+ const fence=cutoverFence({binding:{oldWorldId:'lab-1',canonicalSlug:'lab',routesFile,clientDir:join(dir,'client'),appearance:{file,sha256:hash,world:'lab',stream:'/s/lab/'}}}),w={slug:'lab',worldId:'lab-1'},path=`/v2/appearance/${hash}.json`;
+ const ask=(p=path,method='GET',world=w)=>{let result;const res={writeHead(status,headers){result={status,headers};return this;},end(body){result.body=body;return this;},setHeader(){}};return fence.handle({method},res,world,new URL('http://x/w/lab'+p))?result:null;};
+ assert.deepEqual(fence.v2Fields(w).v2Appearance,{url:'/w/lab'+path,sha256:hash,world:'lab',stream:'/s/lab/'});
+ assert.deepEqual(ask().body,bytes);assert.equal(ask(''+path,'HEAD').body,undefined);assert.equal(ask().status,200);assert.equal(ask(path,'POST').status,409);
+ assert.equal(ask(path,'GET',{slug:'other',worldId:'other-1'}),null);route(false);assert.equal(ask(),null);route(true);
+ assert.equal(ask(path+'?x=1').status,404);assert.equal(ask(path.replace(hash,'f'.repeat(64))).status,404);
+ route(true,'/s/changed/');assert.equal(fence.v2Fields(w).v2Appearance,undefined);assert.equal(ask().status,404);route(true);
+ writeFileSync(file,'corrupt');assert.equal(ask().status,503);rmSync(file);assert.equal(ask().status,503);
 });

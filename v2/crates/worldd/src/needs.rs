@@ -24,6 +24,9 @@
 //! no move, [`Step::Hand`]) has no walk and no move before it is done where the body stands, and nothing after commit
 //! measures a reach. So the world measures it at commit, for every such form: a thing beyond the body's reach (a
 //! form's reach, `crate::acts::within_reach`) is refused `out_of_reach`, the walk to it named as what would work.
+//! A bare `take` of a thing not in the hand is never one now (#4118): its binding walks to the thing first, and the
+//! runner measures the reach again at the hand step's contact (`out-of-reach`), so what is left here is a bare `put`
+//! and a form done on a thing already held.
 //!
 //! Deterministic: ordered maps only, no clock but the world's `now`, no float.
 
@@ -71,9 +74,16 @@ fn int(v: &Cbor) -> Option<i128> {
     }
 }
 
-/// A stored field as R2 reads it, by the entry's type for it; `None` for what R2 does not read (words).
+/// A stored field as R2 reads it, by the entry's type for it. Words are never read: a text field reads as its words'
+/// reference once written (`{21: id}`, K16) and null once cleared (`{}`), as the candidate checker reads it (#3911), so
+/// a need on `not: null` tells set from empty on the world as on the client (#5964).
 fn field(def: &Value, v: &Cbor, now: Micros) -> Option<Value> {
     match (def.get("type").and_then(Value::str), v) {
+        (Some("text"), Cbor::Map(m)) => Some(
+            m.get(&replica::audience::REFERENCE)
+                .and_then(|r| replica::effects::read_id(r).ok())
+                .map_or(Value::Null, |id| Value::s(&replica::world_model::show(id))),
+        ),
         (Some("bool"), v) => int(v).map(|n| Value::Bool(n != 0)),
         (Some("enum"), Cbor::Text(n)) => {
             let s = n.as_str();
@@ -185,7 +195,12 @@ impl State<'_> {
             {
                 let slot = i as u64 + 1;
                 let mut in_it: Vec<Value> = Vec::new();
-                if let Some(b) = self.bodies.and_then(|b| b.slots.holder_in(id, slot)) {
+                // Every body in it: a slot of several places holds several (E16).
+                for b in self
+                    .bodies
+                    .map(|b| b.slots.holders_in(id, slot))
+                    .unwrap_or_default()
+                {
                     in_it.push(Value::Str(key(b)));
                 }
                 for (s, c) in &children {
@@ -326,9 +341,28 @@ pub fn check(
     for (name, a) in args {
         let v = match a {
             Arg::Name(n) => Value::s(n),
-            Arg::Node(id) | Arg::Slot(id, _) => {
+            Arg::Node(id) => {
                 s.add(*id);
                 Value::Str(key(*id))
+            }
+            // A slot of another thing is R2's `{node, slot}`, the slot by its name in that thing's entry (E14b).
+            Arg::Slot(id, n) => {
+                s.add(*id);
+                let name = tree
+                    .handle(*id)
+                    .and_then(|h| tree.node(h))
+                    .and_then(|t| {
+                        s.entry(import_eden::entry_name(t.kind().as_str(), t.fields()))
+                            .and_then(|e| e.get("slots"))
+                            .and_then(Value::obj)
+                            .and_then(|o| o.get(usize::try_from(*n).ok()?.checked_sub(1)?))
+                            .map(|(name, _)| name.clone())
+                    })
+                    .unwrap_or_else(|| n.to_string());
+                Value::Obj(vec![
+                    ("node".into(), Value::Str(key(*id))),
+                    ("slot".into(), Value::Str(name)),
+                ])
             }
             Arg::Text(id) => Value::Str(key(*id)),
             Arg::Int(n) => Value::Int(i128::from(*n)),

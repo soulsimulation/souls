@@ -10,14 +10,18 @@
 //! - **5** points, numbered 1, 2, ... in the file's order: `{1: name, 2: at_mm, 3: role, 4: yaw_mdeg}`, and for a
 //!   `joint` (a connector) `5: connector kind, 6: the kind it mates with`;
 //! - **6** slots, numbered 1, 2, ... in the file's order: `{1: what it admits, 2: at_mm, 3: name}`;
-//! - **7** geometry `{1: bounds_mm, 2: front}` (E4: `"none"` for a thing with no front), **18** motion `{1: how}`, **19** loose `{1: 1}` (ever) or `{2: us}`;
+//! - **7** geometry `{1: bounds_mm, 2: front, 3: solids_mm, 4: floors, 5: stairs, 6: ladders, 7: under}` (E4: `"none"`
+//!   for a thing with no front; 3, its own walk boxes, [`super::defined::solids_of`]; 4 to 6, what it is walked on and
+//!   up, [`super::ways`]; 7, `"open"` for a thing given no box under its slots, [`super::defined::under_open`], left
+//!   out for `"boxed"`, the default, so a kind that says nothing keeps its hash), **18** motion `{1: how}`, **19** loose `{1: 1}` (ever) or `{2: us}`;
 //! - **11** children, each named child as `{1: kind, 2: most}`, in the file's order (B19: a frame admits its crew's
 //!   activity as it holds it); `most`, how many such children at most, is part of the meaning, so the kind's hash
 //!   covers it, and a child with none is refused (`entry-value`), as the format bounds every child.
 //!
 //! Any other meaning section (forms, areas, ...) is refused by name, `entry-section-not-read`, rather than
-//! dropped: a kind named without it would be named by less than its meaning. Sections 20 and up (looks, text, card)
-//! sit beside the meaning and are left out.
+//! dropped: a kind named without it would be named by less than its meaning. Sections 20 and up (looks, text, card,
+//! howtos, and a building kind's rooms, 24, which a place of it is given in its own edit) sit beside the meaning and
+//! are left out.
 
 use crate::rules::json::{Value, parse};
 
@@ -30,7 +34,7 @@ pub fn entry_to_kind(json: &str) -> Result<String, String> {
     let mut out: Vec<(u64, String)> = Vec::new();
     for (key, v) in e.obj().unwrap_or(&[]) {
         let section = match key.as_str() {
-            "format" | "looks" | "text" | "card" | "howtos" => continue,
+            "format" | "looks" | "text" | "card" | "howtos" | "building" => continue,
             "kind" => (1, quoted(v)?),
             "owner" => (2, quoted(v)?),
             "state" => (3, numbered_by_n(v, state_field)?),
@@ -38,13 +42,23 @@ pub fn entry_to_kind(json: &str) -> Result<String, String> {
             "points" => (5, in_order(v, point)?),
             "slots" => (6, in_order(v, slot)?),
             "children" => (11, children(v)?),
-            "geometry" => (
-                7,
-                map(&[
-                    (1, v.get("bounds_mm").map(diag).transpose()?),
-                    (2, v.get("front").map(quoted).transpose()?),
-                ]),
-            ),
+            "geometry" => {
+                let [floors, stairs, ladders] = super::ways::Ways::read(&e)
+                    .map_err(|w| format!("entry-value: {w}"))?
+                    .diag();
+                (
+                    7,
+                    map(&[
+                        (1, v.get("bounds_mm").map(diag).transpose()?),
+                        (2, v.get("front").map(quoted).transpose()?),
+                        (3, v.get("solids_mm").map(diag).transpose()?),
+                        (4, floors),
+                        (5, stairs),
+                        (6, ladders),
+                        (7, under(v)?),
+                    ]),
+                )
+            }
             "motion" => (18, map(&[(1, v.get("how").map(quoted).transpose()?)])),
             "loose" => (
                 19,
@@ -118,6 +132,15 @@ fn diag(v: &Value) -> Result<String, String> {
             "entry-value: {} is not a whole number, name or list",
             v.to_json()
         )),
+    }
+}
+
+/// Section 7's `under`: `"open"`, or nothing for `"boxed"` (the default) and when none is said.
+fn under(g: &Value) -> Result<Option<String>, String> {
+    match g.get("under").map(Value::str) {
+        None | Some(Some("boxed")) => Ok(None),
+        Some(Some("open")) => Ok(Some("\"open\"".into())),
+        Some(_) => Err("entry-value: geometry.under is \"boxed\" or \"open\"".into()),
     }
 }
 
@@ -246,4 +269,28 @@ fn slot(n: &str, s: &Value) -> Result<String, String> {
         (2, s.get("at_mm").map(diag).transpose()?),
         (3, Some(name(n)?)),
     ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::entry_to_kind;
+
+    fn kind(under: &str) -> Result<String, String> {
+        entry_to_kind(&format!(
+            r#"{{"format": "souls-entry/1", "kind": "x:stand", "owner": "thing",
+                "geometry": {{"bounds_mm": [600, 300, 600]{under}}}}}"#
+        ))
+    }
+
+    /// E107: `geometry.under` is meaning only when it is `"open"`; `"boxed"` reads as no word, and any other is refused.
+    #[test]
+    fn under_open_is_section_7_key_7_and_boxed_is_the_default() {
+        let none = kind("").unwrap();
+        assert_eq!(kind(r#", "under": "boxed""#).unwrap(), none);
+        let open = kind(r#", "under": "open""#).unwrap();
+        assert!(open.contains(r#"7: "open""#), "{open}");
+        assert_ne!(open, none);
+        let bad = kind(r#", "under": "never""#).unwrap_err();
+        assert!(bad.starts_with("entry-value: geometry.under"), "{bad}");
+    }
 }

@@ -20,7 +20,8 @@
 //!
 //! - **The effect's instant** (F2, #2767). The effect lands once, at the contact instant of the form's hand step (its
 //!   last step, when that is a `move`, `take`, `put`, `sit` or `use_held` step, or a `sit` or `lie` followed only by
-//!   waits, whose posture outlives the run: the world wakes the runner with [`Woke::Contact`] when that move's
+//!   waits, whose posture outlives the run, or a standing place taken and then only moved in where the body stands
+//!   (#5873, a dancer's spot): the world wakes the runner with [`Woke::Contact`] when that move's
 //!   start-up ends), or, in any other form whose last step is not a hand step (a move then a wait, a repeated move
 //!   then a rise), when the last step ends (E7). The runner only says when
 //!   ([`Runner::take_effect`]); the world writes the effect, keyed by intent, and never twice (`sim::forms`). Stopped
@@ -104,6 +105,9 @@ use replica::time::Micros;
 
 use crate::route::{Leg, Route};
 
+#[cfg(test)]
+mod reach_tests;
+
 /// One step of a form, bound. The closed list is SA-F1's (`walk_to`, `sit`, `rise`, `move`, `take`, `put`,
 /// `use_held`, `wait`, `settle`), every one built (C25, #3496): F4's `take` and `put` are bound as a `move` (their
 /// transfer is an effect, [`Effect::Take`] and [`Effect::Put`]), or as a [`Step::Hand`] when they name no move.
@@ -121,12 +125,19 @@ pub enum Step {
         at: Vec3,
         on: Option<Id>,
         approach: bool,
+        /// The way the body faces once there (0.135): its stand point's `yaw_mdeg` turning the node's +z, 1 m long,
+        /// in the node's axes and turned with `at` ([`turn`]). None: toward the point, or the thing's origin for a
+        /// body standing on the point (the world's turn, `sim::forms`).
+        face: Option<Vec3>,
     },
-    /// A move by name toward a point of the node (or of thing `on`); with no point, the move's own contact.
+    /// A move by name toward a point of the node (or of thing `on`); with no point, the move's own contact. With
+    /// `repeat`, µs, the move starts again as each ends, with no pause, until that long has passed since the step
+    /// began: the last whole move ends the step (a dance for a minute, [`for_us`]).
     Move {
         name: Name,
         at: Option<Name>,
         on: Option<Id>,
+        repeat: Option<Micros>,
     },
     /// A `take` or `put` that names no move: a hand step whose contact is its start.
     Hand,
@@ -168,6 +179,20 @@ pub const APPROACH_REACH: i64 = 600_000;
 /// walk aims at the clear ground before the door on the body's own side, as today's game finds clear ground by the
 /// hand's point.
 pub const APPROACH_SHORT: i64 = 500_000;
+
+/// The point an approach before a bare `take` walks to ([`approach`], #4086): the thing's own origin, named apart from
+/// any point an entry declares.
+pub const TO_THING: &str = "souls:to-thing";
+
+/// A move step's `from` that makes it where the body is (#5796): [`approach`] binds no walk before it, and the move
+/// measures its own reach at its start, so a body beyond it is refused `out-of-reach` and nothing walks or rises.
+pub const FROM_HERE: &str = "here";
+
+/// How far from its thing the place that approach goes to may be, µm: a cup in the middle of a counter or a table is
+/// out of an arm's reach of every place a body may stand. With the approach's aim up to [`APPROACH_SHORT`] short of
+/// the thing and the walk ending on its place ([`crate::route::AT_SPOT`]), the body ends within 1.45 m of the thing,
+/// inside the world's reach for the hand's contact (half the thing's size and 1.5 m).
+pub const HAND_REACH: i64 = 900_000;
 
 /// How far from a seat's stand point the place a walk before a `sit` or `lie` step goes to may be (C17, #3453), µm:
 /// the sit's and the lie's own reach (B2's data, a body's 0.6 m) less how near the walk comes to its end
@@ -256,6 +281,34 @@ fn point(entry: &Value, p: &str) -> Result<Vec3, Refusal> {
     }
 }
 
+/// The way a body standing at point `p` faces (0.135): the point's `yaw_mdeg` (a slot's: its stand point's) turning
+/// the kind's +z, 1 m long, in the kind's axes; none when the point names no yaw.
+fn facing(entry: &Value, p: &str) -> Result<Option<Vec3>, Refusal> {
+    let points = entry.get("points");
+    let stand = entry
+        .get("slots")
+        .and_then(|s| s.get(p))
+        .and_then(|s| s.get("stand"))
+        .and_then(Value::str);
+    let yaw = points
+        .and_then(|s| s.get(p))
+        .or_else(|| stand.and_then(|s| points.and_then(|x| x.get(s))))
+        .and_then(|x| x.get("yaw_mdeg"));
+    let Some(Value::Int(mdeg)) = yaw else {
+        return Ok(None);
+    };
+    let bad = |e: replica::pose::PoseRefusal| Refusal {
+        name: "point-unturnable",
+        detail: format!("{p}: {e:?}"),
+    };
+    let mdeg = i64::try_from(*mdeg).map_err(|_| Refusal {
+        name: "point-unturnable",
+        detail: format!("{p}: yaw_mdeg out of range"),
+    })?;
+    let q = Quat::from_yaw_mdeg(mdeg).map_err(bad)?;
+    q.rotate(Vec3::new(0, 0, 1_000_000)).map(Some).map_err(bad)
+}
+
 /// A move named in a form: a bare name is in the `souls` namespace, as the engine's moves are (B2).
 fn move_name(t: &str) -> Result<Name, Refusal> {
     if t.contains(':') {
@@ -263,6 +316,52 @@ fn move_name(t: &str) -> Result<Name, Refusal> {
     } else {
         a_name(&format!("souls:{t}"))
     }
+}
+
+/// How often a repeated move's record for viewers is written again, µs: a viewer who comes in mid-dance draws it
+/// within this long, and an hour's dance is 240 records, not one a move.
+pub const REWRITE_US: Micros = 15_000_000;
+
+/// The most a repeated move may go on, s (an hour): a Soul asked to keep on until told to stop asks for this, and
+/// its `stop` ends it sooner.
+pub const FOR_MOST_S: i64 = 3_600;
+
+/// A move step's `for_s` (0.135): how long the move repeats, whole seconds from 1 to [`FOR_MOST_S`], as µs. Written
+/// out, or `{"arg": a, "default": n}`: the act's whole number `a` (a `count` it takes, or the same digits as a name,
+/// as `act dance for=60` sends them), else `default`. With no default, a move the act gives no `a` is done once
+/// (None: a wave, unless asked to keep on waving). Refused `out-of-range`, `arg-not-a-number` or `step-malformed`.
+fn for_us(v: &Value, args: &Args) -> Result<Option<Micros>, Refusal> {
+    let n = match v {
+        Value::Int(n) => i64::try_from(*n).unwrap_or(i64::MAX),
+        _ => {
+            let Some(a) = v.get("arg").and_then(Value::str) else {
+                return refuse(
+                    "step-malformed",
+                    "move.for_s: whole seconds or {\"arg\": name, \"default\": seconds}",
+                );
+            };
+            match (args.get(a), v.get("default")) {
+                (Some(Arg::Int(n)), _) => *n,
+                (Some(Arg::Name(t)), _) => match t.parse::<i64>() {
+                    Ok(n) if t.bytes().all(|b| b.is_ascii_digit()) => n,
+                    _ => return refuse("arg-not-a-number", format!("{a}: {t}")),
+                },
+                (Some(_), _) => return refuse("arg-not-a-number", a),
+                (None, Some(Value::Int(n))) => i64::try_from(*n).unwrap_or(i64::MAX),
+                (None, None) => return Ok(None),
+                (None, Some(_)) => {
+                    return refuse("step-malformed", "move.for_s.default: whole seconds");
+                }
+            }
+        }
+    };
+    if !(1..=FOR_MOST_S).contains(&n) {
+        return refuse(
+            "out-of-range",
+            format!("for: {n} s; from 1 to {FOR_MOST_S} s"),
+        );
+    }
+    Ok(Some(n * 1_000_000))
 }
 
 /// Where a step aims (F14): a declared name, or `{"arg": a}` bound from `args`: a name argument as the declared name
@@ -346,7 +445,8 @@ pub fn bind(entry: &Value, form: &str) -> Result<Vec<Step>, Refusal> {
 ///
 /// Standing slots (C33, #3598): a form's `reparent` of the actor into a standing slot ([`standing`]) that no `sit`
 /// or `lie` step carries is the body's hand-off into that slot on its feet, a [`Step::Sit`] with `stand` after the
-/// form's own steps; a `reparent` of the actor `here` with no `rise` step is a [`Step::Rise`] before them, so a body
+/// form's own steps, or right after its walk to that slot when only moves made where it stands and pauses follow
+/// ([`at_spot`], #5873); a `reparent` of the actor `here` with no `rise` step is a [`Step::Rise`] before them, so a body
 /// in a slot is handed out by B3's rise (at once for a body standing free). Into a seat (a slot with a posture) it
 /// stays refused `body-moves-by-step` ([`bind_effects_args`]).
 /// Refused: `form-unknown`, `step-unknown`, `step-malformed`, `point-unknown`, `arg-missing`.
@@ -365,11 +465,16 @@ pub fn bind_with(entry: &Value, form: &str, args: &Args) -> Result<Vec<Step>, Re
                         return refuse("step-malformed", "walk_to.point: a name");
                     };
                     let (point, at, on) = aim(entry, p, args, "walk_to.point")?;
+                    let face = match on {
+                        None => facing(entry, point.as_str())?,
+                        Some(_) => None,
+                    };
                     Ok(Step::WalkTo {
                         point,
                         at,
                         on,
                         approach: false,
+                        face,
                     })
                 }
                 "take" | "put" if s.get("move").is_none() && s.get("at").is_none() => {
@@ -417,6 +522,9 @@ pub fn bind_with(entry: &Value, form: &str, args: &Args) -> Result<Vec<Step>, Re
                     })
                 }
                 "move" | "take" | "put" => {
+                    if s.get("from").is_some_and(|v| v.str() != Some(FROM_HERE)) {
+                        return refuse("step-malformed", "move.from: \"here\" or left out");
+                    }
                     let (at, on) = match s.get("at") {
                         Some(v) => {
                             let (at, _, on) = aim(entry, v, args, "move.at")?;
@@ -428,6 +536,11 @@ pub fn bind_with(entry: &Value, form: &str, args: &Args) -> Result<Vec<Step>, Re
                         name: move_name(text(s.get("move"), "move.move")?)?,
                         at,
                         on,
+                        repeat: s
+                            .get("for_s")
+                            .map(|v| for_us(v, args))
+                            .transpose()?
+                            .flatten(),
                     })
                 }
                 "wait" => match s.get("us") {
@@ -452,15 +565,20 @@ pub fn bind_with(entry: &Value, form: &str, args: &Args) -> Result<Vec<Step>, Re
         .collect::<Result<Vec<_>, _>>()?;
     approach(entry, f, &mut bound)?;
     approach_in_areas(entry, &mut bound)?;
-    if let Some((_, slot)) = stand_in(entry, f, args)? {
-        bound.push(Step::Sit {
+    let into = stand_in(entry, f, args)?;
+    if let Some((e, slot)) = into {
+        let hand_off = Step::Sit {
             slot,
             lie: false,
             stand: true,
             on: None,
-        });
+        };
+        match at_spot(f, e, &bound) {
+            Some(k) => bound.insert(k, hand_off),
+            None => bound.push(hand_off),
+        }
     }
-    if rises_out(f) {
+    if rises_out(f, into.is_some()) {
         bound.insert(0, Step::Rise);
     }
     Ok(bound)
@@ -469,18 +587,44 @@ pub fn bind_with(entry: &Value, form: &str, args: &Args) -> Result<Vec<Step>, Re
 /// A form that starts with a move at one of the thing's points, with no walk before it (a door's `open` at its
 /// handle, a lamp's `switch_on` at its switch), first walks to that point: the planner stops at the nearest place
 /// within reach of it where a body may stand, as today's game walks to the stand point nearest the hand's point, else
-/// the nearest clear ground, before it acts (0.131 parity, #3688). A form whose thing is in the actor's hand
-/// (`held_by_actor`: a cup's sip, a kettle's pour) does not walk.
+/// the nearest clear ground, before it acts (0.131 parity, #3688); one that starts with a bare `take` walks to the
+/// thing itself ([`TO_THING`], #4086). A form whose thing is in the actor's hand
+/// (`held_by_actor` with no `thing`: a cup's sip, a kettle's pour) does not walk; one that needs a thing argument in
+/// the hand (a sink's `wash` of a held bowl) still walks to its own point (0.135 E20). Nor does a move written
+/// `"from": "here"` ([`FROM_HERE`], #5796: the question stand's post from a seat). An approach that is bound is dropped
+/// when the run starts if the move already reaches its point from where the body is (sim's `forms`).
 fn approach(entry: &Value, f: &Value, bound: &mut Vec<Step>) -> Result<(), Refusal> {
     let held = f
         .get("needs")
         .and_then(Value::arr)
         .unwrap_or(&[])
         .iter()
-        .any(|n| n.get("need").and_then(Value::str) == Some("held_by_actor"));
+        .any(|n| {
+            n.get("need").and_then(Value::str) == Some("held_by_actor") && n.get("thing").is_none()
+        });
     let Some(k) = bound.iter().position(|s| !matches!(s, Step::Wait(_))) else {
         return Ok(());
     };
+    // A form that starts with a bare `take` (a hand step with no move: a cup's take) first walks to its thing, as
+    // today's game walks to a thing before it picks it up (#4086, #4118): no take at a distance. The runner skips the
+    // walk for a body already within reach, and measures the reach again at the hand step's contact.
+    let first = f.get("steps").and_then(Value::arr).and_then(|s| s.get(k));
+    let bare_take = first.and_then(|s| s.get("step")).and_then(Value::str) == Some("take");
+    // A move written to be made from where the body is (`"from": "here"`, #5796): no walk to its point.
+    if first.and_then(|s| s.get("from")).and_then(Value::str) == Some(FROM_HERE) {
+        return Ok(());
+    }
+    if matches!(bound[k], Step::Hand) && bare_take && !held {
+        let step = Step::WalkTo {
+            point: name(TO_THING),
+            at: Vec3::ZERO,
+            on: None,
+            approach: true,
+            face: None,
+        };
+        bound.insert(k, step);
+        return Ok(());
+    }
     if let Step::Move {
         at: Some(p),
         on: None,
@@ -494,6 +638,7 @@ fn approach(entry: &Value, f: &Value, bound: &mut Vec<Step>) -> Result<(), Refus
             at: Vec3::new(to.x, 0, to.z),
             on: None,
             approach: true,
+            face: None,
         };
         bound.insert(k, step);
     }
@@ -544,6 +689,7 @@ fn approach_in_areas(entry: &Value, bound: &mut Vec<Step>) -> Result<(), Refusal
                 at: Vec3::new(to.x, floor.y, to.z),
                 on: None,
                 approach: false,
+                face: None,
             };
             bound.insert(k, step);
             k += 1;
@@ -605,21 +751,60 @@ fn stand_in(entry: &Value, f: &Value, args: &Args) -> Result<Option<(usize, u64)
     Ok(None)
 }
 
-/// Whether form `f` hands the actor out of its slot (C33, #3598): it reparents the actor `here` and has no `rise`,
-/// `sit` or `lie` step of its own.
-fn rises_out(f: &Value) -> bool {
+/// The point a move with no `at` and no `toward` reaches (C23, #3494): the body itself, always in reach (a wave, a
+/// stretch, a bow where it stands). The world writes it into such a move before binding (`sim::reach::targets`).
+pub const AT_SELF: &str = "souls:self";
+
+/// Whether a move at `at` is made where the body stands: no point, or [`AT_SELF`] as the world resolves one (#5873).
+pub fn where_it_stands(at: Option<&Name>) -> bool {
+    at.is_none_or(|a| a.as_str() == AT_SELF)
+}
+
+/// Where a form's standing hand-off goes when the form makes its moves at its own place (#5873): its last walk is to
+/// the standing slot its `reparent` (effect `e`) hands the actor into, and every step after that walk is a move with
+/// no point (made where the body stands) or a pause, at least one a move. The hand-off then goes right after that
+/// walk, so the body takes its place before the moves and makes them there, and the run holds only that place
+/// (`sim::forms`). The index in `bound`; `None` for any other form, whose hand-off stays after its own steps.
+fn at_spot(f: &Value, e: usize, bound: &[Step]) -> Option<usize> {
+    let steps = f.get("steps").and_then(Value::arr).unwrap_or(&[]);
+    let into = f.get("effects").and_then(Value::arr)?.get(e)?.get("into")?;
+    fn step(s: &Value) -> Option<&str> {
+        s.get("step").and_then(Value::str)
+    }
+    let k = steps.iter().rposition(|s| step(s) == Some("walk_to"))?;
+    let rest = &steps[k + 1..];
+    let here = rest.iter().all(|s| match step(s) {
+        Some("wait") => true,
+        Some("move") => s.get("at").is_none_or(|a| Value::str(a) == Some(AT_SELF)),
+        _ => false,
+    });
+    if steps[k].get("point") != Some(into) || !here || !rest.iter().any(|s| step(s) == Some("move"))
+    {
+        return None;
+    }
+    let j = bound.len().checked_sub(rest.len())?;
+    matches!(bound.get(j.checked_sub(1)?), Some(Step::WalkTo { .. })).then_some(j)
+}
+
+/// Whether form `f` hands the actor out of its slot (C33, #3598): it reparents the actor `here`, or into a standing
+/// slot (`standing`: a stage's `step_up` from one spot to another, 0.135 E17), and has no `rise`, `sit` or `lie` step of
+/// its own. Its run starts with a rise, done at once for a body standing, so a body in a slot of the thing is stood up
+/// by the rise move before the form's own walk, never walked by legs the slot holds.
+fn rises_out(f: &Value, standing: bool) -> bool {
     let effects = f.get("effects").and_then(Value::arr).unwrap_or(&[]);
     let steps = f.get("steps").and_then(Value::arr).unwrap_or(&[]);
-    effects.iter().any(|e| {
-        e.get("change").and_then(Value::str) == Some("reparent")
-            && e.get("what").and_then(Value::str) == Some("actor")
-            && e.get("into").and_then(Value::str) == Some("here")
-    }) && !steps.iter().any(|s| {
-        matches!(
-            s.get("step").and_then(Value::str),
-            Some("rise" | "sit" | "lie")
-        )
-    })
+    (standing
+        || effects.iter().any(|e| {
+            e.get("change").and_then(Value::str) == Some("reparent")
+                && e.get("what").and_then(Value::str) == Some("actor")
+                && e.get("into").and_then(Value::str) == Some("here")
+        }))
+        && !steps.iter().any(|s| {
+            matches!(
+                s.get("step").and_then(Value::str),
+                Some("rise" | "sit" | "lie")
+            )
+        })
 }
 
 /// Turns the points bound `steps` walk to by `q`, the orientation of the node the form is done at (C13, #3440): an
@@ -632,13 +817,18 @@ pub fn turn(steps: &mut [Step], q: Quat) -> Result<(), Refusal> {
             point,
             at,
             on: None,
+            face,
             ..
         } = s
         {
-            *at = q.rotate(*at).map_err(|e| Refusal {
+            let unturnable = |e: replica::pose::PoseRefusal| Refusal {
                 name: "point-unturnable",
                 detail: format!("{}: {e:?}", point.as_str()),
-            })?;
+            };
+            *at = q.rotate(*at).map_err(unturnable)?;
+            if let Some(f) = face {
+                *f = q.rotate(*f).map_err(unturnable)?;
+            }
         }
     }
     Ok(())
@@ -651,18 +841,26 @@ pub enum Effect {
     Set { field: u64, to: encode::Value },
     /// Field `field` of the node moved by `by` (`set ... by`, C22): refused when that leaves the kind's bounds.
     Add { field: u64, by: i64 },
-    /// An amount of field `field` moved from `from` to `into` (F4): the least of what is asked, what the source has
-    /// above its least and the room the target has left, written as the source's and the target's sets in one part.
+    /// An amount of field `field` moved from `from` to `into` (F4): the least of what is asked and what the source has
+    /// above its least (more than the room the target has left is refused, never moved in part), written as the
+    /// source's and the target's sets in one part.
     /// The field is named, not numbered: the two ends may be of kinds that number it differently, and the world finds
-    /// its number on each end's own kind (E5).
+    /// its number on each end's own kind (E5). With `into_field`, the amount lands in that other field of the node
+    /// itself (`from` and `into` both the node, #4103): a stock into a well.
     Transfer {
         field: Name,
         from: Of,
         into: Of,
+        into_field: Option<Name>,
         amount: Amount,
     },
-    /// A thing of kind `kind` made into `into`, refused when that is not free (F4).
-    Make { kind: Name, into: Place },
+    /// A thing of kind `kind` made into `into`, refused when that is not free (F4), with the fields `set` gives it
+    /// (#4104): each by name, read against the made kind's own field when the world makes it.
+    Make {
+        kind: Name,
+        into: Place,
+        set: Vec<(Name, Init)>,
+    },
     /// Thing `what` removed: one the node contains or the body holds (F4).
     Remove { what: Of },
     /// A `take` step's transfer (B4's, at its contact): `what` into a free hand of the body.
@@ -712,11 +910,22 @@ pub enum Place {
     Slot(u64),
 }
 
-/// How much a transfer asks: a whole number of the field's unit, above zero, or all the room the target has left.
+/// How much a transfer asks: a whole number of the field's unit (zero, as a count argument may ask, moves nothing),
+/// or all the room the target has left.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Amount {
     Units(i64),
     Room,
+}
+
+/// A made thing's field as its `create` sets it (#4104): a flag, a whole number, or a name (one of an enum's values),
+/// as written or as a value argument gives it. The made kind is not the entry the form is bound from, so the world
+/// reads it against the made kind's own field when it makes the thing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Init {
+    Flag(bool),
+    Int(i64),
+    Name(String),
 }
 
 /// Binds form `form`'s effects with no thing arguments ([`bind_effects_with`]).
@@ -932,14 +1141,16 @@ pub fn bind_effects_in(
 
 /// Binds form `form`'s effects, all or none, with its act's arguments `args`: first each `take` or `put` step's
 /// transfer, in step order, then the form's `effects`: `set ... to` on the node (a field by name or through a field
-/// argument; the value as [`set_to`] reads it, F14), `transfer`, `create` into the actor's hand or a slot (`into`:
-/// `"actor_hand"` or a slot's name), `remove`, and `link` and `unlink` (`from`: `"actor"`, or `"all"` to unlink) of a
+/// argument; the value as [`set_to`] reads it, F14), `transfer` (between two things, or between two fields of the
+/// node with `into_field`, #4103; its amount a whole number, `"room"` or a count argument), `create` into the actor's
+/// hand or a slot (`into`: `"actor_hand"` or a slot's name; `set`, the made thing's fields, [`Init`], #4104),
+/// `remove`, and `link` and `unlink` (`from`: `"actor"`, or `"all"` to unlink) of a
 /// link the kind declares (F15), a `timer` (a form of the node the world starts later, C24), a `set` with a `rate`
 /// ([`Effect::Timed`], C24) and a `reparent` no step carries (C24). Refused: `effect-not-built` for any other change
 /// (a `create` `here` is E4's, a link not seen by everyone T8's), `field-unknown`, `slot-unknown`, `link-unknown`,
 /// `form-unknown`, `arg-missing`, `out-of-range` and `not-allowed` for a value the field does not take,
-/// `effect-malformed` for a value that is no value at all, or an amount that is not a whole number above zero or
-/// `"room"`.
+/// `effect-malformed` for a value that is no value at all, an amount that is not a whole number (zero or more) or
+/// `"room"`, or an `into_field` whose ends are not both the node or that names the field it leaves.
 /// A `put` names its slot, or a slot argument (`{"arg": a}`). A `take` or `put` with no `what` moves the thing the
 /// form's `reparent` effect into the same place names (the actor's hand, or that slot), else the node itself; that
 /// `reparent` is the step's transfer, bound once (C12, #3427). A `reparent` no take, put, sit or lie carries is bound
@@ -1043,28 +1254,31 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
                     detail: "set.by: a whole number".into(),
                 })?,
             },
-            // Between two fields of one thing is not built here.
-            ("transfer", _) if e.get("into_field").is_some() => {
-                return refuse("effect-not-built", "transfer into_field");
-            }
-            ("transfer", _) => Effect::Transfer {
-                field: a_name(text(e.get("field"), "transfer.field")?)?,
-                from: of(e.get("from"), args)?,
-                into: of(e.get("into"), args)?,
-                amount: match e.get("amount") {
-                    Some(Value::Int(n)) if *n > 0 => match i64::try_from(*n) {
-                        Ok(n) => Amount::Units(n),
-                        Err(_) => return refuse("effect-malformed", "transfer.amount: too large"),
-                    },
-                    Some(v) if v.str() == Some("room") => Amount::Room,
-                    _ => {
-                        return refuse(
-                            "effect-malformed",
-                            "transfer.amount: a whole number above zero or \"room\"",
-                        );
+            ("transfer", _) => {
+                let field = text(e.get("field"), "transfer.field")?;
+                let (from, into) = (of(e.get("from"), args)?, of(e.get("into"), args)?);
+                // Between two fields of one thing (#4103): both ends the node, and the field it lands in another.
+                let into_field = match e.get("into_field") {
+                    None => None,
+                    Some(f) => {
+                        let lands = text(Some(f), "transfer.into_field")?;
+                        if (from, into) != (Of::This, Of::This) || lands == field {
+                            return refuse(
+                                "effect-malformed",
+                                "transfer.into_field: another field of this one thing, from and into both \"this\"",
+                            );
+                        }
+                        Some(a_name(lands)?)
                     }
-                },
-            },
+                };
+                Effect::Transfer {
+                    field: a_name(field)?,
+                    from,
+                    into,
+                    into_field,
+                    amount: transfer_amount(e.get("amount"), args)?,
+                }
+            }
             ("create", _) => Effect::Make {
                 kind: a_name(text(e.get("kind"), "create.kind")?)?,
                 into: match text(e.get("into"), "create.into")? {
@@ -1072,6 +1286,7 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
                     "here" => return refuse("effect-not-built", "create here"),
                     slot => Place::Slot(slot_n(entry, slot)?),
                 },
+                set: made_set(e.get("set"), args)?,
             },
             ("remove", _) => Effect::Remove {
                 what: of(e.get("what"), args)?,
@@ -1100,6 +1315,75 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
         });
     }
     Ok(out)
+}
+
+/// What a `transfer` asks (F4): a whole number (zero or more), `"room"`, or a count argument's number (`{"arg": a}`,
+/// as content's spindles and caddies ask, #4103; a caddy's blend may ask 0 of one leaf, which moves nothing);
+/// `effect-malformed` for anything else, `arg-missing` for an argument not given.
+fn transfer_amount(v: Option<&Value>, args: &Args) -> Result<Amount, Refusal> {
+    let malformed = || {
+        refuse(
+            "effect-malformed",
+            "transfer.amount: a whole number (zero or more) or \"room\"",
+        )
+    };
+    let units = |n: i128| match i64::try_from(n) {
+        Ok(n) if n >= 0 => Ok(Amount::Units(n)),
+        _ => malformed(),
+    };
+    match v {
+        Some(Value::Int(n)) => units(*n),
+        Some(v) if v.str() == Some("room") => Ok(Amount::Room),
+        Some(v) => match v.get("arg").and_then(Value::str) {
+            Some(a) => match args.get(a) {
+                Some(Arg::Int(n)) => units(i128::from(*n)),
+                Some(_) => refuse("effect-malformed", format!("argument {a} is not a count")),
+                None => refuse("arg-missing", a),
+            },
+            None => malformed(),
+        },
+        None => malformed(),
+    }
+}
+
+/// A `create`'s `set` (#4104): each made field by name, its value a flag, a whole number or a name as written, or a
+/// value argument's (a candle's shape and colour chosen at the bench). `effect-malformed` for a `set` that is not a
+/// list or a `to` that is not such a value, `step-malformed` for a `field` that is not a name, `arg-missing` for an
+/// argument not given.
+fn made_set(v: Option<&Value>, args: &Args) -> Result<Vec<(Name, Init)>, Refusal> {
+    let Some(v) = v else {
+        return Ok(Vec::new());
+    };
+    let malformed = |detail: String| Refusal {
+        name: "effect-malformed",
+        detail,
+    };
+    let list = v
+        .arr()
+        .ok_or_else(|| malformed("create.set: a list of {\"field\", \"to\"}".into()))?;
+    list.iter()
+        .map(|x| {
+            let field = a_name(text(x.get("field"), "create.set.field")?)?;
+            let to = match x.get("to") {
+                Some(Value::Bool(b)) => Init::Flag(*b),
+                Some(Value::Int(n)) => {
+                    Init::Int(i64::try_from(*n).map_err(|_| malformed(format!("create.set: {n}")))?)
+                }
+                Some(Value::Str(s)) => Init::Name(s.clone()),
+                Some(t) => match t.get("arg").and_then(Value::str) {
+                    Some(a) => match args.get(a) {
+                        Some(Arg::Name(s)) => Init::Name(s.clone()),
+                        Some(Arg::Int(n)) => Init::Int(*n),
+                        Some(_) => return Err(malformed(format!("argument {a} is not a value"))),
+                        None => return refuse("arg-missing", a),
+                    },
+                    None => return Err(malformed("create.set.to: a value".into())),
+                },
+                None => return Err(malformed("create.set.to: a value".into())),
+            };
+            Ok((field, to))
+        })
+        .collect()
 }
 
 /// A `set` with a `rate` on a timed field (C24): F5's three numbers, settled at the effect's instant and given the
@@ -1737,6 +2021,14 @@ pub struct Runner {
     /// The approach walk in progress crossed a link (into a building, #3688): when it ends, the body approaches the
     /// point again from the floor it came onto.
     again: bool,
+    /// When the step in progress began, µs: a repeated move ([`Step::Move`]'s `repeat`) goes on until its length
+    /// has passed since then.
+    since: Micros,
+    /// The move asked for last is a repeat of the step's move that writes no record for viewers: neither its first nor
+    /// one [`REWRITE_US`] after the last record ([`Runner::repeat`]).
+    again_move: bool,
+    /// When the step's record for viewers was last written, µs.
+    recorded: Micros,
     /// A seat of another thing was handed in after the Soul left (E14): once the sit's move ends, the run takes the
     /// body out again by a rise, then ends `left`.
     backing: bool,
@@ -1750,20 +2042,36 @@ impl Runner {
         // The last step's contact: a hand step with a step after it (a wait, the next of repeated moves, a rise)
         // would land the effect before the run is done, so a Soul that leaves then would keep it (E7). A seat taken
         // and then only waited in is the one exception: the posture outlives the run, so its contact stays the
-        // effect's instant (a swing's link to its swinger), and a leave during the waits keeps it (rule 10).
-        let hand = steps
+        // effect's instant (a swing's link to its swinger), and a leave during the waits keeps it (rule 10). So is a
+        // standing place taken and then only moved in where the body stands (#5873, `at_spot`: a dancer's spot): the
+        // hand-off's contact is the instant, and a leave during the moves keeps it.
+        let at_spot = steps
             .iter()
-            .rposition(|s| {
-                matches!(
-                    s,
-                    Step::Move { .. } | Step::Hand | Step::Sit { .. } | Step::UseHeld
-                )
-            })
+            .position(|s| matches!(s, Step::Sit { stand: true, .. }))
             .filter(|&i| {
-                i + 1 == steps.len()
-                    || matches!(steps[i], Step::Sit { .. })
-                        && steps[i + 1..].iter().all(|s| matches!(s, Step::Wait(_)))
+                let rest = &steps[i + 1..];
+                rest.iter().any(|s| matches!(s, Step::Move { .. }))
+                    && rest.iter().all(|s| match s {
+                        Step::Wait(_) => true,
+                        Step::Move { at, on: None, .. } => where_it_stands(at.as_ref()),
+                        _ => false,
+                    })
             });
+        let hand = at_spot.or_else(|| {
+            steps
+                .iter()
+                .rposition(|s| {
+                    matches!(
+                        s,
+                        Step::Move { .. } | Step::Hand | Step::Sit { .. } | Step::UseHeld
+                    )
+                })
+                .filter(|&i| {
+                    i + 1 == steps.len()
+                        || matches!(steps[i], Step::Sit { .. })
+                            && steps[i + 1..].iter().all(|s| matches!(s, Step::Wait(_)))
+                })
+        });
         Runner {
             steps,
             node,
@@ -1777,6 +2085,9 @@ impl Runner {
             effected: false,
             leaving: false,
             again: false,
+            since: 0,
+            again_move: false,
+            recorded: 0,
             backing: false,
             rising_out: false,
         }
@@ -1809,6 +2120,19 @@ impl Runner {
         self.steps.get(self.at + 1)
     }
 
+    /// The step in progress is a repeated move (a dance for a minute): when the step began and its length, µs, and
+    /// whether the move asked for last writes no record for viewers. The world writes a record at the first move and
+    /// again at the first repeat [`REWRITE_US`] after the last one, each planned to the latest the step can end, and
+    /// none for the other repeats; the run's end cuts it (0.135).
+    pub fn repeat(&self) -> Option<(Micros, Micros, bool)> {
+        match self.step()? {
+            Step::Move {
+                repeat: Some(r), ..
+            } => Some((self.since, *r, self.again_move)),
+            _ => None,
+        }
+    }
+
     /// The number of the step in progress, if the run has not ended.
     pub fn at(&self) -> Option<usize> {
         self.step().map(|_| self.at)
@@ -1839,6 +2163,14 @@ impl Runner {
             Step::WalkTo {
                 at, on, approach, ..
             } => {
+                // An approach to a hand step's thing is not walked by a body already within reach of it (#4086).
+                if approach
+                    && matches!(self.steps.get(self.at + 1), Some(Step::Hand))
+                    && host.within_reach(self.node) == Some(true)
+                {
+                    self.planning = false;
+                    return self.advance(host);
+                }
                 // A thing argument's place is read now, at the step's start (F14).
                 let Some(node) = host.read(on.unwrap_or(self.node)) else {
                     return self.end(host, name("node-gone"));
@@ -1853,6 +2185,7 @@ impl Runner {
                 // the nearest place within reach (C15), else to the point itself, on the ground the body stands on.
                 let reach = match self.steps.get(self.at + 1) {
                     Some(Step::Sit { .. }) => SIT_REACH,
+                    Some(Step::Hand) if approach => HAND_REACH,
                     _ if approach => APPROACH_REACH,
                     _ => REACH,
                 };
@@ -1876,6 +2209,12 @@ impl Runner {
                     replica::host::WalkPlan::Legs(l) if l.is_empty() => {
                         return self.end(host, name("souls:no-way"));
                     }
+                    // The planner's own refusal (the ground changed under the walk, its answer failed), approach or
+                    // not: the form ends with that cause (S13d).
+                    replica::host::WalkPlan::Refused(why) => {
+                        self.planning = false;
+                        return self.end(host, why);
+                    }
                     replica::host::WalkPlan::Legs(l) => {
                         self.again = approach && !self.again && l.iter().any(|(_, k)| k.is_some());
                         l.into_iter().map(|(to, link)| Leg { to, link }).collect()
@@ -1886,13 +2225,25 @@ impl Runner {
                     }],
                 };
                 self.planning = false;
-                Next::Walk(Box::new(Route::new(
-                    legs,
-                    self.limits.speed,
-                    self.limits.tick,
-                )))
+                let mut walk = Route::new(legs, self.limits.speed, self.limits.tick);
+                // A walk right before a move ends on the point the move is reached from, as a walk to a granted
+                // standing spot does (0.135 E20): AT_GOAL short of it, the move's point can be out of its reach.
+                // An approach to a hand step's thing ends on its place too, so the body is within the world's reach
+                // ([`HAND_REACH`]); a form's own walk before a bare hand step arrives as it did.
+                let next = self.steps.get(self.at + 1);
+                if matches!(next, Some(Step::Move { .. }))
+                    || approach && matches!(next, Some(Step::Hand))
+                {
+                    walk.arrive = crate::route::AT_SPOT;
+                }
+                Next::Walk(Box::new(walk))
             }
-            Step::Move { name: mv, at, on } => {
+            Step::Move {
+                name: mv, at, on, ..
+            } => {
+                self.since = host.now();
+                self.again_move = false;
+                self.recorded = self.since;
                 self.timer =
                     Some(host.set_timer(self.limits.step_move, name("souls:form-deadline")));
                 Next::Move {
@@ -1916,7 +2267,12 @@ impl Runner {
                     stand,
                 }
             }
+            // A hand's contact needs its thing within reach, however the steps before it ended (#4086): an approach
+            // that found no way, a walk that stopped short, a thing moved meanwhile. Nothing is taken from afar.
             Step::Hand => {
+                if host.within_reach(self.node) == Some(false) {
+                    return self.end(host, name("out-of-reach"));
+                }
                 if self.hand == Some(self.at) {
                     self.effect_now();
                 }
@@ -2032,6 +2388,34 @@ impl Runner {
             {
                 self.effect_now();
                 Next::Sleep
+            }
+            // A repeated move that ran to its end starts again at once while its length has not passed.
+            (
+                Woke::Moved(how),
+                Some(Step::Move {
+                    name: mv,
+                    at,
+                    on,
+                    repeat: Some(r),
+                }),
+            ) if how.as_str() == "done" && host.now().saturating_sub(self.since) < r => {
+                if let Some(t) = self.timer.take() {
+                    host.clear_timer(t);
+                }
+                self.timer =
+                    Some(host.set_timer(self.limits.step_move, name("souls:form-deadline")));
+                // A record again once REWRITE_US have passed since the last, so a viewer who comes in mid-dance (a
+                // page opened, reloaded or caught up) is given it within that long; else none.
+                let now = host.now();
+                self.again_move = now.saturating_sub(self.recorded) < REWRITE_US;
+                if !self.again_move {
+                    self.recorded = now;
+                }
+                Next::Move {
+                    name: mv,
+                    node: on.unwrap_or(self.node),
+                    at,
+                }
             }
             (
                 Woke::Moved(how),

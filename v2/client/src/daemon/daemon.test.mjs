@@ -26,6 +26,8 @@ const SOUL = 's_r6test';
 const WORLD_SCOPE = '2b'.repeat(16);
 const LAMP = `${WORLD_SCOPE}-3`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// A replaced daemon asks whether the Soul is free this often (5 min in use).
+process.env.SOULS_REPLACED_RETRY_MS = '1500';
 
 const dir = mkdtempSync(join(tmpdir(), 'souls-r6-'));
 const home = join(dir, '.souls');
@@ -38,17 +40,26 @@ let relay, arrivals, roots, rt;
 
 /**
  * A TCP relay to the gateway: `cut()` closes every connection; `deaf` drops what the gateway sends meanwhile;
- * `refuse` closes each new connection at once.
+ * `refuse` closes each new connection at once; `stall(true)` moves no byte either way on any connection, new ones too,
+ * and closes none (a stalled network), until `stall(false)` lets what waited through. `onUp(down)` is called once, as
+ * the next frame of data a client sends passes, with that client's connection: once `down.hushed`, nothing the gateway
+ * sends reaches it, and `down.write(textFrame(..))` gives it a frame of the relay's own.
  */
+const textFrame = (text) => Buffer.concat([Buffer.from([0x81, text.length]), Buffer.from(text)]); // WebSocket, under 126 B
 function makeRelay(port) {
   const pairs = new Set();
-  const r = { deaf: false, refuse: false, port: 0, cut: () => { for (const [a, b] of pairs) { a.destroy(); b.destroy(); } pairs.clear(); } };
+  const r = {
+    deaf: false, refuse: false, stalled: false, port: 0, onUp: null,
+    cut: () => { for (const [a, b] of pairs) { a.destroy(); b.destroy(); } pairs.clear(); },
+    stall: (on) => { r.stalled = on; for (const pair of pairs) for (const s of pair) if (on) s.pause(); else s.resume(); },
+  };
   const server = createServer((down) => {
     if (r.refuse) { down.destroy(); return; }
     const up = createConnection(port, '127.0.0.1');
     pairs.add([down, up]);
-    down.on('data', (d) => up.write(d));
-    up.on('data', (d) => { if (!r.deaf) down.write(d); });
+    if (r.stalled) { down.pause(); up.pause(); }
+    down.on('data', (d) => { up.write(d); if ((d[0] & 0x0f) === 2) { const f = r.onUp; r.onUp = null; f?.(down); } }); // 2: binary
+    up.on('data', (d) => { if (!r.deaf && !down.hushed) down.write(d); });
     for (const s of [down, up]) { s.on('error', () => {}); s.on('close', () => { down.destroy(); up.destroy(); }); }
   });
   r.server = server;
@@ -120,7 +131,7 @@ after(async () => {
 
 test('A1: the first command starts it, and it outlives the command that started it', async () => {
   const cli = join(v2, 'client/src/daemon/client.mjs');
-  const first = spawnSync(process.execPath, [cli, 'status'], { env: { PATH: process.env.PATH, SOULS_HOME: home, SOULS_REPLICA_PKG: PKG }, encoding: 'utf8' });
+  const first = spawnSync(process.execPath, [cli, 'status'], { env: { PATH: process.env.PATH, SOULS_HOME: home, SOULS_REPLICA_PKG: PKG, SOULS_REPLACED_RETRY_MS: process.env.SOULS_REPLACED_RETRY_MS }, encoding: 'utf8' });
   outputs.push(first.stdout, first.stderr);
   const said = JSON.parse(first.stdout);
   assert.equal(said.started, true, first.stdout);
@@ -228,7 +239,7 @@ test('R5b A2, A3: told stream.cannot-resume, it compares and descends through th
 test('R10 A1, A2, A3: every answer carries its age; a copy cut off for 30 s says so within 10 s; then asleep, not stale', async () => {
   const ask = async (req) => { const t = performance.now(); const a = await request(rt.socket, req, 30_000); outputs.push(JSON.stringify(a)); return { ...a, ms: Math.round(performance.now() - t) }; };
   const seen = []; // the transcript of answers, for the PR
-  const keep = (op, t0, a) => seen.push({ s: Math.round((performance.now() - t0) / 100) / 10, op, age: a.age, ...(a.gap ? { gap: a.gap } : {}), ...(a.asleep ? { asleep: a.asleep } : {}) });
+  const keep = (op, t0, a) => seen.push({ s: Math.round((performance.now() - t0) / 100) / 10, op, age: a.age, ...(a.gap ? { gap: a.gap } : {}), ...(a.unchangedMs ? { unchangedMs: a.unchangedMs } : {}) });
   // A1: every answer, of every command, carries a numeric age.
   const { answered } = await waitFor(async () => { const s = await status(); return s.connected && s; });
   const act = await ask({ op: 'act', verb: 'eden:wave' });
@@ -238,7 +249,8 @@ test('R10 A1, A2, A3: every answer carries its age; a copy cut off for 30 s says
     assert.equal(typeof a.age, 'number', `${req.op}: ${JSON.stringify(a).slice(0, 200)}`);
   }
   assert.equal(typeof act.age, 'number');
-  const fresh = await ask({ op: 'look' });
+  // A drop left by the tests before (R5b's forced ones) may still be resyncing: the fresh look is the first current one.
+  const fresh = await waitFor(async () => { const a = await ask({ op: 'look' }); return !a.gap && a; }, 10_000);
   assert.equal(fresh.gap, undefined);
   assert.ok(fresh.age < 2000, `age ${fresh.age}`);
   // A2: cut off for 30 s. First a black hole (the socket stays open, nothing comes back), then the connection cut
@@ -268,7 +280,7 @@ test('R10 A1, A2, A3: every answer carries its age; a copy cut off for 30 s says
   keep('look', t0, back);
   assert.equal(back.stale, undefined);
   assert.ok(back.age < 2000, `age ${back.age}`);
-  assert.ok(back.asleep?.sinceMs > 30_000, JSON.stringify(back.asleep));
+  assert.ok(back.unchangedMs > 30_000, `unchangedMs ${JSON.stringify(back)} ${JSON.stringify(seen.slice(-4))}`);
   // A3: stats over what this daemon did: every achieved intent's commands, bytes and first send.
   const st = await ask({ op: 'stats' });
   assert.ok(st.achieved >= 21, `achieved ${st.achieved}`);
@@ -366,6 +378,228 @@ test('#3346: answers that share a version are counted as seen, so a resume gives
   await sleep(300);
   const again = (await request(rt.socket, { op: 'read' })).events.filter((e) => e.kind === 'answer' && acts.includes(e.sequence));
   assert.deepEqual(again, [], 'no answer given twice');
+});
+
+test('#4700: a copy confirmed within 1 s answers at once, the world not asked; a still copy is confirmed with no command', async () => {
+  await waitFor(async () => { const s = await status(); return s.connected && !s.syncing; });
+  assert.equal((await request(rt.socket, { op: 'look' })).stale, undefined);
+  // The gateway's answers dropped: a look just after a confirmed one does not wait on the world (before, it waited its
+  // refresh's 2 s and said stale). A follow under way in a busy world is the case this stands for.
+  relay.deaf = true;
+  try {
+    const t = performance.now(), a = await request(rt.socket, { op: 'look' });
+    outputs.push(JSON.stringify(a));
+    assert.ok(performance.now() - t < 1000, `answered in ${Math.round(performance.now() - t)} ms`);
+    assert.equal(a.stale, undefined, JSON.stringify(a).slice(0, 300));
+    assert.ok(a.age < 1000, `age ${a.age}`);
+  } finally {
+    relay.deaf = false;
+  }
+  // No command for 9 s in a still world: an act's answer, which does not ask, comes from a copy the daemon confirmed
+  // by itself seconds ago, not one `unconfirmed` since the last command (FRESH_MS, 8 s).
+  await sleep(9000);
+  const act = await request(rt.socket, { op: 'act', verb: 'eden:wave' });
+  outputs.push(JSON.stringify(act));
+  assert.equal(act.stale, undefined, JSON.stringify(act).slice(0, 300));
+  assert.ok(act.age < 6000, `age ${act.age}`);
+});
+
+test('another client of the Soul takes it: this one is told so, never takes it from the live one, takes it once that one has gone or at its own next command', async () => {
+  await waitFor(async () => (await status()).connected);
+  const other = join(dir, 'other', '.souls');
+  mkdirSync(other, { recursive: true });
+  writeFileSync(join(other, 'config.json'), readFileSync(join(home, 'config.json')));
+  writeFileSync(join(other, 'credentials.json'), readFileSync(join(home, 'credentials.json')), { mode: 0o600 });
+  const otherRt = runtimeOf(other, SOUL);
+  const otherStatus = () => request(otherRt.socket, { op: 'status' }).catch(() => null);
+  const startOther = async () => {
+    start(other, SOUL, PKG);
+    await waitFor(async () => (await otherStatus())?.connected, 60_000);
+  };
+  const stopOther = async () => {
+    const pid = (await otherStatus())?.pid;
+    await request(otherRt.socket, { op: 'stop' }).catch(() => {});
+    await waitFor(() => { try { process.kill(pid, 0); return false; } catch { return true; } }, 10_000);
+  };
+  try {
+    await startOther();
+    const s = await waitFor(async () => { const s = await status(); return s.replaced && !s.connected && s; }, 10_000);
+    assert.match(s.replaced.say, /Another client of this Soul connected/);
+    // Reading what came and asking for a receipt do not take it back, nor do its asks whether the Soul is free
+    // (every REPLACED_RETRY_MS: 1.5 s here). Two clients took the Soul from each other about seven times a second.
+    await request(rt.socket, { op: 'read' });
+    await request(rt.socket, { op: 'receipt' });
+    await sleep(4000);
+    const later = await status();
+    assert.ok(later.replaced && !later.connected, 'still off while the other holds the Soul');
+    assert.ok(later.connects >= s.connects + 2, `asked whether the Soul is free: ${later.connects - s.connects} times`);
+    assert.equal((await otherStatus()).connected, true, 'the other keeps the Soul');
+    // The other goes: this one signs in again by itself, at its next ask.
+    await stopOther();
+    await waitFor(async () => { const s = await status(); return s.connected && !s.replaced; }, 10_000);
+    // Taken again; its own agent's next command takes it back, and the other, replaced in turn, never takes it.
+    await startOther();
+    await waitFor(async () => { const s = await status(); return s.replaced && !s.connected; }, 10_000);
+    const a = await request(rt.socket, { op: 'act', verb: 'r2:switch_on', target: LAMP });
+    outputs.push(JSON.stringify(a));
+    // (An earlier test's wave is never answered by this world of lamps: only this act's answer is waited for.)
+    await waitFor(async () => { const s = await status(); return s.connected && !s.replaced && !s.unanswered.includes(a.sequence); }, 30_000);
+    await waitFor(async () => (await otherStatus())?.replaced, 10_000);
+    const held = await status();
+    await sleep(4000);
+    const after4 = await status();
+    assert.ok(after4.connected && !after4.replaced, 'this one keeps the Soul');
+    assert.equal(after4.connects, held.connects, 'and never lost it to the other\'s asks');
+    assert.ok((await otherStatus()).connects >= 3, 'the other asked');
+  } finally {
+    await stopOther().catch(() => {});
+  }
+});
+
+test('#4978: two clients of the Soul acting in turn share its one numbering: every act reaches the world once and is answered once, on its own client', async () => {
+  await waitFor(async () => (await status()).connected);
+  const other = join(dir, 'other-4978', '.souls');
+  mkdirSync(other, { recursive: true });
+  writeFileSync(join(other, 'config.json'), readFileSync(join(home, 'config.json')));
+  writeFileSync(join(other, 'credentials.json'), readFileSync(join(home, 'credentials.json')), { mode: 0o600 });
+  const otherRt = runtimeOf(other, SOUL);
+  start(other, SOUL, PKG);
+  try {
+    await waitFor(async () => (await request(otherRt.socket, { op: 'status' }).catch(() => null))?.connected, 60_000);
+    const before = taken().length, acts = [];
+    const finals = (r) => (r?.receipt?.answers ?? []).filter((x) => x.answer !== 'accepted');
+    // Each client's own counter would give both the same numbers: the world would take only the first of each.
+    // In turn: each act's final answer is on its own client before the other client acts. The other's act takes the
+    // Soul (the last device wins), and an answer the world gives after that goes to the client that holds it now; the
+    // one replaced has it at its next sign-in, not while the other holds the Soul.
+    for (let k = 0; k < 4; k++) {
+      for (const socket of [rt.socket, otherRt.socket]) {
+        const a = await request(socket, { op: 'act', verb: k % 2 ? 'r2:switch_off' : 'r2:switch_on', target: LAMP });
+        outputs.push(JSON.stringify(a));
+        assert.equal(a.ok, true, JSON.stringify(a));
+        acts.push({ socket, sequence: a.sequence });
+        await waitFor(async () => finals(await request(socket, { op: 'receipt', sequence: a.sequence })).length > 0, 30_000);
+      }
+    }
+    await sleep(500);
+    for (const { socket, sequence } of acts) {
+      const r = await request(socket, { op: 'receipt', sequence });
+      assert.equal(finals(r).length, 1, `act ${sequence}: ${JSON.stringify(r.receipt)}`);
+    }
+    // Each act reached the world as an intent of its own: none was taken for a repeat of the other client's.
+    const now = taken().slice(before).map((l) => Number(l.split(' ')[1]));
+    assert.equal(now.length, acts.length, `the world took ${now.join(' ')}`);
+    assert.equal(new Set(now).size, acts.length);
+  } finally {
+    await request(otherRt.socket, { op: 'stop' }).catch(() => {});
+  }
+  // Replaced by the other's last act, this one signs in again by itself once the other has gone.
+  await waitFor(async () => (await status()).connected, 15_000);
+});
+
+test('#4980: a socket given up over a stalled network is let go at once; an act then is held, sent at the next sign-in and answered once; that sign-in is not held back', async () => {
+  await waitFor(async () => { const s = await status(); return s.connected && !s.syncing && s; });
+  const said = () => readFileSync(rt.log, 'utf8').split('\n');
+  relay.stall(true);
+  let a, letGoMs;
+  const t0 = performance.now();
+  try {
+    // A look asks the world once the copy is over 1 s old; the stalled network never answers, and in 10 s the daemon
+    // gives the socket up.
+    await sleep(1500);
+    request(rt.socket, { op: 'look' }, 30_000).catch(() => {});
+    await waitFor(async () => !(await status()).connected, 20_000);
+    letGoMs = Math.round(performance.now() - t0);
+    assert.ok(letGoMs < 15_000, `let go ${letGoMs} ms into the stall`);
+    a = await request(rt.socket, { op: 'act', verb: 'r2:switch_on', target: LAMP });
+    outputs.push(JSON.stringify(a));
+    assert.equal(a.sent, false, `held while the socket is let go: ${JSON.stringify(a).slice(0, 300)}`);
+    await sleep(3000);
+    assert.equal((await status()).connected, false, 'still not connected while the network is stalled');
+  } finally {
+    relay.stall(false);
+  }
+  const t1 = performance.now(), from = said().length;
+  await waitFor(async () => (await status()).connected, 10_000);
+  const backMs = performance.now() - t1;
+  // Not held back by the old socket's close (a sign-in left connecting for its whole 5 s).
+  assert.ok(backMs < 3000, `signed in ${Math.round(backMs)} ms after the network came back`);
+  const answers = await waitFor(async () => {
+    const r = (await request(rt.socket, { op: 'receipt', sequence: a.sequence })).receipt;
+    return r?.answers.some((x) => x.answer !== 'accepted') && r.answers;
+  }, 30_000);
+  await sleep(1000);
+  const finals = (await request(rt.socket, { op: 'receipt', sequence: a.sequence })).receipt.answers.filter((x) => x.answer !== 'accepted');
+  assert.equal(finals.length, 1, `answered once: ${JSON.stringify(answers)}`);
+  const givenUpAfter = said().slice(from).filter((l) => /not signed in within/.test(l)).length;
+  console.log(JSON.stringify({ issue: 4980, letGoMs, backMs: Math.round(backMs), givenUpAfter, finals: finals.length }));
+});
+
+test('#4980: a frame heard just after a sync was asked, then nothing: the socket is let go 10 s after that frame, never found slow by it', async () => {
+  await waitFor(async () => { const s = await status(); return s.connected && !s.syncing && s; });
+  const said = () => readFileSync(rt.log, 'utf8').split('\n');
+  const from = said().length;
+  let t0 = null, letGoMs;
+  // From the sync's ask on the gateway is heard no more, but for one frame that was on its way: it reaches the daemon
+  // 100 ms after its ask (a text frame that says nothing to it). CI's failures were this order: a sync asked at
+  // sign-in, the subscription's frames just after it, and the test before this one stalling the network then. The
+  // frame after the ask had the socket found behind, as on a slow link, and kept 60 s. (A machine that stops this
+  // process for half a second then sends no frame: one that late is no longer one on its way.)
+  relay.onUp = (down) => {
+    down.hushed = true;
+    t0 = performance.now();
+    setTimeout(() => { if (performance.now() - t0 < 500 && !down.destroyed) down.write(textFrame('{}')); }, 100);
+  };
+  try {
+    // A look asks the world once the copy is over 1 s old: asked again until a sync's ask has passed.
+    for (let i = 0; t0 === null; i++) {
+      assert.ok(i < 1000, 'a look asked the world within 10 s');
+      if (i % 50 === 0) request(rt.socket, { op: 'look' }, 30_000).catch(() => {});
+      await sleep(10);
+    }
+    assert.equal((await status()).syncing, true, 'the sync waits for its answer');
+    await waitFor(async () => !(await status()).connected, 20_000);
+    letGoMs = Math.round(performance.now() - t0);
+    assert.ok(letGoMs < 15_000, `let go ${letGoMs} ms after the last frame`);
+  } finally {
+    relay.onUp = null;
+  }
+  assert.equal(said().slice(from).filter((l) => /behind, not reconnecting/.test(l)).length, 0, 'never found slow');
+  await waitFor(async () => (await status()).connected, 10_000);
+  console.log(JSON.stringify({ issue: 4980, frameAfterAsk: true, letGoMs }));
+});
+
+test('#4977: a wait under way is told at once when the connection is lost, and when it is back with the gap', async () => {
+  await waitFor(async () => { const s = await status(); return s.connected && !s.syncing && s; });
+  await request(rt.socket, { op: 'read' }); // what came before is not this test's
+  const waitOnce = () => { const t = performance.now(); return request(rt.socket, { op: 'wait', seconds: 30 }, 40_000).then((w) => ({ ...w, ms: performance.now() - t })); };
+  const first = waitOnce();
+  await sleep(500);
+  relay.refuse = true;
+  relay.cut();
+  const t0 = performance.now();
+  let lost;
+  try {
+    lost = await first;
+    outputs.push(JSON.stringify(lost));
+    const gone = lost.events.find((e) => e.kind === 'disconnected');
+    assert.ok(gone, `told: ${JSON.stringify(lost).slice(0, 400)}`);
+    assert.ok(performance.now() - t0 < 2000, `told ${Math.round(performance.now() - t0)} ms after the drop`);
+    assert.match(gone.say, /reconnecting/);
+    assert.match(gone.say, /acts are held/);
+    // A wait begun while it is off returns when it is back, with the gap's length.
+    const second = waitOnce();
+    await sleep(2000);
+    relay.refuse = false;
+    const back = await second;
+    outputs.push(JSON.stringify(back));
+    const again = back.events.find((e) => e.kind === 'reconnected');
+    assert.ok(again, `told: ${JSON.stringify(back).slice(0, 400)}`);
+    assert.ok(again.gap_ms >= 2000 && again.gap_ms < 15_000, `gap ${again.gap_ms} ms`);
+    console.log(JSON.stringify({ issue: 4977, toldMs: Math.round(lost.ms - 500), gapMs: again.gap_ms, backWaitMs: Math.round(back.ms) }));
+  } finally {
+    relay.refuse = false;
+  }
 });
 
 test('A4: the token is in no output, argument, environment variable or file but credentials.json', async () => {

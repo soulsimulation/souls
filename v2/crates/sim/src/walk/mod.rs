@@ -20,10 +20,13 @@
 //!   plans the stale walks again (`crate::unstick`); the walk skill takes the new route as any other (`F_ROUTE`).
 //! - **A form's walk that stalls** (C21, #3484, [`stall`]): one that gains less than a quarter metre toward its goal
 //!   over 3 s ends `walk.blocked`, naming what blocks it.
+//! - **Through water** (#3225, [`water`]): a body that may wade or swim walks a route across shore links, its ground
+//!   and gait changing at each shore.
 //! - **Integers.** Positions in µm, time in µs.
 
 pub mod stall;
 pub mod town;
+pub mod water;
 
 use crate::mover::Body;
 use crate::spots::{Granted, Target};
@@ -42,8 +45,20 @@ pub struct Mark {
     pub at: Vec3,
     pub waiting: Option<(Id, i64)>,
     pub crossing: Option<Id>,
+    /// The world carries it: across `crossing`, or with no link (a rise's step off its seat, a climb out). Until the
+    /// carry ends it may stand on no floor's ground (part way off a bench), so a standing spot it asks waits for that.
+    pub carried: bool,
     pub staying: bool,
     pub spot: Option<(Target, Id)>,
+    /// It stands on a floor's ground with no skill running on it: at rest, neither seated nor on its way somewhere.
+    /// Such a body keeps both radii from the spot tables' places though it asks for no place (#5617).
+    pub rests: bool,
+    /// It is a member of a crew (a carry's or a hold's): the world moves it with the crew's load or keeps it at its
+    /// grip, so a place it holds keeps no rest room from another target's places (#5605).
+    pub crew: bool,
+    /// The thing whose place its walk is to (a loose load's stand place, as the world reads it), if any: two places of
+    /// one thing keep no rest room from each other, as the thing's def spaced them (#5605).
+    pub place_of: Option<Id>,
 }
 
 /// One leg of a walk: walk to `to` (µm, in the frame of the node the body stands on), then cross `link`, or arrive.

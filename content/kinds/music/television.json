@@ -17,6 +17,14 @@
       "audience": {
         "rule": "everyone"
       }
+    },
+    "slide": {
+      "n": 29,
+      "type": "text",
+      "default": null,
+      "audience": {
+        "rule": "everyone"
+      }
     }
   },
   "points": {
@@ -25,7 +33,7 @@
       "at_mm": [
         0,
         0,
-        1200
+        700
       ]
     },
     "power": {
@@ -41,6 +49,14 @@
       "at_mm": [
         260,
         560,
+        245
+      ]
+    },
+    "screen": {
+      "role": "contact",
+      "at_mm": [
+        -80,
+        600,
         245
       ]
     }
@@ -232,6 +248,61 @@
           "event": "channel_changed"
         }
       ]
+    },
+    "show": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "words": {
+          "type": "text"
+        }
+      },
+      "needs": [],
+      "steps": [
+        {
+          "step": "move",
+          "move": "point",
+          "at": "screen",
+          "from": "here"
+        }
+      ],
+      "effects": [
+        {
+          "change": "set",
+          "field": "slide",
+          "to": {
+            "arg": "words"
+          },
+          "event": "shown"
+        },
+        {
+          "change": "set",
+          "field": "showing",
+          "to": "off",
+          "event": "picture_off"
+        }
+      ]
+    },
+    "clear": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [],
+      "steps": [
+        {
+          "step": "move",
+          "move": "point",
+          "at": "screen",
+          "from": "here"
+        }
+      ],
+      "effects": [
+        {
+          "change": "set",
+          "field": "slide",
+          "to": null,
+          "event": "cleared"
+        }
+      ]
     }
   },
   "motion": {
@@ -278,7 +349,7 @@
         {"kind":"box","at":[46,600,239],"size":[63,340,2],"tint":"p19","glow":900,"role":"screen","when":"@showing=test_card"},
         {"kind":"box","at":[109,600,240],"size":[63,340,2],"tint":"p20","glow":900,"role":"screen","when":"@showing=test_card"}
       ],
-      "palette":{"wood":"#5e3d27","frame":"#2a2826","glass":"#0d1114","knob":"#b8913f","p0":"#8fc9ef","p1":"#4f9a45","p2":"#7bb35a","p3":"#ffd75e","p4":"#f4b37a","p5":"#2a5d8f","p6":"#ffe08a","p7":"#f7c873","p8":"#0d1636","p9":"#f2efd8","p10":"#ffffff","p11":"#ffffff","p12":"#ffffff","p13":"#ffffff","p14":"#f2f2f2","p15":"#f2e14a","p16":"#4ad7e0","p17":"#52c24a","p18":"#d24ad6","p19":"#e0453a","p20":"#3a4ee0"},"tags":["furniture", "television", "object"]},
+      "palette":{"wood":"#5e3d27","frame":"#2a2826","glass":"#0d1114","knob":"#b8913f","p0":"#8fc9ef","p1":"#4f9a45","p2":"#7bb35a","p3":"#ffd75e","p4":"#f4b37a","p5":"#2a5d8f","p6":"#ffe08a","p7":"#f7c873","p8":"#0d1636","p9":"#f2efd8","p10":"#ffffff","p11":"#ffffff","p12":"#ffffff","p13":"#ffffff","p14":"#f2f2f2","p15":"#f2e14a","p16":"#4ad7e0","p17":"#52c24a","p18":"#d24ad6","p19":"#e0453a","p20":"#3a4ee0"},"faces":[{"shows":"slide","at":[-80,600,233],"width":430,"height":330,"lit":true,"bg":"#10161c","ink":"#f2f2ea","off":"#0d1114"}],"tags":["furniture", "television", "object"]},
     "table": [
       {
         "part": "screen",
@@ -303,7 +374,8 @@
     "sea": "sea",
     "stars": "stars",
     "test_card": "test card",
-    "howto_watch": "Switch it on (it shows the garden), then watch the sea, the stars or the test card."
+    "howto_watch": "Switch it on (it shows the garden), then watch the sea, the stars or the test card.",
+    "howto_present": "From where you stand, show words on its screen for everyone, then clear it."
   },
   "card": {
     "text": "card",
@@ -325,6 +397,17 @@
         },
         {
           "form": "switch_off"
+        }
+      ]
+    },
+    "present": {
+      "text": "howto_present",
+      "steps": [
+        {
+          "form": "show"
+        },
+        {
+          "form": "clear"
         }
       ]
     }

@@ -6,7 +6,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 // the page modules it loads read `location` when loaded
 Object.assign(globalThis, { location: { origin: 'http://localhost:5960', pathname: '/w/eden/', search: '', hash: '', href: 'http://localhost:5960/w/eden/' } });
-const { MailBox: OwnerBox, V2OwnerMailbox, inboxOf, mailboxPlace, viewToken } = await import('./owner-mailbox.ts');
+const { MailBox: OwnerBox, V2OwnerMailbox, inboxOf, mailboxPlace, viewToken, NothingOwned, AGENT_GONE_MS } = await import('./owner-mailbox.ts');
 
 const GRANT = `soul-${'2b'.repeat(16)}-2`;
 
@@ -30,6 +30,10 @@ test('a message written in the box is put for the Soul\'s grant and its answer s
 
   sock.onText!(JSON.stringify({ mail: { id: 'm1', state: 'picked' } }));
   let inbox = await mb.read();
+  assert.equal(inbox.latest?.state, 'sent', 'first-day 27 Nov: given to its client is not read by the agent');
+  assert.equal(inbox.doing, undefined, 'not Thinking…');
+  sock.onText!(JSON.stringify({ mail: { id: 'm1', state: 'read' } }));
+  inbox = await mb.read();
   assert.equal(inbox.latest?.state, 'delivered');
   assert.deepEqual(inbox.doing, { phase: 'thinking' });
 
@@ -77,6 +81,117 @@ test('a failed close reads as "Could not do it"', () => {
   assert.equal(inbox.latest?.outcome, 'failed');
 });
 
+test('the card is told whether the Soul\'s agent is connected (the gateway\'s {"agent"} frame), and nothing before', async () => {
+  const sock = fakeSocket(() => null);
+  const box = new OwnerBox();
+  let t = 1000;
+  const mb = new V2OwnerMailbox(async (self) => self.attach(box, sock, GRANT), () => t);
+  const before = await mb.read();
+  assert.equal(before.link, undefined, 'not told yet: no claim, the card says Checking…');
+  assert.equal(before.connected, false);
+  sock.onText!(JSON.stringify({ agent: { grant: GRANT, connected: true, listening: true } }));
+  assert.deepEqual((await mb.read()).link, { state: 'connected', reason: 'listening', since: null, holder: null });
+  assert.equal((await mb.read()).connected, true);
+  sock.onText!(JSON.stringify({ agent: { grant: `soul-${'9'.repeat(32)}-0`, connected: false } }));
+  assert.equal((await mb.read()).connected, true, 'another grant\'s word is not this Soul\'s');
+  sock.onText!(JSON.stringify({ agent: { grant: GRANT, connected: false } }));
+  t += AGENT_GONE_MS;
+  assert.equal(((await mb.read()).link as { state?: string } | undefined)?.state, 'disconnected');
+});
+
+test('29 Nov: a client that drops and signs in again within AGENT_GONE_MS stays Connected; one that stays gone is Disconnected then', async () => {
+  const sock = fakeSocket(() => null);
+  let t = 1000;
+  const mb = new V2OwnerMailbox(async (self) => self.attach(new OwnerBox(), sock, GRANT), () => t);
+  const state = async () => { const l = (await mb.read()).link as { state?: string; reason?: string } | undefined; return l ? `${l.state}/${l.reason}` : 'none'; };
+  // never said connected: gone is said at once (a Soul whose agent is not there when the page opens)
+  sock.onText!(JSON.stringify({ agent: { grant: GRANT, connected: false } }));
+  assert.equal(await state(), 'disconnected/stopped-listening');
+  sock.onText!(JSON.stringify({ agent: { grant: GRANT, connected: true, listening: true } }));
+  assert.equal(await state(), 'connected/listening');
+  // a world restarting, as on soul.game on 28 Nov: signed in, its sync refused, dropped, again 3 to 5 s later, 13 times
+  const seen = new Set<string>();
+  for (let k = 0; k < 13; k++) {
+    sock.onText!(JSON.stringify({ agent: { grant: GRANT, connected: false, listening: false } }));
+    seen.add(await state());
+    t += 4500;
+    seen.add(await state());
+    sock.onText!(JSON.stringify({ agent: { grant: GRANT, connected: true, listening: false } }));
+    t += 300;
+  }
+  assert.deepEqual([...seen], ['connected/listening', 'connected/asleep'], 'never Disconnected; its reader as its newest sign-in last said');
+  assert.equal(await state(), 'connected/asleep', 'back: what its new sign-in says');
+  // gone for good: Disconnected once AGENT_GONE_MS has passed, not before
+  sock.onText!(JSON.stringify({ agent: { grant: GRANT, connected: false } }));
+  t += AGENT_GONE_MS - 1;
+  assert.equal(await state(), 'connected/asleep');
+  t += 1;
+  assert.equal(await state(), 'disconnected/stopped-listening');
+  t += 60_000;
+  assert.equal(await state(), 'disconnected/stopped-listening', 'and stays so');
+});
+
+test('first day (28 Nov): the card hears the agent connect when the gateway says so, not at its next poll', async () => {
+  const sock = fakeSocket(() => null);
+  const mb = new V2OwnerMailbox(async (self) => self.attach(new OwnerBox(), sock, GRANT));
+  // the card's first read comes as the box starts, before its socket has signed in: nothing said yet (Checking…)
+  assert.equal((await mb.read()).link, undefined);
+  const told: string[] = [];
+  const stop = mb.watch(() => void mb.read().then((i) => told.push((i.link as { state?: string } | undefined)?.state ?? 'none')));
+  sock.onText!(JSON.stringify({ agent: { grant: GRANT, connected: true, listening: true } }));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(told, ['connected'], 'the gateway\'s word reaches the card at once');
+  stop();
+  sock.onText!(JSON.stringify({ agent: { grant: GRANT, connected: false } }));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(told, ['connected'], 'nothing once it stopped watching');
+});
+
+test('#1330: the box socket down for OUTAGE_MS → unavailable, nothing of the agent; reconnect → normal; a send in between keeps its words', async () => {
+  const { OUTAGE_MS, UNAVAILABLE_SEND } = await import('./owner-mailbox.ts');
+  let t = 1_000_000, up = true;
+  const sock = Object.assign(fakeSocket((f) => (f.startsWith('put ') ? { sent: { id: 'm9' } } : null)), { onOpen: null as ((o: boolean) => void) | null });
+  const sendText = sock.sendText;
+  sock.sendText = (x: string) => (up ? sendText(x) : false);
+  const mb = new V2OwnerMailbox(async (self) => self.attach(new OwnerBox(), sock, GRANT), () => t);
+  await mb.read();
+  sock.onOpen!(true);
+  sock.onText!(JSON.stringify({ agent: { grant: GRANT, connected: true } }));
+  assert.equal((await mb.read()).unavailable, undefined, 'open: normal');
+  assert.equal(((await mb.read()).link as { state?: string }).state, 'connected');
+  // the gateway goes: the socket closes (1013, or just dropped) and keeps failing to reconnect
+  up = false; sock.onOpen!(false);
+  t += 1000; sock.onOpen!(false);
+  assert.equal((await mb.read()).unavailable, undefined, 'one reconnect\'s gap says nothing');
+  t += OUTAGE_MS;
+  const down = await mb.read();
+  assert.equal(down.unavailable, true, 'down for OUTAGE_MS: unavailable');
+  assert.equal(down.link, undefined, 'no word on the agent from before the outage');
+  assert.equal(down.connected, false);
+  await assert.rejects(mb.send('meet me by the well'), (e: Error) => e.message === UNAVAILABLE_SEND, 'a send says the world is unavailable');
+  assert.ok(!sock.sent.some((f) => f.includes('meet me')), 'nothing went out');
+  // the world comes back: the socket signs in again
+  up = true; sock.onOpen!(true);
+  sock.onText!(JSON.stringify({ agent: { grant: GRANT, connected: true } }));
+  const back = await mb.read();
+  assert.equal(back.unavailable, undefined, 'reconnect: normal');
+  assert.equal((back.link as { state?: string }).state, 'connected');
+  const sent = await mb.send('meet me by the well');
+  assert.equal(sent.latest?.text, 'meet me by the well');
+  assert.equal(sent.latest?.state, 'sent');
+});
+
+test('#1330: a first connection that fails counts as down (a page opened during an outage)', async () => {
+  let t = 5_000;
+  const sock = Object.assign(fakeSocket(() => null), { onOpen: null as ((o: boolean) => void) | null });
+  const mb = new V2OwnerMailbox(async (self) => self.attach(new OwnerBox(), sock, GRANT), () => t);
+  await mb.read();
+  assert.equal((await mb.read()).unavailable, undefined, 'still making its first connection');
+  sock.onOpen!(false);
+  t += (await import('./owner-mailbox.ts')).OUTAGE_MS;
+  assert.equal((await mb.read()).unavailable, true);
+});
+
 test('a mailbox that cannot be reached makes the read throw (the card shows nothing, no claim)', async () => {
   const mb = new V2OwnerMailbox(async () => { throw new Error('no view'); });
   await assert.rejects(mb.read(), /no view/);
@@ -106,4 +221,63 @@ test('B3-2: the page\'s sign-in is exchanged for the view token: a provider sess
   assert.equal(asked[1].init.body, JSON.stringify({ name: 'Ada' }), 'a local dev session: the directory\'s test sign-in by that name');
   await assert.rejects(viewToken(place, post, async () => null), /not signed in/);
   assert.equal(asked.length, 2, 'signed out: nothing asked');
+});
+
+test('signed in, owning nothing: the directory\'s empty answer (and an older directory\'s 404 nothing-owned) is NothingOwned, not a failure', async () => {
+  const place = { directory: 'http://127.0.0.1:9002', gateway: 'ws://127.0.0.1:9001/v2/ws', session: { page: true as const } };
+  const empty = (async () => new Response(JSON.stringify({ owned: [] }))) as unknown as typeof fetch;
+  await assert.rejects(viewToken(place, empty, async () => 'provider.jwt'), (e) => e instanceof NothingOwned);
+  const older = (async () => new Response(JSON.stringify({ refused: 'nothing-owned' }), { status: 404 })) as unknown as typeof fetch;
+  await assert.rejects(viewToken(place, older, async () => 'dev:Ada'), (e) => e instanceof NothingOwned);
+  const other = (async () => new Response(JSON.stringify({ refused: 'no-view-key' }), { status: 404 })) as unknown as typeof fetch;
+  await assert.rejects(viewToken(place, other, async () => 'dev:Ada'), (e) => !(e instanceof NothingOwned) && /no-view-key/.test(String(e)));
+});
+
+test('first-day 27 Nov: a client connected with nobody reading is asleep, never listening; Thinking… only once the agent read it', async () => {
+  const sock = fakeSocket((f) => (f.startsWith('put ') ? { sent: { id: 'm7' } } : null));
+  let t = 1000;
+  const mb = new V2OwnerMailbox(async (self) => self.attach(new OwnerBox(), sock, GRANT), () => t);
+  await mb.read();
+  sock.onText!(JSON.stringify({ agent: { grant: GRANT, connected: true, listening: false } }));
+  assert.deepEqual((await mb.read()).link, { state: 'connected', reason: 'asleep', since: null, holder: null });
+  sock.onText!(JSON.stringify({ agent: { grant: GRANT, connected: true } }));
+  assert.equal(((await mb.read()).link as { reason?: string }).reason, 'asleep', 'no word on a reader: not claimed');
+  await mb.send('walk Juniper over to the pond');
+  sock.onText!(JSON.stringify({ mail: { id: 'm7', state: 'picked' } }));
+  const given = await mb.read();
+  assert.equal(given.latest?.state, 'sent'); assert.equal(given.doing, undefined);
+  assert.equal(given.waitsMs, 15 * 60_000, 'the directory keeps it open 15 min');
+  sock.onText!(JSON.stringify({ agent: { grant: GRANT, connected: true, listening: true } }));
+  assert.equal(((await mb.read()).link as { reason?: string }).reason, 'listening');
+  sock.onText!(JSON.stringify({ mail: { id: 'm7', state: 'read' } }));
+  assert.deepEqual((await mb.read()).doing, { phase: 'thinking' });
+  sock.onText!(JSON.stringify({ agent: { grant: GRANT, connected: false, listening: true } }));
+  t += AGENT_GONE_MS;
+  assert.equal(((await mb.read()).link as { state?: string }).state, 'disconnected');
+  sock.onText!(JSON.stringify({ agent: { grant: GRANT, connected: true } }));
+  assert.equal(((await mb.read()).link as { reason?: string }).reason, 'asleep', 'a new sign-in has no reader until it says so');
+});
+
+test('first-day 27 Nov: read before the put\'s answer still makes it Thinking…', () => {
+  const box = new OwnerBox();
+  box.put(GRANT, 'wave');
+  box.text(JSON.stringify({ mail: { id: 'm8', state: 'read' } }));
+  box.text(JSON.stringify({ sent: { id: 'm8' } }));
+  assert.equal(box.messages[0].state, 'thinking');
+});
+
+test('first-day 27 Nov: a read message carries when it was read, also when read before the put\'s answer', () => {
+  const box = new OwnerBox();
+  box.put(GRANT, 'wave');
+  const before = Date.now();
+  box.text(JSON.stringify({ mail: { id: 'm9', state: 'read' } }));
+  box.text(JSON.stringify({ sent: { id: 'm9' } }));
+  assert.ok((box.messages[0].readAt ?? 0) >= before);
+  box.put(GRANT, 'sit');
+  box.text(JSON.stringify({ sent: { id: 'm10' } }));
+  assert.equal(box.messages[1].readAt, undefined);
+  box.text(JSON.stringify({ mail: { id: 'm10', state: 'read' } }));
+  assert.ok((box.messages[1].readAt ?? 0) >= before);
+  const inbox = inboxOf(box.messages, new Map(), true, true);
+  assert.equal(inbox.latest?.readAt, box.messages[1].readAt);
 });

@@ -59,13 +59,15 @@ export const ALLOWED = {
   // #3156). archive, supervisor: `serve` archives its history (V3's archiver) into O9's folder store (O3b, #3458).
   // backup: O20's restore reads a served world's shipped stores back in its tests (O20b, #3523; dev only).
   // libc: `serve`'s SIGTERM and SIGINT handler, which writes one line naming the signal and re-raises it (D6,
-  // src/stopped.rs, in the binary; the library keeps `forbid(unsafe_code)`).
-  worldd: ['replica', 'sim', 'directoryd', 'import-eden', 'rustix', 'skills', 'testworld', 'archive', 'supervisor', 'backup', 'libc'],
+  // src/stopped.rs, in the binary; the library keeps `forbid(unsafe_code)`). dhat: the heap profile, an optional
+  // dependency behind the `heap-profile` feature, off by default and for a test box only (M12, #5511).
+  worldd: ['replica', 'sim', 'directoryd', 'import-eden', 'rustix', 'skills', 'testworld', 'archive', 'supervisor', 'backup', 'libc', 'dhat'],
   // Agents' sockets (I1, #2683): WebSocket on tokio through axum, a constant-time compare, the OS random source.
   // worldd and sim: the world's view tier in the view subscription tests (#3292), and a real world behind the gateway
   // for a creator's edits end to end (G1b, #3362; dev only). #3697: a creator's upload passes G6's check and hold
-  // point (assets), as a Soul's picture does in directoryd (W11).
-  gatewayd: ['replica', 'axum', 'tokio', 'subtle', 'getrandom', 'tokio-tungstenite', 'futures-util', 'rustix', 'worldd', 'sim', 'miniz_oxide', 'assets'],
+  // point (assets), as a Soul's picture does in directoryd (W11). ureq: the away bell's one HTTPS POST to the owner's
+  // own agent through rustls, the client directoryd already uses (#5864).
+  gatewayd: ['replica', 'axum', 'tokio', 'subtle', 'getrandom', 'tokio-tungstenite', 'futures-util', 'rustix', 'worldd', 'sim', 'miniz_oxide', 'assets', 'ureq'],
   // The built-in skills reach the world through replica's host interface alone (T9, #2663).
   skills: ['replica'],
   // W8 (#2729): the object store's SigV4 signature (ring) and HTTP (ureq); sim's tick loop in a test (dev only).
@@ -107,7 +109,8 @@ export function floats(file, src) {
 
 // G1e (#3532): the served-edit test drives a real gateway. These dependencies stay test-only;
 // listing them here never permits them in worldd's normal or build dependencies, or in another crate.
-export const DEV_ALLOWED = { worldd: ['gatewayd', 'tokio', 'tokio-tungstenite', 'futures-util', 'axum'] };
+// templates: test-only: tests/serve.rs rehearses a world forked from a published template (#5066).
+export const DEV_ALLOWED = { worldd: ['gatewayd', 'tokio', 'tokio-tungstenite', 'futures-util', 'axum', 'templates'] };
 
 /** The crates under v2/crates and their dependencies, from `cargo metadata`, against ALLOWED. */
 export function dependencies(packages) {

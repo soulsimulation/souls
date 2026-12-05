@@ -8,27 +8,32 @@ import { Connection } from '@souls/client';
 import type { PublicSoul } from '@souls/protocol';
 import { apiPath } from '../world-path.ts';
 import type { Souls } from '../useSouls.ts';
+import { watchCameraStream } from '../camera/stream-tap.ts'; // C08: the new camera reads the same stream (?camera=new)
 import type { V2Bridge } from './bridge.ts';
-import { streamNotice } from './stream-health.ts';
-import { EdgeLog, WorldState, type LayerLike } from './world-state.ts';
-import { CreatorKinds } from './creator-kinds.ts';
+import { StreamLife, streamNotice } from './stream-health.ts';
+import { EdgeLog, setKindFields, WorldState, type LayerLike } from './world-state.ts';
+import { CreatorKinds, setHeldKinds } from './creator-kinds.ts';
+import { loadCanonicalAppearance } from './canonical-appearance.ts';
+import { setBuildNodes, watchHeader } from './creator-build.ts';
 import { entryLooks, SceneFromStream } from './source/stream-scene.ts';
-import { KIND_BOUNDS } from './source/kind-bounds.ts';
+import { oldViews } from './source/scene-offer.ts';
+import { KIND_BOUNDS, KIND_LOOKS_URL, KIND_STATE_URL } from './source/kind-bounds.ts';
+import {setCarryPage,setNativeBodyEntities} from './carry-page.ts';
 import { bundledEntries, CarriedParts } from './take-parts.ts';
 import { TICK_US } from './takes.ts';
 import { setAssetSource } from '../gen-mesh/gltf-assets.ts';
 import { historyBase, setV2History, V2History } from './history.ts';
+import { streamReadUrl } from './stream-cdn.ts';
+import { arrivalMark } from '../arrival-marks.ts';
+import { forgetAllText } from '../gen-mesh/kits/slide.ts';
+import { claimEarlyReader, replicaUrl, takeEarlyScene, v2Stream } from './early-stream.ts';
 
-const STREAM = /^\/s\/[A-Za-z0-9._/-]+\/$/;
-/** The v2 stream this world's page reads, when its inline config names one; else null (the old socket). */
 // The inline config as the page arrived with it: the app takes (deletes) window.__simConfig at its first config read
 // (inline-config.ts), before this hook's effect reads v2Replica, v2History and v2Bodies, so it is kept at load.
-const PAGE_CONFIG = typeof window === 'undefined' ? undefined : (window as unknown as { __simConfig?: { v2Replica?: unknown; v2History?: unknown; v2Bodies?: unknown } }).__simConfig;
+const PAGE_CONFIG = typeof window === 'undefined' ? undefined : (window as unknown as { __simConfig?: { v2Replica?: unknown; v2History?: unknown; v2Bodies?: unknown; v2StreamOrigin?: unknown; v2World?: unknown; v2Appearance?: unknown } }).__simConfig;
 
-export function v2Stream(): string | null {
-  const v = typeof window === 'undefined' ? undefined : (window as unknown as { __simConfig?: { v2Stream?: unknown } }).__simConfig?.v2Stream;
-  return typeof v === 'string' && STREAM.test(v) && !v.split('/').some((s) => s === '.' || s === '..') ? v : null;
-}
+/** The v2 stream this world's page reads, when its inline config names one; else null (the old socket). */
+export { v2Stream };
 
 /** A Connection that never opens a socket: the page's code reads its welcome, replica and stats as it does today. */
 function quietConnection(worldId: string): Connection {
@@ -54,17 +59,38 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
     let said: readonly unknown[] = [], seenSpeech: unknown = null, seenTurns: unknown = null;
     // 0.133 V1: a creator's kinds that exist only in the new format, drawn by the entity layer from their records
     const kinds = new CreatorKinds((h) => apiPath(`/v2/uploads/${h}`), setAssetSource); // K3: the world's own uploads, through the front door
+    const releaseHeldKinds = setHeldKinds(kinds);
+    void loadCanonicalAppearance(PAGE_CONFIG?.v2Appearance, {world: String(PAGE_CONFIG?.v2World ?? worldId ?? ''), stream, origin: location.origin})
+      .then(value => { if (!stopped && value) kinds.appearances(value.rows); })
+      .catch(error => console.warn('v2 canonical appearance:', error));
+    setBuildNodes(() => kinds.seen); // 0.133 item 6: the creator panel's Build places, moves and removes from what the stream shows
     // K1 (0.135): a carried load moves with its carry's samples; construction parts draw from their own entries
     // W2: every content kind's bounds, for a placed thing no library def draws (stream-scene.ts entryLooks)
     const looks = entryLooks(KIND_BOUNDS);
     for (const [k, v] of bundledEntries(import.meta.glob('../../../../content/kinds/construction/*.json', { eager: true }))) looks.set(k, v);
-    const parts = new CarriedParts(kinds, looks);
-    let seenParts = 0, lastPartAt: number | null = null, errorAtParts: number | null = null, seenTo: number | null = null;
+    const parts = new CarriedParts(kinds, looks); setCarryPage(parts);
+    // a content kind with its own shape draws as it, in its state, once the build's looks file is here (kind-bounds.ts)
+    if (KIND_LOOKS_URL) void fetch(KIND_LOOKS_URL).then((r) => (r.ok ? r.json() : null)).then((all: Record<string, unknown> | null) => {
+      if (stopped || !all) return;
+      const enc = new TextEncoder();
+      parts.addLooks(new Map(Object.entries(all).map(([k, e]) => [k, enc.encode(JSON.stringify(e))])));
+    }).catch(() => {});
+    // each kind's state fields, which name a thing's fields so its old def draws them (a fire lit or out, a lamp on or off)
+    if (KIND_STATE_URL) void fetch(KIND_STATE_URL).then((r) => (r.ok ? r.json() : null)).then((t: Parameters<typeof setKindFields>[0] | null) => {
+      if (stopped || !t) return;
+      setKindFields(t); world.restate();
+    }).catch(() => {});
+    let errorAtParts: number | null = null, errorAt: number | null = null;
+    const life = new StreamLife();
     // The scenery the page binds is the world's own (/v1/scene, published with the world); takes carry its rules version.
     void (async () => {
      try {
-      const scene = await fetch(apiPath('/v1/scene')).then((r) => (r.ok ? r.json() : null)).catch(() => null) as { renderSceneRef?: { rulesVersion?: string } } | null;
-      const [{ V2Bridge }, { makeReader, makeHistoryReader }] = await Promise.all([import('./bridge.ts'), import('./reader.ts')]);
+      // time to Live: the scene (asked for with the page's first phase where it could be: early-stream.ts) and the bridge's
+      // chunks at once, not one after the other
+      const modules = Promise.all([import('./bridge.ts'), import('./reader.ts')]); modules.catch(() => {});
+      const early = takeEarlyScene();
+      const scene = !oldViews() ? null : await (early ?? fetch(apiPath('/v1/scene')).then((r) => (r.ok ? r.json() : null)).catch(() => null)) as { renderSceneRef?: { rulesVersion?: string } } | null;
+      const [{ V2Bridge }, { makeReader, makeHistoryReader }] = await modules;
       if (stopped) return;
       // `hour=HH:MM`, as on the v2 page: the light of the picture only, the world's clock unchanged
       const hour = /^([01]\d|2[0-3]):[0-5]\d$/.exec(new URLSearchParams(location.search).get('hour') ?? '')?.[0];
@@ -80,33 +106,43 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
         return undefined;
       };
       // The replica by version where the launcher names one (`v2Replica`, cutover.mjs: its files are immutable), else the plain path
-      const named = PAGE_CONFIG?.v2Replica;
-      const replica = new URL(typeof named === 'string' && /^\/(?!\/)[A-Za-z0-9._/-]+\/replica\.js$/.test(named) && !named.includes('..') ? named : apiPath('/replica.js'), location.href).href;
+      const replica = replicaUrl(PAGE_CONFIG?.v2Replica);
       // R2: the old page's rewind reads this world's past from its history export (history.ts)
       const past = historyBase(stream, PAGE_CONFIG);
-      if (past) setV2History(new V2History(past, () => makeHistoryReader(replica), frame, hour));
+      const history = past ? new V2History(past, () => makeHistoryReader(replica), frame, hour, parts) : null;
+      if (history) setV2History(history);
       // W2: the world's first picture from the stream, for a world with no captured snapshot (stream-scene.ts)
       const fromStream = new SceneFromStream(conn.welcome?.worldId ?? 'v2');
-      bridge.start(stream, () => fromStream.watch(parts.watch(kinds.watch(world.watch(makeReader(replica))))));
+      // #4159: the live stream from the CDN when the launcher names it (stream-cdn.ts), else from this page's origin
+      // time to Live: the reader the page's first phase started (early-stream.ts), with all it has read so far, else a new one
+      // #5006: Build's catalogue reads the kinds the world pins from the header the reader reads (creator-build.ts)
+      const read = streamReadUrl(stream, PAGE_CONFIG, location.search);
+      bridge.start(read, () => watchHeader(fromStream.watch(parts.watch(kinds.watch(world.watch(watchCameraStream((claimEarlyReader(read, replica) as unknown as Worker | null) ?? makeReader(replica)))))), new URL(read, location.href).href));
       members = (await import('./member-turns.ts')).memberTurns((h) => bridge?.heard(h), (grants) => bridge?.bodiesOf(grants) ?? []); // R3b: private turns, to their members
       if (stopped) members.stop();
       // read-only, for checks and proof: what the stream gave (parts played, newest time, the reader's last error)
       (window as unknown as { __soulsV2?: unknown }).__soulsV2 = bridge.view;
       // The world's body catalogue, where its config (or `?bodies=`, as on the v2 page) names the v2 body assets: each
       // body is then drawn in the look the v2 world gives it (take-bodies.ts); without it, body kinds stay default people.
-      const { bodiesUrl, catalogueOf } = await import('./take-bodies.ts');
+      const { bodiesUrl, catalogueOf, loadBodyResources } = await import('./take-bodies.ts');
       const cfg = PAGE_CONFIG?.v2Bodies;
       const url = bodiesUrl(new URLSearchParams(location.search).get('bodies') ?? cfg);
       const rows = url ? catalogueOf(await fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null)) : null;
-      if (rows && !stopped) bridge.looks(rows);
+      if (rows && url && !stopped) {
+        bridge.looks(rows); history?.looks(rows);   // #5780: the past too, in the bodies the live page draws
+        const resolved = await loadBodyResources(rows, url.slice(0, url.lastIndexOf('/') + 1));
+        if (!stopped) { bridge.looks(resolved); history?.looks(resolved); }
+      }
      } catch (e) { failed = true; console.warn('v2 stream:', e); }
     })();
     const get = (path: string) => fetch(apiPath(path)).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-    void get('/v1/kernel').then((v) => { if (v && !st.kernel) st.kernel = v; });
+    if (oldViews()) void get('/v1/kernel').then((v) => { if (v && !st.kernel) st.kernel = v; });
     const t = setInterval(() => {
       if (bridge) {
         const v = bridge.view;
+        setNativeBodyEntities(bridge.nativeBodies);
         st.takes = v.takes;
+        if (v.takes.chunks.length) arrivalMark('stream-first-take');   // the speed probes: when the page has its first live chunk
         // what the Souls said aloud, and (R3) private turns with their words withheld: one list while neither changes
         if (v.speech !== seenSpeech || v.conversations !== seenTurns) { seenSpeech = v.speech; seenTurns = v.conversations; said = v.conversations.length ? [...v.speech, ...v.conversations] : v.speech; }
         st.ticker = v.ticker; // R3: what the Souls did (take-talk.ts)
@@ -122,10 +158,9 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
           conn.replica.souls = new Map([...v.souls.values()].map((x) => [x.id, { id: x.id, entityId: x.entityId, name: x.name, description: x.description, owner: '', intent: null, intentText: '',
             mood: '', energy: '', doing: x.doing, native: false, body: { state: x.state, doing: null, since: 0 } } satisfies PublicSoul]));
         }
-        if (v.error && v.error !== lastError) { lastError = v.error; errorAtParts = v.parts; console.warn('v2 stream:', v.error); }
-        if (v.parts !== seenParts) { seenParts = v.parts; lastPartAt = performance.now(); }
-        // B2-3: a still world's pointer moving its time on is the stream alive, not silent
-        if (v.newestTo !== seenTo) { seenTo = v.newestTo; if (seenTo !== null) lastPartAt = performance.now(); }
+        if (v.error && v.error !== lastError) { lastError = v.error; errorAtParts = v.parts; errorAt = performance.now(); console.warn('v2 stream:', v.error); }
+        // a new part, a still world's pointer moving its time on (B2-3) or a catch-up's word (#4684): the stream alive
+        life.see(v, performance.now());
         // K1, K5: the moving frames where the page draws now (the newest chunk's end, less the play delay, and the time
         // since): the creator's kinds and the world's own things both move with them
         const moving = parts.frames((v.takes.serverTick - v.takes.playDelay) * TICK_US + (performance.now() - v.takes.receivedAt) * 1000);
@@ -139,10 +174,10 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
         if (made) st.edge = edges.step(said, made) as typeof st.edge;
       }
       // one visible state for every way the stream can fail or stall: the page's own status line (LiveWorld, ViewerFrame)
-      st.streamNotice = streamNotice({ failed, reloading: bridge?.view.reloading !== undefined, error: bridge?.view.error ?? null, errorAtParts, parts: seenParts, startedAt, lastPartAt, now: performance.now() });
+      st.streamNotice = streamNotice({ failed, reloading: bridge?.view.reloading !== undefined, error: bridge?.view.error ?? null, errorAtParts, errorAt, parts: life.parts, startedAt, lastPartAt: life.lastPartAt, now: performance.now(), catching: !!bridge?.view.catching });
       force((n) => n + 1);
     }, 200);
-    return () => { stopped = true; clearInterval(t); bridge?.stop(); members?.stop(); setV2History(null); };
+    return () => { stopped = true; clearInterval(t); setCarryPage(null); setNativeBodyEntities(new Map()); bridge?.stop(); members?.stop(); setV2History(null); setBuildNodes(null); releaseHeldKinds(); forgetAllText(); };
   }, [stream]);
   return s.current;
 }

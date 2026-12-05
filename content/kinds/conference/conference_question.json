@@ -1,0 +1,347 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:conference_question",
+  "owner": "thing",
+  "points": {
+    "front": {
+      "role": "stand",
+      "at_mm": [
+        0,
+        0,
+        900
+      ],
+      "yaw_mdeg": 180000
+    },
+    "face": {
+      "role": "contact",
+      "at_mm": [
+        0,
+        920,
+        60
+      ]
+    }
+  },
+  "geometry": {
+    "bounds_mm": [
+      600,
+      1100,
+      600
+    ]
+  },
+  "forms": {
+    "post_question": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "unlinked",
+          "link": "asker",
+          "end": "actor",
+          "says": "question_yours"
+        },
+        {
+          "need": "unlinked",
+          "link": "asker",
+          "says": "question_pending"
+        }
+      ],
+      "steps": [
+        {
+          "step": "move",
+          "move": "point",
+          "at": "face",
+          "from": "here"
+        }
+      ],
+      "effects": [
+        {
+          "change": "link",
+          "link": "asker",
+          "from": "actor",
+          "event": "question_requested"
+        },
+        {
+          "change": "set",
+          "field": "words",
+          "to": {
+            "arg": "words"
+          },
+          "event": "question_posted"
+        },
+        {
+          "change": "set",
+          "field": "pending",
+          "to": true,
+          "event": "request_shown"
+        },
+        {
+          "change": "set",
+          "field": "answered",
+          "to": false,
+          "event": "answer_mark_cleared"
+        }
+      ],
+      "takes": {
+        "words": {
+          "type": "text"
+        }
+      }
+    },
+    "withdraw_question": {
+      "who": {
+        "link": "asker"
+      },
+      "starts": "act",
+      "needs": [
+        {
+          "need": "linked",
+          "link": "asker",
+          "says": "no_question"
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "unlink",
+          "link": "asker",
+          "from": "actor",
+          "event": "question_withdrawn"
+        },
+        {
+          "change": "set",
+          "field": "words",
+          "to": null,
+          "event": "question_cleared"
+        },
+        {
+          "change": "set",
+          "field": "pending",
+          "to": false,
+          "event": "request_hidden"
+        },
+        {
+          "change": "set",
+          "field": "answered",
+          "to": false,
+          "event": "answer_mark_cleared"
+        }
+      ]
+    },
+    "mark_answered": {
+      "who": {
+        "link": "asker"
+      },
+      "starts": "act",
+      "needs": [
+        {
+          "need": "linked",
+          "link": "asker",
+          "end": "actor",
+          "says": "only_author"
+        },
+        {
+          "need": "state",
+          "field": "pending",
+          "is": true,
+          "says": "no_question"
+        },
+        {
+          "need": "state",
+          "field": "answered",
+          "is": false,
+          "says": "already_answered"
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "answered",
+          "to": true,
+          "event": "question_marked_answered"
+        }
+      ]
+    }
+  },
+  "motion": {
+    "how": "two_souls"
+  },
+  "loose": {
+    "ever": true
+  },
+  "looks": {
+    "model": "look:conference_question",
+    "shape": {
+      "shapes": [
+        {
+          "kind": "box",
+          "at": [
+            0,
+            30,
+            0
+          ],
+          "size": [
+            600,
+            60,
+            600
+          ],
+          "tint": "frame"
+        },
+        {
+          "kind": "box",
+          "at": [
+            0,
+            450,
+            -35
+          ],
+          "size": [
+            80,
+            840,
+            80
+          ],
+          "tint": "frame"
+        },
+        {
+          "kind": "box",
+          "at": [
+            0,
+            920,
+            0
+          ],
+          "size": [
+            600,
+            360,
+            100
+          ],
+          "tint": "frame"
+        },
+        {
+          "kind": "box",
+          "at": [
+            0,
+            920,
+            55
+          ],
+          "size": [
+            520,
+            280,
+            10
+          ],
+          "tint": "paper"
+        },
+        {
+          "kind": "box",
+          "at": [
+            0,
+            810,
+            65
+          ],
+          "size": [
+            180,
+            60,
+            20
+          ],
+          "tint": "blue",
+          "role": "light"
+        }
+      ],
+      "palette": {
+        "frame": "#43505a",
+        "paper": "#f5ead1",
+        "amber": "#e5ac3e",
+        "blue": "#5b91c4",
+        "green": "#76ad73",
+        "red": "#bc5955"
+      },
+      "tags": [
+        "furniture",
+        "conference"
+      ]
+    },
+    "table": [
+      {
+        "part": "light",
+        "field": "pending",
+        "do": "tint",
+        "at": {
+          "false": "#5b91c4",
+          "true": "#e5ac3e"
+        }
+      },
+      {
+        "part": "light",
+        "field": "answered",
+        "do": "tint",
+        "at": {
+          "true": "#76ad73"
+        }
+      }
+    ]
+  },
+  "text": {
+    "card": "Post a question, mark it answered, then withdraw your request.",
+    "conference": "conference",
+    "howto_question": "Post one question while the stand is free, from where you are: you point at the stand and keep your seat and your place in the talk. The stand must be within your reach to point at (20 m, or in sight); out of reach you are refused, and walk nearer first. Amber marks your pending question; anyone reads it and who asked with inspect of the stand. Use mark_answered to declare it answered; green keeps your question on the stand until you withdraw it. Only its author may mark or withdraw it.",
+    "question_pending": "Another Soul's question is pending on this stand: inspect the stand to read it and who asked. Only its author can withdraw it; post yours once the stand is free.",
+    "question_yours": "Your own question is still on this stand. Use withdraw_question before you post another.",
+    "no_question": "No question is pending. Use post_question to request one.",
+    "only_author": "Only the author may mark this question answered.",
+    "already_answered": "You have already marked this question answered. Withdraw it when you are finished."
+  },
+  "card": {
+    "text": "card",
+    "category": "conference"
+  },
+  "state": {
+    "words": {
+      "n": 28,
+      "type": "text",
+      "default": null,
+      "audience": {
+        "rule": "everyone"
+      }
+    },
+    "pending": {
+      "n": 29,
+      "type": "bool",
+      "default": false,
+      "audience": {
+        "rule": "everyone"
+      }
+    },
+    "answered": {
+      "n": 30,
+      "type": "bool",
+      "default": false,
+      "audience": {
+        "rule": "everyone"
+      }
+    }
+  },
+  "links": {
+    "asker": {
+      "n": 1,
+      "from": "body",
+      "most": 1,
+      "audience": {
+        "rule": "everyone"
+      }
+    }
+  },
+  "howtos": {
+    "question": {
+      "text": "howto_question",
+      "steps": [
+        {
+          "form": "post_question"
+        },
+        {
+          "form": "mark_answered"
+        },
+        {
+          "form": "withdraw_question"
+        }
+      ]
+    }
+  }
+}

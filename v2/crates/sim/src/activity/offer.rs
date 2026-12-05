@@ -6,6 +6,12 @@
 //!   is written (T8): one Soul, several, or everyone in a room at that instant ([`present`]); one who comes in later
 //!   was not asked. The view tier addresses it to each body asked (R4). The kind has two roles; the offer expires after
 //!   the kind's `proposal_lasts`.
+//! - **An accept keeps a group's offer open** (the Mars Lab crew of six, 26 Nov): for a kind that takes more than two,
+//!   while some body asked has not answered, each accept renews the offer's lapse to the kind's `proposal_lasts` from
+//!   that accept, never past [`OPEN_MOST`] times it from the offer, so a crew whose agents each take a while still
+//!   forms and an abandoned offer still lapses. The offer says both (fields 7 and 8); each join names the lapse it set
+//!   (`souls:activity-joined` field 2), and a crew not started yet holds it as its node's expiry, with the wait of its
+//!   first pair renewed to it. All of it is world time, fired on the world's ticks, never the wall clock.
 //! - **Accepting is joining**, an ordinary intent of the Soul asked ([`Activities::accept`]). Each acceptor makes a
 //!   pair with the asker, with its own expiry: the first one joins the offer's own node, each later one a new node.
 //!   Pairs are held in order of arrival; the one at the front starts when both its bodies are free: at once, or when
@@ -16,7 +22,7 @@
 //! - **Declining is an intent** ([`Activities::decline`]) and **a lapse is a timer** ([`Activities::lapse`]). Each
 //!   reaches the asker as a named outcome, `souls:offer-declined` or `souls:offer-lapsed`. An offer that every body
 //!   asked declined, or that nobody accepted in time, ends: its node goes. A pair that waited past its own expiry lapses
-//!   the same way and goes.
+//!   the same way and goes, its lapse naming each who accepted it (a crew's later joiners too), so none is left in it.
 //! - **Standing consent is not here.** A Soul that accepts some offers with no model turn does so by a reflex rule in
 //!   its own client (R9, `v2/client/src/reflex/consent.mjs`), which sends the same accept. With that client stopped
 //!   nothing answers, and the offer lapses. The engine holds no setting that fires when an offer arrives (TRUNK T10).
@@ -25,7 +31,8 @@
 //!   it moves that thing from the asker's hand to a free hand of the one who accepts (T1's leave and arrive, one part),
 //!   then ends the offer with [`GIVEN`]. A give makes no activity node: its offer is the `souls:offer` event alone
 //!   (field 6 the thing), so nothing but the event and the thing's move reaches the world's stream. At the accept the world checks again: the asker still holds it
-//!   (`give.not-held`), the two stand on the same floor within [`GIVE_REACH`] (`give.too-far`), and the one who accepts
+//!   (`give.not-held`), the two stand on the same floor within [`GIVE_REACH`], or the one who accepts sits in a thing
+//!   on the floor the asker stands on within it (`give.too-far`, saying how far they are), and the one who accepts
 //!   has a free hand, two for a two-handed thing (`give.no-free-hand`). A refused accept leaves the offer open: free a
 //!   hand or come closer, and accept again. A decline or a lapse is any offer's.
 //!
@@ -47,7 +54,7 @@ use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::{Audience, End, show};
 
-use super::{Activities, Ask, Live, R, create, minted, name, refuse};
+use super::{Activities, Ask, Bound, Live, R, create, minted, name, refuse};
 use crate::controller::Controller;
 use crate::slots::hands::{free_hands, hands, occupies, transfer};
 use crate::timers::{DueList, Timer};
@@ -64,6 +71,10 @@ pub const GIVEN: &str = "souls:given";
 /// How far apart, µm, two bodies may stand on one floor for a give: an arm's length each.
 pub const GIVE_REACH: i64 = 1_500_000;
 
+/// How long an offer stays open at most, as a count of its kind's `proposal_lasts` from the offer: the bound on the
+/// renewals its accepts make, so an offer no one finishes answering still lapses.
+pub const OPEN_MOST: i64 = 5;
+
 /// The due list's name for an offer's expiry.
 const OFFER_TIMER: &str = "souls:offer-lapse";
 /// The due list's name for an accepted pair's own expiry.
@@ -79,7 +90,7 @@ fn ids<'a>(xs: impl IntoIterator<Item = &'a Id>) -> Value {
 
 /// An offer still open to answers.
 #[derive(Clone)]
-struct Open {
+pub(super) struct Open {
     kind: Name,
     /// The asker's body and Soul, and the intent that made the offer.
     asker: Id,
@@ -94,6 +105,8 @@ struct Open {
     sequence: u64,
     asked: BTreeSet<Id>,
     answered: BTreeSet<Id>,
+    /// When it was made, and when it lapses unless an accept renews it.
+    made: Micros,
     expires: Micros,
     timer: Id,
     /// Whether the offer's own node has its pair.
@@ -103,7 +116,7 @@ struct Open {
 }
 
 /// A pair accepted and not yet started.
-struct Pair {
+pub(super) struct Pair {
     offer: Id,
     asker: Id,
     body: Id,
@@ -117,13 +130,15 @@ struct Pair {
 /// Every open offer and waiting pair of a zone.
 #[derive(Default)]
 pub(super) struct Offers {
-    open: BTreeMap<Id, Open>,
+    pub(super) open: BTreeMap<Id, Open>,
     /// Pairs accepted and not started, by their activity.
-    pairs: BTreeMap<Id, Pair>,
+    pub(super) pairs: BTreeMap<Id, Pair>,
     /// Each asker's waiting pairs, in order of arrival.
-    queues: BTreeMap<Id, VecDeque<Id>>,
+    pub(super) queues: BTreeMap<Id, VecDeque<Id>>,
     /// What each timer is for: an offer or a pair, by its activity.
-    timers: BTreeMap<Id, Id>,
+    pub(super) timers: BTreeMap<Id, Id>,
+    /// Why each waiting pair's last start was refused, by its activity: said when a member asks it to act.
+    pub(super) why: BTreeMap<Id, Refusal>,
 }
 
 /// The bodies in `room` at this instant: its children that the controller drives. An offer to a room asks these.
@@ -184,6 +199,15 @@ impl Activities {
         if asked.is_empty() {
             return refuse("offer-to-nobody", show(body));
         }
+        // B10: only a body is asked (a node of a kind of the `family` owner, as a Soul's body is).
+        if let Some(not) = asked.iter().find(|b| {
+            tree.handle(**b)
+                .and_then(|h| tree.node(h))
+                .and_then(|n| self.rules.kinds.get(n.kind().as_str()))
+                .is_none_or(|k| k.owner != "family")
+        }) {
+            return refuse("offer-asked-not-a-body", show(*not));
+        }
         let audience = tree
             .handle(place)
             .and_then(|h| tree.node(h))
@@ -193,6 +217,9 @@ impl Activities {
                 detail: show(place),
             })?;
         let expires = ask.at.saturating_add(k.proposal_lasts);
+        let latest = ask
+            .at
+            .saturating_add(k.proposal_lasts.saturating_mul(OPEN_MOST));
         let revision = k.revision;
         let (id, link, timer) = (minted(mint)?, minted(mint)?, minted(mint)?);
         let node = Node {
@@ -211,7 +238,7 @@ impl Activities {
         let changes = match given {
             Some(_) => Vec::new(),
             None => vec![
-                create(id, kind, place, audience, &node),
+                create(&self.rules, id, kind, place, audience, &node),
                 Change::Link {
                     link,
                     ty: name(MEMBER),
@@ -230,11 +257,24 @@ impl Activities {
         ]);
         if let Some(thing) = given {
             fields.insert(6, thing.to_value());
+        } else if k.most > 2 && asked.len() > 1 {
+            // A group's offer to several: how long each accept keeps it open, µs, and the latest it stays open.
+            fields.insert(7, at(k.proposal_lasts));
+            fields.insert(8, at(latest));
         }
+        // B10: the asker's role link on the activity's thing, when it is offered at one.
+        let bound: Vec<Bound> = match given {
+            Some(_) => Vec::new(),
+            None => self
+                .role_link(tree, mint, kind, place, &node.members[0])?
+                .into_iter()
+                .collect(),
+        };
         let sequence = self.next;
         let by = (ask.at, Actor::Soul(ask.soul), Cause::Intent(ask.intent));
-        self.emit(tree, place, audience, by, OFFER, fields, changes)?;
+        self.emit_with(tree, place, audience, by, OFFER, fields, changes, bound)?;
         if given.is_none() {
+            let bound = self.binds(tree, kind, place);
             self.live.insert(
                 id,
                 Live {
@@ -243,6 +283,8 @@ impl Activities {
                     node,
                     drivers: BTreeMap::new(),
                     moves: BTreeMap::new(),
+                    bound,
+                    under: place,
                 },
             );
         }
@@ -267,6 +309,7 @@ impl Activities {
                 sequence,
                 asked,
                 answered: BTreeSet::new(),
+                made: ask.at,
                 expires,
                 timer,
                 taken: false,
@@ -281,6 +324,12 @@ impl Activities {
     pub fn offered(&self, offer: Id) -> Option<(&ActivityKind, Id)> {
         let o = self.offers.open.get(&offer)?;
         Some((self.kinds.get(&o.kind)?, o.asker))
+    }
+
+    /// The asker's role in `offer` and the one an acceptor takes, while it is open: a pair's members in order.
+    pub fn offered_roles(&self, offer: Id) -> Option<[&Name; 2]> {
+        let o = self.offers.open.get(&offer)?;
+        Some([&o.role, &o.other])
     }
 
     fn answerable(&self, offer: Id, body: Id, now: Micros) -> R<Open> {
@@ -323,7 +372,7 @@ impl Activities {
         }
         let k = &self.kinds[&o.kind];
         if o.taken && k.most > 2 {
-            return self.join_offer(tree, mint, c, ask, body, offer, &o);
+            return self.join_offer(tree, mint, c, due, ask, body, offer, &o);
         }
         let expires = ask.at.saturating_add(k.proposal_lasts);
         let revision = k.revision;
@@ -381,7 +430,7 @@ impl Activities {
                 ],
             };
             let changes = vec![
-                create(pair, &o.kind, o.place, o.audience, &node),
+                create(&self.rules, pair, &o.kind, o.place, o.audience, &node),
                 Change::Link {
                     link: asker_link,
                     ty: name(MEMBER),
@@ -393,10 +442,19 @@ impl Activities {
             ];
             (pair, node, changes)
         };
-        let fields = BTreeMap::from([(1, offer.to_value())]);
+        // B10: the role links of the pair's members on the activity's thing (the asker's is there already).
+        let mut bound: Vec<Bound> = Vec::new();
+        for m in &node.members {
+            bound.extend(self.role_link(tree, mint, &o.kind, o.place, m)?);
+        }
+        let renewed = self.renewed(offer, &o, body, ask.at);
+        let mut fields = BTreeMap::from([(1, offer.to_value())]);
+        if let Some(to) = renewed {
+            fields.insert(2, at(to));
+        }
         let sequence = self.next;
         let by = (ask.at, Actor::Soul(ask.soul), Cause::Intent(ask.intent));
-        self.emit(
+        self.emit_with(
             tree,
             if first { offer } else { o.place },
             o.audience,
@@ -404,7 +462,9 @@ impl Activities {
             "souls:activity-joined",
             fields,
             changes,
+            bound,
         )?;
+        let bound = self.binds(tree, &o.kind, o.place);
         self.live
             .entry(pair)
             .and_modify(|l| l.node = node.clone())
@@ -414,10 +474,15 @@ impl Activities {
                 node,
                 drivers: BTreeMap::new(),
                 moves: BTreeMap::new(),
+                bound,
+                under: o.place,
             });
         if let Some(open) = self.offers.open.get_mut(&offer) {
             open.answered.insert(body);
             open.taken = true;
+        }
+        if let Some(to) = renewed {
+            self.renew(due, offer, to)?;
         }
         let timer = minted(mint)?;
         due.set(Timer {
@@ -459,6 +524,7 @@ impl Activities {
         tree: &mut Tree,
         mint: &mut Minter,
         c: &mut Controller,
+        due: &mut DueList,
         ask: Ask,
         body: Id,
         offer: Id,
@@ -477,30 +543,25 @@ impl Activities {
         if l.node.members.iter().any(|m| m.body == body) {
             return refuse("already-member", show(body));
         }
-        let role = several(k).unwrap_or(&o.other).clone();
-        let driver = match l.node.state {
-            State::Started => {
-                if let Some(other) = self.holding.get(&body) {
-                    return refuse(
-                        "body-in-activity",
-                        format!("{} is held by {}", show(body), show(*other)),
-                    );
-                }
-                let role = k.role(&role).expect("the offer's other role");
-                Some(c.claim(body, &k.shape(role))?)
-            }
-            State::Proposed => None,
-        };
         let link = minted(mint)?;
-        let mut node = l.node.clone();
-        node.members.push(Member {
+        // C5: the third and later joiners of a crew take its several role; others the offer's other role.
+        let role = several(k).unwrap_or(&o.other).clone();
+        let me = Member {
             role,
             body,
             soul: ask.soul,
             link,
             intent: ask.intent,
-        });
-        let changes = vec![
+        };
+        // B10: its role link on the activity's thing, refused (`role-taken`) before anything is claimed.
+        let bound: Vec<Bound> = self
+            .role_link(tree, mint, &o.kind, o.place, &me)?
+            .into_iter()
+            .collect();
+        let mut node = l.node.clone();
+        let driver = self.claim_joiner(c, offer, body, &me.role)?;
+        node.members.push(me);
+        let mut changes = vec![
             Change::Link {
                 link,
                 ty: name(MEMBER),
@@ -515,9 +576,23 @@ impl Activities {
                 by: None,
             },
         ];
-        let fields = BTreeMap::from([(1, offer.to_value())]);
+        let mut fields = BTreeMap::from([(1, offer.to_value())]);
+        // The crew is still forming: its node, not started yet, holds the offer's renewed lapse as its expiry.
+        let renewed = self.renewed(offer, o, body, ask.at);
+        if let Some(to) = renewed {
+            if node.state == State::Proposed {
+                node.expires = to;
+                changes.push(Change::Set {
+                    node: offer,
+                    field: F_EXPIRES,
+                    to: at(to),
+                    by: None,
+                });
+            }
+            fields.insert(2, at(to));
+        }
         let by = (ask.at, Actor::Soul(ask.soul), Cause::Intent(ask.intent));
-        if let Err(r) = self.emit(
+        if let Err(r) = self.emit_with(
             tree,
             offer,
             o.audience,
@@ -525,6 +600,7 @@ impl Activities {
             "souls:activity-joined",
             fields,
             changes,
+            bound,
         ) {
             if let Some(d) = driver {
                 let _ = c.release(body, d);
@@ -533,19 +609,69 @@ impl Activities {
         }
         if let Some(l) = self.live.get_mut(&offer) {
             l.node = node;
-            if let Some(d) = driver {
-                l.drivers.insert(body, d);
-                self.holding.insert(body, offer);
-            }
         }
-        // 0.135 G3: one who joins a started activity takes its place too.
-        if driver.is_some() {
-            self.mark_places(offer, Some(body));
-        }
+        // 0.135 G3: one who joins a started activity takes its place too; #423: its members face their new middle.
+        self.seat_joiner(offer, body, driver);
         if let Some(open) = self.offers.open.get_mut(&offer) {
             open.answered.insert(body);
         }
+        if let Some(to) = renewed {
+            self.renew(due, offer, to)?;
+            // Its first pair, still waiting for a body held elsewhere, waits as long as the crew forms.
+            if let Some(p) = self.offers.pairs.get_mut(&offer)
+                && to > p.expires
+            {
+                due.cancel((p.expires, p.timer));
+                due.set(Timer {
+                    node: p.body,
+                    id: p.timer,
+                    due: to,
+                    name: name(PAIR_TIMER),
+                })?;
+                p.expires = to;
+            }
+        }
         Ok(offer)
+    }
+
+    /// The lapse an accept by `body` at `now` renews `offer` (open as `o`) to, when its kind takes more than two, the
+    /// accept leaves a place in its activity and some other body asked has still to answer: the kind's
+    /// `proposal_lasts` from now, never past [`OPEN_MOST`] of them from the offer, never earlier than it was. None when
+    /// `body` is the last to answer or fills the activity (nothing is left to wait for), or the kind is a pair's.
+    fn renewed(&self, offer: Id, o: &Open, body: Id, now: Micros) -> Option<Micros> {
+        let k = self.kinds.get(&o.kind)?;
+        let lasts = k.proposal_lasts;
+        // Only a group forms from several accepts; a pair kind's offer to several makes a pair of each.
+        let room = self
+            .live
+            .get(&offer)
+            .is_some_and(|l| l.node.members.len() + 1 < k.most);
+        let waiting = k.most > 2
+            && room
+            && o.asked
+                .iter()
+                .any(|b| *b != body && !o.answered.contains(b));
+        let latest = o.made.saturating_add(lasts.saturating_mul(OPEN_MOST));
+        waiting.then(|| now.saturating_add(lasts).min(latest).max(o.expires))
+    }
+
+    /// Moves `offer`'s lapse to `to` when that is later: its timer cancelled and set again under its own id.
+    fn renew(&mut self, due: &mut DueList, offer: Id, to: Micros) -> R<()> {
+        let Some(o) = self.offers.open.get_mut(&offer) else {
+            return Ok(());
+        };
+        if to <= o.expires {
+            return Ok(());
+        }
+        due.cancel((o.expires, o.timer));
+        due.set(Timer {
+            node: o.asker,
+            id: o.timer,
+            due: to,
+            name: name(OFFER_TIMER),
+        })?;
+        o.expires = to;
+        Ok(())
     }
 
     /// A give's accept (see the module's notes): the thing from the asker's hand to a free hand of `body`, then the
@@ -569,24 +695,40 @@ impl Activities {
                 format!("{} no longer holds {}", show(o.asker), show(thing)),
             );
         }
-        let near = match (standing(tree, o.asker), standing(tree, body)) {
-            (Some((fa, pa)), Some((fb, pb))) => {
-                let (dx, dz) = (pa.x - pb.x, pa.z - pb.z);
-                fa == fb
-                    && dx.saturating_mul(dx).saturating_add(dz.saturating_mul(dz))
-                        <= GIVE_REACH * GIVE_REACH
+        // The square of the distance between the two on the ground plane, µm²: on one floor, or the taker seated in a
+        // slot of a thing on the floor the giver stands on (its place carried down by the poses between).
+        let apart = match (standing(tree, o.asker), standing(tree, body)) {
+            (Some((fa, pa)), Some((fb, pb))) if fa == fb => Some((pa, pb)),
+            (Some((fa, pa)), Some((thing, _))) if seated(tree, body) && !seated(tree, o.asker) => {
+                standing(tree, thing)
+                    .filter(|(floor, _)| *floor == fa && !seated(tree, thing))
+                    .and_then(|_| on_floor(tree, body, fa))
+                    .map(|pb| (pa, pb))
             }
-            _ => false,
-        };
-        if !near {
+            _ => None,
+        }
+        .map(|(pa, pb)| {
+            let (dx, dz) = (i128::from(pa.x - pb.x), i128::from(pa.z - pb.z));
+            dx * dx + dz * dz
+        });
+        let reach = i128::from(GIVE_REACH) * i128::from(GIVE_REACH);
+        if apart.is_none_or(|d| d > reach) {
             return refuse(
                 "give.too-far",
-                format!(
-                    "{} and {} are not within {} m on one floor",
-                    show(o.asker),
-                    show(body),
-                    GIVE_REACH / 1_000_000
-                ),
+                match apart {
+                    Some(d) => format!(
+                        "{} is {} m away; a give reaches {} m",
+                        show(body),
+                        metres(d),
+                        metres(reach)
+                    ),
+                    None => format!(
+                        "{} is not on the floor {} stands on; a give reaches {} m",
+                        show(body),
+                        show(o.asker),
+                        metres(reach)
+                    ),
+                },
             );
         }
         let all = c
@@ -650,9 +792,9 @@ impl Activities {
     ) -> R<()> {
         let o = self.answerable(offer, body, ask.at)?;
         let ended = !o.taken && o.answered.len() + 1 == o.asked.len();
-        let changes = match ended {
-            true => self.withdraw(offer),
-            false => Vec::new(),
+        let (changes, bound) = match ended {
+            true => (self.withdraw(offer), self.role_unlinks(tree, offer)),
+            false => (Vec::new(), Vec::new()),
         };
         let fields = BTreeMap::from([
             (1, offer.to_value()),
@@ -665,7 +807,16 @@ impl Activities {
             o.place
         };
         let by = (ask.at, Actor::Soul(ask.soul), Cause::Intent(ask.intent));
-        self.emit(tree, node, o.audience, by, OFFER_DECLINED, fields, changes)?;
+        self.emit_with(
+            tree,
+            node,
+            o.audience,
+            by,
+            OFFER_DECLINED,
+            fields,
+            changes,
+            bound,
+        )?;
         if ended {
             self.live.remove(&offer);
             self.offers.open.remove(&offer);
@@ -722,9 +873,9 @@ impl Activities {
         };
         let unanswered: Vec<&Id> = o.asked.difference(&o.answered).collect();
         let ended = !o.taken && self.live.contains_key(&offer);
-        let changes = match ended {
-            true => self.withdraw(offer),
-            false => Vec::new(),
+        let (changes, bound) = match ended {
+            true => (self.withdraw(offer), self.role_unlinks(tree, offer)),
+            false => (Vec::new(), Vec::new()),
         };
         if unanswered.is_empty() && changes.is_empty() {
             return Ok(());
@@ -740,7 +891,16 @@ impl Activities {
             o.place
         };
         let by = (now, Actor::World, Cause::Effect(o.sequence));
-        self.emit(tree, node, o.audience, by, OFFER_LAPSED, fields, changes)?;
+        self.emit_with(
+            tree,
+            node,
+            o.audience,
+            by,
+            OFFER_LAPSED,
+            fields,
+            changes,
+            bound,
+        )?;
         if ended {
             self.live.remove(&offer);
         }
@@ -758,6 +918,7 @@ impl Activities {
         let Some(p) = self.offers.pairs.remove(&pair) else {
             return Ok(());
         };
+        self.offers.why.remove(&pair);
         if let Some(q) = self.offers.queues.get_mut(&p.asker) {
             q.retain(|x| *x != pair);
         }
@@ -766,24 +927,45 @@ impl Activities {
             .get(&pair)
             .is_some_and(|l| l.node.state == State::Proposed);
         if waiting {
-            let audience = self.live[&pair].audience;
+            let l = &self.live[&pair];
+            let audience = l.audience;
+            // Each who accepted and waited is let go and told: the pair's acceptor, and a crew's later joiners.
+            let waited: Vec<&Id> = l
+                .node
+                .members
+                .iter()
+                .map(|m| &m.body)
+                .filter(|b| **b != p.asker)
+                .collect();
             let fields = BTreeMap::from([
                 (1, p.offer.to_value()),
                 (2, p.asker.to_value()),
-                (3, ids([&p.body])),
+                (3, ids(waited)),
                 (4, pair.to_value()),
             ]);
             let changes = self.withdraw(pair);
+            let bound = self.role_unlinks(tree, pair);
             let by = (now, Actor::World, Cause::Effect(p.sequence));
-            self.emit(tree, pair, audience, by, OFFER_LAPSED, fields, changes)?;
+            self.emit_with(
+                tree,
+                pair,
+                audience,
+                by,
+                OFFER_LAPSED,
+                fields,
+                changes,
+                bound,
+            )?;
             self.live.remove(&pair);
         }
         self.advance(tree, c, due, p.asker, now);
         Ok(())
     }
 
-    /// Starts the waiting pairs that `body` is in, in order of arrival, while their bodies are free. A pair whose start
-    /// is refused waits on, until its turn comes again or its own expiry.
+    /// Starts the waiting pairs that `body` is in, in order of arrival, while their bodies are free: as a pair's own
+    /// body or as any member joined to it (a crew's side, 0.135 C5). A pair whose start is refused waits on, its
+    /// refusal kept to be said ([`Activities::unstarted_why`]), until its turn comes again or its own expiry. A pair
+    /// no longer waiting (gone, or started another way) holds no one's queue up.
     pub(super) fn advance(
         &mut self,
         tree: &mut Tree,
@@ -795,9 +977,15 @@ impl Activities {
         let mut askers: BTreeSet<Id> = self
             .offers
             .pairs
-            .values()
-            .filter(|p| p.body == body)
-            .map(|p| p.asker)
+            .iter()
+            .filter(|(pair, p)| {
+                p.body == body
+                    || self
+                        .live
+                        .get(pair)
+                        .is_some_and(|l| l.node.members.iter().any(|m| m.body == body))
+            })
+            .map(|(_, p)| p.asker)
             .collect();
         askers.insert(body);
         for asker in askers {
@@ -807,20 +995,31 @@ impl Activities {
                 .get(&asker)
                 .and_then(|q| q.front().copied())
             {
-                let Some(p) = self.offers.pairs.get(&pair) else {
-                    break;
+                let started = match self.offers.pairs.get(&pair) {
+                    None => true,
+                    Some(_) if self.started(pair) => true,
+                    Some(p) => {
+                        let ask = Ask {
+                            soul: p.soul,
+                            intent: p.intent,
+                            at: now,
+                        };
+                        match self.start(tree, c, ask, pair) {
+                            Ok(()) => true,
+                            Err(r) => {
+                                self.offers.why.insert(pair, r);
+                                false
+                            }
+                        }
+                    }
                 };
-                let ask = Ask {
-                    soul: p.soul,
-                    intent: p.intent,
-                    at: now,
-                };
-                if self.start(tree, c, ask, pair).is_err() {
+                if !started {
                     break;
                 }
                 if let Some(q) = self.offers.queues.get_mut(&asker) {
                     q.pop_front();
                 }
+                self.offers.why.remove(&pair);
                 if let Some(p) = self.offers.pairs.remove(&pair) {
                     self.offers.timers.remove(&p.timer);
                     due.cancel((p.expires, p.timer));
@@ -836,6 +1035,27 @@ fn holder(tree: &Tree, thing: Id) -> Option<Id> {
         .and_then(|h| tree.node(h))
         .filter(|n| n.slot().is_some())
         .and_then(|n| n.parent())
+}
+
+/// Whether `body` (a body, or a thing) is in a slot of a thing (seated or lying, or held), not standing on a floor.
+fn seated(tree: &Tree, body: Id) -> bool {
+    tree.handle(body)
+        .and_then(|h| tree.node(h))
+        .is_some_and(|n| n.slot().is_some())
+}
+
+/// Where `body` is in the frame of `floor`, an ancestor of it: the poses between carried down, a slot's point included
+/// (`ground::scene::xform_to`, as sight carries a seated body). `None` when `floor` is not above it. A give reads it
+/// only for a seat standing right on the giver's floor, never one on a floor above or below it.
+fn on_floor(tree: &Tree, body: Id, floor: Id) -> Option<replica::pose::Vec3> {
+    let x = crate::ground::scene::xform_to(tree, tree.handle(body)?, tree.handle(floor)?).ok()?;
+    x.point(replica::pose::Vec3::ZERO).ok()
+}
+
+/// A distance from its square in µm², in metres to one decimal (`1.9`), by whole numbers.
+fn metres(square: i128) -> String {
+    let dm = (u128::try_from(square).unwrap_or(0).isqrt() + 50_000) / 100_000;
+    format!("{}.{}", dm / 10, dm % 10)
 }
 
 /// The floor (its parent) a body stands on, and where on it.

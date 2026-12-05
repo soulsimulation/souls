@@ -10,6 +10,11 @@
 //!   ([`Reach::tip`], B4). Beyond the move's reach it is refused `out-of-reach` with the
 //!   distance and the reach, and nothing changes. At contact the distance is asked again; beyond reach then, the move
 //!   is cancelled `out-of-reach`.
+//! - **Seen from afar** (#5063). A move that aims ([`Effector::Aim`]: a look, a point) at a thing the body sees
+//!   ([`Reach::seen`]) beyond its reach but within [`SIGHT`] is made from afar: it starts as any other, its words say
+//!   so ([`Moves::afar`]), and at contact the thing must still be seen within sight. A thing it does not see (in a
+//!   closed container, which [`Reach::aimed`] does not name; behind a wall; past [`SIGHT`]) is refused `out-of-reach`
+//!   as before, its words saying which. The body faces the thing by the turn a move toward a thing already makes.
 //! - **One timer per phase end**, in K9's due list, keyed by the move's instance. Nothing polls: a tick with moves in
 //!   progress and none at a phase boundary costs the due list's one look at its first key.
 //! - **Cancelled by a claim.** A later claim that takes the move's resources ends its driver (T9 rule 4). The move
@@ -20,6 +25,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use replica::bodies::{Class, Want};
 use replica::effects::{Refusal, fixture_bytes};
 use replica::encode::{Name, decode};
 use replica::ids::{Id, Minter};
@@ -28,6 +34,7 @@ use replica::time::Micros;
 
 use crate::controller::{Controller, Driver, Part};
 use crate::timers::{DueList, Key, Timer};
+use replica::world_model::show;
 
 type R<T> = Result<T, Refusal>;
 
@@ -40,6 +47,27 @@ fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
 
 fn name(s: &'static str) -> Name {
     Name::new(s).unwrap_or_else(|| unreachable!("a literal name"))
+}
+
+/// How far a body sees a thing an aimed move is made at from afar (#5063), µm: the client's sight by day outdoors
+/// (`client/src/view/sight.mjs`, `sightRange`), past which it makes out nothing.
+pub const SIGHT: i64 = 60_000_000;
+
+/// A side of a body: the hand on it (P4e R3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
+impl Side {
+    /// The hand on this side, as a body's family names it.
+    pub fn hand(self) -> Name {
+        match self {
+            Side::Left => name("souls:hand-left"),
+            Side::Right => name("souls:hand-right"),
+        }
+    }
 }
 
 /// The geometry's answer to the one question a move asks: the straight distance, µm, from `body`'s effector (`limb`
@@ -67,6 +95,18 @@ pub trait Reach {
     fn aimed(&self, _body: Id, _point: &Name) -> Option<Id> {
         None
     }
+
+    /// Whether `body` sees thing `thing` (#5063): nothing between them hides it. An aimed move at a thing it sees
+    /// beyond the move's reach, within [`SIGHT`], is made from afar. The N lane answers it; none is seen otherwise.
+    fn seen(&self, _body: Id, _thing: Id) -> bool {
+        false
+    }
+
+    /// Which side of `body` the thing its aimed move at `point` of `target` aims at lies on (P4e R3): an aimed move
+    /// takes the free hand on that side. None: straight ahead or behind, or not known. The N lane answers it.
+    fn side(&self, _body: Id, _target: Id, _point: &Name) -> Option<Side> {
+        None
+    }
 }
 
 /// The effector a move reaches with: the hand's, or the named tip of a tool held in it.
@@ -75,6 +115,113 @@ fn effector(mv: &Move, geo: &impl Reach, body: Id, limb: Option<&Name>) -> Effec
         (Effector::Held, Some(tip)) => Effector::HeldPoint(tip),
         (e, _) => e.clone(),
     }
+}
+
+/// The reach check of `mv` from what it holds (`holds`, the hand first) to `target`, before any claim: `reach-unknown`,
+/// `out-of-reach`, or the thing it is made at from afar and its words (#5063).
+fn measure(
+    mv: &Move,
+    geo: &impl Reach,
+    body: Id,
+    holds: &[Name],
+    target: Id,
+) -> R<Option<(Id, String)>> {
+    let limb = holds.first();
+    let reach_from = effector(mv, geo, body, limb);
+    let Some(d) = geo.distance(body, &reach_from, limb, target, &mv.contact) else {
+        return refuse(
+            "reach-unknown",
+            format!(
+                "{}: {} of {}",
+                mv.name.as_str(),
+                mv.contact.as_str(),
+                replica::world_model::show(target)
+            ),
+        );
+    };
+    // The answer's words (#5019 follow-up): how far, in whole mm rounded up, and the reach, so an agent and a bench
+    // can tell a far target from a reach measured wrong; a move at a thing argument names that thing. A thing
+    // argument the world does not name (in a closed container, `Reach::aimed`) is not measured aloud either.
+    if d <= mv.reach {
+        return Ok(None);
+    }
+    let (name, reach) = (mv.name.as_str(), mv.reach / 1000);
+    let mm = d.saturating_add(999) / 1000;
+    let aimed = geo.aimed(body, &mv.contact);
+    let at_arg = mv.contact.as_str() == crate::reach::AT_ARG;
+    // #5063: the thing an aimed move looks at, unless the world does not name it (in a closed container).
+    let thing = aimed.or((!at_arg).then_some(target));
+    let aims = mv.effector == Effector::Aim;
+    let seen = thing.filter(|&t| aims && d <= SIGHT && geo.seen(body, t));
+    let about = match aimed {
+        Some(t) => format!("{mm} mm to {}, reach {reach} mm", show(t)),
+        None if at_arg => format!("beyond its reach of {reach} mm"),
+        None => format!(
+            "{mm} mm to {} of {}, reach {reach} mm",
+            mv.contact.as_str(),
+            show(target)
+        ),
+    };
+    match seen {
+        Some(t) => Ok(Some((t, format!("{name}: from afar, {about}")))),
+        // Unseen: past sight, or hidden from where the body stands (behind a wall, on another floor).
+        None if aims && thing.is_some() => {
+            let why = if d > SIGHT {
+                format!("sight {} mm", SIGHT / 1000)
+            } else {
+                "not in sight".to_owned()
+            };
+            refuse("out-of-reach", format!("{name}: {about}, {why}"))
+        }
+        None => refuse("out-of-reach", format!("{name}: {about}")),
+    }
+}
+
+/// #5608: `mv`'s claims steered to an empty hand ([`crate::slots::hands::steer`]), when it claims one hand and reaches
+/// with it or aims it, the hand it gets today (the hand in `today`, what it would hold) is not one of `empty`, and one
+/// of `empty` is a hand of the body no running move holds: the one on the target's side for an aimed move (P4e R3),
+/// else the first. None otherwise, and for a move that reaches from the tip of a tool held in today's hand or from a
+/// held point ([`Effector::HeldPoint`]), which uses what that hand holds. A hand an activity holds (a crew's carry)
+/// is held by a running move, so it is never given.
+fn to_empty(
+    mv: &Move,
+    geo: &impl Reach,
+    claims: &replica::bodies::Body,
+    body: Id,
+    target: Id,
+    today: &[Name],
+    empty: &[Name],
+) -> Option<replica::bodies::SkillShape> {
+    let one_hand = Want::One(Class::Manipulator);
+    if !matches!(mv.effector, Effector::Held | Effector::Aim)
+        || mv.claims.iter().filter(|w| **w == one_hand).count() != 1
+    {
+        return None;
+    }
+    let hands: Vec<&Name> = claims
+        .family()
+        .resources
+        .iter()
+        .filter(|r| r.class == Class::Manipulator)
+        .map(|r| &r.name)
+        .collect();
+    let now = today.iter().find(|h| hands.contains(h))?;
+    if empty.contains(now) || (mv.effector == Effector::Held && geo.tip(body, now).is_some()) {
+        return None;
+    }
+    let free: Vec<&Name> = empty
+        .iter()
+        .filter(|h| hands.contains(h) && claims.holder(h).is_none())
+        .collect();
+    let side = match mv.effector {
+        Effector::Aim => geo.side(body, target, &mv.contact).map(Side::hand),
+        _ => None,
+    };
+    let hand = free
+        .iter()
+        .find(|h| side.as_ref() == Some(**h))
+        .or(free.first())?;
+    Some(crate::slots::hands::steer(mv, &[(*hand).clone()]).shape())
 }
 
 /// A move's number, unique in [`Moves`].
@@ -97,6 +244,8 @@ struct Live {
     phase: usize,
     timer: Key,
     record: MoveRecord,
+    /// The thing a move made from afar aims at and its words ([`Moves::afar`]).
+    afar: Option<(Id, String)>,
 }
 
 /// Every move in progress, with the due list's timers that end their phases.
@@ -190,6 +339,14 @@ impl Moves {
         self.by_timer.get(&t.id).copied()
     }
 
+    /// The words of move `instance` in progress when it was made from afar (#5063): an aimed move at a thing seen
+    /// beyond its reach (`look: from afar, 30000 mm to 05:12, reach 20000 mm`).
+    pub fn afar(&self, instance: Instance) -> Option<&str> {
+        self.live
+            .get(&instance)
+            .and_then(|l| l.afar.as_ref().map(|(_, w)| w.as_str()))
+    }
+
     /// The controller driver move `instance` in progress holds its resources under.
     pub fn driver(&self, instance: Instance) -> Option<Driver> {
         self.live.get(&instance).map(|l| l.driver)
@@ -210,36 +367,79 @@ impl Moves {
         target: Id,
         now: Micros,
     ) -> R<Instance> {
-        let shape = mv.shape();
+        self.start_with_empty(c, due, mint, geo, body, mv, target, now, &[])
+    }
+
+    /// [`Moves::start`], where `empty` are `body`'s hands that hold nothing (#5608, as B4's
+    /// [`crate::slots::hands::free_hands`] reads them). A move that claims one hand and reaches with it or aims it
+    /// ([`Effector::Held`], [`Effector::Aim`]), when the hand it gets today holds something, is given one of them that
+    /// no running move holds, the one on its target's side first ([`to_empty`]), if it is accepted so; else the hand it
+    /// gets today. Nothing accepted with today's hand is refused. A one-hand move that reaches with its hand
+    /// ([`Effector::Held`]) and names a hand as its contact (a handshake's `hand_right`) first asks for that hand, when
+    /// no running move holds it and it is one of `empty`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_with_empty(
+        &mut self,
+        c: &mut Controller,
+        due: &mut DueList,
+        mint: &mut Minter,
+        geo: &impl Reach,
+        body: Id,
+        mv: &Move,
+        target: Id,
+        now: Micros,
+        empty: &[Name],
+    ) -> R<Instance> {
+        let mut shape = mv.shape();
         let Some(claims) = c.claims(body) else {
             return refuse("body-unknown", replica::world_model::show(body));
         };
-        let holds = claims.plan(Driver::MAX, &shape)?.holds;
-        let limb = holds.first();
-        let reach_from = effector(mv, geo, body, limb);
-        let Some(d) = geo.distance(body, &reach_from, limb, target, &mv.contact) else {
-            return refuse(
-                "reach-unknown",
-                format!(
-                    "{}: {} of {}",
-                    mv.name.as_str(),
-                    mv.contact.as_str(),
-                    replica::world_model::show(target)
-                ),
-            );
-        };
-        if d > mv.reach {
-            return refuse(
-                "out-of-reach",
-                format!(
-                    "{}: {d} µm to {} of {}, reach {} µm",
-                    mv.name.as_str(),
-                    mv.contact.as_str(),
-                    replica::world_model::show(target),
-                    mv.reach
-                ),
-            );
+        // An aimed move with one hand takes the free hand on its target's side (P4e R3); else the first free, as before.
+        let one_hand = Want::One(Class::Manipulator);
+        if mv.effector == Effector::Aim
+            && shape.claims.iter().filter(|w| **w == one_hand).count() == 1
+            && let Some(side) = geo.side(body, target, &mv.contact)
+        {
+            let hand = side.hand();
+            let has = claims.family().resources.iter().any(|r| r.name == hand);
+            if has
+                && claims.holder(&hand).is_none()
+                && let Some(w) = shape.claims.iter_mut().find(|w| **w == one_hand)
+            {
+                *w = Want::Named(hand);
+            }
         }
+        // #5608: a move that reaches with its hand (not aimed, not from a held point) takes the hand its content names
+        // as its contact (a handshake's `hand_right`) when no running move holds it and it is one of `empty`; else, as
+        // with none known empty (both hands full, [`Moves::start`]), the first free as before, then an empty one
+        // ([`to_empty`]).
+        let declared = (mv.effector == Effector::Held)
+            .then(|| mv.contact.clone())
+            .filter(|h| [Side::Left.hand(), Side::Right.hand()].contains(h));
+        if let Some(hand) = declared
+            && shape.claims.iter().filter(|w| **w == one_hand).count() == 1
+            && claims.family().resources.iter().any(|r| r.name == hand)
+            && claims.holder(&hand).is_none()
+            && empty.contains(&hand)
+            && let Some(w) = shape.claims.iter_mut().find(|w| **w == one_hand)
+        {
+            *w = Want::Named(hand);
+        }
+        let mut holds = claims.plan(Driver::MAX, &shape)?.holds;
+        // #5608: an empty hand, when the move is accepted with it; else today's hand, asked as before.
+        let steered = to_empty(mv, geo, claims, body, target, &holds, empty).and_then(|s| {
+            let h = claims.plan(Driver::MAX, &s).ok()?.holds;
+            let afar = measure(mv, geo, body, &h, target).ok()?;
+            Some((s, h, afar))
+        });
+        let afar = match steered {
+            Some((s, h, afar)) => {
+                shape = s;
+                holds = h;
+                afar
+            }
+            None => measure(mv, geo, body, &holds, target)?,
+        };
         let id = mint.mint().map_err(|e| Refusal {
             name: "id-counter-exhausted",
             detail: e.to_string(),
@@ -274,6 +474,7 @@ impl Moves {
                 phase: 0,
                 timer: (first, id),
                 record,
+                afar,
             },
         );
         Ok(n)
@@ -329,7 +530,7 @@ impl Moves {
     /// Runs a timer the due list handed back, at its due time: `None` when it is not a move's. The phase it ends
     /// gives way to the next, whose end becomes the move's one timer, or the move is done. A move whose driver a later
     /// claim ended is cancelled `claim-taken`; at contact the reach is asked again, and beyond it the move is
-    /// cancelled `out-of-reach`.
+    /// cancelled `out-of-reach`: a move made from afar, when its thing is no longer seen within [`SIGHT`].
     pub fn fire(
         &mut self,
         c: &mut Controller,
@@ -360,7 +561,12 @@ impl Moves {
                     l.record.target,
                     &l.mv.contact,
                 )
-                .is_some_and(|d| d <= l.mv.reach);
+                .is_some_and(|d| {
+                    d <= l.mv.reach
+                        || l.afar
+                            .as_ref()
+                            .is_some_and(|(t, _)| d <= SIGHT && geo.seen(body, *t))
+                });
             if !near {
                 return self
                     .end(c, n, t.due, name("out-of-reach"))

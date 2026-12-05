@@ -1,12 +1,14 @@
-import {report} from './client-errors.ts';   // lane ERR: first, so errors from here on are reported
+import {report,scriptName} from './client-errors.ts';   // lane ERR: first, so errors from here on are reported
 import {readWorldBootstrap,WorldBootstrapError} from './world-discovery.ts';
 import { apiPath, worldPath, worldKey } from './world-path.ts';
 import {BASE} from './base-path.ts';
 import {pageRoute} from './page-route.ts';
+import {mountRoot} from './mount-root.ts';
 import {installAssetTransport} from './boot-assets.ts';
 import {takeConfigPrefetch} from './snapshot-prefetch.ts';
 import {takeInlineConfig} from './inline-config.ts';
-import { StrictMode, Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import {takeWorldListPrefetch} from './world-list-prefetch.ts';
+import { Component, StrictMode, Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { EdenMark } from './EdenMark.tsx';
 import { createRoot } from 'react-dom/client';
 const PrivyAuth=lazy(()=>import('./PrivyAuth.tsx'));
@@ -101,6 +103,19 @@ function WorldRoot() {
   return <Suspense fallback={<pre>connecting sign-in…</pre>}><PrivyAuth cfg={cfg} arrivalEnabled={arrivalEnabled}/></Suspense>;
 }
 
+/** #5604: index.html's boot watch (its head script `boot-watch`). */
+function bootWatch(){return (window as unknown as {__soulsBoot?:{started():void;fail(e:unknown):void}}).__soulsBoot;}
+/** #5604: an error that reaches the root (a lazy part the app draws, such as the homepage's launcher, that does not
+ *  load) shows the boot watch's message and its Try again, not a blank page. React has logged it to the console; a caught
+ *  error no longer reaches the window's error event, so it is reported here as client-errors.ts reports one. Declared
+ *  before the mount below: a class is not hoisted. */
+class BootBoundary extends Component<{children:ReactNode},{failed:boolean}>{
+ override state={failed:false};
+ static getDerivedStateFromError(){return {failed:true};}
+ override componentDidCatch(e:unknown){report('js',e instanceof Error?e.message:typeof e,e instanceof Error?scriptName(String(e.stack??'').split('\n').slice(1).join(' ')):'');bootWatch()?.fail(e);}
+ override render(){return this.state.failed?null:this.props.children;}
+}
+
 // A large CDN file is buffered for its hash check: report its bytes to the arrival bar while they stream in.
 // Lane W1: render at once; the CDN transport is in place before the first asset fetch (asset fetches wait for the
 // manifest, nothing else does), so the manifest GET is no longer a round trip before the page starts.
@@ -108,8 +123,10 @@ function WorldRoot() {
 installAssetTransport(); // the CDN transport, then the meter of the original asset URL, including its CDN attempt and origin fallback
 if(!newWorld&&worldKey==='mars'&&!marsFork&&!(location.pathname===BASE+'/'&&!location.hash))prefetchBackdrop(BACKDROP_BLOBS[MARS_CAMPUS_URL]!); // W3: campus starts with the page
 const route=pageRoute(location.pathname,BASE,location.hash);if(route==='missing')document.title='No page here';
+if(route==='list')void import('./LauncherRoot.tsx').catch(()=>{});  // 25 Nov: the launcher's code loads beside the list, not after it
 if(route!=='missing')countPage(BASE);  // lane t4-analytics: GoatCounter (visitor-counts.ts), off locally and under automation
-createRoot(document.getElementById('root')!).render(<StrictMode>{route==='list'?<WorldList/>:route==='world'?<WorldRoot/>:<NoPage/>}</StrictMode>);
+mountRoot(root=>createRoot(root).render(<StrictMode><BootBoundary>{route==='list'?<WorldList/>:route==='world'?<WorldRoot/>:<NoPage/>}</BootBoundary></StrictMode>));
+bootWatch()?.started();  // #5604: the page's code ran to its end; index.html's boot watch no longer reads a load as failed
 
 /** lane QA: an unknown path (sim.eden.art/nope, a retired lab link) says so and links home, instead of a world error. */
 function NoPage(){return <main className="world-list"><h1>No page here</h1><p>There is nothing at <code>{location.pathname}</code>.</p><p><a href={BASE+'/'}>See the worlds</a></p></main>;}
@@ -119,7 +136,8 @@ function WorldList(){
  const [checking,setChecking]=useState(true);
  // The public launcher manifest is the sole discovery source; retired cards never appear during loading/failure.
  useEffect(()=>{let active=true;void (async()=>{
-  try{const r=await fetch(BASE+'/__sim/worlds.json',{signal:AbortSignal.timeout(5000)});const data=r.ok&&r.headers.get('content-type')?.includes('application/json')?await r.json():null;if(data?.contract==='local-worlds/1'&&typeof data.launcher==='string'&&Array.isArray(data.worlds)){if(active)setLauncher(data);return;}}catch{/* show the home-page retry state */}
+  // 25 Nov: the GET index.html's head sent at entry (world-list-prefetch.ts), given the same 5 s from here as a fresh one
+  try{const url=BASE+'/__sim/worlds.json',pre=takeWorldListPrefetch(url);const r=await(pre?Promise.race([pre,new Promise<never>((_,no)=>setTimeout(()=>no(new Error('timeout')),5000))]):fetch(url,{signal:AbortSignal.timeout(5000)}));const data=r.ok&&r.headers.get('content-type')?.includes('application/json')?await r.json():null;if(data?.contract==='local-worlds/1'&&typeof data.launcher==='string'&&Array.isArray(data.worlds)){if(active)setLauncher(data);return;}}catch{/* show the home-page retry state */}
   if(active)setChecking(false);
  })();return()=>{active=false;};},[]);
  if(checking&&!launcher)return <HomeFrame><p className="lh-loading" role="status">Loading worlds…</p></HomeFrame>;

@@ -5,7 +5,8 @@
  "about": [
   "One row per kind and revision placed in the template: the existing Soul Actions entry (content/kinds) each placed copy names (field 27), or waiting.",
   "A copy keeps its own kind, name, model and solids; the entry gives its forms. A seat or bed of the entry is set at the copy's own slot with the same number (the def's own geometry), its stand point kept at the entry's offset from it; an entry seat the def has no slot for is not offered.",
-  "Read by the template export: node v2/tools/import-eden/export/export.ts --template worlds/templates/mars-two.json --map content/worlds/mars/map.json."
+  "Read by the template export: node v2/tools/import-eden/export/export.ts --template worlds/templates/mars-two.json --map content/worlds/mars/map.json.",
+  "A row's `kind` names the kind its copies are, not an entry they borrow: a kind that joins parts (content/kinds/construction) is read by its own name. The rack yard of worlds/templates/mars-camp.json is such (export it with this map)."
  ],
  "rows": [
   {
@@ -857,6 +858,132 @@
    "entry": "eden:pond",
    "forms": "own",
    "note": "placed as an area"
+  },
+  {
+   "def": "mars-frame-stand@1",
+   "placed": 1,
+   "template": "worlds/templates/mars-camp.json (its rack yard), not mars-two",
+   "kind": "mars:frame_stand",
+   "forms": "own"
+  },
+  {
+   "def": "mars-rack-frame@1",
+   "placed": 2,
+   "template": "worlds/templates/mars-camp.json (its rack yard), not mars-two",
+   "kind": "mars:rack_upright",
+   "forms": "own"
+  },
+  {
+   "def": "mars-rack-beam@1",
+   "placed": 4,
+   "template": "worlds/templates/mars-camp.json (its rack yard), not mars-two",
+   "kind": "mars:rack_beam",
+   "forms": "own"
+  },
+  {
+   "def": "mars-rack-bay@1",
+   "placed": 1,
+   "template": "worlds/templates/mars-camp.json (its rack yard), not mars-two",
+   "kind": "mars:rack_bay",
+   "forms": "own"
+  },
+  {
+   "def": "mars-loading-spot@1",
+   "placed": 1,
+   "template": "worlds/templates/mars-camp.json (its loading spot), not mars-two",
+   "kind": "mars:loading_spot",
+   "forms": "own"
+  },
+  {
+   "def": "mars-pallet-crates@1",
+   "placed": 2,
+   "template": "worlds/templates/mars-camp.json (its loading spot), not mars-two",
+   "kind": "mars:pallet_crates",
+   "forms": "own"
+  },
+  {
+   "def": "mars-generator@1",
+   "placed": 1,
+   "template": "worlds/templates/mars-camp.json (its loading spot), not mars-two",
+   "kind": "mars:generator",
+   "forms": "own"
+  },
+  {
+   "def": "mars-timber-bundle@1",
+   "placed": 1,
+   "template": "worlds/templates/mars-camp.json (its loading spot), not mars-two",
+   "kind": "mars:timber_bundle",
+   "forms": "own"
+  },
+  {
+   "def": "mars-shade-site@1",
+   "placed": 1,
+   "template": "worlds/templates/mars-camp.json (its shade yard), not mars-two",
+   "kind": "mars:shade_site",
+   "forms": "own"
+  },
+  {
+   "def": "mars-timber-bent@1",
+   "placed": 2,
+   "template": "worlds/templates/mars-camp.json (its shade yard), not mars-two",
+   "kind": "mars:timber_bent",
+   "forms": "own"
+  },
+  {
+   "def": "mars-timber-rail@1",
+   "placed": 2,
+   "template": "worlds/templates/mars-camp.json (its shade yard), not mars-two",
+   "kind": "mars:timber_rail",
+   "forms": "own"
+  },
+  {
+   "def": "mars-shade-cloth@1",
+   "placed": 1,
+   "template": "worlds/templates/mars-camp.json (its shade yard), not mars-two",
+   "kind": "mars:shade_cloth",
+   "forms": "own"
+  },
+  {
+   "def": "mars-frame-12ft@1",
+   "placed": 2,
+   "template": "worlds/templates/mars-camp.json (its deck yard), not mars-two",
+   "kind": "mars:rack_upright_12ft",
+   "forms": "own"
+  },
+  {
+   "def": "mars-deck-beam@1",
+   "placed": 4,
+   "template": "worlds/templates/mars-camp.json (its deck yard), not mars-two",
+   "kind": "mars:deck_beam",
+   "forms": "own"
+  },
+  {
+   "def": "mars-two-by-four@1",
+   "placed": 5,
+   "template": "worlds/templates/mars-camp.json (its deck yard), not mars-two",
+   "kind": "mars:two_by_four",
+   "forms": "own"
+  },
+  {
+   "def": "mars-plywood-sheet@1",
+   "placed": 2,
+   "template": "worlds/templates/mars-camp.json (its deck yard), not mars-two",
+   "kind": "mars:plywood_sheet",
+   "forms": "own"
+  },
+  {
+   "def": "mars-deck-bay@1",
+   "placed": 1,
+   "template": "worlds/templates/mars-camp.json (its deck yard), not mars-two",
+   "kind": "mars:deck_bay",
+   "forms": "own"
+  },
+  {
+   "def": "mars-stair-flight@1",
+   "placed": 1,
+   "template": "worlds/templates/mars-camp.json (its deck yard), not mars-two",
+   "kind": "mars:stair_flight",
+   "forms": "own"
   }
  ]
 }

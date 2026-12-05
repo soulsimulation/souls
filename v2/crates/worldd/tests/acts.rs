@@ -70,14 +70,47 @@ const PAIR: &str = "test:pair";
 const CARRY: &str = "test:carry";
 const COURT: &str = "test:court";
 const CAN: &str = "test:can";
+const CIRCLE: &str = "test:circle";
+/// An open ground under the zone's place, and a thing of walls on it (R2 off the clock: the fixed geometry a carry
+/// reads, `sim::activity::carry::Fixed::of`).
+const OPEN_GROUND: &str = "eden:ground";
+const WALLS: &str = "test:walls";
+const BAR: &str = "test:bar";
+const LIFT: &str = "test:lift";
+const WHEEL: &str = "test:wheel";
+// W14 (#4090): a planter, a kettle, and Mars things that borrow entries by their map row (field 27).
+const PLANTER: &str = "test:planter";
+const MARS_CAN: &str = "mars:can";
+const MARS_SINK: &str = "mars:sink";
+const KETTLE: &str = "test:kettle";
 
 /// The kinds in pinned order: (plain name, full name).
 fn kinds() -> Vec<(&'static str, String)> {
-    [PLACE, WALKER, VESSEL, RACK, PLANK, PAIR, CARRY, COURT, CAN]
-        .iter()
-        .enumerate()
-        .map(|(i, k)| (*k, full(k, i as u8 + 1)))
-        .collect()
+    [
+        PLACE,
+        WALKER,
+        VESSEL,
+        RACK,
+        PLANK,
+        PAIR,
+        CARRY,
+        COURT,
+        CAN,
+        CIRCLE,
+        OPEN_GROUND,
+        WALLS,
+        BAR,
+        LIFT,
+        WHEEL,
+        PLANTER,
+        MARS_CAN,
+        MARS_SINK,
+        KETTLE,
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, k)| (*k, full(k, i as u8 + 1)))
+    .collect()
 }
 
 fn fullname(plain: &str) -> String {
@@ -102,8 +135,8 @@ fn humanoid() -> Family {
     }
 }
 
-/// N2's test world as a town and its ground: the replica's zone is rooted at that ground, so a body the town stands
-/// on the ground stands under the tree's root.
+/// N2's test world as a town and its ground: the replica's zone is rooted at a place over that ground ([`zone_place`]),
+/// so a body the town stands on the ground stands on the ground's node, as in a served world.
 fn town() -> (Town, Id) {
     let w = testworld::generate(1, 0).expect("the test world");
     let Import {
@@ -164,6 +197,43 @@ fn beyond_can() -> Id {
 }
 fn near_can() -> Id {
     id(9)
+}
+fn planter() -> Id {
+    id(30)
+}
+fn mars_can() -> Id {
+    id(31)
+}
+fn mars_sink() -> Id {
+    id(32)
+}
+fn kettle() -> Id {
+    id(33)
+}
+/// A created thing whose map row borrows `entry` (field 27, as a world's map names it), with `more` fields.
+fn borrowing((parent, change): (Id, Change), entry: &str, more: &[(u64, Value)]) -> (Id, Change) {
+    let Change::Create {
+        node,
+        kind,
+        pose,
+        audience,
+        mut fields,
+    } = change
+    else {
+        unreachable!("a create")
+    };
+    fields.insert(import_eden::F_ENTRY, Value::Text(name(entry)));
+    fields.extend(more.iter().cloned());
+    (
+        parent,
+        Change::Create {
+            node,
+            kind,
+            pose,
+            audience,
+            fields,
+        },
+    )
 }
 fn south(by: i64) -> Vec3 {
     Vec3::new(at1().x, 0, at1().z - by)
@@ -228,6 +298,48 @@ fn tree_rules() -> TreeRules {
             (fullname(CARRY), k("activity", &[], &[1], None)),
             (fullname(COURT), k("thing", &[], &[], None)),
             (fullname(CAN), k("thing", &[], &[], Some(1))),
+            (fullname(PLANTER), k("thing", &[], &[], None)),
+            (fullname(MARS_CAN), k("thing", &[], &[], Some(1))),
+            (fullname(MARS_SINK), k("thing", &[], &[], None)),
+            (fullname(KETTLE), k("thing", &[], &[], None)),
+            (
+                fullname(CIRCLE),
+                Kind {
+                    slots: BTreeMap::from([(1, BTreeSet::from(["family".to_owned()]))]),
+                    ..k("thing", &[], &[], None)
+                },
+            ),
+            (
+                fullname(OPEN_GROUND),
+                k("place", &["body", "thing", PAIR, CARRY], &[], None),
+            ),
+            (fullname(WALLS), k("thing", &[], &[], None)),
+            (
+                fullname(WHEEL),
+                Kind {
+                    slots: (1..=4)
+                        .map(|s| (s, BTreeSet::from(["family".to_owned()])))
+                        .collect(),
+                    ..k("thing", &[], &[], None)
+                },
+            ),
+            (
+                fullname(LIFT),
+                Kind {
+                    slots: BTreeMap::from([(1, BTreeSet::from(["family".to_owned()]))]),
+                    ..k("thing", &[], &[], None)
+                },
+            ),
+            (
+                fullname(BAR),
+                Kind {
+                    slots: BTreeMap::from([
+                        (1, BTreeSet::from(["family".to_owned()])),
+                        (2, BTreeSet::from(["family".to_owned()])),
+                    ]),
+                    ..k("thing", &[], &[], None)
+                },
+            ),
         ]),
         souls: [w1(), w2()].into(),
         audiences: BTreeMap::new(),
@@ -265,6 +377,10 @@ fn entries() -> Json {
         &r#"{ "format": "souls-entry/1", "kind": "test:vessel", "owner": "thing",
       "points": { "grip": { "role": "grip", "at_mm": [0, 100, 0] } },
       "forms": { "take": { "who": "anyone", "steps": [{ "step": "take", "move": "press", "at": "grip" }] },
+        "sip": { "who": "anyone", "steps": [{ "step": "move", "move": "consume", "at": "grip" }] },
+        "chime": { "who": "anyone", "starts": "act", "steps": [],
+          "effects": [{ "change": "timer", "form": "hum", "after_us": 2000000, "event": "will_hum" }] },
+        "hum": { "who": "world", "starts": "timer", "steps": [], "effects": [] },
         "discard": { "who": "anyone", "steps": [{ "step": "use_held" }],
           "effects": [{ "change": "remove", "what": "this", "event": "discarded" }] },
         "consume_late": { "who": "anyone", "steps": [{ "step": "wait", "us": 300000 }, { "step": "use_held" }],
@@ -276,11 +392,28 @@ fn entries() -> Json {
     )
     .unwrap();
     // A create names its kind pinned (C25's `stock`).
+    // #3991: a bell's ring (by hand, as a thaumatrope's disc is released, or at once) sets `ringing` and a timer whose
+    // world form, with no steps, clears it.
     let rack = parse(
         &r#"{ "format": "souls-entry/1", "kind": "test:rack", "owner": "thing",
-      "points": { "edge": { "role": "rest", "at_mm": [0, 400, 0] } },
+      "state": { "ringing": { "n": 28, "type": "bool", "default": false, "audience": { "rule": "everyone" } } },
+      "points": { "edge": { "role": "rest", "at_mm": [0, 400, 0] }, "stand": { "role": "stand", "at_mm": [0, 0, -430] } },
       "slots": { "rest": { "admits": "thing" } },
-      "forms": { "put": { "who": "anyone",
+      "forms": {
+        "ring_by_hand": { "who": "anyone", "starts": "act", "steps": [{ "step": "walk_to", "point": "stand" },
+            { "step": "move", "move": "press", "at": "edge" }],
+          "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" },
+            { "change": "timer", "form": "fade", "after_us": 1000000, "event": "will_fade" }] },
+        "ring_holding": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "holds": "test:vessel" }],
+          "steps": [{ "step": "move", "move": "press", "at": "edge" }], "effects": [] },
+        "ring": { "who": "anyone", "starts": "act", "steps": [],
+          "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" },
+            { "change": "timer", "form": "fade", "after_us": 2000000, "event": "will_fade" }] },
+        "hush": { "who": "anyone", "starts": "act", "steps": [],
+          "effects": [{ "change": "set", "field": "ringing", "to": false, "event": "hushed" }] },
+        "fade": { "who": "world", "starts": "timer", "steps": [],
+          "needs": [{ "need": "state", "field": "ringing", "is": true }],
+          "effects": [{ "change": "set", "field": "ringing", "to": false, "event": "faded" }] }, "put": { "who": "anyone",
         "steps": [{ "step": "put", "move": "press", "at": "edge", "what": { "arg": "item" }, "slot": "rest" }] },
         "stock": { "who": "anyone", "steps": [],
           "effects": [{ "change": "create", "kind": "PLANK", "into": "rest", "event": "stocked" }] },
@@ -335,12 +468,54 @@ fn entries() -> Json {
       "geometry": { "bounds_mm": [2000, 50, 300] } }"#,
     )
     .unwrap();
+    // A gesture on the body itself, a hand move with no walk (#4171: sent while its Soul walks).
+    let walker = parse(
+        r#"{ "format": "souls-entry/1", "kind": "test:walker", "owner": "thing",
+      "forms": { "wave": { "who": "anyone", "steps": [{ "step": "move", "move": "wave" }] },
+        "jump": { "who": "anyone", "steps": [{ "step": "move", "move": "jump" }] } } }"#,
+    )
+    .unwrap();
+    // W14 (#4090): a planter watered with a can in hand, a kettle filled from the nearest tap on its ground, and the
+    // tap whose entry a Mars sink borrows.
+    let planter = parse(
+        r#"{ "format": "souls-entry/1", "kind": "test:planter", "owner": "thing",
+      "state": { "water": { "n": 28, "type": "int", "default": 0, "min": 0, "max": 9, "audience": { "rule": "everyone" } } },
+      "forms": { "water": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "holds": "test:can" }],
+        "steps": [], "effects": [{ "change": "set", "field": "water", "to": 1, "event": "watered" }] } } }"#,
+    )
+    .unwrap();
+    let kettle = parse(
+        r#"{ "format": "souls-entry/1", "kind": "test:kettle", "owner": "thing",
+      "state": { "water": { "n": 28, "type": "int", "default": 0, "min": 0, "max": 1700, "audience": { "rule": "everyone" } } },
+      "forms": { "fill": { "who": "anyone", "starts": "act",
+        "takes": { "from": { "type": "thing",
+          "select": { "of": "things", "kind": "test:tap", "in": "parent", "anchor": "me", "order": "nearest", "rank": 1 } } },
+        "needs": [{ "need": "state", "field": "water", "at_most": 0 }], "steps": [],
+        "effects": [{ "change": "transfer", "field": "water", "from": { "arg": "from" }, "into": "this",
+          "amount": "room", "event": "filled" }] } } }"#,
+    )
+    .unwrap();
+    let tap = parse(
+        r#"{ "format": "souls-entry/1", "kind": "test:tap", "owner": "thing",
+      "state": { "water": { "n": 28, "type": "int", "default": 1000000, "min": 0, "audience": { "rule": "everyone" } } },
+      "forms": { "draw": { "who": "anyone", "starts": "act", "steps": [],
+        "effects": [{ "change": "set", "field": "water", "by": -100, "event": "drew" }] } } }"#,
+    )
+    .unwrap();
     Json::Obj(vec![
+        (PLANTER.into(), planter),
+        (KETTLE.into(), kettle),
+        ("test:tap".into(), tap),
+        (WALKER.into(), walker),
         (VESSEL.into(), vessel),
         (RACK.into(), rack),
         (COURT.into(), court),
         (CAN.into(), can),
         (PLANK.into(), plank),
+        (CIRCLE.into(), circle_entry()),
+        (LIFT.into(), lift_entry()),
+        (WHEEL.into(), wheel_entry()),
+        (BAR.into(), bar_entry()),
     ])
 }
 
@@ -368,14 +543,18 @@ fn create(node: Id, kind: &str, parent: Id, at: Vec3) -> (Id, Change) {
     )
 }
 
-/// The world as built: the two walkers, the vessel 300 mm from the first, the rack 400 mm from it, the plank between
-/// the two.
+/// The world as built, on an open ground under the zone's place: the two walkers, the vessel 300 mm from the first,
+/// the rack 400 mm from it, the plank between the two.
 fn world() -> Replica {
+    world_of(zone_place(), built())
+}
+
+/// [`world`]'s changes.
+fn built() -> Vec<(Id, Change)> {
     let g = ground();
-    let h = header(g);
-    let mut r = Replica::start(h.stored()).expect("a replica");
     let off = |p: Vec3, dx: i64| Vec3::new(p.x + dx, 0, p.z);
-    let changes = vec![
+    vec![
+        create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
         create(w1(), WALKER, g, at1()),
         create(w2(), WALKER, g, at2()),
         create(vessel(), VESSEL, g, off(at1(), 300_000)),
@@ -390,7 +569,51 @@ fn world() -> Replica {
         create(far_can(), CAN, g, south(100_000_000)),
         create(beyond_can(), CAN, g, south(2_200_000)),
         create(near_can(), CAN, g, south(1_500_000)),
-    ];
+        create(circle(), CIRCLE, g, circle_at()),
+        create(bar(), BAR, g, bar_at()),
+        create(lift(), LIFT, g, lift_at()),
+        create(wheel(), WHEEL, g, wheel_at()),
+        // W14 (#4090), east of the first walker: the Mars can within its reach, the planter, the Mars sink and the
+        // kettle a metre from the sink.
+        borrowing(
+            create(
+                mars_can(),
+                MARS_CAN,
+                g,
+                Vec3::new(at1().x + 1_000_000, 0, at1().z - 600_000),
+            ),
+            CAN,
+            &[],
+        ),
+        create(
+            planter(),
+            PLANTER,
+            g,
+            Vec3::new(at1().x + 2_000_000, 0, at1().z + 1_000_000),
+        ),
+        borrowing(
+            create(
+                mars_sink(),
+                MARS_SINK,
+                g,
+                Vec3::new(at1().x + 2_500_000, 0, at1().z - 1_500_000),
+            ),
+            "test:tap",
+            &[(28, Value::Uint(5000))],
+        ),
+        create(
+            kettle(),
+            KETTLE,
+            g,
+            Vec3::new(at1().x + 2_500_000, 0, at1().z - 500_000),
+        ),
+    ]
+}
+
+/// N2's test world's ground with `changes` written on it as built.
+fn world_of(g: Id, changes: Vec<(Id, Change)>) -> Replica {
+    let h = header(g);
+    let mut r = Replica::start(h.stored()).expect("a replica");
     let effects: Vec<Value> = changes
         .into_iter()
         .enumerate()
@@ -435,7 +658,109 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
     let mut b = Bodies::new(town, 50_000)?;
     b.add_body(humanoid(), p1)?;
     b.add_body(humanoid(), p2)?;
+    b.add_place(circle_place(ground))?;
+    for p in bar_places(ground) {
+        b.add_place(p)?;
+    }
+    let (cabin, r) = lift_place(ground);
+    b.add_place(cabin)?;
+    b.slots.trip_ends(lift(), r.ends.clone());
+    b.slots.run(lift(), r.slot, &r.course, r.stops, &r.own)?;
+    for (p, r) in wheel_places(ground) {
+        b.add_place(p)?;
+        b.slots.run(wheel(), r.slot, &r.course, r.stops, &r.own)?;
+    }
     Ok(b)
+}
+
+/// 0.135 E16: a petanque circle's like, a standing slot of two bodies (`most: 2`), 3 m north of the walkers.
+fn circle() -> Id {
+    id(10)
+}
+fn circle_at() -> Vec3 {
+    Vec3::new(-41_350_000, 0, 33_000_000)
+}
+fn circle_entry() -> Json {
+    parse(
+        r#"{ "format": "souls-entry/1", "kind": "test:circle", "owner": "thing",
+      "points": { "by": { "role": "stand", "at_mm": [0, 0, -600] } },
+      "slots": { "circle": { "admits": "body", "most": 2, "at_mm": [0, 0, 0], "stand": "by" } },
+      "geometry": { "bounds_mm": [3000, 100, 3000] },
+      "forms": { "play": { "who": "anyone", "starts": "act",
+        "takes": { "place": { "type": "slot",
+          "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 } } },
+        "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
+        "steps": [{ "step": "walk_to", "point": { "arg": "place" } }],
+        "effects": [{ "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "took_a_place" }] },
+        "dance": { "who": "anyone", "starts": "act",
+        "takes": { "place": { "type": "slot",
+          "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 } } },
+        "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
+        "steps": [{ "step": "walk_to", "point": { "arg": "place" } }, { "step": "move", "move": "dance", "for_s": 4 }],
+        "effects": [{ "change": "link", "link": "dancer", "from": "actor", "event": "joined_the_dance" },
+          { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "stood_in_the_circle" }] } },
+      "links": { "dancer": { "n": 1, "from": "body", "most": 2, "audience": { "rule": "everyone" } } } }"#,
+    )
+    .unwrap()
+}
+/// The circle's seat as a served world registers it: its point, its stand point 600 mm south, and its other place.
+fn circle_place(ground: Id) -> sim::slots::PlaceAt {
+    sim::slots::PlaceAt {
+        thing: circle(),
+        place: replica::moves::Place {
+            slot: 1,
+            height: 0,
+            stand: [0, -600_000],
+        },
+        point: circle_at(),
+        facing: Quat::IDENTITY,
+        floor: ground,
+        more: import_eden::more_places(Vec3::ZERO, 2, Some([3_000_000, 3_000_000]), None),
+    }
+}
+
+/// #4575: a counter with two places of one body each along z, 5 m south of the circle. Place 1 (`a`) is nearer the
+/// walkers than place 2 (`b`), and the walkers stand as far from it as each other, so the nearest free pick gives
+/// both of them `a` unless it skips a place another Soul's run is on its way to.
+fn bar() -> Id {
+    id(11)
+}
+fn bar_at() -> Vec3 {
+    Vec3::new(-41_350_000, 0, 25_000_000)
+}
+fn bar_entry() -> Json {
+    parse(
+        r#"{ "format": "souls-entry/1", "kind": "test:bar", "owner": "thing",
+      "points": { "a_by": { "role": "stand", "at_mm": [0, 0, 1600] }, "b_by": { "role": "stand", "at_mm": [0, 0, -400] } },
+      "slots": { "a": { "admits": "body", "most": 1, "at_mm": [0, 0, 1000], "stand": "a_by" },
+        "b": { "admits": "body", "most": 1, "at_mm": [0, 0, -1000], "stand": "b_by" } },
+      "geometry": { "bounds_mm": [600, 100, 3000] },
+      "forms": { "stand_at": { "who": "anyone", "starts": "act",
+        "takes": { "place": { "type": "slot",
+          "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 } } },
+        "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
+        "steps": [{ "step": "walk_to", "point": { "arg": "place" } }],
+        "effects": [{ "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "took_a_place" }] } } }"#,
+    )
+    .unwrap()
+}
+/// The counter's two places as a served world registers them, each with its stand point 600 mm north of it.
+fn bar_places(ground: Id) -> Vec<sim::slots::PlaceAt> {
+    [(1, 1_000_000), (2, -1_000_000)]
+        .into_iter()
+        .map(|(slot, dz)| sim::slots::PlaceAt {
+            thing: bar(),
+            place: replica::moves::Place {
+                slot,
+                height: 0,
+                stand: [0, 600_000],
+            },
+            point: Vec3::new(bar_at().x, 0, bar_at().z + dz),
+            facing: Quat::IDENTITY,
+            floor: ground,
+            more: Vec::new(),
+        })
+        .collect()
 }
 
 /// An answer frame's sequence and its receipt's entries, or its refusal's reason.
@@ -467,7 +792,7 @@ fn answer_in(frame: &[u8]) -> (u64, Result<Vec<u64>, String>) {
 }
 
 /// A scripted client on the world's socket, one per Soul.
-struct Client(UnixStream, Id, u64, Vec<u8>);
+struct Client(UnixStream, Id, u64, Vec<u8>, Vec<u8>);
 
 impl Client {
     fn send(&mut self, verb: &str, target: Option<Id>, parameters: BTreeMap<u64, Value>) {
@@ -522,7 +847,22 @@ impl Client {
                 break frame;
             }
         };
+        self.4 = frame.clone();
         answer_in(&frame)
+    }
+
+    /// The last answer's refusal detail (its field 8, UTF-8), when it has one.
+    fn detail(&self) -> Option<String> {
+        let Value::Map(m) = decode(&self.4).ok()?.value else {
+            return None;
+        };
+        match m.get(&2)? {
+            Value::Map(a) => match a.get(&8)? {
+                Value::Bytes(b) => String::from_utf8(b.clone()).ok(),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     /// Waits for the progress answer of the act just sent (C20: sent in the tick its run starts).
@@ -559,8 +899,15 @@ fn serve(tag: &str) -> (Run, Client, Client) {
 
 /// [`serve`] on the log `store` holds: a world started again after a stop reads it back.
 fn serve_on(tag: &str, store: Mem) -> (Run, Client, Client) {
+    serve_as(tag, store, true)
+}
+
+/// [`serve_on`], the world given bodies only when `with_bodies` (a world with none takes forms with no steps).
+fn serve_as(tag: &str, store: Mem, with_bodies: bool) -> (Run, Client, Client) {
     let mut cfg = Config::new(LINEAGE, 1);
-    cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| bodies()));
+    if with_bodies {
+        cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| bodies()));
+    }
     cfg.engine = Some((
         tree_rules(),
         vec![
@@ -569,7 +916,7 @@ fn serve_on(tag: &str, store: Mem) -> (Run, Client, Client) {
         ],
     ));
     let rules = Rules {
-        kinds: entries(),
+        kinds: entries().into(),
         moves: Json::Obj(Vec::new()),
     };
     let world = answers::start(world(), rules, store.clone(), cfg).expect("the world starts");
@@ -586,7 +933,7 @@ fn serve_on(tag: &str, store: Mem) -> (Run, Client, Client) {
     let client = |soul| {
         let s = UnixStream::connect(&path).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-        Client(s, soul, 0, Vec::new())
+        Client(s, soul, 0, Vec::new(), Vec::new())
     };
     let (a, b) = (client(w1()), client(w2()));
     (Run { world, store, path }, a, b)
@@ -595,7 +942,11 @@ fn serve_on(tag: &str, store: Mem) -> (Run, Client, Client) {
 impl Run {
     /// The world's replica as of now: the world as built with every logged part applied.
     fn replay(&self) -> Replica {
-        let mut r = world();
+        self.replay_on(world())
+    }
+
+    /// [`Run::replay`] on `r`, the world as built.
+    fn replay_on(&self, mut r: Replica) -> Replica {
         let log = self.store.0.lock().unwrap().bytes.clone();
         for rec in recover(&log).unwrap().records {
             if sim::recorder::is_input(&rec) {
@@ -682,6 +1033,29 @@ fn a2_take_and_put_through_the_gateway_each_one_receipt() {
     let again = a.act("test:put", Some(rack()), p(&[(1, item)]));
     println!("A2 put again: {again:?}");
     assert!(again.is_err(), "nothing held: refused");
+    run.stop();
+}
+
+#[test]
+fn a3b_an_activity_played_at_its_thing_is_refused_on_the_open_ground_with_its_detail() {
+    let (run, mut a, _b) = serve("a3b");
+    // The court's entry plays it through forms on the court: offered on the ground, no member would hold its link.
+    let offered = a.act(
+        "activity:offer",
+        Some(ground()),
+        p(&[
+            (1, Value::Text(name(&full("test:court_activity", 0xfe)))),
+            (2, Value::Text(name("test:end_a"))),
+            (3, Value::Array(vec![w2().to_value()])),
+        ]),
+    );
+    let detail = a.detail();
+    println!("A3b: {offered:?} {detail:?}");
+    assert_eq!(offered, Err("together.at-its-thing".into()));
+    assert!(
+        detail.is_some_and(|d| d.contains("test:court_activity is played at a test:court")),
+        "the refusal says where it is played"
+    );
     run.stop();
 }
 
@@ -779,12 +1153,21 @@ fn a4_two_souls_carry_a_plank_together_through_the_gateway() {
         (Some(carry), Some(1)),
         "the plank rides the carry"
     );
+    // #5372: nobody joins a crew while its load is lifted.
+    let join = b.act("activity:join", Some(carry), role("test:back"));
+    let r = join.expect_err("lifted");
+    assert!(r.contains("carry-lifted"), "{r}");
     // Both walk 3 m along x, side by side.
+    // #5373: each walk names the crew (walk parameter 4), so whichever starts first walks the whole crew and the
+    // other's is already done.
     let to = |p: Vec3| {
         let v = |n: i64| {
             u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint)
         };
-        BTreeMap::from([(1, Value::Array(vec![v(p.x + 3_000_000), v(0), v(p.z)]))])
+        BTreeMap::from([
+            (1, Value::Array(vec![v(p.x + 3_000_000), v(0), v(p.z)])),
+            (4, carry.to_value()),
+        ])
     };
     a.send("eden:walk", Some(g), to(at1()));
     b.send("eden:walk", Some(g), to(at2()));
@@ -826,6 +1209,135 @@ fn a4_two_souls_carry_a_plank_together_through_the_gateway() {
         c.act("activity:leave", Some(carry), BTreeMap::new())
             .expect("left");
     }
+    run.stop();
+}
+
+/// The world's words named `event` in `run`'s log so far: each one's fields.
+fn said(run: &Run, event: &str) -> Vec<BTreeMap<u64, Value>> {
+    let log = run.store.0.lock().unwrap().bytes.clone();
+    recover(&log)
+        .unwrap()
+        .records
+        .iter()
+        .filter(|rec| !sim::recorder::is_input(rec))
+        .flat_map(|rec| Part::read(rec).unwrap().effects)
+        .flat_map(|e| e.events.unwrap_or_default())
+        .filter(|ev| ev.name.as_str() == event)
+        .map(|ev| ev.fields)
+        .collect()
+}
+
+/// #5373 (T3 of #5269) through the gateway: bound while loaded. With the plank lifted, a carrier's walk that does not
+/// name its crew and an act that is not the crew's (a proposal) are refused `in-a-crew`, try `leave` (T3.2); the
+/// back's walk that names the crew walks the whole crew, its front kept in its place, and the front's walk sent as it
+/// goes is already done (T3.3, T3.4); the same lift asked again, and a second set-down, are already done (T3.4); a
+/// loaded carrier's leave is taken, its load set down (T3.5).
+#[test]
+fn t3_a_loaded_carrier_walks_only_with_its_crew_and_a_step_asked_twice_is_already_done() {
+    let (run, mut a, mut b) = serve("t3-bound");
+    let g = ground();
+    let proposed = a
+        .act(
+            "activity:propose",
+            Some(g),
+            p(&[(1, Value::Text(name(&fullname(CARRY))))]),
+        )
+        .expect("proposed");
+    let carry = run.created(&proposed, CARRY);
+    let role = |r: &str| p(&[(1, Value::Text(name(r)))]);
+    a.act("activity:join", Some(carry), role("test:front"))
+        .expect("the front joins");
+    b.act("activity:join", Some(carry), role("test:back"))
+        .expect("the back joins");
+    a.act("activity:start", Some(carry), BTreeMap::new())
+        .expect("started");
+    let lift = p(&[(1, plank().to_value())]);
+    a.act("carry:lift", Some(carry), lift.clone())
+        .expect("lifted");
+    b.act("carry:lift", Some(carry), lift.clone())
+        .expect("the same lift again: already done");
+    let v =
+        |n: i64| u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint);
+    let east = |at: Vec3, crew: Option<Id>| {
+        let mut m = BTreeMap::from([(1, Value::Array(vec![v(at.x + 3_000_000), v(0), v(at.z)]))]);
+        if let Some(c) = crew {
+            m.insert(4, c.to_value());
+        }
+        m
+    };
+    // T3.2: a walk that does not name the crew, and another activity's act, are refused by name with the way out.
+    let bare = a.act("eden:walk", Some(g), east(at1(), None));
+    assert!(
+        bare.as_ref().is_err_and(|r| r.contains("in-a-crew")),
+        "{bare:?}"
+    );
+    let why = a.detail().unwrap_or_default();
+    println!("T3 a bare walk: {bare:?}: {why}");
+    assert!(why.contains("try: activity:leave"), "{why}");
+    let other = b.act(
+        "activity:propose",
+        Some(g),
+        p(&[(1, Value::Text(name(&fullname(PAIR))))]),
+    );
+    assert!(
+        other.as_ref().is_err_and(|r| r.contains("in-a-crew")),
+        "{other:?}"
+    );
+    // A standing order of its own (a follow) is an act of its own too.
+    let follow = b.act("souls:follow", Some(w1()), BTreeMap::new());
+    assert!(
+        follow.as_ref().is_err_and(|r| r.contains("in-a-crew")),
+        "{follow:?}"
+    );
+    // T3.3: the back's walk that names the crew walks it; the front's, sent as it goes, is already done.
+    b.send("eden:walk", Some(g), east(at2(), Some(carry)));
+    a.send("eden:walk", Some(g), east(at1(), Some(carry)));
+    let (wb, wa) = (b.answer(), a.answer());
+    println!("T3 walks: back {wb:?}, front {wa:?}");
+    wb.expect("the back walks the crew");
+    wa.expect("the front's: already done");
+    a.act("carry:set-down", Some(carry), BTreeMap::new())
+        .expect("set down");
+    b.act("carry:set-down", Some(carry), BTreeMap::new())
+        .expect("a second set-down: already done");
+    let r = run.replay();
+    let t = r.tree();
+    let at = t
+        .node(t.handle(plank()).unwrap())
+        .unwrap()
+        .place()
+        .unwrap()
+        .position;
+    let mid = (at1().x + at2().x) / 2 + 3_000_000;
+    println!("T3 plank set down at {at:?}");
+    assert!(
+        (at.x - mid).abs() < 300_000,
+        "carried 3 m by the back's walk, its front kept beside it: x {} near {mid}",
+        at.x
+    );
+    let steps: Vec<String> = said(&run, "souls:already-done")
+        .iter()
+        .filter_map(|f| match f.get(&3) {
+            Some(Value::Text(t)) => Some(t.as_str().to_owned()),
+            _ => None,
+        })
+        .collect();
+    println!("T3 already done: {steps:?}");
+    assert_eq!(steps, ["carry:lift", "carry:walk", "carry:set-down"]);
+    // T3.5: lifted again, a carrier's leave is taken and the load set down where it is.
+    a.act("carry:lift", Some(carry), lift)
+        .expect("lifted again");
+    b.act("activity:leave", Some(carry), BTreeMap::new())
+        .expect("a loaded carrier's leave is taken");
+    a.act("activity:leave", Some(carry), BTreeMap::new())
+        .expect("left");
+    let downs = said(&run, "souls:carry-set-down");
+    assert!(
+        downs
+            .iter()
+            .any(|f| f.get(&3) == Some(&Value::Text(name("souls:partner-left")))),
+        "set down as its partner left: {downs:?}"
+    );
     run.stop();
 }
 
@@ -900,7 +1412,7 @@ fn c24_a_forms_timer_fires_and_starts_its_form_with_the_world_as_actor() {
         matches!(started, Ok(sim::forms::Asked::Started(_))),
         "{started:?}"
     );
-    let (mut ended, mut timers) = (Vec::new(), Vec::new());
+    let (mut ended, mut timers, mut fired) = (Vec::new(), Vec::new(), Vec::new());
     while ended.len() < 2 && now < 5_000_000 {
         now += 50_000;
         tick += 1;
@@ -923,8 +1435,8 @@ fn c24_a_forms_timer_fires_and_starts_its_form_with_the_world_as_actor() {
             println!("{now} µs: pending {:?}", r.tree().timers().values().next());
         }
         ended.extend(acts.ended());
+        fired.append(&mut acts.fired);
     }
-    let fired: Vec<_> = acts.fired.drain(..).collect();
     println!("timer entries: {timers:?}\nfired: {fired:?}\nended: {ended:?}");
     assert_eq!(timers.len(), 2, "set, then cleared as it fired");
     assert!(matches!(
@@ -940,10 +1452,176 @@ fn c24_a_forms_timer_fires_and_starts_its_form_with_the_world_as_actor() {
     assert!(r.tree().timers().is_empty());
 }
 
+/// #3991: the timers a world fires are kept one tick only, so a timer that sets itself again, fired every 50 ms for
+/// ten minutes of world time, never grows [`worldd::acts::Acts::fired`] past one tick's timers.
+#[test]
+fn i3991_fired_timers_are_kept_one_tick_over_a_long_run() {
+    use worldd::acts::{Acts, Args, intent, library};
+    let vessel_entry = parse(
+        r#"{ "format": "souls-entry/1", "kind": "test:vessel", "owner": "thing",
+      "forms": {
+        "ring": { "who": "anyone", "steps": [],
+          "effects": [{ "change": "timer", "form": "again", "after_us": 50000, "event": "will_ring" }] },
+        "again": { "who": "world", "steps": [],
+          "effects": [{ "change": "timer", "form": "again", "after_us": 50000, "event": "rang" }] } } }"#,
+    )
+    .unwrap();
+    let mut r = world();
+    let mut b = bodies().expect("the bodies");
+    let mut acts = Acts::new(
+        Json::Obj(vec![(VESSEL.into(), vessel_entry)]),
+        library().expect("the moves"),
+        header(ground()),
+        Scope([0xc4; 16]),
+    );
+    let (mut now, mut tick) = (1_000_000_i64, 0u64);
+    b.begin(now);
+    let ask = intent(id(9001), now + 60_000_000, Actor::Soul(w1()), b"ring");
+    let started = acts.start(
+        r.tree(),
+        Some(&mut b),
+        w1(),
+        &[(vessel(), "ring".to_owned())],
+        &Args::default(),
+        ask,
+        tick,
+        now,
+    );
+    assert!(started.is_ok(), "{started:?}");
+    let (mut total, mut most) = (0usize, 0usize);
+    while now < 601_000_000 {
+        now += 50_000;
+        tick += 1;
+        let _ = b.step(now);
+        acts.tick(r.tree(), Some(&mut b), tick, now);
+        most = most.max(acts.fired.len());
+        total += acts.fired.len();
+        let mut out = acts.out();
+        for (k, e) in out.iter_mut().enumerate() {
+            e.envelope.sequence = r.version() + k as u64;
+        }
+        if !out.is_empty() {
+            let part = sim::commit::write(&mut r, &out).expect("the forms' entries commit");
+            for e in &part.effects {
+                acts.forms.logged(e);
+            }
+        }
+        let _ = acts.ended();
+    }
+    println!("#3991 fired over {tick} ticks: {total}, most kept at once: {most}");
+    assert!(total > 10_000, "the timer fired again and again: {total}");
+    assert!(most <= 1, "one tick's timers kept, not every one: {most}");
+}
+
+/// 0.135 E16, review of #4549: two Souls take one slot of two places (`most: 2`) through the gateway, each naming
+/// it. The second is not refused `place-taken` for the first's hold, as it was while any holder made a slot full; both
+/// end in the slot, each at its own place.
+#[test]
+fn e16_two_souls_take_a_slot_of_two_naming_it_through_the_gateway() {
+    let (run, mut a, mut b) = serve("e16");
+    let place = || {
+        p(&[(
+            1,
+            Value::Array(vec![Value::Array(vec![
+                Value::Bytes(b"place".to_vec()),
+                Value::Bytes(b"circle".to_vec()),
+            ])]),
+        )])
+    };
+    let first = a.act("test:play", Some(circle()), place());
+    println!("E16 first: {first:?}");
+    first.expect("the first takes a place");
+    let second = b.act("test:play", Some(circle()), place());
+    println!("E16 second: {second:?}");
+    second.expect("the second takes the other place, not place-taken");
+    let r = run.replay();
+    assert_eq!(parent(&r, w1()), (Some(circle()), Some(1)));
+    assert_eq!(parent(&r, w2()), (Some(circle()), Some(1)));
+    let (pa, pb) = (
+        r.tree()
+            .node(r.tree().handle(w1()).unwrap())
+            .unwrap()
+            .place(),
+        r.tree()
+            .node(r.tree().handle(w2()).unwrap())
+            .unwrap()
+            .place(),
+    );
+    println!("E16 places: {pa:?} {pb:?}");
+    assert_ne!(
+        pa.map(|p| p.position),
+        pb.map(|p| p.position),
+        "each at its own place"
+    );
+    run.stop();
+}
+
+/// #4575: two Souls take places at one thing at the same moment through the gateway. The second's act is sent while
+/// the first's run is still walking to its place, as Bea's sit on Eden's bench was sent 40 ms after Ada's. A form
+/// that only takes a slot reserves that slot (here one of two places, E16), not the whole thing, so the second is not
+/// refused `thing-reserved`: both runs go on at once, and both end in the slot, each at its own place.
+#[test]
+fn i4575_two_souls_take_places_at_one_thing_at_once_through_the_gateway() {
+    let (run, mut a, mut b) = serve("i4575");
+    let place = || {
+        p(&[(
+            1,
+            Value::Array(vec![Value::Array(vec![
+                Value::Bytes(b"place".to_vec()),
+                Value::Bytes(b"circle".to_vec()),
+            ])]),
+        )])
+    };
+    a.send("test:play", Some(circle()), place());
+    a.started();
+    b.send("test:play", Some(circle()), place());
+    let (first, second) = (a.answer(), b.answer());
+    println!("#4575 at once: first {first:?}, second {second:?}");
+    first.expect("the first takes a place");
+    second.expect("the second takes the other place while the first's run goes on");
+    let r = run.replay();
+    assert_eq!(parent(&r, w1()), (Some(circle()), Some(1)));
+    assert_eq!(parent(&r, w2()), (Some(circle()), Some(1)));
+    run.stop();
+}
+
+/// #4575: two Souls ask for a place at the counter at the same moment, naming none. The world's nearest free pick
+/// skips a place another Soul's run is on its way to, so the second is given the other place, not the first's (and
+/// refused `place-taken`, as on Eden's bench). Both end in their own places.
+#[test]
+fn i4575_two_souls_asking_for_a_place_at_once_are_given_different_places() {
+    let (run, mut a, mut b) = serve("i4575-pick");
+    a.send("test:stand_at", Some(bar()), BTreeMap::new());
+    a.started();
+    b.send("test:stand_at", Some(bar()), BTreeMap::new());
+    let (first, second) = (a.answer(), b.answer());
+    println!("#4575 pick: first {first:?}, second {second:?}");
+    first.expect("the first takes the nearer place");
+    second.expect("the second is given the other place");
+    let r = run.replay();
+    let (pa, pb) = (parent(&r, w1()), parent(&r, w2()));
+    println!("#4575 pick: places {pa:?} {pb:?}");
+    assert_eq!(pa, (Some(bar()), Some(1)));
+    assert_eq!(pb, (Some(bar()), Some(2)));
+    run.stop();
+}
+
+#[path = "acts/attend.rs"]
+mod attend;
+#[path = "acts/borrowed.rs"]
+mod borrowed;
+#[path = "acts/crowd_5605.rs"]
+mod crowd_5605;
 #[path = "acts/effect_refused.rs"]
 mod effect_refused;
+#[path = "acts/held_by_another.rs"]
+mod held_by_another;
+#[path = "acts/mid_turn_copy.rs"]
+mod mid_turn_copy;
 #[path = "acts/named_args.rs"]
 mod named_args;
+#[path = "acts/timer_world_form.rs"]
+mod timer_world_form;
 
 /// #3888 A1, A2: the world decides a form's needs at commit, links included, by R2's one evaluator, whatever the
 /// client said. A throw to an end nobody plays is refused `not_linked` naming need 1, and nothing changes; with a
@@ -1001,44 +1679,48 @@ fn at(r: &Replica, n: Id) -> Vec3 {
         .position
 }
 
-/// #4086: no take at a distance. A watering can's `take` has no walk and no move before its hand step (the can's own
-/// form, as Eden and Mars serve it). Before this change a body 100 m away was handed the can at once, never moving
-/// (A1). Now the world measures the reach at commit: the can 100 m away and one just beyond a form's reach (2.2 m)
-/// are refused `out_of_reach`, naming the walk that would work, with nothing changed; one within it (1.5 m) is taken.
-/// The body's place and the cans' parents are read from the world's records.
+/// #4086, #4118: no take at a distance. A watering can's `take` has no walk and no move before its hand step (the
+/// can's own form, as Eden and Mars serve it). Before #4097 a body 2.2 m or 100 m away was handed the can at once,
+/// never moving; #4097 refused it `out_of_reach` at commit. Now a bare take walks to its thing first and takes it at
+/// contact, within reach: the can 1.5 m away is taken where the body stands, with no walk; the one 2.2 m away, just
+/// beyond a form's reach, is walked to, then taken. The body's place and the cans' parents are read from the world's
+/// records.
 #[test]
-fn w10_a_take_with_no_walk_needs_the_thing_in_reach() {
+fn w10_a_bare_take_walks_to_its_thing_then_takes_it_in_reach() {
     let (run, mut a, _) = serve("w10");
     let none = BTreeMap::new;
     let before = at(&run.replay(), w1());
-    let far = a.act("test:take", Some(far_can()), none());
-    let r = run.replay();
-    println!(
-        "W10 take 100 m: {far:?}; body {before:?} then {:?}; can at {:?}, parent {:?}",
-        at(&r, w1()),
-        at(&r, far_can()),
-        parent(&r, far_can())
-    );
-    assert_eq!(far, Err("out_of_reach".to_owned()), "refused by name");
-    assert_eq!(at(&r, w1()), before, "the body has not moved");
-    assert_eq!(
-        parent(&r, far_can()),
-        (Some(ground()), None),
-        "the can lies where it lay"
-    );
-    let beyond = a.act("test:take", Some(beyond_can()), none());
-    println!("W10 take 2.2 m: {beyond:?}");
-    assert_eq!(beyond, Err("out_of_reach".to_owned()));
-    assert_eq!(parent(&run.replay(), beyond_can()), (Some(ground()), None));
     let near = a.act("test:take", Some(near_can()), none());
     let r = run.replay();
     println!(
-        "W10 take 1.5 m: {near:?}; parent {:?}",
-        parent(&r, near_can())
+        "W10 take 1.5 m: {near:?}; body {before:?} then {:?}",
+        at(&r, w1())
     );
     assert!(!near.expect("within reach: taken").is_empty());
     assert_eq!(parent(&r, near_can()).0, Some(w1()), "in the body's hand");
     assert_eq!(at(&r, w1()), before, "taken where the body stands");
+    let can = at(&r, beyond_can());
+    let beyond = a.act("test:take", Some(beyond_can()), none());
+    let r = run.replay();
+    let after = at(&r, w1());
+    println!(
+        "W10 take 2.2 m: {beyond:?}; body {before:?} then {after:?}; can at {can:?}, parent {:?}",
+        parent(&r, beyond_can())
+    );
+    assert!(!beyond.expect("walked to, then taken").is_empty());
+    assert_eq!(parent(&r, beyond_can()).0, Some(w1()), "in the body's hand");
+    let gap =
+        |p: Vec3, q: Vec3| (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt();
+    assert!(gap(before, can) > 2_000_000, "the can lay beyond reach");
+    assert!(
+        gap(after, can) < gap(before, can) - 500_000,
+        "the body walked toward it first"
+    );
+    assert_eq!(
+        parent(&r, far_can()),
+        (Some(ground()), None),
+        "the far can lies where it lay"
+    );
     run.stop();
 }
 
@@ -1052,9 +1734,10 @@ fn point(v: Vec3) -> BTreeMap<u64, Value> {
 /// #4187, the trace: a Soul's take is running (its run open, its press under way) when its own controller sends a
 /// walk. The walk is a move, which the bodies take, not the form runner. The walk replaces the run: in the take's
 /// approach its claim on the legs ends the run, the take is refused `claim-taken` with nothing taken, and the walk is
-/// done where it was sent. In lockstep, the walk arriving at a fixed tick: the take starts at tick 1 and is in its approach at ticks 2
-/// and 3, which the walk's claim on the legs ends. From tick 4 the take is in its press, a hand move, which the walk
-/// leaves at its next phase end ([`i4_a_walk_leaves_a_run_in_its_hand_move_at_the_next_phase_end`]).
+/// done where it was sent. In lockstep, the walk arriving at a fixed tick: the take starts at tick 1 and is in its approach at tick 2,
+/// which the walk's claim on the legs ends. The take is of the can 2.2 m off, beyond the press's reach: the vessel by
+/// the body (0.3 m) is within it, so since #5796 its take has no approach and starts in its press, a hand move, which
+/// the walk leaves at its next phase end ([`i4_a_walk_leaves_a_run_in_its_hand_move_at_the_next_phase_end`]).
 #[test]
 fn i4187_a_walk_sent_during_an_open_form_run() {
     let run = lockstep();
@@ -1066,7 +1749,14 @@ fn i4187_a_walk_sent_during_an_open_form_run() {
             .send(answers::Event::ArrivalAt { tick, bytes, reply })
             .unwrap();
     };
-    arrive(1, 1, "test:take", Some(vessel()), BTreeMap::new(), take.0);
+    arrive(
+        1,
+        1,
+        "test:take",
+        Some(beyond_can()),
+        BTreeMap::new(),
+        take.0,
+    );
     arrive(
         WALK_AT,
         2,
@@ -1094,9 +1784,9 @@ fn i4187_a_walk_sent_during_an_open_form_run() {
     println!("#4187 trace: take then walk answered {first:?} then {second:?}");
     let r = run.replay();
     println!(
-        "#4187 trace: body at {:?}, vessel parent {:?}",
+        "#4187 trace: body at {:?}, can parent {:?}",
         at(&r, w1()),
-        parent(&r, vessel())
+        parent(&r, beyond_can())
     );
     assert_eq!(
         first,
@@ -1107,20 +1797,23 @@ fn i4187_a_walk_sent_during_an_open_form_run() {
         matches!(second, (_, (2, Ok(_)))),
         "the walk is accepted and done"
     );
-    assert_eq!(
-        at(&r, w1()),
-        south(3_000_000),
-        "walked to where it was sent"
+    // Arrived: within the walk's reach of its spot (`skills::route::AT_SPOT`), as in I4 below: where in it depends on
+    // where the take's approach left the body.
+    let (walker, to) = (at(&r, w1()), south(3_000_000));
+    let off = (i128::from(walker.x - to.x).pow(2) + i128::from(walker.z - to.z).pow(2)).isqrt();
+    assert!(
+        off <= i128::from(skills::route::AT_SPOT),
+        "walked to where it was sent: {off} µm off"
     );
     assert_eq!(
-        parent(&r, vessel()),
+        parent(&r, beyond_can()),
         (Some(ground()), None),
         "nothing taken"
     );
     run.world.stop();
 }
 
-/// The tick #4187's walk arrives at: the take's approach (ticks 2 and 3).
+/// The tick #4187's walk arrives at: in the take's approach.
 const WALK_AT: i64 = 2;
 
 /// The test world in lockstep (no socket): intents arrive at the ticks they name, and nothing waits on a clock.
@@ -1130,6 +1823,11 @@ fn lockstep() -> Run {
 
 /// [`lockstep`], its bodies made by `make`.
 fn lockstep_with(make: fn() -> Result<Bodies, replica::effects::Refusal>) -> Run {
+    lockstep_on(world(), make)
+}
+
+/// [`lockstep_with`] on `built`, the world as built.
+fn lockstep_on(built: Replica, make: fn() -> Result<Bodies, replica::effects::Refusal>) -> Run {
     let store = Mem::with(Vec::new());
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.lockstep = true;
@@ -1142,10 +1840,10 @@ fn lockstep_with(make: fn() -> Result<Bodies, replica::effects::Refusal>) -> Run
         ],
     ));
     let rules = Rules {
-        kinds: entries(),
+        kinds: entries().into(),
         moves: Json::Obj(Vec::new()),
     };
-    let world = answers::start(world(), rules, store.clone(), cfg).expect("the world starts");
+    let world = answers::start(built, rules, store.clone(), cfg).expect("the world starts");
     let path = std::env::temp_dir().join(format!("c2-lockstep-{}.sock", std::process::id()));
     Run { world, store, path }
 }
@@ -1270,21 +1968,29 @@ fn take_then_walk(walk_at: i64) -> TakeThenWalk {
     out
 }
 
-/// 0.134 I4, intents rule 10 in a hand move: the take's press starts at tick 4 and makes contact at about tick 9. The
-/// Soul's walk arriving before the contact leaves the run there (`left`, nothing taken); arriving after it, at the
-/// press's end (`left`, the vessel taken at the contact stays in the hand). Either way the walk goes on and is done,
-/// and no intent waits to its deadline.
+/// 0.134 I4, intents rule 10 in a hand move: the vessel lies within the press's reach of the body, so the take has no
+/// approach walk (#5796) and is in its press from its start at tick 1, making contact some six ticks in (it made
+/// contact at about tick 14 when an approach walk took ticks 1 to 7). The Soul's walk arriving before the contact
+/// leaves the run there (`left`, nothing taken); arriving after it, at the press's end (`left`, the vessel taken at the
+/// contact stays in the hand). Either way the walk goes on and is done, and no intent waits to its deadline.
 #[test]
 fn i4_a_walk_leaves_a_run_in_its_hand_move_at_the_next_phase_end() {
     let hand = (Some(w1()), Some(1));
-    for (walk_at, taken) in [(5, false), (12, true)] {
+    for (walk_at, taken) in [(4, false), (10, true)] {
         let (first, second, vessel_at, walker) = take_then_walk(walk_at);
         println!(
             "I4 walk at tick {walk_at}: take {first:?}, walk {second:?}, vessel {vessel_at:?}"
         );
         assert_eq!(first, (1, Err("left".to_owned())), "the run is left");
         assert!(matches!(second, (2, Ok(_))), "the walk is done: {second:?}");
-        assert_eq!(walker, south(3_000_000), "walked to where it was sent");
+        // Arrived: within the walk's reach of its spot (`skills::route::AT_SPOT`); where in it depends on its last
+        // steps, and so on where the take's walk left the body.
+        let to = south(3_000_000);
+        let off = (i128::from(walker.x - to.x).pow(2) + i128::from(walker.z - to.z).pow(2)).isqrt();
+        assert!(
+            off <= i128::from(skills::route::AT_SPOT),
+            "walked to where it was sent: {off} µm off"
+        );
         if taken {
             assert_eq!(vessel_at, hand, "the effect landed at the contact stays");
         } else {
@@ -1295,6 +2001,185 @@ fn i4_a_walk_leaves_a_run_in_its_hand_move_at_the_next_phase_end() {
             );
         }
     }
+}
+
+/// #4171, measured on a local Eden (8 Souls, the driver's mix): a point or a look sent while its Soul walks was
+/// accepted, then ended `left` at its first phase end, every time, by the walk it was sent during. Intents rule 10 is
+/// a walk sent after the run: the newer act wins. Here the walk (6 m) arrives first and the wave, a hand move on the
+/// body itself, while it goes: the wave plays to its receipt and the walk goes on to its own.
+#[test]
+fn a_hand_move_sent_while_its_soul_walks_is_done_and_the_walk_goes_on() {
+    let (run, walked, waved) = walk_then("test:wave");
+    assert!(matches!(waved, (2, Ok(_))), "the wave is done: {waved:?}");
+    assert!(matches!(walked, (1, Ok(_))), "the walk is done: {walked:?}");
+    let to = south(6_000_000);
+    let walker = at(&run.replay(), w1());
+    let off = (i128::from(walker.x - to.x).pow(2) + i128::from(walker.z - to.z).pow(2)).isqrt();
+    assert!(
+        off <= i128::from(skills::route::AT_SPOT),
+        "walked there: {off} µm off"
+    );
+    run.world.stop();
+}
+
+/// #4171: a gesture of the whole body (a jump: it claims the legs) sent while its Soul walks takes the legs from the
+/// walk, so the newer act wins; the walk ends `claim-taken`, as a walk any newer move replaces does. Before, it ended
+/// `resource-not-held` (the walk's next step finding its driver cancelled), a name that says nothing to its Soul.
+#[test]
+fn a_walk_a_whole_body_gesture_takes_the_legs_from_ends_claim_taken() {
+    let (run, walked, jumped) = walk_then("test:jump");
+    assert!(matches!(jumped, (2, Ok(_))), "the jump is done: {jumped:?}");
+    assert_eq!(
+        walked,
+        (1, Err("claim-taken".to_owned())),
+        "the walk is replaced"
+    );
+    run.world.stop();
+}
+
+/// #5608 through the gateway: a Soul with a thing in its left hand waves with its right, and with the thing in its
+/// right hand, with its left. Before, it waved with its left either way (the first hand no running move holds). The
+/// first wave is made with the vessel taken into the left hand; the second once the near can is taken into the right
+/// and the vessel put on the rack, the world restarted from its log between the take and the first wave. A move at
+/// the thing the body holds (a `consume`), and one whose form needs a thing in hand, keep the hand that holds it.
+#[test]
+// A real world on the real clock: its log is waited for in real time.
+#[allow(clippy::disallowed_methods)]
+fn i5608_a_wave_with_a_thing_in_one_hand_names_the_other_hand() {
+    let store = Mem::with(Vec::new());
+    let (run, mut a, _) = serve_on("i5608a", store.clone());
+    let none = BTreeMap::new;
+    // The newest record of move `mv`, waited for on the world: the log is written after the answer.
+    let moved = |run: &Run, mv: &str, seen: usize| -> Vec<String> {
+        let records = || -> Vec<Value> {
+            said(run, "souls:form-move")
+                .iter()
+                .filter_map(|f| f.get(&3).cloned())
+                .filter(|r| matches!(r, Value::Map(m) if m.get(&2) == Some(&Value::Bytes(mv.as_bytes().to_vec()))))
+                .collect()
+        };
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while records().len() <= seen && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let last = records().into_iter().nth(seen).expect("its record");
+        let Value::Map(m) = last else { panic!("a map") };
+        let Some(Value::Array(limbs)) = m.get(&4) else {
+            panic!("its limbs")
+        };
+        limbs
+            .iter()
+            .filter_map(|l| match l {
+                Value::Bytes(b) => String::from_utf8(b.clone()).ok(),
+                _ => None,
+            })
+            .collect()
+    };
+    a.act("test:take", Some(vessel()), none())
+        .expect("the vessel taken");
+    assert_eq!(
+        parent(&run.replay(), vessel()),
+        (Some(w1()), Some(1)),
+        "in the left hand"
+    );
+    // Restarted from the log, the world gives the same hand.
+    run.stop();
+    let (run, mut a, _) = serve_on("i5608b", store);
+    // The Soul goes on from its last intent's sequence (the take's), as its gateway does.
+    a.2 = 1;
+    assert_eq!(
+        parent(&run.replay(), vessel()),
+        (Some(w1()), Some(1)),
+        "still in the left hand"
+    );
+    a.act("test:wave", Some(w1()), none())
+        .expect("the wave lands");
+    let first = moved(&run, "souls:wave", 0);
+    println!("#5608 the vessel in the left hand: the wave names {first:?}");
+    assert_eq!(first, ["souls:hand-right"], "the empty right hand");
+    // A move at the thing it holds (a held point) uses the hand that holds it, as before.
+    a.act("test:sip", Some(vessel()), none())
+        .expect("the sip lands");
+    let sip = moved(&run, "souls:consume", 0);
+    println!("#5608 the vessel in the left hand: a consume at it names {sip:?}");
+    assert!(
+        sip.contains(&"souls:hand-left".to_owned()),
+        "the hand that holds it"
+    );
+    // A press at the rack (the take's own press was the first) takes the empty hand; one whose form needs the vessel
+    // in hand uses the hand that holds it.
+    a.act("test:ring_by_hand", Some(rack()), none())
+        .expect("the ring lands");
+    let press = moved(&run, "souls:press", 1);
+    println!("#5608 the vessel in the left hand: a press at the rack names {press:?}");
+    assert_eq!(press, ["souls:hand-right"], "the empty right hand");
+    a.act("test:ring_holding", Some(rack()), none())
+        .expect("the ring lands");
+    let holding = moved(&run, "souls:press", 2);
+    println!("#5608 the vessel in the left hand: a press that needs it held names {holding:?}");
+    assert_eq!(holding, ["souls:hand-left"], "the hand that holds it");
+    a.act("test:take", Some(near_can()), none())
+        .expect("the can taken");
+    assert_eq!(
+        parent(&run.replay(), near_can()),
+        (Some(w1()), Some(2)),
+        "in the right hand"
+    );
+    let item = Value::Array(vec![Value::Array(vec![
+        Value::Bytes(b"item".to_vec()),
+        vessel().to_value(),
+    ])]);
+    a.act("test:put", Some(rack()), p(&[(1, item)]))
+        .expect("the vessel put down");
+    a.act("test:wave", Some(w1()), none())
+        .expect("the wave lands");
+    let second = moved(&run, "souls:wave", 1);
+    println!("#5608 the can in the right hand: the wave names {second:?}");
+    assert_eq!(second, ["souls:hand-left"], "the empty left hand");
+    run.stop();
+}
+
+/// An act's final answer: its sequence, and its receipt's entries or its refusal's name.
+type Final = (u64, Result<Vec<u64>, String>);
+
+/// A 6 m walk arriving at tick 1, then `verb` on the walker's own body at tick 10, run to tick 400: the world, then
+/// each act's final answer.
+fn walk_then(verb: &str) -> (Run, Final, Final) {
+    let run = lockstep();
+    let (walk, wave) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
+    let arrive = |tick, sequence, verb: &str, target, parameters, reply| {
+        let bytes = intent_bytes(w1(), sequence, verb, target, parameters);
+        run.world
+            .events
+            .send(answers::Event::ArrivalAt { tick, bytes, reply })
+            .unwrap();
+    };
+    arrive(
+        1,
+        1,
+        "test:walk",
+        Some(ground()),
+        point(south(6_000_000)),
+        walk.0,
+    );
+    arrive(10, 2, verb, Some(w1()), BTreeMap::new(), wave.0);
+    let (done, ran) = std::sync::mpsc::channel();
+    run.world
+        .events
+        .send(answers::Event::RunTo { tick: 400, done })
+        .unwrap();
+    ran.recv().unwrap();
+    let final_of = |rx: &std::sync::mpsc::Receiver<Vec<u8>>| {
+        let ends: Vec<_> = rx
+            .try_iter()
+            .filter(|f| answers::progress_of(f).is_none())
+            .collect();
+        assert_eq!(ends.len(), 1, "one final answer");
+        answer_in(&ends[0])
+    };
+    let (walked, then) = (final_of(&walk.1), final_of(&wave.1));
+    println!("#4171 {verb} while walking: walk {walked:?}, {verb} {then:?}");
+    (run, walked, then)
 }
 
 // --- 0.133 N1: the never-stuck ladder in a served world ---------------------------------------------------------------
@@ -1324,22 +2209,9 @@ fn ringed(gap: bool, staying: bool) -> Result<Bodies, replica::effects::Refusal>
         if gap { in_the_gap() } else { at2() },
         Quat::IDENTITY,
     )?;
-    let mut ring = vec![
-        (424_264, 424_264),
-        (0, 600_000),
-        (-424_264, 424_264),
-        (-600_000, 0),
-        (-424_264, -424_264),
-        (0, -600_000),
-        (424_264, -424_264),
-    ];
-    if !gap {
-        ring.push((600_000, 0));
-    }
     let mut places = Vec::new();
-    for (k, (dx, dz)) in ring.into_iter().enumerate() {
+    for (k, at) in ring(gap).into_iter().enumerate() {
         let who = id(40 + k as u64);
-        let at = Vec3::new(at1().x + dx, 0, at1().z + dz);
         places.push((
             who,
             town.surfaces[&ground].place(who, frame, at, Quat::IDENTITY)?,
@@ -1356,6 +2228,25 @@ fn ringed(gap: bool, staying: bool) -> Result<Bodies, replica::effects::Refusal>
         b.runner.staying.insert(w2());
     }
     Ok(b)
+}
+
+/// Where the ring's bodies stand: 0.6 m round the first walker, every way but east when `gap`.
+fn ring(gap: bool) -> Vec<Vec3> {
+    let mut ring = vec![
+        (424_264, 424_264),
+        (0, 600_000),
+        (-424_264, 424_264),
+        (-600_000, 0),
+        (-424_264, -424_264),
+        (0, -600_000),
+        (424_264, -424_264),
+    ];
+    if !gap {
+        ring.push((600_000, 0));
+    }
+    ring.into_iter()
+        .map(|(dx, dz)| Vec3::new(at1().x + dx, 0, at1().z + dz))
+        .collect()
 }
 
 fn ring_with_a_still_body() -> Result<Bodies, replica::effects::Refusal> {
@@ -1487,14 +2378,19 @@ fn n1_a_still_body_in_the_only_way_is_stepped_aside_and_the_walker_arrives() {
     run.world.stop();
 }
 
-/// 0.133 N1: the same ring, the second body staying by its own order. Nothing makes way: routed again at 3 s, then a
-/// shoulder turn at 9 s; the staying body is never moved.
+/// E16 (#2787), a Soul staying in a doorway: the same ring, the second body in its only gap staying by its own order.
+/// Nothing makes way: routed again at 3 s, then a shoulder turn at 9 s, and the walker squeezes past it and arrives
+/// (before E16 the guard of #4215 held it there, and its order ended `goal-unreachable` at 15 s). The staying body is
+/// never moved, and no step of the walker's is longer than its speed allows.
 #[test]
-fn n1_a_staying_body_is_never_moved_and_the_walker_turns_its_shoulder_at_9_s() {
+fn e16_a_soul_staying_in_the_only_way_is_squeezed_past_at_the_shoulder_turn() {
     let run = lockstep_with(ring_with_a_staying_body);
     let (answer, rungs) = walk_in(&run, east(), 500);
     let r = run.replay();
-    println!("N1 shoulder: {answer:?}; rungs {:?}", names(&rungs));
+    println!(
+        "E16 staying in the gap: {answer:?}; rungs {:?}",
+        names(&rungs)
+    );
     let when = |n: &str| rungs.iter().find(|r| r.1 == n).map(|r| r.0);
     let reroute = when("souls:reroute").expect("routed again");
     let shoulder = when("souls:shoulder-turn").expect("a shoulder turn");
@@ -1504,32 +2400,127 @@ fn n1_a_staying_body_is_never_moved_and_the_walker_turns_its_shoulder_at_9_s() {
         when("souls:step-aside").is_none(),
         "a staying body is never moved"
     );
+    assert!(
+        when("souls:order-ended").is_none(),
+        "not ended: {:?}",
+        names(&rungs)
+    );
+    assert!(matches!(answer, (1, Ok(_))), "the walk arrives: {answer:?}");
     assert_eq!(at(&r, w2()), in_the_gap(), "never moved");
+    let mut stood = ring(true);
+    stood.push(in_the_gap());
+    assert_walked(&run, w1(), &stood);
     run.world.stop();
 }
 
-/// 0.133 N1: a walker in a closed ring of bodies staying by their own orders gets nowhere: routed again at 3 s, a
-/// shoulder turn at 9 s, and at 15 s its order ends by name, `goal-unreachable`, the entry naming how far it is from
-/// its leg's end; the walk's receipt is that refusal.
+/// E16 (#2787): a walker walled in by a closed ring of Souls each staying by its own order is not trapped: routed
+/// again at 3 s, then at the shoulder turn (9 s) it squeezes out between them and arrives; none of them is moved.
 #[test]
-fn n1_a_walker_that_gets_nowhere_ends_goal_unreachable_at_15_s() {
+fn e16_a_walker_ringed_in_by_souls_staying_squeezes_out() {
     let run = lockstep_with(ring_closed);
     let (answer, rungs) = walk_in(&run, east(), 500);
-    println!("N1 unreachable: {answer:?}; rungs {:?}", names(&rungs));
-    assert_eq!(answer, (1, Err("goal-unreachable".to_owned())));
+    let r = run.replay();
+    println!("E16 closed ring: {answer:?}; rungs {:?}", names(&rungs));
     let when = |n: &str| rungs.iter().find(|r| r.1 == n);
     assert!(when("souls:reroute").expect("routed again").0 >= 3_000_000);
     assert!(when("souls:shoulder-turn").expect("a shoulder turn").0 >= 9_000_000);
-    let ended = when("souls:order-ended").expect("its order ended");
-    assert!(ended.0 >= 15_000_000, "at 15 s: {}", ended.0);
-    assert_eq!(ended.3[&3], Value::Bytes(b"goal-unreachable".to_vec()));
-    let Value::Bytes(why) = &ended.3[&4] else {
-        panic!("what it waited for")
-    };
-    let why = String::from_utf8_lossy(why);
-    println!("N1 unreachable: {why}");
-    assert!(why.contains("no progress for"), "{why}");
+    assert!(
+        when("souls:step-aside").is_none(),
+        "nobody moved by the world"
+    );
+    assert!(matches!(answer, (1, Ok(_))), "the walk arrives: {answer:?}");
+    let (p, e) = (at(&r, w1()), east());
+    let off = (i128::from(p.x - e.x).pow(2) + i128::from(p.z - e.z).pow(2)).isqrt();
+    assert!(
+        off <= i128::from(skills::route::AT_SPOT),
+        "the walker arrived: {off} µm off"
+    );
+    assert_eq!(at(&r, w2()), at2(), "the second body where it stood");
+    assert_walked(&run, w1(), &ring(false));
     run.world.stop();
+}
+
+/// `who`'s path in the log (E16). Sample to sample it moves no further than walking speed allows over the time it
+/// could have walked: one tick after a sample standing still (a jump after a stand is caught), at most a keyframe's
+/// span after one walking. Nothing teleports. And it never comes nearer one radius and slack, the shoulder turn's
+/// squeeze, to any of `stood` (the bodies standing still in its way): it passes them, never through them.
+fn assert_walked(run: &Run, who: Id, stood: &[Vec3]) {
+    const TICK: i128 = 50_000;
+    let speed = i128::from(skills::walk::SPEED);
+    let every = (i128::from(worldd::bodies::KEYFRAME_US) + TICK - 1) / TICK * TICK;
+    let near = |q: Vec3, p: Vec3, s: Vec3| {
+        // The distance from `s` to the segment from `q` to `p`, on the plan.
+        let (ax, az) = (i128::from(p.x - q.x), i128::from(p.z - q.z));
+        let (bx, bz) = (i128::from(s.x - q.x), i128::from(s.z - q.z));
+        let l2 = ax * ax + az * az;
+        let t = if l2 == 0 {
+            0
+        } else {
+            ((ax * bx + az * bz) * 1_000_000 / l2).clamp(0, 1_000_000)
+        };
+        let (cx, cz) = (bx - ax * t / 1_000_000, bz - az * t / 1_000_000);
+        (cx * cx + cz * cz).isqrt()
+    };
+    let log = run.store.0.lock().unwrap().bytes.clone();
+    let mut last: Option<(i64, Vec3, Vec3, Frame)> = None;
+    let (mut fastest, mut samples, mut closest) = (0i128, 0, i128::MAX);
+    for rec in recover(&log).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        for e in Part::read(&rec).unwrap().effects {
+            let Body::Changes(cs) = &e.body else { continue };
+            for c in cs {
+                let Change::Motion(h) = &c.change else {
+                    continue;
+                };
+                if h.node != who {
+                    continue;
+                }
+                let p = h.pose.position;
+                let from = match last {
+                    Some((t, q, v, f)) if h.at > t && f == h.pose.frame => {
+                        let d =
+                            (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt();
+                        let span = i128::from(h.at - t);
+                        let walked = if v == Vec3::ZERO {
+                            TICK
+                        } else {
+                            span.min(every)
+                        };
+                        let most = speed * walked / 1_000_000 + 2_000;
+                        assert!(
+                            d <= most,
+                            "at {} µs: {d} µm in one sample, {span} µs after the last (walking: {}); at most {most}",
+                            h.at,
+                            v != Vec3::ZERO
+                        );
+                        fastest = fastest.max(d * 1_000_000 / span);
+                        q
+                    }
+                    _ => p,
+                };
+                for s in stood {
+                    closest = closest.min(near(from, p, *s));
+                }
+                last = Some((h.at, p, h.linear, h.pose.frame));
+                samples += 1;
+            }
+        }
+    }
+    println!(
+        "E16 {samples} motion samples, fastest {fastest} um/s, closest to a body standing {closest} um"
+    );
+    assert!(samples > 1, "it moved");
+    assert!(
+        fastest <= speed + 2_000,
+        "never faster than walking: {fastest} um/s"
+    );
+    let squeeze = i128::from(skills::route::ROOM + skills::route::SLACK);
+    assert!(
+        closest >= squeeze - 5_000,
+        "past the bodies standing, never through them: {closest} um from one (the squeeze keeps {squeeze})"
+    );
 }
 
 /// A point as the ladder's entries write it: `[x, y, z]` µm.
@@ -1578,6 +2569,7 @@ fn n1_a_body_found_off_the_ground_walks_out() {
         ],
         y0: 0,
         y1: 2_000_000,
+        loose: false,
     });
     let patch = cut_floor(&scene, HUMAN_RADIUS, GroundTurn::NONE).expect("the new ground");
     b.town
@@ -1661,6 +2653,15 @@ fn endings(run: &Run) -> Vec<String> {
     out
 }
 
+/// Whether the log holds a tick's record after its first `kept` records: a world started again on it has run a tick.
+fn ticked_after(run: &Run, kept: usize) -> bool {
+    let log = run.store.0.lock().unwrap().bytes.clone();
+    recover(&log).unwrap().records.iter().skip(kept).any(|rec| {
+        !sim::recorder::is_input(rec)
+            && Part::read(rec).is_ok_and(|p| p.rest.contains_key(&answers::TICK))
+    })
+}
+
 /// N2 (0.133): a world stopped with a form's run open (a take, walking to its thing) and a gateway walk under way,
 /// then started again from its log. The open run is ended `restart` in the log in the first tick; each intent, sent
 /// again as the gateway sends the unanswered ones, starts afresh and ends with its receipt, well before its deadline.
@@ -1673,15 +2674,27 @@ fn n2_a_run_open_at_a_restart_ends_by_name_and_its_intent_starts_again() {
     let (run, mut a, mut b) = serve_on("n2a", store.clone());
     b.send("test:walk", Some(ground()), point(south(12_000_000)));
     b.started();
-    std::thread::sleep(Duration::from_millis(1500));
+    // Each wait is on the world, not on a time: here the walker's first step in the log, below the restarted world's
+    // first tick.
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while at(&run.replay(), w2()) == at2() && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
     a.send("test:take", Some(vessel()), BTreeMap::new());
     a.started();
     let (take, walk) = (a.3.clone(), b.3.clone());
     assert_ne!(at(&run.replay(), w2()), at2(), "the walker was under way");
     run.world.stop();
+    let kept = recover(&store.0.lock().unwrap().bytes.clone())
+        .unwrap()
+        .records
+        .len();
 
     let (run, mut a, mut b) = serve_on("n2b", store);
-    std::thread::sleep(Duration::from_millis(300));
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while !ticked_after(&run, kept) && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert_eq!(
         endings(&run),
         ["souls:restart"],
@@ -1856,4 +2869,1297 @@ fn a2_4_a_walk_to_a_spot_ringed_by_bodies_arrives_through_make_way() {
         "on its spot: {off} µm off"
     );
     run.world.stop();
+}
+
+// ---- 0.135 R2 off the clock (follow-up to #4564): a lift whose way must turn its load waits for it off the clock. --
+
+/// How many crews lift in one tick.
+const CREWS: u64 = 20;
+
+/// Crew `k`'s front and back walkers and its plank.
+fn crew(k: u64) -> (Id, Id, Id) {
+    (id(100 + 2 * k), id(101 + 2 * k), id(200 + k))
+}
+
+/// Where crew `k`'s front and back stand: as A4's two, the crews in a row north of them 2.5 m apart.
+fn crew_at(k: u64) -> (Vec3, Vec3) {
+    let z = at1().z + k as i64 * 2_500_000;
+    (Vec3::new(at1().x, 0, z), Vec3::new(at2().x, 0, z))
+}
+
+/// Where every crew's lift sends its front: inside a room of walls with no door, 4 m square, east of the crews.
+fn sealed() -> Vec3 {
+    Vec3::new(-30_000_000, 0, 54_000_000)
+}
+
+/// The zone's place: the replica's root, the open ground under it (so a carry reads its fixed geometry, 0.135 C7).
+fn zone_place() -> Id {
+    id(90)
+}
+
+/// The test world with the crews and their planks, on an open ground under the zone's place, and the sealed room's
+/// walls: each plank between its crew's two (as A4's), the crews in a row west of the room.
+fn crews_world() -> Replica {
+    let g = ground();
+    let mut changes = vec![create(g, OPEN_GROUND, zone_place(), Vec3::ZERO)];
+    let (on, mut wall) = create(id(91), WALLS, g, sealed());
+    let int =
+        |n: i64| u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint);
+    let rows = [
+        [0, 2_000, 2_000, 100],
+        [0, -2_000, 2_000, 100],
+        [2_000, 0, 100, 2_000],
+        [-2_000, 0, 100, 2_000],
+    ]
+    .iter()
+    .map(|[cx, cz, hx, hz]| Value::Array([*cx, *cz, *hx, *hz, 0, 0, 2_400].map(int).to_vec()))
+    .collect();
+    if let Change::Create { fields, .. } = &mut wall {
+        fields.insert(sim::ground::scene::F_SOLIDS, Value::Array(rows));
+    }
+    changes.push((on, wall));
+    for k in 0..CREWS {
+        let ((f, b, plank), (at_f, at_b)) = (crew(k), crew_at(k));
+        changes.push(create(f, WALKER, g, at_f));
+        changes.push(create(b, WALKER, g, at_b));
+        changes.push(create(
+            plank,
+            PLANK,
+            g,
+            Vec3::new(at_b.x + 1_350_000, 0, at_b.z),
+        ));
+    }
+    world_of(zone_place(), changes)
+}
+
+fn crews_bodies() -> Result<Bodies, replica::effects::Refusal> {
+    let (town, ground) = town();
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    let mut placed = Vec::new();
+    for k in 0..CREWS {
+        let ((f, b, _), (at_f, at_b)) = (crew(k), crew_at(k));
+        placed.push(town.surfaces[&ground].place(f, frame, at_f, Quat::IDENTITY)?);
+        placed.push(town.surfaces[&ground].place(b, frame, at_b, Quat::IDENTITY)?);
+    }
+    let mut b = Bodies::new(town, 50_000)?;
+    for p in placed {
+        b.add_body(humanoid(), p)?;
+    }
+    Ok(b)
+}
+
+/// What a lift was answered, and at which tick.
+type Lift = (i64, Result<Vec<u64>, String>);
+
+/// The crews' run: what each lift was answered and at which tick, the zone's state after it, and the clock's ticks
+/// over the 50 ms budget while the lifts were taken and answered (ticks 4 to 8), and the longest of those ticks.
+#[derive(Debug, PartialEq)]
+struct Lifted {
+    answers: Vec<Lift>,
+    state: [u8; 32],
+    over: u64,
+    longest_us: u64,
+    /// What the engine still keeps for lifts' ways after the run: lifts waiting, ways back not yet read.
+    kept: (usize, usize),
+}
+
+/// In lockstep, every crew's carry is proposed (tick 1), joined (2) and started (3), then every crew lifts its plank
+/// in tick 4, its front sent into the sealed room east of them: the straight way there clips the room's walls, so each
+/// lift's way is searched off the clock, and no way gets in (the costliest search: its whole budget, or its band).
+/// `deadline`, when given, is how long each act stays open. With `both`, each crew's two carriers lift in tick 4, each
+/// to 5 m east of its front on clear ground: the front's lift lands when its way comes back, the back's is refused
+/// `carry-lifted`.
+fn crews_lift(deadline: Option<replica::time::Micros>, both: bool) -> Lifted {
+    let store = Mem::with(Vec::new());
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.lockstep = true;
+    cfg.measures = true;
+    if let Some(d) = deadline {
+        cfg.deadline = d;
+    }
+    cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| crews_bodies()));
+    cfg.engine = Some((
+        tree_rules(),
+        vec![activity(CARRY, ["test:front", "test:back"])],
+    ));
+    let rules = Rules {
+        kinds: entries().into(),
+        moves: Json::Obj(Vec::new()),
+    };
+    let world = answers::start(crews_world(), rules, store.clone(), cfg).expect("the world starts");
+    let run = Run {
+        world,
+        store,
+        path: std::env::temp_dir().join("r2-off-clock-unused.sock"),
+    };
+    let run_to = |tick| {
+        let (done, ran) = std::sync::mpsc::channel();
+        run.world
+            .events
+            .send(answers::Event::RunTo { tick, done })
+            .unwrap();
+        ran.recv().expect("the clock ran")
+    };
+    let mut sequence = BTreeMap::<Id, u64>::new();
+    let mut ask = |tick, soul: Id, verb: &str, target, parameters| {
+        let s = sequence.entry(soul).or_default();
+        *s += 1;
+        let (reply, rx) = std::sync::mpsc::channel();
+        let bytes = intent_bytes(soul, *s, verb, Some(target), parameters);
+        run.world
+            .events
+            .send(answers::Event::ArrivalAt { tick, bytes, reply })
+            .unwrap();
+        rx
+    };
+    let answered = |rx: &std::sync::mpsc::Receiver<Vec<u8>>| {
+        rx.try_iter()
+            .find(|f| answers::progress_of(f).is_none())
+            .map(|f| answer_in(&f).1)
+    };
+    let health = || {
+        let h = parse(&run.world.measures.as_ref().unwrap().health(0)).unwrap();
+        let int = |v: Option<&Json>| match v {
+            Some(Json::Int(n)) => *n as u64,
+            other => panic!("a count: {other:?}"),
+        };
+        // The last tick's time: its phases' sum.
+        let last = match h.get("last_tick_us") {
+            Some(Json::Obj(phases)) => phases.iter().map(|(_, us)| int(Some(us))).sum(),
+            other => panic!("the last tick's phases: {other:?}"),
+        };
+        (int(h.get("over_budget")), last)
+    };
+    let role = |r: &str| p(&[(1, Value::Text(name(r)))]);
+    let proposed: Vec<_> = (0..CREWS)
+        .map(|k| {
+            let kind = p(&[(1, Value::Text(name(&fullname(CARRY))))]);
+            ask(1, crew(k).0, "activity:propose", ground(), kind)
+        })
+        .collect();
+    run_to(1);
+    let carries: Vec<Id> = proposed
+        .iter()
+        .map(|rx| run.created(&answered(rx).expect("answered").expect("proposed"), CARRY))
+        .collect();
+    let mut steps = Vec::new();
+    for (k, &c) in carries.iter().enumerate() {
+        let (f, b, _) = crew(k as u64);
+        steps.push((2, ask(2, f, "activity:join", c, role("test:front"))));
+        steps.push((2, ask(2, b, "activity:join", c, role("test:back"))));
+        steps.push((3, ask(3, f, "activity:start", c, BTreeMap::new())));
+    }
+    run_to(3);
+    for (tick, rx) in &steps {
+        let a = answered(rx).unwrap_or_else(|| panic!("tick {tick}: unanswered"));
+        a.unwrap_or_else(|r| panic!("tick {tick}: {r}"));
+    }
+    let (over_before, _) = health();
+    let mut lifts = Vec::new();
+    for (k, &c) in carries.iter().enumerate() {
+        let ((f, b, plank), (at_f, _)) = (crew(k as u64), crew_at(k as u64));
+        let to = match both {
+            true => Vec3::new(at_f.x + 5_000_000, 0, at_f.z),
+            false => sealed(),
+        };
+        let lift = p(&[(1, plank.to_value()), (2, point(to).remove(&1).unwrap())]);
+        lifts.push(ask(4, f, "carry:lift", c, lift.clone()));
+        if both {
+            lifts.push(ask(4, b, "carry:lift", c, lift));
+        }
+    }
+    let mut answers: Vec<Option<Lift>> = vec![None; lifts.len()];
+    let (mut state, mut longest_us, mut kept) = ([0; 32], 0, (0, 0));
+    for tick in 4..=8 {
+        let ran = run_to(tick);
+        (state, kept) = (ran.state, ran.ways_kept);
+        longest_us = longest_us.max(health().1);
+        for (a, rx) in answers.iter_mut().zip(&lifts) {
+            if a.is_none() {
+                *a = answered(rx).map(|r| (tick, r));
+            }
+        }
+    }
+    let (over_after, _) = health();
+    run.world.stop();
+    Lifted {
+        answers: answers
+            .into_iter()
+            .map(|a| a.expect("every lift answered"))
+            .collect(),
+        state,
+        over: over_after - over_before,
+        longest_us,
+        kept,
+    }
+}
+
+/// 0.135 R2 off the clock: twenty crews lift in one tick, each lift's way into the sealed room searched (up to
+/// `turn::BUDGET` poses, a few milliseconds each in release). The searches run on the way thread, never on the clock
+/// (there a search panics the clock in a debug build and is counted in a release build), so no tick runs over its
+/// 50 ms, and each lift is answered the tick after it was taken, lockstep having waited for its way before that tick
+/// as it waits for every check. Run again with the same inputs, every answer lands at the same tick and the zone ends
+/// in the same state.
+#[test]
+fn r2_twenty_crews_lift_in_one_tick_and_every_tick_is_on_time() {
+    let on_clock = sim::commit::checks_on_clock();
+    let first = crews_lift(None, false);
+    println!(
+        "R2 off the clock: {} lifts answered {:?}; ticks 4 to 8 over budget {}, the longest of them {} µs",
+        first.answers.len(),
+        first
+            .answers
+            .iter()
+            .map(|(t, r)| (*t, r.as_ref().map(|_| "lifted").map_err(String::as_str)))
+            .collect::<BTreeSet<_>>(),
+        first.over,
+        first.longest_us
+    );
+    assert_eq!(
+        sim::commit::checks_on_clock(),
+        on_clock,
+        "no search on the clock"
+    );
+    assert!(
+        first.answers.iter().all(|(tick, _)| *tick == 5),
+        "each lift answered the tick after it was taken: {:?}",
+        first.answers
+    );
+    assert!(
+        first.answers.iter().all(|(_, r)| matches!(
+            r.as_ref().map_err(String::as_str),
+            Err("carry-unproven" | "carry-load-blocked")
+        )),
+        "each searched, and no way into the sealed room: {:?}",
+        first.answers
+    );
+    // The time bound holds a release build to the 50 ms tick; a debug build on a loaded runner is only reported.
+    if !cfg!(debug_assertions) {
+        assert_eq!(first.over, 0, "no tick over its budget");
+    }
+    assert_eq!(
+        first.kept,
+        (0, 0),
+        "nothing kept for the lifts once answered"
+    );
+    let again = crews_lift(None, false);
+    assert_eq!(
+        again.answers, first.answers,
+        "the same answers at the same ticks"
+    );
+    assert_eq!(again.state, first.state, "the same state: the run replays");
+}
+
+/// 0.135 R2 off the clock: a lift whose way has not come back by its act's deadline is refused `carry-way-late`, and
+/// the way that comes back after is dropped (each act open one microsecond: the ways come back before tick 5 and the
+/// deadlines pass at its start).
+#[test]
+fn r2_a_lift_whose_way_is_late_is_refused_by_name() {
+    let late = crews_lift(Some(1), false);
+    assert!(
+        late.answers
+            .iter()
+            .all(|a| *a == (5, Err("carry-way-late".to_owned()))),
+        "{:?}",
+        late.answers
+    );
+    assert_eq!(late.kept, (0, 0), "nothing kept for the late lifts");
+}
+
+/// 0.135 R2 off the clock (review of #4593): both carriers of each crew lift their carry in one tick. Both wait for
+/// their ways; when the ways come back the front's lift lands and the back's, the same lift, is answered already done
+/// (#5373) before it reads its way. Nothing is kept for either afterwards: no lift waiting, no way (and no ground's
+/// geometry) held.
+#[test]
+fn r2_two_carriers_lift_one_carry_in_one_tick_and_nothing_is_kept() {
+    let both = crews_lift(None, true);
+    for (k, pair) in both.answers.chunks(2).enumerate() {
+        assert!(
+            matches!(&pair[0], (5, Ok(_))),
+            "crew {k}'s front lifts: {:?}",
+            pair[0]
+        );
+        assert!(
+            matches!(&pair[1], (5, Ok(_))),
+            "crew {k}'s back: already done, {:?}",
+            pair[1]
+        );
+    }
+    assert_eq!(both.kept, (0, 0), "nothing kept for the lifts");
+}
+
+/// N14: a lift whose one cabin runs across and back between its low stop (where it is declared, its stand point 800 mm
+/// south) and its high stop 4 m north, east of the walkers. Its `board` sets it off (`under_way`, as the cable car's
+/// `ride`) and needs it not under way; it is left by a rise.
+fn lift() -> Id {
+    id(12)
+}
+fn lift_at() -> Vec3 {
+    Vec3::new(-36_000_000, 0, 30_000_000)
+}
+fn lift_entry() -> Json {
+    parse(
+        r#"{ "format": "souls-entry/1", "kind": "test:lift", "owner": "thing",
+      "state": { "under_way": { "n": 28, "type": "bool", "default": false, "audience": { "rule": "everyone" } } },
+      "points": { "low": { "role": "stand", "at_mm": [0, 0, -800], "yaw_mdeg": 0 },
+        "high": { "role": "stand", "at_mm": [0, 0, 3200], "yaw_mdeg": 0 } },
+      "slots": { "cabin": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 450, 0], "stand": "low" } },
+      "geometry": { "bounds_mm": [2000, 3000, 6000] },
+      "forms": {
+        "board": { "who": "anyone", "starts": "act",
+          "takes": { "seat": { "type": "slot",
+            "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 } } },
+          "needs": [{ "need": "state", "field": "under_way", "is": false }, { "need": "slot_free", "slot": { "arg": "seat" } }],
+          "steps": [{ "step": "walk_to", "point": { "arg": "seat" } }, { "step": "sit", "slot": { "arg": "seat" } }],
+          "effects": [{ "change": "reparent", "what": "actor", "into": { "arg": "seat" }, "event": "boarded" },
+            { "change": "set", "field": "under_way", "to": true, "event": "set_off" }] },
+        "get_off": { "who": "anyone", "starts": "act", "steps": [{ "step": "rise" }] } },
+      "ride": { "seats": ["cabin"], "stops": ["low", "high"], "returns": true, "start": "board",
+        "speed_mm_s": 1000, "ground": "level" } }"#,
+    )
+    .unwrap()
+}
+/// How long the lift's cabin waits at each stop here, µs: 8 s, not a ride's 3 minutes, so a test sees a whole lap (8 s
+/// at the low stop from the world's start, 4 s up, 8 s at the high stop, 4 s down, and again).
+const LIFT_STOP: i64 = 8_000_000;
+/// The lift's cabin seat as a served world registers it, and its run (`sim::courses::rides::seat_runs`, as
+/// `worldd::places::runs` gives it) on the open ground, from simulation time zero, each stop
+/// [`LIFT_STOP`] long.
+fn lift_place(ground: Id) -> (sim::slots::PlaceAt, sim::courses::rides::SeatRun) {
+    let place = sim::slots::PlaceAt {
+        thing: lift(),
+        place: replica::moves::Place {
+            slot: 1,
+            height: 450_000,
+            stand: [0, -800_000],
+        },
+        point: Vec3::new(lift_at().x, 450_000, lift_at().z),
+        facing: Quat::IDENTITY,
+        floor: ground,
+        more: Vec::new(),
+    };
+    let seats = BTreeMap::from([(1, place.clone())]);
+    let at = lift_at();
+    let mut runs = sim::courses::rides::seat_runs(
+        &lift_entry(),
+        &seats,
+        &|p: Vec3| p.plus(at).ok(),
+        &|_, _| Some(0),
+        0,
+    );
+    assert_eq!(runs.len(), 1, "the cabin runs");
+    let mut r = runs.remove(0);
+    for s in &mut r.course.stations {
+        s.dwell = LIFT_STOP;
+    }
+    r.course.within = r.course.load().expect("a lap").period;
+    assert_eq!(r.ends.len(), 1, "its trip's end sets under_way back");
+    (place, r)
+}
+
+/// The lift's `under_way` (field 28) as the log has it: 1 set off, 0 not.
+fn under_way(r: &Replica) -> Option<Value> {
+    let t = r.tree();
+    t.node(t.handle(lift()).unwrap())
+        .unwrap()
+        .fields()
+        .get(&28)
+        .cloned()
+}
+
+#[test]
+fn n14_lift_fixture_refuses_before_start_and_admits_at_its_actual_stop() {
+    let b = bodies().expect("the fixture's bodies");
+    assert_eq!(
+        b.slots.boardable_seat(lift(), -1).unwrap_err().name,
+        "boarding-frame-away"
+    );
+    b.slots
+        .boardable_seat(lift(), 0)
+        .expect("the fixture starts at its actual low stop at simulation time zero");
+}
+
+/// A real gateway connection to the existing controlled simulation fixture.
+fn n14_client(run: &Run, soul: Id) -> Client {
+    let (client, server) = UnixStream::pair().unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let door = run.world.door();
+    std::thread::spawn(move || answers::serve(door, server));
+    Client(client, soul, 0, Vec::new(), Vec::new())
+}
+
+/// Advance the authoritative simulation clock, waiting for checks and durable answers.
+fn n14_at(run: &Run, ms: i64) {
+    let (done, ran) = std::sync::mpsc::channel();
+    run.world
+        .events
+        .send(answers::Event::RunTo {
+            tick: ms / 50,
+            done,
+        })
+        .unwrap();
+    ran.recv_timeout(Duration::from_secs(20)).unwrap();
+}
+
+/// The sync response proves the gateway queued the preceding intent before RunTo is sent.
+/// No simulation tick runs while this barrier is waiting.
+fn n14_act(
+    run: &Run,
+    client: &mut Client,
+    verb: &str,
+    through_ms: i64,
+) -> Result<Vec<u64>, String> {
+    client.send(verb, Some(lift()), BTreeMap::new());
+    client.raw(
+        &encode(&Value::Map(BTreeMap::from([(
+            replica::sync::wire::ASK,
+            Value::Uint(1),
+        )])))
+        .unwrap(),
+    );
+    let mut len = [0; 4];
+    client.0.read_exact(&mut len).unwrap();
+    let mut frame = vec![0; u32::from_be_bytes(len) as usize];
+    client.0.read_exact(&mut frame).unwrap();
+    let Value::Map(sync) = decode(&frame).unwrap().value else {
+        panic!("a sync answer")
+    };
+    assert_eq!(sync.get(&replica::sync::wire::ASK), Some(&Value::Uint(1)));
+    n14_at(run, through_ms);
+    client.answer()
+}
+
+/// N14: a Soul boards a cabin at its stop through the gateway, setting the lift off; another is refused while it is
+/// under way. The rider is carried in its seat while the cabin is between stops (a rise is refused `boarding-frame-away`
+/// and it stays in the slot), and gets off at the far stop, on its feet at that stop's stand point, 4 m from where it
+/// got on: never set down mid-way, never left aloft. The trip ended at that stop (`under_way` back to false), so the
+/// lift is never stuck under way: while the cabin is away a board is refused before any walk, saying when it is back,
+/// and once it is back the Soul boards it again.
+#[test]
+fn n14_a_soul_rides_a_cabin_gets_off_at_the_far_stop_and_boards_again_through_the_gateway() {
+    let run = lockstep();
+    let (mut a, mut b) = (n14_client(&run, w1()), n14_client(&run, w2()));
+    let boarded = n14_act(&run, &mut a, "test:board", 7_000);
+    println!("N14 board: {boarded:?}");
+    boarded.expect("boarded at its stop");
+    let r = run.replay();
+    assert_eq!(parent(&r, w1()), (Some(lift()), Some(1)));
+    assert_eq!(under_way(&r), Some(Value::Uint(1)), "set off");
+    // The world wrote the cabin's course onto the lift at its start, for every copy and the page to read.
+    let t = r.tree();
+    let written = t
+        .node(t.handle(lift()).unwrap())
+        .unwrap()
+        .fields()
+        .get(&replica::schedule::F_SEAT_COURSES)
+        .cloned();
+    let Some(Value::Map(courses)) = written else {
+        panic!("no seat courses on the lift: {written:?}")
+    };
+    let course = replica::schedule::course::Course::read(&courses[&1]).expect("a course");
+    assert_eq!(course.stations.len(), 2);
+    assert_eq!(course.stations[1].at.z - course.stations[0].at.z, 4_000_000);
+    // The gateway still frames real requests, while the existing lockstep fixture owns simulation time.
+    // Completed ticks, rather than wall time or request starvation, determine every phase below.
+    let lap = course.t0;
+    assert_eq!(lap, 0, "the course and simulation share their origin");
+    let into = || Duration::from_micros((run.world.beat.read().0 * 50_000 - lap).max(0) as u64);
+    let at = |ms| n14_at(&run, ms);
+    println!("N14 boarded {:?} into the lap", into());
+    let other = n14_act(&run, &mut b, "test:board", 7_500);
+    println!("N14 another board while under way: {other:?}");
+    assert!(other.is_err(), "its one seat is taken");
+    // On its way to the far stop (it leaves 8 s in and takes 4 s): carried, not set down.
+    at(10_000);
+    let away = n14_act(&run, &mut a, "test:get_off", 10_200);
+    println!("N14 get off on the way: {away:?} {:?} into the lap", into());
+    assert_eq!(away, Err("boarding-frame-away".to_owned()));
+    assert_eq!(
+        parent(&run.replay(), w1()),
+        (Some(lift()), Some(1)),
+        "still in its seat"
+    );
+    // At the far stop (12 s in, for 8 s), the actual world has ended the trip.
+    at(12_500);
+    assert_eq!(
+        under_way(&run.replay()),
+        Some(Value::Uint(0)),
+        "the trip ended at the stop"
+    );
+    let off = n14_act(&run, &mut a, "test:get_off", 16_000);
+    println!(
+        "N14 get off at the far stop: {off:?} {:?} into the lap",
+        into()
+    );
+    off.expect("gets off at the far stop");
+    // It steps off its seat to the stop's stand point over the rise's recovery (sim::slots::step_track): read where it
+    // stands once that step is in the stream.
+    at(16_500);
+    let r = run.replay();
+    assert_eq!(parent(&r, w1()), (Some(ground()), None), "on the ground");
+    let t = r.tree();
+    let p = t
+        .node(t.handle(w1()).unwrap())
+        .unwrap()
+        .place()
+        .unwrap()
+        .position;
+    let high = Vec3::new(lift_at().x, 0, lift_at().z + 3_200_000);
+    println!("N14 stands at {p:?}, the far stand point {high:?}");
+    assert!(
+        (p.x - high.x).abs() <= 300_000 && (p.z - high.z).abs() <= 300_000,
+        "at the far stop's stand point"
+    );
+    // While the cabin is on its way back, a board is refused before any walk, saying when it is back.
+    at(21_000);
+    let early = n14_act(&run, &mut a, "test:board", 21_200);
+    println!(
+        "N14 board while the cabin is away: {early:?} {:?} into the lap",
+        into()
+    );
+    assert_eq!(early, Err("boarding-frame-away".to_owned()));
+    let still = run.replay();
+    let t = still.tree();
+    assert_eq!(
+        t.node(t.handle(w1()).unwrap())
+            .unwrap()
+            .place()
+            .unwrap()
+            .position,
+        p,
+        "not walked toward a cabin that is away"
+    );
+    // Back at its stop: the Soul boards it again.
+    at(24_500);
+    let again = n14_act(&run, &mut a, "test:board", 31_500);
+    println!("N14 board again: {again:?} {:?} into the lap", into());
+    again.expect("boards again once the cabin is back");
+    let r = run.replay();
+    assert_eq!(parent(&r, w1()), (Some(lift()), Some(1)), "aboard again");
+    assert_eq!(under_way(&r), Some(Value::Uint(1)), "set off again");
+    run.stop();
+}
+
+/// N14 review: a small wheel of four gondolas (bottom, right, top, left of a ring 2 m across, its bottom 0.45 m up), all
+/// boarded from one stand point 1 m in front of it, 5 m north of the first walker. Its `board` names no gondola.
+fn wheel() -> Id {
+    id(13)
+}
+fn wheel_at() -> Vec3 {
+    Vec3::new(-40_000_000, 0, 36_000_000)
+}
+fn wheel_entry() -> Json {
+    parse(
+        r#"{ "format": "souls-entry/1", "kind": "test:wheel", "owner": "thing",
+      "points": { "boarding": { "role": "stand", "at_mm": [0, 0, -1000] }, "out": { "role": "stand", "at_mm": [0, 0, 1000] } },
+      "slots": {
+        "g1": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 450, 0], "stand": "boarding" },
+        "g2": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [2000, 2450, 0], "stand": "boarding" },
+        "g3": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 4450, 0], "stand": "boarding" },
+        "g4": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [-2000, 2450, 0], "stand": "boarding" } },
+      "geometry": { "bounds_mm": [5000, 5000, 3000] },
+      "forms": {
+        "board": { "who": "anyone", "starts": "act",
+          "takes": { "seat": { "type": "slot",
+            "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 } } },
+          "needs": [{ "need": "slot_free", "slot": { "arg": "seat" } }],
+          "steps": [{ "step": "walk_to", "point": { "arg": "seat" } }, { "step": "sit", "slot": { "arg": "seat" } }],
+          "effects": [{ "change": "reparent", "what": "actor", "into": { "arg": "seat" }, "event": "boarded" }] } },
+      "ride": { "seats": ["g1", "g2", "g3", "g4"], "stops": ["boarding", "out"], "returns": false, "start": "board",
+        "speed_mm_s": 1000, "ground": "level" } }"#,
+    )
+    .unwrap()
+}
+/// The wheel's four places as a served world registers them, and their runs, each step a stop of 40 s, the wheel's
+/// clock set so that at the world's start it stands at the step where gondola 1 is at the top, out of reach, and two
+/// others wait at the platform (world time is real time).
+#[allow(clippy::disallowed_methods)]
+fn wheel_places(ground: Id) -> Vec<(sim::slots::PlaceAt, sim::courses::rides::SeatRun)> {
+    let at = wheel_at();
+    let declared = [
+        (1, Vec3::new(0, 450_000, 0)),
+        (2, Vec3::new(2_000_000, 2_450_000, 0)),
+        (3, Vec3::new(0, 4_450_000, 0)),
+        (4, Vec3::new(-2_000_000, 2_450_000, 0)),
+    ];
+    let registered: BTreeMap<u64, sim::slots::PlaceAt> = declared
+        .iter()
+        .map(|(n, p)| {
+            (
+                *n,
+                sim::slots::PlaceAt {
+                    thing: wheel(),
+                    place: replica::moves::Place {
+                        slot: *n,
+                        height: p.y,
+                        stand: [-p.x, -1_000_000 - p.z],
+                    },
+                    point: p.plus(at).unwrap(),
+                    facing: Quat::IDENTITY,
+                    floor: ground,
+                    more: Vec::new(),
+                },
+            )
+        })
+        .collect();
+    let mut runs = sim::courses::rides::seat_runs(
+        &wheel_entry(),
+        &registered,
+        &|p: Vec3| p.plus(at).ok(),
+        &|_, _| Some(0),
+        0,
+    );
+    assert_eq!(runs.len(), 4, "every gondola runs");
+    for r in &mut runs {
+        for s in &mut r.course.stations {
+            s.dwell = 40_000_000;
+        }
+    }
+    // Gondola 1's third stop (two steps round) is the top; start the clock 1 s into it.
+    let table = runs[0].course.load().unwrap();
+    let top = table
+        .legs
+        .iter()
+        .filter(|l| l.stop.is_some())
+        .nth(2)
+        .unwrap()
+        .start;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_micros() as i64;
+    for r in &mut runs {
+        r.course.t0 = now - top - 1_000_000;
+        r.course.within = r.course.load().unwrap().period;
+    }
+    runs.into_iter()
+        .map(|r| (registered[&r.slot].clone(), r))
+        .collect()
+}
+
+/// N14 review: a Soul's `board` on a big wheel names no gondola. At a step where gondola 1 is up the wheel the world
+/// picks one that waits at the platform (not the nearest stand point's first, gondola 1), walks the Soul there and
+/// seats it: it is never sent to a gondola that is aloft.
+#[test]
+fn n14_a_wheel_is_boarded_at_a_gondola_that_waits_while_gondola_1_is_aloft_through_the_gateway() {
+    let (run, mut a, _) = serve("n14w");
+    let boarded = a.act("test:board", Some(wheel()), BTreeMap::new());
+    println!("N14 wheel board: {boarded:?}");
+    boarded.expect("boarded at a waiting gondola");
+    let (parent, slot) = parent(&run.replay(), w1());
+    assert_eq!(parent, Some(wheel()));
+    println!("N14 wheel: in gondola {slot:?}");
+    assert!(
+        matches!(slot, Some(2..=4)),
+        "not gondola 1, aloft: {slot:?}"
+    );
+    run.stop();
+}
+
+// --- A far approach planned off the clock -----------------------------------------------------------------------------
+
+/// Vessel `k` of two past the ring from the walkers, 2 m apart: no straight walk reaches them, so a place to stand at
+/// one is found by a route search.
+fn far_vessel(k: u64) -> Id {
+    id(14 + k)
+}
+fn past_the_ring(k: u64) -> Vec3 {
+    Vec3::new(90_000_000, 0, k as i64 * 2_000_000 - 1_000_000)
+}
+
+/// Two Souls far off take at once, each its own vessel past the ring: each take's approach walk looks for a place to
+/// stand by its vessel from where the Soul stands, a route search round the ring. It runs on the planner, never on
+/// the clock (where a debug build panics the clock, and a release build counts it), and the form waits for it as a
+/// walk does. Both takes land, each vessel in its Soul's hand.
+#[test]
+fn two_far_souls_take_at_once_and_their_approaches_are_planned_off_the_clock() {
+    let on_clock = sim::commit::checks_on_clock();
+    let mut changes = built();
+    for k in 0..2 {
+        changes.push(create(far_vessel(k), VESSEL, ground(), past_the_ring(k)));
+    }
+    let world = || world_of(zone_place(), changes.clone());
+    let run = lockstep_on(world(), bodies);
+    let takes: Vec<_> = [w1(), w2()]
+        .into_iter()
+        .zip(0..)
+        .map(|(w, k)| {
+            let (reply, rx) = std::sync::mpsc::channel();
+            let bytes = intent_bytes(w, 1, "test:take", Some(far_vessel(k)), BTreeMap::new());
+            run.world
+                .events
+                .send(answers::Event::ArrivalAt {
+                    tick: 1,
+                    bytes,
+                    reply,
+                })
+                .unwrap();
+            rx
+        })
+        .collect();
+    let (done, ran) = std::sync::mpsc::channel();
+    run.world
+        .events
+        .send(answers::Event::RunTo { tick: 4_000, done })
+        .unwrap();
+    ran.recv()
+        .expect("the clock ran (a route search on it panics it in a debug build)");
+    let r = run.replay_on(world());
+    for ((rx, w), k) in takes.iter().zip([w1(), w2()]).zip(0..) {
+        let ends: Vec<_> = rx
+            .try_iter()
+            .filter(|f| answers::progress_of(f).is_none())
+            .map(|f| answer_in(&f))
+            .collect();
+        println!(
+            "far take {k}: {ends:?}; body at {:?}, vessel parent {:?}",
+            at(&r, w),
+            parent(&r, far_vessel(k))
+        );
+        assert!(
+            matches!(ends[..], [(1, Ok(_))]),
+            "take {k} answered once, taken: {ends:?}"
+        );
+        assert_eq!(parent(&r, far_vessel(k)).0, Some(w), "in its Soul's hand");
+    }
+    assert_eq!(
+        sim::commit::checks_on_clock(),
+        on_clock,
+        "no route search on the clock"
+    );
+    run.world.stop();
+}
+
+// #5803: serialize the public Motion changes from the existing publication API. The
+// same-frame fixture needs no transfer; resting samples retain the writer's reparent.
+fn motion_start_part(b: &mut Bodies, r: &Replica) -> Part {
+    let mut sequence = r.version();
+    let effects = b
+        .motion(r.tree())
+        .into_iter()
+        .map(|s| {
+            assert!(
+                s.to.is_none(),
+                "this fixture stays on the same support/frame"
+            );
+            let h = s.handoff;
+            let mut changes = vec![ChangeRec {
+                change: Change::Motion(h),
+                rest: Rest::new(),
+            }];
+            if h.linear == Vec3::ZERO {
+                changes.push(ChangeRec {
+                    change: Change::Reparent {
+                        node: h.node,
+                        from: h.pose.frame,
+                        pose: h.pose,
+                    },
+                    rest: Rest::new(),
+                });
+            }
+            let current = sequence;
+            sequence += 1;
+            Effect {
+                envelope: Envelope {
+                    sequence: current,
+                    at: h.at,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: s.audience,
+                    node: h.node,
+                },
+                body: Body::Changes(changes),
+                events: None,
+                rest: Rest::new(),
+            }
+        })
+        .collect();
+    let part = Part::of_effects(r.header().hash().to_bytes(), effects).unwrap();
+    Part::read(&encode(&part.to_value()).unwrap()).unwrap()
+}
+
+fn motion_start_fixture(restart: bool) -> (Bodies, Replica) {
+    let mut b = bodies().unwrap();
+    let mut r = world();
+    // Publish once, then remain quiet for longer than one second.
+    let first = motion_start_part(&mut b, &r);
+    r.apply(&first).unwrap();
+    b.step(1_500_000);
+    assert!(b.motion(r.tree()).is_empty(), "idle bodies stay silent");
+    if restart {
+        // Recreate the controller at the identical recorded resting pose and clock.
+        let prior = b.poses();
+        b = bodies().unwrap();
+        b.begin(1_500_000);
+        assert_eq!(b.poses(), prior);
+    }
+    let started = b.start(vec![(
+        id(5803),
+        worldd::bodies::Asked {
+            body: w1(),
+            actor: Actor::Soul(w1()),
+            ask: worldd::bodies::Ask::Walk {
+                node: ground(),
+                point: Some(south(3_000_000)),
+                gait: None,
+            },
+            fallbacks: Vec::new(),
+        },
+    )]);
+    assert!(
+        started.iter().all(|(_, result)| result.is_ok()),
+        "{started:?}"
+    );
+    (b, r)
+}
+
+fn motion_start_record(catch_up: bool, restart: bool) -> (Vec<u8>, Pose, i64) {
+    // Observe the true first transition in a separate deterministic run. Never
+    // infer its time from the publication clock or the old public sample.
+    let (mut reference, _) = motion_start_fixture(false);
+    let (before, start_at, first_at) = loop {
+        let before = reference.runner.controller.body(w1()).unwrap().pose;
+        let at = reference.runner.now;
+        assert!(at < 2_500_000, "the walk must start");
+        reference.step(at + reference.runner.tick);
+        if reference
+            .runner
+            .controller
+            .body(w1())
+            .unwrap()
+            .pose
+            .position
+            != before.position
+        {
+            break (before, at, reference.runner.now);
+        }
+    };
+    let (mut b, mut r) = motion_start_fixture(restart);
+    let publish_at = first_at + if catch_up { 3 * b.runner.tick } else { 0 };
+    b.step(publish_at);
+    assert_ne!(
+        b.runner.controller.body(w1()).unwrap().pose.position,
+        before.position
+    );
+    let part = motion_start_part(&mut b, &r);
+    let bytes = encode(&part.to_value()).unwrap();
+    r.apply(&part).expect("serialized public motion applies");
+    let mut replay = world();
+    // The initial fixture publication is empty; this public part replays directly.
+    replay.apply(&Part::read(&bytes).unwrap()).unwrap();
+    assert_eq!(replay.tree().to_state(), r.tree().to_state());
+    (bytes, before, start_at)
+}
+
+fn assert_motion_start(bytes: &[u8], before: Pose, at: i64) {
+    let motions: Vec<_> = Part::read(bytes)
+        .unwrap()
+        .effects
+        .into_iter()
+        .flat_map(|e| {
+            let Body::Changes(changes) = e.body else {
+                return Vec::new();
+            };
+            changes
+                .into_iter()
+                .filter_map(|c| match c.change {
+                    Change::Motion(h) if h.node == w1() => Some(h),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let advanced = motions
+        .iter()
+        .position(|h| h.pose.position != before.position)
+        .expect("an advanced sample");
+    assert!(
+        motions[..advanced]
+            .iter()
+            .any(|h| h.pose == before && h.at == at),
+        "public Motion omits the true pre-step endpoint at {at}: {motions:?}"
+    );
+}
+
+#[test]
+fn motion_start_serializes_true_endpoint_after_long_rest() {
+    let (bytes, before, at) = motion_start_record(false, false);
+    assert_motion_start(&bytes, before, at);
+}
+
+/// #5803: publication order and the physical sample clock are separate contracts.
+/// Use the real answers writer, not the helper that constructs a Part above.
+#[test]
+fn motion_start_keeps_serialized_envelopes_monotone_and_earlier_samples() {
+    let run = lockstep();
+    let (reply, _answers) = std::sync::mpsc::channel();
+    for (soul, to) in [
+        (w1(), south(3_000_000)),
+        (w2(), Vec3::new(at2().x, 0, at2().z - 3_000_000)),
+    ] {
+        run.world
+            .events
+            .send(answers::Event::ArrivalAt {
+                tick: 31,
+                bytes: intent_bytes(soul, 1, "test:walk", Some(ground()), point(to)),
+                reply: reply.clone(),
+            })
+            .unwrap();
+    }
+    let (done, ran) = std::sync::mpsc::channel();
+    run.world
+        .events
+        .send(answers::Event::RunTo { tick: 40, done })
+        .unwrap();
+    ran.recv().unwrap();
+    let store = run.store.clone();
+    run.stop();
+    let bytes = store.0.lock().unwrap().bytes.clone();
+    let parts: Vec<_> = recover(&bytes)
+        .unwrap()
+        .records
+        .into_iter()
+        .filter(|record| !sim::recorder::is_input(record))
+        .map(|record| Part::read(&record).unwrap())
+        .collect();
+    let effects: Vec<_> = parts.iter().flat_map(|part| &part.effects).collect();
+    for (soul, initial) in [(w1(), at1()), (w2(), at2())] {
+        let samples: Vec<_> = effects
+            .iter()
+            .flat_map(|effect| match &effect.body {
+                Body::Changes(changes) => changes.as_slice(),
+                _ => &[],
+            })
+            .filter_map(|change| match &change.change {
+                Change::Motion(sample) if sample.node == soul => Some(sample),
+                _ => None,
+            })
+            .collect();
+        let advanced = samples
+            .iter()
+            .position(|sample| sample.pose.position != initial)
+            .expect("the real controller advanced");
+        let endpoint = samples[..advanced]
+            .iter()
+            .find(|sample| sample.at >= 1_500_000 && sample.pose.position == initial)
+            .expect("the actual pre-step endpoint survives serialization");
+        assert_eq!(endpoint.linear, Vec3::ZERO);
+        assert_eq!(samples[advanced].at - endpoint.at, 50_000);
+        assert_eq!(samples[advanced].pose.frame, endpoint.pose.frame);
+        assert_eq!(samples[advanced].pose.support, endpoint.pose.support);
+    }
+    for pair in effects.windows(2) {
+        assert!(pair[0].envelope.sequence < pair[1].envelope.sequence);
+        assert!(
+            pair[0].envelope.at <= pair[1].envelope.at,
+            "canonical time reversal: sequence {} at {} then sequence {} at {}",
+            pair[0].envelope.sequence,
+            pair[0].envelope.at,
+            pair[1].envelope.sequence,
+            pair[1].envelope.at,
+        );
+    }
+    // Exercise the same strict native reader used by historyTimeline, with the real log's public view.
+    // The ordinary view builder preserves record order; no sorting or timestamp rewriting happens here.
+    let initial = world();
+    let state = initial.tree().to_state();
+    let redactions = replica::views::Redactions::default();
+    let views = replica::views::build(
+        &state,
+        initial.header(),
+        &parts,
+        &[replica::views::Key {
+            node: state.root,
+            level: replica::views::Level::Sampled,
+            audience: Audience::Everyone,
+        }],
+        &redactions,
+    )
+    .unwrap();
+    let bundle = replica::history::Bundle::new(
+        initial.header().hash().to_bytes(),
+        0,
+        60_000_000,
+        replica::history::public_snapshot(&state, &redactions),
+        views[0].to_value(),
+    )
+    .unwrap();
+    let timeline = replica::history::timeline::Timeline::read(
+        initial.header().stored(),
+        bundle.bytes(),
+        &bundle.hash(),
+        0,
+        2_000_000,
+    )
+    .expect("fresh actual serialized motion passes strict native history playback");
+    assert!(timeline.stats.records > 0);
+    assert!(!timeline.transitions.is_empty());
+}
+
+#[test]
+fn motion_start_retains_first_endpoint_across_caught_up_ticks() {
+    let (bytes, before, at) = motion_start_record(true, false);
+    assert_motion_start(&bytes, before, at);
+}
+
+#[test]
+fn motion_start_serialized_replay_and_resting_restart_are_deterministic() {
+    let first = motion_start_record(true, false);
+    assert_eq!(
+        motion_start_record(true, false),
+        first,
+        "deterministic replay"
+    );
+    assert_eq!(motion_start_record(true, true), first, "resting restart");
+    assert_motion_start(&first.0, first.1, first.2);
+}
+
+/// A test skill uses the real runner/controller for two moves separated by rest.
+struct MotionPulses(Vec<(i64, i64)>);
+impl replica::host::Skill for MotionPulses {
+    fn shape(&self) -> replica::bodies::SkillShape {
+        replica::bodies::SkillShape {
+            name: name("test:motion-pulses"),
+            claims: vec![replica::bodies::Want::All(Class::Locomotion)],
+            blocks: Vec::new(),
+            cancelled_by: Vec::new(),
+        }
+    }
+    fn step(&mut self, host: &mut dyn replica::host::Host) -> replica::host::Progress {
+        let moving = self
+            .0
+            .iter()
+            .any(|&(start, end)| start <= host.now() && host.now() < end);
+        host.control(replica::pose::ControllerInput {
+            velocity: if moving {
+                Vec3::new(0, 0, -1_000_000)
+            } else {
+                Vec3::ZERO
+            },
+            mode: replica::pose::Mode::Surface,
+        });
+        replica::host::Progress::Going
+    }
+}
+
+fn motion_pulses(spans: Vec<(i64, i64)>) -> (Bodies, Replica) {
+    let mut b = bodies().unwrap();
+    let r = world();
+    b.step(1_500_000);
+    assert!(b.motion(r.tree()).is_empty());
+    b.runner.start(w1(), Box::new(MotionPulses(spans))).unwrap();
+    (b, r)
+}
+
+#[test]
+fn motion_start_keeps_each_transition_when_one_publication_contains_two_starts() {
+    let spans = vec![(1_500_000, 1_600_000), (1_650_000, 1_750_000)];
+    let (mut b, mut r) = motion_pulses(spans.clone());
+    let (mut reference, _) = motion_pulses(spans);
+    let mut starts = Vec::new();
+    while reference.runner.now < 1_800_000 {
+        let prior = *reference.runner.controller.body(w1()).unwrap();
+        let at = reference.runner.now;
+        reference.step(at + reference.runner.tick);
+        let next = reference.runner.controller.body(w1()).unwrap();
+        if prior.linear == Vec3::ZERO && next.linear != Vec3::ZERO {
+            starts.push((at, prior.pose));
+        }
+    }
+    assert_eq!(starts.len(), 2);
+    b.step(1_800_000);
+    assert_eq!(
+        b.poses(),
+        reference.poses(),
+        "catch-up changes no physical movement"
+    );
+    let part = motion_start_part(&mut b, &r);
+    let bytes = encode(&part.to_value()).unwrap();
+    let motions: Vec<_> = part
+        .effects
+        .iter()
+        .flat_map(|e| match &e.body {
+            Body::Changes(cs) => cs
+                .iter()
+                .filter_map(|c| match &c.change {
+                    Change::Motion(h) if h.node == w1() => Some(*h),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            _ => Vec::new(),
+        })
+        .collect();
+    assert_eq!(
+        motions.len(),
+        3,
+        "two starts, then the current resting sample"
+    );
+    assert_eq!(
+        motions[..2]
+            .iter()
+            .map(|h| (h.at, h.pose))
+            .collect::<Vec<_>>(),
+        starts
+    );
+    assert!(motions.windows(2).all(|pair| pair[0].at < pair[1].at));
+    r.apply(&Part::read(&bytes).unwrap()).unwrap();
+    assert!(
+        b.motion(r.tree()).is_empty(),
+        "published starts are drained"
+    );
+    b.step(3_000_000);
+    assert!(b.motion(r.tree()).is_empty(), "continued rest stays silent");
+}
+
+#[test]
+fn motion_start_preserves_moving_keyframe_cadence_and_standing_turns() {
+    let (mut b, mut r) = motion_pulses(vec![(1_500_000, 2_000_000)]);
+    let mut published = Vec::new();
+    for at in (1_550_000..=2_100_000).step_by(50_000) {
+        b.step(at);
+        let part = motion_start_part(&mut b, &r);
+        for e in &part.effects {
+            if let Body::Changes(cs) = &e.body {
+                published.extend(cs.iter().filter_map(|c| match &c.change {
+                    Change::Motion(h) if h.node == w1() => Some((h.at, h.linear != Vec3::ZERO)),
+                    _ => None,
+                }));
+            }
+        }
+        r.apply(&part).unwrap();
+    }
+    assert_eq!(
+        published,
+        vec![
+            (1_500_000, false),
+            (1_550_000, true),
+            (1_750_000, true),
+            (1_950_000, true),
+            (2_050_000, false)
+        ]
+    );
+    let position = b.runner.controller.body(w1()).unwrap().pose.position;
+    let facing = sim::controller::facing_toward(
+        position,
+        Vec3::new(position.x, position.y, position.z + 1_000_000),
+    )
+    .unwrap();
+    b.runner.controller.face(w1(), facing).unwrap();
+    let mut changed = false;
+    for at in (2_150_000..=2_650_000).step_by(50_000) {
+        b.step(at);
+        let samples = b.motion(r.tree());
+        for sample in samples {
+            assert_eq!(
+                sample.handoff.at, at,
+                "a turn has no synthetic start endpoint"
+            );
+            assert_eq!(sample.handoff.pose.position, position);
+            assert_eq!(sample.handoff.linear, Vec3::ZERO);
+            changed = true;
+        }
+    }
+    assert!(changed, "standing turn is still published");
+}
+
+#[test]
+fn motion_start_does_not_change_slot_or_surface_handoffs() {
+    let (mut b, r) = motion_pulses(vec![(1_500_000, 2_000_000)]);
+    let standing = *b.runner.controller.body(w1()).unwrap();
+    b.step(1_550_000); // An unpublished start must not cross the slot handoff.
+    let at = b.runner.now;
+    b.runner.end(w1(), name("done"));
+    let shape = replica::host::Skill::shape(&MotionPulses(Vec::new()));
+    let driver = b.runner.controller.claim(w1(), &shape).unwrap();
+    let seated = b
+        .runner
+        .controller
+        .slot_in(
+            w1(),
+            driver,
+            Frame {
+                node: circle(),
+                slot: Some(1),
+            },
+            at,
+        )
+        .unwrap();
+    let samples = b.motion(r.tree());
+    assert_eq!(
+        samples.len(),
+        1,
+        "no start endpoint across a changed frame/support"
+    );
+    assert_eq!(samples[0].handoff, seated);
+    assert_eq!(samples[0].to, Some(seated.pose));
+    let risen = b
+        .runner
+        .controller
+        .stand(w1(), driver, standing, at)
+        .unwrap();
+    let samples = b.motion(r.tree());
+    assert_eq!(
+        samples.len(),
+        1,
+        "no stale start after returning to the surface"
+    );
+    assert_eq!(samples[0].handoff, risen);
+    assert_eq!(samples[0].to, Some(risen.pose));
+    assert!(b.motion(r.tree()).is_empty());
+}
+
+#[test]
+fn motion_start_after_recorded_stop_matches_restored_body_state() {
+    let record = |restart| {
+        let (mut b, mut r) = motion_pulses(vec![(1_500_000, 1_600_000)]);
+        for at in (1_550_000..=1_650_000).step_by(50_000) {
+            b.step(at);
+            let part = motion_start_part(&mut b, &r);
+            r.apply(&part).unwrap();
+        }
+        b.step(3_000_000);
+        assert!(b.motion(r.tree()).is_empty());
+        b.runner.end(w1(), name("done"));
+        let placed = b.placed();
+        assert_ne!(
+            placed[&w1()].0.position,
+            at1(),
+            "a recorded walk already happened"
+        );
+        if restart {
+            let (town, _) = town();
+            let mut restored = Bodies::new(town, b.runner.tick).unwrap();
+            for body in b.runner.controller.bodies() {
+                restored.add_body_at(humanoid(), *body, &placed).unwrap();
+            }
+            restored.begin(b.runner.now);
+            assert_eq!(restored.poses(), b.poses(), "restoration moves nobody");
+            b = restored;
+        }
+        b.runner
+            .start(w1(), Box::new(MotionPulses(vec![(3_000_000, 4_000_000)])))
+            .unwrap();
+        b.step(3_200_000);
+        let part = motion_start_part(&mut b, &r);
+        let bytes = encode(&part.to_value()).unwrap();
+        assert_motion_start(&bytes, placed[&w1()].0, 3_000_000);
+        r.apply(&Part::read(&bytes).unwrap()).unwrap();
+        (bytes, r.tree().to_state(), b.poses())
+    };
+    let first = record(false);
+    assert_eq!(
+        record(false),
+        first,
+        "same public history and physical state on replay"
+    );
+    assert_eq!(
+        record(true),
+        first,
+        "same history after recorded resting-state restoration"
+    );
 }

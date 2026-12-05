@@ -21,8 +21,12 @@
 //! is stood back up on the ground at its seat's stand point when the case is cleared, and a restart seats it again as
 //! a served world's restart does (`Slots::restore`).
 //!
-//! Not here: a geometry beyond open ground (every point is reached in a straight line and every thing is within
-//! reach of a move, as in F3's stop table; no seat's stand point is blocked, so none is moved), and the gateway (F7). The moves
+//! Reach (0.135 E19): a move's reach is measured as the served world measures it, by the same code (`sim::reach`):
+//! from the body's edge to the thing's point or nearest surface on the ground, or from its seat when it is in a slot of
+//! the thing it acts on, so a row the world refuses `out-of-reach` is refused here.
+//!
+//! Not here: a geometry beyond open ground (every point is reached in a straight line; no seat's stand point is
+//! blocked, so none is moved), and the gateway (F7). The moves
 //! are content's, every `content/moves` entry loaded at world start by hash (F13, #3383). No kind, form or move is
 //! named.
 
@@ -31,6 +35,8 @@ use std::io::{BufRead, Write};
 use std::path::Path;
 
 use body_script::{TICK, ground_id, humanoid, place};
+use replica::activity::{ActivityKind, Role, RoleLink};
+use replica::bodies::{Class, Want};
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Header, Part, Refusal, Rest,
     TransferRec, schema_hash,
@@ -44,8 +50,9 @@ use replica::pose::{Frame, Pose, Quat, Support, Vec3, fixture};
 use replica::rules::decide_parts;
 use replica::rules::json::{Value as J, parse};
 use replica::time::Micros;
-use replica::tree::{Rules, Tree};
+use replica::tree::{Place, Rules, Tree};
 use replica::world_model::{Audience, End, parse_kinds, plain};
+use sim::activity::{Activities, Ask as Asking};
 use sim::controller::Controller;
 use sim::forms::{Asked, Forms, Intent, Places, World};
 use sim::host::Geometry;
@@ -80,6 +87,12 @@ fn ground() -> Surface {
 }
 /// The longest a run is followed, µs of world time.
 const LONGEST: Micros = 180_000_000;
+/// How long a rider in a seat that moves with its cabin is carried before its rise is refused (N14): a cable car's
+/// trip to its next stop, a big wheel's turn down to its platform.
+const CARRIED: Micros = 3_600_000_000;
+
+/// How long a body left on its way down into a seat is given to finish sitting before its rise is refused (E11).
+const SETTLE: Micros = 10_000_000;
 /// The fixtures' place and body kinds: the ground admits bodies and things, a body's slots 1 and 2 are its hands.
 const PLACE: &str = "souls:place";
 const BODY: &str = "souls:body";
@@ -92,14 +105,65 @@ fn name(s: &str) -> Name {
     Name::new(s).unwrap_or_else(|| unreachable!("a literal name"))
 }
 
-/// Bodies where the controller has them, things where they were placed (for reach); every thing is within reach.
+/// Bodies where the controller has them; and what reach reads, as the served world reads it (0.135 E19): each body's
+/// pose, each node's parent and place in the tree, each node's entry name, and the entries.
 #[derive(Default)]
 struct Snap {
     nodes: BTreeMap<Id, Vec3>,
-    things: BTreeMap<Id, Vec3>,
+    poses: BTreeMap<Id, Pose>,
+    up: BTreeMap<Id, (Option<Id>, Option<Place>)>,
+    entry_of: BTreeMap<Id, String>,
+    /// The thing argument each body's run moves at or toward (`sim::reach::AT_ARG`).
+    toward: BTreeMap<Id, Id>,
+    kinds: Option<J>,
     /// Each body's walks before a sit into a seat of another thing (E14), by step: the seat's stand point on the
     /// ground, where a served world aims that walk (`worldd`'s `sit_walks`, from `Forms::seat_walks`).
     sit_walks: BTreeMap<Id, BTreeMap<usize, Vec3>>,
+}
+
+impl Snap {
+    fn entry(&self, node: Id) -> Option<&J> {
+        self.kinds.as_ref()?.get(self.entry_of.get(&node)?)
+    }
+
+    /// A node's place in the tree, its parents' positions added (their turns are not), as `worldd`'s `Sight::place`.
+    fn place(&self, node: Id) -> Option<Vec3> {
+        let (mut at, mut id) = (Vec3::ZERO, node);
+        for _ in 0..64 {
+            let (parent, place) = *self.up.get(&id)?;
+            if let Some(p) = place {
+                at = Vec3::new(
+                    at.x + p.position.x,
+                    at.y + p.position.y,
+                    at.z + p.position.z,
+                );
+            }
+            match parent {
+                Some(p) => id = p,
+                None => return Some(at),
+            }
+        }
+        None
+    }
+
+    /// Point `at` of node `node`'s frame carried up the tree onto the ground, as the served world's view carries it
+    /// onto a floor (`View::on_floor`); the open ground is this world's one floor.
+    fn on_ground(&self, node: Id, at: Vec3) -> Option<Vec3> {
+        let (mut on, mut at) = (node, at);
+        for _ in 0..64 {
+            if on == ground_id() {
+                return Some(at);
+            }
+            let (parent, place) = *self.up.get(&on)?;
+            let place = place?;
+            at = place
+                .position
+                .plus(place.orientation.rotate(at).ok()?)
+                .ok()?;
+            on = parent?;
+        }
+        None
+    }
 }
 
 impl Geometry for Snap {
@@ -110,19 +174,45 @@ impl Geometry for Snap {
             Ask::Distance { .. } => None,
         }
     }
-    /// A body where the controller has it. A thing is the tree's to answer (where it is, who holds it).
-    fn plan_walk(&self, body: Id, step: usize, _: Id, _: Vec3, _: i64) -> replica::host::WalkPlan {
+    /// A walk to point `at` of node `node`'s frame goes to that point carried onto the ground (0.135 E21), as a served
+    /// world plans it in that frame: a campfire in its site's slot, a line in its guestbook.
+    fn legs(&self, _: Id, node: Id, at: Vec3, _: i64) -> Option<Vec<sim::walk::Leg>> {
+        let to = self.on_ground(node, at)?;
+        Some(vec![sim::walk::Leg { to, link: None }])
+    }
+    fn plan_walk(
+        &self,
+        body: Id,
+        step: usize,
+        node: Id,
+        at: Vec3,
+        reach: i64,
+    ) -> replica::host::WalkPlan {
         match self.sit_walks.get(&body).and_then(|w| w.get(&step)) {
             Some(&stand) => replica::host::WalkPlan::Legs(vec![(stand, None)]),
-            None => replica::host::WalkPlan::Unplanned,
+            None => self.legs(body, node, at, reach).map_or(
+                replica::host::WalkPlan::Unplanned,
+                |legs| {
+                    replica::host::WalkPlan::Legs(
+                        legs.into_iter().map(|l| (l.to, l.link)).collect(),
+                    )
+                },
+            ),
         }
     }
+    /// A body where the controller has it; a seated, lying or riding one at its slot's point in the frame of the thing
+    /// it is in, as the served world reads it (`sim::reach::body_at`, 0.135 E21). A thing is the tree's to answer
+    /// (where it is, who holds it).
     fn read(&self, node: Id) -> Option<Seen> {
-        let position = *self.nodes.get(&node)?;
+        let seat = self.poses.get(&node).filter(|p| p.support == Support::Slot);
+        let (parent, position) = match seat {
+            Some(p) => sim::reach::body_at(p, self.entry(p.frame.node), |n, q| Some((n, q)))?,
+            None => (ground_id(), *self.nodes.get(&node)?),
+        };
         Some(Seen {
             id: node,
             kind: name("entry:node"),
-            parent: Some(ground_id()),
+            parent: Some(parent),
             position,
             fields: BTreeMap::new(),
         })
@@ -130,8 +220,70 @@ impl Geometry for Snap {
 }
 
 impl Reach for Snap {
-    fn distance(&self, _: Id, _: &Effector, _: Option<&Name>, t: Id, _: &Name) -> Option<i64> {
-        self.things.contains_key(&t).then_some(0)
+    /// As the served world measures it (`worldd`'s `Sight`), by the same code (`sim::reach`, 0.135 E19): a thing in the
+    /// body's own hand is within reach; a body in a slot of the thing it acts on reaches from its seat
+    /// (`sim::reach::in_slot`); else, each body where it is (`sim::reach::body_at`), from the body's edge to the thing's
+    /// point or its nearest surface, carried onto the ground (`sim::reach::to_thing`), else to its place in the tree,
+    /// across x and z and in height. Every body is of the standard build, as the places table takes it here.
+    fn distance(
+        &self,
+        body: Id,
+        _: &Effector,
+        _: Option<&Name>,
+        target: Id,
+        point: &Name,
+    ) -> Option<i64> {
+        let me = self.poses.get(&body)?;
+        // C23: a move at the body itself, or at the thing argument its run named (`sim::reach::targets`).
+        let target = match point.as_str() {
+            sim::reach::AT_SELF => return Some(0),
+            sim::reach::AT_ARG => *self.toward.get(&body)?,
+            _ => target,
+        };
+        let build = sim::slots::STANDARD_BUILD;
+        if self.up.get(&target).and_then(|u| u.0) == Some(body) {
+            return Some(0);
+        }
+        if me.support == Support::Slot && me.frame.node == target {
+            return sim::reach::in_slot(self.entry(target)?, build, me.frame.slot?, point.as_str());
+        }
+        // Each body where it is (0.135 E21): a seated, lying or riding one at its slot of what it is in, on the ground.
+        let at = |p: &Pose| {
+            let carry = |n: Id, q: Vec3| Some((ground_id(), self.on_ground(n, q)?));
+            sim::reach::body_at(p, self.entry(p.frame.node), carry)
+        };
+        let (floor, a) = at(me)?;
+        let on = |p: Vec3| {
+            (floor == ground_id())
+                .then(|| self.on_ground(target, p))
+                .flatten()
+        };
+        if let Some(d) = self
+            .entry(target)
+            .and_then(|e| sim::reach::to_thing(e, build, a, point.as_str(), on))
+        {
+            return Some(d);
+        }
+        let height = |node: Id, y: i64| self.place(node).map(|p| p.y + y);
+        let (b, top) = match self.poses.get(&target) {
+            Some(t) => {
+                let (on, b) = at(t)?;
+                (b, height(on, b.y))
+            }
+            None => {
+                let b = self.place(target)?;
+                (b, Some(b.y))
+            }
+        };
+        let reach = sim::slots::standing_reach(build);
+        let v = match (height(floor, a.y), top) {
+            (Some(feet), Some(y)) => sim::reach::off_height(feet, reach, y, y),
+            _ => 0,
+        };
+        Some(sim::reach::with_height(
+            sim::reach::flat([a.x, a.z], [b.x, b.z]),
+            v,
+        ))
     }
 }
 
@@ -207,11 +359,18 @@ struct Stage {
     refused_by: BTreeMap<Id, Vec<String>>,
     /// What of the current case's scene the tree would not hold, until the case is cleared.
     scene_refused: Vec<String>,
+    /// The activities the entries' roles make (B10, #4239), by their entry's kind, and the engine's writer of them
+    /// with its own due list: a case's role links are its members', taken by offer and accept as a world takes them.
+    roles: BTreeMap<String, ActivityKind>,
+    acts: Activities,
+    acts_due: DueList,
     /// The seats the placed things' entries declare (B3's places table, C17), and who holds each.
     slots: Slots,
     /// Where each body a case seated (0.135 E10) stood before: it stands there again if its seat's stand point is
     /// off the ground.
     seated_from: BTreeMap<Id, Vec3>,
+    /// When each thing was placed: a ride's seats run on its own clock from then (N14).
+    placed_at: BTreeMap<Id, Micros>,
 }
 
 fn obj(pairs: Vec<(&str, J)>) -> J {
@@ -303,6 +462,82 @@ fn header(kinds: &[String]) -> Header {
     Header::read(&encode(&v).expect("a header's bytes")).expect("a header")
 }
 
+/// The tree's role name of entry `kind`'s link `t`: `<namespace>:t`, as worldd names an entry's roles.
+fn role_of(kind: &str, t: &str) -> String {
+    format!("{}:{t}", kind.split_once(':').map_or("world", |(n, _)| n))
+}
+
+/// The activity kinds the entries' roles make (B10), as worldd serves them (`worldd::serve::activity_kinds`): one
+/// for each entry with two roles (an offer takes two), each role holding its entry's link of its name on the entry's
+/// own thing. Its pin here is the gate's own, not the served one.
+fn role_kinds(kinds: &J) -> BTreeMap<String, ActivityKind> {
+    let mut out = BTreeMap::new();
+    for (kind, entry) in kinds.obj().unwrap_or(&[]) {
+        let roles: Vec<&String> = entry
+            .get("roles")
+            .and_then(J::obj)
+            .unwrap_or(&[])
+            .iter()
+            .filter(|(n, v)| n != "now" && v.obj().is_some())
+            .map(|(n, _)| n)
+            .collect();
+        // An offer takes two roles: a kind of more (a frisbee's three) keeps the case's links as written.
+        if roles.len() != 2 {
+            continue;
+        }
+        let mut most = 0usize;
+        let mut rs = Vec::new();
+        for role in roles {
+            let link = entry.get("links").and_then(|l| l.get(role));
+            most += match link.and_then(|l| l.get("most")) {
+                Some(J::Int(n)) => usize::try_from(*n).unwrap_or(1),
+                _ => 1,
+            };
+            let from = link.and_then(|l| l.get("from")).and_then(J::str);
+            rs.push(Role {
+                name: name(&role_of(kind, role)),
+                place: name("souls:here"),
+                claims: vec![Want::One(Class::Manipulator)],
+                mv: None,
+                stands: Vec::new(),
+                within: None,
+                link: matches!(from, Some("body" | "soul")).then(|| RoleLink {
+                    ty: name(&replica::audience::link_type(kind, role)),
+                    soul: from == Some("soul"),
+                    on: kind.clone(),
+                    most: match link.and_then(|l| l.get("most")) {
+                        Some(J::Int(n)) => u64::try_from(*n).ok(),
+                        _ => None,
+                    },
+                }),
+            });
+        }
+        let pin: String = Hash::of(
+            Purpose::Fixture,
+            format!("souls/entry-v2/activity/{kind}").as_bytes(),
+        )
+        .to_bytes()
+        .iter()
+        .skip(2)
+        .map(|b| format!("{b:02x}"))
+        .collect();
+        out.insert(
+            kind.clone(),
+            ActivityKind {
+                name: name(&format!("{kind}_activity@1220{pin}")),
+                revision: 1,
+                roles: rs,
+                proposal_lasts: 60_000_000,
+                leave_within: 400_000,
+                most: most.max(2),
+                beat: false,
+                follows: None,
+            },
+        );
+    }
+    out
+}
+
 impl Stage {
     fn new() -> Stage {
         let g = ground();
@@ -357,8 +592,12 @@ impl Stage {
             unapplied: 0,
             refused_by: BTreeMap::new(),
             scene_refused: Vec::new(),
+            roles: BTreeMap::new(),
+            acts: Activities::new(header(&[]), Rules::default(), 0, Vec::new()),
+            acts_due: DueList::new(),
             slots: Slots::new(),
             seated_from: BTreeMap::new(),
+            placed_at: BTreeMap::new(),
         };
         s.look();
         s
@@ -368,7 +607,40 @@ impl Stage {
         self.snap.nodes = self.c.bodies().map(|b| (b.id, b.pose.position)).collect();
     }
 
+    /// What reach reads, as it stands at the call (0.135 E19): the bodies' poses and the tree's nodes, so a thing just
+    /// placed is measured.
+    fn see(&mut self) {
+        self.snap.poses = self.c.bodies().map(|b| (b.id, b.pose)).collect();
+        self.snap.up.clear();
+        self.snap.entry_of.clear();
+        let mut todo = vec![self.tree.root()];
+        while let Some(h) = todo.pop() {
+            let Some(n) = self.tree.node(h) else {
+                continue;
+            };
+            self.snap.up.insert(n.id(), (n.parent(), n.place()));
+            // A body the controller does not move now (one carried by what it rides) is where the tree has it.
+            if self.souls_of.contains_key(&n.id())
+                && let (Some(node), Some(p)) = (n.parent(), n.place())
+            {
+                self.snap.poses.entry(n.id()).or_insert(Pose {
+                    frame: Frame {
+                        node,
+                        slot: n.slot(),
+                    },
+                    position: p.position,
+                    orientation: p.orientation,
+                    support: p.support,
+                });
+            }
+            let e = import_eden::entry_name(n.kind().as_str(), n.fields());
+            self.snap.entry_of.insert(n.id(), e.to_owned());
+            todo.extend(self.tree.children(h).unwrap_or(&[]));
+        }
+    }
+
     fn world(&mut self) -> (World<'_, Snap, Snap>, &mut Forms) {
+        self.see();
         (
             World {
                 tree: &self.tree,
@@ -417,6 +689,23 @@ impl Stage {
         if let Some(root) = self.full.get(PLACE).and_then(|p| admits.get_mut(p)) {
             root.children.extend(every);
         }
+        // B10: each entry's activity is pinned, and its own thing takes it as a child, as worldd serves it.
+        self.roles = role_kinds(&self.kinds);
+        for (kind, a) in &self.roles {
+            admits.insert(
+                a.name.as_str().to_owned(),
+                replica::world_model::Kind {
+                    owner: "activity".into(),
+                    children: Default::default(),
+                    slots: Default::default(),
+                    hands: None,
+                    fields: Default::default(),
+                },
+            );
+            if let Some(t) = self.full.get(kind).and_then(|f| admits.get_mut(f)) {
+                t.children.insert(plain(a.name.as_str()).to_owned());
+            }
+        }
         let pinned: Vec<String> = admits.keys().cloned().collect();
         self.header = header(&pinned);
         self.rules = Rules {
@@ -424,6 +713,12 @@ impl Stage {
             souls: BTreeSet::from([self.soul]),
             audiences: BTreeMap::new(),
         };
+        self.acts = Activities::new(
+            self.header.clone(),
+            self.rules.clone(),
+            0,
+            self.roles.values().cloned().collect(),
+        );
         let place = self.full[PLACE].clone();
         self.tree = Tree::start(ground_id(), name(&place));
         self.slots = Slots::new();
@@ -808,12 +1103,26 @@ impl Stage {
         let fields = self.defaults(kind);
         let b = self.body_at();
         // Beside the body, toward the middle of the ground on its farther axis, so a long run of cases never walks
-        // off it.
-        let toward = |v: i64| if v > 0 { -AWAY } else { AWAY };
+        // off it. A thing longer than that (a 14 m narrowboat) is set past its own half length, so the whole of it,
+        // and every point a body stands at on it, lies toward the middle: centred 3 m away, each seat case's rise put
+        // the body at a stand point 2.8 m farther out, until one lay off the ground (0.135 E11c).
+        let half = |axis: usize| {
+            self.entry(kind)
+                .and_then(|e| e.get("geometry"))
+                .and_then(|g| g.get("bounds_mm"))
+                .and_then(J::arr)
+                .and_then(|a| match a.get(axis) {
+                    Some(J::Int(mm)) => i64::try_from(*mm / 2).ok(),
+                    _ => None,
+                })
+                .map_or(0, |mm| mm.saturating_mul(1000))
+        };
+        let away = |axis: usize| AWAY.max(half(axis).saturating_add(500_000));
+        let toward = |v: i64, axis: usize| if v > 0 { -away(axis) } else { away(axis) };
         let at = if b.x.abs() >= b.z.abs() {
-            Vec3::new(b.x + toward(b.x), 0, b.z)
+            Vec3::new(b.x + toward(b.x, 0), 0, b.z)
         } else {
-            Vec3::new(b.x, 0, b.z + toward(b.z))
+            Vec3::new(b.x, 0, b.z + toward(b.z, 2))
         };
         let Ok(id) = self.mint.mint() else {
             return err("no id");
@@ -840,7 +1149,7 @@ impl Stage {
         }
         self.placed += 1;
         let key = format!("x{}", self.placed);
-        self.snap.things.insert(id, at);
+        self.placed_at.insert(id, self.now);
         self.seat(id);
         // The create was read as a form's make: it is the gate's thing, by the gate's key.
         self.things.retain(|_, t| t.id != id);
@@ -875,9 +1184,11 @@ impl Stage {
                     n.fields(),
                     &[(entry.to_owned(), self.kinds.get(entry)?.clone())],
                 );
-                Some((slots, x))
+                Some((slots, x, self.kinds.get(entry)?.clone()))
             });
-        let places = found.map_or_else(Vec::new, |(slots, x)| {
+        let entry = found.as_ref().map(|f| f.2.clone());
+        let xf = found.as_ref().map(|f| f.1);
+        let places = found.map_or_else(Vec::new, |(slots, x, _)| {
             slots
                 .into_iter()
                 .filter_map(|s| {
@@ -891,11 +1202,34 @@ impl Stage {
                         point: x.point(s.at).ok()?,
                         facing: x.rot,
                         floor: ground_id(),
+                        more: s.more,
                     })
                 })
                 .collect()
         });
-        let _ = self.slots.replace(id, places);
+        // A ride's seats move with their cabins (N14), on the ride's own clock from when it was placed, over the flat
+        // ground (height 0 everywhere).
+        let runs = match (entry, xf) {
+            (Some(e), Some(x)) if !self.slots.holder(id).is_some() => {
+                let seats = places.iter().map(|p| (p.place.slot, p.clone())).collect();
+                let t0 = self.placed_at.get(&id).copied().unwrap_or(self.now);
+                sim::courses::rides::seat_runs(
+                    &e,
+                    &seats,
+                    &|p| x.point(p).ok(),
+                    &|_, _| Some(0),
+                    t0,
+                )
+            }
+            _ => Vec::new(),
+        };
+        if self.slots.replace(id, places).is_ok() {
+            for r in runs {
+                if let Err(e) = self.slots.run(id, r.slot, &r.course, r.stops, &r.own) {
+                    eprintln!("a ride's seat run did not load: {}: {}", e.name, e.detail);
+                }
+            }
+        }
     }
 
     /// `body` out of the seat it holds (or is taking or leaving) and standing on the ground at that seat's stand point,
@@ -1095,7 +1429,6 @@ impl Stage {
                 r.name, r.detail
             ));
         }
-        self.snap.things.remove(&t.id);
         self.arranged.remove(&t.id);
         // What was in it went with it (T2 rule 3).
         let tree = &self.tree;
@@ -1109,6 +1442,9 @@ impl Stage {
     /// What a case leaves behind taken away, so the next starts as the first: what the body holds, the other
     /// bodies the case named (and what they hold), and the body's and its Soul's links but its own.
     fn reset(&mut self) -> J {
+        if let Err(why) = self.leave_activities() {
+            return err(format!("the case's activities could not be left: {why}"));
+        }
         let bodies: Vec<Id> = std::mem::take(&mut self.others)
             .into_iter()
             .filter(|(k, id)| k.starts_with("body:") && *id != self.body)
@@ -1154,11 +1490,191 @@ impl Stage {
         }
         self.things.retain(|_, t| !gone.contains(&t.id));
         for id in gone {
-            self.snap.things.remove(&id);
             self.arranged.remove(&id);
         }
         self.look();
         obj(vec![])
+    }
+
+    /// The engine's activities given the world as it stands, then their entries logged.
+    fn with_acts<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<T, Refusal>,
+    ) -> Result<T, String> {
+        self.acts.next = self.tree.next();
+        self.acts.rules = self.rules.clone();
+        let r = f(self);
+        for e in std::mem::take(&mut self.acts.stream) {
+            self.commit(e);
+        }
+        r.map_err(|r| format!("{}: {}", r.name, r.detail))
+    }
+
+    fn asking(&mut self, body: Id) -> Asking {
+        Asking {
+            soul: self.souls_of.get(&body).copied().unwrap_or(self.soul),
+            intent: self.mint.mint().unwrap_or(self.soul),
+            at: self.now,
+        }
+    }
+
+    /// B10: the case's members of `thing`'s activity take their roles as a world's Souls do: the first role's first
+    /// end offers it at the thing to the other role's ends, and each accepts. A side the case leaves empty is filled
+    /// by a stand-in body that leaves once the others are in, so its link is gone again. The engine writes each
+    /// member's role link (`sim::activity`); none is written here.
+    fn take_roles(
+        &mut self,
+        thing: Id,
+        kind: &str,
+        seats: &[(String, Vec<Id>)],
+    ) -> Result<(), String> {
+        let Some(a) = self.roles.get(kind).cloned() else {
+            return Ok(());
+        };
+        if seats.iter().all(|(_, e)| e.is_empty()) {
+            return Ok(());
+        }
+        let [r1, r2] = &a.roles[..] else {
+            return Err(format!(
+                "{kind}: {} roles; an offer takes two",
+                a.roles.len()
+            ));
+        };
+        let ends = |r: &Role| {
+            seats
+                .iter()
+                .find(|(n, _)| *n == r.name.as_str())
+                .map_or_else(Vec::new, |(_, e)| e.clone())
+        };
+        let (first, second) = (ends(r1), ends(r2));
+        if first.len() > 1 {
+            return Err(format!(
+                "{} has {} members; the one who offers takes it alone",
+                r1.name.as_str(),
+                first.len()
+            ));
+        }
+        let mut stand_ins = Vec::new();
+        let asker = match first.first() {
+            Some(b) => *b,
+            None => {
+                let b = self.stand_in("stand-in-1");
+                stand_ins.push(b);
+                b
+            }
+        };
+        let asked: Vec<Id> = match second.is_empty() {
+            false => second,
+            true => {
+                let b = self.stand_in("stand-in-2");
+                stand_ins.push(b);
+                vec![b]
+            }
+        };
+        let ask = self.asking(asker);
+        let (kname, rname) = (a.name.clone(), r1.name.clone());
+        let to: BTreeSet<Id> = asked.iter().copied().collect();
+        let offer = self.with_acts(|s| {
+            s.acts.offer(
+                &mut s.tree,
+                &mut s.mint,
+                &mut s.acts_due,
+                ask,
+                asker,
+                &kname,
+                &rname,
+                thing,
+                to,
+                None,
+            )
+        })?;
+        for b in asked {
+            let ask = self.asking(b);
+            self.with_acts(|s| {
+                s.acts.accept(
+                    &mut s.tree,
+                    &mut s.mint,
+                    &mut s.c,
+                    &mut s.acts_due,
+                    ask,
+                    b,
+                    offer,
+                )
+            })?;
+        }
+        for b in stand_ins {
+            let ask = self.asking(b);
+            self.with_acts(|s| {
+                s.acts.leave(
+                    &mut s.tree,
+                    &mut s.c,
+                    &mut s.moves,
+                    &mut s.acts_due,
+                    &mut s.mint,
+                    ask,
+                    b,
+                    offer,
+                )
+            })?;
+        }
+        Ok(())
+    }
+
+    /// A body of the gate's own standing beside this one, with its Soul: a role's stand-in (B10).
+    fn stand_in(&mut self, n: &str) -> Id {
+        let id = self.other(n, true);
+        if !self.souls_of.contains_key(&id) {
+            let sid = self.other(&format!("{n}'s soul"), false);
+            if let Ok(link) = self.mint.mint() {
+                let _ = self.write(vec![Change::Link {
+                    link,
+                    ty: name(BODY_OF),
+                    ends: [id, sid],
+                    owner: End::First,
+                    audience: Audience::Everyone,
+                }]);
+            }
+            self.souls_of.insert(id, sid);
+        }
+        id
+    }
+
+    /// Every member of every activity leaves it (B10): a case's roles end with the case.
+    fn leave_activities(&mut self) -> Result<(), String> {
+        for act in self.acts.ids() {
+            let members: Vec<(Id, Id)> = self
+                .acts
+                .members(act)
+                .unwrap_or(&[])
+                .iter()
+                .map(|m| (m.body, m.soul))
+                .collect();
+            for (body, soul) in members {
+                let ask = Asking {
+                    soul,
+                    intent: self.mint.mint().unwrap_or(soul),
+                    at: self.now,
+                };
+                self.with_acts(|s| {
+                    s.acts.leave(
+                        &mut s.tree,
+                        &mut s.c,
+                        &mut s.moves,
+                        &mut s.acts_due,
+                        &mut s.mint,
+                        ask,
+                        body,
+                        act,
+                    )
+                })?;
+            }
+        }
+        // A leave lets a body in a move go at the move's next phase end: let every one go now.
+        while let Some(t) = self.acts_due.fire(Micros::MAX) {
+            self.acts
+                .fire(&mut self.c, &mut self.moves, &mut self.acts_due, &t);
+        }
+        Ok(())
     }
 
     /// The things in `body`'s hands, by hand.
@@ -1213,11 +1729,29 @@ impl Stage {
                     }
                 }
             };
-        let bodies: Vec<(String, String)> = nodes
+        let mut bodies: Vec<(String, String)> = nodes
             .iter()
             .filter(|(k, n)| *k == actor || (n.get("hands").is_some() && n.get("kind").is_none()))
             .map(|(k, n)| (k.clone(), soul_of(k, n)))
             .collect();
+        // B10: an end of a role's link is a member's body: it takes its role by an accept, so it is a body here.
+        for (_, n) in nodes {
+            let kind = n.get("kind").and_then(J::str).unwrap_or_default();
+            let Some(a) = self.roles.get(kind) else {
+                continue;
+            };
+            for (t, ends) in n.get("links").and_then(J::obj).unwrap_or(&[]) {
+                if !a.roles.iter().any(|r| role_of(kind, t) == r.name.as_str()) {
+                    continue;
+                }
+                for e in strs(Some(ends)) {
+                    if !nodes.iter().any(|(k, _)| *k == e) && !bodies.iter().any(|(b, _)| *b == e) {
+                        let s = soul_of(&e, &J::Null);
+                        bodies.push((e, s));
+                    }
+                }
+            }
+        }
         for (b, s) in bodies {
             let id = self.other(&b, true);
             out.add(&b, id);
@@ -1422,12 +1956,22 @@ impl Stage {
                 .map(|(_, v)| v.clone())
                 .unwrap_or(J::Null);
             let mut cs = Vec::new();
+            let mut seats: Vec<(String, Vec<Id>)> = Vec::new();
             for t in declared {
                 let ty = replica::audience::link_type(&kind, &t);
                 let want: Vec<Id> = strs(node.get("links").and_then(|l| l.get(&t)))
                     .iter()
                     .filter_map(|e| names.to_id.get(e).copied())
                     .collect();
+                // B10: a role's link is never written here: its ends take the role (below).
+                if self.roles.get(&kind).is_some_and(|a| {
+                    a.roles
+                        .iter()
+                        .any(|r| r.name.as_str() == role_of(&kind, &t))
+                }) {
+                    seats.push((role_of(&kind, &t), want));
+                    continue;
+                }
                 let have: Vec<(Id, Id)> = self
                     .tree
                     .links_at(*id)
@@ -1461,6 +2005,10 @@ impl Stage {
             {
                 self.scene_refused
                     .push(format!("{n}'s links: {}: {}", r.name, r.detail));
+                unset.insert(*id);
+            }
+            if let Err(why) = self.take_roles(*id, &kind, &seats) {
+                self.scene_refused.push(format!("{n}'s roles: {why}"));
                 unset.insert(*id);
             }
         }
@@ -1507,7 +2055,7 @@ impl Stage {
             let before = self.c.body(body).map(|b| b.pose.position);
             match self
                 .slots
-                .restore(&mut self.c, body, (thing, Some(s)), stance, self.now)
+                .restore(&mut self.c, body, (thing, Some(s)), None, stance, self.now)
             {
                 Ok(()) => {
                     seated = true;
@@ -1618,12 +2166,20 @@ impl Stage {
                     .iter()
                     .filter_map(|(lt, _)| {
                         let ty = replica::audience::link_type(&t.kind, lt);
+                        // An end that is a body's Soul is named by its body, as the case names it (0.135 E21), so a
+                        // rule's `most_per` on the actor counts a link a form made (a signed line, a vote).
+                        let by_body = |id: Id| {
+                            self.souls_of
+                                .iter()
+                                .find(|(_, s)| **s == id)
+                                .map_or(id, |(b, _)| *b)
+                        };
                         let ends: Vec<J> = self
                             .tree
                             .links_at(t.id)
                             .iter()
                             .filter(|e| self.tree.ty(e).as_str() == ty)
-                            .map(|e| J::Str(call(e.other)))
+                            .map(|e| J::Str(call(by_body(e.other))))
                             .collect();
                         (!ends.is_empty()).then(|| (lt.clone(), J::Arr(ends)))
                     })
@@ -1750,6 +2306,9 @@ impl Stage {
         for t in things {
             self.seat(t);
         }
+        if let Some(no) = self.reseat(node, &kind, &form, case, &names) {
+            return no;
+        }
         // The world's check at commit: R2's rules on the case's state as it stands, the world seeing all (I3).
         let state = self.state_of(case, ids, &names);
         let asker = obj(vec![("sees", J::s("all"))]);
@@ -1817,6 +2376,24 @@ impl Stage {
             .and_then(J::str)
             .unwrap_or("b1");
         let body = names.to_id.get(actor).copied().unwrap_or(self.body);
+        // Each move's target from the form's arguments, as the served world binds it (C23, `sim::reach::targets`).
+        let (entry, thing) = match sim::reach::targets(&entry, &form, &args) {
+            Ok(t) => t,
+            Err(r) => {
+                return obj(vec![
+                    ("verdict", J::s("no")),
+                    ("reason", J::s(r.name)),
+                    ("code", J::s(r.name)),
+                    ("detail", J::Str(r.detail)),
+                    ("receipt", J::s("refused")),
+                    ("by", J::s("runner")),
+                ]);
+            }
+        };
+        match thing {
+            Some(t) => self.snap.toward.insert(body, t),
+            None => self.snap.toward.remove(&body),
+        };
         let intent = Intent {
             id,
             expiry: i64::MAX,
@@ -2184,17 +2761,217 @@ impl Stage {
         }
     }
 
+    /// The body up from the seat it holds by the forms' own `rise` step, as a one-step form on the seat's thing, and
+    /// run until it ends: what a Soul left seated by a leave (#4187: the seat outlives the run) does before it sits
+    /// again (0.135 E11). Answered as `wait` answers; a body in no seat has nothing to rise from. A body left on its
+    /// way down keeps its seat and finishes sitting first (`not-seated` until then), as the clock runs on.
+    fn rise(&mut self) -> J {
+        let (end, aloft_end) = (self.now + SETTLE, self.now + CARRIED);
+        for k in 0.. {
+            let r = self.rise_once(k);
+            let held = self.slots.held_by(self.body).is_some();
+            let code = r.get("code").and_then(J::str);
+            let lowering = code == Some("not-seated") && held && self.now < end;
+            // A seat that moves with its cabin away from a stop carries its rider on to the next (N14): it rises there.
+            let aloft = code == Some("boarding-frame-away") && held && self.now < aloft_end;
+            if !lowering && !aloft {
+                return r;
+            }
+            for _ in 0..if aloft { 20 } else { 1 } {
+                self.tick();
+            }
+        }
+        err("no rise")
+    }
+
+    /// One try at [`Self::rise`]; its intents are numbered apart from the acts' (`k` the try).
+    fn rise_once(&mut self, k: u64) -> J {
+        let Some(node) = self.slots.held_by(self.body) else {
+            return obj(vec![
+                ("verdict", J::s("yes")),
+                ("receipt", J::s("completed")),
+            ]);
+        };
+        let Ok(entry) = parse(r#"{"forms":{"rise":{"steps":[{"step":"rise"}]}}}"#) else {
+            return err("the rise form does not parse");
+        };
+        let n = self.runs.len() as u64 + 1;
+        let Some(id) = Id::new(Scope([0xe3; 16]), (2 << 40) + (k << 20) + n) else {
+            return err("no intent id");
+        };
+        let mut digest = [0u8; 32];
+        digest[..8].copy_from_slice(&n.to_le_bytes());
+        digest[8..16].copy_from_slice(&k.to_le_bytes());
+        digest[16] = 0xe1;
+        let intent = Intent {
+            id,
+            expiry: i64::MAX,
+            actor: Actor::Soul(self.soul),
+            digest,
+        };
+        let (body, now, from) = (self.body, self.now, self.log.len());
+        let asked = {
+            let (mut w, forms) = self.world();
+            forms.commit_with(
+                &mut w,
+                &BTreeMap::new(),
+                &|_| None,
+                body,
+                node,
+                &entry,
+                "rise",
+                &Args::default(),
+                intent,
+                Limits::default(),
+                now,
+            )
+        };
+        self.flush();
+        if let Err(r) = asked {
+            return obj(vec![
+                ("verdict", J::s("no")),
+                ("reason", J::s(r.name)),
+                ("code", J::s(r.name)),
+                ("receipt", J::s("refused")),
+            ]);
+        }
+        let rid = format!("r{n}");
+        let last = self.forms.at(body);
+        self.runs.insert(
+            rid.clone(),
+            Run {
+                intent: id,
+                last,
+                from,
+                body,
+            },
+        );
+        self.wait(&rid)
+    }
+
+    /// A Soul a leave left seated and that then rose (E11) no longer holds the vehicle (E10): before a holder's form
+    /// on it is done again, it sits back in the vehicle's drive seat by the vehicle's own form that sits there (its
+    /// `ride`), run until it ends, never by writing the seat (0.135 E18). Only when the case seats the actor there
+    /// and it holds no seat now. `None` when there was nothing to do or it sat; else the sit's refusal, by name.
+    fn reseat(&mut self, node: Id, kind: &str, form: &str, case: &J, names: &Names) -> Option<J> {
+        let entry = self.entry(kind)?.clone();
+        let who = entry.get("forms")?.get(form)?.get("who").and_then(J::str);
+        let drive = entry.get("vehicle")?.get("drive")?.str()?.to_owned();
+        let actor = case.get("state")?.get("actor")?.str()?;
+        let this = case.get("act")?.get("this")?.str()?;
+        let seat = case
+            .get("state")?
+            .get("nodes")?
+            .get(this)?
+            .get("slots")?
+            .get(&drive);
+        let body = names.to_id.get(actor).copied()?;
+        let in_case = strs(seat).iter().any(|b| b == actor) || seat.and_then(J::str) == Some(actor);
+        if who != Some("holder") || !in_case || self.slots.held_by(body).is_some() {
+            return None;
+        }
+        let refused = |name: &str, detail: String| {
+            obj(vec![
+                ("verdict", J::s("no")),
+                ("reason", J::Str(format!("reseat.{name}"))),
+                ("code", J::Str(format!("reseat.{name}"))),
+                ("detail", J::Str(detail)),
+                ("receipt", J::s("refused")),
+                ("by", J::s("runner")),
+            ])
+        };
+        let sits = |f: &J| {
+            f.get("starts").and_then(J::str) == Some("act")
+                && f.get("steps")
+                    .and_then(J::arr)
+                    .unwrap_or(&[])
+                    .iter()
+                    .any(|s| {
+                        s.get("step").and_then(J::str) == Some("sit")
+                            && s.get("slot").and_then(J::str) == Some(drive.as_str())
+                    })
+        };
+        let forms = entry.get("forms").and_then(J::obj).unwrap_or(&[]);
+        let Some(sit) = forms.iter().find(|(_, f)| sits(f)).map(|(k, _)| k.clone()) else {
+            return Some(refused(
+                "no-sit",
+                format!("no form of {kind} sits in its drive seat {drive}"),
+            ));
+        };
+        let n = self.runs.len() as u64 + 1;
+        let id = Id::new(Scope([0xe3; 16]), (3 << 40) + n)?;
+        let mut digest = [0u8; 32];
+        digest[..8].copy_from_slice(&n.to_le_bytes());
+        digest[16] = 0xe2;
+        let intent = Intent {
+            id,
+            expiry: i64::MAX,
+            actor: Actor::Soul(self.souls_of.get(&body).copied().unwrap_or(self.soul)),
+            digest,
+        };
+        let (now, from) = (self.now, self.log.len());
+        let asked = {
+            let (mut w, forms) = self.world();
+            forms.commit_with(
+                &mut w,
+                &BTreeMap::new(),
+                &|_| None,
+                body,
+                node,
+                &entry,
+                &sit,
+                &Args::default(),
+                intent,
+                Limits::default(),
+                now,
+            )
+        };
+        self.flush();
+        if let Err(r) = asked {
+            return Some(refused(r.name, format!("{sit} into {drive}: {}", r.detail)));
+        }
+        let rid = format!("r{n}");
+        let last = self.forms.at(body);
+        self.runs.insert(
+            rid.clone(),
+            Run {
+                intent: id,
+                last,
+                from,
+                body,
+            },
+        );
+        let w = self.wait(&rid);
+        if w.get("verdict").and_then(J::str) == Some("yes")
+            && self.slots.held_by(body) == Some(node)
+        {
+            return None;
+        }
+        let why = w
+            .get("code")
+            .and_then(J::str)
+            .unwrap_or("not-seated")
+            .to_owned();
+        Some(refused(&why, format!("{sit} into {drive} ended {why}")))
+    }
+
     /// A new process's world: the body where it stood, no driver, timer or move, and the forms from the log alone.
     /// The tree is the store's, and stays.
     fn restart(&mut self) -> J {
         // A body in a seat, or taking or leaving one, stands at the seat's stand point; the seated are seated again
         // once the places are registered anew (K18c's restore, as a served world's restart seats them).
         let at_seat = |s: &Slots, body: Id| s.held_place(body).and_then(|p| p.stand().ok());
-        let seated: Vec<(Id, Id, Option<u64>, sim::controller::Stance)> = self
+        // Each at its own place in its slot (E16): the place it held, kept across the restart.
+        type Seated = (Id, Id, Option<u64>, Option<Vec3>, sim::controller::Stance);
+        let seated: Vec<Seated> = self
             .slots
             .seated()
             .into_iter()
-            .map(|(b, t, st)| (b, t, self.slots.held_place(b).map(|p| p.place.slot), st))
+            .map(|(b, t, st)| {
+                let p = self.slots.held_place(b);
+                let was = p.zip(self.slots.spot_of(b)).map(|(p, s)| p.spot(s.2));
+                (b, t, p.map(|p| p.place.slot), was, st)
+            })
             .collect();
         let b = at_seat(&self.slots, self.body).unwrap_or_else(|| self.body_at());
         let g = ground();
@@ -2217,15 +2994,27 @@ impl Stage {
             }
         }
         self.c = c;
+        // A new process's activities: read back from their nodes and membership links (E26).
+        match Activities::restore(
+            self.header.clone(),
+            self.rules.clone(),
+            self.roles.values().cloned().collect(),
+            &self.tree,
+            &mut self.c,
+        ) {
+            Ok(a) => self.acts = a,
+            Err(r) => return err(format!("activities: {}: {}", r.name, r.detail)),
+        }
+        self.acts_due = DueList::new();
         self.slots = Slots::new();
         let things: Vec<Id> = self.things.values().map(|t| t.id).collect();
         for t in things {
             self.seat(t);
         }
-        for (body, thing, slot, stance) in seated {
-            if let Err(r) = self
-                .slots
-                .restore(&mut self.c, body, (thing, slot), stance, self.now)
+        for (body, thing, slot, was, stance) in seated {
+            if let Err(r) =
+                self.slots
+                    .restore(&mut self.c, body, (thing, slot), was, stance, self.now)
             {
                 eprintln!(
                     "a seated body could not be seated again: {}: {}",
@@ -2340,12 +3129,24 @@ impl Stage {
         )
     }
 
+    /// The thing whose seat the body holds, by the gate's name for it; null when it holds none.
+    fn seat_held(&self) -> J {
+        let Some(t) = self.slots.held_by(self.body) else {
+            return J::Null;
+        };
+        self.things.iter().find(|(_, x)| x.id == t).map_or_else(
+            || J::Str(replica::world_model::show(t)),
+            |(k, _)| J::Str(k.clone()),
+        )
+    }
+
     fn handle(&mut self, q: &J) -> J {
         let s = |k: &str| q.get(k).and_then(J::str).unwrap_or_default().to_owned();
         let none = J::Obj(Vec::new());
         match s("op").as_str() {
             "define" => {
                 self.kinds = q.get("kinds").cloned().unwrap_or(none);
+                self.snap.kinds = Some(self.kinds.clone());
                 // The import check (F14): a kind whose form names a point it does not declare is refused here.
                 self.refused = self
                     .kinds
@@ -2423,7 +3224,9 @@ impl Stage {
                     }),
                 ),
                 ("holding", self.holding()),
+                ("seat", self.seat_held()),
             ]),
+            "rise" => self.rise(),
             "restart" => self.restart(),
             "unapplied" => obj(vec![("entries", J::Int(i128::from(self.unapplied)))]),
             op => err(format!("unknown op {op}")),

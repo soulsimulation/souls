@@ -160,17 +160,14 @@ fn a5_polling_too_soon_is_told_to_slow_down_by_5_s() {
     let (p, _) = store();
     let (secret, _) = ask(&p, "studio laptop", None, false, T0);
     assert_eq!(p.poll(&secret, T0 + INTERVAL), Poll::Pending);
-    assert_eq!(
-        p.poll(&secret, T0 + INTERVAL + 1),
-        Poll::SlowDown(INTERVAL + 5)
-    );
+    assert_eq!(p.poll(&secret, T0 + INTERVAL), Poll::SlowDown(INTERVAL + 5));
     // The interval stays grown: a poll 5 s later is still too soon.
     assert_eq!(
-        p.poll(&secret, T0 + INTERVAL + 6),
+        p.poll(&secret, T0 + INTERVAL + 5),
         Poll::SlowDown(INTERVAL + 10)
     );
     assert_eq!(
-        p.poll(&secret, T0 + INTERVAL + 6 + INTERVAL + 10),
+        p.poll(&secret, T0 + INTERVAL + 5 + INTERVAL + 10),
         Poll::Pending
     );
 }
@@ -234,16 +231,129 @@ fn a_request_is_approved_once() {
     let (p, _) = store();
     let (secret, code) = ask(&p, "studio laptop", None, false, T0);
     assert!(p.approve("acct_owner", &code, T0).is_ok());
-    // A second approval finds no pending request and changes nothing.
+    // A second approval finds no pending request, changes nothing, and says it was approved (#5914).
     assert_eq!(
         p.approve("acct_owner", &code, T0),
-        Err(("unknown-code", None))
+        Err(("already-approved", None))
     );
     assert!(matches!(p.poll(&secret, T0 + INTERVAL), Poll::Token { .. }));
     assert_eq!(
         p.poll(&secret, T0 + 2 * INTERVAL),
         Poll::Refused("delivered".into(), None)
     );
+}
+
+/// #5914: an answered code is a tombstone for a day: reopened, it shows how it was answered; it is never approved again;
+/// a code never issued, or one answered over a day ago, is `unknown-code`. Reopening a tombstone is no wrong guess.
+#[test]
+fn t5914_an_answered_code_shows_its_answer_for_a_day_and_is_never_approved_again() {
+    let (p, _) = store();
+    // Approve, collect, reopen: already approved, and connected.
+    let (secret, code) = ask(&p, "studio laptop", None, false, T0);
+    let grant = p.approve("acct_owner", &code, T0 + 5).expect("approved");
+    assert!(matches!(p.poll(&secret, T0 + 6), Poll::Token { .. }));
+    let Ok(Shown::Answered(a)) = p.shown("acct_owner", &code, T0 + 60) else {
+        panic!("a tombstone")
+    };
+    assert_eq!(
+        (
+            a.state,
+            a.already(),
+            a.device.as_str(),
+            a.label.as_str(),
+            a.scope.as_str(),
+            a.connected,
+            a.at
+        ),
+        (
+            "approved",
+            "already-approved",
+            "studio laptop",
+            "test agent",
+            "soul",
+            true,
+            T0 + 5
+        )
+    );
+    // Never approved twice, by the owner or by another account holding the code; the one Soul stays the one.
+    for who in ["acct_owner", "acct_other"] {
+        assert_eq!(
+            p.approve(who, &code, T0 + 70),
+            Err(("already-approved", None)),
+            "{who}"
+        );
+    }
+    assert_eq!(p.souls("acct_owner").expect("souls").len(), 1);
+    assert_eq!(p.souls("acct_other").expect("souls").len(), 0);
+    assert!(
+        p.souls("acct_owner")
+            .expect("souls")
+            .iter()
+            .any(|(g, _)| *g == grant)
+    );
+    // Decline, reopen: already declined, and never approved after.
+    let (_, declined) = ask(&p, "desk", None, false, T0);
+    assert_eq!(
+        p.decline("acct_owner", &declined, T0 + 10),
+        Ok(Declined::Done)
+    );
+    let Ok(Shown::Answered(d)) = p.shown("acct_owner", &declined, T0 + 60) else {
+        panic!("a tombstone")
+    };
+    assert_eq!(
+        (d.state, d.already(), d.connected),
+        ("declined", "already-declined", false)
+    );
+    assert_eq!(
+        p.approve("acct_owner", &declined, T0 + 70),
+        Err(("already-declined", None))
+    );
+    // Refused for another reason: said by name.
+    let (_, unknown) = ask(
+        &p,
+        "desk",
+        Some(&format!("soul-{}-0", "ab".repeat(16))),
+        false,
+        T0,
+    );
+    assert_eq!(
+        p.approve("acct_owner", &unknown, T0 + 20),
+        Err(("unknown-soul", None))
+    );
+    let Ok(Shown::Answered(u)) = p.shown("acct_owner", &unknown, T0 + 60) else {
+        panic!("a tombstone")
+    };
+    assert_eq!(
+        (u.state, u.refusal.as_deref(), u.already()),
+        ("refused", Some("unknown-soul"), "already-refused")
+    );
+    // Reopening a tombstone is no wrong guess: more reopenings than the guess limit all show it.
+    for k in 0..=GUESSES_MOST as u64 {
+        assert!(matches!(
+            p.shown("acct_reopener", &code, T0 + 100 + k),
+            Ok(Shown::Answered(_))
+        ));
+    }
+    // A code never issued: unknown-code.
+    let never = if code == "BCDF-GHJK" {
+        "BCDF-GHJL"
+    } else {
+        "BCDF-GHJK"
+    };
+    assert_eq!(
+        p.shown("acct_stranger", never, T0 + 60),
+        Err("unknown-code")
+    );
+    // A day after its answer the tombstone is gone: unknown-code, and still never approved.
+    assert_eq!(
+        p.shown("acct_late", &code, T0 + 5 + TOMBSTONE),
+        Err("unknown-code")
+    );
+    assert_eq!(
+        p.approve("acct_late", &code, T0 + 5 + TOMBSTONE),
+        Err(("unknown-code", None))
+    );
+    assert_eq!(p.souls("acct_late").expect("souls").len(), 0);
 }
 
 /// G7b (#3477): the world's creator account pairs its creator grant with nothing registered beforehand: the approval
@@ -290,6 +400,59 @@ fn g7b_a1_the_creator_account_pairs_the_grant_it_holds_and_others_are_refused() 
     assert_eq!(
         p.approve_holding("acct_other", &code, T0, holds("acct_other")),
         Err(("not-the-creator", None))
+    );
+}
+
+/// #5006 row 3: the world page lists a pending creator request from its address, but only to the account holding
+/// its creator grant (the owner, who alone can approve it), and not one that names another world.
+#[test]
+fn the_world_page_lists_its_creators_request_only_to_the_grant_holder() {
+    let (p, _) = store();
+    let creator = "creator-0123456789abcdef0123456789abcdef-1";
+    let here: std::net::IpAddr = "192.0.2.7".parse().expect("an address");
+    let asked = |scope: &str, soul: Option<&str>, at: u64| {
+        let a = Ask {
+            secret_hash: sha256(to_hex(&random::<32>()).as_bytes()),
+            device: "studio laptop".into(),
+            label: "souls-god.mjs".into(),
+            soul: soul.map(str::to_string),
+            scope: scope.into(),
+            force: false,
+        };
+        let code = p.ask(&a, at).expect("asked").code;
+        p.ask_from(&code, here, at);
+        code
+    };
+    let soul = asked("soul", None, T0);
+    p.ask_world(&soul, "eden").expect("its world");
+    let mine = asked("creator", Some(creator), T0 + 1);
+    let codes = |holds: &dyn Fn(&str) -> bool| -> Vec<(String, Option<String>)> {
+        p.waiting("eden", here, T0 + 2, holds)
+            .expect("the list")
+            .into_iter()
+            .map(|(code, _, _, soul, ..)| (code, soul))
+            .collect()
+    };
+    assert_eq!(
+        codes(&|g| g == creator),
+        vec![
+            (mine.clone(), Some(creator.to_string())),
+            (soul.clone(), None)
+        ],
+        "the holder sees its agent's creator request, newest first, with the Soul's"
+    );
+    assert_eq!(
+        codes(&|_| false),
+        vec![(soul.clone(), None)],
+        "anyone else sees only the Soul's"
+    );
+    let elsewhere = asked("creator", Some(creator), T0 + 2);
+    p.ask_world(&elsewhere, "elsewhere").expect("its world");
+    assert!(
+        !codes(&|g| g == creator)
+            .iter()
+            .any(|(c, _)| *c == elsewhere),
+        "a creator request naming another world is not this page's"
     );
 }
 
@@ -551,6 +714,31 @@ fn w11_a4_a_retire_takes_effect_only_after_the_owners_confirmed_post() {
 }
 
 #[test]
+fn the_owners_keep_clears_the_agents_retire_ask_and_nothing_else() {
+    let (p, tokens) = store();
+    let (token, grant) = pair_in(&p, "acct_owner", "mars");
+    let hash = to_hex(&sha256(token.as_bytes()));
+    p.ask_retire(&token).expect("asked");
+    assert_eq!(p.keep("acct_other", &grant), Err("not-yours"));
+    assert!(
+        p.mine("acct_owner").expect("souls")[0].retire_asked,
+        "only its owner keeps it"
+    );
+    p.keep("acct_owner", &grant).expect("kept");
+    let m = &p.mine("acct_owner").expect("souls")[0];
+    assert!(
+        !m.retire_asked && m.device.is_some(),
+        "the ask is cleared; still paired"
+    );
+    assert!(
+        std::fs::read_to_string(&tokens).unwrap().contains(&hash),
+        "the token still works"
+    );
+    p.retire("acct_owner", &grant, T0).expect("retired");
+    assert_eq!(p.keep("acct_owner", &grant), Err("soul-retired"));
+}
+
+#[test]
 fn r18_a_former_soul_pairs_only_as_the_soul_x11_brought_over_for_its_owner() {
     let (p, _) = store();
     let brought = format!("soul-{}-0", "ab".repeat(16));
@@ -787,9 +975,10 @@ fn w3b_world_bound_normal_soul_creator_and_retirement_authority() {
             .unwrap()
             .contains(&grant)
     );
+    // A Soul's change writes its own world's files only: world two's Souls file is not even written.
     assert!(
         !std::fs::read_to_string(file_b.with_file_name("tokens.souls"))
-            .unwrap()
+            .unwrap_or_default()
             .contains(&grant)
     );
     let creator_grant = "creator-0123456789abcdef0123456789abcdef-0".to_owned();
@@ -1130,7 +1319,31 @@ fn w16_scoped_handoff_revokes_creator_preserves_souls_other_world_and_reopens() 
     let registry = root.join("authority.json");
     let registry_bytes=serde_json::to_vec(&serde_json::json!({"format":"souls/world-authority/1","worldsRoot":root,"worlds":{"garden":{"instance":instance,"creator":crate::accounts::principal_text(a)},"forest":{"instance":other,"creator":crate::accounts::principal_text(a)}},"aliases":{"old-garden":"garden"}})).unwrap();
     std::fs::write(&registry, &registry_bytes).unwrap();
+    assert_eq!(
+        p.can_hand_on("garden"),
+        Err("world-authority-required"),
+        "no registry: no handoff can be published"
+    );
+    assert_eq!(p.world_keys("garden"), Ok(vec!["garden".to_owned()]));
     p.authority_file = Some(registry.clone());
+    let mut keys = p.world_keys("garden").unwrap();
+    keys.sort();
+    let mut named = vec![
+        "garden".to_owned(),
+        "old-garden".to_owned(),
+        instance.clone(),
+    ];
+    named.sort();
+    assert_eq!(keys, named, "the world's name, instance and alias");
+    assert_eq!(p.can_hand_on("garden"), Ok(()));
+    assert_eq!(p.can_hand_on("forest"), Ok(()));
+    for unnamed in ["meadow", "old-garden", instance.as_str()] {
+        assert_eq!(
+            p.can_hand_on(unnamed),
+            Err("world-unplaced"),
+            "only the world's own name, as its row is named: {unnamed}"
+        );
+    }
     let reader_owner = owner.clone();
     p.current_owner_reader(Arc::new(move |world| {
         let mut value = reader_owner.read().unwrap().clone();
@@ -1342,6 +1555,34 @@ fn n3720_a_new_soul_past_the_accounts_cap_is_refused_too_many_and_a_retire_makes
 }
 
 #[test]
+fn first_day_an_approved_new_soul_is_listed_by_the_name_its_agent_asked_for() {
+    let (p, tokens) = store();
+    let approved = |account: &str, soul: Option<&str>, name: &str| {
+        let (_, code) = ask(&p, "studio laptop", soul, soul.is_some(), T0);
+        p.ask_world(&code, "mars").expect("a world");
+        p.ask_name(&code, name).expect("kept");
+        p.approve(account, &code, T0).expect("approved")
+    };
+    let name_of = |account: &str| p.mine(account).expect("souls")[0].name.clone();
+    // At the approval, before its daemon polls for the token and before any world has its body.
+    let fern = approved("acct_owner", None, "Fern");
+    assert_eq!(name_of("acct_owner").as_deref(), Some("Fern"));
+    let mut souls = tokens.file_name().unwrap().to_os_string();
+    souls.push(".souls");
+    let file = std::fs::read_to_string(tokens.with_file_name(&souls)).unwrap();
+    assert!(
+        file.contains(&format!("words {fern} {} -", to_hex(b"Fern"))),
+        "{file}"
+    );
+    // A Soul that has a name keeps it.
+    approved("acct_owner", Some(&fern), "Moss");
+    assert_eq!(name_of("acct_owner").as_deref(), Some("Fern"));
+    // A name another Soul of the world has is not given; the approval stands.
+    approved("acct_other", None, "fern");
+    assert_eq!(name_of("acct_other"), None);
+}
+
+#[test]
 fn n3720_a_name_another_soul_of_the_world_has_is_refused_name_taken() {
     let (p, _) = store();
     let named = |n: &str| souls::Profile {
@@ -1365,4 +1606,1430 @@ fn n3720_a_name_another_soul_of_the_world_has_is_refused_name_taken() {
     p.retire("acct_owner", &oriel, T0).expect("retired");
     p.set_profile("acct_other", &other, &named("Oriel"))
         .expect("a retired Soul's name is free");
+}
+
+#[test]
+fn a_request_for_one_world_never_reads_another_worlds_owner() {
+    use replica::ids::{Id, Scope};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (mut p, legacy) = store();
+    let root = legacy.parent().unwrap().canonicalize().unwrap();
+    let a = Id::new(Scope([1; 16]), 0).unwrap();
+    let zone = Id::new(Scope([3; 16]), 1).unwrap();
+    let instance = |l: u8| {
+        format!(
+            "{}-{}",
+            to_hex(&[l; 16]),
+            crate::accounts::principal_text(zone).replace(':', "-")
+        )
+    };
+    for l in [4, 5] {
+        std::fs::create_dir_all(root.join("worlds").join(instance(l))).unwrap();
+        std::fs::write(root.join("worlds").join(instance(l)).join("tokens"), "").unwrap();
+    }
+    let registry = root.join("authority.json");
+    let founder = crate::accounts::principal_text(a);
+    std::fs::write(
+        &registry,
+        serde_json::to_vec(&serde_json::json!({"format":"souls/world-authority/1",
+        "worldsRoot":root,"worlds":{"garden":{"instance":instance(4),"creator":founder},
+        "forest":{"instance":instance(5),"creator":founder}}}))
+        .unwrap(),
+    )
+    .unwrap();
+    p.authority_file = Some(registry);
+    // The world store times out on every read, as an object store does when it stalls.
+    let reads = Arc::new(AtomicUsize::new(0));
+    let counted = reads.clone();
+    p.current_owner_reader(Arc::new(move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        Err("store-unreachable".into())
+    }))
+    .unwrap();
+    let code = p
+        .ask(
+            &Ask {
+                secret_hash: sha256(b"one world"),
+                device: "waiting agent".into(),
+                label: "a new soul".into(),
+                soul: None,
+                scope: "soul".into(),
+                force: false,
+            },
+            T0,
+        )
+        .unwrap()
+        .code;
+    // Keeping the request reads no owner record; an unplaced world is refused by its own name.
+    p.ask_world(&code, "garden").unwrap();
+    assert_eq!(p.ask_world(&code, "meadow"), Err("world-unplaced"));
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+    // One world's authority reads that world's owner only.
+    assert_eq!(
+        p.authority(Some("garden")).err(),
+        Some("world-authority-unavailable")
+    );
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+}
+
+/// Copier passes until nothing is owed, at most `within`; whether it ended owing nothing.
+#[allow(clippy::disallowed_methods)] // A test of how long a request is held on a stalled store measures wall time.
+fn copy_until_done(p: &Pairing, within: std::time::Duration) -> bool {
+    let started = std::time::Instant::now();
+    while p.copy_owed() {
+        if started.elapsed() > within {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    true
+}
+
+#[test]
+#[allow(clippy::disallowed_methods)] // As above.
+fn a_world_store_stalling_30_s_never_refuses_holds_or_loses_an_approval() {
+    use crate::directory::stand_in::{KEY_ID, StandIn};
+    use crate::worlds::list::Worlds;
+    use crate::worlds::list::register::{Imported, register};
+    use replica::ids::{Id, Scope};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+    let (mut p, legacy) = store();
+    let root = legacy.parent().unwrap().canonicalize().unwrap();
+    // The world store is the S3 stand-in, with two worlds registered in it as production's are.
+    let stand_in = StandIn::start(100).unwrap();
+    let vars = BTreeMap::from([
+        ("DIRECTORY_STORE_URL", stand_in.url("souls")),
+        ("AWS_ACCESS_KEY_ID", KEY_ID.to_owned()),
+        ("AWS_SECRET_ACCESS_KEY", "stand-in-secret".to_owned()),
+    ]);
+    let bucket = crate::directory::s3::S3::from_vars(|k| vars.get(k).cloned())
+        .unwrap()
+        .unwrap();
+    let founder = Id::new(Scope([3; 16]), 0).unwrap();
+    let mut worlds = serde_json::Map::new();
+    let mut files = BTreeMap::new();
+    for (name, n) in [("garden", 0xc3), ("forest", 0xc4)] {
+        let zone = Id::new(Scope([n; 16]), 1).unwrap();
+        register(
+            &bucket,
+            &Imported {
+                name,
+                label: name,
+                lineage: [n; 16],
+                zone,
+                creator: founder,
+                now: 100,
+            },
+        )
+        .unwrap();
+        let instance = format!(
+            "{}-{}",
+            to_hex(&[n; 16]),
+            crate::accounts::principal_text(zone).replace(':', "-")
+        );
+        let dir = root.join("worlds").join(&instance);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tokens"), "").unwrap();
+        files.insert(name, dir.join("tokens"));
+        worlds.insert(
+            name.into(),
+            serde_json::json!({"instance": instance, "creator": crate::accounts::principal_text(founder)}),
+        );
+    }
+    let registry = root.join("authority.json");
+    std::fs::write(
+        &registry,
+        serde_json::to_vec(&serde_json::json!({"format":"souls/world-authority/1","worldsRoot":root,"worlds":worlds}))
+            .unwrap(),
+    )
+    .unwrap();
+    let listed = Arc::new(Worlds::new(
+        crate::directory::Directory::new(bucket, replica::encode::Name::new("m1").unwrap()),
+        BTreeMap::new(),
+        Box::new(|_| Ok(())),
+    ));
+    let reader = |p: &Pairing| {
+        let listed = listed.clone();
+        p.current_owner_reader(Arc::new(move |world| {
+            listed.ownership(world).map_err(|e| e.name.to_owned())
+        }))
+        .unwrap();
+    };
+    p.authority_file = Some(registry.clone());
+    reader(&p);
+    p.reconcile_current_authority().unwrap();
+    let header = format!(
+        "# souls-creator/1 0 {}",
+        crate::accounts::principal_text(founder)
+    );
+    assert!(
+        std::fs::read_to_string(&files["garden"])
+            .unwrap()
+            .contains(&header)
+    );
+    let forest = std::fs::read(&files["forest"]).unwrap();
+
+    // Every read of the world list and the worlds' identities now waits 30 s, past the client's 5 s.
+    stand_in.stall_reads(10_000, Duration::from_secs(30), "world-");
+    let bound = authority::OWNER_WITHIN + Duration::from_secs(1);
+    let (secret, code) = ask(&p, "studio laptop", None, false, T0);
+    let started = Instant::now();
+    p.ask_world(&code, "garden").unwrap();
+    let grant = p.approve("acct_owner", &code, T0).expect("approved");
+    assert!(
+        started.elapsed() < bound,
+        "approval held {:?}",
+        started.elapsed()
+    );
+    let started = Instant::now();
+    let Poll::Token { token, .. } = p.poll(&secret, T0 + INTERVAL) else {
+        panic!("the token is delivered while the store stalls");
+    };
+    assert!(
+        started.elapsed() < bound,
+        "delivery held {:?}",
+        started.elapsed()
+    );
+    let line = format!("{grant} {}", to_hex(&sha256(token.as_bytes())));
+    // Only the approved world's files are written, from the owner last read.
+    let garden = std::fs::read_to_string(&files["garden"]).unwrap();
+    assert!(garden.contains(&header) && garden.contains(&line));
+    assert_eq!(std::fs::read(&files["forest"]).unwrap(), forest);
+    // The world is owed to the copier until its owner is read fresh; the stall ends and the copier ships it.
+    assert!(p.copy_owed(), "owed while the store stalls");
+    stand_in.stall_reads(0, Duration::ZERO, "");
+    assert!(copy_until_done(&p, Duration::from_secs(20)));
+    assert!(
+        std::fs::read_to_string(&files["garden"])
+            .unwrap()
+            .contains(&line)
+    );
+
+    // A restart into a stalled store starts from the owner the files were last written with.
+    let database = root.join("pairing.sqlite");
+    drop(p);
+    stand_in.stall_reads(10_000, Duration::from_secs(30), "world-");
+    let mut p = Pairing::open(&database, Some(legacy.clone()), "http://127.0.0.1:1").unwrap();
+    p.authority_file = Some(registry.clone());
+    reader(&p);
+    let started = Instant::now();
+    p.reconcile_current_authority().unwrap();
+    assert!(started.elapsed() < authority::OWNER_WITHIN * 2 + Duration::from_secs(1));
+    assert!(
+        std::fs::read_to_string(&files["garden"])
+            .unwrap()
+            .contains(&line)
+    );
+
+    // With no owner ever read for a world, the start is degraded by name, never ended, and nothing is lost.
+    std::fs::write(&files["garden"], "").unwrap();
+    drop(p);
+    let mut p = Pairing::open(&database, Some(legacy), "http://127.0.0.1:1").unwrap();
+    p.authority_file = Some(registry);
+    reader(&p);
+    assert_eq!(
+        p.reconcile_current_authority(),
+        Err("world-authority-unavailable".into())
+    );
+    p.owe_all();
+    assert!(p.copy_owed(), "owed while the store stalls");
+    stand_in.stall_reads(0, Duration::ZERO, "");
+    assert!(copy_until_done(&p, Duration::from_secs(20)));
+    let garden = std::fs::read_to_string(&files["garden"]).unwrap();
+    assert!(garden.contains(&header) && garden.contains(&line));
+}
+
+/// What garden's owner reader answers in the tests below: an owner, or a refusal by name.
+type Answer =
+    std::sync::Arc<std::sync::RwLock<Result<crate::worlds::list::handoff::Ownership, String>>>;
+
+/// Garden's owner record: lineage 4, founded by the first test principal.
+fn owned_by(
+    creator: Option<replica::ids::Id>,
+    generation: u64,
+) -> Result<crate::worlds::list::handoff::Ownership, String> {
+    use replica::ids::{Id, Scope};
+    Ok(crate::worlds::list::handoff::Ownership {
+        founder: Id::new(Scope([1; 16]), 0).unwrap(),
+        creator,
+        generation,
+        lineage: [4; 16],
+        zone: Id::new(Scope([3; 16]), 1).unwrap(),
+    })
+}
+
+/// Two placed worlds founded by the first test principal, garden (lineage 4, owner as `garden` answers) and forest
+/// (5, always its founder's), each with an empty tokens file. `gate`, when given, says when forest's first read has
+/// started and holds it until it is sent the go-ahead. Garden's tokens file.
+fn two_worlds(
+    p: &mut Pairing,
+    garden: Answer,
+    gate: Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
+) -> PathBuf {
+    use replica::ids::{Id, Scope};
+    use std::sync::{Arc, Mutex};
+    let a = Id::new(Scope([1; 16]), 0).unwrap();
+    let zone = Id::new(Scope([3; 16]), 1).unwrap();
+    let root = p
+        .tokens_file
+        .as_ref()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .canonicalize()
+        .unwrap();
+    let instance = |l: u8| {
+        format!(
+            "{}-{}",
+            to_hex(&[l; 16]),
+            crate::accounts::principal_text(zone).replace(':', "-")
+        )
+    };
+    for l in [4, 5] {
+        std::fs::create_dir_all(root.join("worlds").join(instance(l))).unwrap();
+        std::fs::write(root.join("worlds").join(instance(l)).join("tokens"), "").unwrap();
+    }
+    let registry = root.join("authority.json");
+    let founder = crate::accounts::principal_text(a);
+    std::fs::write(
+        &registry,
+        serde_json::to_vec(&serde_json::json!({"format":"souls/world-authority/1",
+        "worldsRoot":root,"worlds":{"garden":{"instance":instance(4),"creator":founder},
+        "forest":{"instance":instance(5),"creator":founder}}}))
+        .unwrap(),
+    )
+    .unwrap();
+    p.authority_file = Some(registry);
+    let gate = Mutex::new(gate);
+    p.current_owner_reader(Arc::new(move |world| {
+        if world != "forest" {
+            return garden.read().unwrap().clone();
+        }
+        if let Some((started, go)) = gate.lock().unwrap().take() {
+            started.send(()).unwrap();
+            go.recv_timeout(std::time::Duration::from_secs(1)).unwrap();
+        }
+        Ok(crate::worlds::list::handoff::Ownership {
+            founder: a,
+            creator: Some(a),
+            generation: 0,
+            lineage: [5; 16],
+            zone,
+        })
+    }))
+    .unwrap();
+    root.join("worlds").join(instance(4)).join("tokens")
+}
+
+/// Garden handed over to `b`: materialized, then finished in the world store.
+fn hand_over(p: &Pairing, garden: &Answer, b: replica::ids::Id) {
+    *garden.write().unwrap() = owned_by(None, 1);
+    p.materialize_handoff(&crate::worlds::list::handoff::Pending {
+        world: "garden".into(),
+        account: "acct_next".into(),
+        creator: b,
+        generation: 1,
+        hash: "aa".repeat(32),
+    })
+    .unwrap();
+    *garden.write().unwrap() = owned_by(Some(b), 1);
+}
+
+#[test]
+fn a_handoff_between_a_passs_owner_read_and_its_write_is_never_written_over() {
+    use replica::ids::{Id, Scope};
+    use std::sync::{Arc, RwLock, mpsc};
+    let (mut p, _) = store();
+    let a = Id::new(Scope([1; 16]), 0).unwrap();
+    let b = Id::new(Scope([2; 16]), 0).unwrap();
+    let garden: Answer = Arc::new(RwLock::new(owned_by(Some(a), 0)));
+    let (started, on_start) = mpsc::channel();
+    let (go, on_go) = mpsc::channel();
+    let file = two_worlds(&mut p, garden.clone(), Some((started, on_go)));
+    // The pass reads garden's owner, then forest's (held here); garden is handed over in that gap.
+    std::thread::scope(|s| {
+        let pass = s.spawn(|| p.reconcile_current_authority());
+        on_start.recv().unwrap();
+        hand_over(&p, &garden, b);
+        go.send(()).unwrap();
+        pass.join().unwrap().unwrap();
+    });
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        text.contains(&format!(
+            "# souls-creator/1 1 {}",
+            crate::accounts::principal_text(b)
+        )),
+        "the old owner's header was written back: {text}"
+    );
+}
+
+#[test]
+fn a_store_stall_right_after_a_handoff_keeps_the_new_owners_creator_line() {
+    use replica::ids::{Id, Scope};
+    use std::sync::{Arc, RwLock};
+    let (mut p, _) = store();
+    let a = Id::new(Scope([1; 16]), 0).unwrap();
+    let b = Id::new(Scope([2; 16]), 0).unwrap();
+    let garden: Answer = Arc::new(RwLock::new(owned_by(Some(a), 0)));
+    let file = two_worlds(&mut p, garden.clone(), None);
+    p.reconcile_current_authority().unwrap();
+    hand_over(&p, &garden, b);
+    let grant = format!(
+        "creator-{}",
+        crate::accounts::principal_text(b).replace(':', "-")
+    );
+    p.db.lock().unwrap().execute("INSERT INTO paired_world_tokens_v1(grant_text,world,device,token_hash) VALUES(?1,'garden','studio laptop',?2)", params![grant, "d4".repeat(32)]).unwrap();
+    // The store stalls before the finished handoff is read; a change in garden is written from the owner last read.
+    *garden.write().unwrap() = Err("store-unreachable".into());
+    {
+        let db = p.db.lock().unwrap();
+        p.publish(
+            &db,
+            &std::collections::BTreeSet::from(["garden".to_owned()]),
+            || Ok(()),
+        )
+        .unwrap();
+    }
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        text.contains(&format!(
+            "# souls-creator/1 1 {}",
+            crate::accounts::principal_text(b)
+        )),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("{grant} {}", "d4".repeat(32))),
+        "{text}"
+    );
+    assert_eq!(
+        p.authority(Some("garden"))
+            .unwrap()
+            .unwrap()
+            .creator_grant(),
+        grant
+    );
+}
+
+#[test]
+fn a_world_the_store_refuses_is_never_covered_by_the_owner_last_read() {
+    use replica::ids::{Id, Scope};
+    use std::sync::{Arc, RwLock};
+    let (mut p, _) = store();
+    let a = Id::new(Scope([1; 16]), 0).unwrap();
+    let garden: Answer = Arc::new(RwLock::new(owned_by(Some(a), 0)));
+    two_worlds(&mut p, garden.clone(), None);
+    p.reconcile_current_authority().unwrap();
+    for name in [
+        "world-missing",
+        "handoff-authority-mismatch",
+        "handoff-authority-invalid",
+    ] {
+        *garden.write().unwrap() = Err(name.into());
+        for _ in 0..2 {
+            let refused = p.authority(Some("garden")).err();
+            assert!(
+                refused.is_some_and(|r| r != "world-authority-unavailable"),
+                "{name}: {refused:?}"
+            );
+        }
+    }
+    // Only a store out of reach is covered by the owner last read.
+    *garden.write().unwrap() = owned_by(Some(a), 0);
+    p.authority(Some("garden")).unwrap();
+    *garden.write().unwrap() = Err("store-unreachable".into());
+    let last = p.authority(Some("garden")).unwrap().unwrap();
+    assert!(!last.fresh && last.creator == crate::accounts::principal_text(a));
+}
+
+#[test]
+fn a_revoke_or_retire_lands_in_the_gateways_file_at_once_whatever_the_store_answers() {
+    use replica::ids::{Id, Scope};
+    use std::sync::{Arc, RwLock};
+    let (mut p, _) = store();
+    let a = Id::new(Scope([1; 16]), 0).unwrap();
+    let garden: Answer = Arc::new(RwLock::new(owned_by(Some(a), 0)));
+    let file = two_worlds(&mut p, garden.clone(), None);
+    p.reconcile_current_authority().unwrap();
+    let souls: Vec<_> = (0..3)
+        .map(|_| pair_in(&p, "acct_owner", "garden"))
+        .collect();
+    let line = |(token, grant): &(String, String)| {
+        format!("{grant} {}", to_hex(&sha256(token.as_bytes())))
+    };
+    let header = format!("# souls-creator/1 0 {}", crate::accounts::principal_text(a));
+    // The store now refuses garden for good: removing a line needs no owner.
+    *garden.write().unwrap() = Err("world-missing".into());
+    p.revoke("acct_owner", &souls[0].1).expect("revoked");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        !text.contains(&line(&souls[0])) && text.contains(&line(&souls[1])),
+        "{text}"
+    );
+    assert!(text.contains(&header), "{text}");
+    p.retire("acct_owner", &souls[1].1, T0).expect("retired");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        !text.contains(&line(&souls[1])) && text.contains(&line(&souls[2])),
+        "{text}"
+    );
+    assert!(text.contains(&header), "{text}");
+    let notices = std::fs::read_to_string(file.with_file_name("tokens.souls")).unwrap();
+    assert!(
+        notices.contains(&format!("retired {}", souls[1].1)),
+        "{notices}"
+    );
+    // A revoke that cannot write the file is refused by name, never reported done.
+    std::fs::create_dir(file.with_extension("tmp")).unwrap();
+    assert_eq!(p.revoke("acct_owner", &souls[2].1), Err("tokens-file"));
+}
+
+/// `n` operator test Souls paired in `world`, each with its token delivered: (token, grant).
+fn test_souls(p: &Pairing, world: &str, n: usize) -> Vec<(String, String)> {
+    (0..n)
+        .map(|_| {
+            let (secret, code) = ask(p, "operator load", None, false, T0);
+            p.ask_world(&code, world).expect("a world");
+            let grant = p.operator_approve(world, &code, T0).expect("approved");
+            let Poll::Token { token, .. } = p.poll(&secret, T0 + INTERVAL) else {
+                panic!("a token")
+            };
+            (token, grant)
+        })
+        .collect()
+}
+
+/// The gateway's line for a Soul's token.
+fn token_line((token, grant): &(String, String)) -> String {
+    format!("{grant} {}", to_hex(&sha256(token.as_bytes())))
+}
+
+#[test]
+#[allow(clippy::disallowed_methods)] // The retire of 500 Souls is held to a wall-time bound.
+fn retiring_500_test_souls_of_a_world_is_one_pass_well_under_30_s_with_no_failure() {
+    use replica::ids::{Id, Scope};
+    use std::sync::{Arc, RwLock};
+    let (mut p, _) = store();
+    let a = Id::new(Scope([1; 16]), 0).unwrap();
+    let garden: Answer = Arc::new(RwLock::new(owned_by(Some(a), 0)));
+    let file = two_worlds(&mut p, garden, None);
+    p.reconcile_current_authority().unwrap();
+    let souls = test_souls(&p, "garden", 500);
+    let forest = test_souls(&p, "forest", 1);
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains(&token_line(&souls[499]))
+    );
+    let started = std::time::Instant::now();
+    assert_eq!(p.operator_retire_all("garden", T0 + 20), Ok(500));
+    let took = started.elapsed();
+    eprintln!("retired 500 test Souls in {took:?}");
+    assert!(took < std::time::Duration::from_secs(30), "{took:?}");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        text.starts_with("# World-bound pairing authority\n# souls-creator/1 0 "),
+        "{text}"
+    );
+    assert!(
+        souls.iter().all(|s| !text.contains(&token_line(s))),
+        "{text}"
+    );
+    let notices = std::fs::read_to_string(file.with_file_name("tokens.souls")).unwrap();
+    assert!(
+        souls
+            .iter()
+            .all(|(_, g)| notices.contains(&format!("retired {g}")))
+    );
+    let left = p.mine("operator:test-souls").unwrap();
+    assert_eq!(left.len(), 1, "only forest's Soul is left");
+    assert_eq!(left[0].soul, forest[0].1);
+    assert!(!p.copy_owed(), "nothing is owed");
+    assert_eq!(p.operator_retire_all("garden", T0 + 30), Ok(0));
+}
+
+#[test]
+fn a_retire_whose_file_write_keeps_failing_stands_and_is_owed_to_the_copier() {
+    use replica::ids::{Id, Scope};
+    use std::sync::{Arc, RwLock};
+    let (mut p, _) = store();
+    let a = Id::new(Scope([1; 16]), 0).unwrap();
+    let garden: Answer = Arc::new(RwLock::new(owned_by(Some(a), 0)));
+    let file = two_worlds(&mut p, garden, None);
+    p.reconcile_current_authority().unwrap();
+    let souls = test_souls(&p, "garden", 4);
+    // The tokens file cannot be replaced while a folder holds its temporary name.
+    let blocker = file.with_extension("tmp");
+    std::fs::create_dir(&blocker).unwrap();
+    p.retire("operator:test-souls", &souls[0].1, T0 + 20)
+        .expect("a retire is never refused for a file write");
+    assert_eq!(
+        p.operator_retire_all("garden", T0 + 20),
+        Ok(3),
+        "the pass goes on"
+    );
+    assert!(p.mine("operator:test-souls").unwrap().is_empty());
+    assert!(p.copy_owed(), "owed while the write fails");
+    std::fs::remove_dir(&blocker).unwrap();
+    assert!(copy_until_done(&p, std::time::Duration::from_secs(5)));
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        souls.iter().all(|s| !text.contains(&token_line(s))),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_removal_write_is_tried_again_after_a_short_failure() {
+    let mut tries = 0;
+    let written = authority::retried(|| {
+        tries += 1;
+        if tries < 3 {
+            Err(std::io::Error::other("transient"))
+        } else {
+            Ok(())
+        }
+    });
+    assert!(written.is_ok() && tries == 3, "{tries}");
+    let mut tries = 0;
+    let failed = authority::retried(|| {
+        tries += 1;
+        Err(std::io::Error::other("lasting"))
+    });
+    assert!(failed.is_err() && tries == 3, "{tries}");
+}
+
+#[test]
+fn others_living_counts_other_peoples_souls_by_every_name_of_the_world_and_unpaired_imports() {
+    let (p, tokens) = store();
+    let instance = format!("{}-{}-0", "04".repeat(16), "03".repeat(16));
+    {
+        let db = p.db.lock().unwrap();
+        for (grant, account, world, retired) in [
+            ("soul-aa-0", "acct_cid", Some("garden"), None),
+            ("soul-bb-0", "acct_dee", Some("old-garden"), None),
+            ("soul-b2-0", "acct_dee", Some(instance.as_str()), None),
+            ("soul-cc-0", "acct_bea", Some("garden"), None),
+            ("soul-dd-0", "acct_cid", Some("garden"), Some(5)),
+            ("soul-ee-0", "acct_cid", Some("forest"), None),
+            ("soul-ff-0", "acct_cid", None, None),
+            ("soul-op-0", "operator:test-souls", Some("garden"), None),
+            ("creator-gg-0", "acct_cid", Some("garden"), None),
+        ] {
+            db.execute(
+                "INSERT INTO paired_souls_v1(grant_text, account) VALUES (?1, ?2)",
+                rusqlite::params![grant, account],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO soul_profiles_v1(grant_text, world, retired_at) VALUES (?1, ?2, ?3)",
+                rusqlite::params![grant, world, retired],
+            )
+            .unwrap();
+        }
+        // An imported Soul retired before it paired.
+        db.execute(
+            "INSERT INTO soul_profiles_v1(grant_text, retired_at) VALUES ('soul-i3-0', 7)",
+            [],
+        )
+        .unwrap();
+    }
+    let keys: Vec<String> = ["garden", "old-garden", instance.as_str()]
+        .map(str::to_owned)
+        .to_vec();
+    // Brought over and not paired yet: Eve's counts (once, though listed twice), Bea's own does not, one already
+    // paired is counted by its profile, and one retired does not.
+    let imported: Vec<(String, String)> = [
+        ("soul-i1-0", "acct_eve"),
+        ("soul-i1-0", "acct_eve"),
+        ("soul-i2-0", "acct_bea"),
+        ("soul-aa-0", "acct_cid"),
+        ("soul-i3-0", "acct_eve"),
+    ]
+    .map(|(g, a)| (g.to_owned(), a.to_owned()))
+    .to_vec();
+    // Cid's, Dee's under the alias and under the instance, and Eve's import. Not: Bea's own Soul, a retired one,
+    // another world's, one with no world, the operator's test Soul, a creator grant.
+    assert_eq!(p.others_living(&keys, "acct_bea", &imported), Ok(4));
+    assert_eq!(
+        p.others_living(&keys[..1], "acct_bea", &[]),
+        Ok(1),
+        "the name alone misses the Souls paired under the world's alias and instance"
+    );
+    assert_eq!(p.others_living(&["forest".into()], "acct_cid", &[]), Ok(0));
+    assert_eq!(p.others_living(&["meadow".into()], "acct_bea", &[]), Ok(0));
+
+    // The import tables as X11 left them in the account store: the Souls brought over for any of the world's names.
+    let accounts = tokens.with_file_name("accounts.sqlite");
+    {
+        let db = rusqlite::Connection::open(&accounts).unwrap();
+        db.execute_batch("CREATE TABLE imported_souls_v1(world TEXT,old_soul TEXT,soul TEXT); CREATE TABLE souls_v1(soul TEXT,account_id TEXT,name TEXT,description TEXT);").unwrap();
+        for (world, soul, account) in [
+            ("old-garden", format!("{}:0", "05".repeat(16)), "acct_eve"),
+            ("forest", format!("{}:0", "06".repeat(16)), "acct_eve"),
+        ] {
+            db.execute(
+                "INSERT INTO imported_souls_v1 VALUES(?1,'s_old',?2)",
+                rusqlite::params![world, soul],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO souls_v1 VALUES(?1,?2,'Imported','')",
+                rusqlite::params![soul, account],
+            )
+            .unwrap();
+        }
+    }
+    let store = crate::accounts::store::Store::open(&accounts).unwrap();
+    assert_eq!(
+        store.imported_in(&keys).unwrap(),
+        vec![(format!("soul-{}-0", "05".repeat(16)), "acct_eve".to_owned())]
+    );
+}
+
+/// One HTTP request to a served directory: its status and JSON answer.
+fn served(
+    addr: &str,
+    path: &str,
+    bearer: Option<&str>,
+    body: &serde_json::Value,
+) -> (u16, serde_json::Value) {
+    use std::io::{Read, Write};
+    let body = body.to_string();
+    let auth = bearer.map_or(String::new(), |b| format!("authorization: Bearer {b}\r\n"));
+    let mut s = std::net::TcpStream::connect(addr).expect("connects");
+    write!(
+        s,
+        "POST {path} HTTP/1.1\r\nhost: {addr}\r\n{auth}content-length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    let status = out[9..12].parse().unwrap();
+    (
+        status,
+        serde_json::from_str(out.split("\r\n\r\n").nth(1).unwrap()).unwrap_or_default(),
+    )
+}
+
+/// 26 Nov (my-mars-lab-2, the first world made by New world on soul.game): a world made through the directory's own
+/// create and then placed (its registry row written as the placement writes it) pairs its creator's agent for that
+/// world named by any of its registry keys (name, instance or alias), and only the creator's account approves it; a
+/// request naming no world, as the creator's client sent before, is the `world-required` the owner was shown. An
+/// ordinary Soul's pairing there keeps its world. Served, as the agent and the page's card ask.
+#[test]
+fn a_created_world_pairs_its_creator_by_any_key_and_a_soul_there_keeps_its_world() {
+    use crate::accounts::serve::{App, now, run};
+    use crate::directory::{Directory, store::Memory};
+    use crate::worlds::list::{Template, Worlds};
+    use serde_json::json;
+    use std::sync::Arc;
+    let root = std::env::temp_dir().join(format!("souls-created-pair-{}", to_hex(&random::<8>())));
+    std::fs::create_dir_all(root.join("worlds")).unwrap();
+    let root = root.canonicalize().unwrap();
+    let registry = root.join("authority.json");
+    let place = |worlds: serde_json::Value, aliases: serde_json::Value| {
+        let map = json!({"format": "souls/world-authority/1", "worldsRoot": root, "worlds": worlds, "aliases": aliases});
+        std::fs::write(&registry, serde_json::to_vec(&map).unwrap()).unwrap();
+    };
+    place(json!({}), json!({}));
+    let mut pairing =
+        Pairing::open(&root.join("pairing.sqlite"), None, "http://127.0.0.1:1").unwrap();
+    pairing.authority_file = Some(registry.clone());
+    let store: &'static (dyn crate::directory::store::Store + Send + Sync) =
+        Box::leak(Box::new(Memory::default()));
+    let mut templates = BTreeMap::new();
+    let zone = replica::ids::Id::new(replica::ids::Scope([0xe0; 16]), 1).unwrap();
+    templates.insert(
+        "hello-hamlet".to_owned(),
+        Template {
+            dir: "hello-hamlet".into(),
+            lineage: [0xe0; 16],
+            zone,
+        },
+    );
+    let worlds = Worlds::new(
+        Directory::new(store, replica::encode::Name::new("m1").unwrap()),
+        templates,
+        Box::new(|_| Ok(())),
+    );
+    let app = Arc::new(App {
+        store: crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: Some(worlds),
+    });
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let serving = app.clone();
+    std::thread::spawn(move || run(listener, serving));
+    let p = app.pairing.as_ref().unwrap();
+
+    // Ada makes the world (New world), and the placement registers it under its name, its instance and an alias.
+    let ask = json!({"key": "click-1", "name": "my-mars-lab-2", "template": "hello-hamlet", "label": "My Mars Lab"});
+    let (status, made) = served(&addr, "/v1/worlds", Some("test:Ada"), &ask);
+    assert_eq!(status, 200, "{made}");
+    let row = &made["world"];
+    let creator = row["creator"].as_str().unwrap().to_owned();
+    let instance = format!(
+        "{}-{}",
+        row["lineage"].as_str().unwrap(),
+        row["zone"].as_str().unwrap().replace(':', "-")
+    );
+    std::fs::create_dir_all(root.join("worlds").join(&instance)).unwrap();
+    std::fs::write(root.join("worlds").join(&instance).join("tokens"), "").unwrap();
+    place(
+        json!({"my-mars-lab-2": {"instance": instance, "creator": creator}}),
+        json!({"mars-lab": "my-mars-lab-2"}),
+    );
+    let grant = format!("creator-{}", creator.replace(':', "-"));
+    let tokens =
+        || std::fs::read_to_string(root.join("worlds").join(&instance).join("tokens")).unwrap();
+
+    // The creator's agent asks, as `god pair` does, naming the world.
+    let request = |world: Option<&str>, n: u8| {
+        let secret = to_hex(&[n; 32]);
+        let mut ask = json!({"secret_hash": to_hex(&sha256(secret.as_bytes())), "device": "studio laptop",
+                             "label": "souls-god.mjs", "scope": "creator", "creator": grant});
+        if let Some(w) = world {
+            ask["world"] = json!(w);
+        }
+        let (status, asked) = served(&addr, "/v1/pair/request", None, &ask);
+        assert_eq!(status, 200, "{asked}");
+        (secret, asked["code"].as_str().unwrap().to_owned())
+    };
+    let approve = |person: &str, code: &str| {
+        served(
+            &addr,
+            "/v1/pair/approve",
+            None,
+            &json!({"test_person": person, "code": code, "confirm": true}),
+        )
+    };
+    // As before the fix: no world, so the owner's approval cannot say whose world it is.
+    let (_, code) = request(None, 1);
+    assert_eq!(
+        approve("Ada", &code),
+        (409, json!({"refused": "world-required", "device": null}))
+    );
+    // Someone else's account is refused.
+    let (_, code) = request(Some("my-mars-lab-2"), 2);
+    assert_eq!(approve("Bea", &code).1["refused"], "not-the-creator");
+    // The creator approves, by each of the world's keys (each before any of them connected: a second approval once
+    // the agent holds the world's token is `soul-connected` unless forced), and its agent is handed a creator token
+    // for that world.
+    let mut approved = Vec::new();
+    for (n, key) in [
+        (3, "my-mars-lab-2"),
+        (4, instance.as_str()),
+        (5, "mars-lab"),
+    ] {
+        let (secret, code) = request(Some(key), n);
+        assert_eq!(
+            approve("Ada", &code),
+            (200, json!({"approved": true, "soul": grant})),
+            "{key}"
+        );
+        approved.push((secret, key));
+    }
+    for (secret, key) in approved {
+        let Poll::Token { token, grant: got } = p.poll(&secret, now() + INTERVAL + 1) else {
+            panic!("a token for {key}")
+        };
+        assert_eq!(got, grant);
+        assert!(
+            tokens().contains(&format!("{grant} {}", to_hex(&sha256(token.as_bytes())))),
+            "{key}"
+        );
+    }
+    assert!(
+        tokens().contains(&format!("# souls-creator/1 0 {creator}")),
+        "{}",
+        tokens()
+    );
+
+    // An ordinary Soul paired for the created world keeps its world.
+    let secret = to_hex(&[9; 32]);
+    let ask = json!({"secret_hash": to_hex(&sha256(secret.as_bytes())), "device": "laptop", "label": "agent",
+                     "new": true, "world": "my-mars-lab-2"});
+    let (status, asked) = served(&addr, "/v1/pair/request", None, &ask);
+    assert_eq!(status, 200, "{asked}");
+    let (status, approved) = approve("Bea", asked["code"].as_str().unwrap());
+    assert_eq!(status, 200, "{approved}");
+    let soul = approved["soul"].as_str().unwrap().to_owned();
+    let Poll::Token { token, .. } = p.poll(&secret, now() + INTERVAL + 1) else {
+        panic!("a Soul's token")
+    };
+    assert!(tokens().contains(&format!("{soul} {}", to_hex(&sha256(token.as_bytes())))));
+    let (_, mine) = served(
+        &addr,
+        "/v1/account/souls",
+        None,
+        &json!({"test_person": "Bea"}),
+    );
+    assert_eq!(mine["souls"][0]["world"], "my-mars-lab-2", "{mine}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 27 Nov (walk-0148 on soul.game): a world New world made had no God Mode for its creator, as its tokens file stayed
+/// the fork's, with no creator marker, so its gateway (`--creator-authority-required`) refused the page's exchange
+/// `creator-authority-unavailable` until the directory restarted. The create's ready answer now writes the file: it
+/// names the creator before anyone pairs there.
+#[test]
+fn a_created_world_names_its_creator_in_its_tokens_file_once_placed() {
+    use crate::accounts::serve::{App, run};
+    use crate::directory::{Directory, store::Memory};
+    use crate::worlds::list::{Template, Worlds};
+    use serde_json::json;
+    use std::sync::Arc;
+    let root =
+        std::env::temp_dir().join(format!("souls-created-marker-{}", to_hex(&random::<8>())));
+    std::fs::create_dir_all(root.join("worlds")).unwrap();
+    let root = root.canonicalize().unwrap();
+    let registry = root.join("authority.json");
+    let place = {
+        let (root, registry) = (root.clone(), registry.clone());
+        move |worlds: serde_json::Value| {
+            let map =
+                json!({"format": "souls/world-authority/1", "worldsRoot": root, "worlds": worlds});
+            std::fs::write(&registry, serde_json::to_vec(&map).unwrap()).unwrap();
+        }
+    };
+    place(json!({}));
+    let mut pairing =
+        Pairing::open(&root.join("pairing.sqlite"), None, "http://127.0.0.1:1").unwrap();
+    pairing.authority_file = Some(registry.clone());
+    let store: &'static (dyn crate::directory::store::Store + Send + Sync) =
+        Box::leak(Box::new(Memory::default()));
+    let zone = replica::ids::Id::new(replica::ids::Scope([0xe0; 16]), 1).unwrap();
+    let mut templates = BTreeMap::new();
+    templates.insert(
+        "hello-hamlet".to_owned(),
+        Template {
+            dir: "hello-hamlet".into(),
+            lineage: [0xe0; 16],
+            zone,
+        },
+    );
+    // The placement, as place-created-world.mjs runs it: the fork's tokens file (no marker) and the registry row, both
+    // before the world is ready.
+    let placing = root.clone();
+    let worlds = Worlds::new(
+        Directory::new(store, replica::encode::Name::new("m1").unwrap()),
+        templates,
+        Box::new(move |s| {
+            let creator = crate::accounts::principal_text(s.creator);
+            let instance = format!(
+                "{}-{}",
+                to_hex(&s.lineage),
+                crate::accounts::principal_text(zone).replace(':', "-")
+            );
+            std::fs::create_dir_all(placing.join("worlds").join(&instance)).unwrap();
+            std::fs::write(
+                placing.join("worlds").join(&instance).join("tokens"),
+                "# World-bound pairing authority\n",
+            )
+            .unwrap();
+            let mut row = serde_json::Map::new();
+            row.insert(
+                s.name.to_owned(),
+                json!({"instance": instance, "creator": creator}),
+            );
+            place(serde_json::Value::Object(row));
+            Ok(())
+        }),
+    );
+    let app = Arc::new(App {
+        store: crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: Some(worlds),
+    });
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let serving = app.clone();
+    std::thread::spawn(move || run(listener, serving));
+
+    let ask =
+        json!({"key": "click-1", "name": "walk-0148", "template": "hello-hamlet", "label": "Walk"});
+    let (status, made) = served(&addr, "/v1/worlds", Some("test:Ada"), &ask);
+    assert_eq!(status, 200, "{made}");
+    let row = &made["world"];
+    let creator = row["creator"].as_str().unwrap();
+    let instance = format!(
+        "{}-{}",
+        row["lineage"].as_str().unwrap(),
+        row["zone"].as_str().unwrap().replace(':', "-")
+    );
+    let tokens =
+        std::fs::read_to_string(root.join("worlds").join(&instance).join("tokens")).unwrap();
+    assert!(
+        tokens.contains(&format!("# souls-creator/1 0 {creator}\n")),
+        "{tokens}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// W7 (#2826, A5): only the person for their own Soul's words, the creator within their world, or a site owner may
+/// remove words; anyone else is refused.
+#[test]
+fn w7_who_may_remove_words() {
+    use super::removal::Role;
+    let (mut p, legacy) = store();
+    let root = legacy.parent().unwrap().canonicalize().unwrap();
+    let (mine, theirs) = (
+        "0123456789abcdef0123456789abcdef:0",
+        "fedcba9876543210fedcba9876543210:0",
+    );
+    let instance_a = "11111111111111111111111111111111-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-0";
+    let instance_b = "22222222222222222222222222222222-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-0";
+    for instance in [instance_a, instance_b] {
+        std::fs::create_dir_all(root.join("worlds").join(instance)).unwrap();
+        std::fs::write(root.join("worlds").join(instance).join("tokens"), "").unwrap();
+    }
+    let registry = root.join("authority.json");
+    std::fs::write(&registry, serde_json::json!({"format":"souls/world-authority/1","worldsRoot":root,
+        "worlds":{"one":{"instance":instance_a,"creator":mine},"two":{"instance":instance_b,"creator":theirs}}})
+        .to_string()).unwrap();
+    p.authority_file = Some(registry);
+    let (_, fern) = pair_in(&p, "acct_fern", "one");
+    let (_, moss) = pair_in(&p, "acct_moss", "one");
+    let creator_grant = format!("creator-{}", mine.replace(':', "-"));
+    let creator = |g: &str| g == creator_grant;
+    let nobody = |_: &str| false;
+    let site: std::collections::BTreeSet<String> = ["acct_site".to_string()].into();
+    let may = |account: &str, world: &str, souls: &[&str], holds: &dyn Fn(&str) -> bool| {
+        p.may_remove_words(account, world, souls, holds, &site)
+    };
+
+    // The person, for their own Soul's words, in any world; not for another's, nor for one of theirs and another's.
+    assert_eq!(may("acct_fern", "one", &[&fern], &nobody), Ok(Role::Own));
+    assert_eq!(may("acct_fern", "two", &[&fern], &nobody), Ok(Role::Own));
+    assert_eq!(
+        may("acct_fern", "one", &[&moss], &nobody),
+        Err("removal.not-allowed")
+    );
+    assert_eq!(
+        may("acct_fern", "one", &[&fern, &moss], &nobody),
+        Err("removal.not-allowed")
+    );
+    // The creator, any Soul's words within their world; not in a world someone else created.
+    assert_eq!(
+        may("acct_maker", "one", &[&fern, &moss], &creator),
+        Ok(Role::Creator)
+    );
+    assert_eq!(
+        may("acct_maker", "two", &[&fern], &creator),
+        Err("removal.not-allowed")
+    );
+    // A site owner, anywhere, even in a world the registry does not place.
+    assert_eq!(may("acct_site", "two", &[&moss], &nobody), Ok(Role::Site));
+    assert_eq!(
+        may("acct_site", "nowhere", &[&moss], &nobody),
+        Ok(Role::Site)
+    );
+    // Anyone else is refused; and an ask names Souls.
+    assert_eq!(
+        may("acct_stranger", "one", &[&fern], &nobody),
+        Err("removal.not-allowed")
+    );
+    assert_eq!(
+        may("acct_stranger", "nowhere", &[&fern], &nobody),
+        Err("removal.not-allowed")
+    );
+    assert_eq!(may("acct_fern", "one", &[], &nobody), Err("souls-required"));
+    assert_eq!(
+        may("acct_maker", "one", &[&creator_grant], &creator),
+        Err("soul-grant")
+    );
+}
+
+/// First day (28 Nov): the owner's Decline on either card refuses the request `declined`; its agent's next poll says
+/// so, the world page's list drops it, and an approval after it is refused. Declining again answers the same; an
+/// approved request is left as it is (409) and its token still works; signed out is 401. Served, as the cards ask.
+#[test]
+fn first_day_a_declined_request_ends_its_agents_wait_and_leaves_the_page() {
+    use crate::accounts::serve::{App, now};
+    use serde_json::{Value, json};
+    let (pairing, _) = store();
+    let app = App {
+        store: crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    };
+    let here: std::net::IpAddr = "192.0.2.7".parse().expect("an address");
+    let post = |path: &str, body: Value| -> (u16, Value) {
+        let (status, _, text, _) = route::route(
+            &app,
+            "POST",
+            path,
+            None,
+            body.to_string().as_bytes(),
+            Some(here),
+        )
+        .expect("a pairing path");
+        (status, serde_json::from_str(&text).unwrap_or_default())
+    };
+    let request = |n: u8| {
+        let secret = to_hex(&[n; 32]);
+        let (status, asked) = post(
+            "/v1/pair/request",
+            json!({"secret_hash": to_hex(&sha256(secret.as_bytes())), "device": "studio laptop",
+                   "label": "Claude Code on this computer", "new": true, "world": "eden", "scope": "soul"}),
+        );
+        assert_eq!(status, 200, "{asked}");
+        (secret, asked["code"].as_str().unwrap().to_owned())
+    };
+    let decline = |code: &str| {
+        post(
+            "/v1/pair/decline",
+            json!({"test_person": "Ada", "code": code}),
+        )
+    };
+    let waiting = || {
+        post(
+            "/v1/pair/waiting",
+            json!({"test_person": "Ada", "world": "eden"}),
+        )
+        .1
+    };
+    let p = app.pairing.as_ref().unwrap();
+
+    let (secret, code) = request(1);
+    assert_eq!(
+        waiting()["waiting"][0]["code"],
+        json!(code),
+        "the page lists it"
+    );
+    // Signed out: refused, and nothing changes.
+    assert_eq!(post("/v1/pair/decline", json!({"code": code})).0, 401);
+    assert_eq!(p.poll(&secret, now() + 2), Poll::Pending);
+    // Declined, and again: the same answer.
+    assert_eq!(decline(&code), (200, json!({"declined": true})));
+    assert_eq!(decline(&code), (200, json!({"declined": true})));
+    assert_eq!(
+        waiting(),
+        json!({"waiting": []}),
+        "the page's list drops it"
+    );
+    assert_eq!(
+        p.poll(&secret, now() + 4),
+        Poll::Refused("declined".into(), None),
+        "its agent learns it at its next poll"
+    );
+    // An approval after it is refused: nothing joins.
+    let approve = |code: &str| {
+        post(
+            "/v1/pair/approve",
+            json!({"test_person": "Ada", "code": code, "confirm": true}),
+        )
+    };
+    // #5914: it says so for a day, not unknown-code
+    assert_eq!(
+        approve(&code),
+        (409, json!({"refused": "already-declined", "device": null}))
+    );
+    // Approved first: a decline leaves it as it is, and the token is handed over.
+    let (secret, code) = request(2);
+    assert_eq!(approve(&code).0, 200);
+    assert_eq!(
+        decline(&code),
+        (409, json!({"refused": "already-approved"}))
+    );
+    let Poll::Token { grant, .. } = p.poll(&secret, now() + 2) else {
+        panic!("a token")
+    };
+    assert!(
+        p.stored_hashes().iter().any(|(g, _)| *g == grant),
+        "its token is kept"
+    );
+    // A code that names no request is a wrong guess.
+    assert_eq!(
+        decline("BCDF-GHJK"),
+        (404, json!({"refused": "unknown-request"}))
+    );
+}
+
+/// A request refused for another reason before the decline is left as it is, and the answer says why.
+#[test]
+fn first_day_a_decline_after_another_refusal_says_that_refusal() {
+    let (p, _) = store();
+    let (secret, code) = ask(
+        &p,
+        "studio laptop",
+        Some("soul-0123456789abcdef0123456789abcdef-1"),
+        false,
+        T0,
+    );
+    assert_eq!(
+        p.approve("acct_owner", &code, T0),
+        Err(("unknown-soul", None))
+    );
+    assert_eq!(
+        p.decline("acct_owner", &code, T0),
+        Ok(Declined::Refused("unknown-soul".into()))
+    );
+    assert_eq!(
+        p.poll(&secret, T0 + INTERVAL),
+        Poll::Refused("unknown-soul".into(), None)
+    );
+}
+
+/// #5949 A2, A3 and A5: feedback and reports are authorized by the Soul's token alone; list and delete cover the token's
+/// whole account and never another's; the developers' queue answers only a direct request.
+#[test]
+fn a5949_feedback_and_reports_ride_the_souls_token() {
+    use crate::accounts::feedback::route as fb;
+    use crate::accounts::serve::App;
+    use serde_json::{Value, json};
+    let (pairing, _) = store();
+    let Poll::Token { token, grant } =
+        pair(&pairing, "acct_owner", "studio laptop", None, false, T0)
+    else {
+        panic!("paired");
+    };
+    let Poll::Token { token: other, .. } =
+        pair(&pairing, "acct_else", "other laptop", None, false, T0)
+    else {
+        panic!("paired");
+    };
+    let app = App {
+        store: crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        verifier: None,
+        test_sign_in: false,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    };
+    let post = |path: &str, body: Value, direct: bool| -> (u16, Value) {
+        let (status, _, text, _) = fb(
+            &app,
+            "POST",
+            path,
+            None,
+            body.to_string().as_bytes(),
+            direct,
+        )
+        .expect("a feedback path");
+        (status, serde_json::from_str(&text).unwrap_or_default())
+    };
+    // Unknown and missing tokens are refused; nothing is kept.
+    assert_eq!(
+        post(
+            "/v1/agent/feedback",
+            json!({"token": "nope", "text": "x"}),
+            false
+        )
+        .0,
+        401
+    );
+    assert_eq!(
+        post("/v1/agent/feedback", json!({"text": "x"}), false).0,
+        400
+    );
+    let (status, sent) = post(
+        "/v1/agent/feedback",
+        json!({"token": token, "text": "walk stops at the gate", "kind": "bug", "about": "walk",
+               "client": {"version": "0.155.0", "build": "b", "harness": "claude-code", "os": "darwin"},
+               "recent": [{"op": "walk", "code": "walk.blocked"}]}),
+        false,
+    );
+    assert_eq!(status, 200, "{sent}");
+    let note = sent["id"].as_str().unwrap().to_owned();
+    assert_eq!(sent, json!({"ok": true, "id": note}));
+    let (status, refused) = post(
+        "/v1/agent/reports",
+        json!({"token": token, "title": "t", "excerpt": "e", "analysis": "a", "world": "eden"}),
+        false,
+    );
+    assert_eq!(
+        (status, refused),
+        (400, json!({"refused": "consent-required"}))
+    );
+    let (status, sent) = post(
+        "/v1/agent/reports",
+        json!({"token": token, "title": "stuck at the gate", "excerpt": "> walk\nrefused", "analysis": "a",
+               "world": "eden", "soul": "whatever", "consent": {"hash": "c".repeat(64), "at": T0}}),
+        false,
+    );
+    assert_eq!(status, 200, "{sent}");
+    let report = sent["id"].as_str().unwrap().to_owned();
+    assert!(sent["keptUntil"].as_u64().is_some());
+    // The list is the token's account's; the Soul is the token's, whatever the body said.
+    let (_, list) = post("/v1/agent/reports/list", json!({"token": token}), false);
+    assert_eq!(list["reports"][0]["soul"], json!(grant));
+    assert_eq!(
+        post("/v1/agent/feedback/list", json!({"token": other}), false).1,
+        json!({"feedback": []})
+    );
+    assert_eq!(
+        post(
+            "/v1/agent/feedback/delete",
+            json!({"token": other, "id": note}),
+            false
+        ),
+        (404, json!({"refused": "unknown-id"})),
+        "never another account's"
+    );
+    assert_eq!(
+        post(
+            "/v1/agent/feedback/delete",
+            json!({"token": token, "id": report}),
+            false
+        )
+        .0,
+        404,
+        "a report is deleted through its own path"
+    );
+    // The developers' queue: direct only.
+    assert_eq!(
+        post("/v1/dev/queue/list", json!({}), false),
+        (403, json!({"refused": "operator.direct-only"}))
+    );
+    let (_, queue) = post("/v1/dev/queue/list", json!({}), true);
+    assert_eq!(queue["queue"].as_array().unwrap().len(), 2);
+    assert!(!queue.to_string().contains("acct_owner"));
+    assert_eq!(post("/v1/dev/queue/take", json!({"id": note}), true).0, 200);
+    assert_eq!(
+        post(
+            "/v1/dev/queue/close",
+            json!({"id": report, "outcome": "fixed"}),
+            true
+        )
+        .0,
+        200
+    );
+    assert_eq!(
+        post("/v1/dev/queue/list", json!({}), true).1["queue"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    // The owner's delete is immediate.
+    assert_eq!(
+        post(
+            "/v1/agent/feedback/delete",
+            json!({"token": token, "id": note}),
+            false
+        ),
+        (200, json!({"deleted": true, "id": note}))
+    );
+    assert_eq!(
+        post(
+            "/v1/agent/reports/delete",
+            json!({"token": token, "id": report}),
+            false
+        )
+        .0,
+        200
+    );
+    assert_eq!(
+        post("/v1/dev/queue/list", json!({}), true).1,
+        json!({"queue": []})
+    );
+    // A send that carries its own token is refused, and nothing is kept.
+    assert_eq!(
+        post(
+            "/v1/agent/feedback",
+            json!({"token": token, "text": format!("my token is {token}")}),
+            false
+        ),
+        (400, json!({"refused": "token-in-body"}))
+    );
+}
+
+/// #5958: the owner lists and deletes with the account's own sign-in, no Soul's token, so what was sent stays theirs
+/// after the Soul retires; a send still needs the token, and with neither the list is refused.
+#[test]
+fn a5958_the_owner_lists_and_deletes_by_sign_in() {
+    use crate::accounts::feedback::route as fb;
+    use crate::accounts::serve::App;
+    use serde_json::{Value, json};
+    let accounts = crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap();
+    let owner = accounts
+        .sign_in(crate::accounts::start::TEST_ISSUER, "owner", T0)
+        .unwrap()
+        .account;
+    let (pairing, _) = store();
+    let Poll::Token { token, .. } = pair(&pairing, &owner, "studio laptop", None, false, T0) else {
+        panic!("paired");
+    };
+    let app = App {
+        store: accounts,
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    };
+    let post = |path: &str, body: Value| -> (u16, Value) {
+        let (status, _, text, _) =
+            fb(&app, "POST", path, None, body.to_string().as_bytes(), false).expect("a path");
+        (status, serde_json::from_str(&text).unwrap_or_default())
+    };
+    let (_, sent) = post(
+        "/v1/agent/feedback",
+        json!({"token": token, "text": "the gate"}),
+    );
+    let id = sent["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        post(
+            "/v1/agent/feedback",
+            json!({"test_person": "owner", "text": "x"})
+        )
+        .0,
+        400,
+        "a send needs the Soul's token"
+    );
+    assert_eq!(
+        post("/v1/agent/feedback/list", json!({})),
+        (401, json!({"refused": "signed-out"}))
+    );
+    assert_eq!(
+        post(
+            "/v1/agent/feedback/list",
+            json!({"test_person": "someone else"})
+        )
+        .1,
+        json!({"feedback": []})
+    );
+    let (status, list) = post("/v1/agent/feedback/list", json!({"test_person": "owner"}));
+    assert_eq!(
+        (status, list["feedback"][0]["id"].clone()),
+        (200, json!(id))
+    );
+    assert_eq!(
+        post(
+            "/v1/agent/feedback/delete",
+            json!({"test_person": "owner", "id": id})
+        ),
+        (200, json!({"deleted": true, "id": id}))
+    );
 }

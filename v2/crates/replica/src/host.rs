@@ -69,7 +69,9 @@ pub const F_WAITING: u64 = 41;
 pub const F_TURNS: u64 = 42;
 /// A field the world shows on a link taken in turns: the body its owner lets in now, if any (T9b A3).
 pub const F_GRANTED: u64 = 43;
-/// A field the world sets on a walker's body for N10's shoulder turn: 1 while no other body pushes it (T9c).
+/// A field the world sets on a walker's body for N10's shoulder turn, while no other body pushes it (T9c): the ids of
+/// the still bodies near it when the turn began, which it may squeeze past (E16). Every other body, and every carried
+/// load, keeps its whole space.
 pub const F_SHOULDER: u64 = 44;
 /// A field the world sets on a walker's body when it routes it again (N10, T9c): `[count, [leg, ...]]`, each leg
 /// `[x, y, z]` or `[x, y, z, link]` (µm, then the link crossed at its end); a higher count than the walk last took
@@ -101,6 +103,9 @@ pub enum WalkPlan {
     Pending,
     Unplanned,
     Legs(Vec<(Vec3, Option<Id>)>),
+    /// The planner refused the walk by this name (the ground changed under it, its answer failed): the form ends with
+    /// it, not with no way (S13d).
+    Refused(Name),
 }
 
 /// The one interface a skill touches the world through (rule 7). The world implements it; a test implements a fake.
@@ -137,6 +142,11 @@ pub trait Host {
     fn plan_walk(&self, _step: usize, node: Id, at: Vec3, reach: i64) -> WalkPlan {
         self.legs(node, at, reach)
             .map_or(WalkPlan::Unplanned, WalkPlan::Legs)
+    }
+    /// Whether the body stands within a hand's reach of `node` now, as the world measures a form's reach (#4086): a
+    /// hand step's contact needs it. `None` when the world cannot place the body or the node, or does not say.
+    fn within_reach(&self, _node: Id) -> Option<bool> {
+        None
     }
     /// A timer on the body, due `after` microseconds of world time from now, named for what it is for (T6 rule 15).
     fn set_timer(&mut self, after: Micros, name: Name) -> Id;

@@ -3,11 +3,11 @@
 An **entry** is one kind written as data for Engine v2 (spec [#2635](https://github.com/soulsimulation/souls/issues/2635)):
 what a thing, a body's family or a kind of ground is, which state it keeps, where it can be held, stood at or sat in,
 and what can be done with it. Entries live in `content/kinds/<family>/<name>.json`, where the folder only groups
-them for people. Nothing in today's server reads them; the tools of the Soul Actions tranche
-([#2841](https://github.com/soulsimulation/souls/issues/2841)) do, and Engine v2's kinds loader (K3,
-[#2667](https://github.com/soulsimulation/souls/issues/2667)), shared rules (R2,
-[#2685](https://github.com/soulsimulation/souls/issues/2685)) and runner (F1,
-[#2766](https://github.com/soulsimulation/souls/issues/2766)) read this format as merged on main.
+them for people. The new engine reads the world's entry catalogue: `worldd seed --entries <dir>` copies entries
+into the world, and `worldd serve` loads that world's `entries/` into its rules and activity kinds
+([loader](../../v2/crates/worldd/src/serve.rs)). The development launcher copies `content/kinds` for a facts-backed
+world ([run.sh](../../v2/tools/dev/run.sh)). Editing a catalogue file alone neither updates an already-running
+world nor places an instance; a thing still needs the world's normal admission and placement path.
 
 ```sh
 node tools/entry/format.mjs content/kinds      # validate every entry; prints each kind's provisional reference
@@ -49,9 +49,9 @@ and are covered by its hash; 20 and up sit beside it under their own hash.
 | 2 | `owner` | `thing`, `family` (a body's family) or `place` (a kind of ground or place) (E21, [#2791](https://github.com/soulsimulation/souls/issues/2791)) |
 | 3 | `state` | Fields: `n` (a stable number), `type` (`bool`, `enum` with `values`, `int` with `unit`, `duration` in µs, `text` by reference, `list`, `schedule`, `timed`), `default`, `audience` (a rule); an `int` or `timed` value may have `min` / `max` (below) |
 | 4 | `links` | Link types this kind takes part in: `n`, `from` (`soul`, `body`, `thing`, `place` or a kind), `most`, `most_per`, `per`, `audience` (below). A body's family declares `soul`, its link to its Soul |
-| 5 | `points` | Named places in the thing's own frame: `role` (`stand`, `grip`, `contact`, `outlet`), `at_mm`, `yaw_mdeg` |
-| 6 | `slots` | The children it admits: `admits` (`body`, `thing`), `kinds` (the kinds a thing slot takes; none listed takes any), `posture` (`sit`, `lie`), `most`, `at_mm`, `stand` (a stand point), `board_mm` (a body's slot: when no body can stand at or near its stand point, as by a boat afloat, how far from the slot the clear ground it is got onto from may be; the step onto the slot crosses no other solid), `fits_mm`, and for a row of places `row`, `place`, `end` (below) |
-| 7 | `geometry` | `bounds_mm`: [width, height, depth], the box every point and slot lies in (below) |
+| 5 | `points` | Named places in the thing's own frame: `role` (`stand`, `grip`, `contact`, `outlet`, `joint`), `at_mm`, `yaw_mdeg`; a `joint` point's `connector`, `mates` and `brace` (below) |
+| 6 | `slots` | The children it admits: `admits` (`body`, `thing`), `kinds` (the kinds a thing slot takes; none listed takes any), `posture` (`sit`, `lie`), `most`, `at_mm`, `yaw_mdeg` (the way a body in it faces, the thing's +z turned by it; a thing placed live gets its slot rows from these), `turn_mdeg` (a part's turn about the vertical in it: a put, a raise into it and a creator's place into it seat the part at the slot's point turned so, the set-in track turning to it; a kind the same either way, `symmetry` `front_back`, at it or a half turn from it, the nearer; none: a put and a raise seat it unturned, a creator's place as the creator turned it), `joins` (the joins a plan's place makes: below, "Plans: joins and braces"), `stand` (a stand point), `board_mm` (a body's slot: when no body can stand at or near its stand point, as by a boat afloat, how far from the slot the clear ground it is got onto from may be; the step onto the slot crosses no other solid), `fits_mm`, `apart_mm` (a body's slot whose `most` is above one: how far apart its places are on their grid round its point, never nearer than a body's clearance diameter, 560 mm; a body handed into such a slot standing takes the free place nearest it, and a form's walk to it goes to the walker's own place, #5883), and for a row of places `row`, `place`, `end` (below) |
+| 7 | `geometry` | `bounds_mm`: [width, height, depth], the box every point and slot lies in (below); `solids_mm` (optional): the thing's own walk boxes, `[[cx, cz, hx, hz, yaw_mdeg, y0, y1]]` in its frame, given to what is placed of it in place of one box its bounds' size, so a thing with gaps (a rack frame's two posts) is walked through as one seeded from a model is; a kind with `stairs` and no `solids_mm` gets no box, as a seeded one has none (its ways are how it is walked); one with `floors` or `ladders` and no stair keeps its bounds box where its floors do not cover it from above; `floors`, `stairs`, `ladders` (optional): what a thing of it is walked on and up (below); `under` (optional, E107): `"boxed"`, the default, gives a thing with a seat, a surface or a bunk slot between a step and a body's height one more walk box, its legs' whole span up to that slot, so nobody stands inside a bench or a table; `"open"` never gives it one, for a thing whose slots hold parts that bodies work among (a rack's bay, frames and beams, a frame stand). The ground reads it from the thing (engine field 105, written where its solids and slots are), never from its kind's name |
 | 8 | `forms` | What can be done with it (below) |
 | 9 | `closed` | The fields and children that take the container's audience until it is opened (SA-F8, [#2849](https://github.com/soulsimulation/souls/issues/2849)) |
 | 10 | (referenced kinds) | Engine v2 T3's table of the kinds this one names, written by the encoder, never in the file |
@@ -67,10 +67,57 @@ and are covered by its hash; 20 and up sit beside it under their own hash.
 | 21 | `text` | The words, by key |
 | 22 | `card` | `text` (one line of purpose; `check` refuses one over 80 characters), optional `category` (one word) and `synonyms` (a list of words), each a key of the text table, never the words |
 | 23 | `howtos` | A short chain of this kind's forms, with its words by key |
+| 24 | `building` | A building kind's rooms, as a template's building of it has them at its def's defaults (written by `v2/tools/import-eden/export/buildings.ts`, never by hand): its walls (`solids`), `slots`, `floors`, `rooms` (each name a key of the text table), `openings` (doorways and windows), `stairs` and `doors`, in its frame, mm and millidegrees. A place of the kind gets them in the same edit (`worldd`'s `with_buildings`, #5006) |
 
-A how-to is read by the agent's client from its copy of the entry (`how "<words>"`): the steps become acts on the nearest real
-thing of this kind, at most six, each checked with `can`. A form that starts a timer is a wait, and the client continues the
-chain with a wake entry of its own; the world never waits for a time or a condition.
+**What a thing is walked on and up** (section 7's `floors`, `stairs` and `ladders`, racks T9 and T6,
+`v2/crates/replica/src/kinds/ways.rs`). A part can be a floor (a plywood sheet's top), hold a stair (a flight) or be
+climbed (a rack frame). Every length is whole mm in the thing's own frame. A thing placed of the kind gets them as a
+building's are given from a world's facts: a floor child per floor, and a stair or ladder row from the ground's level to
+the floor at its top. A thing whose facts give their own `floors` or `stairs` keeps those.
+
+- `floors`: `[{"top_mm", "size_mm": [x, z], "at_mm": [x, z], "while_joined"}]`, a rectangle `size_mm` about `at_mm` (the
+  origin when left out) at height `top_mm`. Like any floor it is cut back at each edge by a body's radius and a margin
+  (341 mm for a standard body), so a place to stand needs about 0.9 m each way. Lying within a step of the ground it is ground cover; seated in a bay's slot it
+  is a floor where it sits; carried it is no floor at all.
+- `"while_joined": true` makes it a standing place. It is ground only while a part joined to the thing, beside it in
+  the same parent (a beam beside a frame in its bay), sits at the floor's height in the thing's frame, within half that
+  part's own height (its walk boxes'; with none, exactly). It is also ground only while nothing else in that parent
+  lies over it within a standing body's height (1.8 m): another part's walk box, or another part's floor (a sheet's
+  top). A rack frame declares none (N14): a beam beside it is nothing to stand on, so its ladders lead onto the deck
+  built on it, or nowhere. A standing place is declared only 1.8 m or more
+  above the ground or the thing's floor under it, so nobody walks under a floor they cannot fit beneath; a ladder may
+  still reach a lower level (a step stood on from the ladder).
+- `stairs`: `[{"from_mm": [x, z], "to_mm": [x, z], "bottom_mm", "top_mm", "width_mm"}]`, a flight from its foot to its
+  top. A top with no floor of the thing at its height lands on the floor it meets there (a deck's sheet), as a roof
+  stair's does.
+- `ladders`: `[{"face", "at_mm", "bottom_mm", "top_mm", "width_mm", "run_mm"}]`, a ladder up the `front` (+z) or `back`
+  (-z) face. It sits `at_mm` along x (default 0), its foot `run_mm` out from the face (default 600), 600 mm wide unless
+  `width_mm` says. It is climbed up the rungs: straight up at its foot to `top_mm`, then across to the face (N14). Its
+  top lands on the floor of the thing nearest it at `top_mm`; with none there, on another thing's floor its top meets
+  within a step of that height, carried across past the face (a deck built on a rack frame: the 12 ft frame's ladders
+  stand 0.33 m out and reach the 1.8 m beam level, 0.21 m under the deck's top), as a stair's does. With neither, it
+  leads nowhere, and a Soul's client refuses a climb up it as `climb.nothing-to-stand-on`. It is climbed as any
+  ladder: a track, with free hands.
+
+A body on a stair or a ladder is carried along the link's line (FOR-FABLE 8). The tick's record writes its row every
+tick it moves, as a walk's: `[body, pose, [link, along]]`, its place on the line (in the frame of the floor it set out
+from), the link's id, and how far along the line it is, in millionths: 0 where it set out (the foot going up, the top
+going down), toward 1,000,000 at the far end; the tick it lands writes its row off the link. Its node's motion samples
+carry the same place at least every 200 ms, as a walk's do. A restart reads no row on a link: it stands the body where
+its last row off the link has it.
+
+A part with someone on its floor cannot be taken out of its bay (`part.stood-on`), and nor can a part under it
+(`support.none`). The rows are in the kind's hash (section 7's keys 4 to 6).
+
+`howtos` declares recipe metadata: a text key and an ordered chain of this kind's forms. The served v2 client has no
+`how` command and does not automatically execute these chains or create waits and wakes from them. Agents use `look`
+or `find <words>` to discover actual things, then `inspect <id>` for their current offers, argument descriptions and
+act strings. Send a chosen offer with `act <offered-act> [<argument-id> ...] --wait`, or use
+`object <id> <offer> [<name>=<value> ...]`. For a composition, choose the participants and arguments and execute each
+step explicitly, checking its receipt before dependent work; if `--wait` reports it still running, use the reported
+sequence with `receipt <sequence>`. Declaring a recipe does not make its full text or chain visible in these replies.
+`can` is an advisory local check: `unknown` means it cannot decide locally, not that the world refused the act.
+The chosen act's authoritative receipt or refusal determines what actually happened.
 
 Not defined yet, and refused with the name of the task that adds it: `reactions` (SA-F15, section 12).
 
@@ -80,12 +127,147 @@ Every kind of thing states both. `motion.how` is one closed list, shared with En
 `pushed_by_one` (a sofa) and `wheeled` (a wheelbarrow, a bicycle) are pushed by one Soul, `two_souls` (a bed, a long table)
 by two (Engine v2 B9), `fixed` does not move. `moveBy(entry, {act, souls})` answers carry and push: a refusal names how the kind
 moves (`moves_by`: "eden:sofa is pushed_by_one: it moves that way, not carried") or how many Souls it takes (`souls`).
+A part the same turned a half turn about its upright (a rack frame, its beam seats on both faces) says so with an enum
+field `state.symmetry` whose default is `front_back` (else `none`). A put into a slot, and a raise into one, then seat
+it turned as the slot or a half turn from it, whichever is nearer to how it is held; a raise into a slot admits either
+turn within 15 degrees.
+
+Raised and lowered (#5067, `sim::activity::carry::raise`): a part whose entry names a point `foot` at its origin (role
+`contact`) and whose height is its longest side is tilted up about that foot by a crew of two, from lying to standing,
+and laid down again (`part:raise`, `part:lower`); `state.raise_crew`'s default is how many it takes (two when it says
+none). The Soul who asks is the lifter and stands beside the part's top end; the other, the footer, stands beside its base
+on the other side, each 0.42 m beyond a post. The world walks the lifter beside the part at 0.4 m/s and the part turns
+as far as the lifter has come, at most 0.9 degrees a tick: the foot never moves on the plan. Raised, the part stands on
+its foot with its crew holding it; a crew too small, a carrier more than 0.7 m from its hold, a part not lying (or not
+standing) and a lifter with no ground to walk on are refused by name (`raise.crew-too-small`, `part.grip-out-of-reach`,
+`raise.not-lying`, `raise.not-standing`, `raise.way-blocked`). The stream: the take's commit (the crew's node set at the
+foot, the part in its slot); `souls:carry-track` `souls:raise` or `souls:lower`; `souls:carry-grips` in that phase; one
+motion sample of the crew's node a tick, its position the foot, its turn about the base line; then `souls:raised`, the
+part's leave to the ground standing with the crew's node under it and `souls:carry-grips` `souls:held`, or
+`souls:lowered`, the part's leave to the ground lying and `souls:carry-grips` `souls:released`. A raise's end is
+tried again once a tick while the walkers' maps go stale (bodies moving near it), for up to 30 s of world time, and
+never turned back for it; past that the raise stops held where it stands: `souls:carry-track` `souls:raise-held` why
+`souls:map-busy`, then `souls:carry-grips` `souls:held`, the ask refused `raise.map-busy` if still open. Asked again
+(`part raise` by a member of the crew), it is seated as its end would have been; `part lower` lays it down from there
+(`souls:lower` why `souls:lower-asked`). Another slot named is refused `raise.not-at-slot`, a holder out of reach
+`part.grip-out-of-reach`; a leave is refused `raise.under-way` until it is seated or laid down; a world started again
+lays it down (`souls:world-restarted`), as any raise part way. A put's set-in waits the same 30 s, then is refused.
+A part raised about its foot cannot stand loose: a creator's place of one on a surface, not into a slot and with a turn
+about the vertical (or none), lies as a crew's set-down leaves it (`Load::resting`; worldd's `buildsafe::rest_as_kinds`,
+E203): its middle over the place's point, its lowest side at that point's height, its front face up, its top along the
+turn's +x. A place into a slot stands as the slot says; a place whose turn already lies or leans is kept as stated.
+
 Carried together (Engine v2 B9, 0.135 C2), a load is what its entry states: its longest side is carried lengthways, its
 width is the larger of its other two sides, its two outermost `grip` points along its length are where its two carriers
-hold it (each stands 0.35 m beyond its grip), and `state.carry_crew`'s default is how many must carry it (else
+hold it (each stands beyond its grip, off that end of the load: below), and `state.carry_crew`'s default is how many must carry it (else
 `state.hold_crew`'s, how many hold it standing: 0.135 C6, so a part one holds standing can take four to carry). Before the
 lift, a crew too small, a carrier more than 0.7 m from its grip, and (when the lift names where the front goes) a way
-too narrow for the load are refused by name (`carry-crew-too-small`, `carry-grip-out-of-reach`, `carry-board-clips`).
+too narrow for the load are refused by name (`carry-crew-too-small`, `carry-grip-out-of-reach`, `carry-load-blocked`).
+A straight way that clips is searched for one that turns the load (0.135 R2: through a door narrower than its length,
+carried in line, each move checked as a step is); no such way is `carry-load-blocked`, a search past its small budget
+(a door near the lift, a few milliseconds) `carry-unproven`. The sweep and the search run off the world's clock, so
+many lifts at once never make a tick late: a lift that names a destination is answered when its way comes back (at
+the next tick when the search is quick), and one whose way has not come back by the act's deadline is refused
+`carry-way-late`. A way found is said to the carry's audience at the lift (`souls:carry-way`, each pose where the front
+and the back carriers stand), and the carriers walk it.
+Who holds which grip ([#5067](https://github.com/soulsimulation/souls/issues/5067)) is the carry's own rule: the two
+outermost grips go to the front and the back (the back the one at the carry's back as the load is held); each side
+carrier holds the free grip between them that it stands nearest along the load, in join order, ties to the lower number
+counted from the load's own − end (E202), so a side beside a grip holds that grip whichever end the lift was opened from
+and in whatever order the sides joined. It is kept on the carry's node (its field 6) and said to its
+audience each time it changes (`souls:carry-grips`): `{1: carry, 2: load, 3: phase, 4: since µs, 5?: until µs, 6:
+[{1: body, 2: point:<grip>, 3: grip [x, y, z], 4: [hand, hand]}, ...]}`, points in µm in the load's own (entry) frame,
+the two hands 0.1 m either side of where the carrier holds along the load's length, from the carry's back toward its
+front. The phases are `souls:lift` (a take's track, the part on its way into its carriers' hands), `souls:carry`
+(lifted, or a take once `souls:lifted`), `souls:return` (a refused seating's way back, until it ends), `souls:raise` and
+`souls:lower` (a raise's track), `souls:held` (seated or raised, its crew still holding it: a frame in its bay) and
+`souls:released` (set down, seated or broken off; the last holds kept). A put keeps `souls:carry` on its set-in's track,
+said as a track of its own: `souls:carry-track` `souls:fit` with its start and end, then `souls:fitted` with the same
+times at the commit (`souls:set-in` is no longer said for a put). The set-in moves the crew's node a motion sample a tick
+to the pose that seats the part exactly, its turn blended, at 0.4 m/s and at least 0.6 s; an unseat's way out goes at the
+same pace. A carrier who leaves while the crew goes on holding takes only its own hold away. A load that stands as it
+is held (a frame taken standing) is lifted 0.15 m, not carried by its grips at 1.05 m, and is held by
+its front and its back at its edge on the line they stand on (a rack frame's posts, a timber bent's), its hands 0.9 m
+and 1.2 m up it: for the 2.4 m rack frame `[±609.5, 900, 0]` and `[±609.5, 1200, 0]` mm in its own frame, 1.05 m and
+1.35 m above the ground. Held standing once seated or raised (`souls:held`, two holders for a rack frame:
+`hold_crew` 2), each holder holds its own end of the part, in its own plane, as it is held when carried standing (End
+goal E209, [#5460](https://github.com/soulsimulation/souls/issues/5460)): both hands on that end's outer edge,
+`[±609.5, 1050, 0]` and `[±609.5, 1350, 0]` mm for the rack frame; the world walks each round that end to stand 0.35 m
+beyond it, in the part's plane, facing it. So a frame two bays share is held from beside its ends, and no holder
+stands where a part joining its faces goes. A load is carried with its end grips 1.05 m above its carriers' feet, where a standing body holds a load (E210): its middle that much less how far those grips are above it as it is held (a generator or a pallet, gripped at its skid, 1.54 m and 1.525 m; a beam, a sheet, a 2x4 or a frame laid flat 1.05 m), never with its lowest side under 50 mm; a load whose top would then be above 2.1 m (a stair flight, gripped at its foot) is carried with its middle at 1.05 m. A part taken where its origin is (a beam taken by `part take`, its origin its
+underside) is carried that much higher, as before. An end carrier stands 0.35 m beyond its end grip
+for a load that blocks a walker where it is set down. For one too low to block (220 mm or less as it lies: a beam, a
+sheet, a frame laid flat), each end by itself (E202): as near as 0.25 m to its grip, but never nearer that end of the
+load than 0.34 m beyond it (a body's radius and its clearance), so no part of a carrier stands on the part it takes (a
+rack beam: 1.711 m from its middle; a lying 2.4 m rack frame: 1.559 m; a lying 12 ft frame: 2.169 m). So a load's
+end grips lie within 0.36 m of its ends, or its end carriers could not reach them (0.7 m). Every carrier must be within reach of its
+own hold, measured from its feet to the middle of its two hands as they are said: at most 0.7 m on the plan, and its
+standing reach above its feet. No carrier is exempt, at any step:
+
+- **Take** (`part:take`, `part:unseat`): refused `part.grip-out-of-reach`, naming the carrier, its grip by its point
+  name and how far it stands, and ending `; next: stand at (x, z) mm` (where it is admitted from, on the ground's plan:
+  an end carrier's place above, a side's beside its grip 0.45 m off the load's side it is on), before anything is written, when any carrier would not reach its hold as the crew will hold the part. A part that
+  stands is held at its edges along its carriers' line, so it is taken from beside its edges, along its wider side
+  (0.35 m beyond each, within arm's reach of both hands: the client's `carry grip <part> front|back`), not from off its
+  faces. A part that lies is measured, and held, by its middle.
+- **Lift** (`carry:lift`): the same check against the same holds, refused `carry-grip-out-of-reach`, naming the grip and
+  ending `; next: stand at (x, z) mm` the same way.
+- **Put** (`part:put`): refused `part.grip-out-of-reach` before anyone moves when any carrier is out of reach where the
+  set-in track starts. A carrier who stepped away walks back to its grip and the crew puts again. A carrier only off
+  its place in the crew (the front half the span ahead of the load's middle, the back half behind, a side where it
+  stood at the take), and within reach from that place, is walked from where it stands to its place as the part is
+  set in. The crew's own carriers never count as standing where the part goes: one that would stand there (within
+  the 0.34 m the walkers' ground keeps a body from a box, as BUILDSAFE judges a burial) is walked to its place too.
+  One whose place is there as well (a crew's span is kept from its take), or that cannot walk there, is stepped, as
+  the part is set in, to the first point clear of it, every 10 mm out from its place (else from where it would stand)
+  along the line from the part's middle and at most 0.1 m beyond it, where it reaches its hold (#5612). Its whole walk
+  there is judged when the put is made: over ground it can stand on, at least two body radii from every other body on
+  that ground at whatever height (one lying, seated or riding counts with its whole length; a carrier that starts
+  nearer may only go away) and from the crew's other carriers at every moment, and through no box at a body's height.
+  A step is taken on the open ground only, and none is taken there while any body on it cannot be placed or read. The
+  put's answer does not say who was stepped. When one of them has no such point, the put is refused before anyone
+  moves, `site.occupied`, naming the first in the crew's order who has none, with its place, and
+  `next: carry to …, then part put …`: that next can repeat with nobody moving (a place more than 0.1 m inside, a
+  blocked way). Any other body there refuses it `site.occupied`,
+  `next: part put … when it has stepped out`; one that cannot walk to its place refuses `part.grip-out-of-reach`, saying
+  why, with the same `next`. On the track each
+  carrier stands or walks beside the part, keeping its place at its grip: the world carries its body along the track's
+  own line at its pace, over ground it can stand on, so it is where its hold is all the way. A set-in that moves the
+  part less than 50 mm on the plan moves nobody but those walked to their places. Beyond that a side carrier walks with the part where the straight way
+  beside it is ground it can stand on, else it stands; the front and the back stand while they reach their holds at
+  both ends of the track, else they walk with it. A carrier who can neither stand within reach nor walk beside the part
+  refuses the put by the same name before anyone moves. While the set-in runs, a carrier who moves out of reach stops
+  it by that name; the part goes back, and those who walked beside it walk back beside it.
+- A rack beam goes into a bay from the bay's mouth (about 0.45 m off its slot's line: the frames' columns stand on that
+  line, so nobody can stand on it within reach of an end grip). Its two end carriers stand, 0.57 m from their holds
+  when it is seated; its side carriers walk in beside it, those on the bay's side into the open bay. A side carrier's
+  place is 0.45 m off the load's side, so it still stands on ground when the part is seated beside it.
+- **A long part fed over what it rests on** (`part:put`, a part that rests on others: a joist on two beams). Once a
+  bay's frames and beams stand, a joist cannot be set in from between its carriers: they would stand either side of
+  the bay, and nothing takes it there but through a frame or a beam. So when the straight set-in is not admitted, the
+  same put feeds it. The crew stands in line beside the bay, the part pointing at its slot, its near end outside what
+  it will rest on. The world raises it straight up to the slot's height, then slides it level to the slot, over the
+  top of the near beam and onto both. Both legs are checked against everything fixed on the ground at the part's own
+  height before anyone moves (`part.way-blocked`, naming where and what; sliding on a top is not meeting it). The
+  carrier behind the part walks it in. The carrier by the bay cannot follow: it holds while it reaches, then lets go
+  (`souls:carry-grips` is said again without it), which is admitted only when the part rests on a fixed part from
+  then on and another carrier holds it to the end (`part.feed-unborne`, `part.feed-unheld`). Once it lets go, the
+  world walks it 0.6 m off the part's line, to a side it can stand on, before the carrier walking the part in comes
+  that near, so the two never end in one place (`part.way-blocked`, naming it, when neither side is ground or there
+  is no time). A part held across its
+  slot's line is not swung in (`part.feed-turned`), and a feed slides at most the part's length and 1 m. A put that
+  can be neither set in nor fed keeps the straight set-in's name; its detail starts with where it would work, then why
+  not from here: `it would be fed with the crew's node at x=<mm> z=<mm> mm, its crew's front|back toward its slot`.
+  A fed set-in that is stopped goes back the way it came; the carrier who let go steps back onto the line as the
+  part comes back, and takes its hold again once it reaches it from where it stands (one who walked off does not, and the carry breaks off where the part comes back).
+  The feed is not limited to joists: any part that rests on others (a sheet, a beam) is fed the same way wherever
+  both legs are clear and the support rule holds, from up to its length and 1 m off in any direction. A part that
+  needs someone on the far side to receive it is refused by the same rules (nobody behind it holds it to the end).
+- Not checked yet: where the part is before a take. It still goes to its carriers' middle in one change of parent.
+
+While it is carried (0.135 C7), with or without a destination named, every step is checked: a step that would take the
+load into walls or other fixed geometry stops the carry, the load is set down where it last was, and the world says why
+(`souls:carry-set-down`, `souls:carry-blocked`); its carriers walk on, free to lift again another way or leave.
 Held and set down, its longest side runs from one carrier to the other (0.135 C4: a beam whose length is its z is turned
 a quarter turn; an upright, whose length is its y, is laid flat). The carry itself is an entry too,
 `content/kinds/construction/carry.json`: its two roles (`front`, `back`) make it an activity kind in a served world, and
@@ -150,8 +332,16 @@ On the new engine (0.135 G3), a role's `slots` (`in: "here"` may list them too) 
 activity starts: each slot's `stand` point, else the slot, in the activity's own frame. If all members stand on one
 floor, each walks to its stand and turns to its facing before the moves begin; a member farther than `within_mm`
 from their middle, or anyone when they stand on different floors or one is seated, stays where it is.
+On the new engine (0.135 B10), an activity offered or proposed at the entry's own thing (the offer's target is the thing)
+is that thing's: a Soul that offers in a role, or accepts or joins one, holds the role's link on the thing while it is a
+member, so the kind's forms that ask for it (`who: {"link": "<role>"}`, `"need": "linked"`) pass for it and refuse others
+by name. Its leave, or the offer's lapse or decline, takes the link down. Offered on the open ground, it links nothing.
 A role may name a `move` of `content/moves` (0.134 T1): when the activity starts, each member of that role aims the move
-at the other member, as a handshake, a hug or a high five (`content/kinds/together/`) does.
+at the other member, as a handshake, a hug or a high five (`content/kinds/together/`) does. The accept checks the move's
+reach from the places the two will take, not from where they stand (0.134 item 5), so two who walked up to each other
+can touch; each may step at most the move's reach to its place, so a pair farther apart is refused `together.too-far`
+before anyone moves. A walk to a place ends within 5 cm of it, so a kind's places sit at least 10 cm inside its moves'
+reach.
 A role's move whose last phase holds (`hold_hand`, 0.134 T2) lasts until a member leaves or walks; then both are let go.
 `"on_beat": true` (0.134 T3) puts the move on the world's beat: each member's begins on one beat, at its own body, and
 again on the next beat after it ends, until the member leaves. The role's link `most` is how many take it, so a dance
@@ -174,7 +364,21 @@ spot (`door`, `stairs`, `ladder`, `blocked`). The cases are `tools/entry/cases/v
 `seats` (body slots), `stops` (two or more `stand` points in the order of the trip; a round trip names its one stop twice),
 `returns` (across and back, or ending at the last stop), `start` (the form an actor starts the trip with),
 `speed_mm_s` and `ground`, which for a ride may also be `air` (a cable or a flight: a rider gets on and off only at its
-stops). A kind is a vehicle or a ride, not both. Eden's own are in `content/kinds/vehicles/` and `content/kinds/rides/`
+stops). On Engine v2 a ride whose stops are one point, that does not return and whose ground is `air` (a balloon) flies a
+loop from its stop and back, the thing and its riders together (`sim::courses::rides::course`, from the entry the thing
+names, its world's map's included): it waits a minute at its stop each lap, a rider boards and leaves only there, a
+form asked while it is away is refused `boarding-frame-away` saying in how many seconds it is back, and its trip ends
+when it is home again (below). A ride whose stops differ moves its seats, never the thing (N14, `sim::courses::rides::seat_runs`):
+across and back (`returns` true, a cable car) each seat waits at the stop its `stand` names, then runs to each other stop
+keeping its offset from the stop's stand point and its height over the floor there; round a ring (`returns` false, three
+or more seats, a big wheel or a carousel) the seats turn one step at a time between their declared points. Each waits
+3 minutes at a stop. So a ride's seat is declared where it waits for riders, beside its stop and within standing reach.
+The old page draws a cabin at each seat that moves, unless the ride's def has cars of its own (a big wheel's gondolas). A rider
+boards only at its seat's own stop, gets off at any stop within reach, and is carried on between them (a rise there is
+refused `boarding-frame-away`; a form that sits is refused before any walk while no cabin waits at its stop, saying
+when the next is back). A trip ends when the seats next come to a stop: the fields its `start` form `set` (a bool or a
+whole number, such as `under_way`) go back to their defaults, so a ride set off once is boarded again. A kind is a
+vehicle or a ride, not both. Eden's own are in `content/kinds/vehicles/` and `content/kinds/rides/`
 (SA-X33, [#2923](https://github.com/soulsimulation/souls/issues/2923)). Sections 13 and 14 are meaning, so covered by the hash.
 
 **Stock** (section 15, SA-F12, [#2851](https://github.com/soulsimulation/souls/issues/2851)). What a bookshelf, a
@@ -189,7 +393,12 @@ lowers the count by one in the same batch as the make (`takeStock` shows the bat
 nothing is made from nothing, and the check gate's `makes` rule counts the stock as what pays for it. Stock is free to
 take; buying, lending and debts are not here. A kind whose contents are
 closed lists `count` in `closed.fields` and shows its stock only once opened (`stockOf` answers `null` until then; a shelf
-or a stall is always open). The cases are `packages/form-rules/cases/stock/stock.json`. Eden's own storage
+or a stall is always open). The cases are `packages/form-rules/cases/stock/stock.json`. On the new engine
+([#4837](https://github.com/soulsimulation/souls/issues/4837)) a world seeded with its stock file
+(`worldd seed --stock content/worlds/<world>/stock.json`, `v2/crates/worldd/src/stock.rs`) works out each container's
+pile from its stock row and draw; a take gives the thing it makes the carried fields of the row at the top of the pile,
+as references to the library row's words, which the world serves beside the record as public words. It does not yet
+lower the count. Eden's own storage
 (`content/kinds/storage/`, SA-X26 [#2916](https://github.com/soulsimulation/souls/issues/2916)) names each stock's take form `take`. Section 15 is meaning, so covered by the hash.
 
 **Links, children and lists.** Who belongs, who owns and whose turn it is are links (contract T2,
@@ -261,7 +470,49 @@ an optional `yaw_mdeg`. A `joint` point is where a part joins another (Engine v2
 [#3338](https://github.com/soulsimulation/souls/issues/3338)): it names its `connector` kind and the kind it `mates`
 with (a rack beam's `beam_end` mates with an upright's `beam_seat`); no other point names either. The joint itself is a
 link (section 4), never a parent: a beam seated between two uprights is a child of its bay
-(`content/kinds/construction/`).
+(`content/kinds/construction/`). The kind that declares the joining link bears on the kind it names, which stands; a
+kind whose link names a kind that itself bears rests on it, a tier up, and needs as many of those held up as the link's
+`most` (a shade cloth on its two rails, `content/kinds/carpentry/`). This goes as deep as the kinds say: a joist whose
+link names a beam, a sheet whose link names the joist, a tread whose link names its flight. A part is held up when it
+is held by its crew or joined to enough held-up parts of the kinds its link names; a joint to any other kind holds
+nothing up (a sheet joined to a beam rests on nothing), and a part with something resting on it is not taken out
+(`support.none`, naming what would be left). A standing part stands while its crew holds it, or once it is braced
+(End goal E201, [#5423](https://github.com/soulsimulation/souls/issues/5423)): every brace its kind's join points name
+is joined at `brace_levels` or more different heights. A join counts for the brace of the join point it mates on the
+standing part (the plan's `its` or `own`, below), at that point's own height, when the part joined there is also joined
+to another standing part of the assembly, whichever one; joins are counted over all the parts joined there, so a frame
+two bays share is braced by either bay, or by a low beam from one and a high beam from the other. A standing kind that
+names no brace stands only while held; a joint between places the plan does not list together braces nothing. A part
+with a body on it, in a standing place it gives or on a floor it holds, is not taken out either (`part.stood-on`).
+
+**Plans: joins and braces** (End goal E301, [#5431](https://github.com/soulsimulation/souls/issues/5431); design E101,
+[#5415](https://github.com/soulsimulation/souls/issues/5415#issuecomment-7249327304)). An assembly is one thing made from
+a plan, a kind whose slots are its places. Three keys say how its parts join; the support rule reads all three (E201,
+above), from the world's entries by name. What an empty place waits on (`F_WAITS`) is judged with its plan's joins.
+A put into a place, and a creator's place into one, makes every joint the plan lists between that place and a filled
+one, whichever of the two lists it (E209), so the finished assembly is joined the same whatever order it is filled in;
+joins named by hand (`--joins`) stay as named. The world writes an assembly's facts, `F_WAITS` and the filled places
+whose standing parts are braced now (`F_BRACED`, field 150), in the same part as each change to what fills it, right
+after a creator's edit that places it or changes what fills it, and at its start.
+
+- **A place's `joins`**: `[{"to": <place>, "own": <join point>, "its": <join point>}]`, the joins its part makes: `to` is
+  another place of the same plan, `own` this part's join point and `its` the other part's. Each pair is listed once, on
+  the place whose kind declares the joining link (a beam lists its two frames). `its` is required toward a kind whose
+  join points name braces, and names a point with a brace. A part that rests on another meets it along a length (a joist
+  on beams, a sheet on joists, a flight on a beam), so its joins name the place only.
+- **A join point's `brace`**: on a `joint` point of a standing kind, the name of the brace a join there counts toward,
+  the kind's own (a rack frame's seats say `left` or `right`, its two posts).
+- **`state.brace_levels`**: an `int` field, at how many different heights each brace must be joined; absent means 1
+  (`mars:rack_upright_12ft` says 2).
+
+The format refuses, by path: a `to` that is no other place, a `brace` on a point that is no joint point, a
+`brace_levels` below 1; and, with the kinds loaded (`joinErrors`, which `node tools/entry/format.mjs` runs over the files
+it is given): an `own` or `its` that is no joint point of a kind the place admits, two named points whose connectors do
+not mate, and a join toward a kind with braces that names no `its`, or an `its` that names no brace.
+`node tools/entry/plan.mjs` writes the library's rows of deck bays (`mars:deck_row_2`, `mars:deck_row_3`) from numbers
+(bays, deck height, stair) and every plan's `looks.shape`: a flat mark on the ground where each standing part's foot
+goes, and an outline round every place's footprint; `--check` says whether the files are as it writes them.
+
 A point or slot more than 100 mm outside the bounds is refused (a handle may stand proud of the box); a `stand` point
 may lie up to 2000 mm outside, within a body's reach of the thing. A kind with any point (other than a stand) or slot
 declares its bounds.
@@ -278,7 +529,12 @@ back row" resolve (Engine v2 E2, #2709). A middle place names no end. Cases are 
 `looks.shape` is the parts of the thing the look gate draws (`node tools/entry/look.mjs`): `shapes`, `round`, `palette`,
 `tags`, in whole millimetres (a polygon's points too), with an angle in whole millidegrees and a part's `scale` and
 `glow` in permille. The format has no floating-point number and `look.mjs` converts to metres and fractions only when it
-draws; a text, list or schedule field changes no part, so it is not drawn.
+draws; a text, list or schedule field changes no part, so it is not drawn. One exception (#5766): `faces`, a list
+beside `shapes`, each a flat face that shows one text field as a slide (the first line its title, up to five short lines
+below, a line ending at a line break or a `|`, plain text only, capped on the page): `{"shows": "<text field>", "at": [x, y, z], "width", "height"}` in mm, its
+centre and size, with optional `pitch`/`yaw` (millidegrees), `lit` (it glows while it shows words), `bg`/`ink` while it
+does and `off`, its colour while the field is empty. The page draws it with the sign mesh; a change of words redraws the
+face alone, never the thing. The lecture's screen (`slide`) and the hall board's page (`page`) are the first.
 
 **The code hatch** (SA-F9, [#2850](https://github.com/soulsimulation/souls/issues/2850); Engine v2 F8
 [#2823](https://github.com/soulsimulation/souls/issues/2823), T9 [#2663](https://github.com/soulsimulation/souls/issues/2663)).
@@ -377,9 +633,22 @@ two known uses are data (`tools/entry/cases/hatch.json`). No function is written
   Its effect is a `transfer` of `water` (grams) out of the tap and into the kettle until it is full, so a need for water
   on the switch names `fill` as its fix.
 - **steps**, each a move or the walk: `walk_to` (a point, or a slot's stand point), `sit`, `rise`, `move` (a move
-  by name, `at` a point, `toward` an argument; moves are their own data, SA-D4), `take`, `put`, `use_held`,
+  by name, `at` a point, `toward` an argument; moves are their own data, SA-D4; `for_s` repeats it back to back, with
+  no pause, for whole seconds from 1 to 3600, written out or `{"arg": <a count it takes>, "default": <seconds>}`
+  (with no default, a move the act gives no such count is done once: a wave, unless asked to keep waving): the
+  humanoid's `dance for=60` dances a minute, `dance` alone (default 3600) until the Soul's next act or `stop` (a
+  stop or a walk ends it at the move's next phase, another form at once); its held activities and gestures are listed in `content/kinds/body/humanoid.json`.
+  A first move `at` a point of the thing is walked to first, unless it already reaches that point from where the body
+  is (seated or standing: no walk and no rise, #5796); `"from": "here"` makes it only from where the body is, never
+  walked to, and out of the move's reach it is refused `out-of-reach` (the question stand's `post_question`);
+  the log holds a
+  record of it for viewers at its start and every 15 s (a viewer who comes in mid-dance draws it from the next), each
+  planned to the latest it can end, and the run's end says where it stopped), `take`, `put`, `use_held`,
   `wait` (`us`), `settle` (`posture`, `sit` or `lie`: a ground posture taken where the body stands, with no slot;
-  SA-G3, [#2875](https://github.com/soulsimulation/souls/issues/2875)).
+  SA-G3, [#2875](https://github.com/soulsimulation/souls/issues/2875)). A form that starts with a `take` naming no
+  move (a cup's `take`) first walks to its thing, unless the body is already within reach; the hand step of a `take`
+  or `put` naming no move lands only with its thing within reach of the body, else the run ends `out-of-reach` with
+  nothing moved ([#4086](https://github.com/soulsimulation/souls/issues/4086)).
 - **A timer is named by the form it starts.** Starting a timer replaces the thing's pending timer for the same form
   (Engine v2 T6 rule 15: the engine clears it, a clear being "fired or cancelled"; T5: it is due at a world time in
   microseconds). A crank lamp put out early and lit again goes dark at its new time, not by the earlier timer. The
@@ -417,13 +686,18 @@ two known uses are data (`tools/entry/cases/hatch.json`). No function is written
 
 A form owned by a body's family or a kind of ground is written the same way (`owner: "family"` or `"place"`).
 
-## An activity (proposed: `roles`)
+## An activity (`roles`)
 
-A group activity (a lecture, a supper, later a handshake, a dance or a bout) is a node Souls enter (SA-G1a,
-[#2872](https://github.com/soulsimulation/souls/issues/2872); Engine v2 B5, [#2724](https://github.com/soulsimulation/souls/issues/2724)).
-Its kind is an ordinary entry plus a `roles` section, which the validator does not take yet: it is proposed on
-[#2842](https://github.com/soulsimulation/souls/issues/2842), and until then the examples are test kinds
-(`packages/form-rules/cases/kinds/test/lecture_activity.json`, `supper.json`).
+`roles` is a supported section of an ordinary entry, validated by
+[`format.mjs`](../../tools/entry/format.mjs). At world startup,
+[`activity_kinds`](../../v2/crates/worldd/src/serve.rs) compiles entries with at least two roles into joint activity
+kinds. Examples include the [hall lecture](../../content/kinds/hall/lecture.json),
+[handshake](../../content/kinds/together/handshake.json) and
+[shared-beat dance](../../content/kinds/together/dance_together.json). Souls join through the existing activity
+offer/accept flow and leave through its activity commands; declaring roles does not create another group mechanism.
+A role can name a `move`, `on_beat: true` or `follows: true`; these are accepted by the validator and read by the
+runtime. A move still needs its compiled engine definition and a page drawing path; a role declaration alone does
+not prove visible contact.
 
 ```json
 "roles": {
@@ -440,10 +714,12 @@ Its kind is an ordinary entry plus a `roles` section, which the validator does n
   the activity whose origin is within `within_mm` of the activity's, nearest first, then by node id, then in the
   thing's slot order. Only a slot that admits a body counts, and, if `posture` is given, only one with that posture.
   The first slot with room is the place. If no slot has room, the answer is `no_free_place`, naming the role.
-- **Entering is a form** of the kind. It links the role to the actor and moves the actor into a slot argument
-  (`reparent`), and the role's places fill that argument. Who may enter a role is that form's `who`.
-- The world moves no body. Each Soul walks and sits by its own steps; the form's effects only link and set the parent.
-  Anything that needs another Soul's yes is an offer with an expiry (Engine v2 E8, [#2779](https://github.com/soulsimulation/souls/issues/2779)).
+- An entry's **forms** can link a role to the actor and reparent it into a slot. The form's `who`, needs and steps
+  govern that operation. Joint activities also use the runtime's offer, accept, use and leave commands; their
+  declared places supply the members' approach stands. Do not substitute a link-only form for consent.
+- Each Soul's approach and seating follow authoritative engine movement. A form's effects link and set the parent;
+  they do not let the page move the body. Anything needing another Soul's yes uses an offer with an expiry
+  (Engine v2 E8, [#2779](https://github.com/soulsimulation/souls/issues/2779)).
 - **Leaving is a form** too: the one that unlinks one role from the actor, and moves the actor out of its place by
   its own `reparent` (SA-G1b, [#2873](https://github.com/soulsimulation/souls/issues/2873)). The role's `need` is its
   rule for leaving. A `required` role leaving ends the activity. A `replaceable` one re-opens its place: its link
@@ -462,54 +738,25 @@ Its kind is an ordinary entry plus a `roles` section, which the validator does n
 
   `floor` is the link type whose ends have the floor. `stage` is an enum field. `ends` is a timed field (SA-F5a)
   counting down in microseconds; the activity ends at the first microsecond it reaches 0. A part the asker may not
-  see is left out and named as unseen. The check gate takes a role for `floor`, an enum field for `stage` and a
-  timed field for `ends`.
+  see is left out and named as unseen. The check gate takes a role or a link of the kind for `floor`, an enum field
+  for `stage` and a timed field for `ends`. A link that is no role is a floor held by one member at a time: the
+  panel (`content/kinds/hall/panel.json`, #6092) has a `floor` link of `most` 1 that a speaker's `take_the_floor`
+  takes down from whoever holds it (`unlink` `from: "all"`) and then links the actor, in one act, so it always has
+  at most one holder and never sticks.
 - **Unattended**, an activity is removed at that time by its own world form (`who: "world"`, `starts: "timer"`; the
   check gate counts the crossing as what arms it),
   whose needs are the time (`ends` at most 0) and that no role is linked. The engine's timer runs it then. While
   anyone is in it, the form is refused and nothing changes.
   The examples are `packages/form-rules/cases/kinds/test/talk.json` and the lecture, `content/kinds/hall/lecture.json`.
 
-- **A standing activity** (proposed: a `standing` section; SA-G2, [#2874](https://github.com/soulsimulation/souls/issues/2874))
-  outlasts a sitting: a course or a job. It names `members`, a link type for those who belong across days; `present`,
-  a link type (a role with places) for those at the sitting now; `enough`, how many present start a sitting; and
-  `stage`, an enum field with the values `sitting` and `idle`. The list is closed: `members`, `present`, `enough`,
-  `stage`, `sitting`, `idle`.
+### Unsupported top-level activity sections
 
-  ```json
-  "standing": { "members": "member", "present": "present", "enough": 3, "stage": "phase", "sitting": "sitting", "idle": "idle" }
-  ```
-
-  Joining and parting are forms that link and unlink `members`, with no place. A standing activity does not end when
-  its last member parts, or when no one is present; it keeps its members, state and end date while empty. Whether a
-  sitting starts is checked when a member arrives (a role entered as above): once `enough` are present the rules set
-  the stage to `sitting` (event `sitting_began`), once. When the last one present rises the stage returns to `idle`
-  (event `sitting_ended`). Present is a subset of members: only a member may arrive (the form's `who`), and a member
-  who is present cannot part (`still_present`). At its end date (its `ends` field, as above) its world form removes it,
-  members or not: each member is unlinked first (event `released`) and no body moves. Nothing waits for a time: hours
-  are a schedule (SA-F16). The example is `packages/form-rules/cases/kinds/test/class.json`.
-
-- **Between two Souls** (proposed: a `pair` section; SA-G4, [#2876](https://github.com/soulsimulation/souls/issues/2876)):
-  give, hug, handshake, high five, dance, push the swing. Bodies touch only inside an activity both joined. A pair has
-  two `required` roles. The offer is a proposal for one Soul (Engine v2 E8, [#2779](https://github.com/soulsimulation/souls/issues/2779)):
-  its `invited` link names who may accept, a `proposer` link who may offer. The asker enters its role by its own act;
-  the invited Soul accepts by entering the other, while the countdown (`now.ends`) is above 0. At 0, with nobody
-  accepting, the world's timer form (`expires`) removes the offer: the asker is released (`released`) and the form's
-  event names the outcome. A give names the link to its thing (`gives`): the accepting form moves it into the
-  accepter's free hand in the same batch (`"what": {"link": "offered"}`), both sides or neither (E24,
-  [#2793](https://github.com/soulsimulation/souls/issues/2793)). `contact` states, in the activity's own frame, each
-  role's move, the point its effector touches in whole millimetres and the beat the contact lands on; a beat is
-  `beat_us` whole microseconds (B8, [#2740](https://github.com/soulsimulation/souls/issues/2740)). The list is closed:
-  `invited`, `accept`, `expires`, `gives`, `beat_us`, `contact`.
-
-  ```json
-  "pair": { "invited": "invited", "accept": "accept", "expires": "lapse", "beat_us": 500000,
-            "contact": [{ "role": "asker", "move": "press", "contact_mm": [-10, 1000, 0], "beat": 1 },
-                        { "role": "partner", "move": "press", "contact_mm": [10, 1000, 0], "beat": 1 }] }
-  ```
-
-  The examples are test kinds (`give`, `hug`, `handshake`, `high_five`, `dance`, `push_swing` in
-  `packages/form-rules/cases/kinds/test/`).
+`standing` and `pair` are not entry sections: the validator's closed `SECTIONS` table rejects them. Earlier
+proposals and test-rule examples using those keys are not authoring templates for a current entry. Persistent
+membership can be expressed with ordinary state, links and forms where their existing rules support it; it does
+not imply an automatic course or job lifecycle. Two-person actions use `roles` and the existing activity offer and
+accept mechanism, as the handshake entry does. Do not add a `pair.contact` table or assume it supplies hand targets
+on the page.
 
 ## A move
 
@@ -517,8 +764,11 @@ A form's `move` step names a move and a point; moves are their own data in `cont
 (SA-D4, [#2856](https://github.com/soulsimulation/souls/issues/2856); feeds Engine v2 B2, [#2681](https://github.com/soulsimulation/souls/issues/2681),
 and T9, [#2663](https://github.com/soulsimulation/souls/issues/2663)). `souls-move/1`: `claims` and `blocks` (resource
 classes `locomotion`, `manipulator`, `gaze`, `voice`, never anatomy), `cancels_on` (`claim_taken`, `out_of_reach`),
-`effector` (`hand`), `reach_mm` (whole millimetres, at most 700, under a full arm) and `phases` in whole microseconds:
-`start_up_us`, `recovery_us` and for a slide `slide_us`. Contact is the one instant at the end of start-up; a phase
+`effector` (`hand`, `held_point` or `aim`), `reach_mm` (whole millimetres: at most 700 for contact, or 20000
+for `aim`) and `phases` in whole microseconds:
+`start_up_us`, `recovery_us` and for a slide `slide_us`. `seated: true` (#4143) marks a move made from a seat (a
+stretch, a slump): a body a seat, a bed or a standing slot holds makes it with its legs left to the slot, which its
+`locomotion` claim and block then skip; any other move that claims the legs is refused there `resource-held`. Contact is the one instant at the end of start-up; a phase
 includes its start and excludes its end. A key or unit in ticks is refused. `press` goes to a point; `slide` goes to a
 point and then to a second one. Five more hand moves share that shape (SA-D4b, [#2857](https://github.com/soulsimulation/souls/issues/2857)):
 `swing` (a hinged leaf pushed through its arc), `stroke` (a hand drawn along a line), `tug` (a handle drawn down) and
@@ -542,7 +792,11 @@ node --test tools/entry/move.test.mjs      # acceptance, with cases in tools/ent
 (`start_us`, `from_mm`, `contact_mm`, and `to_mm` for a slide) and a time. It has no imports and uses whole-number
 arithmetic only (easing in permille; a position is rounded to the nearest millimetre, halves away from zero, Engine v2's
 rule for positions, T4 [#2971](https://github.com/soulsimulation/souls/issues/2971); progress, a count, rounds down), so Node and a browser build give the same position. It does not check reach or
-move the thing's frame into the world's: the caller passes world positions.
+move the thing's frame into the world's: the caller passes world positions. This is the authoring diagnostic's
+pose helper, not the page's rig. The native move loader accepts `hand` and `held_point` as its held-resource effector,
+and `aim` as a non-contact target ([Move::from_entry](../../v2/crates/replica/src/moves.rs)). That declaration and a
+sheet do not supply the page with actual hand targets: generic press/touch and take/put contact, including crew
+hand feeds, still need their stream-to-page integration and final-draw validation.
 
 ## The looks table
 

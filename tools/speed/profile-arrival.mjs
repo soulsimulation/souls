@@ -25,8 +25,8 @@ const opt = (k, d) => { const i = args.indexOf('--' + k); return i >= 0 ? args[i
 if (!url) { console.error('usage: profile-arrival.mjs <worldUrl> --out <dir>'); process.exit(2); }
 const target = new URL(url), port = Number(target.port);
 const lanePorts = (process.env.SPEED_PORTS ?? '').split(',').filter(Boolean).map(Number);
-const live = args.includes('--live'); // read-only stranger load of the real site: https://sim.eden.art only, no dev flags
-if (live ? target.origin !== 'https://sim.eden.art' : (!['localhost', '127.0.0.1'].includes(target.hostname) || (port >= 4930 && port <= 4990) || !(lanePorts.includes(port) || (port >= 5890 && port <= 5899)))) throw new Error('lane ports only (SPEED_PORTS), or --live for https://sim.eden.art');
+const live = args.includes('--live'); // read-only stranger load of the real site: https://soul.game only, no dev flags
+if (live ? target.origin !== 'https://soul.game' : (!['localhost', '127.0.0.1'].includes(target.hostname) || (port >= 4930 && port <= 4990) || !(lanePorts.includes(port) || (port >= 5890 && port <= 5899)))) throw new Error('lane ports only (SPEED_PORTS), or --live for https://soul.game');
 const out = resolve(opt('out', '.lane/profile')); mkdirSync(out, { recursive: true });
 const desktop = args.includes('--desktop'), warm = args.includes('--warm');
 const cpu = Number(opt('cpu', desktop ? '1' : '4')), mbps = Number(opt('mbps', desktop ? '0' : '60')), interval = Number(opt('interval', '250'));
@@ -56,7 +56,7 @@ if (args.includes('--analyze')) { profile = JSON.parse(readFileSync(resolve(out,
 else {
 console.log('Waiting for speed Chrome lease');
 const release = await chromeLease('speed', { waitMs: 2_700_000, staleMs: Infinity });
-const browser = await pw.chromium.launch({ channel: 'chrome', headless: true, args: ['--ignore-gpu-blocklist'] });
+const browser = await pw.chromium.launch({ channel: 'chromium', headless: true, args: ['--ignore-gpu-blocklist'] });
 try {
   const ctx = await browser.newContext({ viewport: { width: vw, height: vh }, deviceScaleFactor: dpr, isMobile: !desktop, hasTouch: !desktop });
   if (!live && !args.includes('--stranger')) await ctx.addInitScript(() => { try { localStorage.setItem('sim.dev', 'admin'); } catch {} });

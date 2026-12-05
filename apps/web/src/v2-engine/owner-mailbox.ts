@@ -9,6 +9,8 @@ import { useEffect, useState } from 'react';
 import type { AgentInbox } from '../AgentMessageBox.tsx';
 import { session as pageSession, useSession } from '../auth-session.ts';
 import { v2Stream } from './use-v2-souls.ts';
+import { BASE } from '../base-path.ts';
+import { worldKeyFrom } from '../snapshot-prefetch.ts';
 
 /** One message, as the v2 page's box keeps it (v2/web/src/owner/box.ts `Message`). */
 export type BoxMessage = {
@@ -19,6 +21,8 @@ export type BoxMessage = {
   outcome: string | null;
   reply?: string | null;
   notes?: string[];
+  /** When the agent's client said the agent read it (first-day 27 Nov), by this page's clock. */
+  readAt?: number;
 };
 /** The directory's test sign-in by name (`?as=` on a loopback page), or the page's own sign-in (B3-2): its session is
  *  exchanged for the gateway's view token (a provider's session token as the bearer; a local `dev:<name>` as the
@@ -54,11 +58,23 @@ export function mailboxPlace(href: string, cfg: { v2Stream?: unknown; v2Gateway?
   return gateway && directory ? { directory, gateway, session: name ? { testName: name } : { page: true } } : null;
 }
 
-/** The old box's inbox for the v2 box's messages: the newest one (refusals are thrown at send, not kept). */
-export function inboxOf(messages: readonly BoxMessage[], sentAt: ReadonlyMap<BoxMessage, number>, connected: boolean): AgentInbox {
+/** The card's one owner state from the gateway's `{"agent"}` frame: whether a socket is signed in for the Soul (its
+ *  agent's client is connected now), and whether that client said a reader of its messages is open (first-day 27 Nov:
+ *  a client connected with nobody reading is `asleep`, never `listening`); null until the gateway said. */
+export function linkOf(agent: boolean | null, listening = false): AgentInbox['link'] {
+  if (agent === null) return undefined;
+  return agent ? { state: 'connected', reason: listening ? 'listening' : 'asleep', since: null, holder: null } : { state: 'disconnected', reason: 'stopped-listening', since: null, holder: null };
+}
+/** How long the directory keeps a message open for its agent (directoryd's mailbox `OPEN_MOST_S`): then it expires. */
+export const KEPT_MS = 15 * 60_000;
+
+/** The old box's inbox for the v2 box's messages: the newest one (refusals are thrown at send, not kept). `agent` is
+ *  whether the Soul's agent is connected (null: not told yet), which the card's status line shows. */
+export function inboxOf(messages: readonly BoxMessage[], sentAt: ReadonlyMap<BoxMessage, number>, agent: boolean | null, listening = false): AgentInbox {
+  const connected = agent === true, link = linkOf(agent, listening), linked = { ...(link ? { link } : {}), waitsMs: KEPT_MS };
   const shown = messages.filter((m) => m.state !== 'refused');
   const m = shown.at(-1);
-  if (!m) return { connected, lastSeenAt: null, latest: null, queued: 0 };
+  if (!m) return { connected, lastSeenAt: null, latest: null, queued: 0, ...linked };
   const closed = m.state === 'done' || m.state === 'failed';
   const state = m.state === 'sending' || m.state === 'waiting' ? 'sent' : OPEN.has(m.state) ? 'delivered' : 'acknowledged';
   const doing = m.state === 'thinking' ? { phase: 'thinking' }
@@ -66,7 +82,7 @@ export function inboxOf(messages: readonly BoxMessage[], sentAt: ReadonlyMap<Box
   return {
     connected, lastSeenAt: null,
     latest: {
-      id: m.id ?? '', text: m.words, state, ...(sentAt.has(m) ? { sentAt: sentAt.get(m)! } : {}),
+      id: m.id ?? '', text: m.words, state, ...(sentAt.has(m) ? { sentAt: sentAt.get(m)! } : {}), ...(m.readAt !== undefined ? { readAt: m.readAt } : {}),
       reply: m.reply ?? null,
       result: m.state === 'done' ? m.outcome ?? 'done' : m.state === 'failed' ? m.outcome ?? 'failed' : null,
       ...(closed ? { outcome: m.state as 'done' | 'failed' } : {}),
@@ -74,6 +90,7 @@ export function inboxOf(messages: readonly BoxMessage[], sentAt: ReadonlyMap<Box
     },
     queued: shown.filter((x) => WAITING.has(x.state)).length,
     ...(doing ? { doing } : {}),
+    ...linked,
   };
 }
 
@@ -89,7 +106,12 @@ const clip = (s: string) => [...s].slice(0, REPLY_MOST).join('');
  */
 export class MailBox {
   readonly messages: BoxMessage[] = [];
-  private readonly picked = new Set<string>();
+  /** Whether each grant's agent is connected, as the gateway last said (`{"agent": {"grant", "connected"}}`). */
+  readonly agents = new Map<string, boolean>();
+  /** Whether each grant's client said a reader of its messages is open (the same frame's `listening`). */
+  readonly listening = new Map<string, boolean>();
+  /** Ids the agent read before the put's answer came, and when. */
+  private readonly read = new Map<string, number>();
   onChange: () => void = () => {};
 
   /** The frame that puts `words` for `grant`; null for empty or long words. */
@@ -108,17 +130,24 @@ export class MailBox {
     if (!f || typeof f !== 'object') return false;
     const str = (v: unknown) => (typeof v === 'string' ? v : null);
     const byId = (id: unknown) => this.messages.find((m) => m.id !== null && m.id === id);
-    if (f.sent) {
+    if (f.agent) {
+      const grant = str(f.agent.grant);
+      if (!grant || typeof f.agent.connected !== 'boolean') return true;
+      this.agents.set(grant, f.agent.connected);
+      this.listening.set(grant, f.agent.connected === true && f.agent.listening === true);
+    } else if (f.sent) {
       const m = this.messages.find((x) => x.state === 'sending');
       if (!m) return true;
       const id = str(f.sent.id);
-      if (id) { m.id = id; m.state = this.picked.delete(id) ? 'thinking' : 'waiting'; }
+      const readAt = id ? this.read.get(id) : undefined;
+      if (id) { m.id = id; m.state = readAt !== undefined ? 'thinking' : 'waiting'; if (readAt !== undefined) { m.readAt = readAt; this.read.delete(id); } }
       else { m.state = 'refused'; m.outcome = str(f.sent.refused) ?? 'refused'; }
     } else if (f.mail) {
-      if (f.mail.state !== 'picked') return true;
+      // first-day 27 Nov: `picked` is only its client given it; the agent has it once the client says it read it
+      if (f.mail.state !== 'read') return true;
       const m = byId(f.mail.id);
-      if (!m) this.picked.add(String(f.mail.id)); // picked up before the put's answer came
-      else if (m.state === 'waiting') m.state = 'thinking';
+      if (!m) this.read.set(String(f.mail.id), Date.now()); // read before the put's answer came
+      else if (m.state === 'waiting') { m.state = 'thinking'; m.readAt = Date.now(); }
     } else if (f.doing) {
       // an act the agent began after it picked up a message: the newest open message's
       const m = [...this.messages].reverse().find((x) => OPEN.has(x.state));
@@ -142,8 +171,20 @@ export class MailBox {
   }
 }
 
-type Box = Pick<MailBox, 'messages' | 'onChange' | 'put' | 'text'>;
-type Sock = { onText: ((t: string) => void) | null; sendText(t: string): boolean; start(): void; stop(): void };
+type Box = Pick<MailBox, 'messages' | 'agents' | 'listening' | 'onChange' | 'put' | 'text'>;
+/** `onOpen`: told true once the socket is signed in, false when it drops (#1330). */
+type Sock = { onText: ((t: string) => void) | null; onOpen?: ((open: boolean) => void) | null; sendText(t: string): boolean; start(): void; stop(): void };
+/** #1330: how long the box's socket stays down (the gateway or its world gone, or the page's network) before the card
+ *  says the world is unavailable: longer than one reconnect (1 s), so a socket that comes straight back says nothing. */
+export const OUTAGE_MS = 3000;
+/** #1330: what a send says while the box's socket is down; the words stay in the box. */
+export const UNAVAILABLE_SEND = 'The world is unavailable right now. Your message is still here: send it when the world is back.';
+/** 29 Nov: how long the gateway must have said the agent's client is gone before the card says Disconnected. A client
+ *  whose socket drops signs in again within 5 s (v2/client/src/daemon/reconnect.mjs `WAIT_MOST`), and while its world
+ *  restarts it does so over and over (signed in, its sync refused `world.restarting`, dropped): on soul.game the card
+ *  went Connected, Disconnected and back 12 to 14 times in each 45 s restart. Longer than one such wait and its sign-in,
+ *  so a client that is coming back stays Connected; one that stopped is said so this much later. */
+export const AGENT_GONE_MS = 8000;
 
 /** One Soul's box on the gateway mailbox. */
 export class V2OwnerMailbox {
@@ -151,23 +192,72 @@ export class V2OwnerMailbox {
   private box: Box | null = null;
   private sock: Sock | null = null;
   private grant: string | null = null;
-  private readonly ready: Promise<void>;
+  /** Settles once the box is attached; rejects when it never can be (the page's v2OwnerMailbox then asks again). */
+  readonly ready: Promise<void>;
   private changed: Array<() => void> = [];
+  /** First day (28 Nov): told on each frame the box takes, so the card hears the agent connect at once. */
+  private readonly watchers = new Set<() => void>();
+  /** #1330: since when the box's socket has been down (null while it is open or still making its first connection); a
+   *  first connection that fails counts, so a page opened during an outage says so too. */
+  private downSince: number | null = null;
+  /** Since when the gateway has said the agent's client is gone, having said it was connected (`AGENT_GONE_MS`); null
+   *  while it is connected, or was never said to be. `heldListening`: what its client last said of a reader. */
+  private goneSince: number | null = null;
+  private held = false;
+  private heldListening = false;
+  private readonly now: () => number;
 
-  constructor(ready: (self: V2OwnerMailbox) => Promise<void>) { this.ready = ready(this); this.ready.catch(() => {}); }
+  constructor(ready: (self: V2OwnerMailbox) => Promise<void>, now: () => number = Date.now) {
+    this.now = now; this.ready = ready(this); this.ready.catch(() => {});
+  }
 
   /** Called once the view token is held: the box, its socket and the Soul's grant. */
   attach(box: Box, sock: Sock, grant: string): void {
     this.box = box; this.sock = sock; this.grant = grant;
-    box.onChange = () => { for (const f of this.changed) f(); };
+    box.onChange = () => { this.presence(); for (const f of this.changed) f(); for (const f of this.watchers) f(); };
     sock.onText = (t) => void box.text(t);
+    sock.onOpen = (open) => { this.downSince = open ? null : this.downSince ?? this.now(); };
     sock.start();
   }
 
-  /** The box as the old card reads it; throws while the mailbox cannot be reached (the card then shows nothing). */
+  /** First day (28 Nov): `f` is told each time the box changes (the gateway said whether the agent is connected, a
+   *  message moved), so the card reads it then rather than at its next poll; the card said Checking… until then. */
+  watch(f: () => void): () => void { this.watchers.add(f); return () => { this.watchers.delete(f); }; }
+
+  /** #1330: whether the world is unavailable to this box: its socket has been down for `OUTAGE_MS` or more. */
+  unavailable(): boolean { return this.downSince !== null && this.now() - this.downSince >= OUTAGE_MS; }
+
+  /** Notes, at each frame, when the gateway's word on the agent's client changed (`AGENT_GONE_MS`). */
+  private presence(): void {
+    const said = this.box!.agents.get(this.grant!);
+    if (said === true) { this.held = true; this.goneSince = null; this.heldListening = this.box!.listening.get(this.grant!) === true; }
+    else if (said === false && this.held) this.goneSince ??= this.now();
+  }
+  /** Whether a client the gateway says is gone is still within `AGENT_GONE_MS` of going: the card keeps it Connected. */
+  private returning(): boolean {
+    if (this.goneSince === null) return false;
+    if (this.now() - this.goneSince < AGENT_GONE_MS) return true;
+    this.held = false; this.goneSince = null;
+    return false;
+  }
+  /** Whether the Soul's agent is connected now, as the gateway said (gone only once it has been for `AGENT_GONE_MS`);
+   *  null until it did. */
+  private agent(): boolean | null {
+    const said = this.box!.agents.get(this.grant!) ?? null;
+    return said === false && this.returning() ? true : said;
+  }
+  /** Whether its client said a reader of its messages is open now (while it is coming back: what it last said). */
+  private listens(): boolean {
+    if (this.box!.agents.get(this.grant!) === false && this.returning()) return this.heldListening;
+    return this.box!.listening.get(this.grant!) === true;
+  }
+
+  /** The box as the old card reads it; throws while the mailbox cannot be reached (the card then shows nothing). While
+   *  the world is unavailable (#1330) it says so, and nothing of the agent: the last word on it is from before. */
   async read(): Promise<AgentInbox> {
     await this.ready;
-    return inboxOf(this.box!.messages, this.sentAt, true);
+    if (this.unavailable()) return { ...inboxOf(this.box!.messages, this.sentAt, null), unavailable: true };
+    return inboxOf(this.box!.messages, this.sentAt, this.agent(), this.listens());
   }
 
   /** Puts `text` for the Soul's agent; resolves once the mailbox took it, throws if it was refused. */
@@ -185,20 +275,27 @@ export class V2OwnerMailbox {
     });
     if (!this.sock!.sendText(frame)) box.text(JSON.stringify({ sent: { refused: 'not-connected' } }));
     await taken;
+    if (m.state === 'refused' && m.outcome === 'not-connected') throw new Error(UNAVAILABLE_SEND);
     if (m.state === 'refused') throw new Error(`Message could not be sent (${m.outcome ?? 'refused'}). Try again.`);
     if (m.state === 'sending') {
       // failed, as the old box shows a failed send: an error and no receipt; a late answer then binds to nothing
       m.state = 'refused'; m.outcome = 'no-answer';
       throw new Error('The mailbox did not answer. Try again.');
     }
-    return inboxOf(box.messages, this.sentAt, true);
+    return inboxOf(box.messages, this.sentAt, this.agent(), this.listens());
   }
 
   stop(): void { this.sock?.stop(); }
 }
 
+/** A signed-in person who owns nothing on the new engine yet (the directory's `{"owned": []}`, or an older directory's
+ *  404 `nothing-owned`): a normal state, not a failure. There is no view token to hold; ask again later, quietly. */
+export class NothingOwned extends Error {
+  constructor() { super('no view: nothing owned'); this.name = 'NothingOwned'; }
+}
+
 /** The directory's session exchange (V13b, v2/web/src/source/socket.ts `exchange`): a short-lived view token, held in
- *  memory alone, and the grants it may watch. */
+ *  memory alone, and the grants it may watch. Throws `NothingOwned` for a signed-in person with no Soul. */
 export async function viewToken(place: MailboxPlace, post: typeof fetch = fetch, signedIn: () => Promise<string | null> = () => pageSession().getToken()): Promise<{ token: string; expires: number; owned: { grant: string }[] }> {
   let name = 'testName' in place.session ? place.session.testName : null, bearer: string | null = null;
   if (!name) {
@@ -210,6 +307,7 @@ export async function viewToken(place: MailboxPlace, post: typeof fetch = fetch,
     headers: bearer ? { authorization: `Bearer ${bearer}` } : { 'content-type': 'application/json' },
     ...(bearer ? {} : { body: JSON.stringify({ name }) }), cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
   const body = await res.json() as { token?: unknown; expires?: unknown; owned?: { grant: string }[]; refused?: string };
+  if (body.refused === 'nothing-owned' || (res.ok && typeof body.token !== 'string' && Array.isArray(body.owned) && !body.owned.length)) throw new NothingOwned();
   if (!res.ok || typeof body.token !== 'string') throw new Error(`no view: the directory said ${body.refused ?? res.status}`);
   return { token: body.token, expires: Number(body.expires), owned: body.owned ?? [] };
 }
@@ -221,6 +319,7 @@ const PROTOCOL = 2;
  *  is renewed on the open socket before it expires, and the socket comes back after a drop. */
 export class BoxSocket implements Sock {
   onText: ((t: string) => void) | null = null;
+  onOpen: ((open: boolean) => void) | null = null;
   private ws: WebSocket | null = null;
   private open = false;
   private stopped = false;
@@ -249,9 +348,9 @@ export class BoxSocket implements Sock {
       if (typeof ev.data === 'string') return void this.onText?.(ev.data);
       if (step === 0) return void ((step = 1), ws.send(encode(new Map([[1, this.token]]))));
       const m = decode(new Uint8Array(ev.data as ArrayBuffer), { useMaps: true }) as Map<number, unknown>;
-      if (step === 1 && m.get(4) === 'view.started') { step = 2; this.open = true; this.renewLater(encode); }
+      if (step === 1 && m.get(4) === 'view.started') { step = 2; this.open = true; this.onOpen?.(true); this.renewLater(encode); }
     };
-    ws.onclose = () => { this.open = false; this.ws = null; if (!this.stopped) this.timer = setTimeout(() => this.start(), 1000); };
+    ws.onclose = () => { this.open = false; this.ws = null; this.onOpen?.(false); if (!this.stopped) this.timer = setTimeout(() => this.start(), 1000); };
     ws.onerror = () => ws.close();
   }
   private renewLater(encode: (v: unknown) => Uint8Array<ArrayBuffer>): void {
@@ -276,6 +375,23 @@ const PAGE_CONFIG = typeof window === 'undefined' ? undefined : (window as unkno
 const PAGE_STREAM = typeof window === 'undefined' ? null : v2Stream();
 /** This page's v2 stream as its inline config named it when the page loaded; null on an old-engine world. */
 export const v2World = (): string | null => PAGE_STREAM;
+/** The world's name as the page's inline config gives it (`worldName`), or null: what the page calls the world, never
+ *  the tab's title (`<name> · Souls`). */
+export const v2PageWorldName = (): string | null => (typeof PAGE_CONFIG?.worldName === 'string' && PAGE_CONFIG.worldName.trim() ? PAGE_CONFIG.worldName.trim() : null);
+const WORLD_NAME = /^[a-z0-9][a-z0-9-]{0,79}$/;
+/** The page's slug (`/w/<slug>/`), as world-path.ts `worldKey` reads it; read here when asked, so this module needs no
+ *  `location` when it loads. */
+const pageSlug = (): string | null => (typeof location === 'undefined' ? null : worldKeyFrom(location.pathname, BASE));
+/** The new engine's name for this page's world: the name a Soul's pairing request and the owner's Soul list use (the
+ *  directory's `world`, the world's routes key). The launcher's inline config names it (`v2World`); without it, the
+ *  page's slug, which is that key (tools/world-launcher/cutover.mjs `v2World`). Never the stream's folder: on soul.game
+ *  that is the world's id (`/s/w/<id>-<id>-0/…`), not its name, and a navbar asking the directory by it listed no Souls
+ *  (first day, 25 Nov). Null on an old-engine world. */
+export const v2WorldName = (stream: string | null = PAGE_STREAM, cfg: { v2World?: unknown } | undefined = PAGE_CONFIG, slug: string | null = pageSlug()): string | null => {
+  if (!stream) return null;
+  const named = typeof cfg?.v2World === 'string' ? cfg.v2World : null;
+  return named && WORLD_NAME.test(named) ? named : slug && WORLD_NAME.test(slug) ? slug : null;
+};
 /** R3b: where this page's view socket and directory are, as the box reaches them; null on an old-engine world. */
 export const v2MailboxPlace = (): MailboxPlace | null => (PAGE_STREAM && typeof location !== 'undefined' ? mailboxPlace(location.href, PAGE_CONFIG, PAGE_STREAM) : null);
 
@@ -283,7 +399,18 @@ export const v2MailboxPlace = (): MailboxPlace | null => (PAGE_STREAM && typeof 
  *  owner view; empty on an old-engine world, signed out, or while the directory cannot be asked. */
 export function useV2OwnedSouls(): readonly string[] {
   const s = useSession();
-  const [owned, setOwned] = useState<readonly string[]>([]);
+  // first day (28 Nov): a card that opens at arrival starts from the page's last exchange (the approval's box made one),
+  // not from nothing: else it is a visitor's card until its own exchange answers
+  const [owned, setOwnedState] = useState<readonly string[]>(() => ownedSeen(s.label));
+  const setOwned = (ids: readonly string[]) => { setOwnedState(ids); sawOwned(s.label, ids); };
+  // first day (28 Nov): asked again when this page approves a Soul, or its card opened as a visitor's at arrival
+  const [asked, setAsked] = useState(0);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const again = () => setAsked((n) => n + 1);
+    window.addEventListener(OWNED_CHANGED_EVENT, again);
+    return () => window.removeEventListener(OWNED_CHANGED_EVENT, again);
+  }, []);
   useEffect(() => {
     const place = PAGE_STREAM ? mailboxPlace(location.href, PAGE_CONFIG, PAGE_STREAM) : null;
     if (!place || (!s.authed && !('testName' in place.session))) { setOwned([]); return; }
@@ -295,11 +422,118 @@ export function useV2OwnedSouls(): readonly string[] {
       } catch { if (live) setOwned([]); }
     })();
     return () => { live = false; };
-  }, [s.authed, s.mode, s.label]);
+  }, [s.authed, s.mode, s.label, asked]);
   return owned;
 }
+/** One of the signed-in person's Souls on this world, as the navbar lists it (the directory's `/v1/account/souls`). */
+export type V2AccountSoul = { id: string; name: string | null; retireAsked?: true };
+/** The rows of `/v1/account/souls` for `world`: its page id and its name; other worlds' Souls are left out. */
+export function accountSoulsOf(body: unknown, world: string, soulIdOf: (grant: string) => string): V2AccountSoul[] {
+  const rows = (body as { souls?: unknown } | null)?.souls;
+  if (!Array.isArray(rows)) return [];
+  return rows.flatMap((r) => r && typeof r === 'object' && typeof r.soul === 'string' && r.soul.startsWith('soul-') && r.world === world
+    ? [{ id: soulIdOf(r.soul), name: typeof r.name === 'string' && r.name.trim() ? r.name.trim().slice(0, 60) : null, ...(r.retire_asked === true ? { retireAsked: true as const } : {}) }] : []);
+}
+
+/** A POST to this world's directory signed in as the person (the view-token exchange's sign-in: a provider session as
+ *  the bearer, a local `dev:<name>` or `?as=` as the directory's test person); null when no one is signed in. */
+async function accountPost(place: MailboxPlace, path: string, body: Record<string, unknown>): Promise<Response | null> {
+  let name = 'testName' in place.session ? place.session.testName : null, bearer: string | null = null;
+  if (!name) { const t = await pageSession().getToken().catch(() => null); if (!t) return null; if (t.startsWith('dev:')) name = t.slice(4); else bearer = t; }
+  return fetch(`${place.directory}${path}`, { method: 'POST',
+    headers: { 'content-type': 'application/json', ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) },
+    body: JSON.stringify(name ? { ...body, test_person: name } : body), cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
+}
+
+/** The signed-in POST `byDirectory` sends: its status and JSON body (null when no one is signed in). */
+export type AccountCall = (path: string, body: Record<string, unknown>) => Promise<{ status: number; body: unknown } | null>;
+/** What the owner's Soul card does through the directory on a world the new engine runs (route.rs, signed in):
+ *  `retire` it for good (`confirm: true`), `revoke` its agent (Disconnect) or `keep` it (clears its agent's ask). */
+export type DirectoryAct = 'retire' | 'revoke' | 'keep';
+/** 0.137: does `act` for the person's Soul `soulId` (the page's id) on a world the new engine runs. The old routes
+ *  (`DELETE /v1/souls/:id`, `/v1/souls/:id/revoke`) are the old process's, which a moved world answers 409
+ *  `world.new-engine`: the directory does it instead (`/v1/account/souls/<act>`). A retire takes its token from the
+ *  gateway and tells the world, whose body leaves by K10's one path (worldd directory.rs); a revoke takes only its
+ *  token; a keep clears its agent's ask, so the agent's `retire wait` hears the owner kept it. Its grant is found in
+ *  the person's own list; a Soul not on it is left alone. */
+export async function byDirectory(act: DirectoryAct, soulId: string, call: AccountCall, soulIdOf: (grant: string) => string): Promise<boolean> {
+  const listed = await call('/v1/account/souls', {});
+  const rows = (listed?.body as { souls?: unknown } | null)?.souls;
+  const grant = Array.isArray(rows) ? rows.find((r) => r && typeof r.soul === 'string' && soulIdOf(r.soul) === soulId)?.soul as string | undefined : undefined;
+  if (listed?.status !== 200 || !grant) return false;
+  const done = await call(`/v1/account/souls/${act}`, act === 'retire' ? { soul: grant, confirm: true } : { soul: grant });
+  return done?.status === 200 && (done.body as { ok?: unknown } | null)?.ok === true;
+}
+export const retireByDirectory = (soulId: string, call: AccountCall, soulIdOf: (grant: string) => string) => byDirectory('retire', soulId, call, soulIdOf);
+/** `byDirectory(act)` from this page, or null on an old-engine world. Each tells the navbar's list to ask again. */
+export function v2Act(act: DirectoryAct): ((soulId: string) => Promise<boolean>) | null {
+  const place = typeof window !== 'undefined' && PAGE_STREAM ? mailboxPlace(location.href, PAGE_CONFIG, PAGE_STREAM) : null;
+  if (!place) return null;
+  return async (soulId) => {
+    const { soulIdOf } = await import('./bridge.ts');
+    const call: AccountCall = async (path, body) => { const r = await accountPost(place, path, body); return r ? { status: r.status, body: await r.json().catch(() => null) } : null; };
+    const ok = await byDirectory(act, soulId, call, soulIdOf);
+    if (ok) window.dispatchEvent(new Event(OWNED_CHANGED_EVENT));
+    return ok;
+  };
+}
+export const v2Retire = () => v2Act('retire');
+
+/** First day (25 Nov): the signed-in person's Souls on this v2 world, named, whether or not their body is here yet (the
+ *  navbar's "your Souls"); asked again when this page approves one. Empty on an old-engine world or signed out. */
+export function useV2AccountSouls(world: string | null = v2WorldName()): readonly V2AccountSoul[] {
+  const s = useSession();
+  const [souls, setSouls] = useState<readonly V2AccountSoul[]>([]);
+  const [asked, setAsked] = useState(0);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const again = () => setAsked((n) => n + 1);
+    window.addEventListener(OWNED_CHANGED_EVENT, again);
+    return () => window.removeEventListener(OWNED_CHANGED_EVENT, again);
+  }, []);
+  useEffect(() => {
+    const place = PAGE_STREAM ? mailboxPlace(location.href, PAGE_CONFIG, PAGE_STREAM) : null;
+    if (!place || !world || (!s.authed && !('testName' in place.session))) { setSouls([]); return; }
+    let live = true;
+    void (async () => {
+      try {
+        const [{ soulIdOf }, res] = await Promise.all([import('./bridge.ts'), accountPost(place, '/v1/account/souls', {})]);
+        if (!res) return;
+        const body = res.ok ? await res.json().catch(() => null) : null;
+        if (live && body) setSouls(accountSoulsOf(body, world, soulIdOf));
+      } catch { /* the directory is unreachable now: keep the last list */ }
+    })();
+    return () => { live = false; };
+  }, [s.authed, s.mode, s.label, asked, world]);
+  return souls;
+}
+/** Said on the window when this page approved a Soul: the owned list is asked again (useV2OwnedSouls). */
+export const OWNED_CHANGED_EVENT = 'sim:v2-owned-changed';
+
+/** First day (28 Nov): this page approved `soulId`. The owned lists are asked again, and its box starts now: its body
+ *  arrives some seconds later (about 28 s on soul.game), by when the gateway has said whether its agent is connected,
+ *  so the card's first read says Connected instead of Checking… while the box signs in. */
+export function v2Approved(soulId: string): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new Event(OWNED_CHANGED_EVENT));
+  v2OwnerMailbox(soulId);
+}
+
+/** The Soul ids the page's last view-token exchange listed, and for which sign-in. */
+let lastOwned: { label: string | null; ids: readonly string[] } | null = null;
+const sawOwned = (label: string | null, ids: readonly string[]) => { lastOwned = { label, ids }; };
+const ownedSeen = (label: string | null): readonly string[] => (lastOwned && lastOwned.label === label ? lastOwned.ids : []);
 
 const boxes = new Map<string, V2OwnerMailbox>();
+/** What watches each Soul's box (`watchV2OwnerMailbox`): kept by Soul, so a box made again after a failed start tells
+ *  them too. */
+const boxWatchers = new Map<string, Set<() => void>>();
+/** First day (28 Nov): `f` is told whenever `soulId`'s box on this page changes. → stop watching */
+export function watchV2OwnerMailbox(soulId: string, f: () => void): () => void {
+  const set = boxWatchers.get(soulId) ?? new Set<() => void>();
+  boxWatchers.set(soulId, set); set.add(f);
+  return () => { set.delete(f); if (!set.size && boxWatchers.get(soulId) === set) boxWatchers.delete(soulId); };
+}
 /** The page's box for `soulId` on this v2 world (one per Soul a page), or null on an old-engine world. */
 export function v2OwnerMailbox(soulId: string): V2OwnerMailbox | null {
   if (typeof window === 'undefined') return null;
@@ -314,10 +548,15 @@ export function v2OwnerMailbox(soulId: string): V2OwnerMailbox | null {
     const { soulIdOf } = await import('./bridge.ts');
     const renew = () => viewToken(place);
     const g = await renew();
+    sawOwned(pageSession().label ?? null, g.owned.map((o) => soulIdOf(o.grant)));
     const own = g.owned.find((o) => soulIdOf(o.grant) === soulId);
     if (!own) throw new Error('This Soul is not yours on this world.');
     self.attach(new MailBox(), new BoxSocket(place.gateway, g, renew), own.grant);
   });
+  mb.watch(() => { for (const f of boxWatchers.get(soulId) ?? []) f(); });
   boxes.set(key, mb);
+  // a box that could not start (the directory unreachable for its view token) is asked for again on the next read,
+  // never kept failed for the page's life (#1330)
+  mb.ready.catch(() => { if (boxes.get(key) === mb) boxes.delete(key); });
   return mb;
 }

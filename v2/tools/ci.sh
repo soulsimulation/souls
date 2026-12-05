@@ -4,15 +4,16 @@
 # that call it in Node and in a headless browser (K1, #2638). Later tasks add their steps to a leg here, not new jobs.
 # Needs node and Chrome or Chromium (or $CHROME) on PATH, as ubuntu-latest has. Runs from any directory.
 #
-# CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, wasm or client (ci-scope.mjs
-# JOBS, the v2-* names). No argument (or `all`) runs every leg in turn, the same checks as the five legs together.
+# CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-edit, worldd-nightly,
+# wasm or client (ci-scope.mjs JOBS, the v2-* names; worldd-nightly only in the daily full run). No argument (or `all`)
+# runs every leg in turn, the same checks as the legs together.
 # `ci.sh quick` is the pre-push check, not a CI leg: format, no-kind-names and Clippy on the crates the branch changed,
 # about a minute, so a three-second rule never costs a CI run (docs/testing.md#pre-push-quick-check).
 # A leg builds what its own steps read: the WASM package (wasm_pkg) where a step loads it, the binaries the client
 # tests start, and the Rust test that writes a file a later step reads (rules: rust leg; hatch: sim leg).
 set -euo pipefail
 leg=${1:-all}
-case "$leg" in all | rust | sim | worldd | wasm | client | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
+case "$leg" in all | rust | sim | worldd | worldd-edit | worldd-nightly | wasm | client | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
 cd "$(dirname "$0")/.."
 
 step() {
@@ -29,10 +30,46 @@ step toolchain bash -c 'rustup component add rustfmt clippy && rustup target add
 
 # Engine code names no kind (K3, #2667): the fixture kinds' names are in no Rust code under the crates' src/. Comment
 # lines and lines that embed a fixture file (data) are set aside; tests and fixtures name kinds on purpose.
-no_kind_names() {
-step no-kind-names bash -c '! grep -rniEw --include="*.rs" "lamps?|seats?|cups?" crates/*/src |
-  grep -vE "^[^:]+:[0-9]+:[[:space:]]*//" | grep -v "include_str!"'
+# Nor a library kind (E107, #5421): no quoted name starting `mars:` or `eden:`, and no quoted plain name of a
+# construction kind (`"rack_bay"`, from `content/kinds/construction`), outside test files (`tests.rs`, `*_tests.rs`),
+# `#[cfg(test)]` items and comment lines. The one exception is ENGINE_OWN: the structural and link kinds the import
+# names (N1, #2649; `sim::ground::scene`, `sim::links`), which the engine is built on, not a library's kinds; the
+# release canary's verb (`supervisor::deploy`); and `"carry"`, the format's word for how a need moves a thing
+# (`replica::rules`' `moves`, `"by": "carry" | "push"`), which the carry activity's plain name shares.
+ENGINE_OWN='"eden:(ground|floor|room|window|place|doorway|water|door|door_opened|stairs|ramp|ladder|describe)[@"]|"carry"'
+library_kinds() {
+  local plain
+  plain=$(node -e 'const fs = require("fs"), d = process.argv[1];
+    for (const f of fs.readdirSync(d)) console.log(JSON.parse(fs.readFileSync(`${d}/${f}`, "utf8")).kind.split(":")[1]);' \
+    ../content/kinds/construction | paste -sd'|' -)
+  find crates/*/src -name '*.rs' ! -name tests.rs ! -name '*_tests.rs' ! -path '*/tests/*' | sort |
+    xargs awk -v pat="\"(mars|eden):|\"($plain)\"" -v own="$ENGINE_OWN" '
+      FNR == 1 { skip = 0 }
+      # A `#[cfg(test)]` item, as rustfmt lays it out: one line ending `;`, `,` (a field) or `}`, or a block closed by
+      # the first line at the attribute'"'"'s own indent that starts with `}`, `)` or `]` and opens no new block (not
+      # `) -> T {`). Braces in strings never count.
+      /^[[:space:]]*#\[cfg\(test\)\]/ { match($0, /^[[:space:]]*/); ind = substr($0, 1, RLENGTH); skip = 1; begun = 0; next }
+      skip && !begun {
+        if (/^[[:space:]]*#\[/) next
+        begun = 1
+        if (/[;,}][[:space:]]*$/) skip = 0
+        next
+      }
+      skip {
+        if (index($0, ind) == 1 && substr($0, length(ind) + 1, 1) ~ /[]})]/ && !/\{[[:space:]]*$/) skip = 0
+        next
+      }
+      /^[[:space:]]*\/\// || /include_str!/ { next }
+      { l = $0; gsub(own, "", l) }
+      l ~ pat { print FILENAME ":" FNR ":" $0; found = 1 }
+      END { exit found }'
 }
+kind_names() {
+  ! grep -rniEw --include="*.rs" "lamps?|seats?|cups?" crates/*/src |
+    grep -vE "^[^:]+:[0-9]+:[[:space:]]*//" | grep -v "include_str!" || return 1
+  library_kinds
+}
+no_kind_names() { step no-kind-names kind_names; }
 rust_checks() {
 step format cargo fmt --all --check
 no_kind_names
@@ -44,18 +81,46 @@ step arch node tools/arch/check.mjs
 # No document or skill names a path that is gone (V3, #4039): a self-test, then docs/ and .claude/ on X8's delete list.
 step no-dead-paths node tools/ci/no-dead-paths.mjs
 }
-# `cargo test --workspace`, in three parts that run on three runners: sim's and worldd's tests (about 8 of its 10
-# minutes) each on their own, and every other package's.
+# `cargo test --workspace`, in four parts that run on four runners: sim's tests, worldd's tests in two parts, and
+# every other package's. worldd's tests/edit_served.rs runs on its own leg (worldd-edit): on 29 Nov it took about
+# 23 of worldd's 38 minutes, and the rest about 15, so in one job they came within minutes of the 45-minute limit.
+# Together the two worldd parts run every target `cargo test -p worldd` runs: the library, the binary, every file in
+# tests/ (found by name, so a new one runs in the worldd leg with no edit here) and the doc tests.
 tests_rest() { step tests cargo test --workspace --exclude sim --exclude worldd --locked; }
 tests_sim() { step tests-sim cargo test -p sim --locked; }
-tests_worldd() { step tests-worldd cargo test -p worldd --locked; }
+tests_worldd() {
+  local f args=()
+  for f in crates/worldd/tests/*.rs; do f=${f##*/}; f=${f%.rs}; [[ $f == edit_served ]] || args+=(--test "$f"); done
+  step tests-worldd cargo test -p worldd --locked --lib --bins "${args[@]}"
+  step tests-worldd-doc cargo test -p worldd --locked --doc
+}
+tests_worldd_edit() { step tests-worldd-edit cargo test -p worldd --locked --test edit_served; }
+# The tests over about 5 minutes are `#[ignore = "nightly: ..."]` and run only in the daily full run (`full`, below),
+# by name, on their own leg (worldd-nightly): on 2 Dec edit_served took 23 minutes and these three over 18 more, so in
+# the worldd-edit job they ran into its 45-minute limit. `--include-ignored` would also run the tests ignored for a gap
+# or a facts file CI lacks.
+tests_worldd_nightly() {
+  local names
+  names=$(grep -h -A3 '#\[ignore = "nightly' crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs |
+    sed -n 's/^.*fn \([a-z0-9_]*\)(.*$/\1/p')
+  [[ -n $names ]] || { echo "v2: no nightly tests found in edit_served" >&2; return 1; }
+  # shellcheck disable=SC2086 # one filter per name
+  step tests-worldd-nightly cargo test -p worldd --locked --test edit_served -- --ignored $names
+}
+# The served slot exits (#5669, #5695): each test a served world of its own, one at a time, about 14 minutes in all.
+# Daily full run only, on the worldd leg (about 23 minutes on 2 Dec), not the nightly leg, which nears its 45 minutes.
+tests_worldd_slots() {
+  step tests-worldd-slots cargo test -p worldd --locked --test slot_exits -- --ignored --test-threads=1
+}
 
 small_node() {
 # The viewer's origin (V2, #2711): its headers on a part, the pointer and a 404 (v2/docs/viewer-cache.md); the site's pages it serves (O23, #3324).
 # The test files by name: Node 24 on CI reads a bare folder as one file, not as the tests inside it.
 step origin-headers node --test tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/site.test.mjs tools/ops/archive-world.test.mjs web/src/home/list.test.ts
 # The install (O17, #2810): nothing it would write, and no unit, user or port it names, is today's system's.
-step install-apart bash tools/ops/install.sh check
+# Every import of what it bundles resolves where it is installed, and the placement initializer runs as its own entry
+# (it did not load, then deadlocked on its archive import; 26 Nov).
+step install-apart bash -c 'bash tools/ops/install.sh check && node --test tools/ops/installed-imports.test.mjs tools/ops/place-created-world.test.mjs'
 # What a world costs (O11, #2721): the scripted hour, the sum check, a stopped world, the not-metered rule, the page.
 step cost node --test tools/ops/cost/cost.test.mjs
 # The cut-over's count of what a rollback leaves in the new system (X7, #2836).
@@ -66,6 +131,9 @@ step ops-release node --test tools/ops/release/release.test.mjs
 }
 ops_health() {
 step ops-health bash -c 'cargo build -p supervisor --locked --quiet && node --test tools/ops/health/health.test.mjs'
+# A template published from a seed forks with the same build's worldd (the catalogue New world creates from; 0.142), with
+# the courses a seeded world has (a small world here; Eden where its facts are exported).
+step templates-publish bash -c 'cargo build -p worldd -p templates --locked --quiet && node --test tools/templates/publish.test.mjs'
 }
 small_node2() {
 # Imported Souls approved again per day (X15, #3322): counts only, no Soul or account id.
@@ -76,6 +144,8 @@ step ops-watch node --test tools/ops/watch/watch.test.mjs
 step log-sync cargo run -p log-crash --locked --quiet -- sync target/log-sync 1000 2
 # The driver's loads (I10, #2693): the shared shapes imported, the stretch merged, every kind given a verb.
 step driver-loads node --test tools/driver/loads.test.mjs
+# Away at scale's bench (#5888): its owner-message schedules, arms, the stub's reading of the turn prompt, its table.
+step away-scale node --test tools/bench/away-scale/away-scale.test.mjs
 }
 
 # The WASM build: one artifact (wasm-bindgen --target web) that Node loads with initSync and a page with init().
@@ -189,7 +259,7 @@ step client-daemon bash -c 'cargo build -p gatewayd -p worldd -p directoryd -p t
 step client-clock bash -c 'cargo build -p gatewayd -p worldd -p testworld --locked --quiet && node --test client/src/clock/*.test.mjs'
 # The thin command, the brief and find (R7, #2701): 100 scripted command sequences against the same gateway and world.
 step client-command bash -c 'cargo build -p directoryd -p gatewayd -p worldd --locked --quiet &&
-  node --test client/src/brief/*.test.mjs client/src/find/*.test.mjs client/src/cli/*.test.mjs client/src/shoot/*.test.mjs client/src/view/*.test.mjs client/src/home/*.test.mjs'
+  node --test --test-timeout=600000 client/src/away/*.test.mjs client/src/brief/*.test.mjs client/src/find/*.test.mjs client/src/cli/*.test.mjs client/src/shoot/*.test.mjs client/src/view/*.test.mjs client/src/home/*.test.mjs'
 # The creator's command (G7, #2796): a creator's daemon checks batches on its copy with no frame sent, and edits.
 # `move` and `clone` read the open ground's heights through packages/ground, whose one dependency is zod (#3728).
 step client-creator bash -c 'npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages/ground zod@4.6.7 &&
@@ -298,9 +368,10 @@ hatch() {
 # the same WASM build in Node, the daemon's runtime, and in a headless browser, each giving the world's table exactly.
 step hatch-three-hosts bash -c 'node --test client/src/hatch/*.test.mjs && node web/src/hatch/hatch.browser.mjs'
 }
-# The form rules' drift report (R2, #2685): the live packages/form-rules cases against this library, whose required
-# test reads a pinned snapshot. Only the daily full run on main (schedule) or V2_FULL=1, never per change; it prints
-# each disagreement and never fails the job.
+# The daily full run on main (schedule) or V2_FULL=1 (ci.yml sets it on a manual run with no `pr`), never per change:
+# the nightly tests (tests_worldd_nightly), the drift report and the speed bars. The form rules' drift report (R2,
+# #2685): the live packages/form-rules cases against this library, whose required test reads a pinned snapshot; it
+# prints each disagreement and never fails the job.
 full=
 [[ "${GITHUB_EVENT_NAME:-}" == schedule || "${V2_FULL:-}" == 1 ]] && full=1
 rules_drift() {
@@ -348,7 +419,12 @@ if on rust; then
   [[ -z $full ]] || rules_drift
 fi
 if on sim; then tests_sim; wasm_pkg; hatch; fi
-if on worldd; then tests_worldd; fi
+if on worldd; then
+  tests_worldd
+  [[ -z $full ]] || tests_worldd_slots
+fi
+if on worldd-edit; then tests_worldd_edit; fi
+if on worldd-nightly && [[ -n $full ]]; then tests_worldd_nightly; fi
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
   wasm_pkg; ops_health; web_steps; client_steps; driver_served

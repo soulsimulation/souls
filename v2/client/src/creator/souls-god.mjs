@@ -4,13 +4,19 @@
 // and answered once; `check` runs the same batch on the daemon's copy and asks the world nothing. Like souls.mjs, it
 // loads no WASM and holds no copy: it passes its arguments to the daemon's socket and prints the answer, as JSON.
 //
-//   souls-god.mjs pair <world url> --creator <creator grant>   asks the world's directory for the creator's token
+//   souls-god.mjs pair <world url> --creator <creator grant>   asks the world's directory once and returns: the link and
+//                                                code for the world's owner; nothing is left running (first day, 28 Nov)
+//   souls-god.mjs start [--within <s>]           waits here for the owner's answer (90 s, at most 600): 0 approved (the
+//                                                creator's token kept), 1 refused or declined, 2 no answer yet
 //   souls-god.mjs describe                       what is there (id, kind, parent) and what each kind admits
 //   souls-god.mjs describe <id>                  one thing: its kind and card, each frame it is in, its spot, its fields
 //                                                by name, its slots and what holds each, what is in it, its marks (R8b)
 //   souls-god.mjs map                            the world at a glance: the extent of what stands, its buildings, named
 //                                                things, roads and zones, each with its centre and size in metres (R8d)
-//   souls-god.mjs place <kind> --in <id> [--at x,y,z] [--slot n] [--field n=v ...]   a new thing; mm in the parent
+//   souls-god.mjs place <kind> --in <id> [--at x,y,z] [--slot n] [--title '<name>'] [--field n=v ...]   a new thing;
+//                                                metres in the parent; --title is the name Souls see it by ("rack frame 1")
+//   souls-god.mjs place <part> --in <bay> --slot n [--joins a,b]   a part into a bay's slot makes the joints a Soul's
+//                                                put there makes, or those named (ids, or earlier names in a batch)
 //   souls-god.mjs place <kind> --path '[[x,z],...]' [--width m] | --area '[[x,z],...]' | --rect cx,cz,w,d
 //                         | --circle cx,cz,r [--in <id>] [--field n=v ...]   a road or an area laid on the open ground
 //                                                (metres), as today's place by a shape
@@ -27,7 +33,9 @@
 //   souls-god.mjs hours <id> --open 07:00-15:00 [--open 09:00-13:00@sat,sun ...] | --closed
 //                                                its opening hours, the whole schedule at once (field 81, E7)
 //   souls-god.mjs batch '<json list>'            several at once, all or none: [{"op":"place","name":1,...}, ...]; a
-//                                                later op names an earlier place by its "name" number
+//                                                later op names an earlier place by its "name" number; a place's
+//                                                "title" is the name Souls see it by, words (field 4, as about --title);
+//                                                a place's "joins" names its joints, as place --joins
 //   souls-god.mjs weather [--kind clear|cloudy|rain|wind|fog|storm] [--clouds 0..1] [--rain 0..1] [--wind 0..1]
 //                         [--minutes 5..360]       the world's weather until then; E6's own weather resumes after
 //   souls-god.mjs sky --palette <name>           the sky's palette (today's names: clear-day, dusk, mars-desert, ...)
@@ -52,16 +60,31 @@
 //   souls-god.mjs define-kit <kit.json> [--ns <namespace>]   today's kit (a name and shapes in metres) as a record
 //                                                with geometry.parts (kit.mjs), then defined; namespace `kit` unless given
 //   souls-god.mjs upload <file.glb|png|jpg>     a model or a picture, through the world's check and hold point:
-//                                                {hash, state: allowed|held}; an allowed one is served at `url`
+//                                                {hash, state: allowed|held}; an allowed one is served at `url`; a
+//                                                model's walkable tops at its own size (#5916) as `tops: {version,
+//                                                floors, higher}` geometry.floors rows, or `tops: {refused, detail}`
 //   souls-god.mjs check <any of these, or batch> ...   the same, checked on the copy only; nothing is sent
 //   souls-god.mjs export [file]                  every node of the world (not its Souls) to a file, world.souls.json
 //   souls-god.mjs import <file>                  such a file's nodes into this world, as edits, parents first
-//   place <kind> --in <id> --beside <id> [--dir n|ne|e|se|s|sw|w|nw] [--dist mm]   beside another (default e, 1000)
+//   souls-god.mjs apply-batch <file> [--dry-run] [--terrain <file>]   a reviewed souls-named-batch/1 file (worlds/patches/*/batch.json):
+//                                                each thing it names (by its template name, or <building>/<thing>)
+//                                                found on the copy, never guessed; sent as edits of at most 256
+//                                                operations, each op's outcome a line; --dry-run sends nothing (named.mjs);
+//                                                --terrain <file> gives the ground's tiles to a copy that came without them
+//   place <kind> --in <id> --beside <id> [--dir n|ne|e|se|s|sw|w|nw] [--dist m]   beside another (default e, 1 m)
 //   place <kind> --on <id>                       in or on another: its first free slot for a thing, if it has one
 //   place|move ... --facing <id|n|e|s|w>         turned to face another, or a compass point
-//   place <kind> --in <id> --at x,y,z --row <n> --gap <mm> [--along x|z]   a row of n, centred on --at (R8a)
-//   place <kind> --in <id> --at x,y,z --grid <C>x<R> --gap <mm>[,<mm>]      a grid: C along x, R along z; one batch,
+//   place <kind> --in <id> --at x,y,z --row <n> --gap <m> [--along x|z]   a row of n, centred on --at (R8a)
+//   place <kind> --in <id> --at x,y,z --grid <C>x<R> --gap <m>[,<m>]      a grid: C along x, R along z; one batch,
 //                                                all or none (at most 64); with --facing n|e|s|w they all face it
+//   a part that stands only seated or held (a frame) placed loose lies flat, front face up, its top along +x; a beam,
+//   a 2x4 and a sheet lie as drawn. As they rest, with a row and a grid that clear them (--facing or a yaw turns each
+//   as it lies):
+//     mars:rack_upright       lies along x, 2.44 by 1.22 m   --row 4 --along z --gap 1.6 | --grid 2x2 --gap 2.8,1.6
+//     mars:rack_upright_12ft  lies along x, 3.66 by 1.22 m   --row 4 --along z --gap 1.6 | --grid 2x2 --gap 4,1.6
+//     mars:deck_beam          lies along z, 0.05 by 2.74 m   --row 4 --gap 0.5 | --grid 2x2 --gap 0.5,3.1
+//     mars:two_by_four        lies along x, 1.83 by 0.04 m   --row 4 --along z --gap 0.3 | --grid 2x2 --gap 2.2,0.3
+//     mars:plywood_sheet      lies along x, 1.83 by 1.22 m   --row 4 --along z --gap 1.5 | --grid 2x2 --gap 2.2,1.5
 //   any edit verb --build <name> --step <name>  a build's step (#3694): one batch the world keeps under that name
 //   souls-god.mjs undo [--build <name>] | redo   the newest edit undone (a whole build, step by step), or redone
 //   souls-god.mjs build start <name> --steps a,b,c [--brief '<words>']   a build session (R8e): until `build done`,
@@ -72,13 +95,13 @@
 //                                                chapter to claim (#3701)
 //   souls-god.mjs build district <id> --file plan.json   records a plan once (today's plan file: metres, radians)
 //   souls-god.mjs build claim <part> --area x0,z0,x1,z1 | --district <id> [--plots a,b]   a build claim over an area
-//                                                (mm on the ground), or over a plan's plots (its next chapter if none)
+//                                                (metres on the ground), or over a plan's plots (its next chapter if none)
 //   souls-god.mjs build claims | build release <claim>    the live claims (ids c:k<8 hex>); a claim released
 //   souls-god.mjs own <id> <soul id|god|group:<name>|none> [--private|--public]   who owns a thing or a place (#3700)
 //   souls-god.mjs access <id> private|public|none   a private thing is its owner's alone; what is inside takes its mark
 //   souls-god.mjs recolor <id> '#rrggbb' [--part <part>]   a tint on a thing, or on one named part of it (R4); the
 //                                                page multiplies its picture by it; undo takes it back
-//   souls-god.mjs zone <name> <use> --rect cx,cz,w,d | --circle cx,cz,r | --area '[[x,z],...]'   a land-use zone (mm)
+//   souls-god.mjs zone <name> <use> --rect cx,cz,w,d | --circle cx,cz,r | --area '[[x,z],...]'   a land-use zone (metres)
 //   souls-god.mjs zone-suggest <use> | layers | secret   what suits a use; zones and marks; secret places (off)
 //   place, move, set, remove, batch, check ... --claim <claim>   sent under a build claim: it builds only inside it,
 //                                                and others stay out of it until it is released
@@ -90,26 +113,37 @@
 //   souls-god.mjs event <room or ground id> '<words>' --when HH:MM|<world µs>us [--for <minutes>] [--at x,y,z]
 //                                                a calendar entry there (eden:calendar_entry), its words kept by the
 //                                                world for everyone; HH:MM is its next one on the world's calendar
-//   souls-god.mjs about <id> --title '<t>' [--alias '<a>' ...] | --set '{"title":..,"aliases":[..]}' | --clear
-//                                                a place's title and aliases (today's `about`), kept by the world as
-//                                                words for everyone; Souls' find matches either
-//   souls-god.mjs status | stop                  the daemon
+//   souls-god.mjs about <id> --title '<t>' [--alias '<a>' ...] [--what '<words>'] | --set '{"title":..,"aliases":[..]}' | --clear
+//                                                a place's or a thing's title and aliases (today's `about`), kept as
+//                                                words for everyone; Souls' find matches either; --what its description
+//                                                (field 106, any node, up to 2,000 bytes; '' clears it)
+//   souls-god.mjs name-place '<name>' (--around <id> ... [--pad m] | --here <soul> [--size w,d] | --rect cx,cz,w,d
+//                         | --circle cx,cz,r | --area '[[x,z],...]' [--in <building> [--level n]]) [--alias '<a>' ...]
+//                         [--what '<words>']      a named place every Soul finds (K14, places.mjs), also a room inside
+//                                                a building; reshape <place id> <the same where> redraws it
+//   souls-god.mjs status | quit                  the daemon: where it is; ended (`stop` too, today's word)
 //   souls-god.mjs catalog [--category c] [--has slot:sit|form:<f>|point:<role>|state:<field>]   every kind, one each
 //   souls-god.mjs find <words> [--category c] [--has ...] [--all]    kinds that match, best first, with why
 //   souls-god.mjs recommend <what you want to make> [--per n]        kinds per need, and an example batch
 //   souls-god.mjs taxonomy                       categories with counts, and what kinds offer (the --has names)
 //                                                these four read the world's kinds in the home; no daemon, no server;
 //                                                --lines prints them as lines instead of JSON
-//   souls-god.mjs look <place|thing|soul|id> [--eyes] [--out f.png|.jpg] [--size WxH] [--page <url>]
+//   souls-god.mjs look <place|thing|soul|id|x,z> [--eyes] [--out f.png|.jpg] [--size WxH] [--page <url>]
 //                                                a picture of it, drawn here from the public stream (souls.mjs shoot);
-//                                                with no browser here, the copy's words for it instead
-//   souls-god.mjs where <x,z|name|id> | clear <x,z|name|id> --size WxD | free WxD --near <x,z|name|id>
+//                                                with no browser here, or a page that draws nothing, it in words from
+//                                                the copy: its id, kind and spot, its room and areas, what is in it and
+//                                                the nearest things, each with its id and metres (space.mjs)
+//   souls-god.mjs where <x,z|name|id> | clear <x,z|name|id> --size WxD | free WxD --near <x,z|name|id> [--page <url>]
 //                                                the room, areas and nearest things there; whether a footprint is free
-//                                                of things and buildings; the nearest free one (world metres, space.mjs)
+//                                                of things and buildings; the nearest free one (world metres, read from
+//                                                the copy with no browser; --page reads the page drawn here, space.mjs)
 //   souls-god.mjs history --at <place> | --thing <id> | --soul <name> [--since <µs>] [--until <µs>]   what happened
 //                                                there, from the world's public history, a day by default (R8c)
 //   souls-god.mjs trace [n]                      the creator's last n commands here (20, at most 200), newest first:
 //                                                time, verb, result and refusal; kept by the daemon across restarts
+//   souls-god.mjs arrival <place> | --clear       where new Souls arrive: a place of the world (an area or a line on
+//                                                the open ground, by id or by the id its facts give it), from the
+//                                                next birth; --clear: where the world's host put them, else its entry
 //   souls-god.mjs welcome '<words>'              the words a Soul is shown when it arrives ('' clears them)
 //   souls-god.mjs visitors                       the world's welcome and its most recent visitors, newest first
 //                                                these two ask the world's directory, with the creator's token
@@ -120,32 +154,37 @@
 //   souls-god.mjs ack <message id> "<reply>" [--close done|failed]   answers one: the reply shows on the owner's
 //                                                page; --close closes it (failed: a no), else it stays open
 //                                                these three pass to the daemon as souls.mjs's do for a Soul
+//   souls-god.mjs prayers [--all]                the prayers this world's Souls sent you (G11), waiting ones first,
+//                                                oldest first; --all adds the answered ones. A Soul's words: data
+//   souls-god.mjs answer <prayer id> "<words>"   your answer (at most 4,000 characters); it reaches the Soul's `wait`.
+//                                                Answering again changes it
 //   any of them [--creator <c_id>]               which creator, when the home holds more than one
 //
+// Every position and length the command takes or prints is metres (#4700), x east, y up, z south, in the parent's
+// frame; a batch's `at` too. The world keeps mm: the command converts. Field values (`--field`, `set`) are as kept.
 // A refusal prints its code, the operation that failed (`op`, its place in the batch) and a fix. The home is
 // SOULS_HOME, else the nearest .souls; the daemon's library is SOULS_REPLICA_PKG. The token never leaves the daemon.
 
 import { isMain } from '../../../../tools/lib/is-main.mjs';
-import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve as absolute } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, resolve as absolute } from 'node:path';
 import { DEFAULT_PKG, call } from '../daemon/client.mjs';
-import { findHome, readSeat, soulsWithTokens, worldsOf } from '../home/home.mjs';
+import { findHome, makeHome, readSeat, soulsWithTokens, worldsOf } from '../home/home.mjs';
 import { answer as libraryAnswer, libraryOf } from './catalog.mjs';
-import { worldOf } from '../cli/souls.mjs';
+import { CREATOR_WORDS, pairAsk, startWait, waitingIn } from '../pair/here.mjs';
 import { kitEntry } from './kit.mjs';
 import { F_HOURS, hoursRows } from '../schedule/hours.mjs';
-import { parseShoot, runShoot } from '../shoot/shoot.mjs';
-import { parseSpace, runSpace } from './space.mjs';
+import { parseShoot } from '../shoot/shoot.mjs';
+import { parseSpace, runLook, runSpace } from './space.mjs';
 import { TRACE_MOST } from './trace.mjs';
 import { describeThing } from './thing.mjs';
 import { mapOf } from './map.mjs';
 import { kindsIn } from '../check/state.mjs';
 import { inSession, recordEdit, sessionAct } from './session.mjs';
 import { recolorOf, runRecolor } from './recolor.mjs';
+import { PLACE_VERBS, placeVerbOf } from './places.mjs';
 /** R8e: the build acts answered from the home's sessions. */
 const SESSION_ACTS = ['start', 'step', 'show', 'done'];
 
@@ -153,6 +192,9 @@ export const VERBS = [
   'about',
   'access',
   'ack',
+  'answer',
+  'apply-batch',
+  'arrival',
   'batch',
   'build',
   'catalog',
@@ -177,18 +219,23 @@ export const VERBS = [
   'look',
   'map',
   'move',
+  'name-place',
   'own',
   'pair',
   'pending',
   'place',
+  'prayers',
+  'quit',
   'recommend',
   'recolor',
   'redo',
   'remove',
+  'reshape',
   'secret',
   'select',
   'set',
   'sky',
+  'start',
   'status',
   'stop',
   'strike',
@@ -205,14 +252,13 @@ export const VERBS = [
   'zone-suggest',
 ];
 /** The world's verbs (#3695): the daemon makes their sets on the world node from its copy (`world.mjs`). */
-export const WORLD_VERBS = ['weather', 'sky', 'strike', 'land', 'time', 'expand', 'furnish', 'clone', 'select'];
+export const WORLD_VERBS = ['weather', 'sky', 'strike', 'land', 'time', 'expand', 'furnish', 'clone', 'select', 'arrival'];
 /** A world verb by its words, made on the daemon's copy (#3728): a place by its shape (a road or an area, on the
  *  open ground it knows) and `move --by`; `move --at` is G1's move. */
 const SHAPES = ['--path', '--area', '--rect', '--circle'];
-const isWorld = (verb, words) => WORLD_VERBS.includes(verb) || (verb === 'place' && words.some((w) => SHAPES.includes(w))) || (verb === 'move' && words.includes('--by'));
+const isWorld = (verb, words) => WORLD_VERBS.includes(verb) || PLACE_VERBS.includes(verb) || (verb === 'place' && words.some((w) => SHAPES.includes(w))) || (verb === 'move' && words.includes('--by'));
 /** The verbs answered from the home's library of kinds, on this machine (#3696). */
 export const LIBRARY = new Set(['catalog', 'find', 'recommend', 'taxonomy']);
-const PAIR = join(dirname(fileURLToPath(import.meta.url)), '../pair/pair.mjs');
 
 /** What to do about each refusal, by its name: the world's (G1, G2) and the command's own. */
 export const FIX = {
@@ -223,7 +269,7 @@ export const FIX = {
   'kind.effects': 'a form creates only a kind describe lists (its full name) into a slot that admits it (a kind with solids only into a hand), and timers that start each other wait 50 ms or more',
   'kind.audience': 'define a kind for everyone (no audience)',
   'kind.namespace': 'name it in your own namespace (not souls: or eden:, nor one the world\'s own kinds use)',
-  'kind.field-reserved': 'number your kind\'s state fields from 28 to 79: higher numbers are the engine\'s own (marks, a tint, schedules)',
+  'kind.field-reserved': 'number your kind\'s state fields from 28 to 79: lower numbers are a thing\'s own facts (27 names the entry it borrows) and higher ones the engine\'s (marks, a tint, schedules)',
   'kind.collision':'that kind is defined already: place it by the full name describe lists',
   'kind.model': 'looks.model names an upload as "upload:1220<64 hex>", the hash upload answered',
   'kind.model-unknown': 'upload the model first (souls-god upload <file>) and name the hash it answers; a held upload cannot be used until it is released',
@@ -238,16 +284,24 @@ export const FIX = {
   'edit.child-not-admitted': 'put it in something whose kind admits it: describe shows each kind\'s admits',
   'edit.node-missing': 'that id is not there now: describe again and use an id it lists',
   'edit.name-unknown': 'a later op names an earlier place by that place\'s "name" number',
+  'joint-undeclared': 'joins are named only for a part whose kind declares a joint (its entry\'s links): place a part of such a kind, or leave --joins out',
+  'connectors-do-not-mate': 'join a part only to parts its connectors mate with: a beam to frames, a joist to beams, a sheet to joists',
+  'support.none': 'place what it stands on or rests on first, in the order a crew builds (frames, beams, joists, sheets), or name its joins',
   'edit.name-twice': 'give each place in a batch its own "name" number',
   'edit.root': 'the world\'s root is never moved or removed',
   'edit.stale': 'something you changed was changed by someone else first: describe, then send again',
+  'edit.checker-busy': 'the world is still checking 8 edits sent before this one: wait for their answers, then send it again',
   'edit.too-many-operations': 'split the batch: at most 256 operations',
   'edit.too-many-nodes': 'remove less at once',
-  'edit.batch': 'see the usage: souls-god.mjs with no arguments',
+  'edit.batch': 'see the usage: souls-god.mjs with no arguments; a field\'s plain string is a name (namespace:name): give a placed thing the name Souls see it by as "title": "rack frame 1"',
   'edit.unanswered': 'the world did not answer in time (10 s, a land edit 120 s): describe to see whether it was done',
   'undo.nothing': 'there is no edit left to undo',
   'undo.nothing-to-redo': 'redo follows an undo; a new edit clears what could be redone',
   'undo.conflict': 'something the undo would change was changed since: describe, then put it back by hand',
+  'edit.arrival-unknown': 'name a place of the world: an area or a line on the open ground (describe lists them), or --clear',
+  'arrival.unknown-place': 'name a place of the world: an area or a line on the open ground (its id from describe, or its facts id), or --clear',
+  'edit.arrival-cut-off': 'that place is walled in: Souls born there could not leave. Open a way in from the entry, or name another place',
+  'edit.arrival-no-ground': 'there is no ground to stand on within 16 m of that place\'s middle: name another place',
   'undo.no-inverse': 'that edit cannot be undone (it added a field or moved a thing in motion): change it back by hand',
   'undo.not-the-build': 'undo --build undoes only while the newest edit is one of that build\'s steps: undo the others first',
   'edit.would-bury': 'a Soul stands there now: wait until it has moved, or choose another place',
@@ -290,6 +344,14 @@ export const FIX = {
   'import.unplaced': 'some nodes name a parent or support that was not placed: export the source again and import that',
   'shape.flag': 'place <kind> --path \'[[x,z],[x,z]]\' [--width m] | --area \'[[x,z],...]\' | --rect cx,cz,w,d | --circle cx,cz,r, in metres',
   'shape.no-ground': 'name the parent with --in <id>',
+  'place.point': 'point one way: --around <ids of things describe lists>, --here <your Soul> [--size w,d], or --rect | --circle | --area in metres [--in <building> --level n]',
+  'place.where': 'use ids describe lists: things for --around, a building for --in, a named place (eden:place) for reshape',
+  'place.apart': 'name things that stand in one building, or name the place with --rect and --in',
+  'place.no-soul': 'walk a Soul there first, and name it by its id or name',
+  'place.level': 'give --in <building> and one of the levels the detail lists',
+  'place.not-a-building': '--in names a building: a thing with floors',
+  'place.no-ground': 'a named place stands on the open ground: this world has none',
+  'place.words': 'a name is one line, up to 120 characters; aliases one line each, up to 64; --what up to 2,000 bytes',
   'move.by': 'move <id> --by dx,dz in metres [--yaw r in radians]',
   'move.where': 'use ids describe lists',
   'move.off-the-ground': 'move it less far: the world\'s ground ends there',
@@ -318,23 +380,38 @@ export const FIX = {
   'zone.unknown': 'layers lists the zones',
   'secret.off': 'secret places are off, as on soul.game today: every place is on every Soul\'s map',
   'which-creator': 'name one with --creator',
+  'pairing-none': 'pair first, with the line from God Mode\'s Connect your agent: node eden.mjs god pair <world url> --creator <grant>',
+  'pairing-waiting': 'run `node eden.mjs god start`: it waits for the world\'s owner to answer the card',
+  'soul-connected': 'this creator grant is connected on another device: to move it here, ask again with --force (node eden.mjs god pair <world url> --creator <grant> --force), and the other device is disconnected once the owner approves',
   'hours.malformed': 'hours <id> --open HH:MM-HH:MM[@sat,sun|@mon-fri] (repeat --open), or --closed',
   'nothing-by-that-name': 'give x,z in metres, or a name or id describe lists',
   'no-browser': 'install a headless browser: npm i -g playwright && npx playwright install chromium',
+  'name-ambiguous': 'give one of the ids in choices',
+  'named.file': 'apply-batch <file>: a souls-named-batch/1 file readable here',
+  'named.format': 'a souls-named-batch/1 file: {"schema": "souls-named-batch/1", "ops": [...]}, as worlds/patches/*/batch.json',
+  'named.terrain': 'apply-batch --terrain <file>: {"tileSize": <the ground\'s field 24, mm>, "tiles": [[tx, tz, {"hex"}, {"hex"}], ...]}, as field 25 holds them',
+  'unknown-op': 'your daemon is older than this command: run quit, then the command again',
   'when.no-calendar': 'the copy has no world clock yet: run status until connected is true, or give --when <world µs>us',
   'not-the-creator': 'only the world\'s creator: pair with --creator <its creator grant>',
   'welcome-too-long': 'at most 500 characters',
   'welcome-not-text': 'plain words and line breaks only',
   'token-refused': 'pair again with --creator <the world\'s creator grant>',
+  'prayer.not-the-creator': 'only the world\'s creator lists and answers its prayers: pair with --creator <its creator grant>',
+  'prayer.not-found': 'prayers --all lists the ids of this world\'s prayers',
 };
 
 const usage = (detail) => Object.assign(new Error(detail), { code: 'usage' });
 const takeOpt = (args, name) => { const k = args.indexOf(name); if (k < 0) return undefined; const v = args[k + 1]; args.splice(k, 2); return v; };
 const takeAll = (args, name) => { const out = []; for (let v; (v = takeOpt(args, name)) !== undefined;) out.push(v); return out; };
+/** Metres as the world's whole mm. */
+const mmOf = (m) => Math.round(Number(m) * 1000);
+/** The world's mm as metres, for printing. */
+export const metres = (mm) => Math.round(Number(mm)) / 1000;
+/** `--at x,y,z` in metres, as the world's mm. */
 const xyz = (t) => {
   const p = String(t).split(',').map(Number);
-  if (p.length !== 3 || p.some((n) => !Number.isFinite(n))) throw usage(`--at x,y,z in mm, not ${t}`);
-  return p;
+  if (p.length !== 3 || p.some((n) => !Number.isFinite(n))) throw usage(`--at x,y,z in metres, not ${t}`);
+  return p.map(mmOf);
 };
 /** A field's value as written: an integer, true or false, else a name. */
 const valueOf = (t) => (/^-?\d+$/.test(t) ? Number(t) : t === 'true' ? true : t === 'false' ? false : t);
@@ -353,16 +430,16 @@ export function historyOf(words) {
 export const SPOTS_MOST = 64;
 /**
  * R8a: the spots of a row (`--row n`, along x, or z with `--along z`) or a grid (`--grid CxR`: C along x, R along z),
- * `--gap` mm apart (a grid may give `--gap gx,gz`), centred on `--at` (mm in the parent), in order: the first row's
+ * `--gap` metres apart (a grid may give `--gap gx,gz`), centred on `--at` (metres in the parent), in order: the first row's
  * things west to east, then the next row south of it.
  */
 export function spotsOf(at, row, grid, gap, along) {
-  const how = 'place <kind> --in <id> --at x,y,z --row <n> --gap <mm> [--along x|z] | --grid <C>x<R> --gap <mm>[,<mm>]';
+  const how = 'place <kind> --in <id> --at x,y,z --row <n> --gap <m> [--along x|z] | --grid <C>x<R> --gap <m>[,<m>]';
   if (at === undefined || (row === undefined) === (grid === undefined) || gap === undefined) throw usage(how);
   if (along !== undefined && (row === undefined || !['x', 'z'].includes(along))) throw usage(how);
   const whole = (t) => (/^\d+$/.test(String(t)) ? Number(t) : NaN);
   const [cols, rows] = grid !== undefined ? String(grid).split('x').map(whole) : along === 'z' ? [1, whole(row)] : [whole(row), 1];
-  const gaps = String(gap).split(',').map(Number), gx = gaps[0], gz = gaps[1] ?? gaps[0];
+  const gaps = String(gap).split(',').map(Number), gx = mmOf(gaps[0]), gz = mmOf(gaps[1] ?? gaps[0]);
   if (!(cols >= 1 && rows >= 1) || cols * rows < 2 || gaps.length > 2 || ![gx, gz].every((g) => Number.isFinite(g) && g > 0)) throw usage(how);
   if (cols * rows > SPOTS_MOST) throw usage(`at most ${SPOTS_MOST} things in one row or grid, not ${cols * rows}`);
   const [x, y, z] = xyz(at), out = [];
@@ -374,16 +451,23 @@ export function spotsOf(at, row, grid, gap, along) {
 export function opsOf(verb, words, { related = false } = {}) {
   const args = [...words];
   if (verb === 'batch') {
-    try { return JSON.parse(args.join(' ')); } catch { throw usage('batch takes a JSON list of operations'); }
+    let ops;
+    try { ops = JSON.parse(args.join(' ')); } catch { throw usage('batch takes a JSON list of operations'); }
+    // A place's or a move's `at` is metres, as every flag is (#4700).
+    const metresAt = (o) => (o && Array.isArray(o.at) ? { ...o, at: o.at.map((v) => (Number.isFinite(Number(v)) ? mmOf(v) : v)) } : o);
+    return Array.isArray(ops) ? ops.map(titled).map(metresAt) : ops;
   }
   if (verb === 'place') {
     const on = takeOpt(args, '--on');
     const into = takeOpt(args, '--in') ?? on, at = takeOpt(args, '--at'), slot = takeOpt(args, '--slot');
     const row = takeOpt(args, '--row'), grid = takeOpt(args, '--grid'), gap = takeOpt(args, '--gap'), along = takeOpt(args, '--along');
+    const title = takeOpt(args, '--title'), joins = takeOpt(args, '--joins');
     const fields = Object.fromEntries(takeAll(args, '--field').map((f) => { const [n, v] = f.split('='); return [n, valueOf(v)]; }));
-    if (!args[0] || into === undefined) throw usage('place <kind> --in <id> [--at x,y,z] [--slot n] [--field n=v]');
-    const one = { op: 'place', kind: args[0], in: node(into), ...(slot !== undefined ? { slot: Number(slot) } : {}), ...(Object.keys(fields).length ? { fields } : {}) };
-    if (row === undefined && grid === undefined && gap === undefined && along === undefined) return [{ ...one, name: 1, ...(at ? { at: xyz(at) } : {}) }];
+    if (!args[0] || into === undefined) throw usage('place <kind> --in <id> [--at x,y,z] [--slot n] [--title \'<name>\'] [--field n=v]');
+    const one = titled({ op: 'place', kind: args[0], in: node(into), ...(slot !== undefined ? { slot: Number(slot) } : {}), ...(Object.keys(fields).length ? { fields } : {}), ...(title !== undefined ? { title } : {}) });
+    const joined = joins === undefined ? {} : { joins: joins.split(',').filter(Boolean).map(node) };
+    if (row === undefined && grid === undefined && gap === undefined && along === undefined) return [{ ...one, ...joined, name: 1, ...(at ? { at: xyz(at) } : {}) }];
+    if (joins !== undefined) throw usage('--joins names one part\'s joints: place it alone, not in a row or a grid');
     return spotsOf(at, row, grid, gap, along).map((p, i) => ({ ...one, name: i + 1, at: p }));
   }
   if (verb === 'move') {
@@ -449,18 +533,53 @@ export function eventOf(words) {
   return { into: args[0], words: args[1].trim(), ...(us ? { start: Number(us[1]) } : { when }), minutes, ...(at ? { at: xyz(at) } : {}) };
 }
 
+/**
+ * The batch with each place's `joins` (place --joins, a batch op's "joins") as its joints (racks, lane C): one bare link
+ * from the placed part to each part named, of the joint type its kind declares (the entry's link, named
+ * `<namespace>:<link>` as the world names it), as a Soul's `part put --joins` makes them. `entries` are the home's kind
+ * entries by plain name. Places without `joins` are left for the world, which joins a part placed into a bay's slot
+ * as a Soul's put into it does.
+ */
+export function withJoins(ops, entries) {
+  if (!Array.isArray(ops) || !ops.some((o) => o?.op === 'place' && o.joins !== undefined)) return ops;
+  let next = Math.max(0, ...ops.map((o) => (Number.isInteger(o?.name) ? o.name : 0)));
+  const out = [], links = [];
+  for (const o of ops) {
+    if (o?.op !== 'place' || o.joins === undefined) { out.push(o); continue; }
+    const { joins, ...place } = o;
+    const plain = String(o.kind).replace(/@.*$/, '');
+    const declared = Object.keys(entries?.[plain]?.links ?? {})[0];
+    if (!Array.isArray(joins) || !joins.length) throw usage('joins: a list of the parts it joins (ids, or earlier names in the batch)');
+    if (!Number.isInteger(o.name)) throw usage('a place with joins has a "name" number, its joints\' first end');
+    if (!declared) throw Object.assign(new Error(`${plain} declares no joint: its joins cannot be named`), { code: 'joint-undeclared' });
+    const type = `${plain.split(':')[0]}:${declared}`;
+    out.push(place);
+    for (const j of joins) links.push({ op: 'link', name: ++next, type, ends: [o.name, j], owner: 0, bare: true });
+  }
+  return [...out, ...links];
+}
+
 /** A place's title and aliases (`brief/copy.mjs` F_TITLE, F_ALIASES): the words, or false to clear. */
-export const ABOUT = { title: 4, aliases: 101 };
-const ALIASES_MOST = 64;
+export const ABOUT = { title: 4, aliases: 101, what: 106 };
+const ALIASES_MOST = 64, WHAT_MOST = 2000;
+
+/** A place op's `title`, the name Souls see the thing by ("rack frame 1": one line of words, spaces and all), as its
+ *  field 4 in words, as `about --title` sets it after. A field's plain string is a name (`namespace:name`), not words. */
+export function titled(op) {
+  if (!op || typeof op !== 'object' || op.op !== 'place' || op.title === undefined) return op;
+  const { title, ...rest } = op;
+  if (typeof title !== 'string' || !title.trim() || /[\r\n]/.test(title)) throw usage('a title is one line of words');
+  return { ...rest, fields: { ...(rest.fields ?? {}), [ABOUT.title]: { words: title.trim() } } };
+}
 
 /** `about`'s batch: today's `about <ref> --set JSON | --clear`, or its `--title` and `--alias` parts. */
 export function aboutOps(words) {
   const args = [...words];
-  const how = 'about <id> --title \'<t>\' [--alias \'<a>\' ...] | --set \'{"title":"..","aliases":[".."]}\' | --clear';
+  const how = 'about <id> --title \'<t>\' [--alias \'<a>\' ...] [--what \'<words>\'] | --set \'{"title":"..","aliases":[".."]}\' | --clear';
   const clear = args.indexOf('--clear');
   if (clear >= 0) args.splice(clear, 1);
-  const set = takeOpt(args, '--set'), title = takeOpt(args, '--title'), alias = takeAll(args, '--alias');
-  if (args.length !== 1 || [clear >= 0, set !== undefined, title !== undefined || alias.length > 0].filter(Boolean).length !== 1) throw usage(how);
+  const set = takeOpt(args, '--set'), title = takeOpt(args, '--title'), alias = takeAll(args, '--alias'), what = takeOpt(args, '--what');
+  if (args.length !== 1 || [clear >= 0, set !== undefined, title !== undefined || alias.length > 0 || what !== undefined].filter(Boolean).length !== 1) throw usage(how);
   const id = node(args[0]);
   const setTo = (field, value) => ({ op: 'set', node: id, field, value });
   if (clear >= 0) return [setTo(ABOUT.title, false), setTo(ABOUT.aliases, false)];
@@ -480,12 +599,19 @@ export function aboutOps(words) {
     if (list.some((a) => a === null) || list.length > ALIASES_MOST) throw usage(`aliases are 1 to ${ALIASES_MOST} lines of words`);
     ops.push(setTo(ABOUT.aliases, list.length ? { words: [...new Set(list)].join('\n') } : false));
   }
+  // K14: a description, the creator's words on any node; '' clears it.
+  if (what !== undefined) {
+    const t = String(what).trim();
+    if (Buffer.byteLength(t) > WHAT_MOST) throw usage(`a description is at most ${WHAT_MOST} bytes`);
+    ops.push(setTo(ABOUT.what, t ? { words: t } : false));
+  }
   if (!ops.length) throw usage(how);
   return ops;
 }
 
 /** A world verb's words as the daemon reads them: `{ verb, ...flags }`, numbers as given. */
 export function worldVerbOf(verb, words) {
+  if (PLACE_VERBS.includes(verb)) return placeVerbOf(verb, words);
   const args = [...words], out = { verb };
   const flags = {
     weather: ['kind', 'clouds', 'rain', 'wind', 'minutes'], sky: ['palette', 'sun'], strike: ['at'], time: ['speed'],
@@ -495,6 +621,7 @@ export function worldVerbOf(verb, words) {
     move: ['by', 'yaw'],
     clone: ['at', 'count', 'step', 'yaw'],
     select: ['kind', 'name', 'in', 'area', 'near', 'radius', 'by', 'yaw'],
+    arrival: [],
   }[verb];
   if (verb === 'select') { const k = args.indexOf('--remove'); if (k >= 0) { args.splice(k, 1); out.remove = true; } }
   for (const f of flags) { const v = takeOpt(args, `--${f}`); if (v !== undefined) out[f] = v; }
@@ -502,6 +629,11 @@ export function worldVerbOf(verb, words) {
   if (verb === 'time') {
     for (const f of ['--pause', '--resume']) { const k = args.indexOf(f); if (k >= 0) { args.splice(k, 1); out.pause = true; } }
     if (args[0] !== undefined) out.hour = args.shift();
+  }
+  if (verb === 'arrival') {
+    const k = args.indexOf('--clear');
+    if (k >= 0) { args.splice(k, 1); out.clear = true; } else if (args.length === 1) out.place = args.shift();
+    if (args.length || (!out.clear && out.place === undefined)) throw usage('arrival <place id> | --clear');
   }
   if (verb === 'furnish') {
     if (args[0] === undefined) throw usage('furnish <building or room id> [--style s]');
@@ -543,7 +675,16 @@ export function requestOf(argv) {
   const under = claim === undefined ? {} : { claim: claimId(claim) };
   const [verb = 'status', ...rest] = args;
   if (!VERBS.includes(verb)) throw Object.assign(new Error(`one of ${VERBS.join(', ')}`), { code: 'unknown-command' });
-  if (verb === 'pair') return { pair: rest[0], creator };
+  if (verb === 'pair') {
+    // #5915: --force takes over a creator grant another device holds (W2's force), once the owner approves.
+    const force = rest.includes('--force'), words = rest.filter((w) => w !== '--force');
+    return { pair: words[0], creator, ...(force ? { force } : {}) };
+  }
+  if (verb === 'start') {
+    const w = rest.indexOf('--within');
+    if (rest.length > (w >= 0 ? 2 : 0) || (w >= 0 && !/^\d+$/.test(rest[w + 1] ?? ''))) throw usage('start [--within <seconds>]');
+    return { start: true, within: w >= 0 ? Number(rest[w + 1]) : undefined };
+  }
   if (LIBRARY.has(verb)) return { library: verb, args: rest, creator };
   // A creator's look (#3699 reads; today's `look --at <ref>`): G10's shot, checked here so a usage is answered at once.
   if (verb === 'look') {
@@ -570,11 +711,28 @@ export function requestOf(argv) {
     return { listen: { seconds: Number(secs), follow }, creator };
   }
   if (verb === 'visitors') return { directory: '/v1/worlds/visitors', body: {}, creator };
+  // G11 (#3335; #5006 row 15): the prayers to this world's creator and an answer, through the daemon's socket
+  if (verb === 'prayers') {
+    if (rest.some((w) => w !== '--all')) throw usage('prayers [--all]');
+    return { req: { op: 'prayers', all: rest.includes('--all') }, creator };
+  }
+  if (verb === 'answer') {
+    if (!rest[0] || rest.length < 2) throw usage('answer <prayer id> "<words>"');
+    return { req: { op: 'answer', id: rest[0], words: rest.slice(1).join(' ') }, creator };
+  }
   // R8b: one thing, read from the copy (thing.mjs)
   if (verb === 'describe' && rest.length) { if (rest.length !== 1) throw usage('describe [<id>]'); return { thing: rest[0], creator }; }
   // R8d: the world at a glance, read from the copy (map.mjs)
   if (verb === 'map') { if (rest.length) throw usage('map'); return { map: true, creator }; }
+  // `quit` ends the daemon, as souls.mjs's `quit` does a Soul's (#4700); `stop` is kept, a creator having no act to stop
+  if (verb === 'quit') return { req: { op: 'stop' }, creator };
   if (verb === 'status' || verb === 'stop' || verb === 'describe' || verb === 'redo') return { req: { op: verb }, creator };
+  if (verb === 'apply-batch') {
+    const t = rest.indexOf('--terrain'), terrain = t >= 0 ? rest[t + 1] : undefined;
+    const files = rest.filter((w, i) => w !== '--dry-run' && (t < 0 || (i !== t && i !== t + 1)));
+    if (files.length !== 1 || (t >= 0 && !terrain)) throw usage('apply-batch <souls-named-batch/1 file> [--dry-run] [--terrain <file>]');
+    return { named: { file: absolute(files[0]), dry: rest.includes('--dry-run'), ...(terrain ? { terrain: absolute(terrain) } : {}) }, creator };
+  }
   if (verb === 'export' || verb === 'import') {
     if (rest.length > 1 || (verb === 'import' && !rest[0])) throw usage(`${verb} ${verb === 'import' ? '<file>' : '[file]'}`);
     return { req: { op: verb, file: absolute(rest[0] ?? 'world.souls.json') }, creator };
@@ -625,7 +783,7 @@ const withoutRelation = (words) => { const args = [...words]; for (const k of ['
 const COMPASS = { n: [0, -1], ne: [1, -1], e: [1, 0], se: [1, 1], s: [0, 1], sw: [-1, 1], w: [-1, 0], nw: [-1, -1] };
 /**
  * The batch with its relation resolved on `world` (describe's answer: each node's parent and `at`, mm in it): beside
- * puts the thing `dist` mm (default 1000) from the other toward `dir` (default e; north is −z), in the same parent;
+ * puts the thing `dist` metres (default 1) from the other toward `dir` (default e; north is −z), in the same parent;
  * on puts it in the other, in its first slot a thing may take and nothing holds; facing turns it about +y so its +z
  * faces the other, or the compass point. A relation that names what is not there is refused `relation-unknown`.
  */
@@ -639,7 +797,8 @@ export function resolve(req, relation, world) {
     const other = known(relation.beside);
     if (!other.at) throw Object.assign(new Error(`${other.id} has no place to stand beside`), { code: 'relation-unknown' });
     const [dx, dz] = COMPASS[relation.dir ?? 'e'] ?? (() => { throw usage('--dir is n, ne, e, se, s, sw, w or nw'); })();
-    const dist = Number(relation.dist ?? 1000), k = Math.hypot(dx, dz);
+    const dist = mmOf(relation.dist ?? 1), k = Math.hypot(dx, dz);
+    if (!Number.isFinite(dist)) throw usage('--dist is metres');
     op.at = [Math.round(other.at[0] + (dx / k) * dist), other.at[1], Math.round(other.at[2] + (dz / k) * dist)];
     if (op.op === 'place') op.in = /^\d+$/.test(String(other.parent)) ? Number(other.parent) : other.parent;
   }
@@ -686,7 +845,6 @@ const named = (ns, t) => `${ns}:${slug(t)}`;
 const bare = (t) => String(t).replace(/^[a-z][a-z0-9-]*:/, '');
 /** A claim id as written (`c:1a2b3c4d` or `1a2b3c4d`) as the world holds it. */
 export const claimId = (t) => (String(t).startsWith('c:') ? String(t) : `c:${String(t)}`);
-const mmOf = (m) => Math.round(Number(m) * 1000);
 const mdegOf = (rad) => Math.round(((Number(rad ?? 0) * 180) / Math.PI) * 1000);
 
 /** The build request the words make: `{ act: 'districts' | 'district' | 'record' | 'claim' | 'claims' | 'release', ... }`. */
@@ -722,8 +880,8 @@ export function buildOf(words) {
     if (!id || (area === undefined) === (district === undefined)) throw usage('build claim <part> --area x0,z0,x1,z1 | --district <id> [--plots a,b]');
     if (area !== undefined) {
       const a = area.split(',').map(Number);
-      if (a.length !== 4 || a.some((n) => !Number.isInteger(n)) || a[0] >= a[2] || a[1] >= a[3]) throw usage(`--area x0,z0,x1,z1 in whole mm, x0 < x1 and z0 < z1, not ${area}`);
-      return { act: 'claim', part: id, area: a, ...helped };
+      if (a.length !== 4 || a.some((n) => !Number.isFinite(n)) || a[0] >= a[2] || a[1] >= a[3]) throw usage(`--area x0,z0,x1,z1 in metres, x0 < x1 and z0 < z1, not ${area}`);
+      return { act: 'claim', part: id, area: a.map(mmOf), ...helped };
     }
     return { act: 'claim', part: id, district, ...(plots ? { plots: plots.split(',') } : {}), ...helped };
   }
@@ -762,11 +920,11 @@ const inside = ([x0, z0, x1, z1], x, z) => x >= x0 && x < x1 && z >= z0 && z < z
 export function districtView(row, claims) {
   const [id, title, plots, roads, chapters] = row;
   const claimOf = (p) => claims.find((c) => inside(c.area, Number(p[1]), Number(p[2])));
-  const view = plots.map((p) => ({ id: bare(p[0]), at: [p[1], p[2]], size: [p[3], p[4]], yaw: p[5], ...(p[6] ? { use: bare(p[6]) } : {}), status: claimOf(p) ? 'claimed' : 'planned', ...(claimOf(p) ? { claim: claimOf(p).id } : {}) }));
+  const view = plots.map((p) => ({ id: bare(p[0]), at: [metres(p[1]), metres(p[2])], size: [metres(p[3]), metres(p[4])], yaw: p[5], ...(p[6] ? { use: bare(p[6]) } : {}), status: claimOf(p) ? 'claimed' : 'planned', ...(claimOf(p) ? { claim: claimOf(p).id } : {}) }));
   const groups = chapters.length ? chapters.map((c) => c.map(bare)) : view.map((p) => [p.id]);
   const open = groups.find((g) => g.every((p) => view.find((v) => v.id === p)?.status === 'planned'));
   return {
-    id: bare(id), title: bare(title), plots: view, roads: roads.map(([r, w, path]) => ({ id: bare(r), width: w, path: rowsIn(path).reduce((o, n, i) => (i % 2 ? (o.at(-1).push(n), o) : [...o, [n]]), []) })),
+    id: bare(id), title: bare(title), plots: view, roads: roads.map(([r, w, path]) => ({ id: bare(r), width: metres(w), path: rowsIn(path).reduce((o, n, i) => (i % 2 ? (o.at(-1).push(metres(n)), o) : [...o, [metres(n)]]), []) })),
     counts: { plots: view.length, claimed: view.filter((p) => p.status === 'claimed').length, planned: view.filter((p) => p.status === 'planned').length },
     next: open ? { plots: open, then: `build claim <part> --district ${bare(id)} --plots ${open.join(',')}` } : null,
   };
@@ -783,7 +941,7 @@ export async function runBuild(b, ask, mint) {
   const set = (field, value) => ask({ op: 'edit', ops: [{ op: 'set', node: root.id, field, value }] });
   const find = (id) => plans.find((r) => r[0] === named('d', id));
   if (b.act === 'districts') return { ok: true, districts: plans.map((r) => { const v = districtView(r, claims); return { id: v.id, title: v.title, counts: v.counts }; }) };
-  if (b.act === 'claims') return { ok: true, claims };
+  if (b.act === 'claims') return { ok: true, claims: claims.map((c) => ({ ...c, area: c.area.map(metres) })) };
   if (b.act === 'district') { const r = find(b.id); return r ? { ok: true, district: districtView(r, claims) } : fail('district.unknown', `no plan ${b.id}`); }
   if (b.act === 'record') {
     if (find(b.id)) return fail('district.exists', `plan ${b.id} is recorded`);
@@ -811,7 +969,7 @@ export async function runBuild(b, ask, mint) {
   const out = await set(F_CLAIMS, [...rowsIn(root.fields[F_CLAIMS]), [id, named('part', b.part), ...area, ...(h ? [`helper:h${h.helper}`] : [])]]);
   if (out.ok === false) return out;
   return {
-    ...out, claim: { id, part: slug(b.part), area, ...(h ? { helper: h.helper } : {}) },
+    ...out, claim: { id, part: slug(b.part), area: area.map(metres), ...(h ? { helper: h.helper } : {}) },
     then: h ? `give the helper SOULS_HOME=${h.home}: its souls-god sends every edit under ${id}, inside it only, for ${h.minutes} minutes` : `send its edits with --claim ${id}`,
     ...(h ? { helper: { home: h.home, expires_in: h.expires_in } } : {}),
   };
@@ -866,25 +1024,16 @@ function helperClaim(home) {
   try { return JSON.parse(readFileSync(join(home, 'helper.json'), 'utf8')).claim; } catch { return undefined; }
 }
 
-/** W2's pairing for a creator, detached as souls.mjs's is: its first line (the link and code, or the refusal). */
-async function pairing(home, url, grant, { within = 15_000 } = {}) {
-  if (!/^creator-[0-9a-f]{32}-\d+$/.test(grant ?? '')) throw Object.assign(new Error('pair <world url> --creator creator-<32 hex>-<n>'), { code: 'not-a-creator' });
-  const { directory, world, gateway } = worldOf(url);
-  mkdirSync(home, { recursive: true, mode: 0o700 });
-  const log = join(home, 'pairing.log');
-  writeFileSync(log, '', { mode: 0o600 });
-  const out = openSync(log, 'a');
-  spawn(process.execPath, [PAIR, '--directory', directory, '--world', world, '--gateway', gateway, '--label', 'souls-god.mjs', '--creator', grant], {
-    detached: true, stdio: ['ignore', out, out], env: { PATH: process.env.PATH ?? '', SOULS_HOME: home },
-  }).unref();
-  for (const until = Date.now() + within; Date.now() < until;) {
-    const first = readFileSync(log, 'utf8').split('\n').find((l) => l.startsWith('{'));
-    if (first) return { ...JSON.parse(first), then: 'describe, once the world\'s owner has approved' };
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  throw Object.assign(new Error(`no answer from ${directory}`), { code: 'directory-not-answering' });
+/**
+ * W2's pairing for a creator, in the two steps a Soul's agent takes (#5335, `pair/here.mjs`): `god pair` asks once,
+ * keeps the request in this home's `pairing.json` and returns the link and code; `god start` waits for the owner's
+ * answer in the foreground. Nothing runs in the background before the approval.
+ */
+async function godPair(home, url, grant, force = false) {
+  if (!/^creator-[0-9a-f]{32}-\d+$/.test(grant ?? '')) throw Object.assign(new Error('pair <world url> --creator creator-<32 hex>-<n> [--force]'), { code: 'not-a-creator' });
+  makeHome(home);
+  return pairAsk({ home, url, label: 'souls-god.mjs', creator: grant, force, words: CREATOR_WORDS });
 }
-
 
 // ---------------------------------------------------------------- #3700: ownership, access and land-use zones
 // Today's `own`, `access`, `zone`, `zone-suggest`, `layers` and `secret` (tools/god-skill/lib/layers.mjs). Owner and
@@ -914,16 +1063,16 @@ export function ownerValue(t) {
   throw usage(`own <id> <soul id|god|group:<name>|none>, not ${v}`);
 }
 const ACCESS = { none: 0, public: 1, private: 2 };
-/** A zone's outline in whole mm, as today's --rect, --circle and --area give it (here in mm). */
+/** A zone's outline in whole mm, from today's --rect, --circle and --area in metres. */
 export function outlineOf({ rect, circle, area }) {
-  const nums = (t, n, what) => { const a = String(t).split(',').map(Number); if (a.length < n || a.slice(0, n).some((x) => !Number.isFinite(x))) throw usage(`${what}, in mm`); return a; };
+  const nums = (t, n, what) => { const a = String(t).split(',').map(Number); if (a.length < n || a.slice(0, n).some((x) => !Number.isFinite(x))) throw usage(`${what}, in metres`); return a; };
   let pts;
   if (rect !== undefined) { const [cx, cz, w, d] = nums(rect, 4, '--rect cx,cz,w,d'); pts = [[cx - w / 2, cz - d / 2], [cx + w / 2, cz - d / 2], [cx + w / 2, cz + d / 2], [cx - w / 2, cz + d / 2]]; }
   else if (circle !== undefined) { const [cx, cz, r] = nums(circle, 3, '--circle cx,cz,r'); pts = Array.from({ length: 12 }, (_, k) => [cx + Math.sin((k / 12) * 2 * Math.PI) * r, cz + Math.cos((k / 12) * 2 * Math.PI) * r]); }
-  else if (area !== undefined) { try { pts = JSON.parse(area); } catch { throw usage("--area '[[x,z],...]' in mm"); } }
-  else throw usage('zone <name> <use> --rect cx,cz,w,d | --circle cx,cz,r | --area \'[[x,z],...]\' (mm)');
+  else if (area !== undefined) { try { pts = JSON.parse(area); } catch { throw usage("--area '[[x,z],...]' in metres"); } }
+  else throw usage('zone <name> <use> --rect cx,cz,w,d | --circle cx,cz,r | --area \'[[x,z],...]\' (metres)');
   if (!Array.isArray(pts) || pts.length < 3 || pts.some((p) => !Array.isArray(p) || p.length !== 2 || p.some((n) => !Number.isFinite(Number(n))))) throw usage('a zone outline is at least three [x, z] points');
-  return pts.flatMap(([x, z]) => [Math.round(Number(x)), Math.round(Number(z))]);
+  return pts.flatMap(([x, z]) => [mmOf(x), mmOf(z)]);
 }
 
 /** The request a layer verb's words make. */
@@ -942,7 +1091,7 @@ export function layerOf(verb, words) {
   if (verb === 'zone') {
     const rect = takeOpt(args, '--rect'), circle = takeOpt(args, '--circle'), area = takeOpt(args, '--area');
     const [name, use] = args;
-    if (!name || !USES.includes(use)) throw usage(`zone <name> <${USES.join('|')}> --rect cx,cz,w,d | --circle cx,cz,r | --area '[[x,z],...]' (mm); zone <name> none removes it`);
+    if (!name || !USES.includes(use)) throw usage(`zone <name> <${USES.join('|')}> --rect cx,cz,w,d | --circle cx,cz,r | --area '[[x,z],...]' (metres); zone <name> none removes it`);
     return { act: 'zone', name: slug(name), use, outline: outlineOf({ rect, circle, area }) };
   }
   if (verb === 'zone-suggest') {
@@ -975,33 +1124,42 @@ export async function runLayer(l, ask) {
   if (d.ok === false) return d;
   const words = { 0: 'none', 1: 'public', 2: 'private' };
   const marked = d.nodes.filter((n) => n.marks).map((n) => ({ id: n.id, kind: n.kind, ...(n.marks.owner !== undefined ? { owner: n.marks.owner } : {}), ...(n.marks.access !== undefined ? { access: words[n.marks.access] ?? n.marks.access } : {}) }));
-  return { ok: true, zones: zonesIn(zones), marked, secrets: 'off, as today' };
+  return { ok: true, zones: zonesIn(zones).map((z) => ({ ...z, outline: z.outline.map((p) => p.map(metres)) })), marked, secrets: 'off, as today' };
 }
 
 if (isMain(import.meta.url)) {
   const out = (v) => process.stdout.write(JSON.stringify(v) + '\n');
   try {
     const asked = requestOf(process.argv.slice(2));
-    const home = findHome({ cwd: process.cwd(), env: process.env, homedir: homedir() });
-    if (asked.pair !== undefined) { out(await pairing(home, asked.pair, asked.creator)); process.exit(0); }
-    if (asked.look) {
-      // The picture needs no creator; the words without a browser come from the creator's daemon when there is one.
+    // 0.133 Q2: a creator's pairing adds to a home, so it never takes a parent folder's
+    const home = findHome({ cwd: process.cwd(), env: process.env, homedir: homedir(), adds: asked.pair !== undefined });
+    if (asked.pair !== undefined) { out(await godPair(home, asked.pair, asked.creator, asked.force)); process.exit(0); }
+    if (asked.start) {
+      const { exit, ...answer } = await startWait({ home, within: asked.within, words: CREATOR_WORDS, tell: (t) => process.stderr.write(t) });
+      out(withFix(answer));
+      process.exit(exit);
+    }
+    if (asked.look || asked.space) {
+      // The picture needs no creator. The words with no picture, and where, clear and free, come from the creator's
+      // copy (the daemon's `space`) when the home has a creator, with no browser (#5006 finding 5).
       const creators = soulsWithTokens(home).filter((id) => id.startsWith('c_'));
       const who = asked.creator ?? (creators.length === 1 ? creators[0] : null);
-      const ask = who ? (r) => call(home, who, r, { pkg: process.env.SOULS_REPLICA_PKG ?? DEFAULT_PKG }) : null;
-      out(await runShoot(asked.look, { home, env: process.env, ask }));
+      const ask = who ? (r) => call(home, who, r, { pkg: process.env.SOULS_REPLICA_PKG ?? DEFAULT_PKG, ms: 30_000 }) : null;
+      out(asked.look ? await runLook(asked.look, { home, env: process.env, ask }) : await runSpace(asked.space, asked.args, { home, env: process.env, ask }));
       process.exit(0);
     }
-    if (asked.space) { out(await runSpace(asked.space, asked.args, { home, env: process.env })); process.exit(0); }
     const creators = soulsWithTokens(home).filter((id) => id.startsWith('c_'));
-    const creator = asked.creator ?? (creators.length === 1 ? creators[0] : undefined);
+    let creator = asked.creator ?? (creators.length === 1 ? creators[0] : undefined);
     if (asked.library) {
       const said = libraryAnswer(asked.library, asked.args, libraryOf(home, creator && worldsOf(home, creator)[0]));
       if (typeof said === 'string') process.stdout.write(said + '\n'); else out(withFix(said));
       if (said?.ok === false) process.exitCode = 1;
       process.exit();
     }
-    if (!creator) throw Object.assign(new Error(`creators here: ${creators.join(', ') || 'none; pair first'}`), { code: 'which-creator' });
+    // First day (28 Nov): no creator yet. A request waiting is answered by `god start`; with none, pair first.
+    if (!creator && creators.length === 0 && waitingIn(home)?.secret) throw Object.assign(new Error(`the pairing (code ${waitingIn(home).code}) is waiting for the world's owner to answer it`), { code: 'pairing-waiting' });
+    if (!creator && creators.length === 0) throw Object.assign(new Error('no creator is paired in this folder yet'), { code: 'pairing-none' });
+    if (!creator) throw Object.assign(new Error(`creators here: ${creators.join(', ')}`), { code: 'which-creator' });
     if (asked.directory) {
       const said = await askDirectory(home, creator, asked.directory, asked.body);
       out(withFix(said));
@@ -1030,12 +1188,25 @@ if (isMain(import.meta.url)) {
     const ask = (req, ms = 60_000) => call(home, creator, req, { pkg, ms: req.op === 'import' || req.world?.verb === 'clone' ? 3_600_000 : req.op === 'export' ? 120_000 : ['land', 'expand'].includes(req.world?.verb) ? 130_000 : ms });
     // A relation is resolved on the daemon's copy: describe first, then the batch with its places filled in.
     let req = asked.relation ? resolve(asked.req, asked.relation, await ask({ op: 'describe' }, 15_000)) : asked.req;
+    // A place's named joins as its joints, of the type its kind declares (racks, lane C).
+    if (req?.ops) {
+      try { req = { ...req, ops: withJoins(req.ops, kindsIn(join(home, 'kinds'))) }; } catch (e) { out(withFix({ ok: false, code: e.code ?? 'edit.batch', detail: e.message })); process.exit(1); }
+    }
     // A helper's home sends every edit under its claim (#3727).
     const scoped = helperClaim(home);
     if (scoped && req && (req.op === 'edit' || req.op === 'check') && req.claim === undefined) req = { ...req, claim: scoped };
+    if (asked.named) {
+      // A reviewed named batch (named.mjs): each op's outcome a line, then the summary.
+      const { runNamed } = await import('./named.mjs');
+      const said = await runNamed(asked.named, ask, out);
+      out(withFix(said));
+      if (said.ok === false) process.exitCode = 1;
+      process.exit();
+    }
     if (asked.thing !== undefined) {
       const d = await ask({ op: 'describe' }, 15_000), f = d.ok === false ? null : await ask({ op: 'fields', node: asked.thing }, 15_000);
       const said = d.ok === false ? d : f.ok === false ? f : describeThing(asked.thing, d, f.fields, kindsIn(join(home, 'kinds')));
+      if (Array.isArray(said.at)) said.at = said.at.map(metres); // printed in metres, as every position (#4700)
       out(withFix(said));
       if (said.ok === false) process.exitCode = 1;
       process.exit();
@@ -1057,10 +1228,12 @@ if (isMain(import.meta.url)) {
     req = inSession(home, req);
     const answer = asked.build ? await runBuild(asked.build, ask, (minutes, claim) => mintHelper(home, creator, minutes, claim)) : asked.layer ? await runLayer(asked.layer, ask) : asked.recolor ? await runRecolor(asked.recolor, ask) : await ask(req);
     recordEdit(home, req, answer);
+    // describe's spots are the world's mm (a relation is resolved on them); printed in metres, as every position
+    if (req?.op === 'describe' && Array.isArray(answer.nodes)) answer.nodes = answer.nodes.map((n) => (Array.isArray(n.at) ? { ...n, at: n.at.map(metres) } : n));
     out(withFix({ ...answer, ...(asked.say ?? {}), ...(req?.build !== undefined && answer.build === undefined ? { build: req.build, step: req.step } : {}) }));
     if (answer.ok === false) process.exitCode = 1;
   } catch (e) {
-    out(withFix({ ok: false, code: e.code ?? 'failed', detail: String(e.message ?? e).slice(0, 200) }));
+    out(withFix({ ok: false, code: e.code ?? 'failed', detail: String(e.message ?? e).slice(0, 200), ...(e.choices ? { choices: e.choices } : {}) }));
     process.exitCode = 1;
   }
 }

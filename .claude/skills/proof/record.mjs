@@ -36,6 +36,8 @@
 //          If the journey runs past it the clip is cut at the cap and the script exits 3: shorten the journey.
 // --local-storage key=value: set in the page's localStorage before any page script runs (repeatable), e.g.
 //          `sim.dev=admin` to arrive signed in as a local dev user, the way the dev sign-in form leaves it.
+// SIM_PROOF_CHROMIUM_ARGS: extra Chromium flags for the take, e.g. a local stand-in served under a real origin:
+//          `--host-resolver-rules=MAP soul.game:443 127.0.0.1:8443 --ignore-certificate-errors` (#4892).
 // GPU (#2294): SIM_PROOF_GPU=hardware uses a hardware GL renderer: each candidate set of Chromium flags is launched once
 //          and its WebGL renderer read; the first that is not software (SwiftShader, llvmpipe) records the take. None:
 //          exit 5, with every renderer seen. Unset: SwiftShader, as before. Either way the sidecar's `gl` names the
@@ -53,6 +55,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { hitSummary, readPageText, watchTake } from '../../../tools/proof/clip-privacy.mjs';
 import { resolvePlan } from '../../../tools/proof/clip-presets.mjs';
 import { finalizePanel, panelHtml, panelLog, panelStates, readPanelFile } from '../../../tools/proof/clip-panel.mjs';
+import { writeProofClipMeta } from '../../../tools/proof/clip-meta.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 
@@ -320,7 +323,7 @@ async function main() {
   }
   const work = mkdtempSync(join(tmpdir(), 'proof-'));
   const { chromium, args, from } = await loadChromium();
-  const taken = await launchForTake(chromium, args, clip.forceScale ? [`--force-device-scale-factor=${clip.forceScale}`] : []), { browser } = taken;
+  const taken = await launchForTake(chromium, args, [...(clip.forceScale ? [`--force-device-scale-factor=${clip.forceScale}`] : []), ...(process.env.SIM_PROOF_CHROMIUM_ARGS ?? '').split(/\s+(?=--)/).filter(Boolean)]), { browser } = taken;
   const gl = { ...taken.gl, software: softwareGl(taken.gl.renderer) };
   console.log(`gl renderer: ${gl.renderer ?? 'none'} (${gl.software ? 'software' : 'hardware'})`);
   const { width, height } = clip.world;                // the recorded page, in output pixels
@@ -415,6 +418,7 @@ async function main() {
     commit: git('rev-parse', 'HEAD'), dirty: (git('status', '--porcelain') ?? '') !== '', recordedAt: new Date().toISOString(),
   };
   writeFileSync(`${file}.json`, JSON.stringify(meta, null, 2) + '\n');
+  if (existsSync(file)) writeProofClipMeta(file, meta);   // the shared, publishable description (#5779)
   console.log(`${file}  ${durationSec}s ${clip.preset} ${clip.out.width}x${clip.out.height}${clip.fps ? ` ${clip.fps}fps` : ''}${clip.panel ? ` panel ${clip.panel.side}` : ''} from ${meta.start}${meta.scrubBar ? ' +scrub bar' : ' (raw: no ffmpeg or ffmpeg failed)'}  console errors: ${consoleErrors.length}`);
   console.log(`${file}.json`);
   if (privacy.hits.length) { console.error(`privacy: this take showed ${hitSummary(privacy.hits)}; it is failed and upload.mjs refuses it. Fix what showed it and record a new take; never publish this one`); process.exit(4); }

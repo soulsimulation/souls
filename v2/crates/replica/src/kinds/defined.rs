@@ -13,10 +13,12 @@
 //!
 //! - `kind.invalid`: not a `souls-entry/1` record the kind loader reads (its numbered kind must load), a section it
 //!   cannot hold, or a number that is not whole;
-//! - `kind.too-large`: over [`ENTRY_MOST`] bytes as stored, or `geometry.bounds_mm` over [`BOUNDS_MOST_MM`];
+//! - `kind.too-large`: over [`ENTRY_MOST`] bytes as stored, or `geometry.bounds_mm` or a `geometry.solids_mm` value over
+//!   [`BOUNDS_MOST_MM`];
 //! - `kind.namespace`: `souls:` and `eden:`, and every namespace a boot kind uses, are not the creator's;
 //! - `kind.field-reserved`: a state field numbered like a field the engine keeps on things ([`crate::fields`]: the
-//!   owner and access marks, a tint, a schedule), which a form could then write past the engine's own checks;
+//!   owner and access marks, a tint, a schedule), which a form could then write past the engine's own checks, or like
+//!   one of the import's 1 to 27 (27 names the entry a thing borrows);
 //! - `kind.collision`: the same full name is already defined (by a node with other bytes, or already the same);
 //! - `kind.in-use`: removing a kind that placed things still use, or that another definition's form creates (in
 //!   `edit::check`, and again on the live copy in `edit::confirm`);
@@ -146,6 +148,31 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
             format!("{ns}: is not the creator's; use your own namespace"),
         ));
     }
+    // The import's numbers, 1 to 27, are a thing's own facts: 27 names the entry a thing borrows, and every reader of a
+    // thing's amounts or kind takes it for that (`sim::forms::amounts`, `worldd::needs`). A number past a u64 is refused
+    // too: the kind's loader would wrap it onto one of them.
+    if let Some((field, n)) = entry
+        .get("state")
+        .and_then(Json::obj)
+        .unwrap_or(&[])
+        .iter()
+        .find_map(|(k, v)| match v.get("n") {
+            Some(Json::Int(n)) => match u64::try_from(*n) {
+                Ok(m) if m >= crate::fields::ENTRY_FIELDS.start => None,
+                _ => Some((k, *n)),
+            },
+            _ => None,
+        })
+    {
+        return Err((
+            "kind.field-reserved",
+            format!(
+                "state field {field} takes n {n}, not a number a kind may take: number it from {} to {}",
+                crate::fields::ENTRY_FIELDS.start,
+                crate::fields::ENTRY_FIELDS.end - 1
+            ),
+        ));
+    }
     if let Some((field, f)) = entry
         .get("state")
         .and_then(Json::obj)
@@ -183,6 +210,9 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
             "kind.too-large",
             format!("geometry.bounds_mm {big:?} is over {BOUNDS_MOST_MM} mm"),
         ));
+    }
+    if let Some(v) = entry.get("geometry").and_then(|g| g.get("solids_mm")) {
+        own_solids(v)?;
     }
     let bytes = entry.to_json().into_bytes();
     if bytes.len() > ENTRY_MOST {
@@ -370,11 +400,41 @@ pub fn effects_checked(
     Ok(())
 }
 
+/// The field a thing carries when its kind's entry says `geometry.under: "open"` (`Uint(1)`): the ground gives it no box
+/// under its slots (`sim::ground::scene`'s `under_slots`), as a rack's parts get none, since Souls build and take them
+/// down from inside. Written where the thing's solids and slots are: the import for a seeded thing, the place for one
+/// placed live.
+pub const F_UNDER_OPEN: u64 = 105;
+
+/// Whether `entry` says the ground under its slots stays open (`geometry.under: "open"`); `"boxed"`, the default, is
+/// what an entry that says nothing gets.
+pub fn under_open(entry: &Json) -> bool {
+    entry
+        .get("geometry")
+        .and_then(|g| g.get("under"))
+        .and_then(Json::str)
+        == Some("open")
+}
+
 /// A placed thing's solids field (N1's field 12) for a kind of this record: its walk outline, from `geometry.bounds_mm`
 /// as a boot kind's section 7 gives one ([`super::place::Geometry`]), so walkers go round it and the safety rule
-/// judges it. `None` for a record with no bounds, or a thing lower than [`super::place::FLAT`] (walked over).
+/// judges it. `None` for a record with no bounds.
+///
+/// A thing lower than [`super::place::FLAT`] (#5916) gets a box as high as what it draws ([`drawn_top_mm`]) when it
+/// can't be carried ([`carried_kind`]): the ground stands a body on its top when it is wide enough, and walks it round
+/// when it is not (`sim::ground::scene::box_tops`), so a low platform from the kit is stood on and a body is never
+/// inside it. One that can be carried (a plate, a sheet of paper), or that draws nothing measured (a place an activity
+/// marks out), gets none and is walked over, as before: setting one down rebuilds no ground.
+///
+/// A record whose `geometry.solids_mm` lists its own boxes (`[[cx, cz, hx, hz, yaw mdeg, y0, y1]]`, mm, the thing's
+/// frame: field 12's rows, as the import writes a seeded thing's from its model) gives those instead, so a thing with
+/// gaps (a rack frame's two posts) is walked through where a seeded one is. A list [`read`] would refuse gives none:
+/// a creator's record with one is never committed, and a content entry's are checked by its tests.
 pub fn solids_of(entry: &Json) -> Option<Value> {
     let g = entry.get("geometry")?;
+    if let Some(v) = g.get("solids_mm") {
+        return own_solids(v).ok();
+    }
     let b: Vec<i64> = g
         .get("bounds_mm")?
         .arr()?
@@ -384,13 +444,202 @@ pub fn solids_of(entry: &Json) -> Option<Value> {
             _ => None,
         })
         .collect::<Option<_>>()?;
-    let bounds_mm = <[i64; 3]>::try_from(b).ok()?;
-    super::place::Geometry {
-        bounds_mm,
+    let [w, h, d] = <[i64; 3]>::try_from(b).ok()?;
+    let mut o = super::place::Geometry {
+        bounds_mm: [w, h, d],
         front: g.get("front").and_then(Json::str) != Some("none"),
     }
-    .outlines()
-    .solids()
+    .outlines();
+    if carried_kind(entry) {
+        // Never a low box (a top is stood on): one a step high blocks as one a millimetre higher.
+        if let Some(b) = &mut o.walk {
+            b[1] = b[1].max(super::place::FLAT + 1);
+        }
+    } else if o.walk.is_none() {
+        o.walk = drawn_top_mm(entry)
+            .map(|top| top.min(h))
+            .filter(|top| *top > 0)
+            .map(|top| [w / 2, top, d / 2]);
+    }
+    o.solids()
+}
+
+/// Whether a thing of this record can be carried (#5916): it has a `grip` point, a `take` form, or a crew to carry or
+/// hold it (`state.carry_crew`, `state.hold_crew`). Such a thing is walked round or over, never stood on. A `loose`
+/// section is not read so: it says how long a thing lies about, and rugs and stage floors have one.
+pub fn carried_kind(entry: &Json) -> bool {
+    let grip = entry
+        .get("points")
+        .and_then(Json::obj)
+        .unwrap_or(&[])
+        .iter()
+        .any(|(_, p)| p.get("role").and_then(Json::str) == Some("grip"));
+    let take = entry.get("forms").and_then(|f| f.get("take")).is_some();
+    let crew = entry
+        .get("state")
+        .is_some_and(|s| s.get("carry_crew").is_some() || s.get("hold_crew").is_some());
+    grip || take || crew
+}
+
+/// Whether a thing of `kind` (its full name) with `fields` can be carried (#5983), decided from its kind's record at
+/// each read, never from a field stored on the thing: its boxes are never a top a body stands on
+/// (`sim::ground::scene::box_tops`), since a crew may lift it from under one. A boot kind is decided by the world's
+/// entries ([`Tree::carried_kinds`], by its entry name: field 27, else the kind's plain name), a creator's kind by its
+/// own record in `tree` at the revision the thing names ([`defined_named`], by its full name). A boot kind has one
+/// entry in a world (its folder's, which `worldd entries` replaces whole), so its current entry is the only one there
+/// is. So a stored world, a creator's kind, a placed thing and a form's made thing are all read alike.
+pub fn carried_of(tree: &Tree, kind: &str, fields: &BTreeMap<u64, Value>) -> bool {
+    let name = match fields.get(&F_ENTRY_NAME) {
+        Some(Value::Text(e)) => plain(e.as_str()),
+        _ => plain(kind),
+    };
+    match tree.carried_kinds().get(name) {
+        Some(c) => *c,
+        None => defined_named(tree, kind).is_some_and(|d| carried_kind(&d.entry)),
+    }
+}
+
+/// The field naming the Soul Actions entry a thing borrows (27, the import's `F_ENTRY`): a Mars chair's `eden:chair`.
+const F_ENTRY_NAME: u64 = 27;
+
+/// Whether each of `entries` (`souls-entry/1` records) can be carried, by its kind's plain name: what
+/// [`Tree::set_carried_kinds`] is given where a world's entries are read (#5983).
+pub fn carried_kinds<'a>(entries: impl IntoIterator<Item = &'a Json>) -> BTreeMap<String, bool> {
+    entries
+        .into_iter()
+        .filter_map(|e| Some((plain(e.get("kind")?.str()?).to_owned(), carried_kind(e))))
+        .collect()
+}
+
+/// The top of what a thing of this record draws, mm above its origin (#5916): the highest of its shapes, a kit's
+/// `geometry.parts` or a drawn look's `looks.shape.shapes`. A box or a rounded box is centred on its `at` (its top
+/// half its `size` above it), a cylinder or a cone stands on it (its top its `h` above it), as the kit measures its
+/// bounds. `None` when it draws no shapes, or any shape is of another kind, turned off the level (`pitch`, `roll`) or
+/// scaled: a top not measured is never guessed.
+pub fn drawn_top_mm(entry: &Json) -> Option<i64> {
+    let shapes = entry
+        .get("geometry")
+        .and_then(|g| g.get("parts"))
+        .or_else(|| {
+            entry
+                .get("looks")
+                .and_then(|l| l.get("shape"))
+                .and_then(|s| s.get("shapes"))
+        })?
+        .arr()?;
+    let int = |v: &Json| match v {
+        Json::Int(n) => i64::try_from(*n).ok(),
+        _ => None,
+    };
+    let mut top: Option<i64> = None;
+    for sh in shapes {
+        let level = ["pitch", "roll"]
+            .iter()
+            .all(|k| sh.get(k).is_none_or(|v| int(v) == Some(0)));
+        if !level || sh.get("scale").is_some() {
+            return None;
+        }
+        let y = int(sh.get("at")?.arr()?.get(1)?)?;
+        let t = match sh.get("kind")?.str()? {
+            "box" | "rbox" => y + int(sh.get("size")?.arr()?.get(1)?)? / 2,
+            "cyl" | "cone" => y + int(sh.get("h")?)?,
+            _ => return None,
+        };
+        top = Some(top.map_or(t, |m| m.max(t)));
+    }
+    top
+}
+
+/// `geometry.solids_mm` as field 12's rows. Each row is seven whole mm, `[cx, cz, hx, hz, yaw mdeg, y0, y1]`, its half
+/// sizes and heights none below 0 and its top above its bottom, else `kind.invalid`. That is the seven a kind gives:
+/// a seeded thing's nine (the import's tag and `abs` after them) are refused by name, not read as seven. A value
+/// past [`BOUNDS_MOST_MM`] either way is `kind.too-large`, as a bound past it is, so the µm arithmetic stays in `i64`.
+fn own_solids(v: &Json) -> Result<Value, Why> {
+    let int = |n: i64| match u64::try_from(n) {
+        Ok(u) => Value::Uint(u),
+        Err(_) => Value::Nint(n.unsigned_abs() - 1),
+    };
+    const ROW: &str = "[cx, cz, hx, hz, yaw_mdeg, y0, y1]";
+    let rows = v.arr().filter(|a| !a.is_empty()).ok_or((
+        "kind.invalid",
+        format!("geometry.solids_mm is a list of rows {ROW}"),
+    ))?;
+    let mut out = Vec::with_capacity(rows.len());
+    for (k, r) in rows.iter().enumerate() {
+        let n: Vec<i128> = r
+            .arr()
+            .and_then(|a| {
+                a.iter()
+                    .map(|x| match x {
+                        Json::Int(i) => Some(*i),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .ok_or((
+                "kind.invalid",
+                format!("geometry.solids_mm row {k} is whole mm {ROW}"),
+            ))?;
+        if n.len() == 9 {
+            return invalid(format!(
+                "geometry.solids_mm row {k} has nine values, a seeded thing's (its tag and abs): a kind's row is {ROW}"
+            ));
+        }
+        let Ok([cx, cz, hx, hz, yaw, y0, y1]) = <[i128; 7]>::try_from(n) else {
+            return invalid(format!("geometry.solids_mm row {k} is seven values {ROW}"));
+        };
+        let row = [cx, cz, hx, hz, yaw, y0, y1];
+        if let Some(big) = row.iter().find(|v| v.abs() > i128::from(BOUNDS_MOST_MM)) {
+            return Err((
+                "kind.too-large",
+                format!("geometry.solids_mm row {k}: {big} is over {BOUNDS_MOST_MM} mm"),
+            ));
+        }
+        if hx < 0 || hz < 0 || y0 < 0 || y1 <= y0 {
+            return invalid(format!(
+                "geometry.solids_mm row {k}: half sizes and heights none below 0, the top above the bottom"
+            ));
+        }
+        // Each is within ±BOUNDS_MOST_MM, so an i64.
+        out.push(Value::Array(
+            row.iter()
+                .map(|v| int(i64::try_from(*v).unwrap_or(0)))
+                .collect(),
+        ));
+    }
+    Ok(Value::Array(out))
+}
+
+/// A placed thing's slots field (field 13, `[[n, x, y, z, yaw mdeg, capacity]]` mm, the thing's frame) for a kind of
+/// this record, as the import writes a seeded thing's: each slot numbered 1, 2, ... in the record's order (as the kind
+/// numbers them), at its `at_mm`, turned `yaw_mdeg` (else 0), holding `most` (else 1). A slot with no `at_mm` gives no
+/// point (a hand, a carry). `None` for a record whose slots give no point, so a stand or a bay placed live seats parts
+/// at the points one seeded from a world's facts does.
+pub fn slots_of(entry: &Json) -> Option<Value> {
+    let whole = |v: Option<&Json>| match v {
+        Some(Json::Int(n)) => i64::try_from(*n).ok(),
+        _ => None,
+    };
+    let int = |n: i64| match u64::try_from(n) {
+        Ok(u) => Value::Uint(u),
+        Err(_) => Value::Nint(n.unsigned_abs() - 1),
+    };
+    let rows: Vec<Value> = (1i64..)
+        .zip(entry.get("slots")?.obj()?)
+        .filter_map(|(n, (_, s))| {
+            let at = s.get("at_mm")?.arr()?;
+            let [x, y, z] = [0, 1, 2].map(|k| whole(at.get(k)));
+            Some(Value::Array(vec![
+                int(n),
+                int(x?),
+                int(y?),
+                int(z?),
+                int(whole(s.get("yaw_mdeg")).unwrap_or(0)),
+                int(whole(s.get("most")).unwrap_or(1)),
+            ]))
+        })
+        .collect();
+    (!rows.is_empty()).then_some(Value::Array(rows))
 }
 
 /// The solids each creator kind gives what is placed of it ([`solids_of`]), by full name: kinds with none left out.
@@ -492,4 +741,102 @@ pub fn namespaces<'a>(names: impl Iterator<Item = &'a str>) -> std::collections:
     names
         .filter_map(|n| plain(n).split_once(':').map(|(ns, _)| ns.to_owned()))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn solids(text: &str) -> Result<Value, Why> {
+        own_solids(&json::parse(text).unwrap())
+    }
+
+    /// A creator's record with `solids_mm` as given, through [`read`].
+    fn record(solids_mm: &str) -> Result<Defined, Why> {
+        let text = format!(
+            r#"{{"format": "souls-entry/1", "kind": "yard:frame", "owner": "thing",
+                "geometry": {{"bounds_mm": [1219, 2438, 76], "solids_mm": {solids_mm}}}}}"#
+        );
+        read(text.as_bytes(), &|_| false)
+    }
+
+    #[test]
+    fn a_kinds_own_solids_are_field_12s_rows() {
+        let rows = solids("[[-572, 0, 38, 38, 0, 0, 2438], [572, 0, 38, 38, 0, 0, 2438]]").unwrap();
+        let u = Value::Uint;
+        assert_eq!(
+            rows,
+            Value::Array(vec![
+                Value::Array(vec![
+                    Value::Nint(571),
+                    u(0),
+                    u(38),
+                    u(38),
+                    u(0),
+                    u(0),
+                    u(2438)
+                ]),
+                Value::Array(vec![u(572), u(0), u(38), u(38), u(0), u(0), u(2438)]),
+            ])
+        );
+        // The rack frame's content entry gives its two posts, as the import gives a seeded frame's.
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../content/kinds/construction/rack_upright.json"
+        );
+        let entry = json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(solids_of(&entry), Some(rows));
+        assert!(record("[[-572, 0, 38, 38, 0, 0, 2438], [572, 0, 38, 38, 0, 0, 2438]]").is_ok());
+    }
+
+    #[test]
+    fn a_value_past_a_kilometre_is_too_large() {
+        for row in [
+            "[[1000001, 0, 1, 1, 0, 0, 1]]",
+            "[[-1000001, 0, 1, 1, 0, 0, 1]]",
+            "[[0, 0, 1, 1, 0, 0, 1000001]]",
+        ] {
+            assert_eq!(solids(row).unwrap_err().0, "kind.too-large", "{row}");
+            assert_eq!(
+                record(row).err().map(|e| e.0),
+                Some("kind.too-large"),
+                "{row}"
+            );
+        }
+        assert!(
+            solids("[[1000000, 0, 1, 1, 0, 0, 1000000]]").is_ok(),
+            "a kilometre is the most"
+        );
+    }
+
+    #[test]
+    fn a_list_not_of_rows_is_refused_not_the_box() {
+        for bad in [
+            "7",
+            "[]",
+            "[7]",
+            "[[0, 0, 1, 1, 0, 0]]",
+            "[[0, 0, 1, 1, 0, 0, \"tall\"]]",
+            "[[0, 0, -1, 1, 0, 0, 10]]",
+            "[[0, 0, 1, 1, 0, -1, 10]]",
+            "[[0, 0, 1, 1, 0, 10, 10]]",
+        ] {
+            assert_eq!(solids(bad).unwrap_err().0, "kind.invalid", "{bad}");
+            assert_eq!(
+                record(bad).err().map(|e| e.0),
+                Some("kind.invalid"),
+                "{bad}"
+            );
+        }
+        // A seeded thing's nine (the import's tag and abs) are named, not read as seven.
+        let nine = solids("[[-572, 0, 38, 38, 0, 0, 2438, 0, 0]]").unwrap_err();
+        assert_eq!(nine.0, "kind.invalid");
+        assert!(nine.1.contains("nine values"), "{}", nine.1);
+        // A content entry with such a list gives no solids, not the bounds' box.
+        let entry = json::parse(
+            r#"{"geometry": {"bounds_mm": [1219, 2438, 76], "solids_mm": [[0, 0, 1]]}}"#,
+        )
+        .unwrap();
+        assert_eq!(solids_of(&entry), None);
+    }
 }

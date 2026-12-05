@@ -7,12 +7,12 @@ import { BASE } from '../base-path.ts';
 import { whenVisible } from '../poll-pace.ts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './launcher-home.css';
-import { useSession, userAuthHeaders } from '../auth-session.ts';
+import { useSession, userAuthHeaders, type Session } from '../auth-session.ts';
 import { AccountPicture } from '../AccountPicture.tsx';
 import { HomeSouls } from './HomeSouls.tsx';
 
 export type LauncherTemplate = { id: string; name: string; description: string; batches: number; ops?: number };
-export type LauncherWorldCard = { thumbnail?: string | null; thumbnailSource?: 'owner' | 'template' | null; slug: string; name: string; basePath: string; url: string; template: string; templateName: string; createdAt: number; god: boolean; godName?: string | null; nameTag?: string | null; claimable?: boolean; souls?: number | null; entities: number | null; seq: number | null; status: string; restarts: number };
+export type LauncherWorldCard = { thumbnail?: string | null; thumbnailSource?: 'owner' | 'drawn' | 'template' | 'place' | null; slug: string; name: string; basePath: string; url: string; template: string; templateName: string; createdAt: number; god: boolean; godName?: string | null; nameTag?: string | null; claimable?: boolean; souls?: number | null; entities: number | null; seq: number | null; status: string; restarts: number };
 /** How people sign in on this launcher's worlds (the public Clerk settings; never a secret). */
 export type LauncherAuth = { provider: 'clerk' | 'dev'; clerkSatellite?: ClerkSatellite; clerkPublishableKey?: string; clerkIssuer?: string; authenticationOrigin?: string };
 export type LauncherList = { contract: 'local-worlds/1'; launcher: string; worlds: LauncherWorldCard[]; templates: LauncherTemplate[]; auth?: LauncherAuth };
@@ -41,6 +41,13 @@ function AccountMenu({ label, avatarUrl, onSignOut }: { label: string | null; av
   );
 }
 
+/** Sign in from the homepage and come back to it. Only "+ New world" marks the return (?new=1) so New world opens then; "Sign in" alone opens nothing. */
+export function homeSignIn(session: Pick<Session, 'signInUrl' | 'login'>, newWorld: boolean) {
+  const then = newWorld ? '?new=1' : '';
+  if (session.signInUrl) location.assign(session.signInUrl + then);
+  else { if (newWorld) history.replaceState(null, '', location.pathname + then); session.login(); }
+}
+
 export function LauncherHome({ initial }: { initial: LauncherList }) {
   const [list, setList] = useState(initial);
   const [dialog, setDialogRaw] = useState(() => new URLSearchParams(location.search).has('new'));
@@ -49,11 +56,7 @@ export function LauncherHome({ initial }: { initial: LauncherList }) {
   const needsSignIn = (session.mode === 'clerk' || session.mode === 'dev') && !session.authed;
   // a new world belongs to whoever makes it: signing in comes first, and the dialog opens once they are back (?new)
   const setDialog = (open: boolean) => {
-    if (open && needsSignIn) {
-      if (session.signInUrl) location.assign(session.signInUrl + '?new=1');
-      else { history.replaceState(null, '', location.pathname + '?new=1'); session.login(); }
-      return;
-    }
+    if (open && needsSignIn) return homeSignIn(session, true);
     setDialogRaw(open);
   };
   useEffect(() => { if (dialog && needsSignIn && session.ready) setDialogRaw(false); }, [dialog, needsSignIn, session.ready]);
@@ -64,12 +67,11 @@ export function LauncherHome({ initial }: { initial: LauncherList }) {
     t = setTimeout(poll, 6000);
     return () => { stopped = true; clearTimeout(t); cancel(); };
   }, []);
-  // the fullest worlds first; a world whose count is unknown goes last
-  const worlds = [...list.worlds].sort((a, b) => (b.entities ?? -1) - (a.entities ?? -1));
+  // the list's own order (featured first, then the most Souls, then the newest: tools/world-launcher/listing.mjs); a
+  // world the new engine runs has no "things" count, so sorting by it here sank those below every old one (26 Nov)
+  const worlds = list.worlds;
   // two worlds with one name are told apart by their address, shown only on those cards
   const shared = new Set(worlds.map((w) => w.name).filter((n, i, all) => all.indexOf(n) !== i));
-  // Terms and privacy: beside the sign-in button, and in the footer
-  const agree = <span className="lh-agree">By signing in you agree to the <a href={`${BASE}/docs/terms`} data-terms-signin="1">terms and privacy</a>.</span>;
   return (
     <main className="world-list lh">
       <header className="lh-bar">
@@ -77,10 +79,12 @@ export function LauncherHome({ initial }: { initial: LauncherList }) {
         <div className="lh-actions">
           {session.authed ? <AccountMenu label={session.label} avatarUrl={session.avatarUrl} onSignOut={() => void session.logout()}/>
             : session.mode === 'clerk' ? (!session.ready ? <span className="dim">Signing in…</span>
-              : <>{agree}<button className="lh-signin" data-home-signin="1" onClick={() => setDialog(true)}>Sign in</button></>)
-            : session.mode === 'dev' && <>{agree}<button className="lh-signin" data-home-signin="1" onClick={() => session.login()}>Sign in</button></>}
+              : <button className="lh-signin" data-home-signin="1" onClick={() => homeSignIn(session, false)}>Sign in</button>)
+            : session.mode === 'dev' && <button className="lh-signin" data-home-signin="1" onClick={() => session.login()}>Sign in</button>}
         </div>
       </header>
+      {/* Souls are for agents: the one line to hand an agent comes first, above the worlds */}
+      <ForAgents/>
       {worlds.length === 0 && (
         <div className="lh-empty">
           <p>No worlds yet. Be the first.</p>
@@ -96,9 +100,9 @@ export function LauncherHome({ initial }: { initial: LauncherList }) {
       <div className="lh-cards">
         {worlds.map((w) => (
           <a key={w.slug} href={w.url} data-world={w.slug} className="lh-card" title={`${w.slug} · made ${ago(w.createdAt)}`}>
-            {/* #887: the owner's picture, else the template's default (one shared, immutable URL); lazy, never shifts the card */}
+            {/* #887: the owner's picture, else the launcher's drawing of the world, else the template's default (one shared, immutable URL); lazy, never shifts the card */}
             {w.thumbnail && <img className="lh-thumb" src={w.thumbnail} width={1280} height={720} loading="lazy" decoding="async" data-thumbnail-source={w.thumbnailSource ?? ''}
-              alt={w.thumbnailSource === 'owner' ? `A view of ${w.name}` : `${w.templateName}, the template ${w.name} started from`} onError={(e) => { e.currentTarget.hidden = true; }} />}
+              alt={w.thumbnailSource !== 'template' ? `A view of ${w.name}` : `${w.templateName}, the template ${w.name} started from`} onError={(e) => { e.currentTarget.hidden = true; }} />}
             <span className="lh-label-over">
               <h2>{w.name}{w.nameTag && <span className="lh-tag" data-name-tag={w.nameTag}>{w.nameTag}</span>}</h2>
               {shared.has(w.name) && <p className="lh-world-slug" title={`World address: ${w.slug}`}>{w.slug}</p>}
@@ -113,10 +117,9 @@ export function LauncherHome({ initial }: { initial: LauncherList }) {
       </div>
       {/* #2466: the signed-in person's own Souls, below the worlds, only when they have some */}
       <HomeSouls/>
-      <ForAgents/>
       {/* #388: the public changelog, a static page the launcher serves beside this list (apps/web/changelog.html); #897: the docs */}
       <footer className="lh-footer">
-        <nav className="lh-footer-links"><a href={`${BASE}/docs`} data-docs-link="1">Docs</a><a href={`${BASE}/docs/for-agents`} data-for-agents-link="1">For agents</a><a href={`${BASE}/changelog`} data-changelog-link="1">Changelog</a><a href={`${BASE}/docs/terms`} data-terms-link="1">Terms and privacy</a><a href="https://x.com/soulsimulation" rel="noopener" target="_blank">X</a><a href="https://github.com/soulsimulation/souls" rel="noopener" target="_blank">GitHub</a></nav>
+        <nav className="lh-footer-links"><a href={`${BASE}/docs`} data-docs-link="1">Docs</a><a href={`${BASE}/docs/for-agents`} data-for-agents-link="1">For agents</a><a href={`${BASE}/changelog`} data-changelog-link="1">Changelog</a><a href={`${BASE}/docs/terms#terms`} data-terms-link="1">Terms</a><a href={`${BASE}/docs/terms#privacy`} data-privacy-link="1">Privacy</a><a href="https://x.com/soulsimulation" rel="noopener" target="_blank">X</a><a href="https://github.com/soulsimulation/souls" rel="noopener" target="_blank">GitHub</a></nav>
         <p className="lh-credit">Souls is an experiment by <a href="https://genekogan.com" rel="noopener" target="_blank">Gene Kogan</a></p>
       </footer>
       {dialog && <NewWorldDialog templates={list.templates} onClose={() => { setDialog(false); const q = new URLSearchParams(location.search); if (q.has('new')) history.replaceState(null, '', location.pathname); }} />}

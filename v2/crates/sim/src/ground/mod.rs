@@ -7,12 +7,39 @@
 //!   box whose height span meets the body's ([`BODY_LOW`] to [`BODY_HIGH`] above the floor) is taken away, grown by
 //!   the same amount, and so are the doorways (a doorway is never floor), the floors of buildings standing on the
 //!   open ground (each is a node of its own) and the waters, which are cut beside it ([`OpenGround::cut_water`]).
+//! - **Under seats and tables.** A thing's boxes are its parts at least 0.3 m tall (kit/2's colliders): a bench
+//!   seat's are its two end legs, a table's its four legs, so the plank and the top blocked nothing. A thing with a
+//!   slot above [`STEP`] and within [`BODY_HIGH`] (a seat, a surface, a bunk) also has the box its legs span, up to
+//!   that slot (`scene::under_slots`): no body stands inside a bench or a table, and a walk to one ends beside it. A
+//!   thing with no such slot whose boxes all end above [`STEP`] and within [`BODY_HIGH`] and stand off one line (a
+//!   table with no surface slot, not a gate's two posts) has the box they span, up to where they end (#5726). Not
+//!   a thing more than [`scene::UNDER_MOST`] across (a campfire's ring of logs, a swing set), a building, or one with a
+//!   slot at floor height inside that box (a kiosk its vendor stands in), nor one whose kind says its ground stays open
+//!   (`geometry.under: "open"`, [`scene::F_UNDER_OPEN`]: a rack's part).
+//!   The box is the legs' whole span, so their cuts never seal a pocket between two such things. A seat's stand point
+//!   is never moved into ground sealed off from the main ground (`View::sealed`). Every reader of a thing's boxes in the engine
+//!   sees it (the cut, a seat's footprint a body climbs out over at a rise or a restart, G2's safety); the import's
+//!   stand points (`import_eden::clear_stand_points`) do not, and are moved clear when the seats are registered.
 //! - **Ground cover.** A floor on the open ground that holds no room and lies within [`STEP`] of the ground
 //!   (Eden's footpaths, lawns, garden beds, shores, piers) is not a node of its own to walk: it is open ground, added
 //!   back over any water it lies on, so a pier reaches out over the sea. A body on it stays on the open ground (its
-//!   support, at the ground's height, T4 rule 6), crossing its edge is no hop and no transfer, and a named place
+//!   support, T4 rule 6) and stands on the cover's top, never inside it on the terrain under it (#5906: the heights
+//!   the mover reads carry the covers' tops, `scene::Terrain::with_tops`, all over it: on a slope a flat cover's low
+//!   end stands higher over the terrain than its middle, and a body there stands on its top, #5984; the cut, the index
+//!   and the buildings read the terrain alone), crossing its edge is no hop and no transfer, except where the edge
+//!   stands more than a [`STEP`] over what lies beyond (`scene::high_edges`), where the ground is cut along it; and a named place
 //!   holds nobody (T2). Its thing's boxes (a pier's rails, a court's posts) are cut like any other. Its floor node
 //!   has no ground of its own (`ground-cover`).
+//! - **Low boxes** (#5916). A box whose top lies more than 10 mm ([`scene::SUNK`]) and no more than a [`STEP`] above
+//!   the floor under it is low. One at least a body's footprint ([`scene::FOOTPRINT`]) wide both ways is stood on:
+//!   on the open ground of a world with terrain: its top joins the covers' tops (`scene::box_tops`), and the ground
+//!   under it is not cut. One narrower (a bucket, a plank), on a floor, or on a ground with no terrain is walked round,
+//!   cut away like a body-high box, unless it is no higher than a stride clears ([`scene::STRIDE`], half a step: a
+//!   beam or a board lying on the ground, a rack's parts laid out), which is stepped over. A body's feet are never
+//!   below what it stands on: `walk.body-sunk` names one that is (`crate::walk::town::Town::sunk`). A box is low only
+//!   where it is low all over (`scene::box_over_lowest`: on a slope, its downhill side). A thing that can be carried
+//!   (`replica::kinds::defined::carried_of`, from its kind's record at each cut) is never stood on: its low boxes are
+//!   walked round or stepped over.
 //! - **Steps.** A floor of a building on the open ground, whose outline's edge bounds a surface within [`STEP`] of the
 //!   ground (a shop's porch, 100 mm up), steps down there: each such edge is a doorway of no depth (`Doorway::step`),
 //!   taken from neither side, whose passage is cut like any doorway's. N4 makes it a link from the floor to the
@@ -20,6 +47,12 @@
 //!   stretch of edge and lie within [`STEP`] of each other in height (a bridge's deck, quads 100 to 145 mm apart) are
 //!   cut as two heights, each shrunk at that edge like any other; the stretch is a step too, at the height between
 //!   them, which N4 makes a link from the floor to itself (#3224). Surfaces further apart are joined only by a stair.
+//!   A floor with no room on the open ground (a deck, a stage, a platform) whose top at an open edge lies more than a
+//!   step above the ground and no more than two gets a tread at half that height along that edge, so it is stepped
+//!   up onto as an entrance flight of two risers; a higher top is reached only by its own stairs, ramps or ladders,
+//!   and a walk onto one with none is refused `walk.top-too-high` (#5906, `scene::treads_of`). A tread keeps clear of
+//!   the things about it: another thing's boxes and its floors above the tread, and the landing before a doorway onto
+//!   the ground; a local edit reads the things within two treads' depth of it again (`open::Index::recut`).
 //!   Boxes overlap and cross the floor's edge, so they are a union taken away, never a list of holes; a floor may
 //!   fall into several pieces, and each piece is cut into triangles that keep its edges (`i_triangle`, then
 //!   Delaunay flips).
@@ -35,8 +68,9 @@
 //!   floor). A floor's vertices carry its surface's height. The open ground's are at 0, its plan: the routes, the
 //!   doorways' meets and the spots read it as one level. Its heights are the terrain's (N11a, #2735, from N1b's
 //!   `scene::Terrain`, read by [`OpenGround::of`]): the mover reads them at the point inside every triangle that
-//!   lies on the terrain ([`OpenGround::on_terrain`], `crate::mover::Surface::on_terrain`), and a triangle with a
-//!   corner or its middle over water (ground cover: a pier, a shore) keeps 0, the cover's height as before. Cutting
+//!   lies on the terrain ([`OpenGround::on_terrain`], `crate::mover::Surface::on_terrain`), dry ground over water too
+//!   (ground cover: a pier, a shore), whose height there is the cover's top (#5984; it kept the plan's 0 before, up
+//!   the hill beside a water too, under the terrain). Cutting
 //!   through every 1 m sample instead made Eden's open ground 24 times the triangles and slowed N15's thousand
 //!   walkers past real time; heights on the vertices made the routes' one level many.
 //! - **Things on the terrain.** What stands on the open ground is measured from the ground under it, not from the
@@ -72,6 +106,15 @@
 //!   not cut. A part moved to a new parent with its boxes (a transfer, not a creator's edit) touches its old ground and
 //!   its new, so the commit that seats or takes it asks for G3's rebuild (`crate::activity::seating::Seating::write`).
 //!   A body standing where a part would be seated is found by [`scene::stands_in`].
+//! - **A floor made by a seating** (racks T9). A part may hold a floor of its own, as a building or a boat does: a
+//!   floor node under it, its surfaces in the part's frame (a sheet's top), and a flight its stairs' rows. Nothing
+//!   else is needed for it to be ground: lying within [`STEP`] of the ground it is ground cover; seated in a bay's
+//!   slot it is a floor at the slot's height, shrunk at its edges like any floor, and at [`BODY_HIGH`] or more above
+//!   the ground the open ground under it stays open (a deck one walks under); carried it is no floor at all
+//!   ([`scene::carried`]: the route map does not read a carried thing as a building). The commit that seats or takes
+//!   it touches its floor and the open ground ([`changed`]), so G3 cuts both again and installs them with the commit.
+//!   A flight's top lands on the floor it meets at its height, as a roof stair's does (`crate::links`), and its foot
+//!   on the open ground. The floor is never stored apart from the part: it is where the part is.
 //!
 //! A [`Turn`] moves the node's geometry into a turned and shifted frame before it is put on the grid; the door table
 //! (36 yaws, 25 offsets) uses it to show the cut does not depend on where the grid falls.
@@ -83,6 +126,9 @@ pub mod exits;
 pub mod open;
 pub mod scene;
 pub mod sizes;
+
+#[cfg(test)]
+mod resting_parts;
 
 use crate::gaits::{Ground, WADE_DEPTH};
 use i_overlay::core::fill_rule::FillRule;
@@ -349,7 +395,27 @@ fn sector(g: &[P; 16], v: (i64, i64)) -> usize {
 /// reflex corner, where the bands leave a gap, the 16-gon's fan from the one band's end to the other's, from the
 /// corner before the gap to the corner after it. A convex corner needs none: there the two bands overlap.
 fn edges_grown(shapes: &IntShapes<i32>, d: i64, out: &mut Vec<Vec<P>>) {
+    edges_grown_but(shapes, d, &[], out);
+}
+
+/// [`edges_grown`], less the band of each edge that lies on one of `seams` (within [`scene::SEAM`], on the grid).
+fn edges_grown_but(shapes: &IntShapes<i32>, d: i64, seams: &[(P, P)], out: &mut Vec<Vec<P>>) {
     let g = sixteen(d);
+    let near = (scene::SEAM / 1000).max(1);
+    let on_seam = |a: P, b: P| {
+        seams.iter().any(|&(c, e)| {
+            let (ex, ez) = (i64::from(e.x - c.x), i64::from(e.y - c.y));
+            let len = (ex * ex + ez * ez).isqrt();
+            if len == 0 {
+                return false;
+            }
+            let off = |p: P| (ex * i64::from(p.y - c.y) - ez * i64::from(p.x - c.x)).abs() / len;
+            let along = |p: P| (ex * i64::from(p.x - c.x) + ez * i64::from(p.y - c.y)) / len;
+            [a, b]
+                .iter()
+                .all(|&p| off(p) <= near && along(p) >= -near && along(p) <= len + near)
+        })
+    };
     for c in shapes.iter().flatten() {
         let n = c.len();
         let normal = |a: P, b: P| {
@@ -365,12 +431,14 @@ fn edges_grown(shapes: &IntShapes<i32>, d: i64, out: &mut Vec<Vec<P>>) {
                 continue;
             }
             let (nx, nz) = normal(a, b);
-            out.push(vec![
-                a,
-                b,
-                P::new(b.x + nx as i32, b.y + nz as i32),
-                P::new(a.x + nx as i32, a.y + nz as i32),
-            ]);
+            if !on_seam(a, b) {
+                out.push(vec![
+                    a,
+                    b,
+                    P::new(b.x + nx as i32, b.y + nz as i32),
+                    P::new(a.x + nx as i32, a.y + nz as i32),
+                ]);
+            }
             let (ex, ez) = (i64::from(b.x - a.x), i64::from(b.y - a.y));
             let (fx, fz) = (i64::from(o.x - b.x), i64::from(o.y - b.y));
             let turn = ex * fz - ez * fx;
@@ -474,11 +542,14 @@ fn inside_convex(r: &[P], p: P) -> bool {
 }
 
 /// A scene on the grid, grown for one radius: what every cut of it (a floor's, or each square's) takes away.
+/// A grown box: its outline, its height span, its bounds, and whether, when low, it is walked round (#5916).
+type GrownBox = (Vec<P>, i64, i64, [i32; 4], bool);
+
 struct Grown {
     /// By surface height: the surfaces at that height (a floor) and what is taken from them.
     levels: Vec<(i64, Vec<Vec<P>>)>,
-    /// Grown boxes, each with its height span and bounds.
-    boxes: Vec<(Vec<P>, i64, i64, [i32; 4])>,
+    /// Grown boxes, each with its height span, bounds and whether, when low, it is walked round, not stood on (#5916).
+    boxes: Vec<GrownBox>,
     /// Grown doorways and footprints (with their heights): never walkable.
     never: Vec<(Vec<P>, i64, [i32; 4])>,
     /// Waters, taken from the open ground before its cover is added back.
@@ -497,9 +568,38 @@ fn spans(y0: i64, y1: i64, floor: i64) -> bool {
     y1 > floor + BODY_LOW * 1000 && y0 < floor + BODY_HIGH * 1000
 }
 
+/// Whether a box from `y0` to `y1` blocks a body on the floor at `floor`: it spans the body ([`spans`]), or it is low
+/// there ([`scene::low`]), higher than a stride clears ([`scene::STRIDE`]) and walked `round` (#5916: a bucket, a
+/// crate's lid, or any such low box no top carries), never into. A low box wide enough on the open ground is stood on
+/// ([`scene::box_tops`]); one no higher than a stride (a beam lying on the ground) is stepped over.
+fn blocks(y0: i64, y1: i64, round: bool, floor: i64) -> bool {
+    spans(y0, y1, floor)
+        || (round && y0 < y1 && scene::low(y1 - floor) && y1 - floor > scene::STRIDE)
+}
+
+/// How far beyond a body's radius the walkers' ground is cut round a box, mm: [`MARGIN`] and 1 ([`prepare`]).
+pub const CUT_ROOM: i64 = MARGIN + 1;
+
+/// Whether the walkers' ground, cut round the box `ring` (µm) for a body of `radius` mm, leaves a body whose feet are
+/// at `p` (µm) off it (#5547): `p` within the box grown as [`prepare`] grows it (by the radius and [`CUT_ROOM`], an
+/// octagon), its edge and a millimetre of the grid's rounding counted in. Before, a put judged its crew against a circle
+/// of the radius and the margin, and a back 341 mm from a post stood clear of it but off the ground cut round it.
+pub fn cut_round(ring: &[[i64; 2]; 4], p: [i64; 2], radius: i64) -> bool {
+    let d = radius + CUT_ROOM + 1;
+    let Some(oct) = grow_box(ring, d) else {
+        return scene::within(ring, p, d * 1000);
+    };
+    let cross = |a: [i64; 2], b: [i64; 2]| {
+        i128::from(b[0] - a[0]) * i128::from(p[1] - a[1])
+            - i128::from(b[1] - a[1]) * i128::from(p[0] - a[0])
+    };
+    let sides: Vec<i128> = (0..8).map(|k| cross(oct[k], oct[(k + 1) % 8])).collect();
+    sides.iter().all(|&c| c >= 0) || sides.iter().all(|&c| c <= 0)
+}
+
 fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
     let q = quat(t.yaw_mdeg)?;
-    let d = radius + MARGIN + 1;
+    let d = radius + CUT_ROOM;
     let g = |p: [i64; 2]| on_grid(&q, &t, p);
     let mut levels: Vec<(i64, Vec<Vec<P>>)> = Vec::new();
     for sf in &s.surfaces {
@@ -530,7 +630,19 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
             0
         };
         flat.push((r, b.y0 - lift, b.y1 - lift));
-        boxes.push((gr, b.y0 - lift, b.y1 - lift, bb));
+        // On the open ground a box's top is how far it stands over the ground where that lies lowest under it (#5916):
+        // on a slope its downhill side is higher than its middle, and a body there would stand inside it. A low box is
+        // stood on only where its top can carry a body: low all over, wide enough, of a thing that can't be carried, on
+        // the open ground of a world with terrain ([`scene::box_tops`]). Elsewhere (a floor, a ground with no terrain,
+        // a load) it is walked round, or stepped over when no higher than a stride.
+        let (top, stood) = if s.open {
+            let over = scene::box_over_lowest(s.terrain.as_ref(), b);
+            let stood = s.terrain.is_some() && !b.loose && scene::wide(b) && scene::low(over);
+            ((b.y1 - lift).max(over), stood)
+        } else {
+            (b.y1, false)
+        };
+        boxes.push((gr, b.y0 - lift, top, bb, !stood));
     }
     let mut never = Vec::new();
     let mut doors = Vec::new();
@@ -635,6 +747,24 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
         let bb = bounds(&r);
         covers.push((r, bb));
     }
+    // #5984: a cover is a top to stand on all over, so on a slope its low end can stand more than a step over what lies
+    // beyond its edge. Nobody steps on or off there: the ground is cut along that stretch, as along a footprint's edge.
+    if s.open
+        && !s.covers.is_empty()
+        && let Some(raw) = s.terrain.as_ref()
+    {
+        let lifted = raw.with_tops(&s.covers);
+        for c in &s.covers {
+            for (p0, p1) in scene::high_edges(raw, &lifted, &s.waters, c) {
+                let mut parts = Vec::new();
+                edges_grown(&vec![vec![vec![g(p0)?, g(p1)?]]], d, &mut parts);
+                for p in parts {
+                    let bb = bounds(&p);
+                    never.push((p, i64::MIN, bb));
+                }
+            }
+        }
+    }
     let mut areas = Vec::new();
     for a in s.areas.iter().filter(|a| !a.is_empty()) {
         areas.push(bounds(
@@ -658,8 +788,8 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
 fn cut_level(g: &Grown, subj: IntShapes<i32>, y: i64, window: Option<[i32; 4]>) -> IntShapes<i32> {
     let hit = |b: &[i32; 4]| window.is_none_or(|w| meets_box(b, &w));
     let mut clip: Vec<Vec<P>> = Vec::new();
-    for (r, y0, y1, bb) in &g.boxes {
-        if spans(*y0, *y1, y) && hit(bb) {
+    for (r, y0, y1, bb, round) in &g.boxes {
+        if blocks(*y0, *y1, *round, y) && hit(bb) {
             clip.push(r.clone());
         }
     }
@@ -687,49 +817,6 @@ fn piece(shape: &IntShape<i32>, y: i64, ground: Ground) -> Piece {
         triangles: t.indices.chunks(3).map(|c| [c[0], c[1], c[2]]).collect(),
         ground,
     }
-}
-
-/// Whether `p` lies inside `shape` (its outer ring less its holes) and on none of its edges.
-fn strictly_inside(shape: &IntShape<i32>, p: P) -> bool {
-    let mut odd = false;
-    for c in shape {
-        for k in 0..c.len() {
-            let (a, b) = (c[k], c[(k + 1) % c.len()]);
-            let cross = i64::from(b.x - a.x) * i64::from(p.y - a.y)
-                - i64::from(b.y - a.y) * i64::from(p.x - a.x);
-            let within = |u: i32, v: i32, w: i32| u.min(v) <= w && w <= u.max(v);
-            if cross == 0 && within(a.x, b.x, p.x) && within(a.y, b.y, p.y) {
-                return false;
-            }
-            if (a.y > p.y) != (b.y > p.y) {
-                // Where the edge crosses the point's row, compared without dividing.
-                let lhs = i64::from(p.x - a.x) * i64::from(b.y - a.y);
-                let rhs = i64::from(b.x - a.x) * i64::from(p.y - a.y);
-                if (b.y > a.y && lhs < rhs) || (b.y < a.y && lhs > rhs) {
-                    odd = !odd;
-                }
-            }
-        }
-    }
-    odd
-}
-
-/// Whether `p` lies inside or on any of `rings` (each one closed ring, any winding).
-fn in_any(rings: &[Vec<P>], p: P) -> bool {
-    rings.iter().any(|r| {
-        let shape: IntShape<i32> = vec![r.clone()];
-        strictly_inside(&shape, p)
-            || (0..r.len()).any(|k| {
-                let (a, b) = (r[k], r[(k + 1) % r.len()]);
-                let cross = i64::from(b.x - a.x) * i64::from(p.y - a.y)
-                    - i64::from(b.y - a.y) * i64::from(p.x - a.x);
-                cross == 0
-                    && a.x.min(b.x) <= p.x
-                    && p.x <= a.x.max(b.x)
-                    && a.y.min(b.y) <= p.y
-                    && p.y <= a.y.max(b.y)
-            })
-    })
 }
 
 /// Where the ring `cs` (a doorway's own axes: along, across) lies nearest to `face` on the line across the doorway at
@@ -769,7 +856,7 @@ fn meets(
             continue;
         }
         let mut clip = Vec::new();
-        for (r, y0, y1, bb) in &g.boxes {
+        for (r, y0, y1, bb, _) in &g.boxes {
             if spans(*y0, *y1, door.y - door.ground) && meets_box(bb, &window) {
                 clip.push(r.clone());
             }
@@ -869,6 +956,12 @@ fn square_ring(w: [i32; 4]) -> Vec<P> {
 
 /// The patch of a floor scene for one radius, turned by `t` before it is put on the grid.
 pub fn cut_floor(s: &Scene, radius: i64, t: Turn) -> Result<Patch, String> {
+    // A seam (racks T9) is no edge: the cut does not take the floor back from it, so the two floors meet there.
+    let q = quat(t.yaw_mdeg)?;
+    let mut seams = Vec::with_capacity(s.seams.len());
+    for (y, [a, b]) in &s.seams {
+        seams.push((*y, on_grid(&q, &t, *a)?, on_grid(&q, &t, *b)?));
+    }
     let g = prepare(s, radius, t)?;
     let mut patch = Patch {
         radius,
@@ -878,7 +971,12 @@ pub fn cut_floor(s: &Scene, radius: i64, t: Turn) -> Result<Patch, String> {
     for (y, rings) in &g.levels {
         let floor = op(rings, &[], OverlayRule::Union);
         let mut shrink = Vec::new();
-        edges_grown(&floor, g.d, &mut shrink);
+        let here: Vec<(P, P)> = seams
+            .iter()
+            .filter(|(sy, ..)| (sy - y).abs() <= scene::SEAM)
+            .map(|&(_, a, b)| (a, b))
+            .collect();
+        edges_grown_but(&floor, g.d, &here, &mut shrink);
         let floor = shapes_op(&floor, &shrink, OverlayRule::Difference);
         let shapes = cut_level(&g, floor, *y, None);
         let first = patch.pieces.len() as u32;
@@ -913,42 +1011,16 @@ impl OpenGround {
     }
 
     /// Per piece of `pieces` (cut from this open ground, dry or wet), per triangle: whether it lies on the terrain, so
-    /// that its heights are the terrain's. Not when there is no terrain; on dry ground, not when a corner or the middle
-    /// of the triangle lies in or on a water's outline (ground cover over water keeps 0). Wading ground lies on it (its
-    /// bed), water never (its level).
+    /// that its heights are the terrain's, its covers' tops included (`Terrain::with_tops`). Not when there is no
+    /// terrain. Dry ground over a water is ground cover (a pier, a shore), which the tops carry, so it lies on it too
+    /// (#5984: a triangle that kept the plan's 0 for a corner in a water also kept it up a hill beside it, under the
+    /// terrain). Wading ground lies on it (its bed), water never (its level).
     pub fn on_terrain(&self, pieces: &[Piece]) -> Vec<Vec<bool>> {
-        let wet = |p: P| {
-            self.0.waters.iter().any(|(r, bb)| {
-                bb[0] <= p.x
-                    && p.x <= bb[2]
-                    && bb[1] <= p.y
-                    && p.y <= bb[3]
-                    && in_any(std::slice::from_ref(r), p)
-            })
-        };
         pieces
             .iter()
             .map(|pc| {
-                if pc.ground != Ground::Dry {
-                    let on = self.1.is_some() && pc.ground == Ground::Wading;
-                    return vec![on; pc.triangles.len()];
-                }
-                pc.triangles
-                    .iter()
-                    .map(|t| {
-                        let c = t.map(|k| {
-                            let v = pc.vertices[k as usize];
-                            P::new(v[0], v[2])
-                        });
-                        let mid = P::new(
-                            ((i64::from(c[0].x) + i64::from(c[1].x) + i64::from(c[2].x)) / 3)
-                                as i32,
-                            ((i64::from(c[0].y) + i64::from(c[1].y) + i64::from(c[2].y)) / 3)
-                                as i32,
-                        );
-                        self.1.is_some() && !c.iter().chain([&mid]).any(|&p| wet(p))
-                    })
-                    .collect()
+                let on = self.1.is_some() && pc.ground != Ground::Water;
+                vec![on; pc.triangles.len()]
             })
             .collect()
     }
@@ -1270,15 +1342,44 @@ pub fn changed(before: &Tree, part: &Part) -> Vec<Id> {
         let changes = match &e.body {
             Body::Changes(changes) => changes,
             // A thing with boxes moved to a new parent (a part seated or taken out, N19 #3341): its old ground and
-            // its new. A body or a crew's node has none, so a body's hop through a doorway touches nothing.
-            Body::Transfer(TransferRec::Leave { node, .. }) => {
+            // its new. So is one that holds a floor of its own (racks T9: a sheet seated becomes a floor where it
+            // sits, a flight a way up). A body or a crew's node has neither, so a body's hop through a doorway touches
+            // nothing.
+            Body::Transfer(TransferRec::Leave { node, pose, .. }) => {
                 let solid = |h| {
                     before
                         .node(h)
                         .is_some_and(|n| n.fields().contains_key(&scene::F_SOLIDS))
+                        || before.children(h).unwrap_or(&[]).iter().any(|&c| {
+                            before
+                                .node(c)
+                                .is_some_and(|n| plain(n.kind().as_str()) == scene::FLOOR)
+                        })
                 };
                 if before.handle(*node).is_some_and(solid) {
                     ids.push(*node);
+                }
+                // A standing place beside it, in the parent it leaves or the one it goes to, is there only while
+                // nothing lies over it (racks T6, `scene::braced`): its thing's ground is read again.
+                let from = before
+                    .handle(*node)
+                    .and_then(|h| before.node(h))
+                    .and_then(|n| n.parent());
+                for p in [from, Some(pose.frame.node)].into_iter().flatten() {
+                    for &c in before
+                        .handle(p)
+                        .and_then(|h| before.children(h))
+                        .unwrap_or(&[])
+                    {
+                        let held = before.children(c).unwrap_or(&[]).iter().any(|&f| {
+                            before
+                                .node(f)
+                                .is_some_and(|n| n.fields().contains_key(&scene::F_WHILE_JOINED))
+                        });
+                        if let Some(n) = before.node(c).filter(|_| held) {
+                            ids.push(n.id());
+                        }
+                    }
                 }
                 continue;
             }
@@ -1326,3 +1427,76 @@ impl Cache {
         })
     }
 }
+
+#[cfg(test)]
+mod cut_round_tests {
+    use super::*;
+    use replica::ids::Scope;
+    use replica::pose::Frame;
+
+    /// #5547: a floor 6 m square with a 76 mm post in its middle (a rack frame's post, 2.4 m high), cut for the
+    /// standard body. Every point of a quarter-millimetre sweep out from the post, straight out from a face and out from a
+    /// corner at 45 and 22.5 degrees, that the cut floor leaves no place on is one [`cut_round`] counts in; straight out from a face it counts
+    /// in none 5 mm beyond the cut. The circle a put judged its crew by before (the radius and the margin) missed some.
+    #[test]
+    fn cut_round_holds_every_point_the_cut_ground_leaves_off_it() {
+        let m = 3_000_000;
+        let post = [
+            [-38_000, -38_000],
+            [38_000, -38_000],
+            [38_000, 38_000],
+            [-38_000, 38_000],
+        ];
+        let s = Scene {
+            surfaces: vec![scene::Surface {
+                y: 0,
+                ring: vec![[-m, -m], [m, -m], [m, m], [-m, m]],
+            }],
+            solids: vec![Solid {
+                ring: post,
+                y0: 0,
+                y1: 2_438_000,
+                loose: false,
+            }],
+            ..Scene::default()
+        };
+        let patch = cut_floor(&s, HUMAN_RADIUS, Turn::NONE).unwrap();
+        let node = Id::new(Scope([7; 16]), 1).unwrap();
+        let floor = crate::mover::Surface::new(node, patch.pieces);
+        let frame = Frame { node, slot: None };
+        let (mut off, mut missed, mut last) = (0, 0, 0);
+        for (corner, (dx, dz)) in [(false, (1_000, 0)), (true, (707, 707)), (true, (924, 383))] {
+            for k in 1_000..=1_800 {
+                let p = [
+                    38_000 + dx * k / 4,
+                    if corner { 38_000 } else { 0 } + dz * k / 4,
+                ];
+                let at = Vec3::new(p[0], 0, p[1]);
+                let cut = floor.place(node, frame, at, Quat::IDENTITY).is_err();
+                let counted = cut_round(&post, p, HUMAN_RADIUS);
+                assert!(!cut || counted, "off the cut ground, not counted in: {p:?}");
+                if cut {
+                    off += 1;
+                    missed += usize::from(!scene::within(&post, p, (HUMAN_RADIUS + MARGIN) * 1000));
+                    if !corner {
+                        last = k;
+                    }
+                }
+                if !corner && counted {
+                    assert!(
+                        k <= last + 20,
+                        "counted in 5 mm beyond the cut: {k} quarter mm, cut to {last}"
+                    );
+                }
+            }
+        }
+        println!(
+            "{off} points off the cut ground, the face's cut to {last} quarter mm; the old circle missed {missed}"
+        );
+        assert!(off > 0 && last > 1_200, "the sweep reaches the cut");
+        assert!(missed > 0, "the old circle missed the cut's edge");
+    }
+}
+
+#[cfg(test)]
+mod follower_spacing;

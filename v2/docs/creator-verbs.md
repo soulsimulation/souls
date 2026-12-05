@@ -26,19 +26,19 @@ rule (BUILDSAFE, G2): an edit that would cut off or bury a Soul is refused by na
 
 | eden-god | souls-god | Status |
 |---|---|---|
-| `describe <ref>`, `map`, `history`, `resolve` | `describe` gives every node (id, kind, parent, text) from the daemon's copy | partial: no per-ref read; `history` gap: #3694 |
+| `describe <ref>`, `map`, `history`, `resolve` | `describe` gives every node (id, kind, parent, its own name when it has one, text) from the daemon's copy | partial: no per-ref read; `history` gap: #3694 |
 | `mirror`, `snapshot`, `query`, `follow`, `stream` | the daemon keeps a live copy; `describe` reads it | retired: the copy is local |
 | `defs <words>`, `catalog`, `find`, `recommend`, `taxonomy` | `describe` kinds only | gap: #3696 |
-| `where`, `reach`, `clear`, `free`, `verify-use` | `check` runs any edit on the copy and names the refusal | partial: no free-space or reach read; no task |
-| `look`, `thumbnail`, `kit look` | none on souls-god; the web viewer and `souls view` show a Soul's sight | gap: no task (creator pictures; list picture is G10's setting) |
+| `where`, `reach`, `clear`, `free`, `verify-use` | `where`, `clear` and `free`, read from the creator's copy with no browser (#5006); `check` runs any edit on the copy and names the refusal | partial: no `reach` read |
+| `look`, `thumbnail`, `kit look` | `look`: a picture drawn here from the public stream, or with no picture the copy's words for it (what, where, what is in it, what is near, with ids and metres) | partial: no `thumbnail` or `kit look` |
 | `examples`, `gallery`, `parts` | the creator skill teaches by example | retired: docs |
 
 ## Building
 
 | eden-god | souls-god | Status |
 |---|---|---|
-| `place <def> --at x,z` | `place <kind> --in <id> --at x,y,z` (mm in the parent) | done |
-| `place --near/--inside/--on/--along/--against/--between/--facing/--count/--row/--grid` | `place --beside/--on/--facing`; `--row n --gap mm [--along x\|z]` and `--grid CxR --gap mm` as one all-or-none batch (R8a) | partial: near, inside, along, against, between and count no task |
+| `place <def> --at x,z` | `place <kind> --in <id> --at x,y,z` (metres in the parent) | done |
+| `place --near/--inside/--on/--along/--against/--between/--facing/--count/--row/--grid` | `place --beside/--on/--facing`; `--row n --gap m [--along x\|z]` and `--grid CxR --gap m` as one all-or-none batch (R8a) | partial: near, inside, along, against, between and count no task |
 | `place <path-def> --from --to`, `place <area-def> --rect/--circle/--area` | none | gap: roads and areas; zones in #3700, the rest no task |
 | `move <ref> --by / relations / --in` | `move <id> --at` (same parent) | partial: `--by` and relations with #3694; a new parent is a crossing |
 | `set --param --state` | `set <id> <field number> <value>` | partial: named params no task |

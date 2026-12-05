@@ -9,24 +9,26 @@ sends to these programs once the owner places its site file. Routing between the
 | What | Where | Owner, mode |
 |---|---|---|
 | The unprivileged user and group | `souls`, no shell, no home of its own | system user |
-| The programs: `supervisor`, `worldd`, `gatewayd`, `directoryd`, `deploy` (O7's, for the runbook's `world-deploy.sh`), `gateway-upgrade` (O16's, for `gateway-upgrade.sh`), `import-world` (X6), `register-world` (an imported world in the directory), `publish-template` (G9's `templates`, renamed because `/usr/local/lib/souls/templates` is W3b's catalogue, built on the machine from Eden's facts) | `/usr/local/lib/souls/` | root, 755 |
+| The programs: `supervisor`, `worldd`, `gatewayd` and its uploads checker `assets-check` (which a release's move also puts beside it), `directoryd`, `deploy` (O7's, for the runbook's `world-deploy.sh`), `gateway-upgrade` (O16's, for `gateway-upgrade.sh`), `import-world` (X6), `register-world` (an imported world in the directory), `publish-template` (G9's `templates`, renamed because `/usr/local/lib/souls/templates` is W3b's catalogue, built on the machine from Eden's facts) | `/usr/local/lib/souls/` | root, 755 |
 | The viewers' origin (`origin.mjs`, `cache.mjs`) and the page's files (V5) | `/usr/local/lib/souls/origin/`, `/usr/local/lib/souls/web/` | root, 644 |
 | The served client (R17: `eden.mjs`, the skills, the daemon's library, `soul-client.json`), at the version its skill declares; placed only when absent, so release-v2's move replaces it and a later install never puts an older one back. Today's launcher's cut-over fence checks it (`clientDir`) | `/usr/local/lib/souls/client/` | root, 644 |
 | Data: worlds, the directory's store, the view tier's stream files | `/var/lib/souls/{worlds,directory,views}` | souls, 750 |
 | The world route file, which today's launcher's cut-over fence also reads (the parent `/var/lib/souls` is 751) | `/var/lib/souls/routes/worlds.json` | souls, 755 |
 | The settings folder, which today's launcher enters (not lists) to read its cut-over binding, `cutover-binding.json` | `/etc/souls/` | root:souls, 751 |
 | The directory's arguments, written once, never overwritten | `/etc/souls/directory.args` | root:souls, 640 |
+| The view key (64 hex digits), written once, never overwritten: the directory (`--view-key` in `directory.args`) signs a signed-in page's view tokens with it and every world's gateway (`--view-key` in its `gateway-<world>.env`, from `place-world.sh`) checks them. An install made before 24 Nov 2026 has none: add the flag to both by hand, as soul.game was | `/etc/souls/view.key` | root:souls, 640 |
+| The mailbox key (64 hex digits), written once, never overwritten: every world's gateway (`--mailbox 127.0.0.1:7310 --mailbox-key` in its `gateway-<world>.env`, from `place-world.sh`) reads its owners' messages from the directory (`--mailbox-key` in `directory.args`) with it, so a message typed on a Soul's card reaches its client. An install made before 25 Nov 2026 had none, and every send was refused `no-mailbox`: the next release's move makes it (0600, souls) and adds the flags (below) | `/etc/souls/mailbox.key` | root:souls, 640 (made by a release: souls, 600) |
 | Secrets, `KEY=value`, written once (empty), never overwritten | `/etc/souls/secrets.env` | root, 600 |
 | What the install made (its record; see below) | `/etc/souls/install.state` | root, 644 |
 | Units | `souls.slice`, `worldd@.service` (O1) and its drop-in `worldd@.service.d/10-install.conf`, `souls-gateway@.service`, `souls-directory.service`, `souls-origin.service`, `souls-agents.service`, `souls-alarms.service` and its drop-in `souls-alarms.service.d/10-install.conf` (the one unit it starts) | root, 644 |
 
 The view tier runs inside each world's process (`worldd`), so it has no unit of its own. Every program runs as
-`souls` in `souls.slice`, whose `MemoryMax` is 14 GB: eleven worlds at their measured peaks (Eden 1.7 GB, the others
+`souls` in `souls.slice`, whose `MemoryMax` is 24 GB (14 GB until 24 Nov, 18 GB until 29 Nov, when 17 worlds filled it): eleven worlds at their measured peaks (Eden 1.7 GB, the others
 0.85 GB) with a third to spare, inside what the production host has left beside today's system (its units' comment has
 the numbers), and `MemoryLow` 2 GB for Eden's.
 Inside it a world may use 2 GB (O1) unless `v2/tools/ops/units/world-limits.json` gives it more (Eden 4 GB; the
 install writes its `worldd@<world>.service.d/limits.conf`, [world-restarting](world-restarting.md#how-a-world-runs)),
-a gateway 512 MB, the directory 256 MB, the origin 1 GB for all its processes (6 on 8 cores, `ORIGIN_PROCESSES`;
+a gateway 512 MB, the directory 256 MB, the origin 2 GB for all its processes (6 on 8 cores, `ORIGIN_PROCESSES`;
 [viewer cache](../viewer-cache.md)). The processor and the disk are shared, never capped: the slice's `CPUWeight`
 and `IOWeight` are 20 against the default 100, so when both systems are busy the new one gets a fifth of what today's
 gets, and all of it when today's is idle; neither system's world time is throttled. `TasksMax` is 4,096. Every unit
@@ -37,8 +39,32 @@ the origin and the agents' relay listen on loopback only (ports 7310, 7320 and 7
 `v2/entries`) to the world's gateway in a process apart from the viewers' origin, so a viewer join wave that saturates
 or restarts the origin drops no agent; its gauge is `/run/souls-agents/stats.json` (open agent sockets); each world's gateway gets its port from its own
 `/etc/souls/gateway-<world>.env`, written when the world is placed (X5). That file also names the world's kind
-entries (`--entries <world>/entries`), which the gateway serves to the world's paired clients at `/v2/entries` (#3760);
-a gateway whose entries folder is missing or empty refuses to start.
+entries (`--entries <world>/entries`), which the gateway serves to the world's paired clients at `/v2/entries` (#3760),
+and the world's kinds text beside them (`<world>/world.kinds`) at `/v2/kinds`, which a creator's client keeps to check
+its edits against; a gateway whose entries folder is missing or empty refuses to start. It ends with the world's
+uploads folder (`--uploads <world>/uploads`, #1960), where the creator's checked models and pictures are kept and
+served by hash; the gateway refuses to start without `assets-check` beside it.
+
+A world placed before 25 Nov 2026 has no `--uploads`, so its creator's uploads are refused `upload.off`. Once a
+release with `assets-check` has moved (it is then at `/usr/local/lib/souls/assets-check`), add it on the host as the
+view key was added, one world at a time, then restart that world's gateway:
+
+```sh
+for f in /etc/souls/gateway-*.env; do
+  w=${f#/etc/souls/gateway-}; w=${w%.env}
+  grep -q -- ' --uploads ' "$f" && continue
+  sudo sed -i "s|^GATEWAYD_ARGS=.*|& --uploads /var/lib/souls/worlds/worlds/$w/uploads|" "$f"
+  sudo systemctl restart "souls-gateway@$w"
+done
+```
+
+A world placed before 25 Nov 2026 has no `--mailbox`, so the owner's message box on a Soul's card answered
+`Message could not be sent (no-mailbox)`. Nothing is done by hand: every release's move applies it (`release.sh mailbox
+apply`, [release.md](../release.md)): the key made once (0600, the services' user), `--mailbox-key` added to
+`directory.args` and `--mailbox <the directory's --listen> --mailbox-key` to each `gateway-<world>.env` when missing,
+before the gateways and the directory restart on the release; after them it sends one owner's message through each
+world's gateway and stops with `release.mailbox-unreachable` unless each is accepted. `release.sh mailbox plan` (the
+release workflow's plan step) shows what it would change and changes nothing.
 
 **Does it fit beside today's system?** Production: 8 cores, 30.6 GB of memory, about 173 GB of disk free. Today's
 worlds use 6.3 GB, and their unit may use at most 26 GB (O14, `v2/docs/machines.md`). With the new system's 3 GB
@@ -50,7 +76,8 @@ slice that is at most 29 GB of 30.6 GB, 9.3 GB at today's use. Yes.
   [sleep-and-wake.md](sleep-and-wake.md)): it enables and starts it, and restarts it when its unit or drop-in
   changed. With no world asleep it only waits. Its drop-in (`souls-alarms.service.d/10-install.conf`) keeps it root,
   since it starts worlds, in the group souls with a group-writable socket, so worlds and gateways (the user souls)
-  reach it. Uninstall stops and disables it. Otherwise the one systemd call is `daemon-reload` when a unit file
+  reach it, and gives it `/etc/souls/secrets.env`, where the store is set (0.133 ST2). Uninstall stops and disables
+  it. Otherwise the one systemd call is `daemon-reload` when a unit file
   changed.
 - It never reads or writes today's units, users, data, proxy, DNS or firewall. `install.sh check` (run by CI in
   `v2/tools/ci.sh` and by the workflow) plans into an empty folder and compares every path it would write, and every
@@ -123,7 +150,9 @@ from `exportArgv` in `v2/tools/import-world/import-world.ts`: read access only t
 asset index, map and selected backup, and write access only to the fresh facts directory. No network, child-process
 or worker permission is granted. SQLite opens the backup read-only and immutable. Repeat these two steps for each
 backup (the validator also accepts several facts files). The convenience `import-world.ts` wrapper invokes
-`cargo run`; use the installed validator above on production.
+`cargo run`; use the installed validator above on production. It walks nothing unless asked: `--ways --entries
+<checkout>/content/kinds` also walks every floor and seat from the arrival point and back (minutes on a world of
+Eden's size; see `v2/tools/import-world/README.md`).
 
 ### An imported world in the directory
 
@@ -131,8 +160,23 @@ A world brought over from today's system (Eden: `import-world`, `worldd seed`, `
 so nothing else puts it in the directory's list. `register-world` writes its name record and its list row in the store
 the directory reads (the bucket `DIRECTORY_STORE_URL` names, else the folder `DIRECTORYD_WORLD_STORE`), then its entry
 and aliases in the world-authority map. Run it as root after placing the world and before the directory (re)starts
-with the map naming it: a map entry the directory cannot find in its own list stops every pairing
-(`world-authority-unavailable`).
+with the map naming it: a map entry the directory cannot find in its own list has no owner to check, so its pairings
+are refused (`world-authority-missing`) until it is registered. `place-world.sh` gives a world whose `world.json` names
+a creator its creator's flags (`--creator --directory --creator-authority-required`); its creator's sign-in works once
+the directory has written the creator marker into the world's tokens file, after it is registered. A world whose
+creator no account holds: `give-world.mjs` (docs/operations.md).
+
+A slow or stalled store never stops the directory or refuses an approval. Each request waits at most 2 s for a
+world's owner record, then uses the owner last read (after a restart, the one in that world's tokens file) and says so
+in the journal (`degraded: world-owner-unavailable <world>`). Only a store out of reach or too slow is covered that
+way: a world the store answers is missing, or whose record differs from the map, is refused by name
+(`world-authority-missing`, `world-authority-mismatch`, `world-authority-invalid`). A tokens file is never written with
+an owner older than the one it names, so a handoff is never undone by a slow read. A revoke or retire rewrites the
+world's tokens file at once with the owner it already names, reading no owner. A write that fails is tried twice more
+within about 150 ms; if it still fails, the world is retried in the background as below, a revoke is refused
+(`tokens-file`, so it never answers before the gateway stops taking the token) and a retire stands. The directory writes only the files of the world a change is for. A world whose files it could not write,
+or wrote from the owner last read, is retried in the background with back-off until the store answers. A start whose store does not answer logs
+`degraded: world-authority-unavailable` and serves, keeping the files already written.
 
 ```sh
 DIRECTORYD_WORLD_STORE=/var/lib/souls/worlds/directory /usr/local/lib/souls/register-world eden \
@@ -207,12 +251,19 @@ and CPUWeight 100 inside the same slice; it does not change the slice or any wor
 Directoryd stays at 256M. The root phase writes only protected placement metadata and the existing per-world unit
 configuration. A fixed child clears supplementary groups and drops to the installed Souls account before touching
 world data, forking, exporting streams or updating world route metadata. No request chooses a program, path or unit.
+Each request leaves `attempts/<request>` (a new attempt replaces the last). A run that refuses a request, or is
+refused before its drain, lasts at least 3 s, so a page retrying a failing create stays under systemd's start limit
+(5 starts in 10 s). A program that cannot load at all still fails at once and can fail `souls-place.path`; each
+release resets a failed path unit, says so, and warns if it does not stay active. A create the placement has not
+finished 15 minutes after it was made ends: the directory answers its click `create-failed`, takes its row off the
+list, asks the placement once more, and only then removes its name record, so the name is free again (the directory
+also checks at its start). This assumes the one directory, on the machine that places.
 
 Package the **existing public Eden template**, with serving support made by the same build, before enabling creation:
 
 ```sh
 worldd seed --facts <approved-public-facts> --entries <existing-public-entries> --souls 0 --dir <support>
-templates <approved-public-facts> <catalogue> --support <support>
+templates <approved-public-facts> <catalogue> --name eden-2026 --support <support>
 bash v2/tools/ops/install.sh bundle <out> <binaries> <page> <catalogue>
 ```
 
@@ -221,8 +272,25 @@ The catalogue is built from Eden's facts (X6's export of a backup), which are no
 
 ```sh
 /usr/local/lib/souls/worldd seed --facts <facts> --entries <existing-public-entries> --souls 0 --dir <support>
-/usr/local/lib/souls/publish-template <facts> /usr/local/lib/souls/templates --support <support>
+/usr/local/lib/souls/publish-template <facts> <scratch> --name <name> --support <support>
+W=/usr/local/lib/souls/worldd T=/usr/local/lib/souls/templates
+cp -a <scratch>/<name> $T/.<name>.new
+$W fork --from $T/.<name>.new/ckpt --template $T/.<name>.new --to <scratch>/fork --through <32 hex>:1
+install -d -m 755 $T/.aside && { [ ! -e $T/<name> ] || mv $T/<name> $T/.aside/<name>.<date>; } && mv $T/.<name>.new $T/<name>
+systemctl restart souls-directory
 ```
+
+`publish-template` builds the tree as worldd builds a seeded world: worldd's courses step first (the punts on the
+water, the rides' and boats' courses), then the import with the entries the seed kept, so a kind whose entry joins
+parts (a rack bay, a shade site) is pinned by its entry, and a world made from Eden's template has a seeded Eden's
+punts and courses (`/usr/local/lib/souls/publish-template courses <scratch>/fork/checkpoints` lists them). It writes
+`<out>/<name>` (renamed into place when whole) and its source checkpoint `<out>/<name>.source`, and refuses either if
+it exists. The dry-run fork uses `/usr/local/lib/souls/worldd`, the
+build `/etc/souls/placement.json` pins, against the copy beside the catalogue; the swap is a rename, so a create never
+reads a half-copied template. The directory reads the catalogue only at its start, every folder with a `template`
+file directly in it (so `.aside/` is not read, but a `.<name>.new` left behind would be), so it is restarted after the
+swap; until then it creates from the lineage it read, which the initializer refuses. A template is checked against the forking build's pins, so it is
+published again each time the placement pin moves to a new build.
 
 Only allowlisted facts, public entry/move data, entry coordinates and exact runtime pin/hash metadata are packaged.
 Creator metadata, tokens, logs and seeded state are excluded. The published filtered checkpoint remains the world;
@@ -232,7 +300,8 @@ The release owner configures `/etc/souls/placement.json` before activating the p
 hash and trusted catalogue, directory/origin addresses and reserved gateway port range. The installed helper requires
 the fixed route metadata `/var/lib/souls/routes/worlds.json` and route output `/var/lib/souls-routes`. Installation
 never overwrites this operator configuration. The existing route service owns its launcher/public-origin settings.
-When upgrading its build, update that pin to the verified installed binary. The inbox is root:souls 0770; the fixed
+Each release then moves that pin with the library's `worldd` and `ops/` and republishes the catalogue's templates on its
+own build ([release.md](../release.md), New world). The inbox is root:souls 0770; the fixed
 parent, private status/authority files and attempts stay root-owned. The directory can write only the inbox there.
 Atomic token and retirement-notice replacement also needs the directory service's sandbox to permit writes to
 the fixed placed-world subtree `/var/lib/souls/worlds/worlds`, owned by the existing Souls account. This is subtree
@@ -272,6 +341,8 @@ Configure these names in the origin's existing `origin.env` (the origin service 
   default directory listener; adjust it if that listener changes. No path, credentials, query or fragment is allowed.
 - `SIM_SITE_OWNERS`: explicit comma-separated canonical account ids. `CATALOG_GENE_OWNER_ID` remains the
   compatibility fallback only when `SIM_SITE_OWNERS` is empty. Neither setting grants a world-owner fallback.
+  The directory reads `SIM_SITE_OWNERS` too (no fallback), as a line in `/etc/souls/directory.args`: New world's
+  per-account limits do not apply to these accounts. Imported worlds count toward no account's limits.
 - `SOULS_DATA`: the existing data location; its `owner-overview.json` is the existing collector's snapshot.
 
 The directory must use the same production provider and allowed application origins. The origin forwards only the

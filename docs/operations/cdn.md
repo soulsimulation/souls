@@ -1,8 +1,10 @@
 # Asset CDN
 
-`https://assets.eden.art` is a Cloudflare R2 bucket on a custom domain. It holds immutable, content-addressed copies of
-assets the origin (`sim.eden.art`) already serves publicly, so they load from the nearest edge. The origin always
-remains the fallback.
+`https://cdn.soul.game` is a Cloudflare R2 bucket (`soul-game-assets`, on soul.game's Cloudflare account) on a custom
+domain. It holds immutable, content-addressed copies of assets the origin (`soul.game`) already serves publicly, so they
+load from the nearest edge. The origin always remains the fallback. Until the move to soul.game the same keys were
+served from `https://assets.eden.art` (bucket `eden-assets`); that bucket is kept read-only, so old proof and journal
+links still answer, and nothing writes to it any more.
 
 ## Keys
 
@@ -12,6 +14,9 @@ remains the fallback.
 | `assets/br/<sha[0:2]>/<sha>.<ext>` | The file stored as quality-11 brotli with `Content-Encoding: br` |
 | `assets/w/<world>/<sha>.<ext>` | A world-scoped copy, mapped only on that world's own page |
 | `w/<slug>/assets/<sha>.<ext>` | A god upload, written only by the uploads Worker |
+| `assets/replica/<version>/replica.js`, `…/replica_bg.wasm` | The new engine's replica as the launcher serves it, by its version ([first load](#a-new-viewers-first-load)) |
+| `assets/app/<name>-<hash>.<ext>` | A file of a web build's `assets/` folder, under its own built name |
+| `assets/app/sets/<set>.json` | The marker of one web build: every file of it is stored. Written last |
 
 `<sha>` is the SHA-256 of the decoded file. Objects are written once (`If-None-Match: *`) with
 `Cache-Control: public, max-age=31536000, immutable` and are never overwritten. A changed file is a new key.
@@ -28,8 +33,8 @@ their holders: the CDN is a transport, not a licence. The records that admit a f
 | `served-blobs.json` | The `/blobs/assets/<sha>` files the client names (a test fails when a literal in `apps/web/src` has no record) |
 | `world-scoped.json` | Per-world files, with their world, served URL and authorisation, used only under `assets/w/<world>/` |
 
-Vite bundles stay on the origin: they ship with every release and a second host adds connection setup on the boot
-path. Compressible objects (GLB, bin, HDR, EXR) are stored precompressed when brotli saves at least 3%; Cloudflare
+A release's own script and style files, and the replica, are copied after the release, from the live origin
+([first load](#a-new-viewers-first-load)); the page uses the copies once the launcher has seen them. Compressible objects (GLB, bin, HDR, EXR) are stored precompressed when brotli saves at least 3%; Cloudflare
 decodes a stored br body for a client that does not accept br. Never set `Cache-Control: no-transform` on them.
 
 ## Repository media
@@ -77,7 +82,8 @@ deliveries.
 
 The switch is build-time: `SIM_ASSETS_CDN_ENABLED=1` (off when absent in a plain `vite build`; `release.sh` defaults it
 on and fails a build without the origin or the manifest). `SIM_ASSETS_CDN_ORIGIN` defaults to
-`https://assets.eden.art`; the client accepts only that origin or a loopback `http` origin for tests.
+`https://cdn.soul.game`; the client accepts only that origin, the former `https://assets.eden.art` (so a rollback
+build can name it) or a loopback `http` origin for tests.
 
 ## Publishing
 
@@ -105,10 +111,10 @@ prompts without echoing the values.
 ```sh
 # 1. one object first, then prove it live
 EDEN_ASSETS_CREDENTIALS=<file> node tools/cdn/publish.mjs --apply --plan <plan> --only <key> --receipt <new>/receipt-test.json
-node tools/cdn/verify.mjs https://assets.eden.art <plan> --key <key> --out <new>/proof-test.json
+node tools/cdn/verify.mjs https://cdn.soul.game <plan> --key <key> --out <new>/proof-test.json
 # 2. the whole plan (existing objects are verified and skipped), then a cache proof
 EDEN_ASSETS_CREDENTIALS=<file> node tools/cdn/publish.mjs --apply --plan <plan> --receipt <new>/receipt.json
-node tools/cdn/verify.mjs https://assets.eden.art <plan> --key <k1>,<k2>,<k3> --out <new>/proof.json
+node tools/cdn/verify.mjs https://cdn.soul.game <plan> --key <k1>,<k2>,<k3> --out <new>/proof.json
 ```
 
 Before any network access every object is rehashed and its licence evidence revalidated. Publishing always uses the
@@ -141,7 +147,7 @@ is skipped. `manifest` merges only receipt-verified paths into the manifest's `w
   Chrome's `Accept-Encoding` (must stay br), identity and gzip (must arrive decoded). `--allow-warm` labels a recheck
   of an already warm object.
 - `node tools/cdn/cdn-walk.mjs <outDir> <url>... [--manifest <file>] [--wait <ms>] [--devices desktop1,phone2]`: the
-  release's runtime check. Real Chrome, desktop and phone, asset worker on. It fails when the origin answers an asset
+  release's runtime check. Playwright Chromium, desktop and phone, asset worker on. It fails when the origin answers an asset
   the manifest maps, a CDN request is not 200, a `br` object arrives without `Content-Encoding: br`, the worker
   delivered GLBs but none from the CDN, a god upload came from the origin without a Worker request first, or a
   same-origin immutable response lacks a long-lived cache policy (`origin-cache.mjs`).
@@ -155,18 +161,18 @@ is skipped. `manifest` merges only receipt-verified paths into the manifest's `w
 ## The uploads Worker
 
 `tools/cdn/worker/god-uploads.js` is a Cloudflare Worker (one ES module, no imports, no secrets) on the route
-`assets.eden.art/w/*`. It serves exactly `GET /w/<slug>/assets/<sha256>.<ext>` (`glb`, `png`, `jpg`, `json`):
+`cdn.soul.game/w/*`. It serves exactly `GET /w/<slug>/assets/<sha256>.<ext>` (`glb`, `png`, `jpg`, `json`):
 
 - **R2 hit:** the stored object with the CDN headers (immutable, Content-Type, CORS matching the exact allowed requesting origin,
   `Content-Encoding: br` when stored so, ETag `"<sha>"`), also kept in the edge cache.
-- **Miss:** it fetches the god world's own route `https://souls.game/w/<slug>/assets/<sha>.<ext>`, hashes the
+- **Miss:** it fetches the god world's own route `https://soul.game/w/<slug>/assets/<sha>.<ext>`, hashes the
   body while reading it (32 MiB cap), and stores and returns it only when the digest equals the path's sha. The R2
   write completes before the 200, so `x-eden-cdn: miss` means stored.
 - **Refusals** (`no-store`, `x-eden-cdn: refused:<reason>`): a malformed path or a query is 400, origin 404 is 404, a
   hash mismatch, redirect, other origin status or oversize body is 502. Nothing refused is stored.
 
 The root launcher retains old slug aliases, so existing upload keys continue to resolve without rewriting objects.
-CORS permits exactly `https://souls.game` and `https://sim.eden.art`, including cached responses, errors, HEAD,
+CORS permits exactly `https://soul.game`, `https://souls.game` and `https://sim.eden.art`, including cached responses, errors, HEAD,
 OPTIONS and 304. Unknown or absent origins receive no allow-origin header; responses vary on Origin.
 
 The client routes a god upload to the Worker only when the world's snapshot gives its size, so the same length and
@@ -178,8 +184,8 @@ SHA checks apply. `SIM_GOD_UPLOADS_CDN=0` at build time turns that off; a visito
 |---|---|
 | Script | `tools/cdn/worker/god-uploads.js` |
 | Compatibility date | `2026-10-01` or later, no flags |
-| R2 binding | variable `ASSETS` → the bucket behind `assets.eden.art` |
-| Route | `assets.eden.art/w/*`, failure mode **Fail open** |
+| R2 binding | variable `ASSETS` → the bucket behind `cdn.soul.game` (`soul-game-assets`) |
+| Route | `cdn.soul.game/w/*`, failure mode **Fail open** |
 | workers.dev and preview URLs | disabled (the route is the only entry point) |
 | Variables and secrets | none |
 
@@ -204,6 +210,169 @@ The god folder may name either allowed site with `/w/<slug>/` or `/worlds/w/<slu
 
 **Rollback:** delete the route. Clients get a 404 from the bucket and fall back to the origin. Objects under `w/` are
 inert and may stay.
+
+## The stream hostname
+
+A world's live stream (`/s/*`: its pointer, bundle headers, baselines and parts) is public, the same for every viewer,
+and already sent with cache headers: parts, baselines and headers `immutable` for a year, the pointer `max-age=1`,
+a missing file or a query string `no-store` ([viewer cache](../../v2/docs/viewer-cache.md)). The `soul.game` record is
+DNS only, so without this every viewer's reads reach the host: about 6 requests a second (the page reads the pointer
+every 250 ms, plus 2 parts), 14 to 16 kB a second, and 9 to 13.5 MB to join. On the viewers bench (#4159) the origin
+answered 34,000 requests and 333 MB a second at 5,000 viewers, and 215 reads timed out.
+
+`https://stream.soul.game` is a proxied record in the `soul.game` zone whose only paths are the stream's. Its cache
+rule keeps each file at the edge for as long as the origin's header says, so a location sends the host about one
+pointer read and two parts a second however many viewers it serves (with Tiered Cache, about that many in all). The
+page reads there only when the world's cutover binding names it (`v2StreamOrigin`, read again within a second, no
+restart); a visitor can add `?streamcdn=0` to read from `soul.game` itself. The history (`v2History`) stays on
+`soul.game`.
+
+| Part | Where |
+|---|---|
+| The page reads its stream from the named origin, and only `https://stream.soul.game` | `apps/web/src/v2-engine/stream-cdn.ts` |
+| The launcher writes `v2StreamOrigin` into the routed page | `tools/world-launcher/cutover.mjs` (`v2Fields`), switched by `stream-cdn-switch.mjs` |
+| The host: `/s/*` to the viewers' origin (7320) with `Access-Control-Allow-Origin: *`, a preflight answered, no cookie, anything else a `no-store` 404 | `v2/tools/ops/proxy/stream-soul-game.caddy` (its test runs it in a real Caddy) |
+
+**Why not a Worker on `cdn.soul.game/s/*`:** a Worker runs on every request it routes, before the cache, and is
+billed per request (the free plan stops at 100,000 a day). At 5,000 viewers the page makes about 30,000 requests a
+second, about 78 billion a month. A cache rule on a proxied record costs nothing per request. `cdn.soul.game` itself is
+the R2 bucket's custom domain and cannot send a path to the host without a Worker or an origin rule.
+
+**Steps, in this order.** Nothing changes for a viewer until the last one. The page and launcher parts ship in a release
+first; until then the binding field is ignored.
+
+1. Gene, Cloudflare dashboard, zone `soul.game`, **DNS**, **Records**, **Add record**: Type `CNAME`, Name `stream`,
+   Target `soul.game`, Proxy status **DNS only** for now, TTL Auto. **Save**.
+2. Release owner, on the production host, once a release that carries the site file is live:
+
+   ```bash
+   sudo cp /srv/sim-worlds/production/v2/tools/ops/proxy/stream-soul-game.caddy /etc/caddy/sites/stream-soul-game.caddy
+   sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
+   ```
+
+   Caddy gets the name's certificate while the record is still DNS only. Check from any computer:
+   `curl -s -o /dev/null -w '%{http_code}\n' https://stream.soul.game/s/check` prints `404`.
+3. Gene: set the `stream` record to **Proxied**. Then **Caching**, **Cache Rules**, **Create rule**: name `souls stream`,
+   **Custom filter expression**, **Edit expression**: `(http.host eq "stream.soul.game")`. Cache eligibility
+   **Eligible for cache**; Edge TTL **Use cache-control header if present, bypass cache if not**; Browser TTL
+   **Respect origin TTL**; cache key default. **Deploy**. Optional and free: **Caching**, **Tiered Cache**, **Smart
+   Tiered Cache Topology** on. Make sure no bot challenge, Browser Integrity Check or Rocket Loader applies to this name.
+4. Check from any computer (public reads only):
+
+   ```bash
+   S=$(curl -s https://soul.game/w/eden/ | grep -o '"v2Stream":"[^"]*"' | cut -d'"' -f4)
+   for i in 1 2; do curl -s -o /dev/null -D - -H 'cache-control: no-cache' -H 'pragma: no-cache' "https://stream.soul.game${S}pointer" | grep -iE '^(HTTP/|cf-cache-status:|cache-control:|age:|access-control-allow-origin:)'; sleep 0.3; done
+   curl -s -o /dev/null -D - "https://stream.soul.game${S}99999999" | grep -iE '^(HTTP/|cf-cache-status:|cache-control:)'
+   ```
+
+   Expected: both pointer reads `HTTP/2 200`, `cache-control: public, max-age=1, no-transform`,
+   `access-control-allow-origin: *`, the second with `cf-cache-status: HIT` (the first `MISS`, `HIT` or `EXPIRED`) even
+   though it asked `no-cache`, as a browser's stream reader does. The last is `HTTP/2 404`, `cache-control: no-store`,
+   never `HIT`. `DYNAMIC` means the rule is missing; a `403` means a challenge is in the way.
+5. Release owner: turn it on for a world, on the production host:
+   `sudo node /srv/sim-worlds/production/tools/world-launcher/stream-cdn-switch.mjs eden on`. Open
+   `https://soul.game/w/eden/` in a browser: in DevTools, Network, filtered on `stream.soul.game`, the pointer and the
+   parts answer `200` with `cf-cache-status: HIT` once warm, and the world moves.
+
+**Measured through the real CDN (#4985, 27 Nov 2026).** Remote readers (the page's stream worker without the
+drawing, asking `br, gzip` as a browser does) on Modal machines of 250 readers each, which Cloudflare's anycast spread
+over 6 to 10 edge locations on three continents, read Eden through `stream.soul.game` at 1,000, 2,500 and 5,000, each
+even (arrivals over 30 s, then held) and uneven (one join wave within 5 s, a churn wave of a quarter at the middle,
+2 % slow readers), two repeats. Up to 5,000 even and 2,500 uneven, the edges answered up to 20,000 requests a second
+at a 99.97 to 99.99 % hit ratio, first picture p95 under 3 s, and the origin host saw what it sees with no viewers:
+about 6 requests a second, under 0.01 of a core for the origin, the host near 7 % busy, Eden at 20 ticks a second with
+no tick over budget. To join, a reader downloads about 1.27 MB (the baseline 1.12 MB as br) against 9.2 MB without
+compression. **What breaks first is Cloudflare's security, not the host:** 5,000 readers joining within 5 s get
+"Sorry, you have been blocked" (403) on every read within 10 s and for the rest of the arm, from 20 machines and from
+100; the host and Eden saw nothing. Which rule fires is in the dashboard's Security Events for `stream.soul.game`.
+The rerun: `REMOTE_PKG=<the world's replica package> modal run tools/bench/capacity/viewers/v2-remote-modal.py
+--base https://stream.soul.game --stream <v2Stream> --viewers 5000 --arm uneven --per-share 250 --slow 100 --out
+<file>`, then `node tools/bench/capacity/viewers/v2-remote-report.mjs <file>`. The per-arm table is on #4985.
+
+**Rollback:** `sudo node /srv/sim-worlds/production/tools/world-launcher/stream-cdn-switch.mjs eden off` (pages loaded
+after it read `soul.game/s/` again; an open page reads the CDN until it reloads). If the CDN itself is wrong, also set
+the record to DNS only. The site file can stay.
+
+## A new viewer's first load
+
+The `soul.game` record is DNS only, so whatever the page asks `soul.game` for comes from the host, once per new
+viewer. On 27 Nov 2026 one cold load of `https://soul.game/w/eden/` (Playwright Chromium, empty profile, 30 s) asked
+the host for 78 files and 2.49 MB: the page's scripts and styles (46 files, 1.33 MB), the replica (0.69 MB), the
+world's snapshot (0.32 MB), three data files (0.12 MB) and small API reads. The stream and the models already came
+from edges. A join wave of 4,000 would have moved 10 GB from the host.
+
+Two of those are immutable and the same for everyone, so they are copied to the asset CDN and loaded from there:
+
+| What | On the CDN | How the page comes to load it there |
+|---|---|---|
+| The replica (`replica.js` and the `replica_bg.wasm` beside it) | `assets/replica/<version>/`, the launcher's own version (16 hex of sha256 over both files) | The launcher adds `v2ReplicaCdn` to the page's config. index.html's head script checks it is this CDN's address for the version `v2Replica` names, fetches it and leaves `<cdn address>#<origin path>` for the stream worker, which loads the CDN's copy, or the origin's when that does not load |
+| The web build's own files (everything in its `assets/` folder: scripts, styles, data, images, sounds) | `assets/app/<name>`, and `assets/app/sets/<set>.json` once all of one build's files are stored | The launcher adds `appCdn` to the page's config. index.html's loader asks for both phases' files there by name. The built code names its files by where it was loaded from, so everything they load follows. A worker cannot be started from another origin, so the loader starts each from a same-origin blob that imports the worker's file from the CDN |
+
+What stays on the host per new viewer: the page itself (no-cache, kept 2 s by the launcher), `main-*.css` (the page
+links it before any script runs), the world's snapshot and small API reads, and `bodies.json`. Measured in a real
+browser on a build of this change, with the CDN's copy of the build's files answered from the same build: 20 files and
+0.36 MB from the host, 0.32 MB of it the snapshot.
+
+**The page is never sent to a copy that is not there.** The world's cutover binding names the CDN (`firstLoadOrigin`),
+and the launcher then looks there itself, once a minute until it finds them: a `HEAD` of both replica files of its
+version, and of the marker of its own build's file set (`tools/world-launcher/app-files.mjs`: the set id is a hash
+over every file name and sha256 in its `assets/` folder). Only then does it name the copy to pages. After a release,
+until the mirror below has run, pages load the host's files exactly as before. A build whose `assets/` folder holds
+anything that cannot be copied by name (a subfolder, a file without a content hash) has no set and stays on the host.
+
+**The page still arrives when the CDN fails or hangs.** The page reloads once with `?appcdn=0`, which loads the
+host's files, when an entry script does not load from the CDN; when no file of the CDN has arrived 8 s after the loader
+asked and the early entry is not in (a hung CDN; a slow one has delivered something by then, so a slow link is never
+made to download everything again); and, after the entry has loaded, when a lazy chunk or style fails (Vite's
+`vite:preloadError`) or a worker started from the CDN does not load. `?appcdn=0` turns all of these off, so the reload
+happens at most once per load. The stream worker loads the host's replica when the CDN's does not load, or its module
+has not loaded in 8 s. Data files the app fetches itself keep their own handling. A visitor can add `?appcdn=0` or
+`?replicacdn=0` to ask for the host's copies.
+
+**No subresource integrity, on purpose.** Every name on the CDN carries the hash of its bytes, the mirror hashes each
+file against that name before storing it, stores it once (`If-None-Match: *`, never overwritten) and reads it back; so a
+key can only ever hold the bytes the build produced. The page trusts whoever can write to the bucket, which is the same
+trust it gives the host.
+
+| Part | Where |
+|---|---|
+| Copies the replica and the build's files from the live origin to the CDN, verified | `tools/cdn/mirror-first-load.mjs` |
+| Lists the build's files and their set id at `/__sim/app-files.json` | `tools/world-launcher/app-files.mjs`, `launcher.mjs` |
+| Looks for the copies and writes `v2ReplicaCdn` and `appCdn` into a routed world's page | `tools/world-launcher/cutover.mjs` (`edgeLook`, `v2Fields`), switched by `stream-cdn-switch.mjs --first-load` |
+| The replica: the head script's decision, the worker's fallback | `apps/web/src/v2-engine/replica-cdn.ts`, `snapshot-prefetch.ts`, `v2-engine/replica-served.ts` |
+| The build's files: the loader's choice, its `Worker` wrapper and its reload | `apps/web/src/app-cdn.ts`, `phased-entry.ts`; `builtUrl` in `apps/web/vite.config.ts` |
+| The gauge: what one cold load asks each host for | `tools/cdn/first-load.mjs` |
+
+**Steps.** No Cloudflare setting changes: `cdn.soul.game` already keeps what the bucket serves, and the bucket's CORS
+rule already lets `https://soul.game` read it.
+
+1. Release owner, once, on the production host, after a release that carries this is live:
+   `sudo node /srv/sim-worlds/production/tools/world-launcher/stream-cdn-switch.mjs --first-load eden on`
+   (`off` turns it back; pages loaded after that load the host's files). Worlds with no old twin follow the first
+   binding's setting.
+2. Release owner, after every release, from a checkout with the R2 credentials (see Publishing):
+
+   ```sh
+   EDEN_ASSETS_CREDENTIALS=<file> node tools/cdn/mirror-first-load.mjs https://soul.game/w/eden/ --apply --out <new>/first-load-receipt.json
+   ```
+
+   It reads the page, the replica and the listed files from the live origin (about 160 requests, once), stores what
+   the CDN does not have yet (a file whose name did not change since the last release is found, not stored again),
+   reads every copy back through `cdn.soul.game` as a browser on `soul.game` gets it, and writes the build's marker
+   only after that check passes, so pages are never told of files a browser could not use.
+   Without `--apply` it only reads the origin and prints the plan; `--check` reads the CDN's copies without
+   credentials. Within a minute the launcher names the copies to new pages.
+3. Check with one cold load: `node tools/cdn/first-load.mjs <outDir> https://soul.game/w/eden/`. `byClass` should
+   show no `replica` and one `bundles` file (the style sheet) on `soul.game`, and `totals.host.bytes` near 0.36 MB.
+
+**Not on the CDN, and why.** The page (it carries the world's live config). `main-*.css` (0.014 MB; the page's first
+paint waits for it, and it is linked before the loader runs). The world's snapshot (0.32 MB, the largest thing left):
+it is an API answer of the old world's views, public but not immutable, and needs the `soul.game` record or a second
+proxied name to be kept at an edge ([the site behind the CDN](#the-site-behind-the-cdn)). The home page's own code:
+its config is not written by the cutover binding, so it loads from the host.
+
+Tests: `node --test tools/cdn/mirror-first-load.test.mjs tools/cdn/first-load.test.mjs tools/world-launcher/app-files.test.mjs
+tools/world-launcher/cutover.test.mjs apps/web/src/v2-engine/replica-cdn.test.ts apps/web/src/phased-entry.test.ts`.
 
 ## The site behind the CDN
 

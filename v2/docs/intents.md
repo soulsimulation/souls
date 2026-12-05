@@ -34,6 +34,15 @@ B7) and plans and schedules (the client's: I9, R15) are not here.
    (`replica::select`, E2): a pick among things or free slots, or a point on one node's shape, in ten relations.
    A walk or a sit aimed at a described spot is resolved by a checker on its copy, the client's answer at that
    version, and bound once when the act commits; a spot with no answer is refused by its name (`spot.no-front`).
+   A sit aimed at the first (`eden:sit` on any free `eden:chair` in a room, #3178) is bound when its form starts, on
+   the clock, one sit at a time: the thing of that kind in the room whose free seat is nearest the body, skipping a
+   seat another run is on its way to, then that seat's own sit runs as a sit naming it would. None free is refused
+   `place.none-free`, its detail the next step: the nearest free seat of another kind there, or to wait; a room
+   with no seat of that kind at all is refused `place.none-of-kind`. Aimed from the open ground, a seat in a place on
+   it (a room or a place, the innermost holding the seat) is named by its id, which the client reads as its title as
+   `look` names places (the log holds no words), and how far it is: the seat taken, in its act's end
+   (`souls:act-ended` field 8; the client's receipt `sat_in`); none free, the nearest seat of the kind the Soul may
+   use, in the refusal's detail.
    Resources are T9's claims (`{1: 1 all, 2 one or 3 named, 2: class or name}`). Parameters are the form's arguments;
    none may be a time or a condition, the one exception being a move's next beat (rule 9).
 4. **An intent's kind is its verb.** A form's verb (`namespace:form`) is a checked act. The engine's own verbs are
@@ -43,10 +52,26 @@ B7) and plans and schedules (the client's: I9, R15) are not here.
 
 ## Orders, and what the engine never holds
 
-5. **The orders are a closed list of four:** ranked fallbacks (any act's field 9), a held stance (`souls:hold`, its
-   stance a parameter), follow (`souls:follow`, its target) and standing in a queue (`souls:queue`, its target, and
-   the act taken at its head as a parameter: "queue for this seat and sit"). Each expires, can be cancelled, and is
-   recorded as the agent's; an order is in the log, so it survives a restart.
+Taking part below records the approved contract; implementation evidence remains on the task issues.
+[Joined-build V1](../../docs/architecture/group-builds-v1.md) requires progress from actual world state and
+consistent restoration of geometry, walk map, parts, connections, bodies, holds and pending commands. A named
+safe pause needs a demonstrated recovery through supported actions after prerequisites are restored, without
+duplicate effects, lost material or an unexplained permanent body lock. Automatic completion after arbitrary
+interruption is not required; restarting repeatedly is not a recovery action. Clean-restart evidence does not
+prove interrupted pending operations or crash replay.
+
+5. **The orders are a closed list of five:** ranked fallbacks (any act's field 9), a held stance (`souls:hold`, its
+   stance a parameter), follow (`souls:follow`, its target; a band behind it, a place beside it, or a place at an offset from it on the
+   plan, `[x, z]` µm, parameter 4, as a carry's crew keeps its places from its front, turning toward the offset at the
+   leader's goal as it nears it, `[goal x, goal z, x, z]`, parameter 5; a place at most 20 m away) and standing in a queue (`souls:queue`, its target, and
+   the act taken at its head as a parameter: "queue for this seat and sit"), and taking part in an activity.
+   A Soul that joins a started activity asks for that activity's moves until it leaves. Each move the world gives
+   it names its join as the cause. Leave is always accepted and leaves the Soul free where it stands, with a load
+   it held supported by the others or safely set down. If it is the last physical holder of an unbraced standing
+   part or carried load and nobody can take over, leave safely lowers it first with support and hand contacts maintained, then
+   frees the Soul automatically without another command. If lowering cannot proceed, the world publishes why.
+   The first four expire and can be cancelled; taking part
+   lasts until leave. Each is recorded as the agent's; an order is in the log, so it survives a restart.
 6. **Fallbacks are ranked and bounded:** at most 4, each another act `{2: verb, 3: target, 4: parameters, 8:
    resources}`, carried by an act only and tried by the engine, in order, when the one before is refused at commit
    (`fallbacks-too-many`, `fallback-not-an-act`, `fallbacks-not-on-an-act`). A client's own retries (SA-C8, #2989,
@@ -63,12 +88,19 @@ B7) and plans and schedules (the client's: I9, R15) are not here.
 8. **A checked act gets a receipt or a refusal.** A receipt is `{1: actor, 2: sequence, 3: 1, 4: intent id, 5: [log
    sequence, ...], 6: {name: id}}`, naming the entries that carried it out (one act may be several, since each entry
    writes one node); 6 is an edit's (rule 15), left out when empty. A refusal is `{.., 3: 2, 4: reason, 5: version
-   now, 6: [node, ...], 7: operation}`, naming what changed since its basis (6 left out when empty) and, for an
-   edit, the operation that failed by its place in the batch (7 left out when none). Bytes refused before an actor and a sequence are read get `{3: 5, 4: reason}`. How an act
+   now, 6: [node, ...], 7: operation, 8: detail}`, naming what changed since its basis (6 left out when empty), for an
+   edit, the operation that failed by its place in the batch (7 left out when none), and the refusal's own words
+   (8: UTF-8 bytes, at most 240, left out when it has none; `together.too-far`'s say how far apart and how far the
+   move reaches, and a form whose move is out of reach says how far its thing is and the move's reach, `look: 31200 mm
+   to <id>, reach 20000 mm`; an aimed move at a thing it does not see adds `, not in sight`, or past 60 m `, sight 60000
+   mm`). An aimed move at a thing seen beyond its reach, within 60 m, is made from afar (#5063): its act's end
+   (`souls:act-ended`, which the receipt names) carries its words in field 8, `look: from afar, 31200 mm to <id>, reach
+   20000 mm`. A client acts on the reason; the detail is for reading. Bytes refused before an actor and a sequence are read get `{3: 5, 4: reason}`. How an act
    ends later (done, failed, timed out) is I4's. A form's act is due by its run's start plus its steps' own time (its
-   walk, moves and pauses, C20), and a walk's by its planned route's time from when it is planned (C29). Either is
-   answered in progress in the tick its run starts or its route is planned, `{.., 3: 3, 4: intent id, 5: µs left}`
-   (W11, #4087: not at the deadline it got on arrival), and its receipt or refusal follows by its own deadline.
+   walk, moves and pauses, C20), a walk's by its planned route's time from when it is planned (C29), and a sit's, a
+   lie's or a rise's by a form's move step's time from when its move starts. Each is answered in progress in the tick
+   its run starts, its route is planned or its move starts, `{.., 3: 3, 4: intent id, 5: µs left}` (W11, #4087: not at
+   the deadline it got on arrival), and its receipt or refusal follows by its own deadline.
 9. **A move inside a joint activity is accepted, then resolved:** `{.., 3: 3, 4: intent id}`, then `{.., 3: 4, 4:
    outcome}`; a miss is an outcome, not a refusal. Its parameter may name one of the activity's next beats, at most
    about two seconds ahead (B8): a parameter of a move already accepted, not an order waiting on the world.
@@ -79,7 +111,9 @@ B7) and plans and schedules (the client's: I9, R15) are not here.
     posture in progress ends (never half seated). A walk replaces it at any point: in the run's walk the walk's
     claim on the legs ends the run (`claim-taken`); in a hand move the run is left (`left`) at that move's next phase
     end, its contact or its end, never mid-contact, and the walk goes on (an effect landed at the contact stays; 0.134
-    I4). `form-running` is left only for a run of another actor (#4187).
+    I4). Only a walk sent after the run does: a hand move sent while its Soul walks (a point, a look, a wave) is made
+    as the walk goes on, and both end by their own receipts (#4171). A walk whose legs a newer claim takes ends `claim-taken`:
+    a newer move of its Soul's (a jump, a bow), or any other driver the controller lets cancel it. `form-running` is left only for a run of another actor (#4187).
     An answer's frame `{1: version, 2: answer}` may carry one optional field, 3: where the act's time went, in µs
     between stamps of one machine's steady clock (O4, #2694; `replica::intents::ANSWER_TIMES`). It is added as the
     answer leaves, so the logged answer never holds it.
@@ -90,6 +124,64 @@ An activity offer or proposal carries its kind in parameter 1 as `[plain name, b
 The client splits a pinned name there, preserving its exact revision while keeping the 64-byte text limit, as an
 edit does below. Roles remain names. Ordinary short activity-kind names remain accepted. The client validates its
 completed intent with the same form decoder as the gateway before sending it.
+
+An `activity:join` names a place in parameter 1 (#5372): a role, by its name (`mars:front`), or `souls:any` (also
+when parameter 1 is absent), the first role in the kind's order with a place free. A role has as many places as its entry link's `most` (one without), counted among the activity's members, and
+the kind's `most` caps them all. An activity is open while it has a free place: proposed and not past its expiry (the
+kind's `proposal_lasts`, unchanged), or started, when the joiner's role claims are taken at once; a crew's activity is
+not joined while its load is lifted (`carry-lifted`). A join at a full role is refused `role-taken` naming who holds
+it and the free places (`free: mars:back, mars:side (4)`), one at a full activity `activity-full`. A joiner stands within its
+role's `within` (else the largest of its kind's roles') twice over of the activity's first member, on one floor, or is
+refused `together.too-far`; one resting in a seat or a standing slot (a speaker at a lectern) is at its seat, on the floor
+the seat stands on (E106), and one riding a seat that moves is read in the ride's frame. A lapsed proposal is gone and is proposed again.
+
+While a crew's load is lifted (#5373) its carriers are bound to it: a walk names the crew in parameter 4 (it leads the
+whole crew), any other walk or act is refused `in-a-crew` (try `activity:leave`), and a step asked again once done
+(a lift, a take, a put, a set-down, a goal, a walk while the crew walks) is answered `souls:already-done`. `carry:goal`
+(target the crew; 1 the bay, 2 the slot's number), from the crew's first member only, sets the crew node's field 148 to
+`[bay, slot]`, refused for a filled slot or one that does not admit the load, and `[]` once a part is seated there or
+the load is set down. Its parameter 3 names the crew's load while the crew holds none and was opened on none (#5412):
+written in the same entry to field 149, `[load]`, and set to `[]` with the goal or once the crew holds anything;
+refused `goal.load-unknown` for a thing not in the world and `goal.load-not-the-crews` when the crew holds or was
+opened on another. The crew's load is the part it holds, else the part or load it was opened on, else field 149; with
+none known, only a filled slot is refused.
+After a restart sets a crew's load down (#5665), its node's field 151 is `[load, why]` until the crew holds anything
+again or its own lift, take, put or set-down runs: a walk that still names the crew is refused, never walked as its
+Soul's own, `in-a-crew` while the load goes down and `crew.load-set-down` once it is down, each saying the load was set
+down by the world (`souls:world-restarted`), with `try: activity:leave <crew>`.
+
+A crew says `souls:activity-ready`, `{1: crew, 2: load, 3: the step}`, to its members wherever they stand, once its
+load's next step passes that step's own checks as its members stand (#5412): `part:take` for a part, judged by the
+take's checks, and `carry:lift` for any other load, judged by the lift's. It says it again only after it has stopped
+being ready. A crew that is not started, knows no load, or holds its load already never says it, nor one whose part is
+seated in a bay (its unseat is judged by the structure rule at its commit).
+
+A member whose Soul's client has been away two minutes leaves its activities (#5378): the gateway tells the world on
+its own connection when a Soul's first socket signs in and its last one goes, and every Soul connected each time it
+connects (`{33: {1: [[grant, 1 | 0], ...], 2: 1 whole | 0}}`, recorded as an input); a gateway connection that ends
+leaves nobody connected, and before its first whole word the world takes nobody out. The member leaves as its own leave
+would (a carry breaks off and its load is set down where it is), caused and acted by the world, and its members are
+told `souls:member-gone`, `{1: activity, 2: body, 3: Soul, 4: away since µs}`; its body is not moved. Where letting go
+would drop a part its crew holds up, its share of the hold is kept on the crew's node and it leaves; as the part's only
+holder it stays in the crew holding it. Either way the world says `souls:hold-kept`, `{1: crew, 2: part, 3:
+souls:member-gone, 4: the Soul missing}`. An activity whose last member goes ends, so none outlives two minutes with
+nobody connected.
+
+A body its form seated on another thing's seat and linked from it (a lecture's listener on a bench, #5759) is not a
+member of an activity: at the same two minutes it stands up by the world's rise, the one the idle wind-down uses (B3's
+rise to the seat's stand point), and the form's links end as the seat is left, as at any rise. Its seat is then free. A
+seat of the form's own thing (a sleeper in its tent) and a plain sit or lie, which links nothing, are left to the
+wind-down, so a Soul asleep in its tent or its bed stays asleep. A body its form handed into a standing slot and linked
+(#5774: a speaker at a lectern, a dealer at a card game's deck, a player at a pool table's side, a Soul on a stage spot)
+steps off it the same way at the same two minutes, by the slot's own step down (#5669), and its links end with the hold.
+Only this step off ends them: a present player walking off its place in one of the thing's own forms (a pool table's
+`rack`, a pétanque `gather`) keeps its links. In a slot of several places (a pétanque circle) only the away body leaves.
+Once off, the world walks the body about 1 m on, away from the slot's thing (else to its left or right, else it stays),
+by the walk every walk intent takes, so it is not left where the next Soul stands to take the slot (a lectern's or a
+card game's deck's stand point is the slot's own point). A Soul that acts again before that walk starts keeps control and is not
+walked. A gone speaker no longer keeps the lectern, and the lecture can pass to another speaker or lapse. The hold is
+read back from the world after a restart too; a restart between the step off and the walk on leaves the body standing
+where it stepped off.
 
 ## Versions and the checker
 
@@ -153,8 +245,9 @@ completed intent with the same form decoder as the gateway before sending it.
     guard) as one transfer under the intent: one receipt, or a refusal by name (`not-held`, `setdown.no-room`,
     `edit.would-bury`, ...). Code: `worldd::setdown`; the daemon's `set-down` command sends it.
 
-**Step 0.** TRUNK's four orders are ranked fallbacks, a held stance, follow and standing in a queue: this page needs
-no fifth, and no field for a start time or a condition.
+**Step 0.** The five orders are ranked fallbacks, a held stance, follow, standing in a queue and taking part.
+Taking part runs only the activity entry's listed work under the member's join; it adds no start-time or
+condition language.
 
 ## What would quietly break this
 
@@ -182,8 +275,12 @@ slot number, a declared part name as UTF-8 bytes, or T8 text by reference. Bare 
 alongside existing `item=<id>` arguments. Its numbered JSON surface also accepts name/value pairs, for example
 `{"1":[["drawer","top"]]}`; string keys become the same UTF-8 byte keys. A text value may use the existing
 `{"23":"private words"}` input wrapper or `{"21":"<id>"}` reference wrapper. The authority stores words and
-replaces input text with its reference; another argument's text remains private to its sender. Arbitrary JSON
-objects are refused. Duplicate argument names and incompatible physical move targets are refused rather than
+replaces input text with its reference; another argument's text remains private to its sender. A slot of another
+thing (0.135 E14b: a lecture's attendee on a hall's bench) is `[id, slot number]`, the slot numbered 1, 2, ... in
+that thing's own entry; the numbered JSON surface writes it `{"node":"<id>","slot":2}`. A seat the act leaves out
+that its form selects from the free slots `in` its `parent` or `here` is chosen by the world in the selector's
+order; two seats it cannot tell apart (as far from the anchor and from the body) are refused `arg-ambiguous`.
+Arbitrary JSON objects are refused. Duplicate argument names and incompatible physical move targets are refused rather than
 selecting the last value. Signed whole-number parameters keep their exact canonical T0 values, including nested
 coordinate arrays; floating-point parameters remain unsupported. Named room/floor movement uses its separate
 existing target contract.

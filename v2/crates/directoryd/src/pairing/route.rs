@@ -1,31 +1,43 @@
 //! Pairing over HTTP (W2). Bodies are JSON both ways; the card is the one HTML page.
 //!
-//! - `POST /v1/pair/request` `{secret_hash, device, label, soul | new: true, scope: "soul", force?}`, or a
-//!   creator's `{secret_hash, device, label, creator, scope: "creator", force?}` (G7) →
+//! - `POST /v1/pair/request` `{secret_hash, device, label, soul | new: true, world, scope: "soul", force?, name?}`, or
+//!   a creator's `{secret_hash, device, label, creator | soul, world, scope: "creator", force?}` (G7) →
 //!   `{code, link, interval}`. No sign-in: the daemon asks. A Soul of today's client (R18) is asked for as
 //!   `{…, former: "s_…", world, scope: "soul"}` in place of `soul` or `new`: the owner's approval pairs the Soul X11
 //!   brought over for that former id at that world (`imported_souls_v1`), only for the account that owns it, and
 //!   refuses any other `unknown-soul`.
 //! - `POST /v1/pair/poll` `{secret}` → `{pending: "authorization_pending" | "slow_down", interval?}`,
 //!   `{refused, device?}` or, once, `{token, grant}`, with `former` for a former Soul's request.
+//! - `POST /v1/pair/waiting` `{world}`, signed in → `{waiting: [{code, device, label, soul, age, former, name}]}`: the world's
+//!   Soul requests still pending, asked from this request's address in the last ten minutes (kept in memory only), so
+//!   the world page the owner has open shows the card (first day, 25 Nov). A creator's request is listed, its grant as
+//!   `soul`, only to the account holding that grant (#5006).
 //! - `GET /pair` → the approval card. It shows and changes nothing until the signed-in owner acts in it.
 //! - `POST /v1/pair/show` and `POST /v1/pair/approve` `{code, confirm: true}`, signed in: W1's session token as
 //!   `Authorization: Bearer`, or on a test world W1's test person as `test_person`. An approval records the Soul, and
-//!   its own body for the page to follow, under the approving account (V13c), for the session exchange.
+//!   its own body for the page to follow, under the approving account (V13c), for the session exchange. A code answered
+//!   in the last day (#5914) shows 410 `{refused: "already-approved" | "already-declined" | "already-refused",
+//!   answered: {code, state, refusal, device, label, scope, world, name, connected, at}}`, and its approval is refused
+//!   409 with the same name; `unknown-code` (404) is only for a code never issued or answered over a day ago.
+//! - `POST /v1/pair/decline` `{code}`, signed in the same way (first day, 28 Nov) → `{declined: true}` (also when it
+//!   was declined before), `{declined: false, refused: "<reason>"}` for a request refused before for another reason,
+//!   409 `{refused: "already-approved"}`, 404 `unknown-request` or 429 `code-guesses`. Its daemon's next poll is
+//!   `{refused: "declined"}`, and the world page's list drops it.
 //! - `POST /v1/account/souls` → `{souls: [{soul, device}]}` and `POST /v1/account/souls/revoke` `{soul}` →
 //!   `{ok: true, soul}`, signed in the same way (the account page, W9 #2827).
 //! - My Souls (W11, #2749): a new Soul's request may name its `world`. Each listed Soul also carries `world`, `name`,
 //!   `description`, `picture` (a `data:` URL) and `retire_asked`. Signed in: `POST /v1/account/souls/profile`
 //!   `{soul, name?, description?}`, `POST /v1/account/souls/picture` `{soul, picture: <base64url>}` and
 //!   `POST /v1/account/souls/retire` `{soul, confirm: true}`. The agent asks a retire with
-//!   `POST /v1/pair/retire` `{token}`, which changes nothing until the owner's retire. The agent sets its Soul's profile
+//!   `POST /v1/pair/retire` `{token}`, which changes nothing until the owner's retire or keep
+//!   (`POST /v1/account/souls/keep` `{soul}`, signed in, which clears the ask). The agent sets its Soul's profile
 //!   with `POST /v1/pair/profile` `{token, name?, description?, picture?}` (`picture: null` clears it), answered with
 //!   the Soul's row, its picture as its format (#3707).
 //!
 //! The log line notes a refusal's name or a short hash of the account, never a token, secret, code or name.
 
 use super::souls::{Mine, Profile};
-use super::{Ask, Poll, is_name};
+use super::{Ask, Declined, Poll, Shown, is_name};
 use crate::accounts::serve::{App, now};
 use crate::accounts::start::TEST_ISSUER;
 use crate::accounts::view::follow_of;
@@ -61,7 +73,7 @@ fn listed(m: &Mine) -> Value {
 }
 
 /// The signed-in account of a request, as W1 signs one in.
-pub(super) fn signed_in(
+pub(crate) fn signed_in(
     app: &App,
     bearer: Option<&str>,
     body: &Value,
@@ -103,6 +115,7 @@ pub fn route(
     path: &str,
     bearer: Option<&str>,
     body: &[u8],
+    from: Option<std::net::IpAddr>,
 ) -> Option<Answer> {
     let p = app.pairing.as_ref()?;
     if let Some(answer) = super::account::route(app, method, path, bearer, body) {
@@ -160,18 +173,28 @@ pub fn route(
                 force: b.get("force").and_then(Value::as_bool) == Some(true),
             };
             match p.ask(&ask, now()) {
-                Ok(a)
-                    if world.is_some_and(|w| p.ask_world(&a.code, &w).is_err())
-                        || former.is_some_and(|f| p.ask_former(&a.code, &f).is_err()) =>
-                {
-                    refuse(500, "store")
-                }
-                Ok(a) => json(
-                    200,
-                    json!({"code": a.code, "link": format!("{}/pair?code={}", p.public_url, a.code),
-                           "interval": a.interval}),
-                    "asked",
-                ),
+                Ok(a) => match world
+                    .map_or(Ok(()), |w| p.ask_world(&a.code, &w))
+                    .and_then(|()| former.map_or(Ok(()), |f| p.ask_former(&a.code, &f)))
+                    // trial of 0.137: a new Soul's asked-for name, for the approval card to show
+                    .and_then(|()| match text(&b, "name") {
+                        Some(n) if new => p.ask_name(&a.code, &n),
+                        _ => Ok(()),
+                    }) {
+                    // Refused by its own name: an unplaced world is the caller's (400), the store's is ours (500).
+                    Err(e) => refuse(if e == "store" { 500 } else { 400 }, e),
+                    Ok(()) => {
+                        if let Some(ip) = from {
+                            p.ask_from(&a.code, ip, now());
+                        }
+                        json(
+                            200,
+                            json!({"code": a.code, "link": format!("{}/pair?code={}", p.public_url, a.code),
+                               "interval": a.interval}),
+                            "asked",
+                        )
+                    }
+                },
                 Err(e) => refuse(400, e),
             }
         }
@@ -206,6 +229,35 @@ pub fn route(
                 }
             }
         }
+        // First day (25 Nov): the world page the signed-in owner has open lists this world's pending Soul requests
+        // asked from the same address, so the card comes up there; the owner matches the code before approving.
+        ("POST", "/v1/pair/waiting") => {
+            let b = body();
+            let account = match signed_in(app, bearer, &b) {
+                Ok(a) => a,
+                Err(e) => return Some(refuse(401, e)),
+            };
+            let Some(world) = text(&b, "world").filter(|w| super::souls::is_world(w)) else {
+                return Some(refuse(400, "world"));
+            };
+            let Some(ip) = from else {
+                return Some(json(200, json!({"waiting": []}), "waiting"));
+            };
+            // #5006 row 3: the world's creator sees its agent's creator request too (its grant as `soul`).
+            let held = app.store.grants(&account).unwrap_or_default();
+            let holds = |g: &str| held.iter().any(|(h, _)| h == g);
+            match p.waiting(&world, ip, now(), holds) {
+                Ok(list) => json(
+                    200,
+                    json!({"waiting": list.into_iter().map(|(code, device, label, soul, age, former, name)| json!({
+                        "code": code, "device": device, "label": label, "soul": soul, "age": age, "former": former,
+                        "name": name,
+                    })).collect::<Vec<_>>()}),
+                    "waiting",
+                ),
+                Err(e) => refuse(500, e),
+            }
+        }
         ("POST", "/v1/pair/show" | "/v1/pair/approve") => {
             let b = body();
             let account = match signed_in(app, bearer, &b) {
@@ -217,13 +269,21 @@ pub fn route(
                 return Some(refuse(400, "request"));
             };
             if path == "/v1/pair/show" {
-                match p.show(&account, &code, now()) {
-                    Ok(c) => json(
+                match p.shown(&account, &code, now()) {
+                    Ok(Shown::Pending(c)) => json(
                         200,
                         json!({"device": c.device, "label": c.label, "soul": c.soul, "code": c.code,
                                "age": c.age, "scope": c.scope, "force": c.force, "connected": c.connected,
-                               "former": c.former}),
+                               "former": c.former, "name": c.name}),
                         note,
+                    ),
+                    // #5914: an answered code's tombstone, for a day: how it was answered, never `unknown-code`
+                    Ok(Shown::Answered(a)) => json(
+                        410,
+                        json!({"refused": a.already(), "answered": {"code": a.code, "state": a.state,
+                               "refusal": a.refusal, "device": a.device, "label": a.label, "scope": a.scope,
+                               "world": a.world, "name": a.name, "connected": a.connected, "at": a.at}}),
+                        a.already(),
                     ),
                     Err(e @ "code-guesses") => refuse(429, e),
                     Err(e) => refuse(404, e),
@@ -279,6 +339,28 @@ pub fn route(
                 }
             }
         }
+        // First day (28 Nov): the owner declines a request on either card, and its agent's `start` ends with it.
+        ("POST", "/v1/pair/decline") => {
+            let b = body();
+            let account = match signed_in(app, bearer, &b) {
+                Ok(a) => a,
+                Err(e) => return Some(refuse(401, e)),
+            };
+            let note = format!("account#{}", correlate(&account));
+            let Some(code) = text(&b, "code") else {
+                return Some(refuse(400, "request"));
+            };
+            match p.decline(&account, &code, now()) {
+                Ok(Declined::Done) => json(200, json!({"declined": true}), note),
+                Ok(Declined::Refused(r)) => {
+                    json(200, json!({"declined": false, "refused": r}), note)
+                }
+                Ok(Declined::Approved) => refuse(409, "already-approved"),
+                Err(e @ "code-guesses") => refuse(429, e),
+                Err(e @ "store") => refuse(500, e),
+                Err(_) => refuse(404, "unknown-request"),
+            }
+        }
         // #3707: the agent sets its Soul's profile with the Soul's own token, as the page does signed in: `name`,
         // `description`, `picture` (base64url PNG or JPEG; `null` clears it). With none of them it only reads.
         ("POST", "/v1/pair/profile") => {
@@ -332,7 +414,8 @@ pub fn route(
             | "/v1/account/souls/revoke"
             | "/v1/account/souls/profile"
             | "/v1/account/souls/picture"
-            | "/v1/account/souls/retire",
+            | "/v1/account/souls/retire"
+            | "/v1/account/souls/keep",
         ) => {
             let b = body();
             let account = match signed_in(app, bearer, &b) {
@@ -355,6 +438,7 @@ pub fn route(
             };
             let done = match path {
                 "/v1/account/souls/revoke" => p.revoke(&account, &soul).map_err(str::to_string),
+                "/v1/account/souls/keep" => p.keep(&account, &soul).map_err(str::to_string),
                 "/v1/account/souls/profile" => p
                     .set_profile(
                         &account,

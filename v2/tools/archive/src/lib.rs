@@ -12,7 +12,10 @@
 //!    rewritten as its day gains objects; the head only when a new day begins.
 //! 3. **Bundles** ([`Bundler`], formats in `replica::history`) are the public view at the history level, one
 //!    minute of world time each, with a public snapshot at each start, and a **day index** per day, written when the
-//!    day closes and at shutdown. A window with no public record writes no bundle: **a still world writes nothing.**
+//!    day closes and at shutdown, and the next day's, empty, written ahead with it, so the day after a day with a
+//!    bundle has an index from its first minute. A window with no public record writes no bundle: **a still world
+//!    writes nothing** more, and a day after a still day has no index until its first bundle ([`seek`] walks back
+//!    over it).
 //!    A bundle is stored deflated ([`bundle_stored`], #3284); its day index names the SHA-256 of its bytes before.
 //! 4. **No words** (T8): records hold text by reference, and so do objects and bundles; [`words`] scans for them.
 //! 5. **Restore** ([`fetch`], [`restore`]) reads the head, the manifests and the objects, checks each against its
@@ -34,7 +37,7 @@ use replica::encode::{Name, Value, decode, encode};
 use replica::history::events::Indexer;
 use replica::history::{Bundle, DayIndex, WINDOW_LEAST, day_of, public_snapshot};
 use replica::ids::{Id, sha256};
-use replica::stream::public::{digest, observation_delta, project};
+use replica::stream::public::{Projection, project, touched};
 use replica::tree::Tree;
 use replica::views::{Key, Level, Redactions, View};
 use replica::world_model::Audience;
@@ -536,6 +539,10 @@ pub struct Packer<S: Store> {
     head_etag: Option<String>,
     base: Option<[u8; 32]>,
     pub writes: Writes,
+    /// For [`Packer::took`]: the based manifests' rows, and the last closed object read (its first record, its
+    /// records), kept while records already taken are sent again.
+    rows: Option<Vec<Row>>,
+    read: Option<(u64, Vec<Vec<u8>>)>,
 }
 
 impl<S: Store> Packer<S> {
@@ -560,6 +567,8 @@ impl<S: Store> Packer<S> {
             head_etag: None,
             base: None,
             writes: Writes::default(),
+            rows: None,
+            read: None,
         };
         if let Some(h) = p.store.get(&p.key("head"))? {
             p.head_etag = Some(h.etag);
@@ -608,6 +617,8 @@ impl<S: Store> Packer<S> {
             head_etag: None,
             base: Some(hash),
             writes: Writes::default(),
+            rows: None,
+            read: None,
         };
         let key = p.key(&format!("base/{}", replica::encode::to_hex(&hash)));
         immutable_store(&p.store, &key, &bytes)?;
@@ -662,6 +673,7 @@ impl<S: Store> Packer<S> {
         if n > self.next {
             return refuse("archive-gap", format!("record {n} after {}", self.next));
         }
+        (self.rows, self.read) = (None, None);
         let day = if self.base.is_some() && sim::recorder::is_input(&bytes) {
             sim::recorder::read(&bytes)?;
             self.open_day
@@ -681,6 +693,61 @@ impl<S: Store> Packer<S> {
         Ok(())
     }
 
+    /// Whether a based archive took record `n` as `bytes` (M20, #5554): from the open object, or from the closed one
+    /// that holds it, read back from the store and checked against its manifest. A start sends again the records
+    /// since the log's last cut, in order, so the based manifests' rows are read once and the last object read is
+    /// kept, until a new record comes.
+    fn took(&mut self, n: u64, bytes: &[u8]) -> R<bool> {
+        if n >= self.next {
+            return Ok(false);
+        }
+        if n >= self.open_first {
+            return Ok(self
+                .open
+                .get((n - self.open_first) as usize)
+                .map(Vec::as_slice)
+                == Some(bytes));
+        }
+        if !self
+            .read
+            .as_ref()
+            .is_some_and(|(first, records)| n >= *first && n - first < records.len() as u64)
+        {
+            if self.rows.is_none() {
+                let mut rows = Vec::new();
+                let mut manifest = self.day.as_ref().map(|(m, _)| m.clone());
+                while let Some(m) = manifest {
+                    manifest = match &m.previous {
+                        Some(key) => Some(Manifest::read(&get(&self.store, key)?)?),
+                        None => None,
+                    };
+                    rows.extend(m.rows);
+                }
+                self.rows = Some(rows);
+            }
+            let Some(r) = self
+                .rows
+                .iter()
+                .flatten()
+                .find(|r| r.first <= n && n - r.first < r.count)
+            else {
+                return Ok(false);
+            };
+            let object = get(&self.store, &r.key)?;
+            if sha256(&object) != r.sha256 {
+                return refuse("archive-hash", r.key.clone());
+            }
+            let s = Segment::read(&object)?;
+            self.read = Some((s.first, s.records));
+        }
+        Ok(self.read.as_ref().is_some_and(|(first, records)| {
+            n.checked_sub(*first)
+                .and_then(|i| records.get(i as usize))
+                .map(Vec::as_slice)
+                == Some(bytes)
+        }))
+    }
+
     /// Closes the open object, if any (at shutdown, or a test's end).
     pub fn flush(&mut self) -> R<()> {
         if self.open.is_empty() {
@@ -690,6 +757,8 @@ impl<S: Store> Packer<S> {
     }
 
     fn close(&mut self) -> R<()> {
+        // A closed object gains a manifest row: read the rows again when a record is next sent again.
+        self.rows = None;
         let seg = Segment {
             header: self.header.clone(),
             first: self.open_first,
@@ -799,13 +868,13 @@ pub const WINDOW: i64 = WINDOW_LEAST;
 /// Builds bundles from records (rule 3): the root's public view at the history level ([`Level::Sampled`]: motion
 /// thinned to one sample a second per node, R3's lowest level that still draws motion), in windows of [`WINDOW`] of
 /// world time, each with the public snapshot at its start.
-#[derive(Clone)]
 struct BasedWindow {
     start: i64,
     snapshot: Value,
     view: View,
     baseline: Value,
-    observed: Value,
+    /// The digest of the projection last observed in the window (its last row's, or its baseline's).
+    observed_digest: Vec<u8>,
     cursor: (u64, u64),
     rows: Vec<Value>,
     base_hash: [u8; 32],
@@ -825,6 +894,9 @@ pub struct Bundler {
     root: Id,
     open: Option<(i64, Value, View)>,
     based: Option<BasedHistory>,
+    /// `before`'s public projection, by rows (#5577); stale after an effect whose rows could not be told one by one.
+    public: Option<Projection>,
+    stale: bool,
 }
 
 impl Bundler {
@@ -838,6 +910,8 @@ impl Bundler {
             root,
             open: None,
             based: None,
+            public: None,
+            stale: false,
         }
     }
 
@@ -864,6 +938,8 @@ impl Bundler {
                 base_hash: sha256(&base.bytes()?),
                 ..BasedHistory::default()
             }),
+            public: None,
+            stale: false,
         })
     }
     fn projected(&self, header: &Header, state: &State) -> R<Value> {
@@ -871,7 +947,8 @@ impl Bundler {
         replica::stream::public::validate_projection(header, &public)?;
         Ok(public)
     }
-    fn close_based(&self, header: &Header, open: BasedWindow) -> R<Option<Bundle>> {
+    /// The window as a bundle, read in place: the open one is published every few seconds (M20, #5554).
+    fn close_based(&self, header: &Header, open: &BasedWindow) -> R<Option<Bundle>> {
         if open.rows.is_empty() && open.view.output().records.is_empty() {
             return Ok(None);
         }
@@ -905,16 +982,17 @@ impl Bundler {
                     None
                 }
             });
+        let observed = open.observed_digest.clone();
         let observation = map(vec![
             (1, Value::Uint(1)),
             (2, Value::Bytes(header.hash().to_bytes())),
-            (3, open.baseline),
+            (3, open.baseline.clone()),
             (
                 4,
                 Value::Array(vec![Value::Uint(open.cursor.0), Value::Uint(open.cursor.1)]),
             ),
-            (5, Value::Array(open.rows)),
-            (6, Value::Bytes(digest(&open.observed)?)),
+            (5, Value::Array(open.rows.clone())),
+            (6, Value::Bytes(observed)),
             (7, terminal),
             (8, Value::Bytes(open.base_hash.to_vec())),
         ]);
@@ -925,16 +1003,23 @@ impl Bundler {
             header.hash().to_bytes(),
             open.start,
             WINDOW,
-            open.snapshot,
+            open.snapshot.clone(),
             view.to_value(),
             observation,
         )
         .map(Some)
     }
+    /// Feeds one record of a based archive. With no whole-world copy (M20, #5554): `before` and `after` take each
+    /// effect in turn, and `before`'s public projection is kept by rows (#5577): an effect works out, checks and
+    /// encodes only the rows it changed, and the world is projected whole only for an effect that takes nodes out or
+    /// moves a subtree, or a row that cannot be told alone. The part is not first applied whole to a copy: every
+    /// caller stops at a refusal, and an archiver's record was applied whole to its canonical tree before it gets
+    /// here.
     fn feed_based(&mut self, header: &Header, record: u64, bytes: &[u8]) -> R<Vec<Bundle>> {
         let part = Part::read(bytes)?;
-        let mut whole = self.before.clone();
-        whole.apply(header, &part)?;
+        if part.header != header.hash().to_bytes() {
+            return refuse("header-mismatch", "the part names another header");
+        }
         let mut mode = self.based.take().ok_or_else(|| Refusal {
             name: "archive-base",
             detail: "based builder missing".into(),
@@ -943,8 +1028,6 @@ impl Bundler {
             let mut done = Vec::new();
             for (offset, e) in part.effects.iter().enumerate() {
                 self.after.apply_entry(header, e)?;
-                let old = self.projected(header, &self.before)?;
-                let after = self.projected(header, &self.after)?;
                 let start = match mode.anchor {
                     Some(anchor) => e
                         .envelope
@@ -978,22 +1061,55 @@ impl Bundler {
                 let prior = view.output().records.len();
                 view.step(&self.before, e, &self.after, &self.redactions)?;
                 let kept = view.output().records.len() != prior;
-                let mut old_visible = old.clone();
-                let mut after_visible = after.clone();
-                if let Value::Map(m) = &mut old_visible {
-                    m.remove(&1);
-                }
-                if let Value::Map(m) = &mut after_visible {
-                    m.remove(&1);
-                }
                 let thinned = matches!(&e.body,replica::effects::Body::Changes(cs) if !cs.is_empty() && cs.iter().all(|c|matches!(&c.change,replica::effects::Change::Motion(_))))
                     && !kept;
-                let observe = kept || (!thinned && old_visible != after_visible);
+                let rows = match (&self.public, touched(e)) {
+                    (Some(p), Some(t)) if !self.stale => {
+                        p.rows(header, &self.after, &self.redactions, &t)
+                    }
+                    _ => None,
+                };
+                if thinned {
+                    // Never observed: its rows are taken in if they can be told alone; if not, `before`'s projection
+                    // is worked out whole when it is next needed.
+                    match (self.public.as_mut(), rows) {
+                        (Some(p), Some(r)) => p.commit(r),
+                        _ => self.stale = true,
+                    }
+                    self.before.apply_entry(header, e)?;
+                    continue;
+                }
+                if self.public.is_none() || self.stale {
+                    let v = self.projected(header, &self.before)?;
+                    match &mut self.public {
+                        Some(p) => {
+                            let r = p.whole(header, &self.before, v)?;
+                            p.commit(r);
+                        }
+                        None => self.public = Some(Projection::new(header, &self.before, v)?),
+                    }
+                    self.stale = false;
+                }
+                let rows = match rows {
+                    Some(r) => r,
+                    None => {
+                        let v = self.projected(header, &self.after)?;
+                        self.public
+                            .as_ref()
+                            .expect("projected")
+                            .whole(header, &self.after, v)?
+                    }
+                };
+                let observe = kept || self.public.as_ref().expect("projected").changes(&rows);
                 if observe {
                     mode.anchor.get_or_insert(e.envelope.at);
                     if !same {
+                        let public = self.public.as_mut().expect("projected");
+                        public.observed();
+                        let old = public.value()?;
+                        let observed_digest = public.digest();
                         if let Some(open) = mode.open.take() {
-                            done.extend(self.close_based(header, open)?);
+                            done.extend(self.close_based(header, &open)?);
                         }
                         mode.open = Some(BasedWindow {
                             start,
@@ -1002,25 +1118,30 @@ impl Bundler {
                                 &self.redactions,
                             ),
                             view: probe.take().expect("candidate view"),
-                            baseline: old.clone(),
-                            observed: old,
+                            baseline: old,
+                            observed_digest,
                             cursor: (record, offset as u64),
                             rows: Vec::new(),
                             base_hash: mode.base_hash,
                         });
                     }
+                    let public = self.public.as_mut().expect("projected");
+                    public.commit(rows);
+                    let delta = public.observe()?;
+                    let next = public.digest();
                     let open = mode.open.as_mut().expect("observation window");
-                    let delta = observation_delta(header, &open.observed, &after)?;
+                    let prior = std::mem::replace(&mut open.observed_digest, next.clone());
                     open.rows.push(Value::Array(vec![
                         Value::Uint(record),
                         Value::Uint(offset as u64 + 1),
                         Value::Uint(e.envelope.sequence),
                         int(e.envelope.at),
-                        Value::Bytes(digest(&open.observed)?),
-                        Value::Bytes(digest(&after)?),
+                        Value::Bytes(prior),
+                        Value::Bytes(next),
                         delta,
                     ]));
-                    open.observed = after;
+                } else {
+                    self.public.as_mut().expect("projected").commit(rows);
                 }
                 self.before.apply_entry(header, e)?;
             }
@@ -1095,7 +1216,7 @@ impl Bundler {
         .map(Some)
     }
     fn clone_based_open(&self) -> R<Option<Bundle>> {
-        match self.based.as_ref().and_then(|m| m.open.clone()) {
+        match self.based.as_ref().and_then(|m| m.open.as_ref()) {
             Some(open) => self.close_based(self.header.as_ref().expect("based header"), open),
             None => Ok(None),
         }
@@ -1103,12 +1224,8 @@ impl Bundler {
 
     /// Closes the open window (at shutdown).
     pub fn finish(&mut self) -> R<Option<Bundle>> {
-        if let Some(mode) = &mut self.based {
-            let open = mode.open.clone();
-            return match open {
-                Some(open) => self.close_based(self.header.as_ref().expect("based header"), open),
-                None => Ok(None),
-            };
+        if self.based.is_some() {
+            return self.clone_based_open();
         }
         self.close()
     }
@@ -1135,6 +1252,9 @@ pub struct Shelf<S: Store> {
     store: S,
     prefix: String,
     day: Option<(DayIndex, Option<String>)>,
+    /// The day after the newest indexed, whose empty index is written ahead ([`Shelf::write_ahead`]), with that
+    /// index's ETag when this shelf wrote it.
+    ahead: Option<(i64, Option<String>)>,
     /// The ETag of each view written here (V4's event index and coarse levels), to write over it.
     etags: BTreeMap<String, String>,
     pub writes: Writes,
@@ -1147,6 +1267,7 @@ impl<S: Store> Shelf<S> {
             store,
             prefix: prefix.to_owned(),
             day: None,
+            ahead: None,
             etags: BTreeMap::new(),
             writes: Writes::default(),
             based: false,
@@ -1187,12 +1308,36 @@ impl<S: Store> Shelf<S> {
         let Some((ix, etag)) = &self.day else {
             return Ok(());
         };
-        let key = self.index_key(ix.day);
+        let (key, day) = (self.index_key(ix.day), ix.day);
         let e = put(&self.store, &key, &ix.to_bytes()?, etag.as_deref())?;
         self.writes.indexes += 1;
         if let Some((_, etag)) = &mut self.day {
             *etag = Some(e);
         }
+        self.write_ahead(day + 1)
+    }
+
+    /// The next day's index, empty, written ahead of its first bundle when none is there yet, once a day: a reader of
+    /// a day that has begun finds its index (no bundle yet sends a seek to the day before) rather than none, in its
+    /// first minute or while the world is still. An index already there is left as it is.
+    fn write_ahead(&mut self, day: i64) -> R<()> {
+        if self.ahead.as_ref().is_some_and(|(d, _)| *d >= day) {
+            return Ok(());
+        }
+        let key = self.index_key(day);
+        let etag = match self.store.get(&key)? {
+            Some(_) => None,
+            None => {
+                let empty = DayIndex {
+                    day,
+                    bundles: Vec::new(),
+                };
+                let e = put(&self.store, &key, &empty.to_bytes()?, None)?;
+                self.writes.indexes += 1;
+                Some(e)
+            }
+        };
+        self.ahead = Some((day, etag));
         Ok(())
     }
 
@@ -1232,6 +1377,12 @@ impl<S: Store> Shelf<S> {
             } else {
                 None
             };
+            // The empty index written ahead for this day is written over by its ETag.
+            let ahead = self
+                .ahead
+                .as_ref()
+                .filter(|(d, _)| *d == day)
+                .and_then(|(_, e)| e.clone());
             self.day = Some(match existing {
                 Some(object) => (DayIndex::read(&object.bytes)?, Some(object.etag)),
                 None => (
@@ -1239,7 +1390,7 @@ impl<S: Store> Shelf<S> {
                         day,
                         bundles: Vec::new(),
                     },
-                    None,
+                    ahead,
                 ),
             });
         }
@@ -1268,7 +1419,9 @@ pub struct Archiver<S: Store> {
     bundler: Bundler,
     indexer: Indexer,
     header: Header,
-    based: Option<(Tree, BTreeMap<u64, Vec<u8>>, Base)>,
+    /// A based archive's canonical tree and base. Its records are not kept here (M20, #5554): the store and the
+    /// packer's open object hold them.
+    based: Option<(Tree, Base)>,
 }
 
 impl<S: Store + Clone> Archiver<S> {
@@ -1325,20 +1478,10 @@ impl<S: Store + Clone> Archiver<S> {
             bundler: Bundler::from_base_with_redactions(&base, redactions.clone())?,
             indexer: Indexer::new(redactions.clone()),
             header,
-            based: Some((canonical, BTreeMap::new(), base)),
+            based: Some((canonical, base)),
         };
-        if let Some(f) = fetched {
-            for segment in f.segments {
-                for (offset, raw) in segment.records.into_iter().enumerate() {
-                    let n = segment.first + offset as u64;
-                    if sim::recorder::is_input(&raw) {
-                        sim::recorder::read(&raw)?;
-                    }
-                    out.based.as_mut().expect("based archive").1.insert(n, raw);
-                }
-            }
-        }
-        out.refresh_redactions_inner(redactions, true)?;
+        let segments = fetched.map(|f| f.segments).unwrap_or_default();
+        out.rederive(redactions, &segments)?;
         Ok(out)
     }
 }
@@ -1356,7 +1499,7 @@ impl<S: Store> Archiver<S> {
         self.based.is_some()
     }
     pub fn source_base(&self) -> u64 {
-        self.based.as_ref().map_or(0, |(_, _, base)| base.record)
+        self.based.as_ref().map_or(0, |(_, base)| base.record)
     }
     /// The existing authoritative text Store is consulted by the caller before publication. Rebuild only the
     /// derived public views when that list changes; private base/source and old hash-addressed bundles stay exact.
@@ -1364,24 +1507,45 @@ impl<S: Store> Archiver<S> {
         self.refresh_redactions_inner(redactions, false)
     }
     fn refresh_redactions_inner(&mut self, redactions: Redactions, force: bool) -> R<bool> {
-        let Some((_, known, base)) = &self.based else {
-            return Ok(false);
-        };
-        if !force && self.bundler.redactions.hash() == redactions.hash() {
+        if self.based.is_none() || (!force && self.bundler.redactions.hash() == redactions.hash()) {
             return Ok(false);
         }
+        // The records since the base, read back from the store: none are kept in memory (M20, #5554).
+        let segments = if self
+            .shelf
+            .store
+            .get(&format!("{}archive/head", self.shelf.prefix))?
+            .is_some()
+        {
+            fetch(&self.shelf.store, &self.shelf.prefix)?.segments
+        } else {
+            Vec::new()
+        };
+        self.rederive(redactions, &segments)?;
+        Ok(true)
+    }
+    /// Derives the public views again from the base, the closed `segments` and the packer's open object, and
+    /// publishes them.
+    fn rederive(&mut self, redactions: Redactions, segments: &[Segment]) -> R<()> {
+        let Some((_, base)) = &self.based else {
+            return Ok(());
+        };
         let mut bundler = Bundler::from_base_with_redactions(base, redactions.clone())?;
         let mut indexer = Indexer::new(redactions);
         let mut bundles = Vec::new();
         let mut views = BTreeMap::new();
-        for (n, raw) in known {
-            if sim::recorder::is_input(raw) {
-                sim::recorder::read(raw)?;
-                continue;
-            }
-            bundles.extend(bundler.feed_based(&self.header, *n, raw)?);
-            for effect in &Part::read(raw)?.effects {
-                views.extend(indexer.feed(effect)?);
+        let open = (self.packer.open_first, self.packer.open.as_slice());
+        let closed = segments.iter().map(|s| (s.first, s.records.as_slice()));
+        for (first, records) in closed.chain([open]) {
+            for (offset, raw) in records.iter().enumerate() {
+                if sim::recorder::is_input(raw) {
+                    sim::recorder::read(raw)?;
+                    continue;
+                }
+                bundles.extend(bundler.feed_based(&self.header, first + offset as u64, raw)?);
+                for effect in &Part::read(raw)?.effects {
+                    views.extend(indexer.feed(effect)?);
+                }
             }
         }
         bundles.extend(bundler.finish()?);
@@ -1422,7 +1586,7 @@ impl<S: Store> Archiver<S> {
         self.shelf.flush()?;
         self.bundler = bundler;
         self.indexer = indexer;
-        Ok(true)
+        Ok(())
     }
     /// Publish the existing open public window/index without inventing effects or forcing a private packing cut.
     pub fn publish_open(&mut self) -> R<()> {
@@ -1451,9 +1615,9 @@ impl<S: Store> Archiver<S> {
         Ok(())
     }
     pub fn push(&mut self, n: u64, bytes: Vec<u8>) -> R<()> {
-        if let Some((tree, known, _)) = &mut self.based {
+        if let Some((tree, _)) = &mut self.based {
             if n < self.packer.next {
-                return if known.get(&n) == Some(&bytes) {
+                return if self.packer.took(n, &bytes)? {
                     Ok(())
                 } else {
                     refuse(
@@ -1474,11 +1638,7 @@ impl<S: Store> Archiver<S> {
         if !(self.based.is_some() && sim::recorder::is_input(&bytes)) {
             self.feed_public(n, &bytes)?;
         }
-        self.packer.push(n, bytes.clone())?;
-        if let Some((_, known, _)) = &mut self.based {
-            known.insert(n, bytes);
-        }
-        Ok(())
+        self.packer.push(n, bytes)
     }
 
     /// Closes what is open: the object, the window and the day's index.
@@ -1822,12 +1982,13 @@ pub struct Seeked {
 }
 
 /// The public state at world time `at` (µs), from the store alone and cold: the day's index, then the bundle that
-/// holds `at` (the last that starts at or before it), checked by its hash and applied up to `at`. A day with none
-/// before `at` sends it to the day before, back to a year.
+/// holds `at` (the last that starts at or before it), checked by its hash and applied up to `at`. A day with no index
+/// (after a still day) or none before `at` sends it to the day before, back to the newest day that has one: a year at
+/// most, and never before day 0, the world's first (world time is from its start).
 pub fn seek<S: Store>(store: &S, prefix: &str, header: &Header, at: i64) -> R<Seeked> {
     let (mut bytes, mut requests, mut keys) = (0u64, 0u32, Vec::new());
     let day = day_of(at);
-    for d in (day - replica::history::events::YEAR_DAYS..=day).rev() {
+    for d in ((day - replica::history::events::YEAR_DAYS).max(0)..=day).rev() {
         requests += 1;
         let k = format!("{prefix}bundles/{d:08}/index");
         let Some(o) = store.get(&k)? else {

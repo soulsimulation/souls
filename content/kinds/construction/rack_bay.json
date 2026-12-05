@@ -25,7 +25,19 @@
     "mars:rack_beam"
    ],
    "most": 1,
-   "at_mm": [-572, 863, 0]
+   "at_mm": [-572, 863, 0],
+   "joins": [
+    {
+     "to": "upright_a",
+     "own": "end_l",
+     "its": "seat_front_l_4"
+    },
+    {
+     "to": "upright_b",
+     "own": "end_r",
+     "its": "seat_back_l_4"
+    }
+   ]
   },
   "beam_high_r": {
    "admits": "thing",
@@ -33,7 +45,19 @@
     "mars:rack_beam"
    ],
    "most": 1,
-   "at_mm": [572, 863, 0]
+   "at_mm": [572, 863, 0],
+   "joins": [
+    {
+     "to": "upright_a",
+     "own": "end_l",
+     "its": "seat_front_r_4"
+    },
+    {
+     "to": "upright_b",
+     "own": "end_r",
+     "its": "seat_back_r_4"
+    }
+   ]
   },
   "beam_low_l": {
    "admits": "thing",
@@ -41,7 +65,19 @@
     "mars:rack_beam"
    ],
    "most": 1,
-   "at_mm": [-572, 254, 0]
+   "at_mm": [-572, 254, 0],
+   "joins": [
+    {
+     "to": "upright_a",
+     "own": "end_l",
+     "its": "seat_front_l_0"
+    },
+    {
+     "to": "upright_b",
+     "own": "end_r",
+     "its": "seat_back_l_0"
+    }
+   ]
   },
   "beam_low_r": {
    "admits": "thing",
@@ -49,11 +85,76 @@
     "mars:rack_beam"
    ],
    "most": 1,
-   "at_mm": [572, 254, 0]
+   "at_mm": [572, 254, 0],
+   "joins": [
+    {
+     "to": "upright_a",
+     "own": "end_l",
+     "its": "seat_front_r_0"
+    },
+    {
+     "to": "upright_b",
+     "own": "end_r",
+     "its": "seat_back_r_0"
+    }
+   ]
   }
  },
  "geometry": {
+  "under": "open",
   "bounds_mm": [1219, 2438, 2972]
+ },
+ "looks": {
+  "shape": {
+   "round": 2,
+   "palette": {
+    "foot": "#e8632b",
+    "line": "#e9e4d8"
+   },
+   "tags": [
+    "plan",
+    "marked",
+    "ground"
+   ],
+   "shapes": [
+    {
+     "kind": "box",
+     "at": [0, 5, -1448],
+     "size": [1219, 10, 100],
+     "tint": "foot"
+    },
+    {
+     "kind": "box",
+     "at": [0, 5, 1448],
+     "size": [1219, 10, 100],
+     "tint": "foot"
+    },
+    {
+     "kind": "box",
+     "at": [0, 5, -1476],
+     "size": [1219, 10, 20],
+     "tint": "line"
+    },
+    {
+     "kind": "box",
+     "at": [0, 5, 1476],
+     "size": [1219, 10, 20],
+     "tint": "line"
+    },
+    {
+     "kind": "box",
+     "at": [-599, 5, 0],
+     "size": [20, 10, 2972],
+     "tint": "line"
+    },
+    {
+     "kind": "box",
+     "at": [600, 5, 0],
+     "size": [20, 10, 2972],
+     "tint": "line"
+    }
+   ]
+  }
  },
  "motion": {
   "how": "fixed"
@@ -62,7 +163,8 @@
   "ever": true
  },
  "text": {
-  "card": "card"
+  "card": "A rack bay: two frames 2.9 m apart, four beams between, each seated by a crew.",
+  "howto_build": "Six build it: two carry each frame from its stand into upright_a or upright_b and keep holding it there, since a frame alone does not stand; two more carry each beam into a beam slot, from the side its slot is on. Beams wait on both frames. With a beam on the left and one on the right the frames stand by themselves and their holders can let go. Six slots filled is a built bay."
  },
  "card": {
   "text": "card"

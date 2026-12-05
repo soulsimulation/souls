@@ -1,13 +1,15 @@
 //! The auditor (Engine v2 K11, #2674): a checker that sweeps a zone's tree in slices, a few nodes a tick, and names
 //! every broken rule of the tree's structure it finds, by name and node. It reads through [`Source`] and holds no
-//! way to write: it repairs nothing (N10 does) and never stops the clock (a slice returns what it found).
+//! way to write: it repairs nothing (N10 does) and never stops the clock (a slice returns what it found, and
+//! [`Auditor::slice_within`] stops a slice at the caller's time budget).
 //!
 //! The rules it checks, each fault named:
 //!
 //! - `parent-disagrees`: a node listed among a parent's children names another parent (T2 rule 1).
 //! - `link-one-end`: a link in the index at one end is missing from the other end's index, or from the links
 //!   (T2 rule 8: the index at each end carries every link).
-//! - `slot-over-full`: two children sit in one slot of their parent (one occupant per slot).
+//! - `slot-over-full`: more children sit in one slot of their parent than it holds: one, or the slot's `most`
+//!   places (E16: a tent of two sleepers), as [`Auditor::slice_most`] is told.
 //! - `hold-without-holder`: a node supported by its frame's slot (a held thing) that is in no slot.
 //! - `timer-orphan`: a pending timer whose node is not in the zone (T6 rule 15: a timer belongs to its node).
 //! - `support-missing`: a node standing on a surface, or floating in a volume, that is not in the zone.
@@ -118,14 +120,41 @@ impl Auditor {
         Auditor::default()
     }
 
-    /// Checks up to `budget` nodes or timers, carrying on where the last slice stopped.
+    /// Checks up to `budget` nodes or timers, carrying on where the last slice stopped. Every slot holds one.
     pub fn slice(&mut self, src: &dyn Source, budget: usize) -> Slice {
+        self.slice_most(src, budget, &|_, _| 1)
+    }
+
+    /// [`Auditor::slice`], with `most` the bodies a slot holds, by thing and slot (E16: a seat's `most`).
+    pub fn slice_most(
+        &mut self,
+        src: &dyn Source,
+        budget: usize,
+        most: &dyn Fn(Id, u64) -> usize,
+    ) -> Slice {
+        self.slice_within(src, budget, most, &mut || false)
+    }
+
+    /// [`Auditor::slice_most`], bounded by time as well (K21, #3422): `spent` is asked after each node, and the slice
+    /// stops once it says the time is spent, carrying on next slice (a batch of timers, up to the rest of `budget`,
+    /// is not cut, and ends the slice). The auditor reads no
+    /// clock itself; the caller's `spent` does. A slice checks at least one node or timer whatever `spent` says, so a
+    /// pass over a zone of N nodes and T pending timers ends within N + T + 1 slices, and within ⌈(N + T) / budget⌉ + 1
+    /// when no slice runs out of time. One node's checks are not cut: they cost in proportion to its children and
+    /// links.
+    pub fn slice_within(
+        &mut self,
+        src: &dyn Source,
+        budget: usize,
+        most: &dyn Fn(Id, u64) -> usize,
+        spent: &mut dyn FnMut() -> bool,
+    ) -> Slice {
         let mut out = Slice::default();
         if !self.started {
             self.stack.push(src.root());
             self.started = true;
         }
-        while out.checked < budget {
+        while out.checked < budget && (out.checked == 0 || !spent()) {
             if let Some(after) = self.timers_after {
                 let want = budget - out.checked;
                 let batch = src.timers(after, want);
@@ -160,7 +189,7 @@ impl Auditor {
             };
             out.checked += 1;
             let Some(n) = src.node(h) else { continue };
-            node(src, h, &n, &mut out.faults);
+            node(src, h, &n, most, &mut out.faults);
             let kids = src.children(h);
             // Pushed in reverse, so the walk takes children in id order.
             self.stack.extend(kids.iter().rev());
@@ -170,8 +199,14 @@ impl Auditor {
 }
 
 /// The checks on one node: its children's parent and slots, its links' far ends, and its support.
-fn node(src: &dyn Source, h: Handle, n: &Seen, faults: &mut Vec<Fault>) {
-    let mut slots: BTreeMap<u64, Id> = BTreeMap::new();
+fn node(
+    src: &dyn Source,
+    h: Handle,
+    n: &Seen,
+    most: &dyn Fn(Id, u64) -> usize,
+    faults: &mut Vec<Fault>,
+) {
+    let mut slots: BTreeMap<u64, Vec<Id>> = BTreeMap::new();
     for c in src.children(h) {
         let Some(k) = src.node(c) else { continue };
         if k.parent != Some(n.id) {
@@ -185,13 +220,18 @@ fn node(src: &dyn Source, h: Handle, n: &Seen, faults: &mut Vec<Fault>) {
                 ),
             });
         }
-        if let Some(s) = k.slot
-            && let Some(first) = slots.insert(s, k.id)
-        {
+        if let Some(s) = k.slot {
+            slots.entry(s).or_default().push(k.id);
+        }
+    }
+    for (s, held) in slots {
+        let most = most(n.id, s).max(1);
+        if held.len() > most {
+            let names: Vec<String> = held.iter().map(|k| show(*k)).collect();
             faults.push(Fault {
                 name: "slot-over-full",
                 node: n.id,
-                detail: format!("slot {s} holds {} and {}", show(first), show(k.id)),
+                detail: format!("slot {s} holds {} (most {most})", names.join(" and ")),
             });
         }
     }

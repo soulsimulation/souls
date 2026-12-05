@@ -45,6 +45,8 @@ thread_local! {
     /// The acts that had their one progress answer (C20) on this test's thread.
     static PROGRESSED: std::cell::RefCell<std::collections::BTreeSet<(Vec<u8>, u64)>> =
         std::cell::RefCell::default();
+    /// The wind-down's clocks a world served on this test's thread runs with (none: the world's own).
+    static WIND: std::cell::Cell<Option<skills::wind_down::Knobs>> = const { std::cell::Cell::new(None) };
 }
 
 /// Whether `frame` is an act's progress answer (C20, W11 #4087), which the answer helpers read past. An act has at
@@ -248,9 +250,12 @@ fn entries() -> Json {
     let vessel = parse(
         r#"{ "format": "souls-entry/1", "kind": "test:vessel", "owner": "thing",
       "points": { "grip": { "role": "grip", "at_mm": [0, 100, 0] },
-        "far": { "role": "stand", "at_mm": [3000, 0, 0] } },
+        "far": { "role": "stand", "at_mm": [1200, 0, 0] },
+        "afar": { "role": "stand", "at_mm": [3000, 0, 0] } },
       "forms": { "take": { "who": "anyone", "steps": [{ "step": "take", "move": "press", "at": "grip" }] },
         "fetch": { "who": "anyone", "steps": [{ "step": "walk_to", "point": "far" }, { "step": "take" }],
+          "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand" }] },
+        "fetch_afar": { "who": "anyone", "steps": [{ "step": "walk_to", "point": "afar" }, { "step": "take" }],
           "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand" }] } } }"#,
     )
     .unwrap();
@@ -336,6 +341,7 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
         point: Vec3::new(s.x, 450_000, s.z - 300_000),
         facing: Quat::IDENTITY,
         floor: ground,
+        more: Vec::new(),
     })?;
     Ok(b)
 }
@@ -375,6 +381,12 @@ impl Client {
 
     /// The next answer: (its sequence, a receipt's entries or a refusal's reason).
     fn answer(&mut self) -> (u64, Result<Vec<u64>, String>) {
+        let (seq, r, _) = self.answer_why();
+        (seq, r)
+    }
+
+    /// The next answer, with a refusal's words (field 8), if it has any.
+    fn answer_why(&mut self) -> (u64, Result<Vec<u64>, String>, Option<String>) {
         // A progress answer (C20, sent as a run starts) is read past.
         let frame = loop {
             let mut len = [0u8; 4];
@@ -409,7 +421,11 @@ impl Client {
             },
             other => panic!("an answer: {other:?}"),
         };
-        (seq, r)
+        let why = match a.get(&8) {
+            Some(Value::Bytes(b)) => Some(String::from_utf8_lossy(b).into_owned()),
+            _ => None,
+        };
+        (seq, r, why)
     }
 
     fn act(
@@ -439,18 +455,36 @@ fn serve_on(
     store: Mem,
     text: Option<std::sync::Arc<sim::text::Store>>,
 ) -> (Run, Client, Client) {
+    serve_at(tag, store, text, entry())
+}
+
+/// [`serve_on`] with its births by the entry at `at` (µm, the open ground's frame).
+fn serve_at(
+    tag: &str,
+    store: Mem,
+    text: Option<std::sync::Arc<sim::text::Store>>,
+    at: Vec3,
+) -> (Run, Client, Client) {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.text = text;
-    cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| bodies()));
+    let wind = WIND.with(std::cell::Cell::get);
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+        bodies().map(|mut b| {
+            if let Some(k) = wind {
+                b.wind.set_knobs(k, 0);
+            }
+            b
+        })
+    }));
     cfg.engine = Some((tree_rules(), vec![pair_kind()]));
     cfg.join = Some(Join {
-        entry: (ground(), entry()),
+        entry: (ground(), at),
         family: humanoid(),
         kind: name(&fullname(BODY)),
         per_tick: 8,
     });
     let rules = Rules {
-        kinds: entries(),
+        kinds: entries().into(),
         moves: Json::Obj(Vec::new()),
     };
     let world = answers::start(world(), rules, store.clone(), cfg).expect("the world starts");
@@ -611,6 +645,71 @@ fn a1_a_first_intent_births_the_body_named_by_its_join_and_it_takes_and_puts() {
     let t = r.tree();
     let n = t.node(t.handle(bo_body).unwrap()).unwrap();
     assert!(n.fields().get(&NAME).is_none(), "unnamed");
+    run.stop();
+}
+
+#[test]
+fn a5_a_join_no_place_can_hold_is_refused_by_name_and_a_second_is_too() {
+    // An entry far past N2's test world, where no ground is cut: every spot of the search is off the surface.
+    let (run, mut a, mut b) = serve_at(
+        "a5",
+        Mem::with(Vec::new()),
+        None,
+        Vec3::new(-900_000_000, 0, 30_000_000),
+    );
+    let joined = a.act(JOIN, None, p(&[(1, words("Ada"))]));
+    println!("A5 join off the ground: {joined:?}");
+    assert_eq!(joined, Err("birth-off-surface".to_owned()));
+    // Its words say what keeps it out and what to do next (#5582).
+    a.send(JOIN, None, p(&[(1, words("Ada"))]));
+    let why = a.answer_why().2.expect("the refusal's words");
+    println!("A5 why: {why}");
+    assert!(
+        why.contains("no ground this body can stand on") && why.contains("next: act life:join"),
+        "{why}"
+    );
+    assert!(run.body_of(ada()).is_none(), "no body");
+    // The birth was withdrawn, not left waiting: a join sent again is asked and answered again, as is another Soul's.
+    assert_eq!(
+        a.act(JOIN, None, p(&[(1, words("Ada"))])),
+        Err("birth-off-surface".to_owned())
+    );
+    assert_eq!(
+        b.act("activity:propose", Some(ground()), BTreeMap::new()),
+        Err("birth-off-surface".to_owned())
+    );
+    run.stop();
+}
+
+/// #5582: a walk refused every place to stand says what keeps it from one and what to do next. The next it gives a
+/// body off all ground, leave and join again, gives its Soul a body where Souls arrive.
+#[test]
+fn a_walk_with_nowhere_to_stand_says_why_and_what_next() {
+    let (run, mut a, _) = serve("nowhere");
+    a.act(JOIN, None, p(&[(1, words("Ada"))]))
+        .expect("Ada joins");
+    let w = testworld::generate(1, 0).expect("the test world");
+    let floor = import_eden::load(&w.text).expect("it loads").nodes["building/floor-0"];
+    let far = Value::Array(vec![
+        Value::Uint(900_000_000),
+        Value::Uint(0),
+        Value::Uint(900_000_000),
+    ]);
+    a.send("eden:walk", Some(floor), BTreeMap::from([(1, far)]));
+    let (_, r, why) = a.answer_why();
+    println!("a walk far off a floor: {r:?}, {why:?}");
+    assert_eq!(r, Err("spot-none-near".to_owned()));
+    let why = why.expect("the refusal's words");
+    assert!(
+        why.contains("no ground to stand on") && why.contains("next: look"),
+        "{why}"
+    );
+    let first = run.body_of(ada()).expect("her body");
+    a.act(LEAVE, None, BTreeMap::new()).expect("Ada leaves");
+    a.act(JOIN, None, p(&[(1, words("Ada"))]))
+        .expect("Ada joins again");
+    let again = run.body_of(ada()).expect("a body again");
+    assert_ne!(first, again, "a new body");
     run.stop();
 }
 
@@ -956,6 +1055,109 @@ fn w11b_a3_a_world_down_at_the_retire_gets_it_at_its_next_start() {
     run.stop();
 }
 
+/// #5886: the bodies the page draws (`apps/web/src/v2-engine/bridge.ts` `isBody`: a node whose kind's plain name ends
+/// `:humanoid` or `:body`, or one linked to a Soul), and the ones its Soul search lists (a public `souls:body-of` link,
+/// as `replica::index::Souls` reads them).
+fn drawn_and_listed(r: &Replica) -> (BTreeSet<Id>, BTreeSet<Id>) {
+    let t = r.tree();
+    let (mut drawn, mut listed) = (BTreeSet::new(), BTreeSet::new());
+    let mut stack = vec![t.root()];
+    while let Some(h) = stack.pop() {
+        stack.extend(t.children(h).unwrap_or(&[]).iter().copied());
+        let Some(n) = t.node(h) else { continue };
+        let kind = replica::world_model::plain(n.kind().as_str());
+        if kind.ends_with(":humanoid") || kind.ends_with(":body") {
+            drawn.insert(n.id());
+        }
+        for e in t.links_of(h).unwrap_or(&[]) {
+            let Some((ty, ends, _, audience)) = t.link(e.link) else {
+                continue;
+            };
+            if replica::world_model::plain(ty.as_str()) == "souls:body-of" {
+                let body = if t.handle(ends[0]).is_some() {
+                    ends[0]
+                } else {
+                    ends[1]
+                };
+                drawn.insert(body);
+                if audience == Audience::Everyone {
+                    listed.insert(body);
+                }
+            }
+        }
+    }
+    (drawn, listed)
+}
+
+/// #5886: search finds every Soul with a body here, joined, asleep or retired. A Soul its agent left long ago is put
+/// to sleep by the wind-down (its clocks shortened) and keeps its body and its link, so the search still lists it,
+/// and its agent's next act wakes it; nothing retires it. An owner's retire takes the body and its link together.
+#[test]
+fn n5886_every_body_is_a_soul_search_lists_asleep_or_awake_and_a_retire_takes_both() {
+    WIND.with(|w| {
+        w.set(Some(skills::wind_down::Knobs {
+            wander: 1_000_000,
+            zombie: 2_000_000,
+            leg_min: 1_000_000,
+            leg_max: 1_000_000,
+            bound: 6_000_000,
+            ..skills::wind_down::KNOBS
+        }))
+    });
+    let (run, mut a, mut b) = serve("n5886");
+    WIND.with(|w| w.set(None));
+    a.act(JOIN, None, p(&[(1, words("Ada"))]))
+        .expect("Ada joins");
+    b.act(JOIN, None, p(&[(1, words("Bo"))])).expect("Bo joins");
+    let (ada_body, bo_body) = (run.body_of(ada()).unwrap(), run.body_of(bo()).unwrap());
+    let (drawn, listed) = drawn_and_listed(&run.replay());
+    assert_eq!(drawn, BTreeSet::from([ada_body, bo_body]));
+    assert_eq!(listed, drawn, "every body drawn is found");
+
+    // Both agents fall silent: the world winds each body down, by its own records, to asleep.
+    let word_of = |run: &Run, body: Id| {
+        run.log()
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .filter_map(skills::wind_down::read)
+            .rfind(|(b, _)| *b == body)
+            .map(|(_, s)| s.word())
+    };
+    // at most 300 looks, 200 ms apart (no clock reads, even in tests)
+    let mut looks = 0;
+    while word_of(&run, bo_body) != Some(skills::wind_down::Word::Asleep) {
+        looks += 1;
+        assert!(
+            looks <= 300,
+            "Bo is not asleep in time: {:?}",
+            run.log()
+                .iter()
+                .flat_map(|p| p.effects.iter())
+                .filter_map(skills::wind_down::read)
+                .collect::<Vec<_>>()
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    println!("#5886 Bo asleep: {:?}", word_of(&run, bo_body));
+    let (drawn, listed) = drawn_and_listed(&run.replay());
+    assert!(drawn.contains(&bo_body), "asleep, the body stays");
+    assert_eq!(listed, drawn, "asleep, it is still found");
+
+    // Ada's owner retires her: the body and its link go in one step, and the search lists the rest.
+    let rx = tell(&run, &format!("retired {}\n", grant(ada())));
+    assert!(told(&rx).starts_with("receipt"));
+    let (drawn, listed) = drawn_and_listed(&run.replay());
+    assert_eq!(drawn, BTreeSet::from([bo_body]), "no body without its Soul");
+    assert_eq!(listed, drawn);
+
+    // Bo's agent comes back: its next act wakes the same body, never retired meanwhile.
+    b.act(JOIN, None, p(&[(1, words("Bo"))]))
+        .expect("Bo acts again");
+    assert_eq!(run.body_of(bo()), Some(bo_body));
+    assert_eq!(word_of(&run, bo_body), Some(skills::wind_down::Word::Awake));
+    run.stop();
+}
+
 /// A3 (C12, #3427): a form's `walk_to` walks a born body from where it stands to the step's point on the open ground,
 /// then its bare take (as Eden's entries write one) lands; a point no body can stand on is refused by name.
 #[test]
@@ -963,7 +1165,18 @@ fn a3_a_walk_to_reaches_its_point_or_is_refused_by_name() {
     let (run, mut a, mut b) = serve("a3");
     a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
     let body = run.body_of(ada()).expect("born");
-    // The point is 3 m east of the vessel, which stands 300 mm from the birth: a walk of about 3.3 m first.
+    // #4086: from a point 3 m east of the vessel, beyond its reach, the walk is done and the take is not: nothing is
+    // taken at a distance.
+    let afar = a.act("test:fetch_afar", Some(vessel()), BTreeMap::new());
+    println!("A3 fetch from 3 m: {afar:?}");
+    assert_eq!(afar, Err("out-of-reach".to_owned()));
+    assert_ne!(
+        parent(&run.replay(), vessel()).0,
+        Some(body),
+        "not in its hand"
+    );
+    // The point is 1.2 m east of the vessel, within reach of it (#4086: a take from 3 m is a take at a distance), and
+    // the vessel stands 300 mm from the birth: a walk of about 1.5 m first.
     let fetched = a.act("test:fetch", Some(vessel()), BTreeMap::new());
     println!("A3 fetch: {fetched:?}");
     fetched.expect("walked to the point, then took the vessel");
@@ -996,7 +1209,7 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
         per_tick: 8,
     });
     let rules = Rules {
-        kinds: entries(),
+        kinds: entries().into(),
         moves: Json::Obj(Vec::new()),
     };
     let store = Mem::with(Vec::new());
@@ -1127,8 +1340,41 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
 /// writes the previous pin (06e9e816...), so the walk skill is the whole difference. Re-pinned by 0.133 Q1: a done walk's
 /// `souls:move-ended` carries field 7, how far from its target it ended, mm (same 905 records, 2,342 motion samples);
 /// with only field 7 left out the run writes the previous pin (26cdac83...), so field 7 is the whole difference.
+/// Re-pinned by #4795: a move refused as it starts is answered with its refusal's words (the second sit on the taken
+/// chair says who holds it), and the answer is logged (same 905 records, 2,342 motion samples); with only that detail
+/// left out (`settle_with(.., None, ..)`) the run writes the previous pin (85d9b198...), so it is the whole difference.
+/// Re-pinned by the arrival fix: a body is born facing its entry's point, not +x (same 905 records, 2,342 motion
+/// samples); with only the born facing left out the run writes the previous pin (1dff64e9...), so it is the whole
+/// difference. Re-pinned by #4974: a gateway walk's place is asked in the tick the walk starts, so it is planned,
+/// answered and walking a tick sooner (904 records, 2,331 motion samples); main without that one change writes the
+/// previous pin (aafd0a80...), so it is the whole difference. Re-pinned by #5034: a walk sent to a point says how far
+/// from that point it ended (its end's field 7), not from the ground node (same 904 records, 2,331 motion samples). 41
+/// walk ends' field 7 went from 39.9 m to 48.1 m to 0 mm to 48 mm, and nothing else differs; the spot change alone
+/// leaves this history as it was, and main's three files write the previous pin (f7b20d34...).
+/// Re-pinned by the #5019 follow-up: a move refused out of reach says how far in whole mm, not µm, in its
+/// logged answer (a sit refused as it starts; same 905 records, 2,342 motion samples); the branch's first commit alone
+/// (the words) writes this pin, and its later ones (sits and rises answered as they start) leave it, so the words are
+/// the whole difference.
+/// With #4974's tick, #5034's walk-end field 7 and the whole-mm words, as merged: 904 records, 2,331 motion samples,
+/// and a hash of their own (farm run of the merge); each alone writes its own pin above.
+/// Re-pinned by #5068 (#5385): the world writes what its default body is made of on its root at its first tick, one
+/// more record of its own (905 records, the same 2,331 motion samples; two farm runs write this pin). Main without that
+/// write writes the previous pin (58835756...), so the one record is the whole difference.
+/// Re-pinned by #5605 (#5691): a place granted for a point a step from another's keeps a body's room from it. The first
+/// walks are unchanged; in the second, ten Souls sent to points inside a neighbour's room end
+/// `done.as-near-as-the-crowd-allows` 0.70 to 0.74 m short, beside it, where main granted the place inside, walked
+/// them in and then made way and stepped them aside (25 make-way, 10 step-aside, 10 reroute events, none now): 873
+/// records, 1,682 motion samples. Main with only that spot rule writes this pin too, so the rule is the whole difference.
+/// Re-pinned by #5808 (#5814): a walk waiting to be sent again holds no spot ask. The histories first differ at tick
+/// 575, where b30 walks 1-2 mm otherwise because b6, b12 and b18 hold no ask while they wait; b30's first walk then ends
+/// 712 mm short at tick 613 (725 mm at tick 610 before): 876 records, 1,687 motion samples. With only that line switched
+/// off the run writes the previous pin (3008656c...), so the rule is the whole difference.
+/// Re-pinned by #5803: 42 actual pre-step motion endpoints retain their historical sample times, while their
+/// canonical envelopes use publication time: 876 records, 1,729 motion samples. The isolated control restores the
+/// previous pin: 48 inputs and 828 tick parts' body rows match; 74 receipts differ only in shifted sequence references. The
+/// delayed checked-part commit correction leaves this fixture's native record bytes unchanged.
 const PINNED_MOTION_HISTORY: &str =
-    "85d9b1984b7ec6ce8efd775b76246aa1327852ac036d39c6b2841895cc660f85";
+    "45c64d848160186c3d79a4d94ceec164747fb3b3b1f0dee8c8016ab68a321ac9";
 
 /// R21: private membership is checked against the joined actor's authoritative body, not its principal id.
 #[test]
@@ -1256,3 +1502,7 @@ fn g2_a_souls_own_look_writes_field_33_once_and_is_refused_by_name_otherwise() {
 
 #[path = "join/base_forms.rs"]
 mod base_forms;
+
+/// E106 (#5420): a member in a seat or a standing slot counts as on its floor for a join.
+#[path = "join/in_slot.rs"]
+mod in_slot;

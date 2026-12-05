@@ -96,9 +96,20 @@ export function defOf(entry) {
   const b = entry.geometry?.bounds_mm;
   // SA-D1a: the looks table rides in the def's make.args, where the page's one drawing function reads it
   const kit = {kind: 'gen', gen: 'kit/2', args: shapeInMetres({round: shape.round, shapes: shape.shapes})};
-  const make = entry.looks?.table ? {...kit, args: {...kit.args, looks_table: entry.looks.table, looks_units: Object.fromEntries(Object.entries(entry.state ?? {}).filter(([, f]) => f.unit).map(([k, f]) => [k, f.unit]))}} : kit;
-  return {schema: 'def/1', name, version: 1, description: entry.text?.[entry.card?.text] ?? entry.kind, tags: shape.tags ?? [], form: 'point',
+  const table = entry.looks?.table ? {...kit, args: {...kit.args, looks_table: entry.looks.table, looks_units: Object.fromEntries(Object.entries(entry.state ?? {}).filter(([, f]) => f.unit).map(([k, f]) => [k, f.unit]))}} : kit;
+  // #5766: faces that show a text field (a slide) are drawn by the sign mesh, from the args' faces
+  const faces = textFacesOf(entry), make = faces.length ? {...table, args: {...table.args, faces}} : table;
+  const tags = [...(shape.tags ?? []), ...(faces.length && !shape.tags?.includes('sign-text') ? ['sign-text'] : [])];
+  return {schema: 'def/1', name, version: 1, description: entry.text?.[entry.card?.text] ?? entry.kind, tags, form: 'point',
     make, params: {}, palette: shape.palette ?? {}, state, size: {box: b ? metres(b) : [1, 1, 1]}};
+}
+
+/** #5766: `looks.shape.faces` that show a text field, as the sign mesh draws them (metres, radians; the page's copy is
+ *  apps/web/src/v2-engine/creator-kinds.ts `textFaces`). A face naming no text field is left out. */
+export function textFacesOf(entry) {
+  const hex = v => (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v : undefined), rad = v => (typeof v === 'number' ? v * Math.PI / 180000 : undefined);
+  return (entry.looks?.shape?.faces ?? []).filter(f => entry.state?.[f?.shows]?.type === 'text' && Array.isArray(f.at) && f.at.length === 3 && f.width > 0 && f.height > 0)
+    .map(f => Object.fromEntries(Object.entries({shows: f.shows, at: metres(f.at), w: f.width / 1000, h: f.height / 1000, pitch: rad(f.pitch), yaw: rad(f.yaw), lit: f.lit === true, bg: hex(f.bg), ink: hex(f.ink), off: hex(f.off), slide: true}).filter(([, v]) => v !== undefined)));
 }
 
 /** The named places to mark: points by role, slots as slots. */

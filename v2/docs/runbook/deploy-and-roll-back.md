@@ -7,16 +7,28 @@ the machine, not a person. The code is `v2/crates/supervisor/src/deploy.rs`; the
 ## What a deploy does
 
 1. **Rehearse on a scratch copy.** The world's folder (`$WORLDS_ROOT/worlds/<world>/`) is read, never written: its
-   `world.json`, `facts.json`, `moves.json` and `entries/`, and all but the last `--records` records of its `log` (the
-   first, the import's part, always), are copied to `$WORLDS_ROOT/rehearsals/<build>/`, and the new build is started
+   `world.json`, `facts.json`, `header`, `header.kinds`, `moves.json`, `entries/`, `boot`, `entry.json`,
+   `bodies.json` and `hatches/` (those it has), and all but the last `--records` records of its `log` (the first, the
+   import's part, always), are copied to `$WORLDS_ROOT/rehearsals/<build>/`. A world made through New world is a fork
+   of a template, which `serve` starts from its checkpoint and its `boot` (the pins of its support) or refuses: its
+   checkpoints that the copied log reaches are copied too (when it keeps none that early, the copy starts at its
+   oldest). The new build is started
    on that copy as the launcher starts it, `worldd serve --dir <scratch> --socket <scratch>/gateway.sock`, with
    `WORLDD_REHEARSAL=1` (its output goes to `<scratch>/worldd.err`) and otherwise only `PATH`, `HOME`, `TMPDIR`,
    `LANG`, `LC_ALL`, `TZ`, `RUST_LOG` and `RUST_BACKTRACE` from the deploy's environment: no store, backup, socket,
    pin or service-manager settings reach it, so it never claims the live world or writes its archive, whatever build
    it is. It must serve within the world's start bound
    (below). It is then fed the intents the last records took (I4's answered rows), one tick's group at a time, and must give every
-   one a named end, then answer the probe (below). Invariants, not hashes: two builds fed the same intents need not
-   write the same bytes. A failed rehearsal leaves the pin where it was.
+   one a named end, then answer the probe (below). The copy first catches its clock up from where its copied log
+   ends to now, which on a quiet world can be hours of ticks, so the first group's answers have the start bound;
+   each later group's have four times the probe's, and an answer that comes late counts with a later group's. The
+   last group waits for every answer still owed, four times the probe's plus the 10 s a world keeps an act open before
+   it ends it `act.timed-out` (a move can run longer: its deadline is its route's time), within the start bound (0.147.0: Eden's window ended on a god's edit that took about
+   7 s to check). Invariants, not hashes: two builds fed the same intents need not
+   write the same bytes. A failed rehearsal leaves the pin where it was. When the release staged library entries for
+   the world (`<world>/entries.next`, `worldd entries stage`, [release.md](../release.md)), the copy gets those
+   instead of `entries/`, and after the pin they are swapped in just before the restart (the world's own kept as
+   `entries.before`); a canary rollback puts the world's own back only when the new build wrote no record.
 2. **Canary.** The pin in the world's directory record is set to the new build (one conditional write, W8) and the
    world is restarted (`systemctl restart --no-block worldd@<world>`). It must serve its socket within the world's start bound
    (a real world loads its facts and replays its log): `start_within_s` from `world-limits.json`, which the install
@@ -44,7 +56,10 @@ Every watch ends by retiring its body with ordinary `life:leave`, including fail
 the next watch recovers the same pending identity, confirms any uncertain birth through an idempotent join, and
 retires it before starting a new sample. An unavailable or refusing candidate leaves the receipt named
 `canary.probe-pending` until the rolled-back healthy endpoint can retire it. Do not delete a pending receipt to
-silence that failure. Scratch rehearsal uses its own operator receipt and body on the copied world.
+silence that failure. Scratch rehearsal uses its own operator receipt and body on the copied world. That body lives
+only in the scratch copy, so a scratch receipt left by a failed rehearsal whose copy is no longer served is dropped with
+the copy, `rehearsal.probe-dropped` in the deploy's record, and the build rehearses fresh; a copy still served retires
+its body first, as any watch does.
 
 Agents' sockets are the gateway's (I1): they stay open through every restart, intents sent while the world is away
 are answered `world.restarting`, and those the world had not answered are sent again when it is back. Every act the
@@ -58,7 +73,9 @@ bash v2/tools/ops/world-rollback.sh <world>   # back to the build that deploy le
 ```
 
 The wrappers call the `deploy` program as `deploy <world> <build hash> [--window-s 60] [--records 200]` and `deploy
-rollback <world> <to hash> --from <hash>`. `world-deploy.sh` takes the build from the install
+rollback <world> <to hash> --from <hash>`. `deploy <world> <build hash> --rehearse-only` runs step 1 alone and stops:
+it reads no pin, restarts nothing, takes no step lock and writes only under `$WORLDS_ROOT/rehearsals/`, so a staged
+build can be rehearsed against every live world before a release moves any. `world-deploy.sh` takes the build from the install
 (`/usr/local/lib/souls/worldd`, staged under its hash) and the build it leaves from the world's pin (`deploy pinned
 <world>`), which it keeps in `$WORLDS_ROOT/deploys/<world>` for `world-rollback.sh`. The install puts `deploy` in
 `/usr/local/lib/souls`. `release.sh` uses the same probe.
@@ -82,8 +99,8 @@ a build that reads only an older schema is refused. It prints the timelines, soc
 
 ## Known limits
 
-- A rehearsal replays the copied log from its start (the folder's checkpoints are not copied): a long-lived world's
-  rehearsal start grows with its log, and must stay under the world's start bound.
+- A rehearsal of an imported world replays the copied log from its start (its checkpoints are not copied): a
+  long-lived world's rehearsal start grows with its log, and must stay under the world's start bound.
 - `deploy` against systemd has not been run on a Linux machine: it was proved on `scratch.sh`'s machine (O18, O18b).
   `o7-run`'s builds were renamed to `worldd serve`'s socket and log, and it has not been run again since.
 - The canary watches the world through the probe; there is no auditor to watch yet.

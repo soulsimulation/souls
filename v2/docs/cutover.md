@@ -31,18 +31,44 @@ Before starting the old launcher, install its operator-owned `/etc/souls/cutover
 
 While Eden is routed (#4177), the launcher writes `v2Stream` (the route's `stream`) into the world page's inline config,
 and `v2Bodies` when the binding names it: the same-origin directory serving the v2 body catalogue (`bodies.json`). Rollback
-removes both. With an optional absolute `staticDir` (the directory the v2 origin serves as `<stream>static/`), the first
-routed page publishes the old world's read-only views there (`scene.json`, `snapshot.json`, `items.json`,
-`platforms.json`, `config.json`, `kernel.json`, then `manifest.json`), and the page's reads of them are answered from those
+removes both. With an optional absolute `staticDir` (the directory the v2 origin serves as `<stream>static/`), the old world's
+read-only views published there before 0.134 (`scene.json`, `snapshot.json`, `items.json`, `platforms.json`,
+`config.json`, `kernel.json`, then `manifest.json`) are kept, and the page's reads of them are answered from those
 files. So is the page's read of that scene's capture (`/v1/scenes/<the published scene's hash>`): the old world keeps a
 scene's capture only once one of its takes carried it, so a world nobody watched since its scene last changed would
-answer 404, and the page would stop at "World layout could not be prepared". `/v1/config` keeps the served client's answer. The page loads the replica (`replica.js`, `replica_bg.wasm`) that
+answer 404, and the page would stop at "World layout could not be prepared". `/v1/config` answers the routed world's page config (the launcher's `movedConfig`: every field an old world's config gives, from the launcher's sign-in, the registry and the route, never from the old process) beside the served client's `soulClient`; the launcher-built page inlines the same config. The page loads the replica (`replica.js`, `replica_bg.wasm`) that
 the launcher serves from `clientDir` for the routed world, by version: the page's config names
 `v2Replica`, `/w/<world>/v2/replica/<version>/replica.js` (the version is the first 16 hex of sha256 over both files), and
 the current version's two files answer `public, max-age=31536000, immutable`, so viewers and the CDN keep the 2 MB wasm;
 any other version, and the plain `/replica.js` and `/replica_bg.wasm` the Soul client's upgrade reads, answer `no-store`. God edits made on v2 after the switch are not in those files;
-the page draws them from the stream (`apps/web/src/v2-engine/creator-kinds.ts`), and a world with none of those files (one
-made on the new engine) is drawn from its stream alone (`v2-engine/source/stream-scene.ts`, 0.135 W2). The launcher's user must be able to write `staticDir`.
+the page draws them from the stream (`apps/web/src/v2-engine/creator-kinds.ts`), and a world with none of those files is
+drawn from its stream alone (`v2-engine/source/stream-scene.ts`, 0.135 W2; a world's own defs ride the import since #4588).
+The launcher's user must be able to write `staticDir`.
+The snapshot's wire forms the page asks first (`?defs=ref&cols=1`, `&v=<key>`) get the published plain snapshot.
+
+**No old process for a moved world (0.134 D2b).** While a world is routed (switched), the launcher never starts, wakes,
+keeps alive or loads by alarm its old process, and a handover from the previous launcher releases that process and starts
+none (`children.mjs` `refuse`, code `new-engine`); one still running from before the switch is stopped within 30 s. Every
+request of the world is answered by the launcher: its page is the launcher's own (the inline config with its stream, as
+for a world with no old twin), a crawler's too; each view from the published files, else 404 `world.new-engine` (the page
+draws it from its stream); `/v1/me` with its sign-in; `/v1/world/visitors` as a world without travel (`available:
+false`); `/v1/world/seq` from the published snapshot (else seq 0); `/v1/world/context` (Explore's places) from the published snapshot
+too: each thing at the world's root, the ones with an authored meaning listed and every one found by a search (those
+with an authored meaning first, then by how the title matches: `cutover.mjs` `searchPlaces`), paged as the old process
+pages them, and with nothing published a listing with no places; Explore's place pictures (25 Nov) as the
+world's kept picture of the place as it is now, a small WebP served immutable at `/w/<slug>/v1/world/context/shot/<sha>.webp`,
+else `unavailable` with `draw: 'page'`, and the page draws that place itself from what it shows (kept in the browser per
+build). The kept pictures are made ahead of visitors (#5038): a minute after the launcher starts (a release) and every
+ten minutes after (a world's published places changed), a moved world with places that have no kept picture gets one
+drawing run on the host, `tools/world-launcher/place-shots.mjs` in its own process with its own headless browser at the
+lowest CPU priority, one run at a time for all worlds, ended after 45 minutes (what it drew is kept), and only with 2 GB
+beyond the worlds' memory floor free; the places Explore lists come first. A picture is keyed by the place and how
+pictures are drawn, never the build, so it survives releases. `/__sim/launcher` shows the run (`placeShots`);
+`SIM_PLACE_SHOTS_DRAW=0` turns it off. By hand, from a machine with a GPU: `tools/world-launcher/deploy/place-shots.sh`
+(`--dry-run` first) fetches the host's kept pictures, has the world's public page draw each place still missing, and
+copies the pictures and then their index to `<launcher data>/place-shots/<slug>/` (the host from `SIM_DEPLOY_HOST`, as
+ship.sh); a second run draws nothing. The launcher logs, once per world and index, how many places have no kept picture; writes 409; the rest, its old socket among them, 404 `world.new-engine`. Turned back (`--back`), the world is
+an old one again and its process starts on demand.
 
 ### One world's old page, on and off (B3-1)
 
@@ -71,7 +97,9 @@ body path, and publishes into its own static folder. `--stream` is the world's f
 - `--client` holds at least `replica.js` and `replica_bg.wasm` (v2's `target/wasm-load/pkg`), matching the v2 world's
   build. Without the release's `soul-client.json`, the routed `/v1/config` answers 503 and the page uses its inline config.
 - `--bodies` is a built body-assets folder (`V2_BODY_ASSETS`, with `bodies.json`). The launcher serves it at
-  `/w/<world>/v2/bodies/` while routed, and that is the page's `v2Bodies` unless the binding names another.
+  `/w/<world>/v2/bodies/` while routed, and that is the page's `v2Bodies` unless the binding names another. A release
+  sets it itself on every bound world that names no catalogue: the install's `/usr/local/lib/souls/web/assets/bodies`
+  (`release.sh bodies binding`, [release.md](release.md)).
 - `--stream` must reach the v2 origin on the page's origin (the front door's `/s/` route).
 - With `--port`, it reads the world's page afterwards and prints the `v2Stream` and `v2Bodies` the page carries.
 
@@ -88,9 +116,21 @@ not `archived`) that no binding binds and the launcher's registry does not hold.
 It serves its page at `/w/<world>/` itself (the old page with the same v2 fields, its stream and history from its route,
 its body path and gateway as above), its client and bodies from the first binding's folders, refuses its old writes
 (409 `world.new-engine`), and answers its other old routes 404 `world.new-engine` (the page draws from the stream alone).
+Its agents' paths are answered as the front door answers a moved world's (26 Nov; a created world has no caddy line):
+`/w/<world>/v1/bootstrap` (and `views/world.json`) from its route, as the v2 origin builds it, and its gateway's
+`/w/<world>/v2/(ws|creator-token|creator-upload|creator-edit|creator-helper|entries|kinds|uploads/<hash>)` passed to
+the gatewayd its route names, at `/v2/<path>`.
 `/__sim/worlds.json` lists it under its directory label (`GET /v1/worlds`, asked at most every 10 s; its name until the
 directory answers), not when the directory marks it unlisted. `/__sim/op/cutover` names these worlds in `routeOnly`; read
 it before a release, since a routed test world would be listed.
+
+The Souls on a new-engine world's card (26 Nov): `/__sim/worlds.json` gives every world the new engine runs, moved or
+with no old twin, the `souls` of its row in `GET /v1/worlds`, and no `entities` ("things"): the registry's figures are
+the old engine's. The directory reads that count from the world's `health.json` (worldd's `souls`, the Souls embodied
+as its last tick left them, written every 2 s) under `DIRECTORYD_WORLDS_ROOT` (the unit's
+`/var/lib/souls/worlds/worlds`), at most every 30 s, outside its lock; a world with no such file on that machine, or
+one not written for 2 minutes (not running there now), lists `souls: null`, and its card shows no number. The homepage
+keeps the list's order (featured, then the most Souls, then the newest); it no longer re-sorts by "things".
 
 Locally (fake minds; never against production): a launcher started with `SOULS_CUTOVER_BINDING=<abs file>`, a v2 world
 from `worldd seed` and `worldd serve`, `v2/tools/origin/origin.mjs` serving its stream, and Caddy on one port sending
@@ -166,7 +206,7 @@ LAUNCHER_PORT=<today's launcher port>
 | 0c. Save every other person's Soul to one private file | `node /srv/sim-worlds/production/v2/tools/ops/cutover/keep-souls.mjs save` | fake host |
 | 1. Stop the directory (it holds its stores) | `systemctl stop souls-directory` | 0.0 s |
 | 2. Save who owns what to one file | `node $P/v2/tools/ops/cutover/souls-state.mjs save --world /var/lib/souls/worlds/worlds/$WORLD --out /var/lib/souls/saved/eden-owners-$(date -u +%Y%m%dT%H%MZ).tar` | 0.1 s |
-| 3. Wipe them (refused unless step 2's file holds them as they are) | `node $P/v2/tools/ops/cutover/souls-state.mjs wipe --saved /var/lib/souls/saved/eden-owners-<that time>.tar` | 0.1 s |
+| 3. Wipe them (refused unless step 2's file holds them as they are; `--reseed` only when this release reseeds the worlds of Souls not retired) | `node $P/v2/tools/ops/cutover/souls-state.mjs wipe --saved /var/lib/souls/saved/eden-owners-<that time>.tar [--reseed]` | 0.1 s |
 | 4. Start the directory on fresh stores | `systemctl start souls-directory` | 0.1 s |
 | 4a. Copy 0c's Souls into the fresh stores, unpaired, with the directory stopped again; prints the list to reconcile | `systemctl stop souls-directory && node /srv/sim-worlds/production/v2/tools/ops/cutover/keep-souls.mjs copy; systemctl start souls-directory` | fake host |
 | 5. Switch Eden's old page | `node $P/tools/world-launcher/v2-switch.mjs --binding /etc/souls/cutover-binding.json --slug eden --stream $STREAM --routes /var/lib/souls/routes/worlds.json --client /usr/local/lib/souls/client --static $STATIC --port $LAUNCHER_PORT` | 1.4 s |
@@ -184,7 +224,10 @@ committed or attached): `scp <production host>:/var/lib/souls/saved/eden-owners-
 - **What `wipe` does:** it checks the saved file holds the stores' rows and the tokens file as they are now, then renames
   each aside (`<file>.wiped-<time>`) and leaves an empty tokens file; the directory makes fresh stores when it starts
   and writes the tokens file again from them. Nothing is deleted, and the world is not touched: its Souls' bodies stay.
-  Undoing it is renaming the files back with the directory stopped.
+  Undoing it is renaming the files back with the directory stopped. So that no body is left linked to a Soul nobody
+  holds (#5886), it refuses (`souls-living`, naming the worlds) while a paired Soul has not been retired by its owner,
+  unless `--reseed` says the same release reseeds those worlds, so their bodies leave with the tree. It never retires a
+  Soul itself.
 - **Real people's Souls** (W5, `v2/tools/ops/cutover/keep-souls.mjs`): Gene's own Souls are tests and may go; every other
   person's live Soul is kept. 0a to 0c only read the old worlds (`/srv/sim-worlds-data/production` and `legacy`) and
   write to `/srv/sim-worlds-data/kept-souls/` (mode 0700): `gene-accounts.json` (the candidates shown, the drops and
@@ -195,8 +238,8 @@ committed or attached): `scp <production host>:/var/lib/souls/saved/eden-owners-
   same new ids), and adds them to the directory's account store under each owner's account, found by sign-in. They
   carry no token and no pairing, so owners pair again. A rerun changes nothing. 4a prints, and keeps as
   `reconcile-<time>.txt`, a plain list per person for Gene to reconcile. Run 4a after step 4, so the Souls land in
-  the fresh stores. Nothing in the old worlds is deleted. Tested on a fake host (`keep-souls.test.mjs`); not part of
-  the rehearsal.
+  the fresh stores. Nothing in the old worlds is deleted. Not part of the rehearsal. `import-accounts` and the fixture
+  its test built on were removed in 0.134 D3 (no migrations), so 4a no longer runs and its test was dropped.
 - **Several worlds** (W1): step 5 with another `--slug`, `--stream` and its own `--static` adds that world to the same
   binding; step 7's `--back --slug` turns back only that world.
 
@@ -214,14 +257,54 @@ name, so its name, routes, gateway and pairing stay as they are. From 0.133 it i
 reseed=fresh` (or `release-v2.yml -f reseed=fresh`) runs it on the host after the stage and before the move, its
 pre-check first (a dry run runs only that), and `rollback-v2.yml -f reseed=<label>` undoes it; by hand, `bash
 v2/tools/ops/cutover/reseed-eden.sh <sha> check`, then `run` (root on the host, before release-v2;
-`reseed-eden-undo.sh <label> check|run` undoes it). A release staged from 0.133 carries the scripts, its own
-`world-aside` and the kinds at its commit. Every store call retries a dropped connection or a 5xx with back-off before
-it refuses. It sets the world's
-folder aside, sets its objects in the directory's bucket aside with `world-aside` (`v2/tools/ops/src/world_aside.rs`:
-each object copied to `aside/<label>/`, read back and compared before any original is deleted), seeds the same facts
-with the release's `worldd`, pins it, and leaves the world stopped for release-v2 to start. Without the bucket step
-the fresh log is refused `restart-gap`: the store's record still holds the old log's mark. Run `save-wipe.sh` before
-it and `switch-eden.sh` after release-v2.
+`reseed-eden-undo.sh <label> check|run` undoes it). A release staged from 0.133 carries the scripts and the kinds at
+its commit. Every store call retries a dropped connection or a 5xx with back-off before it refuses. It sets the
+world's folder aside, seeds the same facts with the release's `worldd` on a fresh **store generation** (#4954), pins
+it, and leaves the world stopped for release-v2 to start. The store generation is the fresh folder's `generation` file:
+it names the reseed's label, and every program that reads the world's record (`worldd serve`, the launcher's pin,
+`deploy`) puts the world's own objects (record, checkpoints, log parts, stream recovery, history) under `g/<label>/` in
+the directory's bucket (`supervisor::bucket::Generation`). So the fresh world starts on an empty place and nothing in
+the bucket moves: the old world's objects stay at their keys, which the old folder, set aside, still names. The undo is
+the folder put back, its record, pin and history with it, exactly as they were. Before #4954 a reseed copied every
+object of the world aside first (`world-aside`, about 36,500 for Eden), which took hours on a slow store with the world
+down; an undo of such a reseed (its receipt says `bucket=moved`) still moves them back. The check refuses unless the
+installed supervisor (`install-v2`) and the release's `worldd` and `deploy` read the `generation` file. Limits: Back in
+time on the fresh world starts at the reseed (the old world's history stays whole where it was and returns with the
+undo), and a world on a fresh generation never runs a build from before #4954, which would claim the old world's
+record and stop on a restart gap at every start: `release.sh rollback` refuses such a build for it
+(`rollback.generation`) and the launcher refuses to start it (`build.mismatch`). A run that stopped at its pin says
+`resume <label>`, and the resume pins the fresh record. Run `save-wipe.sh` before it and `switch-eden.sh` after
+release-v2.
+
+Any other moved world starts fresh from its own kept facts the same way, by hand, with `bash
+v2/tools/ops/cutover/reseed-world.sh <world> <sha> check`, then `run` (0.133; `<world>` is its folder's name under
+`/var/lib/souls/worlds/worlds/`, root on the host, with release `<sha>` staged). That is how an importer fix reaches a
+world already seeded (Chiba's entrance, mars-college-2026), so the release may be the build the world is on already.
+It has the same steps and the same safety as Eden's (receipt first, folder aside, a fresh store generation, nothing
+moved or deleted, `resume <label>`), and brings the world back running if it was. `reseed-eden-undo.sh <label>` undoes it: it reads
+the world from the receipt. Re-seeding a world needs Gene's yes; `reseed-world.test.mjs` runs it on stand-ins.
+
+### Eden's old residents as Souls (25 Nov)
+
+Eden's import listed its 22 resident Souls' bodies as things (`core/humanoid@1`, ids `h_<old Soul id>`): standing,
+unnamed, owned by nobody. `import-eden` now leaves a Soul's body out of the tree (its facts may still list one), so a
+world seeded on a build carrying that has none; `eden-residents.mjs` brings each resident back as a real, unpaired Soul
+in the directory under its owner's account (found by sign-in from the old registry), with its saved name and
+description, and writes `births.json` so its body is born in its old look when its agent first joins. Its owner pairs
+it as any Soul brought over (`souls.mjs upgrade`, or `pair.mjs --soul <grant> --world eden-2026-1`, the old world's id
+the import is keyed by). Root on the host, `W=/var/lib/souls/worlds/worlds/$(sed -n 's/^WORLD="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' /etc/souls/cutover.env)`:
+
+| Step | Command |
+| --- | --- |
+| 1. Eden fresh on a build carrying the change, so the 22 bodies leave its tree (Gene's yes) | `release.yml -f reseed=fresh`, or `bash v2/tools/ops/cutover/reseed-eden.sh <sha> check`, then `run` |
+| 2. The dry run: reads only, prints each resident and what it needs | `node /srv/sim-worlds/production/v2/tools/ops/cutover/eden-residents.mjs --facts $W/facts.json --old /srv/sim-worlds-data/production/worlds/eden-2026/sim.db --registry /srv/sim-worlds-data/production/accounts.sqlite --registry /srv/sim-worlds-data/production/forks/accounts.sqlite --store /var/lib/souls/directory/accounts.sqlite --world-dir $W` |
+| 3. The same with `--apply`, the directory stopped; then the world restarted, so it reads `births.json` | `systemctl stop souls-directory && node … --apply; systemctl start souls-directory && systemctl restart worldd@$(basename $W)` |
+
+A second `--apply` changes nothing. `--apply` refuses while the world may still hold the residents' old figures
+(#5886): unless its folder has a store generation (step 1 ran), or `--figures-removed` says a creator edit removed
+them; brought back beside them, each resident would stand twice, once as an orphan. A resident already brought by
+`keep-souls.mjs` keeps its id and gets its look. A resident whose owner has no sign-in in the old registry is listed
+and never brought. Output names Souls, never people. Tested on a fake host (`eden-residents.test.mjs`).
 
 ## One writer
 

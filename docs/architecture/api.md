@@ -1,7 +1,7 @@
 # HTTP API
 
-Routes are relative to a world's base: `https://sim.eden.art/worlds/w/<slug>` for a launcher world, `/w/<key>` for
-the original worlds. The server strips the world path (`WORLD_PATH`) before routing. Core routes are in
+Routes are relative to a world's base: `https://soul.game/w/<slug>` for a launcher world (`/worlds/w/<slug>` under a
+launcher started with `--base /worlds`), `/w/<key>` for the original worlds. The server strips the world path (`WORLD_PATH`) before routing. Core routes are in
 `apps/server/src/http.ts`; the Soul (edge) API is in [Souls](souls.md); the god API is in [god mode](godmode.md).
 
 ## Conventions
@@ -66,6 +66,10 @@ Every installed client upgrades through these parts, so they never change (#1938
   fails that world's commands with `run`, except `upgrade`, `help`, `version` and `doctor`, as it does when a home's cached
   minimum for the world is above it and the world serves a bundle that meets it (with none, it warns and goes on);
   `serve` stops and `serve --status` names why.
+- Beside them, and not part of the frozen set: `soulClient` also names the `source` the client is built from (and the
+  release's `commit`), and `GET /eden.mjs.sha256` gives the client's SHA-256 as `shasum -a 256 -c` checks it. The
+  start page (`/instructions.md`) states the version, size, hash and source before the agent runs anything
+  (`v2/client/served/build.mjs`).
 - The retired `POST /v1/edge/resolve` (#1910), which only a client from before `find` calls, answers HTTP 410
   `{ok:false, code:"gone", message:"resolve was removed, and this Soul client still uses it. Run: node eden.mjs upgrade", run}`.
 
@@ -165,7 +169,7 @@ and bodies; the `soul_*` tools wrap the older steering API.
 ## World owner API (served by the launcher)
 
 These calls are served by the world launcher (`tools/world-launcher/handoff.mjs`, `worldops.mjs`), not by the world.
-`<B>` is the launcher's base (`https://sim.eden.art/worlds` in production, empty locally). The owner authenticates
+`<B>` is the launcher's base (empty in production at `https://soul.game` and locally; `/worlds` for a launcher started with `--base /worlds`). The owner authenticates
 with their sign-in session or with a god token of that world. Every step is appended to `<data>/audit.jsonl`.
 
 | Call | Body | Result |
@@ -173,7 +177,7 @@ with their sign-in session or with a god token of that world. Every step is appe
 | `POST <B>/__sim/worlds/<slug>/transfer` | `{to?: accountId}` | `{code, url, expiresAt}`: a one-use handoff link, valid 7 days; replaces any earlier offer |
 | `POST <B>/__sim/worlds/<slug>/offers/cancel` | | `{cancelled}` |
 | `POST <B>/__sim/worlds/<slug>/archive` | `{confirm: "<slug>", reason?}` | The world is stopped, moved to `<data>/archive/<id>/world` and removed from the list |
-| `POST <B>/__sim/worlds/<slug>/unlisted` | `{unlisted}` | Hide or show the world on the list |
+| `POST <B>/__sim/worlds/<slug>/unlisted` | `{unlisted}` | Hide or show the world on the list. A world made with New world on the new engine: its creator, signed in, and the launcher sets it in the directory (`POST /v1/worlds/settings`), which owns its row |
 | `POST <B>/__sim/worlds/<slug>/thumbnail` | A JPEG as the raw body (`content-type: image/jpeg`): 16:9, 640–1920 px wide, at most 512 KB | `{thumbnail, thumbnailSource: "owner", sha, width, height, bytes, stripped}`; the world-list picture, set by the owner or a signed-in site owner (the audit row says `via: "site-admin"`). Metadata is stripped. Each refused image is written to the audit log with the sha of the bytes sent and, once validated, the stripped sha. Refusals carry a `fix`: 415 `thumbnail.type`, 413 `thumbnail.size`, 400 `thumbnail.dimensions` / `thumbnail.invalid`, 422 `thumbnail.moderation`, 451 `thumbnail.vetoed` (the site admin removed this image), 429 `thumbnail.rate` (6 changes per 10 minutes, `Retry-After`) |
 | `DELETE <B>/__sim/worlds/<slug>/thumbnail` | | `{thumbnail, thumbnailSource}`: back to the template's default (or none) |
 | `GET <B>/__sim/worlds/<slug>/offer?code=` | | Offer details, for the person holding the link |
@@ -183,8 +187,33 @@ Each `url` opens the world page at `#worldoffer/<code>`; nothing changes until t
 that account can accept. In the web app these are under **Forsake world** in the god panel. Co-builder invitations
 are refused with `403 cobuilders-off`: a world has one god.
 
+On a world the new engine runs, Forsake world asks the world's directory, signed in as its world routes sign in
+(`directoryd` `worlds/list/http.rs`): `POST /v1/worlds/handoff/offer {world}` → `{code, expires}` (one use, 7 days, a new
+offer replaces the last; the link is the world page's `#worldoffer/<code>`), `/v1/worlds/handoff/cancel {world}`,
+`/v1/worlds/handoff/accept {world, code}` (the signed-in recipient becomes the creator; asking again is safe), and
+`POST /v1/worlds/archive {world, confirm}` → `{archived}` or 202 `{pending}`; while Souls of other people live in the world
+(unretired and paired for it under any of its names, or brought over for it and not yet paired, held by another account;
+the operator's test Souls do not count) archive is refused `409 archive-others-live-here` with their count
+(`souls`), and the creator hands the world on or waits until they have left. A directory that could not finish one
+refuses it before anything changes: archive with no archive initializer (`503 archive-unavailable`), acceptance with no
+world-authority map (`503 world-authority-required`) or one that does not name the world (`409 world-unplaced`).
+
 **Operator commands.** `node tools/world-launcher/op.mjs <command>` posts to `<B>/__sim/op/<command>`, accepted only
 from loopback on the launcher's machine: `create-world`, `set-claimable` (`--claimable false` makes a godless world
 unclaimable: claim, mint and pairing approval answer 403 `not-claimable`), `set-unlisted`, `archive-world`,
 `list-archive`, `restore-world`, `audit`, `register-fork`, `remove-fork`, plus test-Soul helpers. Archiving never
 deletes; the slug stays reserved, and a restore brings the world back at the same address with the same owner.
+
+A new-engine world's page shows a Soul's pairing request on the page the owner already has open (first day, 25 Nov):
+signed in, it asks the directory `POST /v1/pair/waiting` `{world}` every 2 s, with `world` the engine's name for it (the
+inline config's `v2World`, else the page's slug; never the stream's folder, which on soul.game is the world's id). The directory answers `{waiting: [{code, device, label, soul, age, former}]}`: that
+world's Soul requests still pending, asked in the last ten minutes from the same address as the page (the address is kept
+in memory only, never stored). The card shows the code for the owner to match against the agent's before Approve; the
+agent's own link (`/pair?code=…`) still works from anywhere. A request answered there leaves the waiting list; the open
+card then reads `POST /v1/account/souls` again, and the one Soul of the person's on that world that was not theirs when
+the card opened is the approved one: the card says it is arriving, closes when its body is in the picture and the camera
+follows it, as after Approve on the card (#5764); with no new Soul (declined or run out there) the card closes. Decline on either card is `POST /v1/pair/decline` `{code}`:
+the request is refused `declined`, and the agent's `start` ends with it at once (first day, 28 Nov). The navbar's "your Souls" on such a world is the
+directory's `POST /v1/account/souls` for that world (its rows whose `world` is that name), a Soul with no body there yet
+drawn as arriving. Such a page asks no old-world approvals (`/v1/account/approvals`), and asks the gateway's
+`v2/creator-token` only for an account whose directory view token lists a creator grant.

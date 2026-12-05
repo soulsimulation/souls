@@ -54,7 +54,7 @@ const digests = r.digests;
 delete r.digests;
 console.log(`pilot ${JSON.stringify({
   readers: Number(count), seconds: Number(seconds), nodes: Number(nodes),
-  originRequestsPerPart: { max: o.perPartMax, mean: +o.perPartMean.toFixed(3), parts: o.parts },
+  originRequestsPerPart: { max: o.perPartMax, mean: +o.perPartMean.toFixed(3), parts: o.parts, dropped: o.partsDropped },
   originPointerRequests: o.pointer, originMisses: o.miss, originCpuSeconds: +o.cpuSeconds.toFixed(3),
   partsChecksummed: Object.keys(digests).length, check: checked, readersSummary: r, nodeStats,
 })}`);

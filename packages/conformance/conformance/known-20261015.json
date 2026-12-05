@@ -275,6 +275,11 @@
       "reason": "expanded children/shared surfaces require a world gallery fixture"
     },
     {
+      "def": "core-tennis-court@2",
+      "kind": "world-fixture",
+      "reason": "expanded children/shared surfaces require a world gallery fixture"
+    },
+    {
       "def": "core-terrace@1",
       "kind": "world-fixture",
       "reason": "expanded children/shared surfaces require a world gallery fixture"

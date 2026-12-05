@@ -1,12 +1,13 @@
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { entryPrefetchScript } from './src/snapshot-prefetch.ts';
+import { worldListPrefetchScript } from './src/world-list-prefetch.ts';
 import { rewritePhasedHtml } from './src/phased-entry.ts';
+import { bodySlotsOf } from './src/v2-engine/take-bodies.ts';
 import { anonymousHello } from '../../packages/client/src/hello.ts';
 import { PWA_MANIFEST, pwaHeadTags, pwaManifest, type PwaIcons } from './src/pwa-manifest.ts';
 import { changelogHtml } from './src/changelog-page.ts';
 import { buildDocs } from './src/docs-site.ts';
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -26,7 +27,8 @@ function snapshotPrefetch(): Plugin {
     transformIndexHtml(html, ctx) {
       if (!/(^|\/)index\.html$/.test(ctx.path)) return;
       if (!html.includes('</title>')) throw Error('index.html: no </title> to place the snapshot prefetch after');
-      return html.replace('</title>', `</title>\n    <script>${entryPrefetchScript(base, undefined, anonymousHello(true))}</script>`);
+      // 25 Nov: the homepage's world list leaves here too (src/world-list-prefetch.ts)
+      return html.replace('</title>', `</title>\n    <script>${entryPrefetchScript(base, undefined, anonymousHello(true))}${worldListPrefetchScript(base)}</script>`);
     },
   };
 }
@@ -40,7 +42,7 @@ function cdnPreconnect(): Plugin {
     apply: 'build',
     transformIndexHtml(html, ctx) {
       if (!/(^|\/)index\.html$/.test(ctx.path) || process.env.SIM_ASSETS_CDN_ENABLED !== '1') return;
-      const origin = new URL(process.env.SIM_ASSETS_CDN_ORIGIN ?? 'https://assets.eden.art').origin;
+      const origin = new URL(process.env.SIM_ASSETS_CDN_ORIGIN ?? 'https://cdn.soul.game').origin;
       if (!html.includes('</title>')) throw Error('index.html: no </title> to place the CDN preconnect after');
       return html.replace('</title>', `</title>\n    <link rel="preconnect" href="${origin}" crossorigin>`);
     },
@@ -130,8 +132,7 @@ function changelogPage(): Plugin {
 // docs/<slug>/index.html and its Markdown twin docs/<slug>.md (/docs: docs/index.html and docs.md), llms.txt, llms-full.txt,
 // docs/pages.json (the launcher's sitemap) and changelog.md (the changelog page's own source). Static files, no script, no
 // chunk: the viewer bundle is untouched. SIM_SITE_ORIGIN (default https://soul.game) is the origin canonical URLs and
-// llms.txt name. docs/site/WRITING.md is the writing guide, not a page. #898: the reference pages' generated part is not
-// in the tree; tools/docs/generate.mjs writes it here from the server's own modules, and a build it can't serve in full fails.
+// llms.txt name. docs/site/WRITING.md is the writing guide, not a page.
 function docsSite(): Plugin {
   let base = '/';
   const dir = fileURLToPath(new URL('../../docs/site', import.meta.url)), template = fileURLToPath(new URL('./docs-template.html', import.meta.url));
@@ -144,8 +145,7 @@ function docsSite(): Plugin {
     configResolved(c) { base = c.base; },
     generateBundle() {
       const t0 = performance.now();
-      const generated: Record<string, string> = JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL('../../tools/docs/generate.mjs', import.meta.url)), '--json'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }));
-      const { pages, out } = buildDocs({ files: files(dir).map((f) => relative(dir, f)), read: (r) => generated[r] ?? readFileSync(join(dir, r), 'utf8'), template: readFileSync(template, 'utf8'),
+      const { pages, out } = buildDocs({ files: files(dir).map((f) => relative(dir, f)), read: (r) => readFileSync(join(dir, r), 'utf8'), template: readFileSync(template, 'utf8'),
         changelog: readFileSync(changelog, 'utf8'), base, origin });
       for (const [fileName, source] of out) this.emitFile({ type: 'asset', fileName, source });
       this.info(`docs: ${pages.length} pages (${pages.filter((p) => !p.stub).length} published) in ${(performance.now() - t0).toFixed(0)} ms`);
@@ -244,21 +244,43 @@ function vendorGroups() {
 
 /** W2 (0.135): fills `src/v2-engine/source/kind-bounds.ts` with the size of each content kind that is a thing
  *  (`content/kinds`; not an activity), by its name: the old page draws a placed thing no library def draws as a box that
- *  size (v2-engine/source/stream-scene.ts). Outside the build the table is empty. */
-function kindBounds(): Plugin {
+ *  size (v2-engine/source/stream-scene.ts). Outside the build the table is empty. The kinds with their own shape
+ *  (`looks.shape`) go in one data file beside the bundle (`KIND_LOOKS_URL`, not code: fetched once, the first time the
+ *  page draws a world from the stream), which draws each such thing as its shape, in its state; in dev there is none.
+ *  `KIND_STATE_URL`: a data file of each kind's state fields by name and number, which the page names a thing's fields by
+ *  (world-state.ts), fetched with the looks. */
+export function kindBounds(): Plugin {
   const dir = fileURLToPath(new URL('../../content/kinds', import.meta.url));
+  let build = false;
   return {
     name: 'souls-kind-bounds',
+    configResolved(c) { build = c.command === 'build'; },
     transform(_code, id) {
       if (!id.endsWith('/src/v2-engine/source/kind-bounds.ts')) return null;
-      const out: Record<string, number[]> = {};
+      const slots: Record<string, ReturnType<typeof bodySlotsOf>> = {};
+      const out: Record<string, number[]> = {}, looks: Record<string, unknown> = {}, state: Record<string, Record<string, unknown[]>> = {};
       for (const family of readdirSync(dir)) for (const f of readdirSync(join(dir, family))) {
         if (!f.endsWith('.json')) continue;
-        const file = join(dir, family, f), e = JSON.parse(readFileSync(file, 'utf8')) as { kind?: unknown; owner?: unknown; roles?: unknown; geometry?: { bounds_mm?: unknown } };
+        const file = join(dir, family, f), e = JSON.parse(readFileSync(file, 'utf8')) as { kind?: unknown; owner?: unknown; roles?: unknown; state?: unknown; geometry?: { bounds_mm?: unknown }; looks?: { shape?: { shapes?: unknown }; table?: unknown } };
         this.addWatchFile(file);
-        if (typeof e.kind === 'string' && e.owner === 'thing' && !e.roles && Array.isArray(e.geometry?.bounds_mm)) out[e.kind] = e.geometry.bounds_mm as number[];
+        if (typeof e.kind !== 'string' || e.owner !== 'thing') continue;
+        const places = bodySlotsOf(e);
+        if (places.length) slots[e.kind] = places;
+        // Roles also belong to physical things (a lectern); only geometry distinguishes them from activities here.
+        if (!Array.isArray(e.geometry?.bounds_mm)) continue;
+        out[e.kind] = e.geometry.bounds_mm as number[];
+        // #5766: a text field only where a face of its look shows it (a slide), for world-state.ts to hand its words on
+        const shown = new Set(((e.looks?.shape as { faces?: { shows?: unknown }[] } | undefined)?.faces ?? []).map((x) => x?.shows));
+        for (const [k, f] of Object.entries((e.state ?? {}) as Record<string, { n?: unknown; type?: unknown; default?: unknown; values?: unknown }>)) {
+          if (typeof f?.n !== 'number' || (f.type !== 'bool' && f.type !== 'int' && f.type !== 'enum' && !(f.type === 'text' && shown.has(k)))) continue;
+          const d = typeof f.default === 'boolean' ? Number(f.default) : typeof f.default === 'number' || typeof f.default === 'string' ? f.default : null;
+          (state[e.kind] ??= {})[k] = [f.n, f.type, d, ...(Array.isArray(f.values) ? [f.values] : [])];
+        }
+        if (Array.isArray(e.looks?.shape?.shapes)) looks[e.kind] = { format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, geometry: { bounds_mm: e.geometry.bounds_mm }, looks: { shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
       }
-      return { code: `export const KIND_BOUNDS = ${JSON.stringify(out)};`, map: null };
+      const url = build ? `import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: 'kind-looks.json', source: JSON.stringify(looks) })}` : 'null';
+      const stateUrl = build ? `import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: 'kind-state.json', source: JSON.stringify(state) })}` : 'null';
+      return { code: `export const KIND_BOUNDS = ${JSON.stringify(out)};\nexport const KIND_LOOKS_URL = ${url};\nexport const KIND_STATE_URL = ${stateUrl};\nexport const KIND_SLOTS = ${JSON.stringify(slots)};`, map: null };
     },
   };
 }
@@ -295,21 +317,34 @@ function remoteInlineConfig(): Plugin {
 function devProxy() {
   // One RegExp key (a key starting with ^ is one) matching whole path segments: /history/… goes to the server, a page
   // /history-x stays with Vite.
-  const roots = 'v1|__sim|skill\\.md|cards\\.md|mcp|healthz|modular|mars-assets|engine|models|history|2020|browser|data/manifest\\.json';
+  const roots = 'v1|__sim|skill\\.md|cards\\.md|mcp|healthz|modular|mars-assets|world-assets|engine|models|history|2020|browser|data/manifest\\.json';
   const remote = process.env.SIM_DEV_API?.replace(/\/+$/, '');
   if (remote) { const opts = { target: remote, changeOrigin: true, secure: true, ws: true }; return { '^/w/[^/]+/[^?]+': opts, [`^/(?:${roots})(?:[/?]|$)`]: opts, '^/ws(?:[/?]|$)': opts }; }
   const http = `http://127.0.0.1:${process.env.PORT ?? 4500}`;
   return { '^/w/[^/]+/[^?]+': { target: http, ws: true }, [`^/(?:${roots})(?:[/?]|$)`]: http, '^/ws(?:[/?]|$)': { target: http.replace(/^http/, 'ws'), ws: true } };
 }
 
+// #4986: the built code names its own files by where it was loaded from, not by the site's base path, so the same build
+// runs from the origin (`<base>assets/`) or from a copy on the asset CDN (app-cdn.ts decides which the page's loader
+// asks for). A chunk's imports are relative already; this makes the rest follow: a file named from code (a JSON, an
+// image, a preloaded chunk or style of a lazy import) or from a style sheet is resolved beside the file that names it.
+// index.html keeps the base path (the loader rewrites what it asks for), and so does a worker's file named from code:
+// a worker cannot be started from another origin, the loader's `Worker` wrapper (phased-entry.ts) maps it by file name
+// whatever its path, and the site's path costs the page's first chunks no bytes.
+const WORKER_FILE = /(?:^|[./-])worker-[A-Za-z0-9_-]{8}\.js$/;
+function builtUrl(filename: string, { hostType }: { hostType: 'js' | 'css' | 'html' }) {
+  return hostType === 'html' || (hostType === 'js' && WORKER_FILE.test(filename)) ? undefined : { relative: true };
+}
+
 export default defineConfig({
+  experimental: { renderBuiltUrl: builtUrl },
   plugins: [snapshotPrefetch(), cdnPreconnect(), pwa(), phasedEntry(), checkChunks(), changelogPage(), docsSite(), react(), remoteInlineConfig(), kindBounds()],
   define: { __BUILD__: JSON.stringify(process.env.BUILD_ID ?? 'dev'), __SIM_ARRIVAL_ENABLED__: process.env.SIM_ARRIVAL_UI_ENABLED==='1', __SIM_GOATCOUNTER__: JSON.stringify(process.env.SIM_GOATCOUNTER ?? 'simeden'),
     __SIM_ASSETS_CDN_ENABLED__: process.env.SIM_ASSETS_CDN_ENABLED==='1',
     __SIM_V2_REPLICA_SERVED__: !process.env.V2_REPLICA_PKG,   // #4177: the replica is the front door's (replica-served.ts)
-    // CDN4: god uploads via the pull-through Worker on assets.eden.art/w/* (default on; needs the CDN switch above)
+    // CDN4: god uploads via the pull-through Worker on cdn.soul.game/w/* (default on; needs the CDN switch above)
     __SIM_GOD_UPLOADS_CDN__: process.env.SIM_GOD_UPLOADS_CDN!=='0',
-    __SIM_ASSETS_CDN_ORIGIN__: JSON.stringify(process.env.SIM_ASSETS_CDN_ORIGIN ?? 'https://assets.eden.art') },
+    __SIM_ASSETS_CDN_ORIGIN__: JSON.stringify(process.env.SIM_ASSETS_CDN_ORIGIN ?? 'https://cdn.soul.game') },
   // #4153: the v2 stream reader's worker (src/v2-engine/source, copied from v2/web/src/source by X1) imports `replica` (the new engine's WASM)
   // and `cborg` (ours). #4177: the default build loads the replica the front door serves for a world routed to v2
   // (replica-served.ts), so no Rust build is needed and its bytes match the deployed v2; V2_REPLICA_PKG bundles a package.

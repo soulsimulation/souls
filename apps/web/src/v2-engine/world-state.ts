@@ -1,34 +1,56 @@
 // Stage 4 (#4176): things' state and the weather of a world the new engine runs, on the old page. The old page draws
 // Eden's things from its entity layer (WorldEntityLayer: a snapshot, then `world-diff` edge messages); a door's leaf
-// turns with its entity's `state.open` and a lamp lights with `state.on` (gen-mesh/vocab-look.ts, world-env.ts), and
-// the sky's weather is the layer's `state.weather` (world-env.ts setWeatherOf). This module keeps what the v2 stream says
+// turns with its entity's `state.open`, a lamp lights and a fire burns with `state.on` or `state.lit`
+// (gen-mesh/vocab-look.ts, world-env.ts), a basket fills with `state.fruit`: each thing's kind state fields (its
+// `content/kinds` entry's, by number) are named by its entry and given to its old def by the def's own keys
+// (`drawnState`: an entry's `lit` is an older def's `on`), and the sky's weather is the layer's `state.weather`
+// (world-env.ts setWeatherOf). This module keeps what the v2 stream says
 // of them (the reader worker's node records: a thing's kind state fields, the world node's sky fields) and, when the
 // layer draws something else, makes the one `world-diff` that brings it to v2's state. Nothing here draws; the layer
 // does, as it draws any diff. The world's clock (calendar fields 60, 61) already rides the chunks (bridge.ts datetime).
 // A thing a Soul sets down elsewhere (B2-2: its node's parent or place changed since the stream first showed it, or,
 // before the page opened, its first place is not where the captured scene has it) is moved to where v2 has it: an upsert at its world pose, which the layer eases there as it eases any moved thing. A
-// thing in a body's hand is not (the bodies' adapter draws what is held).
+// thing in a body's hand is not: the bodies' adapter draws what is held, so the layer's copy is removed while it is
+// held (a book picked up from a table is not also drawn on the table), and drawn again, where v2 has it, once it is
+// set down. A thing the stream no longer holds (eaten, put away) is removed from the layer too.
 import { TICK_US } from './takes.ts';
+import { forgetText, showText } from '../gen-mesh/kits/slide.ts';
 
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
 type NodeLike = { id: string; kind: string; parent: string | null; origin?: string; sky?: Record<number, unknown>; fields?: Record<number, unknown>;
-  tint?: [string, number][]; slot?: number | null; pos?: [number, number, number]; rot?: [number, number, number, number]; soul?: string | null; slots?: number[][] };
+  tint?: [string, number][]; slot?: number | null; pos?: [number, number, number]; rot?: [number, number, number, number]; soul?: string | null; slots?: number[][];
+  texts?: Record<number, string | null> };
 type Msg = { t: 'part'; p: { nodes: NodeLike[]; removed: string[] } } | { t: 'snapshot'; s: { nodes: NodeLike[]; removed: string[] } } | { t: string };
 
-/** Doors and lamps: a kind's state fields (`content/kinds`, by `n`) and the entity state key the old page draws them by
- *  (the entry's own name: `open`, `on`, `lit`, `level`). */
-const STATE: Record<string, [n: number, key: string, type: 'bool' | 'int' | 'name'][]> = {
-  door: [[6, 'open', 'bool']],
-  bollard_light: [[28, 'on', 'bool']], desk_lamp: [[28, 'on', 'bool']], pendant: [[28, 'on', 'bool']], lamp_post: [[28, 'on', 'bool']],
-  string_lights: [[28, 'on', 'bool']], twinkle_lights: [[28, 'on', 'bool']], floor_lamp: [[28, 'level', 'int']], crank_lamp: [[29, 'on', 'bool']],
-  oil_lantern: [[29, 'lit', 'bool']], candle: [[28, 'lit', 'bool']], candle_stand: [[28, 'lit', 'bool']],
+/** A content kind's state fields a look can read, by the entry's own name (`lit`, `on`, `open`, `fruit`): its field
+ *  number `n`, its type, its default (a bool as 0 or 1; what a node that never set it holds) and an enum's values
+ *  (the build's `kind-state.json` from `content/kinds`: kind-bounds.ts). */
+export type KindFields = Record<string, [n: number, type: string, dflt?: number | string | null, values?: string[]]>;
+/** Without the build's table (tests, a page built before it): doors, lamps, fires and a radio. */
+const FALLBACK: Record<string, KindFields> = {
+  door: { open: [6, 'bool'] },
+  bollard_light: { on: [28, 'bool'] }, desk_lamp: { on: [28, 'bool'] }, pendant: { on: [28, 'bool'] }, lamp_post: { on: [28, 'bool'] },
+  string_lights: { on: [28, 'bool'] }, twinkle_lights: { on: [28, 'bool'] }, floor_lamp: { level: [28, 'int'] }, crank_lamp: { on: [29, 'bool'] },
+  oil_lantern: { lit: [29, 'bool'] }, candle: { lit: [28, 'bool'] }, candle_stand: { lit: [28, 'bool'] }, campfire: { lit: [28, 'bool', 0] },
   // R3: a radio, on and its station (`content/kinds/music/radio.json`), which the old page's sound and dial read.
-  radio: [[28, 'on', 'bool'], [29, 'station', 'name']],
+  radio: { on: [28, 'bool'], station: [29, 'enum'] },
 };
+/** The build's table by plain kind name (`eden:campfire` and `mars:campfire` are both `campfire`'s; the full name wins). */
+const byPlain = (kinds: Record<string, KindFields>) => {
+  const out: Record<string, KindFields> = {};
+  for (const [k, f] of Object.entries(kinds)) { const p = k.split(':').pop()!; if (!out[p] || k.startsWith('eden:')) out[p] = f; }
+  return out;
+};
+/** The content kinds' state fields the page names things' fields by (`setKindFields`); until they are here, FALLBACK. */
+let TABLE: Record<string, KindFields> = {}, PLAIN: Record<string, KindFields> = {};
+/** The build's table of each content kind's state fields, once fetched (use-v2-souls.ts). */
+export function setKindFields(t: Record<string, KindFields>): void { TABLE = t; PLAIN = byPlain(t); }
 /** import-eden's field 27: the entry a thing borrows (a Mars chair is an `eden:chair`). */
 const F_ENTRY = 27;
 /** E6's weather fields (v2/web/src/sky/record.ts F): the kind, cloud, rain and wind 0 to 100, the next change (µs). */
 const F_WEATHER = 75, F_CLOUD = 76, F_RAIN = 77, F_WIND = 78, F_WEATHER_NEXT = 79, F_DAY = 60, F_LIGHT = 70;
+/** #3695: the creator's last lightning strike, `[x mm, z mm, world µs]` (the panel's Lightning, the agent's `strike`). */
+const F_STRIKE = 69;
 const KINDS = new Set(['clear', 'cloudy', 'rain', 'wind', 'fog', 'storm']);
 
 const whole = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'bigint' ? Number(v) : typeof v === 'boolean' ? (v ? 1 : 0) : null);
@@ -45,30 +67,67 @@ export function tintState(rows: [string, number][] | undefined): string | undefi
   return [...whole, ...parts].join(' ');
 }
 
-/** A door's or lamp's state as the old page's entity holds it, from its v2 fields, and a creator's tint on any thing;
- *  null for a thing with neither, or one that holds none of its fields yet (it is drawn as the layer has it). */
-export function thingState(n: NodeLike): Record<string, boolean | number | string> | null {
-  const tint = tintState(n.tint), out = doorOrLamp(n);
+/** A thing's kind state by its entry's names (`{lit: false}`), from its v2 fields, and a creator's tint on any thing;
+ *  null for a thing with neither, or one that holds none of its fields yet (it is drawn as the layer has it). `kinds`:
+ *  the content kinds' state fields by full kind name (default the build's, `setKindFields`; else a fallback for doors,
+ *  lamps and fires). */
+export function thingState(n: NodeLike, kinds?: Record<string, KindFields>): Record<string, boolean | number | string> | null {
+  const tint = tintState(n.tint), out = kindFields(n, kinds);
   return tint === undefined ? out : { ...out, tint };
 }
 
-function doorOrLamp(n: NodeLike): Record<string, boolean | number | string> | null {
-  const entry = typeof n.fields?.[F_ENTRY] === 'string' ? (n.fields[F_ENTRY] as string) : n.kind;
-  // a door by its kind or entry (`eden:door`, or a `…_door` kind); field 6 alone is not one: another kind may use it
-  const name = plainName(entry), defs = STATE[name] ?? (name.endsWith('_door') ? STATE.door : undefined);
-  if (!defs || !n.fields) return null;
+function kindFields(n: NodeLike, kinds?: Record<string, KindFields>): Record<string, boolean | number | string> | null {
+  const fields = n.fields ?? {}, entry = typeof fields[F_ENTRY] === 'string' ? (fields[F_ENTRY] as string) : n.kind;
+  // by its kind or entry (`eden:campfire`, a Mars chair's `eden:chair`); a door also by a `…_door` kind (field 6 alone is
+  // not one: another kind may use it)
+  const full = entry.split('@')[0], name = plainName(entry), plain = kinds ? byPlain(kinds) : PLAIN;
+  const pick = (t: Record<string, KindFields>, p: Record<string, KindFields>) => t[full] ?? p[name] ?? (name.endsWith('_door') ? t['eden:door'] ?? p.door : undefined);
+  const defs = pick(kinds ?? TABLE, plain) ?? pick({}, FALLBACK);
+  if (!defs) return null;
+  // #5766: a text field the kind's faces show (the table lists only those) goes to the faces drawn for its old entity
+  if (n.origin) for (const [key, [f, type]] of Object.entries(defs)) if (type === 'text') showText(n.origin, key, n.texts?.[f]);
   let out: Record<string, boolean | number | string> | null = null;
-  for (const [f, key, type] of defs) {
-    if (type === 'name') { const w = n.fields[f]; if (typeof w === 'string') (out ??= {})[key] = plainName(w); continue; }
-    const v = whole(n.fields[f]);
+  // a field the node does not hold is its entry's default (a campfire never lit is out), where the table has one
+  for (const [key, [f, type, dflt]] of Object.entries(defs)) {
+    const held = fields[f] ?? dflt ?? undefined;
+    if (type === 'enum') { if (typeof held === 'string') (out ??= {})[key] = plainName(held); continue; }
+    const v = whole(held);
     if (v !== null) (out ??= {})[key] = type === 'bool' ? v !== 0 : v;
+  }
+  return out;
+}
+
+/** The state keys a thing's old def is drawn by, its parts' `when`s, lights and sounds (`state.on`, `state.open`). */
+export type OldDef = { state?: Record<string, { type: string; values?: readonly string[] }> };
+/** Bools that say a thing burns or runs: the entry and the old def may name the same thing differently (a campfire's
+ *  entry says `lit`, today's def `on`). */
+const POWER = ['on', 'lit', 'playing', 'running'];
+/** A thing's kind state (its entry's names) as its old def draws it: a key the def has, as the def's type; a burning or
+ *  running bool by the def's own name for it; a lamp's brightness `level` as its `on`. A key the def does not draw is
+ *  left out (no redraw for it); with no def known, the state is kept as it is. A creator's tint is always kept. */
+export function drawnState(v2: Record<string, boolean | number | string>, def: OldDef | null | undefined): Record<string, boolean | number | string> {
+  if (!def) return v2;
+  const has = def.state ?? {}, out: Record<string, boolean | number | string> = {};
+  if (v2.tint !== undefined) out.tint = v2.tint;
+  const put = (k: string, v: boolean | number | string) => {
+    const t = has[k]?.type;
+    if (t === 'bool') out[k] = typeof v === 'string' ? v !== '' : typeof v === 'number' ? v !== 0 : v;
+    else if ((t === 'number' || t === 'int') && typeof v !== 'string') out[k] = Number(v);
+    else if (t === 'enum' && typeof v === 'string') { const s = has[k].values?.find((x) => x === v || x === v.replace(/_/g, ' ')); if (s !== undefined) out[k] = s; }
+    else if (t === 'string' && typeof v === 'string') out[k] = v;
+  };
+  for (const [k, v] of Object.entries(v2)) if (k !== 'tint' && has[k]) put(k, v);
+  const power = POWER.find((k) => typeof v2[k] === 'boolean'), drawnBy = POWER.find((k) => has[k]?.type === 'bool');
+  if (drawnBy && !(drawnBy in out)) {
+    if (power) put(drawnBy, v2[power]);
+    else if (typeof v2.level === 'number' && !has.level) put(drawnBy, v2.level > 0);
   }
   return out;
 }
 
 /** The weather as the old page's world state holds a god's set weather (channels 0 to 1), from the world node's fields
  *  75-79; null before the world node holds its calendar. A wet kind ends at v2's next change (field 79, as a take tick). */
-export type OldWeather = { kind: string; clouds: number; rain: number; wind: number; fog: number; intensity: number; until?: number };
+export type OldWeather = { kind: string; clouds: number; rain: number; wind: number; fog: number; intensity: number; until?: number; strike?: { x: number; z: number; n: number; tick: number } };
 export function weatherOf(sky: Record<number, unknown> | undefined | null): OldWeather | null {
   if (!sky || (!(F_DAY in sky) && !(F_LIGHT in sky))) return null;
   const name = typeof sky[F_WEATHER] === 'string' ? plainName(sky[F_WEATHER] as string) : 'clear';
@@ -77,6 +136,9 @@ export function weatherOf(sky: Record<number, unknown> | undefined | null): OldW
   const w: OldWeather = { kind, clouds: level(F_CLOUD), rain: level(F_RAIN), wind: level(F_WIND), fog: kind === 'fog' ? 1 : 0, intensity: 1 };
   // WEATHER-RULES: a wet setting is in force only before its `until`
   if (kind === 'rain' || kind === 'storm' || (kind === 'manual' && w.rain > 0.1)) w.until = next !== null ? Math.ceil(next / TICK_US) : Number.MAX_SAFE_INTEGER;
+  // #5006 row 13: the creator's strike, as the old page draws a god's (`weather.strike`: metres, at its take tick)
+  const s = Array.isArray(sky[F_STRIKE]) ? (sky[F_STRIKE] as unknown[]).map(whole) : [];
+  if (s.length === 3 && s.every((v) => v !== null)) { const [x, z, us] = s as number[]; w.strike = { x: x / 1000, z: z / 1000, n: 0, tick: Math.round(us / TICK_US) }; }
   return w;
 }
 
@@ -96,6 +158,12 @@ const mul = (a: Q4, b: Q4): Q4 => [a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3
 /** A body (bridge.ts isBody): a node with a public Soul, or one of a body kind. */
 const isBody = (n: NodeLike) => !!n.soul || /:(humanoid|body)$/.test(n.kind.split('@')[0]);
 const placeOf = (n: NodeLike) => JSON.stringify([n.parent, n.slot ?? null, n.pos, n.rot]);
+/** Whether a node is in a hand: a frame it rides in, at any depth, is a body. */
+export function inHand(nodes: ReadonlyMap<string, NodeLike>, id: string): boolean {
+  let n = nodes.get(id);
+  for (let depth = 0; n?.parent != null && depth <= 32; depth++) { n = nodes.get(n.parent); if (n && isBody(n)) return true; }
+  return false;
+}
 
 /** A node's world pose from its chain of frames (positions µm, a slot adds its point, as bridge.ts V2Bridge.world), or
  *  null when a frame is not in the copy or one is a body (a thing in a hand). */
@@ -129,8 +197,8 @@ export const turnOf = (to: Placed, was: boolean): number | number[] => (to.tilt 
 
 /** The entity layer, the parts read here (WorldEntityLayer's model and diff sequence, private there, read as world-env.ts
  *  reads them). */
-type EntityLike = { id: string; state?: Record<string, unknown>; in?: { parent: string; slot?: string }; p?: number[]; r?: number | number[]; s?: number };
-export type LayerLike = { seq?: unknown; model?: { entities: Map<string, EntityLike>; state?: { weather?: unknown };
+type EntityLike = { id: string; def?: string; state?: Record<string, unknown>; in?: { parent: string; slot?: string }; p?: number[]; r?: number | number[]; s?: number };
+export type LayerLike = { seq?: unknown; model?: { entities: Map<string, EntityLike>; state?: { weather?: unknown }; resolvedDef?(ref: string): OldDef | undefined;
   worldPose?(e: EntityLike): { x: number; y: number; z: number; yaw: number; s: number }; readPass?<T>(fn: () => T): T } | null };
 export type WorldDiff = { type: 'edge'; kind: 'world-diff'; seq: number; at: number; by: 'engine'; tick?: number;
   diff: { upserts: unknown[]; removes: string[]; defs: unknown[]; tiles: string[]; world?: { weather: OldWeather } } };
@@ -147,22 +215,44 @@ const SAME_M = 0.02, SAME_RAD = 0.02;
 
 const sameWeather = (a: unknown, b: OldWeather) => {
   const o = a as Partial<OldWeather> | null | undefined;
-  return !!o && (Object.keys(b) as (keyof OldWeather)[]).every((k) => o[k] === b[k]) && (o.until === undefined) === (b.until === undefined);
+  const same = (k: keyof OldWeather) => (k === 'strike' ? o?.strike?.tick === b.strike?.tick && o?.strike?.x === b.strike?.x && o?.strike?.z === b.strike?.z : o?.[k] === b[k]);
+  return !!o && (Object.keys(b) as (keyof OldWeather)[]).every(same) && (o.until === undefined) === (b.until === undefined);
 };
+
+/** Each thing's kind state as its old def draws it, kept while neither changes (worldDiff runs five times a second). */
+const translated = new WeakMap<object, { def: unknown; out: Record<string, boolean | number | string> }>();
+function asDrawn(want: Record<string, boolean | number | string> | undefined, e: EntityLike, m: NonNullable<LayerLike['model']>) {
+  if (!want) return undefined;
+  const def = e.def && m.resolvedDef ? m.resolvedDef(e.def) : undefined, was = translated.get(want);
+  if (was && was.def === def) return was.out;
+  const out = drawnState(want, def);
+  translated.set(want, { def, out });
+  return out;
+}
 
 /** The one diff that brings the layer to v2's state (next in its sequence), or null when it draws it already (or has no
  *  model yet). A thing whose entity the layer does not hold is left out. `ticks`: the take tick each thing's state (and,
  *  under '', the weather) was read at; the diff carries the latest, so the layer draws a door's or lamp's change when the
  *  page's picture reaches it (light-diff-clock.ts), not seconds before the bodies around it. */
 export function worldDiff(layer: LayerLike | null | undefined, things: ReadonlyMap<string, Record<string, boolean | number | string>>, weather: OldWeather | null, at: number,
-  ticks: ReadonlyMap<string, number> = new Map(), moved: ReadonlyMap<string, Placed> = new Map(), tilted: Set<string> = new Set()): WorldDiff | null {
+  ticks: ReadonlyMap<string, number> = new Map(), moved: ReadonlyMap<string, Placed> = new Map(), tilted: Set<string> = new Set(),
+  hidden: ReadonlyMap<string, number> = new Map(), stash: Map<string, EntityLike> = new Map()): WorldDiff | null {
   const m = layer?.model, seq = layer?.seq;
   if (!m || typeof seq !== 'number') return null;
-  const upserts: unknown[] = [];
+  const upserts: unknown[] = [], removes: string[] = [];
   let tick = 0;
-  for (const id of new Set([...things.keys(), ...moved.keys()])) {
-    const e = m.entities.get(id), want = things.get(id), to = moved.get(id);
+  // a thing in a hand or gone is removed from the layer, its entity kept (`stash`) to draw it again once it is set down
+  for (const [id, at] of hidden) {
+    const e = m.entities.get(id);
     if (!e) continue;
+    stash.set(id, e); removes.push(id); tick = Math.max(tick, at);
+  }
+  for (const id of stash.keys()) if (!hidden.has(id) && m.entities.has(id)) stash.delete(id);
+  for (const id of new Set([...things.keys(), ...moved.keys(), ...stash.keys()])) {
+    if (hidden.has(id)) continue;
+    const back = !m.entities.has(id), e = m.entities.get(id) ?? stash.get(id), to = moved.get(id);
+    if (!e) continue;
+    const want = asDrawn(things.get(id), e, m);
     let next: EntityLike = e;
     if (want && !Object.entries(want).every(([k, v]) => e.state?.[k] === v)) next = { ...next, state: { ...e.state, ...want } };
     // K5: a thing v2 turns off its feet (carried laid flat) is drawn so, and stood up again when it is set down so
@@ -176,14 +266,14 @@ export function worldDiff(layer: LayerLike | null | undefined, things: ReadonlyM
       if (to.tilt) tilted.add(id);
       next = { ...next, in: { parent: 'world' }, p: [...to.p], r, ...(s !== undefined ? { s } : {}) };
     }
-    if (next === e) continue;
+    if (next === e && !back) continue;
     upserts.push(next);
     tick = Math.max(tick, ticks.get(id) ?? 0);
   }
   const world = weather && !sameWeather(m.state?.weather, weather) ? { weather } : undefined;
   if (world) tick = Math.max(tick, ticks.get('') ?? 0);
-  if (!upserts.length && !world) return null;
-  return { type: 'edge', kind: 'world-diff', seq: seq + 1, at, by: 'engine', ...(tick > 0 ? { tick } : {}), diff: { upserts, removes: [], defs: [], tiles: [], ...(world ? { world } : {}) } };
+  if (!upserts.length && !removes.length && !world) return null;
+  return { type: 'edge', kind: 'world-diff', seq: seq + 1, at, by: 'engine', ...(tick > 0 ? { tick } : {}), diff: { upserts, removes, defs: [], tiles: [], ...(world ? { world } : {}) } };
 }
 
 /** What the v2 stream says of things' state and the weather, kept from the reader worker's messages. */
@@ -201,6 +291,12 @@ export class WorldState {
   readonly moved = new Map<string, Placed>();
   /** K5: the things this has drawn tilted (worldDiff stands them up again when v2 does). */
   private readonly tilted = new Set<string>();
+  /** Old entity id → the take tick from which it is in a hand or gone from the stream: not drawn by the layer. */
+  readonly hidden = new Map<string, number>();
+  /** The layer's entities of hidden things, to draw them again once set down (worldDiff). */
+  private readonly stash = new Map<string, EntityLike>();
+  /** Node id → its old entity id, for every thing of the captured world the stream has shown. */
+  private readonly captured = new Map<string, string>();
   /** The take tick each state was read at (a part's end; 0 from a snapshot); '' is the weather's. */
   private readonly ticks = new Map<string, number>();
   /** The sequence number of the last diff handed to the page: each is sent once (the layer applies the first of a seq). */
@@ -220,10 +316,12 @@ export class WorldState {
     const tick = 'to' in c && typeof c.to === 'number' ? Math.ceil(c.to / TICK_US) : 0;
     for (const id of c.removed) {
       this.nodes.delete(id);
-      const o = this.origins.get(id); if (o) { this.things.delete(o); this.moved.delete(o); this.ticks.delete(o); this.origins.delete(id); }
+      const o = this.origins.get(id); if (o) { forgetText(o); this.things.delete(o); this.moved.delete(o); this.ticks.delete(o); this.origins.delete(id); }
+      const was = this.captured.get(id); if (was) { this.hidden.set(was, tick); this.captured.delete(id); }
     }
     let moves = false;
     for (const n of c.nodes) {
+      if (n.origin && n.pos && !n.origin.includes('/')) this.captured.set(n.id, n.origin);
       this.nodes.set(n.id, n);
       if (n.parent === null && n.sky) { const w = weatherOf(n.sky); if (w) { this.weather = w; this.ticks.set('', tick); } }
       if (!n.origin) continue;
@@ -235,7 +333,23 @@ export class WorldState {
       if (was === undefined) { this.first.set(n.id, at); this.unchecked.add(n.id); }
       else if (was !== at || this.moved.has(n.origin)) { this.origins.set(n.id, n.origin); this.ticks.set(n.origin, tick); moves = true; }
     }
+    // once every frame of this message is in: a thing of the captured world in a hand is not drawn by the layer
+    for (const n of c.nodes) {
+      const o = this.captured.get(n.id);
+      if (!o) continue;
+      if (inHand(this.nodes, n.id)) { if (!this.hidden.has(o)) this.hidden.set(o, tick); }
+      else this.hidden.delete(o);
+    }
     if (moves) this.place();
+  }
+
+  /** Every thing's state read again from its fields (the kinds' state table has arrived: `setKindFields`). */
+  restate(): void {
+    for (const n of this.nodes.values()) {
+      if (!n.origin) continue;
+      const s = thingState(n);
+      if (s) { this.things.set(n.origin, s); this.origins.set(n.id, n.origin); if (!this.ticks.has(n.origin)) this.ticks.set(n.origin, 0); }
+    }
   }
 
   /** A moved thing's world pose, again with every part that moves one (its frame may be what moved); while it is in a
@@ -256,7 +370,8 @@ export class WorldState {
     if (!m?.worldPose || !this.unchecked.size) return;
     const pass = () => {
       for (const id of this.unchecked) {
-        const n = this.nodes.get(id), e = n?.origin ? m.entities.get(n.origin) : undefined;
+        // a thing removed and placed again under its origin in a later part: its entity is stashed, not in the layer
+        const n = this.nodes.get(id), e = n?.origin ? m.entities.get(n.origin) ?? this.stash.get(n.origin) : undefined;
         // a path or an area is world-frame geometry, not a thing set down
         if (!n?.origin || !e || (e as { shape?: unknown }).shape) continue;
         let was: ReturnType<NonNullable<typeof m.worldPose>>;
@@ -271,7 +386,10 @@ export class WorldState {
   }
 
   /** The diff for the page's entity layer now, or null (see worldDiff). */
-  diff(layer: LayerLike | null | undefined, at: number): WorldDiff | null { this.check(layer); return worldDiff(layer, this.things, this.weather, at, this.ticks, this.moved, this.tilted); }
+  diff(layer: LayerLike | null | undefined, at: number): WorldDiff | null {
+    this.check(layer);
+    return worldDiff(layer, this.things, this.weather, at, this.ticks, this.moved, this.tilted, this.hidden, this.stash);
+  }
 
   /** K5 (0.135): the moving frames as they stand at the time the page draws (take-parts.ts CarriedParts.frames): a
    *  carry's node where its samples have it, a load lifted or set down only once the picture reaches it. A thing of the

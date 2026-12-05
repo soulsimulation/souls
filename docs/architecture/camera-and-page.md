@@ -20,12 +20,13 @@ back to the engine.
 |---|---|
 | The three modes: `broadcast`, `manual` (orbit, or free with WASD), `follow` | `apps/web/src/WorldBroadcast.ts` (`WorldCameraMode`), switched in `apps/web/src/LiveWorld.tsx` |
 | Broadcast: the automatic director that picks a subject and a shot | `apps/web/src/WorldBroadcast.ts`; design in `docs/design/auto-camera.md` |
-| Follow: choosing the shot round one Soul (distance, keeping its sightline clear, holding the viewer's own zoom and orbit) | `apps/web/src/WorldFollow.ts` (`FOLLOW_MIN`/`FOLLOW_MAX`, `SPRING`, `DWELL`) |
+| Follow: choosing the shot round one Soul (distance, keeping its sightline clear, holding the viewer's own zoom and orbit, framing a ride from outside) | `apps/web/src/WorldFollow.ts` (`FOLLOW_MIN`/`FOLLOW_MAX`, `SPRING`, `DWELL`, `RIDE`) |
 | Follow: moving smoothly to that shot, at any frame rate | `apps/web/src/WorldFollowMotion.ts`, `apps/web/src/camera-spring.ts` |
 | Manual camera: drag, wheel, pinch, keys, double-click to focus | `apps/web/src/WorldRtsCamera.ts`, `apps/web/src/touch/WorldTouchFree.ts`, `apps/web/src/WorldNavigation.ts` |
 | Never below the ground; what may block a view (the roots a shot checks its sightline against) | `apps/web/src/WorldCameraGround.ts`, `apps/web/src/WorldCameraRenderRoots.ts` |
 | Framing a place or a named location (Explore) | `apps/web/src/WorldPlaceCamera.ts`, `framePlace` and `frameLocation` in `LiveWorld.tsx` |
 | The first framing on arrival | `apps/web/src/viewer-arrival.ts` |
+| A picture an agent asks for (a Soul's `shoot`, a creator's `look`): the camera on a named Soul, place or thing of a v2 world, on a `?shot=1` page | `apps/web/src/v2-engine/capture.ts` (`v2.capture`, as `v2/client/src/shoot/shoot.mjs` reads it), installed in `LiveWorld.tsx` through its `shotCamera` pin |
 
 ## What the page owns
 
@@ -34,6 +35,7 @@ The page is everything round the picture. It decides *what* to look at; the came
 | Concern | Where |
 |---|---|
 | Which world's data feeds the picture: the old socket, or a v2 world's public stream | `apps/web/src/useSouls.ts` (the switch, line 46), `apps/web/src/v2-engine/use-v2-souls.ts` |
+| When a v2 world's stream starts loading | with the page's first phase (`apps/web/src/early-entry.ts` calls `v2-engine/early-stream.ts`): the reader's worker and `/v1/scene` leave then, and `use-v2-souls.ts` takes the worker with what it has read so far |
 | The list of Souls, and each Soul's id, name and take entity id | the `Souls` object `useSouls` returns (`conn.replica.souls`, filled for v2 at `use-v2-souls.ts` line 81) |
 | Selecting a Soul, and asking the camera to follow it | the card's Follow button (`apps/web/src/SoulCard.tsx`, `camera.follow`), Explore's search, `follow-soul-request.ts` (the Shell asks the viewer to follow a newly approved Soul) |
 | The commands the page may give the camera | `WorldViewerHandle` in `apps/web/src/WorldViewer.ts`: `setCameraMode`, `flyToSoul`, `selectSoul`, `canFollowSoul`, `framePlace`, `frameLocation` and the rest. These are presentation only. |
@@ -56,7 +58,14 @@ v2 adapter turns the engine's public stream into that frame's input.
    never moved.
 4. **Takes.** `apps/web/src/v2-engine/takes.ts` (`chunkOf`) turns those samples into one-second `mars-take/4`
    chunks, the format the old server streams. Each tick carries the body's position, its heading (from its motion),
-   its activity (walk, idle, sit, lie or a gesture), its speed, seat height and hand prop. A chunk is built only once
+   its activity (walk, idle, sit, lie or a gesture), its speed, seat height and hand prop. A single-Soul held thing
+   has the body as its native parent; the adapter currently selects a stand-in prop from its kind name
+   (`take-bodies.ts`, `propOf`), rather than carrying the exact object's shape and hand-slot pose through the take.
+   A held book's `read` form selects the two-hand reading pose until its run ends. A crew-carried load has the
+   carry node as its native parent, in nobody's hand slot (`v2/crates/sim/src/activity/carry/mod.rs`).
+   `take-parts.ts` draws that load separately; `chunkOf` does not yet feed the carriers' hand targets or grip frames.
+   Neither parenting relationship alone proves final-draw contact.
+   A chunk is built only once
    the world is past its end, so a body is never pushed past its newest sample.
    A thing on a course (a balloon, a punt) is in the chunks too (0.135 K4): a `vehicle` record with a `carrier`,
    under the page's id for that thing, where the replica's `courseAt` has it at each tick. The page's own layers draw
@@ -67,7 +76,10 @@ v2 adapter turns the engine's public stream into that frame's input.
    `shown.current.entities` (line 951): a position `p` and heading `yaw` for each take entity.
 6. **The camera.** For each Soul, `LiveWorld.tsx` looks up its entity in that frame (`at.entities[soul.entityId]?.p`,
    line 995). For the Soul being followed, that position is the focus (line 1019). Follow aims one metre above it
-   (line 1054), `WorldFollow` chooses the shot, and `WorldFollowMotion` carries the camera there. Broadcast
+   (line 1054), `WorldFollow` chooses the shot, and `WorldFollowMotion` carries the camera there. While the followed
+   Soul rides (its activity is `ride`, or it stands in a ride carrier's basket), the aim tracks it without lag and
+   `WorldFollow.riding` keeps the camera outside the vehicle: at least `RIDE.distance` out and between `RIDE.pitch`
+   and `RIDE.top` above the rider, never in or under the vehicle, which is camera-transparent. Broadcast
    reads its subject's position from the same frame (line 990).
 
 So the camera sees a v2 body exactly where the page draws it, at the same tick. It follows the page's take entity
@@ -79,23 +91,40 @@ v2 beyond what the takes carry.
 A moved world's ground, buildings and things are drawn by the entity layer (`WorldEntityLayer.ts`) from the snapshot its
 old world published (`snapshot.json`, `v2/docs/cutover.md`). A world with no such snapshot (one made on the new engine),
 or any v2 world opened with `?scene=stream`, is drawn from its stream alone: `v2-engine/source/stream-scene.ts` builds the
-layer's snapshot from the stream's first copy of the world (the open ground's terrain tiles, waters, and each imported
-thing at its world pose with its library def and its def's params, import-eden's field 19), and the layer takes it
-through `scene-offer.ts`. The page's layout then falls back to a plain field (`LiveWorld.tsx`, a 404 from `/v1/scene` on
-a v2 page). What the stream does not carry is drawn plain: from a world imported before W3 (no field 19), a def's params
-beyond a building's size and storeys take the def's defaults; a def the library lacks is
-drawn from the thing's solids as boxes, and `window.__soulsStreamScene.plain` lists each such case.
+layer's snapshot from the stream's first copy of the world (the open ground's terrain tiles and ground palette, field 103, so a
+Mars camp's floor is desert and not the default grass; waters; and each imported
+thing at its world pose with its library def, or the world's own def, which the open ground keeps once (import-eden's field 102),
+and its def's params, field 19), and the layer takes it through `scene-offer.ts`. A rowing punt (on a course, no library
+def) is drawn by the takes as today's `rowing-punt` fixture (`takes.ts`). The page's layout then falls back to a plain
+field (`LiveWorld.tsx`, a 404 from `/v1/scene` on a v2 page). What the stream does not carry is drawn plain: from a world
+imported before W3 (no field 19), a def's params beyond a building's size and storeys take the def's defaults; a def
+neither the library nor the stream has (a world imported before field 102) is drawn from the thing's solids as boxes, and
+`window.__soulsStreamScene.plain` lists each such case.
 
 A thing placed while the world runs (a creator's, or one a Soul makes) is drawn by `creator-kinds.ts`: by a creator's
-own kind, else the def the world's own things of its kind have, else the library def named like its kind, else a box
-the size its entry gives (`take-parts.ts`, from `source/kind-bounds.ts`, which the build fills from `content/kinds`).
+own kind, else the def the world's own things of its kind have, else the library def named like its kind, else its
+entry's own shape (`looks.shape`, in its state: the parts its `when`s pick and its looks table moves), else a box the
+size its entry gives (`take-parts.ts`, from `source/kind-bounds.ts`, which the build fills from `content/kinds`; the
+shapes come in one data file beside the bundle, `KIND_LOOKS_URL`, fetched once, and replace the boxes when it lands).
 
-A load Souls carry rides its carry's node, which moves by motion samples, not by new records. `take-parts.ts` places
-the node where its samples have it at the time the page draws, and hands that to `creator-kinds.ts` and to
-`world-state.ts`, so a load the world was captured with moves with its carriers too. A load lifted or set down keeps
-its old record until the page's time reaches the end of the part that changed it, and a load carried off its feet (a
-6 m frame laid flat) is drawn tilted (the layer's `r: [yaw, x, z]`). The page's rewind does not draw a carry yet:
-history chunks carry bodies and things on a course only.
+A thing's state (a fire lit or out, a lamp on or off, a door open, a basket's fruit) is its node's kind state fields,
+by number. `world-state.ts` names them by the thing's entry (`kind-state.json`, a second data file the build writes
+from `content/kinds`: each kind's fields, numbers and defaults; a field the node never set is its default) and gives
+them to the thing's def by the def's own keys (`drawnState`: a key the def has; a burning or running bool by the def's
+own name for it, so an entry's `lit` is an older def's `on`; a lamp's `level` as its `on`). Each change is one
+`world-diff` the layer applies when the picture reaches the part that made it. A thing drawn from the stream holds
+no state, and its looks read a missing key differently (a kit part's `when: on` hides, a light shines), so each thing
+gets its state explicitly once. The layer's lights and glows go out for `on: false` or `lit: false`. The world starts
+the way today's world was captured: import-eden seeds each thing's entry fields from the exported state (a lamp that
+was on is on, a burning fire is lit), so the page does not darken an imported world.
+
+A crew-carried load rides the carry node's motion samples. `take-parts.ts` samples its position for the requested
+page time and passes it through `creator-kinds.ts` and `world-state.ts`. This currently runs on the 200 ms poll in
+`use-v2-souls.ts`, followed by the entity layer's ordinary world-diff easing (`WorldEntityLayer.ts`); it is not yet a
+per-frame load pose on the bodies' clock. Its turn is inferred from travel rather than a consumed full sampled
+quaternion. A lifted or set-down load keeps its old record until the page reaches the end of that part. The page's
+rewind does not draw carries yet: history chunks carry bodies and things on a course only. Carrier hand targets,
+synchronized load drawing and final contact remain unfinished; the camera must not hide these gaps.
 
 ## What follows from the boundary
 
@@ -103,6 +132,7 @@ history chunks carry bodies and things on a course only.
   the engine, never in the camera.
 - When the world's stream goes quiet, no new chunk is built, so the picture and the camera hold the last frame. The
   page shows "This world's stream is not available right now". The quiet-world bug, where a world's last line does
-  not arrive (lane C), sits on this same path.
+  not arrive (lane C), sits on this same path. A reader that is behind and playing the parts it missed says how far
+  behind it is as it goes, and the page shows "Catching up with this world." instead (`stream-health.ts`).
 - Following a Soul needs it to have a body in the depicted frame (`canFollowSoul`). A Soul whose body the public copy
   cannot place is not followable until it can be placed again.

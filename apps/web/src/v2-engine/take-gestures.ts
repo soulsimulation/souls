@@ -2,8 +2,12 @@
 // v2/web/src/source) plays the old renderer's own gesture pose (mars/viewer/app/engine-view/activity-poses.ts) as the
 // body's take activity, from the move's start to its end, or to the run's ending when that comes first. Pure.
 
+import { recordedConsumeMove, type ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
+import { ONE_HAND_GESTURES } from '../../../../mars/viewer/app/engine-view/one-hand-gestures.ts';
+import type { MoveRec } from './source/source.ts';
+
 /** Old activity ids by content move name (`content/moves`); the rest of the moves are not gestures and draw nothing. */
-const GESTURES: Readonly<Record<string, string>> = {
+export const GESTURES: Readonly<Record<string, string>> = {
   wave: 'wave', bow: 'bow', clap: 'clap', nod: 'nod', shake_head: 'shake-head', cheer: 'cheer', point: 'point',
   dance: 'dance', jump: 'jump', stretch: 'stretch',
   // 0.134 B2: each its own pose, never another move's (shrug, look-around, slump, look and touch were drawn for this).
@@ -13,6 +17,9 @@ const GESTURES: Readonly<Record<string, string>> = {
   // 0.134 B4: lane T's touches, aimed at the other member (the take faces it and names it the partner).
   handshake: 'handshake', hug: 'hug', high_five: 'high-five',
 };
+/** Only named upper-body moves may overlay an authoritative seat; this adapter stays independent of scene modules. */
+const WHOLE_BODY:ReadonlySet<string>=new Set(['dance','jump','stretch','jumping-jacks','yoga','pushups','situps','stargaze']);
+export const SEATED_GESTURES:ReadonlySet<string>=new Set([...Object.values(GESTURES).filter(a=>!WHOLE_BODY.has(a)),'read']);
 /** Moves drawn as the old renderer's hand hold (`human.handHold`) with the member they reach, not as a pose. */
 const HOLDS: ReadonlySet<string> = new Set(['hold_hand']);
 /** 0.134 T3: looped activities a dance on the beat repeats, one record a cycle, the next on the next whole beat after
@@ -25,7 +32,32 @@ export const LOOP_HOLD = 700_000;
 /** A gesture as the take draws it: world time µs, its end (planned or cut, `Infinity`-like for a held move), the old
  *  activity id (null for a hold); the body it is aimed at, if any, and (0.134 B1's aimed moves) where its target stood
  *  when it began, world x and z in mm; whether it holds that body's hand. */
-export type Gesture = { start: number; end: number; activity: string | null; target?: string | null; toward?: [number, number]; hold?: boolean; run?: string };
+/** The existing humanoid resource names, with the move’s authoritative phase times in world µs. */
+export type FormPress = { hand: 'left' | 'right'; start: number; contact: number; end: number; cut?: number; current?: boolean };
+export type Gesture = { press?: FormPress; point?: { hand: 'left' | 'right'; ends: readonly number[]; contact?: string }; hand?: 'left' | 'right'; start: number; end: number; activity: string | null; target?: string | null; toward?: [number, number] | [number, number, number]; hold?: boolean; run?: string };
+
+export const isConsume = (name: string): boolean => name.slice(name.indexOf(':') + 1).split('@')[0] === 'consume';
+
+/** Replace late move endings without mutating a record already published in a take. */
+export function recordConsume(history: readonly ConsumeMove[] | undefined, move: MoveRec): ConsumeMove[] {
+  const before = history ?? [], prior = before.find(c => c.body === move.body && c.run === move.run && c.start === move.start);
+  const next = recordedConsumeMove({ ...move, ...(prior?.ended && !move.ended ? { ended: prior.ended } : {}), ...(prior?.runEnd ? { runEnd: prior.runEnd } : {}) });
+  if (!next) return [...before];
+  return [...before.filter(c => c !== prior), next].sort((a, b) => a.start - b.start);
+}
+
+/** Keep run termination distinct from the move's own native ending; never invent a completion. */
+export function endConsumes(history: readonly ConsumeMove[] | undefined, end: { at: number; run?: string; how?: string }): ConsumeMove[] | undefined {
+  return history?.map(c => end.run !== undefined && c.run === end.run && c.start <= end.at && c.runEnd === undefined
+    ? recordedConsumeMove({ ...c, runEnd: { at: end.at, ...(end.how === undefined ? {} : { how: end.how }) } }) ?? c : c);
+}
+
+/** Last begun observation, including its recorded completion/recovery facts. This is not an active-pose claim. */
+export function consumeAt(history: readonly ConsumeMove[] | undefined, t: number): ConsumeMove | undefined {
+  let out: ConsumeMove | undefined;
+  for (const c of history ?? []) if (c.start <= t && (!out || c.start >= out.start)) out = c;
+  return out;
+}
 
 /** The old activity a move plays, or null: `souls:wave`, `wave@2` and `wave` alike. */
 export function gestureOf(move: string): string | null {
@@ -33,22 +65,87 @@ export function gestureOf(move: string): string | null {
   return GESTURES[name] ?? null;
 }
 
+/** P5d: a sit, lie or rise as the world records it (P4d's `souls:form-move`), world µs: its start S, its contact C (the
+ *  body is handed into or out of the seat), its end E, and when it was cut (its own `ended`, or its run's end), if
+ *  that came before E. A sit or lie glides the root onto the seat over [S, C]; a rise glides it off over [C, C + RISE_GLIDE]. */
+export type SeatMove = { kind: 'sit' | 'lie' | 'rise'; start: number; contact: number; end: number; cut?: number; run?: string };
+/** How long the world glides a risen body to its stand point after the contact, µs (P4d `STEP_OFF`). */
+export const RISE_GLIDE = 600_000;
+const SEAT_MOVES: Readonly<Record<string, SeatMove['kind']>> = { sit: 'sit', lie: 'lie', rise: 'rise' };
+
+/** A sit, lie or rise record as a seat move (`souls:sit@1` and `sit` alike), or null. */
+export function seatMoveFrom(move: { name: string; start: number; ends: readonly number[]; ended?: { at: number }; run?: string }): SeatMove | null {
+  const kind = SEAT_MOVES[move.name.slice(move.name.indexOf(':') + 1).split('@')[0]], contact = move.ends[0], end = move.ends[move.ends.length - 1];
+  if (!kind || !(contact >= move.start) || !(end >= contact)) return null;
+  return { kind, start: move.start, contact, end, ...(move.ended && move.ended.at < end ? { cut: Math.max(move.start, move.ended.at) } : {}), ...(move.run !== undefined ? { run: move.run } : {}) };
+}
+
+/** Adds a seat move, or (the same move again, `ended`) its cut; a run's end cuts the moves it interrupts. */
+export function recordSeatMove(moves: SeatMove[], m: SeatMove): void {
+  const same = moves.find(x => x.kind === m.kind && x.start === m.start);
+  if (!same) { moves.push(m); moves.sort((a, b) => a.start - b.start); return; }
+  if (m.cut !== undefined && (same.cut === undefined || m.cut < same.cut)) same.cut = m.cut;
+}
+/** A run's end cuts the seat moves of that run it interrupts (as `cut` does a gesture's): another run's end does not. */
+export function cutSeatMoves(moves: SeatMove[], at: number, run?: string): void {
+  for (const m of moves) if ((run === undefined || m.run === undefined || m.run === run) && m.start <= at && at < m.end && (m.cut === undefined || at < m.cut)) m.cut = at;
+}
+
+/** The glide a seat move gives its body, world µs: [S, C] for a sit or lie; one cut before its contact glides back for
+ *  as long as it had run (D1b), so [S, cut + that]; [C, C + RISE_GLIDE] for a rise (cut before contact: none). While
+ *  world time is inside one, the body is carried, not walking. */
+export function glideOf(m: SeatMove): [number, number] | null {
+  if (m.kind === 'rise') return m.cut !== undefined && m.cut < m.contact ? null : [m.contact, m.contact + RISE_GLIDE];
+  if (m.cut !== undefined && m.cut < m.contact) return m.cut > m.start ? [m.start, m.cut + Math.max(m.cut - m.start, TICK)] : null;
+  return m.contact > m.start ? [m.start, m.contact] : null;
+}
+const TICK = 50_000;
+
 /** A move record (start and phase ends, µs) as a gesture, or null when its move is not one. */
-export function gestureFrom(move: { name: string; start: number; ends: readonly number[]; target?: string | null; run?: string }, toward?: [number, number] | null): Gesture | null {
+export function gestureFrom(move: { name: string; start: number; ends: readonly number[]; target?: string | null; run?: string; limbs?: readonly string[]; contact?: string }, toward?: [number, number] | [number, number, number] | null): Gesture | null {
   const activity = gestureOf(move.name), last = move.ends[move.ends.length - 1];
   const hold = HOLDS.has(move.name.slice(move.name.indexOf(':') + 1).split('@')[0]);
   if (!(activity || hold) || !(last > move.start)) return null;
   const end = activity && LOOPS.has(activity) ? last + LOOP_HOLD : last;
-  return { start: move.start, end, activity: hold ? null : activity, ...(move.target ? { target: move.target } : {}), ...(toward ? { toward } : {}), ...(hold ? { hold } : {}), ...(move.run ? { run: move.run } : {}) };
+  const hands = (move.limbs ?? []).filter(x => x === 'souls:hand-left' || x === 'souls:hand-right');
+  const press: FormPress | undefined = activity === 'operate' && hands.length === 1 && move.ends.length >= 2 && move.ends[0] > move.start && last > move.ends[0]
+    ? { hand: hands[0] === 'souls:hand-left' ? 'left' : 'right', start: move.start, contact: move.ends[0], end: last } : undefined;
+  const point: Gesture['point'] = activity === 'point' && hands.length === 1 && move.target && toward?.every(Number.isFinite)
+    ? { hand: hands[0] === 'souls:hand-left' ? 'left' : 'right', ends: [...move.ends], ...(move.contact ? { contact: move.contact } : {}) } : undefined;
+  const hand = hands.length === 1 ? hands[0] === 'souls:hand-left' ? 'left' : 'right' : undefined;
+  return { ...(press ? { press } : {}), ...(point ? { point } : {}), ...(hand ? { hand } : {}), start: move.start, end, activity: hold ? null : activity, ...(move.target ? { target: move.target } : {}), ...(toward ? { toward: [...toward] as [number, number] | [number, number, number] } : {}), ...(hold ? { hold } : {}), ...(move.run ? { run: move.run } : {}) };
 }
+
+/** Cosmetic named-target bearing only, metres/world µs. Retain the existing half-second point return. */
+export function pointAimAt(gestures: readonly Gesture[] | undefined, t: number) {
+  let g: Gesture | undefined;
+  for (const candidate of gestures ?? []) if (candidate.start <= t) g = candidate;
+  const point = g?.point;
+  if (!g || !point || !g.target || !g.toward || t > g.end + 500_000) return null;
+  return { target: g.target, at: g.toward.map(n => n / 1000) as [number, number] | [number, number, number], hand: point.hand, start: g.start,
+    ends: [...point.ends], ...(g.end < point.ends.at(-1)! ? { cut: g.end } : {}), ...(point.contact ? { contact: point.contact } : {}), ...(g.run ? { run: g.run } : {}) };
+}
+/** How long a reading is drawn at most when its run's end never reaches the page, µs. */
+export const READ_LONGEST = 600_000_000;
+/** A move aimed at a book the body holds (a book's `read` form looks at its spine, then waits) as the old renderer's
+ *  `read` pose, the book open in both hands, until the run ends (`cut`) or the book leaves the hand (`endReading`).
+ *  `heldProp`: the prop of the move's target when this body holds it, else null. Null when it is not a reading. */
+export function readingFrom(move: { start: number; run?: string }, heldProp: string | null): Gesture | null {
+  return heldProp === 'book' ? { start: move.start, end: move.start + READ_LONGEST, activity: 'read', ...(move.run ? { run: move.run } : {}) } : null;
+}
+/** Ends the reading running at `at`: the book left the body's hand. */
+export function endReading(gestures: Gesture[], at: number): void {
+  for (const g of gestures) if (g.activity === 'read' && g.start <= at && at < g.end) g.end = at;
+}
+
 /** Ends the gesture of the move that started at `start` at `at` (a held move let go, 0.134 T2). */
-export function endGesture(gestures: Gesture[], start: number, at: number): void {
-  for (const g of gestures) if (g.start === start && at < g.end) g.end = Math.max(g.start, at);
+export function endGesture(gestures: Gesture[], start: number, at: number, run?: string): void {
+  for (const g of gestures) if ((run === undefined || g.run === run) && g.start === start && at < g.end) g.end = Math.max(g.start, at);
 }
 
 /** Ends a body's gesture running at `at` (its run ended early); one that has not begun or is over stays as it is. */
-export function cut(gestures: Gesture[], at: number): void {
-  for (const g of gestures) if (g.start <= at && at < g.end) g.end = at;
+export function cut(gestures: Gesture[], at: number, run?: string): void {
+  for (const g of gestures) if ((run === undefined || g.run === run) && g.start <= at && at < g.end) g.end = at;
 }
 
 /** The gesture playing at world time t (the newest begun), or null. */
@@ -60,10 +157,38 @@ export function gestureNow(gestures: readonly Gesture[] | undefined, t: number):
 
 /** Where the gesture playing at world time t is aimed (its target's world x and z, mm), or null. */
 export function towardAt(gestures: readonly Gesture[] | undefined, t: number): [number, number] | null {
-  return gestureNow(gestures, t)?.toward ?? null;
+  const toward = gestureNow(gestures, t)?.toward;
+  return toward ? [toward[0], toward[1]] : null;
+}
+
+/** How long a one-hand gesture's recorded hand still names the arm after its end, µs: past a wave's own return
+ *  (wave-blend.ts, 2 s) and a gesture's crossfade back to rest, so the arm that lowers is the arm that rose. */
+export const HAND_RETURN = 2_500_000;
+/** #6028: the hand the world recorded for the newest begun one-hand gesture (ONE_HAND_GESTURES), while it plays and
+ *  returns. Other moves (a look or a nod over a wave, a point on its own arm) leave it as it is. Null when that gesture
+ *  names two hands or none, or there is none (drawn as it always was). */
+export function gestureHandAt(gestures: readonly Gesture[] | undefined, t: number): 'left' | 'right' | null {
+  let g: Gesture | undefined;
+  for (const candidate of gestures ?? []) if (candidate.start <= t && candidate.activity && ONE_HAND_GESTURES.has(candidate.activity)) g = candidate;
+  return g?.hand && t < g.end + HAND_RETURN ? g.hand : null;
 }
 
 /** The activity of the gesture playing at world time t, or null (none, or a hand hold). */
 export function gestureAt(gestures: readonly Gesture[] | undefined, t: number): string | null {
   return gestureNow(gestures, t)?.activity ?? null;
+}
+
+/** Keep only the recorded free-hand recovery after an early run end; never extend the activity itself. */
+export function pressAt(gestures: readonly Gesture[] | undefined, t: number): FormPress[] | null {
+  const out: FormPress[] = [];
+  const latest = (gestures ?? []).filter(g=>g.start<=t).at(-1);
+  for (const g of gestures ?? []) {
+    const p = g.press; if (!p || g.start > t) continue;
+    const cut = g.end < p.end ? g.end : undefined;
+    // Retain a zero-weight normal endpoint through the renderer's 0.3s generic fade window.
+    // This is metadata only: gestureAt still ends at the native end.
+    const end = cut === undefined ? p.end + 300_000 : cut + Math.max(300_000,p.end-p.contact);
+    if (t < end) out.push({ ...p, current:g===latest, ...(cut === undefined ? {} : { cut }) });
+  }
+  return out.length ? out : null;
 }

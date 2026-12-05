@@ -18,9 +18,15 @@
 //! - **Fixed geometry** ([`Fixed`]): every box N3 cuts for a walking body (a height span within [`BODY_LOW`] to
 //!   [`BODY_HIGH`] of its floor), on the open ground and on the lowest floor of each building, on the open ground's
 //!   plan. The board's outline is its 2 m by [`HALF_WIDTH`] times two; touching is not overlapping.
-//! - **Lift and set down are one change of parent each** ([`Carry::lift`], [`Carry::set_down`]): T1's leave and
-//!   arrive under one transfer id, in one part with the frame's first or last sample. Setting down puts the board, at
-//!   rest, on the node it is in (the floor both carriers stand on, or the open ground), in that node's frame.
+//! - **Lift and set down are short tracks** (#5067, [`Hoist`]): one change of parent each (T1's leave and arrive under
+//!   one transfer id) where the load already is, and a track of the node, one motion sample a tick, with the load in
+//!   its slot all the while. A lift ([`Carry::lift`]) puts the load in the slot with the node's first sample where the
+//!   held load lies exactly as it lay ([`Load::lying`]); the node then goes up into its carriers' hands, its position
+//!   in a straight line and its turn blended ([`between`]), toward where they have the frame at each tick. A set-down
+//!   ([`Carry::set_down`], [`Carry::lower`]) takes the node straight down from its last sample until the held load is
+//!   where it rests, then puts it at rest on the node it is in (the floor both carriers stand on, or the open ground),
+//!   in that node's frame. Each takes [`hoist_time`] of its rise: 0.6 s to 1.2 s in whole ticks. worldd's engine says
+//!   each track's start and end (`souls:carry-track`, `Activities::carry_track`).
 //!
 //! - **A load from its own entry (0.135 C2).** A load whose kind has an entry is carried as the entry states it
 //!   ([`Load::of`]): its longest side is carried lengthways, its width on the plan is the larger of its other two
@@ -29,7 +35,8 @@
 //!   lift ([`Load::check`]) a crew smaller than that is refused `carry-crew-too-small`, a carrier more than
 //!   [`GRIP_REACH`] from its grip
 //!   `carry-grip-out-of-reach`, and, when the lift names where the front goes, a load whose outline would meet fixed
-//!   geometry on the straight way there `carry-board-clips` ([`sweep_load`]); nothing is written. A load whose kind
+//!   geometry on the straight way there ([`sweep_load`]) and on every way that turns it (0.135 R2, below)
+//!   `carry-load-blocked`; nothing is written. A load whose kind
 //!   has no entry is B9's 2 m board, as before.
 //!
 //! - **Held lengthwise (0.135 C4).** The carry's +x runs from the back carrier to the front, so a load is held in the
@@ -40,25 +47,51 @@
 //! - **A carry that breaks off sets its load down where it is (0.135 C3).** A partner's leave, carriers drifted more
 //!   than [`STRETCH`] from their span at the lift (one stopped, or its connection is gone, while the other walked
 //!   on), and a restart (a carry is not stored, so the load found riding is set down at the first tick) each set
-//!   the load down at its last sample, at rest on the ground ([`Carry::set_down_here`]); the world says why
+//!   the load down at its last sample, at rest on the ground, on a set-down's track ([`Carry::release`]: a lift's
+//!   broken off goes back along its track to where the load lay); the world says why
 //!   (`souls:carry-set-down`, worldd's engine).
 //!
 //! - **Carriers at every grip (0.135 C5).** The front and the back are the carry's ends as above; each member after
-//!   them is a side carrier, beside one of the load's grips between its ends ([`Load::inner`], from the back toward
-//!   the front, in join order, alternating sides: [`Load::side_places`]). More members than grips is refused
+//!   them is a side carrier, beside one of the load's grips between its ends ([`Load::inner`]; its places, from the back
+//!   toward the front, alternating sides: [`Load::side_places`]), holding the free one it stands nearest along the load
+//!   ([`pair_sides`], E202). More members than grips is refused
 //!   `carry-crew-too-large`, and each side is checked at its grip by name ([`Load::check_sides`]). The frame's pose is
 //!   still the front's and the back's: each side walks its own way, and one that drifts more than [`STRETCH`] from
 //!   its place at the lift ([`Carry::sides`]) breaks the carry off. A side's leave with the load's crew left goes on,
 //!   its place empty (worldd's engine, `souls:carrier-left`); below the crew it is set down.
 //!
-//! Not here, proposed as tasks: a search over turning poses and corners (B14); stairs; turning with three carriers or
-//! more; a sweep that counts the sides' bodies; a blocked
+//! - **Every step checked (0.135 C7).** The lift's sweep covers only a named destination's straight way; while the
+//!   load is carried, each [`Carry::step`] first checks the way from its last sample ([`way`]): the load's outline
+//!   between its carriers at every [`SWEEP_STEP`] of either end, as it is held ([`Load::as_held`]: its bounds turned
+//!   by [`Load::turn`], at carrying height), against its ground's fixed geometry, each box with its height above its
+//!   floor ([`Fixed::heights`]: a load passes over a beam seated low in a bay, not one at its own height). A step into it
+//!   is refused `carry-load-blocked` and nothing is written; worldd's engine then sets the load down at its last
+//!   sample (`souls:carry-blocked`), so it is never moved through a wall nor moved anywhere else, and its carriers are
+//!   free; stopped over a low box it was carried over, it is set down on top of it ([`rest_top`]). Every box above a
+//!   step is read, however high (a lintel, a beam seated high); B9's checks still read only those a walking body meets
+//!   ([`Fixed::hit`], [`Fixed::within`]). What the load met where the carry began (a part taken from beside the parts
+//!   of its bay) does not count until it is clear of it ([`Carry::began_in`], [`step_way`]), so it can be carried out
+//!   from there and not back through it.
+//!
+//! - **A way that turns (0.135 R2, #2814).** When the straight way to a lift's destination clips, [`turn`] searches
+//!   the load's poses for a way that turns it (through a door narrower than its length, say), each move checked by
+//!   [`way`]; no way is refused `carry-load-blocked` before the lift, a search past its small budget
+//!   `carry-unproven`. The sweep and the search run off the world's clock: worldd's engine asks a lift's way
+//!   ([`Load::way_to`]) of a thread of its own, and answers the lift when the way comes back. The way is kept
+//!   on the carry ([`Carry::way`]) and said to its audience at the lift (`souls:carry-way`, worldd's engine): its
+//!   carriers walk it pose by pose, each tick checked as above.
+//!
+//! Not here, proposed as tasks: carriers that swing about their grips (a corner between 1.2 m corridors); stairs;
+//! turning with three carriers or more; a sweep that counts the sides' bodies; a blocked
 //! set-down; walking on after a restart; the gathering walk to the ends (the carriers start at their places); moving
 //! the group's node to the floor's frame as one transfer when it crosses the door (E23 rule 9: it stays a child of the
 //! open ground, whose frame holds the building).
 
+pub mod grips;
+pub mod raise;
 #[cfg(test)]
 mod tests;
+pub mod turn;
 
 use std::collections::BTreeMap;
 
@@ -71,7 +104,7 @@ use replica::time::Micros;
 use replica::tree::{Handle, Tree};
 use replica::world_model::{Audience, plain};
 
-use crate::ground::scene::{FLOOR, Scene, Terrain, Xz, xform_to};
+use crate::ground::scene::{FLOOR, GROUND, Scene, Terrain, Xz, carried, xform_to};
 use crate::ground::{BODY_HIGH, BODY_LOW};
 use crate::slots::hands::{Entry, Log};
 
@@ -92,17 +125,182 @@ pub const HALF_WIDTH: i64 = 150_000;
 pub const REACH: i64 = 350_000;
 /// Between the two carriers' centres, µm.
 pub const SPAN: i64 = 2 * (HALF_LENGTH + REACH);
-/// The board's height above its carriers' feet while carried, µm.
-pub const HEIGHT: i64 = 900_000;
+/// The board's height above its carriers' feet while carried, µm (#5067: 1.05 m, where a standing body holds a load
+/// up to 0.3 m in front of it without bending its knees, so a carrier a few centimetres off its place still stands
+/// upright; at 0.9 m no hold let it).
+pub const HEIGHT: i64 = 1_050_000;
+/// The nearest a carrier's place is to its end grip along a low load, µm, and how far beyond the load's end it is
+/// then at least ([`Load::reach`]).
+pub const REACH_NEAR: i64 = 250_000;
+/// How high above its carriers' feet a load that stands as it is held is lifted, µm (#5067): its foot. A standing frame
+/// is lifted clear of the ground and walked, never raised to [`HEIGHT`] (its foot a metre up, its top over three).
+pub const STAND_LIFT: i64 = 150_000;
+/// The least a carried load's lowest side is above its carriers' feet, µm (E210, #5462, E103 D4).
+pub const LOW_CLEAR: i64 = 50_000;
+/// The highest a load carried by its grips may reach above its carriers' feet, µm (E210, E103 D4): a doorway's clear
+/// height. A load whose top would be higher is carried with its node at [`HEIGHT`], as before.
+pub const TOP_CLEAR: i64 = 2_100_000;
+/// How far beyond a low load's end its end carrier stands at least, µm (E202, #5424, the coordinator's refinement of
+/// E103 D2): a body's radius and the clearance kept beyond it ([`crate::ground::HUMAN_RADIUS`],
+/// [`crate::ground::MARGIN`]), 0.34 m, so its whole footprint is clear of the part's outline ([`Load::reach`]).
+pub const END_CLEAR: i64 = (crate::ground::HUMAN_RADIUS + crate::ground::MARGIN) * 1000;
 /// The sweep's step along the route, µm.
 pub const SWEEP_STEP: i64 = 50_000;
 /// The activity kind's slot the board rides in.
 pub const SLOT: u64 = 1;
+/// A crew's goal (#5373, T3 of #5269), a field of its activity node: `[bay id, slot number]`, the slot its load is
+/// carried to, set by its opener (`carry:goal`, worldd's engine) and set to `[]` when a part is seated there or the
+/// load is set down. Only on the node, so it goes with its crew. Not 7: a crew's node is a child of its ground, where 7
+/// is a door's link (`crate::ground::scene::F_OPEN_DOOR_LINK`), read on every child; 148 is the next free after
+/// `structure::F_WAITS` (147, #5374).
+pub const F_GOAL: u64 = 148;
+/// A crew's load (#5412, T3b of #5269), a field of its activity node beside [`F_GOAL`]: `[load id]`, the load its goal
+/// names (`carry:goal` parameter 3) while the crew holds none and was opened on none, written in the same commit as
+/// the goal; `[]` once the goal is cleared, or once the crew holds anything. A crew's `ready` and its goal's slot are
+/// judged against its load: the part it holds, else the load it was opened on, else this field. Only on the node, so
+/// it survives a restart with its goal. 149: 8 is a window's width (`crate::setdown::F_WIDTH`), 148 the goal.
+pub const F_LOAD: u64 = 149;
+/// A crew's load set down by the world, not by its crew (#5665), a field of its activity node: `[load id, why]`, the
+/// load and the set-down's reason (`souls:world-restarted`), written with the set-down a restart begins; `[]` once the
+/// crew holds anything again. A walk that still names the crew is refused with it, never walked as its Soul's own. Only
+/// on the node, so it survives another restart and goes with its crew. 151: 150 is `structure::F_BRACED`.
+pub const F_SET_DOWN: u64 = 151;
+/// How far off its load's side a side carrier's place is, µm (0.135 C5; #5067): 0.11 m more than the room a body's
+/// ground keeps from a part at its height (`crate::ground`: its radius, 0.28 m, and 0.06 m), so a side carrier who
+/// walks a few centimetres off its place still stands on ground when the part is seated beside it (at [`REACH`],
+/// 0.35 m, a rack beam seated at hip height left a side carrier 10 mm of ground), and 0.25 m inside [`GRIP_REACH`].
+pub const SIDE_REACH: i64 = 450_000;
 /// The farthest a carrier may stand from its grip on the plan at the lift, µm: a touch's reach (0.134).
 pub const GRIP_REACH: i64 = 700_000;
 /// How many grips a load has between its ends, at most, that carriers take (0.135 C5): a crew of six, less its front
 /// and its back.
 pub const INNER: usize = 4;
+/// The world's tick, µs (20 a second): a lift's or a set-down's track lasts whole ticks (#5067).
+pub const HOIST_TICK: Micros = 50_000;
+/// How fast a crew raises or lowers a load, µm a second (#5067): from the floor to carrying height in about a second.
+pub const HOIST_PACE: i64 = 1_000_000;
+/// The fewest and the most ticks a lift's or a set-down's track lasts (#5067): 0.6 s to 1.2 s, what a crew can do.
+pub const HOIST_LEAST: i64 = 12;
+pub const HOIST_MOST: i64 = 24;
+
+/// How long a lift or a set-down that raises or lowers the carry's node `rise` µm takes (#5067): at [`HOIST_PACE`],
+/// in whole ticks, from [`HOIST_LEAST`] to [`HOIST_MOST`].
+pub fn hoist_time(rise: i64) -> Micros {
+    let us = i128::from(rise.unsigned_abs()) * 1_000_000 / i128::from(HOIST_PACE);
+    let tick = i128::from(HOIST_TICK);
+    let ticks = i64::try_from((us + tick - 1) / tick).unwrap_or(HOIST_MOST);
+    ticks.clamp(HOIST_LEAST, HOIST_MOST) * HOIST_TICK
+}
+
+/// Which track a carry's node is on (#5067, [`Hoist`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// Raised from where its load lay into its carriers' hands, at carrying height between them.
+    Lift,
+    /// Lowered by its crew (`carry:set-down`) to rest where they stand.
+    SetDown,
+    /// Lowered as the carry broke off, the world's word why (`souls:partner-left`, `souls:carriers-apart`,
+    /// `souls:carry-blocked`, `souls:world-restarted`): from carrying height to rest under it, or, a lift broken off,
+    /// back along its track to where its load lay.
+    Release(&'static str),
+}
+
+/// A lift's or a set-down's track (#5067): the carry's node goes from `from` at `t0` to `to` at `t1` (the open ground's
+/// frame, µm), written as one motion sample a tick ([`Carry::step`], [`Carry::lower`]), its position in a straight
+/// line and its turn between the two. A lift's `to` is where its carriers have the node at each tick, so a crew that
+/// walks as it lifts takes the load with it. The load rides the node's slot all the while, so it has one motion owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hoist {
+    pub phase: Phase,
+    pub t0: Micros,
+    pub t1: Micros,
+    pub from: (Vec3, Quat),
+    pub to: (Vec3, Quat),
+    /// The node's last sample.
+    pub at: (Vec3, Quat),
+    /// Where the load lies, on which node, its position and turn in that node's frame: a lift's where it lay at `t0`
+    /// (a lift broken off sets it back there), a set-down's where it comes to rest at `t1`.
+    pub rest: (Id, Vec3, Quat),
+    /// The intent and Soul a set-down's entries are written for; none for the world's.
+    pub by: Option<(Id, Id)>,
+    /// The transfer id a crew's set-down was given when asked, for the load's change of parent at its end.
+    pub transfer: Option<Id>,
+    /// The lowest the held load goes on the track, y µm (the open ground's frame): the lower of its lowest corner at
+    /// the track's two ends. A sample whose blended turn would take a corner lower is raised to it ([`Carry::floored`]),
+    /// so a standing frame laid flat as it is lifted never swings through the floor.
+    pub floor: i64,
+}
+
+/// The inverse turn of `q` in its one byte form (a half turn, whose w is zero, is its own inverse).
+fn inverse(q: Quat) -> R<Quat> {
+    let [w, x, y, z] = q.parts();
+    if w == 0 {
+        return Ok(q);
+    }
+    Quat::new(w, -x, -y, -z).map_err(pose_refusal)
+}
+
+/// The turn `n / d` of the way from `a` to `b` (#5067): the two blended and scaled back to unit length (rule 4's one
+/// byte form), the shorter way round. Integers only; on the rare blend whose form a reader would refuse, the nearer end.
+fn blend(a: Quat, b: Quat, n: i128, d: i128) -> R<Quat> {
+    if a == b || n <= 0 {
+        return Ok(a);
+    }
+    if n >= d {
+        return Ok(b);
+    }
+    let (pa, mut pb) = (a.parts(), b.parts());
+    let dot: i128 = (0..4).map(|i| i128::from(pa[i]) * i128::from(pb[i])).sum();
+    if dot < 0 {
+        pb = pb.map(|v| -v);
+    }
+    let raw: [i128; 4] =
+        std::array::from_fn(|i| i128::from(pa[i]) * (d - n) + i128::from(pb[i]) * n);
+    let root = raw.iter().map(|v| v * v).sum::<i128>().isqrt();
+    if root == 0 {
+        return Ok(if 2 * n < d { a } else { b });
+    }
+    let unit = i128::from(replica::pose::UNIT);
+    let mut q = raw.map(|v| {
+        let s = v * unit;
+        (2 * s + s.signum() * root) / (2 * root)
+    });
+    if q.iter().find(|v| **v != 0).is_some_and(|v| *v < 0) {
+        q = q.map(|v| -v);
+    }
+    let part = |v: i128| i64::try_from(v).unwrap_or(0);
+    Ok(
+        Quat::new(part(q[0]), part(q[1]), part(q[2]), part(q[3])).unwrap_or(if 2 * n < d {
+            a
+        } else {
+            b
+        }),
+    )
+}
+
+/// The pose `at` of the way from `from` at `t0` to `to` at `t1` (#5067): its position in a straight line, its turn
+/// blended ([`blend`]); `from` before `t0`, `to` from `t1`.
+pub fn between(
+    from: (Vec3, Quat),
+    to: (Vec3, Quat),
+    (t0, t1): (Micros, Micros),
+    at: Micros,
+) -> R<(Vec3, Quat)> {
+    if at >= t1 {
+        return Ok(to);
+    }
+    if at <= t0 {
+        return Ok(from);
+    }
+    let (n, d) = (i128::from(at - t0), i128::from(t1 - t0));
+    let l = |a: i64, b: i64| a + i64::try_from(i128::from(b - a) * n / d).unwrap_or(0);
+    let p = Vec3::new(
+        l(from.0.x, to.0.x),
+        l(from.0.y, to.0.y),
+        l(from.0.z, to.0.z),
+    );
+    Ok((p, blend(from.1, to.1, n, d)?))
+}
 
 /// A load as its kind's entry states it (0.135 C2), µm along and across the carry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,6 +326,18 @@ pub struct Load {
     pub rest: i64,
     /// The end of its long axis in its own frame, from its middle, µm (half its length along that axis, +).
     pub long: Vec3,
+    /// Half its bounds in its own frame, µm (0.135 C7: what it takes up as it is held, whichever way it is turned).
+    pub half: Vec3,
+    /// How high above its carriers' feet its carry's node is while it is held, µm (#5067: the carry's own height;
+    /// E210, #5462: its grips at [`HEIGHT`], [`Load::carried_at`]), or [`STAND_LIFT`] for a load that stands as it is
+    /// held ([`Load::held_at`]).
+    pub carried: i64,
+    /// How far above its carry's node its middle is as it is held, µm: none for a load held by its middle
+    /// ([`Load::held`]); a part taken where its origin is ([`Load::held_at`]) has its middle that far above it.
+    pub above: i64,
+    /// The middle of its two end grips ([`Load::grips`]) from its middle, in its own frame, µm (E210): how far its
+    /// grips are above its middle as it is held is this turned as it is held.
+    pub grip_mid: Vec3,
 }
 
 impl Load {
@@ -143,6 +353,10 @@ impl Load {
             middle: Vec3::ZERO,
             rest: 0,
             long: Vec3::new(HALF_LENGTH, 0, 0),
+            half: Vec3::new(HALF_LENGTH, 0, HALF_WIDTH),
+            carried: HEIGHT,
+            above: 0,
+            grip_mid: Vec3::ZERO,
         }
     }
 
@@ -176,12 +390,57 @@ impl Load {
         Ok((Vec3::new(-m.x, -m.y, -m.z), self.turn))
     }
 
+    /// The load held at `position` turned `turn` in its crew's slot instead of as [`Load::held`] has it (a frame taken
+    /// standing from its stand), its [`Load::rest`] the half of it that stands upright so turned: set down, it rests on
+    /// its lowest side on the floor, not its middle (which would sink a standing frame half its height into the ground).
+    /// Its middle is [`Load::above`] its carry's node there. One that stands so held (its long axis more than half
+    /// upright, [`Load::lies_along`]) is carried [`STAND_LIFT`] above its carriers' feet, any other by its grips
+    /// ([`Load::carried_at`]).
+    pub fn held_at(&self, position: Vec3, turn: Quat) -> R<Load> {
+        let mut l = Load { turn, ..*self };
+        l.rest = l.held_half()?.y;
+        l.above = position.y + turn.rotate(self.middle).map_err(pose_refusal)?.y;
+        l.carried = if self.lies_along(turn)?.is_none() {
+            STAND_LIFT
+        } else {
+            l.carried_at()?
+        };
+        Ok(l)
+    }
+
+    /// How high above its carriers' feet its carry's node is, held turned [`Load::turn`] (E210, #5462, E103 D4): its
+    /// grips where a standing body holds a load, [`HEIGHT`] minus how far its two end grips are above its middle as it
+    /// is held (their mean). Never so low its lowest side is under [`LOW_CLEAR`]; a load whose top would then be above
+    /// [`TOP_CLEAR`] is carried with its node at [`HEIGHT`] (a stair flight, gripped at its foot, 2 m tall). The node is
+    /// the middle only of a load held by its middle: a part taken where its origin is ([`Load::held_at`], a beam whose
+    /// origin is its underside) has its middle, and so its grips, [`Load::above`] higher, as before (E103 D4 measures
+    /// from the node).
+    pub fn carried_at(&self) -> R<i64> {
+        let g = self.turn.rotate(self.grip_mid).map_err(pose_refusal)?.y;
+        let e = self.held_half()?.y;
+        let node = (HEIGHT - g).max(LOW_CLEAR + e - self.above);
+        Ok(if node + self.above + e > TOP_CLEAR {
+            HEIGHT
+        } else {
+            node
+        })
+    }
+
     /// Where the load rests when set down (0.135 C4): its middle over `c` (on the floor, in the floor's frame, µm)
     /// and its long axis along `q`'s +x. Its position and orientation in the floor's frame.
     pub fn resting(&self, c: Vec3, q: Quat) -> R<(Vec3, Quat)> {
         let o = q.then(self.turn).map_err(pose_refusal)?;
         let m = o.rotate(self.middle).map_err(pose_refusal)?;
         Ok((Vec3::new(c.x - m.x, c.y + self.rest - m.y, c.z - m.z), o))
+    }
+
+    /// The pose of the carry's node with the load held in its slot ([`Load::held`]) exactly where it lies at `lay` (its
+    /// position and turn in the node's frame): its middle, turned so the held load keeps its turn (#5067: where a
+    /// lift's track starts).
+    pub fn lying(&self, lay: (Vec3, Quat)) -> R<(Vec3, Quat)> {
+        let m = lay.1.rotate(self.middle).map_err(pose_refusal)?;
+        let q = lay.1.then(inverse(self.turn)?).map_err(pose_refusal)?;
+        Ok((Vec3::new(lay.0.x + m.x, lay.0.y + m.y, lay.0.z + m.z), q))
     }
 
     /// A load from its kind's entry (`souls-entry/1`): `geometry.bounds_mm`, the `grip` points and
@@ -210,22 +469,29 @@ impl Load {
             .unwrap_or(0);
         // The entry's frame: x and z centred, y from the floor up (entry-format.md, section 5).
         let middle = if axis == 1 { h / 2 } else { 0 };
-        let mut along: Vec<i64> = entry
+        // Each grip along its length from its middle, and its point in its own frame (µm), in order along it.
+        let mut points: Vec<(i64, Vec3)> = entry
             .get("points")
             .and_then(Json::obj)
             .unwrap_or(&[])
             .iter()
             .filter(|(_, p)| p.get("role").and_then(Json::str) == Some("grip"))
-            .filter_map(
-                |(_, p)| match p.get("at_mm").and_then(Json::arr)?.get(axis)? {
+            .filter_map(|(_, p)| {
+                let at = p.get("at_mm").and_then(Json::arr)?;
+                let c = |k: usize| match at.get(k)? {
                     Json::Int(n) => i64::try_from(*n).ok(),
                     _ => None,
-                },
-            )
-            .map(|c| (c - middle) * 1000)
+                };
+                let at = [c(0)?, c(1)?, c(2)?];
+                Some((
+                    (at[axis] - middle) * 1000,
+                    Vec3::new(at[0] * 1000, at[1] * 1000, at[2] * 1000),
+                ))
+            })
             .collect();
-        along.sort_unstable();
-        let (Some(&back), Some(&front)) = (along.first(), along.last()) else {
+        points.sort_by_key(|(a, _)| *a);
+        let along: Vec<i64> = points.iter().map(|(a, _)| *a).collect();
+        let (Some(&(back, b_at)), Some(&(front, f_at))) = (points.first(), points.last()) else {
             return Err("a load names its grips".into());
         };
         if front <= back {
@@ -254,7 +520,7 @@ impl Load {
             1 => (Quat::new(1 << 29, -(1 << 29), -(1 << 29), -(1 << 29)), d),
             _ => (Quat::from_yaw_mdeg(90_000), h),
         };
-        Ok(Load {
+        let mut load = Load {
             half_length: sides[axis] * 500,
             half_width: across * 500,
             grips: [back, front],
@@ -268,12 +534,83 @@ impl Load {
                 1 => Vec3::new(0, h * 500, 0),
                 _ => Vec3::new(0, 0, d * 500),
             },
-        })
+            half: Vec3::new(w * 500, h * 500, d * 500),
+            carried: HEIGHT,
+            above: 0,
+            // E210: the middle of its end grips from its middle (`middle` below), µm.
+            grip_mid: Vec3::new(
+                (b_at.x + f_at.x) / 2,
+                (b_at.y + f_at.y) / 2 - h * 500,
+                (b_at.z + f_at.z) / 2,
+            ),
+        };
+        load.carried = load
+            .carried_at()
+            .map_err(|e| format!("a load's height: {e:?}"))?;
+        Ok(load)
     }
 
-    /// Where its back and front carriers stand along the carry, from its middle: [`REACH`] beyond each grip.
+    /// What it takes up as it is held turned [`Load::turn`] (0.135 C7), about its middle at the carry's slot: half its
+    /// extent along the carry (x), up (y) and across (z), µm, the bounds of its turned corners.
+    pub fn held_half(&self) -> R<Vec3> {
+        let h = self.half;
+        let mut e = Vec3::ZERO;
+        for k in 0..8 {
+            let s = |b: i64, v: i64| if k & b == 0 { v } else { -v };
+            let c = self
+                .turn
+                .rotate(Vec3::new(s(1, h.x), s(2, h.y), s(4, h.z)))
+                .map_err(pose_refusal)?;
+            e = Vec3::new(e.x.max(c.x.abs()), e.y.max(c.y.abs()), e.z.max(c.z.abs()));
+        }
+        Ok(e)
+    }
+
+    /// Its outline as it is held, as a load to draw on the plan ([`outline`]), and the heights it spans, µm above its
+    /// carriers' feet: its middle [`Load::above`] its node at [`Load::carried`] (0.135 C7).
+    pub fn as_held(&self) -> R<(Load, [i64; 2])> {
+        let e = self.held_half()?;
+        let plan = Load {
+            half_length: e.x,
+            half_width: e.z,
+            ..*self
+        };
+        let middle = self.carried + self.above;
+        Ok((plan, [middle - e.y, middle + e.y]))
+    }
+
+    /// Where a carrier at the grip `along` its length (µm from its middle) holds it: the middle of its two hands, each
+    /// [`grips::HAND_HALF`] from the grip and kept within its length, as [`grips::assign`] places them (#5067). A grip
+    /// nearer its end than a hand's width is held that much nearer its middle (a timber bundle's end grip, 0.1 m), so
+    /// the lift's checks and a seating's measure a carrier's reach to the same place.
+    pub fn hold_along(&self, along: i64) -> i64 {
+        let h = self.half_length;
+        ((along - grips::HAND_HALF).clamp(-h, h) + (along + grips::HAND_HALF).clamp(-h, h)) / 2
+    }
+
+    /// How far beyond its end grip each end carrier stands, µm, the back's then the front's (#5067; E202, #5424: each
+    /// end by itself). [`REACH`] for a load that blocks a walking body where it is set down (a body's ground keeps
+    /// 0.34 m from it: nearer, its own carriers would stand on none). For one too low to block (a beam, a rail, a
+    /// cloth, a frame laid flat): as near as [`REACH_NEAR`], so its far hand is 0.35 m ahead of it and it stands
+    /// upright, but never nearer that end of the load than [`END_CLEAR`] beyond it, so no part of its body stands on
+    /// the load's outline (the load is not carried through its carrier, nor taken from on top of it: a lying frame's
+    /// grips are 0.13 m and 0.32 m in from its ends). B9's board, of no entry, keeps [`REACH`].
+    pub fn reach(&self) -> [i64; 2] {
+        let low = self.rest > 0 && 2 * self.rest <= crate::ground::BODY_LOW * 1000;
+        if !low {
+            return [REACH; 2];
+        }
+        let end = |over: i64| (over + END_CLEAR).max(REACH_NEAR);
+        [
+            end(self.half_length + self.grips[0]),
+            end(self.half_length - self.grips[1]),
+        ]
+    }
+
+    /// Where its back and front carriers stand along the carry, from its middle: [`Load::reach`] beyond each grip.
     pub fn places(&self) -> [i64; 2] {
-        [self.grips[0] - REACH, self.grips[1] + REACH]
+        let [b, f] = self.reach();
+        [self.grips[0] - b, self.grips[1] + f]
     }
 
     /// How many carriers it takes at most (0.135 C5): one at each grip.
@@ -282,10 +619,10 @@ impl Load {
     }
 
     /// Where its side carriers stand (0.135 C5), in join order: each beside its grip between the ends, from the back
-    /// toward the front, [`REACH`] off its side, the first on its + side, then alternating. Each `[along, across]`
+    /// toward the front, [`SIDE_REACH`] off its side, the first on its + side, then alternating. Each `[along, across]`
     /// from its middle, µm, in the carry's frame: along its +x, from the back toward the front, and across its +z.
     pub fn side_places(&self) -> Vec<[i64; 2]> {
-        let off = self.half_width + REACH;
+        let off = self.half_width + SIDE_REACH;
         self.inner
             .iter()
             .flatten()
@@ -294,11 +631,45 @@ impl Load {
             .collect()
     }
 
+    /// A place on the plan `[along, across]` from the load's middle at `middle` (µm), along its axis `a` (from the back
+    /// toward the front) and across it (+ to `a`'s left: `[-a.z, a.x]`): where a refusal says to stand (E202).
+    pub fn stand_at(middle: Xz, a: Xz, [along, across]: [i64; 2]) -> Xz {
+        let (l, u) = (len(a), scale(a, along, len(a)));
+        let n = scale([-a[1], a[0]], across, l);
+        [middle[0] + u[0] + n[0], middle[1] + u[1] + n[1]]
+    }
+
+    /// Whether it is held the other way round ([`Load::reversed`]): its own + end at the carry's back.
+    fn turned_round(&self) -> bool {
+        self.turn.rotate(self.long).is_ok_and(|v| v.x < 0)
+    }
+
+    /// Its grips between its ends ([`Load::inner`], µm along the carry from its middle) in its own order, from its own
+    /// − end (E202, #5424: `side 1` first, whichever way round it is held).
+    pub fn inner_own(&self) -> Vec<i64> {
+        let mut v: Vec<i64> = self.inner.iter().flatten().copied().collect();
+        if self.turned_round() {
+            v.reverse();
+        }
+        v
+    }
+
+    /// The name of its grip `k` in its own order (0 its own − end's, its last its own + end's) in `names` (its kind's
+    /// grips in that order, [`grips::grips_of`]); `its grip` when its kind names none there.
+    fn grip_name(names: &[grips::Grip], k: usize) -> &str {
+        names.get(k).map_or("its grip", |g| g.name.as_str())
+    }
+
     /// The checks before the lift of its side carriers (0.135 C5), after [`Load::check`]'s: `crew` carriers, more than
     /// its grips refused `carry-crew-too-large`; and each side carrier in `sides` (in join order, where it stands on the
-    /// open ground's plan, µm) within [`GRIP_REACH`] of its grip's edge on the side it stands, or refused
-    /// `carry-grip-out-of-reach`, naming it. The load's middle at `middle`, its grips along `axis` (the front's and the
-    /// back's line when none), from the back at `back` toward the front at `front`.
+    /// open ground's plan, µm) within [`GRIP_REACH`] of where it holds the load ([`Load::hold_along`] its grip, at the
+    /// load's edge as it is held on the side it stands: [`grips::assign`]'s contact, #5067), or refused
+    /// `carry-grip-out-of-reach`, naming it, its grip (by its point name in `names`, its kind's grips in its own order)
+    /// and where to stand: beside that grip, [`SIDE_REACH`] off the load's side it is on. Each side holds the free grip
+    /// between the ends that it stands nearest along the load ([`pair_sides`], E202). The load's middle at `middle`,
+    /// its grips along `axis` (the front's and the back's line when none), from the back at `back` toward the front at
+    /// `front`.
+    #[allow(clippy::too_many_arguments)]
     pub fn check_sides(
         &self,
         crew: usize,
@@ -307,6 +678,7 @@ impl Load {
         middle: Xz,
         axis: Option<Xz>,
         sides: &[(Id, Xz)],
+        names: &[grips::Grip],
     ) -> R<()> {
         if crew > self.most() {
             return refuse(
@@ -316,30 +688,50 @@ impl Load {
         }
         let a = axis.unwrap_or([front[0] - back[0], front[1] - back[1]]);
         let l = len(a);
-        for ((who, at), along) in sides.iter().zip(self.inner.iter().flatten()) {
-            let u = scale(a, *along, l);
+        // Its edge as it is held: half what it takes up across the carry, not the larger of its other two sides (a
+        // beam's 51 mm, not its 102 mm height).
+        let across = self.held_half()?.z;
+        let own = self.inner_own();
+        // Paired as `grips::assign` pairs them at the lift (one rule, the same measure): each grip where it will be held,
+        // the load's middle between the front and the back, and each side along their line from their middle
+        // (`Carry::place_of`'s along).
+        let line = [front[0] - back[0], front[1] - back[1]];
+        let mid = [(front[0] + back[0]) / 2, (front[1] + back[1]) / 2];
+        let along_of = |at: Xz| {
+            let d = [at[0] - mid[0], at[1] - mid[1]];
+            let dot =
+                i128::from(line[0]) * i128::from(d[0]) + i128::from(line[1]) * i128::from(d[1]);
+            i64::try_from(dot / i128::from(len(line).max(1))).unwrap_or(0)
+        };
+        let stood: Vec<i64> = sides.iter().map(|(_, at)| along_of(*at)).collect();
+        for ((who, at), k) in sides.iter().zip(pair_sides(&own, &stood)) {
+            let Some(k) = k else { continue };
+            let along = own[k];
+            let u = scale(a, self.hold_along(along), l);
             let grip = [middle[0] + u[0], middle[1] + u[1]];
-            // Its edge on the carrier's side: across the axis by half the load's width.
+            // Its edge on the carrier's side: across the axis by half the load's extent that way.
             let d = [at[0] - grip[0], at[1] - grip[1]];
             let plus =
                 i128::from(a[0]) * i128::from(d[1]) - i128::from(a[1]) * i128::from(d[0]) > 0;
-            let n = scale([-a[1], a[0]], self.half_width, l);
-            let edge = if plus {
-                [grip[0] + n[0], grip[1] + n[1]]
-            } else {
-                [grip[0] - n[0], grip[1] - n[1]]
-            };
+            let sign = if plus { 1 } else { -1 };
+            let n = scale([-a[1], a[0]], across, l);
+            let edge = [grip[0] + sign * n[0], grip[1] + sign * n[1]];
             let off = len([at[0] - edge[0], at[1] - edge[1]]);
             if off > GRIP_REACH {
+                let to = Load::stand_at(middle, a, [along, sign * (self.half_width + SIDE_REACH)]);
                 return refuse(
                     "carry-grip-out-of-reach",
                     format!(
-                        "the side carrier {} stands {} mm from its grip at ({}, {}) mm; at most {} mm",
+                        "the side carrier {} stands {} mm from {}, the nearest free grip between its ends, at ({}, {}) \
+                         mm; at most {} mm; next: stand at ({}, {}) mm",
                         replica::world_model::show(*who),
                         off / 1000,
+                        Load::grip_name(names, k + 1),
                         edge[0] / 1000,
                         edge[1] / 1000,
-                        GRIP_REACH / 1000
+                        GRIP_REACH / 1000,
+                        to[0] / 1000,
+                        to[1] / 1000,
                     ),
                 );
             }
@@ -350,8 +742,9 @@ impl Load {
     /// The checks before the lift (see the module's notes): `crew` carriers, the front at `front` and the back at
     /// `back`, the load's middle at `middle` (each the open ground's plan, µm), its grips along `axis` on the plan from
     /// the back toward the front ([`Load::lies_along`]; the carriers' own line when it stands); and, if the lift names
-    /// one, the front's destination `to` and the fixed geometry on the way. `carry-crew-too-small`,
-    /// `carry-grip-out-of-reach`, `carry-board-clips`, `carry-route-too-short`.
+    /// one, the front's destination `to` and the fixed geometry on the way, straight or turning (0.135 R2).
+    /// `carry-crew-too-small`, `carry-grip-out-of-reach`, `carry-load-blocked`, `carry-unproven`. A way that turns it,
+    /// when the straight way clips: where its carriers stand at each pose ([`turn::turn_way`]).
     pub fn check(
         &self,
         crew: usize,
@@ -360,6 +753,25 @@ impl Load {
         middle: Xz,
         axis: Option<Xz>,
         to: Option<(Xz, &Fixed)>,
+    ) -> R<Option<Vec<turn::Ends>>> {
+        self.check_lift(crew, front, back, middle, axis, &[])?;
+        match to {
+            Some((to, fixed)) => self.way_to(fixed, front, back, to),
+            None => Ok(None),
+        }
+    }
+
+    /// [`Load::check`] but the way: its crew and its grips, each end carrier within [`GRIP_REACH`] of where it holds
+    /// the load ([`Load::hold_along`] its grip). worldd's engine has the way ([`Load::way_to`]) found off the clock and
+    /// answers the lift when it comes back.
+    pub fn check_lift(
+        &self,
+        crew: usize,
+        front: Xz,
+        back: Xz,
+        middle: Xz,
+        axis: Option<Xz>,
+        names: &[grips::Grip],
     ) -> R<()> {
         if (crew as u64) < self.crew {
             return refuse(
@@ -368,33 +780,54 @@ impl Load {
             );
         }
         let d = [front[0] - back[0], front[1] - back[1]];
-        let l = len(d);
-        // 0.135 C4: the grips lie along the load's own long axis, so carriers beside it are not at its grips.
+        // 0.135 C4: the grips lie along the load's own long axis, so carriers beside it are not at its grips. #5067:
+        // each is measured to where it holds the load (`Load::hold_along`), as its hold is said and a seating checks it.
         let a = axis.unwrap_or(d);
-        for (who, at, along) in [
-            ("front", front, self.grips[1]),
-            ("back", back, self.grips[0]),
+        // E202: each end's grip by its point name, its own − end's first; held the other way round, the front holds it.
+        let last = names.len().saturating_sub(1);
+        let (fk, bk) = if self.turned_round() {
+            (0, last)
+        } else {
+            (last, 0)
+        };
+        let [b_at, f_at] = self.places();
+        for (who, at, along, k, place) in [
+            ("front", front, self.hold_along(self.grips[1]), fk, f_at),
+            ("back", back, self.hold_along(self.grips[0]), bk, b_at),
         ] {
             let u = scale(a, along, len(a));
             let grip = [middle[0] + u[0], middle[1] + u[1]];
             let off = len([at[0] - grip[0], at[1] - grip[1]]);
             if off > GRIP_REACH {
+                let p = Load::stand_at(middle, a, [place, 0]);
                 return refuse(
                     "carry-grip-out-of-reach",
                     format!(
-                        "the {who} stands {} mm from its grip at ({}, {}) mm; at most {} mm",
+                        "the {who} stands {} mm from {} at ({}, {}) mm; at most {} mm; next: stand at ({}, {}) mm",
                         off / 1000,
+                        Load::grip_name(names, k),
                         grip[0] / 1000,
                         grip[1] / 1000,
-                        GRIP_REACH / 1000
+                        GRIP_REACH / 1000,
+                        p[0] / 1000,
+                        p[1] / 1000,
                     ),
                 );
             }
         }
-        if let Some((to, fixed)) = to {
-            sweep_load(&[back, front, to], fixed, self, l)?;
-        }
         Ok(())
+    }
+
+    /// The way for its front from `front` to `to`, its back at `back` (the open ground's plan, µm), past `fixed`:
+    /// none when the straight way is clear, else one that turns it (0.135 R2, [`turn::turn_way`]: where its carriers
+    /// stand at each pose), or `carry-load-blocked` or `carry-unproven`. A sweep and a search, so worldd runs it off
+    /// the clock.
+    pub fn way_to(&self, fixed: &Fixed, front: Xz, back: Xz, to: Xz) -> R<Option<Vec<turn::Ends>>> {
+        let span = len([front[0] - back[0], front[1] - back[1]]);
+        if sweep_load(&[back, front, to], fixed, self, span).is_ok() {
+            return Ok(None);
+        }
+        turn::turn_way(self, fixed, front, back, to, turn::BUDGET).map(Some)
     }
 }
 
@@ -433,6 +866,25 @@ pub type Quad = [Xz; 4];
 
 fn len(d: Xz) -> i64 {
     (i128::from(d[0]).pow(2) + i128::from(d[1]).pow(2)).isqrt() as i64
+}
+
+/// Which grip between its ends each side carrier of a load holds (E202, #5424): in join order, each the free one it
+/// stands nearest along the load, ties to the lower number. `grips`: where each of those grips lies along the load, in
+/// its own order (from its own − end: `side 1` first); `sides`: where each side carrier stands along it, from the same
+/// origin, in join order. Each side's grip as its index in `grips`, none for a side past them. [`Load::check_sides`] and
+/// [`grips::assign`] both pair by it, so the lift checks the hold it says.
+pub fn pair_sides(grips: &[i64], sides: &[i64]) -> Vec<Option<usize>> {
+    let mut free = vec![true; grips.len()];
+    sides
+        .iter()
+        .map(|s| {
+            let k = (0..grips.len())
+                .filter(|k| free[*k])
+                .min_by_key(|k| ((grips[*k] - s).abs(), *k))?;
+            free[k] = false;
+            Some(k)
+        })
+        .collect()
 }
 
 fn scale(d: Xz, by: i64, of: i64) -> Xz {
@@ -506,8 +958,12 @@ fn spans(y0: i64, y1: i64, floor: i64) -> bool {
 
 /// The fixed geometry a carried board must not overlap, on the open ground's plan (µm): every box a walking body is
 /// cut against, on the open ground and on the lowest floor of each building on it, indexed by 4 m cells.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fixed {
     pub quads: Vec<Quad>,
+    /// Each outline's height span above the floor or ground under it, µm (0.135 C7: a load carried over a low box
+    /// passes it).
+    pub heights: Vec<[i64; 2]>,
     cells: BTreeMap<(i64, i64), Vec<u32>>,
 }
 
@@ -515,27 +971,40 @@ impl Fixed {
     /// The fixed geometry of the open ground `ground` and the lowest floor of each building standing on it.
     pub fn of(tree: &Tree, ground: Id) -> Result<Fixed, String> {
         let gh = tree.handle(ground).ok_or("no such ground")?;
+        // A node that is neither an open ground nor a floor has no ground of its own, so nothing on it is cut out of
+        // a walk: it has no fixed geometry (0.135 C7: a carry over it is not stopped for want of a scene).
+        let kind = plain(tree.node(gh).ok_or("no such ground")?.kind().as_str()).to_owned();
+        if kind != GROUND && kind != FLOOR {
+            return Ok(Fixed::new(Vec::new()));
+        }
         // On the open ground a box is read against the ground's height under it (its terrain's, raised or sloped).
         let scene = Scene::of(tree, ground)?;
         let t = scene.terrain.as_ref();
-        let mut quads: Vec<Quad> = scene
-            .solids
-            .iter()
-            .filter(|s| {
-                let c = s
-                    .ring
-                    .iter()
-                    .fold([0, 0], |a, p| [a[0] + p[0] / 4, a[1] + p[1] / 4]);
-                spans(s.y0, s.y1, Terrain::ground(t, c[0], c[1], s.y0))
-            })
-            .map(|s| s.ring)
-            .collect();
+        let mut quads: Vec<Quad> = Vec::new();
+        let mut heights = Vec::new();
+        for s in &scene.solids {
+            let c = s
+                .ring
+                .iter()
+                .fold([0, 0], |a, p| [a[0] + p[0] / 4, a[1] + p[1] / 4]);
+            let g = Terrain::ground(t, c[0], c[1], s.y0);
+            // 0.135 C7: every box above a step, however high: a load held high meets a lintel or a beam seated high.
+            if s.y1 > g + BODY_LOW * 1000 {
+                quads.push(s.ring);
+                heights.push([s.y0 - g, s.y1 - g]);
+            }
+        }
         // The lowest floor of each building: by parent, the floor whose frame stands lowest on the ground.
         let mut lowest: BTreeMap<Handle, (i64, Handle)> = BTreeMap::new();
         let mut stack = vec![gh];
         while let Some(h) = stack.pop() {
             let kids = tree.children(h).ok_or("a node that is gone")?;
             for &c in kids.iter() {
+                // A thing being carried is nowhere on the ground: neither it nor a floor it holds is fixed geometry,
+                // its own carriers' included (racks T9).
+                if carried(tree, c) {
+                    continue;
+                }
                 let n = tree.node(c).ok_or("a node that is gone")?;
                 if plain(n.kind().as_str()) == FLOOR {
                     let y = xform_to(tree, c, gh)?.pos.y;
@@ -556,9 +1025,23 @@ impl Fixed {
                 continue;
             };
             for b in &s.solids {
-                if !s.surfaces.iter().any(|f| spans(b.y0, b.y1, f.y)) {
+                // Read against a surface a walking body meets it from, else the highest it stands above a step over
+                // (a lintel over the floor; 0.135 C7).
+                let over = || {
+                    s.surfaces
+                        .iter()
+                        .filter(|f| b.y1 > f.y + BODY_LOW * 1000 && f.y <= b.y0 + BODY_LOW * 1000)
+                        .max_by_key(|f| f.y)
+                };
+                let Some(f) = s
+                    .surfaces
+                    .iter()
+                    .find(|f| spans(b.y0, b.y1, f.y))
+                    .or_else(over)
+                else {
                     continue;
-                }
+                };
+                heights.push([b.y0 - f.y, b.y1 - f.y]);
                 let mut q = [[0; 2]; 4];
                 for (k, v) in b.ring.iter().enumerate() {
                     let p = x.point(Vec3::new(v[0], 0, v[1]))?;
@@ -567,10 +1050,17 @@ impl Fixed {
                 quads.push(q);
             }
         }
-        Ok(Fixed::new(quads))
+        Ok(Fixed::with_heights(quads, heights))
     }
 
+    /// Outlines of any height.
     pub fn new(quads: Vec<Quad>) -> Fixed {
+        let heights = vec![[i64::MIN, i64::MAX]; quads.len()];
+        Fixed::with_heights(quads, heights)
+    }
+
+    /// Outlines, each with its height span above its floor (µm).
+    pub fn with_heights(quads: Vec<Quad>, heights: Vec<[i64; 2]>) -> Fixed {
         let mut cells: BTreeMap<(i64, i64), Vec<u32>> = BTreeMap::new();
         for (k, q) in quads.iter().enumerate() {
             let b = bounds(q);
@@ -580,17 +1070,30 @@ impl Fixed {
                 }
             }
         }
-        Fixed { quads, cells }
+        Fixed {
+            quads,
+            heights,
+            cells,
+        }
     }
 
-    /// The first fixed outline `q` overlaps, if any.
+    /// The first fixed outline `q` overlaps that a walking body meets (a height span within [`BODY_LOW`] to
+    /// [`BODY_HIGH`] of its floor), if any.
     pub fn hit(&self, q: &Quad) -> Option<&Quad> {
+        self.hit_but(q, [BODY_LOW * 1000, BODY_HIGH * 1000], &[])
+    }
+
+    /// The first fixed outline `q` overlaps whose height span meets `band` (µm above the floor)
+    /// and that is not one of `but`, if any (0.135 C7).
+    pub fn hit_but(&self, q: &Quad, band: [i64; 2], but: &[Quad]) -> Option<&Quad> {
         let b = bounds(q);
         for i in b[0].div_euclid(CELL)..=b[2].div_euclid(CELL) {
             for j in b[1].div_euclid(CELL)..=b[3].div_euclid(CELL) {
                 for &k in self.cells.get(&(i, j)).into_iter().flatten() {
                     let f = &self.quads[k as usize];
-                    if overlap(q, f) {
+                    let [lo, hi] = self.heights[k as usize];
+                    let meets = lo < band[1] && hi > band[0];
+                    if meets && overlap(q, f) && !but.contains(f) {
                         return Some(f);
                     }
                 }
@@ -599,15 +1102,47 @@ impl Fixed {
         None
     }
 
-    /// The fixed outlines that meet the box `b` (`[x0, z0, x1, z1]`, µm), each once: for drawing.
-    pub fn within(&self, b: [i64; 4]) -> Vec<&Quad> {
+    /// Every fixed outline `q` overlaps, each once.
+    pub fn hits(&self, q: &Quad) -> Vec<Quad> {
+        let mut out: Vec<Quad> = Vec::new();
+        for k in self.near(bounds(q)) {
+            let f = &self.quads[k];
+            if overlap(q, f) && !out.contains(f) {
+                out.push(*f);
+            }
+        }
+        out
+    }
+
+    /// The indices of the outlines indexed in the cells that meet the box `b`, each once.
+    fn near(&self, b: [i64; 4]) -> std::collections::BTreeSet<usize> {
         let mut seen = std::collections::BTreeSet::new();
         for i in b[0].div_euclid(CELL)..=b[2].div_euclid(CELL) {
             for j in b[1].div_euclid(CELL)..=b[3].div_euclid(CELL) {
-                seen.extend(self.cells.get(&(i, j)).into_iter().flatten().copied());
+                seen.extend(
+                    self.cells
+                        .get(&(i, j))
+                        .into_iter()
+                        .flatten()
+                        .map(|k| *k as usize),
+                );
             }
         }
-        seen.into_iter().map(|k| &self.quads[k as usize]).collect()
+        seen
+    }
+
+    /// The fixed outlines a walking body meets that meet the box `b` (`[x0, z0, x1, z1]`, µm), each once: for
+    /// drawing, and B9's checks.
+    pub fn within(&self, b: [i64; 4]) -> Vec<&Quad> {
+        let body = |k: &usize| {
+            let [lo, hi] = self.heights[*k];
+            lo < BODY_HIGH * 1000 && hi > BODY_LOW * 1000
+        };
+        self.near(b)
+            .into_iter()
+            .filter(body)
+            .map(|k| &self.quads[k])
+            .collect()
     }
 }
 
@@ -686,6 +1221,147 @@ pub fn sweep_load(path: &[Xz], fixed: &Fixed, load: &Load, span: i64) -> R<u64> 
     }
 }
 
+/// Whether `load` may be carried from carriers at `from` to carriers at `to` (each `(front, back)` on the open ground's
+/// plan, µm) without meeting fixed geometry (0.135 C7): its outline between them at every [`SWEEP_STEP`] of either
+/// end on the way, both ends moving together, clear of `fixed` but the outlines in `but` and those wholly above or
+/// below it, as it is held ([`Load::as_held`]); else `carry-load-blocked`, naming where.
+pub fn way(fixed: &Fixed, load: &Load, from: (Xz, Xz), to: (Xz, Xz), but: &[Quad]) -> R<()> {
+    let (load, band) = load.as_held()?;
+    let moved = |a: Xz, b: Xz| len([b[0] - a[0], b[1] - a[1]]);
+    let far = moved(from.0, to.0).max(moved(from.1, to.1));
+    let n = far.div_euclid(SWEEP_STEP) + 1;
+    let between = |a: Xz, b: Xz, k: i64| {
+        let d = scale([b[0] - a[0], b[1] - a[1]], k, n);
+        [a[0] + d[0], a[1] + d[1]]
+    };
+    for k in 1..=n {
+        let q = outline(between(from.0, to.0, k), between(from.1, to.1, k), &load);
+        if let Some(f) = fixed.hit_but(&q, band, but) {
+            return refuse(
+                "carry-load-blocked",
+                format!(
+                    "the load between ({}, {}) and ({}, {}) mm meets the box at ({}, {}) mm",
+                    q[0][0] / 1000,
+                    q[0][1] / 1000,
+                    q[2][0] / 1000,
+                    q[2][1] / 1000,
+                    f[0][0] / 1000,
+                    f[0][1] / 1000
+                ),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// `load`'s outline on the plan with its carry's node at `node` (its position and turn on its ground, µm), and the
+/// heights it spans above `floor` (its carriers' feet, µm in the ground's frame): what it takes up as it is held
+/// ([`Load::held_half`]) about its middle, on a set-in's track as on a carry.
+pub fn outline_at(load: &Load, (p, q): (Vec3, Quat), floor: i64) -> R<(Quad, [i64; 2])> {
+    let e = load.held_half()?;
+    let u = q.rotate(Vec3::new(1 << 20, 0, 0)).map_err(pose_refusal)?;
+    if u.x == 0 && u.z == 0 {
+        return refuse(
+            "part-pose",
+            "a load held on end has no outline along the ground",
+        );
+    }
+    let plan = Load {
+        half_length: e.x,
+        half_width: e.z,
+        ..*load
+    };
+    let middle = p.y + load.above - floor;
+    Ok((
+        outline([p.x + u.x, p.z + u.z], [p.x - u.x, p.z - u.z], &plan),
+        [middle - e.y, middle + e.y],
+    ))
+}
+
+/// Whether `load` may go from its node at `from` to its node at `to` (position in a straight line, turn blended, as
+/// [`between`] has it) without meeting fixed geometry: its outline at every [`SWEEP_STEP`] of the way, at the height
+/// it has there, against every box of `fixed` it does not pass over or under; touching is not meeting (a part slides
+/// on the top of the one it will rest on). Else `part.way-blocked`, naming where and what.
+pub fn node_way(
+    fixed: &Fixed,
+    load: &Load,
+    floor: i64,
+    from: (Vec3, Quat),
+    to: (Vec3, Quat),
+) -> R<()> {
+    let d = |a: i64, b: i64| i128::from(a - b).pow(2);
+    let far = (d(from.0.x, to.0.x) + d(from.0.y, to.0.y) + d(from.0.z, to.0.z)).isqrt();
+    // A turn moves its ends: counted as a quarter circle of its half length at most.
+    let swing = if from.1 == to.1 {
+        0
+    } else {
+        i128::from(load.half_length) * 2
+    };
+    let n = i64::try_from((far + swing) / i128::from(SWEEP_STEP) + 1).unwrap_or(i64::MAX);
+    for k in 0..=n {
+        let at = between(from, to, (0, n), k)?;
+        let (q, band) = outline_at(load, at, floor)?;
+        if let Some(f) = fixed.hit_but(&q, band, &[]) {
+            return refuse(
+                "part.way-blocked",
+                format!(
+                    "at ({}, {}) mm, {} mm up, it meets the box at ({}, {}) mm",
+                    at.0.x / 1000,
+                    at.0.z / 1000,
+                    band[0] / 1000,
+                    f[0][0] / 1000,
+                    f[0][1] / 1000
+                ),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Whether `load`, its carry's node at `node`, rests on a fixed box: one under its outline whose top is where its
+/// underside is, within a millimetre (a joist on the beam it slides over).
+pub fn node_bears(fixed: &Fixed, load: &Load, floor: i64, node: (Vec3, Quat)) -> R<bool> {
+    let (q, band) = outline_at(load, node, floor)?;
+    Ok(fixed.near(bounds(&q)).into_iter().any(|k| {
+        let [lo, hi] = fixed.heights[k];
+        lo < hi && (hi - band[0]).abs() <= 1_000 && overlap(&q, &fixed.quads[k])
+    }))
+}
+
+/// One step of a carry (0.135 C7): [`way`] from carriers at `from` to `to`, passing the outlines in `but`, which then
+/// keeps only those the load still meets at `to`: what it began in is passed only until it is clear of it.
+pub fn step_way(
+    fixed: &Fixed,
+    load: &Load,
+    from: (Xz, Xz),
+    to: (Xz, Xz),
+    but: &mut Vec<Quad>,
+) -> R<()> {
+    way(fixed, load, from, to, but)?;
+    let (plan, _) = load.as_held()?;
+    let now = fixed.hits(&outline(to.0, to.1, &plan));
+    but.retain(|q| now.contains(q));
+    Ok(())
+}
+
+/// How far above its carriers' floor `load` comes to rest when set down between carriers at `ends` (`(front, back)`
+/// on the plan, µm), turned as it is held (0.135 C7): on the top of the highest fixed box under its outline that lies
+/// below it as it is carried (one it was carried over) and is not one of `own` (the load's own boxes, when it is not
+/// carried but seated), else on the floor.
+pub fn rest_top(fixed: &Fixed, load: &Load, ends: (Xz, Xz), own: &[Quad]) -> R<i64> {
+    let (plan, band) = load.as_held()?;
+    let q = outline(ends.0, ends.1, &plan);
+    let mut top = 0;
+    for k in fixed.near(bounds(&q)) {
+        let [lo, hi] = fixed.heights[k];
+        let f = &fixed.quads[k];
+        if hi > top && hi <= band[0] && lo < hi && !own.contains(f) && overlap(&q, f) {
+            top = hi;
+        }
+    }
+    Ok(top)
+}
+
 /// The yaw that turns +x toward `d` (x and z), to the nearest millidegree: whole-number search on T4's integer
 /// rotation, so no float and no platform trigonometry.
 pub fn yaw_toward(d: Xz) -> R<Quat> {
@@ -747,8 +1423,10 @@ pub struct Carry {
     pub ground: Id,
     pub audience: Audience,
     pub log: Log,
-    /// Every sample written of the activity's node: the board's track (at, its centre in the open ground's frame,
-    /// µm, and its turn).
+    /// The carry's frame at each sample of the activity's node (at, its centre between its carriers at carrying
+    /// height in the open ground's frame, µm, and its turn): the board's track. While the node is on a lift's or a
+    /// set-down's track ([`Carry::hoist`]) the sample written is the hoist's, and this is still where its carriers have
+    /// the frame.
     pub track: Vec<(Micros, Vec3, Quat)>,
     /// How far apart its carriers stood at the lift, µm on the plan (0.135 C3).
     pub span: i64,
@@ -759,6 +1437,23 @@ pub struct Carry {
     /// lift, `[along, across]` in the carry's frame, µm ([`Carry::place_of`]). Each walks its own way; one that drifts
     /// more than [`STRETCH`] from its place breaks the carry off, as its ends do.
     pub sides: Vec<(Id, [i64; 2])>,
+    /// The fixed outlines its load already met where the carry began (0.135 C7: a part taken from beside the parts of
+    /// its bay), read at its first step and kept only while it still meets them ([`step_way`]): the way is checked
+    /// against every other. None before its first step.
+    pub began_in: Option<Vec<Quad>>,
+    /// How far above its carriers' floor it comes to rest when set down where the carry last had it, µm (0.135 C7: a
+    /// carry stopped over a low box sets its load on top of it, [`rest_top`]).
+    pub raise: i64,
+    /// The way its carriers walk it when the lift found one that turns it (0.135 R2, [`turn::turn_way`]): where they
+    /// stand at each pose, `(front, back)` on the open ground's plan, µm, said to its audience at the lift
+    /// (`souls:carry-way`). Empty for a straight way.
+    pub way: Vec<turn::Ends>,
+    /// The lift's or the set-down's track the node is on, if any (#5067).
+    pub hoist: Option<Hoist>,
+    /// Whether a lift's track broken off goes back to where the load lay ([`Hoist::rest`]). Not for a part taken out
+    /// of a slot or a stand ([`Carry::take_up`]): it was unjoined as it was taken, so set back there it would hang;
+    /// it goes straight down from where it is, to rest on the ground.
+    pub back: bool,
 }
 
 /// How far the carriers may drift from their span at the lift before the carry breaks off, µm (0.135 C3): a partner
@@ -807,7 +1502,45 @@ impl Carry {
             span: 0,
             load: Load::board(),
             sides: Vec::new(),
+            began_in: None,
+            raise: 0,
+            way: Vec::new(),
+            hoist: None,
+            back: true,
         }
+    }
+
+    /// The lowest corner of the held load with the node at `(p, q)`, y µm (#5067): its middle is [`Load::above`] the
+    /// node's origin.
+    pub fn low(&self, (p, q): (Vec3, Quat)) -> R<i64> {
+        let o = q.then(self.load.turn).map_err(pose_refusal)?;
+        let h = self.load.half;
+        let mut e = 0;
+        for k in 0..8 {
+            let s = |b: i64, v: i64| if k & b == 0 { v } else { -v };
+            let c = o
+                .rotate(Vec3::new(s(1, h.x), s(2, h.y), s(4, h.z)))
+                .map_err(pose_refusal)?;
+            e = e.max(-c.y);
+        }
+        Ok(p.y + self.load.above - e)
+    }
+
+    /// The node's pose `(p, q)` raised, if need be, so the held load's lowest corner is no lower than `floor` (#5067).
+    pub fn floored(&self, floor: i64, (p, q): (Vec3, Quat)) -> R<(Vec3, Quat)> {
+        let low = self.low((p, q))?;
+        Ok((Vec3::new(p.x, p.y + (floor - low).max(0), p.z), q))
+    }
+
+    /// Whether the node is on a lift's track (#5067).
+    pub fn lifting(&self) -> bool {
+        self.hoist.is_some_and(|h| h.phase == Phase::Lift)
+    }
+
+    /// Whether the node is on a set-down's track, the crew's or a release's (#5067): the load goes down to rest and
+    /// leaves the crew's slot at its end ([`Carry::lower`]).
+    pub fn lowering(&self) -> bool {
+        self.hoist.is_some_and(|h| h.phase != Phase::Lift)
     }
 
     /// Where a carrier at `at` stands in the frame of a carry between `front` and `back` (0.135 C5): `[along,
@@ -843,8 +1576,86 @@ impl Carry {
         (d - self.span).abs() > STRETCH
     }
 
-    /// Sets the board down where the carry last had it (its last sample, or `at` the frame's pose `here` when it has
-    /// none: a carry found riding after a restart), at rest on `node` (0.135 C3: a carry that breaks off).
+    /// The carry broke off (0.135 C3) at `at`, the world's word `why`: its load is set down where the carry last had
+    /// it, on a set-down's track (#5067, [`Phase::Release`]) from where the node is now, never dropped. Carried, it goes
+    /// straight down to rest on `node` under its last sample (or under `here`, the frame's pose, when it has none: a
+    /// carry found riding after a restart, `here`'s second its carriers' floor when known); on a lift's track, back along
+    /// it to where it lay. Already on a set-down's track, it keeps to it. Returns the track's times when one begins.
+    pub fn release(
+        &mut self,
+        tree: &Tree,
+        at: Micros,
+        node: Id,
+        here: Option<((Vec3, Quat), Option<i64>)>,
+        why: &'static str,
+    ) -> R<Option<(Micros, Micros)>> {
+        match self.hoist {
+            Some(h) if h.phase != Phase::Lift => return Ok(None),
+            Some(h) if !self.back => {
+                // Straight down from where the node is on its track, to rest under it on its carriers' floor (the
+                // track's end is between them at the carry's own height: #5067, 0.15 m for a load held standing).
+                let floor = match (self.track.last(), here) {
+                    (Some(&(_, c, _)), _) => c.y - self.load.carried,
+                    (None, Some((_, Some(f)))) => f,
+                    _ => h.to.0.y - self.load.carried,
+                };
+                let under = Vec3::new(h.at.0.x, floor, h.at.0.z);
+                self.hoist = None;
+                return self
+                    .lower_from(
+                        tree,
+                        at,
+                        node,
+                        h.at,
+                        h.at.0.y - floor,
+                        (under, h.at.1),
+                        Phase::Release(why),
+                        None,
+                    )
+                    .map(Some);
+            }
+            Some(h) => {
+                let (to, rest) = (h.from, h.rest);
+                let t1 = at + hoist_time(h.at.0.y - to.0.y);
+                self.hoist = Some(Hoist {
+                    phase: Phase::Release(why),
+                    t0: at,
+                    t1,
+                    from: h.at,
+                    to,
+                    at: h.at,
+                    rest,
+                    by: None,
+                    transfer: None,
+                    floor: h.floor,
+                });
+                return Ok(Some((at, t1)));
+            }
+            None => {}
+        }
+        let (from, height) = match (self.track.last(), here) {
+            (Some(&(_, c, q)), _) => ((c, q), self.load.carried),
+            (None, Some((p, floor))) => (p, floor.map_or(self.load.carried, |f| p.0.y - f)),
+            (None, None) => return refuse("carry-set-down-nowhere", "no sample of the carry"),
+        };
+        let under = Vec3::new(from.0.x, from.0.y - height, from.0.z);
+        self.lower_from(
+            tree,
+            at,
+            node,
+            from,
+            height,
+            (under, from.1),
+            Phase::Release(why),
+            None,
+        )
+        .map(Some)
+    }
+
+    /// Sets the board down at once where the carry last had it (its last sample, or `here`, the frame's pose, when it
+    /// has none), at rest on `node`, under the transfer id `transfer`: one change of parent, no track. For a part a lone
+    /// holder lays down beside its bay, or a retiring last holder's (0.135 A2), which no crew carries; a carry that
+    /// breaks off goes down on a track ([`Carry::release`]).
     pub fn set_down_here(
         &mut self,
         tree: &mut Tree,
@@ -853,11 +1664,99 @@ impl Carry {
         here: Option<(Vec3, Quat)>,
         transfer: Id,
     ) -> R<()> {
-        let Some((mut c, q)) = self.track.last().map(|t| (t.1, t.2)).or(here) else {
+        let Some((c, q)) = self.track.last().map(|t| (t.1, t.2)).or(here) else {
             return refuse("carry-set-down-nowhere", "no sample of the carry");
         };
-        c.y -= HEIGHT;
-        self.put(tree, at, node, c, q, transfer)
+        let c = Vec3::new(c.x, c.y - self.load.carried, c.z);
+        let c = Vec3::new(c.x, c.y + self.rests_on(tree, node, c, q)?, c.z);
+        let (position, orientation) = self.load.resting(c, q)?;
+        let entries = self.put_entries(tree, node, position, orientation, transfer)?;
+        self.write(tree, at, entries)
+    }
+
+    /// Starts a set-down's track (#5067) at `at` from the node's pose `from` (the open ground's frame), `height` above
+    /// its carriers' floor: the node keeps its turn and goes straight down until the held load is where it rests on
+    /// `node`, its middle over `rest`'s point on the floor turned `rest`'s turn (in `node`'s frame, [`Carry::rests_on`],
+    /// [`Load::resting`]). Returns the track's times.
+    #[allow(clippy::too_many_arguments)]
+    fn lower_from(
+        &mut self,
+        tree: &Tree,
+        at: Micros,
+        node: Id,
+        from: (Vec3, Quat),
+        height: i64,
+        rest: (Vec3, Quat),
+        phase: Phase,
+        by: Option<(Id, Id)>,
+    ) -> R<(Micros, Micros)> {
+        if tree.handle(node).is_none() {
+            return refuse("carry-set-down-nowhere", replica::world_model::show(node));
+        }
+        let (c, q) = rest;
+        let up = self.rests_on(tree, node, c, q)?;
+        let (position, orientation) = self.load.resting(Vec3::new(c.x, c.y + up, c.z), q)?;
+        // The node comes down until the load's middle, `above` it, is `rest` over what it rests on.
+        let drop = height + self.load.above - up - self.load.rest;
+        let to = (Vec3::new(from.0.x, from.0.y - drop, from.0.z), from.1);
+        let t1 = at + hoist_time(drop);
+        let floor = self.low(from)?.min(self.low(to)?);
+        self.hoist = Some(Hoist {
+            phase,
+            t0: at,
+            t1,
+            from,
+            to,
+            at: from,
+            rest: (node, position, orientation),
+            by,
+            transfer: None,
+            floor,
+        });
+        Ok((at, t1))
+    }
+
+    /// One tick `at` of a set-down's track (#5067): the node's sample on it; at its end, the node's last sample and the
+    /// load's change of parent to where it rests, under the transfer id `transfer` (asked only then: `transfer` is
+    /// called once). Returns whether the track has ended, the load set down.
+    pub fn lower(
+        &mut self,
+        tree: &mut Tree,
+        at: Micros,
+        transfer: impl FnOnce() -> R<Id>,
+    ) -> R<bool> {
+        let Some(h) = self
+            .hoist
+            .filter(|h| h.phase != Phase::Lift && (at > h.t0 || at >= h.t1))
+        else {
+            return Ok(false);
+        };
+        let (p, q) = self.floored(h.floor, between(h.from, h.to, (h.t0, h.t1), at)?)?;
+        let mut entries = vec![(
+            self.activity,
+            self.audience,
+            EffectBody::Changes(vec![ChangeRec {
+                change: sample(self.activity, at, self.ground, p, q),
+                rest: Rest::new(),
+            }]),
+        )];
+        let done = at >= h.t1;
+        if done {
+            let (node, position, orientation) = h.rest;
+            let t = match h.transfer {
+                Some(t) => t,
+                None => transfer()?,
+            };
+            entries.extend(self.put_entries(tree, node, position, orientation, t)?);
+        }
+        self.write(tree, at, entries)?;
+        if let Some(k) = self.hoist.as_mut() {
+            k.at = (p, q);
+        }
+        if done {
+            self.hoist = None;
+        }
+        Ok(done)
     }
 
     fn write(&mut self, tree: &mut Tree, at: Micros, entries: Vec<Entry>) -> R<()> {
@@ -865,28 +1764,39 @@ impl Carry {
         self.log.write(tree, at, entries)
     }
 
-    /// The frame's pose for carriers at `front` and `back` (µm, the open ground's frame).
-    fn pose(front: Vec3, back: Vec3) -> R<(Vec3, Quat)> {
+    /// The frame's pose for carriers at `front` and `back` (µm, the open ground's frame), at [`HEIGHT`].
+    pub fn pose(front: Vec3, back: Vec3) -> R<(Vec3, Quat)> {
+        Carry::pose_at(front, back, HEIGHT)
+    }
+
+    /// The frame's pose for carriers at `front` and `back` (µm, the open ground's frame), `height` above their feet
+    /// (#5067: a carry's own, [`Load::carried`]).
+    pub fn pose_at(front: Vec3, back: Vec3, height: i64) -> R<(Vec3, Quat)> {
         let c = Vec3::new(
             (front.x + back.x) / 2,
-            (front.y + back.y) / 2 + HEIGHT,
+            (front.y + back.y) / 2 + height,
             (front.z + back.z) / 2,
         );
         Ok((c, yaw_toward([front.x - back.x, front.z - back.z])?))
     }
 
-    /// Lifts the board: the frame's first sample, between the carriers, and the board's change of parent to the
-    /// frame's slot, in one part, under the transfer id `transfer`.
+    /// Lifts the board (#5067: a lift's track, not a jump): the board's change of parent to the frame's slot, under
+    /// the transfer id `transfer`, with the frame's first sample where the held board is exactly where it lies at `lay`
+    /// (its position and turn on the open ground, [`Load::lying`]), in one part. From there the node is on a lift's
+    /// track ([`Hoist`], [`Carry::step`]) up into its carriers' hands, between them at carrying height, for
+    /// [`hoist_time`] of the rise. Returns the track's times.
     pub fn lift(
         &mut self,
         tree: &mut Tree,
         at: Micros,
         front: Vec3,
         back: Vec3,
+        lay: (Vec3, Quat),
         transfer: Id,
-    ) -> R<()> {
-        let (c, q) = Carry::pose(front, back)?;
+    ) -> R<(Micros, Micros)> {
+        let (c, q) = Carry::pose_at(front, back, self.load.carried)?;
         let (position, orientation) = self.load.held()?;
+        let from = self.load.lying(lay)?;
         let leave = TransferRec::Leave {
             transfer,
             node: self.board,
@@ -907,7 +1817,7 @@ impl Carry {
                 self.activity,
                 self.audience,
                 EffectBody::Changes(vec![ChangeRec {
-                    change: sample(self.activity, at, self.ground, c, q),
+                    change: sample(self.activity, at, self.ground, from.0, from.1),
                     rest: Rest::new(),
                 }]),
             ),
@@ -924,52 +1834,233 @@ impl Carry {
         self.write(tree, at, entries)?;
         self.track.push((at, c, q));
         self.span = len([front.x - back.x, front.z - back.z]);
-        Ok(())
+        let t1 = at + hoist_time(c.y - from.0.y);
+        let floor = self.low(from)?.min(self.low((c, q))?);
+        self.hoist = Some(Hoist {
+            phase: Phase::Lift,
+            t0: at,
+            t1,
+            from,
+            to: (c, q),
+            at: from,
+            rest: (self.ground, lay.0, lay.1),
+            by: None,
+            transfer: None,
+            floor,
+        });
+        Ok((at, t1))
     }
 
-    /// One tick of the carry: the frame's sample between the carriers (µm, the open ground's frame).
-    pub fn step(&mut self, tree: &mut Tree, at: Micros, front: Vec3, back: Vec3) -> R<()> {
-        let (c, q) = Carry::pose(front, back)?;
+    /// A take's track (#5067): the crew's node, set where its part was as it was taken (`from`: the part in its slot is
+    /// exactly where it was, so its change of parent moved nothing), goes into its carriers' hands at `to` as a lift's
+    /// does ([`Hoist`], [`Carry::step`]): one motion sample a tick, never in one step, however far the part stood from
+    /// their middle. `span`: between its carriers at the take. `rest`: the ground the part was on and its place there,
+    /// where a take broken off sets it back when it rested on that ground ([`Carry::back`]); one taken out of a slot or
+    /// a stand goes straight down instead. It takes [`hoist_time`] of how far it goes. Returns the track's times.
+    pub fn take_up(
+        &mut self,
+        at: Micros,
+        from: (Vec3, Quat),
+        to: (Vec3, Quat),
+        span: i64,
+        rest: (Id, Vec3, Quat),
+    ) -> R<(Micros, Micros)> {
+        let d = |a: i64, b: i64| i128::from(a - b).pow(2);
+        let far = (d(to.0.x, from.0.x) + d(to.0.y, from.0.y) + d(to.0.z, from.0.z)).isqrt();
+        let t1 = at + hoist_time(i64::try_from(far).unwrap_or(i64::MAX));
+        let floor = self.low(from)?.min(self.low(to)?);
+        self.track.push((at, to.0, to.1));
+        self.span = span;
+        self.hoist = Some(Hoist {
+            phase: Phase::Lift,
+            t0: at,
+            t1,
+            from,
+            to,
+            at: from,
+            rest,
+            by: None,
+            transfer: None,
+            floor,
+        });
+        Ok((at, t1))
+    }
+
+    /// One sample of the carry's node at `p` turned `q` on its ground (#5067: a raise's track, [`raise`]), written as a
+    /// step's is. Its track's last sample is this one.
+    pub fn turn_to(&mut self, tree: &mut Tree, at: Micros, p: Vec3, q: Quat) -> R<()> {
         let e = (
             self.activity,
             self.audience,
             EffectBody::Changes(vec![ChangeRec {
-                change: sample(self.activity, at, self.ground, c, q),
+                change: sample(self.activity, at, self.ground, p, q),
+                rest: Rest::new(),
+            }]),
+        );
+        self.write(tree, at, vec![e])?;
+        match self.track.last_mut() {
+            Some(last) => *last = (at, p, q),
+            None => self.track.push((at, p, q)),
+        }
+        Ok(())
+    }
+
+    /// Puts the board at rest on `node` at `position` turned `orientation` (in its frame) at once, under the transfer id
+    /// `transfer` (#5067: a part a lowering has laid down, already there): one change of parent, nothing moves.
+    pub fn rest_at(
+        &mut self,
+        tree: &mut Tree,
+        at: Micros,
+        node: Id,
+        position: Vec3,
+        orientation: Quat,
+        transfer: Id,
+    ) -> R<()> {
+        let entries = self.put_entries(tree, node, position, orientation, transfer)?;
+        self.write(tree, at, entries)
+    }
+
+    /// Where its carriers were at its last sample, `(front, back)` on the open ground's plan, µm: its span apart along
+    /// the sample's turn, about its middle. None before its first.
+    pub fn ends(&self) -> R<Option<(Xz, Xz)>> {
+        let Some(&(_, c, q)) = self.track.last() else {
+            return Ok(None);
+        };
+        let d = q.rotate(Vec3::new(1 << 20, 0, 0)).map_err(pose_refusal)?;
+        let h = scale([d.x, d.z], self.span / 2, len([d.x, d.z]));
+        Ok(Some(([c.x + h[0], c.z + h[1]], [c.x - h[0], c.z - h[1]])))
+    }
+
+    /// One tick of the carry: the frame's sample between the carriers (µm, the open ground's frame). The way from its
+    /// last sample is checked first against `fixed`, the fixed geometry of its ground (0.135 C7, [`way`]): a step
+    /// that would take the load into it is refused `carry-load-blocked` and nothing is written, so the load stays at
+    /// its last sample. On a lift's track (#5067) the sample written is the lift's toward that frame, no corner of the
+    /// load below the track's floor ([`Hoist::floor`]); the way is checked all the same.
+    pub fn step(
+        &mut self,
+        tree: &mut Tree,
+        at: Micros,
+        front: Vec3,
+        back: Vec3,
+        fixed: &Fixed,
+    ) -> R<()> {
+        if self.lowering() {
+            return refuse("carry-setting-down", "the load is on its way down");
+        }
+        let to = ([front.x, front.z], [back.x, back.z]);
+        let from = self.ends()?.unwrap_or(to);
+        let (plan, _) = self.load.as_held()?;
+        let but = self
+            .began_in
+            .get_or_insert_with(|| fixed.hits(&outline(from.0, from.1, &plan)));
+        if let Err(r) = step_way(fixed, &self.load, from, to, but) {
+            // Set down where it stopped, it rests on what it was carried over (0.135 C7).
+            self.raise = rest_top(fixed, &self.load, from, &[])?;
+            return Err(r);
+        }
+        let (c, q) = Carry::pose_at(front, back, self.load.carried)?;
+        // #5067: on a lift's track the node's sample is the lift's, toward where its carriers have the frame now.
+        let lift = self.hoist.filter(|h| h.phase == Phase::Lift);
+        let (p, o) = match lift {
+            Some(h) => self.floored(h.floor, between(h.from, (c, q), (h.t0, h.t1), at)?)?,
+            None => (c, q),
+        };
+        let e = (
+            self.activity,
+            self.audience,
+            EffectBody::Changes(vec![ChangeRec {
+                change: sample(self.activity, at, self.ground, p, o),
                 rest: Rest::new(),
             }]),
         );
         self.write(tree, at, vec![e])?;
         self.track.push((at, c, q));
+        if let Some(h) = lift {
+            self.hoist = (at < h.t1).then_some(Hoist {
+                to: (c, q),
+                at: (p, o),
+                ..h
+            });
+        }
         Ok(())
     }
 
     /// Sets the board down at rest on `node`, the node both carriers stand on, between them where they stand
-    /// (`front` and `back` in that node's frame, µm): one change of parent, under the transfer id `transfer`.
+    /// (`front` and `back` in that node's frame, µm), for `by`'s intent and Soul (#5067: a set-down's track, not a
+    /// jump): the node goes straight down from its last sample until the held board is where it rests; at the track's
+    /// end ([`Carry::lower`]) the board's change of parent, under the transfer id `transfer`. Refused `carry-lifting`
+    /// while its lift's track runs and `carry-setting-down` while it is already on its way down. Returns the track's
+    /// times.
+    #[allow(clippy::too_many_arguments)]
     pub fn set_down(
         &mut self,
-        tree: &mut Tree,
+        tree: &Tree,
         at: Micros,
         node: Id,
         front: Vec3,
         back: Vec3,
+        by: Option<(Id, Id)>,
         transfer: Id,
-    ) -> R<()> {
-        let (mut c, q) = Carry::pose(front, back)?;
-        c.y -= HEIGHT;
-        self.put(tree, at, node, c, q, transfer)
+    ) -> R<(Micros, Micros)> {
+        match self.hoist.map(|h| h.phase) {
+            Some(Phase::Lift) => return refuse("carry-lifting", "the load is on its way up"),
+            Some(_) => return refuse("carry-setting-down", "the load is on its way down"),
+            None => {}
+        }
+        let (c, q) = Carry::pose_at(front, back, self.load.carried)?;
+        let from = self.track.last().map_or((c, q), |t| (t.1, t.2));
+        let height = self.load.carried;
+        let floor = Vec3::new(c.x, c.y - height, c.z);
+        let times =
+            self.lower_from(tree, at, node, from, height, (floor, q), Phase::SetDown, by)?;
+        if let Some(h) = self.hoist.as_mut() {
+            h.transfer = Some(transfer);
+        }
+        Ok(times)
     }
 
-    /// The board, at rest at `c` turned `q`, on `node`: its leave and its arrival under `transfer`.
-    fn put(
-        &mut self,
-        tree: &mut Tree,
-        at: Micros,
+    /// How far above the floor at `c` its load comes to rest, set down there turned `q` on `node` (0.135 C7, every
+    /// set-down: the crew's, and a carry broken off as its partner leaves, its carriers drift apart, the world
+    /// restarts or a step is blocked): on the top of a low box under it ([`rest_top`], the fixed geometry of its open
+    /// ground read now), else on the floor. On another node, or when that geometry cannot be read, what the carry's
+    /// last step found ([`Carry::raise`]).
+    pub fn rests_on(&self, tree: &Tree, node: Id, c: Vec3, q: Quat) -> R<i64> {
+        if node != self.ground {
+            return Ok(self.raise);
+        }
+        let Ok(fixed) = Fixed::of(tree, node) else {
+            return Ok(self.raise);
+        };
+        // A part laid down from its bay's slot is fixed geometry itself until it is moved: its own boxes do not count.
+        let own: Vec<Quad> = match (tree.handle(self.board), tree.handle(node)) {
+            (Some(b), Some(g)) => crate::ground::scene::solids_under(tree, b, g)
+                .map(|v| v.into_iter().map(|s| s.ring).collect())
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        let d = q.rotate(Vec3::new(1 << 20, 0, 0)).map_err(pose_refusal)?;
+        let h = scale([d.x, d.z], 1_000_000, len([d.x, d.z]));
+        rest_top(
+            &fixed,
+            &self.load,
+            ([c.x + h[0], c.z + h[1]], [c.x - h[0], c.z - h[1]]),
+            &own,
+        )
+    }
+
+    /// The board's leave and its arrival at rest on `node`, at `position` turned `orientation` in its frame, under
+    /// `transfer`.
+    fn put_entries(
+        &self,
+        tree: &Tree,
         node: Id,
-        c: Vec3,
-        q: Quat,
+        position: Vec3,
+        orientation: Quat,
         transfer: Id,
-    ) -> R<()> {
-        let (position, orientation) = self.load.resting(c, q)?;
+    ) -> R<Vec<Entry>> {
+        if tree.handle(node).is_none() {
+            return refuse("carry-set-down-nowhere", replica::world_model::show(node));
+        }
         let leave = TransferRec::Leave {
             transfer,
             node: self.board,
@@ -985,10 +2076,7 @@ impl Carry {
                 },
             },
         };
-        if tree.handle(node).is_none() {
-            return refuse("carry-set-down-nowhere", replica::world_model::show(node));
-        }
-        let entries = vec![
+        Ok(vec![
             (self.board, self.audience, EffectBody::Transfer(leave)),
             (
                 node,
@@ -998,7 +2086,6 @@ impl Carry {
                     carried: Vec::new(),
                 }),
             ),
-        ];
-        self.write(tree, at, entries)
+        ])
     }
 }

@@ -11,6 +11,8 @@ import { dirname, join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { crc32, deflateSync } from 'node:zlib';
+import { soulRetireWait } from '../account/account.mjs';
+import { folderOf } from './home.mjs';
 
 const v2 = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const bin = (n) => process.env[n.toUpperCase()] ?? join(v2, 'target/debug', n);
@@ -99,6 +101,23 @@ test('A1: the agent sets its Soul\'s name, description and photo, and the owner\
   assert.equal((await mine()).find((s) => s.soul === grant).description, 'Quiet and curious.');
 });
 
+test('#5917: a real photo (about 200 KB) is taken whole; a body over the cap is refused by name', async () => {
+  const home = join(dir, 'n5917');
+  await paired(home);
+  // Noise does not compress: 256×256×3 bytes is a PNG of about 197 KB, far over the plain 4 KB body.
+  const photo = join(dir, 'real.png');
+  const rows = Buffer.alloc((256 * 3 + 1) * 256);
+  for (let i = 0, seed = 7; i < rows.length; i++) rows[i] = i % (256 * 3 + 1) === 0 ? 0 : (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) >>> 24;
+  const big = png(256), at = big.indexOf('IDAT') - 4, idat = deflateSync(rows), len = Buffer.alloc(4); len.writeUInt32BE(idat.length);
+  const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(Buffer.concat([Buffer.from('IDAT'), idat])));
+  writeFileSync(photo, Buffer.concat([big.subarray(0, at), len, Buffer.from('IDAT'), idat, crc, big.subarray(big.indexOf('IEND') - 4)]));
+  assert.ok(readFileSync(photo).length > 190_000);
+  const set = await souls(home, 'profile', 'photo', photo);
+  assert.deepEqual([set.ok, set.profile?.photo, set.resized], [true, 'png', undefined], JSON.stringify(set));
+  const over = await fetch(new URL('/v1/pair/profile', directory), { method: 'POST', body: JSON.stringify({ token: 'x', picture: 'a'.repeat(400_000) }) });
+  assert.deepEqual([over.status, await over.json()], [413, { refused: 'body-too-big' }]);
+});
+
 test('A2: retire asks and the owner\'s click decides; revoke disconnects the agent; list --account lists the Souls', async () => {
   const home = join(dir, 'a2');
   const first = await paired(home);
@@ -106,15 +125,29 @@ test('A2: retire asks and the owner\'s click decides; revoke disconnects the age
   // An agent's retire changes nothing but the ask, shown on the page.
   const asked = await souls(home, 'retire', 'Wren');
   assert.deepEqual([asked.ok, asked.retire, asked.soul], [true, 'asked', first.soul]);
+  // 0.137: the owner confirms on the Soul's card on its world's page; there is no separate Souls page.
+  assert.equal(asked.page, `${directory}/w/local/#soul/${first.soul}`);
+  assert.match(asked.next, /press Retire for good on its card/);
+  assert.doesNotMatch(asked.next, /Souls page/);
+  // Not confirmed yet: `retire wait` comes back at its bound (a minute; here at once), still pending.
+  const pending = await soulRetireWait(home, { within: 0 });
+  assert.deepEqual([pending.retire, pending.next], ['pending', 'retire wait']);
   assert.equal((await mine()).find((s) => s.soul === first.grant).retire_asked, true);
   const hash = (token) => createHash('sha256').update(token).digest('hex');
   const token = Object.values(json(join(home, 'credentials.json')).souls[first.soul])[0].token;
   assert.ok(readFileSync(tokensFile, 'utf8').includes(hash(token)), 'the token still works');
+  assert.match(readFileSync(join(folderOf(home), 'AGENTS.md'), 'utf8'), new RegExp(first.soul), 'the guide lists it while it lives here');
   // The owner confirms on the page; `retire wait` sees it, and the dead token leaves the home.
   assert.equal((await page('/v1/account/souls/retire', { soul: first.grant, confirm: true })).status, 200);
+  // The world hears of it from the directory's Souls file beside the gateway's tokens (worldd directory.rs), and the
+  // gateway no longer takes its token.
+  assert.match(readFileSync(`${tokensFile}.souls`, 'utf8'), new RegExp(`^retired ${first.grant}$`, 'm'));
+  assert.ok(!readFileSync(tokensFile, 'utf8').includes(hash(token)), 'the gateway refuses its token');
   const waited = await souls(home, 'retire', 'wait');
   assert.deepEqual([waited.retire, waited.retired], ['done', true]);
   assert.equal(json(join(home, 'credentials.json')).souls?.[first.soul], undefined);
+  // First day (26 Nov): the folder's guide no longer lists it, so the next chat there is not told it lives here.
+  assert.doesNotMatch(readFileSync(join(folderOf(home), 'AGENTS.md'), 'utf8'), new RegExp(first.soul));
   assert.ok(!(await mine()).some((s) => s.soul === first.grant), 'off the list');
 
   // revoke needs the account login, as today's.
@@ -136,4 +169,17 @@ test('A2: retire asks and the owner\'s click decides; revoke disconnects the age
   assert.equal(readFileSync(join(home, 'souls', second.soul, 'memory', 'journal.md'), 'utf8'), 'kept');
   assert.equal((await souls(home, 'list', '--account')).souls.find((s) => s.id === second.grant).device, null);
   assert.equal((await souls(home, 'revoke', 'nobody')).code, 'not-yours');
+});
+
+test('A3: the owner\'s Keep on the card clears the agent\'s ask; `retire wait` hears the Soul was kept (0.137)', async () => {
+  const home = join(dir, 'a3');
+  const { soul, grant } = await paired(home);
+  assert.equal((await souls(home, 'retire', soul)).retire, 'asked');
+  assert.equal((await soulRetireWait(home, { within: 0 })).retire, 'pending');
+  assert.equal((await page('/v1/account/souls/keep', { soul: grant })).status, 200);
+  assert.equal((await mine()).find((s) => s.soul === grant).retire_asked, false);
+  const kept = await souls(home, 'retire', 'wait');
+  assert.deepEqual([kept.ok, kept.retire, kept.retired, kept.why], [true, 'kept', false, 'Your person kept it. Nothing changed.']);
+  assert.ok(json(join(home, 'credentials.json')).souls?.[soul], 'still paired here');
+  assert.equal((await souls(home, 'retire', 'wait')).code, 'no-retire', 'nothing left to wait for');
 });
