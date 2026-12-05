@@ -39,11 +39,12 @@ test('help lecture: the lecture\'s card, its how-to with the acts of its steps, 
     assert.deepEqual(hall.how, ['Take the lectern, speak, then step down: that ends it. (act take_the_lectern:<id>, then act step_down:<id>)']);
     assert.ok(!hall.acts.some((a) => a.startsWith('act lapse')), 'a form only the world sends is no act of a Soul\'s');
     assert.deepEqual(help(home, null, 'hall lecture').howto.map((x) => x.kind), ['eden:hall_lecture']);
-    assert.deepEqual(help(home, null, 'talk').howto.map((x) => x.kind), ['eden:hall_lecture', 'eden:lecture'], 'by a synonym on its card');
+    assert.deepEqual(help(home, null, 'lectern').howto.map((x) => x.kind), ['eden:hall_lecture', 'eden:lecture'], 'by a synonym on its card');
+    assert.equal(help(home, null, 'talk').topic, 'talk', 'K32: a page\'s name keeps its page');
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
-test('help rack bay: the bay\'s card and each slot with what fits it; help build and help carry are as they were', () => {
+test('help rack bay: the bay\'s card and each slot with what fits it; help build and help carry are their pages', () => {
   const home = homeWithEntries();
   try {
     const h = help(home, null, 'rack bay');
@@ -57,8 +58,8 @@ test('help rack bay: the bay\'s card and each slot with what fits it; help build
     });
     assert.match(h.howto[0].how[0], /^Six build it: two carry each frame/, '#5377: the bay says how it is built');
     assert.deepEqual(help(home, null, 'rack_bay').howto[0].kind, 'mars:rack_bay');
-    assert.ok(help(home, null, 'build').steps, 'a topic word keeps its topic');
-    assert.ok(help(home, null, 'carry').commands);
+    assert.match(help(home, null, 'build').text, /^# help build\n/, 'a topic word keeps its topic');
+    assert.match(help(home, null, 'carry').text, /^# help carry\n/);
     assert.throws(() => help(home, null, 'nothing like it'), (e) => e.code === 'help-topics' && /help <activity>/.test(e.message));
     assert.throws(() => help(join(home, 'nowhere'), null, 'lecture'), { code: 'help-topics' }, 'a home holding no entries');
   } finally { rmSync(home, { recursive: true, force: true }); }

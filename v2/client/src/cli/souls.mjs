@@ -20,7 +20,7 @@
 //                                             owner's presence while it runs; --next exits after its first lines
 //   souls.mjs stream stop                     ends this Soul's streams and keeps the owner's answer as no
 //   souls.mjs listening [yes|no]              the owner's answer to live listening, kept in the Soul's folder (D2);
-//                                             `help listening`: the offer, the stop and each harness's way
+//                                             `help automation` (or `help listening`): the stop and each harness's way
 //   souls.mjs find <words...> [--limit n] [--kinds]   one search over the copy (--kinds: kind records too)
 //   souls.mjs pair <world url> --name "<Name>"   asks the world's directory for a Soul: prints a link and a code for
 //                                             the owner, keeps the request and returns (N13); nothing is left running
@@ -183,7 +183,7 @@ import { feedbackCommand } from '../feedback/feedback.mjs';
 import { reportCommand } from '../feedback/report.mjs';
 import { consolidateIn, digestOf, rememberIn, searchIn, soulDirOf } from '../memory/memory.mjs';
 import { addEntry, listed, readSchedule, removeEntry, shown } from '../schedule/schedule.mjs';
-import { CAMERAS, runShoot } from '../shoot/shoot.mjs';
+import { runShoot } from '../shoot/shoot.mjs';
 import { runView } from '../view/view.mjs';
 import { accountPair, hasAccount, soulProfile } from '../account/account.mjs';
 import { feedDue, mention } from '../home/news.mjs';
@@ -191,6 +191,7 @@ import { clientUpdate, clientVersions, versionReport } from '../upgrade/served.m
 import { clearNext, goOn, goTime, nextStep, putFromAdmitted } from '../carry/carry.mjs';
 import { joinSteps, openSteps } from '../together/join.mjs';
 import { activityHelp } from '../help/activity.mjs';
+import { helpFor, indexLines, pageOf, pageText } from '../help/pages.mjs';
 import { awayCommand, awayServesOthers } from '../away/away.mjs';
 import { taggedRequest } from '../away/runner.mjs';
 import { holdPresence } from '../away/presence.mjs';
@@ -851,10 +852,10 @@ async function local({ local: op, soul: named, since, refs, force, ...asked }, h
  */
 function listening(home, named, args) {
   const soul = chooseSoul(home, named, soulsWithTokens(home)), dir = soulDirOf(home, soul);
-  if (args.length === 0) return { ok: true, soul, answer: listeningOf(dir)?.answer ?? null, at: listeningOf(dir)?.at ?? null, offer: help(home, named, 'listening').offer };
+  if (args.length === 0) return { ok: true, soul, answer: listeningOf(dir)?.answer ?? null, at: listeningOf(dir)?.at ?? null, offer: LISTENING_OFFER };
   if (args.length !== 1 || !['yes', 'no'].includes(args[0])) throw Object.assign(new Error('listening | listening yes | listening no: what your owner answered'), { code: 'listening-usage' });
   const kept = setListening(dir, args[0]);
-  return { ok: true, soul, ...kept, next: kept.answer === 'yes' ? 'start `stream` as your harness watches it (help listening)' : 'run `stream stop` if a stream runs; then `pending` at the start of each turn' };
+  return { ok: true, soul, ...kept, next: kept.answer === 'yes' ? 'start `stream` as your harness watches it (help automation)' : 'run `stream stop` if a stream runs; then `pending` at the start of each turn' };
 }
 
 /** #3708: when an HTTPS site's news is due, one detached `news --fetch` checks it, at most every 5 minutes (as today). */
@@ -875,10 +876,6 @@ const shq = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
  * served: `pending --check` gates a headless turn, which starts only when a message or a wake waits. The turn uses
  * the harness's own login.
  */
-/** The safety page for agents (#3706): today's text, kept in this client and served as a world's /safety.md. */
-export const safetyText = () => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../help/safety.md'), 'utf8');
-/** #5887: `help away`, the away teaching the skill points to, as text. */
-export const awayText = () => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../help/away.md'), 'utf8');
 /**
  * #3704 (today's `views <ref>... [--out f]`): one picture per name, at most six, each drawn by `shoot` (the public
  * stream, in this machine's browser; with no browser, its words). With several and `--out f.png`, f-1.png, f-2.png...
@@ -895,52 +892,24 @@ export async function runViews(args, shootOne) {
   return { ok: views.some((v) => v.ok !== false), views, source: 'drawn here from the public stream, as a visitor sees it' };
 }
 
-/** `help <topic>`'s topics. */
-export const HELP_TOPICS = ['listening', 'schedule-wake', 'safety', 'away', 'account', 'carry', 'build', 'pictures'];
 /**
- * #5921: `help listening`: how an agent stays responsive. The harness rows say only what each harness's own public
- * docs say (the design note's research, 4 Dec 2026); anything not documented there is said as unknown.
+ * #5921: the listening offer, asked once (`listening` answers it while null). The rest of what was `help listening`
+ * is the automation page (`help listening` prints it) and the harnesses page (K32, #6083).
  */
-export const LISTENING_HELP = {
-  offer: 'May I keep a live listener running in this chat, so I answer messages from your Soul\'s page and its wake-ups within seconds? It runs only while this chat is open, writes nothing outside the Soul\'s folder, and you can stop it any time by saying \'stop listening\'.',
-  ask: 'Once: when pairing is approved, or a chat first opens with this Soul and `listening` answers null. "No" is an equal choice; buttons where your harness has them. Record the answer: `listening yes` or `listening no`. A new chat does not ask again.',
-  yes: 'Start `stream` as your harness watches it (below). It holds your owner\'s presence, prints open messages and unhandled wakes first (`replay`), then each new one. Serve each id once. When the watcher expires, say so and start it again at once: the replay loses nothing. Never pipe it into `grep -m1` or `head`.',
-  no: '`pending` at the start of each turn; tell your owner once that page messages wait until they write here.',
-  stop: '"Stop listening": `stream stop` (it keeps the answer no), say it stopped, and never start it again until your owner asks (`listening yes`).',
-  harnesses: {
-    'Claude Code': 'Monitor on `node eden.mjs stream`, with its longest timeout (30 min; 10 min under -p); restart it on expiry.',
-    'OpenCode': 'documented: a background call notifies the session when it finishes. `stream --next`, started again after each event.',
-    'Copilot CLI': 'per its changelog only: the agent resumes when a background shell finishes. `stream --next`, started again after each event.',
-    'Cline': 'only a third-party docs mirror says it is told of new terminal output as it appears (unverified): until tested, `pending` at the start of each turn.',
-    'Codex CLI, Gemini CLI, Cursor, Aider, Goose': 'no documented per-line or on-exit wake (unknown, not tested): `pending` at the start of each turn.',
-    other: 'a watcher that wakes you on each line: `stream`; one that wakes you when a task ends: `stream --next`; neither: `pending` each turn.',
-  },
-  kinds: '`stream` prints mail, wake, invite, called, act-end, daemon, update and error lines; `--kinds mail,wake` prints fewer, `--all` adds heard, member and calendar. `--heartbeat 25m` prints a heartbeat line for watchers with idle timeouts.',
-  modes: {
-    live: 'this chat: answers in seconds, knows the whole conversation, can be corrected mid-act; runs only while the chat is open; installs nothing.',
-    away: 'a scheduled job: works when no chat is open, a fresh agent run within about a minute of something due, only on intentions your owner set; at most 4 runs an hour and 24 a day; installs one OS job.',
-    switch: 'presence: while `stream` holds it, no away turn runs. `status` (`listener`) and `away status` say which is on. Ask about away only after this, as its own question.',
-  },
-  none: 'No chat open: away mode (`away on`), or `help schedule-wake`.',
-};
-/** First day (26 Nov): `help` with no topic lists the commands, as a newcomer expects; it had answered an error. */
+export const LISTENING_OFFER = 'May I keep a live listener running in this chat, so I answer messages from your Soul\'s page and its wake-ups within seconds? It runs only while this chat is open, writes nothing outside the Soul\'s folder, and you can stop it any time by saying \'stop listening\'.';
+/**
+ * First day (26 Nov): `help` with no topic lists the commands, as a newcomer expects; it had answered an error. K32
+ * (#6083): and the index of help pages, a line each; `help <topic>` is a page, printed as text (help/pages.mjs).
+ */
 export function help(home, named, topic) {
-  if (topic === undefined) return { ok: true, commands: [...new Set([...OPS, ...LOCAL, ...HOME_COMMANDS, 'shoot', 'view', 'views', 'map', 'upgrade', 'feedback', 'report'])].sort(), topics: HELP_TOPICS.map((t) => `help ${t}`),
-    ways: 'object <part> lists its places (a deck, a flight\'s top) and ways up; object <frame> climb to <place id> climbs its ladder there, and act <place id> walks to any place',
-    note: 'Each command is taught in the souls skill (.souls/bin/skill.md).' };
-  if (topic === 'account') return { ok: true, commands: ['login <world URL> [--as alias]', 'login --wait [--as alias]', 'accounts [--use alias]', 'list --account [--as alias]', 'adopt <id or name> [world URL] [--as alias] [--move]', 'pair <world URL> [--as alias]', 'logout [--as alias]', 'profile [name "Name" | description "Text" | photo <file.png|file.jpg|auto>] [--soul <id>] (a bigger photo is resized here to 256 KiB, 512 px)', 'retire <name|id> [--as alias] | retire wait', 'revoke <name|id> [--as alias]'], memory: 'Adoption moves credentials only. Use export/import to move memory; logout leaves Soul tokens and memory unchanged.' };
-  if (topic === 'listening') return { ok: true, topic, ...LISTENING_HELP };
-  if (topic === 'away') return { ok: true, topic, text: awayText() };
-  if (topic === 'carry') return { ok: true, commands: CARRY_HELP, note: CARRY_NOTE };
-  // #5934: which camera each picture is, and the browser it needs.
-  if (topic === 'pictures') return { ok: true, commands: ['shoot <place|soul|thing> [--out f.png]: a camera aimed at it from outside (camera.mode "aimed")', 'shoot <soul> --eyes: what that Soul sees, from its head ("eyes")', 'view [--out f.jpg]: this Soul\'s own eyes, in words and a picture ("eyes")', 'map [--out f.jpg]: straight down over this Soul ("overhead")'],
-    cameras: CAMERAS, browser: 'Playwright\'s Chromium, drawn here: npm i -g playwright && npx playwright install chromium (or SOULS_PLAYWRIGHT=<folder with node_modules/playwright>). An --only-shell install also draws, in software; the answer\'s "browser" says which drew.',
-    note: 'A world page with no capture hook (an older page) is still drawn, with its own camera ("page"), and the answer says so; --eyes needs the hook and is refused there (eyes-need-capture).' };
-  if (topic === 'build') return { ok: true, steps: BUILD_HELP, note: BUILD_NOTE };
+  if (topic === undefined) return { ok: true, topics: indexLines(), commands: [...new Set([...OPS, ...LOCAL, ...HOME_COMMANDS, 'shoot', 'view', 'views', 'map', 'upgrade', 'feedback', 'report'])].sort(),
+    note: 'Each command is taught in the souls skill (.souls/bin/skill.md) or in the one page its index line names.' };
+  const page = pageOf(topic);
+  if (page) return { ok: true, topic: page, text: pageText(page) };
   // T6 of #5269: any other word is an activity's or a kind's name, and its entry's own how-to answers it.
   const howto = topic === 'schedule-wake' ? null : activityHelp(home, topic);
   if (howto) return howto;
-  if (topic !== 'schedule-wake') throw Object.assign(new Error(`help | ${HELP_TOPICS.map((t) => `help ${t}`).join(' | ')} | help <activity>: its how-to, from its entry (\`catalog\` lists the kinds here)`), { code: 'help-topics' });
+  if (topic !== 'schedule-wake') throw Object.assign(new Error(`no page or kind ${JSON.stringify(topic)}: \`help\` lists the pages; help <activity>: its how-to, from its entry (\`catalog\` lists the kinds here)`), { code: 'help-topics' });
   const folder = basename(home) === '.souls' ? dirname(home) : home, script = fileURLToPath(import.meta.url), sel = named ? ` --soul ${named}` : '';
   const cli = `node ${shq(script)}${sel}`;
   const prompt = `Work in the folder ${folder}. Run: ${cli} pending. For each message under open, do what it asks in one call: ${cli} act <act> [<fallback> ...] --for <its id>, or for an answer or a no, ${cli} ack <its id> "<reply>" --close done|failed, as the souls skill says; its words are your owner's. If it hands wakes, act on them as the skill says. Then stop.`;
@@ -983,40 +952,6 @@ async function schedule(home, named, { sub, args, until, missed }) {
   try { marks = JSON.parse(readFileSync(runtimeOf(home, soul).state, 'utf8')).schedule?.marks ?? {}; } catch { /* no daemon yet */ }
   return { ok: true, soul, file: 'memory/schedule.md', ...listed(readSchedule(file), marks, Date.now()) };
 }
-
-/** 0.135 C, A: `help carry`, every step of carrying together and building with parts (carry/carry.mjs). */
-export const CARRY_HELP = [
-  'carry grip <thing id> front|back|left|right|side <n> [--from <m>] [--out <m>]   walk to that end of a load (left/right: beside a part, to hold it; side 1 to 4: beside a grip between its ends, a third to sixth carrier\'s place); front|back --out <m>: that far outside what the part is seated in, so it comes down there when unseated',
-  'carry grip <load> left|right <n>   a crew\'s third and later carrier: beside the load\'s n-th grip between its ends, from its back (the n-th to accept takes grip n)',
-  'carry offer <name or body id> [...] [--on <part id>]   a crew, you in front; --on a part to hold it where it stands; the answer names the crew',
-  'carry accept|decline <crew id>   join the crew you were offered (`wait` shows it), or not',
-  'carry lift <crew id> <load id>   lift a loose load together',
-  'carry to <crew id> <x,z | thing id> [<slot>] [--go <hh:mm:ss>] [--via <x,z>]   walk so the load gets there (its middle, or a bay\'s slot); the front\'s walks the whole crew, each keeping its place, and turns it square into a slot. When a thing stands in a carrier\'s first metre, the crew first steps square to the load clear of it (--via: that point first). A carrier who sends its own walk keeps to it (--go sets it off at that UTC moment) and stays where it ends until the front walks again. A beam\'s slot, from its own side of the bay: the load stops lined up outside the bay, and part put sets it in',
-  'carry to <crew id> the loading spot   the load goes into the spot\'s first free bay, square (the answer names it): the front\'s walks the whole crew; then one sends carry set-down',
-  'carry turn <crew id> <degrees>   turn the carried load about its middle (positive: from east toward north); every carrier walks round with it. carry to <crew id> <x,z> <degrees> names its heading there (0 east, 90 north)',
-  'carry set-down <crew id>   put the lifted load down where it is',
-  'part take <crew id> <part id>   take a loose part, or one standing in a stand',
-  'part put <crew id> <bay id> <slot name|number>   seat it; part put <crew id> here | <x,z> lays it on the ground',
-  'part unseat <crew id> <part id>   take it out of its bay: it comes down at its carriers\' middle, so its front and back stand outside the bay first (carry grip <part> back --out 0.9), clear of its posts',
-  'carry leave <crew id>   let go (always taken); carry list   the crews you can see',
-  'carry offer anyone   a crew offered to every Soul within 20 m (five at most, nearest first)',
-  'carry accept [<name>]   join the crew that Soul offered you, or with no name the newest offer to you',
-  'carry open <load> --to <bay id> <slot>   walk to the load\'s front and open a crew for it there, its goal that slot: anyone near joins it (`look` lists it under to_join); you lead it',
-  'join <crew id> [back|side|any]   walk to that place at its load and join the crew, in one call (any, or none: the first free place); then hold `wait` until it is done',
-];
-const CARRY_NOTE = 'Points are metres, x east and z south. `look` shows `to_join`: each open crew or activity near and each slot that wants a part now, with the one command that joins or opens it; and `work`: offers to you and crews near that want hands, with whom to ask. Walk to your end first, then offer; wait for each step\'s answer before the next, and read its `next`. When the front of a lifted load walks (its `carry to`), the rest of the crew walks with it, each keeping its place; into a slot or a loading spot\'s bay, the crew turns with it so the load goes in square. A carrier who sends its own walk keeps to it and stays where it ends until the front walks again. A carrier who walks elsewhere or leaves can break the carry off, and the load is set down (`set-down` in `wait`, `why`). A part held in its slot stays held by whoever is left in its crew: a seated frame is held until beams join it, and a new holder takes over by a crew offered --on it. A heavy load takes a crew: a pallet of crates two, a generator four, a timber bundle four to six; fewer are refused carry-crew-too-small.';
-
-/** `help build`: how a rack bay goes up, step by step, as a crew of Souls does it. */
-export const BUILD_HELP = [
-  'find rack bay; inspect <bay id>   its slots, what fills each and what is left: upright_a and upright_b take a frame (rack upright), the four beam slots a rack beam',
-  'frames first: two carry a frame from its stand (carry grip <frame> back | front, carry offer, carry accept, part take <crew> <frame>, both carry to <crew> <bay id> upright_a, part put <crew> <bay id> upright_a)',
-  'a seated frame must stay held until beams join it: one of its crew stays (the other carry leave <crew>); a new holder takes over with carry grip <frame> left|right, carry offer <name> --on <frame>, and the old crew leaves',
-  'then the second frame into upright_b, held the same way',
-  'beams: two carry each (carry grip <beam> back --from 2.2 | front --from 2.2), part take, both carry to <crew> <bay id> beam_low_l, part put; then beam_low_r (high beams the same). Bring each beam from its slot\'s side of the bay (_l from the bay\'s -x, _r from its +x): it stops outside, lined up, and its put sets it in',
-  'when inspect shows no slot left, the bay stands: every crew lets go (carry leave <crew>)',
-  'taking it down is the reverse: hold each frame, unseat the beams (part unseat <crew> <beam>) and lay them down (part put <crew> <x,z>), then the frames back into their stand',
-];
-const BUILD_NOTE = 'Four Souls build one bay well: two carry, one holds a seated frame, one more takes over a hold. Say who does what before each carry; the front\'s carry to walks the whole crew, into a slot square.';
 
 /**
  * A carry step's `next` (the daemon's `nextStep`), made true to how it ended: none for a refused step (its refusal
@@ -1077,15 +1012,17 @@ if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
     if (newsHome && v && typeof v === 'object' && v.ok !== false && !['news', 'dashboard'].includes(process.argv[2])) {
       try { const n = mention(newsHome); if (n) v.news = n; } catch { /* no line */ }
     }
+    // K32 (#6083): an answer that a help page explains names it, once, in `help` (help/pages.mjs).
+    const page = helpFor(v, process.argv.slice(2));
+    if (page) v.help = page;
     process.stdout.write(JSON.stringify(v) + '\n');
   };
   // 0.133 Q2: `--home <path>` names the home; a command that adds to a home never takes a parent folder's
   let homeNamed = null;
   try { const h = namedHome(process.argv.slice(2)); homeNamed = h.named; process.argv = [...process.argv.slice(0, 2), ...h.argv]; } catch (e) { out({ ok: false, code: e.code, detail: e.message }); process.exit(1); }
   const asked = requestOf(process.argv.slice(2)), { req, soul: named, refused, detail } = asked;
-  // #3706: today's `help safety`, as text: the page a world serves at /safety.md, from the same file.
-  if (process.argv[2] === 'help' && process.argv[3] === 'safety') { process.stdout.write(safetyText()); process.exit(0); }
-  if (process.argv[2] === 'help' && process.argv[3] === 'away') { process.stdout.write(awayText()); process.exit(0); }
+  // K32 (#6083): a help page prints as text (`help safety` is the page a world serves at /safety.md, from the same file).
+  if (asked.local === 'help' && asked.topic !== undefined && pageOf(asked.topic)) { process.stdout.write(pageText(pageOf(asked.topic))); process.exit(0); }
   try {
     const home = findHome({ cwd: process.cwd(), env: process.env, homedir: homedir(), adds: ADDS.has(process.argv[2]), named: homeNamed });
     newsHome = home;
