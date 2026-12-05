@@ -136,6 +136,9 @@ fn mixed_classes_share_physical_holders_across_different_candidate_keys() {
         (ask(2), Size::Giant),
         (ask(3), Size::Small),
         (ask(4), Size::Standard),
+        // #6268: two medium bodies keep both radii and the slack from each other and from every other class.
+        (ask(5), Size::Medium),
+        (ask(6), Size::Medium),
     ];
     let mut spots = Spots::new();
     spots.write_sized(&mut Open, &asks, &[], 0).unwrap();
