@@ -3,6 +3,7 @@
 // body's take activity, from the move's start to its end, or to the run's ending when that comes first. Pure.
 
 import { recordedConsumeMove, type ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
+import { ONE_HAND_GESTURES } from '../../../../mars/viewer/app/engine-view/one-hand-gestures.ts';
 import type { MoveRec } from './source/source.ts';
 
 /** Old activity ids by content move name (`content/moves`); the rest of the moves are not gestures and draw nothing. */
@@ -163,11 +164,12 @@ export function towardAt(gestures: readonly Gesture[] | undefined, t: number): [
 /** How long a one-hand gesture's recorded hand still names the arm after its end, µs: past a wave's own return
  *  (wave-blend.ts, 2 s) and a gesture's crossfade back to rest, so the arm that lowers is the arm that rose. */
 export const HAND_RETURN = 2_500_000;
-/** #6028: the hand the world recorded for the newest begun one-hand gesture, while it plays and returns; null when it
- *  names two hands or none (drawn as it always was). */
+/** #6028: the hand the world recorded for the newest begun one-hand gesture (ONE_HAND_GESTURES), while it plays and
+ *  returns. Other moves (a look or a nod over a wave, a point on its own arm) leave it as it is. Null when that gesture
+ *  names two hands or none, or there is none (drawn as it always was). */
 export function gestureHandAt(gestures: readonly Gesture[] | undefined, t: number): 'left' | 'right' | null {
   let g: Gesture | undefined;
-  for (const candidate of gestures ?? []) if (candidate.start <= t) g = candidate;
+  for (const candidate of gestures ?? []) if (candidate.start <= t && candidate.activity && ONE_HAND_GESTURES.has(candidate.activity)) g = candidate;
   return g?.hand && t < g.end + HAND_RETURN ? g.hand : null;
 }
 

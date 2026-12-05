@@ -28,6 +28,15 @@ test('a wave and a touch recorded on one hand are drawn on that arm; with no han
   try {
     for(const name of Object.keys(CHARACTER_WIRE)){
       const {template:source,waveClip}=await template(name);
+      // A handshake and a high-five stay on the right arm whatever hand is named (activity-poses.ts ONE_HAND_GESTURES).
+      for(const activity of ['handshake','high-five'])await t.test(`${name} ${activity} on any hand: as before`,()=>{
+        const views=new HumanViews();views.setTemplates([source]);
+        const draw=(extra:Partial<SampledHuman>)=>{
+          for(let step=0;step<=10;step++){views.setFrame([{id:'x',p:[1,0,-1],yaw:.4,walk:0,walkDist:0,activity,baseActivity:'idle',activityAge:step*.05,...extra}],40+step*.05);views.render(1);}
+          return (views.bones().x.arms as Arm[]).map(a=>[...a.palm]);
+        };
+        try {assert.deepEqual(draw({gestureHand:'left'}),draw({}));assert.deepEqual(draw({gestureHand:'right'}),draw({}));} finally {views.clear();}
+      });
       for(const activity of ['wave','touch'])for(const seated of [false,true])await t.test(`${name} ${activity}${seated?' seated':''}`,()=>{
         const views=new HumanViews();views.setTemplates([source]);
         const id=`hand-${name}-${activity}-${seated}`;

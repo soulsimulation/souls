@@ -121,9 +121,7 @@ export const SING_LET_GO = 1.0;
  *  2.5 s), and the seconds such a gesture takes to come back after it ends (`released`), from where it was at `priorAge`. */
 export const RETURNS: ReadonlySet<string> = new Set(['bow', 'point']);
 export const GESTURE_RETURN = 0.5;
-/** #6028: the one-hand gestures of the page's moves (take-gestures.ts) whose pose is drawn on one arm, right-handed in
- *  activityFrame; drawn on the arm the world's record names (a point is aimed on its own recorded arm, humans.ts). */
-export const ONE_HAND_GESTURES: ReadonlySet<string> = new Set(['wave', 'touch', 'operate', 'handshake', 'high-five']);
+export { ONE_HAND_GESTURES } from './one-hand-gestures.ts';
 /** The arm the shared rigs' authored Wave clip (people.ts EXTRA_CLIPS) raises: the body's left. */
 export const WAVE_CLIP_HAND = 'left';
 /** A one-hand frame on the recorded hand: a frame whose right arm alone has a goal, recorded on the left, has it on the
