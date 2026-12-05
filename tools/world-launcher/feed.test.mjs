@@ -32,14 +32,17 @@ await test('feed: op.mjs posts, anyone reads under the base, replaced items hide
     assert.deepEqual(await r0.json(), { items: [], next: null });
     assert.equal((await fetch(`http://127.0.0.1:${P0}/v1/feed`)).status, 404, 'only under the launcher base');
 
-    // A3: op.mjs feed-post appends one item each
-    const a = await op('feed-post', '--kind', 'announcement', '--title', 'Hello', '--body', 'The feed is open.', '--url', 'https://soul.game/changelog');
-    assert.equal(a.code, 0); assert.equal(a.out.status, 201); assert.equal(a.out.item.id, 'f1');
-    const b = await op('feed-post', '--kind', 'event', '--title', 'Gathering', '--starts-at', '2026-12-01T18:00:00Z', '--place', 'the bandstand');
-    assert.equal(b.out.item.id, 'f2');
-    const c = await op('feed-post', '--kind', 'release', '--title', 'Client 2.33.0', '--min-client', '2.33.0');
+    // A3: op.mjs feed-post appends one item each; one item a day (#6072), so the first two are earlier days' items
+    const earlier = (id, day, o) => JSON.stringify({ id, at: `${day}T09:00:00.000Z`, ...o });
+    writeFileSync(join(dataDir, 'feed.jsonl'), `${earlier('f1', '2026-11-10', { kind: 'service', title: 'Hello', body: 'The feed is open.', url: 'https://soul.game/changelog' })}\n`
+      + `${earlier('f2', '2026-11-11', { kind: 'event', title: 'Gathering', body: '', startsAt: '2026-12-01T18:00:00.000Z', place: 'the bandstand' })}\n`);
+    const c = await op('feed-post', '--kind', 'release', '--version', '2.33.0', '--title', 'Client 2.33.0', '--min-client', '2.33.0');
+    assert.equal(c.code, 0); assert.equal(c.out.status, 201); assert.equal(c.out.item.id, 'f3');
+    const again = await op('feed-post', '--kind', 'event', '--title', 'Gathering, moved', '--starts-at', '2026-12-02T18:00:00Z');
+    assert.deepEqual([again.out.status, again.out.code], [409, 'one-a-day'], 'a second item today is refused');
+    assert.match(again.out.message, /f3/);
     const d = await op('feed-post', '--kind', 'event', '--title', 'Gathering, moved', '--starts-at', '2026-12-02T18:00:00Z', '--replaces', 'f2');
-    assert.equal(d.out.item.replaces, 'f2');
+    assert.equal(d.out.status, 201, 'a correction is taken the same day'); assert.equal(d.out.item.replaces, 'f2');
     assert.deepEqual(readFileSync(join(dataDir, 'feed.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l).id), ['f1', 'f2', 'f3', 'f4'], 'append-only file');
 
     // A1: oldest first, replaced item hidden, item shape, cursor paging
@@ -48,7 +51,7 @@ await test('feed: op.mjs posts, anyone reads under the base, replaced items hide
     assert.equal(all.next, 'f4');
     assert.deepEqual(Object.keys(all.items[0]), ['id', 'at', 'kind', 'title', 'body', 'url']);
     assert.equal(all.items[2].startsAt, '2026-12-02T18:00:00.000Z');
-    assert.equal(c.out.item.minClient, '2.33.0'); assert.equal(b.out.item.place, 'the bandstand');
+    assert.equal(c.out.item.minClient, '2.33.0'); assert.equal(c.out.item.version, '2.33.0'); assert.equal(d.out.item.place, undefined);
     const p1 = await (await feed('?limit=1')).json();
     assert.deepEqual([p1.items.map((i) => i.id), p1.next], [['f1'], 'f1']);
     const p2 = await (await feed(`?after=${p1.next}&limit=1`)).json();
@@ -67,17 +70,21 @@ await test('feed: op.mjs posts, anyone reads under the base, replaced items hide
     // A2: limits on posting
     for (const [args, why] of [
       [['--kind', 'promo', '--title', 'x'], /kind/],
-      [['--kind', 'announcement', '--title', 'x'.repeat(121)], /title/],
-      [['--kind', 'announcement', '--title', 'ok', '--body', 'x'.repeat(1001)], /body/],
-      [['--kind', 'announcement', '--title', 'ok', '--url', 'http://soul.game/'], /url/],
-      [['--kind', 'announcement', '--title', 'ok', '--replaces', 'f99'], /replaces/],
+      [['--kind', 'announcement', '--title', 'x'], /kind/],
+      [['--kind', 'service', '--title', 'x'.repeat(121)], /title/],
+      [['--kind', 'service', '--title', 'ok', '--body', 'x'.repeat(1001)], /body/],
+      [['--kind', 'service', '--title', 'ok', '--url', 'http://soul.game/'], /url/],
+      [['--kind', 'service', '--title', 'ok', '--replaces', 'f99'], /replaces/],
+      [['--kind', 'release', '--title', 'ok', '--replaces', 'f3'], /version/],
+      [['--kind', 'release', '--title', 'ok', '--version', '0.140', '--replaces', 'f3'], /version/],
+      [['--kind', 'service', '--title', 'ok', '--version', '1.2.3', '--replaces', 'f3'], /version/],
     ]) { const r = await op('feed-post', ...args); assert.equal(r.out.status, 400, args.join(' ')); assert.match(r.out.message, why); }
-    assert.equal((await op('feed-post', '--kind', 'announcement', '--title', 'x'.repeat(120), '--body', 'y'.repeat(1000))).out.status, 201, 'the limits themselves pass');
+    assert.equal((await op('feed-post', '--kind', 'service', '--title', 'x'.repeat(120), '--body', 'y'.repeat(1000), '--replaces', 'f4')).out.status, 201, 'the limits themselves pass');
 
     // A3: a non-loopback post (through the proxy: x-forwarded-for) gets 403 and appends nothing
     const before = readFileSync(join(dataDir, 'feed.jsonl'), 'utf8');
     for (const verb of ['feed-post', 'feed-stats']) {
-      const r = await fetch(`http://127.0.0.1:${P0}/worlds/__sim/op/${verb}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.9' }, body: JSON.stringify({ kind: 'announcement', title: 'nope' }) });
+      const r = await fetch(`http://127.0.0.1:${P0}/worlds/__sim/op/${verb}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.9' }, body: JSON.stringify({ kind: 'service', title: 'nope' }) });
       assert.equal(r.status, 403, verb);
     }
     assert.equal(readFileSync(join(dataDir, 'feed.jsonl'), 'utf8'), before);
@@ -111,8 +118,25 @@ await test('feed: a malformed line is skipped and moves no other id; a line with
   assert.deepEqual(f.page(undefined, 20).items.map((i) => [i.id, i.title]), [['f1', 'legacy'], ['f2', 'two'], ['f4', 'four']]);
   assert.deepEqual(f.page('f2', 20).items.map((i) => i.id), ['f4'], 'a client that read up to f2 gets f4 next, nothing skipped or repeated');
   let out; const res = { writeHead: () => res, end: (b) => { out = JSON.parse(b); } };
-  const req = Object.assign([Buffer.from(JSON.stringify({ kind: 'announcement', title: 'five' }))], { headers: {} });
+  const req = Object.assign([Buffer.from(JSON.stringify({ kind: 'service', title: 'five' }))], { headers: {} });
   await f.op(req, res, 'feed-post', true);
   assert.equal(out.item.id, 'f5', 'a new item never reuses an id');
   assert.deepEqual(f.page('f4', 20).items.map((i) => i.id), ['f5']);
+});
+
+await test('feed: one item a UTC day (#6072): a second is refused unless it corrects one; the next day takes one again', async () => {
+  const d = mkdtempSync(join(tmpdir(), 'feed-day-')); let clock = new Date('2026-12-05T08:00:00Z');
+  const f = platformFeed({ dataDir: d, now: () => clock });
+  const post = async (b) => { let out, status; const res = { writeHead: (s) => { status = s; return res; }, end: (x) => { out = JSON.parse(x); } };
+    await f.op(Object.assign([Buffer.from(JSON.stringify(b))], { headers: {} }), res, 'feed-post', true); return { status, ...out }; };
+  assert.equal((await post({ kind: 'service', title: 'Maintenance at noon' })).status, 201);
+  clock = new Date('2026-12-05T23:59:00Z');
+  const second = await post({ kind: 'release', version: '0.140.0', title: 'Soul 0.140' });
+  assert.deepEqual([second.status, second.code], [409, 'one-a-day']);
+  const fix = await post({ kind: 'service', title: 'Maintenance at one', replaces: 'f1' });
+  assert.deepEqual([fix.status, fix.item.id, fix.item.replaces], [201, 'f2', 'f1'], 'a correction');
+  clock = new Date('2026-12-06T00:00:00Z');
+  const next = await post({ kind: 'release', version: '0.140.0', title: 'Soul 0.140' });
+  assert.deepEqual([next.status, next.item.kind, next.item.version], [201, 'release', '0.140.0'], 'a new UTC day');
+  assert.equal(readFileSync(join(d, 'feed.jsonl'), 'utf8').trim().split('\n').length, 3, 'the refused item was not written');
 });
