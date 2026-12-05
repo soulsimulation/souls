@@ -61,7 +61,7 @@ export const placeOfRecord = (v) => [v?.placeId, v?.recipientPlace, ...(Array.is
 
 /**
  * The moment record `id` in the memory log `records` names: when (its time, real; world time is taken as the same
- * line, as the client's `history` and `worldNowOrReal` take it, and the drawn picture is checked against it) and where.
+ * line until the Soul's client gives the world's own, `recall.mjs` `worldTimeOf`) and where.
  */
 export function momentOf(records, id) {
   const r = records.find((x) => x.value?.id === id)?.value;
@@ -69,7 +69,10 @@ export function momentOf(records, id) {
   const place = placeOfRecord(r), ms = Date.parse(r.at);
   if (!place) throw fail('no-place', `record ${id} names no place, so there is nowhere to film`);
   if (!Number.isFinite(ms)) throw fail('no-time', `record ${id} has no time`);
-  return { record: id, at: r.at, worldUs: ms * 1000, place, world: typeof r.world === 'string' ? r.world : null, name: r.seen?.[place] ?? null };
+  const world = typeof r.world === 'string' ? r.world : null;
+  // Memory keys a place by its world ("<world>:<id>"); the page knows it by its id.
+  const bare = world && place.startsWith(`${world}:`) ? place.slice(world.length + 1) : place;
+  return { record: id, at: r.at, worldUs: ms * 1000, place: bare, world, name: r.seen?.[place] ?? null };
 }
 
 /** A moment's picture file: from the record id, so one moment has one file. */

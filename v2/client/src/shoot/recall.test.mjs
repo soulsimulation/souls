@@ -93,6 +93,18 @@ test('a moment asked for is filmed from the page at its place and time, anonymou
   assert.equal(pw.seen.launches, 1, 'one moment, one picture');
 });
 
+test('the world\'s own clock, when the Soul\'s client answers, names the moment; else wall time', async () => {
+  const home = homeWith(), pw = fakePw();
+  await recordingsCommand(home, SOUL, ['on'], { pw });
+  const asked = [];
+  const r = await filmMoment({ home, soul: SOUL, record: 'arrival:garden:9:hall', pw, worldOf: async (ms) => (asked.push(ms), { worldUs: 86_400_000_000 + 5, body: 'ab-3' }) });
+  assert.deepEqual([r.ok, r.clock, asked], [true, 'world', [Date.parse(at('09:00'))]]);
+  assert.equal(new URL(pw.seen.urls[0]).hash, '#t=86400000005');
+  assert.ok(['launchMs', 'loadMs', 'drawnMs', 'totalMs'].every((k) => Number.isFinite(r.cost[k])), JSON.stringify(r.cost));
+  const wall = await filmMoment({ home, soul: SOUL, record: 'arrival:garden:20:yard', pw });
+  assert.equal(wall.clock, 'wall', 'no client of this Soul answers: nothing is started, wall time is taken');
+});
+
 test('a picture that is not of the moment (history not kept, or another clock) is not kept', async () => {
   const home = homeWith(), pw = fakePw({ drawn: (t) => t + MOMENT_SLACK_US + 1 });
   await recordingsCommand(home, SOUL, ['on'], { pw });
