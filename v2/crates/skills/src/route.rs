@@ -35,7 +35,8 @@
 //! - **Along an edge.** The mover slides the part of a step past the ground's edge along it. A step that left the body
 //!   where it was is tried next tick turned by 45 and then 70 degrees, either way (N7 tried them in the same tick on a
 //!   copy; through the host the skill sees each result a tick later, T1). For [`SLID`] ticks after the mover slid it,
-//!   the part of its step along that edge keeps within the guard's bounds too (#4215, A2-2).
+//!   counted only once it leaves the edge's line (held there, it is at the edge still, #6185), the part of a step
+//!   pressing into that edge that slides along it keeps within the guard's bounds too (#4215, A2-2).
 //! - **N10's ladder** (T9c #3127) reaches the walk by fields the world sets on its body: [`F_SHOULDER`] (no body
 //!   pushes it, and it may squeeze past the still bodies it names), [`F_ROUTE`] (a new route, walked from its first
 //!   leg) and [`F_HELD`] (the world walks it out to legal ground: it stands and clears its mark). Ending the walk by
@@ -116,7 +117,7 @@ pub const DETOUR_TICKS: u32 = 60;
 pub const AT_DETOUR: i64 = 100_000;
 /// How far beyond two radii a way round passes a body at rest, µm.
 pub const PASS: i64 = 100_000;
-/// A walker the mover slid along a ground edge is taken to walk along it this many ticks.
+/// A walker the mover slid along a ground edge is taken to walk along it this many ticks off the edge's line.
 pub const SLID: u32 = 10;
 /// A yielding walker stands this many ticks while the lower id holding it is near.
 pub const BACK: u32 = 10;
@@ -174,8 +175,9 @@ pub struct Route {
     resting: Vec<(Id, u32)>,
     /// A body it stepped back from, to find a way round once back.
     retry: Option<Vec3>,
-    /// The line of the ground edge it slid along lately, and the ticks it is still taken to be there.
-    slide: Option<([i64; 2], u32)>,
+    /// The line of the ground edge it slid along lately, the way into the edge (the part of its step the mover took
+    /// off), and the ticks it is still taken to be there.
+    slide: Option<([i64; 2], [i64; 2], u32)>,
     /// The guard cut its last step to under half.
     short: bool,
     /// Where it last landed from a link.
@@ -365,7 +367,7 @@ fn guard(
     dt: Micros,
     near: &[Near],
     room: i64,
-    slide: Option<[i64; 2]>,
+    slide: Option<([i64; 2], [i64; 2])>,
 ) -> [i64; 2] {
     guard_by(p, v, dt, near, |_| room, slide)
 }
@@ -378,7 +380,7 @@ fn guard_by(
     dt: Micros,
     near: &[Near],
     room: impl Fn(&Near) -> i64,
-    slide: Option<[i64; 2]>,
+    slide: Option<([i64; 2], [i64; 2])>,
 ) -> [i64; 2] {
     let dt = i128::from(dt.max(1));
     let bounds: Vec<([i128; 2], i128, i128)> = near
@@ -421,7 +423,10 @@ fn guard_by(
     }
     // Along an edge the mover slides the part of a step past it along the edge (its line `slide`): that part keeps
     // within each bound too, so any mix of the two does (#4215, A2-2). The step keeps `keep` millionths of itself.
-    if let Some(t) = slide.map(|t| [i128::from(t[0]), i128::from(t[1])]) {
+    // A step that does not press into the edge (`into`) is not slid, and is the guarded step as it is (#6185).
+    let wide = |a: [i64; 2]| [i128::from(a[0]), i128::from(a[1])];
+    let pressed = slide.filter(|(_, n)| v[0] * i128::from(n[0]) + v[1] * i128::from(n[1]) > 0);
+    if let Some(t) = pressed.map(|(t, _)| wide(t)) {
         let tl = (t[0] * t[0] + t[1] * t[1]).isqrt().max(1);
         let along = (v[0] * t[0] + v[1] * t[1]) / tl;
         let mut keep = 1_000_000i128;
@@ -768,18 +773,34 @@ impl Skill for Route {
                 self.yielding = None;
             }
         }
-        // The edge it slid along lately: its move last tick when the mover turned it from the step asked.
+        // The edge it slid along lately: its move last tick when the mover turned it from the step asked. A walker
+        // that has not left that edge's line since (it stood, or moved along it) is at that edge still: the line is
+        // kept, not counted down, so a guard that holds it there never lets a step slide on after SLID ticks (#6185).
+        let slide = self.slide;
+        let fade = |moved: Option<[i64; 2]>| {
+            slide.and_then(|(t, n, k)| {
+                let along = moved.is_some_and(|m| {
+                    let off =
+                        i128::from(m[0]) * i128::from(t[1]) - i128::from(m[1]) * i128::from(t[0]);
+                    off.abs() <= 1_000 * i128::from(len(t).max(1))
+                });
+                (along || k > 1).then_some((t, n, if along { k } else { k - 1 }))
+            })
+        };
         self.slide = match self.last {
-            Some((q, w, _)) if w != [0, 0] => {
+            Some((q, w, _)) => {
                 let moved = [p.x - q.x, p.z - q.z];
                 let asked = [w[0] * self.tick / 1_000_000, w[1] * self.tick / 1_000_000];
-                if moved != [0, 0] && len([moved[0] - asked[0], moved[1] - asked[1]]) > 1_000 {
-                    Some((moved, SLID))
+                if w != [0, 0]
+                    && moved != [0, 0]
+                    && len([moved[0] - asked[0], moved[1] - asked[1]]) > 1_000
+                {
+                    Some((moved, [asked[0] - moved[0], asked[1] - moved[1]], SLID))
                 } else {
-                    self.slide.and_then(|(t, k)| (k > 1).then_some((t, k - 1)))
+                    fade(Some(moved))
                 }
             }
-            _ => self.slide.and_then(|(t, k)| (k > 1).then_some((t, k - 1))),
+            None => fade(None),
         };
         // The shoulder turn (N10's rung, E16): a body the world named as it began keeps one radius and slack, not two,
         // so one standing still in the only way (a doorway, the one gap, by its own order to stay) never walls it in:
@@ -800,7 +821,7 @@ impl Skill for Route {
             self.tick,
             &near,
             |n| if squeezed(n) { squeeze } else { room },
-            self.slide.map(|(t, _)| t),
+            self.slide.map(|(t, n, _)| (t, n)),
         );
         // Held: the guard cut its step to under half (read at the leg's end next tick, A2-2).
         self.short = len(step) * 2 < len(want);
