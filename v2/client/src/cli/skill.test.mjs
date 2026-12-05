@@ -42,7 +42,7 @@ const HOME = {
   together: ['join', 'leave', 'together'],
   carry: ['carry', 'part'],
   time: ['calendar', 'schedule', 'wait', 'whatson'],
-  automation: ['status', 'stream', 'wake'],
+  automation: ['automation', 'status', 'stream', 'wake'],
   away: ['away'],
   memory: ['events', 'history', 'memory', 'remember'],
   pictures: ['map', 'shoot', 'view', 'views'],
@@ -53,8 +53,8 @@ const HOME = {
   safety: ['feedback', 'report'],
 };
 const FAMILY = { parts: 'carry', build: 'carry', 'away-turn': 'away', 'away-setup': 'away', harnesses: 'automation' };
-// What the skill taught before the split (origin/main before K32, by the parser above).
-const TAUGHT_BEFORE = ['ack', 'act', 'batch', 'calendar', 'can', 'carry', 'catalog', 'context', 'conversations', 'converse', 'dashboard', 'events', 'feedback', 'find', 'help', 'here', 'history', 'inspect', 'join', 'leave', 'listening', 'login', 'look', 'memory', 'news', 'now', 'pair', 'pending', 'pray', 'prayers', 'profile', 'query', 'quit', 'receipt', 'remember', 'report', 'say', 'schedule', 'set-down', 'shoot', 'shout', 'start', 'stop', 'stream', 'together', 'upgrade', 'view', 'wait', 'wake', 'whatson', 'whisper'];
+// What the skill taught before the split (origin/main before K32, by the parser above, with the lines merged after K04).
+const TAUGHT_BEFORE = ['ack', 'act', 'automation', 'batch', 'calendar', 'can', 'carry', 'catalog', 'context', 'conversations', 'converse', 'dashboard', 'events', 'feedback', 'find', 'help', 'here', 'history', 'inspect', 'join', 'leave', 'listening', 'login', 'look', 'memory', 'news', 'now', 'pair', 'pending', 'pray', 'prayers', 'profile', 'query', 'quit', 'receipt', 'remember', 'report', 'say', 'schedule', 'set-down', 'shoot', 'shout', 'start', 'stop', 'stream', 'together', 'upgrade', 'view', 'wait', 'wake', 'whatson', 'whisper'];
 
 test('the core is at most 6,000 bytes; its index at most 20 lines of at most 120 bytes', () => {
   assert.ok(bytes(core) <= 6000, `${bytes(core)} bytes`);

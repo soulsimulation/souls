@@ -7,7 +7,7 @@
 //   souls.mjs look | here                     the brief: my room, cards outward, what changed, the age
 //   (status, look and here add `update: {from, to}` when the home's site serves a newer client: upgrade/served.mjs;
 //    a failing status or look carries it too)
-//   souls.mjs version                         no daemon: {local, served, skill, latest, behind} (served.mjs versionReport)
+//   souls.mjs version                         no daemon: {local, served, skill, copies, latest, behind} (served.mjs versionReport)
 //   souls.mjs look set <preset | params file> puts a humanoid look on your default body (`life:look`, G3): a preset
 //                                             (casual, punk, woman) or a core/humanoid@2 params JSON file; prints
 //                                             the receipt
@@ -145,10 +145,12 @@
 //                                             `in 10m`), a world time (`20:00`), or R9's pattern as JSON. The daemon
 //                                             sends it, with no model turn
 //   souls.mjs schedule [list] | schedule remove <id>   the entries and what became of each
-//   souls.mjs dashboard                       the home at a glance: each Soul's world and state, its daemon, accounts and
-//                                             unread news; read here, asks no world (#3708)
-//   souls.mjs news [--all]                    platform news from the sites of this home's worlds, unread (or the last 50),
-//                                             then read; any other command mentions new news once (#3708)
+//   souls.mjs dashboard [--json]              a local page of the home (its address printed; --json: the facts as text):
+//                                             each Soul's world and state, its daemon, accounts and unread news; read
+//                                             here, asks no world (#3708, #6084)
+//   souls.mjs news [--all|--new]              platform news from the sites of this home's worlds, asked now: unread (or the
+//                                             last 50), then read; --new: how many and the newest title, none read.
+//                                             Any other command mentions what the last check saw once (#3708, #6072)
 //   souls.mjs profile [name "<Name>" | description "<text>" | photo <file.png|file.jpg|auto>]   the Soul's name,
 //                                             description and picture on its owner's page, set by its agent (#3707)
 //   souls.mjs retire <name|id> | retire wait  asks to retire a Soul; the owner's click on the page decides (#3707)
@@ -171,14 +173,14 @@
 // The home is SOULS_HOME, else the nearest .souls; the daemon's library is SOULS_REPLICA_PKG.
 
 import { isMain } from '../../../../tools/lib/is-main.mjs';
-import { spawn } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_PKG, call as daemonCall, request as daemonRequest } from '../daemon/client.mjs';
 import { ADDS, findHome, namedHome, runtimeOf, soulsWithTokens } from '../home/home.mjs';
 import { chooseCommandSoul, chooseSoul, HOME_COMMANDS, homeCommand, listSouls } from '../home/commands.mjs';
+import { keepGoodSettings, withDoctor } from '../home/doctor.mjs';
 import { feedbackCommand } from '../feedback/feedback.mjs';
 import { reportCommand } from '../feedback/report.mjs';
 import { consolidateIn, digestOf, rememberIn, searchIn, soulDirOf } from '../memory/memory.mjs';
@@ -186,85 +188,29 @@ import { addEntry, listed, readSchedule, removeEntry, shown } from '../schedule/
 import { runShoot } from '../shoot/shoot.mjs';
 import { runView } from '../view/view.mjs';
 import { accountPair, hasAccount, soulProfile } from '../account/account.mjs';
-import { feedDue, mention } from '../home/news.mjs';
+import { mention } from '../home/news.mjs';
 import { clientUpdate, clientVersions, versionReport } from '../upgrade/served.mjs';
-import { clearNext, goOn, goTime, nextStep, putFromAdmitted } from '../carry/carry.mjs';
+import { goOn, putFromAdmitted } from '../carry/carry.mjs';
 import { joinSteps, openSteps } from '../together/join.mjs';
-import { activityHelp } from '../help/activity.mjs';
+import { activityHelp, clientHelp } from '../help/activity.mjs';
 import { helpFor, indexLines, pageOf, pageText } from '../help/pages.mjs';
 import { awayCommand, awayServesOthers } from '../away/away.mjs';
 import { taggedRequest } from '../away/runner.mjs';
 import { holdPresence } from '../away/presence.mjs';
-import { STREAM_FATAL, kindsOf, listeningOf, setListening } from '../daemon/stream-lines.mjs';
-import { durationMs, stream } from './stream.mjs';
+import { listeningOf, setListening } from '../daemon/stream-lines.mjs';
+import { stream } from './stream.mjs';
+import { recordTurn } from '../wake/turns.mjs';
+import { LOCAL, OPS, requestOf, scheduleAddArgs } from './request.mjs';
+import { actEnd, actWaitMs, DAEMON_PATIENCE_MS, listen, newCrew, nextOf, riseFirst } from './act-wait.mjs';
+import { LISTENING_OFFER } from './help-text.mjs';
+export { LISTENING_OFFER } from './help-text.mjs';
+export { DAEMON_PATIENCE_MS, ACT_WAIT_MS, ACT_WAIT_MARGIN_MS, FOR_MOST_S, ACT_WAIT_LONGEST_MS, actWaitMs, actEnd, riseFirst, listen, nextOf, newCrew } from './act-wait.mjs';
+export { OPS, LOCAL, argsOf, requestOf, WAKES, wakeOf, LOOK_PRESETS, lookParams, forSeconds, streamRequest, scheduleAddArgs } from './request.mjs';
+
 // One transport boundary stamps nested wrappers as well as direct CLI commands.
 const call = (home, soul, req, opts) => daemonCall(home, soul, taggedRequest(req), opts);
 const request = (socket, req, ms) => daemonRequest(socket, taggedRequest(req), ms);
 export { pairAddress, worldOf } from '../pair/address.mjs';
-
-export const OPS = [
-  'ack',
-  'presence',
-  'act',
-  'batch',
-  'calendar',
-  'can',
-  'carry',
-  'catalog',
-  'context',
-  'conversations',
-  'converse',
-  'events',
-  'give',
-  'together',
-  'find',
-  'history',
-  'inspect',
-  'join',
-  'here',
-  'leave',
-  'lie',
-  'listen',
-  'look',
-  'now',
-  'object',
-  'pair',
-  'part',
-  'pending',
-  'pray',
-  'prayers',
-  'query',
-  'quit',
-  'receipt',
-  'say',
-  'set-down',
-  'shout',
-  'start',
-  'stats',
-  'status',
-  'stop',
-  'stream',
-  'wait',
-  'wake',
-  'wear',
-  'whatson',
-  'whisper',
-];
-/** #3705: today's names, kept: `stop` ends your act (the daemon's op `halt`), `quit` ends the daemon (its op `stop`). */
-// 0.134 T1: a touch is offered as a give is, to one body on the open ground; the daemon's give handler sends it.
-const RENAMED = { stop: 'halt', quit: 'stop', conversations: 'converse', here: 'look', together: 'give', part: 'carry' };
-const CALENDAR_USAGE = 'calendar | calendar add "<title>" --place <placeId> --in <minutes> --for <minutes> ["description"] | calendar interest|not-coming <id>';
-/** Commands that read the Soul's own memory in the home and never reach the daemon or a world. */
-export const LOCAL = [
-  'away',
-  'consolidate',
-  'digest',
-  'help',
-  'listening',
-  'memory',
-  'remember',
-  'schedule',
-];
 
 /** The harnesses an agent may run in, by an environment variable each sets for the commands it runs. */
 const HARNESSES = [['CLAUDECODE', 'Claude Code'], ['CODEX_SANDBOX', 'Codex'], ['CODEX_THREAD_ID', 'Codex'], ['CURSOR_AGENT', 'Cursor'],
@@ -311,530 +257,11 @@ export function approvalText({ link, code }) {
     'The card also appears on the world page if it is open.\n';
 }
 
-/** An offer's arguments as `<name>=<value>` words: given so, or as today's one JSON object (`'{"grams":50}'`). */
-export function argsOf(words) {
-  if (words.length === 1 && words[0].trim().startsWith('{')) {
-    let o;
-    try { o = JSON.parse(words[0]); } catch { throw Object.assign(new Error('params: a JSON object'), { code: 'object-params' }); }
-    if (!o || typeof o !== 'object' || Array.isArray(o)) throw Object.assign(new Error('params: a JSON object'), { code: 'object-params' });
-    return Object.entries(o).map(([n, v]) => `${n}=${v}`);
-  }
-  return words;
-}
-
-/** The daemon request the arguments make, or a refusal by name. */
-export function requestOf(argv, env = process.env) {
-  if (argv[0] === 'away' && ['snapshot', 'claim', 'confirm', 'release', 'cancel'].includes(argv[1])) {
-    const args = [...argv.slice(2)], k = args.indexOf('--soul'), soul = k >= 0 ? args[k + 1] : undefined;
-    if (k >= 0) args.splice(k, 2);
-    if (argv[1] === 'cancel') {
-      if (args.length !== 1 || args[0].startsWith('--')) return { refused: 'away-cancel-usage', detail: 'away cancel <intentionId> --soul <id>' };
-      return { soul, req: { op: 'away', do: 'cancel', intentionId: args[0] } };
-    }
-    const evidence = {};
-    for (const key of ['receipt', 'outcome']) {
-      const at = args.indexOf(`--${key}`); if (at < 0) continue;
-      const value = args[at + 1];
-      if (value === undefined || value.startsWith('--') || (key === 'receipt' ? !/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) : !value.trim() || value.length > 512 || /[\r\n]/.test(value))) return { refused: 'away-confirm-evidence', detail: '--receipt takes a sequence number; --outcome takes one short line.' };
-      evidence[key] = key === 'receipt' ? Number(value) : value; args.splice(at, 2);
-    }
-    if (args.some((v) => v.startsWith('--'))) return { refused: 'away-usage', detail: 'away confirm <wakeId> [--receipt <sequence>] [--outcome <line>] --soul <id>' };
-    if (argv[1] !== 'snapshot' && (!env.SOULS_AWAY_TURN_ID || !env.SOULS_AWAY_GENERATION)) return { refused: 'away-ownership', detail: 'Only a claimed away turn can confirm or release its wakes.' };
-    return { soul, req: { op: 'away', do: argv[1], ...(argv[1] === 'snapshot' ? {} : { turnId: env.SOULS_AWAY_TURN_ID, generation: env.SOULS_AWAY_GENERATION, wakeIds: args, ...evidence }) } };
-  }
-  if (argv[0] === 'away') return { local: 'away', args: argv.slice(1) };
-  // An exact act never adds preparation, fallback, status writes or join choreography.
-  if (argv[0] === 'act' && argv.includes('--request-json')) {
-    const args = [...argv], k = args.indexOf('--soul'), soul = k >= 0 ? args[k + 1] : undefined;
-    const invalid = () => ({ refused: 'act-request-json', detail: 'act --request-json <JSON object with exactly op: act, verb, target, params> [--soul <id>]' });
-    if (k >= 0) {
-      if (!soul || soul.startsWith('--')) return invalid();
-      args.splice(k, 2);
-    }
-    const wait = args.indexOf('--wait');
-    if (wait >= 0) args.splice(wait, 1);
-    if (args.length !== 3 || args[1] !== '--request-json') return invalid();
-    const decimal = raw => {
-      const [base, exponent = '0'] = raw.toLowerCase().split('e'), digits = base.replace('.', '');
-      const coefficient = digits.replace(/^(-?)0+/, '$1').replace(/0+$/, '');
-      const fraction = base.includes('.') ? base.length - base.indexOf('.') - 1 : 0;
-      return !coefficient || coefficient === '-' ? '0' : `${coefficient}e${BigInt(exponent) - BigInt(fraction) + BigInt(digits.length - digits.replace(/0+$/, '').length)}`;
-    };
-    let req;
-    try {
-      req = JSON.parse(args[2], (_key, value, context) => {
-        if (typeof value === 'number' && (!Number.isFinite(value) || Object.is(value, -0) || (Number.isInteger(value) && !Number.isSafeInteger(value))
-          || decimal(context.source) !== decimal(JSON.stringify(value)))) throw new Error('inexact number');
-        return value;
-      });
-    } catch { return invalid(); }
-    if (!req || Array.isArray(req) || typeof req !== 'object'
-      || Object.keys(req).sort().join(',') !== 'op,params,target,verb'
-      || req.op !== 'act' || typeof req.verb !== 'string' || !req.verb.trim()
-      || (req.target !== null && (typeof req.target !== 'string' || !req.target.trim()))
-      || !req.params || Array.isArray(req.params) || typeof req.params !== 'object'
-      || Object.keys(req.params).some(key => !/^(0|[1-9]\d*)$/.test(key))) return invalid();
-    return { soul, req, wait: true, exact: true };
-  }
-  if (HOME_COMMANDS.includes(argv[0])) return { home: argv[0], args: argv.slice(1) };
-  // #5950, #5951: a note or a session report to the Souls developers, by the Soul's own token (`../feedback/`); no daemon
-  // needed.
-  if (argv[0] === 'feedback' || argv[0] === 'report') {
-    const at = argv.indexOf('--soul');
-    return { [argv[0]]: at < 0 ? argv.slice(1) : argv.slice(1).filter((_, k) => k + 1 !== at && k + 1 !== at + 1), named: at < 0 ? undefined : argv[at + 1] };
-  }
-  const args = [...argv], opts = {};
-  // C14: `--now "<line>"` rides on any daemon command, set after it (today's flag).
-  const at = args.indexOf('--now');
-  if (at >= 0 && args[0] !== 'now') {
-    if (args[at + 1] === undefined || args[at + 1].startsWith('--')) return { refused: 'now-usage', detail: '--now "<one short first-person line, at most 140 characters>"' };
-    opts.now = args[at + 1];
-    args.splice(at, 2);
-  }
-  // history's --soul is its question; --as is the Soul asking.
-  const asking = args.includes('history');
-  // #3703: whatson's and calendar's own flags are theirs alone (`remember --place` is another command's).
-  const own = ['whatson', 'calendar'].includes(args[0]) ? ['--hours', '--place', '--in'] : [];
-  for (const name of ['--soul', '--limit', '--since', '--until', '--at', '--thing', '--as', '--missed', '--for', '--close', '--to', '--gesture', '--budget', '--cursor', '--key', ...own]) {
-    const k = args.indexOf(name);
-    if (k >= 0) { opts[name.slice(2)] = args[k + 1]; args.splice(k, 2); }
-    if (name === '--missed' && opts.missed === 'late') { opts.missed = `late ${args[k]}`; args.splice(k, 1); }
-  }
-  if (asking) [opts.of, opts.soul] = [opts.soul, opts.as];
-  // FOR-FABLE 14: `walk <x>,<z> [<fallback>...]` is `act walk:<x>,<z> ...`: a walk to that point, metres.
-  if (args[0] === 'walk') {
-    if (!/^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/.test(String(args[1] ?? ''))) return { refused: 'walk-usage', detail: 'walk <x>,<z> [--wait]: a point in metres, x east and z south' };
-    args.splice(0, 2, 'act', `walk:${args[1]}`);
-  }
-  // D1: `act ... --wait` sends the act, then waits for its receipt's final phase (actEnd). A carry's or a part's step
-  // always waits: the next step needs its end (0.135 C, A).
-  const waits = (args[0] === 'act' && args.includes('--wait')) || (['carry', 'part'].includes(args[0]) && args[1] !== 'list')
-    || (['together', 'give'].includes(args[0]) && args[1] !== 'kinds');
-  if (args.includes('--wait')) args.splice(args.indexOf('--wait'), 1);
-  const [op = 'status', ...rest] = args;
-  if (op === 'schedule') {
-    const [sub = 'list', ...more] = rest;
-    return { local: op, soul: opts.soul, sub, args: more, until: opts.until, missed: opts.missed };
-  }
-  if (op === 'help') return { local: op, soul: opts.soul, topic: rest.length ? rest.join(' ') : undefined };
-  if (op === 'memory' || op === 'remember' || op === 'listening') return { local: op, soul: opts.soul, args: rest };
-  if (LOCAL.includes(op)) return { local: op, soul: opts.soul, since: opts.since ?? null, refs: rest.includes('--refs'), force: rest.includes('--force') };
-  if (!OPS.includes(op)) return { refused: 'unknown-command', detail: `one of ${OPS.join(', ')}` };
-  const req = { op: RENAMED[op] ?? op };
-  if (op === 'quit') req.quit = true; // the owner's quit: the daemon leaves a marker so Away does not restart it
-  if (op === 'presence') {
-    const [action = 'hold', sessionId] = rest;
-    if (!['hold', 'claim', 'renew', 'release'].includes(action)) return { refused: 'presence-usage', detail: 'presence hold | presence claim|renew|release <sessionId>' };
-    Object.assign(req, { do: action, ...(sessionId ? { sessionId } : {}) });
-  }
-  if (op === 'conversations') req.do = 'list';
-  if ((op === 'stop' || op === 'receipt') && rest[0] !== undefined) {
-    if (!/^\d+$/.test(rest[0])) return { refused: `${op}-sequence`, detail: `${op} [<sequence>]: the number act printed as sequence` };
-    req.sequence = Number(rest[0]);
-  }
-  if (op === 'events' && opts.since !== undefined) {
-    if (!/^\d+$/.test(opts.since)) return { refused: 'events-since', detail: 'events [--since <cursor>]: the cursor an earlier events answer printed' };
-    req.since = Number(opts.since);
-  }
-  // #3704: today's reads from the copy, several in one call.
-  if (op === 'query' || op === 'batch') {
-    let list = null;
-    try { list = JSON.parse(rest.join(' ')); } catch { /* answered below */ }
-    if (!Array.isArray(list)) return { refused: `${op}-form`, detail: op === 'query' ? `query '[{"find":"library"},{"place":"<id>","depth":2},{"kind":"<kind>"}]' [--budget <bytes>]` : `batch '[{"look":{}},{"find":"library"},{"inspect":"<id>"}]'` };
-    if (op === 'query') { req.questions = list; if (opts.budget !== undefined) req.budget = Number(opts.budget); }
-    else {
-      // Each item is a command and its arguments, as on the command line: {"find":"library"} is `find library`.
-      req.reads = list.map((item) => {
-        const [name, arg] = item && typeof item === 'object' && Object.keys(item).length === 1 ? Object.entries(item)[0] : [null];
-        const args = arg == null || (typeof arg === 'object' && !Array.isArray(arg)) ? [] : Array.isArray(arg) ? arg.map(String) : [String(arg)];
-        const r = name === 'batch' ? null : requestOf([name, ...args]);
-        return r?.req ?? { op: name, refused: r?.refused ?? 'batch-item' };
-      });
-    }
-  }
-  // #5926: `--kinds` shows a creator's kind records too, which context and find leave out by default.
-  if ((op === 'context' || op === 'find') && rest.includes('--kinds')) { req.kinds = true; rest.splice(rest.indexOf('--kinds'), 1); }
-  if (op === 'context') { req.words = rest.join(' '); if (opts.cursor !== undefined) req.cursor = Number(opts.cursor); }
-  if (op === 'find') { req.words = rest.join(' '); if (opts.limit) req.limit = Number(opts.limit); }
-  if (op === 'act' || op === 'can') req.acts = rest.map(forSeconds);
-  if ((op === 'act' || op === 'object') && opts.for !== undefined) req.for = opts.for;
-  if (op === 'inspect') req.this = rest[0];
-  if (op === 'object') {
-    const [id, action, ...more] = rest;
-    let args;
-    try { args = argsOf(more); } catch (e) { return { refused: e.code, detail: e.message }; }
-    Object.assign(req, { this: id, ...(action !== undefined ? { action, args } : {}) });
-  }
-  // #3716: put the held thing down where you stand (`here`) or by a thing (`next_to <id>`): the daemon's set-down (#3604).
-  if (op === 'set-down') { const [id, word, anchor] = rest; Object.assign(req, { this: id, ...(word ? { word } : {}), ...(anchor ? { anchor } : {}) }); }
-  if (op === 'pending' && rest[0] !== '--check') req.list = true;
-  if (op === 'whatson' && opts.hours !== undefined) req.hours = Number(opts.hours);
-  if (op === 'calendar') {
-    // #3703: today's `calendar add "<title>" --place <id> --in <min> --for <min> ["description"]`; here --for is minutes.
-    const [does = 'list', ...words] = rest;
-    if (!['list', 'add', 'interest', 'not-coming'].includes(does)) return { refused: 'calendar-usage', detail: CALENDAR_USAGE };
-    req.do = does;
-    if (does === 'add') Object.assign(req, { title: words[0], ...(words[1] ? { description: words[1] } : {}), place: opts.place, in: Number(opts.in), for_minutes: Number(opts.for) });
-    else if (does !== 'list') req.this = words[0];
-    if (does === 'add' && (!req.title || !req.place || opts.in === undefined || opts.for === undefined)) return { refused: 'calendar-usage', detail: CALENDAR_USAGE };
-    if ((does === 'interest' || does === 'not-coming') && !req.this) return { refused: 'calendar-usage', detail: CALENDAR_USAGE };
-    delete opts.for;
-  }
-  if (op === 'ack') {
-    if (opts.close !== undefined && !['done', 'failed'].includes(opts.close)) return { refused: 'ack-close', detail: 'ack <message id> "<reply>" --close done|failed' };
-    Object.assign(req, { id: rest[0], reply: rest.slice(1).join(' '), ...(opts.close !== undefined ? { close: opts.close } : {}) });
-  }
-  if (op === 'pair') {
-    const n = rest.indexOf('--name');
-    if (n >= 0) { req.name = rest[n + 1]; rest.splice(n, 2); }
-    req.url = rest[0]; if (opts.as !== undefined) req.as = opts.as; if (rest.includes('--move')) req.move = true;
-  }
-  if (op === 'start') {
-    // How long start waits for the answer (default 90 s): for a harness whose commands are stopped sooner, and tests.
-    const n = rest.indexOf('--within');
-    if (n >= 0 && !/^\d+$/.test(String(rest[n + 1]))) return { refused: 'start-usage', detail: '--within <seconds>: how long start waits here for the answer, 0 to 600' };
-    if (n >= 0) req.within = Number(rest[n + 1]);
-  }
-  if (op === 'pray') req.words = rest.join(' ');
-  if (op === 'say' || op === 'shout') {
-    // C26: a shout is a say at a raised voice; --to names whom it is for, --gesture what the body does toward them.
-    Object.assign(req, { op: 'say', words: rest.filter((w) => w !== '--shout').join(' ') });
-    if (op === 'shout' || rest.includes('--shout')) req.loud = true;
-    for (const k of ['to', 'gesture']) if (opts[k] !== undefined) req[k] = opts[k];
-  }
-  if (op === 'now') req.text = rest[0] === '--clear' && rest.length === 1 ? null : rest.join(' ');
-  if (op === 'whisper') Object.assign(req, { to: rest[0], words: rest.slice(1).join(' ') });
-  if (op === 'lie') req.this = rest[0];
-  if (op === 'wear') req.body = rest[0];
-  // R5: the owner's wake rules, by name (act-ended, soul-arrives, idle, called) or as a rule's JSON; listen and wait hand them.
-  if (op === 'wake') {
-    const w = wakeOf(rest);
-    if (w.refused) return w;
-    return { req: w, soul: opts.soul };
-  }
-  // G3: `look set <preset | params file>` is the Soul's own `life:look`, waited for like `act --wait`.
-  if (op === 'look' && rest[0] === 'set') {
-    const look = lookParams(rest[1]);
-    if (look.refused) return look;
-    return { req: { op: 'look-set', params: look.params }, soul: opts.soul, wait: true };
-  }
-  if (op === 'look' && rest[0] !== undefined) req.this = rest[0]; // E303: `look <assembly id>`
-  if (op === 'converse') {
-    const words = rest.filter((w) => w !== '--private');
-    const [does = 'list', who, ...said] = words;
-    Object.assign(req, { do: does, ...(rest.includes('--private') ? { private: true } : {}) });
-    if (does === 'start') req.with = who;
-    else if (who !== undefined) req.conversation = who;
-    if (said.length) req.words = said.join(' ');
-  }
-  if (op === 'give') {
-    // 0.133 R4: give <thing id> --to <body id>, or give accept|decline <offer id>.
-    if (rest[0] === 'accept' || rest[0] === 'decline') Object.assign(req, { do: rest[0], offer: rest[1] });
-    else Object.assign(req, { do: 'offer', thing: rest[0], to: opts.to });
-  }
-  // #5375: join <activity id> [<place> | any]: walks to the place and joins there, in one call (together/join.mjs).
-  if (op === 'join') {
-    if (rest[0] === undefined || rest.length > 2) return { refused: 'join-usage', detail: 'join <activity id> [<place> | any]: `look` lists the open ones near (to_join), each with its command' };
-    Object.assign(req, { activity: rest[0], ...(rest[1] !== undefined ? { place: rest[1] } : {}) });
-  }
-  // #5673: leave <thing id>: the form only the role this Soul holds there may send, waited for (together/join.mjs).
-  if (op === 'leave') {
-    if (rest.length !== 1) return { refused: 'leave-usage', detail: 'leave <id>: what you joined with `join <id>`; `look` shows it' };
-    Object.assign(req, { op: 'join', activity: rest[0], leave: true });
-  }
-  if (op === 'together') {
-    // 0.134 T1: together offer <touch> <body id>, or together accept|decline <offer id>.
-    if (rest[0] === 'offer') Object.assign(req, { do: 'offer', touch: rest[1], to: rest.length > 3 ? rest.slice(2) : rest[2] });
-    else if (rest[0] === 'kinds') req.do = 'kinds';
-    else Object.assign(req, { do: rest[0], offer: rest[1] });
-  }
-  if (op === 'carry' || op === 'part') {
-    // 0.135 C, A (carry/carry.mjs): carry offer|accept|decline|leave|grip|lift|to|set-down|list, part take|unseat|put.
-    const words = [...rest], flag = (k) => { const i = words.indexOf(k); if (i < 0) return undefined; const v = words[i + 1]; words.splice(i, 2); return v; };
-    const on = flag('--on'), from = flag('--from'), out = flag('--out'), go = flag('--go'), joins = flag('--joins'), via = flag('--via');
-    if (go !== undefined && !Number.isFinite(goTime(go))) return { refused: 'carry-go', detail: '--go <hh:mm:ss UTC | ISO time | Unix ms>: the moment every carrier sets off' };
-    const [does, a, b, c] = words;
-    Object.assign(req, { op: 'carry', do: does });
-    // #5067: part raise <crew> <part> [<bay> <slot>]; part lower <crew> [<part>] [toward x,z]; part put ... --joins a,b
-    if (op === 'part') {
-      const more = words.slice(4).filter((w) => w !== 'toward');
-      Object.assign(req, { kind: 'part', crew: a, ...(does === 'put' ? { into: b, slot: c, ...(joins !== undefined ? { joins } : {}) }
-        : does === 'raise' ? { part: b, ...(c !== undefined ? { into: c, slot: words[4] } : {}) }
-        : does === 'lower' ? { part: b === 'toward' ? undefined : b, toward: c === 'toward' ? more[0] : c } : { part: b }) });
-    }
-    else if (does === 'offer') Object.assign(req, { to: words.slice(1), ...(on !== undefined ? { on } : {}) });
-    // #5375: carry open <load> --to <bay> <slot> (`--to` is read with the other flags above).
-    else if (does === 'open') {
-      if (a === undefined || opts.to === undefined || b === undefined) return { refused: 'carry-usage', detail: 'carry open <load> --to <bay> <slot>: opens a crew at the load\'s front with that slot as its goal' };
-      Object.assign(req, { load: a, bay: opts.to, slot: b });
-      delete opts.to;
-    }
-    else if (does === 'grip') Object.assign(req, { thing: a, end: b === 'side' && c !== undefined ? `side${c}` : b, ...(b !== 'side' && c !== undefined ? { n: c } : {}), ...(from !== undefined ? { from } : {}), ...(out !== undefined ? { out } : {}) });
-    else if (does === 'lift') Object.assign(req, { crew: a, load: b });
-    else if (does === 'turn') Object.assign(req, { crew: a, deg: b });
-    // A place named in words (`carry to <crew> the loading spot`) is one name, with no slot.
-    else if (does === 'to' && (b === 'the' || words.length > 4)) Object.assign(req, { crew: a, where: words.slice(2).join(' '), ...(go !== undefined ? { go: goTime(go) } : {}) });
-    else if (does === 'to') Object.assign(req, { crew: a, where: b, ...(c !== undefined ? { slot: c } : {}), ...(go !== undefined ? { go: goTime(go) } : {}) });
-    else if (does !== 'list') req.crew = a;
-    if (does === 'to' && via !== undefined) req.via = via;
-    for (const k of Object.keys(req)) if (req[k] === undefined) delete req[k];
-  }
-  if (op === 'wait' && rest[0] !== undefined) req.seconds = Number(rest[0]);
-  if (op === 'listen' && rest.includes('--follow')) req.follow = true;
-  if (op === 'stream') return streamRequest(rest, opts.soul);
-  if (op === 'history') {
-    for (const [k, v] of [['at', opts.at], ['thing', opts.thing], ['soul', opts.of], ['since', opts.since], ['until', opts.until]]) if (v !== undefined) req[k] = v;
-  }
-  // #3706: a write sent again with the same --key is one write; the daemon answers the repeat with the first answer.
-  if (opts.key !== undefined) req.key = opts.key;
-  return { req, soul: opts.soul, ...(waits ? { wait: true } : {}), ...(opts.now !== undefined && !LOCAL.includes(op) && op !== 'pending' ? { now: opts.now } : {}) };
-}
-
-/** R5: `wake` named rules: what each matches. `soul-arrives` is another Soul's move ending near this one (the world's
- *  `souls:move-ended`, which reaches this Soul only from bodies in its view), from anyone or the Soul named. */
-export const WAKES = {
-  'act-ended': () => ({ when: { event: 'client:act-ended' }, why: 'an act of yours ended' }),
-  'soul-arrives': (who) => ({ when: { event: 'souls:move-ended', ...(who ? { from: [who] } : {}) }, why: who ? `${who} arrived near you` : 'a Soul arrived near you' }),
-  // The daemon's `client:idle` carries the quiet in seconds (field 1).
-  idle: (minutes) => ({ when: { event: 'client:idle', fields: { 1: Number(minutes) * 60 } }, why: `no command for ${minutes} minutes` }),
-  // T6 of #5269: an activity opened near this Soul (a crew or an offer proposed), or words heard that say its name.
-  called: () => ({ when: { event: ['souls:activity-proposed', 'souls:said'] }, called: true, why: 'an activity opened near you, or your name was said' }),
-};
-const WAKE_USAGE = "wake | wake add act-ended | wake add soul-arrives [<soul id>] | wake add idle <minutes> | wake add called | wake add '<rule json>' | wake remove <id> | wake budget <quiet|normal|lively|unlimited|n> [--day <n>]";
-
-/** R5: the daemon request for `wake` words, or a refusal by name. */
-export function wakeOf([what, arg, ...more]) {
-  const usage = { refused: 'wake-usage', detail: WAKE_USAGE };
-  if (what === undefined || what === 'list') return arg === undefined ? { op: 'wake', do: 'list' } : usage;
-  if (what === 'remove') return arg && !more.length ? { op: 'wake', do: 'remove', id: arg } : usage;
-  if (what === 'add') {
-    if (arg === 'act-ended' && !more.length) return { op: 'wake', do: 'add', rule: WAKES['act-ended']() };
-    if (arg === 'called' && !more.length) return { op: 'wake', do: 'add', rule: WAKES.called() };
-    if (arg === 'soul-arrives' && more.length <= 1) {
-      if (more[0] !== undefined && !/^s_[A-Za-z0-9_-]+$/.test(more[0])) return { refused: 'wake-soul', detail: 'soul-arrives [<soul id, s_...>]' };
-      return { op: 'wake', do: 'add', rule: WAKES['soul-arrives'](more[0]) };
-    }
-    if (arg === 'idle' && more.length === 1) {
-      if (!/^\d{1,4}$/.test(more[0]) || Number(more[0]) < 1) return { refused: 'wake-idle-minutes', detail: 'idle <whole minutes, at least 1>' };
-      return { op: 'wake', do: 'add', rule: WAKES.idle(more[0]) };
-    }
-    if (arg?.trim().startsWith('{') && !more.length) {
-      try { return { op: 'wake', do: 'add', rule: JSON.parse(arg) }; } catch { return { refused: 'wake-rule-json', detail: 'a rule is one JSON object' }; }
-    }
-    return usage;
-  }
-  if (what === 'budget') {
-    const req = { op: 'wake', do: 'budget' }, words = [arg, ...more].filter((w) => w !== undefined);
-    for (let k = 0; k < words.length; k++) {
-      if (words[k] === '--day') { req.day = /^\d+$/.test(words[k + 1] ?? '') ? Number(words[++k]) : NaN; continue; }
-      if ('hour' in req) return usage;
-      req.hour = /^\d+$/.test(words[k]) ? Number(words[k]) : words[k];
-    }
-    return 'hour' in req || 'day' in req ? req : usage;
-  }
-  return usage;
-}
-
-/** G3: the humanoid look presets a page composes (`apps/web/src/humanoid/look.ts` PRESETS), by name. */
-export const LOOK_PRESETS = ['casual', 'punk', 'woman'];
-/** G3: the most bytes a look's params take (`skills::wear::LOOK_MOST`). */
-const LOOK_MOST = 2048;
-
-/**
- * G3: a look's params for `look set`: a preset's name gives `{"preset":"<name>"}`; anything else is a file holding one
- * JSON object of core/humanoid@2 params, at most 2 KiB. A refusal by name otherwise, before anything is sent.
- */
-export function lookParams(arg, read = (f) => readFileSync(f, 'utf8')) {
-  const usage = { refused: 'look-set-usage', detail: `look set <${LOOK_PRESETS.join('|')} | a params .json file>` };
-  if (!arg) return usage;
-  if (LOOK_PRESETS.includes(arg)) return { params: JSON.stringify({ preset: arg }) };
-  let text;
-  try { text = read(arg); } catch { return usage; }
-  let o;
-  try { o = JSON.parse(text); } catch { return { refused: 'look-params', detail: 'the file holds one JSON object of look params' }; }
-  if (!o || typeof o !== 'object' || Array.isArray(o)) return { refused: 'look-params', detail: 'the file holds one JSON object of look params' };
-  const params = JSON.stringify(o);
-  if (Buffer.byteLength(params) > LOOK_MOST) return { refused: 'look-params', detail: `at most ${LOOK_MOST} bytes of params` };
-  return { params };
-}
-
-/** How long a command waits for its daemon's answer before it says daemon-not-answering: on a busy machine a daemon
- *  answered after 9 to 25 s (first day, 26 Nov), which had read as every command failing. */
-export const DAEMON_PATIENCE_MS = 30_000;
-/** D1: how long `act --wait` waits for a receipt's final phase before it says the act is still running. */
-export const ACT_WAIT_MS = 60_000;
-/** 0.135: an act that declares how long it lasts (`act dance for=<seconds>`) is waited for that long and this much more. */
-export const ACT_WAIT_MARGIN_MS = 15_000;
-/** The most a repeated move goes on, s (`skills::form_runner::FOR_MOST_S`): an act that asks for it is held. */
-export const FOR_MOST_S = 3600;
-/** The longest `act --wait` waits, however long the act: past it, the answer says when the act ends and returns. */
-export const ACT_WAIT_LONGEST_MS = 300_000;
-
-/** How long `act --wait` waits for `req`: ACT_WAIT_MS, or an act's declared `for=<seconds>` and a margin when longer,
- *  at most ACT_WAIT_LONGEST_MS. */
-export function actWaitMs(req) {
-  const declared = (req?.acts ?? []).map((a) => /^for=(\d+)$/.exec(String(a))?.[1]).find((n) => n !== undefined);
-  return declared === undefined ? ACT_WAIT_MS : Math.min(ACT_WAIT_LONGEST_MS, Math.max(ACT_WAIT_MS, Number(declared) * 1000 + ACT_WAIT_MARGIN_MS));
-}
-
-/** How long an act's `for=` says, as whole seconds: `60`, `90s`, `2m`, `1h` (`for=1m` is `for=60`); else the word as given. */
-export function forSeconds(word) {
-  const m = /^for=(\d+)(s|sec|secs|seconds?|m|min|mins|minutes?|h|hours?)?$/i.exec(String(word));
-  if (!m) return word;
-  const unit = (m[2] ?? 's').toLowerCase()[0];
-  return `for=${Number(m[1]) * (unit === 'h' ? 3600 : unit === 'm' ? 60 : 1)}`;
-}
-/** An answer that ends an intent: anything but `accepted` (in progress, intents.md rule 8). */
-const ENDED = (a) => a !== undefined && a.answer !== 'accepted';
-
-/**
- * D1: the act's answer, once its receipt has its final phase: `done` (a receipt), `refused` with the reason, or a
- * joint move's `resolved` with its outcome. Still going after `ms`, the answer says so and how to check. An act not
- * sent (refused here) is returned as it is. `ask` is the daemon's; the receipt op reads the answers it already holds.
- * #5670: an owner's message that arrives while the act runs ends the wait at once, the act still running, so the
- * agent can change its mind (`mail: false`, a step of a command of several steps, waits to its end as before).
- */
-export async function actEnd(ask, sent, { ms = ACT_WAIT_MS, every = 200, mail = true, now = Date.now, sleep = (t) => new Promise((ok) => setTimeout(ok, t)) } = {}) {
-  if (!sent || sent.ok !== true || sent.sequence === undefined) return sent;
-  const until = now() + ms;
-  // An activity whose moves keep up longer than this wait (`lasts_s`, the daemon's: a dance held until the next act,
-  // an hour at most, or a long `for=`) is said once the world has it under way, with when the world ends it at the
-  // latest. Any other act (a walk, a sit, whose deadline may be long) is waited for as before.
-  const outlastsWait = sent.lasts_s !== undefined && sent.lasts_s * 1000 + ACT_WAIT_MARGIN_MS > ms;
-  // #5670: the open messages at the first read (the daemon lists them on a quiet read and takes none: `pending` and
-  // `listen` still have them). One open then, or one this act serves (`--for`), never ends the wait, unless the daemon
-  // says it was given it after the act was sent (`since_act`: it came before the first read).
-  let open = null;
-  for (;;) {
-    const polled = await ask({ op: 'receipt', sequence: sent.sequence, quiet: true }, DAEMON_PATIENCE_MS);
-    const last = polled?.ok ? polled.receipt.answers.at(-1) : undefined;
-    const listed = mail && Array.isArray(polled?.mail) ? polled.mail : null;
-    const message = listed ? listed.find((m) => !m.serving && (m.since_act === true || (open && !open.has(m.id)))) : undefined;
-    if (listed && !open) open = new Set(listed.map((m) => m.id));
-    const outlasts = outlastsWait && last?.answer === 'accepted';
-    const over = now() >= until || outlasts;
-    if (ENDED(last) || over || message) {
-      // The last read closes the answer as any command does: the copy's version and what changed since the act.
-      const r = await ask({ op: 'receipt', sequence: sent.sequence }, DAEMON_PATIENCE_MS);
-      const end = r?.ok ? r.receipt.answers.at(-1) : last;
-      if (ENDED(end)) {
-        const phase = end.answer === 'receipt' ? 'done' : end.answer;
-        return { ...sent, ...r, ok: phase !== 'refused' && phase !== 'unread', phase, ...(end.reason ? { reason: end.reason } : {}),
-          ...(phase === 'refused' || phase === 'unread' ? { code: end.reason ?? phase } : {}),
-          // The world's own words for why (`together.too-far`: how far apart, how far its move reaches).
-          ...(phase === 'refused' && end.detail ? { detail: end.detail } : {}),
-          // D7: which of the ranked targets holds the body now (a seat a fallback took), when one does.
-          ...(r?.receipt?.held ? { held: r.receipt.held } : {}),
-          // 0.133: a walk's end, how far from its target it stood, metres
-          ...(r?.receipt?.away_m != null ? { away_m: r.receipt.away_m } : {}),
-          // A2-4: done as near as the crowd allows, the other body nearest its point
-          ...(r?.receipt?.held_off_by ? { held_off_by: r.receipt.held_off_by } : {}),
-          // #5063: a look or a point at a thing seen beyond its reach, made from afar: the world's words for it
-          ...(r?.receipt?.from_afar ? { from_afar: r.receipt.from_afar } : {}),
-          // #5152 follow-up: a sit by kind from the open ground: the seat taken, the place that holds it, how far it was
-          ...(r?.receipt?.sat_in ? { sat_in: r.receipt.sat_in } : {}),
-          // First-day round 4: aboard a balloon, when it takes off (done) or when this Soul can get off (refused).
-          ...(r?.receipt?.aboard ? { aboard: r.receipt.aboard } : {}),
-          // #5946: a walk to a place, whether this Soul is in it now
-          ...(typeof r?.receipt?.in_place === 'boolean' ? { in_place: r.receipt.in_place } : {}),
-          // R1b: refused, one offer of the same thing that would work instead; #5946: not in a raised place, its way up.
-          ...((phase === 'refused' || r?.receipt?.in_place === false) && r?.receipt?.try ? { try: r.receipt.try } : {}),
-          // A walk that could not get there: what it waited for, as the world's ladder named it (daemon stuck.mjs);
-          // #5946: or why a raised place has no way up on foot.
-          ...((phase === 'refused' || r?.receipt?.in_place === false) && r?.receipt?.why ? { why: r.receipt.why } : {}) };
-      }
-      if (message) {
-        return { ...sent, ...(r?.ok ? r : {}), phase: 'running', stillRunning: true, message: { id: message.id, text: String(message.text), at: message.at },
-          detail: `a new message from your owner came while this act runs: the act goes on unless your next act replaces it or \`stop ${sent.sequence}\` ends it; serve the message with \`act <act> --for ${message.id}\`` };
-      }
-      if (outlasts) {
-        const held = sent.lasts_s >= FOR_MOST_S;
-        return { ...sent, ...(r?.ok ? r : {}), phase: 'running', stillRunning: true, ...(last.ends_by ? { ends_by: last.ends_by } : {}),
-          detail: `running: ${held ? 'it goes on until your next act' : `it goes on ${sent.lasts_s} s, or until your next act`} or \`stop ${sent.sequence}\`${last.ends_by ? `; the world ends it by ${last.ends_by} at the latest` : ''}` };
-      }
-      return { ...sent, ...(r?.ok ? r : {}), phase: end ? 'running' : 'sent', stillRunning: true,
-        detail: `still running after ${Math.round(ms / 1000)} s: check with \`receipt ${sent.sequence}\`, or \`stop ${sent.sequence}\` to end it` };
-    }
-    await sleep(every);
-  }
-}
-
-/**
- * First day (28 Nov): an act sent with `--wait` while this Soul sits or lies is refused `resource-held`, and the daemon's
- * own hint says to rise first (`try: {act: '<ns>:rise', then, from}`). The client follows that hint once, in the same
- * call: rise, wait for it to be done, send the same act again, and answer with that second act's end and
- * `rose: {from, sequence}`. A rise that is refused (aboard a balloon away from its stop) is the answer, as before; any
- * other refusal is returned unchanged. Never more than one rise. `end` waits for an act's end (actEnd).
- */
-export async function riseFirst(ask, req, answer, { ms = ACT_WAIT_MS, end = actEnd } = {}) {
-  const hint = answer?.try;
-  if (answer?.phase !== 'refused' || answer.reason !== 'resource-held' || !/^[^\s:]+:rise$/.test(String(hint?.act ?? '')) || !hint.then) return answer;
-  // #5670: the rise waits to its end whatever arrives, so the act asked is always sent; that act's wait may end early.
-  const rose = await end(ask, await ask({ op: 'act', acts: [hint.act] }, DAEMON_PATIENCE_MS), { ms: ACT_WAIT_MS, mail: false });
-  if (rose?.phase !== 'done') return rose;
-  const again = await end(ask, await ask(req, DAEMON_PATIENCE_MS), { ms });
-  return again && typeof again === 'object' ? { ...again, rose: { from: hint.from ?? null, sequence: rose.sequence } } : again;
-}
-
-const STREAM_USAGE = 'stream [--kinds k,... | --all] [--no-hold] [--heartbeat <25m>] [--next] [--no-replay] | stream stop';
-/** #5921: `stream`'s words as its request: `stream stop`, else the stream's own options (`cli/stream.mjs`). */
-export function streamRequest(rest, soul) {
-  if (rest[0] === 'stop') return rest.length === 1 ? { req: { op: 'stream-stop' }, soul } : { refused: 'stream-usage', detail: STREAM_USAGE };
-  const words = [...rest], take = (flag) => { const k = words.indexOf(flag); if (k < 0) return undefined; const v = words[k + 1]; words.splice(k, 2); return v ?? ''; };
-  const flag = (f) => { const k = words.indexOf(f); if (k < 0) return false; words.splice(k, 1); return true; };
-  const kindsWords = take('--kinds'), beat = take('--heartbeat'), all = flag('--all'), noHold = flag('--no-hold'), hold = flag('--hold');
-  const next = flag('--next'), noReplay = flag('--no-replay');
-  if (words.length || (all && kindsWords !== undefined) || (hold && noHold)) return { refused: 'stream-usage', detail: STREAM_USAGE };
-  const k = kindsOf(kindsWords, all);
-  if (k.refused) return k;
-  const heartbeatMs = beat === undefined ? null : durationMs(beat);
-  if (beat !== undefined && heartbeatMs === null) return { refused: 'stream-heartbeat', detail: '--heartbeat <duration>: 10s to 24h, as 90s, 25m or 1h' };
-  return { req: { op: 'stream', stream: { kinds: k.kinds, hold: !noHold, next, replay: !noReplay, heartbeatMs } }, soul };
-}
-
-/** What an agent does with an owner's message (the skill's "serve each open message in one call"). */
-const SERVE = (id) => `act <act> --for ${id}, or ack ${id} "<reply>" --close done|failed`;
-
-/**
- * D2: the owner's messages, one line each: those open now, else the next to arrive; with `follow`, each as it
- * arrives until stopped. A message is printed once. A daemon that ended (quit, a crash) is started again by the next
- * ask, and its open messages are read again from the start, so none is missed.
- */
-export async function listen(ask, print, { follow = false, seconds = 60, pause = (ms) => new Promise((ok) => setTimeout(ok, ms)) } = {}) {
-  const printed = new Set(), failed = new Set();
-  let since, daemon;
-  for (;;) {
-    let got;
-    try { got = await ask({ op: 'listen', seconds, ...(since !== undefined ? { since } : {}) }, seconds * 1000 + DAEMON_PATIENCE_MS); } catch (e) { got = { ok: false, code: e.code ?? 'failed', detail: String(e.message ?? e).slice(0, 200) }; }
-    if (got?.ok !== true) {
-      if (!follow) return print(got);
-      // #5921: a failure is a line, once per code, and a fatal one ends it: a dead Soul never looks like a quiet one.
-      const code = String(got?.code ?? 'failed'), fatal = STREAM_FATAL.has(code);
-      if (!failed.has(code)) { failed.add(code); print({ ok: false, kind: 'error', code, detail: got?.detail ?? null, fatal }); }
-      if (fatal) return;
-      [since, daemon] = [undefined, undefined];
-      await pause(1000);
-      continue;
-    }
-    failed.clear();
-    // Another daemon than the last (it was restarted): its cursor means nothing here, so read its open messages.
-    const same = daemon === undefined || got.daemon === daemon;
-    [since, daemon] = [same ? got.cursor : undefined, got.daemon];
-    for (const m of got.mail) {
-      if (printed.has(m.id)) continue;
-      printed.add(m.id);
-      print({ ok: true, kind: 'mail', id: m.id, text: m.text, at: m.at, serve: SERVE(m.id) });
-    }
-    // R5: a wake the owner's rules fired, one line each (its rule, why, how many times since the last).
-    for (const w of got.wakes ?? []) print({ ok: true, kind: 'wake', rule: w.rule, why: w.why, count: w.count, ...(w.untrusted ? { untrusted: true } : {}) });
-    if (!follow && (printed.size || got.wakes?.length || got.timedOut)) return printed.size || got.wakes?.length ? undefined : print({ ok: true, mail: [], timedOut: true });
-  }
-}
-
 /** A local command: the Soul named, else the home's only Soul with a memory folder. */
 async function local({ local: op, soul: named, since, refs, force, ...asked }, home) {
   if (op === 'schedule') return schedule(home, named, asked);
-  if (op === 'help') return help(home, named, asked.topic);
+  // K12: an activity's words go first to the Soul's running client, which holds the creator's own kinds too.
+  if (op === 'help') return (asked.topic !== undefined && !pageOf(asked.topic) && asked.topic !== 'schedule-wake' && await clientHelp(home, named, asked.topic)) || help(home, named, asked.topic);
   if (op === 'listening') return listening(home, named, asked.args);
   const kept =existsSync(join(home, 'souls')) ? readdirSync(join(home, 'souls')).filter((s) => existsSync(join(soulDirOf(home, s), 'memory'))) : [];
   // A newly paired Soul has no memory folder yet, and may still remember.
@@ -858,24 +285,8 @@ function listening(home, named, args) {
   return { ok: true, soul, ...kept, next: kept.answer === 'yes' ? 'start `stream` as your harness watches it (help automation)' : 'run `stream stop` if a stream runs; then `pending` at the start of each turn' };
 }
 
-/** #3708: when an HTTPS site's news is due, one detached `news --fetch` checks it, at most every 5 minutes (as today). */
-function fetchNewsLater(home) {
-  try {
-    if (!feedDue(JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')), Date.now()).some((s) => s.startsWith('https:'))) return;
-    const mark = join(home, '.feed-check');
-    try { if (Date.now() - statSync(mark).mtimeMs < 5 * 60_000) return; } catch { /* never started */ }
-    writeFileSync(mark, '');
-    spawn(process.execPath, [fileURLToPath(import.meta.url), 'news', '--fetch'], { detached: true, stdio: 'ignore', env: { PATH: process.env.PATH ?? '', SOULS_HOME: home } }).on('error', () => {}).unref();
-  } catch { /* the next command tries */ }
-}
-
 const shq = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
 
-/**
- * R20 (#3328): `help schedule-wake`, the line an owner's scheduler runs so a message written while no chat is open is
- * served: `pending --check` gates a headless turn, which starts only when a message or a wake waits. The turn uses
- * the harness's own login.
- */
 /**
  * #3704 (today's `views <ref>... [--out f]`): one picture per name, at most six, each drawn by `shoot` (the public
  * stream, in this machine's browser; with no browser, its words). With several and `--out f.png`, f-1.png, f-2.png...
@@ -892,11 +303,6 @@ export async function runViews(args, shootOne) {
   return { ok: views.some((v) => v.ok !== false), views, source: 'drawn here from the public stream, as a visitor sees it' };
 }
 
-/**
- * #5921: the listening offer, asked once (`listening` answers it while null). The rest of what was `help listening`
- * is the automation page (`help listening` prints it) and the harnesses page (K32, #6083).
- */
-export const LISTENING_OFFER = 'May I keep a live listener running in this chat, so I answer messages from your Soul\'s page and its wake-ups within seconds? It runs only while this chat is open, writes nothing outside the Soul\'s folder, and you can stop it any time by saying \'stop listening\'.';
 /**
  * First day (26 Nov): `help` with no topic lists the commands, as a newcomer expects; it had answered an error. K32
  * (#6083): and the index of help pages, a line each; `help <topic>` is a page, printed as text (help/pages.mjs).
@@ -926,16 +332,6 @@ export function help(home, named, topic) {
   };
 }
 
-/**
- * R15 (#2757): the Soul's schedule, in its memory/schedule.md. Written here, with no daemon and no world; the daemon
- * reads the file when it changes. `add` starts the daemon if the Soul has a token, so the entry runs.
- */
-/** #5892: `schedule add --item <calendar id> <do>` is `schedule add "item <calendar id>" <do>`: it follows that item. */
-export function scheduleAddArgs(args) {
-  const k = args.indexOf('--item');
-  return k >= 0 ? [`item ${args[k + 1] ?? ''}`, ...args.filter((_, i) => i !== k && i !== k + 1)] : args;
-}
-
 async function schedule(home, named, { sub, args, until, missed }) {
   const souls = soulsWithTokens(home);
   const soul = chooseSoul(home, named, souls);
@@ -951,54 +347,6 @@ async function schedule(home, named, { sub, args, until, missed }) {
   let marks = {};
   try { marks = JSON.parse(readFileSync(runtimeOf(home, soul).state, 'utf8')).schedule?.marks ?? {}; } catch { /* no daemon yet */ }
   return { ok: true, soul, file: 'memory/schedule.md', ...listed(readSchedule(file), marks, Date.now()) };
-}
-
-/**
- * A carry step's `next` (the daemon's `nextStep`), made true to how it ended: none for a refused step (its refusal
- * says what to do); for a part seated in a bay, the bay as it stands now (`inspect`'s slots: built, or what is left).
- */
-export async function nextOf(ask, req, answer) {
-  if (!answer || typeof answer !== 'object') return;
-  if (answer.ok !== true || answer.stillRunning) { delete answer.next; const n = await clearNext(req, answer, (r) => ask(r, 15_000)); if (n) answer.next = n;
-    // #5377: a take of a part another crew holds can never go through: the one command left is to leave this crew
-    if (req.kind === 'part' && req.do === 'take' && answer.code === 'part.held-by-another') { delete answer.try; delete answer.receipt?.try; answer.next = `another crew holds it, so this crew has nothing to carry: leave it, then look: \`carry leave ${req.crew}\``; }
-    // #5377: a take refused because the front (the Soul that takes, its crew's leader) stands past its reach: the world
-    // names the point to stand at; the walk to its place in the crew can stop at the same spot again
-    const reach = req.kind === 'part' && req.do === 'take' && answer.code === 'part.grip-out-of-reach' && /^the front stands .*next: stand at \((-?\d+), (-?\d+)\) mm/.exec(String(answer.detail ?? ''));
-    if (reach) { delete answer.receipt?.try; answer.try = `walk ${Number(reach[1]) / 1000},${Number(reach[2]) / 1000} --wait`; }
-    // #5377 (#5528): a put refused because one of this crew's own holders stands where the part goes: the world's next
-    // is the crew's walk to its places at the slot, then the put again
-    const why = String(answer.detail ?? answer.receipt?.answers?.at(-1)?.detail ?? '');
-    if (req.kind === 'part' && req.do === 'put' && (answer.code ?? answer.receipt?.answers?.at(-1)?.reason) === 'site.occupied' && req.slot && / holds .* would stand where it goes/.test(why) && /next: carry to /.test(why)) {
-      delete answer.try; delete answer.receipt?.try; answer.next = `one of this crew stands where it goes: the crew walks to its places at the slot, then seats it: \`carry to ${req.crew} ${req.into} ${req.slot}\``;
-    }
-    return; }
-  if (req.do === 'offer' && answer.crew) answer.next = nextStep({ ...req, crew: answer.crew });
-  // A walk that ended while the crew holds nothing: the carry broke off on the way, and the load lies where it was.
-  if (req.do === 'to' && req.kind !== 'part') {
-    const crew = (await ask({ op: 'carry', do: 'list' }, 15_000).catch(() => null))?.crews?.find((c) => c.id === (answer.crew ?? req.crew));
-    if (crew && !crew.holds.length) {
-      answer.carry = 'broke off';
-      answer.next = 'the crew holds nothing now: the carry broke off and the load was set down on the way (`wait` shows set-down and why; carriers-apart: a carrier fell more than 1 m from its place). Take it again; the front\'s carry to walks the whole crew';
-    }
-  }
-  if (req.kind === 'part' && req.do === 'put' && /^[0-9a-f]{32}-\d+$/.test(String(req.into ?? ''))) {
-    const bay = await ask({ op: 'inspect', this: req.into }, 15_000).catch(() => null);
-    if (bay?.ok && bay.built) answer.next = nextStep(req, { bay });
-  }
-}
-
-/** 0.135 C: the crew an offer made, a crew in the copy that was not there before it and that this Soul fronts (two
- *  Souls offering at once each see both new crews), or the only new one: `{crew}`, or a note. */
-export async function newCrew(ask, before, { tries = 25, sleep = (t) => new Promise((ok) => setTimeout(ok, t)) } = {}) {
-  for (let i = 0; i < tries; i++) {
-    const listed = await ask({ op: 'carry', do: 'list' }, DAEMON_PATIENCE_MS);
-    const fresh = (listed?.crews ?? []).filter((c) => !before.includes(c.id));
-    const made = fresh.find((c) => (c.with ?? []).some((m) => m.name === 'you' && m.role === 'front')) ?? (fresh.length === 1 ? fresh[0] : null);
-    if (made) return { crew: made.id };
-    await sleep(200);
-  }
-  return { crew: null, note: 'the crew is not in the copy yet: `carry list` names it' };
 }
 
 if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
@@ -1026,13 +374,18 @@ if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
   try {
     const home = findHome({ cwd: process.cwd(), env: process.env, homedir: homedir(), adds: ADDS.has(process.argv[2]), named: homeNamed });
     newsHome = home;
+    keepGoodSettings(home); // #6073: the settings' last good copy, for `doctor --fix`
     if (asked.local === 'away') {
       const answer = await awayCommand(asked.args, { home, env: process.env, script: fileURLToPath(import.meta.url) });
       out(answer); process.exit(answer.ok === false ? 1 : 0);
     }
+    if (asked.local === 'automation') {
+      const { automationCommand } = await import('../home/automation.mjs');
+      const answer = await automationCommand(asked.args, { home, env: process.env });
+      out(answer); process.exit(answer.ok === false ? 1 : 0);
+    }
     // 4 Dec: `version` needs no daemon: the client in use, what the home's site serves and whether it is behind.
     if (process.argv[2] === 'version') { out({ ok: true, ...await versionReport({ home }) }); process.exit(0); }
-    if (!['news', 'pair', 'start'].includes(process.argv[2])) fetchNewsLater(home);
     // A session's first commands say when the home's site serves a newer client: asked beside the daemon, kept 10 min.
     // A failing answer (daemon-not-started) carries it too.
     updating = ['status', 'look'].includes(req?.op) ? clientUpdate({ home }).catch(() => null) : null;
@@ -1157,6 +510,8 @@ if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
       const awayOn = req.quit && answer && typeof answer === 'object' ? awayServesOthers(home, soul) : null;
       if (awayOn) answer.away = awayOn;
       if (req.op === 'status' && answer && typeof answer === 'object') answer.client = clientVersions(home);
+      // K29: a wait that reached its time limit is a turn that found nothing: counted on the home's list, never charged.
+      if (req.op === 'wait' && answer?.timedOut === true) recordTurn(home, { at: Date.now(), cause: 'a wait reached its time limit', souls: [soul], charged: false, why: 'found nothing' });
       // R20: pending --check prints nothing: exit 0 when a turn has something to serve, 1 when not, 2 on a failure.
       if (req.op === 'pending' && !req.list) {
         if (answer.ok !== true) throw Object.assign(new Error(answer.detail ?? 'pending failed'), { code: answer.code });
@@ -1169,7 +524,7 @@ if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
       process.exitCode = 2;
     } else {
       const update = await updating;
-      out({ ok: false, code: e.code ?? 'failed', detail: String(e.message ?? e).slice(0, 200), ...(update ? { update } : {}) });
+      out(withDoctor({ ok: false, code: e.code ?? 'failed', detail: String(e.message ?? e).slice(0, 200), ...(update ? { update } : {}) }, newsHome));
       process.exitCode = 1;
     }
   }
