@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createHash} from 'node:crypto';
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
 import {setupParts} from './build-setup.mjs';
 import {makePlan, PRESETS, V1_PRESETS} from './make-plan.mjs';
 import {ROW} from './first-build.mjs';
@@ -54,4 +56,43 @@ test('single-bay final sheet uses the native passing pile and retains every othe
   const historical = parts.map(p => p.place === 'sheet_1_2' ? {...p, op: {...p.op, at: [-0.9000000000000004, 0, 10.307]}} : p);
   assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'),
     '8795fa4c277867dcd28ab4459cc43887f21fbbf5a360347f5e066ee8837aeba6');
+});
+
+
+const westFixture = new URL('./fixtures/single-bay-west.json', import.meta.url);
+const westHash = 'f713a05ca2c3d8a95fb93636df695f8ad393e19d8b8f33135fee561010229cf5';
+
+test('west candidate retains the exact native preparation bytes and substitutes only ground', () => {
+  const bytes = fs.readFileSync(westFixture);
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), westHash);
+  const native = JSON.parse(bytes);
+  for (const ground of ['candidate-ground', null]) {
+    const parts = setupParts('single_bay_west', ground);
+    assert.deepEqual(parts, native.map(part => ({...part, op: {...part.op, in: ground}})));
+  }
+  assert.deepEqual(JSON.parse(fs.readFileSync(westFixture)), native);
+});
+
+test('west candidate changes only the two sheet positions from normal preparation', () => {
+  const original = setupParts('single_bay', 'fixture-ground');
+  const candidate = setupParts('single_bay_west', 'fixture-ground');
+  const positions = {sheet_1_1: [1.5, 0, 7.9], sheet_1_2: [1.5, 0, 9.2]};
+  assert.deepEqual(candidate, original.map(part => positions[part.place]
+    ? {...part, op: {...part.op, at: positions[part.place]}} : part));
+});
+
+test('west candidate refuses changed raw preparation bytes before using valid JSON', t => {
+  const read = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (file, ...args) => {
+    const bytes = read(file, ...args);
+    return String(file).endsWith('/fixtures/single-bay-west.json')
+      ? Buffer.concat([Buffer.from(bytes), Buffer.from('\n')]) : bytes;
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => setupParts('single_bay_west', 'fixture-ground'), /preparation revision mismatch/);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
 });

@@ -1,4 +1,6 @@
 // Creator setup only. No operation from this module runs after build joins.
+import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {partsBatch, frameBatch, sheetsBatch, ROW} from './first-build.mjs';
 import {makePlan, PRESETS} from './make-plan.mjs';
 import {v1BuildPlan} from './v1-build-plan.mjs';
@@ -36,6 +38,13 @@ function corridorParts(ground) {
 }
 
 export function setupParts(preset, ground) {
+  // Candidate creator input only; the full native build has not passed.
+  if (preset === 'single_bay_west') {
+    const bytes = readFileSync(new URL('./fixtures/single-bay-west.json', import.meta.url));
+    if (createHash('sha256').update(bytes).digest('hex') !== 'f713a05ca2c3d8a95fb93636df695f8ad393e19d8b8f33135fee561010229cf5')
+      throw new Error('V1 preparation revision mismatch');
+    return JSON.parse(bytes).map(part => ({...part, op: {...part.op, in: ground}}));
+  }
   // Existing served shade preparation: standing bents on their targets, rails
   // 500 mm outside theirs, and the cloth below its target. All remain loose.
   if (preset === 'timber_shade') {

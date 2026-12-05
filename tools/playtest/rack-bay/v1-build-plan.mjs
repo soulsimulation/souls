@@ -11,6 +11,7 @@ export const V1_BUILD_CASES = Object.freeze({
   corridor: {entry: 'deck_corridor_3', count: 31, sha256: '2d64a3220183f10219b6f45b3f1b791d3d9bdd3209863083466623662879bd95'},
   partial_deck: {entry: 'deck_partial_2', count: 23, sha256: '4216d0682954ea58ad036a1bc9add7a325dbf2597f08e7869ce9c87d9e9acb65'},
   timber_shade: {entry: 'timber_shade', count: 5, sha256: '2b3e43f416dece8ba30da92843beee03dc92911715b2b899f349ba559a9d46bd'},
+  single_bay_west: {entry: 'deck_single', count: 13, sha256: '25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f'},
 });
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 export function v1BuildPlan(preset, {root = REPO_ROOT} = {}) {
