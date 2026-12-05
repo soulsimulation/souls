@@ -5,11 +5,12 @@
 #              must be stamped at that head (release-client.mjs check): eden-sync.yml stamps it on main after each client
 #              change, so a release never makes a commit of its own that needs CI again (0.133 R13; #1969)
 #   v2         (v2=true, the default) Engine v2's release at the same sha: release-v2.yml, called twice. v2 builds and
-#              stages by hash beside ship; v2-move, after ship's verdict, runs Eden's reseed when asked (reseed=fresh or
+#              stages by hash; v2-move, once v2 has staged and before ship and eyes start (#5829: the page is walked
+#              against the origin, gateway and worlds it was built for), runs Eden's reseed when asked (reseed=fresh or
 #              a label; Eden is then the canary) and the move by canary and the news entry (a dry run: the reseed's
-#              pre-check only). Preflight runs Engine v2's checks first (the merge queue's green ci run at the sha
-#              counts), so a refusal on either side stops both before anything moves. eden-check then reads /w/eden/;
-#              publish waits for all of it and makes the tag, Release and changelog once
+#              pre-check and the plans only). Preflight runs Engine v2's checks first (the merge queue's green ci run at
+#              the sha counts), so a refusal on either side stops both before anything moves. eden-check then reads
+#              /w/eden/; publish waits for all of it and makes the tag, Release and changelog once
 #   ship       in the `production` environment: tools/world-launcher/deploy/ship.sh, the committed root-only release:
 #              snapshot, stage, boot rehearsal of every world, backup, probe, activate, healthz, walks, poster, stall,
 #              cdn-walk. With dry_run (the DEFAULT) it runs `ship.sh --no-switch`: every step for real except the
@@ -286,9 +287,10 @@ jobs:
           exit $status
 
   ship:
-    needs: [preflight, receipts]
-    # receipts_only ends at the receipts (#2262); a real ship needs them clean, a dry run (no-switch) does not check them first
-    if: ${{ !cancelled() && !inputs.receipts_only && !inputs.feed_only && !inputs.eyes_only && needs.preflight.result == 'success' && (needs.receipts.result == 'success' || ((inputs.dry_run || inputs.gate == 'report') && needs.receipts.result == 'skipped')) }}
+    needs: [preflight, receipts, v2-move]
+    # receipts_only ends at the receipts (#2262); a real ship needs them clean, a dry run (no-switch) does not check them first.
+    # #5829: with v2, only once Engine v2 has moved, so the new page is probed and walked against the origin it needs.
+    if: ${{ !cancelled() && !inputs.receipts_only && !inputs.feed_only && !inputs.eyes_only && needs.preflight.result == 'success' && (needs.receipts.result == 'success' || ((inputs.dry_run || inputs.gate == 'report') && needs.receipts.result == 'skipped')) && (needs.v2-move.result == 'success' || (!inputs.v2 && needs.v2-move.result == 'skipped')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 240   # setup + the 20-min eyes wait + ship.sh + the 45-min verdict wait + margin, so the verdict and its rollback line always print
     environment: production
@@ -506,6 +508,7 @@ jobs:
           RUN: ${{ github.run_id }}.${{ github.run_attempt }}
           DRY_RUN: ${{ inputs.dry_run }}
           LABEL: ${{ needs.preflight.outputs.label }}
+          V2: ${{ inputs.v2 }}
         run: |
           # Fails closed: no pass from ship/eyes.mjs for this run means no publish. After a real activation the summary
           # names the code-only rollback, which needs no ssh (rollback.yml, ship.sh's ROLLBACK.txt).
@@ -523,6 +526,8 @@ jobs:
             else
               echo "::error::nothing was activated (no eyes, or ship.sh stopped before the activation); nothing to publish"
             fi
+            # #5829: Engine v2 moved before ship started, and stays moved under the page that stayed live
+            [ "$DRY_RUN" != false ] || [ "$V2" != true ] || echo "Engine v2 is already live at ${SHA:0:12} (v2-move ran before ship): fix forward and dispatch again, or take it back with rollback-v2.yml (v2/docs/release.md)" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
           if node tools/world-launcher/deploy/ship/handover.mjs wait "$SHA" release/eyes --run "$RUN" --want final --timeout-min 45 --every-s 30; then
@@ -531,7 +536,8 @@ jobs:
           echo "eyes: FAIL or no verdict in 45 min" >> "$GITHUB_STEP_SUMMARY"
           if [ "$DRY_RUN" = false ]; then
             cmd=$(rollback_line)
-            { echo "The release IS live and its browser checks failed. Decide; to roll code back (no ssh, no data touched):"; echo; echo "    $cmd"; } >> "$GITHUB_STEP_SUMMARY"
+            { echo "The release IS live and its browser checks failed. Decide; to roll code back (no ssh, no data touched):"; echo; echo "    $cmd"
+              [ "$V2" != true ] || { echo; echo "Engine v2 moved before the page (v2-move): rollback-v2.yml takes it back (v2/docs/release.md)."; }; } >> "$GITHUB_STEP_SUMMARY"
             echo "::error::we-${SHA:0:12} is live and its browser checks failed or never reported. Rollback: $cmd"
           else
             echo "::error::the browser checks failed or never reported (dry run: nothing went live)"
@@ -564,8 +570,9 @@ jobs:
   # commit status exactly as from a workstation (#1438). eyes_only: the walks, poster and stall alone, against the live
   # build, from any ref, with no environment and no secret. A hardware GL renderer or nothing: no SwiftShader.
   eyes:
-    needs: [preflight, receipts]
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && (inputs.eyes_only || (inputs.eyes == 'gpu-runner' && !inputs.receipts_only && !inputs.feed_only && (needs.receipts.result == 'success' || ((inputs.dry_run || inputs.gate == 'report') && needs.receipts.result == 'skipped')))) }}
+    needs: [preflight, receipts, v2-move]
+    # #5829: as ship, only once Engine v2 has moved: the probe starts watching when this job starts, so nothing moves under it
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (inputs.eyes_only || (inputs.eyes == 'gpu-runner' && !inputs.receipts_only && !inputs.feed_only && (needs.receipts.result == 'success' || ((inputs.dry_run || inputs.gate == 'report') && needs.receipts.result == 'skipped')) && (needs.v2-move.result == 'success' || (!inputs.v2 && needs.v2-move.result == 'skipped')))) }}
     runs-on: [self-hosted, souls-timed]
     timeout-minutes: 150   # setup, up to 45 min for the ship job's handover, the 60-min release window, the checks
     # SIM_PROBE_GOD_JSON is a production-environment secret, which reaches only a job in that environment (main only).
@@ -675,10 +682,13 @@ jobs:
         run: '[ -z "$PER_RUN" ] || rm -rf "$PER_RUN"'
 
   # 0.133 R13: Engine v2's release at the same sha (one run, both releases): release-v2.yml, called twice. v2 builds and
-  # stages by hash beside ship, under ship's own conditions (preflight's checks and, for a real ship, the receipts), so
-  # neither side starts alone. v2-move runs only after ship's verdict, so Eden's page never moves under ship's eyes:
-  # the reseed (pre-check only in a dry run) when asked, then the move by canary and the news entry. publish below
-  # makes the tag, Release and changelog once.
+  # stages by hash, under ship's own conditions (preflight's checks and, for a real ship, the receipts), so neither side
+  # starts alone. #5829: v2-move runs as soon as v2 has staged, and ship and eyes wait for it. The origin, gateway and
+  # worlds a new page reads are moved before that page is activated, probed and walked (0.153's page needed a route
+  # only the new origin serves, and failed its walks against the old one). Eden's page still never moves under the
+  # checks: the whole move ends before the eyes job starts. A real ship's old page reads the new origin until the
+  # activation, so the origin keeps serving what the page before it reads. A dry run moves nothing: the reseed's
+  # pre-check and the plans. publish below makes the tag, Release and changelog once.
   v2:
     needs: [preflight, receipts]
     if: ${{ !cancelled() && inputs.v2 && !inputs.receipts_only && !inputs.feed_only && !inputs.eyes_only && needs.preflight.result == 'success' && (needs.receipts.result == 'success' || ((inputs.dry_run || inputs.gate == 'report') && needs.receipts.result == 'skipped')) }}
@@ -700,8 +710,8 @@ jobs:
       part: stage
 
   v2-move:
-    needs: [preflight, ship, v2]
-    if: ${{ !cancelled() && inputs.v2 && needs.ship.result == 'success' && needs.v2.result == 'success' }}
+    needs: [preflight, v2]
+    if: ${{ !cancelled() && inputs.v2 && needs.v2.result == 'success' }}
     permissions:
       contents: write
       pull-requests: write

@@ -168,7 +168,8 @@ export type Input = {
   asker: { sees: string[] | 'all' };
 };
 export type Read = [string, unknown];
-export type Fix = { form: string; args?: Record<string, unknown> } | { step: string; [key: string]: unknown };
+/** A fix's `takes`: the arguments its form needs that the fix cannot give (a television's `show` needs `words`). */
+export type Fix = { form: string; args?: Record<string, unknown>; takes?: string[] } | { step: string; [key: string]: unknown };
 export type Verdict =
   | { verdict: 'yes'; read: Read[] }
   | { verdict: 'no'; reason: string; need: number; detail: Record<string, unknown>; fix: Fix | null; read: Read[]; says?: string }
@@ -235,14 +236,21 @@ export function decide(input: Input): Verdict {
   // A fix taken only from data: a form of this kind that anyone, or its holder, may start as an act and has an effect
   // that meets the need. A holder's form refused for want of holding names its own fix (take).
   // `ready`, when given, passes over a form its own needs would refuse now (a dimmer step on a lamp that is dark).
+  // A form that needs no argument (one the world does not choose by a `select`) comes first, then name order; a fix
+  // that needs arguments names them in `takes` (#5980: switch_off, not show, which needs words).
   const formFix = (meets: (e: Effect) => boolean, ready?: (f: Form) => boolean): Fix | null => {
+    let first: Fix | null = null;
     for (const name of sorted(entry.forms)) {
       const f = entry.forms![name];
       if (name === act.form || (f.who !== 'anyone' && f.who !== 'holder') || f.starts !== 'act') continue;
       if (ready && !ready(f)) continue;
-      if ((f.effects ?? []).some(meets)) return { form: name };
+      if (!(f.effects ?? []).some(meets)) continue;
+      const takes = f.takes && typeof f.takes === 'object' && !Array.isArray(f.takes) ? f.takes : {};
+      const needed = sorted(takes).filter((k) => !has(takes[k], 'select'));
+      if (!needed.length) return { form: name };
+      first ??= { form: name, takes: needed };
     }
-    return null;
+    return first;
   };
 
   const hands = (): Record<string, string | null> | string => {

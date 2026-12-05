@@ -1,6 +1,8 @@
 //! A creator's uploads through the gateway (#3697, `uploads.rs`): a picture checked in the child, stripped of its
 //! metadata and allowed, then served by its hash; a file that is not one refused by its check's name; a Soul's token
-//! refused; and, with every upload held for review, a held upload answered `held` and never served.
+//! refused; and, with every upload held for review, a held upload answered `held` and never served. A model's walkable
+//! tops (#5916) are answered as `geometry.floors` rows, or the rule's refusal by name; measured in the check's child
+//! after the upload is written, so one cut off by the child's bounds leaves the upload kept and served.
 
 use std::sync::Arc;
 
@@ -112,6 +114,15 @@ fn field<'a>(json: &'a str, key: &str) -> Option<&'a str> {
 
 /// A gateway taking uploads into `dir` (every one held with `hold`), with a creator's and a Soul's tokens.
 async fn gateway(tag: &str, hold: bool) -> (String, Token, Token, std::path::PathBuf) {
+    gateway_with(tag, hold, |u| u).await
+}
+
+/// [`gateway`], its uploads passed through `with` first.
+async fn gateway_with(
+    tag: &str,
+    hold: bool,
+    with: impl FnOnce(Uploads) -> Uploads,
+) -> (String, Token, Token, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!("gatewayd-uploads-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let creator = Grant::Actor(Actor::Creator(Id::new(Scope([0xc0; 16]), 1).unwrap()));
@@ -131,7 +142,7 @@ async fn gateway(tag: &str, hold: bool) -> (String, Token, Token, std::path::Pat
     );
     let _ = gw
         .uploads
-        .set(Uploads::open(&dir, checker(), hold).unwrap());
+        .set(with(Uploads::open(&dir, checker(), hold).unwrap()));
     let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = tcp.local_addr().unwrap().to_string();
     tokio::spawn(axum::serve(tcp, socket::router(gw)).into_future());
@@ -221,6 +232,147 @@ async fn a_held_upload_is_answered_held_and_never_served() {
     assert!(
         dir.join("held").join(hash).is_file(),
         "kept apart for review"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A GLB of flat quads (float positions, u16 indices), each `(y, [x0, z0, x1, z1], up)` in metres.
+fn glb(quads: &[(f32, [f32; 4], bool)]) -> Vec<u8> {
+    let mut tris = Vec::new();
+    for &(y, [x0, z0, x1, z1], up) in quads {
+        let (a, b, c, d) = ([x0, y, z0], [x0, y, z1], [x1, y, z1], [x1, y, z0]);
+        if up {
+            tris.extend([[a, b, c], [a, c, d]]);
+        } else {
+            tris.extend([[a, c, b], [a, d, c]]);
+        }
+    }
+    let mut bin = Vec::new();
+    for v in tris.iter().flatten().flatten() {
+        bin.extend_from_slice(&v.to_le_bytes());
+    }
+    let positions = bin.len();
+    let n = tris.len() * 3;
+    for i in 0..n {
+        bin.extend_from_slice(&(i as u16).to_le_bytes());
+    }
+    bin.resize(bin.len().next_multiple_of(4), 0);
+    let mut text = format!(
+        r#"{{"asset":{{"version":"2.0"}},"buffers":[{{"byteLength":{}}}],"bufferViews":[{{"buffer":0,"byteLength":{positions}}},{{"buffer":0,"byteOffset":{positions},"byteLength":{}}}],"accessors":[{{"bufferView":0,"componentType":5126,"count":{n},"type":"VEC3"}},{{"bufferView":1,"componentType":5123,"count":{n},"type":"SCALAR"}}],"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0}},"indices":1}}]}}],"nodes":[{{"mesh":0}}],"scenes":[{{"nodes":[0]}}],"scene":0}}"#,
+        bin.len(),
+        n * 2
+    );
+    while !text.len().is_multiple_of(4) {
+        text.push(' ');
+    }
+    let mut out = b"glTF".to_vec();
+    out.extend_from_slice(&2u32.to_le_bytes());
+    out.extend_from_slice(&((12 + 8 + text.len() + 8 + bin.len()) as u32).to_le_bytes());
+    out.extend_from_slice(&(text.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"JSON");
+    out.extend_from_slice(text.as_bytes());
+    out.extend_from_slice(&(bin.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"BIN\0");
+    out.extend_from_slice(&bin);
+    out
+}
+
+/// The `tops` of an upload's answer (its last field), as the JSON text it was sent as.
+fn tops_of(answer: &str) -> &str {
+    assert!(replica::rules::json::parse(answer).is_ok(), "{answer}");
+    let (_, t) = answer
+        .split_once(",\"tops\":")
+        .unwrap_or_else(|| panic!("no tops: {answer}"));
+    t.strip_suffix('}').unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_uploaded_model_s_walkable_tops_are_measured_and_answered_as_floor_rows() {
+    let (base, creator, _, dir) = gateway("tops", false).await;
+    // A 3 m deck 0.3 m high (its top and its underside) and a 1.5 m block top at 1.2 m beside it. Fitted base-centred,
+    // x spans -1.5..4.5 m, so the model moves 1.5 m to -x.
+    let deck = glb(&[
+        (0.3, [-1.5, -1.5, 1.5, 1.5], true),
+        (0.0, [-1.5, -1.5, 1.5, 1.5], false),
+        (1.2, [3.0, -0.75, 4.5, 0.75], true),
+    ]);
+    let (status, _, body) = http(&base, "POST", PATH, Some(creator.reveal()), &deck).await;
+    let answer = String::from_utf8(body).unwrap();
+    println!("model upload: {status} {answer}");
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(field(&answer, "format"), Some("glb"));
+    assert_eq!(
+        tops_of(&answer),
+        r#"{"version":1,"floors":[{"top_mm":300,"size_mm":[3000,3000],"at_mm":[-1500,0]}],"higher":[{"top_mm":1200,"size_mm":[1500,1500],"at_mm":[2250,0]}]}"#
+    );
+    // The same model again: the same rows, kept.
+    let (_, _, again) = http(&base, "POST", PATH, Some(creator.reveal()), &deck).await;
+    assert_eq!(
+        tops_of(&String::from_utf8(again).unwrap()),
+        tops_of(&answer)
+    );
+
+    // A 5 km floor the check allows and the rule will not measure: kept, and the refusal answered by name.
+    let vast = glb(&[(0.0, [0.0, 0.0, 5000.0, 5000.0], true)]);
+    let (status, _, body) = http(&base, "POST", PATH, Some(creator.reveal()), &vast).await;
+    let answer = String::from_utf8(body).unwrap();
+    println!("vast upload: {status} {answer}");
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(field(&answer, "state"), Some("allowed"));
+    assert!(
+        tops_of(&answer).starts_with(r#"{"refused":"tops.too-many-cells","detail":"#),
+        "{answer}"
+    );
+
+    // A picture has no tops.
+    let (_, _, body) = http(&base, "POST", PATH, Some(creator.reveal()), &png("x")).await;
+    let answer = String::from_utf8(body).unwrap();
+    assert!(!answer.contains("\"tops\""), "{answer}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_top_whose_centre_falls_on_a_half_millimetre_stays_within_it() {
+    let row = assets::tops::Row {
+        top_mm: 374,
+        lo_mm: [-1500, -1501],
+        hi_mm: [4651, 1950],
+    };
+    // x: -1500..4651 centres on 1575.5 mm, so the row is -1500..4650; z the same, -1501..1949.
+    assert_eq!(
+        gatewayd::uploads::floor_row(&row),
+        r#"{"top_mm":374,"size_mm":[6150,3450],"at_mm":[1575,224]}"#
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_measurement_cut_off_by_the_child_s_bounds_leaves_the_upload_kept_and_served() {
+    // The tops child is given 1 ms, so every measurement is cut off; the check itself keeps its own bounds.
+    let (base, creator, _, dir) = gateway_with("tops-cut", false, |u| {
+        u.with_tops_checker(assets::child::Checker {
+            time: std::time::Duration::from_millis(1),
+            ..assets::child::Checker::new(checker())
+        })
+    })
+    .await;
+    let deck = glb(&[(0.3, [-1.5, -1.5, 1.5, 1.5], true)]);
+    let (status, _, body) = http(&base, "POST", PATH, Some(creator.reveal()), &deck).await;
+    let answer = String::from_utf8(body).unwrap();
+    println!("cut-off upload: {status} {answer}");
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(field(&answer, "state"), Some("allowed"));
+    assert!(
+        tops_of(&answer).starts_with(r#"{"refused":"tops.limit","detail":"#),
+        "{answer}"
+    );
+    // Written before it was measured: on the disk and served.
+    let hash = field(&answer, "hash").unwrap();
+    assert!(dir.join(hash).is_file());
+    assert_eq!(
+        http(&base, "GET", &format!("/v2/uploads/{hash}"), None, &[])
+            .await
+            .0,
+        200
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

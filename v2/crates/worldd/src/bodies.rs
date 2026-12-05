@@ -328,11 +328,15 @@ pub struct Bodies {
     /// could not place again where the log had it, by name: `climb-out` or `resume-nearest` (carried on along a clean
     /// way), `resume-seated` (back in the place it was climbing out of), `resume-seated-other` (that place taken:
     /// another free place of its thing), `resume-placed` (standing at its floor's nearest free legal point),
-    /// `resume-stood` (logged seated, its seat taken or gone: standing) or `resume-entry` (standing at the world's entry).
+    /// `resume-stood` (logged seated, its seat taken or gone: standing), `resume-lifted` (logged more than 35 mm below
+    /// its floor, its ground corrected since: standing on it, #5993) or `resume-entry` (standing at the world's entry).
     /// Each is also an entry on the body ([`crate::unstick::restarted`]).
     pub resumed: Vec<(Id, &'static str)>,
     /// The restart's entries the next step writes: body, how, node, from and to ([`Bodies::restarted_as`]).
     restarts: Vec<(Id, &'static str, Id, Vec3, Vec3)>,
+    /// The bodies found sunk after the last tick (#5916, [`sim::walk::town::BODY_SUNK`]): each named once when it
+    /// becomes so, and counted in health ([`crate::measures::SUNK`]).
+    sunk: BTreeSet<Id>,
     /// The bodies placed at their floor's nearest legal point with no clean way on, each with its floor, where the log
     /// had it and its build: [`Bodies::begin`] seats each again or leaves it standing there.
     held_off: Vec<(Id, Id, Vec3, Build)>,
@@ -597,6 +601,7 @@ impl Bodies {
             wind_log: Vec::new(),
             resumed: Vec::new(),
             restarts: Vec::new(),
+            sunk: BTreeSet::new(),
             held_off: Vec::new(),
             unstuck: crate::unstick::Unstuck::default(),
             wind_moves: BTreeMap::new(),
@@ -941,6 +946,7 @@ impl Bodies {
             detail: "no prepared geometry".into(),
         })?;
         let mut resume = None;
+        let mut lifted = None;
         let body = match placed.get(&body.id) {
             Some((p, _)) => match p.support {
                 Support::Surface { surface, .. } => match surfaces.get(&surface) {
@@ -962,6 +968,8 @@ impl Bodies {
                         let clean = r.to();
                         match r {
                             sim::slots::Resumed::Stood => {}
+                            // Below its floor (its ground corrected since, #5993): placed on it at once, named.
+                            sim::slots::Resumed::Lifted(_) => lifted = Some((surface, p.position)),
                             sim::slots::Resumed::Held => resume = Some((surface, None, r)),
                             _ => resume = clean.map(|to| (surface, Some(to), r)),
                         }
@@ -1007,11 +1015,19 @@ impl Bodies {
         let id = body.id;
         let logged = match (&resume, placed.get(&id)) {
             (Some((_, None, _)), Some((p, _))) => *p,
+            (_, Some((p, _))) if lifted.is_some() => *p,
             _ => body.pose,
         };
         self.logged.insert(id, logged);
         self.add_body_built(family.clone(), body, build)?;
         let from = logged.position;
+        // Lifted onto its corrected ground (#5993): named, with the height the log had and the one it stands at.
+        if let Some((floor, was)) = lifted
+            && let Some(b) = self.runner.controller.body(id)
+        {
+            let to = b.pose.position;
+            self.restarted_as(id, "resume-lifted", floor, was, to);
+        }
         match resume {
             // Carried no faster up or down than a walk climbs (#5695): a body killed high on a step down from a raised
             // standing slot comes down at the step's own pace, never dropped.
@@ -1137,15 +1153,46 @@ impl Bodies {
         }
     }
 
+    /// The invariant that no body stands below what it stands on (#5916): every body the mover holds, against the
+    /// town's ground ([`Town::sunk`]). One newly sunk is named on the world's error output, by
+    /// [`sim::walk::town::BODY_SUNK`]; the count is the world's health (`sunk`). Nothing is moved: a sunk body is a
+    /// fault to explain, not to hide.
+    fn sunk_after_tick(&mut self) {
+        let now: BTreeSet<Id> = self
+            .runner
+            .controller
+            .bodies()
+            .filter_map(|b| {
+                let below = self.town.sunk(b)?;
+                if !self.sunk.contains(&b.id) {
+                    eprintln!(
+                        "worldd: {}: {} at ({}, {}, {}) µm, {below} µm below what it stands on",
+                        sim::walk::town::BODY_SUNK,
+                        replica::world_model::show(b.id),
+                        b.pose.position.x,
+                        b.pose.position.y,
+                        b.pose.position.z
+                    );
+                }
+                Some(b.id)
+            })
+            .collect();
+        let began = now.difference(&self.sunk).count() as u64;
+        crate::measures::SUNK.saw(now.len() as u64, began);
+        self.sunk = now;
+    }
+
     /// What a restart did with `body`, by name `how` (`resumed`), and the entry on it the next tick writes: on `node`,
     /// from where the log had it to where it is placed or carried.
     fn restarted_as(&mut self, body: Id, how: &'static str, node: Id, from: Vec3, to: Vec3) {
         eprintln!(
-            "worldd: restart: {} {how}: from ({}, {}) to ({}, {}) µm",
+            "worldd: restart: {} {how}: from ({}, {}, {}) to ({}, {}, {}) µm",
             replica::world_model::show(body),
             from.x,
+            from.y,
             from.z,
             to.x,
+            to.y,
             to.z
         );
         self.resumed.push((body, how));
@@ -1600,7 +1647,8 @@ impl Bodies {
     /// frame's standing place sent to a point 2 m from its foot climbs down; one on a deck sent to a point on it stays
     /// up). A point in a doorway's or a stair's clearance is walked to as before (#5254: moved out to a walker's
     /// clearance, ended `walk.goal-moved`), and so is one with no ground under it within a walker's goal tolerance
-    /// of ground a body stands on ([`STOPPED_SHORT_MM`]); farther, it is refused `walk.no-ground-there`, naming the
+    /// of ground a body stands on ([`STOPPED_SHORT_MM`]), on that ground's level (#5596: a raised floor's, not the
+    /// open ground cut out under it); farther, it is refused `walk.no-ground-there`, naming the
     /// nearest point the walker may stand on and reach on the spot tables' rings out to 7 m (map lookups only).
     fn ground_point(&mut self, body: Id, p: Vec3) -> R<Target> {
         let ground = self.town.ground;
@@ -1616,12 +1664,11 @@ impl Bodies {
             _ if passage => return Ok(Target::new(ground, p)),
             _ => {}
         }
+        // Ground within a walker's goal tolerance: the level it is on, the point in its frame (#5596: a point in the
+        // clearance of a raised floor's wall is walked to on that floor, not on the open ground beside the building).
         let near = i64::try_from(STOPPED_SHORT_MM).unwrap_or(0) * 1000;
-        if view
-            .standable_near(&b, p, sim::spots::REACH_PITCH, near)
-            .is_some()
-        {
-            return Ok(Target::new(ground, p));
+        if let Some((node, at)) = view.level_near(&b, p, near) {
+            return Ok(Target::new(node, at));
         }
         let (pitch, far) = (sim::spots::PITCH, sim::spots::PITCH * sim::spots::RINGS);
         let nearest = match view.standable_near(&b, p, pitch, far) {
@@ -2391,6 +2438,7 @@ impl Bodies {
                     self.motion_starts.entry(id).or_default().push((at, pose));
                 }
             }
+            self.sunk_after_tick();
             // A queue's approach whose straight way was not clear asks the same planner batch for its line (B7c), and
             // as a walker's, asks again only once the batch it went in has been taken without it (S8).
             if let Some(batch) = planned.batches {

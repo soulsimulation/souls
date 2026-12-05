@@ -9,6 +9,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, openSync, closeSync, readFileSync, symlinkSync, unlinkSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
 import { sleep } from '../../lib/clock.mjs';
@@ -103,40 +104,49 @@ export async function startWorld({ template = null, facts = null, bodies = null,
   // its public history (`history/`: the header, bundles and indices the page plays a past moment from)
   if (history) { mkdirSync(join(dir, 'store'), { recursive: true }); env = { WORLDD_STORE: `folder:${join(dir, 'store')}`, ...env }; }
   // A world's sockets live in its folder, and a socket's path is at most 104 bytes (macOS): a deep folder is run through
-  // a short link to it in /tmp (run.sh keeps the link's path), and its data stays where it was asked to be.
+  // a short link to it (run.sh keeps the link's path), and its data stays where it was asked to be. The link goes in the
+  // run's own temporary folder (os.tmpdir(): a runner's per-run TMPDIR) when that keeps it within the same 48 bytes,
+  // else in /tmp; it is removed when run.sh exits and when the world is stopped.
   let runDir = dir, link = null;
-  if (dir.length > 48) { link = join('/tmp', `souls-w-${randomBytes(4).toString('hex')}`); symlinkSync(dir, link); runDir = link; }
+  if (dir.length > 48) {
+    const name = `souls-w-${randomBytes(4).toString('hex')}`;
+    link = join(tmpdir(), name).length <= 48 ? join(tmpdir(), name) : join('/tmp', name);
+    symlinkSync(dir, link); runDir = link;
+  }
   // run.sh in its own process group: stopWorld signals the group, so nothing it started outlives the run.
   remaining();
   let child, out;
   try { out = openSync(log ?? join(dir, 'run.log'), 'a'); child = spawn('bash', [join(checkout, 'v2/tools/dev/run.sh'), ...runArgs({ dir: runDir, port, facts, bodies })], { cwd: checkout, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', out], detached: true }); } finally { if (out !== undefined) closeSync(out); }
-  if (link) child.on('exit', () => { try { unlinkSync(link); } catch { /* gone */ } });
+  if (link) child.on('exit', () => unlinkLink(link));
   let spawnError; child.once('error', e => { spawnError = e; });
-  try { onSpawn?.(child, { processGroup: true }); } catch (error) { await stopWorld({ pid: child.pid, graceMs: 1000 }); throw error; }
+  try { onSpawn?.(child, { processGroup: true }); } catch (error) { await stopWorld({ pid: child.pid, link, graceMs: 1000 }); throw error; }
   let text = '';
   child.stdout.on('data', (d) => { text += d; });
   const t0 = Date.now();
   while (!/^ready /m.test(text)) {
     if (spawnError) throw spawnError;
-    if (signal?.aborted) { await stopWorld({ pid: child.pid }); signal.throwIfAborted(); }
+    if (signal?.aborted) { await stopWorld({ pid: child.pid, link }); signal.throwIfAborted(); }
     if (child.exitCode != null || child.signalCode != null) throw new Error(`run.sh ended (${child.exitCode}) before it was ready: ${tail(log ?? join(dir, 'run.log'))}`);
-    if (Date.now() >= until) { await stopWorld({ pid: child.pid }); throw new Error(`run.sh was not ready in ${readyMs / 1000} s`); }
+    if (Date.now() >= until) { await stopWorld({ pid: child.pid, link }); throw new Error(`run.sh was not ready in ${readyMs / 1000} s`); }
     await sleep(200);
   }
-  return { kind: 'v2', ...at, world: WORLD, dir, pid: child.pid, child, facts, template, bootMs: Date.now() - t0 };
+  return { kind: 'v2', ...at, world: WORLD, dir, link, pid: child.pid, child, facts, template, bootMs: Date.now() - t0 };
 }
 
 const tail = (f) => { try { return readFileSync(f, 'utf8').split('\n').slice(-4).join(' | '); } catch { return ''; } };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
-/** SIGTERM run.sh's group (it stops what it started), SIGKILL after graceMs. */
-export async function stopWorld({ pid, graceMs = 15_000 }) {
-  if (!pid) return { stopped: false, reason: 'no pid' };
+const unlinkLink = (link) => { try { unlinkSync(link); } catch { /* gone */ } };
+
+/** SIGTERM run.sh's group (it stops what it started), SIGKILL after graceMs; then removes the world's short link, if any. */
+export async function stopWorld({ pid, link = null, graceMs = 15_000 }) {
+  if (!pid) { if (link) unlinkLink(link); return { stopped: false, reason: 'no pid' }; }
   const kill = (sig) => { try { process.kill(-pid, sig); } catch { try { process.kill(pid, sig); } catch { /* gone */ } } };
   kill('SIGTERM');
   const end = Date.now() + graceMs;
   while (alive(pid) && Date.now() < end) await sleep(200);
   if (alive(pid)) { kill('SIGKILL'); await sleep(300); }
+  if (link) unlinkLink(link);
   return { stopped: !alive(pid) };
 }
 

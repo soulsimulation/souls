@@ -3,8 +3,9 @@
 //! - **Two outlines** from section 7's size (`bounds_mm`, [width, height, depth] in whole millimetres, centred on the
 //!   thing's origin in x and z, standing on it in y): what the thing may not overlap ([`Outlines::clear`], its
 //!   footprint), and what walkers go round ([`Outlines::walk`], its box). A thing lower than [`FLAT`] has only the
-//!   first: a body's lowest blocking height is N3's (`sim::ground::BODY_LOW`), so a chalk mark or a rug is walked
-//!   over, and setting it down rebuilds no ground.
+//!   first: a body's lowest blocking height is N3's (`sim::ground::BODY_LOW`), so a chalk mark is walked over, and
+//!   setting it down rebuilds no ground. A placed thing of a kind that can't be carried still gets a box as high as
+//!   what it draws (#5916, [`super::defined::solids_of`]): a rug or a low platform is stood on, never sunk into.
 //! - **A front** is the thing's own +z unless its geometry says `2: "none"` (a round table): facing toward something
 //!   needs one.
 //! - **The words** are one closed list with Soul Actions' (`packages/form-rules/placements.json`, SA-F11 #2883): the
