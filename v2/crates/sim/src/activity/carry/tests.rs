@@ -2109,8 +2109,7 @@ mod held_outline {
     }
 
     fn inverse(q: Quat) -> Quat {
-        let [w, x, y, z] = q.parts();
-        Quat::new(w, -x, -y, -z).unwrap()
+        super::super::inverse(q).unwrap()
     }
 
     #[test]
