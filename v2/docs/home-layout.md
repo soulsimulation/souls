@@ -144,7 +144,7 @@ The client also writes these, never anything else outside `.souls/`:
 | `game.soul.away.<key>.plist` in the user's `Library/LaunchAgents` folder (macOS) | away's scheduled job; `away off` removes it | `away/install.mjs` | no |
 | a link to `away/jobs/` in the user's systemd folder (Linux); a task in Task Scheduler (Windows) | away's job, made by `systemctl --user link` and `schtasks`; `away off` removes it | `away/install.mjs` | no |
 | the folder a Soul moves through, which the owner names: `souls/<id>/**` (the Soul's folder without `runtime/`), `credentials.json` (its tokens only), `soul.json` (its id, world and name) | a Soul on its way to another home; once the copy is checked byte for byte, the Soul leaves this home | `home/commands.mjs` | no |
-| a file the owner names: `shoot --out`, a creator's `export <file>` (by default `world.souls.json` in the folder the command runs in) | a picture, a world's export | `shoot/shoot.mjs`, `daemon/daemon.mjs` | no |
+| a file the owner names: `shoot --out`, a creator's `export <file>` (by default `world.souls.json` in the folder the command runs in) | a picture, a world's export | `shoot/shoot.mjs`, `daemon/ops-creator.mjs` | no |
 
 ## Logins in one file
 
@@ -191,6 +191,12 @@ starts the harness from them), and `noop.js`, the name `shoot/shoot.mjs` resolve
 Modules that write but not to a home:
 
 - `mcp/sessions.mjs`: the server's MCP service keeps each session's own small home in its private folder.
+- `mcp/oauth.mjs`: the chat sign-in keeps two files in the MCP service's sessions folder (`--root`), never in a Soul's
+  home: `oauth.key` (mode 0600, the random key that signs and seals; written once) and `connectors.json` (mode 0600,
+  one row per approved connector, its Soul token sealed with that key; written whole, then renamed over the old one).
+  Both are secrets; no value is logged or shown.
+- `daemon/ops-creator.mjs`: a creator's `export <file>` writes the world's nodes as JSON to the absolute file the owner
+  named (the same file as the last row of [Outside the home](#outside-the-home)); it writes nothing else.
 - `mcp/tools.mjs`: writes `docs/site/mcp.md` in the repository, a build step.
 - `sync/library.mjs`: a probe's own cache folder, named on its command line.
 - `soul/home.mjs`: the earlier client's home code, carried over; this client calls only its guide merge

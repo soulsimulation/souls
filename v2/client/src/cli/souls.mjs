@@ -496,6 +496,8 @@ if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
       const ended = async (r) => actEnd(ask, await ask(r, ms), { ms: actWaitMs(r), mail: false });
       const steps = req.op === 'join' ? () => joinSteps((r) => ask(r, ms), req, ended)
         : req.op === 'carry' && req.do === 'open' ? () => openSteps((r) => ask(r, ms), req, ended) : null;
+      // Seated, an act waited for that the client's own check knows the world would refuse is not sent: it rises first.
+      if (asked.wait && !asked.exact && req.op === 'act') req.rise = true;
       let answer = asked.exact ? await ended(req) : steps ? await steps() : asked.wait ? await actEnd(ask, await ask(req, ms), { ms: actWaitMs(req), mail: ['act', 'look-set'].includes(req.op) }) : await ask(req, ms);
       // First day (28 Nov): seated or lying, an act waited for rises first by itself, once (riseFirst).
       if (asked.wait && !asked.exact && req.op === 'act') answer = await riseFirst(ask, req, answer, { ms: actWaitMs(req) });
