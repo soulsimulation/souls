@@ -585,6 +585,103 @@ fn c6263_a_crossing_in_turns_lands_only_on_a_free_spot() {
     assert!(arrived(&c, walker).is_some(), "it arrives");
 }
 
+/// #6263, review: a carry taken in turns held at its end is never held without end. A body comes to stand where it
+/// lands while it is under way. With no order of its own, the ladder asks it to make way and the walker lands APART
+/// from every body and arrives; staying by its own order, the walker's order ends `goal-unreachable` at the ladder's
+/// END and it is carried back down the stair to where it began, APART from the body.
+#[test]
+fn c6263_a_held_carry_climbs_the_ladder() {
+    for staying in [false, true] {
+        let (t0, nodes) = town();
+        let (f0, f1) = (nodes["building/floor-0"], nodes["building/floor-1"]);
+        let l = t0
+            .buildings
+            .iter()
+            .flat_map(|b| b.links.iter())
+            .find(|l| l.kind == Kind::Stairs)
+            .expect("the stair")
+            .clone();
+        let (from, goal) = (spots(&t0, f0)[0], spots(&t0, f1)[0]);
+        let (walker, blocker) = (id(1), id(2));
+        let flat = |a: Vec3, b: Vec3| dist(Vec3::new(a.x, 0, a.z), Vec3::new(b.x, 0, b.z));
+        let (mut t, _) = town();
+        let mut c = Runner::new(TICK);
+        let mut ladder = Ladder::new();
+        let w = stand(&t, walker, f0, from);
+        let legs = walk(&mut c, &mut t, w, SPEED, f1, goal).expect("a plan");
+        ladder.add(walker, walker, SPEED, f1, goal, legs);
+        let lands = (0..2_000)
+            .find_map(|_| {
+                ladder.step(&mut c, &mut t).expect("a step");
+                (c.controller.carrying(walker) == Some(l.id))
+                    .then(|| c.controller.lands_at(walker))
+                    .flatten()
+            })
+            .expect("the walker crosses the stair");
+        c.add_body(humanoid(), stand(&t, blocker, lands.0, lands.1))
+            .expect("a body");
+        if staying {
+            c.stay(blocker);
+        }
+        let start = c.now;
+        let mut set_down = None;
+        let mut carried = true;
+        for _ in 0..1_000 {
+            ladder.step(&mut c, &mut t).expect("a step");
+            let now = c.controller.carrying(walker).is_some();
+            if carried && !now {
+                let w = *c.controller.body(walker).expect("the walker");
+                let b = *c.controller.body(blocker).expect("the body");
+                set_down = Some((c.now - start, flat(w.pose.position, b.pose.position)));
+            }
+            carried = now;
+            if !now
+                && (arrived(&c, walker).is_some() || c.ended.contains_key(&walker))
+                && ladder.done(&c)
+            {
+                break;
+            }
+        }
+        let ended = ladder.log.iter().find_map(|r| match r.rung {
+            Rung::Ended { name, .. } if r.who == walker => Some((r.at - start, name)),
+            _ => None,
+        });
+        let made_way = ladder
+            .log
+            .iter()
+            .any(|r| matches!(r.rung, Rung::MakeWay { to } if to == blocker));
+        let w = c.controller.body(walker).expect("the walker").pose.position;
+        let b = c.controller.body(blocker).expect("the body").pose.position;
+        println!(
+            "#6263 held carry, the body {}: make-way {made_way}, set down {:?} (ms, mm from the body), ended {:?}, \
+             arrived {:?}, now {} mm apart",
+            if staying { "staying" } else { "with no order" },
+            set_down.map(|(t, d)| (t / 1000, d / 1000)),
+            ended.map(|(t, n)| (t / 1000, n)),
+            arrived(&c, walker),
+            flat(w, b) / 1000
+        );
+        assert!(!carried, "never held without end");
+        if staying {
+            assert!(!made_way, "a staying body is sent nothing");
+            assert_eq!(ended.map(|e| e.1), Some("goal-unreachable"));
+            // The ladder's END (15 s) after the carry reached its end and stood, a second's measure later.
+            assert!(
+                ended.is_some_and(|e| e.0 <= 20_000_000),
+                "at the ladder's END"
+            );
+            assert!(flat(w, b) >= APART, "it stands APART from the body");
+        } else {
+            assert!(made_way, "the body is asked to make way");
+            assert!(arrived(&c, walker).is_some(), "it lands and arrives");
+            assert!(
+                set_down.is_some_and(|(_, d)| d >= sim::host::LANDING_ROOM),
+                "it lands APART from the body"
+            );
+        }
+    }
+}
+
 /// #6263 A1, review: a body that comes to stand where a crossing taken in turns lands while it is under way holds it at
 /// its end for as long as it stands there, never set down on it after LANDING_WAIT (the stair's end has no free spot
 /// beside it); once the body walks off, it lands APART from every body and arrives.

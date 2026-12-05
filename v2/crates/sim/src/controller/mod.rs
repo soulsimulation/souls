@@ -485,6 +485,11 @@ struct Slot {
     /// A carry taken in turns (#6263): held at its end while its landing is taken, for good, never set down on a
     /// body; the other spots along the link's end it may land on instead ([`Controller::hold_along`]).
     along: Option<Vec<Vec3>>,
+    /// Held at its track's end in the last step, a carry taken in turns whose landing is taken ([`Controller::held`]).
+    held: bool,
+    /// A carry taken in turns: the node it began on and its way back there, the line's points the other way and the
+    /// point it began at ([`Controller::set_down`]).
+    back: Option<(Id, Vec<Vec3>)>,
     voice: Voice,
     /// The ground it stands on (#3225), and the one its carry lands it on when the world named it.
     ground: Ground,
@@ -739,6 +744,8 @@ impl Controller {
                 track_len: 0,
                 landing: 0,
                 along: None,
+                held: false,
+                back: None,
                 voice: Voice::default(),
                 ground: Ground::Dry,
                 lands: None,
@@ -1074,11 +1081,69 @@ impl Controller {
     /// lands on the first of `along` that is free instead, if any (#6263). `crossing-not-under-way` when not carried.
     pub fn hold_along(&mut self, body: Id, along: Vec<Vec3>) -> R<()> {
         let s = self.slot(body)?;
-        if s.track.is_none() {
+        let Some(t) = s.track.as_ref() else {
             return refuse("crossing-not-under-way", replica::world_model::show(body));
+        };
+        // Called as the carry begins: where the body stands now is where its way back ends.
+        if t.arrive.is_none() {
+            let mut line: Vec<Vec3> = t.line.iter().rev().skip(1).copied().collect();
+            line.push(s.moved.pose.position);
+            s.back = Some((crate::walk::node_of(&s.moved), line));
         }
         s.along = Some(along);
         Ok(())
+    }
+
+    /// Whether the carry of `body`, taken in turns, was held at its track's end in the last step, its landing taken
+    /// ([`Controller::hold_along`]): the ladder's to climb as any walker held (#6263).
+    pub fn held(&self, body: Id) -> bool {
+        self.bodies.get(&body).is_some_and(|s| s.held)
+    }
+
+    /// Ends the held carry of `body` (#6263: the ladder's last rung for a carry held for good). Where no other body
+    /// stands within [`LANDING_ROOM`] of the point it began at, it is carried back along its line the other way and
+    /// set down there, on the node it began on, as any carry lands (a carry back, true). Else it is set down where it
+    /// stands, at its track's end, on the node the carry lands it on (false); a carry whose landing is in another
+    /// frame (`arrive`) lands there as it would have. Never moved but by the carry. `crossing-not-under-way` when not
+    /// carried.
+    pub fn set_down(&mut self, body: Id) -> R<bool> {
+        let free = |node: Id, at: Vec3| {
+            !self
+                .near
+                .bodies_within(node, [at.x, at.z], LANDING_ROOM)
+                .iter()
+                .any(|&(o, _)| o != body)
+        };
+        let back = self.get(body).and_then(|s| s.back.clone());
+        let back = back.filter(|(node, line)| line.last().is_some_and(|&p| free(*node, p)));
+        let s = self.slot(body)?;
+        let at = s.moved.pose.position;
+        let Some(t) = s.track.as_mut() else {
+            return refuse("crossing-not-under-way", replica::world_model::show(body));
+        };
+        let turned = match back {
+            Some((node, line)) => {
+                t.to = node;
+                t.line = line;
+                t.hold = true;
+                true
+            }
+            None => {
+                if t.arrive.is_none() {
+                    t.line = vec![at];
+                }
+                t.hold = false;
+                false
+            }
+        };
+        s.track_len = line_len(at, &t.line);
+        s.along = None;
+        s.held = false;
+        s.back = None;
+        if turned {
+            s.lands = None;
+        }
+        Ok(turned)
     }
 
     /// [`Controller::carry`], taking the place of a track of the world's own the body is already on (none across a
@@ -1498,11 +1563,13 @@ impl Controller {
             }
         }
         for (id, s) in self.bodies.iter_mut() {
+            s.held = s.along.is_some() && hold.contains(id);
             if hold.contains(id) {
                 s.landing += 1;
             } else if s.track.is_none() {
                 s.landing = 0;
                 s.along = None;
+                s.back = None;
             }
         }
         let mut slots: Vec<(Id, &mut Slot)> =

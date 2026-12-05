@@ -837,6 +837,9 @@ pub struct Ladder {
     /// going back to it: each tick's step is guarded (#6178), and cut only on legal ground (#6187), or where it stands
     /// on its way back (#6196).
     stepping: BTreeMap<Id, (i64, Vec3, bool)>,
+    /// Held carries set down at END (#6263), each with its order, speed, leg's end and thing: stepped back out of every
+    /// body's room once they stand, as an ending walker is (#5711).
+    set_down: BTreeMap<Id, (Id, i64, Vec3, Option<Id>)>,
     /// A served world's ladder (`worldd`, 0.133 N1): no route search on the clock thread; the reroute rung asks the
     /// world's planner again ([`Ladder::served`]).
     served: bool,
@@ -1237,6 +1240,16 @@ impl Ladder {
     fn climb(&mut self, runner: &mut Runner, town: &mut Town) {
         let now = runner.now;
         self.aside.clear();
+        // The held carries set down at END that now stand: stepped back out of every body's room (#6263, #5711).
+        let down: Vec<Id> = self.set_down.keys().copied().collect();
+        for who in down {
+            if runner.controller.carried(who) {
+                continue;
+            }
+            if let Some((order, speed, goal, thing)) = self.set_down.remove(&who) {
+                self.step_back(runner, town, who, order, speed, goal, thing);
+            }
+        }
         // The walk-outs the controller has stood on the ground: the order, if it has one still, goes on from there.
         let outs: Vec<Id> = self.outs.iter().copied().collect();
         for who in outs {
@@ -1287,7 +1300,15 @@ impl Ladder {
                 w.leg += 1;
             }
             w.carried = carried;
-            if !runs || self.outs.contains(&who) || runner.staying.contains(&who) || carried {
+            // A carry taken in turns held at its end, its landing taken, climbs as any walker held (#6263): the bodies
+            // standing where it lands are asked to make way, and at END its order ends and it is carried back or set
+            // down ([`Controller::set_down`]).
+            let held = carried && runner.controller.held(who);
+            if !runs
+                || self.outs.contains(&who)
+                || runner.staying.contains(&who)
+                || (carried && !held)
+            {
                 self.clocks.remove(&who);
                 continue;
             }
@@ -1352,6 +1373,15 @@ impl Ladder {
                 // #5711: read before the ending drops its ask.
                 let thing = runner.thing_of(who);
                 self.end(runner, who, order, "goal-unreachable", detail);
+                if held {
+                    // Carried back to where it began if that is free, else set down where the hold left it, at its
+                    // track's end ([`Controller::set_down`]); stepped back out of any body's room once it stands
+                    // (#5711).
+                    if runner.controller.set_down(who).is_ok() {
+                        self.set_down.insert(who, (order, speed, leg.to, thing));
+                    }
+                    continue;
+                }
                 // It stops with the room a walk answered done keeps (#5605): stepped back out of any body's room.
                 self.step_back(runner, town, who, order, speed, leg.to, thing);
                 continue;
@@ -1390,7 +1420,12 @@ impl Ladder {
             } else if idle >= MAKE_WAY && c.rung < 2 {
                 c.rung = 2;
                 let (node, p) = (node_of(&body), body.pose.position);
-                let far = waits.and_then(|(l, _)| town.far_end(l, node, p));
+                // A held carry: where it lands is what it waits at (#6263).
+                let far = if held {
+                    runner.controller.lands_at(who)
+                } else {
+                    waits.and_then(|(l, _)| town.far_end(l, node, p))
+                };
                 let still = still.get_or_insert_with(|| {
                     runner
                         .controller
@@ -1483,7 +1518,7 @@ impl Ladder {
                         }
                     }
                 }
-            } else if idle >= REROUTE && c.rung < 1 {
+            } else if idle >= REROUTE && c.rung < 1 && !held {
                 c.rung = 1;
                 self.record(now, who, order, Rung::Reroute);
                 let _ = self.reroute(runner, town, who);
