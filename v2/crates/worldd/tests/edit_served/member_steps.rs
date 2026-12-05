@@ -834,7 +834,7 @@ pub(super) fn one(tag: &str, place: &str) {
 
 /// Read the served journal, including its native body snapshots, before the completion
 /// assertion can hide the safety and return evidence from a stalled set-in.
-fn observe_restarted_beam(c: &Case, beam: Id, holders: &[(Id, Id, Id); 2]) {
+fn observe_restarted_beam(c: &Case, beam: Id, holders: &[(Id, Id, Id); 2], boundary: usize) {
     use sim::activity::carry::grips::{self, Holds};
     use worldd::assembly::{Carrier, out_of_reach};
 
@@ -855,11 +855,12 @@ fn observe_restarted_beam(c: &Case, beam: Id, holders: &[(Id, Id, Id); 2]) {
         let mut previous_load = None;
         let mut previous_feet = BTreeMap::new();
         let (mut fit, mut reversed, mut returned) = (false, false, false);
+        let mut authorized_step = false;
         let mut named_wait = None;
         let mut beam_crew = None;
         let mut frame_samples = 0;
         let mut beam_samples = 0;
-        for part in logged(&c.w) {
+        for (record, part) in logged(&c.w).into_iter().enumerate() {
             replay.apply(&part).unwrap();
             if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
                 for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
@@ -867,19 +868,21 @@ fn observe_restarted_beam(c: &Case, beam: Id, holders: &[(Id, Id, Id); 2]) {
                 }
             }
             for effect in &part.effects {
-                if effect
-                    .events
-                    .iter()
-                    .flatten()
-                    .any(|e| e.name.as_str() == "souls:member-step")
+                if record >= boundary
+                    && effect
+                        .events
+                        .iter()
+                        .flatten()
+                        .any(|e| e.name.as_str() == "souls:member-step")
                 {
                     assert!(
                         matches!(effect.envelope.cause, Cause::Intent(join) if c.joins.values().any(|original| *original == join)),
                         "member step lost its original join"
                     );
+                    authorized_step = true;
                 }
                 for event in effect.events.iter().flatten() {
-                    if event.name.as_str() == "souls:member-waiting" && fit {
+                    if record >= boundary && event.name.as_str() == "souls:member-waiting" && fit {
                         if let Some(Value::Bytes(code)) = event.fields.get(&2) {
                             named_wait = Some(String::from_utf8_lossy(code).into_owned());
                         }
@@ -890,28 +893,53 @@ fn observe_restarted_beam(c: &Case, beam: Id, holders: &[(Id, Id, Id); 2]) {
                     let crew = replica::effects::read_id(event.fields.get(&1).unwrap()).unwrap();
                     let h = Holds::read(&Value::Map(event.fields.clone())).unwrap();
                     if h.load == beam {
-                        beam_crew.get_or_insert(crew);
-                        assert_eq!(beam_crew, Some(crew), "beam changed working crew");
-                        if h.phase == grips::SET_IN {
+                        if !h.holds.is_empty() && h.phase != grips::RELEASED {
+                            beam_crew = Some(crew);
+                        }
+                        if record >= boundary && h.phase == grips::SET_IN {
                             fit = true;
                         }
-                        if h.phase == grips::RETURN {
+                        if record >= boundary && h.phase == grips::RETURN {
                             assert!(fit, "return without admitted set-in");
                             reversed = true;
                         }
-                        if reversed && h.phase == grips::CARRY {
+                        if record >= boundary && reversed && h.phase == grips::CARRY {
                             returned = true;
                         }
                     }
                     holds.insert(crew, h);
                 }
             }
-            let tree = replay.tree();
-            if !holders
-                .iter()
-                .all(|(frame, _, _)| tree.handle(*frame).is_some())
-            {
+            // The original journal contains a legitimate two-holder raise. Reconstruct its
+            // state, then enforce the retained one-holder facts only after this restart cut.
+            if record < boundary {
                 continue;
+            }
+            let tree = replay.tree();
+            assert!(
+                holders
+                    .iter()
+                    .all(|(frame, _, _)| tree.handle(*frame).is_some()),
+                "original frame disappears after restart"
+            );
+            for (frame, _, _) in holders {
+                let node = tree.node(tree.handle(*frame).unwrap()).unwrap();
+                assert_eq!(
+                    node.parent(),
+                    Some(c.site),
+                    "original frame leaves plan after restart"
+                );
+                let original_slot = c
+                    .places
+                    .iter()
+                    .find(|p| c.parts[&p.name] == *frame)
+                    .unwrap()
+                    .number;
+                assert_eq!(
+                    node.slot(),
+                    Some(original_slot),
+                    "original frame leaves its place"
+                );
             }
             if !holders.iter().all(|(frame, crew, body)| {
                 holds.get(crew).is_some_and(|h| {
@@ -943,9 +971,6 @@ fn observe_restarted_beam(c: &Case, beam: Id, holders: &[(Id, Id, Id); 2]) {
             );
             for (frame, crew, body) in holders {
                 let node = tree.node(tree.handle(*frame).unwrap()).unwrap();
-                if node.parent() != Some(c.site) {
-                    continue;
-                }
                 assert_eq!(node.place().unwrap().support, Support::Slot);
                 let activity = tree
                     .node(tree.handle(*crew).expect("original frame crew remains"))
@@ -990,6 +1015,51 @@ fn observe_restarted_beam(c: &Case, beam: Id, holders: &[(Id, Id, Id); 2]) {
                 )
                 .unwrap();
                 frame_samples += 1;
+            }
+            if reversed {
+                let node = tree
+                    .node(tree.handle(beam).expect("original beam retained"))
+                    .unwrap();
+                if node.parent() == Some(c.w.ground)
+                    && matches!(node.place().unwrap().support, Support::Surface { surface, height: 0 } if surface == c.w.ground)
+                {
+                    assert!(fit && frame_samples > 0 && beam_samples > 0);
+                    let pose = sim::ground::scene::xform_to(
+                        tree,
+                        tree.handle(beam).unwrap(),
+                        tree.handle(c.w.ground).unwrap(),
+                    )
+                    .unwrap();
+                    sim::activity::carry::node_way(
+                        &fixed,
+                        &load,
+                        0,
+                        previous_load.expect("last native held beam pose"),
+                        (pose.pos, pose.rot),
+                    )
+                    .unwrap();
+                    let (_, band) =
+                        sim::activity::carry::outline_at(&load, (pose.pos, pose.rot), 0).unwrap();
+                    assert!(band[0] >= 0, "lowered beam geometry is below ground");
+                    assert!(
+                        authorized_step,
+                        "lowered beam had no originally joined member step"
+                    );
+                    for body in previous_feet.keys() {
+                        let feet = bodies.get(body).expect("native returned carrier body");
+                        assert!(
+                            matches!(feet.support, Support::Surface { surface, height: 0 } if surface == c.w.ground)
+                        );
+                        assert!(
+                            c.joins.contains_key(body),
+                            "returned carrier has no original join"
+                        );
+                    }
+                    eprintln!(
+                        "restart beam: {frame_samples} frame and {beam_samples} working samples; admitted set-in, named return, safe original load lowered; waiting code={named_wait:?}"
+                    );
+                    return;
+                }
             }
             let Some(crew) = beam_crew else {
                 continue;
@@ -1300,6 +1370,7 @@ fn one_beam_resumes_after_restart_without_another_join() {
         );
         (frame, crew, body)
     });
+    let journal_boundary = logged(&c.w).len();
     let participants: Vec<_> = c.hands.iter().map(|h| (h.soul, h.sequence)).collect();
     let socket = c.w.dir.parent().unwrap().join("s");
     c.hands.clear();
@@ -1313,7 +1384,8 @@ fn one_beam_resumes_after_restart_without_another_join() {
         c.hands.push(hand);
     }
     assert_eq!(c.joins, original_joins, "restart changed original joins");
-    observe_restarted_beam(&c, load, &holders);
+    observe_restarted_beam(&c, load, &holders, journal_boundary);
+    c.replay();
     c.filled(60);
     assert!(c.hands.iter().all(|h| h.sequence == 1));
     assert_eq!(c.joins, original_joins);
