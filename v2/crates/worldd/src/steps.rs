@@ -87,6 +87,11 @@ impl Engine {
             return false;
         };
         let target = Vec3::new(p.x + off.x, p.y - carry.load.carried, p.z + off.z);
+        // Ordinary Walk preserves the raw point in open-ground passage clearance.
+        // That endpoint is not certified by level_under; retain ordinary Follow there.
+        if town.passage_at(town.ground, target).is_some() {
+            return false;
+        }
         let Ok(view) = town.view_for(leader) else {
             return false;
         };
