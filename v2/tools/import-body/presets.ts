@@ -90,12 +90,12 @@ export async function importPresets(out: string, media = REPO) {
   const tmp = mkdtempSync(join(scratch, 'presets-'));
   const bodies: Entry[] = [];
   let stage = 'catalogue';
-  function install(preset: string, body: Imported, extra: object = {}) {
-    const result = write(body, out), entry = result.file.replace(/\.diag$/, '.json');
+  function install(preset: string, body: Imported, extra: object = {}, name?: string) {
+    const result = write(body, out, name), entry = result.file.replace(/\.diag$/, '.json');
     // entryHash also binds additive native resource tuples; diag/model content hashes stay unchanged.
     const file = join(out, entry), data = JSON.parse(readFileSync(file, 'utf8'));
     writeFileSync(file, JSON.stringify({ ...data, ...extra }) + '\n');
-    bodies.push({ preset, hash: sha(body.text), size: body.size, height: body.heightMm, hover: body.hoverMm, entry, entryHash: sha(readFileSync(file)), legacy: [legacyBody(preset, body.hoverMm)] });
+    bodies.push({ preset, hash: sha(body.text), size: body.size, height: body.heightMm, hover: body.hoverMm, entry, entryHash: sha(readFileSync(file)), legacy: [legacyBody(preset.replace(/@\d+$/, ''), body.hoverMm)] });
   }
   try {
     for (const model of FLOATER_MODELS) {
@@ -118,10 +118,16 @@ export async function importPresets(out: string, media = REPO) {
       if (admitted.assetId !== coreAsset(preset as 'pip' | 'monster' | 'ghost' | 'centaur')) throw Error('body.released-source-pin');
       const glb = join(tmp, preset + '.glb'), manifest = join(tmp, preset + '.json');
       writeFileSync(glb, bytes); writeFileSync(manifest, JSON.stringify(made.manifest));
-      const body = imported(bytes, validate(glb, manifest), await measure(bytes, (made.manifest as { motion?: typeof LITTLE_MARTIANS_MOTION }).motion));
+      const report = validate(glb, manifest), motion = (made.manifest as { motion?: typeof LITTLE_MARTIANS_MOTION }).motion;
+      const [body, first] = [imported(bytes, report, await measure(bytes, motion)), imported(bytes, report, await measure(bytes, motion, 'all-clips'))];
       // Name stays the released preset id even when its display name contains spaces.
-      body.kind = `body:${preset}`; body.text = body.text.replace(/^\{1: "body:[^"]+"/m, `{1: "body:${preset}"`);
-      install(preset, body, { motion: (made.manifest as { motion?: unknown }).motion });
+      for (const b of [body, first]) { b.kind = `body:${preset}`; b.text = b.text.replace(/^\{1: "body:[^"]+"/m, `{1: "body:${preset}"`); }
+      if (first.text === body.text) { install(preset, body, { motion: (made.manifest as { motion?: unknown }).motion }); continue; }
+      // #6265: its footprint measured standing and walking is a new revision, worn by its name; revision 1 (measured
+      // across every clip, gestures included) keeps its bytes and its files, named `<preset>@1`, so a Soul that wears it
+      // keeps its body and its class.
+      install(preset, body, { motion: (made.manifest as { motion?: unknown }).motion }, `${preset}_2`);
+      install(`${preset}@1`, first, { motion: (made.manifest as { motion?: unknown }).motion });
     }
     for (const species of CREATURE_IDS) {
       stage = species;

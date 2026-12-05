@@ -15,11 +15,11 @@ test('all released presets have measured admitted classes, exact resources and i
   const out = process.env.B15_BODY_ASSETS; assert.ok(out, 'actual importer output is required');
   const files = new Map(bodyAssetFiles(out).map((file) => [file.path, file.bytes]));
   const catalogue = JSON.parse(files.get('bodies.json')!.toString('utf8'));
-  assert.deepEqual(catalogue.bodies.map((b: { preset: string }) => b.preset).sort(), [...FLOATER_MODELS.map((m) => m.id), 'pip', 'monster', 'ghost', 'centaur', ...CREATURE_IDS].sort());
+  assert.deepEqual(catalogue.bodies.map((b: { preset: string }) => b.preset).sort(), [...FLOATER_MODELS.map((m) => m.id), 'pip', 'monster', 'ghost', 'centaur', ...CREATURE_IDS, ...Object.keys(REVISIONS).map((p) => p + '@1')].sort());
   assert.deepEqual(catalogue.legacyDefaults, legacyDefaults);
   const radii: Record<string, number> = { small: 200, standard: 280, large: 500, giant: 1300 };
   for (const body of catalogue.bodies) {
-    assert.deepEqual(body.legacy, [legacyBody(body.preset, body.hover)], 'released BODY-v1 fields stay exact');
+    assert.deepEqual(body.legacy, [legacyBody(body.preset.replace(/@1$/, ''), body.hover)], 'released BODY-v1 fields stay exact');
     const entry = JSON.parse(files.get(body.entry)!.toString('utf8')), kind = files.get(body.entry.replace(/\.json$/, '.diag'))!;
     assert.equal(createHash('sha256').update(kind).digest('hex'), body.hash);
     assert.equal(entry.kindHash, body.hash, 'companion metadata belongs to this exact native kind');
@@ -72,11 +72,23 @@ const RELEASED: Record<string, string> = {
   'dog': 'e8da6431f615ae18c89a802f5398495e3e122e1afc2ab8a51a12c69740b30570',
 };
 
-test('every released preset keeps its released hash, on any machine', () => {
+// #6265: the presets whose footprint, measured standing and walking (`LOCOMOTION`), differs from revision 1's (every
+// clip): a new revision worn by the preset's name. Revision 1 stays in the catalogue as `<preset>@1`, its bytes and its
+// files unchanged, so a Soul or a world that recorded its hash keeps it. Append only: a pinned revision never changes.
+const REVISIONS: Record<string, string> = {
+  'pip': '2bd5db45ccc89c878c5bedb28d834e7cd8d0eef0362c9c34dcadf0528dfd5db5',
+  'monster': '875b2397686f5b37da9449f2c26ce6526d1e8825574320f50716796666ec9014',
+};
+
+test('every released preset keeps its released hash, on any machine; a new revision is worn by the name', () => {
   const out = process.env.B15_BODY_ASSETS; assert.ok(out, 'actual importer output is required');
   const catalogue = JSON.parse(readFileSync(join(out, 'bodies.json'), 'utf8'));
-  for (const body of catalogue.bodies) if (body.preset in RELEASED) assert.equal(body.hash, RELEASED[body.preset], `${body.preset} changed its released hash`);
-  for (const preset of Object.keys(RELEASED)) assert.ok(catalogue.bodies.some((b: { preset: string }) => b.preset === preset), `${preset} is still released`);
+  const row = (preset: string) => catalogue.bodies.find((b: { preset: string }) => b.preset === preset);
+  for (const [preset, hash] of Object.entries(RELEASED)) {
+    assert.equal(row(preset in REVISIONS ? preset + '@1' : preset)?.hash, hash, `${preset} keeps its released hash`);
+    assert.equal(row(preset)?.hash, REVISIONS[preset] ?? hash, `${preset} by name wears its newest revision`);
+  }
+  assert.equal(new Set(catalogue.bodies.map((b: { hash: string }) => b.hash)).size, catalogue.bodies.length, 'one row per hash');
 });
 
 test('a released creature is installed from its pinned bytes; a changed byte is refused', () => {

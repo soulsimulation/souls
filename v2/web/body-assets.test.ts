@@ -12,7 +12,8 @@ test('prepared publication carries every pinned preset and refuses modified, mis
   assert.ok(prepared, 'the scoped importer stage supplies its actual prepared artifact');
   const files = bodyAssetFiles(prepared);
   const catalogue = JSON.parse(files.find((f) => f.path === 'bodies.json')!.bytes.toString('utf8'));
-  assert.equal(catalogue.bodies.length, 20);
+  assert.equal(catalogue.bodies.filter((body: { preset: string }) => !body.preset.includes('@')).length, 20);
+  assert.deepEqual(catalogue.bodies.filter((body: { preset: string }) => body.preset.includes('@')).map((body: { preset: string }) => body.preset), ['pip@1', 'monster@1'], '#6265: revision 1 of each re-measured preset stays');
   assert.equal(catalogue.legacyDefaults.length, 4);
   assert.ok(catalogue.bodies.every((body: { legacy: unknown[] }) => body.legacy.length === 1));
   const scratch = join(repo, '.local/2750'); mkdirSync(scratch, { recursive: true });
