@@ -1,7 +1,7 @@
 [
   {"body": 1, "do": ["act", "play_the_deck:?dance floor", "--wait"]},
   {"body": 20, "do": ["act", "switch_on:?jukebox", "--wait"]},
-  {"do": ["sleep", 5]},
+  {"do": ["sleep", 60]},
   {"body": 20, "do": ["act", "switch_off:?jukebox", "--wait"]},
   {"do": ["sleep", 3]},
   {"body": 20, "do": ["act", "switch_on:?jukebox", "--wait"]},
