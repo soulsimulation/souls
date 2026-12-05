@@ -44,8 +44,11 @@
 //!   the marks of the last are read into each such link's facts (who waits at which end and how far from it, who is
 //!   inside and how far along, whether each end has room to step out into), and its owning node writes who may
 //!   enter. Who is inside is every body the controller carries across the link, from the end it went in by and the
-//!   point it began at (recorded when the world gives its track). Without turns ([`Town::turns`] `None`) every link
-//!   is free, as N7 walked them.
+//!   point it began at (recorded when the world gives its track). A flight of steps is taken in turns as one link
+//!   (#6032): the town finds its flights in its buildings (`flights_of`), and before the links' writes reads who
+//!   is on each and which way, and which way each lets walkers on (`flight_turns`). A step, no link of the tree,
+//!   reads to the walk as its move's kind, so its turns are seen at all. Without turns ([`Town::turns`] `None`) every
+//!   link is free, as N7 walked them.
 //! - **Standing spots** (N9, `crate::spots`). The marks of the last tick that ask a spot are read into the tables of
 //!   their targets' nodes. A place is never in a doorway or on a stair: none within `spots::CLEAR` of a link's end on
 //!   the target's node, or within half the link's width and half that of its line (placed on the open ground by its
@@ -60,7 +63,7 @@ use crate::ground::{
     HUMAN_RADIUS, Meet, OpenGround, Piece, Terrain, Versions, changed, exits, grounds,
 };
 use crate::host::Links;
-use crate::links::turns::{Facts, FlightFacts, FlightLink, ROOM, Turns, narrow};
+use crate::links::turns::{Facts, FlightFacts, FlightLink, LANDING, ROOM, Turns, narrow};
 use crate::links::{
     Building, Doors, F_OPEN, Kind, Open, SquareMeet, back, floor_joins, ground_doors,
 };
@@ -855,14 +858,19 @@ fn link_index(buildings: &[Building]) -> BTreeMap<Id, (usize, usize)> {
     at
 }
 
-/// The flights of steps in `buildings` (#6032), by step: in one building, steps each rising along its line, the
-/// top of one within 2 × [`ROOM`] of the foot of the next on one floor, two or more together. A step's end that no
-/// other step's meets is one of the flight's own ends: the foot of a lowest step, the top of a highest.
+/// The flights of steps in `buildings` (#6032), by step. In one building, two steps, each rising along its line, are
+/// of one flight when the top of one lies within 2 × [`ROOM`] of the foot of the next on one floor, or when both lie
+/// inside one floor, rise toward each other (a bridge's two halves) or fall away from each other (a dip), and their
+/// upper (or lower) ends lie within [`LANDING`] of each other across the landing between them. A flight is two or
+/// more steps so joined. A step's end joined to no other step's is one of the flight's own ends. Its ways are told
+/// apart along it: each step's `first` end is where a walker going the flight's first way comes in, so across a
+/// bridge's top that is the lower end of one half and the upper end of the other.
 fn flights_of(buildings: &[Building]) -> BTreeMap<Id, FlightLink> {
     let mut out = BTreeMap::new();
     for b in buildings {
-        // Each rising step: its id, its lower end's index, and its lower and upper ends.
-        let steps: Vec<(Id, u8, crate::links::End, crate::links::End)> = b
+        // Each rising step: its id, its lower end's index, its lower and upper ends, and whether it lies inside one
+        // floor.
+        let steps: Vec<(Id, u8, crate::links::End, crate::links::End, bool)> = b
             .links
             .iter()
             .filter(|l| l.kind == Kind::Step && l.blocked.is_none())
@@ -878,45 +886,77 @@ fn flights_of(buildings: &[Building]) -> BTreeMap<Id, FlightLink> {
                     low,
                     l.ends[usize::from(low)]?,
                     l.ends[usize::from(1 - low)]?,
+                    l.nodes[0] == l.nodes[1],
                 ))
             })
             .collect();
         let n = steps.len();
-        // Who each step's group is (the least index joined to it), and whether a step meets it below and above.
-        let mut group: Vec<usize> = (0..n).collect();
-        let (mut below, mut above) = (vec![false; n], vec![false; n]);
+        // Each step's joins (the other step, and whether the way along turns over between them), and whether its
+        // lower and upper ends are joined.
+        let mut joins: Vec<Vec<(usize, bool)>> = vec![Vec::new(); n];
+        let mut joined = vec![[false; 2]; n];
         let near = i128::from(2 * ROOM) * i128::from(2 * ROOM);
-        let root = |g: &[usize], mut i: usize| {
-            while g[i] != i {
-                i = g[i];
-            }
-            i
+        let landing = i128::from(LANDING) * i128::from(LANDING);
+        let rise = |i: usize| {
+            let (l, h) = (steps[i].2.middle(), steps[i].3.middle());
+            [i128::from(h.x - l.x), i128::from(h.z - l.z)]
+        };
+        let meet = |e: crate::links::End, f: crate::links::End, within: i128| {
+            e.floor == f.floor && dist2(e.middle(), f.middle()) <= within
         };
         for i in 0..n {
             for j in 0..n {
-                let (top, foot) = (steps[i].3, steps[j].2);
-                if i == j || top.floor != foot.floor || dist2(top.middle(), foot.middle()) > near {
+                if i == j {
                     continue;
                 }
-                above[i] = true;
-                below[j] = true;
-                let (a, c) = (root(&group, i), root(&group, j));
-                group[a.max(c)] = a.min(c);
+                if meet(steps[i].3, steps[j].2, near) {
+                    joins[i].push((j, false));
+                    joins[j].push((i, false));
+                    joined[i][1] = true;
+                    joined[j][0] = true;
+                }
+                let (a, c) = (rise(i), rise(j));
+                if i < j && steps[i].4 && steps[j].4 && a[0] * c[0] + a[1] * c[1] < 0 {
+                    for (k, e, f) in [(1, steps[i].3, steps[j].3), (0, steps[i].2, steps[j].2)] {
+                        if meet(e, f, landing) {
+                            joins[i].push((j, true));
+                            joins[j].push((i, true));
+                            joined[i][k] = true;
+                            joined[j][k] = true;
+                        }
+                    }
+                }
             }
         }
-        let mut members: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        for i in 0..n {
-            members.entry(root(&group, i)).or_default().push(i);
-        }
-        for m in members.values().filter(|m| m.len() > 1) {
-            let key = m.iter().map(|&i| steps[i].0).min().expect("two or more");
-            for &i in m {
+        // Each flight from its least step: which way each of its steps runs along it.
+        let mut along: Vec<Option<bool>> = vec![None; n];
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by_key(|&i| steps[i].0);
+        for &s in &order {
+            if along[s].is_some() || joins[s].is_empty() {
+                continue;
+            }
+            along[s] = Some(false);
+            let mut members = vec![s];
+            let mut k = 0;
+            while k < members.len() {
+                let i = members[k];
+                k += 1;
+                for &(j, turn) in &joins[i] {
+                    if along[j].is_none() {
+                        along[j] = Some((along[i] == Some(true)) ^ turn);
+                        members.push(j);
+                    }
+                }
+            }
+            let key = steps[s].0;
+            for i in members {
                 let low = steps[i].1;
+                let first = if along[i] == Some(true) { 1 - low } else { low };
                 let mut outer = [false; 2];
-                outer[usize::from(low)] = !below[i];
-                outer[usize::from(1 - low)] = !above[i];
-                out.entry(steps[i].0)
-                    .or_insert(FlightLink { key, low, outer });
+                outer[usize::from(low)] = !joined[i][0];
+                outer[usize::from(1 - low)] = !joined[i][1];
+                out.insert(steps[i].0, FlightLink { key, first, outer });
             }
         }
     }

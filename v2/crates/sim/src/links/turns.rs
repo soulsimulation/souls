@@ -20,9 +20,9 @@
 //!   the tick a walker marks itself waiting for it (the walk does so when bodies crowd its mouth) to the tick none
 //!   waits for it and none is inside on its turn; then its state is dropped. Its grants wait for [`WIDE_SPACING`].
 //! - **A flight of steps** (#6032) is taken in turns as one link: steps, each rising, the top of one within 2 ×
-//!   [`ROOM`] of the foot of the next on one floor ([`FlightLink`], found by the town). Its own ends, the foot of its
-//!   lowest steps and the top of its highest, are taken in turns always, as a narrow link is, while anyone waits for
-//!   them or is inside; its steps between keep their own turns. Who is on it and which way they go (inside one of
+//!   [`ROOM`] of the foot of the next on one floor, and a bridge's two halves across the landing at its top (within
+//!   [`LANDING`]) ([`FlightLink`], found by the town). Its own ends (a bridge's two feet) are taken in turns always,
+//!   as a narrow link is, while anyone waits for them or is inside; its steps between keep their own turns. Who is on it and which way they go (inside one of
 //!   its steps, waiting on a tread between them, or walking a tread since its last step) is the owner's fact
 //!   ([`FlightFacts`]); [`Turns::flight`] names the end it lets walkers on by, one direction at a time as a link's
 //!   turns go: none while a walker on it goes the other way, the direction changing only when it is empty, and after
@@ -112,19 +112,23 @@ pub struct State {
     pub waits: BTreeMap<Id, (Micros, u32)>,
 }
 
-/// A step's place in a flight of steps (#6032): the flight's key (its least step's id), the step's end on the foot's
-/// side (its lower end), and which of its two ends is one of the flight's own ends (its foot or its top).
+/// Two steps inside one floor that rise toward each other (a bridge's two halves) or fall away from each other, their
+/// upper (or lower) ends this near across the landing between them, are of one flight of steps (#6032), µm.
+pub const LANDING: i64 = 4_000_000;
+
+/// A step's place in a flight of steps (#6032): the flight's key (its least step's id), the step's end a walker going
+/// the flight's first way comes in by, and which of its two ends is one of the flight's own ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FlightLink {
     pub key: Id,
-    pub low: u8,
+    pub first: u8,
     pub outer: [bool; 2],
 }
 
 impl FlightLink {
-    /// The way a walker goes that comes in by end `end`: 0 up (in by the lower end), 1 down.
+    /// The way along the flight a walker goes that comes in by end `end`: 0 its first way, 1 the other.
     pub fn way(&self, end: u8) -> u8 {
-        u8::from(end != self.low)
+        u8::from(end != self.first)
     }
 
     /// Whether it is one of the flight's own ends, taken in turns always.
@@ -134,8 +138,8 @@ impl FlightLink {
 }
 
 /// What the owner reads of a flight of steps as of the last tick (#6032): how many wait at its own ends to come on
-/// it going each way (0 up, by its foot; 1 down, by its top), and whether any walker on it goes each way, a walker
-/// let on and not yet inside included.
+/// it going each way along it ([`FlightLink::way`]), and whether any walker on it goes each way, a walker let on and
+/// not yet inside included.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FlightFacts {
     pub waiting: [usize; 2],
@@ -186,7 +190,7 @@ impl Turns {
     /// The way flight `key` lets walkers on at world time `at`, from its facts as of the last tick (#6032): `None`
     /// while it lets none on. Its direction changes only when no walker is on it: to the other way when that way
     /// waits and this one does not, or this one has run [`RUN`] walkers or [`RUN_TIME`]; with no direction, to the
-    /// way more wait to go (up on a tie). It lets none on while a walker on it goes the other way, or once its run is
+    /// way more wait to go (its first way on a tie). It lets none on while a walker on it goes the other way, or once its run is
     /// spent. A flight none is on and none waits for is dropped.
     pub fn flight(&mut self, key: Id, f: &FlightFacts, at: Micros) -> Option<u8> {
         if f.on == [false, false] && f.waiting == [0, 0] {
@@ -221,6 +225,20 @@ impl Turns {
         }
         let d = s.dir?;
         (!f.on[usize::from(1 - d)] && !spent(s, d)).then_some(d)
+    }
+
+    /// The links whose turns move the queue at link `link` (#6032): a flight's own ends, all of them, for one of them
+    /// (one waiting there waits on the whole flight, whose walkers come on and off at its other ends); else itself.
+    pub fn queue_of(&self, link: Id) -> Vec<Id> {
+        match self.flight_links.get(&link).filter(|f| f.is_end()) {
+            Some(f) => self
+                .flight_links
+                .iter()
+                .filter(|(_, g)| g.key == f.key && g.is_end())
+                .map(|(id, _)| *id)
+                .collect(),
+            None => vec![link],
+        }
     }
 
     /// A walker let on flight `key` (#6032): one more of its run.
