@@ -2044,6 +2044,525 @@ mod selection_tests {
         );
     }
 
+    /// Static native admission only: neither branch is an executed joined build or a live pose edit.
+    #[test]
+    fn adjacent_sheet_feed_distinguishes_recorded_and_exact_offered_poses() {
+        use crate::assembly::{Carrier, Feed, fed, fed_from, out_of_reach};
+        use replica::activity::Role;
+        use replica::bodies::{Class, Family, Resource, Want};
+        use replica::effects::{Actor, Cause, Change, Part};
+        use replica::pose::{Frame, Pose, Quat, Support};
+        use replica::world_model::Kind;
+        use sim::links::Doors;
+        use sim::walk::town::Town;
+        const PLAN: &str =
+            include_str!("../tests/edit_served/member_bay_single_high_first_v1.json");
+        assert_eq!(
+            replica::encode::to_hex(&replica::ids::sha256(PLAN.as_bytes())),
+            "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f"
+        );
+        let plan_entry = replica::rules::json::parse(PLAN).unwrap();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../content/kinds/construction");
+        let mut entries = BTreeMap::new();
+        for file in std::fs::read_dir(root).unwrap() {
+            let path = file.unwrap().path();
+            if path.extension().is_some_and(|x| x == "json") {
+                let bytes = std::fs::read_to_string(path).unwrap();
+                let e = replica::rules::json::parse(&bytes).unwrap();
+                entries.insert(e.get("kind").unwrap().str().unwrap().to_owned(), e);
+            }
+        }
+        entries.insert(
+            plan_entry.get("kind").unwrap().str().unwrap().to_owned(),
+            plan_entry.clone(),
+        );
+        let slots = plan_entry.get("slots").unwrap().obj().unwrap();
+        let target = slots.last().unwrap();
+        let sheet_kind = target.1.get("kinds").unwrap().arr().unwrap()[0]
+            .str()
+            .unwrap();
+        let raw_load = Load::of(&entries[sheet_kind]).unwrap();
+        let load = raw_load.held_at(Vec3::ZERO, Quat::IDENTITY).unwrap();
+        assert_eq!(
+            load.carried, 1_050_500,
+            "native entry agrees with the recorded carried height"
+        );
+        let loads: BTreeMap<_, _> = entries
+            .iter()
+            .filter_map(|(kind, e)| Load::of(e).map(|l| (kind.clone(), l)))
+            .collect();
+        let xyz = |value: &Json| {
+            let a = value.arr().unwrap();
+            let n = |k| match a[k] {
+                Json::Int(v) => v as i64 * 1000,
+                _ => panic!("coordinate"),
+            };
+            Vec3::new(n(0), n(1), n(2))
+        };
+        let site_at = Vec3::new(65_000_000, 0, -24_000_000);
+        let target_at = xyz(target.1.get("at_mm").unwrap());
+        let to = (site_at.plus(target_at).unwrap(), Quat::IDENTITY);
+        for exact in [false, true] {
+            let imported = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+            let mut tree = imported.tree;
+            let mut rules = imported.rules;
+            let ground = imported.nodes["ground"];
+            let mut mint = Minter::new(Scope([0x63; 16]));
+            let site = mint.mint().unwrap();
+            let bodies = [mint.mint().unwrap(), mint.mint().unwrap()];
+            let souls = [mint.mint().unwrap(), mint.mint().unwrap()];
+            rules.souls.extend(souls);
+            let pinned = |kind: &str| Name::new(&format!("{kind}@1220{:064x}", 1)).unwrap();
+            let body_kind = pinned("test:sheet_body");
+            let crew_kind = pinned("test:sheet_crew");
+            let mut plan_kind = Kind {
+                owner: "thing".into(),
+                children: BTreeSet::new(),
+                slots: BTreeMap::new(),
+                hands: None,
+                fields: Default::default(),
+            };
+            for (i, (_, slot)) in slots.iter().enumerate() {
+                plan_kind.slots.insert(
+                    i as u64 + 1,
+                    BTreeSet::from([slot.get("kinds").unwrap().arr().unwrap()[0]
+                        .str()
+                        .unwrap()
+                        .into()]),
+                );
+            }
+            let plan_name = pinned(plan_entry.get("kind").unwrap().str().unwrap());
+            rules.kinds.insert(plan_name.as_str().into(), plan_kind);
+            for (kind, _) in &loads {
+                rules.kinds.insert(
+                    pinned(kind).as_str().into(),
+                    Kind {
+                        owner: "thing".into(),
+                        children: BTreeSet::new(),
+                        slots: BTreeMap::new(),
+                        hands: None,
+                        fields: Default::default(),
+                    },
+                );
+            }
+            rules.kinds.insert(
+                body_kind.as_str().into(),
+                Kind {
+                    owner: "family".into(),
+                    children: BTreeSet::new(),
+                    slots: BTreeMap::new(),
+                    hands: None,
+                    fields: Default::default(),
+                },
+            );
+            rules.kinds.insert(
+                crew_kind.as_str().into(),
+                Kind {
+                    owner: "activity".into(),
+                    children: BTreeSet::new(),
+                    slots: BTreeMap::from([(
+                        sim::activity::carry::SLOT,
+                        BTreeSet::from(["thing".into()]),
+                    )]),
+                    hands: None,
+                    fields: Default::default(),
+                },
+            );
+            let gkind = tree
+                .node(tree.handle(ground).unwrap())
+                .unwrap()
+                .kind()
+                .as_str()
+                .to_owned();
+            rules.kinds.get_mut(&gkind).unwrap().children.extend([
+                "thing".into(),
+                "body".into(),
+                "test:sheet_crew".into(),
+            ]);
+            let header0 = Header::read(&imported.log.0).unwrap();
+            let Value::Map(mut hf) = header0.to_value() else {
+                panic!("header")
+            };
+            let Some(Value::Array(pins)) = hf.get_mut(&6) else {
+                panic!("pins")
+            };
+            pins.extend(
+                rules
+                    .kinds
+                    .keys()
+                    .map(|k| Value::Text(Name::new(k).unwrap())),
+            );
+            pins.sort_by_key(|v| format!("{v:?}"));
+            pins.dedup();
+            let header = Header::read(&replica::encode::encode(&Value::Map(hf)).unwrap()).unwrap();
+            let mut changes = vec![Change::Create {
+                node: site,
+                kind: plan_name,
+                pose: Pose {
+                    frame: Frame {
+                        node: ground,
+                        slot: None,
+                    },
+                    position: site_at,
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: ground,
+                        height: 0,
+                    },
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::from([(
+                    sim::ground::scene::F_SLOTS,
+                    Value::Array(
+                        slots
+                            .iter()
+                            .enumerate()
+                            .map(|(i, (_, sl))| {
+                                let at = xyz(sl.get("at_mm").unwrap());
+                                Value::Array(vec![
+                                    Value::Uint(i as u64 + 1),
+                                    replica::sky::int(at.x / 1000),
+                                    replica::sky::int(at.y / 1000),
+                                    replica::sky::int(at.z / 1000),
+                                    Value::Uint(0),
+                                    Value::Uint(1),
+                                ])
+                            })
+                            .collect(),
+                    ),
+                )]),
+            }];
+            let mut stocks = BTreeMap::new();
+            for (i, (name, slot)) in slots.iter().enumerate().take(slots.len() - 1) {
+                let id = mint.mint().unwrap();
+                stocks.insert(name.clone(), id);
+                changes.push(Change::Create {
+                    node: id,
+                    kind: pinned(slot.get("kinds").unwrap().arr().unwrap()[0].str().unwrap()),
+                    pose: Pose {
+                        frame: Frame {
+                            node: site,
+                            slot: Some(i as u64 + 1),
+                        },
+                        position: Vec3::ZERO,
+                        orientation: Quat::IDENTITY,
+                        support: Support::Slot,
+                    },
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::new(),
+                });
+            }
+            for (name, slot) in slots.iter().take(slots.len() - 1) {
+                for join in slot.get("joins").and_then(Json::arr).unwrap_or(&[]) {
+                    let other = join.get("to").and_then(Json::str).unwrap();
+                    if let Some(to) = stocks.get(other) {
+                        changes.push(Change::Link {
+                            link: mint.mint().unwrap(),
+                            ty: Name::new("mars:joint").unwrap(),
+                            ends: [stocks[name], *to],
+                            owner: replica::world_model::End::First,
+                            audience: Audience::Everyone,
+                        });
+                    }
+                }
+            }
+            let mut made =
+                crate::carrier::entry(&tree, ground, changes, 0, Cause::World, Actor::World)
+                    .unwrap();
+            let structure = sim::structure::Structure::from_entries(&Json::Obj(
+                entries
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
+            ));
+            structure
+                .check(&tree, std::slice::from_ref(&made))
+                .expect("the static supports and all authored joints are real");
+            made.envelope.sequence = tree.next();
+            tree.commit(
+                &header,
+                &Part::of_effects(header.hash().to_bytes(), vec![made]).unwrap(),
+                &rules,
+            )
+            .unwrap();
+            let fixed = bay_fixed(&tree, &loads, ground, site, site, 0).unwrap();
+            let clear = |_: &Tree, a, b| sim::activity::carry::node_way(&fixed, &load, 0, a, b);
+            let bears =
+                |_: &Tree, at| sim::activity::carry::node_bears(&fixed, &load, 0, at).unwrap();
+            let offered = fed_from(
+                &tree,
+                to,
+                load.carried,
+                &Feed {
+                    most: 2 * load.half_length + crate::assembly::PUT_REACH,
+                    half_length: load.half_length,
+                    place: load.places()[1],
+                    clear: &clear,
+                    bears: &bears,
+                    walk: &|_, _, _, _| {
+                        panic!("fed_from must not invent or ask for a carrier walk")
+                    },
+                },
+            )
+            .expect("native geometry offers an approach");
+            // fed_from reads only native clear; the real feed below uses the complete native walk checks.
+            let from = if exact {
+                (offered.0, Quat::IDENTITY)
+            } else {
+                (
+                    Vec3::new(67_371_718, 1_050_500, -23_397_181),
+                    Quat::new(1_073_740_348, 0, -1_780_331, 0).unwrap(),
+                )
+            };
+            let feet = if exact {
+                [
+                    Vec3::new(from.0.x + 1_264_000, 0, from.0.z),
+                    Vec3::new(from.0.x - 1_264_000, 0, from.0.z),
+                ]
+            } else {
+                [
+                    Vec3::new(68_633_000, 0, -23_393_000),
+                    Vec3::new(66_110_436, 0, -23_401_363),
+                ]
+            };
+            let mut body_changes = Vec::new();
+            for (body, at) in bodies.into_iter().zip(feet) {
+                body_changes.push(Change::Create {
+                    node: body,
+                    kind: body_kind.clone(),
+                    pose: Pose {
+                        frame: Frame {
+                            node: ground,
+                            slot: None,
+                        },
+                        position: at,
+                        orientation: Quat::IDENTITY,
+                        support: Support::Surface {
+                            surface: ground,
+                            height: 0,
+                        },
+                    },
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::new(),
+                });
+            }
+            let mut made =
+                crate::carrier::entry(&tree, ground, body_changes, 0, Cause::World, Actor::World)
+                    .unwrap();
+            made.envelope.sequence = tree.next();
+            tree.commit(
+                &header,
+                &Part::of_effects(header.hash().to_bytes(), vec![made]).unwrap(),
+                &rules,
+            )
+            .unwrap();
+            let town = Town::new(
+                tree.frozen(),
+                ground,
+                Doors::new(header.clone(), rules.clone(), tree.next()),
+            )
+            .unwrap();
+            let mut controller = Controller::new();
+            for (body, at) in bodies.into_iter().zip(feet) {
+                controller
+                    .add(
+                        Family {
+                            name: body_kind.clone(),
+                            resources: vec![Resource {
+                                name: Name::new("test:hands").unwrap(),
+                                class: Class::Manipulator,
+                                slot: None,
+                            }],
+                        },
+                        town.surfaces[&ground]
+                            .place(
+                                body,
+                                Frame {
+                                    node: ground,
+                                    slot: None,
+                                },
+                                at,
+                                Quat::IDENTITY,
+                            )
+                            .unwrap(),
+                    )
+                    .unwrap();
+            }
+            let roles: Vec<_> = ["test:front", "test:back"]
+                .into_iter()
+                .map(|name| Role {
+                    name: Name::new(name).unwrap(),
+                    place: Name::new("souls:here").unwrap(),
+                    claims: vec![Want::All(Class::Manipulator)],
+                    mv: None,
+                    stands: vec![],
+                    within: None,
+                    link: None,
+                })
+                .collect();
+            let mut acts = Activities::new(
+                header.clone(),
+                rules.clone(),
+                tree.next(),
+                vec![ActivityKind {
+                    name: crew_kind.clone(),
+                    revision: 1,
+                    roles: roles.clone(),
+                    proposal_lasts: 60_000_000,
+                    leave_within: 0,
+                    most: 2,
+                    beat: false,
+                    follows: None,
+                }],
+            );
+            let ask = Ask {
+                soul: souls[0],
+                intent: mint.mint().unwrap(),
+                at: 1,
+            };
+            let crew = acts
+                .propose(&mut tree, &mut mint, ask, &crew_kind, ground)
+                .unwrap();
+            for i in 0..2 {
+                acts.join(
+                    &mut tree,
+                    &mut mint,
+                    &mut controller,
+                    Ask {
+                        soul: souls[i],
+                        intent: mint.mint().unwrap(),
+                        at: 1,
+                    },
+                    bodies[i],
+                    crew,
+                    &roles[i].name,
+                    1,
+                )
+                .unwrap();
+            }
+            acts.start(&mut tree, &mut controller, ask, crew).unwrap();
+            let part = mint.mint().unwrap();
+            let mut made = crate::carrier::entry(
+                &tree,
+                crew,
+                vec![Change::Create {
+                    node: part,
+                    kind: pinned(sheet_kind),
+                    pose: Pose {
+                        frame: Frame {
+                            node: crew,
+                            slot: Some(sim::activity::carry::SLOT),
+                        },
+                        position: Vec3::ZERO,
+                        orientation: Quat::IDENTITY,
+                        support: Support::Slot,
+                    },
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::new(),
+                }],
+                1,
+                Cause::World,
+                Actor::World,
+            )
+            .unwrap();
+            made.envelope.sequence = tree.next();
+            tree.commit(
+                &header,
+                &Part::of_effects(header.hash().to_bytes(), vec![made]).unwrap(),
+                &rules,
+            )
+            .unwrap();
+            let mut carry = Carry::new(
+                crew,
+                part,
+                ground,
+                Audience::Everyone,
+                header.clone(),
+                rules.clone(),
+            );
+            carry.load = load;
+            carry.span = apart(feet[0], feet[1]);
+            carry.turn_to(&mut tree, 2, from.0, from.1).unwrap();
+            let assigned = grips::assign(
+                &grips::grips_of(&entries[sheet_kind]).unwrap(),
+                &load,
+                (Vec3::ZERO, Quat::IDENTITY),
+                bodies[0],
+                bodies[1],
+                &[],
+            )
+            .unwrap();
+            let carriers: Vec<_> = assigned
+                .iter()
+                .map(|hold| Carrier {
+                    body: hold.body,
+                    feet: feet[bodies.iter().position(|b| *b == hold.body).unwrap()],
+                    reach: 2_060_000,
+                    grip: hold.middle(),
+                    hands: Some(hold.hands),
+                })
+                .collect();
+            out_of_reach(&carriers, from).expect("every real member reaches its native sheet hold");
+            let walk = |_: &Tree, body, a: Vec3, b: Vec3| {
+                if !way_is_ground(&controller, &town, ground, body, a, b) {
+                    return false;
+                }
+                // Match the engine's Feed walk exactly, including every seated part's footprint.
+                let r = sim::ground::HUMAN_RADIUS * 1000;
+                let n = (apart(a, b) / WALK_STEP).max(1);
+                (0..=n).all(|k| {
+                    let at = |u: i64, v: i64| {
+                        u + (i128::from(v - u) * i128::from(k) / i128::from(n)) as i64
+                    };
+                    let (x, z) = (at(a.x, b.x), at(a.z, b.z));
+                    fixed
+                        .hit(&[
+                            [x - r, z - r],
+                            [x + r, z - r],
+                            [x + r, z + r],
+                            [x - r, z + r],
+                        ])
+                        .is_none()
+                })
+            };
+            let feed = Feed {
+                most: 2 * load.half_length + crate::assembly::PUT_REACH,
+                half_length: load.half_length,
+                place: load.places()[1],
+                clear: &clear,
+                bears: &bears,
+                walk: &walk,
+            };
+            let result = fed(&tree, &carriers, from, to, &feed);
+            eprintln!(
+                "isolated native sheet admission exact={exact}; from={from:?}; offered={offered:?}; result={result:?}"
+            );
+            if !exact {
+                let error = result.expect_err("recorded adjacent-sheet obstruction");
+                assert_eq!(error.name, "part.way-blocked");
+                assert!(error.detail.contains("64086"));
+            }
+            assert_eq!(acts.members(crew).unwrap().len(), 2);
+            assert_eq!(
+                tree.node(tree.handle(part).unwrap()).unwrap().parent(),
+                Some(crew)
+            );
+            assert_eq!(stocks.len(), 12);
+            for (name, slot) in slots.iter().take(slots.len() - 1) {
+                assert!(tree.handle(stocks[name]).is_some());
+                for join in slot.get("joins").and_then(Json::arr).unwrap_or(&[]) {
+                    let other = join.get("to").and_then(Json::str).unwrap();
+                    if let Some(to) = stocks.get(other) {
+                        assert!(tree.links_at(stocks[name]).iter().any(
+                            |link| tree.ty(link).as_str() == "mars:joint" && link.other == *to
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
     // #5955: endpoint/reach reduction only. The served case must additionally prove the
     // admitted pickup and feed tracks, support, and the two real standing holders.
     fn pickup_station_clearance(points: &[Vec3], load: &Load, grips: &[grips::Grip]) {
