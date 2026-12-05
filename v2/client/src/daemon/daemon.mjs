@@ -1514,6 +1514,7 @@ let confirmAfter = confirmWait();
 
 const OPS = new Set([
   'away', 'presence', 'bell',
+  'moment',
   'carry',
   'join',
   'ack',
@@ -2131,6 +2132,14 @@ async function answer(req, conn = null) {
       return closing({ ok: true, sequence, sent, verb: 'life:wear', basis: sequenceOf(basis) }, null, { now: true });
     }
     case 'history': return historyAnswer(req);
+    // #6086 (K35): the world time of a remembered moment, from its real time (ms) on the copy's clock: a read, asking the world nothing.
+    case 'moment': {
+      const clock = clockOf(copy), real = Number(req.real);
+      if (!Number.isSafeInteger(real) || real <= 0) return { ok: false, code: 'moment-needs-real', detail: 'moment takes real: a time in ms' };
+      if (!clock) return { ok: false, code: 'no-clock', detail: 'the copy holds no world clock yet' };
+      // and this Soul's body, the node the world's page draws it as
+      return { ok: true, real, worldUs: worldNow(clock, real * 1000), clock, body: [...rowsOf(copy).values()].find((r) => r.soul === ME)?.id ?? null };
+    }
     case 'read': return { ok: true, events: events.splice(0) };
     case 'stats': return stats(trace.read(), { transcript: transcriptOf(home) });
     case 'reflex': { const out = reflexes.op(req, Date.now()); saveWakes(); return out; }
