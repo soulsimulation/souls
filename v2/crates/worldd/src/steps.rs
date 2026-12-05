@@ -2435,6 +2435,34 @@ mod selection_tests {
     /// Static native admission only: neither branch is an executed joined build or a live pose edit.
     #[test]
     fn adjacent_sheet_feed_distinguishes_recorded_and_exact_offered_poses() {
+        let _ = adjacent_sheet_native_admission(replica::pose::Quat::IDENTITY, false);
+    }
+
+    #[test]
+    fn adjacent_sheet_feed_compares_equivalent_held_representations() {
+        let identity =
+            adjacent_sheet_native_admission(replica::pose::Quat::IDENTITY, true).unwrap();
+        let held = replica::pose::Quat::new(1_073_741_821, 0, -84_331, 0).unwrap();
+        let conjugate = adjacent_sheet_native_admission(held, true).unwrap();
+        eprintln!(
+            "same-world-segment native results: identity={identity:?}; conjugate={conjugate:?}"
+        );
+        assert!(
+            identity.1,
+            "identity representation retains the recorded small feed offer"
+        );
+        assert!(
+            !conjugate.1,
+            "recorded full representation reproduces the missing offer"
+        );
+        // The same-segment results and outlines are reported independently of search outcome.
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn adjacent_sheet_native_admission(
+        held_turn: replica::pose::Quat,
+        representation_only: bool,
+    ) -> Option<(bool, bool, ([[i64; 2]; 4], [i64; 2]))> {
         use crate::assembly::{Carrier, Feed, fed, fed_from, out_of_reach};
         use replica::activity::Role;
         use replica::bodies::{Class, Family, Resource, Want};
@@ -2471,7 +2499,7 @@ mod selection_tests {
             .str()
             .unwrap();
         let raw_load = Load::of(&entries[sheet_kind]).unwrap();
-        let load = raw_load.held_at(Vec3::ZERO, Quat::IDENTITY).unwrap();
+        let load = raw_load.held_at(Vec3::ZERO, held_turn).unwrap();
         assert_eq!(
             load.carried, 1_050_500,
             "native entry agrees with the recorded carried height"
@@ -2490,8 +2518,12 @@ mod selection_tests {
         };
         let site_at = Vec3::new(65_000_000, 0, -24_000_000);
         let target_at = xyz(target.1.get("at_mm").unwrap());
-        let to = (site_at.plus(target_at).unwrap(), Quat::IDENTITY);
-        for exact in [false, true] {
+        let seat = (site_at.plus(target_at).unwrap(), Quat::IDENTITY);
+        for exact in if representation_only {
+            vec![true]
+        } else {
+            vec![false, true]
+        } {
             let imported = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
             let mut tree = imported.tree;
             let mut rules = imported.rules;
@@ -2680,7 +2712,47 @@ mod selection_tests {
             )
             .unwrap();
             let fixed = bay_fixed(&tree, &loads, ground, site, site, 0).unwrap();
-            let clear = |_: &Tree, a, b| sim::activity::carry::node_way(&fixed, &load, 0, a, b);
+            let entries_value = Json::Obj(
+                entries
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
+            );
+            let structure = sim::structure::Structure::from_entries(&entries_value);
+            let mut assembly =
+                crate::assembly::Assembly::new(header.clone(), rules.clone(), structure);
+            assembly.symmetric = crate::assembly::symmetric_kinds(&entries_value);
+            assembly.slot_turns = crate::assembly::slot_turns(&entries_value);
+            let [w, x, y, z] = held_turn.parts();
+            let inverse = Quat::new(w, -x, -y, -z)
+                .or_else(|_| Quat::new(-w, x, y, z))
+                .unwrap();
+            let current_material = inverse.then(held_turn).unwrap();
+            assert_eq!(
+                current_material,
+                Quat::IDENTITY,
+                "the represented material orientation is unchanged"
+            );
+            let turn = assembly
+                .seating_turn(
+                    sheet_kind,
+                    plan_entry.get("kind").unwrap().str().unwrap(),
+                    Some(slots.len() as u64),
+                    current_material,
+                    seat.1,
+                )
+                .unwrap();
+            let end_q = seat.1.then(turn).unwrap().then(inverse).unwrap();
+            // The actual recorded held position is zero in both representations.
+            let off = end_q.rotate(Vec3::ZERO).unwrap();
+            let to = (seat.0.minus(off).unwrap(), end_q);
+            let legs = std::cell::RefCell::new(Vec::new());
+            let clear = |_: &Tree, a, b| {
+                let result = sim::activity::carry::node_way(&fixed, &load, 0, a, b);
+                legs.borrow_mut()
+                    .push((a, b, result.as_ref().err().map(|e| format!("{e:?}"))));
+                result
+            };
             let bears =
                 |_: &Tree, at| sim::activity::carry::node_bears(&fixed, &load, 0, at).unwrap();
             let offered = fed_from(
@@ -2697,8 +2769,37 @@ mod selection_tests {
                         panic!("fed_from must not invent or ask for a carrier walk")
                     },
                 },
-            )
-            .expect("native geometry offers an approach");
+            );
+            if representation_only {
+                let same_from = (Vec3::new(to.0.x + 1_800_000, to.0.y, to.0.z), to.1);
+                let same_segment = clear(&tree, same_from, to);
+                let terminal = sim::activity::carry::outline_at(&load, to, 0).unwrap();
+                eprintln!(
+                    "held-local={held_turn:?}; end={to:?}; same-world-segment={same_segment:?}; terminal={terminal:?}; offered={offered:?}"
+                );
+                for (a, b, refused) in legs.borrow().iter() {
+                    eprintln!("native attempted leg {a:?} -> {b:?}: {refused:?}");
+                    if refused.is_some() {
+                        for (index, (quad, height)) in
+                            fixed.quads.iter().zip(&fixed.heights).enumerate()
+                        {
+                            let one = sim::activity::carry::Fixed::with_heights(
+                                vec![*quad],
+                                vec![*height],
+                            );
+                            if let Err(reason) =
+                                sim::activity::carry::node_way(&one, &load, 0, *a, *b)
+                            {
+                                eprintln!(
+                                    "blocking native quad {index}: {quad:?}, span={height:?}: {reason:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+                return Some((same_segment.is_ok(), offered.is_some(), terminal));
+            }
+            let offered = offered.expect("native geometry offers an approach");
             // fed_from reads only native clear; the real feed below uses the complete native walk checks.
             let from = if exact {
                 (offered.0, Quat::IDENTITY)
@@ -2955,6 +3056,7 @@ mod selection_tests {
                 }
             }
         }
+        None
     }
 
     // #5955: endpoint/reach reduction only. The served case must additionally prove the
