@@ -2986,4 +2986,55 @@ mod turned {
             ]
         );
     }
+
+    #[test]
+    fn ordinary_oblique_box_encloses_every_corner_with_an_odd_height_span() {
+        const MM: i64 = 1000;
+        for yaw in [0, 37_000, 90_000] {
+            for roll in [60, 13_000, 38_380, 89_999, 90_000, 180_000] {
+                let [w, _, y, _] = Quat::from_yaw_mdeg(roll).unwrap().parts();
+                let turn = Quat::from_yaw_mdeg(yaw)
+                    .unwrap()
+                    .then(Quat::new(w, 0, 0, y).unwrap())
+                    .unwrap();
+                let at = Vec3::new(3_000_000, 5_000_000, -7_000_000);
+                // Same retained ordinary_geometry fixture, through main's actual projector.
+                let box_pose = Xform { pos: at, rot: turn }
+                    .then(Xform {
+                        pos: Vec3::new(123 * MM, 0, -456 * MM),
+                        rot: Quat::IDENTITY,
+                    })
+                    .unwrap();
+                let (ring, bottom, top) =
+                    turned_box(&box_pose, 1000 * MM, 500 * MM, 51 * MM, 450 * MM).unwrap();
+                let origin = at
+                    .plus(turn.rotate(Vec3::new(123 * MM, 0, -456 * MM)).unwrap())
+                    .unwrap();
+                let mut ys = Vec::new();
+                for x in [-1000, 1000] {
+                    for y in [51, 450] {
+                        for z in [-500, 500] {
+                            let p = origin
+                                .plus(turn.rotate(Vec3::new(x * MM, y * MM, z * MM)).unwrap())
+                                .unwrap();
+                            ys.push(p.y);
+                            for edge in 0..4 {
+                                let (a, q) = (ring[edge], ring[(edge + 1) % 4]);
+                                let cross = i128::from(q[0] - a[0]) * i128::from(p.z - a[1])
+                                    - i128::from(q[1] - a[1]) * i128::from(p.x - a[0]);
+                                assert!(
+                                    cross >= 0,
+                                    "yaw {yaw} roll {roll}: {p:?} outside {ring:?} at heights {bottom}..{top}"
+                                );
+                            }
+                        }
+                    }
+                }
+                assert_eq!(
+                    (bottom, top),
+                    (*ys.iter().min().unwrap(), *ys.iter().max().unwrap())
+                );
+            }
+        }
+    }
 }
