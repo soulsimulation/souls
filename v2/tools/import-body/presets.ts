@@ -126,6 +126,7 @@ export async function importPresets(out: string, media = REPO) {
       // #6265: its footprint measured standing and walking is a new revision, worn by its name; revision 1 (measured
       // across every clip, gestures included) keeps its bytes and its files, named `<preset>@1`, so a Soul that wears it
       // keeps its body and its class.
+      body.text = body.text.replace('measured from the mesh across its clips.', 'measured from the mesh standing and walking.');
       install(preset, body, { motion: (made.manifest as { motion?: unknown }).motion }, `${preset}_2`);
       install(`${preset}@1`, first, { motion: (made.manifest as { motion?: unknown }).motion });
     }

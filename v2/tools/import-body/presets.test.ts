@@ -76,8 +76,8 @@ const RELEASED: Record<string, string> = {
 // clip): a new revision worn by the preset's name. Revision 1 stays in the catalogue as `<preset>@1`, its bytes and its
 // files unchanged, so a Soul or a world that recorded its hash keeps it. Append only: a pinned revision never changes.
 const REVISIONS: Record<string, string> = {
-  'pip': '2bd5db45ccc89c878c5bedb28d834e7cd8d0eef0362c9c34dcadf0528dfd5db5',
-  'monster': '875b2397686f5b37da9449f2c26ce6526d1e8825574320f50716796666ec9014',
+  'pip': '4b47bc5a91a16b548b117cb1fa2a9bf13aafb42e28b71b042d879348214c8767',
+  'monster': 'bba1e933b535d802f074c9fbfaf0c8c32ba760489f7634ae97739d225c28aaa4',
 };
 
 test('every released preset keeps its released hash, on any machine; a new revision is worn by the name', () => {
