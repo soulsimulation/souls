@@ -4253,15 +4253,7 @@ impl<'a> View<'a> {
             return Err(refusal("off-ground", show(node)));
         };
         let t0 = self.now();
-        // The body's own place (µm) tells which side of a pinch a start rounded or pushed onto it is on (#5595).
-        let r = map.route_from(
-            &mut self.scratch.borrow_mut(),
-            self.tree,
-            from,
-            Some(p),
-            goal,
-            has,
-        );
+        let r = map.route_in(&mut self.scratch.borrow_mut(), self.tree, from, goal, has);
         let t1 = self.now();
         self.spend(|s| {
             s.searches += 1;
@@ -5375,9 +5367,8 @@ mod shared_ground_tests {
                 show(*n)
             );
         }
-        // The map's pieces each town holds apart: the re-cut floors' own (each map puts them on itself). A doorway the
-        // edit wrote onto the open ground changes only that piece's portals, which are the map's own (M21, #5558),
-        // never the shape it shares. Nothing on any other node.
+        // The map's pieces each town holds apart: the re-cut floors' own (each map puts them on itself), and the open
+        // ground's pieces whose doorways onto the building the edit wrote. Nothing on any other node.
         let apart = town.map.pieces_not_shared_with(&planner.map);
         assert_eq!(apart, town.map.pieces_not_shared_with(&check.map));
         let pieces = town.map.counts().0;
