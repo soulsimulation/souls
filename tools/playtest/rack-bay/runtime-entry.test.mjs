@@ -13,6 +13,11 @@ test('preparation and recording conflict before artifact admission or launch', a
   await assert.rejects(main(['--prepare-only','--record']),/recording and preparation-only cannot be combined/);
 });
 
+test('recording with default humanoids reaches native artifact admission without BODY arguments', async () => {
+  const {main} = await import('./build-runtime.mjs');
+  await assert.rejects(main(['--record']), /prebuilt engine and replica artifacts are required/);
+});
+
 test('entrypoint retains the failing source location without publishing raw error details', () => {
   const result = spawnSync(process.execPath, ['tools/playtest/rack-bay/first-build.mjs','--prepare-only','--record'], {encoding: 'utf8'});
   assert.equal(result.status,1);

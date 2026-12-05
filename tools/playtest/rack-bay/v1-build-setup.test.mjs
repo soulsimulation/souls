@@ -4,6 +4,15 @@ import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {setupParts} from './build-setup.mjs';
 
+test('the shipped upright matches the accepted one-holder native build revision', () => {
+  const bytes = readFileSync(new URL('../../../content/kinds/construction/rack_upright_12ft.json', import.meta.url));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), 'b17a77ca89067628eafe2e52739de7e0358aac2b307061aafb75386c7ab8c64b');
+  const frame = JSON.parse(bytes);
+  assert.equal(frame.state.hold_crew.default, 1);
+  assert.equal(frame.state.raise_crew.default, 2);
+  assert.equal(frame.state.carry_crew.default, 2);
+});
+
 const cases = [
   ['single_bay', 'deck_single', 13, '25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f'],
   ['two_bays', 'deck_row_2_no_stair', 25, 'e635511bd7d5eb7c8b9a8fe04153c7e26eabec19470a129b26b3609c9f92a677'],

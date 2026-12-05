@@ -99,7 +99,7 @@ fn fixture_rejects_overlapping_committed_stocks() {
 }
 
 #[test]
-fn fixture_rejects_blocked_required_approach() {
+fn fixture_does_not_require_a_synthetic_standing_approach() {
     let entry=json::parse(r#"{"kind":"test:load","points":{"a":{"role":"grip","at_mm":[0,300,-1000]},"b":{"role":"grip","at_mm":[0,300,1000]}},"geometry":{"bounds_mm":[600,600,2000]},"motion":{"how":"two_hands"}}"#).unwrap();
     let slot = json::parse(r#"{"at_mm":[0,0,0],"turn_mdeg":0}"#).unwrap();
     let t = tree(&[
@@ -110,20 +110,27 @@ fn fixture_rejects_blocked_required_approach() {
             vec![0, 0, 3000, 3000, 0, 0, 3000],
         ),
     ]);
-    assert!(
-        geometry(
+    geometry(
             &t,
             id(1),
             &[id(2)],
             &far_footprint(),
             &[(entry.clone(), slot.clone())]
         )
-        .unwrap_err()
-        .contains("approach")
-    );
+        .expect("a blocked standing hypothesis is not the member's actual pickup and raise path");
     let clear = tree(&[(Vec3::new(5_000_000, 0, 0), Quat::IDENTITY, box_row())]);
     geometry(&clear, id(1), &[id(2)], &far_footprint(), &[(entry, slot)])
         .expect("same approach with the blocker absent");
+}
+
+#[test]
+fn fixture_reports_standing_arrival_hypotheses_separately_from_site_validity() {
+    let result = check(&public_input());
+    assert_eq!(result.get("proved"), Some(&J::Bool(true)));
+    let hypotheses = result.get("standingArrivalHypotheses").and_then(J::arr)
+        .expect("retain the standing-only hypotheses without calling them executed paths");
+    assert_eq!(hypotheses.len(), 1);
+    assert_eq!(hypotheses[0].get("executionProved"), Some(&J::Bool(false)));
 }
 
 #[test]
