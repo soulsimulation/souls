@@ -141,3 +141,13 @@ test('partial-deck first-bay staging copies only the three accepted two-bay corr
       part.op.at.map(n => Math.round(n * 1000)), part.place);
   }
 });
+
+
+test('west candidate selects the unchanged single-bay plan through the case alias', () => {
+  const original = v1BuildPlan('single_bay');
+  const candidate = v1BuildPlan('single_bay_west');
+  assert.deepEqual(candidate.bytes, original.bytes);
+  assert.deepEqual(candidate.plan, original.plan);
+  assert.equal(candidate.file, original.file);
+  assert.deepEqual(candidate.pin, {...original.pin, case: 'single_bay_west'});
+});
