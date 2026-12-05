@@ -4142,6 +4142,16 @@ mod leave_tests {
     }
 
     #[test]
+    fn original_parent_leaves_finish_after_successful_take_commit() {
+        leave_child(LeaveCase::PendingTake(TakeBoundary::Successful));
+    }
+
+    #[test]
+    fn original_parent_leave_finishes_after_successful_seated_commit() {
+        leave_child(LeaveCase::SeatedDeparture);
+    }
+
+    #[test]
     fn first_carrier_leaves_before_generic_lift_commit() {
         leave_child(LeaveCase::PendingLiftDeparture);
     }
@@ -4218,6 +4228,168 @@ mod leave_tests {
         }
     }
 
+    fn checked(e: &mut Engine, tree: &mut Tree, now: Micros, step: crate::assembly::Step) {
+        let (ready, _) = e.assembled();
+        assert_eq!(ready.len(), 1, "one prepared assembly operation");
+        assert_eq!(ready[0].step, step);
+        e.ready_current(&ready[0]).unwrap();
+        let mut effects = ready[0].effects.clone();
+        for (i, effect) in effects.iter_mut().enumerate() {
+            effect.envelope.sequence = tree.next() + i as u64;
+        }
+        e.asm
+            .as_ref()
+            .unwrap()
+            .structure()
+            .check(tree, &effects)
+            .unwrap();
+        let part = Part::of_effects(e.header.hash().to_bytes(), effects).unwrap();
+        tree.commit(&e.header, &part, &e.rules).unwrap();
+        e.part_written(&ready[0], true, now, tree);
+        flush(e, tree);
+    }
+
+    // Engine-boundary proof: real controller/assembly callbacks, not a durable transport receipt.
+    #[allow(clippy::too_many_arguments)]
+    fn finish_original_parent_leaves(
+        e: &mut Engine,
+        tree: &mut Tree,
+        c: &mut Controller,
+        slots: &mut Slots,
+        town: &Town,
+        child: Id,
+        load: Id,
+        parent: Id,
+        ground: Id,
+        leaves: &[Act],
+        partner: Option<(Id, Id)>,
+        start: Micros,
+    ) {
+        let mut completed = BTreeMap::<Id, usize>::new();
+        let mut held_samples = 0;
+        for now in (start + 50_000..=start + 40_000_000).step_by(50_000) {
+            assert!(c.step(&town.surfaces, 50_000, now).refused.is_empty());
+            e.tick(tree, c, slots, town, now);
+            e.asm
+                .as_ref()
+                .unwrap()
+                .structure()
+                .check(tree, &e.out)
+                .unwrap();
+            flush(e, tree);
+            let _ = e.member_builds(tree, c, slots, town, now);
+            flush(e, tree);
+            let (ready, refused) = e.assembled();
+            assert!(refused.is_empty());
+            if let Some(ready) = ready.first() {
+                assert_eq!(ready.activity, child);
+                assert!(
+                    ready
+                        .answer_intent()
+                        .is_none_or(|id| leaves.iter().any(|leave| leave.id == id))
+                );
+                checked(e, tree, now, ready.step);
+            }
+            for retry in e.reruns() {
+                assert!(
+                    leaves.iter().any(|a| leave_ids(a) == leave_ids(&retry)),
+                    "only the original requests are retried"
+                );
+                e.act(tree, c, slots, town, &retry, now).unwrap();
+                flush(e, tree);
+                if !e.waits(retry.id) && !e.member_leave_pending(tree, retry.id) {
+                    *completed.entry(retry.id).or_default() += 1;
+                }
+            }
+            for id in e.answered() {
+                assert!(leaves.iter().any(|a| a.id == id));
+                *completed.entry(id).or_default() += 1;
+            }
+            let node = tree.node(tree.handle(load).unwrap()).unwrap();
+            if node.parent() == Some(child) {
+                assert_eq!(node.place().unwrap().support, Support::Slot);
+                let holds = holds_on(tree, child).unwrap();
+                assert!(!holds.holds.is_empty());
+                let x = sim::ground::scene::xform_to(
+                    tree,
+                    tree.handle(load).unwrap(),
+                    tree.handle(ground).unwrap(),
+                )
+                .unwrap();
+                for hold in &holds.holds {
+                    assert!(matches!(c.body(hold.body).unwrap().pose.support,
+                        Support::Surface { surface, height: 0 } if surface == ground));
+                }
+                let carriers: Vec<_> = holds
+                    .holds
+                    .iter()
+                    .map(|h| crate::assembly::Carrier {
+                        body: h.body,
+                        feet: c.body(h.body).unwrap().pose.position,
+                        reach: slots.reach_of(h.body),
+                        grip: h.at,
+                        hands: Some(h.hands),
+                    })
+                    .collect();
+                crate::assembly::out_of_reach(&carriers, (x.pos, x.rot)).unwrap();
+                held_samples += 1;
+            }
+            if leaves.iter().all(|leave| {
+                !e.activities.members(parent).is_some_and(|m| {
+                    m.iter()
+                        .any(|m| m.body == leave.body && m.soul == leave.soul)
+                })
+            }) {
+                if partner.is_none() {
+                    assert!(held_samples > 1, "real supported intervals precede release");
+                }
+                for leave in leaves {
+                    assert_eq!(completed.get(&leave.id), Some(&1));
+                    assert!(!e.member_leave_pending(tree, leave.id));
+                    assert!(
+                        !e.activities
+                            .members(child)
+                            .is_some_and(|ms| ms.iter().any(|m| m.body == leave.body))
+                    );
+                }
+                assert!(pending_member_leave_answers(tree).unwrap().is_empty());
+                assert_ne!(node.parent(), Some(child));
+                if let Some((body, intent)) = partner {
+                    assert!(
+                        e.activities
+                            .members(parent)
+                            .unwrap()
+                            .iter()
+                            .any(|m| m.body == body && m.intent == intent)
+                    );
+                } else {
+                    assert!(e.activities.members(parent).is_none_or(|ms| ms.is_empty()));
+                    assert!(
+                        e.activities
+                            .ids()
+                            .into_iter()
+                            .all(|id| id == parent || id == child)
+                    );
+                }
+                e.tick(tree, c, slots, town, now + 50_000);
+                flush(e, tree);
+                let _ = e.member_builds(tree, c, slots, town, now + 50_000);
+                assert!(
+                    e.reruns()
+                        .iter()
+                        .all(|retry| leaves.iter().all(|leave| leave.id != retry.id))
+                );
+                assert!(
+                    e.answered()
+                        .iter()
+                        .all(|id| leaves.iter().all(|leave| leave.id != *id))
+                );
+                return;
+            }
+        }
+        panic!("original pending parent Leave must complete at the admitted checkpoint");
+    }
+
     #[derive(Clone, Copy)]
     enum LeaveCase {
         Walking,
@@ -4231,6 +4403,7 @@ mod leave_tests {
         StandingContext,
         FinishContacts,
         Stance(StanceTrack),
+        SeatedDeparture,
         LandingRefused,
         LandingRestart,
         LoweringRestart,
@@ -4260,6 +4433,7 @@ mod leave_tests {
         Durable,
         Gone,
         Retiring,
+        Successful,
     }
 
     fn leave_child(case: LeaveCase) {
@@ -4290,6 +4464,7 @@ mod leave_tests {
                 | LeaveCase::FinishContacts
                 | LeaveCase::StandingContext
                 | LeaveCase::Stance(_)
+                | LeaveCase::SeatedDeparture
                 | LeaveCase::PendingTake(_)
         );
         let check_recovery = matches!(case, LeaveCase::Recovery);
@@ -4302,6 +4477,7 @@ mod leave_tests {
                 | LeaveCase::StandingContext
                 | LeaveCase::FinishContacts
                 | LeaveCase::Stance(_)
+                | LeaveCase::SeatedDeparture
                 | LeaveCase::PendingTake(_)
         );
         let lower = matches!(case, LeaveCase::LowerCause);
@@ -4653,7 +4829,10 @@ mod leave_tests {
         e.activities.start(&mut tree, &mut c, join, child).unwrap();
         if completion
             && !finishing
-            && !matches!(case, LeaveCase::Stance(_) | LeaveCase::PendingTake(_))
+            && !matches!(
+                case,
+                LeaveCase::Stance(_) | LeaveCase::SeatedDeparture | LeaveCase::PendingTake(_)
+            )
         {
             // Setup begins a valid two-person crew, then one actual holder leaves before the measured request.
             for activity in [child, parent] {
@@ -5504,31 +5683,12 @@ mod leave_tests {
         e.activities.stream.clear();
         if let Some(track_case) = match case {
             LeaveCase::Stance(track_case) => Some(track_case),
+            LeaveCase::SeatedDeparture => Some(StanceTrack::Owned),
             LeaveCase::PendingTake(_) => Some(StanceTrack::Owned),
             _ => None,
         } {
             // No test-installed controller track: a real unseat and put must reach the
             // checked Seated callback before Engine::tick installs the stance walk.
-            fn checked(e: &mut Engine, tree: &mut Tree, now: Micros, step: crate::assembly::Step) {
-                let (ready, _) = e.assembled();
-                assert_eq!(ready.len(), 1, "one prepared assembly operation");
-                assert_eq!(ready[0].step, step);
-                e.ready_current(&ready[0]).unwrap();
-                let mut effects = ready[0].effects.clone();
-                for (i, effect) in effects.iter_mut().enumerate() {
-                    effect.envelope.sequence = tree.next() + i as u64;
-                }
-                e.asm
-                    .as_ref()
-                    .unwrap()
-                    .structure()
-                    .check(tree, &effects)
-                    .unwrap();
-                let part = Part::of_effects(e.header.hash().to_bytes(), effects).unwrap();
-                tree.commit(&e.header, &part, &e.rules).unwrap();
-                e.part_written(&ready[0], true, now, tree);
-                flush(e, tree);
-            }
             let mut slots = Slots::new();
             e.out.clear();
             let unseat = Act {
@@ -5642,7 +5802,10 @@ mod leave_tests {
                     return;
                 }
                 let mut leaves = vec![leave.clone()];
-                if matches!(boundary, TakeBoundary::BothFailed | TakeBoundary::Durable) {
+                if matches!(
+                    boundary,
+                    TakeBoundary::BothFailed | TakeBoundary::Durable | TakeBoundary::Successful
+                ) {
                     let other = Act {
                         id: mint.mint().unwrap(),
                         soul: if boundary == TakeBoundary::Durable {
@@ -5679,6 +5842,17 @@ mod leave_tests {
                     e.reruns().is_empty(),
                     "busy Take cannot prematurely dispatch pending departure"
                 );
+                if boundary == TakeBoundary::Successful {
+                    checked(&mut e, &mut tree, 2_004, crate::assembly::Step::Taken);
+                    let lift_end = e.carries[&child].hoist.as_ref().unwrap().t1;
+                    // The real lift remains supported until its native duration ends.
+                    assert!(lift_end > 2_004);
+                    finish_original_parent_leaves(
+                        &mut e, &mut tree, &mut c, &mut slots, &town, child, load, parent, ground,
+                        &leaves, None, 2_004,
+                    );
+                    return;
+                }
                 if boundary == TakeBoundary::Restart {
                     for (id, _) in &bodies {
                         let drivers: Vec<_> =
@@ -6107,6 +6281,72 @@ mod leave_tests {
                 .until;
             e.tick(&tree, &mut c, &mut slots, &town, seated);
             flush(&mut e, &mut tree);
+            if matches!(case, LeaveCase::SeatedDeparture) {
+                assert!(e.asm.as_ref().unwrap().busy(child));
+                let leave = Act {
+                    id: mint.mint().unwrap(),
+                    soul,
+                    body,
+                    verb: Verb::Leave,
+                    target: Some(parent),
+                    params: BTreeMap::new(),
+                };
+                e.act(&tree, &mut c, &mut slots, &town, &leave, seated)
+                    .unwrap();
+                assert!(e.member_leave_pending(&e.member_tree(&tree).unwrap(), leave.id));
+                let answer = PendingLeaveAnswer {
+                    intent: leave.id,
+                    body,
+                    key: vec![1, 2, 3],
+                    request: replica::intents::Intent {
+                        actor: Actor::Soul(soul),
+                        verb: n("activity:leave"),
+                        target: Some(replica::intents::Target::Node(parent)),
+                        parameters: BTreeMap::new(),
+                        sequence: 42,
+                        basis: Value::Array(vec![
+                            Value::Bytes(vec![1; 16]),
+                            ground.to_value(),
+                            Value::Uint(1),
+                            Value::Uint(0),
+                        ]),
+                        expiry: i64::MAX,
+                        resources: Vec::new(),
+                        fallbacks: Vec::new(),
+                        replaces: None,
+                        body: None,
+                        reflex: false,
+                    },
+                };
+                append_member_leave_answers(&mut e.out, |id| {
+                    (id == leave.id).then(|| answer.clone())
+                })
+                .unwrap();
+                flush(&mut e, &mut tree);
+                assert_eq!(pending_member_leave_answers(&tree).unwrap(), vec![answer]);
+                checked(&mut e, &mut tree, seated, crate::assembly::Step::Seated);
+                let town = Town::new(
+                    tree.frozen(),
+                    ground,
+                    Doors::new(header.clone(), e.rules.clone(), tree.next()),
+                )
+                .unwrap();
+                finish_original_parent_leaves(
+                    &mut e,
+                    &mut tree,
+                    &mut c,
+                    &mut slots,
+                    &town,
+                    child,
+                    load,
+                    parent,
+                    ground,
+                    &[leave],
+                    Some((partner, partner_join.intent)),
+                    seated,
+                );
+                return;
+            }
             checked(&mut e, &mut tree, seated, crate::assembly::Step::Seated);
             assert!(
                 e.stances.contains(&child),
