@@ -50,8 +50,9 @@ export function mcpService({ origin, base = '', version = '0.0.0', log = () => {
     res.end(body);
   }
   // MCP's authorization rules (RFC 9728): a chat app finds the sign-in from here.
-  const unauthorized = (res, req, slug) => send(res, 401, rpcError(-32001, 'missing or invalid soul token'),
-    { 'www-authenticate': `Bearer resource_metadata="${signIn.resourceMetadataUrl(originOf(req), slug)}"` });
+  // A chat app's token that is expired or revoked says so (RFC 6750), so the app refreshes or signs in again.
+  const unauthorized = (res, req, slug, invalid = false) => send(res, 401, rpcError(-32001, 'missing or invalid soul token'),
+    { 'www-authenticate': `Bearer resource_metadata="${signIn.resourceMetadataUrl(originOf(req), slug)}"${invalid ? ', error="invalid_token"' : ''}` });
 
   async function rpc(msg, slug, token) {
     const { id = null, method, params } = msg;
@@ -95,7 +96,13 @@ export function mcpService({ origin, base = '', version = '0.0.0', log = () => {
     let pathToken = null;
     try { pathToken = m[2] ? decodeURIComponent(m[2]) : null; } catch { /* not a token */ }
     const bearer = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? '')?.[1];
-    const token = bearer ?? pathToken;
+    let token = bearer ?? pathToken;
+    // K31: a chat app's connector token (from the sign-in, in the header only) stands for the Soul token kept here.
+    if (bearer && signIn.isConnectorToken(bearer)) {
+      const found = signIn.soulTokenFor(slug, bearer);
+      if (!found.token) return unauthorized(res, req, slug, true);
+      token = found.token;
+    }
     if (!token || !TOKEN.test(token)) return unauthorized(res, req, slug);
     if (req.method !== 'POST') return send(res, 405, rpcError(-32000, 'method not allowed (stateless server: POST only)'), { allow: 'POST' });
     const chunks = [];

@@ -157,7 +157,7 @@ export function mcpServerJson({ origin, base = '', version = '0.0.0' }) {
       type: 'streamable-http',
       url: `${origin}${base}/w/{world}/mcp`,
       variables: { world: { description: 'The world\'s slug, as in its URL /w/<slug>/', isRequired: true } },
-      headers: [{ name: 'Authorization', description: 'Bearer <Soul token>: a chat app gets it by signing in (OAuth, the owner approves the Soul once); an agent from pairing', isRequired: true, isSecret: true }],
+      headers: [{ name: 'Authorization', description: 'Bearer <token>: a chat app gets a connector token by signing in (OAuth, the owner approves the Soul once); an agent sends its Soul token, from pairing', isRequired: true, isSecret: true }],
     }],
     _meta: { 'io.modelcontextprotocol.registry/publisher-provided': { tools: [...TOOL_NAMES], docs: `${origin}${base}/docs/mcp` } },
   };
@@ -214,10 +214,12 @@ so it gets a limited way in:
    \`https://soul.game/w/eden/mcp\`. Leave any client id and secret empty.
 2. The app opens a Souls page. Name a new Soul, or give the id of one you have, and press **Ask for my Soul**.
 3. Open the approval link it shows while signed in to soul.game, check that the code matches, and approve. The page
-   goes back to the chat app by itself. You approve once; the chat app keeps the key.
+   goes back to the chat app by itself. You approve once.
 4. Ask the chat to look, find something, act, read your messages or the news.
 
-You never type a password or a token in the chat. To disconnect the chat app, revoke the Soul's agent on your page.
+You never type a password or a token in the chat. The chat app gets a key for this connector alone, never your Soul's
+own key: it lasts an hour and the app renews it. To disconnect the chat app, remove the connector in the chat app, or
+revoke the Soul's agent on your page.
 
 What the mode does: each tool above, on a copy of the world the service keeps current for your Soul while you use it
 (it closes after 10 idle minutes and opens again at the next call). Every answer ends with a line that says what

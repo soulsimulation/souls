@@ -3,23 +3,32 @@
 // MCP's authorization rules (OAuth 2.1: protected-resource metadata, then the server's metadata, then dynamic client
 // registration and an authorization code with PKCE). The person's one step is the pairing they know: this page asks
 // the world's directory for a Soul (`/v1/pair/request`, as `eden.mjs pair` does), shows the link and the code, and
-// the person approves on the directory's own page, signed in there. Once approved, the page hands the chat app a code,
-// and the app's token call gets the Soul's token as its access token. No password or token is ever typed in chat.
+// the person approves on the directory's own page, signed in there. No password or token is ever typed in chat.
 //
-// Nothing here is kept on disk but the key that signs client ids (`oauth.key` in the sessions folder, mode 0600), so
-// a restart keeps registered apps. Requests waiting for approval and unused codes live in memory, for minutes. The log
-// gets what happened, never a token, a code, a path or a world.
+// The chat app never holds the Soul's token. The approval's Soul token stays here, sealed (AES-256-GCM) in
+// `connectors.json`; the app gets a token made for this endpoint: an access token bound to the world and this MCP
+// resource that expires after ACCESS_S, and a refresh token that is replaced at each use and lapses after REFRESH_MS
+// unused. Revoking it (RFC 7009 at `/oauth/revoke`) forgets the connector and its sealed Soul token; the Soul and any
+// other agent of it are untouched.
+//
+// Waiting sign-ins are bounded per source (the front door's forwarded address) and per client id, so one source cannot
+// fill them; a new one from a source at its bound replaces that source's oldest. The key (`oauth.key`) and the
+// connectors file live in the sessions folder, mode 0600. The log gets what happened, never a token, a code, a path or
+// a world.
 
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const ASK_LIVES_MS = 15 * 60_000, CODE_LIVES_MS = 60_000;
-const POLL_FLOOR_S = 5, ASKS_MOST = 1000;
+export const ACCESS_S = 3600, REFRESH_MS = 30 * 24 * 3_600_000;
+export const ASKS_PER_SOURCE = 5, ASKS_PER_CLIENT = 5, ASKS_MOST = 100_000;
+const POLL_FLOOR_S = 5;
 const b64 = (buf) => Buffer.from(buf).toString('base64url');
 const sha = (text) => createHash('sha256').update(text).digest();
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const loopback = (u) => ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname);
+const same = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 /** A redirect address a chat app may register: https, or http to this machine (a local app or a test). */
 function redirectOk(text) {
@@ -29,26 +38,87 @@ function redirectOk(text) {
   } catch { return false; }
 }
 
+/** Who asks: the address the front door forwards (the last hop it appended), else the connection's. */
+export function sourceOf(req) {
+  const forwarded = String(req.headers['x-forwarded-for'] ?? '').split(',').map((s) => s.trim()).filter(Boolean).at(-1);
+  return (forwarded ?? req.socket?.remoteAddress ?? 'unknown').slice(0, 64);
+}
+
 /**
- * The sign-in for one service. `root` is the sessions folder (its key lives there); `directoryOf(slug)` the world's
- * directory origin, or null for a world it does not serve; `originOf(req)` the public origin; `log(line)` the
- * service's log. `post(url, body)` and `now()` are for tests.
+ * The sign-in for one service. `root` is the sessions folder (its key and connectors live there); `directoryOf(slug)`
+ * the world's directory origin, or null for a world it does not serve; `originOf(req)` the public origin; `log(line)`
+ * the service's log. `post(url, body)` and `now()` are for tests.
  */
 export function chatSignIn({ root, directoryOf, originOf, log = () => {}, post, now = Date.now }) {
-  const keyFile = join(root, 'oauth.key');
+  const keyFile = join(root, 'oauth.key'), storeFile = join(root, 'connectors.json');
   if (!existsSync(keyFile)) writeFileSync(keyFile, randomBytes(32).toString('hex'), { mode: 0o600 });
   chmodSync(keyFile, 0o600);
   const key = Buffer.from(readFileSync(keyFile, 'utf8').trim(), 'hex');
+  const macKey = createHmac('sha256', key).update('mac').digest(), sealKey = createHmac('sha256', key).update('seal').digest();
   const asks = new Map(); // ask id → a pairing request waiting for the person's approval
-  const codes = new Map(); // code's hash → { token, client, redirect, challenge, until }
+  const codes = new Map(); // code's hash → { token, clientId, redirect, challenge, slug, resource, until }
   const send = post ?? (async (url, body) => (await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000) })).json());
 
-  const mac = (text) => b64(createHmac('sha256', key).update(text).digest()).slice(0, 32);
-  /** A client id carries what was registered, signed: nothing to look up, and it survives a restart. */
+  // --- The connectors: one per approval, its Soul token sealed, never handed out ---------------------------------
+  let store = {};
+  try { store = JSON.parse(readFileSync(storeFile, 'utf8')); } catch { store = {}; }
+  function save() {
+    const temp = `${storeFile}.${process.pid}.tmp`;
+    writeFileSync(temp, JSON.stringify(store), { mode: 0o600 });
+    renameSync(temp, storeFile);
+  }
+  function seal(text, id) {
+    const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', sealKey, iv);
+    c.setAAD(Buffer.from(id));
+    const body = Buffer.concat([c.update(text, 'utf8'), c.final()]);
+    return b64(Buffer.concat([iv, c.getAuthTag(), body]));
+  }
+  function unseal(sealed, id) {
+    const raw = Buffer.from(sealed, 'base64url'), d = createDecipheriv('aes-256-gcm', sealKey, raw.subarray(0, 12));
+    d.setAAD(Buffer.from(id));
+    d.setAuthTag(raw.subarray(12, 28));
+    return Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString('utf8');
+  }
+  const mac = (text) => b64(createHmac('sha256', macKey).update(text).digest()).slice(0, 32);
+
+  /** A token pair for this connector: the access token is signed (id, world, expiry); the refresh token's hash is kept. */
+  function grant(id) {
+    const c = store[id], exp = Math.floor(now() / 1000) + ACCESS_S;
+    const refresh = `sr1.${id}.${b64(randomBytes(32))}`;
+    c.refresh = b64(sha(refresh));
+    c.refreshUntil = now() + REFRESH_MS;
+    save();
+    return { access_token: `sc1.${id}.${exp}.${mac(`${id}.${exp}.${c.slug}`)}`, token_type: 'Bearer', expires_in: ACCESS_S, refresh_token: refresh, scope: 'soul' };
+  }
+  function forget(id, why) {
+    if (!store[id]) return;
+    delete store[id];
+    save();
+    log(`connector ${why}`);
+  }
+
+  /**
+   * The Soul token behind an access token for this world: `{ token }`, or `{ error }` (`invalid_token`: unknown,
+   * expired, revoked or for another world). Only the endpoint calls this; the Soul token never leaves the service.
+   */
+  function soulTokenFor(slug, accessToken) {
+    const signed = accessOf(slug, accessToken), c = signed && store[signed.id];
+    if (!c || c.slug !== slug) return { error: 'invalid_token' };
+    if (signed.exp * 1000 <= now()) return { error: 'invalid_token', expired: true };
+    try { return { token: unseal(c.sealed, signed.id) }; } catch { return { error: 'invalid_token' }; }
+  }
+  /** An access token's connector and expiry, when it is ours and signed for this world (expired or not). */
+  function accessOf(slug, accessToken) {
+    const m = /^sc1\.([A-Za-z0-9_-]{22})\.(\d{1,12})\.([A-Za-z0-9_-]{32})$/.exec(String(accessToken));
+    return m && same(m[3], mac(`${m[1]}.${m[2]}.${slug}`)) ? { id: m[1], exp: Number(m[2]) } : null;
+  }
+  const isConnectorToken = (t) => /^sc1\./.test(t);
+
+  // --- Registered apps: a client id carries what was registered, signed; nothing to look up --------------------
   const clientIdOf = (c) => { const body = b64(JSON.stringify(c)); return `c1.${body}.${mac(body)}`; };
   function clientOf(id) {
     const m = /^c1\.([A-Za-z0-9_-]{1,4000})\.([A-Za-z0-9_-]{32})$/.exec(String(id ?? ''));
-    if (!m || !timingSafeEqual(Buffer.from(mac(m[1])), Buffer.from(m[2]))) return null;
+    if (!m || !same(mac(m[1]), m[2])) return null;
     try { return JSON.parse(Buffer.from(m[1], 'base64url').toString('utf8')); } catch { return null; }
   }
 
@@ -67,16 +137,22 @@ export function chatSignIn({ root, directoryOf, originOf, log = () => {}, post, 
     const issuer = issuerOf(origin, slug);
     return {
       issuer, authorization_endpoint: `${issuer}/oauth/authorize`, token_endpoint: `${issuer}/oauth/token`,
-      registration_endpoint: `${issuer}/oauth/register`, response_types_supported: ['code'],
-      grant_types_supported: ['authorization_code'], code_challenge_methods_supported: ['S256'],
-      token_endpoint_auth_methods_supported: ['none'], scopes_supported: ['soul'],
+      registration_endpoint: `${issuer}/oauth/register`, revocation_endpoint: `${issuer}/oauth/revoke`,
+      response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'],
+      code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none'],
+      revocation_endpoint_auth_methods_supported: ['none'], scopes_supported: ['soul'],
     };
   };
+  /** RFC 8707: a `resource` the app names must be this world's endpoint. */
+  const resourceOk = (origin, slug, r) => r === undefined || r === '' || r === resourceOf(origin, slug);
 
   function sweep() {
     const t = now();
     for (const [id, a] of asks) if (a.until < t) asks.delete(id);
     for (const [h, c] of codes) if (c.until < t) codes.delete(h);
+    let lapsed = false;
+    for (const [id, c] of Object.entries(store)) if (c.refreshUntil < t) { delete store[id]; lapsed = true; }
+    if (lapsed) save();
   }
 
   // --- HTTP ------------------------------------------------------------------------------------------------------
@@ -105,13 +181,14 @@ export function chatSignIn({ root, directoryOf, originOf, log = () => {}, post, 
   }
 
   /** The authorization request as the chat app sent it, checked; `{ask}` or `{error}` (shown on the page). */
-  function checkAsk(p) {
+  function checkAsk(p, origin, slug) {
     const client = clientOf(p.client_id);
     if (!client) return { error: 'This app is not registered here. Remove the connector from the chat app and add it again.' };
     if (!client.r.includes(p.redirect_uri)) return { error: 'The app asked to return to an address it did not register.' };
     if (p.response_type !== 'code') return { error: 'The app asked for a kind of sign-in this does not offer.' };
     if (p.code_challenge_method !== 'S256' || !/^[A-Za-z0-9_-]{43,128}$/.test(p.code_challenge ?? '')) return { error: 'The app did not send a PKCE challenge (S256).' };
-    return { ask: { client, clientId: p.client_id, redirect: p.redirect_uri, challenge: p.code_challenge, state: p.state ?? null } };
+    if (!resourceOk(origin, slug, p.resource)) return { error: 'The app asked for another resource than this world\'s.' };
+    return { ask: { client, clientId: p.client_id, redirect: p.redirect_uri, challenge: p.code_challenge, state: p.state ?? null, resource: resourceOf(origin, slug) } };
   }
   const back = (a, params) => {
     const u = new URL(a.redirect);
@@ -128,7 +205,17 @@ export function chatSignIn({ root, directoryOf, originOf, log = () => {}, post, 
 <p><a class="button" href="${esc(a.link)}" target="_blank" rel="noopener noreferrer">Approve on ${esc(new URL(a.link).host)}</a></p>
 <p class="code">${esc(a.code)}</p>
 <p>This page goes on by itself once you have approved. <a href="${esc(self)}">Check now</a></p>
-<p><small>The chat app gets your Soul's key for this world, as an agent you pair does. You can disconnect it from your page at any time.</small></p>`, `${Math.max(POLL_FLOOR_S, a.interval)};url=${self}`);
+<p><small>The chat app gets a key for this world's connector alone. You can disconnect it from the chat app at any time.</small></p>`, `${Math.max(POLL_FLOOR_S, a.interval)};url=${self}`);
+  }
+
+  /** Room for one more waiting sign-in from this source and app: the source's oldest gives way; past the app's or
+   *  the service's bound it is refused. */
+  function roomFor(source, clientId) {
+    const mine = [...asks.entries()].filter(([, a]) => a.source === source);
+    while (mine.length >= ASKS_PER_SOURCE) asks.delete(mine.shift()[0]);
+    if ([...asks.values()].filter((a) => a.clientId === clientId).length >= ASKS_PER_CLIENT) return 'app';
+    if (asks.size >= ASKS_MOST) return 'service';
+    return null;
   }
 
   async function authorize(req, res, origin, slug, url) {
@@ -150,7 +237,7 @@ export function chatSignIn({ root, directoryOf, originOf, log = () => {}, post, 
         } else if (!got?.pending && typeof got?.token === 'string') {
           asks.delete(wait);
           const code = b64(randomBytes(32));
-          codes.set(b64(sha(code)), { token: got.token, clientId: a.clientId, redirect: a.redirect, challenge: a.challenge, slug, until: now() + CODE_LIVES_MS });
+          codes.set(b64(sha(code)), { token: got.token, clientId: a.clientId, redirect: a.redirect, challenge: a.challenge, slug, resource: a.resource, until: now() + CODE_LIVES_MS });
           log('sign-in approved');
           res.writeHead(302, { location: back(a, { code }), 'cache-control': 'no-store' });
           return res.end();
@@ -159,7 +246,7 @@ export function chatSignIn({ root, directoryOf, originOf, log = () => {}, post, 
       return waitingPage(res, origin, slug, wait, a);
     }
     const p = req.method === 'POST' ? await bodyOf(req) : Object.fromEntries(url.searchParams);
-    const { ask, error } = checkAsk(p);
+    const { ask, error } = checkAsk(p, origin, slug);
     if (error) return page(res, 400, 'This sign-in cannot go on', `<p>${esc(error)}</p>`);
     const directory = directoryOf(slug);
     if (!directory) return page(res, 404, 'No such world', '<p>This address serves no world by that name.</p>');
@@ -178,7 +265,11 @@ export function chatSignIn({ root, directoryOf, originOf, log = () => {}, post, 
     const soulId = String(p.soul ?? '').trim();
     const m = /^s_([0-9a-f]{32}-\d+)$/.exec(soulId);
     if (soulId && !m) return page(res, 400, 'That is not a Soul id', '<p>A Soul id looks like s_ followed by its number, as your page shows it. Go back and try again.</p>');
-    if (asks.size >= ASKS_MOST) return page(res, 503, 'Busy', '<p>Too many sign-ins are waiting. Try again in a few minutes.</p>');
+    const source = sourceOf(req), full = roomFor(source, ask.clientId);
+    if (full) {
+      log(`sign-in refused: ${full} busy`);
+      return page(res, 429, 'Busy', '<p>Too many sign-ins from this app are waiting. Try again in a few minutes.</p>');
+    }
     const secret = randomBytes(32).toString('hex');
     let asked;
     try {
@@ -192,7 +283,7 @@ export function chatSignIn({ root, directoryOf, originOf, log = () => {}, post, 
       return page(res, 502, 'The world did not take the request', `<p>${esc(asked?.refused ?? 'Its directory did not answer.')} Try again from the chat app.</p>`);
     }
     const id = b64(randomBytes(18));
-    const a = { ...ask, directory, secret, code: asked.code, link: new URL(asked.link, directory).href, interval: Math.max(POLL_FLOOR_S, asked.interval ?? POLL_FLOOR_S), polled: now(), until: now() + ASK_LIVES_MS };
+    const a = { ...ask, source, directory, secret, code: asked.code, link: new URL(asked.link, directory).href, interval: Math.max(POLL_FLOOR_S, asked.interval ?? POLL_FLOOR_S), polled: now(), until: now() + ASK_LIVES_MS };
     asks.set(id, a);
     log('sign-in asked');
     res.writeHead(303, { location: `${issuerOf(origin, slug)}/oauth/authorize?wait=${id}`, 'cache-control': 'no-store' });
@@ -207,29 +298,57 @@ export function chatSignIn({ root, directoryOf, originOf, log = () => {}, post, 
     }
     if (p.token_endpoint_auth_method !== undefined && p.token_endpoint_auth_method !== 'none') return oauthError(res, 400, 'invalid_client_metadata', 'public clients only: token_endpoint_auth_method none');
     const name = typeof p.client_name === 'string' ? p.client_name.replace(/[^\p{L}\p{N} .,'()-]/gu, '').trim().slice(0, 60) : '';
-    const client_id = clientIdOf({ r: redirects, n: name });
+    // A nonce makes each registration its own id: two apps that register the same address (every user of one chat
+    // app) never share an id, so no one can use up another's bound of waiting sign-ins.
+    const client_id = clientIdOf({ r: redirects, n: name, k: b64(randomBytes(9)) });
     log('app registered');
     return json(res, 201, {
       client_id, client_id_issued_at: Math.floor(now() / 1000), redirect_uris: redirects, ...(name ? { client_name: name } : {}),
-      token_endpoint_auth_method: 'none', grant_types: ['authorization_code'], response_types: ['code'],
+      token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'],
     });
   }
 
-  async function token(req, res, slug) {
+  async function token(req, res, origin, slug) {
     sweep();
     const p = await bodyOf(req);
-    if (p.grant_type !== 'authorization_code') return oauthError(res, 400, 'unsupported_grant_type', 'authorization_code only');
+    if (!resourceOk(origin, slug, p.resource)) return oauthError(res, 400, 'invalid_target', 'the resource is this world\'s MCP endpoint');
+    if (p.grant_type === 'refresh_token') {
+      const m = /^sr1\.([A-Za-z0-9_-]{22})\.[A-Za-z0-9_-]{43}$/.exec(String(p.refresh_token ?? ''));
+      const c = m && store[m[1]];
+      if (!c || c.slug !== slug || !same(c.refresh, b64(sha(p.refresh_token))) || (p.client_id !== undefined && p.client_id !== c.clientId)) {
+        return oauthError(res, 400, 'invalid_grant', 'unknown, used, revoked or lapsed refresh token');
+      }
+      log('token refreshed');
+      return json(res, 200, grant(m[1]), { pragma: 'no-cache' });
+    }
+    if (p.grant_type !== 'authorization_code') return oauthError(res, 400, 'unsupported_grant_type', 'authorization_code or refresh_token');
     const hash = b64(sha(String(p.code ?? '')));
     const c = codes.get(hash);
     codes.delete(hash); // one try, right or wrong
     if (!c || c.slug !== slug || c.clientId !== p.client_id || c.redirect !== p.redirect_uri) return oauthError(res, 400, 'invalid_grant', 'unknown, used or expired code');
     if (b64(sha(String(p.code_verifier ?? ''))) !== c.challenge) return oauthError(res, 400, 'invalid_grant', 'the PKCE verifier does not match');
-    log('token handed');
-    return json(res, 200, { access_token: c.token, token_type: 'Bearer', scope: 'soul' }, { pragma: 'no-cache' });
+    const id = b64(randomBytes(16));
+    store[id] = { slug, resource: c.resource, clientId: c.clientId, sealed: seal(c.token, id), at: now() };
+    log('connector made');
+    return json(res, 200, grant(id), { pragma: 'no-cache' });
+  }
+
+  /** RFC 7009: the connector named by either of its tokens is forgotten, with its sealed Soul token. Always 200. */
+  async function revoke(req, res, slug) {
+    const p = await bodyOf(req);
+    const t = String(p.token ?? '');
+    const m = /^s[cr]1\.([A-Za-z0-9_-]{22})\./.exec(t);
+    const c = m && store[m[1]];
+    if (c && c.slug === slug) {
+      const ok = t.startsWith('sr1.') ? same(c.refresh, b64(sha(t))) : accessOf(slug, t)?.id === m[1];
+      if (ok) forget(m[1], 'revoked');
+    }
+    res.writeHead(200, { 'cache-control': 'no-store' });
+    res.end();
   }
 
   const WELL_KNOWN = /^\/\.well-known\/(oauth-protected-resource|oauth-authorization-server|openid-configuration)\/w\/([a-z0-9][a-z0-9-]{0,62})(\/mcp)?$/;
-  const IN_WORLD = /^\/w\/([a-z0-9][a-z0-9-]{0,62})(?:\/\.well-known\/(oauth-authorization-server|openid-configuration)|\/oauth\/(register|authorize|token))$/;
+  const IN_WORLD = /^\/w\/([a-z0-9][a-z0-9-]{0,62})(?:\/\.well-known\/(oauth-authorization-server|openid-configuration)|\/oauth\/(register|authorize|token|revoke))$/;
 
   /** Answers a sign-in request and returns true, or returns false for a path that is not one. */
   async function handle(req, res, path) {
@@ -257,7 +376,9 @@ export function chatSignIn({ root, directoryOf, originOf, log = () => {}, post, 
         await authorize(req, res, origin, slug, new URL(req.url, 'http://x'));
       } else {
         if (req.method !== 'POST') { res.writeHead(405, { allow: 'POST' }); res.end(); return true; }
-        await (step === 'register' ? register(req, res) : token(req, res, slug));
+        if (step === 'register') await register(req, res);
+        else if (step === 'token') await token(req, res, origin, slug);
+        else await revoke(req, res, slug);
       }
     } catch (e) {
       if (!res.headersSent) json(res, e.status ?? 500, { error: e.status === 413 ? 'invalid_request' : 'server_error' });
@@ -265,5 +386,9 @@ export function chatSignIn({ root, directoryOf, originOf, log = () => {}, post, 
     return true;
   }
 
-  return { handle, resourceMetadataUrl, get asking() { sweep(); return asks.size; } };
+  return {
+    handle, resourceMetadataUrl, soulTokenFor, isConnectorToken,
+    get asking() { sweep(); return asks.size; },
+    get connectors() { return Object.keys(store).length; },
+  };
 }

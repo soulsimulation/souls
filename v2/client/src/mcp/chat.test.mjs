@@ -9,7 +9,7 @@
 import { strict as assert } from 'node:assert';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -29,7 +29,9 @@ const dir = mkdtempSync(join(scratch, 'chat-'));
 const root = join(dir, 'm');
 const procs = [], output = [], transcript = [];
 const servers = [];
-let base, directory;
+let base, directory, gateway, tokensFile;
+/** The grant the directory minted last, from the gateway's tokens file (`<grant> <sha-256>` lines). */
+const lastGrant = () => readFileSync(tokensFile, 'utf8').trim().split('\n').at(-1).split(' ')[0];
 
 function run(path, args, ready, sink) {
   const p = spawn(path, args, { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -113,8 +115,8 @@ async function chatApp(address, approve, { name = 'Ada', redirect = 'http://127.
     body: new URLSearchParams({ grant_type: 'authorization_code', code: back.searchParams.get('code'), redirect_uri: redirect, client_id: client.client_id, code_verifier: tokenVerifier }).toString() });
   const got = await tokenAnswer.json();
   if (tokenAnswer.status !== 200) throw Object.assign(new Error(got.error_description), { code: got.error, status: tokenAnswer.status });
-  say('token', { token_type: got.token_type, scope: got.scope });
-  return { token: got.access_token, client, redirect, code: back.searchParams.get('code'), verifier, meta };
+  say('token', { token_type: got.token_type, scope: got.scope, expires_in: got.expires_in, refresh: typeof got.refresh_token === 'string' });
+  return { token: got.access_token, refresh: got.refresh_token, answered: JSON.stringify(got), client, redirect, code: back.searchParams.get('code'), verifier, meta };
 }
 
 /** The person: signed in (the directory's test sign-in), approves the code the page shows. */
@@ -144,7 +146,7 @@ async function tool(token, name, args = {}) {
 }
 
 before(async () => {
-  const world = join(dir, 'w.sock'), tokens = join(dir, 'tokens.txt'), key = join(dir, 'mailbox.key');
+  const world = join(dir, 'w.sock'), tokens = tokensFile = join(dir, 'tokens.txt'), key = join(dir, 'mailbox.key');
   writeFileSync(tokens, '');
   writeFileSync(key, randomBytes(32).toString('hex'), { mode: 0o600 });
   procs.push(spawn(bin('worldd'), ['gateway-link', '--socket', world, '--lineage', randomBytes(16).toString('hex'), '--epoch', '1', '--rooms', '1', '--bodies', '1', '--testworld'], { stdio: 'ignore' }));
@@ -165,7 +167,8 @@ before(async () => {
   servers.push(feed);
   await new Promise((ok) => feed.listen(0, '127.0.0.1', ok));
   const worlds = join(dir, 'worlds.json');
-  writeFileSync(worlds, JSON.stringify({ local: { gateway: `ws://${gw}/v2/ws`, directory, site: `http://127.0.0.1:${feed.address().port}` } }));
+  gateway = `ws://${gw}/v2/ws`;
+  writeFileSync(worlds, JSON.stringify({ local: { gateway, directory, site: `http://127.0.0.1:${feed.address().port}` } }));
   const [, addr] = await run(process.execPath, [join(here, 'server.mjs'), '--listen', '127.0.0.1:0', '--worlds', worlds, '--root', root, '--pkg', PKG], /listening (\S+)\n/, output);
   base = `http://${addr}`;
 });
@@ -178,7 +181,10 @@ after(async () => {
 let chat; // the stand-in's sign-in, for the later tests
 test('K31-1: one address and one approval in the browser: the chat app looks, finds, acts, reads messages and news', async () => {
   chat = await chatApp(`${base}/w/local/mcp`, approveAs('owner'));
-  assert.match(chat.token, /^soul-[0-9a-f]{32}-\d+\.[0-9a-f]{64}$/, 'the Soul\'s token, as pairing gives an agent');
+  assert.match(chat.token, /^sc1\./, 'the connector\'s own token');
+  chat.grant = lastGrant();
+  assert.match(chat.grant, /^soul-[0-9a-f]{32}-\d+$/);
+  assert.ok(!chat.answered.includes(chat.grant) && !/soul-[0-9a-f]{32}-\d+\.[0-9a-f]{64}/.test(chat.answered), 'no Soul token reached the chat app');
   const init = await rpc(chat.token, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'stand-in', version: '1' } });
   assert.match(init.instructions, /Nothing happens between your owner's turns/);
   const { tools } = await rpc(chat.token, 'tools/list');
@@ -198,8 +204,7 @@ test('K31-1: one address and one approval in the browser: the chat app looks, fi
   assert.equal((await tool(chat.token, 'eden_news')).answer.items.length, 0, 'read once in the session');
 
   // An owner's message: the next answer, whatever it was for, says it waits; eden_messages lists it.
-  const grant = chat.token.split('.')[0];
-  const { id } = await mailbox('put', { soul: grant, text: 'wave to me' });
+  const { id } = await mailbox('put', { soul: chat.grant, text: 'wave to me' });
   const after = await waitFor(async () => { const r = await tool(chat.token, 'eden_look'); return r.waiting?.messages === 1 ? r : null; });
   assert.match(after.waiting.then, /^eden_messages/);
   const messages = await tool(chat.token, 'eden_messages');
@@ -225,19 +230,24 @@ test('K31-2: the copy stays current server-side for the session: one session, an
 });
 
 test('K31-3: a message answered through the connector is closed by id: a local agent also listening does not answer it again', async () => {
-  const grant = chat.token.split('.')[0], soul = `s_${grant.slice('soul-'.length)}`;
+  const { grant } = chat, soul = `s_${grant.slice('soul-'.length)}`;
   const { id } = await mailbox('put', { soul: grant, text: 'are you there?' });
   await waitFor(async () => (await tool(chat.token, 'eden_messages')).answer.open?.some((m) => m.id === id));
   const replied = await tool(chat.token, 'eden_reply', { id, reply: 'Yes, here.', close: 'done' });
   assert.equal(replied.answer.ok, true, JSON.stringify(replied.answer));
   const { id: other } = await mailbox('put', { soul: grant, text: 'and this one?' }); // left unanswered
-  // A local agent of the same Soul (its own home, the same key) starts after: the message is not open, and its own
-  // answer to it is refused, not sent.
+  // A local agent of the same Soul (its own home, paired to it on the directory as an agent is) starts after: the
+  // message is not open, and its own answer to it is refused, not sent.
+  const secret = randomBytes(32).toString('hex');
+  const asked = await (await fetch(`${directory}/v1/pair/request`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ secret_hash: createHash('sha256').update(secret).digest('hex'), device: 'laptop', label: 'agent', world: 'local', scope: 'soul', soul: grant, force: true }) })).json();
+  await approveAs('owner')(new URL(`/pair?code=${asked.code}`, 'http://127.0.0.1:1').href, asked.code);
+  const paired = await waitFor(async () => { await sleep(asked.interval * 1000); const p = await (await fetch(`${directory}/v1/pair/poll`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ secret }) })).json(); return p.token ? p : null; }, 60_000);
+  assert.equal(paired.grant, grant, 'the same Soul');
   const home = join(dir, 'local', '.souls');
   mkdirSync(home, { recursive: true });
-  const config = JSON.parse(readFileSync(join(root, readdirSync(root).find((f) => /^[0-9a-f]{16}-\d+$/.test(f)), 'config.json'), 'utf8'));
-  writeFileSync(join(home, 'config.json'), JSON.stringify(config));
-  writeFileSync(join(home, 'credentials.json'), JSON.stringify({ souls: { [soul]: { local: { token: chat.token } } } }), { mode: 0o600 });
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ worlds: { local: { gateway } } }));
+  writeFileSync(join(home, 'credentials.json'), JSON.stringify({ souls: { [soul]: { local: { token: paired.token } } } }), { mode: 0o600 });
   chmodSync(join(home, 'credentials.json'), 0o600);
   const rt = runtimeOf(home, soul);
   try {
@@ -280,10 +290,25 @@ test('K31-4: the sign-in refuses what it must: a wrong verifier, a used code, an
   await assert.rejects(chatApp(`${base}/w/local/mcp`, decline), (e) => e.code === 'access_denied');
 });
 
+test('K31-6: the chat app\'s connector, revoked on its own, stops at once; a refresh renews it until then', async () => {
+  const c = await chatApp(`${base}/w/local/mcp`, approveAs('owner'), { name: 'Cy' });
+  assert.equal((await tool(c.token, 'eden_look')).answer.ok, true);
+  const renewed = await (await fetch(c.meta.token_endpoint, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: c.refresh, client_id: c.client.client_id, resource: `${base}/w/local/mcp` }).toString() })).json();
+  assert.match(renewed.access_token, /^sc1\./);
+  assert.equal((await tool(renewed.access_token, 'eden_look')).answer.ok, true, 'the renewed token reaches the same Soul');
+  const revoked = await fetch(c.meta.revocation_endpoint, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: renewed.refresh_token }).toString() });
+  assert.equal(revoked.status, 200);
+  const r = await fetch(`${base}/w/local/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${renewed.access_token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }) });
+  assert.equal(r.status, 401);
+  assert.match(r.headers.get('www-authenticate'), /error="invalid_token"/);
+});
+
 test('K31-5: no token, code or path reaches the service\'s log', () => {
   const said = output.join('');
   assert.match(said, /sign-in approved/);
-  assert.match(said, /token handed/);
-  for (const secret of [chat.token, chat.token.split('.')[1], chat.code]) assert.ok(!said.includes(secret), 'a secret in the log');
+  assert.match(said, /connector made/);
+  assert.match(said, /connector revoked/);
+  for (const secret of [chat.token, chat.refresh, chat.code]) assert.ok(!said.includes(secret), 'a secret in the log');
   assert.ok(!/\/w\/|\/mcp|\/oauth/.test(said), 'a path in the log');
 });

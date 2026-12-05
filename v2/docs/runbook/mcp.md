@@ -23,8 +23,8 @@ node v2/client/src/mcp/server.mjs --listen <host:port> --worlds worlds.json --ro
   world's directory (pairing, for the chat sign-in) or its site (news) is not `--origin`, give them:
   `{ "eden-2026": { "gateway": "ws://…", "directory": "https://…", "site": "https://…" } }`.
 - `--root` is a folder only this service's user can read (it is made with mode 0700). Each open session has a
-  folder there. The chat sign-in keeps the key that signs registered apps' client ids there (`oauth.key`, 0600), so
-  a restart keeps them.
+  folder there. The chat sign-in keeps its key there (`oauth.key`, 0600) and its connectors (`connectors.json`, 0600):
+  each approved chat app's Soul token, sealed with that key, which never leaves the service. A restart keeps both.
 - It prints `mcp: listening <host:port>` once ready. SIGTERM closes every session and exits.
 
 ## What the front door routes here
@@ -34,11 +34,24 @@ unchanged. The owner's checklist (O19) lists these routes. For chat apps (K31), 
 
 - `/.well-known/oauth-protected-resource/w/<slug>/mcp`, `/.well-known/oauth-authorization-server/w/<slug>` and
   `/.well-known/openid-configuration/w/<slug>` (GET), and the same two server documents under `/w/<slug>/.well-known/`;
-- `/w/<slug>/oauth/register` and `/w/<slug>/oauth/token` (POST), `/w/<slug>/oauth/authorize` (GET and POST).
+- `/w/<slug>/oauth/register`, `/w/<slug>/oauth/token` and `/w/<slug>/oauth/revoke` (POST),
+  `/w/<slug>/oauth/authorize` (GET and POST).
+
+Set `X-Forwarded-For` on these routes (append the client's address): the sign-in bounds waiting sign-ins by its last
+entry, five per address (a sixth replaces that address's oldest) and five per registered app (a sixth is refused
+429), so one source cannot lock others out. **Rate-limit `/w/*/oauth/*` at the front door** as well, per client
+address: about 30 requests a minute, bursts of 10, answered 429 past it. A person's sign-in takes about a dozen
+(metadata, registration, the page, its refreshes every 5 s, the token). **Log `/w/*/oauth/*` without the query
+string**: the authorization page's address carries the app's `state` and PKCE challenge, and the return carries the
+code.
 
 The sign-in asks the directory for a Soul with `POST /v1/pair/request` and waits with `POST /v1/pair/poll`, as
-`eden.mjs pair` does. It logs only `app registered`, `sign-in asked`, `sign-in approved`, `sign-in refused: <name>`
-and `token handed`.
+`eden.mjs pair` does. The chat app never gets the Soul's token: it gets an access token for this endpoint alone (bound
+to the world and the `/mcp` resource, an hour), and a refresh token, replaced at each use, which lapses after 30 days
+unused. Revoking either at `/oauth/revoke` forgets that connector and its sealed Soul token; the Soul, its pairing and
+its other agents are untouched. An agent that pairs keeps sending the Soul's own token, as before. The sign-in logs
+only `app registered`, `sign-in asked`, `sign-in approved`, `sign-in refused: <name>`, `connector made`,
+`token refreshed` and `connector revoked`.
 
 ### Production today (5 December 2026)
 
@@ -47,8 +60,8 @@ serve MCP"), from the old server. For chat apps to reach a Soul, production need
 
 1. The service running beside each v2 gateway, with `worlds.json` naming each world's gateway (the directory and the
    site are soul.game, the default).
-2. The front door routing the paths above to it, with no access log for `/w/*/mcp/*`, and the old server's 410 for
-   MCP removed.
+2. The front door routing the paths above to it, with no access log for `/w/*/mcp/*`, `/w/*/oauth/*` logged without
+   the query string and rate-limited, `X-Forwarded-For` set, and the old server's 410 for MCP removed.
 3. Nothing more for `eden_news`: soul.game serves the feed (`GET /v1/feed`) today.
 
 **The front door must not log these paths.** The path form carries the Soul's token, for connector apps that
