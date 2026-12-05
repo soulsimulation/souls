@@ -190,7 +190,7 @@ import { feedDue, mention } from '../home/news.mjs';
 import { clientUpdate, clientVersions, versionReport } from '../upgrade/served.mjs';
 import { clearNext, goOn, goTime, nextStep, putFromAdmitted } from '../carry/carry.mjs';
 import { joinSteps, openSteps } from '../together/join.mjs';
-import { activityHelp } from '../help/activity.mjs';
+import { activityHelp, clientHelp } from '../help/activity.mjs';
 import { awayCommand, awayServesOthers } from '../away/away.mjs';
 import { taggedRequest } from '../away/runner.mjs';
 import { holdPresence } from '../away/presence.mjs';
@@ -833,7 +833,8 @@ export async function listen(ask, print, { follow = false, seconds = 60, pause =
 /** A local command: the Soul named, else the home's only Soul with a memory folder. */
 async function local({ local: op, soul: named, since, refs, force, ...asked }, home) {
   if (op === 'schedule') return schedule(home, named, asked);
-  if (op === 'help') return help(home, named, asked.topic);
+  // K12: an activity's words go first to the Soul's running client, which holds the creator's own kinds too.
+  if (op === 'help') return (asked.topic !== undefined && !HELP_TOPICS.includes(asked.topic) && await clientHelp(home, named, asked.topic)) || help(home, named, asked.topic);
   if (op === 'listening') return listening(home, named, asked.args);
   const kept =existsSync(join(home, 'souls')) ? readdirSync(join(home, 'souls')).filter((s) => existsSync(join(soulDirOf(home, s), 'memory'))) : [];
   // A newly paired Soul has no memory folder yet, and may still remember.
