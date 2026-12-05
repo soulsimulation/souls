@@ -92,15 +92,15 @@ const beyond = (found, a, all) => {
 };
 
 /** One question's answer, or `{error}` naming what was wrong with it. */
-function answer(rows, q, me) {
+function answer(rows, q, me, kinds) {
   if (!q || typeof q !== 'object' || Array.isArray(q)) return { error: 'a question is an object: find, place, kind or in' };
   const a = q.near !== undefined && (typeof q.find === 'string' || typeof q.kind === 'string') ? around(rows, q, me) : null;
   if (a?.error) return a;
   const by = a ? { near: { id: a.id, name: rows.get(a.id).name, within: a.metres } } : {};
   if (typeof q.find === 'string') {
-    const f = find(rows, q.find, { limit: limitOf(q.limit), kindRows: q.kinds === true, ...(a ? { within: a.near } : {}) });
+    const f = find(rows, q.find, { limit: limitOf(q.limit), kindRows: q.kinds === true, kinds, ...(a ? { within: a.near } : {}) });
     if (!a) return f;
-    const all = f.found.length ? [] : find(rows, q.find, { limit: 1, metres: a.from, kindRows: q.kinds === true }).found.map((x) => rows.get(x.id));
+    const all = f.found.length ? [] : find(rows, q.find, { limit: 1, metres: a.from, kindRows: q.kinds === true, kinds }).found.map((x) => rows.get(x.id));
     return { ...f, found: withMetres(f.found, a.near), ...beyond(f.found, a, all), ...by };
   }
   if (typeof q.place === 'string' || typeof q.in === 'string') {
@@ -120,15 +120,16 @@ function answer(rows, q, me) {
   return { error: 'a question is one of find, place, kind or in', code: 'query.form' };
 }
 
-/** The answers to `questions`, in order, cut to `budget` bytes: an answer past it says so and is left out. */
-export function query(rows, questions, { budget = BUDGET, me = null } = {}) {
+/** The answers to `questions`, in order, cut to `budget` bytes: an answer past it says so and is left out. `kinds`, the
+ *  kind entries held (K12): a find matches each kind's own words, its synonyms too, as `find` does. */
+export function query(rows, questions, { budget = BUDGET, me = null, kinds } = {}) {
   if (!Array.isArray(questions) || questions.length < 1 || questions.length > QUERY_MOST) {
     return { ok: false, code: 'query.form', detail: `query '<json list>': 1 to ${QUERY_MOST} questions, e.g. [{"find":"library"},{"place":"<id>","depth":2},{"kind":"<kind>"}]` };
   }
   const most = Math.min(Math.max(Number(budget) || BUDGET, 500), BUDGET_MOST);
   let used = 0;
   const answers = questions.map((q) => {
-    const a = answer(rows, q, me), bytes = Buffer.byteLength(JSON.stringify(a));
+    const a = answer(rows, q, me, kinds), bytes = Buffer.byteLength(JSON.stringify(a));
     if (used + bytes > most) return { left: `over the budget of ${most} bytes: ask it alone, or narrower` };
     used += bytes;
     return a;

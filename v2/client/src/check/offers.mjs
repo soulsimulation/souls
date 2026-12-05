@@ -11,7 +11,8 @@
 //   steer, stop, land   a thing that moves on a course (a punt, #3603) with seats for bodies: the engine's own verbs
 //            `carrier:steer`, `carrier:stop` and `carrier:land` for a rider seated in it. steer takes the point to row
 //            toward, `x=<m> z=<m>` in the world's metres; land rows home, and a point given must be by its home.
-// Each carries `act`, its word for `act`, and `usage`, the whole command with each parameter as `<name>=<...>`.
+// Each carries `act`, its word for `act`, and `usage`, the whole command with each parameter as `<name>=<...>`; a form
+// with preconditions also carries `needs`, each in plain words from the entry (K12: "empty hands", "its on is false").
 
 import { find } from '../find/find.mjs';
 
@@ -52,6 +53,50 @@ function carrierOffers(id) {
   ];
 }
 
+const kindWords = (k) => String(k ?? '').split('@')[0].replace(/^[^:]*:/, '').replace(/_/g, ' ');
+const valueWord = (v) => (v?.arg ? `the ${v.arg} given` : typeof v === 'string' ? v : JSON.stringify(v));
+/** Whose field or point a need reads: the thing an argument names, the place it is linked to, or the thing's own. */
+const whose = (n) => (n.of?.arg ? `the ${n.of.arg}'s` : n.link && n.need === 'state' ? `its ${n.link}'s` : 'its');
+
+/** K12: one need of a form (replica `rules::NEEDS`, the closed list) in plain words, from the entry's data alone. */
+function needWords(entry, n) {
+  switch (n?.need) {
+    case 'state': {
+      const f = `${whose(n)} ${n.field?.arg ? `${n.field.arg} given` : n.field}`;
+      if ('is' in n) return `${f} is ${valueWord(n.is)}`;
+      if ('not' in n) return `${f} is not ${valueWord(n.not)}`;
+      const lo = n.at_least, hi = n.at_most;
+      return lo !== undefined && hi !== undefined ? `${f} is ${lo} to ${hi}` : lo !== undefined ? `${f} is at least ${lo}` : `${f} is at most ${hi}`;
+    }
+    case 'slot_free': return n.slot?.arg ? `the ${n.slot.arg} given is free` : n.slot?.slot ? `${n.slot.slot} of ${valueWord(n.slot.node)} is free` : `its ${n.slot} is free`;
+    case 'within_reach': return `within reach of ${whose(n)} ${n.point}`;
+    case 'hand': return n.empty ? 'empty hands' : n.holds ? `a hand holding a ${kindWords(n.holds)}` : 'a free hand';
+    case 'held_by_actor': return n.thing?.arg ? `the ${n.thing.arg} in your hand` : 'it in your hand';
+    case 'not_in_hand': return 'it in no one\'s hand';
+    case 'moves': return `the ${n.thing?.arg ?? 'thing'} moved by ${n.by}`;
+    case 'linked': return n.end === 'actor' ? `you are its ${n.link}` : `it has a ${n.link}`;
+    case 'unlinked': return n.end === 'actor' ? `you are not its ${n.link}` : `it has no ${n.link}`;
+    case 'most_per': return `your ${n.link} links on things like it here are fewer than ${entry?.links?.[n.link]?.most_per ?? 'its most'}`;
+    case 'room': return 'room for what it moves';
+    case 'enough': return 'enough for what it gives';
+    case 'sum': {
+      const f = (n.fields ?? []).join(' + '), lo = n.at_least, hi = n.at_most, after = n.after_moves ? ' after it' : '';
+      return lo !== undefined && hi !== undefined ? `${f} is ${lo} to ${hi}${after}` : lo !== undefined ? `${f} is at least ${lo}${after}` : `${f} is at most ${hi}${after}`;
+    }
+    case 'any': {
+      const fs = n.fields ?? [];
+      return `one of ${fs.length > 4 ? `${fs.length} fields (${fs[0]} to ${fs.at(-1)})` : fs.join(', ')} is not ${valueWord(n.not)}`;
+    }
+    default: return JSON.stringify(n);
+  }
+}
+
+/** K12: what form `f` needs before it can be taken, in plain words (`needs` on its offer), or null for none. */
+export function needsOf(entry, f) {
+  const out = (Array.isArray(f?.needs) ? f.needs : []).map((n) => needWords(entry, n));
+  return out.length ? out : null;
+}
+
 /**
  * The offers of thing `id` from kind entry `entry` (absent when none is held). `moving`: the copy holds a course on
  * it, so a body seated in it may steer it (#3603).
@@ -82,7 +127,8 @@ export function offersOf(id, entry, { moving = false } = {}) {
       return [n, p];
     }));
     const words = Object.entries(params).map(([n, t]) => (t.optional || t.default !== undefined ? `[${n}=<${placeholder(t)}>]` : `${n}=<${placeholder(t)}>`));
-    out.push({ name, act: `${name}:${id}`, form: name, who: f?.who ?? 'anyone', ...(Object.keys(params).length ? { params } : {}), usage: ['act', `${name}:${id}`, ...words].join(' '), ...(lasts ? { lasts } : {}) });
+    const needs = needsOf(entry, f);
+    out.push({ name, act: `${name}:${id}`, form: name, who: f?.who ?? 'anyone', ...(Object.keys(params).length ? { params } : {}), usage: ['act', `${name}:${id}`, ...words].join(' '), ...(lasts ? { lasts } : {}), ...(needs ? { needs } : {}) });
   }
   if (moving && slotNames(entry, 'sit').length) out.push(...carrierOffers(id));
   return out;
