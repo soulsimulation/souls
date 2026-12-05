@@ -1548,6 +1548,110 @@ fn a1_v1_two_sheets_with_near_final_preparation_after_four_joins() {
     two_sheets_with_preparation("ms-v1-two-sheets", PLAN, PREPARATION);
 }
 
+/// Separate supported-site recipe: both loose sheets start west of the bay.
+/// The original full thirteen-place RED and its two-sheet controls remain unchanged.
+#[test]
+fn a1_v1_two_sheets_with_west_stock_staging_after_four_joins() {
+    use super::*;
+    const PLAN: &str = include_str!("member_bay_single_high_first_v1.json");
+    const PREPARATION: &str = include_str!("member_bay_preparation_west_staging_v1.json");
+    const LOOSE: &[&str] = &["sheet_1_1", "sheet_1_2"];
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PLAN.as_bytes())),
+        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f"
+    );
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PREPARATION.as_bytes())),
+        "f713a05ca2c3d8a95fb93636df695f8ad393e19d8b8f33135fee561010229cf5"
+    );
+    let mut c = super::member_steps::Case::exact_plan_loose_with_preparation(
+        "ms-v1-west2",
+        PLAN,
+        PREPARATION,
+        LOOSE,
+        4,
+    );
+    assert_eq!(c.places.len(), 13);
+    assert_eq!(c.parts.len(), 13);
+    let (copy, _) = served_copy(&c.w);
+    for p in &c.places {
+        assert_eq!(
+            worldd::assembly::in_slot(copy.tree(), c.site, p.number),
+            (!LOOSE.contains(&p.name.as_str())).then_some(c.parts[&p.name]),
+            "only the first eleven authored parts start seated: {}",
+            p.name
+        );
+    }
+    for (name, at) in [
+        ("sheet_1_1", v3(62_500_000, 0, -24_600_000)),
+        ("sheet_1_2", v3(62_500_000, 0, -23_300_000)),
+    ] {
+        let node = copy
+            .tree()
+            .node(copy.tree().handle(c.parts[name]).unwrap())
+            .unwrap();
+        let place = node.place().unwrap();
+        assert_eq!(node.parent(), Some(c.w.ground));
+        assert_eq!(place.position, at, "authored west stock: {name}");
+        assert_eq!(place.orientation, Quat::IDENTITY);
+        assert!(matches!(place.support,
+            Support::Surface { surface, height: 0 } if surface == c.w.ground));
+    }
+    c.join();
+    let joins = c.joins.clone();
+    assert_eq!(joins.len(), 4);
+    high_first_audit_from(&c, 90, true, Some(LOOSE));
+    assert_eq!(c.joins, joins);
+    assert!(c.hands.iter().all(|h| h.sequence == 1));
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    let (end, _) = served_copy(&c.w);
+    let tree = end.tree();
+    let mut seated_stocks = std::collections::BTreeSet::new();
+    let structure =
+        sim::structure::Structure::from_entries(&json::Value::Obj(seeded_entries(&c.w)));
+    let plan = tree
+        .node(tree.handle(c.site).unwrap())
+        .unwrap()
+        .kind()
+        .as_str();
+    for p in &c.places {
+        let stock = worldd::assembly::in_slot(tree, c.site, p.number).expect("every place filled");
+        assert!(
+            seated_stocks.insert(stock),
+            "each place has a distinct original material"
+        );
+        let original = c
+            .parts
+            .iter()
+            .find(|(_, id)| **id == stock)
+            .expect("original stock")
+            .0;
+        let node = tree.node(tree.handle(stock).unwrap()).unwrap();
+        assert_eq!(replica::world_model::plain(node.kind().as_str()), p.kind);
+        if LOOSE.contains(&p.name.as_str()) {
+            assert!(
+                LOOSE.contains(&original.as_str()),
+                "both sheets use the world-selected original sheet stocks"
+            );
+        } else {
+            assert_eq!(stock, c.parts[&p.name], "authored supports stay in place");
+        }
+        for other in structure.plan_joins(plan, p.number) {
+            let other = worldd::assembly::in_slot(tree, c.site, other).unwrap();
+            assert!(
+                tree.links_at(stock)
+                    .iter()
+                    .any(|link| tree.ty(link).as_str() == "mars:joint" && link.other == other),
+                "every authored joint connects its actual materials: {}",
+                p.name
+            );
+        }
+    }
+    assert_eq!(seated_stocks.len(), c.parts.len());
+    c.replay();
+}
+
 fn two_sheets_with_preparation(tag: &str, plan: &str, preparation: &str) {
     use super::*;
     const LOOSE: &[&str] = &["sheet_1_1", "sheet_1_2"];
