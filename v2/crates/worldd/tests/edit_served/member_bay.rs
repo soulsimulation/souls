@@ -1610,11 +1610,8 @@ fn a1_v1_two_sheets_with_west_stock_staging_after_four_joins() {
     let mut seated_stocks = std::collections::BTreeSet::new();
     let structure =
         sim::structure::Structure::from_entries(&json::Value::Obj(seeded_entries(&c.w)));
-    let plan = tree
-        .node(tree.handle(c.site).unwrap())
-        .unwrap()
-        .kind()
-        .as_str();
+    let plan_node = tree.node(tree.handle(c.site).unwrap()).unwrap();
+    let plan = plan_node.kind().as_str();
     for p in &c.places {
         let stock = worldd::assembly::in_slot(tree, c.site, p.number).expect("every place filled");
         assert!(
