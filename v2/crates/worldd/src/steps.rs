@@ -2134,7 +2134,7 @@ mod selection_tests {
             }
             let plan_name = pinned(plan_entry.get("kind").unwrap().str().unwrap());
             rules.kinds.insert(plan_name.as_str().into(), plan_kind);
-            for (kind, _) in &loads {
+            for kind in loads.keys() {
                 rules.kinds.insert(
                     pinned(kind).as_str().into(),
                     Kind {
