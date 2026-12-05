@@ -13,6 +13,7 @@
 #                                                      directoryd, origin.tar (install.sh origin) and units.tar (their
 #                                                      unit files) are the directory and the viewers' origin;
 #                                                      watch.tar (install.sh watch) the watcher's look (M10);
+#                                                      mcp.tar (install.sh mcp) the chat-app connector (#6198);
 #                                                      reseed/ holds Eden's reseed, its undo, content/kinds and
 #                                                      Eden's stock with its libraries (reseed/stock, #4837); ops/
 #                                                      the placement scripts (install.sh ops), for `placement`;
@@ -30,9 +31,10 @@
 #                                  `gateway-upgrade` (O16), then the page, then the served client
 #                                  ($LIB/client, which a world's address serves), then the directory (souls-directory)
 #                                  and the viewers' origin (souls-origin), then the watcher's look (souls-watch-look,
-#                                  $LIB/watch) where $ETC/watch.env says the operator installed it, each restarted once
-#                                  on the release's program and unit and checked healthy, else put back on its previous
-#                                  ones; each step done
+#                                  $LIB/watch) where $ETC/watch.env says the operator installed it, then the chat-app
+#                                  connector (souls-mcp, $LIB/mcp), each restarted once on the release's program and
+#                                  unit and checked healthy, else put back on its previous ones (a first install that
+#                                  is not healthy is stopped); the connector is enabled once healthy; each step done
 #                                  once per release. Before the deploys, `bodies worlds`; after the page, `bodies binding`.
 #                                  Just before each world's deploy, `entries stage` for that world: its deploy rehearses
 #                                  the new build on them and swaps them in between the pin and the restart, so only the
@@ -89,10 +91,11 @@ export WORLDS_ROOT
 # origin.tar and units.tar (souls-directory.service, souls-origin.service, souls-watch-look.service) are the directory,
 # the viewers' origin and the watcher's look (watch.tar, M10 #5490: its unit runs it as souls, which cannot read the
 # production checkout, so each release refreshes this copy).
-ARTIFACTS=(worldd gatewayd page.tar client.tar directoryd origin.tar units.tar watch.tar)
+ARTIFACTS=(worldd gatewayd page.tar client.tar directoryd origin.tar units.tar watch.tar mcp.tar)
 # The services the move restarts after the worlds and the gateway; the scratch machine runs none (scratch.sh). The
-# look moves only where the operator installed it ($ETC/watch.env, v2/docs/runbook/alerts.md).
-SERVICES=${RELEASE_SERVICES-directory origin watch}
+# look moves only where the operator installed it ($ETC/watch.env, v2/docs/runbook/alerts.md). mcp is the chat-app
+# connector (souls-mcp.service, mcp.tar; v2/docs/runbook/mcp.md), last: the others never wait on it.
+SERVICES=${RELEASE_SERVICES-directory origin watch mcp}
 # What moves them, carried with the release; world-aside sets a world's store objects aside for a reseed (0.133 R13);
 # assets-check, the gateway's uploads checker (#1960), goes in beside the gateway when the gateway moves; store-copy is
 # store-switch.sh's copy tool (v2/docs/runbook/store-switch.md), carried so the host need not build it; templates is
@@ -167,11 +170,13 @@ bundle() {
   COPYFILE_DISABLE=1 tar -C "$out/origin" -cf "$out/artifacts/origin.tar" .
   mkdir -p "$out/units"
   cp "$(dirname "$0")/../units/souls-directory.service" "$(dirname "$0")/../units/souls-origin.service" \
-    "$(dirname "$0")/../units/souls-watch-look.service" "$out/units/"
+    "$(dirname "$0")/../units/souls-watch-look.service" "$(dirname "$0")/../units/souls-mcp.service" "$out/units/"
   COPYFILE_DISABLE=1 tar -C "$out/units" -cf "$out/artifacts/units.tar" .
   bash "$(dirname "$0")/../install.sh" watch "$out/watch"
   COPYFILE_DISABLE=1 tar -C "$out/watch" -cf "$out/artifacts/watch.tar" .
-  rm -rf "$out/origin" "$out/units" "$out/watch"
+  bash "$(dirname "$0")/../install.sh" mcp "$out/mcp" "$pkg" "$version"
+  COPYFILE_DISABLE=1 tar -C "$out/mcp" -cf "$out/artifacts/mcp.tar" .
+  rm -rf "$out/origin" "$out/units" "$out/watch" "$out/mcp"
   COPYFILE_DISABLE=1 tar -C "$page" -cf "$out/artifacts/page.tar" .
   # The served client (R17): its files by name, version, length and hash, as soul-client.json gives them. Its version
   # is x.y.z (build.mjs), so a minor release's (0.132) is stamped 0.132.0; a patch's (0.131.1) is its own.
@@ -624,6 +629,11 @@ move() {
           echo "move: no $ETC/watch.env: the watcher's look is not installed on this machine"
         fi
         ;;
+      mcp)
+        # The chat-app connector's card answers 200 once it listens; enabled at boot once it is healthy.
+        service "$rel" mcp souls-mcp.service mcp.tar 200 "${RELEASE_MCP_URL:-http://127.0.0.1:7360}/.well-known/mcp/server.json"
+        [ ! -f "$rel/moved/mcp" ] || systemctl is-enabled souls-mcp.service > /dev/null 2>&1 || systemctl enable --quiet souls-mcp.service
+        ;;
     esac
   done
   # After the restarts: an owner's send through each world's gateway must be accepted, not refused `no-mailbox`.
@@ -721,7 +731,8 @@ service() {
     return 0
   fi
   echo "move: $unit answered $got, not $want: back to its previous program and unit"
-  [ -e "$prev" ] || refuse "release.$name-unhealthy: $unit answered $got, not $want, and has no previous program to go back to"
+  # a first install has nothing to go back to: it is stopped, not left failing
+  [ -e "$prev" ] || { systemctl stop "$unit" || true; refuse "release.$name-unhealthy: $unit answered $got, not $want, and has no previous program to go back to: stopped"; }
   if [ -d "$prev" ]; then rm -rf "$prog"; fi
   mv "$prev" "$prog"
   if [ -f "$rel/prev/$unit" ]; then

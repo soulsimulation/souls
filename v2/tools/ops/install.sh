@@ -12,6 +12,8 @@
 #   bash install.sh ops <out>                   the placement scripts alone, as $LIB/ops holds them (release.sh bundle)
 #   bash install.sh watch <out>                 the watcher's look alone, as $LIB/watch holds it (release.sh bundle's
 #                                               watch.tar; v2/docs/runbook/alerts.md)
+#   bash install.sh mcp <out> <wasm pkg dir> <version>   the chat-app connector alone, as $LIB/mcp holds it
+#                                               (release.sh bundle's mcp.tar; v2/docs/runbook/mcp.md)
 #   INSTALL_TARGET=<ssh target> bash install.sh remote <plan|apply|uninstall> <bundle>
 #                                               runs it on another machine through `$INSTALL_SSH <target> <command>`
 #
@@ -479,6 +481,35 @@ watch_files() {
   cp "$HERE/health/read.mjs" "$out/health/"
 }
 
+# The chat-app connector (K31, #6082; deployed by #6198), as each release (release.sh move, from mcp.tar) puts it in
+# $LIB/mcp for souls-mcp.service: app/ is the client's modules in the repository's layout (v2/client/served/build.mjs
+# payloadFiles: every file of v2/client/src and what it imports, with the packages they import by name under
+# app/node_modules), so app/v2/client/src/mcp/server.mjs and the daemons it starts run as they do in a checkout; pkg/
+# the daemon's library (replica's wasm-bindgen package); proxy/mcp-worlds.mjs (with is-main.mjs) writes the
+# connector's worlds from the placement's record; version.env the release's version, for the connector's card.
+mcp_files() {
+  local out=${1:?mcp <out> <wasm pkg dir> <version>} pkg=${2:?mcp <out> <wasm pkg dir> <version>} version=${3:?mcp <out> <wasm pkg dir> <version>}
+  [ -f "$pkg/replica.js" ] || die "mcp: no replica package (replica.js) at $pkg"
+  [[ $version =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "mcp: the version is x.y or x.y.z"
+  rm -rf "$out"
+  mkdir -p "$out/app" "$out/pkg" "$out/proxy"
+  MCP_BUILD="$HERE/../../client/served/build.mjs" MCP_REPO="$(cd "$HERE/../../.." && pwd)" MCP_OUT="$out/app" node --input-type=module -e '
+    import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+    import { dirname, join } from "node:path";
+    // by environment, not argv: build.mjs runs its own command when argv[1] names it
+    const { MCP_BUILD: build, MCP_REPO: repo, MCP_OUT: out } = process.env;
+    const { payloadFiles, namedImports, vendored } = await import(build);
+    const files = payloadFiles(), text = Object.fromEntries(files.map((f) => [f, readFileSync(join(repo, f), "utf8")]));
+    for (const [name, from] of namedImports(files)) Object.assign(text, vendored(name, from, { strict: true }));
+    for (const [f, t] of Object.entries(text)) { mkdirSync(dirname(join(out, f)), { recursive: true }); writeFileSync(join(out, f), t); }
+    if (!text["v2/client/src/mcp/server.mjs"]) throw Error("mcp: the payload has no v2/client/src/mcp/server.mjs");
+  '
+  cp "$pkg"/replica* "$out/pkg/"
+  cp "$HERE/is-main.mjs" "$out/"
+  cp "$HERE/proxy/mcp-worlds.mjs" "$out/proxy/"
+  printf 'MCP_VERSION=%s\n' "$version" > "$out/version.env"
+}
+
 bundle() {
   local out=$1 bins=$2 page=$3 p
   [ -d "$page" ] || die "no page build at $page"
@@ -551,8 +582,9 @@ main() {
     origin) origin_files "$@" ;;
     ops) ops_files "$@" ;;
     watch) watch_files "$@" ;;
+    mcp) mcp_files "$@" ;;
     remote) remote "$@" ;;
-    *) die "plan|apply|uninstall|check|bundle|origin|ops|watch|remote (see the top of $0)" ;;
+    *) die "plan|apply|uninstall|check|bundle|origin|ops|watch|mcp|remote (see the top of $0)" ;;
   esac
 }
 

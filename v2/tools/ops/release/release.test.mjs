@@ -126,7 +126,7 @@ test('move: the directory and the origin go on the release once, after the world
   writeFileSync(join(client, 'served/build.mjs'), "import { mkdirSync, writeFileSync } from 'node:fs';\nconst out = process.argv[process.argv.indexOf('--out') + 1];\nmkdirSync(out, { recursive: true });\nwriteFileSync(out + '/eden.mjs', '// client');\n");
   const bundled = run(['bundle', out, sha, '0.135.1', bins, page, client, pkg]);
   assert.equal(bundled.status, 0, bundled.stdout + bundled.stderr);
-  for (const a of ['directoryd', 'origin\\.tar', 'units\\.tar', 'watch\\.tar']) assert.match(bundled.stdout, new RegExp(`  ${a} +1220`));
+  for (const a of ['directoryd', 'origin\\.tar', 'units\\.tar', 'watch\\.tar', 'mcp\\.tar']) assert.match(bundled.stdout, new RegExp(`  ${a} +1220`));
   const unitsDir = join(here, '../units');
   const read = (f) => readFileSync(f, 'utf8');
 
@@ -153,8 +153,11 @@ test('move: the directory and the origin go on the release once, after the world
       writeFileSync(join(units, 'souls-watch-look.service'), '# the previous look unit\n');
     }
     // is-enabled answers, unlogged: each world's worldd is enabled unless DISABLED names it (worldd@<world>)
+    // #6198: the connector's unit is disabled until the release enables it (then $LOG.mcp-enabled says so)
     exe(join(shim, 'systemctl'), [
+      'case "$1 $2" in "is-enabled souls-mcp.service") if [ -f "$LOG.mcp-enabled" ]; then echo enabled; exit 0; fi; echo disabled; exit 1 ;; esac',
       'case "$1" in is-enabled) case " $DISABLED " in *" ${2%.service} "*) echo disabled; exit 1 ;; esac; echo enabled; exit 0 ;; esac',
+      'case "$1 $3" in "enable souls-mcp.service") touch "$LOG.mcp-enabled" ;; esac',
       'echo "systemctl $*" >> "$LOG"',
     ].join('\n'));
     exe(join(shim, 'curl'), [
@@ -163,6 +166,7 @@ test('move: the directory and the origin go on the release once, after the world
       'case $url in',
       '  */v1/account/session) if [ -n "$BAD_DIRECTORY" ] && grep -q release "$RELEASE_LIB/directoryd"; then printf 500; else printf 401; fi ;;',
       '  */ops/watch) if [ -n "$BAD_WATCH" ] && [ -f "$RELEASE_LIB/watch/watch/look.mjs" ]; then printf 000; else printf 401; fi ;;',
+      '  */.well-known/mcp/server.json) if [ -n "$BAD_MCP" ]; then printf 000; else printf 200; fi ;;',
       '  *) if [ -n "$BAD_ORIGIN" ] && ! grep -q previous "$RELEASE_LIB/origin/origin.mjs"; then printf 503; else printf 200; fi ;;',
       'esac',
     ].join('\n'));
@@ -182,6 +186,8 @@ test('move: the directory and the origin go on the release once, after the world
     `deploy ${ok.worlds[0]}`, `deploy ${ok.worlds[1]}`, 'gateway-upgrade',
     'systemctl daemon-reload', 'systemctl restart souls-directory.service', 'curl http://127.0.0.1:7999/v1/account/session',
     'systemctl restart souls-origin.service', `curl http://localhost:7320/w/${ok.worlds[0]}/views/root/pointer`,
+    'systemctl daemon-reload', 'systemctl restart souls-mcp.service', 'curl http://127.0.0.1:7360/.well-known/mcp/server.json',
+    'systemctl enable --quiet souls-mcp.service',
   ]);
   assert.equal(read(join(ok.lib, 'directoryd')), read(join(bins, 'directoryd')));
   assert.equal(read(join(ok.lib, 'origin/origin.mjs')), read(join(here, '../../origin/origin.mjs')));
@@ -191,6 +197,21 @@ test('move: the directory and the origin go on the release once, after the world
   assert.match(moved.stdout, /souls-origin\.service answers 200/);
   assert.match(moved.stdout, /the directory and the origin$/m);
   assert.match(moved.stdout, /move: no \S+watch\.env: the watcher's look is not installed on this machine/);
+  // #6198: the chat-app connector, installed by its first release: its unit, its copy of the client's modules (which
+  // load where they are), the daemon's library and the release's version; enabled once it answered its card
+  assert.match(moved.stdout, /souls-mcp\.service answers 200/);
+  assert.equal(read(join(ok.units, 'souls-mcp.service')), read(join(unitsDir, 'souls-mcp.service')));
+  assert.equal(read(join(ok.lib, 'mcp/app/v2/client/src/mcp/server.mjs')), read(join(here, '../../../client/src/mcp/server.mjs')));
+  assert.equal(read(join(ok.lib, 'mcp/pkg/replica.js')), read(join(pkg, 'replica.js')));
+  assert.equal(read(join(ok.lib, 'mcp/version.env')), 'MCP_VERSION=0.135.1\n');
+  const mcpLoads = spawnSync(process.execPath, ['--input-type=module', '-e', `const m = await import(${JSON.stringify(join(ok.lib, 'mcp/app/v2/client/src/mcp/server.mjs'))}); console.log(typeof m.mcpService)`], { encoding: 'utf8' });
+  assert.equal(mcpLoads.stdout.trim(), 'function', mcpLoads.stderr);
+  const routes = join(t, 'routes.json'), mcpWorlds = join(t, 'mcp-worlds.json');
+  writeFileSync(routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:7330' }, gone: { gateway: 'http://127.0.0.1:7501', archived: true } } }));
+  const wrote = spawnSync(process.execPath, [join(ok.lib, 'mcp/proxy/mcp-worlds.mjs'), routes, mcpWorlds], { encoding: 'utf8' });
+  assert.equal(wrote.status, 0, wrote.stderr);
+  assert.deepEqual(JSON.parse(read(mcpWorlds)), { eden: 'ws://127.0.0.1:7330/v2/ws' }, 'each world not archived, at its own gatewayd');
+  assert.equal(statSync(mcpWorlds).mode & 0o777, 0o600);
   // R13: the move gave the directory the mailbox key before it restarted it, and checked the gateways (none here)
   assert.match(read(join(ok.env.RELEASE_ETC, 'directory.args')), / --mailbox-key \S+mailbox\.key\n$/);
   assert.match(moved.stdout, /mailbox: add --mailbox-key [\s\S]*mailbox: no gateway here to check/);
@@ -264,6 +285,16 @@ test('move: the directory and the origin go on the release once, after the world
   assert.match(refusedWatch.stdout, /refused: release\.watch-unhealthy: souls-watch-look\.service answered 000, not 401, .*answers 401/);
   assert.equal(read(join(badWatch.lib, 'watch/look.mjs')), '// the previous look\n');
   assert.equal(read(join(badWatch.units, 'souls-watch-look.service')), '# the previous look unit\n');
+
+  // #6198: a connector whose first install does not answer its card has nothing to go back to: it is stopped, not
+  // enabled, and the release stops (everything before it stays moved)
+  const badMcp = machine('bad-mcp', { BAD_MCP: '1' });
+  const refusedMcp = run(['move', sha], badMcp.env);
+  assert.equal(refusedMcp.status, 3, refusedMcp.stdout + refusedMcp.stderr);
+  assert.match(refusedMcp.stdout, /refused: release\.mcp-unhealthy: souls-mcp\.service answered 000, not 200, and has no previous program to go back to: stopped/);
+  assert.deepEqual([...new Set(badMcp.lines().filter((l) => /mcp/.test(l)))], ['systemctl restart souls-mcp.service', 'curl http://127.0.0.1:7360/.well-known/mcp/server.json', 'systemctl stop souls-mcp.service']);
+  assert.equal(existsSync(join(badMcp.rel, 'moved/origin')), true);
+  assert.equal(existsSync(join(badMcp.rel, 'moved/mcp')), false);
 });
 
 test('a move gives each world the page\'s body catalogue before its deploy, and the binding the page\'s catalogue folder', () => {
@@ -302,6 +333,7 @@ test('a move gives each world the page\'s body catalogue before its deploy, and 
   writeFileSync(join(etc, 'cutover-binding.json'), JSON.stringify({ schema: 'souls/cutover-binding/2', worlds: [
     { oldWorldId: 'eden-1', canonicalSlug: 'eden', routesFile: '/r.json', clientDir: '/c' },
     { oldWorldId: 'lab-1', canonicalSlug: 'lab', routesFile: '/r.json', clientDir: '/c', v2Bodies: '/elsewhere/' }] }, null, 2));
+  writeFileSync(join(pkg, 'replica.js'), 'export function initSync() {}\n');   // #6198: mcp.tar carries the daemon's library
   const bundled = run(['bundle', out, sha, '0.135', bins, page, client, pkg]);
   assert.equal(bundled.status, 0, bundled.stdout + bundled.stderr);
   // the directory and origin step has its own test
@@ -416,6 +448,7 @@ test('entries: plan lists each world\'s changes and changes nothing; the move st
   writeFileSync(join(worlds, 'up/entries/eden.humanoid.json'), 'old\n');
   // a stale staging in a world with no entries is never taken
   mkdirSync(join(worlds, 'none/entries.next'));
+  writeFileSync(join(pkg, 'replica.js'), 'export function initSync() {}\n');   // #6198: mcp.tar carries the daemon's library
   const bundled = run(['bundle', out, sha, '0.136.1', bins, page, client, pkg]);
   assert.equal(bundled.status, 0, bundled.stdout + bundled.stderr);
   const env = { RELEASE_DATA: data, WORLDS_ROOT: join(data, 'worlds'), RELEASE_LIB: lib, RELEASE_ETC: etc, RELEASE_SERVICES: '' };
@@ -542,6 +575,7 @@ mkdir -p "$o/$n/ckpt" "$o/$n.source"; cp -R "$s/entries" "$s/facts.json" "$s/boo
 for f in moves.json bodies.json; do [ ! -f "$s/$f" ] || cp "$s/$f" "$o/$n/"; done
 echo "$$" > "$o/$n/lineage"; echo "$(cat "$s/boot") lineage $$" > "$o/$n/template"`);
   for (const b of ['gatewayd', 'directoryd', 'deploy', 'gateway-upgrade', 'world-aside', 'assets-check', 'store-copy']) exe(join(bins, b), 'exit 0');
+  writeFileSync(join(pkg, 'replica.js'), 'export function initSync() {}\n');   // #6198: mcp.tar carries the daemon's library
   const bundled = run(['bundle', out, sha, '0.143.0', bins, page, client, pkg]);
   assert.equal(bundled.status, 0, bundled.stdout + bundled.stderr);
   const env = { RELEASE_DATA: data, WORLDS_ROOT: join(data, 'worlds'), RELEASE_ETC: etc, RELEASE_LIB: lib, RELEASE_SERVICES: 'directory',

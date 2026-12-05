@@ -1,0 +1,35 @@
+# The chat-app connector (K31 #6082, deployed by #6198; v2/docs/runbook/mcp.md): /w/<slug>/mcp, its OAuth sign-in and
+# their .well-known documents, on loopback; the front door routes those paths here. It runs the copy each release puts
+# in /usr/local/lib/souls/mcp (install.sh mcp, release.sh move), which installs this unit, starts it, checks it answers
+# and enables it. Each open session is a Soul's resident daemon, a child of this service: MemoryMax holds the service
+# and all of them, and --max-mb, below it, refuses a new session past that (503 sessions-full, never queued).
+# Its private folder (sessions, the sign-in key, the connectors) is the state directory, 0700, kept across restarts.
+# Before it starts, the placement's worlds.json gives each world's own gatewayd; a world placed later is reached after
+# the next start. MCP_ORIGIN and MCP_MAX_MB may be set in /etc/souls/mcp.env.
+[Unit]
+Description=Souls chat-app connector (MCP and its OAuth sign-in)
+After=network-online.target souls-directory.service
+Wants=network-online.target
+
+[Service]
+User=souls
+Group=souls
+Slice=souls.slice
+StateDirectory=souls-mcp
+StateDirectoryMode=0700
+Environment=MCP_ORIGIN=https://soul.game MCP_MAX_MB=1536 MCP_VERSION=0.0.0
+EnvironmentFile=-/usr/local/lib/souls/mcp/version.env
+EnvironmentFile=-/etc/souls/mcp.env
+ExecStartPre=/usr/bin/env node /usr/local/lib/souls/mcp/proxy/mcp-worlds.mjs /var/lib/souls/routes/worlds.json /var/lib/souls-mcp/worlds.json
+ExecStart=/usr/bin/env node /usr/local/lib/souls/mcp/app/v2/client/src/mcp/server.mjs --listen 127.0.0.1:7360 --worlds /var/lib/souls-mcp/worlds.json --root /var/lib/souls-mcp/sessions --pkg /usr/local/lib/souls/mcp/pkg --origin ${MCP_ORIGIN} --version ${MCP_VERSION} --max-mb ${MCP_MAX_MB}
+Restart=always
+RestartSec=1s
+MemoryMax=2G
+MemorySwapMax=0
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

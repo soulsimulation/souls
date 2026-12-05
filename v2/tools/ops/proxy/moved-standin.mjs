@@ -14,6 +14,9 @@
 // through the front door, its /w/<slug>/v2/ws opens (101) and `act life:join` gets its receipt from THAT world's
 // gatewayd, never the other's; (4) an old world's page, its pairing, its bootstrap and its v2 paths, and Eden's own
 // page and client config, still reach today's launcher; (5) moved-install.sh undo puts the live file back.
+// #6198: the chat-app connector runs beside them (mcp-worlds.mjs on the routes file, v2/client/src/mcp/server.mjs); the
+// install checks it, its card, discovery, registration and sign-in paths come from it through the front door, and each
+// paired Soul answers eden_find through it from its own world's gatewayd.
 //   node v2/tools/ops/proxy/moved-standin.mjs     (BRAIN_MODE=fake is set for every process; nothing leaves loopback)
 // Needs caddy on the path, and directoryd, gatewayd, worldd and testworld (v2/target/debug, or DIRECTORYD=... and so
 // on) and replica's wasm-bindgen package (v2/target/wasm-load/pkg, or SOULS_REPLICA_PKG). Exit 0 when all of it holds.
@@ -94,6 +97,14 @@ mkdirSync(join(streams, 'eden'), { recursive: true });
 writeFileSync(join(streams, 'eden', 'marker.txt'), 'the viewers origin\n');
 const listen = (server) => new Promise((ok) => server.listen(0, '127.0.0.1', () => ok(server.address().port)));
 const originPort = await listen(createOrigin(streams, { worldRoutes: routes }).server);
+// The chat-app connector (#6198) as souls-mcp.service runs it: its worlds from the placement's record (mcp-worlds.mjs),
+// the release's v2/client/src/mcp/server.mjs, the site's origin
+const mcpWorlds = join(dir, 'mcp-worlds.json'), mcpPort = await freePort();
+execFileSync(process.execPath, [join(here, 'mcp-worlds.mjs'), routes, mcpWorlds]);
+check(JSON.stringify(JSON.parse(readFileSync(mcpWorlds, 'utf8'))) === JSON.stringify({ eden: `ws://127.0.0.1:${W.eden.port}/v2/ws`, hamlet: `ws://127.0.0.1:${W.hamlet.port}/v2/ws` }),
+  'mcp-worlds.mjs gives the connector each world\'s own gatewayd from the placement\'s record');
+await run(process.execPath, [join(v2, 'client/src/mcp/server.mjs'), '--listen', `127.0.0.1:${mcpPort}`, '--worlds', mcpWorlds, '--root', join(dir, 'mcp'),
+  '--pkg', PKG, '--origin', FRONT, '--version', '0.0.0'], /listening /);
 
 // ---- today's launcher, a stand-in --------------------------------------------------------------------------------
 const client = join(dir, 'client');
@@ -110,7 +121,7 @@ const launcherPort = await listen(createServer((req, res) => {
   }
   res.writeHead(path === '/' || path.endsWith('/') ? 200 : 404, { 'content-type': 'application/json', 'x-stand-in': 'old-launcher' }).end(JSON.stringify({ standIn: 'old-launcher', path }));
 }));
-log(`directory ${directory}, eden's gatewayd ${W.eden.port}, hamlet's ${W.hamlet.port}, origin ${originPort}; old launcher ${launcherPort}; front door ${FRONT}`);
+log(`directory ${directory}, eden's gatewayd ${W.eden.port}, hamlet's ${W.hamlet.port}, origin ${originPort}, connector ${mcpPort}; old launcher ${launcherPort}; front door ${FRONT}`);
 
 // ---- the scratch Caddy, in the live layout ---------------------------------------------------------------------------
 const etc = join(dir, 'caddy'), web = join(dir, 'web');
@@ -169,6 +180,8 @@ async function pairFails(when) {
 }
 // (0) production's two faults
 await pairFails('live-shaped file');
+const before410 = await get('/w/eden/mcp', { method: 'POST' });
+check(before410.old, `live-shaped file: /w/eden/mcp reaches today's launcher (${before410.status}), where production answered 410`);
 const was = execFileSync('git', ['-C', repo, 'show', '15bbffc12:v2/tools/ops/proxy/soul-game-moved.caddy'], { encoding: 'utf8' })
   .replace(/^https:\/\/soul\.game \{/m, `${FRONT} {`).replaceAll('@@TRUSTED_PROXIES@@', 'private_ranges').replaceAll('@@LAUNCHER_PORT@@', String(launcherPort))
   .replaceAll('localhost:7310', directory).replaceAll('localhost:7320', `127.0.0.1:${originPort}`).replaceAll('localhost:7330', `127.0.0.1:${W.eden.port}`)
@@ -191,7 +204,7 @@ writeFileSync(join(dir, 'kind.caddy'), withLines([['world', 'eden', W.eden.port]
 const env = { PATH: process.env.PATH, ETC: etc, SAVED: join(etc, 'soul-game.caddy.before-moved'), // The script checks the front door over HTTPS, where curl negotiates HTTP/2 as it does against soul.game: the installed
   // site also answers on https://localhost:<tls> (Caddy's own local CA, trusted only by this run's curl)
   SITE: FRONT, SITE_LINE: `${FRONT}, https://localhost:${tls}`, FRONT: `https://localhost:${tls}`, CURL_CA: join(etc, 'data', 'pki', 'authorities', 'local', 'root.crt'), DIRECTORY: directory,
-  ORIGIN: `127.0.0.1:${originPort}`, ROUTES: routes, WEB: web, SRC: join(dir, 'moved.caddy'), ...caddyEnv, RELOAD: reload };
+  ORIGIN: `127.0.0.1:${originPort}`, MCP: `127.0.0.1:${mcpPort}`, ROUTES: routes, WEB: web, SRC: join(dir, 'moved.caddy'), ...caddyEnv, RELOAD: reload };
 // asynchronous: the origin and the launcher stand-in answer from this process while the script runs
 const sh = (a, extra = {}) => new Promise((ok) => execFile('bash', [join(here, 'moved-install.sh'), a], { env: { ...env, ...extra } }, (e, out, err) => ok({ code: e ? e.code : 0, out: `${out}${err}` })));
 const crossed = await sh('install', { SRC: join(dir, 'crossed.caddy') });
@@ -214,6 +227,32 @@ check(h2.startsWith('HTTP/2') && ['eden', 'hamlet'].every((w) => installed.out.i
 check(['eden', 'hamlet'].every((w) => installed.out.includes(`front door /w/${w}/ page config: ok`)) && installed.out.includes('front door /w/hamlet/v1/bootstrap (not canonical): 404 today'),
   'after the reload both pages load their own config, and hamlet\'s bootstrap stays on the launcher');
 check(existsSync(env.SAVED) && readFileSync(env.SAVED, 'utf8') === live, 'the live file is saved byte for byte');
+check(installed.out.includes('the chat-app connector (127.0.0.1:') && installed.out.includes('front door /.well-known/mcp/server.json: 200 v2')
+  && installed.out.includes('front door POST /w/eden/mcp (no token): 401 v2'), 'moved-install.sh checked the connector on loopback before, and its card and a world\'s 401 through the front door after');
+
+// The connector's discovery and sign-in paths through the front door (#6198), as a chat app given only the address asks
+const card = await get('/.well-known/mcp/server.json');
+check(card.status === 200 && card.sys === 'v2' && !card.old && JSON.parse(card.body).name !== undefined, `/.well-known/mcp/server.json: the connector's card (${card.status} ${card.sys})`);
+const noToken = await fetch(`${FRONT}/w/eden/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"jsonrpc":"2.0","id":1,"method":"initialize"}' });
+const challenge = noToken.headers.get('www-authenticate') ?? '';
+check(noToken.status === 401 && challenge.includes(`resource_metadata="${FRONT}/.well-known/oauth-protected-resource/w/eden/mcp"`), `POST /w/eden/mcp with no token: 401 naming the sign-in's metadata on the site's origin (${challenge})`);
+const prm = await get('/.well-known/oauth-protected-resource/w/eden/mcp');
+check(prm.status === 200 && prm.sys === 'v2' && JSON.parse(prm.body).resource === `${FRONT}/w/eden/mcp`, `the protected resource's metadata comes from the connector (${prm.status})`);
+const asm = await get('/.well-known/oauth-authorization-server/w/eden');
+const meta = asm.status === 200 ? JSON.parse(asm.body) : {};
+check(asm.sys === 'v2' && meta.registration_endpoint === `${FRONT}/w/eden/oauth/register` && meta.token_endpoint === `${FRONT}/w/eden/oauth/token`, `the authorization server's metadata names the world's /oauth/ paths (${asm.status})`);
+for (const p of ['/w/eden/.well-known/oauth-authorization-server', '/.well-known/openid-configuration/w/eden', '/w/eden/.well-known/openid-configuration']) {
+  const r = await get(p); check(r.status === 200 && r.sys === 'v2' && !r.old, `${p}: the connector (${r.status})`);
+}
+const reg = await fetch(`${FRONT}/w/eden/oauth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'stand-in chat app', redirect_uris: ['https://chat.example/callback'] }) });
+const app = await reg.json().catch(() => ({}));
+check(reg.status === 201 && reg.headers.get('x-souls-system') === 'v2' && typeof app.client_id === 'string', `POST /w/eden/oauth/register: the app is registered (${reg.status})`);
+const auth = await get(`/w/eden/oauth/authorize?response_type=code&client_id=${encodeURIComponent(app.client_id)}&redirect_uri=${encodeURIComponent('https://chat.example/callback')}&code_challenge=${'a'.repeat(43)}&code_challenge_method=S256&state=s&resource=${encodeURIComponent(`${FRONT}/w/eden/mcp`)}`, { headers: { accept: 'text/html' } });
+check(auth.sys === 'v2' && !auth.old && auth.status < 500, `GET /w/eden/oauth/authorize: the connector's sign-in page (${auth.status})`);
+for (const p of ['/w/eden/oauth/token', '/w/eden/oauth/revoke']) {
+  const r = await get(p, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'grant_type=refresh_token&refresh_token=x' });
+  check(r.sys === 'v2' && !r.old && r.status >= 200 && r.status < 500, `POST ${p}: the connector (${r.status})`);
+}
 const put = readFileSync(join(etc, 'sites/soul-game.caddy'), 'utf8').split('\n').filter((l) => /^\s*#/.test(l));
 check(!put.some((l) => l.includes('private_ranges') || l.includes(String(launcherPort))), 'the installed file\'s comments carry no host values');
 
@@ -222,7 +261,7 @@ for (const [slug, other] of [['eden', 'hamlet'], ['hamlet', 'eden']]) {
   const home = freshHome();
   let asked;
   if (slug === 'eden') {
-    asked = await eden(home, 'pair', `${FRONT}/w/${slug}/`);
+    asked = await eden(home, 'pair', `${FRONT}/w/${slug}/`, '--name', 'Standin');
     check(asked.ok !== false && typeof asked.code === 'string', `${slug}: a fresh \`eden.mjs pair ${FRONT}/w/${slug}/\` asks the directory (code ${asked.code}, link ${asked.link})`);
   } else {
     // not canonical: its bootstrap is the launcher's, so the world URL does not pair (by design, until it is canonical);
@@ -238,6 +277,8 @@ for (const [slug, other] of [['eden', 'hamlet'], ['hamlet', 'eden']]) {
   check(show.status === 200 && show.sys === 'v2' && show.body.includes('pairing card'), `${slug}: the pairing link's card /pair comes from the release's web build (${show.status} ${show.sys})`);
   const approve = await fetch(`${FRONT}/v1/pair/approve`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: asked.code, confirm: true, test_person: 'owner' }) });
   check(approve.status === 200 && approve.headers.get('x-souls-system') === 'v2', `${slug}: the owner's approval, POST /v1/pair/approve through the front door, reaches the directory (${approve.status})`);
+  // N13: `pair` asks and returns; `start` waits for the answer and keeps the token (pair/here.mjs startWait)
+  if (slug === 'eden') { const started = await eden(home, 'start'); check(started.ok !== false, `${slug}: \`eden.mjs start\` takes the approved token (${JSON.stringify(started).slice(0, 160)})`); }
   const cfg = await waitFor('the pairing token', () => { try { const c = JSON.parse(readFileSync(join(home, 'credentials.json'), 'utf8')); return Object.keys(c.souls ?? {}).length ? c : null; } catch { return null; } });
   const soul = Object.keys(cfg.souls)[0];
   const worlds = JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')).worlds;
@@ -257,6 +298,20 @@ for (const [slug, other] of [['eden', 'hamlet'], ['hamlet', 'eden']]) {
   const body = look.found?.find((r) => r.kind?.startsWith('souls:body'));
   check(!!body, `${slug}: the Soul's body is in its copy of the world (${body?.id} ${body?.kind})`);
   await request(rt.socket, { op: 'stop' }).catch(() => {});
+  // #6198: the same Soul through the connector behind the front door, its token as a connector app sends it (in the
+  // path) and as a header: the connector's daemon reaches THIS world's gatewayd and sees the Soul's body
+  const token = JSON.parse(readFileSync(join(home, 'credentials.json'), 'utf8')).souls[soul][slug].token;
+  const mcp = async (body, path = `/w/${slug}/mcp`, auth = { authorization: `Bearer ${token}` }) => {
+    const r = await fetch(FRONT + path, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...auth }, body: JSON.stringify(body) });
+    return { status: r.status, sys: r.headers.get('x-souls-system'), body: await r.json().catch(() => null) };
+  };
+  const init = await mcp({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'stand-in', version: '0' } } }, `/w/${slug}/mcp/${encodeURIComponent(token)}`, {});
+  check(init.status === 200 && init.sys === 'v2' && init.body?.result?.serverInfo?.name === 'souls', `${slug}: initialize at /w/${slug}/mcp/<token> through the front door (${init.status})`);
+  const found = await mcp({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'eden_find', arguments: { words: 'body' } } });
+  const text = found.body?.result?.content?.[0]?.text ?? '';
+  check(found.status === 200 && found.body?.result?.isError === false && text.includes('souls:body'), `${slug}: eden_find through the front door, the connector's daemon on ${slug}'s gatewayd, finds the Soul's body (${found.status} ${text.slice(0, 120)})`);
+  const stopped = await mcp({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'eden_stop', arguments: {} } });
+  check(stopped.status === 200, `${slug}: eden_stop closes the connector's session (${stopped.status})`);
 }
 
 // (4) what must stay with today's launcher
@@ -269,7 +324,7 @@ for (const [path, init, what] of [
   ['/w/eden-2026/v1/bootstrap', undefined, 'a slug that only begins with a moved one'],
   ['/w/eden/', undefined, 'Eden\'s own page (the launcher serves a moved world\'s page)'],
   ['/w/eden/v1/me', undefined, 'Eden\'s other old routes'],
-  ['/v1/account/souls', { method: 'POST' }, 'the site\'s account API'],
+  ['/w/eden/mcpx', undefined, 'a path that only begins with /mcp'],
 ]) {
   const r = await get(path, init);
   check(r.old && r.sys === null, `${what}, ${init?.method ?? 'GET'} ${path}: today's launcher (${r.status})`);
@@ -281,7 +336,7 @@ const s = await get('/s/eden/marker.txt');
 check(s.status === 200 && s.sys === 'v2' && s.body.startsWith('the viewers origin'), '/s/* still reaches the viewers\' origin');
 const hb = await get('/w/hamlet/v1/bootstrap');
 check(hb.old && hb.sys === null, `hamlet's bootstrap (not canonical) stays with today's launcher (${hb.status})`);
-for (const path of ['/w/eden/v1/bootstrap', '/v1/pair/show', '/v1/account/view-token', '/v1/account/requests/x']) {   // the page's sign-in exchange, the card's login approval
+for (const path of ['/w/eden/v1/bootstrap', '/v1/pair/show', '/v1/account/view-token', '/v1/account/requests/x', '/v1/account/souls']) {   // the page's sign-in exchange, the card's login approval
   const r = await get(path, path.startsWith('/v1') ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' } : undefined);
   check(r.sys === 'v2' && !r.old, `${path}: the new system (${r.status})`);
 }
@@ -290,6 +345,7 @@ for (const path of ['/w/eden/v1/bootstrap', '/v1/pair/show', '/v1/account/view-t
 const undone = await sh('undo');
 console.log(undone.out.trim());
 check(undone.code === 0 && readFileSync(join(etc, 'sites/soul-game.caddy'), 'utf8') === live, 'moved-install.sh undo: the live file is back, validated, reloaded');
+check((await get('/w/eden/mcp', { method: 'POST' })).old, 'after undo, /w/eden/mcp is today\'s launcher\'s again');
 await pairFails('after undo');
 
 // a broken source never reaches Caddy: validate fails, the saved file stays, no reload
