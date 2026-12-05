@@ -24,9 +24,8 @@ where the two differ, this page is the client's.
 - **Format:** the version the file names, or *none*. A data file without a version is version 1 by implication: the
   next change to its shape adds a version field, and a reader treats a missing one as 1.
 
-Pending: pull requests #6048 and #6045 change when `upgrade` runs (the agent runs it at the start of a session) and
-how a client of the earlier 2.36 line counts as older. As far as their descriptions say, they add no file to a home
-and keep the rows below; this page describes `main`, and is updated if they change a row.
+Since #6045 the agent runs `upgrade` at the start of every session, and since #6048 a client of the earlier 2.36 line
+always counts as older than the served one; its bundle is kept as `bin/eden-<version>.mjs` like any other.
 
 ## In the home
 
@@ -39,6 +38,8 @@ and keep the rows below; this page describes `main`, and is updated if they chan
 | `upgrade.json` | which Soul became which when brought across | `upgrade/upgrade.mjs` | client | yes | `souls-upgrade/1` |
 | `upgrade.log` | the output of the background crossing (`upgrade --finish`) | `upgrade/upgrade.mjs` | client | yes | text |
 | `upgrade/config-before.json` | `config.json` as it was before the first crossing changed it; written once, `--rollback` restores it | `upgrade/upgrade.mjs` | owner | yes (once) | as `config.json` |
+| `upgrade/refused.json` | each Soul whose crossing was refused for good (`world-unplaced`, `not-yours`, `declined`...), with the code and when; a bare `upgrade` asks for it again at most once a day, and a crossing that succeeds takes it out | `upgrade/upgrade.mjs` | client | yes | none |
+| `upgrade/finishing.json` | the process of the background crossing still waiting on its owners, and when it started, so a second `upgrade` starts no other; removed when it ends, and not trusted after a day | `upgrade/upgrade.mjs` | client | yes | none |
 | `.client-check.json` | the last time the home's site was asked for a newer client, and its answer | `upgrade/served.mjs` | client | yes | none |
 | `.feed-check` | empty; its modified time is the last background news check | `cli/souls.mjs` | client | no | empty |
 | `pairing.json` | mode 0600, the pairing request waiting for the owner; its secret fetches the token once; removed when answered | `pair/here.mjs` | client | no | none |
