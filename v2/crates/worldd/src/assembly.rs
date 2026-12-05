@@ -3380,6 +3380,137 @@ impl Assembly {
 mod tests {
     use super::*;
 
+    /// A translated walker reaches both ends of this two-leg feed, but its early arrival
+    /// loses the far hand near the slide's end. Admission must judge the executed walk.
+    #[test]
+    fn a_fed_walker_keeps_both_contacts_through_its_native_track() {
+        use replica::effects::fixture_bytes;
+        use replica::encode::{Value, decode};
+        use sim::controller::{Controller, Track};
+
+        let id = |n| Id::new(replica::ids::Scope([0x61; 16]), n).unwrap();
+        let ground = id(1);
+        let held = Quat::new(551_450_921, 0, 921_316_116, 0).unwrap();
+        let from = (
+            Vec3::new(0, 1_050_000, 0),
+            Quat::new(533_995_715, 0, -931_541_776, 0).unwrap(),
+        );
+        let to = (
+            Vec3::new(-1_153_168, 500_000, 24_269),
+            Quat::new(551_450_921, 0, -921_316_116, 0).unwrap(),
+        );
+        let crew = [
+            (id(2), -488_832, 834_730, 1),
+            (id(3), 488_832, -834_731, -1),
+        ]
+        .map(|(body, x, z, side)| {
+            let hands = [1_097_000, 1_297_000]
+                .map(|z| held.rotate(Vec3::new(0, 51_000, side * z)).unwrap());
+            Carrier {
+                body,
+                feet: Vec3::new(x, 0, z),
+                reach: 2_060_000,
+                grip: held.rotate(Vec3::new(0, 51_000, side * 1_197_000)).unwrap(),
+                hands: Some(hands),
+            }
+        });
+        let feed = Feed {
+            most: 2_000_000,
+            half_length: 1_397_000,
+            place: 1_697_000,
+            clear: &|_: &(), _, _| Ok(()),
+            bears: &|_: &(), _| true,
+            walk: &|_: &(), _, _, _| true,
+        };
+        let admitted = fed(&(), &crew, from, to, &feed);
+        if let Err(reason) = &admitted {
+            assert_eq!(reason.name, "part.grip-out-of-reach");
+            return;
+        }
+        let f = admitted.unwrap();
+        assert_eq!((f.rise, f.slide), (1_400_000, 2_900_000));
+        assert_eq!(f.walks.len(), 2);
+        let Value::Array(families) = decode(
+            &fixture_bytes(include_str!("../../replica/fixtures/bodies/families.diag")).unwrap(),
+        )
+        .unwrap()
+        .value
+        else {
+            panic!("body families")
+        };
+        let family = families
+            .iter()
+            .map(|v| replica::bodies::Family::from_value(v).unwrap())
+            .find(|f| {
+                f.resources
+                    .iter()
+                    .any(|r| r.class == replica::bodies::Class::Manipulator)
+            })
+            .unwrap();
+        let corners = vec![
+            [-10_000, 0, -10_000],
+            [10_000, 0, -10_000],
+            [10_000, 0, 10_000],
+            [-10_000, 0, 10_000],
+        ];
+        let surface = sim::mover::Surface::new(
+            ground,
+            vec![sim::ground::Piece {
+                outline: vec![corners.clone()],
+                vertices: corners,
+                triangles: vec![[0, 2, 1], [0, 3, 2]],
+                ground: sim::gaits::Ground::Dry,
+            }],
+        );
+        let mut controller = Controller::new();
+        for c in &crew {
+            let body = surface
+                .place(
+                    c.body,
+                    Frame {
+                        node: ground,
+                        slot: None,
+                    },
+                    c.feet,
+                    Quat::IDENTITY,
+                )
+                .unwrap();
+            controller.add(family.clone(), body).unwrap();
+        }
+        let surfaces = BTreeMap::from([(ground, surface)]);
+        let tick = sim::activity::carry::HOIST_TICK;
+        for k in 0..=f.rise / tick {
+            out_of_reach(&crew, between(from, f.via, (0, f.rise), k * tick).unwrap()).unwrap();
+        }
+        for w in &f.walks {
+            controller
+                .carry(
+                    w.body,
+                    Track {
+                        link: None,
+                        line: vec![w.to],
+                        speed: w.speed,
+                        to: ground,
+                        arrive: None,
+                        hold: false,
+                    },
+                )
+                .unwrap();
+        }
+        for k in 1..=f.slide / tick {
+            let stepped = controller.step(&surfaces, tick, f.rise + k * tick);
+            assert!(stepped.refused.is_empty(), "{:?}", stepped.refused);
+            let contacts = crew.map(|c| Carrier {
+                feet: controller.body(c.body).unwrap().pose.position,
+                ..c
+            });
+            let node = between(f.via, to, (0, f.slide), k * tick).unwrap();
+            out_of_reach(&contacts, node).unwrap_or_else(|why| {
+                panic!("admitted feed loses contact at slide tick {k}: {why}")
+            });
+        }
+    }
+
     /// FOR-FABLE 6: a 2x4 fed west over a beam, its crew in line east of the bay. It is raised, then slid; the carrier
     /// behind walks it in; the one by the bay, who cannot follow, lets go once the part rests on the beam, never
     /// before. With nothing to rest on, or nobody behind to hold it to the end, or the way blocked, it is refused by
