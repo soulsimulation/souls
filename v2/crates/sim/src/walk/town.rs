@@ -3540,12 +3540,18 @@ impl World for Town {
                 }
             }
             // A body staying by its own order counts only where a crossing could not land beside it (#6263): within
-            // LANDING_ROOM of the end's middle, the end too narrow for another spot. Else none is let in that the
-            // landing then holds for good.
+            // LANDING_ROOM of the end's middle, the link too narrow for another spot: the narrower of its two ends'
+            // half spans, as the spots a landing may take instead are kept (`end_room`). Else none is let in that the
+            // landing then holds.
             let landing = i128::from(LANDING_ROOM) * i128::from(LANDING_ROOM);
+            let narrow_end = l
+                .ends
+                .iter()
+                .map(|e| e.as_ref().map_or(0, |e| flat2(e.a, e.b).isqrt() as i64 / 2))
+                .min()
+                .is_some_and(|h| h < LANDING_ROOM);
             for (k, e) in l.ends.iter().enumerate() {
                 f.room[k] = e.is_some_and(|e| {
-                    let narrow_end = (flat2(e.a, e.b).isqrt() as i64 / 2) < LANDING_ROOM;
                     !marks.iter().any(|m| {
                         let d = dist2(m.at, e.middle());
                         m.node == e.floor

@@ -8,7 +8,7 @@ mod common;
 
 use common::{arrived, dist, humanoid, id, stand, walk};
 use replica::ids::Id;
-use replica::pose::{Frame, Quat, Vec3};
+use replica::pose::{Frame, Quat, Support, Vec3};
 use replica::world_model::show;
 use sim::host::{Runner, waiting};
 use sim::links::Kind;
@@ -683,8 +683,8 @@ fn c6263_a_held_carry_climbs_the_ladder() {
 }
 
 /// #6263 A1, review: a body that comes to stand where a crossing taken in turns lands while it is under way holds it at
-/// its end for as long as it stands there, never set down on it after LANDING_WAIT (the stair's end has no free spot
-/// beside it); once the body walks off, it lands APART from every body and arrives.
+/// its end while it stands there, never set down on it after LANDING_WAIT (the stair's end has no free spot beside it),
+/// up to HOLD_MAX; once the body walks off, it lands APART from every body and arrives.
 #[test]
 fn c6263_a_carry_in_turns_is_never_set_down_on_a_body_that_came_to_its_landing() {
     let (t0, nodes) = town();
@@ -717,7 +717,7 @@ fn c6263_a_carry_in_turns_is_never_set_down_on_a_body_that_came_to_its_landing()
     c.stay(blocker);
     let room = sim::host::LANDING_ROOM;
     let mut held = 0;
-    for _ in 0..400 {
+    for _ in 0..200 {
         c.tick(&mut t).expect("a tick");
         let p = c.controller.body(walker).expect("the walker").pose.position;
         if c.controller.carrying(walker).is_some() {
@@ -726,8 +726,8 @@ fn c6263_a_carry_in_turns_is_never_set_down_on_a_body_that_came_to_its_landing()
             assert!(flat(p, lands.1) >= room, "never set down on the body");
         }
     }
-    println!("#6263 A1: a body came to the landing; the carry held at its end {held} of 400 ticks");
-    assert_eq!(held, 400, "held while the body stands there");
+    println!("#6263 A1: a body came to the landing; the carry held at its end {held} of 200 ticks");
+    assert_eq!(held, 200, "held while the body stands there");
     c.staying.remove(&blocker);
     let b = *c.controller.body(blocker).expect("the body");
     walk(&mut c, &mut t, b, SPEED, f1, off).expect("a plan");
@@ -758,6 +758,116 @@ fn c6263_a_carry_in_turns_is_never_set_down_on_a_body_that_came_to_its_landing()
         "it landed APART from every body"
     );
     assert!(arrived(&c, walker).is_some(), "it arrives");
+}
+
+/// #6263 review probes Q0–Q3: a carry taken in turns held at its end, a body staying where it lands, whatever then
+/// happens to its order: ended 3 s in (Q0), told to stay 3 s in (Q1), a second staying body on the point it began at
+/// (Q2), or one put there as it is carried back (Q3). Its hold has a bound: it ends on a surface, carried by nothing,
+/// stepped out of every body's room.
+#[test]
+fn c6263_q0_q3_a_held_carry_ends_on_a_surface_whatever_its_order() {
+    for mode in 0..4u32 {
+        let (t0, nodes) = town();
+        let (f0, f1) = (nodes["building/floor-0"], nodes["building/floor-1"]);
+        let l = t0
+            .buildings
+            .iter()
+            .flat_map(|b| b.links.iter())
+            .find(|l| l.kind == Kind::Stairs)
+            .expect("the stair")
+            .clone();
+        let (from, goal) = (spots(&t0, f0)[0], spots(&t0, f1)[0]);
+        let (walker, blocker, third) = (id(1), id(2), id(3));
+        let flat = |a: Vec3, b: Vec3| dist(Vec3::new(a.x, 0, a.z), Vec3::new(b.x, 0, b.z));
+        let (mut t, _) = town();
+        let mut c = Runner::new(TICK);
+        let mut ladder = Ladder::new();
+        let w = stand(&t, walker, f0, from);
+        let legs = walk(&mut c, &mut t, w, SPEED, f1, goal).expect("a plan");
+        ladder.add(walker, walker, SPEED, f1, goal, legs);
+        let mut began = from;
+        let lands = (0..2_000)
+            .find_map(|_| {
+                let before = c.controller.body(walker).expect("the walker").pose.position;
+                ladder.step(&mut c, &mut t).expect("a step");
+                (c.controller.carrying(walker) == Some(l.id))
+                    .then(|| {
+                        began = before;
+                        c.controller.lands_at(walker)
+                    })
+                    .flatten()
+            })
+            .expect("the walker crosses the stair");
+        c.add_body(humanoid(), stand(&t, blocker, lands.0, lands.1))
+            .expect("a body");
+        c.stay(blocker);
+        if mode == 2 {
+            c.add_body(humanoid(), stand(&t, third, f0, began))
+                .expect("a body");
+            c.stay(third);
+        }
+        let start = c.now;
+        let mut placed = false;
+        for _ in 0..1_200 {
+            if c.now - start == 3_000_000 {
+                match mode {
+                    0 => c.end_order(walker),
+                    1 => c.stay(walker),
+                    _ => {}
+                }
+            }
+            ladder.step(&mut c, &mut t).expect("a step");
+            let ended = ladder
+                .log
+                .iter()
+                .any(|r| r.who == walker && matches!(r.rung, Rung::Ended { .. }));
+            if mode == 3 && !placed && ended && c.controller.carrying(walker).is_some() {
+                c.add_body(humanoid(), stand(&t, third, f0, began))
+                    .expect("a body");
+                c.stay(third);
+                placed = true;
+            }
+        }
+        let w = *c.controller.body(walker).expect("the walker");
+        let node = sim::walk::node_of(&w);
+        let nearest = c
+            .controller
+            .bodies()
+            .filter(|o| o.id != walker && sim::walk::node_of(o) == node)
+            .map(|o| flat(o.pose.position, w.pose.position))
+            .min();
+        println!(
+            "#6263 Q{mode}: carried {}, held {}, on {}, support {:?}, nearest body {:?} mm",
+            c.controller.carrying(walker).is_some(),
+            c.controller.held(walker),
+            if node == f1 {
+                "f1"
+            } else if node == f0 {
+                "f0"
+            } else {
+                "?"
+            },
+            w.pose.support,
+            nearest.map(|d| d / 1000)
+        );
+        assert!(
+            c.controller.carrying(walker).is_none(),
+            "Q{mode}: carried by nothing"
+        );
+        assert!(!c.controller.held(walker), "Q{mode}: not held");
+        assert!(node == f0 || node == f1, "Q{mode}: on a floor");
+        assert!(
+            matches!(w.pose.support, Support::Surface { .. }),
+            "Q{mode}: on a surface"
+        );
+        assert!(
+            nearest.is_none_or(|d| d >= 2 * sim::ground::HUMAN_RADIUS * 1000),
+            "Q{mode}: stepped out of every body's room"
+        );
+        if mode == 3 {
+            assert!(placed, "Q3: the start is taken during the carry back");
+        }
+    }
 }
 
 /// A walker waits 1 m from link `l`'s end while, tick after tick, a newcomer comes to wait nearer it (0.3 m) and the

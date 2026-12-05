@@ -837,9 +837,6 @@ pub struct Ladder {
     /// going back to it: each tick's step is guarded (#6178), and cut only on legal ground (#6187), or where it stands
     /// on its way back (#6196).
     stepping: BTreeMap<Id, (i64, Vec3, bool)>,
-    /// Held carries set down at END (#6263), each with its order, speed, leg's end and thing: stepped back out of every
-    /// body's room once they stand, as an ending walker is (#5711).
-    set_down: BTreeMap<Id, (Id, i64, Vec3, Option<Id>)>,
     /// A served world's ladder (`worldd`, 0.133 N1): no route search on the clock thread; the reroute rung asks the
     /// world's planner again ([`Ladder::served`]).
     served: bool,
@@ -1240,15 +1237,18 @@ impl Ladder {
     fn climb(&mut self, runner: &mut Runner, town: &mut Town) {
         let now = runner.now;
         self.aside.clear();
-        // The held carries set down at END that now stand: stepped back out of every body's room (#6263, #5711).
-        let down: Vec<Id> = self.set_down.keys().copied().collect();
-        for who in down {
-            if runner.controller.carried(who) {
+        // The carries taken in turns whose hold ran out and that now stand on their track's end, whatever their order:
+        // stepped back out of every body's room (#6263, #5711), away from their leg's end if they walk still.
+        for (who, speed) in runner.controller.landed_by_bound() {
+            let Some(at) = runner.controller.body(who).map(|b| b.pose.position) else {
                 continue;
-            }
-            if let Some((order, speed, goal, thing)) = self.set_down.remove(&who) {
-                self.step_back(runner, town, who, order, speed, goal, thing);
-            }
+            };
+            let (order, speed, goal) = match self.walkers.get(&who) {
+                Some(w) => (w.order, w.speed, w.legs.get(w.leg).map_or(at, |l| l.to)),
+                None => (who, speed, at),
+            };
+            let thing = runner.thing_of(who);
+            self.step_back(runner, town, who, order, speed, goal, thing);
         }
         // The walk-outs the controller has stood on the ground: the order, if it has one still, goes on from there.
         let outs: Vec<Id> = self.outs.iter().copied().collect();
@@ -1374,12 +1374,10 @@ impl Ladder {
                 let thing = runner.thing_of(who);
                 self.end(runner, who, order, "goal-unreachable", detail);
                 if held {
-                    // Carried back to where it began if that is free, else set down where the hold left it, at its
-                    // track's end ([`Controller::set_down`]); stepped back out of any body's room once it stands
-                    // (#5711).
-                    if runner.controller.set_down(who).is_ok() {
-                        self.set_down.insert(who, (order, speed, leg.to, thing));
-                    }
+                    // Carried back to where it began if that is free, held there as the carry was; else its hold runs
+                    // out and it lands on its track's end ([`Controller::set_down`]), stepped back out of any body's
+                    // room once it stands (#5711).
+                    let _ = runner.controller.set_down(who);
                     continue;
                 }
                 // It stops with the room a walk answered done keeps (#5605): stepped back out of any body's room.

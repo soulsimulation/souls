@@ -482,8 +482,8 @@ struct Slot {
     track_len: i64,
     /// Ticks its carry has stood at the last point of its track, held while another body stands where it lands (#4215).
     landing: u32,
-    /// A carry taken in turns (#6263): held at its end while its landing is taken, for good, never set down on a
-    /// body; the other spots along the link's end it may land on instead ([`Controller::hold_along`]).
+    /// A carry taken in turns (#6263): held at its end while its landing is taken, for at most [`HOLD_MAX`]; the
+    /// other spots along the link's end it may land on instead ([`Controller::hold_along`]).
     along: Option<Vec<Vec3>>,
     /// Held at its track's end in the last step, a carry taken in turns whose landing is taken ([`Controller::held`]).
     held: bool,
@@ -538,6 +538,9 @@ pub struct Controller {
     /// Where each body not being carried across a link stands, kept as the bodies move: "who is near" (N16). A body
     /// the world carries by its own rule (N10's walk-out) stays on its node, and in the index.
     near: Index,
+    /// Carries taken in turns that ran out [`HOLD_MAX`] and landed on their track's end (#6263), each with its speed:
+    /// stepped out of any body's room once they stand ([`Controller::landed_by_bound`]).
+    bounded: BTreeMap<Id, i64>,
 }
 
 /// Moves `body` from one of the controller's maps to the other, at rest in `pose`, for the driver steering it.
@@ -1076,9 +1079,10 @@ impl Controller {
         Ok(())
     }
 
-    /// Holds the carry under way of `body`, a crossing taken in turns, at its track's end for as long as a body stands
-    /// or another carry lands within [`LANDING_ROOM`] of where it lands, not only [`LANDING_WAIT`] ticks: at its end it
-    /// lands on the first of `along` that is free instead, if any (#6263). `crossing-not-under-way` when not carried.
+    /// Holds the carry under way of `body`, a crossing taken in turns, at its track's end while a body stands or
+    /// another carry lands within [`LANDING_ROOM`] of where it lands, for up to [`HOLD_MAX`] ticks, not only
+    /// [`LANDING_WAIT`]: at its end it lands on the first of `along` that is free instead, if any (#6263).
+    /// `crossing-not-under-way` when not carried.
     pub fn hold_along(&mut self, body: Id, along: Vec<Vec3>) -> R<()> {
         let s = self.slot(body)?;
         let Some(t) = s.track.as_ref() else {
@@ -1100,12 +1104,26 @@ impl Controller {
         self.bodies.get(&body).is_some_and(|s| s.held)
     }
 
-    /// Ends the held carry of `body` (#6263: the ladder's last rung for a carry held for good). Where no other body
-    /// stands within [`LANDING_ROOM`] of the point it began at, it is carried back along its line the other way and
-    /// set down there, on the node it began on, as any carry lands (a carry back, true). Else it is set down where it
-    /// stands, at its track's end, on the node the carry lands it on (false); a carry whose landing is in another
-    /// frame (`arrive`) lands there as it would have. Never moved but by the carry. `crossing-not-under-way` when not
-    /// carried.
+    /// The carries taken in turns that ran out [`HOLD_MAX`] and now stand where they landed, each with its speed,
+    /// taken from the list: to be stepped out of any body's room (#6263, #5711).
+    pub fn landed_by_bound(&mut self) -> Vec<(Id, i64)> {
+        let stand: Vec<(Id, i64)> = self
+            .bounded
+            .iter()
+            .filter(|(id, _)| self.bodies.get(id).is_none_or(|s| s.track.is_none()))
+            .map(|(&id, &v)| (id, v))
+            .collect();
+        for (id, _) in &stand {
+            self.bounded.remove(id);
+        }
+        stand
+    }
+
+    /// Ends the held carry of `body` (#6263: the ladder's last rung for a carry held). Where no other body stands
+    /// within [`LANDING_ROOM`] of the point it began at, it is carried back along its line the other way, to the node
+    /// it began on, held at that end as the carry was, for at most [`HOLD_MAX`] (a carry back, true). Else its hold
+    /// runs out now: it lands on its track's end at the next step and is stepped out of any body's room (false).
+    /// Never set down mid-link; never moved but by the carry. `crossing-not-under-way` when not carried.
     pub fn set_down(&mut self, body: Id) -> R<bool> {
         let free = |node: Id, at: Vec3| {
             !self
@@ -1121,29 +1139,20 @@ impl Controller {
         let Some(t) = s.track.as_mut() else {
             return refuse("crossing-not-under-way", replica::world_model::show(body));
         };
-        let turned = match back {
-            Some((node, line)) => {
-                t.to = node;
-                t.line = line;
-                t.hold = true;
-                true
-            }
-            None => {
-                if t.arrive.is_none() {
-                    t.line = vec![at];
-                }
-                t.hold = false;
-                false
-            }
+        let Some((node, line)) = back else {
+            s.landing = HOLD_MAX;
+            return Ok(false);
         };
+        t.to = node;
+        t.line = line;
+        t.hold = true;
         s.track_len = line_len(at, &t.line);
-        s.along = None;
+        s.along = Some(Vec::new());
+        s.landing = 0;
         s.held = false;
         s.back = None;
-        if turned {
-            s.lands = None;
-        }
-        Ok(turned)
+        s.lands = None;
+        Ok(true)
     }
 
     /// [`Controller::carry`], taking the place of a track of the world's own the body is already on (none across a
@@ -1491,9 +1500,11 @@ impl Controller {
         }
         // A carry about to land waits at its track's end while another body stands where it would land, for at most
         // LANDING_WAIT ticks (#4215): never one body set down on another while it can be helped, never held for good.
-        // A carry taken in turns (`along`, #6263) is held for good instead, never set down within LANDING_ROOM of a body
-        // standing or another carry landing there; at its end it lands on a free spot along the link's end if any.
+        // A carry taken in turns (`along`, #6263) is held instead while a body stands or another carry lands within
+        // LANDING_ROOM; at its end it lands on a free spot along the link's end if any. After HOLD_MAX ticks held,
+        // whatever its order, it lands on its track's end and is stepped out of any body's room (`landed_by_bound`).
         let mut hold: BTreeSet<Id> = BTreeSet::new();
+        let mut bound: Vec<(Id, i64)> = Vec::new();
         let mut landings: Vec<(Id, Id, Vec3)> = self
             .bodies
             .iter()
@@ -1508,6 +1519,10 @@ impl Controller {
                 continue;
             };
             if s.landing >= LANDING_WAIT && s.along.is_none() {
+                continue;
+            }
+            if s.landing >= HOLD_MAX {
+                bound.push((*id, t.speed));
                 continue;
             }
             let reach = i128::from(t.speed) * i128::from(dt) / 1_000_000;
@@ -1552,6 +1567,7 @@ impl Controller {
                 }
             }
         }
+        self.bounded.extend(bound);
         for (id, q) in respot {
             if let Some(e) = self
                 .bodies
@@ -1656,6 +1672,11 @@ fn gait_cut(v: Vec3, ground: Ground) -> Vec3 {
 pub const LANDING_ROOM: i64 = 315_000;
 /// The most ticks a carry waits at its track's end for a body standing where it lands (2 s at 20 ticks a second).
 pub const LANDING_WAIT: u32 = 40;
+/// The most ticks a carry taken in turns is held at its track's end (#6263), whatever its order: 16 s at 20 ticks a
+/// second, the ladder's END (15 s, whose clock starts as the hold does) and a second, so that the ladder's last rung,
+/// a carry back where the point it began at is free, comes first where it can. Then it lands on its track's end, a
+/// point on the surface, and is stepped out of any body's room ([`Controller::landed_by_bound`]).
+pub const HOLD_MAX: u32 = 320;
 
 /// The most bodies one thread steps at a time in [`Controller::step_on`].
 const BODIES: usize = 256;

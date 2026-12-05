@@ -79,9 +79,12 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    its grants; a walker never writes the link. A crossing of a link taken in turns lands only on a spot 315 mm from
    every body, standing there or landing there: the far end's middle, else the nearest free spot along the end that
    the end's span leaves room for; with none free, the crossing is held and the walker asks again each tick. A body
-   that comes to stand there while it is under way holds it at the end for as long as it stands there, unless a spot
-   along the end is free, never set down on it; and a body staying by its own order on a narrow end's landing counts
-   against that end's room, so nobody is let in toward it (#6263). **N10 and N9 (T9c #3127).** The world sets on a walker's body field
+   that comes to stand there while it is under way holds it at the end while it stands there, unless a spot along
+   the end is free, for at most 16 s whatever the walker's order; then it lands on the track's end, on the surface,
+   and is stepped out of any body's room (#5711). The ladder asks the bodies there to make way at 5 s and, at its
+   END, carries a walker back where it began if that is free, under the same hold. A body staying by its own order
+   on a narrow landing (the narrower of the link's two ends) counts against that end's room, so nobody is let in
+   toward it (#6263). **N10 and N9 (T9c #3127).** The world sets on a walker's body field
    44 (the shoulder turn, no body pushes it: an array of the ids of the still bodies within 1.2 m of it when the turn
    began, staying by their own order or with no walk, which it may squeeze past at one radius and slack while they
    stay still and are more than 3 m from its last goal, E16; every other body and every carried load keeps its whole
