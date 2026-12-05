@@ -703,7 +703,11 @@ async fn a_borrowed_kind_is_judged_as_placed_and_an_empty_field_12_buries_no_one
             .get(&27)
             .cloned()
     };
-    assert_eq!(field_27(&site.w, near), None, "the refused set wrote nothing");
+    assert_eq!(
+        field_27(&site.w, near),
+        None,
+        "the refused set wrote nothing"
+    );
     let got = site.edit_next(&mut sequence, vec![set(far)]).await;
     assert_eq!(got.kind, 1, "the far box set to borrow the flight: {got:?}");
     assert_eq!(
@@ -736,6 +740,32 @@ async fn a_borrowed_kind_is_judged_as_placed_and_an_empty_field_12_buries_no_one
         got.kind, 1,
         "a part on the Soul borrowing the flight, its field 12 empty: {got:?}"
     );
+    // A thing's own kind's bounds are judged whatever it borrows: a drawn flight, its field 12 empty, borrowing
+    // itself or a kind with no entry, is refused on the Soul.
+    for lent in [flight(), Value::Text(Name::new("testworld:box").unwrap())] {
+        let flown = Op::Place {
+            name: 1,
+            kind: site.kinds["mars:stair_flight"].clone(),
+            parent: Ref::Node(g),
+            at: Spot {
+                slot: None,
+                position: here,
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: g,
+                    height: 0,
+                },
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([(27, lent), (12, Value::Array(Vec::new()))]),
+        };
+        let got = site.edit_next(&mut sequence, vec![flown]).await;
+        refused_as(
+            &got,
+            "edit.would-bury",
+            "a flight on the Soul, its field 12 empty, borrowing a kind",
+        );
+    }
 }
 
 /// The two-bay row's plan (`content/kinds/construction/deck_row_2.json`, E301): each place's number, the kind it

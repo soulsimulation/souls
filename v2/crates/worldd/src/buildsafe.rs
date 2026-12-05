@@ -476,7 +476,8 @@ pub fn with_buildings(
 /// A set of a node's borrowed kind (field 27, `import_eden::F_ENTRY`) is judged as a place of that kind where the
 /// node stands (#6136): refused by name where the place would be. A node that borrows its kind's bounds and whose
 /// field 12 is explicitly empty (a labelled part: no walk box, nothing drawn of the lent kind) is not judged by the
-/// lent bounds, so a part labelled where a Soul stands is accepted; a node's own kind's bounds are always judged.
+/// lent bounds, so a part labelled where a Soul stands is accepted. A place's own kind's bounds are always judged, as
+/// well as any it borrows: a drawn thing never lands on a Soul by borrowing a kind with smaller bounds, or none.
 pub fn bounds_clear(
     copy: &Replica,
     planned: &sim::edit::Planned,
@@ -506,21 +507,28 @@ pub fn bounds_clear(
         .ops
         .iter()
         .enumerate()
-        .filter_map(|(i, op)| match op {
+        .flat_map(|(i, op)| match op {
+            // A place is judged by its own kind's bounds and, when it borrows one, by the lent kind's too.
             Op::Place {
                 name, kind, fields, ..
             } => {
-                let borrowed = matches!(fields.get(&import_eden::F_ENTRY), Some(Value::Text(_)));
-                let b = bounds(import_eden::entry_name(kind.as_str(), fields))?;
-                Some((i, Ref::New(*name), b, borrowed))
+                let lent = match fields.get(&import_eden::F_ENTRY) {
+                    Some(Value::Text(e)) => bounds(plain(e.as_str())),
+                    _ => None,
+                };
+                [
+                    bounds(plain(kind.as_str())).map(|b| (i, Ref::New(*name), b, false)),
+                    lent.map(|b| (i, Ref::New(*name), b, true)),
+                ]
             }
             Op::Set {
                 node,
                 field: import_eden::F_ENTRY,
                 to: Value::Text(e),
-            } => Some((i, *node, bounds(plain(e.as_str()))?, true)),
-            _ => None,
+            } => [bounds(plain(e.as_str())).map(|b| (i, *node, b, true)), None],
+            _ => [None, None],
         })
+        .flatten()
         .collect();
     if bounded.is_empty() || souls.is_empty() {
         return Ok(());
