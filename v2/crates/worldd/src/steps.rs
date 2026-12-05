@@ -2425,13 +2425,14 @@ mod selection_tests {
                 .propose(&mut tree, &mut mint, ask, &crew_kind, ground)
                 .unwrap();
             for i in 0..2 {
+                let join_intent = mint.mint().unwrap();
                 acts.join(
                     &mut tree,
                     &mut mint,
                     &mut controller,
                     Ask {
                         soul: souls[i],
-                        intent: mint.mint().unwrap(),
+                        intent: join_intent,
                         at: 1,
                     },
                     bodies[i],
