@@ -52,7 +52,11 @@
 //                                             still-running line saying how to check; at once, with when the world
 //                                             ends it, for an act it gives longer (a held dance)
 //   souls.mjs inspect <id>                    the thing as the copy holds it and its own offers, each with its parameters
-//                                             and the act that sends it; asks the world nothing (#3686)
+//                                             and the act that sends it, and its related rows: what it is part of, its
+//                                             parts, what is near and the nearest of its kind (K11); asks the world nothing (#3686)
+//   souls.mjs browse [<id>] [--kind <k>] [--all] [--cursor n]   what a row holds, a page at a time, each with its
+//                                             kind, scale and how many it holds; no id: the top of the world. More than
+//                                             a page of few kinds: the kinds, then --kind <k> its rows, --all all (K11)
 //   souls.mjs object <id> [<offer> [<name>=<value>... | '<params json>']]   no offer: inspect's offers; an offer:
 //                                             sent through act, `<offer>:<id>` with its arguments (#3686)
 //   souls.mjs can <act> [<arg id>...]         the daemon's local check (R8): yes, no with the reason, or unknown
@@ -169,7 +173,8 @@
 //                                             {"in":"<id>"}; asks the world nothing
 //   souls.mjs batch '<json list>'             several read commands in one call: [{"look":{}},{"find":"library"},
 //                                             {"inspect":"<id>"}]; a write in it is refused, not sent (#3704)
-//   souls.mjs catalog                         the kinds in the copy, how many of each, and their offers where known
+//   souls.mjs catalog [--cursor n]            the kinds in the copy, how many of each, where the nearest is, and their
+//                                             offers where known, a page at a time (K11)
 //   souls.mjs context [<words>] [--cursor n] [--kinds]  the named places and things, with the world's text for them (#3704)
 //   souls.mjs views <name> [<name>...] [--out f.png]   reference pictures: each drawn here as shoot draws it (#3704)
 //   any of them [--soul <id>]                 which Soul, when the home has more than one
