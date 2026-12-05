@@ -272,6 +272,9 @@ jobs:
           # The v2 legs' full-run steps (v2/tools/ci.sh `full`: the nightly tests, the speed bars) on a manual full run
           # too; the daily run sets them by its event.
           V2_FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.pr == '' && '1' || '' }}
+          # The pick-up's download of a `soul` release (v2/client/pin.mjs). This run's own token reads only this
+          # repository; while soulsimulation/soul is internal, SOUL_READ_TOKEN (contents: read on it) is what reads it.
+          GH_TOKEN: ${{ matrix.kind == 'pickup' && (secrets.SOUL_READ_TOKEN || github.token) || '' }}
         shell: bash
         run: |
           case "$CHECK_KIND" in
@@ -345,6 +348,13 @@ jobs:
             v2)
               # Engine v2 (K15, #2637): not a gate step; picked by ci-scope.mjs from its own paths
               bash v2/tools/ci.sh "$V2_LEG"
+              ;;
+            pickup)
+              # K36b (#6094): the served client is the `soul` release v2/client/release.json names. Fetched and checked
+              # by hash (gh, with GH_TOKEN), its kit's protocol the world's; then the compatibility tests against
+              # released clients, the pinned one among them. Picked by the pin and these files alone (ci-scope.mjs).
+              node v2/client/pin.mjs check
+              node --test v2/client/pin.test.mjs v2/client/test/compat/*.test.mjs v2/client/test/compat/pinned/*.test.mjs
               ;;
             server)
               # The server shard, then (on the shard with `godSkill`, ci-scope.mjs) the god-skill unit tests, replay
@@ -498,7 +508,8 @@ jobs:
         run: |
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
           if ! printf '%s' "$channel" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then echo "::error::no pinned channel in v2/rust-toolchain.toml"; exit 1; fi
-          keep="$HOME/.cache/souls-group-check/${RUNNER_NAME:-runner}"
+          # No spaces in the path (a hosted runner is "GitHub Actions <n>"): jemalloc's configure refuses a prefix with one.
+          keep="$HOME/.cache/souls-group-check/$(printf '%s' "${RUNNER_NAME:-runner}" | tr -c 'A-Za-z0-9._-' '_')"
           export RUSTUP_HOME="$keep/rustup" CARGO_HOME="$keep/cargo"
           if ! "$CARGO_HOME/bin/rustup" run "$channel" cargo --version > /dev/null 2>&1; then
             mkdir -p "$keep"

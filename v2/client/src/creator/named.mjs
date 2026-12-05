@@ -28,6 +28,19 @@
 //                  101, 106): a field holding no creator's words yet is set, one holding other words of a creator is
 //                  kept (`changed-since`). A thing goes by its import name also when an alias holds it, so a batch's
 //                  about keeps that name among the aliases (import-eden `export/about.ts` writes it so)
+//   place          {name, kind, in | on, at?: [x,y,z], yaw?, slot?, title?, aliases?: [..], fields?: {"<n>": value}}
+//                  a new thing (S01, #6218). `name` is the file's own name for it, kept as the first line of its
+//                  aliases (field 101), so a later run finds it by that name: one already there is `already` and
+//                  sends nothing. `in` names its parent: a template name, `<building>/<thing>`, `ground` (the open
+//                  ground) or the `name` of a place earlier in the file; `at` is metres in that parent's frame, `yaw`
+//                  radians about +y. `on` is `in` with the parent's first free slot for a thing, as `place --on` does;
+//                  `slot` names one. `title` is the name Souls see it by (field 4); `fields` are set as kept
+//   remove         {node, def?}   the thing and what is in it; one whose name names nothing here is gone (`already`).
+//                  One a Soul owns (an owner mark, field 143, on it or in it) is refused here (`edit.owned`); one a
+//                  Soul stands, sits or lies on, holds or uses is refused by the world (`edit.in-use`, BUILDSAFE)
+//
+// `--dry-run` sends nothing: each op's line gives what would be sent (`sends`) and the copy's check of it (`code` on a
+// refusal, as the world would answer: `edit.kind-unknown`, `edit.would-bury`, `edit.in-use`, `edit.would-cut-off`).
 //
 // The terrain (`--terrain <file>`): a copy whose open ground holds its tile size (field 24) but not its tiles (field
 // 25) has no heights to place a thing on the ground by. The file gives them, `{ tileSize, tiles }` as field 25 holds
@@ -41,7 +54,7 @@ import { batchValue, depthOf, OPS_MOST, PLACE_DEPTH } from './genesis.mjs';
 
 export const SCHEMA = 'souls-named-batch/1';
 /** import-eden's field numbers: origin, def, name, walked surfaces, params, tile size, tiles, a place's source. */
-export const F = { ORIGIN: 1, DEF: 2, NAME: 4, SURFACES: 14, PARAMS: 19, TILE_SIZE: 24, TILES: 25, PLACE_OF: 20, ALIASES: 101 };
+export const F = { ORIGIN: 1, DEF: 2, NAME: 4, SURFACES: 14, PARAMS: 19, TILE_SIZE: 24, TILES: 25, PLACE_OF: 20, ALIASES: 101, OWNER: 143 };
 /** How near a thing must stand to `from` or `at` to count as there: 10 mm, 0.01 rad. */
 export const NEAR_UM = 10_000, NEAR_RAD = 0.01;
 const Q = 2 ** 30;
@@ -67,7 +80,7 @@ const um = (m) => m.map((v) => Math.round(Number(v) * 1e6));
 /** The copy's nodes, by id, with what resolving and posing need. */
 export function indexOf(world) {
   const byId = new Map(world.nodes.map((n) => [n.id, n]));
-  const byName = new Map(), keysById = new Map();
+  const byName = new Map(), keysById = new Map(), aliased = new Map();
   const words = world.words ?? {};
   const wordsIn = (f) => (Array.isArray(f?.map) && f.map.length === 1 ? words[f.map[0][1]?.id] : undefined);
   for (const n of world.nodes) {
@@ -79,6 +92,8 @@ export function indexOf(world) {
     // K17: a thing titled by an `about` keeps its import name among its aliases (field 101), and goes by it still
     const a = wordsIn(n.fields?.[F.ALIASES]);
     if (typeof a === 'string') for (const line of a.split('\n')) if (line.trim()) keys.push(sha(line.trim()));
+    // S01: a thing a batch placed carries no def (field 2); it goes by the batch's name, its first alias
+    if (typeof a === 'string') aliased.set(n.id, new Set(a.split('\n').map((l) => l.trim()).filter(Boolean).map(sha)));
     const own = [...new Set(keys)];
     keysById.set(n.id, own);
     for (const k of own) { if (!byName.has(k)) byName.set(k, []); byName.get(k).push(n); }
@@ -87,7 +102,7 @@ export function indexOf(world) {
   for (const n of world.nodes) { if (!kids.has(n.parent)) kids.set(n.parent, []); kids.get(n.parent).push(n); }
   // The open ground: the node holding the terrain, or its tile size when the copy came without the tiles
   const ground = world.nodes.find((n) => n.fields?.[F.TILES] !== undefined) ?? world.nodes.find((n) => n.fields?.[F.TILE_SIZE] !== undefined) ?? null;
-  return { byId, byName, keysById, kids, ground };
+  return { byId, byName, keysById, aliased, kids, ground };
 }
 
 /** `id`'s pose in the world: `{ at: [x,y,z] µm, q }`, its parents' poses composed (the root's is none). */
@@ -109,11 +124,13 @@ export function worldPose(ix, id) {
  * The one thing `name` names on the copy: `{ node }`, or `{ status, detail }` when it names none or several. A thing
  * carries a def (field 2): a named place (an area import-eden derived from it) shares its name and is not it.
  */
-export function resolveName(ix, name, def) {
+export function resolveName(ix, name, def, { rooms = false } = {}) {
   const parts = String(name ?? '').split('/');
   if (!name || parts.length > 2 || parts.some((p) => !p)) return { status: 'unresolved', detail: `a node is <thing> or <building>/<thing>, not ${name}` };
   const [building, thing] = parts.length === 2 ? parts : [null, parts[0]];
-  let found = (ix.byName.get(sha(thing)) ?? []).filter((n) => n.fields?.[F.DEF] !== undefined && n.fields?.[F.PLACE_OF] === undefined);
+  const key = sha(thing);
+  // A place's parent may be a room or a floor (`rooms`), which carries no def either
+  let found = (ix.byName.get(key) ?? []).filter((n) => (rooms || n.fields?.[F.DEF] !== undefined || ix.aliased?.get(n.id)?.has(key)) && n.fields?.[F.PLACE_OF] === undefined);
   if (building) {
     const b = sha(building);
     found = found.filter((n) => { for (let p = ix.byId.get(n.parent); p; p = ix.byId.get(p.parent)) if ((ix.keysById?.get(p.id) ?? [p.fields?.[F.NAME]?.hex]).includes(b)) return true; return false; });
@@ -144,7 +161,9 @@ const metresOf = (a) => a.map((v) => Math.round(v / 1000) / 1000);
  * the open ground's height at (x, z) µm (null off it).
  */
 export function planOp(ix, op, lift) {
+  if (op.op === 'place') return placePlan(ix, op, lift);
   const r = resolveName(ix, op.node, op.def);
+  if (op.op === 'remove') return removePlan(ix, op, r);
   // Moved off its roof by an earlier run, it stands on the open ground under its own name, where the op put it.
   if (!r.node && op.op === 'move-to-ground' && String(op.node).includes('/') && ix.ground && Array.isArray(op.at_ground)) {
     const down = resolveName(ix, String(op.node).split('/')[1], op.def).node;
@@ -243,6 +262,101 @@ export function planOp(ix, op, lift) {
   return { status: 'bad-op', detail: `no op ${op.op}`, ops: [] };
 }
 
+const plainKind = (k) => String(k ?? '').replace(/@.*$/, '');
+/** One kind, written with or without its namespace and pin. */
+const sameKind = (a, b) => { const [x, y] = [plainKind(a), plainKind(b)]; return x === y || ((!x.includes(':') || !y.includes(':')) && x.split(':').pop() === y.split(':').pop()); };
+const lineOk = (t) => typeof t === 'string' && !!t.trim() && !/[\r\n]/.test(t);
+/** Radians about +y as the wire's whole millidegrees, 0 to a turn. */
+const mdegOf = (yaw) => ((Math.round((yaw * 180_000) / Math.PI) % 360_000) + 360_000) % 360_000;
+
+/**
+ * S01 (#6218): a `place` op. Already there when a thing goes by its name (an earlier run placed it); else one place,
+ * in its parent: an id on the copy, or `{ entry: i }`, the place of op i of this file (`editsOf` names it).
+ */
+function placePlan(ix, op, lift) {
+  const name = typeof op.name === 'string' ? op.name.trim() : '';
+  const mine = { i: ix.current, kind: op.kind };
+  const out = (r) => { mine.status = r.status; if (r.status === 'already') mine.id = r.id; return r; };
+  const bad = (detail) => out({ status: 'bad-op', detail, ops: [] });
+  if (!lineOk(name) || name.includes('/')) return bad('a place gives its name: one line of words, no /');
+  if (ix.placing.has(name)) return { status: 'bad-op', detail: `op ${ix.placing.get(name).i} places ${name} already`, ops: [] };
+  ix.placing.set(name, mine);
+  if (typeof op.kind !== 'string' || !op.kind) return bad('a place gives its kind');
+  const where = op.in ?? op.on;
+  if ((op.in === undefined) === (op.on === undefined) || typeof where !== 'string' || where.trim() === name) return bad('a place gives in or on: a template name, <building>/<thing>, ground or an earlier place\'s name');
+  if (op.at !== undefined && !(Array.isArray(op.at) && op.at.length === 3 && op.at.every((v) => Number.isFinite(Number(v))))) return bad('at is [x, y, z] m in the parent');
+  if (op.at === undefined && op.on === undefined && op.slot === undefined) return bad('a place gives at, [x, y, z] m in the parent, or on, or a slot');
+  if (op.yaw !== undefined && !Number.isFinite(op.yaw)) return bad('yaw is radians about +y');
+  if (op.slot !== undefined && !(Number.isInteger(op.slot) && op.slot >= 0)) return bad('slot is a whole number');
+  if (op.fields !== undefined && (!op.fields || typeof op.fields !== 'object' || Array.isArray(op.fields))) return bad('fields is {"<field number>": value}');
+  if (op.title !== undefined && !lineOk(op.title)) return bad('a title is one line of words');
+  if (op.aliases !== undefined && !(Array.isArray(op.aliases) && op.aliases.every(lineOk))) return bad('aliases are lines of words');
+  // Placed by an earlier run: it goes by its name. Never guessed: several of that name are reported.
+  const have = resolveName(ix, name);
+  if (have.node) return out(sameKind(have.node.kind, op.kind) ? { status: 'already', id: have.node.id, ops: [] } : { status: 'kind-differs', id: have.node.id, detail: `${name} is ${have.node.kind}, not ${op.kind}`, ops: [] });
+  if (have.status === 'ambiguous') return out({ ...have, ops: [] });
+  // Its parent: a place earlier in the file, the open ground, or a name on the copy
+  let parent, parentNode = null, parentKind;
+  const earlier = ix.placing.get(where.trim());
+  if (earlier && earlier !== mine) {
+    if (earlier.id) parent = earlier.id;
+    else if (earlier.status === 'ready') { parent = { entry: earlier.i }; parentKind = earlier.kind; }
+    else return out({ status: 'parent-unplaced', detail: `its parent ${where} (op ${earlier.i}) is ${earlier.status}`, ops: [] });
+  } else if (where === 'ground') {
+    if (!ix.ground || !lift) return bad('this world has no open ground with heights (--terrain gives them)');
+    parent = ix.ground.id;
+  } else {
+    const p = resolveName(ix, where, undefined, { rooms: true });
+    if (!p.node) return out({ status: p.status, detail: `its parent: ${p.detail}`, ...(p.choices ? { choices: p.choices } : {}), ops: [] });
+    parent = p.node.id;
+  }
+  if (typeof parent === 'string') { parentNode = ix.byId.get(parent); parentKind = parentNode?.kind; }
+  // on: the parent's first slot a thing may take and nothing holds, as `place --on` picks it
+  let slot = op.slot;
+  if (op.on !== undefined && slot === undefined) {
+    const entry = Object.entries(ix.kinds ?? {}).find(([k]) => sameKind(k, parentKind))?.[1];
+    const held = new Set((parentNode ? ix.kids.get(parentNode.id) ?? [] : []).map((c) => c.pose?.slot).filter((s) => s !== undefined).map(Number));
+    // describe gives each slot as what it admits (`["thing"]`, kinds by name); a kind's entry as `{admits, posture}`
+    const takes = (s) => (Array.isArray(s) ? s.some((a) => a === 'thing' || sameKind(a, op.kind)) : s?.admits !== 'body' && !s?.posture);
+    const free = Object.entries(entry?.slots ?? {}).find(([k, s]) => takes(s) && !held.has(Number(k)));
+    if (!free) return out({ status: 'no-free-slot', detail: `${where} (${parentKind}) has no free slot for a thing${entry ? '' : ' known here'}`, ops: [] });
+    slot = Number(free[0]);
+  }
+  const aliases = [name, ...(op.aliases ?? []).map((t) => t.trim()).filter((t) => t !== name)];
+  const fields = { ...(op.fields ?? {}), [F.ALIASES]: { words: aliases.join('\n') }, ...(op.title !== undefined ? { [F.NAME]: { words: op.title.trim() } } : {}) };
+  // On the open ground, `at`'s y is the height over the ground there, and it rests on the ground (as `onGround`)
+  let atUm = op.at === undefined ? undefined : um(op.at), support;
+  if (where === 'ground' && parent === ix.ground.id && atUm) {
+    const h = lift(atUm[0], atUm[2]);
+    if (h === null) return out({ status: 'off-the-ground', detail: `${op.at} is off the world's ground`, ops: [] });
+    atUm = [atUm[0], atUm[1] + h, atUm[2]];
+    if (Number(op.at[1]) === 0) support = { which: 1, node: ix.ground.id, height: 0 };
+  } else if (atUm && slot === undefined && Number(op.at[1]) === 0 && /:(room|floor)$/.test(plainKind(parentKind)) && typeof parent === 'string') {
+    // On a room's floor it rests on the room, as the template's things do
+    support = { which: 1, node: parent, height: 0 };
+  }
+  const place = { op: 'place', name: 1, kind: op.kind, in: parent, ...(atUm ? { atUm } : {}), ...(slot !== undefined ? { slot } : {}), ...(op.yaw !== undefined ? { yaw: mdegOf(op.yaw) } : {}), ...(support ? { support } : {}), fields };
+  return out({ status: 'ready', ops: [place], ...(typeof parent === 'object' ? { after: parent.entry } : {}) });
+}
+
+/** S01 (#6218): a `remove` op: the thing and what is in it. Gone already is `already`; one a Soul owns is refused here,
+ *  as the world refuses one a Soul uses (BUILDSAFE). */
+function removePlan(ix, op, r) {
+  if (!r.node) {
+    const gone = r.status === 'unresolved' && typeof op.node === 'string' && String(r.detail).startsWith('nothing here');
+    return gone ? { status: 'already', detail: `nothing here is named ${op.node}: gone`, ops: [] } : { status: r.status, detail: r.detail, ...(r.choices ? { choices: r.choices } : {}), ops: [] };
+  }
+  const id = r.node.id, owned = [];
+  for (const stack = [r.node]; stack.length;) {
+    const n = stack.pop(), mark = n.fields?.[F.OWNER];
+    // A Soul's id (an id value); 0 is none, `owner:god` and `group:<name>` are not a Soul's (`who_may::Owner`)
+    if (mark && typeof mark === 'object') owned.push(n.id);
+    stack.push(...(ix.kids.get(n.id) ?? []));
+  }
+  if (owned.length) return { status: 'refused', code: 'edit.owned', id, detail: `a Soul owns ${owned[0] === id ? op.node : `${owned.join(', ')} in it`}`, ops: [] };
+  return { status: 'ready', id, ops: [{ op: 'remove', node: id }] };
+}
+
 /** K17 (#6068): `about`'s fields, as `souls-god.mjs` `about` sets them: title 4, aliases 101, description 106. */
 export const ABOUT_FIELDS = { title: 4, aliases: 101, what: 106 };
 
@@ -285,41 +399,77 @@ function onGround(ix, n, atUm, q, name) {
 
 /** The file's ops planned on the copy, in order: `[{ i, op, node, status, id?, ops, with?, detail? }]`; an op whose
  *  thing an earlier op places again goes `with` that op. */
-export function planOf(batch, world, lift) {
-  const ix = { ...indexOf(world), words: world.words ?? {}, replaced: new Map(), current: 0 };
-  return batch.ops.map((op, i) => { ix.current = i; return { i, op: op.op, node: op.node, ...planOp(ix, op, lift) }; });
+export function planOf(batch, world, lift, kinds = {}) {
+  const ix = { ...indexOf(world), words: world.words ?? {}, replaced: new Map(), placing: new Map(), kinds, current: 0 };
+  return batch.ops.map((op, i) => { ix.current = i; return { i, op: op.op, node: op.node ?? op.name, ...planOp(ix, op, lift) }; });
+}
+
+/** The ready entries grouped in edits of at most `most` operations, file order. */
+function groupsOf(plan, most) {
+  const groups = [];
+  let cur = null;
+  for (const e of plan.filter((x) => x.status === 'ready' && x.with === undefined)) {
+    if (!cur || cur.n + e.ops.length > most) groups.push((cur = { entries: [], n: 0 }));
+    cur.entries.push(e);
+    cur.n += e.ops.length;
+  }
+  return groups;
+}
+
+/** One edit's operations: each place named within the edit; a place in one an earlier op of the file places (S01)
+ *  names that place, in this edit, or its id (`placed`, by op) once an earlier edit placed it. */
+function opsOfEdit(entries, placed = new Map()) {
+  const ops = [], names = new Map();
+  for (const e of entries) {
+    const base = ops.filter((o) => o.op === 'place').length;
+    if (e.ops.some((o) => o.op === 'place')) names.set(e.i, base + 1);
+    const parent = (o) => (o.in && typeof o.in === 'object' ? { in: names.get(o.in.entry) ?? placed.get(o.in.entry) ?? o.in } : {});
+    ops.push(...e.ops.map((o) => (o.op === 'place' ? { ...o, name: o.name + base, ...parent(o) } : o.op === 'set' && typeof o.node === 'number' ? { ...o, node: o.node + base } : o)));
+  }
+  return { ops, names };
 }
 
 /** The ready entries in edits of at most `most` operations, file order; each place's name is its own in its edit. */
-export function editsOf(plan, most = OPS_MOST) {
-  const edits = [];
-  let cur = null;
-  for (const e of plan.filter((x) => x.status === 'ready' && x.with === undefined)) {
-    if (!cur || cur.ops.length + e.ops.length > most) edits.push((cur = { entries: [], ops: [] }));
-    const base = cur.ops.filter((o) => o.op === 'place').length;
-    cur.ops.push(...e.ops.map((o) => (o.op === 'place' ? { ...o, name: o.name + base } : o.op === 'set' && typeof o.node === 'number' ? { ...o, node: o.node + base } : o)));
-    cur.entries.push(e);
-  }
-  return edits;
+export function editsOf(plan, most = OPS_MOST, placed = new Map()) {
+  return groupsOf(plan, most).map((g) => ({ entries: g.entries, ...opsOfEdit(g.entries, placed) }));
 }
 
-/** Sends the plan's edits through `ask` (the daemon); an edit refused is sent again one entry at a time. */
-export async function sendPlan(plan, ask) {
+/** Whether every place of `entries` has its parent: in these entries, or placed already (`placed`). */
+const parentsKnown = (entries, placed) => entries.every((e) => e.after === undefined || placed.has(e.after) || entries.some((x) => x.i === e.after));
+
+/**
+ * Sends the plan's edits through `ask` (the daemon), in file order; an edit refused is sent again one entry at a time.
+ * `verb` `check` (a dry run) checks each on the copy instead: nothing is sent, and what would be sent is each entry's
+ * `sends`. A place whose parent an earlier op places is sent once that op's edit placed it (the answer's names).
+ */
+export async function sendPlan(plan, ask, verb = 'edit') {
   let edits = 0;
-  for (const edit of editsOf(plan)) {
-    const a = await ask({ op: 'edit', ops: edit.ops });
+  const placed = new Map(), dry = verb === 'check';
+  const unplaced = (e) => Object.assign(e, dry ? { sends: e.ops, detail: `checked when sent: op ${e.after}, its parent, is placed by an earlier edit` } : { status: 'parent-unplaced', detail: `op ${e.after}, its parent, was not placed` });
+  const took = (a, names, entries) => { for (const e of entries) if (names.has(e.i) && a.names?.[names.get(e.i)] !== undefined && e.op === 'place') placed.set(e.i, (e.id = a.names[names.get(e.i)])); };
+  const outcome = (a) => (a.ok ? { status: dry ? 'ready' : 'applied' } : a.code === 'edit.unanswered' ? { status: 'unanswered', detail: 'the world did not answer in time: run --dry-run to see whether it landed (already) or not (ready)' } : { status: 'refused', code: a.code, ...(a.detail ? { detail: a.detail } : {}) });
+  for (const group of groupsOf(plan, OPS_MOST)) {
+    const entries = [];
+    for (const e of group.entries) if (parentsKnown([e, ...entries], placed)) entries.push(e); else unplaced(e);
+    if (!entries.length) continue;
+    const { ops, names } = opsOfEdit(entries, placed);
+    if (dry) for (const e of entries) e.sends = opsOfEdit([e], placed).ops;
+    const a = await ask({ op: verb, ops });
     edits++;
-    if (a.ok) { for (const e of edit.entries) e.status = 'applied'; continue; }
+    if (a.ok) { took(a, names, entries); for (const e of entries) Object.assign(e, outcome(a)); continue; }
     // Not answered in the daemon's time, it may still land: never sent again; a dry run says which ops did.
-    if (a.code === 'edit.unanswered') { for (const e of edit.entries) Object.assign(e, { status: 'unanswered', detail: 'the world did not answer in time: run --dry-run to see whether it landed (already) or not (ready)' }); continue; }
-    if (edit.entries.length === 1) { Object.assign(edit.entries[0], { status: 'refused', code: a.code, ...(a.detail ? { detail: a.detail } : {}) }); continue; }
-    for (const e of edit.entries) {
-      const one = await ask({ op: 'edit', ops: editsOf([e])[0].ops });
+    if (a.code === 'edit.unanswered') { for (const e of entries) Object.assign(e, outcome(a)); continue; }
+    if (entries.length === 1) { Object.assign(entries[0], outcome(a)); continue; }
+    for (const e of entries) {
+      if (!parentsKnown([e], placed)) { unplaced(e); continue; }
+      const one = opsOfEdit([e], placed);
+      const b = await ask({ op: verb, ops: one.ops });
       edits++;
-      Object.assign(e, one.ok ? { status: 'applied' } : one.code === 'edit.unanswered' ? { status: 'unanswered', detail: 'the world did not answer in time: run --dry-run to see whether it landed' } : { status: 'refused', code: one.code, ...(one.detail ? { detail: one.detail } : {}) });
+      if (b.ok) took(b, one.names, [e]);
+      Object.assign(e, outcome(b));
     }
   }
-  for (const e of plan) if (e.with !== undefined && e.status === 'ready') { const by = plan.find((x) => x.i === e.with); e.status = by.status; if (by.code) e.code = by.code; }
+  for (const e of plan) if (e.with !== undefined && e.status === 'ready' && !dry) { const by = plan.find((x) => x.i === e.with); e.status = by.status; if (by.code) e.code = by.code; }
   return edits;
 }
 
@@ -345,7 +495,7 @@ export async function liftOf(world, terrain = null) {
 }
 
 /** One op's line as printed: where it is in the file, its name, its id and its outcome. */
-const lineOf = (e) => ({ i: e.i, op: e.op, node: e.node, ...(e.id ? { id: e.id } : {}), status: e.status, ...(e.code ? { code: e.code } : {}), ...(e.detail ? { detail: e.detail } : {}), ...(e.choices ? { choices: e.choices } : {}) });
+const lineOf = (e) => ({ i: e.i, op: e.op, node: e.node, ...(e.id ? { id: e.id } : {}), status: e.status, ...(e.code ? { code: e.code } : {}), ...(e.detail ? { detail: e.detail } : {}), ...(e.choices ? { choices: e.choices } : {}), ...(e.sends ? { sends: e.sends } : {}) });
 
 /**
  * `apply-batch <file> [--dry-run] [--terrain <file>]`: the file resolved on the copy (`ask` export), each op's line given to `print`,
@@ -365,11 +515,19 @@ export async function runNamed({ file, dry, terrain: terrainFile = null }, ask, 
   let terrain = null, lift;
   if (terrainFile) try { terrain = JSON.parse(readFileSync(terrainFile, 'utf8')); } catch (e) { return { ok: false, code: 'named.terrain', detail: `${terrainFile}: ${e.code ?? e.message}` }; }
   try { lift = await liftOf(world, terrain); } catch (e) { return { ok: false, code: e.code ?? 'named.terrain', detail: e.message }; }
-  const plan = planOf(batch, world, lift);
-  const edits = dry ? 0 : await sendPlan(plan, ask);
+  // A place `on` a thing takes its first free slot: the kinds' slots, as describe gives them
+  let kinds = {};
+  if (batch.ops.some((o) => o?.op === 'place' && o.on !== undefined && o.slot === undefined)) {
+    const d = await ask({ op: 'describe' });
+    if (d.ok === false) return d;
+    kinds = d.kinds ?? {};
+  }
+  const plan = planOf(batch, world, lift, kinds);
+  // A dry run sends nothing: each edit is checked on the copy, as the world would check it
+  const edits = await sendPlan(plan, ask, dry ? 'check' : 'edit');
   for (const e of plan) print(lineOf(e));
   const counts = {};
   for (const e of plan) counts[e.status] = (counts[e.status] ?? 0) + 1;
   const left = plan.filter((e) => !['applied', 'already', 'ready'].includes(e.status)).length;
-  return { ok: left === 0, dryRun: !!dry, schema: SCHEMA, world: batch.world ?? null, ops: plan.length, counts, edits };
+  return { ok: left === 0, dryRun: !!dry, schema: SCHEMA, world: batch.world ?? null, ops: plan.length, counts, ...(dry ? { checks: edits } : { edits }) };
 }

@@ -126,9 +126,18 @@ pub trait Links {
         speed: i64,
         at: Micros,
     ) -> Result<Option<Track>, Refusal>;
-    /// Whether `link` is taken in turns (N8): its owner's turns keep its far end clear, so a crossing of it is not held
-    /// for a body standing where it lands (#4215).
+    /// Whether `link` is taken in turns (N8): its owner's turns keep its far end clear of the walkers it lets in, and a
+    /// crossing of it lands only where no body stands or lands (#6263).
     fn in_turns(&self, _link: Id) -> bool {
+        false
+    }
+    /// How far either side of the middle of `link`'s ends `body` may stand with its whole collision radius inside the
+    /// link, µm (the narrower end's half span), if the world knows it (#6263: how far along its end a crossing may land).
+    fn end_room(&self, _body: Id, _link: Id) -> Option<i64> {
+        None
+    }
+    /// Whether `body` may stand at `at` (x and z) on `node`'s ground as a crossing lands it there (#6263).
+    fn stands(&self, _body: Id, _node: Id, _at: Vec3) -> bool {
         false
     }
     /// The ground the track last given for `body` lands it on, when not dry (#3225: across a shore), taken once.
@@ -544,7 +553,8 @@ pub fn carry(
     carry_past(staged, controller, links, at, &BTreeSet::new())
 }
 
-/// [`carry`], with a crossing held while a body other than those in `queued` stands where it would land (#4215).
+/// [`carry`], with a crossing held while a body other than those in `queued` stands where it would land (#4215); a
+/// crossing of a link taken in turns is held while any other body stands or lands there (#6263).
 pub fn carry_past(
     staged: &Staged,
     controller: &mut Controller,
@@ -557,6 +567,9 @@ pub fn carry_past(
     // hold a crossing toward it.
     let mut leaving: BTreeSet<Id> = staged.crossings.iter().map(|c| c.0).collect();
     leaving.extend(queued);
+    // Where the bodies being carried land (node and point), read once when a crossing taken in turns is first asked
+    // and added to as crossings begin.
+    let mut landings: Option<Vec<(Id, Id, Vec3)>> = None;
     for &(body, driver, link, speed) in &staged.crossings {
         let Some(b) = controller.body(body).copied() else {
             refused.push((
@@ -569,14 +582,65 @@ pub fn carry_past(
             continue;
         };
         let r = match links.track(&b, link, speed, at) {
-            Ok(Some(t))
-                if links.in_turns(link)
-                    || !controller.landing_taken(body, &t, LANDING_ROOM, &leaving) =>
-            {
+            // A link taken in turns (#6263): its crossing lands only on a spot APART from every body, standing there
+            // or being carried to land there: the end's middle, else the nearest free spot along the end the link's
+            // width leaves room for; and at its end it is held for good, never set down on a body, landing on a free
+            // spot along the end if one stands where it lands then ([`Controller::hold_along`]).
+            Ok(Some(mut t)) if links.in_turns(link) => {
+                let landed = landings.get_or_insert_with(|| {
+                    controller
+                        .ids()
+                        .filter_map(|o| controller.lands_at(o).map(|(n, p)| (o, n, p)))
+                        .collect()
+                });
+                let along = along_end(links, &b, link, &t);
+                let lands = t.arrive.or_else(|| t.line.last().copied());
+                let free = lands.is_none_or(|p| landing_free(controller, landed, body, t.to, p))
+                    || match along
+                        .iter()
+                        .copied()
+                        .find(|&q| landing_free(controller, landed, body, t.to, q))
+                    {
+                        Some(q) => {
+                            if let Some(e) = t.line.last_mut() {
+                                *e = q;
+                            }
+                            true
+                        }
+                        None => false,
+                    };
+                if free {
+                    t.hold = true;
+                    let lands = links.lands_on(body);
+                    let r = controller
+                        .cross(body, driver, t)
+                        .and_then(|()| lands.map_or(Ok(()), |g| controller.lands_on(body, g)))
+                        .and_then(|()| controller.hold_along(body, along));
+                    if let Some((n, p)) = controller.lands_at(body) {
+                        landed.push((body, n, p));
+                    }
+                    r
+                } else {
+                    // None free: it stands and asks again.
+                    controller.set(
+                        body,
+                        driver,
+                        Part::Velocity(Vec3::ZERO, replica::pose::Mode::Surface),
+                    )
+                }
+            }
+            Ok(Some(t)) if !controller.landing_taken(body, &t, LANDING_ROOM, &leaving) => {
                 let lands = links.lands_on(body);
-                controller
+                let r = controller
                     .cross(body, driver, t)
-                    .and_then(|()| lands.map_or(Ok(()), |g| controller.lands_on(body, g)))
+                    .and_then(|()| lands.map_or(Ok(()), |g| controller.lands_on(body, g)));
+                // Where it lands, for a crossing taken in turns asked after it this tick.
+                if let Some(landed) = landings.as_mut()
+                    && let Some((n, p)) = controller.lands_at(body)
+                {
+                    landed.push((body, n, p));
+                }
+                r
             }
             // A shut door being opened, or a body standing where it would land (#4215): it stands and asks again.
             Ok(_) => controller.set(
@@ -591,6 +655,51 @@ pub fn carry_past(
         }
     }
     refused
+}
+
+/// Whether `at` on `node` is free for `body` to land on (#6263): no other body stands within [`LANDING_ROOM`] of it (x
+/// and z), and none of `landings` (the bodies being carried: body, node, point) lands there.
+fn landing_free(
+    controller: &Controller,
+    landings: &[(Id, Id, Vec3)],
+    body: Id,
+    node: Id,
+    at: Vec3,
+) -> bool {
+    let room = i128::from(LANDING_ROOM).pow(2);
+    let apart = |p: Vec3| i128::from(p.x - at.x).pow(2) + i128::from(p.z - at.z).pow(2) >= room;
+    !controller
+        .near()
+        .bodies_within(node, [at.x, at.z], LANDING_ROOM)
+        .iter()
+        .any(|&(o, _)| o != body)
+        && landings
+            .iter()
+            .all(|&(o, n, p)| o == body || n != node || apart(p))
+}
+
+/// The other spots along `link`'s far end that `track` could land `body` on (#6263), nearest the end's middle first,
+/// one [`LANDING_ROOM`] apart: across the track's last stretch, within the span of the link's ends (cut for the body's
+/// collision radius, [`Links::end_room`]), each on ground it may stand on. None when the track lands it in another frame
+/// than its line's.
+fn along_end(links: &impl Links, body: &Moved, link: Id, track: &Track) -> Vec<Vec3> {
+    let (Some(half), None, [.., from, last]) =
+        (links.end_room(body.id, link), track.arrive, &track.line[..])
+    else {
+        return Vec::new();
+    };
+    let (dx, dz) = (last.x - from.x, last.z - from.z);
+    let len = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt() as i64;
+    if len == 0 {
+        return Vec::new();
+    }
+    (1..)
+        .map(|k| k * LANDING_ROOM)
+        .take_while(|&off| off <= half)
+        .flat_map(|off| [off, -off])
+        .map(|off| Vec3::new(last.x - dz * off / len, last.y, last.z + dx * off / len))
+        .filter(|&q| links.stands(body.id, track.to, q))
+        .collect()
 }
 
 /// Skills on bodies in the controller over a town, a tick at a time (T9c #3127).
@@ -1475,6 +1584,9 @@ impl Runner {
 
     fn run(&mut self, town: &mut Town, planned: Option<&Planned>) -> (Wants, Result<(), Refusal>) {
         let mut wants = Wants::default();
+        // The carries that landed by HOLD_MAX in the last tick were the ladder's to step out after it (#6263): a
+        // runner with no ladder keeps none.
+        self.controller.landed_by_bound();
         let r = self.run_in(town, planned, &mut wants);
         (wants, r)
     }

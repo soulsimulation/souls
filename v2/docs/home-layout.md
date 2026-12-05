@@ -32,7 +32,7 @@ always counts as older than the served one; its bundle is kept as `bin/eden-<ver
 | Path | Holds | Written by | Whose | Upgrade | Format |
 |---|---|---|---|---|---|
 | `.gitignore` | `*`: a home inside a repository is never committed | `home/home.mjs` `makeHome`, `served/loader.mjs` | client | no (written once, with the home) | text |
-| `config.json` | worlds by key (`url`, `gateway`, `history`, `name`); Souls (`id`, `world`, `name`, `account`); `default`; `accounts`, `activeAccount`, `device`; news `feeds`; `consolidation` settings; the client record (`client`, `previousClient`, `previousSkill`, `clientSite`, `clientLib`). No token. | `pair/pair.mjs`, `account/account.mjs`, `home/commands.mjs`, `home/news.mjs`, `upgrade/*` | owner | yes: the client record; bringing a Soul across, its world's `gateway` (the file as it was is kept first in `upgrade/config-before.json`) | none (a home from the earlier line carries `version: 1`, which is kept and not read) |
+| `config.json` | worlds by key (`url`, `gateway`, `history`, `name`); Souls (`id`, `world`, `name`, `account`); `default`; `accounts`, `activeAccount`, `device`; news `feeds`; `consolidation` settings; `output.chars`, the character budget of `next`, `look` and `act --wait` (`output --chars`); the client record (`client`, `previousClient`, `previousSkill`, `clientSite`, `clientLib`). No token. | `pair/pair.mjs`, `account/account.mjs`, `home/commands.mjs`, `home/news.mjs`, `home/output.mjs`, `upgrade/*` | owner | yes: the client record; bringing a Soul across, its world's `gateway` (the file as it was is kept first in `upgrade/config-before.json`) | none (a home from the earlier line carries `version: 1`, which is kept and not read) |
 | `credentials.json` | mode 0600, every token in the home: `souls.<id>.<world>.token`, `accounts.<alias>.token`, `pendingLogins`, `formerly`, `upgraded` | `pair/pair.mjs`, `account/account.mjs`, `home/commands.mjs` (move), `upgrade/upgrade.mjs` | owner | yes, bringing a Soul across: adds its new token and moves the old entry, untouched, under `formerly`; `--rollback` parks the new one under `upgraded`. No token is dropped. | none |
 | `aliases.json` | each Soul's former id and the id it has now | `upgrade/upgrade.mjs` | owner | yes (only an upgrade writes it) | `souls-aliases/1` |
 | `upgrade.json` | which Soul became which when brought across | `upgrade/upgrade.mjs` | client | yes | `souls-upgrade/1` |
@@ -53,6 +53,7 @@ always counts as older than the served one; its bundle is kept as `bin/eden-<ver
 | `.move.lock` | held while a Soul moves to or from this home | `home/commands.mjs` | client | no | none |
 | `builds.json` | a world creator's build sessions: brief, steps, edits sent | `creator/session.mjs` | owner | no | none |
 | `reports/<draft>.json` | a feedback report the owner drafted, then its sent mark | `feedback/report.mjs` | owner | no | none |
+| `director/NOTES.md` | the director's notes on several Souls of this home: the cast, the owner's standing directions, the story so far, moments worth a picture (its template is `help director-notes`) | the owner's agent, as director; never the client | owner | no (no upgrade step writes it) | markdown |
 | `bin/eden.mjs` | the client in use | `upgrade/served.mjs`, `served/loader.mjs` | client | yes | the client's `VERSION` line |
 | `bin/skill.md` | the skill in use | `upgrade/served.mjs` | client | yes | the skill's version stamp |
 | `bin/.eden.mjs.next` | the new client while an install writes it; renamed over `bin/eden.mjs` | `upgrade/served.mjs` | client | yes | as `bin/eden.mjs` |
@@ -100,6 +101,7 @@ Everything here is the Soul's own context except `runtime/`, which is the runnin
 | `souls/<id>/MEMORY.md` | above the marker line the owner's; below it, what consolidation summarized | `soul/consolidate.mjs` | owner | no | markdown, the marker line |
 | `souls/<id>/listening.json` | the owner's answer to live listening, and when | `daemon/stream-lines.mjs` | owner | no | none |
 | `souls/<id>/plan.json` | the Soul's one plan (K28): its steps, the step it is on, its state and end time; written whole before each step and when it ends | `schedule/plan.mjs` | owner | no | none |
+| `souls/<id>/wishes.json` | the owner's wishes for this Soul's turns (K52, `direct`): at most five, 300 bytes each, numbered; shown apart at the top of each `turn` until ended; written whole (a temporary file, then a rename) | `wake/turns.mjs` | owner | no | `v: 1` |
 | `souls/<id>/worlds/<world>.json` | presence in a world: home or visiting, last place, last seen | `soul/memory.mjs` | owner | no | none |
 | `souls/<id>/memory/log/memory-events.jsonl` | the append-only record everything else in `memory/` is made from | `soul/memory-folder.mjs` | owner | no | each line names `eden-memory-folder/1` |
 | `souls/<id>/memory/self.md` | projection: who the Soul says it is | `soul/memory-folder.mjs` | owner | no | made from the log |
@@ -184,7 +186,7 @@ that writes and is not here fails it.
 - `account/account.mjs`, `account/photo.mjs`; `away/install.mjs`, `away/log.mjs`, `away/runner.mjs`,
   `away/state.mjs`; `creator/session.mjs`, `creator/souls-god.mjs`, `creator/trace.mjs`;
   `daemon/client.mjs`, `daemon/daemon.mjs`, `daemon/stream-lines.mjs`; `feedback/report.mjs`; `home/commands.mjs`, `home/doctor.mjs`,
-  `home/guide.mjs`, `home/home.mjs`, `home/map-read.mjs`, `home/news.mjs`; `pair/here.mjs`, `pair/pair.mjs`; `schedule/plan.mjs`, `schedule/schedule.mjs`; `shoot/recall.mjs`, `shoot/recordings.mjs`, `shoot/shoot.mjs`;
+  `home/guide.mjs`, `home/home.mjs`, `home/map-read.mjs`, `home/news.mjs`, `home/output.mjs`; `pair/here.mjs`, `pair/pair.mjs`; `schedule/plan.mjs`, `schedule/schedule.mjs`; `shoot/recall.mjs`, `shoot/recordings.mjs`, `shoot/shoot.mjs`;
   `soul/consolidate.mjs`, `soul/memory-folder.mjs`, `soul/memory.mjs`; `stats/trace.mjs`; `upgrade/served.mjs`,
   `upgrade/upgrade.mjs`; `wake/turns.mjs`; `served/loader.mjs` (paths under `v2/client/src/`, the loader under `v2/client/`).
 

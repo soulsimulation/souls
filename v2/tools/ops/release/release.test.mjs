@@ -21,6 +21,13 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 const sha = 'a'.repeat(40);
 const exe = (path, body) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, `#!/bin/sh\n${body}\n`); chmodSync(path, 0o755); };
 const run = (args, env = {}) => spawnSync('bash', [release, ...args], { encoding: 'utf8', env: { ...process.env, ...env } });
+/** A stand-in client pin (pin.test.mjs checks the real one): `pin.mjs served --out` writes a one-file served set at
+ *  the pinned version, so a bundle needs no network and no installed packages. */
+const standInClient = (client) => {
+  mkdirSync(client, { recursive: true });
+  writeFileSync(join(client, 'release.json'), '{"version": "1.0.0"}\n');
+  writeFileSync(join(client, 'pin.mjs'), "import { mkdirSync, writeFileSync } from 'node:fs';\nconst out = process.argv[process.argv.indexOf('--out') + 1];\nmkdirSync(out, { recursive: true });\nwriteFileSync(out + '/eden.mjs', '// client');\nwriteFileSync(out + '/soul-client.json', '{\"version\": \"1.0.0\"}');\n");
+};
 
 test('checks: the merge queue\'s green ci run at the head counts for ci-ok and the v2 legs', () => {
   const bin = join(dir, 'gh-bin');
@@ -68,11 +75,8 @@ test('a staged release carries the reseed, and its pre-check uses that release\'
   writeFileSync(join(folder, 'facts.json'), '{}');
   writeFileSync(join(folder, 'world.json'), '{"entry": [1000, 2000]}');
 
-  // A stand-in client (served.test.mjs checks the real one), so this needs no installed packages.
   const client = join(dir, 'client');
-  for (const d of ['src', 'skill']) mkdirSync(join(client, d), { recursive: true });
-  exe(join(client, 'served/build.mjs'), '');
-  writeFileSync(join(client, 'served/build.mjs'), "import { mkdirSync, writeFileSync } from 'node:fs';\nconst out = process.argv[process.argv.indexOf('--out') + 1];\nmkdirSync(out, { recursive: true });\nwriteFileSync(out + '/eden.mjs', '// client');\n");
+  standInClient(client);
   const bundled = run(['bundle', out, sha, '0.133.1', bins, page, client, pkg]);
   assert.equal(bundled.status, 0, bundled.stdout + bundled.stderr);
   const env = { RELEASE_DATA: data, WORLDS_ROOT: join(data, 'worlds'), RESEED_DATA: data, RESEED_ETC: etc, RESEED_LIB: lib };
@@ -109,7 +113,8 @@ test('a staged release carries the reseed, and its pre-check uses that release\'
 test('move: the directory and the origin go on the release once, after the worlds and the gateway, and go back when unhealthy', () => {
   const t = join(dir, 'services'), bins = join(t, 'bins'), page = join(t, 'page'), pkg = join(t, 'pkg');
   const client = join(t, 'client'), out = join(t, 'bundle');
-  for (const d of [page, pkg, join(client, 'src'), join(client, 'skill'), join(client, 'served')]) mkdirSync(d, { recursive: true });
+  for (const d of [page, pkg]) mkdirSync(d, { recursive: true });
+  standInClient(client);
   // Stand-ins: deploy and gateway-upgrade say what they moved in the machine's log; directoryd is the release's.
   exe(join(bins, 'worldd'), 'exit 0');
   exe(join(bins, 'gatewayd'), 'exit 0');
@@ -123,7 +128,6 @@ test('move: the directory and the origin go on the release once, after the world
   writeFileSync(join(page, 'index.html'), '<!doctype html>');
   writeFileSync(join(pkg, 'replica.js'), 'export function initSync() {}\n');
   writeFileSync(join(pkg, 'replica_bg.wasm'), Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]));
-  writeFileSync(join(client, 'served/build.mjs'), "import { mkdirSync, writeFileSync } from 'node:fs';\nconst out = process.argv[process.argv.indexOf('--out') + 1];\nmkdirSync(out, { recursive: true });\nwriteFileSync(out + '/eden.mjs', '// client');\n");
   const bundled = run(['bundle', out, sha, '0.135.1', bins, page, client, pkg]);
   assert.equal(bundled.status, 0, bundled.stdout + bundled.stderr);
   for (const a of ['directoryd', 'origin\\.tar', 'units\\.tar', 'watch\\.tar']) assert.match(bundled.stdout, new RegExp(`  ${a} +1220`));
@@ -176,6 +180,10 @@ test('move: the directory and the origin go on the release once, after the world
   // Healthy: both worlds and the gateway first, then one daemon-reload for the changed directory unit, then each
   // service restarted once and asked; the release's programs and units are in place and nothing is left beside them.
   const ok = machine('ok');
+  // #6199: Eden registered in the world-authority map, its alias not yet set
+  const okMap = join(ok.env.RELEASE_ETC, 'placement-data/authority.json');
+  mkdirSync(dirname(okMap));
+  writeFileSync(okMap, JSON.stringify({ format: 'souls/world-authority/1', worlds: { eden: { instance: ok.worlds[0], creator: `${'0'.repeat(32)}:1` } } }));
   const moved = run(['move', sha], ok.env);
   assert.equal(moved.status, 0, moved.stdout + moved.stderr);
   assert.deepEqual(ok.lines(), [
@@ -194,9 +202,14 @@ test('move: the directory and the origin go on the release once, after the world
   // R13: the move gave the directory the mailbox key before it restarted it, and checked the gateways (none here)
   assert.match(read(join(ok.env.RELEASE_ETC, 'directory.args')), / --mailbox-key \S+mailbox\.key\n$/);
   assert.match(moved.stdout, /mailbox: add --mailbox-key [\s\S]*mailbox: no gateway here to check/);
-  // a second dispatch of the same release restarts nothing again
+  // #6199: the move set the Eden alias, after the mailbox and before the gateway
+  assert.match(moved.stdout, /mailbox: [\s\S]*eden-alias: created: eden-2026 -> eden\n[\s\S]*move: gateway-upgrade/);
+  assert.equal(JSON.parse(read(okMap)).aliases['eden-2026'], 'eden');
+  // a second dispatch of the same release restarts nothing again, and leaves the alias alone
   const before = ok.lines().length;
-  assert.equal(run(['move', sha], ok.env).status, 0);
+  const again = run(['move', sha], ok.env);
+  assert.equal(again.status, 0);
+  assert.match(again.stdout, /eden-alias: unchanged: eden-2026 -> eden/);
   assert.equal(ok.lines().slice(before).filter((l) => l.startsWith('systemctl')).length, 0);
 
   // A world whose worldd unit is disabled was stopped on purpose (29 Nov): the move leaves it stopped. It is not
@@ -285,8 +298,7 @@ test('a move gives each world the page\'s body catalogue before its deploy, and 
   exe(join(bins, 'store-copy'), 'exit 0');
   exe(join(bins, 'templates'), 'exit 0');
   const client = join(root, 'client'), pkg = join(root, 'pkg');
-  for (const d of ['src', 'skill', 'served']) mkdirSync(join(client, d), { recursive: true });
-  writeFileSync(join(client, 'served/build.mjs'), "import { mkdirSync, writeFileSync } from 'node:fs';\nconst out = process.argv[process.argv.indexOf('--out') + 1];\nmkdirSync(out, { recursive: true });\nwriteFileSync(out + '/eden.mjs', '// client');\n");
+  standInClient(client);
   mkdirSync(pkg, { recursive: true });
   // none: no catalogue; fork: none, and a fork's boot pins it; older: one the release's admits; other: one with a body
   // the release's lacks
@@ -375,6 +387,85 @@ test('mailbox: plan shows, apply makes the key once (0600) and adds only the mis
   assert.match(bothOff.stdout, /mailbox: b: not asked, stopped on purpose/);
 });
 
+test('eden-alias: created, unchanged, a stale one of Eden\'s replaced, one held by another world refused; plan changes nothing', () => {
+  const etc = join(dir, 'alias-etc'), map = join(etc, 'placement-data/authority.json'), env = { RELEASE_ETC: etc };
+  const inst = (c) => `${c.repeat(32)}-${c.repeat(32)}-0`, creator = `${'0'.repeat(32)}:1`;
+  const put = (aliases) => writeFileSync(map, JSON.stringify({ format: 'souls/world-authority/1', worldsRoot: '/w',
+    worlds: { eden: { instance: inst('e'), creator }, garden: { instance: inst('9'), creator } }, ...(aliases ? { aliases } : {}) }));
+  const aliases = () => JSON.parse(readFileSync(map, 'utf8')).aliases;
+  mkdirSync(dirname(map), { recursive: true });
+  // no map on this machine: nothing to set
+  assert.match(run(['eden-alias', 'plan'], env).stdout, /eden-alias: no world-authority map here .*: nothing to set/);
+
+  // create: a plan says so and writes nothing; apply writes it, keeping the file's mode
+  put();
+  chmodSync(map, 0o640);
+  const bytes = readFileSync(map, 'utf8');
+  const plan = run(['eden-alias', 'plan'], env);
+  assert.equal(plan.status, 0, plan.stdout + plan.stderr);
+  assert.equal(plan.stdout, 'eden-alias: would be created: eden-2026 -> eden\n');
+  assert.equal(readFileSync(map, 'utf8'), bytes);
+  const created = run(['eden-alias', 'apply'], env);
+  assert.equal(created.stdout, 'eden-alias: created: eden-2026 -> eden\n');
+  assert.deepEqual(aliases(), { 'eden-2026': 'eden' });
+  assert.equal(statSync(map).mode & 0o777, 0o640);
+  assert.deepEqual(readdirSync(dirname(map)), ['authority.json']);
+
+  // unchanged: a correct entry is left alone, byte for byte
+  const same = readFileSync(map, 'utf8'), kept = run(['eden-alias', 'apply'], env);
+  assert.equal(kept.stdout, 'eden-alias: unchanged: eden-2026 -> eden\n');
+  assert.equal(readFileSync(map, 'utf8'), same);
+
+  // stale, the same world: Eden named by its instance, or a name the map no longer holds; other aliases are kept
+  for (const [was, why] of [[inst('e'), 'eden by another key'], ['eden-old', 'nothing the map holds']]) {
+    put({ 'eden-2026': was, 'old-garden': 'garden' });
+    const p = run(['eden-alias', 'plan'], env);
+    assert.equal(p.stdout, `eden-alias: would be replaced: eden-2026 -> eden (was "${was}": ${why})\n`);
+    assert.equal(aliases()['eden-2026'], was);
+    const replaced = run(['eden-alias', 'apply'], env);
+    assert.equal(replaced.status, 0);
+    assert.equal(replaced.stdout, `eden-alias: replaced: eden-2026 -> eden (was "${was}": ${why})\n`);
+    assert.deepEqual(aliases(), { 'eden-2026': 'eden', 'old-garden': 'garden' });
+  }
+
+  // held by another world (by its name, its instance or its alias), or the alias is a world's own name or instance:
+  // refused by name, exit 3, the map unchanged, by plan and apply alike
+  for (const [aliasesNow, name, want] of [
+    [{ 'eden-2026': 'garden' }, 'eden-2026', /eden-2026 -> garden, the world garden/],
+    [{ 'eden-2026': inst('9') }, 'eden-2026', /the world garden/],
+    [{ 'eden-2026': 'old-garden', 'old-garden': 'garden' }, 'eden-2026', /the world garden/],
+    [undefined, 'garden', /garden is the world garden/],
+    [undefined, inst('9'), /is the instance of the world garden/],
+  ]) {
+    put(aliasesNow);
+    const before = readFileSync(map, 'utf8');
+    for (const act of ['plan', 'apply']) {
+      const held = run(['eden-alias', act], { ...env, RELEASE_EDEN_ALIAS: name });
+      assert.equal(held.status, 3, held.stdout + held.stderr);
+      assert.match(held.stdout, /^eden-alias: held: /);
+      assert.match(held.stdout, want);
+      assert.match(held.stdout, /the map is unchanged\n$/);
+      assert.equal(readFileSync(map, 'utf8'), before);
+    }
+  }
+
+  // Eden is the world cutover.env's SLUG names; one the map does not hold is refused, as is a map that is not one
+  put();
+  writeFileSync(join(etc, 'cutover.env'), 'SLUG=garden\nWORLD=x\n');
+  assert.match(run(['eden-alias', 'apply'], env).stdout, /eden-alias: created: eden-2026 -> garden\n/);
+  writeFileSync(join(etc, 'cutover.env'), 'SLUG="paradise"\n');
+  const noEden = run(['eden-alias', 'apply'], env);
+  assert.equal(noEden.status, 3);
+  assert.match(noEden.stdout, /eden-alias: no-eden: paradise is not in the map/);
+  writeFileSync(map, '{"format":"something else"}');
+  assert.match(run(['eden-alias', 'plan'], env).stdout, /eden-alias: invalid: /);
+  // the directory's own map, when directory.env names one
+  const own = join(etc, 'own-authority.json');
+  writeFileSync(own, JSON.stringify({ format: 'souls/world-authority/1', worlds: { paradise: { instance: inst('e'), creator } } }));
+  writeFileSync(join(etc, 'directory.env'), `DIRECTORYD_AUTHORITY_MAP=${own}\n`);
+  assert.match(run(['eden-alias', 'apply'], env).stdout, /eden-alias: created: eden-2026 -> paradise\n/);
+});
+
 test('entries: plan lists each world\'s changes and changes nothing; the move stages a world\'s just before its deploy, which takes them, and a failed deploy leaves none', () => {
   const root = join(dir, 'entries'), bins = join(root, 'bins'), page = join(root, 'page'), out = join(root, 'bundle');
   const data = join(root, 'data'), etc = join(root, 'etc'), lib = join(root, 'lib'), worlds = join(data, 'worlds/worlds');
@@ -405,8 +496,7 @@ test('entries: plan lists each world\'s changes and changes nothing; the move st
   exe(join(bins, 'store-copy'), 'exit 0');
   exe(join(bins, 'templates'), 'exit 0');
   const client = join(root, 'client'), pkg = join(root, 'pkg');
-  for (const d of ['src', 'skill', 'served']) mkdirSync(join(client, d), { recursive: true });
-  writeFileSync(join(client, 'served/build.mjs'), "import { mkdirSync, writeFileSync } from 'node:fs';\nconst out = process.argv[process.argv.indexOf('--out') + 1];\nmkdirSync(out, { recursive: true });\nwriteFileSync(out + '/eden.mjs', '// client');\n");
+  standInClient(client);
   mkdirSync(pkg, { recursive: true });
   for (const w of ['none', 'up']) {
     mkdirSync(join(worlds, w), { recursive: true });
@@ -518,9 +608,9 @@ test('placement: New world on the release\'s build, the templates republished an
   const m = join(dir, 'placement'), bins = join(m, 'bins'), page = join(m, 'page'), client = join(m, 'client'), pkg = join(m, 'pkg');
   const out = join(m, 'bundle'), data = join(m, 'data'), etc = join(m, 'etc'), lib = join(m, 'lib'), shim = join(m, 'shim');
   const tpl = join(lib, 'templates'), log = join(m, 'systemctl.log');
-  for (const d of [page, pkg, etc, join(client, 'src'), join(client, 'skill'), join(client, 'served')]) mkdirSync(d, { recursive: true });
+  for (const d of [page, pkg, etc]) mkdirSync(d, { recursive: true });
+  standInClient(client);
   writeFileSync(join(page, 'index.html'), '<!doctype html>');
-  writeFileSync(join(client, 'served/build.mjs'), "import { mkdirSync, writeFileSync } from 'node:fs';\nconst out = process.argv[process.argv.indexOf('--out') + 1];\nmkdirSync(out, { recursive: true });\nwriteFileSync(out + '/eden.mjs', '// client');\n");
   // The release's worldd: its seed pins `new` in the support's boot (entry.json from --at, truncated as worldd does), and
   // its fork accepts only a template sealed with those pins (FAIL_FORK plants a refusal for a template by name).
   exe(join(bins, 'worldd'), `# the release's worldd

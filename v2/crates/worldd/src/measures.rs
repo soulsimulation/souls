@@ -406,10 +406,23 @@ impl Measures {
         if let Some(n) = self.souls.load(Ordering::Relaxed).checked_sub(1) {
             let _ = write!(o, ",\"souls\":{n}");
         }
+        if let Some((in_use, held)) = MEMORY.get().and_then(|read| read()) {
+            let _ = write!(
+                o,
+                ",\"memory\":{{\"in_use_bytes\":{in_use},\"held_bytes\":{held}}}"
+            );
+        }
         o.push_str("}\n");
         o
     }
 }
+
+/// M3 (#5483): the allocator's bytes in use and bytes held, set by the program that installs it (`memory` in
+/// `health.json`); none, no field.
+pub static MEMORY: std::sync::OnceLock<MemoryReader> = std::sync::OnceLock::new();
+
+/// What installs into `MEMORY`: bytes in use and bytes held, or none.
+pub type MemoryReader = fn() -> Option<(u64, u64)>;
 
 /// How far the world's clock runs ahead of the machine's, ms (O10, #2806): set by a restart that found the machine's
 /// clock behind its last logged tick, and by the watchdog, which compares the two each second. Under a second either

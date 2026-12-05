@@ -1,6 +1,7 @@
 // The served set and the release's manifest (Engine v2 R17, #2818): what `release.sh bundle` puts in client.tar is
-// what build.mjs describes in soul-client.json and what the manifest names, file by file. Needs no build: the
-// release's programs and the daemon's library are stand-ins here (their bytes are not what is checked).
+// what its soul-client.json describes and what the manifest names, file by file. The served set is the `soul` release
+// the pin names (K36b #6094, ../release.json), at the pin's version, not the world release's; fetched by hash (pin.mjs).
+// Needs no build: the release's programs and the daemon's library are stand-ins here (their bytes are not what is checked).
 
 import { strict as assert } from 'node:assert';
 import { spawnSync } from 'node:child_process';
@@ -17,6 +18,7 @@ const v2 = resolve(here, '../..');
 const dir = mkdtempSync(join(tmpdir(), 'souls-r17-served-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
 const sha = (b) => createHash('sha256').update(b).digest('hex');
+const pinned = JSON.parse(readFileSync(join(v2, 'client/release.json'), 'utf8')).version;
 
 test('A2: each served file\'s version, length and hash equal the manifest\'s', () => {
   const bins = join(dir, 'bins'), page = join(dir, 'page'), pkg = join(dir, 'pkg'), out = join(dir, 'bundle'), x = join(dir, 'x');
@@ -41,13 +43,16 @@ test('A2: each served file\'s version, length and hash equal the manifest\'s', (
     assert.deepEqual({ hash: `1220${sha(bytes)}`, bytes: bytes.length }, { hash: m.hash, bytes: m.bytes }, `${m.served} on disk`);
     rows.push(`${m.served} ${m.version} ${m.bytes} ${m.hash.slice(0, 16)}`);
   }
+  // The manifest is the world release's (2.5.0); the served client is the pinned `soul` release, at its own version.
   assert.equal(manifest.version, '2.5.0');
   // The frozen parts: one version line, `name: souls`, and soulClient's shape for the client and its skill.
   const eden = readFileSync(join(x, 'eden.mjs'), 'utf8');
-  assert.deepEqual(eden.match(/^const VERSION = "[^"]*";$/gm), ['const VERSION = "2.5.0";']);
-  assert.match(readFileSync(join(x, 'skill.md'), 'utf8'), /^---\nname: souls\n[\s\S]*version: "2.5.0"/);
-  assert.deepEqual(Object.keys(client).slice(0, 6), ['contract', 'version', 'bytes', 'sha256', 'minVersion', 'skill']);
-  assert.deepEqual({ v: client.version, b: client.bytes, s: client.sha256 }, { v: '2.5.0', b: Buffer.byteLength(eden), s: sha(Buffer.from(eden)) });
+  assert.deepEqual(eden.match(/^const VERSION = "[^"]*";$/gm), [`const VERSION = "${pinned}";`]);
+  assert.match(readFileSync(join(x, 'skill.md'), 'utf8'), new RegExp(`^---\\nname: souls\\n[\\s\\S]*version: "${pinned.replaceAll('.', '\\.')}"`));
+  // A release on the soul line (0.1.0 on) adds `line: "soul"` after the version; the frozen keys keep their order.
+  if ('line' in client) assert.equal(client.line, 'soul');
+  assert.deepEqual(Object.keys(client).filter((k) => k !== 'line').slice(0, 6), ['contract', 'version', 'bytes', 'sha256', 'minVersion', 'skill']);
+  assert.deepEqual({ v: client.version, b: client.bytes, s: client.sha256 }, { v: pinned, b: Buffer.byteLength(eden), s: sha(Buffer.from(eden)) });
   // Served at a world's address: /v1/config gives soulClient, a file its bytes.
   assert.deepEqual(JSON.parse(answer(x, '/w/eden/v1/config').body).soulClient, client);
   assert.deepEqual(answer(x, '/w/eden/eden.mjs').body, Buffer.from(eden));

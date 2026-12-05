@@ -69,7 +69,9 @@
 //   souls-god.mjs apply-batch <file> [--dry-run] [--terrain <file>]   a reviewed souls-named-batch/1 file (worlds/patches/*/batch.json):
 //                                                each thing it names (by its template name, or <building>/<thing>)
 //                                                found on the copy, never guessed; sent as edits of at most 256
-//                                                operations, each op's outcome a line; --dry-run sends nothing (named.mjs);
+//                                                operations, each op's outcome a line; it moves, turns, re-words, places
+//                                                (by the file's own name, kept as the thing's first alias) and removes;
+//                                                --dry-run sends nothing, checks each edit on the copy (named.mjs);
 //                                                --terrain <file> gives the ground's tiles to a copy that came without them
 //   place <kind> --in <id> --beside <id> [--dir n|ne|e|se|s|sw|w|nw] [--dist m]   beside another (default e, 1 m)
 //   place <kind> --on <id>                       in or on another: its first free slot for a thing, if it has one

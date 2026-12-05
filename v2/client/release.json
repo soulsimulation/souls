@@ -1,0 +1,11 @@
+{
+  "version": "1.0.0",
+  "sha256": "d51e6b5b3f703d79928b78e5de756f3e20f0d011f2506c858e3dd6d845d1d0ce",
+  "bytes": 5939200,
+  "kit": {
+    "version": "2.1",
+    "protocol": 2
+  },
+  "minVersion": "0.0.0",
+  "supported": []
+}

@@ -197,6 +197,20 @@ export class Wakes {
     return this.queue.length > 0 && !this.over(now);
   }
 
+  /** K47 (#6181): handed wakes a reader left out (its character budget) go back to the queue, before what queued since,
+   *  as expire() puts them back. Their delivery stays charged; they are handed at the next. Returns how many. */
+  unhand(ids) {
+    const back = this.held.flatMap((g) => g.wakes).filter((w) => ids.includes(w.wakeId));
+    if (!back.length) return 0;
+    for (const g of this.held) g.wakes = g.wakes.filter((w) => !back.includes(w));
+    this.held = this.held.filter((g) => g.wakes.length);
+    const since = this.queue;
+    this.queue = [];
+    this.merge(back);
+    this.merge(since);
+    return back.length;
+  }
+
   /** A command from the model's turn: what was handed was taken. */
   confirm() {
     this.held = [];

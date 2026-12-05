@@ -3533,7 +3533,7 @@ impl Clock {
                 Ok((c, mine, places, before)) => {
                     let part = Arc::clone(&c.part);
                     if let Some(b) = &mut self.bodies {
-                        if let Err(e) = places.install(&mut b.slots, &c.names) {
+                        if let Err(e) = places.install(&mut b.slots, &c.names, Some(&mut b.town)) {
                             self.faults += 1;
                             eprintln!("worldd: edit places {}", e.name);
                         }
