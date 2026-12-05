@@ -37,6 +37,16 @@ export function newer(a, b) {
 }
 /** The client's version line, the first `const VERSION = "x.y.z";` at the start of a line. */
 export const clientVersion = (text) => /^const VERSION = "(\d+\.\d+\.\d+)";$/m.exec(text)?.[1];
+/** Whether the home's client is this one (a v2 bundle), so its daemon can be started. */
+export const isServedClient = (file) => { try { return /^const FILES = /m.test(readFileSync(file, 'utf8')); } catch { return false; } };
+/**
+ * 4 Dec: the served (v2) line began again at 0.x while the client before it (tools/world-launcher, 2.36.x) has higher
+ * numbers. A home whose installed client is a bundle of that earlier line is older than any served client, whatever
+ * the numbers say; a home with no installed client is compared by number.
+ */
+export const onOldLine = (home) => { const f = join(home, 'bin', 'eden.mjs'); return existsSync(f) && !isServedClient(f); };
+/** Whether `served` is newer than the client the home has in use, `have`. */
+export const servedIsNewer = (home, served, have) => onOldLine(home) || newer(served, have);
 const skillVersion = (text) => /^---\n[\s\S]*?^\s*version:\s*"?([0-9][0-9.]*)"?\s*$/m.exec(text)?.[1];
 
 /** The site a world url names: its origin and path, with no query, fragment or trailing slash. */
@@ -171,7 +181,18 @@ export function clientVersions(home) {
   const cfg = json(['config.json']) ?? {}, kept = json(['.client-check.json']), site = siteOfHome(cfg);
   const local = xyz(cfg.client), served = site && kept?.site === site ? xyz(kept.served) : null;
   const skill = /^---\n[\s\S]*?^\s*version:\s*"?(\d+\.\d+\.\d+)"?\s*$/m.exec(read(['bin', 'skill.md']) ?? '')?.[1] ?? null;
-  return { local, served, skill, latest: served && newer(served, local) ? served : local };
+  return { local, served, skill, latest: served && servedIsNewer(home, served, local) ? served : local };
+}
+
+/**
+ * `version`, with no daemon: `clientVersions` after `clientUpdate`'s kept check (asked of the site at most once in 10
+ * minutes), and `behind` when the site serves a client newer than the one in use. `version` is the running copy's.
+ */
+export async function versionReport({ home, version, now, within }) {
+  await clientUpdate({ home, version, now, within }).catch(() => null);
+  const v = clientVersions(home), local = v.local ?? version ?? null;
+  const behind = !!(v.served && local && servedIsNewer(home, v.served, local) && v.served !== readConfig(home).skippedClient);
+  return { local, served: v.served, skill: v.skill, latest: behind ? v.served : local, behind };
 }
 
 /**
@@ -201,8 +222,6 @@ export async function libFor(home, version) {
   return lib;
 }
 
-/** Whether the home's client is this one (a v2 bundle), so its daemon can be started. */
-const isServedClient = (file) => { try { return /^const FILES = /m.test(readFileSync(file, 'utf8')); } catch { return false; } };
 
 /**
  * Stops each Soul's running daemon, and, when the home's client is a served v2 client, starts the next from it;
@@ -235,7 +254,7 @@ export async function upgradeBundle({ home, version }) {
   if (!site) return { current: true, version: have, note: 'no site yet: pair a Soul first' };
   const c = await servedBy(site);
   // A world that serves no files beside its client (today's, or a stand-in) has nothing for this step.
-  if (!Array.isArray(c.files) || !c.skill || !newer(c.version, have) || c.version === cfg.skippedClient) {
+  if (!Array.isArray(c.files) || !c.skill || !servedIsNewer(home, c.version, have) || c.version === cfg.skippedClient) {
     await libFor(home, have).catch(() => null);
     return { current: true, version: have, served: c.version };
   }
@@ -266,7 +285,7 @@ export async function clientUpdate({ home, version, now = Date.now(), within = C
       renameSync(join(home, `${CHECKED}.${process.pid}.tmp`), join(home, CHECKED));
     } catch { /* asked again next time */ }
   }
-  return X_Y_Z.test(served ?? '') && newer(served, have) && served !== cfg.skippedClient ? { from: have, to: served } : null;
+  return X_Y_Z.test(served ?? '') && servedIsNewer(home, served, have) && served !== cfg.skippedClient ? { from: have, to: served } : null;
 }
 
 /**
