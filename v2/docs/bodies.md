@@ -76,7 +76,16 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    **The walk's fields (T9b A3).** A walker waiting for a link taken in turns sets field 41 on its own body,
    `[link, distance µm]`, and clears it with `[]`; the world shows field 42 (1) on such a link and field 43, the body
    its owning node lets in, both read with `read(link)`. The owner reads the marks as of the last tick and writes
-   its grants; a walker never writes the link. **N10 and N9 (T9c #3127).** The world sets on a walker's body field
+   its grants; a walker never writes the link. A crossing of a link taken in turns lands only on a spot 315 mm from
+   every body, standing there or landing there: the far end's middle, else the nearest free spot along the end that
+   the end's span leaves room for; with none free, the crossing is held and the walker asks again each tick. A body
+   that comes to stand there while it is under way holds it at the end while it stands there, unless a spot along
+   the end is free, for at most 16 s whatever the walker's order; then it lands on the track's end, on the surface,
+   and is stepped out of any body's room (#5711), even a walker that ordered itself to stay while held: a step
+   out is the lesser harm than leaving the overlap. The ladder asks the bodies there to make way at 5 s and, at its
+   END, carries a walker back where it began if that is free, under the same hold. A body staying by its own order
+   on a narrow landing (the narrower of the link's two ends) counts against that end's room, so nobody is let in
+   toward it (#6263). **N10 and N9 (T9c #3127).** The world sets on a walker's body field
    44 (the shoulder turn, no body pushes it: an array of the ids of the still bodies within 1.2 m of it when the turn
    began, staying by their own order or with no walk, which it may squeeze past at one radius and slack while they
    stay still and are more than 3 m from its last goal, E16; every other body and every carried load keeps its whole
@@ -480,7 +489,14 @@ normalized revision pin. Procedural models were sampled once from the released s
 than creating a rig for each Soul. The released bakes and their simple meshes are installed byte for byte from their
 manifest pins (`v2/tools/import-body/released/`), never baked again: the rig's sines and exponentials differ in the
 last bit between machines, and a changed byte would change the preset's hash. A changed creature is a new preset.
-Meshes and sampled clips determine the admitted Small, Standard, Large or Giant class.
+Meshes and sampled clips determine the admitted Small (200 mm), Standard (280), Medium (390), Large (500) or Giant
+(1300) class, the smallest at or above the footprint: the widest the body reaches while it stands and walks (its
+`Idle`, `Walk` and `Run` clips, #6265); a gesture such as a dance plays but does not widen it. A preset re-measured
+this way is a new revision worn by its name; its earlier revision stays in the catalogue as `<preset>@<k>` (`pip@1`,
+`monster@1`), bytes unchanged, so a Soul wearing it keeps it. Medium (#6268) fits a body about 0.78 m wide through
+Eden's 900 mm doors and up its stairs: the twelve Little Martians up to 381 mm, Pip (384) and the ghost (315) each
+became a medium revision (`pip@2`, `ghost@1` and `<martian>@1` stay large). A kind made before Medium lists the four
+older classes in its `size` enum and keeps those bytes; a body whose class Medium does not change keeps its kind.
 
 A Soul uses `wear <preset-or-hash>`. Successful native admission records field32's content hash; refused fit keeps
 the previous body. Both live and history workers carry that field to the same crowd renderer. Only an absent hash

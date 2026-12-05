@@ -2649,8 +2649,8 @@ impl Bodies {
     /// The only way is blocked (0.132 A2-3, Gene's decision: no Soul is left stuck): walker `walker`'s walk stalled,
     /// and each still body on its line within [`sim::unstick::NEAR`] of it (no walk, no move, no seat, no order to stay,
     /// not carried) is stepped aside by the world, by the smallest step that clears the line to the corner it aims at
-    /// (`sim::unstick::aside`), at walking speed in a straight line. Returns each body stepped aside, from where to
-    /// where; none when nothing could be.
+    /// (`sim::unstick::way_aside`: one straight step, else two), at walking speed. Returns each body stepped aside,
+    /// from where to where; none when nothing could be.
     pub fn make_way(&mut self, walker: Id) -> Vec<(Id, Vec3, Vec3)> {
         let Some(me) = self.runner.controller.body(walker).copied() else {
             return Vec::new();
@@ -2695,18 +2695,20 @@ impl Bodies {
                 .map(|b| b.pose.position)
                 .chain(moved.iter().map(|&(_, _, to)| to))
                 .collect();
-            let walks = |to| {
+            let walks = |_, to| {
                 self.runner
                     .controller
                     .body(s)
                     .is_some_and(|b| self.town.may_walk_to(b, to))
             };
-            let Some(to) = sim::unstick::aside(&self.town, node, from, line, &taken, walks) else {
+            let Some(way) = sim::unstick::way_aside(&self.town, node, from, line, &taken, walks)
+            else {
                 continue;
             };
+            let to = *way.last().expect("a way aside has an end");
             let track = sim::controller::Track {
                 link: None,
-                line: vec![to],
+                line: way,
                 speed: WALK,
                 to: node,
                 arrive: None,

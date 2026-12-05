@@ -33,6 +33,8 @@ pub enum Size {
     Small,
     /// 0.28 m, today's walking body.
     Standard,
+    /// 0.39 m (#6268): a body about 0.78 m wide, which fits Eden's 900 mm doors and its 790 to 950 mm stairs.
+    Medium,
     /// 0.5 m.
     Large,
     /// 1.3 m, for explicitly admitted larger released bodies.
@@ -41,13 +43,20 @@ pub enum Size {
 
 impl Size {
     /// Every class, smallest first.
-    pub const ALL: [Size; 4] = [Size::Small, Size::Standard, Size::Large, Size::Giant];
+    pub const ALL: [Size; 5] = [
+        Size::Small,
+        Size::Standard,
+        Size::Medium,
+        Size::Large,
+        Size::Giant,
+    ];
 
     /// The class's radius, mm.
     pub const fn radius_mm(self) -> i64 {
         match self {
             Size::Small => 200,
             Size::Standard => 280,
+            Size::Medium => 390,
             Size::Large => 500,
             Size::Giant => 1_300,
         }
@@ -58,6 +67,7 @@ impl Size {
         match self {
             Size::Small => "small",
             Size::Standard => "standard",
+            Size::Medium => "medium",
             Size::Large => "large",
             Size::Giant => "giant",
         }

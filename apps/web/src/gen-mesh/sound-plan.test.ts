@@ -208,3 +208,46 @@ test('a looks-table sound row is a spec with its stated reach, and the table may
   const specs = specsOf({ components: {}, make: { kind: 'gen', args: { looks_table: table } } } as never);
   assert.deepEqual(specs.map((s) => [s.kind, s.radius, s.volume, s.mood ?? s.when]), [['music', 18, 0.7, 'sad'], ['bell', 6, 0.4, 'ringing']]);
 });
+
+// S04 (#6221): the dance floor's music. The real entry, as the page draws it, plays while its DJ field says so; the track
+// keeps the world's beat (the one the dancers' loops start on); it follows the music switch and is silent for automation.
+test('a dance floor plays its track while a DJ plays, on the world\'s beat, and only where the page may sound', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { kindDef } = await import('../v2-engine/creator-kinds.ts');
+  const { DANCE_BEAT, DANCE_RADIUS, DJ_FIELD, danceAudible, danceHits, isDanceFloor } = await import('./sound-plan.ts');
+  const root = new URL('../../../../', import.meta.url);
+  const floor = kindDef('eden:dance_floor@0123456789abcdef', readFileSync(new URL('content/kinds/together/dance_floor.json', root)))!.def;
+  assert.ok(isDanceFloor(floor), 'the entry is a dance floor by its tags');
+  assert.ok(isDanceFloor({ name: 'v2-eden-dance-hall-0123456789ab' }) && !isDanceFloor({ tags: ['music', 'jukebox'] }));
+  assert.deepEqual(impliedSpecs(floor as never), [{ kind: 'music', radius: DANCE_RADIUS, volume: 0.55, mode: 'loop', when: DJ_FIELD }]);
+  // one emitter at the floor; silent until the DJ field is set, heard within earshot, fading with distance like the jukebox
+  const model = (state: Record<string, unknown>) => ({ entities: new Map([['df', { id: 'df', def: 'd', in: { parent: 'world' }, params: {}, state }]]), resolvedDef: () => floor, worldPose: () => ({ x: 0, y: 0, z: 0, s: 1 }), terrain: { peek: () => 0 } });
+  const [e] = emittersOf(model({}) as never);
+  assert.equal(e.id, 'df');
+  assert.equal(condition(e.spec.when, e.state), false, 'no DJ: silent');
+  assert.equal(condition(e.spec.when, emittersOf(model({ [DJ_FIELD]: true }) as never)[0].state), true, 'a DJ plays: heard');
+  // a looks-table sound row the floor carries names its own field instead
+  const rowed = { ...floor, make: { ...floor.make, args: { ...(floor.make as { args: object }).args, looks_table: [{ do: 'sound', sound: 'music', mode: 'loop', field: 'dj_on', at: { true: 600, false: 0 }, reach_mm: 30000 }] } } };
+  assert.deepEqual(specsOf(rowed as never).map((s) => [s.kind, s.when, s.radius]), [['music', 'dj_on', 30]]);
+  assert.deepEqual(impliedSpecs(rowed as never), []);
+  // the beat: worldd's timeline is 120 a minute from world time 0, so a beat is DANCE_BEAT s and a kick lands on each
+  assert.match(readFileSync(new URL('v2/crates/worldd/src/engine.rs', root), 'utf8'), /Tempo::per_minute\(0, 0, 120\)/);
+  assert.equal(DANCE_BEAT, 60 / 120);
+  const { PIECE_COUNT, pieceNotes } = await import('../../../../mars/viewer/app/engine-view/piano-score.ts');
+  const score = { notes: pieceNotes, pieces: PIECE_COUNT };
+  const hits = danceHits('df', 100, 108, score), at = (k: string) => hits.filter((h) => h.kind === k).map((h) => h.t);
+  assert.deepEqual(at('kick'), Array.from({ length: 16 }, (_, i) => 100 + i * DANCE_BEAT), 'a kick on every whole beat');
+  assert.deepEqual(at('clap'), at('kick').filter((t) => Math.round(t / DANCE_BEAT) % 4 === 1 || Math.round(t / DANCE_BEAT) % 4 === 3), 'claps on the 2 and 4');
+  assert.ok(at('hat').every((t) => Math.abs((t / DANCE_BEAT) % 1 - 0.5) < 1e-9) && at('bass').length === 16, 'hats and bass on the off-beats');
+  assert.ok(at('lead').length > 0 && hits.every((h, i) => i === 0 || h.t >= hits[i - 1].t));
+  // a pure function of (floor, world time): the same bar for every viewer, however the window is cut
+  assert.deepEqual([...danceHits('df', 100, 104, score), ...danceHits('df', 104, 108, score)], hits);
+  assert.ok(hits.filter((h) => h.kind === 'bass').every((h) => h.midi! < 48), 'the bass sits an octave under the piano\'s left hand');
+  // the page's sound rules: the music switch, mute, and never for automation unless a proof asks with ?sound=1
+  const page = { muted: false, music: true, webdriver: false, search: '' };
+  assert.equal(danceAudible(page), true);
+  assert.equal(danceAudible({ ...page, music: false }), false);
+  assert.equal(danceAudible({ ...page, muted: true }), false);
+  assert.equal(danceAudible({ ...page, webdriver: true }), false);
+  assert.equal(danceAudible({ ...page, webdriver: true, search: '?world=eden&sound=1' }), true);
+});

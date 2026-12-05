@@ -18,6 +18,8 @@
 #   token (/v1/account/view-token, the owner's box and the private turns its Souls hear), and the pairing card approves
 #   an agent's login at /v1/account/requests/<id>. Today's pages ask their own world's /w/<slug>/v1/account/*, which
 #   stays with today's launcher. (Left out, the page's sign-in got 404 from the launcher on every try, 24 Nov.)
+# - The chat-app connector (#6198): /w/<slug>/mcp, its OAuth sign-in and their .well-known documents, for every world,
+#   to souls-mcp.service (7360). Today's launcher no longer answers them (it said 410 before).
 # A world that has not moved keeps every path on today's launcher, its bootstrap and v2 paths included; so does a
 # moved world's page, its client files and /v1/config (the launcher serves those for a moved world itself).
 #
@@ -82,6 +84,20 @@ https://soul.game {
     rewrite * /pair.html
     root * /srv/sim-worlds/production/apps/web/dist
     file_server
+  }
+  # The chat-app connector (K31 #6082, deployed by #6198; v2/docs/runbook/mcp.md): souls-mcp.service on loopback 7360.
+  # Every world's /w/<slug>/mcp and /w/<slug>/mcp/<token>, its OAuth sign-in (/w/<slug>/oauth/register|authorize|token|
+  # revoke) and their .well-known documents, at the site root and under /w/<slug>/. The connector refuses a world it
+  # does not serve. This file writes no access log, so no path (the token form carries a Soul's token) and no query
+  # (the sign-in's state and code) is logged. X-Forwarded-For is replaced with the visitor's address, never appended:
+  # the connector counts its sign-in limits per source from it.
+  @mcp path_regexp mcp ^/(w/[a-z0-9][a-z0-9-]{0,62}/(mcp(/[^/]+)?/?|oauth/(register|authorize|token|revoke)|\.well-known/(oauth-authorization-server|openid-configuration))|\.well-known/(mcp/server\.json|(oauth-protected-resource|oauth-authorization-server|openid-configuration)/w/[a-z0-9][a-z0-9-]{0,62}(/mcp)?))$
+  handle @mcp {
+    header X-Souls-System v2
+    header X-Robots-Tag "noindex, nofollow"
+    reverse_proxy localhost:7360 {
+      header_up X-Forwarded-For {client_ip}
+    }
   }
   # The watcher's look (O15, M10 #5490): look.mjs on loopback 8091, files only; it checks the watcher's token itself.
   handle /ops/watch {

@@ -1610,6 +1610,8 @@ fn i4575_two_souls_asking_for_a_place_at_once_are_given_different_places() {
 mod attend;
 #[path = "acts/borrowed.rs"]
 mod borrowed;
+#[path = "acts/crank_lamp.rs"]
+mod crank_lamp;
 #[path = "acts/crowd_5605.rs"]
 mod crowd_5605;
 #[path = "acts/effect_refused.rs"]
@@ -2375,7 +2377,48 @@ fn n1_a_still_body_in_the_only_way_is_stepped_aside_and_the_walker_arrives() {
         off <= i128::from(skills::route::AT_SPOT),
         "the walker arrived: {off} µm off"
     );
+    // #6196: the ring's gap keeps no straight way aside clear of its two sides (459 mm from each); the second body steps
+    // out of it in two legs, and never comes within two bodies' room of another body (#4215).
+    let others: Vec<Id> = std::iter::once(w1()).chain((40..47).map(id)).collect();
+    let closest = closest_to(&run, w2(), &others);
+    println!("N1 make-way: the second body came {closest} µm from another body at the closest");
+    assert!(
+        closest >= sim::unstick::APART,
+        "the step aside keeps two bodies' room: {closest} µm"
+    );
     run.world.stop();
+}
+
+/// How near `who` came to any of `others` on the plan, µm: the log replayed record by record, each record's poses read.
+fn closest_to(run: &Run, who: Id, others: &[Id]) -> i64 {
+    let log = run.store.0.lock().unwrap().bytes.clone();
+    let mut r = world();
+    let mut least = i64::MAX;
+    for rec in recover(&log).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        let p = Part::read(&rec).unwrap();
+        if p.effects.is_empty() {
+            continue;
+        }
+        r.apply(&p).expect("the log replays");
+        let t = r.tree();
+        let place = |n: Id| {
+            t.handle(n)
+                .and_then(|h| t.node(h))
+                .and_then(|n| n.place())
+                .map(|p| p.position)
+        };
+        let Some(a) = place(who) else { continue };
+        for &o in others {
+            if let Some(b) = place(o) {
+                let d = (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt();
+                least = least.min(d as i64);
+            }
+        }
+    }
+    least
 }
 
 /// E16 (#2787), a Soul staying in a doorway: the same ring, the second body in its only gap staying by its own order.
@@ -2844,29 +2887,47 @@ fn ringed_goal() -> Result<Bodies, replica::effects::Refusal> {
 }
 
 /// The walk is not ended short of its free spot by the ring: a way round and the world's ladder have their turn. The
-/// world steps the still body aside (make-way), and the walk arrives on its spot, a plain `done`.
+/// still body stands in the ring's only gap, 459 mm from the ring's bodies either side, and the walker comes to 318 mm
+/// behind it. Every way out of the gap passes a ring body or the walker nearer than two bodies' room, or closes on one
+/// faster than the guard lets a step aside (#6196): the only way out is back past the walker, and into the ring is its
+/// goal. So the world does not step it aside (before #6187 it was carried 176 mm past a ring body); the walk ends by
+/// name, and no body comes within two bodies' room of the still body.
 #[test]
-fn a2_4_a_walk_to_a_spot_ringed_by_bodies_arrives_through_make_way() {
+fn a2_4_a_still_body_in_the_rings_only_gap_is_never_moved_through_the_ring() {
     let run = lockstep_with(ringed_goal);
     let (answer, rungs) = walk_in(&run, east(), 600);
     let r = run.replay();
     let p = at(&r, w1());
     let off = (i128::from(p.x - east().x).pow(2) + i128::from(p.z - east().z).pow(2)).isqrt();
     let how = moves_ended(&run);
+    let others: Vec<Id> = std::iter::once(w1()).chain((60..67).map(id)).collect();
+    let closest = closest_to(&run, w2(), &others);
     println!(
-        "A2-4 ringed goal: {answer:?}; rungs {:?}; ended {off} µm from the goal; move-ended {how:?}; w2 at {:?}",
+        "A2-4 ringed goal: {answer:?}; rungs {:?}; ended {off} µm from the goal; move-ended {how:?}; w2 at {:?}; \
+         nearest another body came to it {closest} µm",
         names(&rungs),
         at(&r, w2())
     );
-    assert!(matches!(answer, (1, Ok(_))), "a done: {answer:?}");
-    assert!(
-        rungs.iter().any(|r| r.1 == "souls:step-aside"),
-        "the still body in the ring was stepped aside"
+    assert_eq!(
+        answer,
+        (1, Err("goal-unreachable".to_owned())),
+        "ended by name"
     );
-    assert_eq!(how, vec!["done".to_owned()], "a plain done, not short");
     assert!(
-        off <= i128::from(skills::route::AT_SPOT),
-        "on its spot: {off} µm off"
+        rungs
+            .iter()
+            .filter(|r| r.1 == "souls:step-aside")
+            .all(|r| r.2 != w2()),
+        "the still body in the gap is not stepped aside"
+    );
+    assert_eq!(
+        at(&r, w2()),
+        Vec3::new(east().x - 600_000, 0, east().z),
+        "never moved"
+    );
+    assert!(
+        closest >= sim::unstick::APART,
+        "two bodies' room kept: {closest} µm"
     );
     run.world.stop();
 }

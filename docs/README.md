@@ -58,6 +58,7 @@ Ownership rules for each directory: [repository layout](development/repository-l
 | plan custom bodies and non-humanoid actions | [custom body design](design/custom-bodies.md) |
 | plan the move of the Soul client to its own repository, the world kit and the client release | [the `soul` repository](design/soul-repository.md), [tranche #6050](https://github.com/soulsimulation/souls/issues/6050) |
 | build the Soul client's catalog, a creator's place names and labelled parts | [Soul catalog design](design/soul-catalog.md), [tranche #6050](https://github.com/soulsimulation/souls/issues/6050) |
+| keep several Souls alive from one long-lived agent session, and film them | [the director](design/multi-soul-director.md), [tranche #6050](https://github.com/soulsimulation/souls/issues/6050) |
 | diagnose experiences spanning an edge agent and world | [experience report design](design/experience-reports.md) |
 | work on god mode | [god mode](architecture/godmode.md), [safety](architecture/safety.md) |
 | know what Souls do by hand (lamps, doors, water, carrying, boards, music, play, tea) | [Soul Actions](architecture/soul-actions.md) |

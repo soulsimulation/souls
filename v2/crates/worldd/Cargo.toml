@@ -25,6 +25,10 @@ import-eden = { path = "../../tools/import-eden" }
 testworld = { path = "../../tools/testworld" }
 # A heap profile by allocation stack, for a test box only (M12, #5511): only with the `heap-profile` feature.
 dhat = { version = "0.3", optional = true }
+# M3 (#5483): the world's allocator, which gives freed memory back by itself (background decay), and its counts of
+# bytes in use and held for `health.json` (`memory`). Not with `heap-count` or `heap-profile`, which install their own.
+tikv-jemallocator = { version = "0.6", features = ["background_threads"] }
+tikv-jemalloc-ctl = { version = "0.6", features = ["stats"] }
 
 [features]
 # A test's long load, `$WORLDD_HOLD_LOAD_S` seconds of progress before `serve` loads (#4013, x5-start-progress.sh).

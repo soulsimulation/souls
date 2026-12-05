@@ -67,17 +67,38 @@ token, as before. The sign-in logs only `app registered`, `sign-in asked`, `sign
 `sign-in refused: <name>`, `connector made`, `token refreshed`, `connector refresh reused`, `connector soul refused`
 and `connector revoked`.
 
-### Production today (5 December 2026)
+### Production (#6198)
 
-soul.game does not serve this service: `/w/<slug>/mcp` and `/.well-known/mcp/server.json` answer 410 ("Souls does not
-serve MCP"), from the old server. For chat apps to reach a Soul, production needs, as the owner's decision:
+Each Engine v2 release puts the service in production (`v2/tools/ops/release/release.sh` `move`, its very last step,
+after the mailbox check: `mcp_move`): `mcp.tar` (`install.sh mcp`: the client's modules in the repository's layout,
+the daemon's library and the release's version) goes to `/usr/local/lib/souls/mcp`, its unit `souls-mcp.service`
+(`v2/tools/ops/units/`) is installed, it is restarted, and it must answer its card
+(`GET 127.0.0.1:7360/.well-known/mcp/server.json`, 200) within 30 s; then it is enabled at boot.
 
-1. The service running beside each v2 gateway, with `worlds.json` naming each world's gateway (the directory and the
-   site are soul.game, the default).
-2. The front door routing the paths above to it, with no access log for `/w/*/mcp/*`, `/w/*/oauth/*` logged without
-   the query string and rate-limited, `X-Forwarded-For` replaced with the client's address (and `--trust-proxy` if
-   the front door is not on loopback), and the old server's 410 for MCP removed.
-3. Nothing more for `eden_news`: soul.game serves the feed (`GET /v1/feed`) today.
+**When it does not answer, the release goes on.** The move prints `warn: release.mcp-unhealthy: …` and exits 0: the
+worlds, the page, the other services and the steps after the move (placement, news, tag, changelog) are not held. A
+connector that was healthy before (its unit enabled) is put back on its previous copy and unit and restarted; one
+that never was (not enabled: a first install, or a retry after one) gets its previous files back and is **stopped**,
+never restarted on a copy that never passed. Other endings: `warn: release.mcp-failed: … status <n>` (its move broke
+off; read the lines above it) and `warn: release.mcp-not-enabled: …` (it answers, but will not start at boot: run
+`systemctl enable souls-mcp.service`). **To retry**, fix the cause (`journalctl -u souls-mcp`), then run the same
+release's move again (`release-v2.yml` move, or `release.sh move <sha>` on the machine as root): it moves only what has
+not moved, so only the connector is tried again. The next release tries it too.
+
+The unit runs as `souls` in `souls.slice`, `MemoryMax=2G` with `--max-mb 1536` below it, `KillMode=mixed` and
+`OOMPolicy=continue` (a daemon killed for memory leaves the others serving), its private folder the state directory `/var/lib/souls-mcp` (0700). Before each start, `mcp-worlds.mjs` writes its
+`worlds.json` from the placement's record (`/var/lib/souls/routes/worlds.json`): each world not archived, at its own
+gatewayd on loopback. A world placed after the start is reached after the next start (each release restarts it).
+`/etc/souls/mcp.env` may set `MCP_ORIGIN` (default `https://soul.game`) and `MCP_MAX_MB`.
+
+The front door is `v2/tools/ops/proxy/soul-game-moved.caddy` (and `soul-game.caddy` after the switch): every path
+listed above goes to `localhost:7360` with `X-Forwarded-For` replaced by `{client_ip}`; the file writes no access log,
+so no path or query is logged. It is installed by hand, not by a release: `sudo bash moved-install.sh install` checks
+the service on loopback first, and after the reload that its card and a world's tokenless `/mcp` (401) come through
+the front door from it. The old server no longer answers 410 for MCP: a path that reaches it anyway is 404
+`mcp.not-here`, never a world's. Caddy has no rate limiter of its own, so `/w/*/oauth/*` is not rate-limited at the
+front door; the service's own limits per source (above) stand. `eden_news` needs nothing more: soul.game serves
+`GET /v1/feed`.
 
 **The front door must not log these paths.** The path form carries the Soul's token, for connector apps that
 cannot send a header. A proxy's access log of `/w/*/mcp/*` would hold the token. Turn the access log off for these

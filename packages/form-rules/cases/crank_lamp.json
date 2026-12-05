@@ -30,7 +30,7 @@
      }
     },
     "moves": {
-     "crank": {
+     "turn": {
       "reach_mm": 600
      },
      "press": {
@@ -76,7 +76,7 @@
      }
     },
     "moves": {
-     "crank": {
+     "turn": {
       "reach_mm": 600
      },
      "press": {
@@ -133,7 +133,7 @@
      }
     },
     "moves": {
-     "crank": {
+     "turn": {
       "reach_mm": 600
      },
      "press": {
@@ -193,7 +193,7 @@
      }
     },
     "moves": {
-     "crank": {
+     "turn": {
       "reach_mm": 600
      },
      "press": {
@@ -241,7 +241,7 @@
      }
     },
     "moves": {
-     "crank": {
+     "turn": {
       "reach_mm": 600
      },
      "press": {
@@ -260,7 +260,7 @@
     "need": 3,
     "detail": {
      "point": "crank",
-     "move": "crank"
+     "move": "turn"
     },
     "fix": {
      "step": "walk_to",
@@ -296,7 +296,7 @@
      }
     },
     "moves": {
-     "crank": {
+     "turn": {
       "reach_mm": 600
      },
      "press": {
@@ -342,7 +342,7 @@
      }
     },
     "moves": {
-     "crank": {
+     "turn": {
       "reach_mm": 600
      },
      "press": {
@@ -399,7 +399,7 @@
      }
     },
     "moves": {
-     "crank": {
+     "turn": {
       "reach_mm": 600
      },
      "press": {
@@ -462,7 +462,7 @@
      }
     },
     "moves": {
-     "crank": {
+     "turn": {
       "reach_mm": 600
      },
      "press": {
@@ -513,7 +513,7 @@
      }
     },
     "moves": {
-     "crank": {
+     "turn": {
       "reach_mm": 600
      },
      "press": {
@@ -568,7 +568,7 @@
      }
     },
     "moves": {
-     "crank": {
+     "turn": {
       "reach_mm": 600
      },
      "press": {
@@ -614,7 +614,7 @@
      }
     },
     "moves": {
-     "crank": {
+     "turn": {
       "reach_mm": 600
      },
      "press": {
@@ -671,7 +671,7 @@
      }
     },
     "moves": {
-     "crank": {
+     "turn": {
       "reach_mm": 600
      },
      "press": {
@@ -734,7 +734,7 @@
      }
     },
     "moves": {
-     "crank": {
+     "turn": {
       "reach_mm": 600
      },
      "press": {
@@ -785,7 +785,7 @@
      }
     },
     "moves": {
-     "crank": {
+     "turn": {
       "reach_mm": 600
      },
      "press": {
@@ -840,7 +840,7 @@
      }
     },
     "moves": {
-     "crank": {
+     "turn": {
       "reach_mm": 600
      },
      "press": {
@@ -886,7 +886,7 @@
      }
     },
     "moves": {
-     "crank": {
+     "turn": {
       "reach_mm": 600
      },
      "press": {
@@ -943,7 +943,7 @@
      }
     },
     "moves": {
-     "crank": {
+     "turn": {
       "reach_mm": 600
      },
      "press": {
@@ -1006,7 +1006,7 @@
      }
     },
     "moves": {
-     "crank": {
+     "turn": {
       "reach_mm": 600
      },
      "press": {
@@ -1057,7 +1057,7 @@
      }
     },
     "moves": {
-     "crank": {
+     "turn": {
       "reach_mm": 600
      },
      "press": {
@@ -1112,7 +1112,7 @@
      }
     },
     "moves": {
-     "crank": {
+     "turn": {
       "reach_mm": 600
      },
      "press": {
@@ -1152,7 +1152,7 @@
      }
     },
     "moves": {
-     "crank": {
+     "turn": {
       "reach_mm": 600
      },
      "press": {
@@ -1207,7 +1207,7 @@
      }
     },
     "moves": {
-     "crank": {
+     "turn": {
       "reach_mm": 600
      },
      "press": {
@@ -1252,7 +1252,7 @@
      }
     },
     "moves": {
-     "crank": {
+     "turn": {
       "reach_mm": 600
      },
      "press": {
@@ -1309,7 +1309,7 @@
      }
     },
     "moves": {
-     "crank": {
+     "turn": {
       "reach_mm": 600
      },
      "press": {

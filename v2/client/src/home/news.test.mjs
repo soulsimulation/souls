@@ -2,6 +2,7 @@
 // the platform feed from its news.jsonl.
 import { strict as assert } from 'node:assert';
 import { execFile } from 'node:child_process';
+import { createServer } from 'node:http';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -91,15 +92,22 @@ test('#6072 A2: no command checks news in the background; a read is fresh, kept 
 test('#6072 A5: a release item carries its client version, and news says behind exactly when version does', async () => {
   const at = '2026-12-05T12:00:00.000Z', item = { id: 'f1', at, kind: 'release', version: '0.131.0', title: 'Soul 0.131', body: '' };
   const get = () => Promise.resolve({ ok: true, json: async () => ({ items: [item], next: 'f1' }) });
-  for (const client of ['0.130.0', '0.131.0', '0.132.0']) {
-    const home = homeOn(`v-${client}`, { garden: { url: `${base}/w/garden/` } });
-    // The home's site serves 0.131.0, as its kept check says: `version` reads that and asks no site.
-    writeFileSync(join(home, 'config.json'), JSON.stringify({ worlds: { garden: { url: `${base}/w/garden/` } }, client, clientSite: base }), { mode: 0o600 });
-    writeFileSync(join(home, '.client-check.json'), JSON.stringify({ site: base, at: Date.now(), served: '0.131.0' }), { mode: 0o600 });
-    const [r] = (await newsCommand(home, [], { get })).items, v = await versionReport({ home });
-    assert.equal(r.version, '0.131.0');
-    assert.equal(r.behind, v.behind, client);
-    assert.equal(r.behind, client === '0.130.0', client);
+  // The home's client site serves 0.131.0 now: `version` asks it each time (#6190), never a kept check.
+  const served = createServer((req, res) => res.end(JSON.stringify({ soulClient: { version: '0.131.0', files: [], skill: { version: '0.131.0' } } })));
+  await new Promise((ok) => served.listen(0, '127.0.0.1', ok));
+  const clientSite = `http://127.0.0.1:${served.address().port}`;
+  try {
+    for (const client of ['0.130.0', '0.131.0', '0.132.0']) {
+      const home = homeOn(`v-${client}`, { garden: { url: `${base}/w/garden/` } });
+      writeFileSync(join(home, 'config.json'), JSON.stringify({ worlds: { garden: { url: `${base}/w/garden/` } }, client, clientSite }), { mode: 0o600 });
+      const [r] = (await newsCommand(home, [], { get })).items, v = await versionReport({ home });
+      assert.equal(r.version, '0.131.0');
+      assert.equal(v.served, '0.131.0', client);
+      assert.equal(r.behind, v.behind, client);
+      assert.equal(r.behind, client === '0.130.0', client);
+    }
+  } finally {
+    served.close();
   }
 });
 

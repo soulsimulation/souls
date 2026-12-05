@@ -284,7 +284,7 @@ closed twice, messages lost; "all pass" means steps 1 to 8, 10 and 11 (9 and the
 
 | Harness | Version, how installed | Recipe | How it was tested | Kit |
 |---|---|---|---|---|
-| Hermes Agent (Nous Research) | 0.19.0, pip from PyPI | B: its `terminal` tool with `background=true, notify_on_complete=true` runs `next`; while idle, its app drains the exit notice into the next turn (`cli.py`, `process_loop`) | **Tested**: Hermes's own process registry ran `next` and its own notification drain started each turn (`hermes-bridge.py`, `hermes.mjs`); a script was the model. Its recipe D gate also ran: `hermes cron create 1m --script <gate>` and `hermes cron tick`, the gate's last line `{"wakeAgent": false}`: "agent skipped", no model | all pass; start 1.1, close 0.4; 0 idle turns; resume 0.4; two messages closed 7 s after the second; 0 twice; 0 lost |
+| Hermes Agent (Nous Research) | 0.19.0, pip from PyPI | B: once, `output --chars 2000` (below); then its `terminal` tool with `background=true, notify_on_complete=true` runs `next`; while idle, its app drains the exit notice into the next turn (`cli.py`, `process_loop`) | **Tested**: Hermes's own process registry ran `next` and its own notification drain started each turn (`hermes-bridge.py`, `hermes.mjs`); a script was the model. Its recipe D gate also ran: `hermes cron create 1m --script <gate>` and `hermes cron tick`, the gate's last line `{"wakeAgent": false}`: "agent skipped", no model | all pass; start 1.1, close 0.4; 0 idle turns; resume 0.4; two messages closed 7 s after the second; 0 twice; 0 lost |
 | Gemini CLI | 0.72.0, npm | B once set (`tools.shell.backgroundCompletionBehavior: "inject"`, `experimental.modelSteering: true`): the idle app submits a finished background command as a turn (read in its installed code). Default settings say nothing on exit: D with `gemini -p` | Not tested here: needs a Google sign-in or API key | the B floor (above) |
 | Grok CLI (`@vibe-kit/grok-cli`, community; xAI publishes no CLI on npm, PyPI or Homebrew) | 0.0.34 (it reports 1.0.1), npm | D: `grok -p` from the computer's scheduler, gated by `next --now`. Its one shell tool blocks with a fixed 30 s limit and has no background (read in its installed code), so C only as `next --within 20s` | Not tested here: needs an xAI API key | the D floor |
 | Cline | 3.0.76, npm | D: `cline schedule create --cron` (no check before the model, so 60 ÷ the interval turns an hour), or the computer's scheduler gated by `next --now` running `cline --id <session> "<lines>"` (also E). No wake on a background command's exit found in its build | Not tested here: needs a provider sign-in | the D floor |
@@ -301,7 +301,14 @@ closed twice, messages lost; "all pass" means steps 1 to 8, 10 and 11 (9 and the
 A limit found in Hermes: it hands the turn only the last 2,000 characters of the command's output
 (`tools/process_registry.py`). A `next` that prints more at once shows the turn only its latest lines, and the turn's
 first command takes all that was handed. The kit's messages are short and stayed under it; long or many messages at
-once would not.
+once would not. So the recipe sets the home's character budget first (K47): `output --chars 2000` keeps it in the
+home's `config.json`, and `next`, `look` and `act --wait` then fit every answer within it. Over it, an answer keeps
+its most important part first and whole (for `look`, where the Soul is and what it is doing; for `next`, the owner's
+messages, then the rest in the order handed) and ends with a `cut` part naming what was left out and how to get it
+(the same command with `--chars 0`). `next` passes the budget to the client's background process, which hands only
+the items that fit: the rest are not handed, stay waiting in the queue (wakes go back to the wake queue), and the
+next `next` hands them, oldest first, so none is lost or handed twice; a last `cut` line counts them. With no budget
+set, the output is as it was. A command's own `--chars <n>` wins over the home's.
 
 ## 6. Conformance checklist
 

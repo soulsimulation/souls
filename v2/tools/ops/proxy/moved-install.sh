@@ -12,6 +12,7 @@
 #      that worlds.json names the loopback gateway on <port> for that world, that the line's kind matches the world's
 #      `canonical` (moved-world for a canonical world, moved-gateway for any other), that the gatewayd there opens
 #      /v2/ws (101), and for a moved-world line that the viewers' origin gives the bootstrap; and the pairing card file;
+#      when the file routes the chat-app connector (#6198), that it answers its card on loopback;
 #      and it loads each moved world's page config through the front door as it is now (window.__simConfig);
 #   3. keeps the file it replaces as /etc/caddy/soul-game.caddy.before-last-install, and the first original as
 #      /etc/caddy/soul-game.caddy.before-moved (both outside sites/, so Caddy never imports them);
@@ -19,7 +20,8 @@
 #   5. reloads Caddy, then through the front door: each moved world's /w/<slug>/v2/ws opens (101); a moved-world's
 #      bootstrap comes from the new system and a moved-gateway's from the launcher; each page config that loaded
 #      before still loads, for its own world; an unmoved world's path and / reach the launcher. On a failure it puts
-#      the replaced file back and reloads again.
+#      the replaced file back and reloads again. With the connector routed, its card comes through the front door from
+#      it, and a moved world's /mcp asked with no token gets its 401.
 # The one-line undo, if this script is not at hand:
 #   sudo cp -a /etc/caddy/soul-game.caddy.before-moved /etc/caddy/sites/soul-game.caddy && sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
 #
@@ -41,6 +43,7 @@ SITE_LINE="${SITE_LINE:-$SITE}"   # the installed site block's addresses
 CA=(); [ -n "${CURL_CA:-}" ] && CA=(--cacert "$CURL_CA")
 DIRECTORY="${DIRECTORY:-localhost:7310}"
 ORIGIN="${ORIGIN:-localhost:7320}"
+MCP="${MCP:-localhost:7360}"   # the chat-app connector (souls-mcp.service, #6198), when the file routes to it
 ROUTES="${ROUTES:-/var/lib/souls/routes/worlds.json}"
 WEB="${WEB:-/srv/sim-worlds/production/apps/web/dist}"
 # How this host reaches its own front door: https://soul.game through loopback, unless FRONT names another address.
@@ -54,8 +57,8 @@ via() { # curl <args...> <path> through the front door
   if [ -n "$FRONT" ]; then curl -s ${CA[@]+"${CA[@]}"} "$@" "$FRONT$path"
   else curl -s ${CA[@]+"${CA[@]}"} "$@" --resolve "${SITE#https://}:443:127.0.0.1" "$SITE$path"; fi
 }
-front() { # GET <path> through the front door; prints the status, then the X-Souls-System header's value
-  via -o /dev/null -D - --max-time 10 "$1" | tr -d '\r' | awk 'NR==1{s=$2} tolower($1)=="x-souls-system:"{h=$2} END{print s" "(h?h:"today")}'
+front() { # [curl args...] <path> (a GET unless the args say) through the front door; prints the status, then the X-Souls-System header's value
+  via -o /dev/null -D - --max-time 10 "$@" | tr -d '\r' | awk 'NR==1{s=$2} tolower($1)=="x-souls-system:"{h=$2} END{print s" "(h?h:"today")}'
 }
 key() { openssl rand -base64 16; }   # a fresh Sec-WebSocket-Key for each request
 upgrade() { # the status a WebSocket upgrade of <url> gets (101 when a socket opens); curl then waits, so it is cut at 3 s.
@@ -93,6 +96,12 @@ install)
   [ -n "$LINES" ] || { say "no 'import moved-world|moved-gateway <slug> <port>' line in $SRC: nothing changed"; exit 1; }
   say "launcher port $PORT, trusted proxies '$PROXIES', moved worlds: $(echo "$LINES" | cut -d' ' -f2 | tr '\n' ' ')"
   curl -fsS --max-time 10 -o /dev/null "http://$DIRECTORY/pair" || { say "the directory ($DIRECTORY) does not answer its pairing card: nothing changed"; exit 1; }
+  ROUTES_MCP=0; grep -q '^[^#]*localhost:7360' "$SRC" && ROUTES_MCP=1
+  if [ "$ROUTES_MCP" = 1 ]; then
+    curl -fsS --max-time 10 -o /dev/null "http://$MCP/.well-known/mcp/server.json" \
+      || { say "the chat-app connector ($MCP) does not answer its card (souls-mcp.service, moved by the release): nothing changed"; exit 1; }
+    say "the chat-app connector ($MCP) answers its card"
+  fi
   BEFORE=""
   while read -r kind w p; do
     read -r g canonical <<< "$(route_of "$w")"
@@ -114,7 +123,7 @@ install)
   if [ -f "$SAVED" ]; then say "the replaced file is $PREVIOUS; the original stays $SAVED"; else cp -a "$LIVE" "$SAVED" || { say "could not save $LIVE: nothing changed"; exit 1; }; say "saved $LIVE as $SAVED"; fi
   # values go into directives only, never into the comments
   sed -e "/^[[:space:]]*#/!s|@@LAUNCHER_PORT@@|$PORT|g" -e "/^[[:space:]]*#/!s|@@TRUSTED_PROXIES@@|$PROXIES|g" \
-      -e "/^[[:space:]]*#/!s|localhost:7310|$DIRECTORY|g" -e "/^[[:space:]]*#/!s|localhost:7320|$ORIGIN|g" \
+      -e "/^[[:space:]]*#/!s|localhost:7310|$DIRECTORY|g" -e "/^[[:space:]]*#/!s|localhost:7320|$ORIGIN|g" -e "/^[[:space:]]*#/!s|localhost:7360|$MCP|g" \
       -e "s|/srv/sim-worlds/production/apps/web/dist|$WEB|g" -e "s|^https://soul.game {|$SITE_LINE {|" "$SRC" > "$LIVE.new" \
     && mv "$LIVE.new" "$LIVE" || { restore "$PREVIOUS"; say "could not write $LIVE: Caddy NOT reloaded"; exit 1; }
   if ! validate; then restore "$PREVIOUS"; say "caddy validate failed: the replaced file is back, Caddy NOT reloaded"; exit 1; fi
@@ -131,6 +140,11 @@ install)
   done <<< "$LINES"
   r="$(front "/w/$OLD_WORLD/v1/bootstrap")"; say "front door /w/$OLD_WORLD/v1/bootstrap (not moved): $r"; [ "${r#* }" = today ] || bad=1
   r="$(front "/")"; say "front door /: $r"; [ "${r#* }" = today ] || bad=1
+  if [ "$ROUTES_MCP" = 1 ]; then   # the connector's card, and a world's /mcp asked with no token: its 401, not the launcher
+    r="$(front "/.well-known/mcp/server.json")"; say "front door /.well-known/mcp/server.json: $r"; [ "$r" = "200 v2" ] || bad=1
+    w="$(head -1 <<< "$LINES" | cut -d' ' -f2)"
+    r="$(front -X POST "/w/$w/mcp")"; say "front door POST /w/$w/mcp (no token): $r"; [ "$r" = "401 v2" ] || bad=1
+  fi
   if [ "$bad" = 1 ]; then restore "$PREVIOUS"; $RELOAD; say "the front door did not answer as it should: the replaced file is back and reloaded"; exit 1; fi
   say "installed; back one install: restore $PREVIOUS; to the original: sudo bash $here/moved-install.sh undo"
   ;;

@@ -145,6 +145,20 @@ test('4 Dec: `version` answers with no daemon, and a failing status or look stil
   serving = '1.1.0';
 });
 
+test('#6190: `version` says what the site serves now, not the kept check of a few minutes ago', async () => {
+  const home = homeWith('versionnow', { client: '1.0.0', clientSite: site });
+  serving = '1.0.0';
+  asked = 0;
+  assert.equal((await souls(home, 'version')).served, '1.0.0');
+  serving = '1.2.0'; // the world serves a newer client a minute later; the kept check still says 1.0.0
+  assert.deepEqual(await clientUpdate({ home, now: Date.now() }), null, 'the kept check, for `status` and `look`');
+  const now = await souls(home, 'version');
+  assert.deepEqual([now.served, now.latest, now.behind], ['1.2.0', '1.2.0', true]);
+  assert.equal(asked, 2, 'each `version` asks the site once');
+  assert.deepEqual(await clientUpdate({ home, now: Date.now() }), { from: '1.0.0', to: '1.2.0' }, 'and keeps what it heard');
+  serving = '1.1.0';
+});
+
 test('the skill and the home\'s guide say: at a session\'s start, run `upgrade` and tell the owner what changed', () => {
   const skill = readFileSync(join(dirname(CLI), '../../skill/SKILL.md'), 'utf8');
   // K32 (#6083): the core's first step of a session, the same rule.

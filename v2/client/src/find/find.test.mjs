@@ -174,6 +174,21 @@ test('K09a: find matches on what a row is in and on what it offers, and says why
   }
 });
 
+test('#6190: the asking Soul\'s own body is never found, nor named as nearest; another Soul\'s still is', () => {
+  const souls = { 'souls:body': { slots: { a: { posture: 'sit' } }, forms: { wave: {} } } };
+  const withBodies = [...k09, { id: 'me-1', name: 'Oriel', kind: 'souls:body', soul: 's_me' }, { id: 'you-1', name: 'Moss', kind: 'souls:body', soul: 's_you' }];
+  for (const rows of [withBodies, new Map(withBodies.map((r) => [r.id, r]))]) {
+    const kinds = { ...entries, ...souls };
+    assert.ok(find(rows, 'somewhere to sit', { kinds }).found.some((x) => x.id === 'me-1'), 'without `self`, a body that offers sit is found');
+    const sit = find(rows, 'somewhere to sit', { kinds, self: 's_me' });
+    assert.deepEqual(sit.found.map((x) => x.id).sort(), ['b1', 'b2', 'c1', 'you-1'], 'every seat and the other Soul\'s body, never the asker\'s');
+    assert.deepEqual(find(rows, 'oriel', { kinds, self: 's_me' }).found, [], 'by name');
+    assert.ok(!find(rows, 'me-1', { kinds, self: 'me-1' }).found.some((x) => x.id === 'me-1'), 'by its id given whole, `self` the body\'s id');
+    assert.deepEqual(find(rows, 'wave', { kinds, self: 's_me' }).found.map((x) => x.id), ['you-1'], 'by what it offers');
+    assert.ok(!(find(rows, 'oriell bench', { kinds, self: 's_me' }).near ?? []).some((x) => x.id === 'me-1'), 'never named as nearest');
+  }
+});
+
 test('K09a: --in and --verb filter exactly, alone or with words', () => {
   const ids = (words, opts) => find(k09, words, { kinds: entries, ...opts }).found.map((x) => x.id).sort();
   assert.deepEqual(ids('', { in: 'p' }), ['b2', 'c1'], 'by the place\'s id');

@@ -18,6 +18,8 @@ use sim::checkpoint::{Blobs, Checkpoints, restore};
 use sim::host::Runner;
 use sim::links::{Doors, Kind};
 use sim::spots::{Ask, CLEAR, Entry, Ground, Spots, Target, to_segment};
+use sim::unstick::{APART, Ladder, Rung};
+use sim::walk::World;
 use sim::walk::town::{Town, level_part};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -555,7 +557,10 @@ fn a2_a3_eight_nearest_clear_point_cases() {
 }
 
 /// A3: a body whose own order is to stay at a doorway stays: spots are granted round it, none in the doorway, and
-/// nothing moves or refuses it.
+/// nothing moves or refuses it. The doorway's both ends are on the floor and the body stays on one's middle: a
+/// crossing toward that end has nowhere to land (the end is too narrow for a spot beside it), so it is never let in
+/// (#6263; before, three crossings landed 0 mm from the staying body and all six stood). The three whose spots lie
+/// through the doorway are ended by name by the ladder, never left waiting; the other three stand round it.
 #[test]
 fn a3_a_body_staying_in_a_doorway_is_left_there() {
     let (mut t, nodes) = town();
@@ -584,8 +589,30 @@ fn a3_a_body_staying_in_a_doorway_is_left_there() {
         )
         .unwrap();
     }
-    for _ in 0..200 {
-        c.tick(&mut t).unwrap();
+    // The ladder over each walk once its spot is granted, as a served world keeps each walk the planner placed
+    // (`worldd::unstick::Unstuck::planned`).
+    let mut ladder = Ladder::new();
+    let mut nearest = i128::MAX;
+    for _ in 0..400 {
+        for k in 10..16 {
+            if ladder.order(id(k)).is_none()
+                && !c.ended.contains_key(&id(k))
+                && let Some(&at) = c.granted.get(&id(k))
+            {
+                let p = c.controller.body(id(k)).unwrap().pose.position;
+                let legs = t.plan(&stand(&t, id(k), f0, p), f0, at).unwrap();
+                ladder.add(id(k), id(7000 + k), SPEED, f0, at, legs);
+            }
+        }
+        ladder.step(&mut c, &mut t).unwrap();
+        for k in 10..16 {
+            let p = c.controller.body(id(k)).unwrap().pose.position;
+            if c.controller.carrying(id(k)).is_none() {
+                nearest = nearest.min(
+                    (i128::from(p.x - mouth.x).pow(2) + i128::from(p.z - mouth.z).pow(2)).isqrt(),
+                );
+            }
+        }
     }
     let still = c.controller.body(id(1)).unwrap();
     assert_eq!(
@@ -598,10 +625,23 @@ fn a3_a_body_staying_in_a_doorway_is_left_there() {
     );
     let n = no_place_in_a_passage(&t);
     let standing = (10..16).filter(|k| arrived(&c, id(*k)).is_some()).count();
+    let named: Vec<&str> = (10..16)
+        .filter_map(|k| {
+            ladder.log.iter().find_map(|r| match r.rung {
+                Rung::Ended { name, .. } if r.who == id(k) => Some(name),
+                _ => None,
+            })
+        })
+        .collect();
     println!(
-        "A3: a body stays at the doorway's mouth; {standing} of 6 sent there stand round it; {n} places, none in a passage"
+        "A3: a body stays at the doorway's mouth; {standing} of 6 sent there stand round it, {} ended by name {named:?}; \
+         the nearest any came to it {} mm; {n} places, none in a passage",
+        named.len(),
+        nearest / 1000
     );
-    assert_eq!(standing, 6);
+    assert!(nearest >= i128::from(APART), "none within APART of it");
+    assert_eq!(standing + named.len(), 6, "each stands or is ended by name");
+    assert!(standing >= 3);
 }
 
 /// A5: a spot is released when its holder's order ends mid-walk, or when it leaves; then another is granted it.
