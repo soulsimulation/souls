@@ -25,11 +25,16 @@
 //!   behind a body waiting for the same link within [`BEHIND`] and nearer. Those waiting push only each other. A
 //!   standing waiter steps aside, square to the line between them, for a walker let into a narrow place near it (for
 //!   its own link, one farther from the end) and for a walker not waiting that touches it, so a queue never stands in
-//!   a mouth or walls a walker in. A walker without leave inside [`KEEP`] of the near end steps back out of it. A wide
+//!   a mouth or walls a walker in; a marked waiter anywhere within [`MARK`] does so, not only one in the queue
+//!   (#6131). A walker not waiting passes waiting bodies one radius and [`SLACK`] off, not two radii, and one let in
+//!   passes any body at rest so, as under the shoulder turn: a walker coming off a flight crosses the crowd at its
+//!   foot, and one let in is never walled in short of the end its turn holds (#6131). A walker without leave inside
+//!   [`KEEP`] of the near end steps back out of it. A wide
 //!   link whose mouth is crowded ([`CROWD`] within [`CROWD_AT`]) is marked waiting for too, and taken in turns while
 //!   anyone waits for it (0.133 A2-4).
 //! - **As near as the crowd allows.** Held near its goal (within [`CROWDED`]) by a body at rest nearer it, the walk is
-//!   done short of it and says so: [`F_SHORT`] on its body, which the world names in the walk's `done` (A2-4). A walk
+//!   done short of it and says so: [`F_SHORT`] on its body, which the world names in the walk's `done` (A2-4), but
+//!   never touching a body waiting for a link, which it could wall in for good (#6131). A walk
 //!   to its own granted spot (N9) ends short only when a body at rest stands on that spot (within two radii of it), or
 //!   once held so [`CROWD_TICKS`] ticks in all: a way round and the world's ladder have had their turn first.
 //! - **Along an edge.** The mover slides the part of a step past the ground's edge along it. A step that left the body
@@ -613,26 +618,32 @@ impl Skill for Route {
                 walk(host, step);
                 return Progress::Going;
             }
-            if gap <= QUEUE || (gap <= MARK && behind) {
-                // A walker let into its own narrow place close by: it stands aside, square to the line between
-                // them, so it never stands in the mouth that walker goes to (#4215, N8).
-                let reach = 2 * (2 * self.room + SLACK);
-                // For its own link, only one farther from the end than itself: one nearer it is not held by it.
-                // A walker not waiting that it touches (within two spaces and two steps): it stands aside from that
-                // one too, so a queue never walls a walker in (#4215).
-                let touch = 2 * self.room + SLACK + 2 * self.speed * self.tick / 1_000_000;
-                let by =
-                    near.iter()
-                        .filter(|n| dist(n) <= reach)
-                        .find(|n| match mark_of(host, n.id) {
-                            Some((l, g)) => {
-                                (Some(l) != leg.link || g > gap)
-                                    && host.read(l).and_then(|s| {
-                                        s.fields.get(&F_GRANTED).and_then(|v| read_id(v).ok())
-                                    }) == Some(n.id)
-                            }
-                            None => dist(n) <= touch,
-                        });
+            // In the queue: near the end, or behind one waiting nearer it.
+            let queued = gap <= QUEUE || (gap <= MARK && behind);
+            // A walker let into its own narrow place close by: it stands aside, square to the line between
+            // them, so it never stands in the mouth that walker goes to (#4215, N8).
+            let reach = 2 * (2 * self.room + SLACK);
+            // For its own link, only one farther from the end than itself: one nearer it is not held by it.
+            // A walker not waiting that it touches (within two spaces and two steps): it stands aside from that
+            // one too, so a queue never walls a walker in (#4215). One marked anywhere within MARK does, not only
+            // one in the queue: a walker coming off a flight crosses the whole crowd at its foot (#6131).
+            let touch = 2 * self.room + SLACK + 2 * self.speed * self.tick / 1_000_000;
+            let by = if gap <= MARK {
+                near.iter()
+                    .filter(|n| dist(n) <= reach)
+                    .find(|n| match mark_of(host, n.id) {
+                        Some((l, g)) => {
+                            (Some(l) != leg.link || g > gap)
+                                && host.read(l).and_then(|s| {
+                                    s.fields.get(&F_GRANTED).and_then(|v| read_id(v).ok())
+                                }) == Some(n.id)
+                        }
+                        None => dist(n) <= touch,
+                    })
+            } else {
+                None
+            };
+            if queued || by.is_some() {
                 let Some(n) = by else {
                     self.aside = None;
                     walk(host, [0, 0]);
@@ -787,11 +798,26 @@ impl Skill for Route {
         // walk's last goal (no walk ends inside a Soul standing on its goal), every other body and every carried load
         // keep their whole space.
         let goal = (leg.link.is_none() && self.leg + 1 == self.legs.len()).then_some(leg.to);
+        // A walker not waiting (one let in, or one coming off a flight through the crowd at its foot) passes a body
+        // standing in a queue the same way: one radius off, so a queue never walls it in. One let into a narrow
+        // place passes any body standing so: its turn holds the place for both queues (#6131).
+        let queue: Vec<Id> = if wait {
+            Vec::new()
+        } else {
+            near.iter()
+                .filter(|n| {
+                    mark_of(host, n.id).is_some()
+                        || granted && n.velocity.x == 0 && n.velocity.z == 0
+                })
+                .map(|n| n.id)
+                .collect()
+        };
         let squeezed = |n: &Near| {
-            past.as_ref().is_some_and(|ids| ids.contains(&n.id))
-                && n.velocity.x == 0
-                && n.velocity.z == 0
-                && goal.is_none_or(|g| len([n.position.x - g.x, n.position.z - g.z]) > CROWDED)
+            queue.contains(&n.id)
+                || past.as_ref().is_some_and(|ids| ids.contains(&n.id))
+                    && n.velocity.x == 0
+                    && n.velocity.z == 0
+                    && goal.is_none_or(|g| len([n.position.x - g.x, n.position.z - g.z]) > CROWDED)
         };
         let squeeze = self.room + SLACK;
         let step = guard_by(
@@ -840,7 +866,13 @@ impl Skill for Route {
         let in_mouth = self
             .landed
             .is_some_and(|l| len([p.x - l.x, p.z - l.z]) < MOUTH);
-        if last && !in_mouth && gap <= CROWDED && len(step) * 4 < len(want) {
+        // Nor touching a body waiting for a link: standing there for good, it could wall that one in (#6131).
+        let touch = room + 2 * self.speed * self.tick / 1_000_000;
+        let by_waiter = || {
+            near.iter()
+                .any(|n| dist(n) <= touch && mark_of(host, n.id).is_some())
+        };
+        if last && !in_mouth && gap <= CROWDED && len(step) * 4 < len(want) && !by_waiter() {
             let reach = room + self.speed * self.tick / 1_000_000;
             let to_goal = |q: Vec3| len([leg.to.x - q.x, leg.to.z - q.z]);
             // A walk to its own granted spot is not held by others on theirs: it passes between them (N9).
