@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-05 #6065 (K15 of the Soul client tranche #6050; the catalog design docs/design/soul-catalog.md section 4): a new Engine v2 entry eden:part (content/kinds/places/part.json), the kind of a labelled part of a mesh: a creator's node for a part that is baked into a building's model and has no node of its own (the screen in a cinema). owner thing, no looks, no geometry (so no bounds, no walk box and nothing a Soul could be buried in), no slots, no forms, no state; motion fixed, a card with the synonyms part and feature. Its pose is where a Soul stands to use the part; its words are the creator's fields 4, 101 and 106 and its box field 108, all written by the client (v2/client/src/creator/parts.mjs), none read by the engine. A part may borrow another kind's acts through field 27 as a Mars chair borrows eden:chair; the client never lets it borrow a seat or a bed (SEATDEF). No def revision: no existing entry changes. The engine names no kind; no file under v2/crates changes. No findings: no budgets, samples or gap checks were relaxed.",
+  "findings": []
+}
