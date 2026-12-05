@@ -20,10 +20,11 @@
 //!   the tick a walker marks itself waiting for it (the walk does so when bodies crowd its mouth) to the tick none
 //!   waits for it and none is inside on its turn; then its state is dropped. Its grants wait for [`WIDE_SPACING`].
 //! - **A flight of steps** (#6032) is taken in turns as one link: steps, each rising, the top of one within 2 ×
-//!   [`ROOM`] of the foot of the next on one floor, and a bridge's two halves across the landing at its top (within
-//!   [`LANDING`]) ([`FlightLink`], found by the town). Its own ends (a bridge's two feet) are taken in turns always,
-//!   as a narrow link is, while anyone waits for them or is inside; its steps between keep their own turns. Who is on it and which way they go (inside one of
-//!   its steps, waiting on a tread between them, or walking a tread since its last step) is the owner's fact
+//!   [`ROOM`] of the foot of the next on one floor, and a bridge's two halves, their tops facing across one walkable
+//!   landing (within [`LANDING`]) ([`FlightLink`], found by the town). Its own ends (a bridge's two feet) are taken
+//!   in turns, as a narrow link is, while anyone waits for them or is inside; its steps between are free. Who is on
+//!   it and which way they go (inside one of its steps, waiting on a tread between them, or walking a tread since its
+//!   last step) is the owner's fact
 //!   ([`FlightFacts`]); [`Turns::flight`] names the end it lets walkers on by, one direction at a time as a link's
 //!   turns go: none while a walker on it goes the other way, the direction changing only when it is empty, and after
 //!   [`RUN`] walkers or [`RUN_TIME`] while the other end waits. So walkers going opposite ways never meet on its
@@ -112,8 +113,8 @@ pub struct State {
     pub waits: BTreeMap<Id, (Micros, u32)>,
 }
 
-/// Two steps inside one floor that rise toward each other (a bridge's two halves) or fall away from each other, their
-/// upper (or lower) ends this near across the landing between them, are of one flight of steps (#6032), µm.
+/// Two steps inside one floor that rise toward each other (a bridge's two halves), their upper ends this near across
+/// one walkable landing between them, are of one flight of steps (#6032), µm.
 pub const LANDING: i64 = 4_000_000;
 
 /// A step's place in a flight of steps (#6032): the flight's key (its least step's id), the step's end a walker going

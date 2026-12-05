@@ -860,12 +860,15 @@ fn link_index(buildings: &[Building]) -> BTreeMap<Id, (usize, usize)> {
 
 /// The flights of steps in `buildings` (#6032), by step. In one building, two steps, each rising along its line, are
 /// of one flight when the top of one lies within 2 × [`ROOM`] of the foot of the next on one floor, or when both lie
-/// inside one floor, rise toward each other (a bridge's two halves) or fall away from each other (a dip), and their
-/// upper (or lower) ends lie within [`LANDING`] of each other across the landing between them. A flight is two or
-/// more steps so joined. A step's end joined to no other step's is one of the flight's own ends. Its ways are told
-/// apart along it: each step's `first` end is where a walker going the flight's first way comes in, so across a
+/// inside one floor and rise toward each other (a bridge's two halves): their upper ends face each other within
+/// [`LANDING`] across one landing, the floor's ground walkable all the way between them (`one_landing`). A flight is
+/// two or more steps so joined. A step's end joined to no other step's is one of the flight's own ends. Its ways are
+/// told apart along it: each step's `first` end is where a walker going the flight's first way comes in, so across a
 /// bridge's top that is the lower end of one half and the upper end of the other.
-fn flights_of(buildings: &[Building]) -> BTreeMap<Id, FlightLink> {
+fn flights_of(
+    buildings: &[Building],
+    surfaces: &BTreeMap<Id, Surface>,
+) -> BTreeMap<Id, FlightLink> {
     let mut out = BTreeMap::new();
     for b in buildings {
         // Each rising step: its id, its lower end's index, its lower and upper ends, and whether it lies inside one
@@ -915,16 +918,25 @@ fn flights_of(buildings: &[Building]) -> BTreeMap<Id, FlightLink> {
                     joined[i][1] = true;
                     joined[j][0] = true;
                 }
+                // Two halves of a bridge: each rises toward the other's top, across one landing.
                 let (a, c) = (rise(i), rise(j));
-                if i < j && steps[i].4 && steps[j].4 && a[0] * c[0] + a[1] * c[1] < 0 {
-                    for (k, e, f) in [(1, steps[i].3, steps[j].3), (0, steps[i].2, steps[j].2)] {
-                        if meet(e, f, landing) {
-                            joins[i].push((j, true));
-                            joins[j].push((i, true));
-                            joined[i][k] = true;
-                            joined[j][k] = true;
-                        }
-                    }
+                let (e, f) = (steps[i].3, steps[j].3);
+                let gap = |p: Vec3, q: Vec3| [i128::from(q.x - p.x), i128::from(q.z - p.z)];
+                let (ij, ji) = (gap(e.middle(), f.middle()), gap(f.middle(), e.middle()));
+                if i < j
+                    && steps[i].4
+                    && steps[j].4
+                    && a[0] * ij[0] + a[1] * ij[1] > 0
+                    && c[0] * ji[0] + c[1] * ji[1] > 0
+                    && meet(e, f, landing)
+                    && surfaces
+                        .get(&e.floor)
+                        .is_some_and(|s| one_landing(s, e.middle(), f.middle()))
+                {
+                    joins[i].push((j, true));
+                    joins[j].push((i, true));
+                    joined[i][1] = true;
+                    joined[j][1] = true;
                 }
             }
         }
@@ -963,6 +975,30 @@ fn flights_of(buildings: &[Building]) -> BTreeMap<Id, FlightLink> {
     out
 }
 
+/// Whether `a` and `b` (µm, in surface `s`'s frame) are on one landing of it (#6032): from the ground's point nearest
+/// each, every point along the line between them, every 100 mm, is on the ground (to 1 mm). Two platforms apart are not.
+fn one_landing(s: &Surface, a: Vec3, b: Vec3) -> bool {
+    let (Some((_, p)), Some((_, q))) =
+        (exits::nearest(s.pieces(), a), exits::nearest(s.pieces(), b))
+    else {
+        return false;
+    };
+    let n = (dist2(p, q).isqrt() / 100_000) as i64 + 1;
+    (0..=n).all(|k| {
+        let at = [p.x + (q.x - p.x) * k / n, p.z + (q.z - p.z) * k / n];
+        s.holds(at)
+            || exits::nearest(
+                s.pieces(),
+                Vec3 {
+                    x: at[0],
+                    y: p.y,
+                    z: at[1],
+                },
+            )
+            .is_some_and(|(_, r)| dist2_xz([r.x, r.z], at) <= 1_000_000)
+    })
+}
+
 /// Link `id` in `buildings`, by the index [`link_index`] made of them.
 fn find_link<'b>(
     link_at: &BTreeMap<Id, (usize, usize)>,
@@ -987,7 +1023,7 @@ impl Town {
             Town::assemble_for(&tree, ground, &versions, Size::Standard, threads)?;
         let link_at = link_index(&buildings);
         let passages = passages_of(&buildings, ground);
-        let flights = flights_of(&buildings);
+        let flights = flights_of(&buildings, &surfaces);
         Ok(Town {
             tree,
             classes: BTreeMap::new(),
@@ -1991,7 +2027,7 @@ impl Town {
         }
         .put(&self.tree, ground, fresh, after, &versions);
         if let Some(t) = self.turns.as_mut() {
-            t.flight_links = flights_of(&self.buildings);
+            t.flight_links = flights_of(&self.buildings, &self.surfaces);
         }
         self.versions = versions;
         // The wet surfaces follow the map's wet pieces (#3225).
@@ -2370,7 +2406,10 @@ impl Town {
             link_at: self.link_at.clone(),
             passages: self.passages.clone(),
             doors: Doors::new(d.header.clone(), d.rules.clone(), d.next),
-            turns: Some(Turns::with_flights(flights_of(&self.buildings))),
+            turns: Some(Turns::with_flights(flights_of(
+                &self.buildings,
+                &self.surfaces,
+            ))),
             spots: Spots::new(),
             meter: None,
             spent: Cell::new(Spent::default()),
@@ -2414,7 +2453,7 @@ impl Town {
         );
         let link_at = town.link_at.clone();
         let passages = town.passages.clone();
-        let flights = flights_of(&buildings);
+        let flights = flights_of(&buildings, &surfaces);
         let planner = Town {
             tree: frozen,
             classes: BTreeMap::new(),
