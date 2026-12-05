@@ -606,7 +606,7 @@ impl Case {
     }
 
     /// Move the existing nonjoining setup Soul through its ordinary authenticated Walk.
-    pub fn setup_walk(&mut self, at: Vec3) {
+    pub fn setup_walk(&mut self, at: Vec3) -> Vec3 {
         let moved = self.setup.act(
             "eden:walk",
             self.w.ground,
@@ -625,6 +625,7 @@ impl Case {
             at,
             "nonjoining outsider reaches its supported place",
         );
+        body_at(&self.w, body_of(&self.w, self.setup.soul))
     }
 
     /// Restart the actual served process and reconnect its existing people without repeating joins.

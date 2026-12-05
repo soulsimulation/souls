@@ -850,12 +850,25 @@ fn a1_v1_precise_sheet_arrival_preserves_all_parent_leave_recovery() {
     );
     // Source-bound native target at marker 697: [66105000, 0, -23393000].
     // Actual follower there was [66120549, 0, -23416921]: initially >315 mm away.
-    let outsider_at = v3(66_105_000, 0, -23_079_000);
-    c.setup_walk(outsider_at);
+    let outsider_at = c.setup_walk(v3(66_105_000, 0, -23_079_000));
+    let target = v3(66_105_000, 0, -23_393_000);
+    assert!(
+        sim::spots::to_segment(outsider_at, target, target) < 315_000,
+        "the actual supported Walk endpoint must block the precise target"
+    );
     c.join();
-    let (parent, _, _, _) = observe_active_precise_sheet(&c, outsider_at);
-    all_parent_leaves_after_sheet_wait(&mut c, parent);
+    let (parent, _, _, order) = observe_active_precise_sheet(&c, outsider_at);
+    let quiet = all_parent_leaves_after_sheet_wait(&mut c, parent);
     c.setup_walk(v3(69_000_000, 0, -23_079_000));
+    assert_precise_order_terminated(&c, order);
+    assert!(
+        logged(&c.w)
+            .iter()
+            .flat_map(|p| &p.effects)
+            .filter(|e| e.envelope.sequence >= quiet)
+            .flat_map(|e| e.events.iter().flatten())
+            .all(|e| e.name.as_str() != "souls:member-step")
+    );
     c.server.child.kill().unwrap();
     c.server.child.wait().unwrap();
     c.replay();
@@ -872,8 +885,12 @@ fn a1_v1_precise_sheet_arrival_recovers_after_restart() {
         &["sheet_1_1", "sheet_1_2"],
         4,
     );
-    let outsider_at = v3(66_105_000, 0, -23_079_000);
-    c.setup_walk(outsider_at);
+    let outsider_at = c.setup_walk(v3(66_105_000, 0, -23_079_000));
+    let target = v3(66_105_000, 0, -23_393_000);
+    assert!(
+        sim::spots::to_segment(outsider_at, target, target) < 315_000,
+        "the actual supported Walk endpoint must block the precise target"
+    );
     c.join();
     let (parent, crew, load, order) = observe_active_precise_sheet(&c, outsider_at);
     let original_joins = c.joins.clone();
@@ -976,14 +993,19 @@ fn a1_v1_precise_sheet_arrival_recovers_after_restart() {
     let (copy, _) = served_copy(&c.w);
     for hand in &c.hands {
         let body = body_of(&c.w, hand.soul);
-        assert!(
-            !copy
-                .tree()
-                .links_at(body)
-                .iter()
-                .any(|l| copy.tree().ty(l).as_str() == replica::activity::MEMBER
-                    && l.other == parent)
-        );
+        assert!(!copy.tree().links_at(body).iter().any(|l| {
+            copy.tree().ty(l).as_str() == replica::activity::MEMBER
+                && (l.other == parent
+                    || l.other == crew
+                    || copy
+                        .tree()
+                        .handle(l.other)
+                        .and_then(|h| copy.tree().node(h))
+                        .is_some_and(|n| {
+                            n.fields().get(&worldd::engine::steps::F_MEMBER_ACTIVITY)
+                                == Some(&parent.to_value())
+                        }))
+        }));
     }
     assert!(
         worldd::engine::steps::pending_member_leave_answers(copy.tree())
@@ -1008,6 +1030,8 @@ fn a1_v1_precise_sheet_arrival_recovers_after_restart() {
             "ordinary freedom after restart/Leave",
         );
     }
+    c.setup_walk(v3(69_000_000, 0, -23_079_000));
+    assert_precise_order_terminated(&c, order);
     assert!(
         logged(&c.w)
             .iter()
@@ -1016,10 +1040,33 @@ fn a1_v1_precise_sheet_arrival_recovers_after_restart() {
             .flat_map(|e| e.events.iter().flatten())
             .all(|e| e.name.as_str() != "souls:member-step")
     );
-    c.setup_walk(v3(69_000_000, 0, -23_079_000));
     c.server.child.kill().unwrap();
     c.server.child.wait().unwrap();
     c.replay();
+}
+
+fn assert_precise_order_terminated(c: &super::member_steps::Case, order: super::Id) {
+    use super::*;
+    let mut ended = 0;
+    for event in logged(&c.w)
+        .iter()
+        .flat_map(|p| &p.effects)
+        .flat_map(|e| e.events.iter().flatten())
+    {
+        if event.fields.get(&1) != Some(&order.to_value()) {
+            continue;
+        }
+        if event.name.as_str() == "souls:order-ended" {
+            ended += 1;
+        }
+        if event.name.as_str() == "souls:order-input" {
+            assert_eq!(
+                ended, 0,
+                "a terminated precise order never reacquires input"
+            );
+        }
+    }
+    assert_eq!(ended, 1, "the exact precise order ends once");
 }
 
 fn audit_precise_restart_lowering(
@@ -1301,7 +1348,7 @@ fn observe_active_precise_sheet(
 }
 
 /// Withdraw existing authority through ordinary Leave; no replacement join or fabricated helper.
-fn all_parent_leaves_after_sheet_wait(c: &mut super::member_steps::Case, parent: super::Id) {
+fn all_parent_leaves_after_sheet_wait(c: &mut super::member_steps::Case, parent: super::Id) -> u64 {
     use super::*;
     use replica::effects::{Cause, Part, read_id};
     use sim::activity::carry::grips::{GRIPS, Holds, RELEASED};
@@ -1634,6 +1681,7 @@ fn all_parent_leaves_after_sheet_wait(c: &mut super::member_steps::Case, parent:
             .unwrap()
             .is_empty()
     );
+    quiet
 }
 
 /// Observe two native frame seats and the first high-left seat or named refusal.
