@@ -229,7 +229,7 @@ test('K31-2: the copy stays current server-side for the session: one session, an
   console.log(`K31-2: look in an open session ${Math.round(ms)} ms, copy age ${look.age} ms`);
 });
 
-test('K31-3: a message answered through the connector is closed by id: a local agent also listening does not answer it again', async () => {
+test('K31-3: a message answered through the connector is closed by id: a local agent also listening does not answer it again; the connector whose Soul token that pairing retired is forgotten', async () => {
   const { grant } = chat, soul = `s_${grant.slice('soul-'.length)}`;
   const { id } = await mailbox('put', { soul: grant, text: 'are you there?' });
   await waitFor(async () => (await tool(chat.token, 'eden_messages')).answer.open?.some((m) => m.id === id));
@@ -261,6 +261,16 @@ test('K31-3: a message answered through the connector is closed by id: a local a
   } finally {
     await request(rt.socket, { op: 'stop' }).catch(() => {});
   }
+  // The forced pairing retired the Soul token the connector stood for. The open session was signed in before; once it
+  // ends, the next call opens one the world refuses: 401 invalid_token, and the connector is forgotten, so its refresh
+  // token no longer renews a key that can do nothing.
+  await tool(chat.token, 'eden_stop');
+  const ping =() => fetch(`${base}/w/local/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${chat.token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }) });
+  const r = await waitFor(async () => { const x = await ping(); return x.status === 401 ? x : null; });
+  assert.match(r.headers.get('www-authenticate'), /error="invalid_token"/);
+  const renew = await fetch(chat.meta.token_endpoint, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: chat.refresh, client_id: chat.client.client_id, resource: `${base}/w/local/mcp` }).toString() });
+  assert.equal((await renew.json()).error, 'invalid_grant');
 });
 
 test('K31-4: the sign-in refuses what it must: a wrong verifier, a used code, an unregistered return address, a declined approval', async () => {
@@ -309,6 +319,7 @@ test('K31-5: no token, code or path reaches the service\'s log', () => {
   assert.match(said, /sign-in approved/);
   assert.match(said, /connector made/);
   assert.match(said, /connector revoked/);
+  assert.match(said, /connector soul refused/);
   for (const secret of [chat.token, chat.refresh, chat.code]) assert.ok(!said.includes(secret), 'a secret in the log');
   assert.ok(!/\/w\/|\/mcp|\/oauth/.test(said), 'a path in the log');
 });

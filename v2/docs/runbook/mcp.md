@@ -25,6 +25,11 @@ node v2/client/src/mcp/server.mjs --listen <host:port> --worlds worlds.json --ro
 - `--root` is a folder only this service's user can read (it is made with mode 0700). Each open session has a
   folder there. The chat sign-in keeps its key there (`oauth.key`, 0600) and its connectors (`connectors.json`, 0600):
   each approved chat app's Soul token, sealed with that key, which never leaves the service. A restart keeps both.
+- `--origin` is required in production: without it the service takes its public origin from the request's `Host`
+  header, and the sign-in's metadata, its `resource` check and the token binding would follow whatever a client sent.
+- `--trust-proxy <addr,addr>` names a front door that is not on loopback; its `X-Forwarded-For` is then believed. An
+  IPv4 address given here also matches the same proxy reported IPv4-mapped (`::ffff:…`); an IPv6 one matches that
+  address alone, not its /64.
 - It prints `mcp: listening <host:port>` once ready. SIGTERM closes every session and exits.
 
 ## What the front door routes here
@@ -53,10 +58,14 @@ The sign-in asks the directory for a Soul with `POST /v1/pair/request` and waits
 `eden.mjs pair` does. The chat app never gets the Soul's token: it gets an access token for this endpoint alone (bound
 to the world and the `/mcp` resource, an hour), and a refresh token, replaced at each use, which lapses after 30 days
 unused. A refresh token presented again after it was replaced was copied: the connector is forgotten, for whoever
-holds the newer one too, and the owner signs in again. Revoking either at `/oauth/revoke` forgets that connector and
-its sealed Soul token; the Soul, its pairing and its other agents are untouched. An agent that pairs keeps sending the
-Soul's own token, as before. The sign-in logs only `app registered`, `sign-in asked`, `sign-in approved`,
-`sign-in refused: <name>`, `connector made`, `token refreshed`, `connector refresh reused` and `connector revoked`.
+holds the newer one too, and the owner signs in again. A refresh names its app (`client_id`, as OAuth 2.1 asks of
+public clients). Revoking either at `/oauth/revoke` forgets that connector and its sealed Soul token; the Soul, its
+pairing and its other agents are untouched. When the world refuses the Soul token behind a connector (the owner
+revoked it, or paired the Soul elsewhere), the call is 401 `error="invalid_token"` and the connector is forgotten, so
+the app signs in again instead of renewing a key that can do nothing. An agent that pairs keeps sending the Soul's own
+token, as before. The sign-in logs only `app registered`, `sign-in asked`, `sign-in approved`,
+`sign-in refused: <name>`, `connector made`, `token refreshed`, `connector refresh reused`, `connector soul refused`
+and `connector revoked`.
 
 ### Production today (5 December 2026)
 

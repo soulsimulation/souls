@@ -44,6 +44,11 @@ function redirectOk(text) {
 }
 
 const isLoopback = (a) => /^(?:127\.|::ffff:127\.)/.test(a) || a === '::1';
+/** A peer or proxy address in one spelling: an IPv4-mapped IPv6 address as its IPv4 (addressKey), any other address
+ *  lowercased. Not by /64: trusting a proxy must not trust its whole network. */
+const peerKey = (a) => { const k = addressKey(a); return k && !k.endsWith('/64') ? k : String(a).trim().toLowerCase(); };
+/** The proxies `sourceOf` believes, as given to `--trust-proxy`, in the spelling it compares. */
+export const trustSet = (list) => new Set(list.map(peerKey));
 
 /**
  * Who asks, as the key a limit counts under: the connection's address, or, when the connection is from loopback or a
@@ -53,7 +58,7 @@ const isLoopback = (a) => /^(?:127\.|::ffff:127\.)/.test(a) || a === '::1';
 export function sourceOf(req, trusted = new Set()) {
   const peer = String(req.socket?.remoteAddress ?? '');
   const forwarded = String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim();
-  const from = (isLoopback(peer) || trusted.has(peer)) && isIP(forwarded) ? forwarded : peer;
+  const from = (isLoopback(peer) || trusted.has(peerKey(peer))) && isIP(forwarded) ? forwarded : peer;
   return (addressKey(from) ?? 'unknown').slice(0, 64);
 }
 
@@ -64,7 +69,7 @@ export function sourceOf(req, trusted = new Set()) {
  * `post(url, body)`, `now()` and `asksMost` are for tests.
  */
 export function chatSignIn({ root, directoryOf, originOf, trustedProxies = [], log = () => {}, post, now = Date.now, asksMost = ASKS_MOST }) {
-  const trusted = new Set(trustedProxies);
+  const trusted = trustSet(trustedProxies);
   const keyFile = join(root, 'oauth.key'), storeFile = join(root, 'connectors.json');
   if (!existsSync(keyFile)) writeFileSync(keyFile, randomBytes(32).toString('hex'), { mode: 0o600 });
   chmodSync(keyFile, 0o600);
@@ -226,12 +231,17 @@ export function chatSignIn({ root, directoryOf, originOf, trustedProxies = [], l
   }
 
   /** Room for one more waiting sign-in from this source. At the service's bound it is refused, and nothing is let go,
-   *  unless the source is at its own bound; only then does the source's own oldest give way. App ids are free and may be
-   *  shared by every user of one vendor, so they are not counted. */
+   *  unless the source is at its own bound; only then does the source's own oldest answered ask give way. One still
+   *  waiting for the directory holds its place, so asks in flight at once count as they are made. App ids are free and
+   *  may be shared by every user of one vendor, so they are not counted. */
   function roomFor(source) {
     const mine = [...asks.entries()].filter(([, a]) => a.source === source);
     if (asks.size >= asksMost && mine.length < ASKS_PER_SOURCE) return 'service';
-    while (mine.length >= ASKS_PER_SOURCE) asks.delete(mine.shift()[0]);
+    while (mine.length >= ASKS_PER_SOURCE) {
+      const k = mine.findIndex(([, a]) => !a.pending);
+      if (k < 0) return 'source';
+      asks.delete(mine.splice(k, 1)[0][0]);
+    }
     return null;
   }
 
@@ -240,7 +250,7 @@ export function chatSignIn({ root, directoryOf, originOf, trustedProxies = [], l
     const wait = url.searchParams.get('wait');
     if (req.method === 'GET' && wait) {
       const a = asks.get(wait);
-      if (!a) return page(res, 404, 'This request has ended', '<p>It waited too long, or it is done. Start again from the chat app.</p>');
+      if (!a || a.pending) return page(res, 404, 'This request has ended', '<p>It waited too long, or it is done. Start again from the chat app.</p>');
       if (now() - a.polled >= a.interval * 1000) {
         a.polled = now();
         let got;
@@ -287,6 +297,9 @@ export function chatSignIn({ root, directoryOf, originOf, trustedProxies = [], l
       log(`sign-in refused: ${full} busy`);
       return page(res, 429, 'Busy', '<p>Too many sign-ins are waiting. Try again in a few minutes.</p>');
     }
+    // The place is taken before the directory is asked, so asks in flight at once cannot all pass the check above.
+    const id = b64(randomBytes(18));
+    asks.set(id, { source, pending: true, until: now() + ASK_LIVES_MS });
     const secret = randomBytes(32).toString('hex');
     let asked;
     try {
@@ -296,11 +309,11 @@ export function chatSignIn({ root, directoryOf, originOf, trustedProxies = [], l
       });
     } catch { asked = null; }
     if (!asked || asked.refused || typeof asked.code !== 'string' || typeof asked.link !== 'string') {
+      asks.delete(id);
       log(`sign-in not asked: ${String(asked?.refused ?? 'directory').slice(0, 40)}`);
       return page(res, 502, 'The world did not take the request', `<p>${esc(asked?.refused ?? 'Its directory did not answer.')} Try again from the chat app.</p>`);
     }
-    const id = b64(randomBytes(18));
-    const a = { ...ask, source, directory, secret, code: asked.code, link: new URL(asked.link, directory).href, interval: Math.max(POLL_FLOOR_S, asked.interval ?? POLL_FLOOR_S), polled: now(), until: now() + ASK_LIVES_MS };
+    const a ={ ...ask, source, directory, secret, code: asked.code, link: new URL(asked.link, directory).href, interval: Math.max(POLL_FLOOR_S, asked.interval ?? POLL_FLOOR_S), polled: now(), until: now() + ASK_LIVES_MS };
     asks.set(id, a);
     log('sign-in asked');
     res.writeHead(303, { location: `${issuerOf(origin, slug)}/oauth/authorize?wait=${id}`, 'cache-control': 'no-store' });
@@ -338,7 +351,8 @@ export function chatSignIn({ root, directoryOf, originOf, trustedProxies = [], l
         forget(m[1], 'refresh reused');
         return oauthError(res, 400, 'invalid_grant', 'this refresh token was already used; sign in again');
       }
-      if (!c || c.slug !== slug || !same(c.refresh, hash) || (p.client_id !== undefined && p.client_id !== c.clientId)) {
+      // A public client names itself on a refresh (OAuth 2.1 §4.3.1), and only its own app may renew.
+      if (!c || c.slug !== slug || !same(c.refresh, hash) || p.client_id !== c.clientId) {
         return oauthError(res, 400, 'invalid_grant', 'unknown, used, revoked or lapsed refresh token');
       }
       log('token refreshed');
@@ -409,8 +423,15 @@ export function chatSignIn({ root, directoryOf, originOf, trustedProxies = [], l
     return true;
   }
 
+  /** The world refused the Soul token behind this access token (the owner revoked it): the connector is forgotten, so
+   *  the app stops renewing a key that can do nothing and signs in again. */
+  function soulRefused(slug, accessToken) {
+    const signed = accessOf(slug, accessToken);
+    if (signed && store[signed.id]?.slug === slug) forget(signed.id, 'soul refused');
+  }
+
   return {
-    handle, resourceMetadataUrl, soulTokenFor, isConnectorToken,
+    handle, resourceMetadataUrl, soulTokenFor, soulRefused, isConnectorToken,
     get asking() { sweep(); return asks.size; },
     get connectors() { return Object.keys(store).length; },
   };

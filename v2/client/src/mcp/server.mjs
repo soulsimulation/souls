@@ -99,7 +99,14 @@ export function mcpService({ origin, base = '', version = '0.0.0', log = () => {
     const bearer = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? '')?.[1];
     let token = bearer ?? pathToken;
     // K31: a chat app's connector token (from the sign-in, in the header only) stands for the Soul token kept here.
-    if (bearer && signIn.isConnectorToken(bearer)) {
+    const connector = bearer && signIn.isConnectorToken(bearer);
+    // The world refused the Soul token: a connector standing for it is forgotten, and its app told the token is invalid.
+    const refused = () => {
+      if (!connector) return unauthorized(res, req, slug);
+      signIn.soulRefused(slug, bearer);
+      return unauthorized(res, req, slug, true);
+    };
+    if (connector) {
       const found = signIn.soulTokenFor(slug, bearer);
       if (!found.token) return unauthorized(res, req, slug, true);
       token = found.token;
@@ -120,14 +127,14 @@ export function mcpService({ origin, base = '', version = '0.0.0', log = () => {
     try {
       await sessions.check(slug, token);
     } catch (e) {
-      if (e instanceof SessionRefused) return e.status === 401 ? unauthorized(res, req, slug) : send(res, e.status, rpcError(-32002, e.message, msg.id ?? null));
+      if (e instanceof SessionRefused) return e.status === 401 ? refused() : send(res, e.status, rpcError(-32002, e.message, msg.id ?? null));
       throw e;
     }
     if (msg.id === undefined) return send(res, 202, null); // a notification
     try {
       return send(res, 200, JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: await rpc(msg, slug, token) }));
     } catch (e) {
-      if (e instanceof SessionRefused) return e.status === 401 ? unauthorized(res, req, slug) : send(res, e.status, rpcError(-32002, e.message, msg.id));
+      if (e instanceof SessionRefused) return e.status === 401 ? refused() : send(res, e.status, rpcError(-32002, e.message, msg.id));
       return send(res, 200, rpcError(e.rpc ?? -32603, e.rpc ? e.message : `failed: ${e.code ?? 'error'}`, msg.id));
     }
   }

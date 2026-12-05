@@ -10,7 +10,7 @@ import { createServer } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { ACCESS_S, ASKS_PER_SOURCE, chatSignIn, sourceOf } from './oauth.mjs';
+import { ACCESS_S, ASKS_PER_SOURCE, chatSignIn, sourceOf, trustSet } from './oauth.mjs';
 
 const scratch = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../.local/k31');
 mkdirSync(scratch, { recursive: true });
@@ -19,13 +19,14 @@ const SOUL_TOKEN = `soul-${'ab'.repeat(16)}-0.${'cd'.repeat(32)}`;
 const b64 = (b) => Buffer.from(b).toString('base64url');
 const ORIGIN = 'http://o.test', RESOURCE = `${ORIGIN}/w/eden/mcp`, REDIRECT = 'https://app.example/cb';
 
-let clock = Date.now(), approve = false, asked = 0;
+let clock = Date.now(), approve = false, asked = 0, late = 0;
 const directoryCalls = [], logged = [];
 const make = (extra = {}) => chatSignIn({
   root, directoryOf: (slug) => (slug === 'eden' ? 'http://dir.invalid' : null), originOf: () => ORIGIN, now: () => clock,
   log: (line) => logged.push(line), ...extra,
   post: async (url) => {
     directoryCalls.push(new URL(url).pathname);
+    if (late) await new Promise((ok) => setTimeout(ok, late));
     if (url.endsWith('/request')) { asked++; return { code: `ABCD-EFG${asked % 10}`, link: `/pair?code=${asked}`, interval: 1 }; }
     return approve ? { token: SOUL_TOKEN, grant: 'soul-x' } : { pending: 'authorization_pending' };
   },
@@ -117,6 +118,40 @@ test('the service\'s bound refuses before anything is let go; one app id shared 
   signIn = make();
 });
 
+test('asks in flight at once hold their places before the directory answers: a late directory lets no one past the bounds', async () => {
+  clock += 16 * 60_000;
+  late = 200;
+  signIn = make({ asksMost: 10 });
+  try {
+    const client = await register();
+    const one = await Promise.all(Array.from({ length: 30 }, () => ask(client, b64(randomBytes(32)), '198.51.100.9').then((r) => r.status)));
+    assert.equal(one.filter((s) => s === 303).length, ASKS_PER_SOURCE, one.join(','));
+    assert.equal(one.filter((s) => s === 429).length, 30 - ASKS_PER_SOURCE);
+    assert.equal(signIn.asking, ASKS_PER_SOURCE);
+    assert.equal((await ask(client, b64(randomBytes(32)), '192.0.2.1')).status, 303, 'another source still gets in');
+    // Twenty sources at once against the service's bound of 10 (6 places left): 6 get in.
+    const many = await Promise.all(Array.from({ length: 20 }, (_, i) => ask(client, b64(randomBytes(32)), `203.0.113.${i + 1}`).then((r) => r.status)));
+    assert.equal(many.filter((s) => s === 303).length, 10 - ASKS_PER_SOURCE - 1, many.join(','));
+    assert.equal(signIn.asking, 10);
+  } finally {
+    late = 0;
+    clock += 16 * 60_000;
+    signIn = make();
+  }
+});
+
+test('a directory that fails gives the place back', async () => {
+  clock += 16 * 60_000;
+  const failing = chatSignIn({ root, directoryOf: () => 'http://dir.invalid', originOf: () => ORIGIN, now: () => clock, post: async () => { throw new Error('down'); } });
+  const was = signIn;
+  signIn = failing;
+  try {
+    const client = await register();
+    for (let i = 0; i < 2 * ASKS_PER_SOURCE; i++) assert.equal((await ask(client, b64(randomBytes(32)), '198.51.100.30')).status, 502);
+    assert.equal(signIn.asking, 0);
+  } finally { signIn = was; }
+});
+
 test('a forwarded address is believed only from loopback or a configured proxy', () => {
   const req = (peer, forwarded) => ({ socket: { remoteAddress: peer }, headers: forwarded ? { 'x-forwarded-for': forwarded } : {} });
   assert.equal(sourceOf(req('198.51.100.1', '192.0.2.9')), '198.51.100.1', 'a stranger cannot name its source');
@@ -125,6 +160,14 @@ test('a forwarded address is believed only from loopback or a configured proxy',
   assert.equal(sourceOf(req('::ffff:127.0.0.1', '2001:db8:1:2:3:4:5:6')), '2001:db8:1:2::/64');
   assert.equal(sourceOf(req('::1', 'not an address')), '0:0:0:0::/64', 'junk from the front door is not believed');
   assert.equal(sourceOf(req('2001:db8:9:9::42')), '2001:db8:9:9::/64');
+});
+
+test('a proxy given as IPv4 is the same proxy when the socket reports it IPv4-mapped; its network is not trusted', () => {
+  const req = (peer) => ({ socket: { remoteAddress: peer }, headers: { 'x-forwarded-for': '192.0.2.9' } });
+  const trusted = trustSet(['10.0.0.5', ' 2001:DB8::5']); // as --trust-proxy gives them
+  assert.equal(sourceOf(req('::ffff:10.0.0.5'), trusted), '192.0.2.9');
+  assert.equal(sourceOf(req('2001:db8::5'), trusted), '192.0.2.9');
+  assert.equal(sourceOf(req('2001:db8::6'), trusted), '2001:db8:0:0::/64', 'a neighbour in its /64 is not the proxy');
 });
 
 test('the chat app gets the connector\'s own token, bound to this world and endpoint, never the Soul\'s', async () => {
@@ -150,6 +193,7 @@ test('the access token expires; the refresh token renews it once and is replaced
   const got = await signInFrom('192.0.2.40');
   clock += (ACCESS_S + 1) * 1000;
   assert.deepEqual(signIn.soulTokenFor('eden', got.access_token), { error: 'invalid_token', expired: true });
+  assert.equal((await (await refresh(got.refresh_token)).json()).error, 'invalid_grant', 'a public client names itself (OAuth 2.1)');
   const r = await refresh(got.refresh_token, { client_id: got.client });
   assert.equal(r.status, 200);
   const next = await r.json();
@@ -164,7 +208,7 @@ test('the access token expires; the refresh token renews it once and is replaced
 test('a refresh token presented after it was replaced was copied: the connector goes, for the thief and the app', async () => {
   const app = await signInFrom('192.0.2.70'), other = await signInFrom('192.0.2.71');
   const stolen = app.refresh_token;
-  const thief = await (await refresh(stolen)).json(); // the thief is first
+  const thief = await (await refresh(stolen, { client_id: app.client })).json(); // the thief is first (app ids are not secret)
   assert.match(thief.access_token, /^sc1\./);
   assert.deepEqual(signIn.soulTokenFor('eden', thief.access_token), { token: SOUL_TOKEN });
   const count = signIn.connectors, calls = directoryCalls.length;
@@ -175,7 +219,7 @@ test('a refresh token presented after it was replaced was copied: the connector 
   assert.equal(signIn.connectors, count - 1);
   assert.equal(signIn.soulTokenFor('eden', thief.access_token).error, 'invalid_token', 'the thief\'s access is gone');
   assert.equal(signIn.soulTokenFor('eden', app.access_token).error, 'invalid_token', 'and the app\'s');
-  assert.equal((await (await refresh(thief.refresh_token)).json()).error, 'invalid_grant', 'the thief cannot renew');
+  assert.equal((await (await refresh(thief.refresh_token, { client_id: app.client })).json()).error, 'invalid_grant', 'the thief cannot renew');
   assert.deepEqual(signIn.soulTokenFor('eden', other.access_token), { token: SOUL_TOKEN }, 'another connector is untouched');
   assert.equal(directoryCalls.length, calls, 'the Soul and its agents are not retired');
 });
