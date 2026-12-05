@@ -19,7 +19,7 @@ export async function startDashboard({ read, cancel, automation = null, idleMs =
     if (req.method === 'GET' && path === '/map-app.mjs') return send(200, asset('map-app.mjs'), 'text/javascript');
     // K29: the Automation page, drawn from the same reader as `automation` (./automation.mjs).
     if (automation && req.method === 'GET' && ['/automation', '/automation-page.mjs'].includes(path)) return send(200, path === '/automation' ? AUTOMATION_HTML : asset('automation-page.mjs'), path === '/automation' ? 'text/html' : 'text/javascript');
-    if (req.method === 'GET' && ['/', '/app.mjs', '/inbox-review.mjs', '/style.css'].includes(path)) return send(200, path === '/' ? HTML : path === '/style.css' ? CSS : asset(path === '/inbox-review.mjs' ? 'inbox-review.mjs' : 'dashboard-app.mjs'), path === '/' ? 'text/html' : path.endsWith('.mjs') ? 'text/javascript' : 'text/css');
+    if (req.method === 'GET' && ['/', '/app.mjs', '/inbox-review.mjs', '/soul-day-app.mjs', '/style.css'].includes(path)) return send(200, path === '/' ? HTML : path === '/style.css' ? CSS : asset(path === '/app.mjs' ? 'dashboard-app.mjs' : path.slice(1)), path === '/' ? 'text/html' : path.endsWith('.mjs') ? 'text/javascript' : 'text/css');
     const supplied = req.headers['x-souls-dashboard'];
     if (typeof supplied !== 'string' || !/^[a-f0-9]{64}$/.test(supplied) || !timingSafeEqual(Buffer.from(supplied), Buffer.from(token))) return send(403, { ok: false, code: 'dashboard-capability' });
     try {
