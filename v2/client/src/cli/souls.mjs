@@ -7,7 +7,7 @@
 //   souls.mjs look | here                     the brief: my room, cards outward, what changed, the age
 //   (status, look and here add `update: {from, to}` when the home's site serves a newer client: upgrade/served.mjs;
 //    a failing status or look carries it too)
-//   souls.mjs version                         no daemon: {local, served, skill, latest, behind} (served.mjs versionReport)
+//   souls.mjs version                         no daemon: {local, served, skill, copies, latest, behind} (served.mjs versionReport)
 //   souls.mjs look set <preset | params file> puts a humanoid look on your default body (`life:look`, G3): a preset
 //                                             (casual, punk, woman) or a core/humanoid@2 params JSON file; prints
 //                                             the receipt
@@ -179,6 +179,7 @@ import { fileURLToPath } from 'node:url';
 import { DEFAULT_PKG, call as daemonCall, request as daemonRequest } from '../daemon/client.mjs';
 import { ADDS, findHome, namedHome, runtimeOf, soulsWithTokens } from '../home/home.mjs';
 import { chooseCommandSoul, chooseSoul, HOME_COMMANDS, homeCommand, listSouls } from '../home/commands.mjs';
+import { keepGoodSettings, withDoctor } from '../home/doctor.mjs';
 import { feedbackCommand } from '../feedback/feedback.mjs';
 import { reportCommand } from '../feedback/report.mjs';
 import { consolidateIn, digestOf, rememberIn, searchIn, soulDirOf } from '../memory/memory.mjs';
@@ -196,6 +197,7 @@ import { taggedRequest } from '../away/runner.mjs';
 import { holdPresence } from '../away/presence.mjs';
 import { listeningOf, setListening } from '../daemon/stream-lines.mjs';
 import { stream } from './stream.mjs';
+import { recordTurn } from '../wake/turns.mjs';
 import { LOCAL, OPS, requestOf, scheduleAddArgs } from './request.mjs';
 import { actEnd, actWaitMs, DAEMON_PATIENCE_MS, listen, newCrew, nextOf, riseFirst } from './act-wait.mjs';
 import { awayText, BUILD_HELP, BUILD_NOTE, CARRY_HELP, CARRY_NOTE, HELP_TOPICS, LISTENING_HELP, safetyText } from './help-text.mjs';
@@ -373,8 +375,14 @@ if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
   try {
     const home = findHome({ cwd: process.cwd(), env: process.env, homedir: homedir(), adds: ADDS.has(process.argv[2]), named: homeNamed });
     newsHome = home;
+    keepGoodSettings(home); // #6073: the settings' last good copy, for `doctor --fix`
     if (asked.local === 'away') {
       const answer = await awayCommand(asked.args, { home, env: process.env, script: fileURLToPath(import.meta.url) });
+      out(answer); process.exit(answer.ok === false ? 1 : 0);
+    }
+    if (asked.local === 'automation') {
+      const { automationCommand } = await import('../home/automation.mjs');
+      const answer = await automationCommand(asked.args, { home, env: process.env });
       out(answer); process.exit(answer.ok === false ? 1 : 0);
     }
     // 4 Dec: `version` needs no daemon: the client in use, what the home's site serves and whether it is behind.
@@ -503,6 +511,8 @@ if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
       const awayOn = req.quit && answer && typeof answer === 'object' ? awayServesOthers(home, soul) : null;
       if (awayOn) answer.away = awayOn;
       if (req.op === 'status' && answer && typeof answer === 'object') answer.client = clientVersions(home);
+      // K29: a wait that reached its time limit is a turn that found nothing: counted on the home's list, never charged.
+      if (req.op === 'wait' && answer?.timedOut === true) recordTurn(home, { at: Date.now(), cause: 'a wait reached its time limit', souls: [soul], charged: false, why: 'found nothing' });
       // R20: pending --check prints nothing: exit 0 when a turn has something to serve, 1 when not, 2 on a failure.
       if (req.op === 'pending' && !req.list) {
         if (answer.ok !== true) throw Object.assign(new Error(answer.detail ?? 'pending failed'), { code: answer.code });
@@ -515,7 +525,7 @@ if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
       process.exitCode = 2;
     } else {
       const update = await updating;
-      out({ ok: false, code: e.code ?? 'failed', detail: String(e.message ?? e).slice(0, 200), ...(update ? { update } : {}) });
+      out(withDoctor({ ok: false, code: e.code ?? 'failed', detail: String(e.message ?? e).slice(0, 200), ...(update ? { update } : {}) }, newsHome));
       process.exitCode = 1;
     }
   }
