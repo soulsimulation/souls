@@ -2524,6 +2524,252 @@ fn high_first_observe(
     high_first_observe_until(c, seconds, all, only, wait, None)
 }
 
+// This is an audit of emitted sheet Take tracks, not the held-height admission check.
+// Its geometry stays in the prepared flat ground's frame, including boxes below a step.
+struct SheetLiftAudit {
+    stock: super::Id,
+    since: i64,
+    until: i64,
+    load: sim::activity::carry::Load,
+    last: (super::Vec3, super::Quat),
+    fixed: sim::activity::carry::Fixed,
+    samples: usize,
+    last_at: i64,
+}
+
+fn sheet_lift_fixed(
+    c: &super::member_steps::Case,
+    tree: &replica::tree::Tree,
+    entries: &super::json::Value,
+    stock: super::Id,
+) -> sim::activity::carry::Fixed {
+    use super::*;
+    use sim::activity::carry::{Fixed, Load, outline_at};
+    use sim::ground::scene::{F_SOLIDS, Scene, carried, xform_to};
+    let scene = Scene::of(tree, c.w.ground).expect("sheet lift native ground geometry");
+    let mut quads: Vec<_> = scene.solids.iter().map(|s| s.ring).collect();
+    let mut bands: Vec<_> = scene.solids.iter().map(|s| [s.y0, s.y1]).collect();
+    let ground = tree.handle(c.w.ground).unwrap();
+    for id in c.parts.values() {
+        let Some(h) = tree.handle(*id) else { continue };
+        let node = tree.node(h).unwrap();
+        if *id == stock {
+            assert!(
+                carried(tree, h),
+                "audited material must exclude itself natively"
+            );
+            continue;
+        }
+        assert!(
+            !carried(tree, h),
+            "another moving material needs a separate audit"
+        );
+        // Native field-12 geometry (including an explicit empty list) is authoritative.
+        // Thin imported parts without it still occupy their entry's real bounds.
+        if node.fields().contains_key(&F_SOLIDS) {
+            continue;
+        }
+        let entry = entries
+            .get(replica::world_model::plain(node.kind().as_str()))
+            .unwrap();
+        let load = Load::of(entry)
+            .unwrap()
+            .held_at(Vec3::ZERO, Quat::IDENTITY)
+            .unwrap();
+        let at = xform_to(tree, h, ground).unwrap();
+        let [_, x, _, z] = at.rot.parts();
+        assert_eq!(
+            (x, z),
+            (0, 0),
+            "thin fixed material needs exact yaw geometry"
+        );
+        let (quad, band) = outline_at(&load, (at.pos, at.rot), 0).unwrap();
+        quads.push(quad);
+        bands.push(band);
+    }
+    Fixed::with_heights(quads, bands)
+}
+
+fn audit_sheet_lifts(
+    c: &super::member_steps::Case,
+    tree: &replica::tree::Tree,
+    entries: &super::json::Value,
+    part: &replica::effects::Part,
+    record: usize,
+    holds: &super::BTreeMap<super::Id, sim::activity::carry::grips::Holds>,
+    lifts: &mut super::BTreeMap<super::Id, SheetLiftAudit>,
+    completed: &mut std::collections::BTreeSet<super::Id>,
+) {
+    use super::*;
+    use replica::effects::{Body, Change};
+    use sim::activity::carry::{Load, grips, node_way, outline_at};
+    use sim::ground::scene::xform_to;
+    for (crew, h) in holds {
+        if h.phase != grips::LIFT || lifts.get(crew).is_some_and(|old| old.since == h.since) {
+            continue;
+        }
+        let Some(material) = tree.handle(h.load).and_then(|n| tree.node(n)) else {
+            continue;
+        };
+        if replica::world_model::plain(material.kind().as_str()) != "mars:plywood_sheet" {
+            continue;
+        }
+        assert!(
+            c.parts.values().any(|id| *id == h.load),
+            "lift preserves an actual authored stock"
+        );
+        assert!(
+            !lifts.contains_key(crew),
+            "a new Take cannot hide an unfinished lift"
+        );
+        completed.remove(&h.load);
+        assert_eq!(material.parent(), Some(*crew));
+        let held = material.place().unwrap();
+        assert_eq!(material.slot(), Some(sim::activity::carry::SLOT));
+        let entry = entries.get("mars:plywood_sheet").unwrap();
+        let load = Load::of(entry)
+            .unwrap()
+            .held_at(held.position, held.orientation)
+            .unwrap();
+        let middle = held
+            .position
+            .plus(held.orientation.rotate(load.middle).unwrap())
+            .unwrap();
+        assert_eq!(
+            (middle.x, middle.z),
+            (0, 0),
+            "outline uses the actual centered slot"
+        );
+        let at = xform_to(
+            tree,
+            tree.handle(*crew).unwrap(),
+            tree.handle(c.w.ground).unwrap(),
+        )
+        .unwrap();
+        let fixed = sheet_lift_fixed(c, tree, entries, h.load);
+        // The initial Take commit changes parent without moving the material. Capture its
+        // actual starting pose even when that commit contains Create rather than Motion.
+        let mut first = (at.pos, at.rot);
+        for e in &part.effects {
+            if let Body::Changes(changes) = &e.body {
+                for change in changes {
+                    if let Change::Motion(m) = &change.change {
+                        if m.node == *crew && e.envelope.at == h.since {
+                            first = (m.pose.position, m.pose.orientation);
+                            assert_eq!(m.pose.frame.node, c.w.ground);
+                        }
+                    }
+                }
+            }
+        }
+        lifts.insert(
+            *crew,
+            SheetLiftAudit {
+                stock: h.load,
+                since: h.since,
+                until: h.until.expect("native lift end"),
+                load,
+                last: first,
+                fixed,
+                samples: 0,
+                last_at: h.since,
+            },
+        );
+        eprintln!(
+            "sheet Take audit starts record={record} stock={:?} crew={crew:?} since={} until={}",
+            h.load,
+            h.since,
+            h.until.unwrap()
+        );
+    }
+    for (crew, lift) in lifts.iter_mut() {
+        let material = tree
+            .node(tree.handle(lift.stock).expect("lift material retained"))
+            .unwrap();
+        assert_eq!(
+            material.parent(),
+            Some(*crew),
+            "lift material remains in its crew"
+        );
+        let held = material.place().unwrap();
+        let current = Load::of(entries.get("mars:plywood_sheet").unwrap())
+            .unwrap()
+            .held_at(held.position, held.orientation)
+            .unwrap();
+        assert_eq!(
+            current, lift.load,
+            "Take slot cannot change during its audit"
+        );
+        let fixed = sheet_lift_fixed(c, tree, entries, lift.stock);
+        assert_eq!(
+            fixed, lift.fixed,
+            "fixed geometry changed during a sheet lift"
+        );
+        let check = |at: (Vec3, Quat)| {
+            let [_, x, _, z] = at.1.parts();
+            let [_, mx, _, mz] = at.1.then(lift.load.turn).unwrap().parts();
+            assert_eq!(
+                (x, z, mx, mz),
+                (0, 0, 0, 0),
+                "sheet lift audit requires actual yaw-only material"
+            );
+            let (quad, band) = outline_at(&lift.load, at, 0).unwrap();
+            assert!(
+                lift.fixed.hit_but(&quad, band, &[]).is_none(),
+                "sheet Take material overlap record={record} stock={:?} crew={crew:?} at={at:?} band={band:?} hit={:?}",
+                lift.stock,
+                lift.fixed.hit_but(&quad, band, &[])
+            );
+        };
+        check(lift.last);
+        for e in &part.effects {
+            let Body::Changes(changes) = &e.body else {
+                continue;
+            };
+            for change in changes {
+                let Change::Motion(m) = &change.change else {
+                    continue;
+                };
+                if m.node != *crew || e.envelope.at < lift.since {
+                    continue;
+                }
+                assert_eq!(m.pose.frame.node, c.w.ground);
+                let at = (m.pose.position, m.pose.orientation);
+                check(at);
+                node_way(&lift.fixed, &lift.load, 0, lift.last, at).unwrap_or_else(|r|
+                    panic!("sheet Take swept overlap record={record} stock={:?} crew={crew:?} from={:?} to={at:?}: {r}", lift.stock, lift.last));
+                lift.last = at;
+                lift.last_at = e.envelope.at;
+                lift.samples += 1;
+            }
+        }
+    }
+    lifts.retain(|crew, lift| {
+        if holds
+            .get(crew)
+            .is_some_and(|h| h.phase == grips::LIFT && h.since == lift.since)
+        {
+            return true;
+        }
+        assert!(
+            lift.samples > 0,
+            "lift finished without actual audited Motion"
+        );
+        if holds.get(crew).is_some_and(|h| h.phase == grips::CARRY) {
+            assert!(
+                lift.last_at >= lift.until,
+                "completed lift lacks its terminal Motion"
+            );
+            completed.insert(lift.stock);
+        }
+        eprintln!(
+            "sheet Take audit ends record={record} stock={:?} crew={crew:?} samples={}",
+            lift.stock, lift.samples
+        );
+        false
+    });
+}
+
 fn high_first_observe_until(
     c: &super::member_steps::Case,
     seconds: u64,
@@ -2551,6 +2797,8 @@ fn high_first_observe_until(
     let mut copy = replica::apply::Replica::start(end.header().stored()).unwrap();
     let mut bodies = BTreeMap::new();
     let mut holds = BTreeMap::<Id, Holds>::new();
+    let mut sheet_lifts = BTreeMap::new();
+    let mut audited_sheet_lifts = BTreeSet::new();
     let mut consumed = 0;
     let mut selected = None;
     let mut high_seen = only.is_some();
@@ -2647,6 +2895,16 @@ fn high_first_observe_until(
                 }
             }
             let tree = copy.tree();
+            audit_sheet_lifts(
+                c,
+                tree,
+                &entries,
+                part,
+                record,
+                &holds,
+                &mut sheet_lifts,
+                &mut audited_sheet_lifts,
+            );
             for place in c.places.iter().filter(|p| p.name.starts_with("frame_")) {
                 let name = place.name.as_str();
                 let slot = place.number;
@@ -2719,6 +2977,12 @@ fn high_first_observe_until(
                                 selected_stocks.contains(&stock),
                                 "seat lacks native stock selection"
                             );
+                            if p.kind == "mars:plywood_sheet" {
+                                assert!(
+                                    audited_sheet_lifts.contains(&stock),
+                                    "seated sheet lacks a completed actual-height Take audit"
+                                );
+                            }
                             if let Some(targets) = only {
                                 assert!(
                                     targets.iter().any(|name| c.parts[*name] == stock),
