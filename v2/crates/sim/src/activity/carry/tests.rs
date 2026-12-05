@@ -2331,7 +2331,10 @@ mod retake {
     impl Taken {
         /// The crew's node's pose as last written.
         fn node(&self) -> (Vec3, Quat) {
-            let n = self.tree.node(self.tree.handle(self.activity).unwrap()).unwrap();
+            let n = self
+                .tree
+                .node(self.tree.handle(self.activity).unwrap())
+                .unwrap();
             let p = n.place().unwrap();
             (p.position, p.orientation)
         }
@@ -2504,7 +2507,10 @@ mod retake {
             rises.push(p.y);
         }
         assert!(rises.len() >= 3, "{rises:?}");
-        assert!(rises.windows(2).all(|w| w[1] >= w[0]), "it rises: {rises:?}");
+        assert!(
+            rises.windows(2).all(|w| w[1] >= w[0]),
+            "it rises: {rises:?}"
+        );
         assert_eq!(rises.last(), Some(&STAND_LIFT), "into its carriers' hands");
         let (p, _) = k.node();
         assert_eq!((p.x, p.z), (rest.0.x, rest.0.z), "where it rested");
@@ -2513,7 +2519,10 @@ mod retake {
             "held off its carriers' middle: {p:?}"
         );
         // A lift's node: a board lying 1.6 degrees off its carriers' line, its middle 30 mm off theirs.
-        let lies = (Vec3::new(10_000, 0, -30_000), Quat::from_yaw_mdeg(1_600).unwrap());
+        let lies = (
+            Vec3::new(10_000, 0, -30_000),
+            Quat::from_yaw_mdeg(1_600).unwrap(),
+        );
         let (front, back) = (Vec3::new(1_200_000, 0, 0), Vec3::new(-1_200_000, 0, 0));
         let hands = Carry::pose_at(front, back, super::super::HEIGHT).unwrap();
         let up = Carry::straight_up(lies, hands).unwrap();
@@ -2543,7 +2552,9 @@ mod retake {
         let mut t = k.times.0;
         while k.carry.lifting() {
             t += TICK;
-            k.carry.step(&mut k.tree, t, k.front, k.back, &open).unwrap();
+            k.carry
+                .step(&mut k.tree, t, k.front, k.back, &open)
+                .unwrap();
         }
         let (start, turn) = k.node();
         let mid = |f: Vec3, b: Vec3| Vec3::new((f.x + b.x) / 2, 0, (f.z + b.z) / 2);
@@ -2574,10 +2585,7 @@ mod retake {
                 dx.abs() <= 100 && dz.abs() <= 100,
                 "step {s}: {dx}, {dz} µm off its carriers' common motion"
             );
-            assert!(
-                (p.z - m.z - off).abs() <= 100,
-                "step {s}: never re-centred"
-            );
+            assert!((p.z - m.z - off).abs() <= 100, "step {s}: never re-centred");
             // Its turn is its carriers' line's (a take holds it so), within 0.2 degrees of where it was.
             let line = super::super::yaw_toward([f.x - b.x, f.z - b.z]).unwrap();
             assert!(apart(line, q).abs() <= 0.000_1, "step {s}");
