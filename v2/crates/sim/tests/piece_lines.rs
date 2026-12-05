@@ -4,7 +4,9 @@
 //!
 //! Every line is checked against a slow exact search written here, apart from the engine's: every vertex of the
 //! piece's outline a corner, plain Dijkstra, and a leg allowed only where it crosses no edge of the outline and each
-//! stretch of it between the outline's vertices on it lies on the piece (exact integer tests, no sampling).
+//! stretch of it between the outline's vertices on it lies on the piece (exact integer tests, no sampling). Where two
+//! parts of the outline touch at one vertex (a pinch, no width), a line passes or bends there only within one wedge
+//! of the piece round it.
 //!
 //! From `v2/`: `cargo test -p sim --release --test piece_lines -- --nocapture`.
 
@@ -13,6 +15,7 @@ mod common;
 use common::town_of;
 use replica::pose::Vec3;
 use sim::walk::town::Town;
+use std::collections::BTreeMap;
 
 type P = [i64; 2];
 
@@ -85,38 +88,135 @@ fn um_len(line: &[P]) -> i128 {
     line.windows(2).map(|w| um(w[0], w[1])).sum()
 }
 
-/// The slow exact search's view of one piece: its outline's edges and vertices.
+/// The slow exact search's view of one piece: its outline's edges, and its corners: each vertex of the outline, once
+/// for each wedge of the piece round it where two parts of the outline touch there (a pinch, #5595). A pinch has no
+/// width and nothing walks through it: a line may pass or bend there only within one wedge.
 struct Slow {
+    /// The outline's edges, each ring turned so that the piece lies on their left.
     edges: Vec<(P, P)>,
-    verts: Vec<P>,
-    /// Vertex to vertex, whether the leg stays on the piece.
+    /// Each pinch, with its wedges: (where the edge out of it goes, where the edge into it comes from), the piece lying
+    /// counterclockwise from the first to the second.
+    pinch: BTreeMap<P, Vec<(P, P)>>,
+    /// The corners: a vertex, and at a pinch, which wedge.
+    nodes: Vec<(P, Option<usize>)>,
+    /// Corner to corner, whether the leg stays on the piece and in each end's wedge.
     sees: Vec<Vec<bool>>,
+}
+
+/// Counterclockwise from `v`–`r`, which of `x` and `y` (seen from `v`) comes first.
+fn ccw_from(v: P, r: P, x: P, y: P) -> std::cmp::Ordering {
+    let half = |x: P| !(cross(v, r, x) > 0 || (cross(v, r, x) == 0 && dot(v, r, x) > 0));
+    half(x).cmp(&half(y)).then(0.cmp(&cross(v, x, y)))
+}
+
+/// Whether `x` (seen from `v`) lies in the wedge counterclockwise from `v`–`r` to `v`–`p`, its sides included.
+fn in_wedge(v: P, (r, p): (P, P), x: P) -> bool {
+    if x == v {
+        return true;
+    }
+    let (rp, rx, xp) = (cross(v, r, p), cross(v, r, x), cross(v, x, p));
+    if rp > 0 || (rp == 0 && dot(v, r, p) < 0) {
+        rx >= 0 && xp >= 0
+    } else {
+        !(cross(v, p, x) > 0 && cross(v, x, r) > 0)
+    }
 }
 
 impl Slow {
     fn of(pc: &sim::ground::Piece) -> Slow {
+        let rings: Vec<Vec<P>> = (pc.outline.iter())
+            .map(|ring| {
+                (ring.iter())
+                    .map(|v| [i64::from(v[0]), i64::from(v[2])])
+                    .collect()
+            })
+            .collect();
+        let all: Vec<P> = rings.iter().flatten().copied().collect();
         let mut edges = Vec::new();
-        let mut verts = Vec::new();
-        for ring in &pc.outline {
-            for k in 0..ring.len() {
-                let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
-                let (a, b) = (
-                    [i64::from(a[0]), i64::from(a[2])],
-                    [i64::from(b[0]), i64::from(b[2])],
-                );
-                edges.push((a, b));
-                verts.push(a);
+        // Each vertex: where the edges into it come from, and where those out of it go.
+        let mut ends: BTreeMap<P, (Vec<P>, Vec<P>)> = BTreeMap::new();
+        for (i, mut r) in rings.into_iter().enumerate() {
+            let area: i128 = (0..r.len())
+                .map(|k| cross([0, 0], r[k], r[(k + 1) % r.len()]))
+                .sum();
+            // The outer ring counterclockwise, the holes clockwise.
+            if (area > 0) != (i == 0) {
+                r.reverse();
             }
+            for k in 0..r.len() {
+                let (a, b) = (r[k], r[(k + 1) % r.len()]);
+                // An edge with another ring's vertex on it (two parts of the outline touching there) is two edges.
+                let mut on: Vec<(i128, P)> = (all.iter())
+                    .filter(|&&v| cross(a, b, v) == 0 && dot(v, a, b) < 0)
+                    .map(|&v| (dot(a, v, b), v))
+                    .collect();
+                on.sort();
+                on.dedup();
+                let mut from = a;
+                for to in on.into_iter().map(|(_, v)| v).chain([b]) {
+                    edges.push((from, to));
+                    ends.entry(to).or_default().0.push(from);
+                    ends.entry(from).or_default().1.push(to);
+                    from = to;
+                }
+            }
+        }
+        let (mut pinch, mut nodes) = (BTreeMap::new(), Vec::new());
+        for (v, (ins, outs)) in ends {
+            if outs.len() < 2 {
+                nodes.push((v, None));
+                continue;
+            }
+            // Each edge out, with the first edge in counterclockwise from it: the piece lies between them.
+            let wedges: Vec<(P, P)> = (outs.iter())
+                .map(|&r| {
+                    let p = ins.iter().min_by(|&&x, &&y| ccw_from(v, r, x, y));
+                    (r, *p.expect("an edge into a vertex with edges out"))
+                })
+                .collect();
+            nodes.extend((0..wedges.len()).map(|w| (v, Some(w))));
+            pinch.insert(v, wedges);
         }
         let mut slow = Slow {
             edges,
-            verts,
+            pinch,
+            nodes,
             sees: Vec::new(),
         };
-        slow.sees = (slow.verts.iter())
-            .map(|&a| slow.verts.iter().map(|&b| slow.leg(a, b)).collect())
+        slow.sees = (0..slow.nodes.len())
+            .map(|i| (0..slow.nodes.len()).map(|j| slow.joins(i, j)).collect())
             .collect();
         slow
+    }
+
+    /// Whether corner `i`'s leg to corner `j` stays on the piece and in each end's wedge.
+    fn joins(&self, i: usize, j: usize) -> bool {
+        let ((a, _), (b, _)) = (self.nodes[i], self.nodes[j]);
+        if a == b {
+            return i == j;
+        }
+        self.leg(a, b) && self.allows(i, b) && self.allows(j, a)
+    }
+
+    /// Whether a leg from corner `i` towards `x` leaves it within its wedge.
+    fn allows(&self, i: usize, x: P) -> bool {
+        match self.nodes[i] {
+            (v, Some(w)) => in_wedge(v, self.pinch[&v][w], x),
+            (_, None) => true,
+        }
+    }
+
+    /// Which wedge of the pinch `v` the direction to `x` lies in.
+    fn wedge_of(&self, v: P, x: P) -> Option<usize> {
+        (self.pinch[&v].iter()).position(|&w| in_wedge(v, w, x))
+    }
+
+    /// Whether a line from `a` through `v` on to `b` stays within one wedge at `v`, where `v` is a pinch.
+    fn bends_within(&self, a: P, v: P, b: P) -> bool {
+        !self.pinch.contains_key(&v)
+            || self
+                .wedge_of(v, a)
+                .is_some_and(|w| Some(w) == self.wedge_of(v, b))
     }
 
     /// Whether the point `m` (twice its coordinates, mm) lies on the piece, its edges included: on an edge, or inside
@@ -141,8 +241,9 @@ impl Slow {
         inside
     }
 
-    /// Whether the straight leg `p`–`r` stays on the piece: it crosses no edge where both run on, and each stretch of
-    /// it between the outline's vertices on it (and its ends) has its middle on the piece.
+    /// Whether the straight leg `p`–`r` stays on the piece: it crosses no edge where both run on, each stretch of it
+    /// between the outline's vertices on it (and its ends) has its middle on the piece, and it passes each pinch on it
+    /// within one wedge.
     fn leg(&self, p: P, r: P) -> bool {
         if p == r {
             return self.holds2([2 * p[0], 2 * p[1]]);
@@ -164,23 +265,24 @@ impl Slow {
         }
         stops.sort();
         stops.dedup();
-        stops
-            .windows(2)
-            .all(|w| self.holds2([w[0].1[0] + w[1].1[0], w[0].1[1] + w[1].1[1]]))
+        (stops.iter()).all(|&(_, v)| v == p || v == r || self.bends_within(p, v, r))
+            && stops
+                .windows(2)
+                .all(|w| self.holds2([w[0].1[0] + w[1].1[0], w[0].1[1] + w[1].1[1]]))
     }
 
-    /// The shortest line's length from `s` to `t` on the piece, µm: Dijkstra over the two and every vertex.
+    /// The shortest line's length from `s` to `t` on the piece, µm: Dijkstra over the two and every corner.
     fn shortest(&self, s: P, t: P) -> Option<i128> {
-        let n = self.verts.len() + 2;
+        let n = self.nodes.len() + 2;
         let at = |i: usize| match i {
             0 => s,
             1 => t,
-            _ => self.verts[i - 2],
+            _ => self.nodes[i - 2].0,
         };
         let ok = |i: usize, j: usize| match (i, j) {
             (0, 1) | (1, 0) => self.leg(s, t),
-            (0, j) | (j, 0) => self.leg(s, at(j)),
-            (1, j) | (j, 1) => self.leg(at(j), t),
+            (0, j) | (j, 0) => self.leg(s, at(j)) && self.allows(j - 2, s),
+            (1, j) | (j, 1) => self.leg(at(j), t) && self.allows(j - 2, t),
             (i, j) => self.sees[i - 2][j - 2],
         };
         let (mut g, mut done) = (vec![i128::MAX; n], vec![false; n]);
@@ -281,6 +383,13 @@ fn check(name: &str, t: &mut Town, holed: usize, plain: usize) -> u64 {
             // 1. Legal: every leg stays on the piece.
             for w in line.windows(2) {
                 assert!(slow.leg(w[0], w[1]), "{at}: the leg {w:?} leaves the piece");
+            }
+            for w in line.windows(3) {
+                assert!(
+                    slow.bends_within(w[0], w[1], w[2]),
+                    "{at}: through the pinch {:?}",
+                    w[1]
+                );
             }
             // 2. Shortest, within 1 mm a leg.
             let best = slow.shortest(s, e).expect("a line on one piece");
@@ -407,6 +516,75 @@ fn eden_walks_printed() {
             );
         }
     }
+}
+
+/// A pinch (#5595): a 10 m square with a diamond cut out of it whose lowest vertex touches the square's edge at (5, 0)
+/// m, a point of no width that nothing walks through (Eden's pieces 613 and 1510 have one). From (1, 0.5) to (9, 0.5) m
+/// the line goes over the diamond, 13.6 m, never through the pinch's 8.1 m; the corner search and the slow search
+/// agree, each way. Before the fix both took the pinch.
+#[test]
+fn a_line_never_passes_a_pinch() {
+    let mut t = world(0, "");
+    let q = (0..t.map.counts().0 as u32)
+        .find(|&q| t.map.piece(q).triangles.len() > 1)
+        .expect("a piece");
+    let v = |x: i32, z: i32| [x, 0, z];
+    let piece = sim::ground::Piece {
+        outline: vec![
+            vec![v(0, 0), v(10_000, 0), v(10_000, 10_000), v(0, 10_000)],
+            vec![
+                v(5_000, 0),
+                v(3_000, 3_000),
+                v(5_000, 6_000),
+                v(7_000, 3_000),
+            ],
+        ],
+        vertices: vec![
+            v(0, 0),
+            v(5_000, 0),
+            v(10_000, 0),
+            v(10_000, 10_000),
+            v(0, 10_000),
+            v(7_000, 3_000),
+            v(5_000, 6_000),
+            v(3_000, 3_000),
+        ],
+        triangles: vec![
+            [0, 1, 7],
+            [0, 7, 4],
+            [7, 6, 4],
+            [6, 3, 4],
+            [6, 5, 3],
+            [5, 2, 3],
+            [1, 2, 5],
+        ],
+        ..t.map.piece(q).clone()
+    };
+    let slow = Slow::of(&piece);
+    t.map.reshape_for_test(q, piece);
+    let (s, e) = ([1_000, 500], [9_000, 500]);
+    let best = slow.shortest(s, e).expect("a line");
+    assert!(
+        best > 13_000_000,
+        "the slow search through the pinch: {best} µm"
+    );
+    let line = t.map.line(q, s, e);
+    let mut back = t.map.line(q, e, s);
+    back.reverse();
+    println!(
+        "the pinch: {line:?}, {} µm, the shortest {best} µm",
+        um_len(&line)
+    );
+    assert_eq!(back, line, "the same both ways");
+    assert!(!line.contains(&[5_000, 0]), "through the pinch: {line:?}");
+    for w in line.windows(2) {
+        assert!(slow.leg(w[0], w[1]), "the leg {w:?} leaves the piece");
+    }
+    let legs = line.len() as i128 - 1;
+    assert!(
+        (um_len(&line) - best).abs() <= 1000 * legs,
+        "{line:?}: the shortest {best} µm"
+    );
 }
 
 /// Random pairs on every piece of the test world (plain, both ponds, 60 boxes) against the slow exact search; and

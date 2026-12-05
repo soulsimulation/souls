@@ -205,8 +205,9 @@ impl PieceRec {
 }
 
 /// A corner where a piece's edge turns by more than a half turn (#5595): the corner of a pond, a bench or a wall cut
-/// out of it, where a shortest line inside the piece may bend. Its point (mm, the piece's frame), the triangles that
-/// have a corner there, and the edge's points before and after it (none where more than one stretch of edge meets).
+/// out of it, where a shortest line inside the piece may bend. Its point (mm, the piece's frame), its fan of the
+/// triangles that have a corner there ([`fan_at`]: one of several where two parts of the edge touch at the point), and
+/// the edge's points before and after it in that fan (none where the fan's edge is not one stretch in and one out).
 #[derive(Clone)]
 struct Corner {
     at: [i64; 2],
@@ -1731,6 +1732,23 @@ impl Map {
         line
     }
 
+    /// For tests (#5595): gives piece `q` the shape `piece` (its frame and ground kept), as a piece of a record of its
+    /// own, to ask lines on a shape no world gives exactly.
+    #[doc(hidden)]
+    pub fn reshape_for_test(&mut self, q: u32, piece: Piece) {
+        let old = &mut self.pieces[q as usize];
+        old.body = Arc::new(PieceBody {
+            frame: old.frame,
+            bounds: bounds_of(&piece),
+            piece,
+            water: old.water,
+            adj: OnceLock::new(),
+            corners: OnceLock::new(),
+        });
+        old.dist = None;
+        self.scratch.adj.remove(&q);
+    }
+
     /// [`Map::line`] on a shared map, with `scratch`'s caches.
     fn line_in(&self, scratch: &mut Scratch, q: u32, s: [i64; 2], t: [i64; 2]) -> Vec<[i64; 2]> {
         self.line_full(scratch, q, s, t).line
@@ -1755,7 +1773,14 @@ impl Map {
             ((ts, s), (tt, t))
         };
         scratch.walks += 1;
-        if self.sees(self.adj_of(scratch, q), q, Start::In(lo.0), lo.1, hi.1) {
+        if self.sees(
+            self.adj_of(scratch, q),
+            q,
+            Start::In(lo.0),
+            lo.1,
+            hi.1,
+            None,
+        ) {
             return LineProbe {
                 line: vec![s, t],
                 ..LineProbe::default()
@@ -1797,10 +1822,21 @@ impl Map {
 
     /// Whether the straight walk from `a` to `b` (mm) stays on piece `q`, its edges included (#5595): across the
     /// triangles it passes, from `from`, by exact integer side tests, no point made on the way. Where it meets a
-    /// triangle's corner it goes on into whichever triangle round that corner it enters. It fails where it would
-    /// cross an edge of the piece, or leave a corner into no triangle.
-    fn sees(&self, adj: &[[u32; 3]], q: u32, from: Start, a: [i64; 2], b: [i64; 2]) -> bool {
+    /// triangle's corner it goes on into whichever triangle of that corner's fan it enters: the triangles round it
+    /// joined by their sides to the one it came in by, never across a point where two parts of the piece's edge
+    /// touch, which nothing can walk through. It fails where it would cross an edge of the piece, or leave a corner
+    /// into no triangle of its fan. With `to`, `b` is a corner, reached only from within that fan.
+    fn sees(
+        &self,
+        adj: &[[u32; 3]],
+        q: u32,
+        from: Start,
+        a: [i64; 2],
+        b: [i64; 2],
+        to: Option<&[u32]>,
+    ) -> bool {
         let rec = &self.pieces[q as usize];
+        let ends = |k: u32| to.is_none_or(|f| f.contains(&k));
         let n = rec.piece.triangles.len();
         let d = [b[0] - a[0], b[1] - a[1]];
         let side = |c: [i64; 2]| cross(a, b, c).signum();
@@ -1821,38 +1857,18 @@ impl Map {
                 if !holds(&self.tri(q, t), a) {
                     return false;
                 }
-                (a, Some(t), None)
+                (a, Some(t), Vec::new())
             }
-            Start::At(f) => (a, None, Some(f)),
+            Start::At(f) => (a, None, f.to_vec()),
         };
         for _ in 0..4 * n + 8 {
             let Some(t) = tri else {
-                // At the corner `here`: on into the triangle round it that the walk enters.
-                let scan: Vec<u32>;
-                let round = match fan {
-                    Some(f) => f,
-                    None => {
-                        scan = (0..n as u32)
-                            .filter(|&k| {
-                                rec.bounds.get(k as usize).is_none_or(|bx| {
-                                    here[0] >= bx[0]
-                                        && here[1] >= bx[1]
-                                        && here[0] <= bx[2]
-                                        && here[1] <= bx[3]
-                                })
-                            })
-                            .collect();
-                        &scan
-                    }
-                };
+                // At the corner `here`: on into the triangle of its fan that the walk enters.
                 let mut next = None;
-                for &k in round {
+                for &k in &fan {
                     let c = self.tri(q, k);
-                    if !c.contains(&here) {
-                        continue;
-                    }
                     if holds(&c, b) {
-                        return true;
+                        return ends(k);
                     }
                     if let Some(e) = leaves(&c, here) {
                         next = Some((k, e));
@@ -1865,22 +1881,22 @@ impl Map {
                         NONE => return false,
                         w => tri = Some(w),
                     },
-                    Some((_, Err(v))) => (here, fan) = (v, None),
+                    Some((k, Err(v))) => (here, fan) = (v, fan_at(&rec.piece, adj, k, v)),
                 }
                 continue;
             };
             let c = self.tri(q, t);
             if holds(&c, b) {
-                return true;
+                return ends(t);
             }
             match leaves(&c, here) {
                 Some(Ok(e)) => match adj[t as usize][e] {
                     NONE => return false,
                     w => tri = Some(w),
                 },
-                Some(Err(v)) => (here, tri, fan) = (v, None, None),
-                // Standing on a corner of `c` and walking out of it: on from that corner.
-                None if c.contains(&here) => (tri, fan) = (None, None),
+                Some(Err(v)) => (here, tri, fan) = (v, None, fan_at(&rec.piece, adj, t, v)),
+                // Standing on a corner of `c` and walking out of it: on from that corner, within its fan.
+                None if c.contains(&here) => (tri, fan) = (None, fan_at(&rec.piece, adj, t, here)),
                 None => return false,
             }
         }
@@ -1899,7 +1915,7 @@ impl Map {
                     let (c, d) = (&list[i], &list[j]);
                     if c.rounds(d.at)
                         && d.rounds(c.at)
-                        && self.sees(adj, q, Start::At(&c.tris), c.at, d.at)
+                        && self.sees(adj, q, Start::At(&c.tris), c.at, d.at, Some(&d.tris))
                     {
                         let l = um(c.at, d.at) as i64;
                         seen[i].push((j as u32, l));
@@ -1985,7 +2001,8 @@ impl Map {
                     } else {
                         Start::At(&list[u - 2].tris)
                     };
-                    if !self.sees(adj, q, from, at(u), at(w)) {
+                    let to = (w > 1).then(|| &list[w - 2].tris[..]);
+                    if !self.sees(adj, q, from, at(u), at(w), to) {
                         continue;
                     }
                 }
@@ -2669,45 +2686,84 @@ pub fn on_pieces(pieces: &[Piece], p: [i64; 2]) -> bool {
 
 /// A piece's turning corners (#5595), in the order of their coordinates: where its edge (each triangle's side with
 /// no triangle across it, the piece on its left) turns right, so that the piece's angle there is more than a half
-/// turn, and where more than one stretch of edge meets (two parts of the edge touching). Each with the triangles that
-/// have a corner there.
+/// turn. Where two parts of the edge touch at one point (a hole meeting the piece's edge, or another hole, at a
+/// vertex), the point is one corner for each fan of triangles round it ([`fan_at`]), each with its own edge: a line
+/// may bend round it within one fan, never pass from one fan to the other through the point. Each with the triangles
+/// of its fan.
 fn corners_of(pc: &Piece, adj: &[[u32; 3]]) -> Vec<Corner> {
-    // Each point of the edge: where the stretches into it come from, and where those out of it go.
-    type Ends = (Vec<[i64; 2]>, Vec<[i64; 2]>);
-    let mut ends: BTreeMap<[i64; 2], Ends> = BTreeMap::new();
+    // Each point of the edge, with the triangles that have a corner there.
+    let mut at: BTreeMap<[i64; 2], Vec<u32>> = BTreeMap::new();
     for t in 0..pc.triangles.len() as u32 {
         let c = tri(pc, t);
         for k in 0..3 {
             if adj[t as usize][k] == NONE {
-                let (p, r) = (c[k], c[(k + 1) % 3]);
-                ends.entry(r).or_default().0.push(p);
-                ends.entry(p).or_default().1.push(r);
+                at.entry(c[k]).or_default();
+                at.entry(c[(k + 1) % 3]).or_default();
             }
         }
     }
-    let mut corners: Vec<Corner> = ends
-        .into_iter()
-        .filter(|(v, (ins, outs))| match (ins.as_slice(), outs.as_slice()) {
-            ([p], [r]) => cross(*p, *v, *r) < 0,
-            _ => true,
-        })
-        .map(|(at, (ins, outs))| Corner {
-            at,
-            tris: Vec::new(),
-            turn: match (ins.as_slice(), outs.as_slice()) {
-                ([p], [r]) => Some((*p, *r)),
-                _ => None,
-            },
-        })
-        .collect();
     for t in 0..pc.triangles.len() as u32 {
         for v in tri(pc, t) {
-            if let Ok(i) = corners.binary_search_by(|c| c.at.cmp(&v)) {
-                corners[i].tris.push(t);
+            if let Some(l) = at.get_mut(&v) {
+                l.push(t);
             }
+        }
+    }
+    let mut corners = Vec::new();
+    for (v, mut left) in at {
+        while let Some(&t) = left.first() {
+            let fan = fan_at(pc, adj, t, v);
+            left.retain(|k| !fan.contains(k));
+            // The fan's edge: where the stretch into `v` comes from, and where the one out of it goes.
+            let (mut ins, mut outs) = (Vec::new(), Vec::new());
+            for &k in &fan {
+                let c = tri(pc, k);
+                let Some(i) = c.iter().position(|&x| x == v) else {
+                    continue;
+                };
+                if adj[k as usize][i] == NONE {
+                    outs.push(c[(i + 1) % 3]);
+                }
+                if adj[k as usize][(i + 2) % 3] == NONE {
+                    ins.push(c[(i + 2) % 3]);
+                }
+            }
+            let turn = match (ins.as_slice(), outs.as_slice()) {
+                ([p], [r]) if cross(*p, v, *r) >= 0 => continue,
+                ([p], [r]) => Some((*p, *r)),
+                ([], []) => continue,
+                _ => None,
+            };
+            corners.push(Corner {
+                at: v,
+                tris: fan,
+                turn,
+            });
         }
     }
     corners
+}
+
+/// The fan of triangles of `pc` round its point `v` that holds triangle `t` (#5595): those joined to `t` by their
+/// sides through `v`, in order of their numbers. Round a point inside the piece or on one stretch of its edge, every
+/// triangle with a corner there; where two parts of the edge touch at `v`, only those on `t`'s side.
+fn fan_at(pc: &Piece, adj: &[[u32; 3]], t: u32, v: [i64; 2]) -> Vec<u32> {
+    let mut fan = vec![t];
+    let mut k = 0;
+    while k < fan.len() {
+        let u = fan[k];
+        k += 1;
+        let Some(i) = tri(pc, u).iter().position(|&x| x == v) else {
+            continue;
+        };
+        for w in [adj[u as usize][i], adj[u as usize][(i + 2) % 3]] {
+            if w != NONE && !fan.contains(&w) {
+                fan.push(w);
+            }
+        }
+    }
+    fan.sort_unstable();
+    fan
 }
 
 /// The length from `a` to `b` (mm), in µm (#5595): to choose between two lines more finely than by their whole
