@@ -21,7 +21,9 @@
 // said where it could hear. Everything a world said stays marked UNTRUSTED, as the record format requires.
 
 import { openSoulMemory, readAliases, soulDirOf } from './memory.mjs';
+import { textOf as bytesText } from '../daemon/stuck.mjs';
 
+const MOVE_STARTED = 'souls:move-started', MOVE_ENDED = 'souls:move-ended';
 const ENDED = 'souls:act-ended', ARRIVED = 'souls:arrived', APPROACHED = 'souls:approached', SAID = 'souls:said';
 const PHASES = new Set(['completed', 'failed', 'replaced']);
 const str = (v) => (typeof v === 'string' && v ? v : null);
@@ -36,14 +38,30 @@ export function feederFor(home, soul, { world, name = null, textOf = () => null,
   // A new id with an alias is written as its old one: whoever and wherever this Soul knew before keeps one file.
   const old = (id) => (str(id) ? aliases.toOld.get(id) ?? id : null);
   const memory = openSoulMemory(soulDirOf(home, soul), { world, soul, name, ...(now ? { now } : {}) });
+  let going = null;   // the place this Soul's walk is headed for, until it ends
   const words = (ref) => { const t = str(ref) ? textOf(ref) : null; return typeof t === 'string' && t.trim() ? t : null; };
 
   /** The shipping line's wire event for one named event, or null when it isn't this Soul's to remember. */
   function wireOf(entry, ev, i) {
     const f = ev.fields ?? {}, me = entry.actor === soul, base = { at: realOf(entry), tick: entry.sequence };
     switch (ev.name) {
+      case MOVE_STARTED:
+        if (me && str(f[6])) going = f[6];
+        return null;
+      case MOVE_ENDED:
       case ENDED:
-        if (!me || !str(f[1]) || !PHASES.has(f[3])) return null;
+        // #6086: the engine writes a run's end as {1: body, 2: how (CBOR bytes: "done", "blocked: …"), 3: pose, 4: the
+        // node it stands on} (worldd `note_with`), with no receipt id, act or place: one end of this Soul's, at the place
+        // its walk was headed for when it got there (`souls:move-started` field 6), else the node it stands on.
+        if (me && !PHASES.has(f[3])) {
+          const how = bytesText(f[2]) ?? '', to = ev.name === MOVE_ENDED ? going : null;
+          if (ev.name === MOVE_ENDED) going = null;
+          if (!how) return null;
+          const phase = how === 'done' ? 'completed' : /^replaced/.test(how) ? 'replaced' : 'failed', at = (phase === 'completed' && to) || str(f[4]);
+          return { ...base, kind: 'receipt', receipt: { id: `v2-${entry.sequence}-${i}`, capability: ev.name === MOVE_ENDED ? 'walk' : 'act', phase, outcome: { summary: phase === 'failed' ? how : null },
+            ...(at ? { endedAt: { place: old(at), placePath: [null] } } : {}) } };
+        }
+        if (ev.name !== ENDED || !me || !str(f[1]) || !PHASES.has(f[3])) return null;
         return {
           ...base, kind: 'receipt',
           receipt: {
