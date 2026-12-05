@@ -193,6 +193,389 @@ fn a1_v1_six_place_prefix_with_normal_two_bay_plan_after_four_joins() {
     c.replay();
 }
 
+/// Manual native-pickup differential only: this is not a join-only six-place or twenty-five-place build.
+#[test]
+fn a1_v1_sixth_beam_east_stock_native_pickup_diagnostic() {
+    use super::*;
+    use replica::effects::{Part, read_id};
+    use sim::activity::carry::{
+        F_GOAL, F_LOAD,
+        grips::{GRIPS, Holds, RELEASED},
+    };
+    let mut c = super::member_steps::Case::exact_plan_with_preparation(
+        "ms-v1-east-six",
+        include_str!("member_bay_two_bays_v1.json"),
+        include_str!("member_bay_preparation_two_bays_v1.json"),
+        4,
+    );
+    assert_eq!(c.parts.len(), 25);
+    c.join();
+    let original_joins = c.joins.clone();
+    let (parent, code, reason) = high_first_observe(&c, 90, true, None, true).unwrap();
+    assert_eq!(code, "part.out-of-reach");
+    assert!(reason.contains("no place beside it is clear to feed it from"));
+    eprintln!("original western sixth-stock refusal: {code}: {reason}");
+    let (copy, _) = served_copy(&c.w);
+    let tree = copy.tree();
+    let first: Vec<_> = c
+        .places
+        .iter()
+        .take(5)
+        .map(|p| {
+            (
+                p.number,
+                worldd::assembly::in_slot(tree, c.site, p.number).unwrap(),
+            )
+        })
+        .collect();
+    assert!(worldd::assembly::in_slot(tree, c.site, 6).is_none());
+    let mut latest = BTreeMap::new();
+    for event in logged(&c.w)
+        .iter()
+        .flat_map(|p| &p.effects)
+        .flat_map(|e| e.events.iter().flatten())
+    {
+        if event.name.as_str() == GRIPS {
+            latest.insert(
+                read_id(&event.fields[&1]).unwrap(),
+                Holds::read(&Value::Map(event.fields.clone())).unwrap(),
+            );
+        }
+    }
+    let west = c.parts["beam_2_low_l"];
+    let (working, held) = latest
+        .iter()
+        .find(|(_, h)| h.load == west && h.phase != RELEASED)
+        .unwrap();
+    let working = *working;
+    let activity = tree.node(tree.handle(working).unwrap()).unwrap();
+    assert_eq!(
+        activity
+            .fields()
+            .get(&worldd::engine::steps::F_MEMBER_ACTIVITY),
+        Some(&parent.to_value())
+    );
+    assert_eq!(
+        activity.fields().get(&F_GOAL),
+        Some(&Value::Array(vec![c.site.to_value(), Value::Uint(6)]))
+    );
+    assert_eq!(
+        activity.fields().get(&F_LOAD),
+        Some(&Value::Array(vec![west.to_value()]))
+    );
+    let workers: Vec<_> = held
+        .holds
+        .iter()
+        .map(|hold| {
+            c.hands
+                .iter()
+                .position(|h| body_of(&c.w, h.soul) == hold.body)
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(workers.len(), 2);
+    assert_ne!(workers[0], workers[1]);
+    let retained: Vec<_> = c
+        .hands
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !workers.contains(i))
+        .map(|(_, hand)| body_of(&c.w, hand.soul))
+        .collect();
+    assert_eq!(retained.len(), 2);
+    let boundary = tree.next();
+    // Only the actual working members withdraw. The two actual frame holders keep their original authority.
+    for i in &workers {
+        c.hands[*i].send("activity:leave", parent, BTreeMap::new());
+    }
+    for i in &workers {
+        let got = socket_end(&mut c.hands[*i].s);
+        assert_eq!(got.kind, 1, "original working-member Leave: {got:?}");
+    }
+    let (copy, _) = served_copy(&c.w);
+    let tree = copy.tree();
+    let western = tree.node(tree.handle(west).unwrap()).unwrap();
+    assert_eq!(western.parent(), Some(c.w.ground));
+    assert!(
+        matches!(western.place().unwrap().support, Support::Surface { surface, height: 0 } if surface == c.w.ground)
+    );
+    for i in &workers {
+        let body = body_of(&c.w, c.hands[*i].soul);
+        assert!(
+            !tree
+                .links_at(body)
+                .iter()
+                .any(|l| tree.ty(l).as_str() == replica::activity::MEMBER
+                    && (l.other == parent || l.other == working))
+        );
+    }
+    for body in &retained {
+        assert!(
+            tree.links_at(*body)
+                .iter()
+                .any(|l| tree.ty(l).as_str() == replica::activity::MEMBER && l.other == parent)
+        );
+    }
+    let east = c.parts["beam_1_high_r"];
+    let node = tree.node(tree.handle(east).unwrap()).unwrap();
+    assert_eq!(
+        node.parent(),
+        Some(c.w.ground),
+        "the actual remaining east stock stays loose"
+    );
+    let actual = sim::ground::scene::xform_to(
+        tree,
+        tree.handle(east).unwrap(),
+        tree.handle(c.w.ground).unwrap(),
+    )
+    .unwrap();
+    let entries = json::Value::Obj(seeded_entries(&c.w));
+    let entry = entries.get("mars:deck_beam").unwrap();
+    let json::Value::Int(stand) = entry
+        .get("state")
+        .unwrap()
+        .get("member_stand_mm")
+        .unwrap()
+        .get("default")
+        .unwrap()
+    else {
+        panic!("authored carrier stations")
+    };
+    let stand = i64::try_from(*stand).unwrap() * 1000;
+    for (i, offset) in workers.iter().zip([stand, -stand]) {
+        let station = actual.point(v3(0, 0, offset)).unwrap();
+        c.hands[*i].walk_to(c.w.ground, station);
+    }
+    for i in &workers {
+        let got = socket_end(&mut c.hands[*i].s);
+        assert_eq!(got.kind, 1, "native approach to east stock: {got:?}");
+    }
+    let [a, b]: [usize; 2] = workers.as_slice().try_into().unwrap();
+    let other = body_of(&c.w, c.hands[b].soul);
+    let got = c.hands[a].act(
+        "activity:offer",
+        c.w.ground,
+        BTreeMap::from([
+            (1, pinned_activity(&c.w, "mars:carry_activity")),
+            (2, Value::Text(Name::new("mars:front").unwrap())),
+            (3, Value::Array(vec![other.to_value()])),
+        ]),
+    );
+    assert_eq!(got.kind, 1, "ordinary native crew offered: {got:?}");
+    let ordinary = created_by(&c.w, &got.entries, "mars:carry_activity@");
+    let got = c.hands[b].act("activity:accept", ordinary, BTreeMap::new());
+    assert_eq!(got.kind, 1, "ordinary native partner accepts: {got:?}");
+    let take = c.hands[a].act(
+        "part:take",
+        ordinary,
+        BTreeMap::from([(1, east.to_value())]),
+    );
+    eprintln!("actual east stock Take: {take:?}");
+    let mut failed = (take.kind != 1).then(|| format!("native east Take: {take:?}"));
+    if failed.is_none() {
+        grips_said(&c.w, ordinary, |phase, bodies| {
+            phase == sim::activity::carry::grips::CARRY && bodies.len() == 2
+        });
+        let (copy, _) = served_copy(&c.w);
+        let held = copy.tree().node(copy.tree().handle(east).unwrap()).unwrap();
+        assert_eq!(held.parent(), Some(ordinary));
+        assert_eq!(held.place().unwrap().support, Support::Slot);
+        assert!(
+            !copy
+                .tree()
+                .node(copy.tree().handle(ordinary).unwrap())
+                .unwrap()
+                .fields()
+                .contains_key(&worldd::engine::steps::F_MEMBER_ACTIVITY)
+        );
+        let put = c.hands[a].act(
+            "part:put",
+            ordinary,
+            BTreeMap::from([(1, c.site.to_value()), (2, Value::Uint(6))]),
+        );
+        eprintln!("actual east stock unchanged slot-six Put: {put:?}");
+        if put.kind != 1 {
+            failed = Some(format!("native east Put: {put:?}"));
+        } else {
+            let (copy, _) = served_copy(&c.w);
+            assert_eq!(
+                worldd::assembly::in_slot(copy.tree(), c.site, 6),
+                Some(east)
+            );
+            assert_eq!(
+                copy.tree()
+                    .node(copy.tree().handle(east).unwrap())
+                    .unwrap()
+                    .place()
+                    .unwrap()
+                    .support,
+                Support::Slot
+            );
+        }
+    }
+    for i in &workers {
+        c.hands[*i].send("activity:leave", ordinary, BTreeMap::new());
+    }
+    for i in &workers {
+        let got = socket_end(&mut c.hands[*i].s);
+        assert_eq!(got.kind, 1, "ordinary diagnostic cleanup: {got:?}");
+    }
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    // Continuous post-prefix admission/support/material/contact audit, including the real western lowering.
+    let (end, _) = served_copy(&c.w);
+    let structure = sim::structure::Structure::from_entries(&entries);
+    let mut replay = replica::apply::Replica::start(end.header().stored()).unwrap();
+    let mut bodies = BTreeMap::new();
+    let mut holds = BTreeMap::new();
+    let parts: Vec<_> = sim::log::recover(&std::fs::read(c.w.dir.join("log")).unwrap())
+        .unwrap()
+        .records
+        .into_iter()
+        .filter(|bytes| !sim::recorder::is_input(bytes))
+        .map(|bytes| Part::read(&bytes).unwrap())
+        .collect();
+    for (record, part) in parts.iter().enumerate() {
+        if record > 0 {
+            structure.check(replay.tree(), &part.effects).unwrap();
+        }
+        replay.apply(part).unwrap();
+        if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                bodies.insert(body, pose);
+            }
+        }
+        for event in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+            if event.name.as_str() == GRIPS {
+                holds.insert(
+                    read_id(&event.fields[&1]).unwrap(),
+                    Holds::read(&Value::Map(event.fields.clone())).unwrap(),
+                );
+            }
+        }
+        if !part.effects.iter().any(|e| e.envelope.sequence >= boundary) {
+            continue;
+        }
+        let tree = replay.tree();
+        for p in &c.places {
+            let node = tree.node(tree.handle(c.parts[&p.name]).unwrap()).unwrap();
+            assert_eq!(replica::world_model::plain(node.kind().as_str()), p.kind);
+        }
+        for (slot, stock) in &first {
+            assert_eq!(worldd::assembly::in_slot(tree, c.site, *slot), Some(*stock));
+            for other in structure.plan_joins(
+                tree.node(tree.handle(c.site).unwrap())
+                    .unwrap()
+                    .kind()
+                    .as_str(),
+                *slot,
+            ) {
+                if let Some(other) = worldd::assembly::in_slot(tree, c.site, other) {
+                    assert!(
+                        tree.links_at(*stock)
+                            .iter()
+                            .any(|l| tree.ty(l).as_str() == "mars:joint" && l.other == other)
+                    );
+                }
+            }
+        }
+        for (crew, held) in &holds {
+            if held.phase == RELEASED || held.holds.is_empty() {
+                continue;
+            }
+            let Some(node) = tree.handle(held.load).and_then(|h| tree.node(h)) else {
+                panic!("original material retained")
+            };
+            let Some(activity) = tree.handle(*crew).and_then(|h| tree.node(h)) else {
+                continue;
+            };
+            if node.parent() != Some(*crew) && activity.parent() != Some(held.load) {
+                continue;
+            }
+            let material = sim::ground::scene::xform_to(
+                tree,
+                tree.handle(held.load).unwrap(),
+                tree.handle(c.w.ground).unwrap(),
+            )
+            .unwrap();
+            for hold in &held.holds {
+                let feet = bodies[&hold.body];
+                assert!(matches!(feet.support, Support::Surface { height: 0, .. }));
+                assert!(
+                    tree.links_at(hold.body)
+                        .iter()
+                        .any(|l| tree.ty(l).as_str() == replica::activity::MEMBER
+                            && l.other == *crew)
+                );
+                worldd::assembly::out_of_reach(
+                    &[worldd::assembly::Carrier {
+                        body: hold.body,
+                        feet: feet.position,
+                        reach: 2_060_000,
+                        grip: hold.middle(),
+                        hands: Some(hold.hands),
+                    }],
+                    (material.pos, material.rot),
+                )
+                .unwrap();
+            }
+        }
+        let braced = structure.braced(tree, c.site).unwrap();
+        for (slot, stock) in first.iter().take(2) {
+            assert!(
+                braced.contains(slot)
+                    || holds.iter().any(|(crew, held)| held.load == *stock
+                        && held.phase != RELEASED
+                        && !held.holds.is_empty()
+                        && tree
+                            .handle(*crew)
+                            .and_then(|h| tree.node(h))
+                            .is_some_and(|n| n.parent() == Some(*stock))
+                        && held.holds.iter().all(|h| retained.contains(&h.body))),
+                "each unbraced frame retains its original real holder"
+            );
+        }
+        if let Some(stock) = worldd::assembly::in_slot(tree, c.site, 6) {
+            assert_eq!(
+                stock, east,
+                "only the explicit eastern stock can occupy the diagnostic seat"
+            );
+            for other in structure.plan_joins(
+                tree.node(tree.handle(c.site).unwrap())
+                    .unwrap()
+                    .kind()
+                    .as_str(),
+                6,
+            ) {
+                let other = worldd::assembly::in_slot(tree, c.site, other).unwrap();
+                assert!(
+                    tree.links_at(stock)
+                        .iter()
+                        .any(|l| tree.ty(l).as_str() == "mars:joint" && l.other == other)
+                );
+            }
+        }
+        for body in &retained {
+            assert!(
+                tree.links_at(*body)
+                    .iter()
+                    .any(|l| tree.ty(l).as_str() == replica::activity::MEMBER && l.other == parent)
+            );
+        }
+    }
+    assert_eq!(c.joins, original_joins);
+    for (i, hand) in c.hands.iter().enumerate() {
+        if !workers.contains(&i) {
+            assert_eq!(hand.sequence, 1, "frame holder sent only its original join");
+        }
+    }
+    c.replay();
+    assert!(
+        failed.is_none(),
+        "first actual eastern candidate failure: {failed:?}"
+    );
+}
+
 /// A separate authored preparation candidate; native pickup and seating remain decisive.
 #[test]
 fn a1_v1_last_sheet_with_near_preparation_after_four_joins() {
