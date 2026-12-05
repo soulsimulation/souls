@@ -143,7 +143,8 @@ pub fn away(at: Vec3, line: (Vec3, Vec3)) -> i64 {
 /// The smallest step that takes a still body at `at` on `node` out of the walker's `line` (from, to), when it is on
 /// that line (within [`CLEAR`] across it, between the walker and the line's end): across the line to [`CLEAR`] from
 /// it, the nearer side first, then each side a [`CLEAR`] further, up to three; a point on legal ground, at least
-/// two standard radii from every body in `taken`, and one `walks` says the body could walk to from where it stands
+/// two standard radii from every body in `taken`, whose straight way there passes none nearer than [`APART`] or than
+/// it stands (#6182), and one `walks` says the body could walk to from where it stands
 /// (#5628: never across a fence or a wall into ground no walk leaves, `Town::may_walk_to`). None when no
 /// such point is found: the body is not moved, and the walker waits or goes round as for any blocked way.
 pub fn aside(
@@ -183,8 +184,14 @@ pub fn aside(
                 at.y,
                 at.z + (i128::from(nz) * i128::from(step) / i128::from(n)) as i64,
             );
-            // Free first: in a crowd most spots are taken, and the ground's nearest point is the dearer question.
-            if taken.iter().all(|&t| len(t, to) >= apart) && world.legal(node, to) && walks(to) {
+            // Free first: in a crowd most spots are taken, and the ground's nearest point is the dearer question. Its
+            // straight way there passes no place in `taken` nearer than two bodies' room, or than it stands (#6182).
+            if taken
+                .iter()
+                .all(|&t| len(t, to) >= apart && to_segment(at, to, t) >= len(t, at).min(APART))
+                && world.legal(node, to)
+                && walks(to)
+            {
                 return Some(to);
             }
         }
@@ -1496,6 +1503,18 @@ mod tests {
         }
     }
 
+    /// The spots [`aside`] tries for a body at `at` off `line`, in its order, among those `walks` allows: each found
+    /// one ruled out by `walks` for the next (as a body there would also rule out the way past it, #6182).
+    fn spots_of(node: Id, at: Vec3, line: (Vec3, Vec3), walks: impl Fn(Vec3) -> bool) -> Vec<Vec3> {
+        let mut out: Vec<Vec3> = Vec::new();
+        while let Some(to) = aside(&Open, node, at, line, &[], |to| {
+            walks(to) && !out.contains(&to)
+        }) {
+            out.push(to);
+        }
+        out
+    }
+
     /// The ladder leaves out of `taken` the places farther than [`away`] from the still body: `aside` gives the same
     /// answer without them, for long lines and lines of a few µm or none (whose direction across is rounded down the
     /// most), with places on every spot it tries and just past the bound.
@@ -1508,12 +1527,7 @@ mod tests {
             (Vec3::ZERO, Vec3::new(1, 0, 1)),
             Vec3::new(330_000, 0, -329_999),
         );
-        let mut spots = Vec::new();
-        let mut taken: Vec<Vec3> = Vec::new();
-        while let Some(to) = aside(&Open, node, at, line, &taken, |_| true) {
-            spots.push(to);
-            taken.push(to);
-        }
+        let spots = spots_of(node, at, line, |_| true);
         assert_eq!(spots.len(), 6, "{spots:?}");
         for to in &spots {
             assert!(len(*to, at) <= away(at, line), "{to:?} past away");
@@ -1534,10 +1548,7 @@ mod tests {
             let at = Vec3::new(a.x + next(700_000), 0, a.z + next(700_000));
             let bound = away(at, line);
             // Every spot it would try is taken, then places in a ring just inside and just past the bound.
-            let mut taken: Vec<Vec3> = Vec::new();
-            while let Some(to) = aside(&Open, node, at, line, &taken, |_| true) {
-                taken.push(to);
-            }
+            let mut taken = spots_of(node, at, line, |_| true);
             for _ in 0..1 + next(30).unsigned_abs() {
                 let r = bound + next(40_000);
                 let (x, z) = (next(1_000), next(1_000));
@@ -1574,18 +1585,11 @@ mod tests {
             Vec3::new(0, 0, 10_300_000),
             Vec3::new(10_000_000, 0, 10_300_000),
         );
-        let walks = |to: Vec3| to.z < 10_000_000;
-        let mut taken: Vec<Vec3> = Vec::new();
-        while let Some(to) = aside(&Open, node, at, line, &taken, walks) {
-            taken.push(to);
-        }
+        let taken = spots_of(node, at, line, |to: Vec3| to.z < 10_000_000);
         assert_eq!(taken.len(), 3, "{taken:?}");
         assert!(taken.iter().all(|t| t.z < 10_000_000), "{taken:?}");
         // The same steps with every spot walkable (the rule before #5628) put it across the gap.
-        let mut before: Vec<Vec3> = Vec::new();
-        while let Some(to) = aside(&Open, node, at, line, &before, |_| true) {
-            before.push(to);
-        }
+        let before = spots_of(node, at, line, |_| true);
         assert!(before.iter().any(|t| t.z > 10_000_000), "{before:?}");
     }
 
