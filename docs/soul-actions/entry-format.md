@@ -200,18 +200,27 @@ for a load that blocks a walker where it is set down. For one too low to block (
 sheet, a frame laid flat), each end by itself (E202): as near as 0.25 m to its grip, but never nearer that end of the
 load than 0.34 m beyond it (a body's radius and its clearance), so no part of a carrier stands on the part it takes (a
 rack beam: 1.711 m from its middle; a lying 2.4 m rack frame: 1.559 m; a lying 12 ft frame: 2.169 m). So a load's
-end grips lie within 0.36 m of its ends, or its end carriers could not reach them (0.7 m). Every carrier must be within reach of its
+end grips lie within 0.36 m of its ends, or its end carriers could not reach them (0.7 m). A refusal names
+the member whose own move is enough (#5580), at its place off the part where it lies, never nearer a low part's end than
+0.34 m: its own place, or as far along and as far aside as the other end stands. When the other end's move is enough
+too, it follows (`; or the back stand at (x, z) mm`). When neither end's move is enough alone, the end farther from its
+own place is named there first. A walk to a clear place ends within 50 mm of it, and one already that near does not
+move: on the lying 2.4 m and 12 ft frames, 41 mm of reach left at their places, a refusal can repeat while both ends
+stand 32 to 50 mm beyond their places and together more than 82 mm. The member named may be within reach itself, the
+crew holding the part between its front and its back; the refusal then says who is not. Every carrier must be within reach of its
 own hold, measured from its feet to the middle of its two hands as they are said: at most 0.7 m on the plan, and its
 standing reach above its feet. No carrier is exempt, at any step:
 
 - **Take** (`part:take`, `part:unseat`): refused `part.grip-out-of-reach`, naming the carrier, its grip by its point
-  name and how far it stands, and ending `; next: stand at (x, z) mm` (where it is admitted from, on the ground's plan:
-  an end carrier's place above, a side's beside its grip 0.45 m off the load's side it is on), before anything is written, when any carrier would not reach its hold as the crew will hold the part. A part that
+  name and how far it stands, then `; next: stand at (x, z) mm` and any other end's move (on the ground's plan:
+  an end carrier's place above, a side's beside its grip 0.45 m off the load's side it is on, from the crew's middle;
+  a side is named only when both ends are in reach, no end's move is enough, and that place is at least 0.34 m off the
+  load's side: nearer, the end farther from its own place is named there instead), before anything is written, when any carrier would not reach its hold as the crew will hold the part. A part that
   stands is held at its edges along its carriers' line, so it is taken from beside its edges, along its wider side
   (0.35 m beyond each, within arm's reach of both hands: the client's `carry grip <part> front|back`), not from off its
   faces. A part that lies is measured, and held, by its middle.
 - **Lift** (`carry:lift`): the same check against the same holds, refused `carry-grip-out-of-reach`, naming the grip and
-  ending `; next: stand at (x, z) mm` the same way.
+  where to stand the same way.
 - **Put** (`part:put`): refused `part.grip-out-of-reach` before anyone moves when any carrier is out of reach where the
   set-in track starts. A carrier who stepped away walks back to its grip and the crew puts again. A carrier only off
   its place in the crew (the front half the span ahead of the load's middle, the back half behind, a side where it

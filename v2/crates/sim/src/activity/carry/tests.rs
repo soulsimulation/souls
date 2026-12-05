@@ -787,7 +787,7 @@ fn trace(out: &str, fixed: &Fixed, path: &[Xz], carry: &Carry, walkers: &[(Xz, X
 mod from_entry {
     use replica::rules::json::parse;
 
-    use super::super::{Fixed, GRIP_REACH, Load, REACH, SIDE_REACH};
+    use super::super::{END_CLEAR, Fixed, GRIP_REACH, Load, REACH, SIDE_REACH};
 
     const M: i64 = 1_000_000;
 
@@ -835,7 +835,9 @@ mod from_entry {
     }
 
     /// E202 (#5424): every load in `content/kinds` has its end grips at most 0.36 m in from its ends, so an end carrier
-    /// standing off its end ([`Load::reach`]) is within [`GRIP_REACH`] of its grip.
+    /// standing off its end ([`Load::reach`]) is within [`GRIP_REACH`] of its grip. #5580: either way round, its places
+    /// are as far either way from its middle, where the crew holds it, and, for one that lies too low to block a
+    /// walker, each is at least [`END_CLEAR`] beyond its end of the load.
     #[test]
     fn e202_every_load_in_the_library_has_its_end_grips_near_its_ends() {
         fn files(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -870,15 +872,30 @@ mod from_entry {
                 "{}: its end grips {inset:?} µm in from its ends",
                 p.display()
             );
-            for (p_at, g) in load.places().iter().zip(load.grips) {
+            for l in [load, load.reversed().expect("turned round")] {
+                let [b, f] = l.places();
+                assert_eq!(b, -f, "{}: either side of its middle", p.display());
+                let clear = f - l.half_length;
+                let reach = [l.hold_along(l.grips[0]) - b, f - l.hold_along(l.grips[1])];
+                let slack = reach.map(|r| GRIP_REACH - r);
+                let low = l.rest > 0 && 2 * l.rest <= crate::ground::BODY_LOW * 1000;
+                println!(
+                    "{}: low {low}, {clear} µm beyond its ends, {reach:?} µm from its holds, {slack:?} µm to spare",
+                    p.file_stem().unwrap_or_default().display()
+                );
                 assert!(
-                    (p_at - load.hold_along(g)).abs() <= GRIP_REACH,
-                    "{}: reach",
+                    reach.iter().all(|r| *r <= GRIP_REACH),
+                    "{}: reach {reach:?}",
+                    p.display()
+                );
+                assert!(
+                    !low || clear >= END_CLEAR,
+                    "{}: {clear} µm beyond its ends",
                     p.display()
                 );
             }
         }
-        assert!(loads >= 12, "the library's loads: {loads}");
+        assert!(loads >= 16, "the library's loads: {loads}");
     }
 
     /// E210 (#5462, E103 D4): a load is carried with its two end grips 1.05 m above its carriers' feet, its node

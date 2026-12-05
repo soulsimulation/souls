@@ -2385,6 +2385,8 @@ mod height;
 mod hoist;
 #[path = "carry_served/lying.rs"]
 mod lying;
+#[path = "carry_served/places.rs"]
+mod places;
 #[path = "carry_served/raise.rs"]
 mod raise;
 #[path = "carry_served/ready.rs"]

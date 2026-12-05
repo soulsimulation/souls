@@ -99,7 +99,7 @@ fn lying_world(d: &Path) -> String {
 
 impl Soul {
     /// [`Soul::act`], a refusal's reason with its detail (the answer's field 8).
-    async fn act_why(
+    pub(super) async fn act_why(
         &mut self,
         verb: &str,
         target: Id,
@@ -145,7 +145,7 @@ fn next_place(detail: &str) -> Vec3 {
 }
 
 /// Walks each of `souls` (by index) to its place, and waits until all stand there.
-async fn walk_all(
+pub(super) async fn walk_all(
     souls: &mut [Soul],
     dir: &Path,
     ground: Id,
