@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {fixtureCaptureInput, fixtureReceipt} from './fixture-preparation.mjs';
 import {v1BuildPlan} from './v1-build-plan.mjs';
+import {libraryKinds} from '../../entry/plan.mjs';
 import {encode} from '../../../apps/web/src/v2-engine/source/profile.ts';
 
 const sha=bytes=>createHash('sha256').update(bytes).digest();
@@ -80,4 +81,26 @@ test('boot-bound loaded material revisions must match the selected checkout befo
   assert.throws(()=>fixtureCaptureInput(source),/loaded material revision differs/);
   publish(accepted);
   assert.deepEqual(fixtureCaptureInput(source).materialProvenance['mars:deck_beam'],{publishedSha256:sha(Buffer.from(JSON.stringify(accepted))).toString('hex')});
+});
+
+test('timber shade guards every boot-bound material revision before the original joins', () => {
+  const selection = v1BuildPlan('timber_shade'), kinds = libraryKinds();
+  const materials = Object.fromEntries([...new Set(Object.values(selection.plan.slots).flatMap(s => s.kinds))]
+    .map(kind => [kind, kinds.get(kind)]));
+  assert.deepEqual(Object.keys(materials), ['mars:timber_bent', 'mars:timber_rail', 'mars:shade_cloth']);
+  for (const changed of [null, ...Object.keys(materials)]) {
+    const source = input();
+    source.selection = selection;
+    published(source, selection.plan);
+    source.materialEntries = materials;
+    for (const [kind, entry] of Object.entries(materials)) {
+      const loaded = structuredClone(entry);
+      if (kind === changed) loaded.state.carry_crew.default += 1;
+      const name = `${kind.split(':')[1]}.json`, bytes = Buffer.from(JSON.stringify(loaded));
+      source.entries.set(name, bytes);
+      source.boot.set(4, [...source.boot.get(4), [Buffer.from(name), sha(bytes)]]);
+    }
+    if (changed) assert.throws(() => fixtureCaptureInput(source), /loaded material revision differs/, changed);
+    else assert.deepEqual(Object.keys(fixtureCaptureInput(source).materialProvenance), Object.keys(materials));
+  }
 });

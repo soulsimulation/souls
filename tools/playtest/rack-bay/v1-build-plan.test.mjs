@@ -13,6 +13,19 @@ test('single-bay selection pins the draft high-first revision', () => {
   assert.equal(selection.file, 'content/kinds/construction/deck_single.json');
 });
 
+test('timber shade selects a genuine five-place non-rack plan with the ordinary build child', () => {
+  const selected = v1BuildPlan('timber_shade');
+  const original = JSON.parse(readFileSync(new URL('../../../content/kinds/carpentry/shade_site.json', import.meta.url)));
+  assert.equal(selected.file, 'content/kinds/construction/timber_shade.json');
+  assert.equal(selected.pin.sha256, '2b3e43f416dece8ba30da92843beee03dc92911715b2b899f349ba559a9d46bd');
+  assert.equal(selected.pin.count, 5);
+  assert.deepEqual(Object.keys(selected.plan.slots), ['bent_a', 'bent_b', 'rail_l', 'rail_r', 'cloth']);
+  assert.deepEqual(selected.plan, {...original, kind: 'mars:timber_shade',
+    children: {build: {kind: 'mars:carry_activity', most: 1}}});
+  assert.deepEqual([...new Set(Object.values(selected.plan.slots).flatMap(s => s.kinds))],
+    ['mars:timber_bent', 'mars:timber_rail', 'mars:shade_cloth']);
+});
+
 for (const [name, count] of [['single_bay', 13], ['two_bays', 25], ['corridor', 31], ['partial_deck', 23]]) {
   test(`V1 ${name} selects its exact entry without historical preset fallback`, () => {
     const selected = v1BuildPlan(name);

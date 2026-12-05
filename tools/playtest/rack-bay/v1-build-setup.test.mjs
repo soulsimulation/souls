@@ -4,6 +4,29 @@ import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {setupParts} from './build-setup.mjs';
 
+test('timber shade reuses the served shade staging with five loose original materials', () => {
+  const parts = setupParts('timber_shade', 'fixture-ground');
+  assert.deepEqual(parts, [
+    {place: 'bent_a', op: {op: 'place', name: 1, kind: 'mars:timber_bent', in: 'fixture-ground', at: [4, 0, 7], title: 'bent a'}},
+    {place: 'bent_b', op: {op: 'place', name: 2, kind: 'mars:timber_bent', in: 'fixture-ground', at: [4, 0, 10], title: 'bent b'}},
+    {place: 'rail_l', op: {op: 'place', name: 3, kind: 'mars:timber_rail', in: 'fixture-ground', at: [2.65, 0, 8.5], title: 'rail l'}},
+    {place: 'rail_r', op: {op: 'place', name: 4, kind: 'mars:timber_rail', in: 'fixture-ground', at: [5.35, 0, 8.5], title: 'rail r'}},
+    {place: 'cloth', op: {op: 'place', name: 5, kind: 'mars:shade_cloth', in: 'fixture-ground', at: [4, 0, 8.5], title: 'cloth'}},
+  ]);
+});
+
+test('shade site and all three shade material entries retain their accepted bytes', () => {
+  for (const [name, hash] of Object.entries({
+    shade_site: '5d368feb191e19a2b569f59a8b347929bdc986cd9ce611fd1ca75843fd536525',
+    timber_bent: 'e6877e7456cc4f8c2e48b3a21f39dd049468db400e6da529c92d1e9ddeb642c7',
+    timber_rail: '6757924e9fda7fdde05191c43067cd8038025e210406fadbc996638183a97003',
+    shade_cloth: '06544740b59eda613be222087c2c354ca34edcfcce6388a7cea92a23ee12163c',
+  })) {
+    const bytes = readFileSync(new URL(`../../../content/kinds/carpentry/${name}.json`, import.meta.url));
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), hash, name);
+  }
+});
+
 test('the shipped upright matches the accepted one-holder native build revision', () => {
   const bytes = readFileSync(new URL('../../../content/kinds/construction/rack_upright_12ft.json', import.meta.url));
   assert.equal(createHash('sha256').update(bytes).digest('hex'), 'b17a77ca89067628eafe2e52739de7e0358aac2b307061aafb75386c7ab8c64b');
