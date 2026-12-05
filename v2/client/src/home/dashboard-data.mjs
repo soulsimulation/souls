@@ -69,9 +69,10 @@ export async function soulBasics(home, souls, { now = Date.now(), within = 1500 
   let versions = { local: null, latest: null };
   try { versions = clientVersions(home); } catch { /* none readable */ }
   return Promise.all(souls.map(async ({ id }) => {
-    const dir = join(home, 'souls', id), state = json(join(dir, 'runtime', 'state.json'));
+    const dir = join(home, 'souls', id), state = json(join(dir, 'runtime', 'daemon.json')); // the daemon's saved state
     let status = null;
-    try { const st = await request(runtimeOf(home, id).socket, { op: 'status' }, within); if (st?.ok && st.soul === id) status = st; } catch { /* not running */ }
+    // `peek`: the page's read takes nothing the agent's next answer carries (reflexes fired, a missed schedule) (#6110)
+    try { const st = await request(runtimeOf(home, id).socket, { op: 'status', peek: true }, within); if (st?.ok && st.soul === id) status = st; } catch { /* not running */ }
     const line = status ? status.now : state?.now;
     return {
       soul: id,

@@ -28,7 +28,7 @@ const at = (h, m) => new Date(2026, 11, 4, h, m).getTime(); // this computer's l
 
 test('each setting is checked, saved, shown in status and kept across away off and on; unset, the defaults hold', async (t) => {
   const f = fixture(t), run = (...a) => awayCommand(a, f);
-  assert.deepEqual((await awayStatus(f)).settings, { budget: { hour: 4, day: 24, default: true }, quiet: null, turnLimitMin: 20, models: {}, skip: [] });
+  assert.deepEqual((await awayStatus(f)).settings, { budget: { hour: 4, day: 24, default: true }, costCap: null, quiet: null, turnLimitMin: 20, models: {}, skip: [] });
   for (const bad of [['budget', '5'], ['budget', '5', '2'], ['budget', '61', '100'], ['quiet', '22-7'], ['quiet', '07:00-07:00'], ['limit', '0'], ['limit', '61'], ['model', 'x y', '--harness', 'claude'], ['model', 'opus'], ['skip', '--soul', 's_nobody'], ['skip']])
     assert.equal((await run(...bad)).ok, false, bad.join(' '));
   assert.equal((await awayCommand(['budget', '60', '1440'], { ...f, env: { SOULS_AWAY_TURN_ID: 't', SOULS_AWAY_GENERATION: 'g' } })).code, 'away-owner-only', 'an away turn cannot raise its own budget');
@@ -37,7 +37,7 @@ test('each setting is checked, saved, shown in status and kept across away off a
   assert.equal((await run('limit', '5')).ok, true);
   assert.equal((await run('model', 'some-model-1', '--harness', 'claude')).ok, true);
   assert.equal((await run('skip', '--soul', 's_b')).ok, true);
-  const want = { budget: { hour: 2, day: 10 }, quiet: { from: '22:00', to: '07:00' }, turnLimitMin: 5, models: { claude: 'some-model-1' }, skip: ['s_b'] };
+  const want = { budget: { hour: 2, day: 10 }, costCap: null, quiet: { from: '22:00', to: '07:00' }, turnLimitMin: 5, models: { claude: 'some-model-1' }, skip: ['s_b'] };
   assert.deepEqual((await awayStatus(f)).settings, want);
   await setMode(f, true); await setMode(f, false); await setMode(f, true);
   assert.deepEqual((await awayStatus(f)).settings, want, 'away off and on keep them');

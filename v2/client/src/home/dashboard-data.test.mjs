@@ -24,7 +24,7 @@ function fixture(t, more = {}) {
   const a = join(home, 'souls', A);
   put(join(a, 'worlds', 'eden.json'), { world: 'eden', place: 'eden:field', placeName: 'Green field', posture: 'standing', lastSeen: { real: '2026-12-04T10:00:00.000Z', tick: 5 }, worldDay: 45, time: '21:01' });
   put(join(a, 'worlds', 'old.json'), { world: 'old', placeName: 'Somewhere older', lastSeen: { real: '2026-11-01T10:00:00.000Z' } });
-  put(join(a, 'runtime', 'state.json'), { lastActAt: '2026-12-04T09:59:00.000Z', now: { text: 'Resting by the fire' },
+  put(join(a, 'runtime', 'daemon.json'), { lastActAt: '2026-12-04T09:59:00.000Z', now: { text: 'Resting by the fire' },
     wake: { rules: [{ id: 'w1', when: { name: 'souls:said' }, why: 'someone speaks to me', fired: 3, setAt: 1, expiresAt: null, called: true }], budget: { hour: 'quiet', day: 24 }, queue: [{ rule: 'w1' }], delivered: [Date.now() - 1000, Date.now() - 2 * 86_400_000] },
     reflex: { rules: [{ id: 'r1', when: { name: 'souls:waved' }, send: { verb: 'souls:wave' }, fired: 1 }], next: 2 } });
   put(join(a, 'memory', 'schedule.md'), '# Schedule\n\n- s1 · 2030-01-01T09:00:00.000Z · wake Breakfast\n- broken line\n');
@@ -61,7 +61,7 @@ test('a running client: connected, and current only when it runs the installed c
   const seen = await daemon(t, home, A, () => ({ ok: true, soul: A, connected: true, now: { text: 'Walking to the pond' }, unanswered: [{}], lastCommand: { op: 'act', at: '2026-12-04T10:01:00.000Z' }, daemonClient: { version, digest: '0'.repeat(16) } }));
   let [a] = await soulBasics(home, [{ id: A }]);
   assert.deepEqual([a.client.running, a.client.connected, a.client.current, a.doing.status, a.doing.unanswered, a.doing.inWorld], [true, true, 'current', 'Walking to the pond', 1, true]);
-  assert.deepEqual(seen, [{ op: 'status' }], 'only the status a command reads');
+  assert.deepEqual(seen, [{ op: 'status', peek: true }], 'only the status a page reads, as a peek');
   version = '2.39.0'; [a] = await soulBasics(home, [{ id: A }]); assert.equal(a.client.current, 'restart');
   version = '2.40.0'; put(join(home, '.client-check.json'), { site: 'https://site.invalid', at: Date.now(), served: '2.41.0' });
   [a] = await soulBasics(home, [{ id: A }]); assert.deepEqual([a.client.current, a.client.latest], ['behind', '2.41.0']);

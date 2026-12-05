@@ -24,7 +24,7 @@ const NAME = /^[a-z0-9_-]+:[a-z0-9_./@-]+$/;
 const REF = /^\$(from|field:\d{1,4})$/;
 const PARAM = /^[a-z][a-z0-9_]{0,40}$/;
 const KEYS = new Set(['when', 'send', 'expires', 'max', 'cooldown']);
-const FIRED_KEPT = 1000;
+const FIRED_KEPT = 1000, FIRINGS_ON_RULE = 5;
 
 const value = (v, what) => {
   if (typeof v === 'string' && v.startsWith('$') && !REF.test(v)) throw new Refused('send-unknown-value', `${what}: "$from" or "$field:<n>"`);
@@ -104,7 +104,8 @@ export class Table {
   list(now) {
     this.rules = this.rules.filter((r) => r.expiresAt > now && r.fired < r.max);
     return this.rules.map((r) => ({ id: r.id, when: r.when, send: r.send, expiresAt: new Date(r.expiresAt).toISOString(),
-      max: r.max, fired: r.fired, cooldown: r.cooldown, lastFired: r.lastFired === null ? null : new Date(r.lastFired).toISOString() }));
+      max: r.max, fired: r.fired, cooldown: r.cooldown, lastFired: r.lastFired === null ? null : new Date(r.lastFired).toISOString(),
+      recent: (r.firings ?? []).map((f) => ({ ...f, at: new Date(f.at).toISOString() })) }));
   }
 
   /** One event, as a frame is applied: the intents its matching rules send now. Each firing is recorded. */
@@ -116,6 +117,8 @@ export class Table {
       if (!matches(r.when, event, this.self)) continue;
       r.fired++;
       r.lastFired = now;
+      // K30: the latest firings stay on the rule, saved with it, for `automation` to show after the answer took them.
+      r.firings = [...(r.firings ?? []), { at: now, event: event.name, from: event.actor ?? null }].slice(-FIRINGS_ON_RULE);
       const intent = intentFor(r.send, event);
       out.push({ rule: r.id, intent });
       this.fired.push({ kind: 'reflex', rule: r.id, event: event.name, sequence: event.sequence ?? null, intent });

@@ -6,12 +6,14 @@ import { HOME_COMMANDS } from '../home/commands.mjs';
 import { goTime } from '../carry/carry.mjs';
 import { kindsOf } from '../daemon/stream-lines.mjs';
 import { durationMs } from './stream.mjs';
+import { reflexRequest } from './reflex.mjs';
 
 export const OPS = [
   'ack',
   'presence',
   'act',
   'batch',
+  'browse',
   'calendar',
   'can',
   'carry',
@@ -41,6 +43,7 @@ export const OPS = [
   'query',
   'quit',
   'receipt',
+  'reflex',
   'say',
   'set-down',
   'shout',
@@ -157,7 +160,7 @@ export function requestOf(argv, env = process.env) {
   // history's --soul is its question; --as is the Soul asking.
   const asking = args.includes('history');
   // #3703: whatson's and calendar's own flags are theirs alone (`remember --place` is another command's).
-  const own = ['whatson', 'calendar'].includes(args[0]) ? ['--hours', '--place', '--in'] : args[0] === 'find' ? ['--in', '--verb'] : [];
+  const own = ['whatson', 'calendar'].includes(args[0]) ? ['--hours', '--place', '--in'] : args[0] === 'find' ? ['--in', '--verb'] : args[0] === 'browse' ? ['--kind'] : [];
   for (const name of ['--soul', '--limit', '--since', '--until', '--at', '--thing', '--as', '--missed', '--for', '--close', '--to', '--gesture', '--budget', '--cursor', '--key', ...own]) {
     const k = args.indexOf(name);
     if (k >= 0) { opts[name.slice(2)] = args[k + 1]; args.splice(k, 2); }
@@ -222,6 +225,13 @@ export function requestOf(argv, env = process.env) {
   if (op === 'act' || op === 'can') req.acts = rest.map(forSeconds);
   if ((op === 'act' || op === 'object') && opts.for !== undefined) req.for = opts.for;
   if (op === 'inspect') req.this = rest[0];
+  // K11: `browse [<id>]` and `catalog`, a page from --cursor.
+  if (op === 'browse') {
+    if (rest.includes('--all')) { req.all = true; rest.splice(rest.indexOf('--all'), 1); }
+    if (rest[0] !== undefined) req.this = rest[0];
+    if (opts.kind) req.kind = opts.kind;
+  }
+  if ((op === 'browse' || op === 'catalog') && opts.cursor !== undefined) req.cursor = Number(opts.cursor);
   if (op === 'object') {
     const [id, action, ...more] = rest;
     let args;
@@ -274,6 +284,10 @@ export function requestOf(argv, env = process.env) {
     const w = wakeOf(rest);
     if (w.refused) return w;
     return { req: w, soul: opts.soul };
+  }
+  // K30: the Soul's reflexes; an add needs the owner's yes and is refused with the question to ask.
+  if (op === 'reflex') {
+    try { return { req: reflexRequest(rest, env), soul: opts.soul }; } catch (e) { return { refused: e.code ?? 'reflex-usage', detail: e.message, ...(e.ask ? { ask: e.ask } : {}) }; }
   }
   // G3: `look set <preset | params file>` is the Soul's own `life:look`, waited for like `act --wait`.
   if (op === 'look' && rest[0] === 'set') {

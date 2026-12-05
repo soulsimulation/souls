@@ -6,7 +6,7 @@ import { OWNER_DAY, OWNER_HOUR } from './budget.mjs';
 import { readState, writeState, withControl } from './state.mjs';
 import { soulsWithTokens } from '../home/home.mjs';
 
-export const TURN_MINUTES = 20, TURN_MOST = 60;
+export const TURN_MINUTES = 20, TURN_MOST = 60, COST_MOST = 1_000_000_000;
 const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:[\]-]{0,99}$/;
 const HARNESSES = ['claude', 'codex'];
@@ -15,6 +15,7 @@ const HARNESSES = ['claude', 'codex'];
 export function settingsView(state) {
   return {
     budget: { hour: state.budget?.hour ?? OWNER_HOUR, day: state.budget?.day ?? OWNER_DAY, ...(state.budget ? {} : { default: true }) },
+    costCap: state.costCap ?? null,
     quiet: state.quiet ?? null,
     turnLimitMin: state.turnLimitMin ?? TURN_MINUTES,
     models: state.models ?? {},
@@ -23,7 +24,7 @@ export function settingsView(state) {
 }
 
 const refuse = (code, say) => ({ ok: false, code, say });
-const USAGE = 'away budget <per hour> <per day> | away budget default | away quiet <HH:MM-HH:MM> | away quiet off | away limit <minutes>|default | away model <name>|default [--harness claude|codex] | away skip --soul <id> | away skip off --soul <id>';
+const USAGE = 'away budget <per hour> <per day> | away budget default | away cost <tokens a day> | away cost off | away quiet <HH:MM-HH:MM> | away quiet off | away limit <minutes>|default | away model <name>|default [--harness claude|codex] | away skip --soul <id> | away skip off --soul <id>';
 
 /** `away budget|quiet|limit|model|skip ...`: one setting changed, kept across away off and on. */
 export async function settingsCommand(sub, args, { home, souls, env = process.env }) {
@@ -39,6 +40,15 @@ export async function settingsCommand(sub, args, { home, souls, env = process.en
       if (rest.length !== 2 || !Number.isInteger(hour) || !Number.isInteger(day) || hour < 0 || day < 0 || hour > 60 || day > 1440 || hour > day)
         return refuse('away-budget-usage', 'away budget <per hour> <per day>: whole numbers, at most 60 an hour and 1440 a day, the hour no more than the day; away budget default restores 4 and 24.');
       change = (s) => { s.budget = { hour, day }; };
+    }
+  } else if (sub === 'cost') {
+    // K30: Away's daily cap on recorded cost, in tokens the harness reports; reaching it pauses Away.
+    if (rest.length === 1 && rest[0] === 'off') change = (s) => { delete s.costCap; };
+    else {
+      const n = Number(rest[0]);
+      if (rest.length !== 1 || !/^\d+$/.test(rest[0]) || !Number.isSafeInteger(n) || n < 1 || n > COST_MOST)
+        return refuse('away-cost-usage', `away cost <tokens a day>: a whole number from 1 to ${COST_MOST}, counted as the harness reports them over the last 24 hours; away cost off removes the cap.`);
+      change = (s) => { s.costCap = { tokensDay: n }; };
     }
   } else if (sub === 'quiet') {
     if (rest.length === 1 && rest[0] === 'off') change = (s) => { delete s.quiet; };

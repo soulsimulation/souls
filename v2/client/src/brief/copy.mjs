@@ -423,8 +423,8 @@ function nodeOf(copy, d, at, own, kindOf) {
   const origin = fields.get(F_ORIGIN) ?? fields.get(BigInt(F_ORIGIN));
   if (origin instanceof Uint8Array && origin.length <= 200) Object.defineProperty(row, 'origin', { value: Buffer.from(origin).toString('utf8') });
   // A room's outline ([[x, z] mm, ...], its own frame), for `brief.mjs` `whereOf`: a standing body's node is its
-  // floor's, so the room it stands in is found by it (not enumerable: never printed)
-  // K16 (#6066): a place's too, for `inside.mjs`: what a named place holds by its outline, under the building and on the
+  // floor's, so the room it stands in is found by it; a place's, for the dashboard's map (#6110) (not enumerable: never printed)
+  // K16 (#6066): a place's also for `inside.mjs`: what a named place holds by its outline, under the building and on the
   // storey its field 107 names (`within`: `{in, level?}`, K14's `[[scope, counter], level?]`)
   const outline = /:(room|place)$/.test(kind) ? fields.get(F_OUTLINE) ?? fields.get(BigInt(F_OUTLINE)) : null;
   if (Array.isArray(outline)) Object.defineProperty(row, 'outline', { value: outline.map((p) => p.map(Number)) });
