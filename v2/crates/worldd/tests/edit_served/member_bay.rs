@@ -2319,48 +2319,7 @@ fn a1_v1_precise_sheet_arrival_recovers_after_restart() {
 fn a1_v1_recorded_west_second_feed_first_leg_recovers_after_restart() {
     use super::*;
     use sim::activity::carry::grips::{GRIPS, Holds, RELEASED};
-    const LOOSE: &[&str] = &["sheet_1_1", "sheet_1_2"];
-    let mut c = super::member_steps::Case::exact_plan_loose_with_preparation(
-        "ms-v1-fed-boot",
-        include_str!("member_bay_single_high_first_v1.json"),
-        include_str!("member_bay_preparation_west_staging_v1.json"),
-        LOOSE,
-        4,
-    );
-    let (initial, _) = served_copy(&c.w);
-    for place in &c.places {
-        assert_eq!(
-            worldd::assembly::in_slot(initial.tree(), c.site, place.number),
-            (!LOOSE.contains(&place.name.as_str())).then_some(c.parts[&place.name]),
-            "eleven genuinely joined supports, two loose sheets: {}",
-            place.name
-        );
-    }
-    for (hand, at) in c.hands.iter_mut().zip([
-        v3(66_079_706, 0, -22_812_145),
-        v3(66_302_011, 0, -23_415_875),
-        v3(65_117_631, 0, -23_140_646),
-        v3(66_026_369, 0, -24_859_355),
-    ]) {
-        let moved = hand.act(
-            "eden:walk",
-            c.w.ground,
-            BTreeMap::from([(1, Value::Array(vec![int(at.x), int(at.y), int(at.z)]))]),
-        );
-        assert_eq!(
-            moved.kind, 1,
-            "fixture-applicability: admitted prejoin Walk: {moved:?}"
-        );
-        walked(&c.w, hand.soul, &moved, at, "recorded pre-sheet setup Walk");
-        settled(&c.w, hand.soul, at, "recorded pre-sheet setup Walk");
-        still(&c.w, hand.soul);
-        assert_eq!(hand.sequence, 1);
-        eprintln!(
-            "pre-sheet setup requested={at:?}; actual={:?}",
-            stand_now(&c.w, hand.soul, hand.soul)
-        );
-    }
-    c.join_after_setup_walks();
+    let (mut c, initial) = recorded_west_sheet_case("ms-v1-fed-boot");
     let joins = c.joins.clone();
     assert_eq!(joins.len(), 4);
     let (crew, stock) = observe_recorded_second_feed_first_leg(&c);
@@ -2407,6 +2366,244 @@ fn a1_v1_recorded_west_second_feed_first_leg_recovers_after_restart() {
         }
         before.apply(part).unwrap();
     }
+    audit_vertical_sheet_release(&c, &before, boundary, crew, stock, stopped_pose);
+    // Also retain the established actual support/contact audit and exactly-once checks,
+    // without the unrelated precise-arrival order contract. These assertions need a native
+    // run reaching the interrupted feed before they establish recovery acceptance.
+    audit_restart_lowering(&c, boundary, crew, stock, None);
+    assert_eq!(c.joins, joins, "restart introduces no replacement join");
+    assert!(
+        c.hands.iter().all(|hand| hand.sequence == 2),
+        "only setup Walk and original join"
+    );
+    let parts = feed_restart_parts(&c);
+    let released = parts
+        .iter()
+        .flat_map(|p| &p.effects)
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|event| {
+            event.name.as_str() == GRIPS
+                && event.fields.get(&1) == Some(&crew.to_value())
+                && Holds::read(&Value::Map(event.fields.clone()))
+                    .is_some_and(|held| held.load == stock && held.phase == RELEASED)
+        })
+        .count();
+    assert_eq!(
+        released, 1,
+        "the interrupted crew physically releases its original sheet once"
+    );
+    for join in joins.values() {
+        let terminal = parts.iter().filter_map(|part| match part.rest.get(&answers::ANSWERED) {
+            Some(Value::Array(rows)) => Some(rows), _ => None,
+        }).flatten().filter(|row| match row {
+            Value::Map(row) => row.get(&3) == Some(&join.to_value())
+                && matches!(row.get(&4), Some(Value::Bytes(frame)) if !answers::is_progress(frame)),
+            _ => false,
+        }).count();
+        assert_eq!(
+            terminal, 1,
+            "each original join keeps exactly one terminal receipt"
+        );
+    }
+    let (copy, _) = served_copy(&c.w);
+    for place in &c.places {
+        let node = copy
+            .tree()
+            .node(copy.tree().handle(c.parts[&place.name]).unwrap())
+            .unwrap();
+        assert_eq!(
+            replica::world_model::plain(node.kind().as_str()),
+            place.kind
+        );
+    }
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    c.replay();
+}
+
+/// The recorded refused feed is aborted through each original parent's ordinary Leave.
+#[test]
+fn a1_v1_recorded_west_refused_second_feed_all_parent_leaves_safely() {
+    use super::*;
+    let (mut c, _) = recorded_west_sheet_case("ms-v1-fed-abort");
+    let joins = c.joins.clone();
+    assert_eq!(joins.len(), 4);
+    let RecordedFeedObservation::Refused {
+        parent,
+        crew,
+        stock,
+    } = observe_recorded_second_feed(&c, RecordedFeedUntil::Refusal)
+    else {
+        panic!("fixture-applicability: this control requires the actual second-sheet refusal");
+    };
+    assert_eq!(stock, c.parts["sheet_1_1"]);
+    let (before, _) = served_copy(&c.w);
+    let boundary = before.tree().next();
+    let parts = feed_restart_parts(&c);
+    let stopped_pose = parts
+        .iter()
+        .flat_map(|part| &part.effects)
+        .filter(|effect| effect.envelope.sequence < boundary)
+        .filter_map(|effect| match &effect.body {
+            replica::effects::Body::Changes(changes) => Some(changes),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|change| match &change.change {
+            replica::effects::Change::Motion(m) if m.node == crew => Some(m.pose),
+            _ => None,
+        })
+        .next_back()
+        .expect("actual durable carried crew pose before parent Leave");
+    assert_eq!(
+        stopped_pose.frame,
+        replica::pose::Frame {
+            node: c.w.ground,
+            slot: None
+        }
+    );
+    all_parent_leaves_after_sheet_wait(&mut c, parent);
+    audit_vertical_sheet_release(&c, &before, boundary, crew, stock, stopped_pose);
+    assert_eq!(
+        c.joins, joins,
+        "only the four original joins authorize construction"
+    );
+    assert!(
+        c.hands.iter().all(|hand| hand.sequence == 4),
+        "one setup Walk, join, Leave and ordinary Walk each"
+    );
+    let (end, _) = served_copy(&c.w);
+    let tree = end.tree();
+    let structure =
+        sim::structure::Structure::from_entries(&json::Value::Obj(seeded_entries(&c.w)));
+    let plan_node = tree.node(tree.handle(c.site).unwrap()).unwrap();
+    let plan = plan_node.kind().as_str();
+    let mut seated = std::collections::BTreeSet::new();
+    for place in &c.places {
+        let actual = worldd::assembly::in_slot(tree, c.site, place.number);
+        let expected = match place.name.as_str() {
+            "sheet_1_1" => Some(c.parts["sheet_1_2"]),
+            "sheet_1_2" => None,
+            _ => Some(c.parts[&place.name]),
+        };
+        assert_eq!(
+            actual, expected,
+            "abort preserves genuinely seated materials: {}",
+            place.name
+        );
+        if let Some(material) = actual {
+            assert!(seated.insert(material), "no material fills two places");
+            for other in structure.plan_joins(plan, place.number) {
+                if let Some(other) = worldd::assembly::in_slot(tree, c.site, other) {
+                    assert!(
+                        tree.links_at(material)
+                            .iter()
+                            .any(|link| tree.ty(link).as_str() == "mars:joint"
+                                && link.other == other),
+                        "all seated authored connections remain"
+                    );
+                }
+            }
+        }
+        let material = tree
+            .node(
+                tree.handle(c.parts[&place.name])
+                    .expect("every original stock retained"),
+            )
+            .unwrap();
+        assert_eq!(
+            replica::world_model::plain(material.kind().as_str()),
+            place.kind
+        );
+    }
+    assert_eq!(seated.len(), 12);
+    let material = tree.node(tree.handle(stock).unwrap()).unwrap();
+    assert_eq!(material.parent(), Some(c.w.ground));
+    assert_eq!(material.slot(), None);
+    assert!(matches!(material.place().unwrap().support,
+        Support::Surface { surface, height: 0 } if surface == c.w.ground));
+    let kinds: std::collections::BTreeSet<_> =
+        c.places.iter().map(|place| place.kind.as_str()).collect();
+    let materials: std::collections::BTreeSet<_> = tree
+        .to_state()
+        .nodes
+        .into_iter()
+        .filter_map(|(id, node)| {
+            kinds
+                .contains(replica::world_model::plain(node.kind.as_str()))
+                .then_some(id)
+        })
+        .collect();
+    assert_eq!(
+        materials,
+        c.parts
+            .values()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>(),
+        "no fabricated or duplicate stock"
+    );
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    c.replay();
+}
+
+fn recorded_west_sheet_case(tag: &str) -> (super::member_steps::Case, replica::apply::Replica) {
+    use super::*;
+    const LOOSE: &[&str] = &["sheet_1_1", "sheet_1_2"];
+    let mut c = super::member_steps::Case::exact_plan_loose_with_preparation(
+        tag,
+        include_str!("member_bay_single_high_first_v1.json"),
+        include_str!("member_bay_preparation_west_staging_v1.json"),
+        LOOSE,
+        4,
+    );
+    let (initial, _) = served_copy(&c.w);
+    for place in &c.places {
+        assert_eq!(
+            worldd::assembly::in_slot(initial.tree(), c.site, place.number),
+            (!LOOSE.contains(&place.name.as_str())).then_some(c.parts[&place.name]),
+            "eleven genuinely joined supports, two loose sheets: {}",
+            place.name
+        );
+    }
+    for (hand, at) in c.hands.iter_mut().zip([
+        v3(66_079_706, 0, -22_812_145),
+        v3(66_302_011, 0, -23_415_875),
+        v3(65_117_631, 0, -23_140_646),
+        v3(66_026_369, 0, -24_859_355),
+    ]) {
+        let moved = hand.act(
+            "eden:walk",
+            c.w.ground,
+            BTreeMap::from([(1, Value::Array(vec![int(at.x), int(at.y), int(at.z)]))]),
+        );
+        assert_eq!(
+            moved.kind, 1,
+            "fixture-applicability: admitted prejoin Walk: {moved:?}"
+        );
+        walked(&c.w, hand.soul, &moved, at, "recorded pre-sheet setup Walk");
+        settled(&c.w, hand.soul, at, "recorded pre-sheet setup Walk");
+        still(&c.w, hand.soul);
+        assert_eq!(hand.sequence, 1);
+        eprintln!(
+            "pre-sheet setup requested={at:?}; actual={:?}",
+            stand_now(&c.w, hand.soul, hand.soul)
+        );
+    }
+    c.join_after_setup_walks();
+    (c, initial)
+}
+
+// The same native vertical-release audit is used after restart and after parent withdrawal.
+fn audit_vertical_sheet_release(
+    c: &super::member_steps::Case,
+    before: &replica::apply::Replica,
+    boundary: u64,
+    crew: super::Id,
+    stock: super::Id,
+    stopped_pose: replica::pose::Pose,
+) {
+    use super::*;
     let material = before
         .tree()
         .node(before.tree().handle(stock).unwrap())
@@ -2430,7 +2627,7 @@ fn a1_v1_recorded_west_second_feed_first_leg_recovers_after_restart() {
     assert_eq!((x, z, mx, mz), (0, 0, 0, 0), "exact yaw-only sheet outline");
     // Capture after the first sheet seats. The fixture issues no further creator commands;
     // compare the pre-apply geometry while carried, before landing adds this stock's solids.
-    let fixed = sheet_lift_fixed(&c, before.tree(), &entries, stock);
+    let fixed = sheet_lift_fixed(c, before.tree(), &entries, stock);
     let (quad, band) = sim::activity::carry::outline_at(
         &load,
         (stopped_pose.position, stopped_pose.orientation),
@@ -2447,11 +2644,11 @@ fn a1_v1_recorded_west_second_feed_first_leg_recovers_after_restart() {
         let mut history = replica::apply::Replica::start(copy.header().stored()).unwrap();
         let mut rested = false;
         let mut latest_pose = stopped_pose;
-        for part in feed_restart_parts(&c) {
+        for part in feed_restart_parts(c) {
             let recovery = part.effects.iter().any(|e| e.envelope.sequence >= boundary);
             if recovery {
                 assert_eq!(
-                    sheet_lift_fixed(&c, history.tree(), &entries, stock),
+                    sheet_lift_fixed(c, history.tree(), &entries, stock),
                     fixed,
                     "fixed geometry remains unchanged through the carried recovery"
                 );
@@ -2547,58 +2744,6 @@ fn a1_v1_recorded_west_second_feed_first_leg_recovers_after_restart() {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
-    // Also retain the established actual support/contact audit and exactly-once checks,
-    // without the unrelated precise-arrival order contract. These assertions need a native
-    // run reaching the interrupted feed before they establish recovery acceptance.
-    audit_restart_lowering(&c, boundary, crew, stock, None);
-    assert_eq!(c.joins, joins, "restart introduces no replacement join");
-    assert!(
-        c.hands.iter().all(|hand| hand.sequence == 2),
-        "only setup Walk and original join"
-    );
-    let parts = feed_restart_parts(&c);
-    let released = parts
-        .iter()
-        .flat_map(|p| &p.effects)
-        .flat_map(|e| e.events.iter().flatten())
-        .filter(|event| {
-            event.name.as_str() == GRIPS
-                && event.fields.get(&1) == Some(&crew.to_value())
-                && Holds::read(&Value::Map(event.fields.clone()))
-                    .is_some_and(|held| held.load == stock && held.phase == RELEASED)
-        })
-        .count();
-    assert_eq!(
-        released, 1,
-        "the interrupted crew physically releases its original sheet once"
-    );
-    for join in joins.values() {
-        let terminal = parts.iter().filter_map(|part| match part.rest.get(&answers::ANSWERED) {
-            Some(Value::Array(rows)) => Some(rows), _ => None,
-        }).flatten().filter(|row| match row {
-            Value::Map(row) => row.get(&3) == Some(&join.to_value())
-                && matches!(row.get(&4), Some(Value::Bytes(frame)) if !answers::is_progress(frame)),
-            _ => false,
-        }).count();
-        assert_eq!(
-            terminal, 1,
-            "each original join keeps exactly one terminal receipt"
-        );
-    }
-    let (copy, _) = served_copy(&c.w);
-    for place in &c.places {
-        let node = copy
-            .tree()
-            .node(copy.tree().handle(c.parts[&place.name]).unwrap())
-            .unwrap();
-        assert_eq!(
-            replica::world_model::plain(node.kind().as_str()),
-            place.kind
-        );
-    }
-    c.server.child.kill().unwrap();
-    c.server.child.wait().unwrap();
-    c.replay();
 }
 
 fn feed_restart_parts(c: &super::member_steps::Case) -> Vec<replica::effects::Part> {
@@ -2611,7 +2756,36 @@ fn feed_restart_parts(c: &super::member_steps::Case) -> Vec<replica::effects::Pa
         .collect()
 }
 
+enum RecordedFeedUntil {
+    FirstLeg,
+    Refusal,
+}
+
+enum RecordedFeedObservation {
+    FirstLeg {
+        crew: super::Id,
+        stock: super::Id,
+    },
+    Refused {
+        parent: super::Id,
+        crew: super::Id,
+        stock: super::Id,
+    },
+}
+
 fn observe_recorded_second_feed_first_leg(c: &super::member_steps::Case) -> (super::Id, super::Id) {
+    match observe_recorded_second_feed(c, RecordedFeedUntil::FirstLeg) {
+        RecordedFeedObservation::FirstLeg { crew, stock } => (crew, stock),
+        RecordedFeedObservation::Refused { .. } => {
+            unreachable!("first-leg mode refuses a blocked feed")
+        }
+    }
+}
+
+fn observe_recorded_second_feed(
+    c: &super::member_steps::Case,
+    until_feed: RecordedFeedUntil,
+) -> RecordedFeedObservation {
     use super::*;
     use replica::effects::{Body, Change, read_id};
     use sim::activity::carry::grips::{GRIPS, Holds, RELEASED};
@@ -2794,7 +2968,14 @@ fn observe_recorded_second_feed_first_leg(c: &super::member_steps::Case) -> (sup
                                 "native second-sheet interior first leg record={record} crew={crew:?} base={base:?} actual={:?}",
                                 m.pose
                             );
-                            return (*crew, held.load);
+                            assert!(
+                                matches!(until_feed, RecordedFeedUntil::FirstLeg),
+                                "fixture-applicability: expected a refused feed, but an aligned first leg ran"
+                            );
+                            return RecordedFeedObservation::FirstLeg {
+                                crew: *crew,
+                                stock: held.load,
+                            };
                         }
                         if m.pose.position.y >= 1_991_000 {
                             panic!(
@@ -2811,7 +2992,7 @@ fn observe_recorded_second_feed_first_leg(c: &super::member_steps::Case) -> (sup
                 && *wait_record == record
                 && code == "part.out-of-reach"
                 && reason.contains("part.way-blocked")
-                && holds.iter().any(|(active_crew, held)| {
+                && let Some((active_crew, held)) = holds.iter().find(|&(active_crew, held)| {
                     held.load == c.parts["sheet_1_1"]
                         && held.phase != RELEASED
                         && !held.holds.is_empty()
@@ -2828,6 +3009,20 @@ fn observe_recorded_second_feed_first_leg(c: &super::member_steps::Case) -> (sup
                             })
                 })
             {
+                if matches!(until_feed, RecordedFeedUntil::Refusal) {
+                    assert!(
+                        audited.contains(&c.parts["sheet_1_2"]),
+                        "both actual sheet Take tracks were audited before the second feed refusal"
+                    );
+                    eprintln!(
+                        "recorded second-sheet feed refusal record={record}: {code}: {reason}"
+                    );
+                    return RecordedFeedObservation::Refused {
+                        parent: *wait_parent,
+                        crew: *active_crew,
+                        stock: held.load,
+                    };
+                }
                 panic!(
                     "expected pre-fix RED: recorded second sheet never admits its aligned first leg: {code}: {reason}"
                 );
