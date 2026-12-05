@@ -38,6 +38,7 @@ export const OPS = [
   'pair',
   'part',
   'pending',
+  'plan',
   'pray',
   'prayers',
   'query',
@@ -284,6 +285,17 @@ export function requestOf(argv, env = process.env) {
     const w = wakeOf(rest);
     if (w.refused) return w;
     return { req: w, soul: opts.soul };
+  }
+  // K28: `plan '<step>' ...` sets a plan (one quoted step each); `plan` lists it; `plan go [--skip]`; `plan stop`.
+  if (op === 'plan') {
+    const words = [...rest], e = words.indexOf('--ends'), skip = words.includes('--skip');
+    const ends = e >= 0 ? durationMs(words.splice(e, 2)[1]) : undefined;
+    if (ends === null) return { refused: 'plan-ends', detail: '--ends <n>s|m|h' };
+    const [first] = words;
+    if (first === undefined || first === 'list') return { req: { op: 'plan', do: 'list' }, soul: opts.soul };
+    if (first === 'go' && words.length === (skip ? 2 : 1)) return { req: { op: 'plan', do: 'go', skip }, soul: opts.soul };
+    if (first === 'stop' && words.length === 1) return { req: { op: 'plan', do: 'stop' }, soul: opts.soul };
+    return { req: { op: 'plan', do: 'set', steps: words, ...(ends ? { endsMs: ends } : {}) }, soul: opts.soul };
   }
   // K30: the Soul's reflexes; an add needs the owner's yes and is refused with the question to ask.
   if (op === 'reflex') {
