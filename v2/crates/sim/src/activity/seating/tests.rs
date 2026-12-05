@@ -512,6 +512,72 @@ fn named<T>(r: Result<T, replica::effects::Refusal>) -> Res<T> {
 }
 
 impl W {
+    /// Physical controls for the held transaction fixture, independent of Structure's membership count.
+    fn assert_held(&self, frame: Id, ks: [usize; 2]) {
+        use crate::activity::carry::{Load, grips};
+        use crate::ground::{BODY_HIGH, BODY_LOW, HUMAN_RADIUS};
+        use crate::ground::scene::{Scene, within};
+        let h = self.tree.handle(frame).expect("a frame");
+        let crews: Vec<_> = self.tree.children(h).expect("children").iter()
+            .map(|h| self.tree.node(*h).expect("child").id())
+            .filter(|a| self.acts.started(*a)).collect();
+        assert_eq!(crews.len(), 1, "one real started source crew holds the frame");
+        let act = crews[0];
+        let members = self.acts.members(act).expect("actual memberships");
+        assert_eq!(members.len(), 2);
+        let entry = replica::rules::json::parse(include_str!(
+            "../../../../../../content/kinds/construction/rack_upright.json"
+        )).expect("unchanged frame entry");
+        let load = Load::of(&entry).expect("entry load");
+        let grips = grips::grips_of(&entry).expect("entry grips");
+        let holds = grips::standing(&grips::assign(&grips, &load,
+            (Vec3::ZERO, Quat::IDENTITY), self.bodies[ks[0]], self.bodies[ks[1]], &[])
+            .expect("assigned contacts"), load.half);
+        assert_eq!(holds.len(), 2, "both physical holders");
+        let centre = self.place_of(frame);
+        let scene = Scene::of(&self.tree, self.ground).expect("real material geometry");
+        for hold in holds {
+            let k = ks.into_iter().find(|k| self.bodies[*k] == hold.body).expect("crew body");
+            let member = members.iter().find(|m| m.body == hold.body).expect("actual member");
+            assert_eq!(member.soul, self.souls[k]);
+            let driver = self.acts.live[&act].drivers[&hold.body];
+            let claims = self.c.claims(hold.body).expect("body resources");
+            let hands: Vec<_> = claims.family().resources.iter()
+                .filter(|r| r.class == Class::Manipulator).collect();
+            assert_eq!(hands.len(), 2);
+            for hand in hands { assert_eq!(claims.holder(&hand.name), Some(driver)); }
+            let body = self.c.body(hold.body).expect("controller body");
+            let feet = self.carriers[&hold.body];
+            assert_eq!(body.pose.position, feet, "controller follows the scripted sample");
+            let tree_pose = self.tree.node(self.tree.handle(hold.body).unwrap()).unwrap().place().unwrap();
+            assert_eq!(tree_pose, &body.pose, "tree and controller agree");
+            assert_eq!(feet.y, 0, "supported feet on the level ground");
+            assert_eq!(body.pose.support, Support::Surface { surface: self.ground, height: 0 });
+            for solid in &scene.solids {
+                if solid.y1 > BODY_LOW * 1000 && solid.y0 < BODY_HIGH * 1000 {
+                    assert!(!within(&solid.ring, [feet.x, feet.z], HUMAN_RADIUS * 1000),
+                        "a holder clears every material solid");
+                }
+            }
+            for other in self.bodies {
+                if other != hold.body {
+                    let p = self.carriers[&other];
+                    let d2 = i128::from(feet.x-p.x).pow(2) + i128::from(feet.z-p.z).pow(2);
+                    assert!(d2 >= i128::from(2 * HUMAN_RADIUS * 1000).pow(2), "bodies stay separate");
+                }
+            }
+            // Same observed production shoulder/arm bound as carry::raise's contact regression.
+            let shoulder = add(feet, v(0, 1_351_100, 0));
+            for hand in hold.hands {
+                let contact = add(centre, hand);
+                let d2 = i128::from(contact.x-shoulder.x).pow(2)
+                    + i128::from(contact.y-shoulder.y).pow(2)
+                    + i128::from(contact.z-shoulder.z).pow(2);
+                assert!(d2 <= i128::from(620_000_i64).pow(2), "both hands reach the actual frame: {contact:?} from {feet:?}");
+            }
+        }
+    }
+
     fn phase(&mut self, name: &'static str) {
         self.phases.push((name, self.frames_out.len()));
     }
@@ -865,6 +931,18 @@ fn last_commit(w: &W) -> (Vec<Id>, usize) {
         }
     }
     (moved, joints)
+}
+
+#[test]
+fn held_staging_has_real_contacts_and_refuses_necessary_holder_departure() {
+    let mut w = world();
+    for (frame, ks) in [(w.frames[0], [0, 1]), (w.frames[1], [2, 3])] {
+        w.assert_held(frame, ks);
+        let h = w.tree.handle(frame).unwrap();
+        let act = w.tree.node(w.tree.children(h).unwrap()[0]).unwrap().id();
+        assert_eq!(w.leave(act, ks[0]).unwrap_err().0, "support.holders");
+        w.assert_held(frame, ks);
+    }
 }
 
 #[test]
