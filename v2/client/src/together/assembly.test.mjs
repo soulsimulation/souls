@@ -4,7 +4,7 @@ import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { assemblyLook, holderLines, wantedNear } from './assembly.mjs';
+import { assemblyLook, holderLines, leaveStatus, wantedNear } from './assembly.mjs';
 import { TO_JOIN_MOST, toJoinLines } from './join.mjs';
 import { slotsCard } from './members.mjs';
 
@@ -120,26 +120,27 @@ test('E303.1, E303.3: in the middle, a braced frame\'s holder is told so; no loo
   assert.equal(all.places.length, 26);
   assert.equal(all.filled, '16 of 26 places filled');
   assert.equal(all.status, undefined);
-  assert.equal(all.places[0], `frame_1: frame_1 part (${id(200)}), braced: it stands without its holders`);
-  assert.equal(all.places[3], `beam_1_low_l: beam_1_low_l part (${id(203)})`, 'a beam rests: nothing said of braces');
+  assert.deepEqual(all.places.map(line => line.split(':')[0]), names, 'the authored order');
+  assert.equal(all.places.find(line => line.startsWith('frame_1:')), `frame_1: frame_1 part (${id(200)}), braced: it stands without its holders`);
+  assert.equal(all.places.find(line => line.startsWith('beam_1_low_l:')), `beam_1_low_l: beam_1_low_l part (${id(203)})`, 'a beam rests: nothing said of braces');
   assert.equal(all.places[16], 'joist_2_1: a two by four, 2 hands, can be filled now');
   assert.equal(all.places[24], 'sheet_2_2: a plywood sheet, 2 hands, waits on joist_2_3, joist_2_4, joist_2_5');
   assert.equal(all.places[25], `stair: a stair flight, 2 hands, can be filled now; being brought by Cy's crew (${id(400)})`);
 });
 
-test('E303.3: late, a finished assembly says built, and look <id> lists every part in its place', () => {
+test('E303.3: late, full occupancy names every part without claiming completion', () => {
   const frames = ['frame_1', 'frame_2', 'frame_3'];
   const { rows, lines, slotOf } = made({ filled: names, braced: frames, loose: [['beam', 2, 0]] });
-  assert.deepEqual(lines, [`deck row (${row}, 8 m): built, 26 of 26 places filled: \`look ${row}\``]);
+  assert.deepEqual(lines, [`deck row (${row}, 8 m): 26 of 26 places filled: \`look ${row}\``]);
   plain(lines);
   const all = assemblyLook(rows, rows.get(row), plan, { slotOf, kinds });
-  assert.equal(all.status, 'built');
+  assert.equal(all.status, undefined, 'occupancy alone does not prove completion');
   assert.equal(all.filled, '26 of 26 places filled');
   assert.equal(all.places.length, 26);
   assert.ok(all.places.every((l, k) => l.startsWith(`${names[k]}: ${names[k]} part (`)), 'each place by what fills it');
   // A frame the world does not list braced is said to stand only while held.
   const one = made({ filled: names, braced: ['frame_1', 'frame_2'] });
-  assert.equal(assemblyLook(one.rows, one.rows.get(row), plan, { slotOf: one.slotOf, kinds }).places[2], `frame_3: frame_3 part (${id(202)}), not braced: it stands only while held`);
+  assert.equal(assemblyLook(one.rows, one.rows.get(row), plan, { slotOf: one.slotOf, kinds }).places.find(line => line.startsWith('frame_3:')), `frame_3: frame_3 part (${id(200 + names.indexOf('frame_3'))}), not braced: it stands only while held`);
 });
 
 test('E303.1: two assemblies near: each count line fits the budget; a part in another assembly or in hands is not loose', () => {
@@ -148,7 +149,7 @@ test('E303.1: two assemblies near: each count line fits the budget; a part in an
   const lines = toJoinLines([], [...early.wanted, built], { nameOf: (k) => k });
   assert.equal(lines.length, TO_JOIN_MOST);
   assert.match(lines[0], /2 of 26 places filled/);
-  assert.match(lines.at(-1), /^deck row 2 .*built, 26 of 26 places filled/);
+  assert.match(lines.at(-1), /^deck row 2 .*26 of 26 places filled/);
   const [b3, b4] = ofKind(early.rows, 'beam');
   early.rows.get(b3).parent = me;
   early.rows.set(id(600), Object.defineProperty({ id: id(600), kind: 'mars:rack_bay', name: 'other bay', parent: ground }, 'waits', { value: new Map() }));
@@ -156,4 +157,17 @@ test('E303.1: two assemblies near: each count line fits the budget; a part in an
   const card = slotsCard(early.rows, early.rows.get(row), plan, early.slotOf, (k) => kinds[k]);
   const named = wantedNear(early.rows, [{ row: early.rows.get(row), entry: plan, card }], { metres: early.metres, entryOf: (r) => kinds[r?.kind], kinds })[0].places.map((p) => p.part.id);
   assert.ok(named.length === 1 && !named.includes(b3) && !named.includes(b4), 'held or seated elsewhere: not loose');
+});
+
+
+test('#5896: pending safe Leave remains engaged until its actual completion receipt', () => {
+  for (const receipt of [undefined, { answers: [] }, { answers: [{ answer: 'accepted' }] }]) {
+    const status = leaveStatus(receipt);
+    assert.equal(status.pendingLeave, true);
+    assert.match(status.next, /remain engaged/);
+    assert.doesNotMatch(status.next, /you are free|leave completed/);
+  }
+  assert.deepEqual(leaveStatus({ answers: [{ answer: 'accepted' }, { answer: 'receipt' }] }),
+    { pendingLeave: false, next: 'leave completed: `look`' });
+  assert.deepEqual(leaveStatus({ answers: [{ answer: 'refused' }] }), { pendingLeave: false });
 });

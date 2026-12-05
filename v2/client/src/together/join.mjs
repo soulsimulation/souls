@@ -17,7 +17,7 @@
 
 import { roomOnFloor } from '../brief/brief.mjs';
 import { crewNeeds, isCrew, loadOf, slotPoint } from '../carry/carry.mjs';
-import { assemblyLines } from './assembly.mjs';
+import { assemblyLines, assemblyLook } from './assembly.mjs';
 import { activityWord, nameIn } from './members.mjs';
 
 export { wantedNear } from './assembly.mjs';
@@ -35,12 +35,18 @@ export const JOIN_NEAR_M = 40;
 export const TO_JOIN_MOST = 4;
 
 /** The activity (a `<kind>_activity` node, not a conversation or a give) this Soul is in already, or null: while in one
- *  it joins and opens nothing else (the strangers' first run: a Soul in its own crew joined another's). */
-export function busyIn(rows, mine) {
+ *  it joins and opens nothing else (the strangers' first run: a Soul in its own crew joined another's).
+ *  With kind context, prefer its joined assembly over the world's physical crews. */
+export function busyIn(rows, mine, context = null) {
+  let first = null;
   for (const r of rows.values()) {
-    if (/_activity$/.test(plainKind(r.kind)) && r.members?.some((m) => mine.includes(m.body) || mine.includes(m.soul))) return r;
+    if (/_activity$/.test(plainKind(r.kind)) && r.members?.some((m) => mine.includes(m.body) || mine.includes(m.soul))) {
+      first ??= r;
+      // A joined assembly owns the steps of its physical crews, regardless of copy traversal order.
+      if (!context || assemblyOf(rows, r, context)) return r;
+    }
   }
-  return null;
+  return first;
 }
 /** The refusal of a join or an open while this Soul is in `row`. */
 export const busyRefusal = (row) => no('join-already-in', `you are in ${activityWord(row.kind) ?? local(row.kind)} (${row.id}): finish it, or leave it first (${isCrew(row.kind) ? 'carry' : 'together'} leave ${row.id})`);
@@ -88,26 +94,40 @@ function goalSlot(rows, crew, entryOf) {
   return name ? { bay: bay.id, bayName: bay.name, n: g.slot, name, kinds: entryOf(bay).slots[name].kinds ?? [] } : null;
 }
 
+/** The assembly whose activity delegates its physical steps to the world, as the served entry says.
+ * The same activity kind on the ground remains an ordinary carry; no kind or part name is special. */
+export function assemblyOf(rows, row, { kinds = {}, entryOf }) {
+  const entry = kinds[plainKind(row?.kind).replace(/_activity$/, '')];
+  const parent = rows.get(row?.parent);
+  return row?.members && entry?.state?.member_steps?.default === 'assembly'
+    && Object.values(entryOf(parent)?.slots ?? {}).some(s => s?.admits === 'thing') ? parent : null;
+}
+
 /**
- * The open activities near this Soul that it is not in: each activity node of a kind the world serves, with a member
+ * The open activities near this Soul that it is not in: each activity node of a kind the world serves, including an
+ * empty world-owned assembly activity. Other activities need a member
  * (its opener), a free place, within `within` metres; a crew only while it holds no load (none joins a lifted load,
  * `carry-lifted`), stands on the open ground (a crew under a part holds it seated or standing: the review of #5494) and
  * has fewer than its load takes (more is refused at its take, `carry-crew-too-large`). `mine`: this
  * Soul's ids; `metres(id)`: from this Soul (undefined unplaced); `entryOf(row)`: a row's kind entry.
  * → [{id, word, crew, lead, members, places, started, m, need?, slot?}], nearest first
  */
-export function openNear(rows, { served, kinds = {}, mine, metres, entryOf, at = null, within = JOIN_NEAR_M }) {
+export function openNear(rows, { served, kinds = {}, mine, metres, entryOf, at = null, within = JOIN_NEAR_M, slotOf = id => rows.get(id)?.slot ?? null }) {
   const out = [];
   for (const r of rows.values()) {
-    if (!r.members?.length || !/_activity$/.test(plainKind(r.kind))) continue;
+    if (!r.members || !/_activity$/.test(plainKind(r.kind))) continue;
+    const assembly = assemblyOf(rows, r, { kinds, entryOf });
+    if (!assembly && !r.members.length) continue;
     if (r.members.some((m) => mine.includes(m.body) || mine.includes(m.soul))) continue;
     const record = servedOf(served, r.kind), places = placesOf(r, record);
     if (!places.some((p) => p.free > 0)) continue;
-    const m = Math.min(metres(r.id) ?? Infinity, ...r.members.map((x) => metres(x.body) ?? Infinity));
+    const m = Math.min(metres(r.id) ?? Infinity, assembly ? metres(assembly.id) ?? Infinity : Infinity, ...r.members.map((x) => metres(x.body) ?? Infinity));
     if (!(m <= within)) continue;
     const crew = isCrew(r.kind);
     const a = { id: r.id, word: activityWord(r.kind) ?? local(record.kind), crew, lead: r.members[0], members: r.members, places, started: Boolean(r.started), m };
-    if (crew) {
+    if (assembly) {
+      a.build = { assembly, progress: assemblyLook(rows, assembly, entryOf(assembly), { slotOf, kinds }) };
+    } else if (crew) {
       if (childrenOf(rows, r.id).length || !onGround(rows, r)) continue;
       const need = handsOf(rows, r, { kinds, entryOf, at });
       if (need !== null && r.members.length >= need) continue;
@@ -129,7 +149,12 @@ export function toJoinLines(open, wanted, { nameOf, most = TO_JOIN_MOST }) {
   // #5673: a talk's line comes after every activity, crew and wanted step, so it never pushes one out
   const talks = open.filter((a) => a.thing).map((a) => roleLine(a, { nameOf }));
   const lines = open.filter((a) => !a.thing).map((a) => {
-    const who = nameOf(a.lead.body), free = freeText(a.places);
+    const free = freeText(a.places);
+    if (a.build) {
+      const { assembly, progress } = a.build;
+      return `${assembly.name ?? 'assembly'} build (${a.id}, ${metresText(a.m)}), ${a.members.length} ${a.members.length === 1 ? 'member' : 'members'}, ${a.started ? 'started' : 'not started yet'}${progress ? `, ${progress.filled}` : ''}; free places: ${free}: \`join ${a.id}\``;
+    }
+    const who = nameOf(a.lead.body);
     if (a.crew) {
       const what = a.slot ? ` to bring a ${a.slot.kinds.map((k) => local(k).replace(/_/g, ' ')).join(' or ')} to ${a.slot.bayName ?? a.slot.bay}, slot ${a.slot.name}` : '';
       const hands = a.need ? `, ${a.members.length} of ${a.need} hands` : '';
@@ -144,7 +169,8 @@ export function toJoinLines(open, wanted, { nameOf, most = TO_JOIN_MOST }) {
  * What a `join <id> [place]` does, from the copy: the role it takes (by the world's name), the place as the agent
  * names it, and where this Soul walks first: a crew's end or side of its load (`{carry: {thing, end}}`, `carry grip`'s
  * own place), else beside its opener (`{point: [x, z]}` µm, 1 m short of it, or none when within `near` µm already).
- * A refusal by name (the world's own codes where it would answer the same) when the copy shows it cannot be joined.
+ * An assembly activity instead returns its one join request: the world chooses any unspecified place and runs its
+ * physical steps. A refusal by name when the copy shows it cannot be joined.
  * `at(id)`: a node's place ({pos}); `me`: this Soul's body id.
  */
 export function joinPlan(rows, req, { served, mine, me, at, entryOf, kinds = {} }) {
@@ -155,7 +181,7 @@ export function joinPlan(rows, req, { served, mine, me, at, entryOf, kinds = {} 
   if (req.leave) return no('leave-usage', row?.members ? `leave it with its own command: \`${isCrew(row.kind) ? 'carry' : 'together'} leave ${id}\`` : `nothing with roles ${id} in the copy: \`look\``);
   if (!row?.members) return no('activity-missing', `no activity ${id} in the copy: \`look\` lists the open ones near (to_join)`);
   if (row.members.some((m) => mine.includes(m.body) || mine.includes(m.soul))) return no('already-member', `you are in ${id} already`);
-  const busy = busyIn(rows, mine);
+  const busy = busyIn(rows, mine, { kinds, entryOf });
   if (busy) return busyRefusal(busy);
   const record = servedOf(served, row.kind), places = placesOf(row, record), word = activityWord(row.kind) ?? local(row.kind);
   if (!places.length) return no('join-not-served', `the world serves no places for ${word}: \`together kinds\``);
@@ -167,6 +193,10 @@ export function joinPlan(rows, req, { served, mine, me, at, entryOf, kinds = {} 
     const by = row.members.filter((m) => m.role === p.role).map((m) => nameIn(rows, m.body, mine)).join(', ');
     return no('role-taken', `${p.place} by ${by}; free: ${freeText(places) || 'none'}`);
   }
+  if (assemblyOf(rows, row, { kinds, entryOf })) return {
+    activity: id, word, build: true,
+    join: { op: 'act', verb: 'activity:join', target: id, params: { 1: asked === null ? ANY : p.role } },
+  };
   const crew = isCrew(row.kind), out = { activity: id, word, role: p.role, place: p.place, crew };
   if (crew) {
     if (childrenOf(rows, id).length) return no('carry-lifted', `${id} holds its load: nobody joins a lifted load; join it at a set-down`);
@@ -489,12 +519,18 @@ export function memberNext(rows, id, what, { mine, opened = () => null, entryOf,
 /**
  * `join`'s steps, each waited for to its end (`end(request)`: the daemon's answer once its intent ended, as `act
  * --wait`'s): the plan, the walk to the place, the join, and the start when this join fills the last required place.
+ * A world-owned build sends its one exact join and retains its receipt phase, without walk, retry or start.
  * A place asked as `any` taken by another while this Soul walked is asked once more (the next free place); any other
  * refusal is the answer, with `joined: false` and a note that the activity is as it was.
  */
 export async function joinSteps(ask, req, end, { sleep = (t) => new Promise((ok) => setTimeout(ok, t)) } = {}) {
   const asked = { op: 'join', step: 'plan', activity: req.activity, ...(req.place !== undefined ? { place: req.place } : {}), ...(req.leave ? { leave: true } : {}) };
   let plan = await ask(asked), short = null;
+  if (plan?.ok === true && plan.build) {
+    const result = await end(plan.join);
+    return { ...result, ...(result?.ok === false ? { joined: false } : result?.phase === 'done' ? { joined: plan.activity } : {}),
+      next: result?.phase === 'done' ? 'you joined the build; the world runs its steps: hold `wait`' : result?.next ?? 'check the join receipt before treating membership as complete' };
+  }
   if (plan?.ok === true && plan.form) return roleSteps(ask, req, end, plan, { sleep }); // #5673: a thing with roles
   for (let tries = 0; ; tries++) {
     if (plan?.ok !== true) return plan;

@@ -212,8 +212,8 @@ import { KIND as GIVE_KIND, giveIntents } from '../give/give.mjs';
 import { activitiesIn, activityNamed, kindsListed, touchOf } from '../together/together.mjs';
 import { GO_MOST_MS, NEAR_WORDS, blockedNext, byName, carryIntents, crewNeeds, isCrew, crewOffered, crewsIn, loadOf, nextStep, offerNear, openCrewOffers, placer, pointOf, workLines } from '../carry/carry.mjs';
 import { MEMBER_EVENTS, activityCard, doingLines, memberNotes, nameIn, shownEvent, slotsCard } from '../together/members.mjs';
-import { busyIn, busyRefusal, crewLoad, fillsLast, joinPlan, memberNext, openNear, requiredRoles, servedOf, toJoinLines, wantedNear } from '../together/join.mjs';
-import { assemblyLook, holderLines, placeLine } from '../together/assembly.mjs';
+import { assemblyOf, busyIn, busyRefusal, crewLoad, fillsLast, joinPlan, memberNext, openNear, requiredRoles, servedOf, toJoinLines, wantedNear } from '../together/join.mjs';
+import { assemblyLook, holderLines, leaveStatus, placeLine } from '../together/assembly.mjs';
 import { due, onEvent as dueOnEvent, readSchedule, removeEntry, shown as shownEntry } from '../schedule/schedule.mjs';
 import { blankAt, CALENDAR_NOTE, calendarItems, calendarList, calendarOf, itemStarts, markKey, nextWorldTime, whatsOn, worldDue, worldTimeOf, heldBlank, noticeBoards } from '../schedule/world.mjs';
 import { activitiesServed, refreshEntries, refreshKindsText } from '../pair/pair.mjs';
@@ -444,6 +444,13 @@ const ANSWER_NAMES = ['', 'receipt', 'refused', 'accepted', 'resolved', 'unread'
 const ORDERS = new Set(['souls:hold', 'souls:follow', 'souls:queue']);
 function receiptSent(sequence, ranked, { target, replaces, words }) {
   receipts.set(sequence, { sequence, verbs: ranked, ...(target ? { target: String(target) } : {}), ...(replaces !== undefined ? { replaces } : {}), sentAt: new Date().toISOString(), answers: [] });
+  // Keep the request's classification even if its activity disappears on successful Leave.
+  if (ranked.includes('activity:leave')) {
+    const rows = rowsOf(copy), kinds = heldKinds();
+    if (assemblyOf(rows, rows.get(String(target)), { kinds, entryOf: row => kinds[row?.entry ?? row?.kind] })) {
+      Object.defineProperty(receipts.get(sequence), 'buildLeave', { value: true });
+    }
+  }
   entriesAt.set(sequence, entrySeq); // 0.133: the newest entry seen when it went; its own entries come after it
   if (receipts.size > RECEIPTS_KEPT) { const old = receipts.keys().next().value; receipts.delete(old); entriesAt.delete(old); }
   if (words === undefined && ranked[0] !== 'souls:cancel') going.push(sequence);
@@ -1296,6 +1303,13 @@ function shownOf(rows, e) {
   // every hand is in.
   if (e.kind === 'activity' && shownE.activity) {
     const kinds = heldKinds();
+    const context = { kinds, entryOf: r => kinds[r?.entry ?? r?.kind] };
+    const joined = busyIn(rows, mineIn(rows), context);
+    if (assemblyOf(rows, joined, context)) {
+      // Child crew events are facts about the world's work, never commands to take or leave its parts.
+      if (e.what === 'left' && rows.get(shownE.activity)?.members?.some(m => mineIn(rows).includes(m.body))) delete shownE.note;
+      return { ...shownE, next: `you are in its build (${joined.id}); the world runs its steps: hold \`wait\`` };
+    }
     let next = memberNext(rows, shownE.activity, e.what, { mine: mineIn(rows), opened: (id) => state.opened?.[id] ?? rows.get(id)?.load ?? null, entryOf: (r) => (r ? kinds[r.entry ?? r.kind] : null), kinds });
     // #5377: this Soul now leads a crew that holds nothing and whose goal slot is filled (its opener left, another
     // crew seated the part): nothing is left for it, and the one command is to leave
@@ -1389,6 +1403,20 @@ function doneCrew(rows, crew, poses) {
   if (!g || !rows.has(g.bay) || [...rows.values()].some((r) => r.parent === crew.id && !r.soul)) return null;
   return [...rows.values()].some((r) => r.parent === g.bay && poses.get(r.id)?.slot === g.slot) ? rows.get(g.bay) : null;
 }
+/** Membership guidance for look and pending: a build owns its working crews, whose support facts stay in the copy. */
+function doingOf(rows) {
+  const mine = mineIn(rows), kinds = heldKinds(), context = { kinds, entryOf: r => kinds[r?.entry ?? r?.kind] };
+  const joined = busyIn(rows, mine, context), assembly = assemblyOf(rows, joined, context);
+  if (!assembly) return doingLines(rows, mine);
+  const names = joined.members.map(m => nameIn(rows, m.body, mine));
+  const leaving = [...receipts.values()].findLast(r => r.buildLeave && r.target === joined.id);
+  const pending = leaving && leaveStatus(leaving).pendingLeave;
+  const next = pending ? `${leaveStatus(leaving).next}: hold \`wait\`` : 'the world runs its steps: hold `wait`';
+  const line = `you are in ${assembly.name ?? 'the assembly'} build (${joined.id}), ${joined.started ? 'started' : 'not started yet'}, ${names.length} members: ${names.join(', ')}; ${next}`;
+  // Keep unrelated conversation/activity lines; the world's physical crews are not separate offers or departures.
+  const other = new Map([...rows].filter(([id, r]) => id !== joined.id && !(isCrew(r.kind) && r.members?.some(m => mine.includes(m.body) || mine.includes(m.soul)))));
+  return [line, ...doingLines(other, mine)];
+}
 /** #5375: `look`'s `to_join` (`../together/join.mjs`): each open activity near this Soul and each wanted step, a line
  *  each ending in its command. */
 function toJoinOf(rows, metres) {
@@ -1396,8 +1424,15 @@ function toJoinOf(rows, metres) {
   const mine = mineIn(rows), kinds = heldKinds(), served = activitiesServed(home, seat.world), poses = posesOf(copy);
   seeGoals(rows);
   // In an activity already (its `in` line says which): nothing else to join or open until it is done or left.
-  const busy = busyIn(rows, mine);
+  const busy = busyIn(rows, mine, { kinds, entryOf: r => kinds[r?.entry ?? r?.kind] });
   if (busy) {
+    const assembly = assemblyOf(rows, busy, { kinds, entryOf: r => kinds[r?.entry ?? r?.kind] });
+    if (assembly) {
+      const card = assemblyLook(rows, assembly, kinds[assembly.entry ?? assembly.kind], { slotOf: id => poses.get(id)?.slot ?? null, kinds });
+      const names = busy.members.map(m => nameIn(rows, m.body, mine));
+      return [`${assembly.name ?? 'assembly'} (${assembly.id}): ${card.filled}: \`look ${assembly.id}\``,
+        `you are in its build (${busy.id}), ${busy.started ? 'started' : 'not started yet'}, ${names.length} members: ${names.join(', ')}; the world runs its steps: hold \`wait\``];
+    }
     // #5377: but a crew this Soul leads that holds nothing and whose goal slot is filled has nothing left to bring
     const g = busy.goal, bay = g && rows.get(g.bay);
     const dead = bay && isCrew(busy.kind) && mine.includes(busy.members?.[0]?.body) && ![...rows.values()].some((r) => r.parent === busy.id && !r.soul)
@@ -1438,11 +1473,12 @@ function toJoinOf(rows, metres) {
   const entryOf = (r) => (r ? kinds[r.entry ?? r.kind] : null), from = (id) => (rows.get(id) ? metres(rows.get(id)) : undefined);
   const at = placer(rows, (id) => poses.get(id)?.slot ?? null, entryOf);
   // #5377: a crew whose goal slot has been filled since (another crew seated its part) wants no hands
-  const open = openNear(rows, { served, kinds, mine, metres: from, entryOf, at }).filter((a) => (!a.slot || ![...rows.values()].some((r) => r.parent === a.slot.bay && poses.get(r.id)?.slot === a.slot.n)) && !doneCrew(rows, rows.get(a.id), poses));
+  const open = openNear(rows, { served, kinds, mine, metres: from, entryOf, at, slotOf: id => poses.get(id)?.slot ?? null }).filter((a) => (!a.slot || ![...rows.values()].some((r) => r.parent === a.slot.bay && poses.get(r.id)?.slot === a.slot.n)) && !doneCrew(rows, rows.get(a.id), poses));
   // The structures near that the world states waits for (sim `structure::F_WAITS`, #5374), each read as `inspect` does.
   const cards = [...rows.values()].filter((r) => r.waits instanceof Map && from(r.id) <= 40 && entryOf(r)?.slots)
     .map((r) => ({ row: r, entry: entryOf(r), card: slotsCard(rows, r, entryOf(r), (id) => poses.get(id)?.slot ?? null, (k) => kinds[k]) }));
-  return toJoinLines(open, wantedNear(rows, cards, { metres: from, entryOf, kinds, claimed: claimedLoads(rows, at, entryOf) }), { nameOf: (id) => nameIn(rows, id, mine) });
+  const builds = new Set([...rows.values()].map(r => assemblyOf(rows, r, { kinds, entryOf })?.id).filter(Boolean));
+  return toJoinLines(open, wantedNear(rows, cards.filter(c => !builds.has(c.row.id)), { metres: from, entryOf, kinds, claimed: claimedLoads(rows, at, entryOf) }), { nameOf: (id) => nameIn(rows, id, mine) });
 }
 
 /** The loads the open crews holding nothing yet are for: no second crew is asked to bring one. #5377: the load the
@@ -1457,6 +1493,7 @@ function fillableLines(rows, row, metres) {
   if (!metres || busyIn(rows, mineIn(rows))) return [];
   const kinds = heldKinds(), poses = posesOf(copy), entryOf = (r) => (r ? kinds[r.entry ?? r.kind] : null), from = (id) => (rows.get(id) ? metres(rows.get(id)) : undefined);
   if (!(row?.waits instanceof Map) || !entryOf(row)?.slots) return [];
+  if ([...rows.values()].some(r => assemblyOf(rows, r, { kinds, entryOf })?.id === row.id)) return [];
   const at = placer(rows, (id) => poses.get(id)?.slot ?? null, entryOf);
   const card = slotsCard(rows, row, entryOf(row), (id) => poses.get(id)?.slot ?? null, (k) => kinds[k]);
   const [w] = wantedNear(rows, [{ row, entry: entryOf(row), card }], { metres: from, entryOf, kinds, claimed: claimedLoads(rows, at, entryOf), within: Infinity });
@@ -2209,7 +2246,7 @@ async function answer(req, conn = null) {
       (rows, changes) => {
         // #3782: the brief `look` gives, after the messages and arrivals (today's `pending` carries it, N-C18), so the
         // turn needs no `look` first. What was heard is in `events` above, so not again in the brief.
-        const b = brief(rows, { me: ME, changes, doing: doingLines(rows, mineIn(rows)), ...meNow(rows), ageMs: performance.now() - (confirmedAt ?? startedAt) });
+        const b = brief(rows, { me: ME, changes, doing: doingOf(rows), ...meNow(rows), ageMs: performance.now() - (confirmedAt ?? startedAt) });
         delete b.changed; // the answer's own closes it
         return { events: got.map((e) => shownOf(rows, e)), brief: b };
       }, { now: true });
@@ -2273,12 +2310,16 @@ async function answer(req, conn = null) {
       const age = await ageAfter(), rows = rowsOf(copy), row = rows.get(String(req.this)), kinds = heldKinds(), poses = posesOf(copy);
       const card = row && assemblyLook(rows, row, kinds[row.entry ?? row.kind], { slotOf: (id) => poses.get(id)?.slot ?? null, kinds });
       const fill = card ? fillableLines(rows, row, meNow(rows).metres) : [];
-      return closing(card ? { ok: true, ...card, ...(fill.length ? { can_fill: fill } : {}) } : { ok: false, code: 'look.not-an-assembly', detail: `${req.this} is no assembly this Soul's copy holds: \`look\` names those near` }, null, { age });
+      const activity = card && [...rows.values()].find(r => assemblyOf(rows, r, { kinds, entryOf: node => kinds[node?.entry ?? node?.kind] })?.id === row.id);
+      const build = activity ? { activity: activity.id, started: Boolean(activity.started),
+        members: activity.members.map(m => ({ name: nameIn(rows, m.body, mineIn(rows)), body: m.body, role: m.role })),
+        join: `join ${activity.id}` } : null;
+      return closing(card ? { ok: true, ...card, ...(build ? { build } : {}), ...(fill.length ? { can_fill: fill } : {}) } : { ok: false, code: 'look.not-an-assembly', detail: `${req.this} is no assembly this Soul's copy holds: \`look\` names those near` }, null, { age });
     } const lookExtra = req.away ? awayControl.brief(req.away) : inboxNews();
     const lookMost = BRIEF_MOST - CLOCK_BYTES - (req.away ? 0 : Buffer.byteLength(JSON.stringify(lookExtra)) - 2);
     return closing({ ok: true, ...lookExtra }, (rows, changes) => {
       const heard = named(rows, heardSince.splice(0)), mn = meNow(rows);
-      const b = brief(rows, { me: ME, places: placesIn(rows, heldKinds()), changes, heard, doing: doingLines(rows, mineIn(rows)), ...mn, souls: soulsAround(rows, mn.metres), work: groupWork(rows, mn.metres), toJoin: toJoinOf(rows, mn.metres), ageMs: performance.now() - (confirmedAt ?? startedAt), most: lookMost });
+      const b = brief(rows, { me: ME, places: placesIn(rows, heldKinds()), changes, heard, doing: doingOf(rows), ...mn, souls: soulsAround(rows, mn.metres), work: groupWork(rows, mn.metres), toJoin: toJoinOf(rows, mn.metres), ageMs: performance.now() - (confirmedAt ?? startedAt), most: lookMost });
       delete b.changed; // the answer's own closes it
       // Plainly, while this Soul has no body here: what it sees is the world without it, and what happens next.
       const away = (arrive(), arrival());
@@ -2716,6 +2757,9 @@ async function answer(req, conn = null) {
       if (!r) return { ok: false, code: 'receipt-not-found', detail: which === undefined ? 'no intent sent since the daemon started' : `no intent ${which} among the last ${RECEIPTS_KEPT} this daemon sent`, ...ageNow() };
       // D1: `act --wait` asks `quiet` while it waits, so what changed is kept for its last answer, not spent on a poll.
       const got = { ok: true, receipt: { ...r, going: going.includes(r.sequence) } };
+      if (r.buildLeave) {
+        Object.assign(got, leaveStatus(r));
+      }
       // #5670: and the owner's open messages, as `pending` lists them, so a wait ends when a new one comes. Listed only:
       // nothing is taken from `wait`, `listen` or `pending`, and the listing marks none read.
       if (req.quiet) {
@@ -3144,7 +3188,8 @@ async function carry(req) {
     return closing({ ok: true, crews: crews.map((c) => ({ ...c, with: (rows.get(c.id)?.members ?? []).map((m) => ({ name: nameIn(rows, m.body, mine), role: m.role.replace(/^[^:]*:/, ''), body: m.body })), started: Boolean(rows.get(c.id)?.started) })) }, null, { age });
   }
   // #5375: `carry open` while this Soul is in an activity already opens nothing.
-  if (req.do === 'open' && busyIn(rows, mine)) { const r = busyRefusal(busyIn(rows, mine)); return closing({ ok: false, code: r.code, detail: r.detail }, null, { age }); }
+  const busy = req.do === 'open' && busyIn(rows, mine, { kinds, entryOf: r => kinds[r?.entry ?? r?.kind] });
+  if (busy) { const r = busyRefusal(busy); return closing({ ok: false, code: r.code, detail: r.detail }, null, { age }); }
   // A thing named by its name ("rack frame 1"), as look and find show it, is that thing's id.
   const named = byName(req, rows);
   if (named.code) return closing({ ok: false, code: named.code, detail: named.detail }, null, { age });
@@ -3221,7 +3266,8 @@ async function carry(req) {
   // #5377: a clear point kept from this crew's blocked carry is for its next walk only
   const via = state.vias?.[req.crew] ?? null;
   if (via && req.do === 'to') { delete state.vias[req.crew]; save(); }
-  const next = nextStep(req, { load: rows.get(req.load ?? req.part)?.name ?? null, goal, via });
+  const next = req.do === 'leave' && assemblyOf(rows, rows.get(req.crew), { kinds, entryOf: r => kinds[r?.entry ?? r?.kind] })
+    ? leaveStatus(null).next : nextStep(req, { load: rows.get(req.load ?? req.part)?.name ?? null, goal, via });
   return closing({ ok: true, sequence: sent.at(-1).sequence, sent, basis: sequenceOf(basis), ...(req.crew ? { crew: req.crew } : {}), ...(before ? { before } : {}), ...(walked ? { to: walked.params[1].filter((_, k) => k !== 1).map((v) => Math.round(v / 1000) / 1000) } : {}), ...(late > 50 ? { late_ms: late } : {}), ...(next ? { next } : {}), ...(intents.bay ? { bay: intents.bay } : {}), ...(intents.then ? { then: intents.then, via: intents.via, ...(intents.clear ? { clear: intents.clear } : {}) } : {}) }, null, { now: true });
 }
 

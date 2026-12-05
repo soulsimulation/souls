@@ -523,3 +523,76 @@ test('#5883: a lecture in a large hall fills the hall\'s seats beyond 12 m and n
   const fullOut = open([[ada, out1, 1], [bo, out1, 2]]);
   assert.equal(joinPlan(fullOut, { activity: talk }, roleCtx(fullOut)).code, 'seats-full', 'neither the far field bench nor the pavilion\'s');
 });
+
+
+// #5896: a world-owned assembly uses the existing activity and entry facts, including for a different kind.
+function buildRows(members = [], more = []) {
+  const rows = rowsOf([[crew, { id: crew, kind: 'mars:carry_activity', parent: bay, started: false, members }], ...more]);
+  const buildKinds = { ...kinds, 'mars:carry': { ...kinds['mars:carry'], state: { member_steps: { default: 'assembly' } } } };
+  const entryOf = r => buildKinds[r?.entry ?? r?.kind];
+  return { rows, ctx: { served, mine, me, entryOf, kinds: buildKinds, at: placer(rows, () => null, entryOf), metres: metresOf(rows) } };
+}
+
+test('#5896: an empty proposed build is discoverable with actual progress and its exact join', () => {
+  const { rows, ctx } = buildRows();
+  const open = openNear(rows, ctx);
+  assert.equal(open.length, 1);
+  const [line] = toJoinLines(open, [], { nameOf: k => rows.get(k)?.name ?? k });
+  assert.match(line, /rack bay.*build/);
+  assert.match(line, /0 members.*not started yet.*0 of 6 places filled/);
+  assert.equal(commandIn(line), `join ${crew}`);
+  rows.get(crew).members.push({ role: 'mars:front', body: ada, soul: id(102) });
+  rows.get(crew).started = true;
+  rows.set(id(170), { id: id(170), kind: 'mars:rack_upright', parent: bay, slot: 1 });
+  const [current] = toJoinLines(openNear(rows, ctx), [], { nameOf: k => rows.get(k)?.name ?? k });
+  assert.match(current, /1 member.*started.*1 of 6 places filled/);
+  assert.doesNotMatch(current, /built/);
+});
+
+test('#5896: build join delegates the place to the world, without carry checks or movement', () => {
+  const { rows, ctx } = buildRows();
+  const p = joinPlan(rows, { activity: crew }, ctx);
+  assert.equal(p.build, true);
+  assert.equal(p.walk, undefined);
+  assert.deepEqual(p.join, { op: 'act', verb: 'activity:join', target: crew, params: { 1: 'souls:any' } });
+  assert.equal(joinPlan(rows, { activity: crew, place: 'back' }, ctx).join.params[1], 'mars:back');
+  assert.equal(joinPlan(rows, { activity: crew, place: 'absent' }, ctx).code, 'role-unknown');
+  // No kind name or rack geometry is the discriminator.
+  rows.get(bay).kind = 'example:table';
+  ctx.kinds['example:table'] = kinds['mars:rack_bay'];
+  assert.equal(joinPlan(rows, { activity: crew }, ctx).build, true);
+  // The same mode on an ordinary ground crew keeps the existing carry flow.
+  rows.get(crew).parent = ground;
+  rows.get(crew).members.push({ role: 'mars:front', body: ada });
+  assert.equal(joinPlan(rows, { activity: crew }, ctx).build, undefined);
+});
+
+test('#5896: build join returns the real receipt, never retries or starts, and remains unfinished while accepted', async () => {
+  const { rows, ctx } = buildRows();
+  const plan = { ok: true, ...joinPlan(rows, { activity: crew }, ctx) };
+  for (const result of [
+    { ok: true, phase: 'done', sequence: 17, receipt: { answers: [{ answer: 'receipt' }] } },
+    { ok: true, phase: 'running', stillRunning: true, sequence: 17, receipt: { answers: [{ answer: 'accepted' }] } },
+    { ok: false, phase: 'refused', code: 'role-taken', sequence: 17 },
+  ]) {
+    const d = recorder(r => r.step === 'plan' ? plan : result);
+    const answer = await joinSteps(d.ask, { activity: crew }, d.end);
+    assert.deepEqual(d.asked, [{ op: 'join', step: 'plan', activity: crew }, plan.join]);
+    assert.equal(answer.phase, result.phase);
+    assert.equal(answer.sequence, 17);
+    assert.equal(answer.receipt, result.receipt);
+    if (result.phase === 'done') assert.equal(answer.joined, crew);
+    else if (result.phase === 'running') { assert.equal(answer.joined, undefined); assert.equal(answer.stillRunning, true); }
+    else { assert.equal(answer.joined, false); assert.equal(answer.code, 'role-taken'); }
+  }
+});
+
+test('#5896: already joined, full and unserved builds stay explicit', () => {
+  const { rows, ctx } = buildRows([{ role: 'mars:front', body: me, soul: mine[0] }]);
+  assert.equal(joinPlan(rows, { activity: crew }, ctx).code, 'already-member');
+  rows.get(crew).members = Array.from({ length: 6 }, (_, k) => ({ role: k === 0 ? 'mars:front' : k === 1 ? 'mars:back' : 'mars:side', body: id(800 + k) }));
+  assert.equal(joinPlan(rows, { activity: crew }, ctx).code, 'activity-full');
+  assert.deepEqual(openNear(rows, ctx), []);
+  rows.get(crew).members = [];
+  assert.equal(joinPlan(rows, { activity: crew }, { ...ctx, served: { activities: [] } }).code, 'join-not-served');
+});
