@@ -42,6 +42,10 @@ SEAT_CONFIG_DIR=$HOME/.claude node tools/client-eval/errands.mjs run --seat sonn
 
 # score (again) a finished or stopped run
 node tools/client-eval/errands.mjs score .local/client-eval/sonnet-baseline
+
+# an episode whose world did not start (a loaded host) errors; retry those items and score both together
+node tools/client-eval/errands.mjs run --seat sonnet --max-usd 1 --items library --out .local/client-eval/sonnet-retry
+node tools/client-eval/errands.mjs score .local/client-eval/sonnet-baseline,.local/client-eval/sonnet-retry --write <results.json>
 ```
 
 A live run first makes one tiny call through the seat's login and stops if it is refused (`claude auth status` can say

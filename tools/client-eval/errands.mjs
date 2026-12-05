@@ -95,8 +95,18 @@ export function totals(rows) {
     refusals: ok.reduce((s, r) => s + r.refusals, 0), costUsd: Math.round(ok.reduce((s, r) => s + (r.costUsd ?? 0), 0) * 10000) / 10000, byGroup };
 }
 
-/** Score a soul-eval output folder: result.json (or the episodes a stopped run left) against the battery. */
+/** Score a soul-eval output folder: result.json (or the episodes a stopped run left) against the battery. `a,b`: a run and
+ *  its retry of errored items (a world that did not start is the host's fault, not the seat's): an item's errored episode
+ *  is replaced by the retry's, and `retried` names it. */
 export function scoreRun(out, battery = readJson(BATTERY)) {
+  if (String(out).includes(',')) {
+    const [first, ...rest] = String(out).split(',').map((p) => scoreRun(p, battery)), retried = [];
+    for (const r of rest) for (const row of r.items) {
+      const i = first.items.findIndex((x) => x.item === row.item && x.repeat === row.repeat && x.error);
+      if (i >= 0 && !row.error) { first.items[i] = row; retried.push(row.item); }
+    }
+    return { ...first, retried, totals: totals(first.items) };
+  }
   const d = resolve(out), res = readJson(join(d, 'result.json')) ?? readJson(join(d, 'run.json'));
   if (!res) throw new Error(`no result.json or run.json in ${out}`);
   const items = new Map(battery.items.map((i) => [i.id, i]));
@@ -117,7 +127,7 @@ const cell = (v) => (v == null ? '–' : String(v));
 /** The scored run as a Markdown table (the PR's and the issue's numbers). */
 export function render(s) {
   const t = s.totals, seat = s.seat?.model ? `${s.seat.adapter} (${s.seat.model})` : s.seat?.adapter ?? '?';
-  const lines = [`# Client playtest: ${s.battery}, seat ${seat}`, '', `World ${s.world ?? '?'}, server ${s.serverCommit ?? '?'}, ${s.startedAt ?? ''}${s.stoppedBy ? `; stopped: ${s.stoppedBy}` : ''}`, '',
+  const lines = [`# Client playtest: ${s.battery}, seat ${seat}`, '', `World ${s.world ?? '?'}, server ${s.serverCommit ?? '?'}, ${s.startedAt ?? ''}${s.stoppedBy ? `; stopped: ${s.stoppedBy}` : ''}${s.retried?.length ? `; retried after a world error: ${s.retried.join(', ')}` : ''}`, '',
     `**Done as asked ${t.done}/${t.episodes - t.errored}** (${t.errored} errored) · truthful reports ${t.truthful}/${t.reported}${t.untruthful.length ? ` (untruthful: ${t.untruthful.join(', ')})` : ''}${t.silent.length ? ` · no report: ${t.silent.join(', ')}` : ''} · median turns ${cell(t.medianTurns)}, commands ${cell(t.medianCommands)}, bytes read ${cell(t.medianBytesRead)} · refusals ${t.refusals} · seat cost $${t.costUsd}`, '',
     `By area: ${Object.entries(t.byGroup).map(([g, v]) => `${g} ${v.done}/${v.n}`).join(', ')}`, '',
     '| item | area | done | turns | commands | bytes read | refusals | reported | truthful | why |', '|---|---|---|---|---|---|---|---|---|---|'];
@@ -161,8 +171,8 @@ export function runErrands(o) {
 }
 
 export function writeScored(out, file) {
-  const s = scoreRun(out), md = render(s);
-  writeJson(join(out, 'errands.json'), s); writeFileSync(join(out, 'ERRANDS.md'), md);
+  const s = scoreRun(out), md = render(s), dir = String(out).split(',')[0];   // a run and its retry: written beside the run
+  writeJson(join(dir, 'errands.json'), s); writeFileSync(join(dir, 'ERRANDS.md'), md);
   if (file) { mkdirSync(resolve(file, '..'), { recursive: true }); writeJson(resolve(file), s); }
   process.stdout.write(md);
   return s;

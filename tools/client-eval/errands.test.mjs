@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { validateBattery } from '../playtest/eval/measure.mjs';
 import { validateScript } from '../playtest/arena/adapters/scripted-owner.mjs';
-import { seatSide, truthful, scoreEpisode, totals, render, BATTERY, SEATS } from './errands.mjs';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { writeJson } from '../playtest/lib/jsonl.mjs';
+import { seatSide, truthful, scoreEpisode, scoreRun, totals, render, BATTERY, SEATS } from './errands.mjs';
 
 const battery = JSON.parse(readFileSync(BATTERY, 'utf8'));
 const item = (id) => battery.items.find((i) => i.id === id);
@@ -72,4 +76,14 @@ test('an episode scores into one row, and rows total; an errored episode is neve
   const t = totals([row, bad, { ...row, item: 'x', truthful: false, done: false }]);
   assert.equal(t.episodes, 3); assert.equal(t.errored, 1); assert.equal(t.done, 1); assert.equal(t.truthful, 1); assert.deepEqual(t.untruthful, ['x']);
   assert.match(render({ battery: 'errands-v1', seat: { adapter: 'claude-headless', model: 'sonnet' }, totals: t, items: [row, bad] }), /Done as asked 1\/2/);
+});
+
+test('a retry replaces only an errored episode of the same item', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'errands-')); t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ok = (id) => ({ item: id, repeat: 1, sentAt: at(0), succeeded: true, card: { outcome: 'done' }, seat: { modelTurns: 1 }, refusals: {} });
+  writeJson(join(root, 'a', 'result.json'), { battery: 'errands-v1', episodes: [ok('sit-down'), { item: 'library', repeat: 1, error: 'world.starting' }] });
+  writeJson(join(root, 'b', 'result.json'), { battery: 'errands-v1', episodes: [ok('library'), { item: 'sit-down', repeat: 1, error: 'late' }] });
+  const s = scoreRun(`${join(root, 'a')},${join(root, 'b')}`);
+  assert.deepEqual(s.retried, ['library']);
+  assert.equal(s.totals.done, 2); assert.equal(s.totals.errored, 0);
 });
