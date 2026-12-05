@@ -603,3 +603,66 @@ fn ordinary_oblique_box_encloses_every_corner_with_an_odd_height_span() {
         }
     }
 }
+
+#[test]
+fn ordinary_tiny_composed_tilt_encloses_every_corner_without_changing_support_tilt() {
+    let fields = BTreeMap::from([(
+        F_SOLIDS,
+        Value::Array(vec![row(&[123, -456, 1000, 500, 37_000, 51, 450])]),
+    )]);
+    let [w, _, y, _] = Quat::from_yaw_mdeg(1).unwrap().parts();
+    let turn = Quat::new(w, 0, 0, y).unwrap();
+    let composed = turn.then(Quat::from_yaw_mdeg(37_000).unwrap()).unwrap();
+    assert!(!replica::kinds::solid::tilted(turn).unwrap());
+    assert!(!replica::kinds::solid::tilted(composed).unwrap());
+    let at = Vec3::new(3_000_000, 5_000_000, -7_000_000);
+    let chosen = replica::kinds::solid::now(&fields, at, turn).unwrap();
+    assert_eq!(chosen.len(), 1);
+    let b = &chosen[0];
+    let origin = at
+        .plus(turn.rotate(Vec3::new(123 * MM, 0, -456 * MM)).unwrap())
+        .unwrap();
+    let mut ys = Vec::new();
+    for x in [-1000, 1000] {
+        for y in [51, 450] {
+            for z in [-500, 500] {
+                let p = origin
+                    .plus(composed.rotate(Vec3::new(x * MM, y * MM, z * MM)).unwrap())
+                    .unwrap();
+                ys.push(p.y);
+                for edge in 0..4 {
+                    let (a, q) = (b.ring[edge], b.ring[(edge + 1) % 4]);
+                    let cross = i128::from(q[0] - a[0]) * i128::from(p.z - a[1])
+                        - i128::from(q[1] - a[1]) * i128::from(p.x - a[0]);
+                    assert!(cross >= 0, "composed tiny tilt: {p:?} outside {b:?}");
+                }
+            }
+        }
+    }
+    assert_eq!(
+        (b.y0, b.y1),
+        (*ys.iter().min().unwrap(), *ys.iter().max().unwrap())
+    );
+}
+
+#[test]
+fn ordinary_quarter_pitch_uses_projected_unit_z_ring_order_for_an_asymmetric_box() {
+    let fields = BTreeMap::from([(
+        F_SOLIDS,
+        Value::Array(vec![row(&[0, 0, 1000, 500, 0, 51, 2450])]),
+    )]);
+    let chosen = replica::kinds::solid::now(&fields, Vec3::ZERO, quarter_roll()).unwrap();
+    assert_eq!(chosen.len(), 1);
+    // Own X is vertical. Main chooses the rotated metre Z basis, even though
+    // this box's Y half-span projects farther than its Z half-span.
+    assert_eq!(
+        chosen[0].ring,
+        [
+            [-51_000, -500_000],
+            [-51_000, 500_000],
+            [-2_450_000, 500_000],
+            [-2_450_000, -500_000],
+        ]
+    );
+    assert_eq!((chosen[0].y0, chosen[0].y1), (-1_000_000, 1_000_000));
+}
