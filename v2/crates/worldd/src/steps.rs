@@ -2058,11 +2058,11 @@ mod selection_tests {
         c.add(family.clone(), place(carrier, origin)).unwrap();
         let radius = c.build(carrier).unwrap().size.radius_mm() * 1000;
         let room = 2 * radius;
-        let other_start = at(room + 20_000, -20_000);
+        let other_start = at(room + 60_000, 0);
         c.add(family, place(other, other_start)).unwrap();
         assert_eq!(c.build(other).unwrap().size.radius_mm() * 1000, radius);
         let carrier_end = at(5_000, 0);
-        let other_end = at(room + 20_000, 20_000);
+        let other_end = other_start;
         let distance2 =
             |a: Vec3, b: Vec3| i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2);
         let room2 = i128::from(room).pow(2);
@@ -2076,8 +2076,19 @@ mod selection_tests {
             arrive: None,
             hold: false,
         };
-        let middle = at(room + if crossing { -20_000 } else { 20_000 }, 0);
-        c.carry_on(other, track(vec![middle, other_end], 1_200_000))
+        let middle = at(room + if crossing { 2_500 } else { 20_000 }, 0);
+        assert!(
+            sim::spots::to_segment(other_start, origin, carrier_end) >= room,
+            "the carrier's whole path clears the other body's initial pose"
+        );
+        for segment in [other_start, middle, other_end].windows(2) {
+            assert!(
+                sim::spots::to_segment(origin, segment[0], segment[1]) >= room,
+                "the other body's whole path clears the carrier's initial pose"
+            );
+        }
+        // The crossing midpoint is reached at 50 ms, when the carrier arrives 5 mm ahead.
+        c.carry_on(other, track(vec![middle, other_end], 1_150_000))
             .unwrap();
         assert_eq!(c.lands_at(other), Some((ground, other_end)));
         c.carry_for_activity(carrier, activity, track(vec![carrier_end], 100_000))
