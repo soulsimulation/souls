@@ -204,7 +204,10 @@ import { MEMBER_EVENTS, doingLines, memberNotes, nameIn, shownEvent, slotsCard }
 import { busyIn, crewLoad, memberNext, openNear, toJoinLines, wantedNear } from '../together/join.mjs';
 import { assemblyLook, holderLines, placeLine } from '../together/assembly.mjs';
 import { due, onEvent as dueOnEvent, readSchedule, removeEntry, shown as shownEntry } from '../schedule/schedule.mjs';
-import { calendarItems, calendarOf, itemStarts, markKey, nextWorldTime, worldDue } from '../schedule/world.mjs';
+import { calendarItems, calendarOf, itemStarts, markKey, nextWorldTime, realDeadline, worldDue } from '../schedule/world.mjs';
+import { planFile } from '../schedule/plan.mjs';
+import { planRunner } from '../schedule/plan-run.mjs';
+import { filterAnswer, filterChanged } from '../schedule/filter.mjs';
 import { activitiesServed, refreshEntries, refreshKindsText } from '../pair/pair.mjs';
 import { answerParts, readableDetail } from './refusal.mjs';
 import { reconnectWait } from './reconnect.mjs';
@@ -428,7 +431,8 @@ const note = (e) => {
   if (events.length > EVENTS_KEPT) events.shift();
   // #3705 (today's `events --since`): every event, numbered, kept for reading again; a read takes nothing.
   if (e.kind !== 'synced') { logged.push({ n: ++eventN, ...e }); if (logged.length > LOGGED_KEPT) logged.shift(); }
-  if (e.kind === 'answer' && e.sequence !== null) receiptAnswered(e);
+  if (e.kind === 'answer' && e.sequence !== null) { receiptAnswered(e); plans.answered(e); }
+  if (e.kind === 'mail') plans.owner(); // K28: the owner's word comes before the plan
   if (e.kind !== 'synced') for (const w of wakers.splice(0)) w();
 };
 // #3705: the events since this daemon started, numbered (`n`, the cursor `events --since` takes), the newest kept.
@@ -1122,6 +1126,7 @@ function fire(event) {
   if (firedKeys.has(key)) return;
   firedKeys.add(key);
   if (firedKeys.size > FIRED_KEYS_KEPT) firedKeys.delete(firedKeys.values().next().value);
+  plans.event(event); // K28: a plan's wait for this event ends
   // R5: the owner's wake rules match the same events; a wake that fires is handed to the reader waiting (`listen`, `wait`).
   if (wakes.onEvent(event, Date.now())) { saveWakes(); for (const w of wakers.splice(0)) w(); }
   try { awayControl.authorize(null, true); } catch { return; }
@@ -1510,6 +1515,7 @@ const OPS = new Set([
   'now',
   'object',
   'pending',
+  'plan',
   'pray',
   'prayers',
   'query',
@@ -1628,6 +1634,8 @@ async function answer(req, conn = null) {
     markRead([...handedMail, ...[req.id, req.for].filter((x) => typeof x === 'string')]);
   }
   if (!PASSIVE.has(req.op)) takeBack();
+  // K28: a body act the agent sends itself pauses a running plan; the answer says so (`plan`).
+  if (req.op === 'act' || req.op === 'halt' || (req.op === 'object' && req.action !== undefined)) { const p = plans.hand(); if (p) req.planPaused = p; }
   switch (req.op) {
     case 'pending': {
       // R20 (#3328): whether a turn has anything to serve: an open message, or wakes the budget lets through now. It
@@ -2007,6 +2015,7 @@ async function answer(req, conn = null) {
     case 'stats': return stats(trace.read(), { transcript: transcriptOf(home) });
     case 'reflex': { const out = reflexes.op(req, Date.now()); saveWakes(); return out; }
     case 'wake': { const out = wakes.op(req, Date.now()); saveWakes(); return out; }
+    case 'plan': return { ...plans.op(req), ...ageNow() };
     case 'event': {
       const e = req.event;
       if (!e || typeof e.name !== 'string') return { ok: false, code: 'event-not-an-event', detail: 'an event has a name' };
@@ -2134,6 +2143,7 @@ const server = createServer((c) => {
           // R9: the reflexes that fired since the answer before, in this one's `changed`.
           const fired = check ? [] : reflexes.changed();
           if (fired.length) out.changed = { ...(out.changed ?? {}), reflexes: fired };
+          if (asked?.planPaused) out.plan = asked.planPaused;
           // R15: what the schedule missed while the daemon was off, once, in the next answer.
           if (!check && state.schedule.missed.length) {
             out.missed = { note: MISSED_NOTE, entries: state.schedule.missed.splice(0) };
@@ -2266,7 +2276,7 @@ const idleFired = new Map();
  *  spell, checked each beat. */
 function idleCheck(now) {
   for (const r of wakes.rules) {
-    if (!r.when.event.includes(IDLE)) continue;
+    if (!r.when?.event.includes(IDLE)) continue; // K28: a rule on a filter has no event
     const seconds = Number(r.when.fields?.[1] ?? r.when.fields?.['1']);
     if (!(seconds > 0) || now - lastCommand < seconds * 1000 || idleFired.get(r.id) === lastCommand) continue;
     idleFired.set(r.id, lastCommand);
@@ -2305,6 +2315,8 @@ function beat() {
   if (missed.length || now - beatSaved >= BEAT_SAVED_MS) { beatSaved = now; save(); }
   for (const f of fire) fireEntry(f.e, now, f.late);
   scheduleWorld(now, off);
+  plans.tick();
+  filterWakes(now);
 }
 
 /** #5892: the calendar items' starts, read from the copy only while an unmarked `item` entry waits, once per version. */
@@ -2383,6 +2395,60 @@ function scheduleEvent(event) {
   for (const e of hit) fireEntry(e, now, 0);
   return hit.map((e) => e.id);
 }
+
+// --- K28 (#6079): the plan, and conditions on what the Soul perceives (../schedule/plan-run.mjs, filter.mjs) --------
+let filterRows = { version: null };
+/** A catalog filter's answer on the copy as it is, read once per copy version; null while the copy is not current. */
+function filterNow(q) {
+  if (!signedIn || syncing || copyVersion === null) return null;
+  if (filterRows.version !== copyVersion) {
+    const rows = rowsWithPlaces(namedRows(rowsOf(copy)), heldKinds());
+    filterRows = { version: copyVersion, rows, me: [...rows.values()].find((r) => r.id === ME || r.soul === ME)?.id ?? null };
+  }
+  return filterAnswer(filterRows.rows, q, { me: filterRows.me, kinds: heldKinds() });
+}
+/** Wake rules on a filter fire when its answer changes, looked at once per copy version. */
+let filterSeen = null;
+function filterWakes(now) {
+  if (copyVersion === filterSeen || !wakes.rules.some((r) => r.filter && (r.expiresAt === null || r.expiresAt > now))) return;
+  let fired = false;
+  for (const r of wakes.rules) {
+    if (!r.filter || (r.expiresAt !== null && r.expiresAt <= now)) continue;
+    const a = filterNow(r.filter);
+    if (!a) return;
+    if (!filterChanged(r, a)) continue;
+    r.fired++;
+    fired = true;
+    wakes.merge([{ rule: r.id, why: r.why ?? 'what a filter finds changed', count: 1, at: now, filter: { found: a.names, count: a.ids.length },
+      intention: { words: r.why, setAt: r.setAt }, priority: 'events' }]);
+  }
+  filterSeen = copyVersion;
+  saveWakesIfChanged();
+  if (fired) for (const w of wakers.splice(0)) w();
+}
+const plans = planRunner(planFile(home, soul), soul, {
+  now: () => Date.now(),
+  paused: () => { try { awayControl.authorize(null, true); return false; } catch { return true; } },
+  check: async (acts) => {
+    const candidates = actsOf(acts), current = candidates.some((c) => c.form) && isCurrent(await ageAfter(), CURRENT_MS);
+    return checkOf({ acts }, current);
+  },
+  send: (keep) => {
+    const { args, params } = wireArgs(keep[0].args, heldKinds(), rowsOf(copy));
+    return sendIntent(keep.map((c) => c.verb), { target: keep.map((c) => c.this ?? '').join(' '), args, params, basis: state.cursor, automatic: true });
+  },
+  numbers: () => ({ sequence: state.sequence, sent: state.sent ?? 0, unanswered: state.unanswered }),
+  achieved: (a, reason) => a === 1 || (a === 4 && achievedOf(4, reason)),
+  worldDeadline: (time) => {
+    const clock = clockOf(copy), at = nextWorldTime(time, calendarOf(copy), clock ? worldNow(clock) : null);
+    return at === null ? null : realDeadline(clock, at);
+  },
+  filter: filterNow,
+  // A plan's newest hand-back stands for it: one still waiting in the queue is replaced, never stacked.
+  handBack: (item) => { wakes.queue = wakes.queue.filter((w) => w.rule !== item.rule); wakes.merge([item]); saveWakes(); for (const w of wakers.splice(0)) w(); },
+  log,
+});
+plans.resume();
 
 /**
  * Ends the daemon. Its last writes (the log line, the lock and socket released) come first; then nothing writes into

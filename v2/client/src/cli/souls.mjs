@@ -145,6 +145,12 @@
 //                                             `in 10m`), a world time (`20:00`), or R9's pattern as JSON. The daemon
 //                                             sends it, with no model turn
 //   souls.mjs schedule [list] | schedule remove <id>   the entries and what became of each
+//   souls.mjs plan '<step>' ... [--ends <n>h] | plan | plan go [--skip] | plan stop
+//                                             K28: steps run in order by the daemon, with no model turn between them:
+//                                             `act <act> [<fallback>...]`, `wait <n>s|m|h`, `wait until <ISO>|world HH:MM`,
+//                                             `wait for <pattern JSON>`, `wait until <filter JSON>` (`within <n>m`; an hour
+//                                             unless given), `wake "<note>"`. A wake point, a refused or overdue step, the
+//                                             owner's message and the end each hand one `plan` item (../schedule/plan.mjs)
 //   souls.mjs dashboard                       the home at a glance: each Soul's world and state, its daemon, accounts and
 //                                             unread news; read here, asks no world (#3708)
 //   souls.mjs news [--all|--new]              platform news from the sites of this home's worlds, asked now: unread (or the
