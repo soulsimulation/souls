@@ -122,19 +122,27 @@ fn check_feed(
 }
 
 #[test]
-fn recorded_feed_refuses_the_first_seated_sheet() {
+fn recorded_feed_aligns_after_the_original_path_meets_the_first_sheet() {
     let (load, carriers, from, to, fixed, surface) = recorded();
     out_of_reach(&carriers, from).unwrap();
     let vertical = (Vec3::new(from.0.x, to.0.y, from.0.z), from.1);
     node_way(&fixed, &load, 0, from, vertical).expect("recorded vertical rise is clear");
     let blocked = node_way(&fixed, &load, 0, vertical, to).unwrap_err();
     assert_eq!(blocked.name, "part.way-blocked");
-    assert_eq!(
-        check_feed(&load, &carriers, from, to, &fixed, &surface)
-            .unwrap_err()
-            .name,
-        "part.way-blocked"
+    let plan = check_feed(&load, &carriers, from, to, &fixed, &surface).expect(
+        "public feed admits the aligned alternative after the original load sweep is blocked",
     );
+    assert_eq!(plan.via, aligned_waypoint(from, to));
+    node_way(&fixed, &load, 0, from, plan.via).expect("admitted aligned first-leg sweep");
+    node_way(&fixed, &load, 0, plan.via, to).expect("admitted aligned slide sweep");
+    assert!(plan.rise > 0 && plan.rise % HOIST_TICK == 0);
+    for at in (0..=plan.rise).step_by(HOIST_TICK as usize) {
+        out_of_reach(
+            &carriers,
+            between(from, plan.via, (0, plan.rise), at).unwrap(),
+        )
+        .expect("both actual hand contacts reach throughout the admitted aligned first leg");
+    }
 }
 
 #[test]
