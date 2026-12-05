@@ -151,6 +151,9 @@ export async function run({ family, dir, minutes = 12, filmIt = false, model = n
   process.env.CLAUDE_CODE_SAFE_MODE = '1';
   process.env.PLAYTEST_SEAT_ENV_PASS = 'BRAIN_MODE CLAUDE_CODE_SAFE_MODE';
   const names = checkoutNames();
+  // the login must answer before a world starts: `claude auth status` can say signed in while a turn is refused
+  const probe = spawnSync('claude', ['-p', 'Reply with the single word ok.', '--model', model], { cwd: dir, encoding: 'utf8', timeout: 120_000, input: '' });
+  assert(probe.status === 0 && !/Failed to authenticate|not logged in|login/i.test(String(probe.stdout)), `the seats' login does not answer a turn: ${String(probe.stdout ?? '').trim().slice(-200)}`);
   const t0 = Date.now(), say = (s) => log(`${((Date.now() - t0) / 1000).toFixed(1)}s ${s}`);
   const out = { family, case: c.name, model, minutes, quietS: QUIET_S, started: new Date(t0).toISOString(), seats: {} };
   const save = () => writeJson(join(dir, 'measure.json'), out);
