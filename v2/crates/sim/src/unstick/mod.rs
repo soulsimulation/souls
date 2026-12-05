@@ -26,6 +26,11 @@
 //!   waited for and a next step ([`UNREACHABLE_NEXT`]); one that ends inside another body's room is then stepped back
 //!   out of it, as a step aside of its own body, so it stands with the room a walk answered done keeps ([`back_out`],
 //!   #5711). Each is a [`Record`] in [`Ladder::log`].
+//! - **The walker let in** (#6168). A walker the owner of a link taken in turns has let in, held [`LET_IN`] without
+//!   progress, has the bodies standing in its way to the link's end make way, at each second's mark while it stays
+//!   held: those waiting for that link and the still bodies, each stepped aside by one straight step that keeps the
+//!   walk's own room (`Ladder::make_way_for`), guarded each tick as the walk guards its own steps: a step that would
+//!   close on another body is held, and the step aside ends where it stands. No one else is let in until it is inside.
 //! - **Still bodies** (Gene's decision, 0.132 A2-3: no Soul is left stuck). When the only way is blocked, the world
 //!   moves a still body aside by the smallest step that clears the walker's line: across that line, to
 //!   [`CLEAR`] from it, onto legal ground and clear of every other body, the nearer side first, at walking speed and
@@ -83,6 +88,9 @@ pub const REROUTE: Micros = 3_000_000;
 pub const MAKE_WAY: Micros = 5_000_000;
 /// Then it passes with a shoulder turn.
 pub const SHOULDER: Micros = 9_000_000;
+/// The walker a link's owner let in, without progress this long, has the bodies in its way to the link's end make way,
+/// and again at each second it stays so (#6168).
+pub const LET_IN: Micros = 2_000_000;
 /// The next step a `goal-unreachable` ending names (E16): what its Soul can do that the ladder has not.
 pub const UNREACHABLE_NEXT: &str =
     "next: ask those in the way to make way, then walk again, or walk by another way";
@@ -99,6 +107,11 @@ pub const NEAR: i64 = 1_200_000;
 /// A still body stepped aside stands at least this far across the walker's line, µm: two standard bodies' radii and
 /// 0.1 m, so a walker passes it.
 pub const CLEAR: i64 = (2 * crate::ground::HUMAN_RADIUS + 100) * 1000;
+/// A waiter making way for the walker let in (#6168) stands at least this far across its line, µm: the walk's own
+/// room, both radii and slack (`skills::route`, #4215), and 0.1 m, so the walker passes it.
+pub const QUEUE_CLEAR: i64 = QUEUE_APART + 100_000;
+/// How far a waiter making way stands from every other body, µm: the walk's own room, both radii and slack.
+pub const QUEUE_APART: i64 = 2 * skills::route::ROOM + skills::route::SLACK;
 /// The walks planned on changed ground are all planned again within this, µs (G3's bar is 2 s).
 pub const REPLAN_WITHIN: Micros = 1_000_000;
 
@@ -149,6 +162,23 @@ pub fn aside(
     taken: &[Vec3],
     walks: impl Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
+    let apart = 2 * crate::ground::HUMAN_RADIUS * 1000;
+    aside_by(world, node, at, line, taken, walks, CLEAR, apart)
+}
+
+/// [`aside`] with its distances given: `clear` across the line for [`CLEAR`] and `apart` from every place in `taken`
+/// for two standard radii. A waiter making way in a queue (#6168) keeps the walk's own room ([`QUEUE_CLEAR`]).
+#[allow(clippy::too_many_arguments)]
+fn aside_by(
+    world: &impl Unstick,
+    node: Id,
+    at: Vec3,
+    line: (Vec3, Vec3),
+    taken: &[Vec3],
+    walks: impl Fn(Vec3) -> bool,
+    clear: i64,
+    apart: i64,
+) -> Option<Vec3> {
     let (a, b) = line;
     let (dx, dz) = (b.x - a.x, b.z - a.z);
     let d = len(a, b);
@@ -163,15 +193,14 @@ pub fn aside(
             + i128::from(at.z - a.z) * i128::from(dz))
             / i128::from(d);
         let r = crate::ground::HUMAN_RADIUS * 1000;
-        if lat.abs() >= CLEAR || along < i128::from(-r) || along > i128::from(d + CLEAR) {
+        if lat.abs() >= clear || along < i128::from(-r) || along > i128::from(d + clear) {
             return None;
         }
     }
     let side = if lat < 0 { -1 } else { 1 };
-    let apart = 2 * crate::ground::HUMAN_RADIUS * 1000;
     for k in 0..3 {
         for s in [side, -side] {
-            let want = s * (CLEAR + k * CLEAR);
+            let want = s * (clear + k * clear);
             let step = want - lat;
             let to = Vec3::new(
                 at.x + (i128::from(nx) * i128::from(step) / i128::from(n)) as i64,
@@ -357,6 +386,10 @@ pub fn in_water(pieces: &[Piece], bodies: &[(Id, Mask, Vec3)]) -> Vec<Finding> {
 pub trait Unstick: World {
     /// When the owner of link `link` last let someone in or turned it, µs, if it takes it in turns.
     fn moved(&self, link: Id) -> Option<Micros>;
+    /// The walker the owner of link `link` has let in and that is not inside yet, if it takes it in turns.
+    fn let_in(&self, _link: Id) -> Option<Id> {
+        None
+    }
     /// The far end of `link` for a body on `node` at `at`: its node and middle (µm, that node's frame).
     fn far_end(&self, link: Id, node: Id, at: Vec3) -> Option<(Id, Vec3)>;
     /// The nearest legal point on `node` to `at` (µm): `at` itself when it is legal.
@@ -583,6 +616,8 @@ pub struct Ladder {
     spread: usize,
     /// Where still bodies stepped aside this tick are going (node and point), so two are not sent to one place.
     aside: Vec<(Id, Vec3)>,
+    /// The bodies stepping aside for a walker let in (#6168), and each one's speed: each tick's step is guarded.
+    stepping: BTreeMap<Id, i64>,
     /// A served world's ladder (`worldd`, 0.133 N1): no route search on the clock thread; the reroute rung asks the
     /// world's planner again ([`Ladder::served`]).
     served: bool,
@@ -645,6 +680,11 @@ impl Ladder {
                 carried: false,
             },
         );
+    }
+
+    /// Whether `body` is stepping aside for a walker let in (#6168), its next step guarded.
+    pub fn stepping_aside(&self, body: Id) -> bool {
+        self.stepping.contains_key(&body)
     }
 
     /// The order the ladder keeps `who`'s walk for.
@@ -773,6 +813,191 @@ impl Ladder {
             },
         );
         Some(to)
+    }
+
+    /// The make-way for `who`, the walker the owner of link `link` let in (#6168), held by the bodies at its end: each
+    /// body within [`NEAR`] of it that waits for that link or has no order (a still body), standing on its `way` (the
+    /// lines to the corner its walk aims at and on from there to the link's end, tried in that order), is sent
+    /// `make-way` and stepped aside as [`aside`] steps a still body, with the walk's own room ([`QUEUE_CLEAR`] across
+    /// the line, [`QUEUE_APART`] from every body), at its own walking speed. Its step is a straight one on its own
+    /// walkable surface ([`Town::walks_straight`], never across a wall or a fence, #5628) that comes no nearer any body
+    /// than it is, or than the walk's room (#4215), to a point clear of every body, of where each body being carried
+    /// lands, and of the points stepped to this tick. A body staying by its own order, being carried or walking out,
+    /// and a walker with an order that waits for no link or another, are left alone.
+    #[allow(clippy::too_many_arguments)]
+    fn make_way_for(
+        &mut self,
+        runner: &mut Runner,
+        town: &Town,
+        who: Id,
+        order: Id,
+        body: &crate::mover::Body,
+        link: Id,
+        way: &[(Vec3, Vec3)],
+    ) {
+        let now = runner.now;
+        let (node, here) = crate::index::place_of(body);
+        let waiters: Vec<Id> = runner
+            .controller
+            .near()
+            .bodies_within(node, here, NEAR)
+            .into_iter()
+            .map(|(id, _)| id)
+            .filter(|&id| {
+                id != who
+                    && !runner.staying.contains(&id)
+                    && !self.outs.contains(&id)
+                    && !runner.controller.carried(id)
+                    && if runner.running(id) {
+                        waiting(runner.fields.get(&id)).is_some_and(|(l, _)| l == link)
+                    } else {
+                        true
+                    }
+            })
+            .collect();
+        for s in waiters {
+            let Some(sb) = runner.controller.body(s).copied() else {
+                continue;
+            };
+            let (sn, sp) = (node_of(&sb), sb.pose.position);
+            let reach = way.iter().map(|&line| away(sp, line)).max().unwrap_or(0);
+            let (_, place) = crate::index::place_of(&sb);
+            let taken: Vec<Vec3> = runner
+                .controller
+                .near()
+                .bodies_within(sn, place, reach)
+                .into_iter()
+                .filter(|&(id, _)| id != s)
+                .filter_map(|(id, _)| {
+                    let b = runner.controller.body(id)?;
+                    Some([
+                        Some(b.pose.position),
+                        runner.controller.lands_at(id).map(|l| l.1),
+                    ])
+                })
+                .flatten()
+                .flatten()
+                .chain(
+                    self.aside
+                        .iter()
+                        .filter(|&&(n, _)| n == sn)
+                        .map(|&(_, at)| at),
+                )
+                .filter(|&at| len(at, sp) <= reach)
+                .collect();
+            let walks = |to: Vec3| {
+                taken
+                    .iter()
+                    .all(|&t| to_segment(sp, to, t) >= len(t, sp).min(QUEUE_APART))
+                    && town.may_walk_to(&sb, to)
+                    && town.walks_straight(&sb, to)
+            };
+            let got = way.iter().find_map(|&line| {
+                aside_by(town, sn, sp, line, &taken, walks, QUEUE_CLEAR, QUEUE_APART)
+            });
+            let (Some(to), Some(speed)) = (
+                got,
+                self.walkers
+                    .get(&s)
+                    .or_else(|| self.walkers.get(&who))
+                    .map(|w| w.speed),
+            ) else {
+                continue;
+            };
+            self.record(now, who, order, Rung::MakeWay { to: s });
+            let track = Track {
+                link: None,
+                line: vec![to],
+                speed,
+                to: sn,
+                arrive: None,
+                hold: false,
+            };
+            if runner.controller.carry(s, track).is_ok() {
+                self.aside.push((sn, to));
+                self.stepping.insert(s, speed);
+                // A waiter's walk stands while the world steps it, unmarked, as for a walk-out: it is let in only
+                // once it stands again, so it never asks to cross while stepped.
+                if runner.running(s) {
+                    runner
+                        .fields
+                        .entry(s)
+                        .or_default()
+                        .insert(F_HELD, Value::Uint(1));
+                }
+                self.record(
+                    now,
+                    who,
+                    order,
+                    Rung::StepAside {
+                        body: s,
+                        node: sn,
+                        from: sp,
+                        to,
+                    },
+                );
+            }
+        }
+    }
+
+    /// Each body stepping aside for a walker let in (#6168), guarded as the walk guards a step (#4215): its next
+    /// tick's step closes on each body near it (on its level) by at most half the gap beyond the walk's room
+    /// ([`QUEUE_APART`]), and not at all when already inside it; a step the guard holds ends the step aside where the
+    /// body stands. A step aside that has ended is let go, and a waiter's walk goes on (`F_HELD` taken off).
+    fn guard_steps(&mut self, runner: &mut Runner) {
+        let stepping: Vec<(Id, i64)> = self.stepping.iter().map(|(&s, &v)| (s, v)).collect();
+        for (s, speed) in stepping {
+            let (Some(b), Some((node, to)), true) = (
+                runner.controller.body(s).copied(),
+                runner.controller.lands_at(s),
+                runner.controller.carried(s),
+            ) else {
+                // Stood again: its walk goes on.
+                self.stepping.remove(&s);
+                if !self.outs.contains(&s)
+                    && !runner.off_ground.contains(&s)
+                    && let Some(f) = runner.fields.get_mut(&s)
+                {
+                    f.remove(&F_HELD);
+                }
+                continue;
+            };
+            let p = b.pose.position;
+            let left = len(p, to);
+            if left == 0 {
+                continue;
+            }
+            let step = (speed * runner.tick / 1_000_000).min(left);
+            let next = Vec3::new(
+                p.x + (i128::from(to.x - p.x) * i128::from(step) / i128::from(left)) as i64,
+                p.y,
+                p.z + (i128::from(to.z - p.z) * i128::from(step) / i128::from(left)) as i64,
+            );
+            let (n, here) = crate::index::place_of(&b);
+            let held = runner
+                .controller
+                .near()
+                .bodies_within(n, here, NEAR)
+                .into_iter()
+                .filter(|&(id, _)| id != s)
+                .filter_map(|(id, _)| runner.controller.body(id).map(|o| o.pose.position))
+                .filter(|o| (o.y - p.y).abs() < skills::route::LEVEL)
+                .any(|o| {
+                    let (was, will) = (len(o, p), len(o, next));
+                    will < was && was - will > ((was - QUEUE_APART) / 2).max(0)
+                });
+            if held {
+                let track = Track {
+                    link: None,
+                    line: vec![p],
+                    speed,
+                    to: node,
+                    arrive: None,
+                    hold: false,
+                };
+                let _ = runner.controller.carry_on(s, track);
+            }
+        }
     }
 
     /// Gives `who` a new route from where it stands to its goal (`F_ROUTE`), or ends its order by the plan's
@@ -1047,7 +1272,8 @@ impl Ladder {
             // Each second's progress, by [`Clock::second`]: the way left, or the corner aimed at while the backstop
             // holds, so a walker circling a block, rocking between corners or going to and fro still climbs.
             c.seen(now, here, aim, end);
-            if now - c.at >= SECOND {
+            let marked = now - c.at >= SECOND;
+            if marked {
                 c.second(now, here, speed);
                 if c.idle == 0 {
                     c.rung = 0;
@@ -1215,7 +1441,26 @@ impl Ladder {
                     }
                 }
             }
+            // The walker its link's owner let in, held [`LET_IN`] (#6168): at each second's mark, the bodies standing in
+            // its way to the link's end are asked to make way.
+            if marked
+                && idle >= LET_IN
+                && runner.running(who)
+                && let Some((l, _)) = waits
+                && town.let_in(l) == Some(who)
+            {
+                let way = match aim {
+                    Some([x, z]) if [x, z] != end => {
+                        let c = Vec3::new(x, p.y, z);
+                        vec![(p, c), (c, leg.to)]
+                    }
+                    _ => vec![(p, leg.to)],
+                };
+                self.make_way_for(runner, town, who, order, &body, l, &way);
+            }
         }
+        // The next tick's step of each body stepping aside for a walker let in, those begun this tick too.
+        self.guard_steps(runner);
     }
 }
 
