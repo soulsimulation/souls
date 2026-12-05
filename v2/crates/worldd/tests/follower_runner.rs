@@ -11,10 +11,15 @@ fn world() -> (Town, Runner, [replica::ids::Id; 3]) {
 }
 
 #[test]
-fn a_precise_offset_follow_waits_for_native_stranger_clearance() {
+fn a_precise_offset_follow_keeps_native_stranger_clearance() {
     let (mut town, mut runner, [follower, leader, stranger]) = bodies_at([85_000, 0]);
     let before = runner.controller.body(follower).unwrap().pose;
     let other = runner.controller.body(stranger).unwrap().pose;
+    let leader_before = runner.controller.body(leader).unwrap().pose;
+    let goal = Vec3::new(before.position.x + 19, before.position.y, before.position.z);
+    let room = 2 * skills::route::ROOM + skills::route::SLACK;
+    assert_eq!(room, 315_000, "the existing native follower clearance");
+    let mut previous = before.position;
     runner
         .start(
             follower,
@@ -26,16 +31,32 @@ fn a_precise_offset_follow_waits_for_native_stranger_clearance() {
         .unwrap();
     for _ in 0..8 {
         runner.tick(&mut town).unwrap();
-        assert_eq!(
-            runner.controller.body(follower).unwrap().pose,
-            before,
-            "the precise terminal input must pass the same native body guard"
+        let actual = runner.controller.body(follower).unwrap().pose;
+        assert!(
+            sim::spots::to_segment(other.position, previous, actual.position) >= room,
+            "each actual native step retains stranger clearance, including a safe sidestep"
         );
+        assert_eq!(actual.frame, before.frame);
+        let supported = town.surfaces[&actual.frame.node]
+            .place_built(
+                follower,
+                actual.frame,
+                actual.position,
+                actual.orientation,
+                runner.controller.build(follower).unwrap(),
+            )
+            .unwrap();
         assert_eq!(
-            runner.controller.input(follower).unwrap().velocity,
-            Vec3::ZERO
+            actual, supported.pose,
+            "every actual foot sample remains supported"
         );
+        assert_ne!(
+            actual.position, goal,
+            "the blocked target cannot be reported complete"
+        );
+        previous = actual.position;
         assert_eq!(runner.controller.body(stranger).unwrap().pose, other);
+        assert_eq!(runner.controller.body(leader).unwrap().pose, leader_before);
         assert!(
             !runner.ended.contains_key(&follower),
             "blocked completion remains a safe pause"
