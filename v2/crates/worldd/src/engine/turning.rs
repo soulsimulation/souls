@@ -335,10 +335,12 @@ impl Engine {
             check_track_support(c, *body, &track, town, self.controller_tick.unwrap(), now)?;
             walks.push((*body, track));
         }
+        // Reserve enough installation identities before changing any carrier's movement.
+        c.check_activity_track_capacity(walks.len())?;
         // A walk the front led is over: the world walks every carrier now.
         self.led.remove(&activity);
         for (body, track) in walks {
-            if let Err(e) = c.carry_on(body, track) {
+            if let Err(e) = c.carry_for_activity(body, activity, track) {
                 eprintln!("worldd: {} was not walked round its load: {e}", show(body));
             }
         }
@@ -1466,10 +1468,7 @@ mod admission_tests {
             .next()
             .unwrap();
         let remaining = line.matches("Vec3 {").count();
-        assert!(
-            remaining >= 4,
-            "actual multipoint Turn has at least four remaining vertices: {remaining}"
-        );
+        assert_eq!(remaining, 60, "preserve the actual admitted Turn witness");
         let before = c.body(turn.body).unwrap().pose;
         let on = &town.surfaces[&ground];
         let supported = on
@@ -1536,6 +1535,29 @@ mod admission_tests {
             e.carries.get(&activity).is_some_and(Carry::lowering),
             "remaining holder supports safe lowering"
         );
+        // The final real holder's Leave is pending while lowering. Its preflight
+        // must not consume the track before membership actually departs.
+        let remaining_soul = e.activities.members(activity).unwrap()[0].soul;
+        let final_leave = Act {
+            id: mint_id(202),
+            body: partner,
+            soul: remaining_soul,
+            ..leave
+        };
+        let partner_before = *c.body(partner).unwrap();
+        e.act(&tree, &mut c, &mut slots, &town, &final_leave, 5_001_002)
+            .unwrap();
+        flush(&mut e, &mut tree);
+        assert!(
+            c.carried(partner),
+            "pending final Leave retains the holder's movement"
+        );
+        assert_eq!(c.body(partner).unwrap(), &partner_before);
+        assert_eq!(e.activities.members(activity).unwrap().len(), 1);
+        assert_eq!(
+            super::super::holds_on(&tree, activity).unwrap().holds[0].body,
+            partner
+        );
         let was_carried = c.carried(turn.body);
         // Exercise the ordinary form's committed Walk path with the SAME controller,
         // including its current track and claims; never reconstruct the departing body.
@@ -1544,19 +1566,28 @@ mod admission_tests {
         bodies.runner.controller = c;
         bodies.runner.now = 5_001_001;
         let walk_id = mint_id(201);
-        let started = bodies.start(vec![(walk_id, Asked {
-            body: turn.body,
-            actor: Actor::Soul(turn.soul),
-            ask: replica::move_check::ask("walk", Some(ground), Some(Ok(goal)), None).unwrap(),
-            fallbacks: vec![],
-        })]);
+        let started = bodies.start(vec![(
+            walk_id,
+            Asked {
+                body: turn.body,
+                actor: Actor::Soul(turn.soul),
+                ask: replica::move_check::ask("walk", Some(ground), Some(Ok(goal)), None).unwrap(),
+                fallbacks: vec![],
+            },
+        )]);
         assert_eq!(started.len(), 1);
         started[0].1.as_ref().expect("ordinary Walk starts");
         let mut done = None;
         for _ in 0..5_000 {
             let now = bodies.runner.now + DT;
-            done = bodies.step(now).into_iter().find(|(id, _)| *id == walk_id).map(|(_, r)| r);
-            if done.is_some() { break; }
+            done = bodies
+                .step(now)
+                .into_iter()
+                .find(|(id, _)| *id == walk_id)
+                .map(|(_, r)| r);
+            if done.is_some() {
+                break;
+            }
             std::thread::yield_now();
         }
         let after = bodies.runner.controller.body(turn.body).unwrap().pose;
