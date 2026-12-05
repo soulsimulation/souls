@@ -2,8 +2,8 @@
 // a failure is one line per code and a fatal one ends it; --next ends after its first lines; a stop ends it.
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { durationMs, stream } from './stream.mjs';
-import { streamRequest } from './souls.mjs';
+import { NEXT_EXIT, durationMs, next, stream } from './stream.mjs';
+import { nextArgs, streamRequest } from './souls.mjs';
 
 const AT = new Date('2026-12-04T07:00:00Z');
 
@@ -113,4 +113,56 @@ test('stream\'s words: stop, kinds, all, hold, heartbeat, next and replay; anyth
   assert.equal(streamRequest(['stop', 'now']).refused, 'stream-usage');
   assert.equal(streamRequest(['--heartbeat', '5s']).refused, 'stream-heartbeat');
   assert.deepEqual(['25m', '90s', '1h', '600', '9s', '25d', ''].map(durationMs), [1_500_000, 90_000, 3_600_000, 600_000, null, null, null]);
+});
+
+// K25 (#6076): `next`, against scripted daemons: the exit codes, waiting through a restart, the first Soul wins.
+const nextRun = async (souls, opts = {}) => {
+  const printed = [];
+  const code = await next(souls, (l) => printed.push(l), { clock: () => AT, pause: async () => {}, listener: 'L1', ...opts });
+  return { code, printed };
+};
+const scripted = (soul, reads) => {
+  const asked = [];
+  let k = 0;
+  return { soul, asked, ask: async (r) => { asked.push(r); const a = reads[k++] ?? new Promise(() => {}); if (a instanceof Error) throw a; return a; } };
+};
+
+test('next: blocks through empty reads and a restarted daemon, prints the items once with its Soul, exits 0', async () => {
+  const s = scripted('s_a', [{ ok: true, lines: [], timedOut: true }, Object.assign(new Error('gone'), { code: 'ECONNREFUSED' }),
+    { ok: true, lines: [{ kind: 'mail', id: 'm1', text: 'hi', item: 'm1', n: 4 }] }]);
+  const { code, printed } = await nextRun([s]);
+  assert.equal(code, NEXT_EXIT.items);
+  assert.deepEqual(printed, [{ v: 1, kind: 'mail', id: 'm1', text: 'hi', item: 'm1', soul: 's_a', clientNowUtc: AT.toISOString() }]);
+  // A listener's first read starts it; after a restart it starts again (the new daemon has not seen it).
+  assert.deepEqual(s.asked.map((r) => [r.op, r.listener, r.start]), [['next', 'L1', true], ['next', 'L1', false], ['next', 'L1', true]]);
+});
+
+test('next: --now never blocks (3), a newer listener or the owner\'s stop end it (4), a refused token is 1', async () => {
+  assert.equal((await nextRun([scripted('s_a', [{ ok: true, lines: [], timedOut: true }])], { now: true })).code, NEXT_EXIT.nothing);
+  const sup = await nextRun([scripted('s_a', [{ ok: true, lines: [], superseded: true }])]);
+  assert.equal(sup.code, NEXT_EXIT.stopped); assert.equal(sup.printed[0].why, 'newer-listener');
+  assert.equal((await nextRun([scripted('s_a', [{ ok: true, lines: [], stopped: true }])])).code, NEXT_EXIT.stopped);
+  const refused = await nextRun([scripted('s_a', [{ ok: false, code: 'token-refused' }])]);
+  assert.equal(refused.code, NEXT_EXIT.cannot); assert.equal(refused.printed[0].fatal, true);
+});
+
+test('next: --within gives up with 3 and asks no longer than it has left', async () => {
+  const s = scripted('s_a', [new Promise((ok) => setTimeout(() => ok({ ok: true, lines: [], timedOut: true }), 30))]);
+  const { code } = await nextRun([s], { within: 20 });
+  assert.equal(code, NEXT_EXIT.nothing);
+  assert.equal(s.asked[0].seconds, 1);
+});
+
+test('next: with several Souls the first to answer wins and the other reads are dropped', async () => {
+  const a = scripted('s_a', []), b = scripted('s_b', [{ ok: true, lines: [{ kind: 'called', from: 'Otto', words: 'Wren!', untrusted: true, item: 'called-1' }] }]);
+  const { code, printed } = await nextRun([a, b]);
+  assert.equal(code, NEXT_EXIT.items);
+  assert.deepEqual(printed.map((l) => [l.soul, l.kind]), [['s_b', 'called']]);
+});
+
+test('next\'s words: --soul, --within, --now; anything else, or --now with --within, refused', () => {
+  assert.deepEqual(nextArgs([]), { soul: null, within: null, now: false });
+  assert.deepEqual(nextArgs(['--soul', 's_a', '--within', '9m']), { soul: 's_a', within: 540_000, now: false });
+  assert.deepEqual(nextArgs(['--now']), { soul: null, within: null, now: true });
+  for (const bad of [['--within', '5s'], ['--now', '--within', '9m'], ['--soul'], ['now'], ['--now', '--now']]) assert.ok(nextArgs(bad).refused, bad.join(' '));
 });

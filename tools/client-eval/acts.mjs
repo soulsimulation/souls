@@ -44,7 +44,8 @@ export const UNREACHABLE = { expired: 'the CLI sends no expiry, so no act of a s
 // An errand: `does` (its family), `run(s)` sends its one act (with whatever looking up it needs first), `probe` the
 // cause a probe aims at. `s.id(words)` is the first id `find` gives in or near HOUSE.
 export const ERRANDS = [
-  { id: 'walk-house', does: 'walk', run: async (s) => s.act(await s.id(HOUSE)) },
+  // the house's own id: `s.id` prefers a thing in it, and `find eden-house-3` gives its roof planters too
+  { id: 'walk-house', does: 'walk', run: async (s) => s.act(await s.id(HOUSE, { named: true })) },
   { id: 'walk-kitchen', does: 'walk', run: async (s) => s.act(await s.id('kitchen')) },
   { id: 'walk-living', does: 'walk', run: async (s) => s.act(await s.id('living room')) },
   { id: 'walk-shelf', does: 'walk', run: async (s) => s.act(await s.id('living shelf')) },
@@ -183,10 +184,11 @@ export async function run({ dir, log = console.log }) {
     const s = {
       cli, otto,
       act: (...acts) => cli('act', ...acts, '--wait'),
-      /** The first id `find` gives for `words` in HOUSE, else anywhere. */
-      async id(words) {
+      /** The first id `find` gives for `words` in HOUSE, else anywhere; `named`: the thing named exactly `words`. */
+      async id(words, { named = false } = {}) {
         const found = (await cli('find', words)).found ?? [];
-        const row = found.find((r) => r.id && (r.in ?? '').includes(HOUSE)) ?? found.find((r) => r.id && !r.kind?.startsWith('souls:body'));
+        const row = named ? found.find((r) => r.id && r.name === words)
+          : found.find((r) => r.id && (r.in ?? '').includes(HOUSE)) ?? found.find((r) => r.id && !r.kind?.startsWith('souls:body'));
         if (!row) throw new Error(`nothing found for "${words}"`);
         return row.id;
       },

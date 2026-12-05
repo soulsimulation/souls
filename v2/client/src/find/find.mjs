@@ -8,6 +8,8 @@
 // missing any word scores nothing. The full name or a full alias scores 100 more, a whole name or alias standing in the
 // words 50 more, and so does a row whose own words hit the rest of the words once the whole name of a row it is in is
 // taken out ("the piano in eden house 3"). Each row found says why (`why`).
+// What a row is in is its tree's (`up`) joined with the places that hold it by their outlines (K16, `chainOf`): "the
+// screen in the cinema" finds a screen in a named place, and a named place inside a building is in that building.
 //
 // K10 (#6060): the word a name ends on scores 3 more when it is the word wanted (the last before "in", "at", "of"), so
 // "kitchen" is the room before the kitchen knife and "the fridge in the kitchen" the fridge; among equal scores the
@@ -17,6 +19,8 @@
 // been announced"); the answer names what it left out (`unmatched`) and how it read a word (`read`). A word no row holds is
 // never left out of `found`: nothing is found, the note says so, and `near` holds the nearest names. Rows that fit
 // equally say what tells them apart (`apart`, `tied`). No model and no network.
+
+import { insideOf } from '../brief/inside.mjs';
 
 const byName = new Intl.Collator('en', { numeric: true }).compare;
 const STOP = new Set(['the', 'a', 'an', 'to', 'into', 'onto', 'of', 'in', 'at', 'on', 'for', 'and', 'some', 'somewhere', 'place', 'go', 'walk', 'find', 'near', 'nearest', 'closest', 'me',
@@ -82,12 +86,40 @@ export function upOf(row) {
   return (row.path ?? []).filter((n) => !NAMELESS.test(n)).reverse().map((name) => ({ name }));
 }
 const NAMELESS = /^[a-z_]+ \d+$/;
-/** Where a row is, `in`: the nearest three names it is in (`up`), else by its path (`placeName`). */
-export const inOf = (row) => (row.up?.length ? row.up.slice(0, 3).map((u) => u.name).join(', ') : row.path?.length ? placeName(row.path) : undefined);
-
 /** K10: a kind's words without its namespace or revision: every Eden kind is `eden:`, which says nothing of what a
  *  thing is (K17's false hit: "eden house 3" matched a thing by its kind's "eden"). */
 const kindTokens = (kind) => tokensOf(String(kind ?? '').replace(/@.*$/, '').replace(/^[a-z0-9_-]+:/, ''));
+/** Where a row is, `in`: the nearest three names it is in (`up`, or `chainOf`'s), else by its path (`placeName`). */
+export const inOf = (row, up = row.up) => (up?.length ? up.slice(0, 3).map((u) => u.name).join(', ') : row.path?.length ? placeName(row.path) : undefined);
+
+/**
+ * K16: what a row is in, nearest first: its tree's (`upOf`) joined with the named places that hold it by their outlines
+ * (`ins`, `../brief/inside.mjs` `insideOf`). A place in a building sits just inside that building; a place with none
+ * sits outside every building (after the last building, else before the first region, else last). A named place in a
+ * building (K14) stands under the open ground, so it is in its building and what that is in. `null` when the row's own
+ * `up` stands as it is.
+ */
+export function chainOf(rows, ins, row) {
+  const b = rows && row.within?.in !== undefined ? rows.get(row.within.in) : null;
+  const held = ins ? ins.of(row.id).filter((g) => !NAMELESS.test(g.row.name)) : [];
+  if (!b && !held.length) return null;
+  const entry = (r, scale, by) => ({ id: r.id, name: r.name, scale, by, ...(r.aliases?.length ? { aliases: r.aliases } : {}) });
+  const up = (b ? [entry(b, b.scale ?? 'building', 'tree'), ...upOf(b)] : [...upOf(row)]).filter((u) => !held.some((g) => g.id === u.id));
+  for (const g of held.filter((h) => h.in !== undefined)) {
+    const at = up.findIndex((u) => u.id === g.in);
+    up.splice(at < 0 ? up.length : at, 0, entry(g.row, 'place', 'outline'));
+  }
+  const last = up.findLastIndex((u) => u.scale === 'building'), region = up.findIndex((u) => u.scale === 'region');
+  let at = last >= 0 ? last + 1 : region >= 0 ? region : up.length;
+  for (const g of held.filter((h) => h.in === undefined)) up.splice(at++, 0, entry(g.row, 'region', 'outline'));
+  return up;
+}
+/** A row's words with what `chainOf` says it is in, in place of its tree's. */
+const withChain = (w, up) => {
+  const upNames = up.flatMap((u) => [u.name, ...(u.aliases ?? [])].map(tokensOf)).filter((t) => t.length);
+  return { ...w, up: upNames.flat(), upNames };
+};
+
 const WORDS = new WeakMap();
 const wordsOf = (row) => {
   let w = WORDS.get(row);
@@ -209,18 +241,38 @@ export function find(rows, words, { limit = 8, within, metres, kinds, kindRows =
   // K09a: `--in <place>` keeps the rows inside that place (its id, or its name or an alias exactly), `--verb <v>` the
   // rows whose kind offers that act word exactly; either alone lists them.
   const inside = String(place ?? '').trim(), does = String(verb ?? '').trim().toLowerCase(), filters = [];
-  if (inside) { const lp = inside.toLowerCase(); filters.push((row) => upOf(row).some((u) => u.id === inside || String(u.name).toLowerCase() === lp || (u.aliases ?? []).some((a) => a.toLowerCase() === lp))); }
+  if (inside) { const lp = inside.toLowerCase(); filters.push((row, w, up) => up.some((u) => u.id === inside || String(u.name).toLowerCase() === lp || (u.aliases ?? []).some((a) => a.toLowerCase() === lp))); }
   if (does) filters.push((row, w) => (w.verbs ?? []).includes(does));
   if (!q.length && !filters.length) return { found: [], note: 'Say what to find.' };
-  const x = rows instanceof Map ? indexOf(rows, kinds) : null;
-  const list = rows instanceof Map || Array.isArray(rows) ? rows : [...rows];
+  const map = rows instanceof Map ? rows : null, x = map ? indexOf(map, kinds) : null;
+  // K16: the places holding rows by their outlines
+  const ins = map ? insideOf(map) : null;
+  const list = map || Array.isArray(rows) ? rows : [...rows];
   const each = () => (list instanceof Map ? list.values() : list);
-  const wordsOfRow = (row) => x?.of.get(row)?.w ?? withKind(row, kinds, kindWords);
+  /** A row's words and what it is in (K16: its tree's joined with the places holding it), kept for this find. */
+  const info = new Map(), infoOf = (row) => {
+    let r = info.get(row);
+    if (!r) {
+      const chain = chainOf(map, ins, row), own = x?.of.get(row)?.w ?? withKind(row, kinds, kindWords);
+      info.set(row, (r = { up: chain ?? upOf(row), w: chain ? withChain(own, chain) : own }));
+    }
+    return r;
+  };
+  const wordsOfRow = (row) => infoOf(row).w;
+  /** K16: the rows held by the places a word names. */
+  const namedBy = (w) => (ins ? [...ins.places.values()].filter((g) => hit(w, placeWordsOf(g.row))) : []);
   let hidden = 0;
   // K10: the word that says what is wanted: the last before "in", "at", "on", "of" ("the fridge in the kitchen")
   const head = tokensOf(String(words ?? '').toLowerCase().split(/\b(?:in|inside|at|on|of|near|by|with)\b/)[0]).at(-1) ?? q.at(-1);
   /** The rows a word hits, by the index, kept for this find. */
-  const hitBy = new Map(), hitsOf = (w) => hitBy.get(w) ?? hitBy.set(w, rowsHit(x, w, new Set())).get(w);
+  const hitBy = new Map(), hitsOf = (w) => {
+    let s = hitBy.get(w);
+    if (!s) {
+      hitBy.set(w, (s = rowsHit(x, w, new Set())));
+      for (const g of namedBy(w)) for (const id of ins.holds(g.id)) s.add(map.get(id));
+    }
+    return s;
+  };
   /** The rows the words `q` find, scored; `h` is the word that says what is wanted. `every` (K10's other readings):
    *  only the rows holding a word each word hits, so a reading costs no more than its rarest word's rows. */
   const rank = (q, h = head, every = false) => {
@@ -232,11 +284,23 @@ export function find(rows, words, { limit = 8, within, metres, kinds, kindRows =
     if (x && q.length && every) {
       const sets = q.map(hitsOf).sort((a, b) => a.size - b.size);
       hits = [...sets[0]].filter((row) => sets.every((s) => s.has(row)));
-    } else if (x && q.length) { hits = new Set(); for (const w of q) rowsHit(x, w, hits); }
+    } else if (x && q.length) {
+      hits = new Set();
+      for (const w of q) rowsHit(x, w, hits);
+      // K16: a row the words score holds every word, in its own words or a holding place's: so the rows held by the
+      // places one word names are enough, the word whose places hold fewest (none, when a word names no place)
+      let fewest = null;
+      for (const w of q) {
+        const named = namedBy(w), n = named.reduce((s, g) => s + ins.holds(g.id).length, 0);
+        if (!fewest || n < fewest.n) fewest = { named, n };
+        if (!n) break;
+      }
+      for (const g of fewest.named) for (const id of ins.holds(g.id)) hits.add(map.get(id));
+    }
     for (const row of hits ?? each()) {
-      if (within && !within.has(row.id)) continue;
-      const w = wordsOfRow(row);
-      if (filters.length && !filters.every((f) => f(row, w))) continue;
+      if (!row || (within && !within.has(row.id))) continue;
+      const { w, up } = infoOf(row);
+      if (filters.length && !filters.every((f) => f(row, w, up))) continue;
       let s = 1;
       if (q.length) {
         // An alias is another name (K17, #6068): one the words are in full, or hold whole, counts as the name does
@@ -252,7 +316,7 @@ export function find(rows, words, { limit = 8, within, metres, kinds, kindRows =
       }
       // #5926: a creator's kind record (`souls:kind`) is no place or thing; it shows only when asked for.
       if (s && !kindRows && isKindRow(row)) hidden++;
-      else if (s) out.push({ s, row, w, m: metres?.(row) ?? Infinity });
+      else if (s) out.push({ s, row, w, up, m: metres?.(row) ?? Infinity });
     }
     // Best first; among equals the larger (K10: "kitchen" is the room before the kitchen's knife), then nearest, then by name.
     return out.sort((a, b) => b.s - a.s || bigness(b.row) - bigness(a.row) || a.m - b.m || byName(String(a.row.name), String(b.row.name)));
@@ -283,7 +347,7 @@ export function find(rows, words, { limit = 8, within, metres, kinds, kindRows =
     }
   }
   const shown = (r) => {
-    const { row, w, m } = r, at = inOf(row), why = whyOf(used, w, row, inside, does);
+    const { row, w, up, m } = r, at = inOf(row, up), why = whyOf(used, w, up, inside, does);
     return { id: row.id, name: row.name, ...(row.page ? { page: row.page } : {}), kind: row.kind, ...(row.soul ? { soul: row.soul, parent: row.parent } : {}), ...(at ? { in: at } : {}), ...(Number.isFinite(m) ? { metres: Math.round(m) } : {}), ...(why.length ? { why } : {}) };
   };
   const found = out.slice(0, limit).map(shown);
@@ -302,7 +366,7 @@ export function find(rows, words, { limit = 8, within, metres, kinds, kindRows =
       let most = 0;
       for (const k of n.values()) most = Math.max(most, k);
       const o = [...n].filter(([row, k]) => k === most && (kindRows || !isKindRow(row)) && (!within || within.has(row.id)))
-        .map(([row]) => ({ row, w: wordsOfRow(row), m: metres?.(row) ?? Infinity }))
+        .map(([row]) => ({ row, ...infoOf(row), m: metres?.(row) ?? Infinity }))
         .sort((a, b) => bigness(b.row) - bigness(a.row) || a.m - b.m || byName(String(a.row.name), String(b.row.name)));
       if (!o.length) for (const w of missing) for (const t of spelt(w, nameWords(), true, 2)) o.push(...rank([t]).slice(0, 1));
       near = { out: o };
@@ -448,10 +512,18 @@ export function* forgiving(q, held, vocab, head = q.at(-1)) {
   if (lost.length && lost.length < words.length) yield { alts: altsOf(words.filter((w) => !lost.includes(w))), unmatched: [...unmatched, ...lost], near: true };
 }
 
+/** A place's words for `find`: its name's and its aliases' (K16: a row it holds scores them as what it is in). */
+const PLACE_WORDS = new WeakMap();
+const placeWordsOf = (row) => {
+  let w = PLACE_WORDS.get(row);
+  if (!w) PLACE_WORDS.set(row, (w = [...tokensOf(row.name), ...(row.aliases ?? []).flatMap(tokensOf)]));
+  return w;
+};
+
 /** K09a: why a row was found, a line per field its words hit (`name: piano`, `in: <the name it is in>`, `does: sit`,
  *  `kind`, `alias`, `id`, `is`: its kind's words for what it is), and the filters it passed. */
-function whyOf(q, w, row, inside, does) {
-  const by = new Map(), up = upOf(row);
+function whyOf(q, w, up, inside, does) {
+  const by = new Map();
   for (const word of q) {
     const f = fieldOf(word, w);
     if (!f) continue;
