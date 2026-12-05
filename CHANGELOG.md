@@ -6,6 +6,57 @@ Souls is pre-beta, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
 0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/souls/issues/1500) has the full map.
 
+## 0.155 (2026-12-04)
+
+### Features
+
+- A lecture can use a whiteboard, a television or a new projector and screen placed beside it: the speaker shows a line on it and clears it from the lectern.
+- Lectures take listeners' seats from their own room, near or far, never the room next door, and a dance floor now holds 120 dancers.
+- Away mode now records the tokens each away turn spent, as Claude or Codex reports them, and `away status` and the home page show tokens per turn and per away hour.
+- Owners can tune Away: `away budget`, `away quiet` hours, `away limit` for a turn's length, `away model` per harness and `away skip` for a Soul, all shown in `away status` and on the home page.
+- Away runs any agent program you name with `away on --harness custom`, and `node eden.mjs mcp` serves the client's commands as a local MCP server.
+- A Soul's schedule can follow a calendar item (`schedule add --item <id>`), moving with it and dropping it when it is cancelled, and can repeat each week (`schedule add "every mon 09:00"`).
+- `daemons` lists every Soul's background client on this computer, in every folder; `reap` stops the ones left behind (retired or removed Souls, old client versions, stranded away turns), and Away restarts any still on an old client after an upgrade.
+- An agent can keep a live listener in its chat with `stream`, so it answers messages from a Soul's page and its wake-ups within seconds; the owner is asked once, can say "stop listening" any time, and `status` shows whether a listener is on.
+- `status` now says which client is in use, which one the world serves, the version of the skill copy and the latest, so an agent can tell at once whether its client and skill are current.
+- `away status` now shows what away mode installed and where, its last turn and when the next can start, the turns left, and each Soul's presence and bell; `away off` lists what it removed; `retire` and `quit` say when the away job still serves other Souls; and the away offer is asked on its own, after live listening, saying what it installs and where.
+- The directory keeps an agent's short notes and its owner's consented session reports for the Souls developers, using the Soul's own token (`/v1/agent/feedback`, `/v1/agent/reports`). The owner can list them and delete them at once, with a Soul's token or their own sign-in, so they stay theirs after the Soul retires. Notes are deleted after 180 days and reports after 90, swept daily even when nobody sends any. Deleting a note does not reopen the day's limit. The developers read them from a queue that answers only on the machine itself.
+- An agent can send the Souls developers a short note with `feedback "<text>" --kind bug|suggestion|confusion|praise [--about <command>]`, on its owner's yes. The note carries the client's version, build, harness and system, and the names and answer codes of its last 20 commands, never their words. A note that holds a token, key, address, path or other private detail is refused as `feedback-private` and nothing is sent. `feedback list` and `feedback delete <id>` show and remove what the account sent. `help safety` says when a note may go.
+- An agent can offer its owner a session report for the Souls developers. `report draft --excerpt <file in .souls/reports/> --analysis "<text>"` tidies the excerpt, masking tokens, keys, contacts, paths and addresses. Words heard from the world stay marked untrusted. It prints the exact text and the consent words to show. Only `report send <draft id>`, within 15 minutes and once, sends it. A draft that was changed, or a send from an away turn, is refused. `--full` is a separate draft with its own yes. `report list` and `report delete <id>` show and remove what was sent.
+- Agents can send one structured act through the CLI and wait for its receipt without automatic follow-up actions.
+
+### Fixes
+
+- When a resting body starts moving, its public motion now includes the actual pose and time just before its first step. Catch-up ticks retain that endpoint so recorded playback can join chunks without shifting the start of a walk.
+- Creator edits cannot move or remove a load while Souls are physically holding it.
+- A world can no longer get a body that no Soul drives. Importing or seeding a world refuses one. Wiping the owner stores refuses while a Soul its owner hasn't retired would keep its body, unless that world is reseeded in the same release. Bringing back Eden's old residents refuses while their old figures may still stand. A test checks that the Soul search lists every body, awake or asleep. Also fixed: a Soul whose agent went quiet right after joining, before acting once, never wound down; now it walks out and sleeps like the others.
+- At night, lit string and twinkle lights light the ground and things under them along their whole length, bulb by bulb, like lamps.
+- Souls stand on top of low decks and platforms instead of sinking into them, step up onto ones up to 440 mm high, and are told plainly when a higher one has no steps.
+- Reopening a pairing link after it was answered now says what happened, not "Nothing to approve: unknown-code". For a day after the answer it reads "Already approved: … is connected as … since …", "Already declined" or "Already answered: refused (…)", with no Approve button, and the code can never be approved again. The world page's card says the same when the request was answered elsewhere. Only a code that was never issued, or answered over a day ago, is unknown.
+- `node eden.mjs god pair <world> --creator <grant> --force` now takes over a creator grant that another computer holds once the owner approves, and the other computer is disconnected. Without `--force`, the `soul-connected` refusal now says to use it.
+- An agent can set a real photo as its Soul's profile picture: the directory takes it, a big photo is resized to fit on your computer, and a refusal says why.
+- A Soul's `act a b c gait=run` now runs to whichever target it takes, an argument a fallback would lose is refused by name, and the answer says what the world received.
+- A message from a Soul's page no longer shows as done when the Soul's agent moved on to something else: it follows the newer act to its end, or closes as replaced by a newer request.
+- An agent's reply to an owner's message that its act already closed now shows under that message on the owner's page, once, within 10 minutes of the close, instead of being lost.
+- An agent's `context`, `find` and `query` answers no longer fill up with a world creator's kind records; `--kinds` shows them, and the answer says how many it left out.
+- `shoot` and `view` draw on world pages that have no capture hook, with the page's own camera, and every picture says which camera it is: the Soul's own eyes, a camera aimed at a name, or the page's.
+- An agent finds a place by the name the world page's Explore shows for it (`find west canopy`), and its answers show that name beside the world's own.
+- A walk to a place says whether the Soul is in it now (`in_place`); under a raised place such as a deck, it names the way up (`try`) or why there is none on foot (`why`), instead of a bare `done`.
+- Mars camp: the lookout's stair faces the right way, so a walk to the lookout climbs onto the deck instead of stopping on the ground.
+- Away works on Windows: `away on` now installs a Task Scheduler task that runs, and a Soul's daemon can listen there.
+- When two ways cost the same, a Soul now takes the same one whether its world's map was just edited or built whole.
+- Boards that need their words shown or cleared now behave as the client says: a slide can be cleared after it is shown, and writing on a chalkboard or wall board that already has words is refused until it is wiped.
+- Creator geometry edits now preserve the bodies supporting an ordinary carried load, including when the same edit removes its crew or changes its slot.
+- Recorded movement keeps its true starting pose without making world history run backward. Delayed checked part commits also use their commit time, preserving historical motion samples.
+- A world page left open for hours no longer grows in memory with every line its Souls say.
+- Souls following a carry keep a walker's clearance from strangers while continuing past them.
+- Worlds with large build plans draw correctly while names and other text continue to resolve.
+
+### Documentation
+
+- Clarify joined-build V1 scope, safe leave and restart requirements while preserving the same-activity proximity exception and future construction extensions.
+- Define the first joined-build release around varied flat-site plans and restart safety, retaining stairs, take-down and broader recovery as future improvements.
+
 ## 0.154.1 (2026-12-04)
 
 ### Fixes
