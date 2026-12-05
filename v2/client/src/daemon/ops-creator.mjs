@@ -14,12 +14,12 @@ import { cloneFile, moveByOps, removeOps, selectOf } from '../creator/things.mjs
 import { TRACE_MOST } from '../creator/trace.mjs';
 
 // The daemon's own names this file uses (daemon.mjs gives them once, before its first command): its constants and
-// functions as they are, and through `live` the values it changes (copyVersion, signedIn).
+// functions as they are, and through `daemon` the values it changes (copyVersion, signedIn).
 let ageAfter, answer, closing, copy, creatorTrace, editsWaiting, home, INTENT_MOST, queued, save, scope, seat, send,
-  sendBulk, state, unhex, wire, live;
+  sendBulk, state, unhex, wire, daemon;
 export function bind(d) {
   ({ ageAfter, answer, closing, copy, creatorTrace, editsWaiting, home, INTENT_MOST, queued, save, scope, seat,
-    send, sendBulk, state, unhex, wire, live } = d);
+    send, sendBulk, state, unhex, wire, daemon } = d);
 }
 
 // --- G7 (#2796): a creator's edits -------------------------------------------------------------------------------
@@ -116,7 +116,7 @@ async function editOnce(req) {
     if (!v.ok) return closing({ ...v, sent: false, local: true }, null, { age });
     defines = v.defines;
   }
-  if (!live.copyVersion) return closing({ ok: false, code: 'edit.no-copy', sent: false, detail: 'no copy of the world yet' }, null, { age });
+  if (!daemon.copyVersion) return closing({ ok: false, code: 'edit.no-copy', sent: false, detail: 'no copy of the world yet' }, null, { age });
   // The world keeps one sequence per creator, and the creator's page (its Build, Undo and weather) numbers its edits by
   // the clock in µs (apps/web creator-socket.ts): counted from 1 here, every edit after one from the page would be
   // `intent.stale-seq` for good. So a creator's edit is numbered by the clock too, and never below the last.
@@ -126,8 +126,8 @@ async function editOnce(req) {
   let bytes;
   try {
     bytes = undo || step
-      ? wire.wireEditAsked(scope, seat.grant.counter, BigInt(state.sequence), unhex(live.copyVersion), undo ? req.op : 'step', batch ?? '', step?.build ?? '', step?.step ?? '')
-      : wire.wireEdit(scope, seat.grant.counter, true, BigInt(state.sequence), unhex(live.copyVersion), batch);
+      ? wire.wireEditAsked(scope, seat.grant.counter, BigInt(state.sequence), unhex(daemon.copyVersion), undo ? req.op : 'step', batch ?? '', step?.build ?? '', step?.step ?? '')
+      : wire.wireEdit(scope, seat.grant.counter, true, BigInt(state.sequence), unhex(daemon.copyVersion), batch);
   } catch (e) {
     state.sequence = before;
     return closing({ ok: false, code: 'edit.batch', sent: false, detail: String(e.message ?? e).slice(0, 200) }, null, { age });
@@ -146,7 +146,7 @@ async function editOnce(req) {
     // answer comes on this socket as any edit's does.
     const r = await sendBulk(bytes, sequence);
     if (r) { editsWaiting.get(sequence)?.(null); return closing({ ok: false, code: r, sequence, sent: false }, null, { now: true }); }
-  } else if (live.signedIn) send(bytes, sequence, 1); else queued.push({ bytes, sequence, ranked: 1 });
+  } else if (daemon.signedIn) send(bytes, sequence, 1); else queued.push({ bytes, sequence, ranked: 1 });
   const a = await got;
   if (!a) return closing({ ok: false, code: 'edit.unanswered', sequence, sent: true }, null, { now: true });
   if (a.answer === 1) {
@@ -261,7 +261,7 @@ async function clonePlan(w) {
   const yaw = w.yaw === undefined ? undefined : Number(w.yaw);
   for (const [v, f] of [[at, 'at'], [step, 'step']]) if (v && (v.length !== 2 || v.some((n) => !Number.isFinite(n)))) return { ok: false, code: 'clone.flag', detail: `--${f} x,z in metres` };
   if (yaw !== undefined && !Number.isFinite(yaw)) return { ok: false, code: 'clone.flag', detail: `--yaw r in radians, not ${w.yaw}` };
-  if (!live.copyVersion) return { ok: false, code: 'edit.no-copy', detail: 'no copy of the world yet' };
+  if (!daemon.copyVersion) return { ok: false, code: 'edit.no-copy', detail: 'no copy of the world yet' };
   const target = exportOf(copy), src = target.nodes.find((n) => n.id === String(w.ref ?? ''));
   const width = src ? kindsIn(join(home, 'kinds'))[String(src.kind).split('@')[0]]?.geometry?.bounds_mm?.[0] : undefined;
   const lifted = await liftOf();
@@ -328,8 +328,8 @@ export async function creatorOp(req) {
       const file = String(req.file ?? '');
       if (!file.startsWith('/')) return { ok: false, code: 'export.file', detail: 'export <file>: the command passes its absolute path' };
       const age = await ageAfter();
-      if (!live.copyVersion) return { ok: false, code: 'edit.no-copy', detail: 'no copy of the world yet' };
-      const out = exportOf(copy, { names: toldNames(copy), world: seat.world, at: sequenceOf(live.copyVersion) });
+      if (!daemon.copyVersion) return { ok: false, code: 'edit.no-copy', detail: 'no copy of the world yet' };
+      const out = exportOf(copy, { names: toldNames(copy), world: seat.world, at: sequenceOf(daemon.copyVersion) });
       writeFileSync(file, JSON.stringify(out));
       return { ok: true, file, nodes: out.nodes.length, bodies: out.bodies, at: out.at, ...age };
     }
@@ -340,7 +340,7 @@ export async function creatorOp(req) {
       let file, plan;
       try { file = JSON.parse(readFileSync(String(req.file ?? ''), 'utf8')); } catch (e) { return { ok: false, code: 'import.file', detail: String(e.message ?? e).slice(0, 200) }; }
       await ageAfter();
-      if (!live.copyVersion) return { ok: false, code: 'edit.no-copy', detail: 'no copy of the world yet' };
+      if (!daemon.copyVersion) return { ok: false, code: 'edit.no-copy', detail: 'no copy of the world yet' };
       try { plan = importOf(file, exportOf(copy)); } catch (e) { return { ok: false, code: e.code ?? 'import.format', detail: String(e.message ?? e).slice(0, 200) }; }
       return runPlan(plan);
     }

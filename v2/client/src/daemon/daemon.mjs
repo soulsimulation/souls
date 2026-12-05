@@ -2406,22 +2406,24 @@ function stop(c, said, quit = false) {
 }
 // --- The files beside this one: their names given once (bind) -------------------------------------------------------
 // The values the files below change or read as they are now (their `bind`).
-const live = {
+const daemon = {
   get copyVersion() { return copyVersion; },
   get shownVersion() { return shownVersion; },
   get signedIn() { return signedIn; },
   get ws() { return ws; },
 };
 bindIntents({ ageNow, answer, awayControl, copy, groundIn, heldKinds, joinsOf, ME, movesOf, NS, queued, receiptSent,
-  requestAuthority, save, scope, seat, send, state, unhex, wire, live });
+  requestAuthority, save, scope, seat, send, state, unhex, wire, daemon });
 bindCreator({ ageAfter, answer, closing, copy, creatorTrace, editsWaiting, home, INTENT_MOST, queued, save, scope,
-  seat, send, sendBulk, state, unhex, wire, live });
-bindPrayers({ closes, log, mail, note, save, state, live });
-bindInspect({ ageAfter, closing, copy, heldKinds, heldState, home, ME, mineIn, NS, seat, soul, verdicts, live });
+  seat, send, sendBulk, state, unhex, wire, daemon });
+bindPrayers({ closes, log, mail, note, save, state, daemon });
+bindInspect({ ageAfter, closing, copy, heldKinds, heldState, home, logged, ME, mineIn, NS, seat, soul, verdicts,
+  daemon });
 bindCalendar({ answer, closing, copy, home, ME, note, receipts, refresh, sleep });
-bindTogether({ ageAfter, ageNow, closing, copy, groundIn, heldKinds, home, logged, ME, mineIn, NS, seat, state, live });
+bindTogether({ ageAfter, ageNow, closing, copy, groundIn, heldKinds, home, logged, ME, mineIn, NS, seat, state,
+  daemon });
 bindCarry({ ageAfter, closing, copy, groundIn, heldKinds, home, logged, ME, mineIn, NS, save, seat, seeGoals,
-  soulsAround, state, live });
+  soulsAround, state, daemon });
 
 process.on('SIGTERM', () => stop());
 process.on('SIGINT', () => stop());

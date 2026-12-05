@@ -11,12 +11,12 @@ import { isGesture, repeatsOf } from '../check/offers.mjs';
 import { pointOf } from '../carry/carry.mjs';
 
 // The daemon's own names this file uses (daemon.mjs gives them once, before its first command): its constants and
-// functions as they are, and through `live` the values it changes (signedIn).
+// functions as they are, and through `daemon` the values it changes (signedIn).
 let ageNow, answer, awayControl, copy, groundIn, heldKinds, joinsOf, ME, movesOf, NS, queued, receiptSent,
-  requestAuthority, save, scope, seat, send, state, unhex, wire, live;
+  requestAuthority, save, scope, seat, send, state, unhex, wire, daemon;
 export function bind(d) {
   ({ ageNow, answer, awayControl, copy, groundIn, heldKinds, joinsOf, ME, movesOf, NS, queued, receiptSent,
-    requestAuthority, save, scope, seat, send, state, unhex, wire, live } = d);
+    requestAuthority, save, scope, seat, send, state, unhex, wire, daemon } = d);
 }
 
 const WORDS_MOST = 1000; // characters a say or a whisper carries
@@ -197,11 +197,11 @@ export function sendIntent(ranked, { target, words, args, params, basis, expiry,
   const bytes = build(state.sequence + 1);
   state.sequence++;
   receiptSent(state.sequence, ranked, { target, replaces, words });
-  if (!live.signedIn) save(); // signed in, send() writes it down once, before it goes
-  const sequence = state.sequence, sent = live.signedIn;
+  if (!daemon.signedIn) save(); // signed in, send() writes it down once, before it goes
+  const sequence = state.sequence, sent = daemon.signedIn;
   if (ranked[0] === 'life:join') joinsOf.add(sequence);
   if (moveForm(ranked[0])) movesOf.set(sequence, moveForm(ranked[0]));
-  if (live.signedIn) { send(bytes, sequence, ranked.length); awayControl.sent(authority, sequence, ranked); }
+  if (daemon.signedIn) { send(bytes, sequence, ranked.length); awayControl.sent(authority, sequence, ranked); }
   else queued.push({ bytes, sequence, ranked: ranked.length, verbs: ranked, build, authority, automatic });
   return { sequence, sent };
 }

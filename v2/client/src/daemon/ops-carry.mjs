@@ -9,12 +9,12 @@ import { activitiesServed } from '../pair/pair.mjs';
 import { sendIntent, soulNamed } from './intents.mjs';
 
 // The daemon's own names this file uses (daemon.mjs gives them once, before its first command): its constants and
-// functions as they are, and through `live` the values it changes (shownVersion).
+// functions as they are, and through `daemon` the values it changes (shownVersion).
 let ageAfter, closing, copy, groundIn, heldKinds, home, logged, ME, mineIn, NS, save, seat, seeGoals, soulsAround,
-  state, live;
+  state, daemon;
 export function bind(d) {
   ({ ageAfter, closing, copy, groundIn, heldKinds, home, logged, ME, mineIn, NS, save, seat, seeGoals, soulsAround,
-    state, live } = d);
+    state, daemon } = d);
 }
 
 /** 0.135 C, A: carrying together and building with parts (`../carry/carry.mjs`), each command's intents sent once as
@@ -91,7 +91,7 @@ export async function carry(req) {
     if (wait > 0) await new Promise((ok) => setTimeout(ok, wait));
     late = Math.max(0, Date.now() - Number(req.go));
   }
-  const basis = live.shownVersion ?? state.cursor;
+  const basis = daemon.shownVersion ?? state.cursor;
   // An offer makes the crew's node: the crews already in the copy, so the command can name the new one once it is done.
   // #5377: a load an open crew is for already (its `load`, #5412), or that a crew holds, gets no second crew: two
   // Souls who both read the same wanted step would each lead one, and the second could never take its part.

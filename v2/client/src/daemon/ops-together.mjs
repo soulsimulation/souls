@@ -11,10 +11,10 @@ import { activitiesServed } from '../pair/pair.mjs';
 import { ID, sendIntent, soulNamed } from './intents.mjs';
 
 // The daemon's own names this file uses (daemon.mjs gives them once, before its first command): its constants and
-// functions as they are, and through `live` the values it changes (shownVersion).
-let ageAfter, ageNow, closing, copy, groundIn, heldKinds, home, logged, ME, mineIn, NS, seat, state, live;
+// functions as they are, and through `daemon` the values it changes (shownVersion).
+let ageAfter, ageNow, closing, copy, groundIn, heldKinds, home, logged, ME, mineIn, NS, seat, state, daemon;
 export function bind(d) {
-  ({ ageAfter, ageNow, closing, copy, groundIn, heldKinds, home, logged, ME, mineIn, NS, seat, state, live } = d);
+  ({ ageAfter, ageNow, closing, copy, groundIn, heldKinds, home, logged, ME, mineIn, NS, seat, state, daemon } = d);
 }
 
 /**
@@ -41,7 +41,7 @@ export function converse(req) {
   if (intents.code) return { ok: false, code: intents.code, detail: intents.detail };
   if (req.private && req.conversation) state.conversations[req.conversation] = { private: true };
   if (req.do === 'leave') delete state.conversations[req.conversation];
-  const basis = live.shownVersion ?? state.cursor;
+  const basis = daemon.shownVersion ?? state.cursor;
   const sent = intents.map((i) => ({ verb: i.verb, ...sendIntent([i.verb], { target: i.target, words: i.words, params: i.params, basis }) }));
   return closing({ ok: true, sent, basis: sequenceOf(basis) }, null, { now: true });
 }
@@ -102,7 +102,7 @@ export async function give(req) {
   }
   const intents = giveIntents(req, { place, served, thingAt });
   if (intents.code) return { ok: false, code: intents.code, detail: intents.detail };
-  const basis = live.shownVersion ?? state.cursor;
+  const basis = daemon.shownVersion ?? state.cursor;
   // An offer's kind and the nodes of it the copy holds now, so a later withdraw by its word finds the node it made.
   const offered = intents.find((i) => i.verb === 'activity:offer')?.params?.[1];
   if (offered) {
@@ -132,7 +132,7 @@ export async function joinActivity(req) {
   }
   if (!row?.members) return refused('activity-missing', `no activity ${req.activity} in the copy: \`look\` lists the open ones near (to_join)`);
   const roles = servedOf(served, row.kind)?.roles?.map((r) => r.role) ?? [];
-  const basis = live.shownVersion ?? state.cursor;
+  const basis = daemon.shownVersion ?? state.cursor;
   if (req.step === 'take') {
     const role = String(req.role ?? '').includes(':') ? req.role : roles.find((r) => r.replace(/^[^:]*:/, '') === req.role);
     if (!role) return refused('role-unknown', `no place ${String(req.role).slice(0, 40)}: its places are ${roles.map((r) => r.replace(/^[^:]*:/, '')).join(', ')}`);

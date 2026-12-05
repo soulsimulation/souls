@@ -12,10 +12,10 @@ import { activityTry } from './refusal.mjs';
 import { actsOf, ID } from './intents.mjs';
 
 // The daemon's own names this file uses (daemon.mjs gives them once, before its first command): its constants and
-// functions as they are, and through `live` the values it changes (copyVersion).
-let ageAfter, closing, copy, heldKinds, heldState, home, ME, mineIn, NS, seat, soul, verdicts, live;
+// functions as they are, and through `daemon` the values it changes (copyVersion).
+let ageAfter, closing, copy, heldKinds, heldState, home, logged, ME, mineIn, NS, seat, soul, verdicts, daemon;
 export function bind(d) {
-  ({ ageAfter, closing, copy, heldKinds, heldState, home, ME, mineIn, NS, seat, soul, verdicts, live } = d);
+  ({ ageAfter, closing, copy, heldKinds, heldState, home, logged, ME, mineIn, NS, seat, soul, verdicts, daemon } = d);
 }
 
 /**
@@ -126,5 +126,5 @@ export async function historyAnswer(req) {
   const num = (v) => (v == null ? undefined : Number(v));
   const get = async (key) => { const r = await fetch(new URL(key, seat.history)); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; };
   const a = await history({ by, id, since: num(req.since), until: num(req.until) }, { get, rows, names, memory, me: ME });
-  return { ...a, at: sequenceOf(live.copyVersion) };
+  return { ...a, at: sequenceOf(daemon.copyVersion) };
 }

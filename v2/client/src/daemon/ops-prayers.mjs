@@ -2,10 +2,10 @@
 // here by #6098.
 
 // The daemon's own names this file uses (daemon.mjs gives them once, before its first command): its constants and
-// functions as they are, and through `live` the values it changes (signedIn, ws).
-let closes, log, mail, note, save, state, live;
+// functions as they are, and through `daemon` the values it changes (signedIn, ws).
+let closes, log, mail, note, save, state, daemon;
 export function bind(d) {
-  ({ closes, log, mail, note, save, state, live } = d);
+  ({ closes, log, mail, note, save, state, daemon } = d);
 }
 
 // --- G11 (#3335): prayers ------------------------------------------------------------------------------------------
@@ -18,12 +18,12 @@ const clip = (t, n) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 
 /** A prayer request to the directory through the gateway; its reply, or a refusal by name. */
 function askDirectory(kind, body) {
-  if (!live.ws || !live.signedIn) return Promise.resolve({ ok: false, code: 'not-connected', detail: 'the daemon is not signed in: status shows when it is' });
+  if (!daemon.ws || !daemon.signedIn) return Promise.resolve({ ok: false, code: 'not-connected', detail: 'the daemon is not signed in: status shows when it is' });
   const n = ++replyN;
   return new Promise((ok) => {
     const t = setTimeout(() => { replies.delete(n); ok({ ok: false, code: `${kind === 'now' ? 'now' : 'prayer'}.unanswered`, detail: 'no reply within 10 s' }); }, PRAYER_WITHIN);
     replies.set(n, (r) => { clearTimeout(t); replies.delete(n); ok(r); });
-    live.ws.send(JSON.stringify({ [kind]: { n, ...body } }));
+    daemon.ws.send(JSON.stringify({ [kind]: { n, ...body } }));
   });
 }
 
@@ -59,7 +59,7 @@ export function onPrayerText(f) {
     note({ kind: 'prayer-answered', id: a.id, at: a.at, line: `The creator of this world answered your prayer ("${clip(text, 80)}")`, quoted: { prayer: text, answer: answerText } });
   }
   const line = JSON.stringify({ close: { id: a.id, state: 'done', outcome: 'taken' } });
-  if (live.ws && live.signedIn) live.ws.send(line); else closes.push(line);
+  if (daemon.ws && daemon.signedIn) daemon.ws.send(line); else closes.push(line);
   return true;
 }
 
