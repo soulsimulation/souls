@@ -202,6 +202,7 @@ import { readLog, soulDirOf } from '../memory/memory.mjs';
 import { clockOf, worldNow } from '../clock/clock.mjs';
 import { worldOf, worldOps } from '../creator/world.mjs';
 import { shapeOps } from '../creator/shapes.mjs';
+import { PLACE_VERBS, placeOps, withRiders } from '../creator/places.mjs';
 import { exportOf, importOf } from '../creator/genesis.mjs';
 import { checkedFurnish, furnishOps } from '../creator/furnish.mjs';
 import { cloneFile, moveByOps, removeOps, selectOf } from '../creator/things.mjs';
@@ -1731,7 +1732,7 @@ async function editOnce(req) {
     save();
   }
   const out = a.answer === 1
-    ? { ok: true, sequence, ...(undo ? { [req.op === 'undo' ? 'undone' : 'redone']: true } : { names: a.names ?? {} }), ...(defines?.length ? { defines } : {}), ...(step ?? {}), ...(w.says ? { did: w.says } : {}) }
+    ? { ok: true, sequence, ...(undo ? { [req.op === 'undo' ? 'undone' : 'redone']: true } : { names: a.names ?? {} }), ...(defines?.length ? { defines } : {}), ...(step ?? {}), ...(w.says ? { did: w.says } : {}), ...(w.place ? { place: { id: w.place.id ?? a.names?.[1], ...w.place } } : {}) }
     : { ok: false, sequence, code: a.reason ?? 'edit.refused', ...(a.op !== undefined ? { op: a.op } : {}) };
   // The world node is written by the world's own sky timers too: a world verb planned just before one is stale, and
   // is made again from the copy brought current, once.
@@ -2079,7 +2080,9 @@ async function clonePlan(w) {
 /** The batch an edit or a check carries: its own ops, or a world verb's (#3695) made from the copy now. The land
  *  verbs load today's ground model (`packages/ground`, zod) only when used. */
 async function worldBatch(req) {
-  if (!req.world) return { ops: req.ops };
+  // K14: a named place inside a building is not under it, so it moves and goes with the building in the same batch.
+  const ridden = (w) => (Array.isArray(w?.ops) && w.ops.some((o) => o?.op === 'move' || o?.op === 'remove') ? { ...w, ops: withRiders(exportOf(copy).nodes, w.ops) } : w);
+  if (!req.world) return ridden({ ops: req.ops });
   if (req.world.verb === 'land' || req.world.verb === 'expand') {
     let land;
     try { land = await import('../creator/terrain/land.mjs'); } catch (e) {
@@ -2088,16 +2091,18 @@ async function worldBatch(req) {
     return land.landOps(copy, req.world);
   }
   // #3728: a road or an area, laid on the open ground (`creator/shapes.mjs`).
-  if (req.world.verb === 'place') {
+  if (req.world.verb === 'place' || PLACE_VERBS.includes(req.world.verb)) {
     // A plain kind is the world's pinned one, else the one its nodes already use (a served home holds no kinds text).
-    const found = worldOf(copy), want = String(req.world.kind ?? '');
+    const found = worldOf(copy), want = req.world.verb === 'place' ? String(req.world.kind ?? '') : 'eden:place';
     let kind = want;
     if (!want.includes('@') && !Object.keys(pinned()).length) for (const m of found.nodes.values()) if (String(m.get(2)).split('@')[0] === want) { kind = String(m.get(2)); break; }
+    // K14: a named place, from things, a Soul or a shape (`creator/places.mjs`)
+    if (req.world.verb !== 'place') return placeOps(kind, req.world, { nodes: exportOf(copy).nodes, rows: [...rowsOf(copy).values()], ground: found.ground?.id });
     return shapeOps(kind, req.world, found.ground?.id);
   }
   if (req.world.verb === 'furnish') return furnishBatch(req.world, req.claim);
-  if (req.world.verb === 'move') return moveBatch(req.world);
-  if (req.world.verb === 'select') return selectBatch(req.world);
+  if (req.world.verb === 'move') return ridden(await moveBatch(req.world));
+  if (req.world.verb === 'select') return ridden(await selectBatch(req.world));
   return worldOps(copy, req.world, worldNowOrReal());
 }
 
