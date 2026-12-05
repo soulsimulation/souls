@@ -832,6 +832,17 @@ pub(super) fn one(tag: &str, place: &str) {
     c.filled(60);
 }
 
+/// Every native Part, including ticks whose only published change is a body pose.
+fn restart_parts(w: &Seeded) -> Vec<replica::effects::Part> {
+    sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
+        .unwrap()
+        .records
+        .into_iter()
+        .filter(|record| !sim::recorder::is_input(record))
+        .map(|record| replica::effects::Part::read(&record).unwrap())
+        .collect()
+}
+
 /// Read the served journal, including its native body snapshots, before the completion
 /// assertion can hide the safety and return evidence from a stalled set-in.
 fn observe_restarted_beam(c: &Case, beam: Id, holders: &[(Id, Id, Id); 2], boundary: usize) {
@@ -851,6 +862,7 @@ fn observe_restarted_beam(c: &Case, beam: Id, holders: &[(Id, Id, Id); 2], bound
         let (end, _) = served_copy(&c.w);
         let mut replay = replica::apply::Replica::start(end.header().stored()).unwrap();
         let mut bodies = BTreeMap::new();
+        let mut body_ticks = BTreeMap::new();
         let mut holds = BTreeMap::<Id, Holds>::new();
         let mut previous_load = None;
         let mut previous_feet = BTreeMap::new();
@@ -861,13 +873,43 @@ fn observe_restarted_beam(c: &Case, beam: Id, holders: &[(Id, Id, Id); 2], bound
         let mut beam_crew = None;
         let mut frame_samples = 0;
         let mut beam_samples = 0;
-        for (record, part) in logged(&c.w).into_iter().enumerate() {
+        for (record, part) in restart_parts(&c.w).into_iter().enumerate() {
             replay.apply(&part).unwrap();
+            let tick = part.rest.get(&answers::TICK);
+            let sequence = replay.tree().next().checked_sub(1);
             if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
                 for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
                     bodies.insert(body, pose);
+                    body_ticks.insert(body, tick.cloned());
                 }
             }
+            let reach_context = |body: Id,
+                                 feet: &replica::pose::Pose,
+                                 hands: [Vec3; 2],
+                                 material: Id,
+                                 pose: (Vec3, Quat)| {
+                let contacts = hands.map(|local| {
+                    let offset = pose.1.rotate(local).unwrap();
+                    let world = Vec3::new(
+                        pose.0.x + offset.x,
+                        pose.0.y + offset.y,
+                        pose.0.z + offset.z,
+                    );
+                    let dx = i128::from(world.x - feet.position.x);
+                    let dz = i128::from(world.z - feet.position.z);
+                    (
+                        local,
+                        world,
+                        (dx * dx + dz * dz).isqrt(),
+                        world.y - feet.position.y,
+                    )
+                });
+                format!(
+                    "record={record} seq={sequence:?} tick={tick:?} effect_at_us={:?} body={body:?} body_tick={:?} feet={feet:?} material={material:?} material_pose={pose:?} contacts(local,world,horizontal_um,up_um)={contacts:?}",
+                    part.effects.last().map(|effect| effect.envelope.at),
+                    body_ticks.get(&body),
+                )
+            };
             for effect in &part.effects {
                 if record >= boundary
                     && effect
@@ -1037,7 +1079,12 @@ fn observe_restarted_beam(c: &Case, beam: Id, holders: &[(Id, Id, Id); 2], bound
                     }],
                     (pose.pos, pose.rot),
                 )
-                .unwrap();
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "first unsafe frame contact: {error}; {}",
+                        reach_context(*body, feet, h.holds[0].hands, *frame, (pose.pos, pose.rot))
+                    )
+                });
                 frame_samples += 1;
             }
             if reversed {
@@ -1147,7 +1194,12 @@ fn observe_restarted_beam(c: &Case, beam: Id, holders: &[(Id, Id, Id); 2], bound
                     }],
                     (pose.pos, pose.rot),
                 )
-                .unwrap();
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "first unsafe working contact: {error}; {}",
+                        reach_context(hold.body, feet, hold.hands, beam, (pose.pos, pose.rot))
+                    )
+                });
                 if let Some(before) = previous_feet.insert(hold.body, feet.position) {
                     assert!(
                         worldd::assembly::walk_clear(&fixed, before, feet.position),
@@ -1404,7 +1456,7 @@ fn one_beam_resumes_after_restart_without_another_join() {
     c.hands.clear();
     c.server.child.kill().unwrap();
     c.server.child.wait().unwrap();
-    let journal_boundary = logged(&c.w).len();
+    let journal_boundary = restart_parts(&c.w).len();
     c.server = serve_with(&c.w, &socket, None);
     c.server.line("listening ", 120);
     for (soul, sequence) in participants {
