@@ -1709,17 +1709,26 @@ impl Engine {
                 let axis = q
                     .rotate(Vec3::new(1_000_000, 0, 0))
                     .map_err(|e| refusal("member.pose", format!("{e:?}")))?;
-                return Ok(vec![Walk {
-                    activity: crew,
-                    body: first.body,
-                    soul: first.soul,
-                    join: first.intent,
-                    node: ground,
-                    point: Vec3::new(p.x + off.x, 0, p.z + off.z),
-                    facing: q,
-                    crew: true,
-                    heading: Some([axis.x, axis.z]),
-                }]);
+                let (_, feet) = stands(c, first.body)?;
+                let moving = hands.iter().any(|m| {
+                    c.carried(m.body) || c.body(m.body).is_some_and(|b| b.linear != Vec3::ZERO)
+                });
+                return rejected_approach(
+                    feet,
+                    moving,
+                    Walk {
+                        activity: crew,
+                        body: first.body,
+                        soul: first.soul,
+                        join: first.intent,
+                        node: ground,
+                        point: Vec3::new(p.x + off.x, 0, p.z + off.z),
+                        facing: q,
+                        crew: true,
+                        heading: Some([axis.x, axis.z]),
+                    },
+                    r,
+                );
             }
             return Ok(Vec::new());
         }
@@ -1826,6 +1835,14 @@ impl Engine {
         }
         Ok(walks)
     }
+}
+
+// A rejected placement must not disappear into an approach that the whole crew has finished.
+fn rejected_approach(feet: Vec3, moving: bool, walk: Walk, reason: Refusal) -> R<Vec<Walk>> {
+    if apart(feet, walk.point) <= skills::route::AT_SPOT && !moving {
+        return Err(reason);
+    }
+    Ok(vec![walk])
 }
 
 /// Choose from freshly read support facts. A refusal belongs to one candidate, never to every later place.
@@ -1987,6 +2004,45 @@ fn take_places(
 #[cfg(test)]
 mod selection_tests {
     use super::*;
+
+    #[test]
+    fn rejected_approach_keeps_the_original_reason_only_after_the_whole_crew_settles() {
+        let id = |n| Id::new(replica::ids::Scope([0x61; 16]), n).unwrap();
+        let walk = Walk {
+            activity: id(1),
+            body: id(2),
+            soul: id(3),
+            join: id(4),
+            node: id(5),
+            point: Vec3::new(68_633_000, 0, -23_393_000),
+            facing: replica::pose::Quat::IDENTITY,
+            crew: true,
+            heading: Some([1_000_000, 0]),
+        };
+        // This control tests refusal propagation; the served sheet case supplies native admission.
+        let reason = || {
+            refusal(
+                "part.out-of-reach",
+                "the native Put refusal is retained verbatim",
+            )
+        };
+        let refused = rejected_approach(walk.point, false, walk.clone(), reason()).unwrap_err();
+        assert_eq!(
+            (refused.name, refused.detail),
+            (reason().name, reason().detail)
+        );
+        assert_eq!(
+            rejected_approach(walk.point, true, walk.clone(), reason()).unwrap(),
+            vec![walk.clone()],
+            "a moving follower may finish even after the leader reaches the approach"
+        );
+        let away = Vec3::new(walk.point.x + skills::route::AT_SPOT + 1, 0, walk.point.z);
+        assert_eq!(
+            rejected_approach(away, false, walk.clone(), reason()).unwrap(),
+            vec![walk],
+            "a useful approach remains available"
+        );
+    }
 
     // #5955: endpoint/reach reduction only. The served case must additionally prove the
     // admitted pickup and feed tracks, support, and the two real standing holders.
