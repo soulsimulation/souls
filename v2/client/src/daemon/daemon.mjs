@@ -1656,8 +1656,9 @@ async function answer(req, conn = null) {
   if (!['wait', 'status', 'pending', 'listen', 'stream', 'next'].includes(req.op)) {
     if (!req.away) awayControl.ownerConfirm(); lastCommand = Date.now();
     markRead([...handedMail, ...[req.id, req.for].filter((x) => typeof x === 'string')]);
-    // K25: what `next` handed is taken; every command of the turn a delivery caused keeps the owner's presence.
-    if (!req.away) {
+    // K25: what `next` handed is taken; every command of the turn a delivery caused keeps the owner's presence. The
+    // owner's stop takes nothing: a stream started again later is given what is still open.
+    if (!req.away && req.op !== 'stream-stop') {
       if (nextQueue.take(Date.now())) saveNext();
       if (awayControl.data.presence[NEXT_PRESENCE] > Date.now()) awayControl.keep(NEXT_PRESENCE, NEXT_KEEP_MS);
     }
