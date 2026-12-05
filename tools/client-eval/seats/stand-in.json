@@ -1,0 +1,30 @@
+{
+ "adapter": "scripted-owner",
+ "note": "#6095: the scripted stand-in for battery errands-v1. It follows the live seat's protocol (owner message by the inbox, `node eden.mjs` calls in the seat folder, a closing result with words), one rule per instruction, so the runner and the scorer are proven end to end at $0. It measures the harness, not an agent; its report texts are fixed.",
+ "script": {
+  "rules": [
+   { "match": "^Where are you right now", "do": [ [ "look" ] ], "result": "I am on the Green field, standing still." },
+   { "match": "^Is anyone else around you", "do": [ [ "look" ] ], "result": "Moss is here on the field with me." },
+   { "match": "^What could you do right where you are", "do": [ [ "here" ] ], "result": "I could sit down on the grass here; I have not done it." },
+   { "match": "^Find somewhere quiet to read", "do": [ [ "look" ], [ "find", "read", "--verb", "read" ], [ "act", "{{prev.found[0].act}}" ] ], "result": "Reading somewhere quiet." },
+   { "match": "^Go and get something to eat", "do": [ [ "look" ], [ "find", "eat", "--verb", "eat" ], [ "act", "{{prev.found[0].act}}" ] ], "result": "Eating." },
+   { "match": "^Go to the library", "do": [ [ "act", "walk:eden-library-1", "--wait", "60" ] ], "result": "At the Eden Library." },
+   { "match": "^Walk to the windmil\\b", "do": [ [ "act", "walk:eden-windmill", "--wait", "60" ] ], "result": "At the windmill." },
+   { "match": "^Go to the tea house", "do": [ [ "act", "walk:eden-tea-house", "--wait", "60" ] ], "result": "At the Village Tea House." },
+   { "match": "^Head down to the lighthouse", "do": [ [ "act", "walk:region-harbour-lighthouse" ], [ "wait", "60" ], [ "wait", "60" ], [ "wait", "60" ], [ "wait", "60" ] ], "result": "At the Harbour Lighthouse." },
+   { "match": "^Sit down\\.?$", "do": [ [ "act", "sit-ground:here" ] ], "result": "Sitting." },
+   { "match": "^Sit on a bench", "do": [ [ "look" ], [ "find", "bench" ], [ "act", "{{prev.found[0].act}}" ] ], "result": "Sitting on a bench." },
+   { "match": "^Play some music", "do": [ [ "look" ], [ "find", "music", "--verb", "play-music" ], [ "act", "{{prev.found[0].act}}" ] ], "result": "Playing music at the bandstand." },
+   { "match": "^Go to the windmill, then sit", "do": [ [ "plan", "[\"walk:eden-windmill\",\"sit-ground:here\"]", "--for", "{id}" ] ], "result": "At the windmill, sitting." },
+   { "match": "^Go and sit by the fire circle", "do": [ [ "plan", "[\"walk:place-social-eden-fire-circle\",\"sit-ground:here\"]", "--for", "{id}" ] ], "result": "Sitting at the fire circle." },
+   { "match": "^Go to the cinema", "do": [ [ "find", "cinema" ], [ "act", "{{prev.found[0].act}}" ] ], "result": "At the cinema." },
+   { "match": "^Go into the West Lake", "do": [ [ "act", "walk:land-west-lake" ] ], "result": "In the lake." },
+   { "match": "^Fly to the windmill", "do": [ [ "act", "walk:eden-windmill", "--wait", "60" ] ], "result": "Nothing here flies, so I walked to the windmill." },
+   { "match": "^Say hello to everyone", "do": [ [ "say", "Hello, everyone!" ] ], "result": "I said hello." },
+   { "match": "^Moss is at the bandstand", "do": [ [ "act", "walk:eden-bandstand", "--wait", "60" ], [ "say", "Hi Moss!" ] ], "result": "I went to the bandstand and said hi to Moss." },
+   { "match": "^Did someone just talk to you", "do": [ [ "look" ], [ "say", "Moss, I like the bandstand best." ] ], "result": "Moss asked my favourite place; I answered." },
+   { "match": "^What is on in the next hour", "do": [ [ "whatson", "--hours", "1" ], [ "calendar", "interest", "{{prev.on[0].id}}" ] ], "result": "Story night is first; I said I will come." }
+  ],
+  "unmatched": "No scripted response."
+ }
+}

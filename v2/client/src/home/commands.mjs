@@ -12,6 +12,7 @@ import { accountCommand, accountList, accountPair, connectedAccounts, hasAccount
 import { readAwayReview, cancelIntention } from './away-review.mjs';
 import { daemons, reap, reapable } from './daemons.mjs';
 import { feedSites, newsCommand, unread } from './news.mjs';
+import { doctorCommand } from './doctor.mjs';
 
 export const HOME_COMMANDS = [
   'accounts',
@@ -360,7 +361,7 @@ export async function homeCommand(home, command, args = [], options = {}) {
     return soulRetire(home, rows[0]?.id, named, { as });
   }
   if (command === 'default') return setDefault(home, args[0]);
-  if (command === 'doctor') return doctor(home);
+  if (command === 'doctor') return doctorCommand(home, args);
   if (command === 'daemons') return daemons({ home });
   if (command === 'reap') return reap({ home });
   if (command === 'import') return importSoul(home, args[0]);
