@@ -1,7 +1,7 @@
-//! #5602, boxes 1 and 2 (tests only, no fix): which ground answers depend on how the ground got there.
+//! #5602: no ground answer depends on how the ground got there.
 //!
-//! A small world: a wading pond (x 4 to 8 m) beside a swimming pond (x 8 to 12 m), both z 4 to 9 m, flat dry ground
-//! round them, and four boxes. Three edits move a box each: A in square (0, 0) (the ponds' square), B in square (1, 0),
+//! A small world: a wading pond (x 4 to 8 m) beside a swimming pond (x 8 to 12 m), both z 4 to 9 m, a small wading
+//! pond across the square line (x 14 to 18 m, z 1 to 3 m), flat dry ground round them, and four boxes. Three edits move a box each: A in square (0, 0) (the ponds' square), B in square (1, 0),
 //! C onto the wading pond's north shore. One box (`e_line`) stands across the line between squares (0, 0) and (1, 0)
 //! and is never moved. Each order of edits runs in a town that cuts only the squares an edit touches (`rebuild_on`,
 //! `install`, as the running world does), and is compared with the same tree built whole (as a restart builds it):
@@ -13,8 +13,9 @@
 //!   committing the same parts to the starting tree (the log): their saved state, their ground answers, and walkers'
 //!   own walks there, positions and the body rows they log.
 //!
-//! Each answer that differs is counted by what differs. The tests assert today's counts: they show the current
-//! behaviour, and a fix of #5602 sets every count to none and changes these tests. Run with `--nocapture` to see the
+//! Each answer that differs is counted by what differs. Before #5602's fix 6 to 9 kinds differed in each order (wading
+//! ground left under a box moved onto a shore, and ties broken by piece numbers); the fix (a square's water cut again
+//! with it, and every tie broken by facts) leaves none, and the tests assert none. Run with `--nocapture` to see the
 //! counts and the first few differences of each kind.
 //!
 //! `cargo test -p sim --release --test edit_order -- --nocapture`
@@ -72,7 +73,13 @@ const BOXES: [(&str, [i64; 2], i64); 4] = [
 
 /// The world: two ponds that touch (wading, swimming), flat ground round them, and [`BOXES`].
 fn world() -> import_eden::Import {
-    let ponds: [([i32; 4], i32); 2] = [([4, 4, 8, 9], -600), ([8, 4, 12, 9], -12_000)];
+    // The third, a wading pond across the line between squares (0, 0) and (1, 0): its pieces lie in both, so the
+    // order a wet surface lists them in shows which square was cut last.
+    let ponds: [([i32; 4], i32); 3] = [
+        ([4, 4, 8, 9], -600),
+        ([8, 4, 12, 9], -12_000),
+        ([14, 1, 18, 3], -600),
+    ];
     let height = |x: i32, z: i32| -> i32 {
         ponds
             .iter()
@@ -357,6 +364,31 @@ const ENDS: [[i64; 2]; 10] = [
 fn compare(a: &mut Town, b: &mut Town) -> Diff {
     let g = a.ground;
     let mut d = Diff::default();
+    // The wet surfaces a wading or swimming body steps on, cut once a body may wade (`Town::allow`).
+    for t in [&mut *a, &mut *b] {
+        t.allow(id(900), ALL);
+    }
+    for k in [Ground::Wading, Ground::Water] {
+        let order = |t: &Town| -> Vec<String> {
+            t.water.surfaces(k).map_or(Vec::new(), |s| {
+                s.values()
+                    .flat_map(|s| {
+                        s.pieces()
+                            .into_iter()
+                            .map(|pc| format!("{:?}", pc.vertices.first()))
+                    })
+                    .collect()
+            })
+        };
+        let (x, y) = (order(a), order(b));
+        d.ask("wet surface order");
+        if x != y {
+            d.add(
+                format!("wet surface order: {k:?}"),
+                format!("running {x:?}; whole {y:?}"),
+            );
+        }
+    }
     // Spots: each body's spot at each point, and the near spot (dry ground) within 600 mm.
     for p in grid() {
         let at = Vec3::new(p[0] * 1000, 0, p[1] * 1000);
@@ -376,6 +408,18 @@ fn compare(a: &mut Town, b: &mut Town) -> Diff {
         let (x, y) = (a.wet(g, at), b.wet(g, at));
         if x != y {
             d.add(format!("wet: {x} / {y}"), format!("{p:?}"));
+        }
+        // Where a wading or swimming body's goal is on its wet surface (`Water::near`).
+        for k in [Ground::Wading, Ground::Water] {
+            d.ask("water near");
+            let (x, y) = (a.water.near(&a.map, k, at), b.water.near(&b.map, k, at));
+            let (sx, sy) = (said(&a.map, x), said(&b.map, y));
+            if sx != sy {
+                d.add(
+                    format!("water near {k:?}"),
+                    format!("{p:?}: running {sx}; whole {sy}"),
+                );
+            }
         }
         d.ask("spot_near");
         let (x, y) = (a.map.spot_near(g, at, 600), b.map.spot_near(g, at, 600));
@@ -509,7 +553,7 @@ const ORDERS: [(&str, &[Edit]); 6] = [
 /// Box 1: for each order of edits, which answers of the running town differ from the same tree built whole; and
 /// which answers of two orders that end at the same tree differ from each other.
 #[test]
-fn answers_that_depend_on_edit_history_today_5602() {
+fn no_answer_depends_on_edit_history_5602() {
     let mut found = BTreeMap::new();
     let mut runs = BTreeMap::new();
     for (name, edits) in ORDERS {
@@ -538,48 +582,13 @@ fn answers_that_depend_on_edit_history_today_5602() {
             d.counts(),
         );
     }
-    // Today's counts (#5602). A fix sets every one to none: the same tree answers the same however it got there.
-    let shore = [
-        ("route from own spots, all", 42),
-        ("route from own spots, wades", 30),
-        ("spot_for all: Wading / Dry", 53),
-        ("spot_for wades: Wading / Dry", 53),
-        ("wet: true / false", 53),
-    ];
-    let line = [("spot_near: Dry / Dry", 6)];
-    let in_pond = [
-        ("route from own spots, all", 42),
-        ("route from own spots, wades", 32),
-        ("route from the same spots, wades", 4),
-        ("spot_for all: Wading / Dry", 48),
-        ("spot_for all: Wading / none", 15),
-        ("spot_for wades: Wading / Dry", 48),
-        ("spot_for wades: Wading / none", 15),
-        ("spot_near: Dry / Dry", 6),
-        ("wet: true / false", 63),
-    ];
-    let of = |l: &[(&str, usize)]| -> BTreeMap<String, usize> {
-        l.iter().map(|(k, n)| (k.to_string(), *n)).collect()
-    };
-    let both = |a: &[(&str, usize)], b: &[(&str, usize)]| -> BTreeMap<String, usize> {
-        let mut m = of(a);
-        m.extend(of(b));
-        m
-    };
-    let expected = BTreeMap::from([
-        ("A", both(&shore, &line)),
-        ("A B", of(&shore)),
-        ("B A", both(&shore, &line)),
-        ("C", of(&in_pond)),
-        ("A B C", of(&in_pond)),
-        ("C B A", of(&in_pond)),
-        ("A B / B A", of(&line)),
-        ("A B C / C B A", BTreeMap::new()),
-    ]);
-    assert_eq!(
-        found, expected,
-        "the answers that depend on edit history changed"
-    );
+    // None (#5602): the same tree answers the same however it got there. Before the fix, every order differed from
+    // the tree built whole (A, A B, B A: 5 or 6 kinds, wading ground on a shore line and the square line's spot_near;
+    // C, A B C, C B A: 9 kinds, with wading ground left under the box moved onto the shore), and A B from B A.
+    let expected: BTreeMap<&str, BTreeMap<String, usize>> =
+        found.keys().map(|&k| (k, BTreeMap::new())).collect();
+    assert_eq!(found.len(), 8, "six orders and two pairs of orders");
+    assert_eq!(found, expected, "an answer depends on edit history");
 }
 
 /// The tree's saved state: its state hash for each audience, built whole.
@@ -616,16 +625,12 @@ fn a_restart_from_a_checkpoint_or_the_log_against_the_running_town_5602() {
     );
     let d = compare(&mut r.ran, &mut ck);
     d.print("running against checkpoint");
-    // Today's counts (#5602): the order A B C, as in the first test.
-    assert_eq!(
-        d.counts().len(),
-        9,
-        "the running town differs from its restart in nine ways today"
-    );
-    assert_eq!(
-        d.counts()["spot_for all: Wading / none"],
-        15,
-        "wading ground left under the moved box"
+    // None (#5602): before the fix, nine kinds differed, among them 15 points of wading ground left under the moved
+    // box.
+    assert!(
+        d.by.is_empty(),
+        "the running town answers as its restart: {:?}",
+        d.counts()
     );
     // Walks: the same walkers, from the same places, in each town, stepped for 30 s.
     let g = r.ran.ground;
@@ -686,5 +691,7 @@ fn a_restart_from_a_checkpoint_or_the_log_against_the_running_town_5602() {
     );
     assert_eq!(pc, pl, "checkpoint and log walk the same");
     assert_eq!(lc, ll, "checkpoint and log log the same rows");
+    assert_eq!(pa, pc, "the running town and its restart walk the same");
+    assert_eq!(la, lc, "the running town and its restart log the same rows");
     let _ = &r.nodes;
 }

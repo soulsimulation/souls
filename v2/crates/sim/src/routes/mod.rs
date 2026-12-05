@@ -46,6 +46,13 @@
 //!   floors and the portals of its links (on the open ground's pieces too) and puts on the building as read again;
 //!   nothing else is cut or read. Piece and portal numbers are never reused, so a map replaced in place numbers its
 //!   pieces differently from one built whole, and its routes are otherwise the same.
+//! - **Ties** (#5602). The same ground answers the same however it got there: after edits, after a restart and built
+//!   whole. No tie is broken by a piece's or a link's number, which a square cut again or a building read again
+//!   changes. A spot ([`Map::spot_for`]): the nearest in height, then the drier ground (a body on a shore's line is
+//!   ashore), then the square first in `squares_at`' order. A spot near ([`Map::spot_near`]): the nearest, then that
+//!   square order. A link's end on the open ground meets its nearest dry piece, its own square's before the one beside.
+//!   A refusal's link: the nearest the goal, then the least id. Two pieces of one square and one ground keep their
+//!   order however the square was cut, so only that tie falls to the number.
 //! - **No route.** A named refusal, `no-route`, naming the link that failed and why: the first link this body
 //!   cannot use on the route a body with every ability would take, or, when there is none either, of the links the
 //!   search came to and could not use, the one whose far end is nearest the goal.
@@ -70,7 +77,7 @@ use crate::gaits::Ground;
 use crate::ground::scene::Xform;
 use crate::ground::scene::{FLOOR, xform_to};
 use crate::ground::sizes::too_narrow;
-use crate::ground::{MARGIN, OpenGround, Piece, SQUARE};
+use crate::ground::{MARGIN, OpenGround, Piece, SQUARE, Wet};
 use crate::links::{Building, End, F_OPEN, Kind, Link, Open, floor_joins, ground_doors, shore_id};
 use replica::effects::Refusal;
 use replica::encode::Value;
@@ -856,29 +863,35 @@ impl Map {
         Ok(again)
     }
 
-    /// Replaces the dry pieces of the open ground's squares `squares` with those they were cut again with after a
-    /// change (G3b, #3449): the old pieces and their portals leave the map, the new ones are put on and joined to
-    /// their neighbours' pieces along the squares' edges, every link with an end on an old piece has that end's
-    /// portals found again on the new ones (`link_of` gives the link as its building was read), and the old pieces'
-    /// shores are replaced by the new pieces' (numbered by where they are, as a whole build numbers them). A square's
-    /// water pieces are kept: they are cut from the waters and the ground cover only. Every square of the ground
-    /// takes `version`. Refused, changing nothing, when a link with an end on an old piece is not given.
+    /// Replaces the pieces of the open ground's squares `squares` with those they were cut again with after a change
+    /// (G3b, #3449), each square's dry pieces and its wet ones (#5602: a thing placed on a shore takes its ground from
+    /// the water as from the dry ground): the old pieces and their portals leave the map, the new ones are put on and
+    /// joined to their neighbours' pieces along the squares' edges, every link with an end on an old piece has that
+    /// end's portals found again on the new ones (`link_of` gives the link as its building was read), and the old
+    /// pieces' shores and wet portals are replaced by the new pieces' (numbered by where they are, as a whole build
+    /// numbers them). In each square the dry pieces come first, then the wet, each in their cut's order, as a whole
+    /// build lists them. Every square of the ground takes `version`. Refused, changing nothing, when a link with an
+    /// end on an old piece is not given.
     pub fn replace_squares(
         &mut self,
         ground: Id,
         version: u64,
-        squares: Vec<((i32, i32), Vec<Piece>)>,
+        squares: Vec<((i32, i32), Vec<Piece>, Wet)>,
         link_of: &dyn Fn(Id) -> Option<Link>,
     ) -> Result<(), String> {
         self.hands_parts = std::sync::OnceLock::new();
-        let set: BTreeSet<(i32, i32)> = squares.iter().map(|(sq, _)| *sq).collect();
+        let set: BTreeSet<(i32, i32)> = squares.iter().map(|(sq, ..)| *sq).collect();
         let keys: Vec<(i32, i32)> = set.iter().copied().collect();
         let again = self.check_squares(ground, &keys, link_of)?;
         let dry_of = |m: &Map, sq: (i32, i32)| m.dry_of(ground, sq);
         let mut lines: BTreeMap<(bool, i64), Vec<Stretch>> = BTreeMap::new();
         let mut fresh = Vec::new();
-        for (sq, pieces) in squares {
-            let old = dry_of(self, sq);
+        for (sq, pieces, wet) in squares {
+            let old = self
+                .by_patch
+                .get(&(ground, Some(sq)))
+                .cloned()
+                .unwrap_or_default();
             for &q in &old {
                 for p in self.empty_piece(q) {
                     let li = self.portals[p as usize].link;
@@ -908,6 +921,9 @@ impl Map {
                 version,
             };
             self.add_patch(at, 0, pieces);
+            let first = self.pieces.len() as u32;
+            fresh.extend((first..first + wet.len() as u32).map(|q| (sq, q)));
+            self.add_wet(at, wet);
         }
         // The pieces of the squares beside them, kept.
         for &(i, j) in &set {
@@ -935,48 +951,29 @@ impl Map {
                 }
             }
         }
-        // Each new piece's shores: across the edges it shares with the water pieces of its square and the four beside.
-        for (sq, r) in fresh {
-            let theirs = edges(&self.pieces[r as usize].piece);
+        // The new pieces' shores and wet portals: across the edges each shares with a piece of its square or the four
+        // beside, where one of the two is wet, each pair once, joined as a whole build joins them (`Map::join_wet`).
+        let new: BTreeSet<u32> = fresh.iter().map(|&(_, q)| q).collect();
+        for &(sq, x) in &fresh {
             for (di, dj) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
-                let wet: Vec<u32> = self
+                let near = self
                     .by_patch
                     .get(&(ground, Some((sq.0 + di, sq.1 + dj))))
-                    .into_iter()
-                    .flatten()
-                    .copied()
-                    .filter(|&q| self.pieces[q as usize].water.is_some())
-                    .collect();
-                for q in wet {
-                    let mine = edges(&self.pieces[q as usize].piece);
-                    let gq = self.pieces[q as usize].piece.ground;
-                    for &(a, b) in &mine {
-                        for &(c, d) in &theirs {
-                            let Some((s0, s1)) = shared(a, b, c, d) else {
-                                continue;
-                            };
-                            let kind = if wetness(gq) == 1 {
-                                Kind::Wade
-                            } else {
-                                Kind::Swim
-                            };
-                            let li = self.links.len() as u32;
-                            let p0 = self.add_portal([r, NONE], s0, s1, li, 0);
-                            let p1 = self.add_portal([q, NONE], s0, s1, li, 1);
-                            let dy = self.portals[p0 as usize].world[1]
-                                - self.portals[p1 as usize].world[1];
-                            self.links.push(LinkRec {
-                                id: shore_id(ground, shore_n(kind, s0, s1)),
-                                kind,
-                                door: None,
-                                blocked: None,
-                                ends: [vec![p0], vec![p1]],
-                                cost: dy.unsigned_abs() as u32,
-                                width: 0,
-                                gone: false,
-                            });
-                        }
+                    .cloned()
+                    .unwrap_or_default();
+                for y in near {
+                    if y == x || (new.contains(&y) && y < x) {
+                        continue;
                     }
+                    let wet = |q: u32| self.pieces[q as usize].water.is_some();
+                    let (q, r) = match (wet(x), wet(y)) {
+                        (false, false) => continue,
+                        (true, false) => (x, y),
+                        (false, true) => (y, x),
+                        (true, true) if self.wet_rank(x) < self.wet_rank(y) => (x, y),
+                        (true, true) => (y, x),
+                    };
+                    self.join_wet(ground, q, r);
                 }
             }
         }
@@ -1131,30 +1128,12 @@ impl Map {
                 square: Some((i, j)),
                 version,
             };
-            for (w, pc) in wet {
-                let q = self.pieces.len() as u32;
-                self.by_patch
-                    .entry((ground, Some((i, j))))
-                    .or_default()
-                    .push(q);
-                self.pieces.push(PieceRec::new(
-                    at,
-                    PieceBody {
-                        frame: 0,
-                        bounds: bounds_of(&pc),
-                        piece: pc,
-                        water: Some(w),
-                        adj: OnceLock::new(),
-                        corners: OnceLock::new(),
-                    },
-                ));
-            }
+            self.add_wet(at, wet);
         }
         for q in first_wet..self.pieces.len() as u32 {
             let Some((i, j)) = self.pieces[q as usize].at.square else {
                 continue;
             };
-            let mine = edges(&self.pieces[q as usize].piece);
             let near: Vec<u32> = [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)]
                 .iter()
                 .filter_map(|(di, dj)| self.by_patch.get(&(ground, Some((i + di, j + dj)))))
@@ -1164,48 +1143,87 @@ impl Map {
                 .filter(|&r| r < first_wet || r > q)
                 .collect();
             for r in near {
-                let theirs = edges(&self.pieces[r as usize].piece);
-                let (gq, gr) = (
-                    self.pieces[q as usize].piece.ground,
-                    self.pieces[r as usize].piece.ground,
-                );
-                for &(a, b) in &mine {
-                    for &(c, d) in &theirs {
-                        let Some((s0, s1)) = shared(a, b, c, d) else {
-                            continue;
-                        };
-                        if gq == gr {
-                            self.add_portal([q, r], s0, s1, NONE, 0);
-                            continue;
-                        }
-                        let (lo, hi) = if wetness(gq) < wetness(gr) {
-                            (q, r)
-                        } else {
-                            (r, q)
-                        };
-                        let kind = if wetness(gq).max(wetness(gr)) == 1 {
-                            Kind::Wade
-                        } else {
-                            Kind::Swim
-                        };
-                        let li = self.links.len() as u32;
-                        let p0 = self.add_portal([lo, NONE], s0, s1, li, 0);
-                        let p1 = self.add_portal([hi, NONE], s0, s1, li, 1);
-                        let dy =
-                            self.portals[p0 as usize].world[1] - self.portals[p1 as usize].world[1];
-                        self.links.push(LinkRec {
-                            id: shore_id(ground, shore_n(kind, s0, s1)),
-                            kind,
-                            door: None,
-                            blocked: None,
-                            ends: [vec![p0], vec![p1]],
-                            cost: dy.unsigned_abs() as u32,
-                            // A shore is as wide as its stretch of edge: never too narrow (B12).
-                            width: 0,
-                            gone: false,
-                        });
-                    }
+                self.join_wet(ground, q, r);
+            }
+        }
+    }
+
+    /// Puts a square's wet pieces (each with its water's index) on the map, after what its square holds.
+    fn add_wet(&mut self, at: PatchAt, wet: Wet) {
+        let list = self.by_patch.entry((at.node, at.square)).or_default();
+        for (w, pc) in wet {
+            list.push(self.pieces.len() as u32);
+            self.pieces.push(PieceRec::new(
+                at,
+                PieceBody {
+                    frame: 0,
+                    bounds: bounds_of(&pc),
+                    piece: pc,
+                    water: Some(w),
+                    adj: OnceLock::new(),
+                    corners: OnceLock::new(),
+                },
+            ));
+        }
+    }
+
+    /// Where a wet piece of the open ground comes in a whole build's order (#5602): by square, z then x, then as its
+    /// square lists it. A square cut again keeps its pieces' order, so this is the same however the map was built.
+    pub(crate) fn wet_rank(&self, q: u32) -> (i32, i32, usize) {
+        let at = self.pieces[q as usize].at;
+        let sq = at.square.unwrap_or_default();
+        let k = self
+            .by_patch
+            .get(&(at.node, at.square))
+            .and_then(|l| l.iter().position(|&r| r == q))
+            .unwrap_or(usize::MAX);
+        (sq.1, sq.0, k)
+    }
+
+    /// Joins the wet piece `q` to the piece `r` (dry, or wet and after `q` in [`Map::wet_rank`]'s order) across each
+    /// stretch of edge they share, measured along `q`'s edges: a plain portal between pieces of one ground, else a
+    /// shore link, its end 0 on the drier piece.
+    fn join_wet(&mut self, ground: Id, q: u32, r: u32) {
+        let mine = edges(&self.pieces[q as usize].piece);
+        let theirs = edges(&self.pieces[r as usize].piece);
+        let (gq, gr) = (
+            self.pieces[q as usize].piece.ground,
+            self.pieces[r as usize].piece.ground,
+        );
+        for &(a, b) in &mine {
+            for &(c, d) in &theirs {
+                let Some((s0, s1)) = shared(a, b, c, d) else {
+                    continue;
+                };
+                if gq == gr {
+                    self.add_portal([q, r], s0, s1, NONE, 0);
+                    continue;
                 }
+                let (lo, hi) = if wetness(gq) < wetness(gr) {
+                    (q, r)
+                } else {
+                    (r, q)
+                };
+                let kind = if wetness(gq).max(wetness(gr)) == 1 {
+                    Kind::Wade
+                } else {
+                    Kind::Swim
+                };
+                let li = self.links.len() as u32;
+                let p0 = self.add_portal([lo, NONE], s0, s1, li, 0);
+                let p1 = self.add_portal([hi, NONE], s0, s1, li, 1);
+                let dy = self.portals[p0 as usize].world[1] - self.portals[p1 as usize].world[1];
+                self.links.push(LinkRec {
+                    id: shore_id(ground, shore_n(kind, s0, s1)),
+                    kind,
+                    door: None,
+                    blocked: None,
+                    ends: [vec![p0], vec![p1]],
+                    cost: dy.unsigned_abs() as u32,
+                    // A shore is as wide as its stretch of edge: never too narrow (B12).
+                    width: 0,
+                    gone: false,
+                });
             }
         }
     }
@@ -1251,14 +1269,23 @@ impl Map {
                 .first()
                 .is_some_and(|v| i64::from(v[1]) == y)
         };
-        // The piece among `qs` the segment's middle lies on, within the grid's rounding.
-        // The open ground is one level, its plan at 0, and an end on it stands on its terrain (#3227): any height.
+        // The piece among `qs` the segment's middle lies on, within the grid's rounding: the nearest, then the first
+        // in its square's order (a square's own before the one beside, below).
+        // The open ground is one level, its plan at 0, and an end on it stands on its terrain (#3227): any height. An
+        // end meets its dry ground only, as a whole build meets it before the water is mapped (#5602): never a wet
+        // piece a square cut again or a building read again finds there.
         let on = |m: &Map, qs: &mut dyn Iterator<Item = u32>, mid: [i64; 2]| {
-            qs.filter(|&q| m.pieces[q as usize].at.square.is_some() || at_y(m, q))
-                .map(|q| (m.off_piece(q, mid), q))
-                .min()
-                .filter(|&(d, _)| d <= MEET_OFF)
-                .map(|(_, q)| q)
+            qs.filter(|&q| {
+                if m.pieces[q as usize].at.square.is_some() {
+                    m.dry(q)
+                } else {
+                    at_y(m, q)
+                }
+            })
+            .map(|q| (m.off_piece(q, mid), q))
+            .min()
+            .filter(|&(d, _)| d <= MEET_OFF)
+            .map(|(_, q)| q)
         };
         let mut out = Vec::new();
         if let Some(&(first, n)) = base.get(&e.floor) {
@@ -1534,34 +1561,48 @@ impl Map {
     }
 
     /// As [`Map::spot`], on ground a body with `has` may stand on: wading ground with wading, water with swimming.
+    /// Of the pieces that hold the point, the nearest `at.y` in height, then the drier (a body on a shore's line is
+    /// ashore), then the square first in [`squares_at`]' order (#5602): never the piece's number, which a square cut
+    /// again changes.
     pub fn spot_for(&self, node: Id, at: Vec3, has: Mask) -> Option<Spot> {
         let p = [mm(at.x), mm(at.z)];
-        if let Some(list) = self.by_patch.get(&(node, None)) {
-            return self.spot_in(list, p, at.y, has);
-        }
-        // The open ground: the point's own square, then, on a square's edge line, the squares that share it (#5594).
-        squares_at(p)
-            .find_map(|sq| self.spot_in(self.by_patch.get(&(node, Some(sq)))?, p, at.y, has))
+        let best = match self.by_patch.get(&(node, None)) {
+            Some(list) => self.spot_in(list, 0, p, at.y, has),
+            // The open ground: the point's own square and, on a square's edge line, the squares that share it (#5594).
+            None => squares_at(p)
+                .enumerate()
+                .filter_map(|(k, sq)| {
+                    self.spot_in(self.by_patch.get(&(node, Some(sq)))?, k, p, at.y, has)
+                })
+                .min(),
+        };
+        best.map(|((.., q), y)| Spot {
+            piece: q,
+            at: [p[0], y, p[1]],
+        })
     }
 
-    /// The spot at `p` (mm) on a piece of `list` a body with `has` may stand on, the nearest `at_y` (µm) in height.
-    fn spot_in(&self, list: &[u32], p: [i64; 2], at_y: i64, has: Mask) -> Option<Spot> {
+    /// The best piece of `list` (the `rank`th square of [`squares_at`], or a floor's) holding `p` (mm) that a body with
+    /// `has` may stand on, by [`Map::spot_for`]'s order, with its height: (height off `at_y` (µm), wetness, `rank`, the
+    /// piece). Two pieces of one square and one ground keep their order however the square was cut, so the number
+    /// breaks only that tie.
+    fn spot_in(
+        &self,
+        list: &[u32],
+        rank: usize,
+        p: [i64; 2],
+        at_y: i64,
+        has: Mask,
+    ) -> Option<((i64, u8, usize, u32), i64)> {
         list.iter()
             .filter(|&&q| may_stand(self.pieces[q as usize].piece.ground, has))
             .filter_map(|&q| {
-                let y = self.pieces[q as usize]
-                    .piece
-                    .vertices
-                    .first()
-                    .map(|v| i64::from(v[1]))?;
+                let pc = &self.pieces[q as usize].piece;
+                let y = pc.vertices.first().map(|v| i64::from(v[1]))?;
                 self.locate(q, p, y)?;
-                Some(((y - mm(at_y)).abs(), q, y))
+                Some((((y - mm(at_y)).abs(), wetness(pc.ground), rank, q), y))
             })
             .min()
-            .map(|(_, q, y)| Spot {
-                piece: q,
-                at: [p[0], y, p[1]],
-            })
     }
 
     /// As [`Map::spot`], or, for a point within `tol` mm of a piece of the patch at its height (a link's end on the
@@ -1588,19 +1629,20 @@ impl Map {
         };
         let y = mm(at.y);
         // The open ground is one level, its plan at 0; a body on it stands at the terrain's height (N11a, #2735).
+        // The nearest piece, then the square first in `squares_at`' order (#5602), never the square cut last.
         lists
             .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|&&q| self.dry(q))
-            .filter(|&&q| {
+            .enumerate()
+            .flat_map(|(k, l)| l.into_iter().flatten().map(move |q| (k, q)))
+            .filter(|&(_, &q)| self.dry(q))
+            .filter(|&(_, &q)| {
                 open || self.pieces[q as usize]
                     .piece
                     .vertices
                     .first()
                     .is_some_and(|v| i64::from(v[1]) == y)
             })
-            .map(|&q| {
+            .map(|(k, &q)| {
                 let (t, d2, mut near) = self.gap(q, p);
                 // Rounded onto the grid, the nearest point of a slanted edge may lie just off the piece: it is taken
                 // a millimetre at a time towards its triangle's middle until it stands on it.
@@ -1615,11 +1657,11 @@ impl Map {
                         near[1] + (m[1] - near[1]).signum(),
                     ];
                 }
-                (d2, q, near)
+                (d2, k, q, near)
             })
             .min()
             .filter(|&(d2, ..)| d2 <= sq(tol))
-            .map(|(_, q, near)| Spot {
+            .map(|(_, _, q, near)| Spot {
                 piece: q,
                 at: [near[0], y, near[1]],
             })
@@ -2496,7 +2538,8 @@ impl Map {
         }
         if !found {
             // The link that failed: the first this body cannot use on the route a body with every ability takes;
-            // when there is none, of the links it came to, the one whose far end is nearest the goal.
+            // when there is none, of the links it came to, the one whose far end is nearest the goal, then the least
+            // id (#5602: a link's number depends on how the map was built).
             let (relaxed, ..) = self.search(sc, tree, from, to, ALL);
             let first = if relaxed {
                 self.chain(sc).iter().find_map(|&(_, via)| {
@@ -2507,8 +2550,12 @@ impl Map {
             } else {
                 None
             };
-            let pick =
-                first.or_else(|| failed.iter().min_by_key(|f| (f.2, f.0)).map(|f| (f.0, f.1)));
+            let pick = first.or_else(|| {
+                failed
+                    .iter()
+                    .min_by_key(|f| (f.2, self.links[f.0 as usize].id))
+                    .map(|f| (f.0, f.1))
+            });
             let detail = match pick {
                 Some((l, why)) => format!(
                     "link {}: {why}{}",

@@ -310,7 +310,10 @@ pub fn guard_kept(
         Fresh::Whole(a) => (a.0.clone(), &[][..]),
         Fresh::Squares(squares, _, bs) => {
             let mut m = known.map.clone();
-            let cut = squares.iter().map(|(sq, p, _)| (*sq, p.clone())).collect();
+            let cut = squares
+                .iter()
+                .map(|(sq, p, _, wet)| (*sq, p.clone(), wet.clone()))
+                .collect();
             m.replace_squares(g, v(g), cut, &link_of)?;
             (m, &bs[..])
         }

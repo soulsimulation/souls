@@ -4,13 +4,14 @@
 //! The ground is the sim test's (`sim/tests/edit_order.rs`): a wading pond (x 4 to 8 m) beside a swimming pond (x 8
 //! to 12 m), both z 4 to 9 m, and a box across the line between the open ground's squares (0, 0) and (1, 0) at
 //! (16, 12) m. The creator places three walls, each cutting its square again in the running world: one in (0, 0), one
-//! in (1, 0), and one on the wading pond's north shore at (6, 9) m. The sim test shows that the running ground then
-//! differs from the ground built whole at the shore (wading or dry), under the shore wall (wading ground left there)
-//! and on the square line (which square's piece a near spot is on). Souls walk, not wade, in a served world (nothing
-//! calls `Town::allow`), so this measures whether a walker's served walk sees any of it.
+//! in (1, 0), and one on the wading pond's north shore at (6, 9) m. Before #5602's fix the sim test showed the running
+//! ground then differed from the ground built whole at the shore (wading or dry), under the shore wall (wading ground
+//! left there) and on the square line (which square's piece a near spot is on); since the fix it shows none. Souls
+//! walk, not wade, in a served world (nothing calls `Town::allow`), so this measures a walker's served walks.
 //!
-//! Four Souls each walk, one at a time, to a point and back to where they started: west of the ponds, east of them,
-//! beside the square line's box, and just north of the shore wall. The world is killed and served again (from its
+//! Five Souls each walk, one at a time, to a point and back to where they started: west of the ponds, east of them,
+//! beside the square line's box, just north of the shore wall, and into the shore wall (never stood inside, running or
+//! restarted). The world is killed and served again (from its
 //! log alone, or from a checkpoint), and the same walks are walked again. Each walk's answer and where its Soul comes
 //! to rest ([`rest`]) are printed, and compared with the same walk before the restart.
 //!
@@ -79,13 +80,16 @@ fn ponds() -> String {
     )
 }
 
-/// The walks: each Soul's point, mm.
-const TO: [[i64; 2]; 4] = [
+/// The walks: each Soul's point, mm. The last is inside the wall placed on the shore after the world was built.
+const TO: [[i64; 2]; 5] = [
     [3_000, 6_500],
     [14_500, 6_500],
     [16_000, 11_100],
     [6_000, 10_200],
+    INTO_SHORE_WALL,
 ];
+/// A point inside the shore wall, on the wading pond's north shore line: no ground to stand on, running or restarted.
+const INTO_SHORE_WALL: [i64; 2] = [6_000, 9_000];
 
 /// One Soul's walk out and back: the out answer and where it rested, then the back answer and where it rested.
 type Round = ((u64, String), Vec3, (u64, String), Vec3);
@@ -212,11 +216,22 @@ fn run(kind: Restart) {
             differ.push(k);
         }
     }
-    // Today (#5602): a walker's served walks are the same before and after the restart, within 50 mm.
+    // #5602: a walker's served walks are the same before and after the restart, within 50 mm.
     assert!(
         differ.is_empty(),
         "[{kind:?}] walks that differ after the restart: {differ:?}"
     );
+    // The walk into the wall placed on the shore after the world was built: the running world gives it no ground
+    // there, as the restarted world, built whole, gives none (before #5602's fix, the running world kept the pond's
+    // wading ground under it).
+    let k = TO.len() - 1;
+    let goal = v3(INTO_SHORE_WALL[0] * 1000, 0, INTO_SHORE_WALL[1] * 1000);
+    for (when, r) in [("running", &before[k]), ("restarted", &after[k])] {
+        assert!(
+            gap(r.1, goal) > 300_000,
+            "[{kind:?}] {when}: a walker never stands inside the shore wall: {r:?}"
+        );
+    }
 }
 
 #[test]
