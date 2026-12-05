@@ -1,8 +1,10 @@
 // The act scorecard (K13, #6063) from a client trace: the battery itself runs on a local world (acts.mjs run).
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { ERRANDS, scorecard, printable, UNREACHABLE } from './acts.mjs';
-import { CAUSES } from '../../v2/client/src/stats/stats.mjs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ERRANDS, scorecard, printable, readTrace, CAUSES, UNREACHABLE } from './acts.mjs';
 
 const T = Date.parse('2026-12-05T10:00:00Z');
 // Four errands: a walk taken at once, a sit refused by the world then sent again, a read the client stopped, and a
@@ -54,4 +56,16 @@ test('the battery: about 40 errands of every family asked, a probe for each reac
   for (const family of ['walk', 'sit', 'take', 'read', 'eat', 'speak', 'join']) assert.ok(ERRANDS.some((e) => e.does === family && !e.probe), family);
   const aimed = new Set(ERRANDS.filter((e) => e.probe).map((e) => e.probe));
   for (const cause of CAUSES.filter((c) => c !== 'accepted-first')) assert.ok(aimed.has(cause) || UNREACHABLE[cause], cause);
+});
+
+test('the causes and the trace are the client\'s own: its closed list, its files read as written', () => {
+  const source = readFileSync(new URL('../../v2/client/src/stats/stats.mjs', import.meta.url), 'utf8');
+  assert.deepEqual(JSON.parse(/export const CAUSES = (\[[^\]]*\])/.exec(source)[1].replaceAll("'", '"')), CAUSES);
+  const home = mkdtempSync(join(tmpdir(), 'k13-')), dir = join(home, 'souls', 's_ab-0', 'runtime');
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'trace.old.jsonl'), '{"k":"cmd","op":"look"}\n');
+    writeFileSync(join(dir, 'trace.jsonl'), '{"k":"send","seq":1}\nnot json\n{"k":"answer","seq":1}\n');
+    assert.deepEqual(readTrace(home, 's_ab-0').map((r) => r.k), ['cmd', 'send', 'answer']);
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });

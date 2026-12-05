@@ -19,17 +19,25 @@
 // Commands and bytes per achieved act are given twice: as the client's `stats` counts them (every daemon request,
 // the CLI's own waiting polls included) and as the seat saw them (the commands it ran, the bytes they printed).
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { isMain } from '../lib/is-main.mjs';
-import { CAUSES } from '../../v2/client/src/stats/stats.mjs';
-import { openTrace } from '../../v2/client/src/stats/trace.mjs';
-import { runtimeOf } from '../../v2/client/src/home/home.mjs';
 
 export const TEMPLATE = 'worlds/templates/eden-district.json';
 /** The house the errands happen in and around (short walks keep the battery under ten minutes). */
 const HOUSE = 'eden-house-3';
 const ACCEPTED = new Set(['accepted-first', 'accepted-rank-unstated']);
+/** The client's closed list of first-send causes (v2/client/src/stats/stats.mjs `CAUSES`; read as data, never
+ *  imported: nothing outside v2/ imports from it). acts.test.mjs checks the two agree. */
+export const CAUSES = ['accepted-first', 'accepted-rank-unstated', 'stopped-locally', 'refused-stale', 'refused-never', 'refused-load', 'expired'];
+
+/** The client's own trace of a Soul in `home` (v2/client/src/stats/trace.mjs: `<home>/souls/<soul>/runtime/`,
+ *  `trace.old.jsonl` then `trace.jsonl`), read as the files it writes. */
+export function readTrace(home, soul) {
+  const dir = join(home, 'souls', soul, 'runtime');
+  return ['trace.old.jsonl', 'trace.jsonl'].map((f) => join(dir, f)).flatMap((f) => (existsSync(f) ? readFileSync(f, 'utf8').split('\n') : []))
+    .filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
+}
 /** Causes a CLI seat cannot reach: the client takes an expiry only on the daemon's socket, never from a command. */
 export const UNREACHABLE = { expired: 'the CLI sends no expiry, so no act of a seat can expire' };
 
@@ -163,7 +171,7 @@ export async function run({ dir, log = console.log }) {
     // Otto walks to the house while Wren runs her errands, so the join errands need not wait for him
     const room = ((await otto.cli('find', 'living room')).found ?? []).find((r) => (r.in ?? '').includes(HOUSE));
     if (room) await otto.cli('act', room.id);
-    const trace = openTrace(runtimeOf(wren.home, wren.soul).dir);
+    const trace = { read: () => readTrace(wren.home, wren.soul) };
     const commands = [];
     let errand = null;
     const cli = async (...words) => {
