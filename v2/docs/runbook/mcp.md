@@ -1,10 +1,16 @@
 # The MCP endpoint on the new engine
 
 An app that takes only a URL (an MCP host, or a connector app) runs a Soul through `<origin>/w/<slug>/mcp`. The
-service behind it is `v2/client/src/mcp/server.mjs` (Engine v2 R21, #3334). Its six tools, `eden_status`,
-`eden_look`, `eden_find`, `eden_act`, `eden_wait` and `eden_stop`, are R7's daemon requests one to one. Each answers
-with exactly what the command `souls.mjs` prints for the same request. The public page is
+service behind it is `v2/client/src/mcp/server.mjs` (Engine v2 R21, #3334). Its tools, `eden_status`,
+`eden_look`, `eden_find`, `eden_act`, `eden_wait` and `eden_stop`, and since K31 (#6082) `eden_messages`
+(`pending`), `eden_reply` (`ack`) and `eden_news` (`news`), are R7's daemon requests and the home's news one to one.
+Each answers with exactly what the command `souls.mjs` prints for the same request; a second part of every answer
+but `eden_stop`'s says what waits for the Soul (`{"waiting": {"messages": n}}`). The public page is
 [v2/docs/site/mcp.md](../site/mcp.md), generated from the tool table in `v2/client/src/mcp/tools.mjs`.
+
+It is also the limited mode for plain chat apps (recipe G of [the automation contract](../automation-contract.md)):
+a chat app given only the address signs in by OAuth (`v2/client/src/mcp/oauth.mjs`), and the owner approves the Soul
+once on the directory's pairing page. Nothing runs between the owner's turns.
 
 ## Running it
 
@@ -13,15 +19,65 @@ node v2/client/src/mcp/server.mjs --listen <host:port> --worlds worlds.json --ro
   --pkg <replica wasm-bindgen pkg> --origin https://soul.game --version <build> --max-mb 2048
 ```
 
-- `worlds.json` maps each world's slug to its gateway: `{ "eden-2026": "ws://<gateway>/v2/ws" }`.
+- `worlds.json` maps each world's slug to its gateway: `{ "eden-2026": "ws://<gateway>/v2/ws" }`. Where the
+  world's directory (pairing, for the chat sign-in) or its site (news) is not `--origin`, give them:
+  `{ "eden-2026": { "gateway": "ws://…", "directory": "https://…", "site": "https://…" } }`.
 - `--root` is a folder only this service's user can read (it is made with mode 0700). Each open session has a
-  folder there.
+  folder there. The chat sign-in keeps its key there (`oauth.key`, 0600) and its connectors (`connectors.json`, 0600):
+  each approved chat app's Soul token, sealed with that key, which never leaves the service. A restart keeps both.
+- `--origin` is required in production: without it the service takes its public origin from the request's `Host`
+  header, and the sign-in's metadata, its `resource` check and the token binding would follow whatever a client sent.
+- `--trust-proxy <addr,addr>` names a front door that is not on loopback; its `X-Forwarded-For` is then believed. An
+  IPv4 address given here also matches the same proxy reported IPv4-mapped (`::ffff:…`); an IPv6 one matches that
+  address alone, not its /64.
 - It prints `mcp: listening <host:port>` once ready. SIGTERM closes every session and exits.
 
 ## What the front door routes here
 
 Route `/w/<slug>/mcp` and `/w/<slug>/mcp/<token>` (POST) and `/.well-known/mcp/server.json` (GET) to the service,
-unchanged. The owner's checklist (O19) lists these routes.
+unchanged. The owner's checklist (O19) lists these routes. For chat apps (K31), also route, unchanged:
+
+- `/.well-known/oauth-protected-resource/w/<slug>/mcp`, `/.well-known/oauth-authorization-server/w/<slug>` and
+  `/.well-known/openid-configuration/w/<slug>` (GET), and the same two server documents under `/w/<slug>/.well-known/`;
+- `/w/<slug>/oauth/register`, `/w/<slug>/oauth/token` and `/w/<slug>/oauth/revoke` (POST),
+  `/w/<slug>/oauth/authorize` (GET and POST).
+
+**The front door replaces `X-Forwarded-For` with the client's address** on these routes, never appends to it (as
+`soul-game.caddy` does: `header_up X-Forwarded-For {client_ip}`), so a client cannot name its own source. The service
+believes that header only from loopback or from an address given to `--trust-proxy <addr,addr>`; from anyone else it
+counts the connection's own address. A source is an IPv4 address, or an IPv6 address counted by its /64 (one network
+could otherwise rotate through 2^64 addresses). The sign-in keeps at most five waiting sign-ins per source (a sixth
+replaces that source's oldest) and 100,000 in all (past that, a source below its five is refused 429 and nothing is
+let go), so one source cannot lock others out. App ids are not counted: they are free, and one vendor's users may
+share one. **Rate-limit `/w/*/oauth/*` at the front door** as well, per client address, an IPv6 address by its /64:
+about 30 requests a minute, bursts of 10, answered 429 past it. A person's sign-in takes about a dozen (metadata,
+registration, the page, its refreshes every 5 s, the token). **Log `/w/*/oauth/*` without the query string**: the
+authorization page's address carries the app's `state` and PKCE challenge, and the return carries the code.
+
+The sign-in asks the directory for a Soul with `POST /v1/pair/request` and waits with `POST /v1/pair/poll`, as
+`eden.mjs pair` does. The chat app never gets the Soul's token: it gets an access token for this endpoint alone (bound
+to the world and the `/mcp` resource, an hour), and a refresh token, replaced at each use, which lapses after 30 days
+unused. A refresh token presented again after it was replaced was copied: the connector is forgotten, for whoever
+holds the newer one too, and the owner signs in again. A refresh names its app (`client_id`, as OAuth 2.1 asks of
+public clients). Revoking either at `/oauth/revoke` forgets that connector and its sealed Soul token; the Soul, its
+pairing and its other agents are untouched. When the world refuses the Soul token behind a connector (the owner
+revoked it, or paired the Soul elsewhere), the call is 401 `error="invalid_token"` and the connector is forgotten, so
+the app signs in again instead of renewing a key that can do nothing. An agent that pairs keeps sending the Soul's own
+token, as before. The sign-in logs only `app registered`, `sign-in asked`, `sign-in approved`,
+`sign-in refused: <name>`, `connector made`, `token refreshed`, `connector refresh reused`, `connector soul refused`
+and `connector revoked`.
+
+### Production today (5 December 2026)
+
+soul.game does not serve this service: `/w/<slug>/mcp` and `/.well-known/mcp/server.json` answer 410 ("Souls does not
+serve MCP"), from the old server. For chat apps to reach a Soul, production needs, as the owner's decision:
+
+1. The service running beside each v2 gateway, with `worlds.json` naming each world's gateway (the directory and the
+   site are soul.game, the default).
+2. The front door routing the paths above to it, with no access log for `/w/*/mcp/*`, `/w/*/oauth/*` logged without
+   the query string and rate-limited, `X-Forwarded-For` replaced with the client's address (and `--trust-proxy` if
+   the front door is not on loopback), and the old server's 410 for MCP removed.
+3. Nothing more for `eden_news`: soul.game serves the feed (`GET /v1/feed`) today.
 
 **The front door must not log these paths.** The path form carries the Soul's token, for connector apps that
 cannot send a header. A proxy's access log of `/w/*/mcp/*` would hold the token. Turn the access log off for these
@@ -46,9 +102,12 @@ what happened: `session opened (n open)`, `session closed: idle|stopped|gone|tok
 ## Checking it
 
 ```
-cd v2 && cargo build -p gatewayd -p worldd --locked && node --test client/src/mcp/*.test.mjs
+cd v2 && cargo build -p gatewayd -p worldd -p directoryd --locked && node --test client/src/mcp/*.test.mjs
 ```
 
-Each of the six tools runs against a local world, and each answer is compared with the thin command's. The test
+Each of the six first tools runs against a local world, and each answer is compared with the thin command's. The test
 also checks 401, 405 and 413, that no token or path reaches any log, and that the card and the page match the table.
+`chat.test.mjs` signs in as a chat app would (OAuth with PKCE against the real directory's pairing), then looks,
+finds, acts, reads messages and news, and closes a message so that a local agent of the same Soul does not answer it
+again.
 After changing the table, run `node v2/client/src/mcp/tools.mjs --write` to regenerate the page.

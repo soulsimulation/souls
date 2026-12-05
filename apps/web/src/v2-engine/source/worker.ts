@@ -87,6 +87,7 @@ const nameKey = (b: Uint8Array) => `n:${hex(b)}`;
 const SAID = 'souls:said';
 const SAID_PRIVATELY = 'souls:said-privately'; // #3775: who spoke in a private conversation, and when; no words
 const PLACE_NAME = 4;
+const ALIASES = 101, WHAT = 106, PLACE_IN = 107, PART_BOX = 108; // the catalog's fields (docs/design/soul-catalog.md)
 const MOVED = 'souls:form-move', RUN_ENDED = 'souls:form-ended';
 const NAME = 30;
 const DESCRIPTION = 31;
@@ -149,8 +150,18 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   if (seats instanceof Map) rec.seats = Object.fromEntries([...seats].map(([k, c]) => [num(k), encode(c)]));
   if (f.has(32)) rec.body = hex(f.get(32) as Uint8Array);
   if (f.get(33) instanceof Uint8Array) (rec as NodeRec & { look?: string }).look = new TextDecoder().decode(f.get(33) as Uint8Array); // V3: a Soul's own look's params (G2)
-  const placeName = f.get(PLACE_NAME);
+  // A place's name: the import's 32-byte hash, or (K18, #6069) a creator's words by reference, as are its aliases
+  // (field 101) and description (106); a named place's building (107) and a labelled part's box (108).
+  const placeName = f.get(PLACE_NAME), nameRef = refOf(placeName);
   if (placeName instanceof Uint8Array && placeName.length === 32) rec.placeName = nameKey(placeName);
+  else if (nameRef) (rec.placeName = nameRef), (rec.creatorNamed = true);
+  const aliases = refOf(f.get(ALIASES)), what = refOf(f.get(WHAT));
+  if (aliases) rec.aliases = aliases;
+  if (what) rec.what = what;
+  const inside = f.get(PLACE_IN);
+  if (Array.isArray(inside) && Array.isArray(inside[0])) rec.placeIn = { building: key(inside[0] as IdValue), level: inside.length > 1 ? num(inside[1]) : null };
+  const box = f.get(PART_BOX);
+  if (Array.isArray(box) && box.length === 6) rec.partBox = box.map(num);
   // R4 (0.134): a creator's tint, `[part, rgb]` rows (field 145)
   const tint = f.get(145);
   const text = (t: unknown) => (typeof t === 'string' ? t : t instanceof Uint8Array ? new TextDecoder().decode(t) : null);
@@ -285,11 +296,13 @@ async function run(stream: URL) {
   };
   const resolveWords = (nodes: NodeRec[]) => {
     for (const r of nodes) {
-      const refs = [r.name, r.description, r.placeName].filter((x): x is string => !!x);
+      const refs = [r.name, r.description, r.placeName, r.aliases, r.what].filter((x): x is string => !!x);
       if (refs.length) named.set(r.id, refs); else named.delete(r.id);
       if (r.name) r.name = words.get(r.name) ?? null;
       if (r.description) r.description = words.get(r.description) ?? null;
       if (r.placeName) r.placeName = words.get(r.placeName) ?? null;
+      if (r.aliases) r.aliases = words.get(r.aliases) ?? null;
+      if (r.what) r.what = words.get(r.what) ?? null;
       if (r.texts) for (const k in r.texts) { const ref = r.texts[k]; r.texts[k] = ref ? words.get(ref) ?? null : null; }
     }
   };
@@ -462,7 +475,7 @@ async function run(stream: URL) {
       const f = e.get(2) as Map<number, unknown>, ref = refOf(f.get(1));
       if (ref) said.push({ speaker: key(e.get(3) as IdValue), at: num(e.get(4)), length: num(f.get(4)), reach: num(f.get(2)), ref, words: null });
     }
-    const refs = [...said.filter(x => !x.private).map(x => x.ref), ...nodes.flatMap(r => [r.name, r.description, r.placeName, ...Object.values(r.texts ?? {})])].filter((r): r is string => !!r);
+    const refs = [...said.filter(x => !x.private).map(x => x.ref), ...nodes.flatMap(r => [r.name, r.description, r.placeName, r.aliases, r.what, ...Object.values(r.texts ?? {})])].filter((r): r is string => !!r);
     // N8 (28 Nov): its words through the read ahead, as a catch-up's are: read one part at a time, they were 4.8 of the
     // 10 to 12 s a cold Verdelis Eden took to reach now (44 parts, each naming a word none had given). Not needed, the
     // read ahead's is let go.
