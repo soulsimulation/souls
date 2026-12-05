@@ -125,8 +125,8 @@ test('#5922: status says the client in use, the one served, the skill copy\'s an
   serving = '1.1.0';
 });
 
-test('the skill and the home\'s guide say: at a session\'s start, ask the owner before `upgrade`', () => {
+test('the skill and the home\'s guide say: at a session\'s start, run `upgrade` and tell the owner what changed', () => {
   const skill = readFileSync(join(dirname(CLI), '../../skill/SKILL.md'), 'utf8');
-  assert.match(skill, /\*\*First rule:\*\* at session start, an answer with `update`: tell your owner the new version \(`to`\) and ask; only on their yes, `upgrade`/);
-  assert.match(guideText([{ id: SOUL, name: 'Oriel', world: 'eden' }]), /status`[^*]*An answer with `update`: tell me its version and ask before you `upgrade`/);
+  assert.match(skill, /\*\*First rule:\*\* at session start, run `upgrade`: it installs a newer client when your world serves one/);
+  assert.match(guideText([{ id: SOUL, name: 'Oriel', world: 'eden' }]), /status`[^*]*First run `node eden\.mjs upgrade` \(it installs a newer client when there is one\); tell me the version when it changed/);
 });
