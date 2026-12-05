@@ -558,3 +558,23 @@ test('a history bundle standing turn precedes its later bundled motion samples',
       moved ? 'the later walking heading wins after the as-at-read turn' : 'the as-at-read standing orientation is not postponed');
   }
 });
+
+test('a default body takes its hands from the world node\'s default family; with none published it draws as before', async () => {
+  const { nativeHandsOf } = await import('../../../../mars/viewer/app/engine-view/held-projection.ts');
+  const family = { kind: 'souls:body@1', resources: [{ name: 'souls:leg-left', class: 1 }, { name: 'souls:hand-left', class: 2, slot: 1 }, { name: 'souls:hand-right', class: 2, slot: 2 }] };
+  const recordOf = (published: object | null, extra: object = {}) => {
+    const b = new V2Bridge({ rulesVersion: 'test/1' });
+    const ground = node('w.0', null, [0, 0, 0], { kind: 'souls:place@1', ...(published ? { family: published } : {}) });
+    const ada = node('b.7', 'w.0', [0, 0, 0], { kind: 'souls:body@1', soul: 'soul-abc-7', name: 'Ada', at: T0, ...extra });
+    b.receive({ t: 'snapshot', s: { nodes: [ground, ada], removed: [] } });
+    for (let n = 0; n < 4; n++) b.receive(part(n, [['b.7', 'w.0', null, T0 + n * 500_000, 0, 0, 0]]));
+    const c = b.view.takes.chunks[0], take = c.take as unknown as Take;
+    return Object.values(take.finalState!.entities).find((e) => e.kind === 'human')?.body;
+  };
+  const hands = nativeHandsOf(recordOf(family));
+  assert.deepEqual(hands, { body: 'b.7', kind: 'souls:body@1', resources: [['souls:leg-left', 1], ['souls:hand-left', 2, 1], ['souls:hand-right', 2, 2]] });
+  assert.equal(recordOf(null), undefined, 'no family published: no body record, the default person as before');
+  assert.equal(recordOf({ ...family, kind: 'souls:other@1' }), undefined, 'a family for another kind does not speak for this body');
+  assert.equal(recordOf({ ...family, resources: family.resources.slice(0, 1) }), undefined, 'a family that names no hand adds nothing');
+  assert.equal(nativeHandsOf(recordOf(family, { body: 'ab'.repeat(32) })), undefined, 'a body wearing a catalogue body is its kind file\'s to describe');
+});

@@ -510,7 +510,7 @@ export class TakePeople {
       const before=this.heldSampleOnce(id,at-1e-6,current),after=this.heldSampleOnce(id,at,current);
       if(!before||!after){boundaries.length=0;known=false;continue;}
       const a=heldArmBinding(before),b=heldArmBinding(after);
-      if(a===undefined||b===undefined||before.nativeHands?.kindHash!==after.nativeHands?.kindHash){boundaries.length=0;known=false;continue;}
+      if(a===undefined||b===undefined||before.nativeHands?.kindHash!==after.nativeHands?.kindHash||before.nativeHands?.kind!==after.nativeHands?.kind){boundaries.length=0;known=false;continue;}
       // Known empty predecessors establish entry. A first already-held snapshot never supplies a fictitious pickup.
       if(!known&&before.heldEntries?.entries.length===0)known=true;
       const hands=heldArmHands(before,after);
