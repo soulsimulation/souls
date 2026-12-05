@@ -2724,16 +2724,47 @@ impl Bodies {
         self.live.get(&body).map(|(id, _)| *id)
     }
 
-    /// Intent `id` ended (its deadline passed): its walk stops where the body is, now ([`Cut::Stopped`]). A sit, a lie
-    /// or a rise is short and runs to its end, so a seat is never left half taken ([`Cut::Finishing`]): the world
-    /// ends the act when its move ends. `None`: no move is going for it.
+    /// Intent `id` ended (its Soul stopped it, its way was blocked, or its agent took control): its walk stops where
+    /// the body is, now ([`Cut::Stopped`]). A sit, a lie or a rise is short and runs to its end, so a seat is never
+    /// left half taken ([`Cut::Finishing`]): the world ends the act when its move ends. `None`: no move is going for it.
     pub fn cancel(&mut self, id: Id) -> Option<Cut> {
+        self.end_move(id, false)
+    }
+
+    /// Intent `id`'s deadline passed (`act.timed-out`): as [`Bodies::cancel`], and a walk it stops is then stepped
+    /// back out of any body's room it stopped in, as a walk refused `goal-unreachable` is (#5711, #6040). Only the
+    /// deadline does this: a stop its Soul or its agent asked for leaves the body where it is (#5774).
+    pub fn time_out(&mut self, id: Id) -> Option<Cut> {
+        self.end_move(id, true)
+    }
+
+    fn end_move(&mut self, id: Id, step_back: bool) -> Option<Cut> {
         self.waiting.retain(|w| w.id != id);
         let (&body, &(_, live)) = self.live.iter().find(|(_, (i, _))| *i == id)?;
         if !matches!(live, Live::Walk) {
             return Some(Cut::Finishing);
         }
+        // #6040: read before the ending drops its ask and its place.
+        let thing = self.runner.thing_of(body);
+        let goal = self
+            .runner
+            .granted
+            .get(&body)
+            .copied()
+            .or_else(|| self.walked_to.get(&id).and_then(|(_, p)| *p))
+            .filter(|_| step_back);
         self.runner.end_order(body);
+        if let Some(goal) = goal {
+            let _ = self.unstuck.ladder.step_back(
+                &mut self.runner,
+                &self.town,
+                body,
+                id,
+                WALK,
+                goal,
+                thing,
+            );
+        }
         self.live.remove(&body);
         self.walked_to.remove(&id);
         Some(Cut::Stopped)

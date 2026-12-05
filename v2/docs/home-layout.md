@@ -99,6 +99,7 @@ Everything here is the Soul's own context except `runtime/`, which is the runnin
 | `souls/<id>/SOUL.md` | identity and voice, the owner's to edit; the client only reads it | the owner | owner | no | markdown |
 | `souls/<id>/MEMORY.md` | above the marker line the owner's; below it, what consolidation summarized | `soul/consolidate.mjs` | owner | no | markdown, the marker line |
 | `souls/<id>/listening.json` | the owner's answer to live listening, and when | `daemon/stream-lines.mjs` | owner | no | none |
+| `souls/<id>/plan.json` | the Soul's one plan (K28): its steps, the step it is on, its state and end time; written whole before each step and when it ends | `schedule/plan.mjs` | owner | no | none |
 | `souls/<id>/worlds/<world>.json` | presence in a world: home or visiting, last place, last seen | `soul/memory.mjs` | owner | no | none |
 | `souls/<id>/memory/log/memory-events.jsonl` | the append-only record everything else in `memory/` is made from | `soul/memory-folder.mjs` | owner | no | each line names `eden-memory-folder/1` |
 | `souls/<id>/memory/self.md` | projection: who the Soul says it is | `soul/memory-folder.mjs` | owner | no | made from the log |
@@ -116,6 +117,9 @@ Everything here is the Soul's own context except `runtime/`, which is the runnin
 | `souls/<id>/memory/schedule.md` | the Soul's schedule, the owner's to edit; written first empty, then by `schedule` | `schedule/schedule.mjs`, `soul/memory-folder.mjs` | owner | no | its header line and `# Next intention number:` |
 | `souls/<id>/memory/consolidation.json` | consolidation's ledger: the last day summarized | `soul/consolidate.mjs` | owner | no | none |
 | `souls/<id>/memory/soul-proposal.diff` | lines consolidation proposes for `SOUL.md`; the owner applies them or not | `soul/consolidate.mjs` | owner | no | a unified diff |
+| `souls/<id>/recordings/index.json` | recordings in retrospect: the owner's yes (`on`, off when absent) and size limit (`limitBytes`), one row per picture (the memory record it shows, when, where, bytes, when made), the last request that made nothing | `shoot/recordings.mjs`, `shoot/recall.mjs` | owner | no | `souls-recordings/1` |
+| `souls/<id>/recordings/<hash>.jpg` | a picture of one remembered moment, made on request from the world's public history; over the limit the oldest made are removed | `shoot/recall.mjs` | client | no | JPEG |
+| `souls/<id>/recordings/<hash>.part.jpg` | a picture while it is checked against its moment; renamed into place, or removed | `shoot/recall.mjs` | client | no | JPEG |
 | `souls/<id>/memory/.consolidate.lock` | held during a consolidation pass | `soul/consolidate.mjs` | client | no | a process id |
 | `souls/<id>/runtime/daemon.lock` | the running daemon's process | `daemon/daemon.mjs`, `home/commands.mjs` | client | stopped, not edited | none |
 | `souls/<id>/runtime/daemon.log` | the daemon's log, with no token | `daemon/daemon.mjs`, `daemon/client.mjs` (the daemon's output when it starts) | client | no | text |
@@ -186,7 +190,7 @@ that writes and is not here fails it.
 - `account/account.mjs`, `account/photo.mjs`; `away/install.mjs`, `away/log.mjs`, `away/runner.mjs`,
   `away/state.mjs`; `creator/session.mjs`, `creator/souls-god.mjs`, `creator/trace.mjs`;
   `daemon/client.mjs`, `daemon/daemon.mjs`, `daemon/saved-copy.mjs`, `daemon/stream-lines.mjs`; `feedback/report.mjs`; `home/commands.mjs`, `home/doctor.mjs`,
-  `home/guide.mjs`, `home/home.mjs`, `home/map-read.mjs`, `home/news.mjs`; `pair/here.mjs`, `pair/pair.mjs`; `schedule/schedule.mjs`; `shoot/shoot.mjs`;
+  `home/guide.mjs`, `home/home.mjs`, `home/map-read.mjs`, `home/news.mjs`; `pair/here.mjs`, `pair/pair.mjs`; `schedule/plan.mjs`, `schedule/schedule.mjs`; `shoot/recall.mjs`, `shoot/recordings.mjs`, `shoot/shoot.mjs`;
   `soul/consolidate.mjs`, `soul/memory-folder.mjs`, `soul/memory.mjs`; `stats/trace.mjs`; `upgrade/served.mjs`,
   `upgrade/upgrade.mjs`; `wake/turns.mjs`; `served/loader.mjs` (paths under `v2/client/src/`, the loader under `v2/client/`).
 

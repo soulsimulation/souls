@@ -7,7 +7,9 @@ old name. Serving and packaging it is R17's.
 
 ## What it promises
 
-- **Small.** Under 5 kB (4,019 bytes at 0.1.0, with R15's schedule and R20's line): it sits in the model's context every turn, so every line is paid for.
+- **Small.** A core of at most 6,000 bytes (K32, #6083): it sits in the model's context every turn, so every line is
+  paid for. The rest is help pages (`help <topic>`, at most 2,500 bytes each, `v2/client/src/help/`), read only when
+  the core's index or an answer's `help` field names one. The rules: `v2/client/src/help/README.md`.
 - **Versioned with the client.** Its front matter carries `metadata.version` and `metadata.client`; the skill and the
   client move together.
 - **The loop:** look, find the id, act in one call with a ranked list (best first, up to 5, the rest fallbacks),

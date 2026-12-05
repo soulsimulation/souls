@@ -3,8 +3,11 @@
 // it came from. What another Soul or a world said is carried apart, as `said: {by, words}`, for the page to quote as
 // theirs; it is never folded into a sentence of ours. The rules for what is notable and how others' words are marked
 // follow `digest` (../soul/digest.mjs); fewer, better entries.
+// #6086 (K35): it also reads the Soul's recordings index (../shoot/recordings.mjs): an entry whose records name a place
+// can be filmed (`film`, the record to ask for), and one already filmed carries its picture's record (`recording`).
 import { join } from 'node:path';
 import { readLog } from '../soul/digest.mjs';
+import { placeOfRecord, readRecordings, summaryOf } from '../shoot/recordings.mjs';
 
 const DAYS = 7, PEOPLE = 30, PLACES = 30, REFS = 4, SAID_WORDS = 40;
 const flat = (v) => String(v ?? '').replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim();
@@ -41,8 +44,10 @@ export function soulDay(soulDir, { days = DAYS } = {}) {
   const arrivals = new Map(), talks = new Map(), solo = new Map(), failed = new Map();
   let lastArrival = null;
 
+  const placed = new Set();   // records that name a place: a moment there can be filmed
   for (const { kind, value: e } of records) {
     learn(e);
+    if (kind === 'event' && placeOfRecord(e)) placed.add(e.id);
     const day = dayOf(e.at), at = e.at;
     if (kind === 'remember') {
       if (e.goal) {
@@ -138,13 +143,15 @@ export function soulDay(soulDir, { days = DAYS } = {}) {
     const all = [...acts.entries()], ids = all.flatMap(([, i]) => i);
     entries(day).push({ at, when: null, text: `Also did, on its own: ${all.map(([a, i]) => (i.length > 1 ? `${a} (${i.length} times)` : a)).join(', ')}.`, ...refsOf(ids) });
   }
-  const shape = (e) => ({ at: e.at, when: e.when ?? null, text: e.text, ...(e.said ? { said: e.said } : {}), refs: e.refs, moreRefs: e.moreRefs });
+  const recordings = summaryOf(readRecordings(soulDir), soulDir), filmed = new Set(recordings.items.map((r) => r.record));
+  const shape = (e) => ({ at: e.at, when: e.when ?? null, text: e.text, ...(e.said ? { said: e.said } : {}), refs: e.refs, moreRefs: e.moreRefs,
+    film: e.refs.find((r) => placed.has(r)) ?? null, recording: e.refs.find((r) => filmed.has(r)) ?? null });
   for (const r of arrivals.values()) if (r.passing) { const d = dayOf(r.at), left = byDay.get(d).filter((x) => x !== r); if (left.length) byDay.set(d, left); else byDay.delete(d); }
   const dayList = [...byDay.entries()].sort(([a], [b]) => b.localeCompare(a)).slice(0, days)
     .map(([day, list]) => ({ day, entries: list.map(shape).sort((a, b) => a.at.localeCompare(b.at)) }));
   const notable = [...byDay.values()].reduce((n, l) => n + l.length, 0);
   return {
-    records: records.length, since: records[0]?.value.at ?? null, notable, thin: notable < 3, daysKept: byDay.size,
+    records: records.length, since: records[0]?.value.at ?? null, notable, thin: notable < 3, daysKept: byDay.size, recordings,
     days: dayList,
     people: [...people.values()].sort((a, b) => String(b.last).localeCompare(String(a.last))).slice(0, PEOPLE)
       .map((p) => ({ id: p.id, name: p.name, firstMet: p.firstMet ? { at: p.firstMet.at, place: where(p.firstMet.place) } : null, meetings: p.meetings, heard: p.heard, last: p.last,

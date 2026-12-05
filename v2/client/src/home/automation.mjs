@@ -18,6 +18,7 @@ import { readState } from '../away/state.mjs';
 import { costCap, ownerBudget } from '../away/budget.mjs';
 import { readLog, turnTokens } from '../away/log.mjs';
 import { listed, readSchedule } from '../schedule/schedule.mjs';
+import { planFile, readPlan, stateOf } from '../schedule/plan.mjs';
 import { listeningOf } from '../daemon/stream-lines.mjs';
 import { budgetOf, readAutomation, readTurns, setAutomation } from '../wake/turns.mjs';
 
@@ -65,7 +66,7 @@ async function soulView(home, soul, { askSoul, now, away }) {
     soul, client: running ? 'running' : 'not running',
     listening: { answer, attached: streams > 0, how, ...(answer === 'yes' && !streams ? { warning: 'your owner said yes to listening, but no listener is attached' } : {}) },
     wakeRules: rules, waiting: running ? (snap?.pending ?? []).filter((p) => p.kind !== 'message').length : (saved.wake?.queue ?? []).length,
-    schedule: schedule.entries.filter((e) => e.status === 'waiting'), plan: null,
+    schedule: schedule.entries.filter((e) => e.status === 'waiting'), plan: stateOf(readPlan(planFile(home, soul))),
     reflexes, away: { ownerPresent: snap?.ownerPresent ?? null, skipped: (away.skip ?? []).includes(soul) },
     openMessages: open,
   };
@@ -101,7 +102,7 @@ export function linesOf({ paused, budget, spent, away, souls }) {
   ];
   for (const s of souls) {
     lines.push(`${s.soul}: client ${s.client}; listening ${s.listening.attached ? s.listening.how : s.listening.how ?? 'none'}${s.listening.warning ? ` (${s.listening.warning})` : ''}; ` +
-      `${s.wakeRules.length} wake rule${s.wakeRules.length === 1 ? '' : 's'}, ${s.waiting} waiting; ${s.schedule.length} scheduled; plan none; ${s.reflexes.length} reflex${s.reflexes.length === 1 ? '' : 'es'}${s.reflexes.some((x) => x.lastFired) ? ` (last fired ${s.reflexes.map((x) => x.lastFired).filter(Boolean).sort().at(-1)})` : ''}` +
+      `${s.wakeRules.length} wake rule${s.wakeRules.length === 1 ? '' : 's'}, ${s.waiting} waiting; ${s.schedule.length} scheduled; plan ${s.plan ? `${s.plan.id} ${s.plan.status}${s.plan.step ? ` at step ${s.plan.step} of ${s.plan.of}` : ''}` : 'none'}; ${s.reflexes.length} reflex${s.reflexes.length === 1 ? '' : 'es'}${s.reflexes.some((x) => x.lastFired) ? ` (last fired ${s.reflexes.map((x) => x.lastFired).filter(Boolean).sort().at(-1)})` : ''}` +
       `${s.openMessages.length ? `; ${s.openMessages.length} open message${s.openMessages.length === 1 ? '' : 's'} from you, the oldest since ${s.openMessages[0].since}` : ''}.`);
   }
   return lines;

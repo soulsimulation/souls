@@ -117,7 +117,8 @@ test('Away is labelled the fallback for a closed agent app: status, away on, hel
   assert.match(on.say, /as the fallback for when your agent app is closed/);
   const away = help('/nowhere', null, 'away').text;
   assert.match(away, /Away is the fallback for when your agent app is closed/);
-  assert.match(away, /While the app is open, a listener in the chat \(`stream`, `help listening`\) answers sooner and is the better way/);
-  assert.match(away, /`away cost <tokens a day>`/);
-  assert.match(help('/nowhere', null, 'listening').modes.away, /^the fallback for a closed agent app/);
+  assert.match(away, /While the app is open, a listener in the chat \(`stream`\) answers sooner and is the better way/);
+  // K32 (#6083): the tuning is in help away-setup, and help listening prints the automation page.
+  assert.match(help('/nowhere', null, 'away-setup').text, /`away cost <tokens a day>`/);
+  assert.match(help('/nowhere', null, 'listening').text, /away mode \(below\): the fallback for a closed agent app/);
 });

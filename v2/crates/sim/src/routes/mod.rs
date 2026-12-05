@@ -148,6 +148,11 @@ type Key = ([i64; 3], [i64; 2], [i64; 2]);
 /// that stops short of its wall's inner face (the Mars campus's Mimos: its end lies 50 mm off the floor).
 const MEET_OFF: i64 = 60;
 
+/// How far a route's aim at a square's edge keeps from the ends of the stretch two pieces share there, mm (#6145): a
+/// walker's line [`View::round`](crate::walk::town::View) moves its corners out that far, so a walker aiming beside
+/// a pond's or a wall's corner still passes it.
+const AIM_OFF: i64 = 200;
+
 const NONE: u32 = u32::MAX;
 /// In a search's `via`: reached across a link (its index below this bit), not across a piece.
 const LINK: u32 = 1 << 31;
@@ -344,7 +349,8 @@ pub struct Route {
     pub hops: Vec<Hop>,
     /// The first piece's line, from the start to where the body leaves it (or the goal), mm in its frame.
     pub first_line: Vec<[i64; 2]>,
-    /// The portals crossed, each one's middle in the ground's frame, mm, from start to goal.
+    /// The portals crossed, each where the walker aims at it (where the measured line crosses it, or its middle, #6145)
+    /// in the ground's frame, mm, from start to goal.
     pub waypoints: Vec<[i64; 3]>,
     /// Its length by the coarse search, mm.
     pub length: u64,
@@ -469,18 +475,41 @@ fn cross(o: [i64; 2], a: [i64; 2], b: [i64; 2]) -> i64 {
 /// Where a walk from `s` to `t` (mm) crosses the portal `a`–`b`: where the straight line between them meets it, else
 /// the portal's end that makes the way through it shorter.
 fn crossing(a: [i64; 2], b: [i64; 2], s: [i64; 2], t: [i64; 2]) -> [i64; 2] {
-    let (ca, cb) = (i128::from(cross(s, t, a)), i128::from(cross(s, t, b)));
-    let (ds, dt) = (i128::from(cross(a, b, s)), i128::from(cross(a, b, t)));
-    // `a` and `b` on either side of the line s–t (or on it), and `s` and `t` on either side of the portal's.
-    if ca != cb && ca * cb <= 0 && ds * dt <= 0 {
-        let k = |u: i64, v: i64| u + (i128::from(v - u) * ca / (ca - cb)) as i64;
-        return [k(a[0], b[0]), k(a[1], b[1])];
+    if let Some(c) = meets(a, b, s, t) {
+        return c;
     }
     if len2(s, a) + len2(a, t) <= len2(s, b) + len2(b, t) {
         a
     } else {
         b
     }
+}
+
+/// Where the straight line from `s` to `t` (mm) meets the portal `a`–`b`, if it does.
+fn meets(a: [i64; 2], b: [i64; 2], s: [i64; 2], t: [i64; 2]) -> Option<[i64; 2]> {
+    let (ca, cb) = (i128::from(cross(s, t, a)), i128::from(cross(s, t, b)));
+    let (ds, dt) = (i128::from(cross(a, b, s)), i128::from(cross(a, b, t)));
+    // `a` and `b` on either side of the line s–t (or on it), and `s` and `t` on either side of the portal's.
+    (ca != cb && ca * cb <= 0 && ds * dt <= 0).then(|| {
+        let k = |u: i64, v: i64| u + (i128::from(v - u) * ca / (ca - cb)) as i64;
+        [k(a[0], b[0]), k(a[1], b[1])]
+    })
+}
+
+/// The point `c` on the portal `a`–`b` (mm) moved along it to at least [`AIM_OFF`] from each end; the portal's middle
+/// where it is shorter than twice that.
+fn off_ends(a: [i64; 2], b: [i64; 2], c: [i64; 2]) -> [i64; 2] {
+    let l = len2(a, b);
+    if l <= 2 * AIM_OFF {
+        return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    }
+    let u = [i128::from(b[0] - a[0]), i128::from(b[1] - a[1])];
+    let along = (i128::from(c[0] - a[0]) * u[0] + i128::from(c[1] - a[1]) * u[1]) / i128::from(l);
+    let s = along.clamp(i128::from(AIM_OFF), i128::from(l - AIM_OFF));
+    [
+        a[0] + (u[0] * s / i128::from(l)) as i64,
+        a[1] + (u[1] * s / i128::from(l)) as i64,
+    ]
 }
 
 /// The part of the segment `a`–`b` inside the box `[x0, z0, x1, z1]` (mm), if any: Liang–Barsky, its bounds kept
@@ -1346,6 +1375,16 @@ impl Map {
         out
     }
 
+    /// The point `p` (mm, x and z in piece `q`'s frame) at the piece's height, in the ground's frame, mm.
+    fn world_at(&self, q: u32, p: [i64; 2]) -> [i64; 3] {
+        let pc = &self.pieces[q as usize];
+        let y = pc.piece.vertices.first().map_or(0, |v| i64::from(v[1]));
+        let w = self.frames[pc.frame as usize]
+            .point(Vec3::new(p[0] * 1000, y * 1000, p[1] * 1000))
+            .unwrap_or(Vec3::ZERO);
+        [mm(w.x), mm(w.y), mm(w.z)]
+    }
+
     fn add_portal(
         &mut self,
         pieces: [u32; 2],
@@ -1354,18 +1393,13 @@ impl Map {
         link: u32,
         side: u8,
     ) -> u32 {
-        let pc = &self.pieces[pieces[0] as usize];
-        let y = pc.piece.vertices.first().map_or(0, |v| i64::from(v[1]));
-        let mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-        let w = self.frames[pc.frame as usize]
-            .point(Vec3::new(mid[0] * 1000, y * 1000, mid[1] * 1000))
-            .unwrap_or(Vec3::ZERO);
+        let world = self.world_at(pieces[0], [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
         let id = self.portals.len() as u32;
         self.portals.push(Portal {
             pieces,
             a,
             b,
-            world: [mm(w.x), mm(w.y), mm(w.z)],
+            world,
             link,
             side,
         });
@@ -2591,16 +2625,10 @@ impl Map {
             });
         }
         hops.dedup();
-        let waypoints = chain
-            .iter()
-            .filter(|(p, _)| *p != goal)
-            .map(|(p, _)| self.portals[*p as usize].world)
-            .collect();
         let length = u64::from(sc.seen[goal as usize].1);
-        let target = chain
-            .first()
-            .filter(|(p, _)| *p != goal)
-            .map_or(goal_xz, |(p, _)| self.portals[*p as usize].mid());
+        let aims = self.aims(sc, &chain, start_xz, goal_xz, length);
+        let waypoints = aims.iter().map(|&(q, at)| self.world_at(q, at)).collect();
+        let target = aims.first().map_or(goal_xz, |&(_, at)| at);
         let first_line = (self.line_full(sc, from.piece, start_xz, side, target)).line;
         Ok(Route {
             size: self.size,
@@ -2611,6 +2639,95 @@ impl Map {
             crossed: chain,
             searched,
         })
+    }
+
+    /// Where a walker aims at each portal of `chain` but the goal, from `start` to `end` (mm): a piece of the portal
+    /// and the point on it, in that piece's frame. On a chain that crosses no link, the line [`Map::walked_in`]
+    /// measures: each crossing where the straight way on from the last one to the goal meets the portal, kept
+    /// [`AIM_OFF`] from its ends (#6145: a square's edge is up to 16 m long, and a walker aimed at its middle walked
+    /// up to 8 m aside and back), as long as that way is the shorter, as `walked_in` takes the shorter: on a route of
+    /// one or two crossings exactly as `walked_in` weighs it, on a longer one over its first two pieces. Otherwise,
+    /// across a link (the goal lies on another frame), and where the walker's straight stretch past its first edge
+    /// would run into something the measured line goes round, each portal's middle.
+    fn aims(
+        &self,
+        sc: &mut Scratch,
+        chain: &[(u32, u32)],
+        start: [i64; 2],
+        end: [i64; 2],
+        length: u64,
+    ) -> Vec<(u32, [i64; 2])> {
+        let goal = self.portals.len() as u32;
+        let middles = || {
+            (chain.iter().filter(|(p, _)| *p != goal))
+                .map(|&(p, _)| {
+                    (
+                        self.portals[p as usize].pieces[0],
+                        self.portals[p as usize].mid(),
+                    )
+                })
+                .collect()
+        };
+        let plain = chain.iter().all(|&(p, via)| {
+            via & LINK == 0 && (p == goal || self.portals[p as usize].link == NONE)
+        });
+        if !plain {
+            return middles();
+        }
+        let mut at = start;
+        let aims: Vec<(u32, [i64; 2])> = (chain.iter().filter(|(p, _)| *p != goal))
+            .map(|&(p, _)| {
+                let por = &self.portals[p as usize];
+                // Where the straight way on misses the portal, the measured line crosses at its nearer end. An end
+                // on a squares' corner is open ground going on into the next square; any other end is where
+                // something stands, which the walker's straight stretch to it would run into: it aims at the middle.
+                let corner =
+                    |p: [i64; 2]| p[0].rem_euclid(SQUARE) == 0 && p[1].rem_euclid(SQUARE) == 0;
+                at = match meets(por.a, por.b, at, end) {
+                    Some(c) => off_ends(por.a, por.b, c),
+                    None => match crossing(por.a, por.b, at, end) {
+                        c if corner(c) => off_ends(por.a, por.b, c),
+                        _ => por.mid(),
+                    },
+                };
+                (por.pieces[0], at)
+            })
+            .collect();
+        if aims.is_empty() {
+            return aims;
+        }
+        // Which way is shorter, weighed over the first `AHEAD` pieces (a walker is given only the first two aims, and
+        // searched for again at each edge), then straight on to the goal; to the goal itself when it lies within
+        // them. Through the middles the search's own cost to the last of them (`length` to the goal).
+        // The walker goes on from its first aim straight to the second (or the goal), whatever stands on that piece
+        // (#5650): where the piece's own line there bends, the straight stretch would run into what it bends round,
+        // so the middles are kept.
+        const AHEAD: usize = 2;
+        let k = aims.len().min(AHEAD);
+        let (mut by_aims, mut at, mut bends) = (0u64, start, false);
+        for (j, &(_, via)) in chain.iter().enumerate().take(k + 1) {
+            let to = match aims.get(j) {
+                Some(&(_, to)) if j < k => to,
+                _ if j == aims.len() => end,
+                _ => break,
+            };
+            let line = self.line_in(sc, via, at, to);
+            by_aims += line.windows(2).map(|w| len2(w[0], w[1])).sum::<i64>() as u64;
+            bends |= j == 1 && line.windows(2).filter(|w| w[0] != w[1]).count() > 1;
+            at = to;
+        }
+        let by_middles = if k == aims.len() {
+            length
+        } else {
+            by_aims += len2(at, end) as u64;
+            let p = chain[k - 1].0;
+            u64::from(sc.seen[p as usize].1) + len2(self.portals[p as usize].mid(), end) as u64
+        };
+        if !bends && by_aims < by_middles {
+            aims
+        } else {
+            middles()
+        }
     }
 
     /// [`Map::walked_in`] with the map's own scratch.

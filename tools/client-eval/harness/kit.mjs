@@ -126,9 +126,11 @@ export async function run({ dir, idleMs = 120_000, makeHarness = null, log = con
     log(`idle for ${secs(idleMs)} s`);
     await sleep(idleMs);
     const idleTurns = turns.length - before;
+    // The contract's step 3: no more turns than the recipe's own number (0 for B; 60 ÷ the limit an hour for C).
+    const idleAllowed = harness.idleTurns?.(idleMs) ?? 0;
     const a3 = await answered('kit step 3: still there?');
-    rows.push({ step: '3 idle', pass: idleTurns === 0 && a3.startMs !== null && a3.startMs <= 30_000 && a3.closeMs !== null && a3.closeMs <= 120_000,
-      startS: secs(a3.startMs), closeS: secs(a3.closeMs), idleTurns, note: `idle ${secs(idleMs)} s` });
+    rows.push({ step: '3 idle', pass: idleTurns <= idleAllowed && a3.startMs !== null && a3.startMs <= 30_000 && a3.closeMs !== null && a3.closeMs <= 120_000,
+      startS: secs(a3.startMs), closeS: secs(a3.closeMs), idleTurns, note: `idle ${secs(idleMs)} s; at most ${idleAllowed} turns` });
 
     // 4. The harness killed while idle, and between a hand and its answer, then started again.
     await harness.kill();

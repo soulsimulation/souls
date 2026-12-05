@@ -38,6 +38,7 @@ export const OPS = [
   'pair',
   'part',
   'pending',
+  'plan',
   'pray',
   'prayers',
   'query',
@@ -160,7 +161,7 @@ export function requestOf(argv, env = process.env) {
   // history's --soul is its question; --as is the Soul asking.
   const asking = args.includes('history');
   // #3703: whatson's and calendar's own flags are theirs alone (`remember --place` is another command's).
-  const own = ['whatson', 'calendar'].includes(args[0]) ? ['--hours', '--place', '--in'] : args[0] === 'find' ? ['--in', '--verb'] : args[0] === 'browse' ? ['--kind'] : [];
+  const own = ['whatson', 'calendar'].includes(args[0]) ? ['--hours', '--place', '--in'] : args[0] === 'find' ? ['--in', '--verb', '--state'] : args[0] === 'browse' ? ['--kind'] : [];
   for (const name of ['--soul', '--limit', '--since', '--until', '--at', '--thing', '--as', '--missed', '--for', '--close', '--to', '--gesture', '--budget', '--cursor', '--key', ...own]) {
     const k = args.indexOf(name);
     if (k >= 0) { opts[name.slice(2)] = args[k + 1]; args.splice(k, 2); }
@@ -221,7 +222,7 @@ export function requestOf(argv, env = process.env) {
   // #5926: `--kinds` shows a creator's kind records too, which context and find leave out by default.
   if ((op === 'context' || op === 'find') && rest.includes('--kinds')) { req.kinds = true; rest.splice(rest.indexOf('--kinds'), 1); }
   if (op === 'context') { req.words = rest.join(' '); if (opts.cursor !== undefined) req.cursor = Number(opts.cursor); }
-  if (op === 'find') { req.words = rest.join(' '); if (opts.limit) req.limit = Number(opts.limit); if (opts.in) req.in = opts.in; if (opts.verb) req.verb = opts.verb; }
+  if (op === 'find') { req.words = rest.join(' '); if (opts.limit) req.limit = Number(opts.limit); if (opts.in) req.in = opts.in; if (opts.verb) req.verb = opts.verb; if (opts.state) req.state = opts.state; }
   if (op === 'act' || op === 'can') req.acts = rest.map(forSeconds);
   if ((op === 'act' || op === 'object') && opts.for !== undefined) req.for = opts.for;
   if (op === 'inspect') req.this = rest[0];
@@ -284,6 +285,17 @@ export function requestOf(argv, env = process.env) {
     const w = wakeOf(rest);
     if (w.refused) return w;
     return { req: w, soul: opts.soul };
+  }
+  // K28: `plan '<step>' ...` sets a plan (one quoted step each); `plan` lists it; `plan go [--skip]`; `plan stop`.
+  if (op === 'plan') {
+    const words = [...rest], e = words.indexOf('--ends'), skip = words.includes('--skip');
+    const ends = e >= 0 ? durationMs(words.splice(e, 2)[1]) : undefined;
+    if (ends === null) return { refused: 'plan-ends', detail: '--ends <n>s|m|h' };
+    const [first] = words;
+    if (first === undefined || first === 'list') return { req: { op: 'plan', do: 'list' }, soul: opts.soul };
+    if (first === 'go' && words.length === (skip ? 2 : 1)) return { req: { op: 'plan', do: 'go', skip }, soul: opts.soul };
+    if (first === 'stop' && words.length === 1) return { req: { op: 'plan', do: 'stop' }, soul: opts.soul };
+    return { req: { op: 'plan', do: 'set', steps: words, ...(ends ? { endsMs: ends } : {}) }, soul: opts.soul };
   }
   // K30: the Soul's reflexes; an add needs the owner's yes and is refused with the question to ask.
   if (op === 'reflex') {
