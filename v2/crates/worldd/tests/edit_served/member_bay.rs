@@ -724,61 +724,61 @@ fn all_parent_leaves_after_sheet_wait(c: &mut super::member_steps::Case, parent:
         }
         let pending = worldd::engine::steps::pending_member_leave_answers(tree).unwrap();
         pending_seen |= !pending.is_empty();
-        if let Some(node) = tree.handle(load).and_then(|h| tree.node(h)) {
-            if node.parent() == Some(crew) {
-                assert_eq!(node.place().unwrap().support, Support::Slot);
-                let h = latest_holds
-                    .get(&crew)
-                    .expect("carried sheet has published actual holds");
+        if let Some(node) = tree.handle(load).and_then(|h| tree.node(h))
+            && node.parent() == Some(crew)
+        {
+            assert_eq!(node.place().unwrap().support, Support::Slot);
+            let h = latest_holds
+                .get(&crew)
+                .expect("carried sheet has published actual holds");
+            assert!(
+                h.phase != RELEASED && !h.holds.is_empty(),
+                "no unsupported interval before release"
+            );
+            let held = node.place().unwrap();
+            let crew_pose = sim::ground::scene::xform_to(
+                tree,
+                tree.handle(crew).unwrap(),
+                tree.handle(c.w.ground).unwrap(),
+            )
+            .unwrap();
+            let actual = (
+                crew_pose.point(held.position).unwrap(),
+                crew_pose.rot.then(held.orientation).unwrap(),
+            );
+            for hold in &h.holds {
                 assert!(
-                    h.phase != RELEASED && !h.holds.is_empty(),
-                    "no unsupported interval before release"
+                    belongs(tree, hold.body, crew),
+                    "actual holder remains a member"
                 );
-                let held = node.place().unwrap();
-                let crew_pose = sim::ground::scene::xform_to(
-                    tree,
-                    tree.handle(crew).unwrap(),
-                    tree.handle(c.w.ground).unwrap(),
+                let feet = bodies
+                    .get(&hold.body)
+                    .expect("published necessary holder body");
+                assert!(matches!(feet.support, Support::Surface { height: 0, .. }));
+                worldd::assembly::out_of_reach(
+                    &[worldd::assembly::Carrier {
+                        body: hold.body,
+                        feet: feet.position,
+                        reach: 2_060_000,
+                        grip: hold.middle(),
+                        hands: Some(hold.hands),
+                    }],
+                    actual,
                 )
-                .unwrap();
-                let actual = (
-                    crew_pose.point(held.position).unwrap(),
-                    crew_pose.rot.then(held.orientation).unwrap(),
-                );
-                for hold in &h.holds {
-                    assert!(
-                        belongs(tree, hold.body, crew),
-                        "actual holder remains a member"
-                    );
-                    let feet = bodies
-                        .get(&hold.body)
-                        .expect("published necessary holder body");
-                    assert!(matches!(feet.support, Support::Surface { height: 0, .. }));
-                    worldd::assembly::out_of_reach(
-                        &[worldd::assembly::Carrier {
-                            body: hold.body,
-                            feet: feet.position,
-                            reach: 2_060_000,
-                            grip: hold.middle(),
-                            hands: Some(hold.hands),
-                        }],
-                        actual,
-                    )
-                    .expect("real support contact throughout lowering");
-                }
-                for effect in part
-                    .effects
-                    .iter()
-                    .filter(|e| e.envelope.sequence >= before)
-                {
-                    if let replica::effects::Body::Changes(changes) = &effect.body {
-                        for change in changes {
-                            if let replica::effects::Change::Motion(m) = &change.change
-                                && m.node == crew
-                                && m.pose.frame.node == c.w.ground
-                            {
-                                lowering_samples.insert(m.at, m.pose.position.y);
-                            }
+                .expect("real support contact throughout lowering");
+            }
+            for effect in part
+                .effects
+                .iter()
+                .filter(|e| e.envelope.sequence >= before)
+            {
+                if let replica::effects::Body::Changes(changes) = &effect.body {
+                    for change in changes {
+                        if let replica::effects::Change::Motion(m) = &change.change
+                            && m.node == crew
+                            && m.pose.frame.node == c.w.ground
+                        {
+                            lowering_samples.insert(m.at, m.pose.position.y);
                         }
                     }
                 }
