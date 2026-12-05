@@ -3,8 +3,11 @@
 // holds, `{ id, name, kind, path }`, its name as `brief/copy.mjs` gives it. E1's world-wide index and "where is this
 // Soul" are read through this same search, so there is no second one.
 //
-// A word scores 5 in the name, 4 in the id or an alias, 2 in the kind, 1 in what the row says it is, and a row
+// A word scores 5 in the name, 4 in the id or an alias, 3 in the name or an alias of a place that holds the row by its
+// outline (K16, `../brief/inside.mjs`: "screen in the cinema"), 2 in the kind, 1 in what the row says it is, and a row
 // missing any word scores nothing. The full name scores 100 more, a whole name standing in the words 50 more.
+
+import { insideOf } from '../brief/inside.mjs';
 
 const byName = new Intl.Collator('en', { numeric: true }).compare;
 const STOP = new Set(['the', 'a', 'an', 'to', 'into', 'onto', 'of', 'in', 'at', 'on', 'for', 'and', 'some', 'somewhere', 'place', 'go', 'walk', 'find', 'near', 'nearest', 'closest', 'me']);
@@ -18,6 +21,7 @@ export function score(q, fields) {
   for (const w of q) {
     if (hit(w, fields.name)) s += 5;
     else if (hit(w, fields.id) || hit(w, fields.alias ?? [])) s += 4;
+    else if (hit(w, fields.up ?? [])) s += 3;
     else if (hit(w, fields.kind ?? [])) s += 2;
     else if (hit(w, fields.what ?? [])) s += 1;
     else return 0;
@@ -54,6 +58,30 @@ export function kindWordsOf(e) {
 export function placeName(path) {
   const named = path.filter((n) => !/^[a-z_]+ \d+$/.test(n));
   return (named.length ? named.slice(-3) : path.slice(-2)).reverse().join(', ');
+}
+const NAMELESS = /^[a-z_]+ \d+$/;
+
+/** A place's words for `find`: its name's and its aliases' (K16: a row it holds scores them as `up`). */
+const PLACE_WORDS = new WeakMap();
+const placeWordsOf = (row) => {
+  let w = PLACE_WORDS.get(row);
+  if (!w) PLACE_WORDS.set(row, (w = [...tokensOf(row.name), ...(row.aliases ?? []).flatMap(tokensOf)]));
+  return w;
+};
+
+/**
+ * K16: where a row is, nearest first, at most three names: the named places holding it by their outlines that are in
+ * a building, then the names above it in the tree, then the places with no building (they sit outside every
+ * building). A named place in a building (K14) stands under the open ground, so it is where its building is.
+ */
+export function placeNameIn(rows, ins, row) {
+  const held = ins ? ins.of(row.id).filter((g) => !NAMELESS.test(g.row.name)) : [];
+  const building = row.within?.in !== undefined ? rows.get(row.within.in) : null;
+  const path = building ? [...building.path, building.name] : row.path ?? [];
+  if (!held.length && !building) return path.length ? placeName(path) : null;
+  const tree = path.filter((n) => !NAMELESS.test(n)).reverse();
+  const names = [...held.filter((g) => g.in !== undefined), null, ...held.filter((g) => g.in === undefined)].flatMap((g) => (g ? [g.row.name] : tree));
+  return [...new Set(names)].slice(0, 3).join(', ') || null;
 }
 
 /**
@@ -132,11 +160,17 @@ export function find(rows, words, { limit = 8, within, metres, kinds, kindRows =
   if (!q.length) return { found: [], note: 'Say what to find.' };
   // A row any word scores holds a word each of them hits, and a whole name standing in the words holds one of them:
   // the rows no word hits score nothing, and are passed by without reading them.
-  let x = null, hits = null, list = rows;
+  let x = null, hits = null, list = rows, ins = null;
   if (rows instanceof Map) {
     list = rows.values();
     x = indexOf(rows, kinds);
-    if (x) { hits = new Set(); for (const w of q) rowsHit(x, w, hits); }
+    // K16: the places holding rows by their outlines; a word naming a place reaches the rows it holds
+    ins = insideOf(rows);
+    if (x) {
+      hits = new Set();
+      for (const w of q) rowsHit(x, w, hits);
+      for (const g of ins.places.values()) if (q.some((w) => hit(w, placeWordsOf(g.row)))) for (const id of ins.holds(g.id)) hits.add(rows.get(id));
+    }
   }
   for (const row of list) {
     if (hits && !hits.has(row)) continue;
@@ -148,6 +182,8 @@ export function find(rows, words, { limit = 8, within, metres, kinds, kindRows =
       const own = wordsOf(row), kw = kindWords.get(k);
       w = kw?.length ? { ...own, what: [...own.what, ...kw] } : own;
     }
+    const held = ins?.of(row.id);
+    if (held?.length) w = { ...w, up: held.flatMap((g) => placeWordsOf(g.row)) };
     const full = w.name.join(' ') === q.join(' '), inside = nameIn(q, w.name);
     const s = full ? 100 + score(q, w) : inside ? 50 + inside : score(q, w);
     // #5926: a creator's kind record (`souls:kind`) is no place or thing; it shows only when asked for.
@@ -155,7 +191,8 @@ export function find(rows, words, { limit = 8, within, metres, kinds, kindRows =
     else if (s) out.push({ s, row, m: metres?.(row) ?? Infinity });
   }
   out.sort((a, b) => b.s - a.s || a.m - b.m || byName(String(a.row.name), String(b.row.name)));
-  const found = out.slice(0, limit).map(({ row, m }) => ({ id: row.id, name: row.name, ...(row.page ? { page: row.page } : {}), kind: row.kind, ...(row.soul ? { soul: row.soul, parent: row.parent } : {}), ...(row.path?.length ? { in: placeName(row.path) } : {}), ...(Number.isFinite(m) ? { metres: Math.round(m) } : {}) }));
+  const where = (row) => { const at = ins ? placeNameIn(rows, ins, row) : row.path?.length ? placeName(row.path) : null; return at ? { in: at } : {}; };
+  const found = out.slice(0, limit).map(({ row, m }) => ({ id: row.id, name: row.name, ...(row.page ? { page: row.page } : {}), kind: row.kind, ...(row.soul ? { soul: row.soul, parent: row.parent } : {}), ...where(row), ...(Number.isFinite(m) ? { metres: Math.round(m) } : {}) }));
   return { found, ...(out.length > limit ? { more: out.length - limit } : {}), ...(hidden ? { hidden: { kinds: hidden, show: '--kinds' } } : {}) };
 }
 
