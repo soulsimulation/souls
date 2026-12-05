@@ -76,24 +76,11 @@ fn check_track_support(
     dt: Micros,
     now: Micros,
 ) -> R<()> {
-    preview_track_support(c, body, track, town, dt, now).map(|_| ())
-}
-
-/// The initial body and each actual controller tick, including its completed landing.
-fn preview_track_support(
-    c: &Controller,
-    body: Id,
-    track: &Track,
-    town: &Town,
-    dt: Micros,
-    now: Micros,
-) -> R<Vec<sim::mover::Body>> {
     let blocked = |why: &str| refusal("carry-turn-blocked", format!("{}: {why}", show(body)));
     if dt <= 0 || track.speed <= 0 {
         return Err(blocked("track needs a positive duration and speed"));
     }
     let moved = *c.body(body).ok_or_else(|| blocked("body is missing"))?;
-    let mut samples = vec![moved];
     let build = c
         .build(body)
         .ok_or_else(|| blocked("body build is missing"))?;
@@ -151,7 +138,6 @@ fn preview_track_support(
         floor
             .check_level_chord(&footing, after.pose.position)
             .map_err(|r| blocked(r.name))?;
-        samples.push(*after);
         if preview.carried(body) {
             if after.pose.position == before.pose.position {
                 return Err(blocked("track makes no integer progress"));
@@ -172,7 +158,7 @@ fn preview_track_support(
             "track did not land at its exact supported endpoint",
         ));
     }
-    Ok(samples)
+    Ok(())
 }
 
 impl Engine {
