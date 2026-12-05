@@ -246,7 +246,7 @@ fn n19_a1_a2_the_ground_follows_each_seat_and_removal_and_no_walker_overlaps_a_s
     // A1: each seat (its put) rebuilds the ground under the bay; the part's middle is no ground.
     let mut times = Vec::new();
     for (f, slot, ks) in [(fa, "upright_a", [0, 1]), (fb, "upright_b", [2, 3])] {
-        let act = w.crew(ground, &ks);
+        let act = w.source_crew(f);
         let from = w.place_of(f);
         let target = w.in_bay(slot, vec![], true);
         w.move_part(act, ks, f, from, frame_across, Quat::IDENTITY, &target)
@@ -330,8 +330,9 @@ fn n19_a1_a2_the_ground_follows_each_seat_and_removal_and_no_walker_overlaps_a_s
             .expect("taken out");
         let what = format!("frame taken out of the bay to the stand's {slot}");
         times.push(rebuilt(&kept, &what, taken, from, false));
-        w.leave(act, ks[0]).expect("go");
-        w.leave(act, ks[1]).expect("go");
+        w.assert_held(f, ks);
+        assert_eq!(w.leave(act, ks[0]).unwrap_err().0, "support.holders");
+        w.assert_held(f, ks);
     }
     println!(
         "A1: {} parts seated or taken out, slowest rebuild and install {} µs (bar 1,000,000); {} rebuilds in all",
@@ -361,7 +362,7 @@ fn n19_a3_seating_a_part_where_a_body_stands_is_refused_before_the_lift() {
         w.tree
             .commit(&w.header, &p, &w.seating.rules)
             .expect("a body on the site");
-        let act = w.crew(ground, &[0, 1]);
+        let act = w.source_crew(w.frames[0]);
         let target = w.in_bay("upright_a", vec![], true);
         let before = (w.tree.to_state(), w.seating.parts.len());
         let mut m = w.mint.clone();
