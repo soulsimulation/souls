@@ -15,8 +15,8 @@ import { join } from 'node:path';
 import { request } from '../daemon/client.mjs';
 import { runtimeOf, soulsWithTokens } from './home.mjs';
 import { readState } from '../away/state.mjs';
-import { ownerBudget } from '../away/budget.mjs';
-import { readLog } from '../away/log.mjs';
+import { costCap, ownerBudget } from '../away/budget.mjs';
+import { readLog, turnTokens } from '../away/log.mjs';
 import { listed, readSchedule } from '../schedule/schedule.mjs';
 import { planFile, readPlan, stateOf } from '../schedule/plan.mjs';
 import { listeningOf } from '../daemon/stream-lines.mjs';
@@ -56,7 +56,8 @@ async function soulView(home, soul, { askSoul, now, away }) {
   const rules = (saved.wake?.rules ?? []).filter((r) => r.expiresAt === null || r.expiresAt > now)
     .map((r) => ({ id: r.id, why: r.why, when: r.when, fired: r.fired, ...(r.called ? { called: true } : {}), expiresAt: iso(r.expiresAt) }));
   const reflexes = (saved.reflex?.rules ?? []).filter((r) => r.expiresAt > now && r.fired < r.max)
-    .map((r) => ({ id: r.id, when: r.when, send: r.send, fired: r.fired, max: r.max, expiresAt: iso(r.expiresAt) }));
+    .map((r) => ({ id: r.id, when: r.when, send: r.send, fired: r.fired, max: r.max, expiresAt: iso(r.expiresAt),
+      lastFired: iso(r.lastFired), recent: (r.firings ?? []).map((f) => ({ ...f, at: iso(f.at) })) })); // K30: its firings
   const schedule = listed(readSchedule(join(home, 'souls', soul, 'memory', 'schedule.md')), saved.schedule?.marks ?? {}, now);
   const open = (snap?.pending ?? []).filter((p) => p.kind === 'message').map((m) => ({ id: m.id, since: iso(m.happenedAt) }));
   return {
@@ -75,9 +76,10 @@ export async function automationView({ home, souls = soulsWithTokens(home), askS
   const awayState = readState(home), cap = ownerBudget(awayState, now);
   let awayLog = [];
   try { awayLog = readLog(home); } catch { /* unreadable: no tokens shown */ }
-  const away = { enabled: awayState.enabled === true, skip: awayState.skip ?? [],
-    cap: { hour: cap.hour, day: cap.day, spentLastHour: cap.deliveredLastHour, spentLastDay: cap.deliveredLast24h },
-    quiet: awayState.quiet ?? null, resting: awayState.restingReason ?? cap.restingReason ?? null };
+  const cost = costCap(awayState, [...turnTokens(awayLog, now - DAY_MS).values()], now); // K30: Away's cost cap
+  const away = { enabled: awayState.enabled === true, skip: awayState.skip ?? [], fallback: 'the fallback for a closed agent app',
+    cap: { hour: cap.hour, day: cap.day, spentLastHour: cap.deliveredLastHour, spentLastDay: cap.deliveredLast24h, tokensDay: cost.tokensDay, tokensLastDay: cost.spentLastDay },
+    quiet: awayState.quiet ?? null, resting: awayState.restingReason ?? cost.restingReason ?? cap.restingReason ?? null };
   const each = [];
   for (const soul of souls) each.push(await soulView(home, soul, { askSoul, now, away: awayState }));
   const spent = spending(rows, now, awayLog);
@@ -94,11 +96,11 @@ export function linesOf({ paused, budget, spent, away, souls }) {
     paused ? 'Automation is paused: nothing runs by itself; your messages still reach your Souls. automation resume starts it again.' : 'Automation is running. automation pause stops all of it at once.',
     `Budget: ${budget.hour} turns an hour, ${budget.day} a day, for every Soul and Away together; your own messages are outside it. Spent ${budget.spentLastHour} in the last hour, ${budget.spentLastDay} in the last day${budget.nextAt ? `; the next is free at ${budget.nextAt}` : ''}.`,
     `Last day: ${spent.lastDay.live} live, ${spent.lastDay.away} Away, ${spent.lastDay.free} free (with your message, or found nothing)${on(spent) ? `; latest: ${on(spent)}` : ''}.`,
-    `Away: ${away.enabled ? `on, its own cap ${away.cap.hour} an hour and ${away.cap.day} a day inside the budget (spent ${away.cap.spentLastHour} and ${away.cap.spentLastDay})${away.resting ? `, resting: ${away.resting}` : ''}` : 'off'}.`,
+    `Away (${away.fallback}): ${away.enabled ? `on, its own cap ${away.cap.hour} an hour and ${away.cap.day} a day inside the budget (spent ${away.cap.spentLastHour} and ${away.cap.spentLastDay})${away.cap.tokensDay !== null ? `, ${away.cap.tokensDay} tokens a day (spent ${away.cap.tokensLastDay})` : ''}${away.resting ? `, paused: ${away.resting}` : ''}` : 'off'}.`,
   ];
   for (const s of souls) {
     lines.push(`${s.soul}: client ${s.client}; listening ${s.listening.attached ? s.listening.how : s.listening.how ?? 'none'}${s.listening.warning ? ` (${s.listening.warning})` : ''}; ` +
-      `${s.wakeRules.length} wake rule${s.wakeRules.length === 1 ? '' : 's'}, ${s.waiting} waiting; ${s.schedule.length} scheduled; plan ${s.plan ? `${s.plan.id} ${s.plan.status}${s.plan.step ? ` at step ${s.plan.step} of ${s.plan.of}` : ''}` : 'none'}; ${s.reflexes.length} reflex${s.reflexes.length === 1 ? '' : 'es'}` +
+      `${s.wakeRules.length} wake rule${s.wakeRules.length === 1 ? '' : 's'}, ${s.waiting} waiting; ${s.schedule.length} scheduled; plan ${s.plan ? `${s.plan.id} ${s.plan.status}${s.plan.step ? ` at step ${s.plan.step} of ${s.plan.of}` : ''}` : 'none'}; ${s.reflexes.length} reflex${s.reflexes.length === 1 ? '' : 'es'}${s.reflexes.some((x) => x.lastFired) ? ` (last fired ${s.reflexes.map((x) => x.lastFired).filter(Boolean).sort().at(-1)})` : ''}` +
       `${s.openMessages.length ? `; ${s.openMessages.length} open message${s.openMessages.length === 1 ? '' : 's'} from you, the oldest since ${s.openMessages[0].since}` : ''}.`);
   }
   return lines;

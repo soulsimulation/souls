@@ -37,10 +37,10 @@ export const LISTENING_HELP = {
   kinds: '`stream` prints mail, wake, invite, called, act-end, daemon, update and error lines; `--kinds mail,wake` prints fewer, `--all` adds heard, member and calendar. `--heartbeat 25m` prints a heartbeat line for watchers with idle timeouts.',
   modes: {
     live: 'this chat: answers in seconds, knows the whole conversation, can be corrected mid-act; runs only while the chat is open; installs nothing.',
-    away: 'a scheduled job: works when no chat is open, a fresh agent run within about a minute of something due, only on intentions your owner set; at most 4 runs an hour and 24 a day; installs one OS job.',
+    away: 'the fallback for a closed agent app: a scheduled job, a fresh agent run within about a minute of something due, only on intentions your owner set; at most 4 runs an hour and 24 a day, and a daily cost cap if your owner sets one; installs one OS job. With the app open, live listening is the better way.',
     switch: 'presence: while `stream` holds it, no away turn runs. `status` (`listener`) and `away status` say which is on. Ask about away only after this, as its own question.',
   },
-  none: 'No chat open: away mode (`away on`), or `help schedule-wake`.',
+  none: 'No chat open: away mode (`away on`, the fallback), or `help schedule-wake`.',
 };
 
 /** 0.135 C, A: `help carry`, every step of carrying together and building with parts (carry/carry.mjs). */

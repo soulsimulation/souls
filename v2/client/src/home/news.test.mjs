@@ -109,7 +109,7 @@ test('A1: dashboard prints the home\'s Souls, their worlds and state, and asks n
   writeFileSync(join(home, 'credentials.json'), JSON.stringify({ souls: { [paired]: { garden: { token: `soul-${'01'.repeat(16)}-0.${'a'.repeat(64)}` } } } }), { mode: 0o600 });
   writeFileSync(join(home, 'config.json'), JSON.stringify({ worlds: { garden: { url: `${base}/w/garden/` } }, souls: { [paired]: { id: paired, name: 'Oriel' } } }), { mode: 0o600 });
   mkdirSync(join(home, 'souls', unpaired, 'memory'), { recursive: true });
-  const d = await souls(home, 'dashboard');
+  const d = await souls(home, 'dashboard', '--json');
   assert.equal(d.ok, true);
   const by = Object.fromEntries(d.souls.map((s) => [s.id, s]));
   assert.deepEqual([by[paired].name, by[paired].world, by[paired].state, by[paired].daemon.up, by[paired].memory], ['Oriel', 'garden', 'paired', false, false]);
