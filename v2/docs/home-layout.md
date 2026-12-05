@@ -99,6 +99,7 @@ Everything here is the Soul's own context except `runtime/`, which is the runnin
 | `souls/<id>/SOUL.md` | identity and voice, the owner's to edit; the client only reads it | the owner | owner | no | markdown |
 | `souls/<id>/MEMORY.md` | above the marker line the owner's; below it, what consolidation summarized | `soul/consolidate.mjs` | owner | no | markdown, the marker line |
 | `souls/<id>/listening.json` | the owner's answer to live listening, and when | `daemon/stream-lines.mjs` | owner | no | none |
+| `souls/<id>/plan.json` | the Soul's one plan (K28): its steps, the step it is on, its state and end time; written whole before each step and when it ends | `schedule/plan.mjs` | owner | no | none |
 | `souls/<id>/worlds/<world>.json` | presence in a world: home or visiting, last place, last seen | `soul/memory.mjs` | owner | no | none |
 | `souls/<id>/memory/log/memory-events.jsonl` | the append-only record everything else in `memory/` is made from | `soul/memory-folder.mjs` | owner | no | each line names `eden-memory-folder/1` |
 | `souls/<id>/memory/self.md` | projection: who the Soul says it is | `soul/memory-folder.mjs` | owner | no | made from the log |
@@ -180,7 +181,7 @@ that writes and is not here fails it.
 - `account/account.mjs`, `account/photo.mjs`; `away/install.mjs`, `away/log.mjs`, `away/runner.mjs`,
   `away/state.mjs`; `creator/session.mjs`, `creator/souls-god.mjs`, `creator/trace.mjs`;
   `daemon/client.mjs`, `daemon/daemon.mjs`, `daemon/stream-lines.mjs`; `feedback/report.mjs`; `home/commands.mjs`, `home/doctor.mjs`,
-  `home/guide.mjs`, `home/home.mjs`, `home/map-read.mjs`, `home/news.mjs`; `pair/here.mjs`, `pair/pair.mjs`; `schedule/schedule.mjs`; `shoot/shoot.mjs`;
+  `home/guide.mjs`, `home/home.mjs`, `home/map-read.mjs`, `home/news.mjs`; `pair/here.mjs`, `pair/pair.mjs`; `schedule/plan.mjs`, `schedule/schedule.mjs`; `shoot/shoot.mjs`;
   `soul/consolidate.mjs`, `soul/memory-folder.mjs`, `soul/memory.mjs`; `stats/trace.mjs`; `upgrade/served.mjs`,
   `upgrade/upgrade.mjs`; `wake/turns.mjs`; `served/loader.mjs` (paths under `v2/client/src/`, the loader under `v2/client/`).
 

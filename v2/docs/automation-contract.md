@@ -151,8 +151,13 @@ A step is one of three things:
 | `wait` | a real time, a world time, a length of time, an event (a wake rule's pattern), or a condition on what the Soul perceives; an event or a condition carries a limit, one hour unless given | the time comes, the event happens, the condition holds, or the limit passes |
 | `wake` | a wake point: a note the agent writes to its own future turn | the turn answers |
 
-The syntax is K28's to choose; it must be writable by a model in one line, for example
+Each step is one quoted line, for example
 `plan 'act walk:cafe' 'act sit:chair sit:bench' 'wait until world 20:00' 'wake "the talk starts: listen, then decide"'`.
+The waits are `wait <n>s|m|h`, `wait until <ISO time>`, `wait until world HH:MM`, `wait for <pattern as JSON>` and
+`wait until <filter as JSON>`, the last two with `within <n>s|m|h` if not an hour. A condition is any catalog filter,
+the find or kind question `query` takes (`{"find":"chair","near":"library","within":20}`): it holds when it finds
+something. A wake rule may have one too (`wake add '{"filter":{..},"why":".."}'`), and fires when what it finds changes.
+The plan is `plan.json` in the Soul's folder; `automation` shows it.
 
 ### How it runs
 
