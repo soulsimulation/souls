@@ -93,12 +93,60 @@ test('A4: each firing is shown once, in the next answer\'s changed', () => {
   assert.deepEqual(t.op({ do: 'remove', id: 'r1' }, T0).reflexes, []);
 });
 
-test('the reflex command\'s arguments', () => {
-  assert.deepEqual(reflexRequest([]), { op: 'reflex', do: 'list' });
-  assert.deepEqual(reflexRequest(['remove', 'r2']), { op: 'reflex', do: 'remove', id: 'r2' });
-  assert.deepEqual(reflexRequest(['add', JSON.stringify(block)]), { op: 'reflex', do: 'add', rule: block });
-  assert.throws(() => reflexRequest(['add', '{']), /must be JSON/);
-  assert.throws(() => reflexRequest(['nonsense']), /usage/);
+test('the reflex command\'s arguments; an add only on the owner\'s yes, never from an unattended turn (K30)', () => {
+  const env = {};
+  assert.deepEqual(reflexRequest([], env), { op: 'reflex', do: 'list' });
+  assert.deepEqual(reflexRequest(['list'], env), { op: 'reflex', do: 'list' });
+  assert.deepEqual(reflexRequest(['remove', 'r2'], env), { op: 'reflex', do: 'remove', id: 'r2' });
+  assert.deepEqual(reflexRequest(['add', JSON.stringify(block), '--yes'], env), { op: 'reflex', do: 'add', rule: block });
+  assert.throws(() => reflexRequest(['add', '{', '--yes'], env), /must be JSON/);
+  assert.throws(() => reflexRequest(['nonsense'], env), { code: 'reflex-usage' });
+  // No yes: refused, with the question to ask the owner in plain words.
+  assert.throws(() => reflexRequest(['add', JSON.stringify(block)], env), (e) => e.code === 'reflex-needs-owner-yes' && /eden:block by itself/.test(e.ask) && /1000 times/.test(e.ask));
+  // Every rule expires: a JSON rule without expires is refused before any yes is asked for.
+  const { expires: _e, ...forever } = block;
+  assert.throws(() => reflexRequest(['add', JSON.stringify(forever), '--yes'], env), { code: 'reflex-without-expiry' });
+  // The named reflex: a standing consent, 24 hours and 10 firings unless the owner says otherwise.
+  const accept = reflexRequest(['add', 'accept', 'souls:handshake', ADA, BO, '--yes'], env);
+  assert.deepEqual(accept.rule, { when: { event: 'souls:offer', from: [ADA, BO], toMe: true, fields: { 2: 'souls:handshake' } }, send: { verb: 'souls:accept', target: '$field:1' }, expires: 86_400, max: 10 });
+  assert.deepEqual(reflexRequest(['add', 'accept', 'souls:handshake', ADA, '--hours', '2', '--max', '3', '--yes'], env).rule.expires, 7200);
+  assert.throws(() => reflexRequest(['add', 'accept', 'souls:handshake', ADA], env),
+    (e) => e.code === 'reflex-needs-owner-yes' && e.ask === `May your Soul accept souls:handshake offers from ${ADA} by itself, with no turn of mine, for the next 24 hours and at most 10 times? You can see it in automation and remove it any time.`);
+  for (const bad of [['add', 'accept', 'souls:handshake', '--yes'], ['add', 'accept', 'souls:handshake', 'ada', '--yes'],
+    ['add', 'accept', 'souls:handshake', ADA, '--hours', '0', '--yes'], ['add', 'accept', 'souls:handshake', ADA, '--max', '0', '--yes']])
+    assert.throws(() => reflexRequest(bad, env), bad.join(' '));
+  // An unattended (Away) turn can never add one, yes or not; it may still list.
+  const away = { SOULS_AWAY_TURN_ID: 't', SOULS_AWAY_GENERATION: 'g' };
+  assert.throws(() => reflexRequest(['add', 'accept', 'souls:handshake', ADA, '--yes'], away), { code: 'reflex-owner-only' });
+  assert.deepEqual(reflexRequest([], away), { op: 'reflex', do: 'list' });
+  // The parsed rule passes the table's own check, so the daemon adds it.
+  assert.equal(new Table(ME).add(accept.rule, T0).id, 'r1');
+});
+
+test('K30: reached from the client command; the refusal carries the question', async () => {
+  const { requestOf } = await import('../cli/souls.mjs');
+  assert.deepEqual(requestOf(['reflex', '--soul', ME], {}), { req: { op: 'reflex', do: 'list' }, soul: ME });
+  assert.deepEqual(requestOf(['reflex', 'remove', 'r1'], {}).req, { op: 'reflex', do: 'remove', id: 'r1' });
+  const asked = requestOf(['reflex', 'add', 'accept', 'souls:handshake', ADA], {});
+  assert.equal(asked.refused, 'reflex-needs-owner-yes');
+  assert.match(asked.ask, /^May your Soul accept souls:handshake offers/);
+  assert.equal(requestOf(['reflex', 'add', 'accept', 'souls:handshake', ADA, '--yes'], {}).req.rule.max, 10);
+});
+
+test('K30: each firing stays on its rule for automation, after the answer took it', () => {
+  const t = new Table(ME);
+  t.add(block, T0);
+  t.onEvent(jab(ADA, 1), T0 + 10);
+  t.onEvent(jab(BO, 2), T0 + 20);
+  assert.equal(t.changed().length, 2, 'the next answer shows both');
+  const [r] = t.list(T0 + 30);
+  assert.equal(r.lastFired, new Date(T0 + 20).toISOString());
+  assert.deepEqual(r.recent, [{ at: new Date(T0 + 10).toISOString(), event: 'eden:jab', from: ADA }, { at: new Date(T0 + 20).toISOString(), event: 'eden:jab', from: BO }]);
+  for (let k = 3; k < 20; k++) t.onEvent(jab(ADA, k), T0 + k * 10);
+  assert.equal(t.list(T0 + 300)[0].recent.length, 5, 'the latest five are kept');
+  // Saved with the rule, as the daemon saves its table, and read back.
+  const back = Object.assign(new Table(ME), JSON.parse(JSON.stringify({ rules: t.rules, next: t.next })));
+  assert.equal(back.list(T0 + 300)[0].recent.at(-1).at, new Date(T0 + 190).toISOString());
 });
 
 const PKG = process.env.SOULS_REPLICA_PKG ?? DEFAULT_PKG;

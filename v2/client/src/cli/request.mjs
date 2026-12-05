@@ -6,6 +6,7 @@ import { HOME_COMMANDS } from '../home/commands.mjs';
 import { goTime } from '../carry/carry.mjs';
 import { kindsOf } from '../daemon/stream-lines.mjs';
 import { durationMs } from './stream.mjs';
+import { reflexRequest } from './reflex.mjs';
 
 export const OPS = [
   'ack',
@@ -41,6 +42,7 @@ export const OPS = [
   'query',
   'quit',
   'receipt',
+  'reflex',
   'say',
   'set-down',
   'shout',
@@ -274,6 +276,10 @@ export function requestOf(argv, env = process.env) {
     const w = wakeOf(rest);
     if (w.refused) return w;
     return { req: w, soul: opts.soul };
+  }
+  // K30: the Soul's reflexes; an add needs the owner's yes and is refused with the question to ask.
+  if (op === 'reflex') {
+    try { return { req: reflexRequest(rest, env), soul: opts.soul }; } catch (e) { return { refused: e.code ?? 'reflex-usage', detail: e.message, ...(e.ask ? { ask: e.ask } : {}) }; }
   }
   // G3: `look set <preset | params file>` is the Soul's own `life:look`, waited for like `act --wait`.
   if (op === 'look' && rest[0] === 'set') {
