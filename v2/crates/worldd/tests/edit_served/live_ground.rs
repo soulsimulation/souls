@@ -66,10 +66,34 @@ fn a_low_beam_seated_live_is_in_the_walkers_ground() {
         let bay = y.bay.unwrap();
         let none = BTreeMap::new;
         let ops = vec![
-            place(1, &y, "mars:rack_upright", Ok((bay, y.slots["upright_a"])), none()),
-            place(2, &y, "mars:rack_upright", Ok((bay, y.slots["upright_b"])), none()),
-            place(3, &y, "mars:rack_beam", Ok((bay, y.slots["beam_low_l"])), none()),
-            place(4, &y, "mars:rack_beam", Ok((bay, y.slots["beam_low_r"])), none()),
+            place(
+                1,
+                &y,
+                "mars:rack_upright",
+                Ok((bay, y.slots["upright_a"])),
+                none(),
+            ),
+            place(
+                2,
+                &y,
+                "mars:rack_upright",
+                Ok((bay, y.slots["upright_b"])),
+                none(),
+            ),
+            place(
+                3,
+                &y,
+                "mars:rack_beam",
+                Ok((bay, y.slots["beam_low_l"])),
+                none(),
+            ),
+            place(
+                4,
+                &y,
+                "mars:rack_beam",
+                Ok((bay, y.slots["beam_low_r"])),
+                none(),
+            ),
             place(
                 5,
                 &y,
@@ -91,7 +115,11 @@ fn a_low_beam_seated_live_is_in_the_walkers_ground() {
             .cloned()
     };
     let beam = made[&4];
-    assert_eq!(where_is(&c.w, beam).0, c.bay, "the low beam is seated in the bay");
+    assert_eq!(
+        where_is(&c.w, beam).0,
+        c.bay,
+        "the low beam is seated in the bay"
+    );
     println!("the seated low beam's solids: {:?}", solids(beam));
     // The beam's middle and the bay's, on the ground's plan.
     let g = t.handle(c.w.ground).unwrap();
@@ -130,7 +158,10 @@ fn a_low_beam_seated_live_is_in_the_walkers_ground() {
         !stand(1, mid),
         "no body stands across the seated low beam: walkers go round it"
     );
-    assert!(solids(beam).is_some(), "the seated low beam has its bounds box");
+    assert!(
+        solids(beam).is_some(),
+        "the seated low beam has its bounds box"
+    );
     assert_eq!(
         solids(made[&5]),
         Some(Value::Array(Vec::new())),

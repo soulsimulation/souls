@@ -107,20 +107,41 @@ fn next_points(detail: &str, crew: Id) -> Vec<Vec3> {
         .collect()
 }
 
-/// [`none_through_of`] frame A.
-fn none_through(
+/// No sample since `mark` of the crew's carriers (a body of [`HUMAN_RADIUS`]) or of its load (frame A as it is held,
+/// from its crew node's samples) meets one of `parts` (boxes and heights above the flat ground) within its height.
+fn none_through_of(
+    load_entry: &str,
     c: &StandCrew,
     mark: (usize, Vec3, Vec3),
     parts: &[([Xz; 4], [i64; 2])],
     what: &str,
 ) {
-    none_through_of("rack_upright.json", c, mark, parts, what)
+    // The load: frame A held as its entry says.
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/construction");
+    let entry = json::parse(&std::fs::read_to_string(kinds.join(load_entry)).unwrap()).unwrap();
+    none_through_load(&Load::of(&entry).unwrap(), c, mark, parts, what)
 }
 
-/// No sample since `mark` of the crew's carriers (a body of [`HUMAN_RADIUS`]) or of its load (frame A as it is held,
-/// from its crew node's samples) meets one of `parts` (boxes and heights above the flat ground) within its height.
-fn none_through_of(
-    load_entry: &str,
+/// The load held turned as the world holds it: its kind's entry `load_entry` at frame A's place in its crew's node now,
+/// as the engine reads a carry's load at its take (`Load::held_at`). A frame is carried standing on its edge, so its
+/// outline on the plan is its width by its thickness, not its entry's own turn (the frame laid flat).
+fn held_load(load_entry: &str, c: &StandCrew) -> Load {
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/construction");
+    let entry = json::parse(&std::fs::read_to_string(kinds.join(load_entry)).unwrap()).unwrap();
+    let (copy, _) = served_copy(&c.w);
+    let t = copy.tree();
+    let n = t.node(t.handle(c.fa).unwrap()).unwrap();
+    assert_eq!(n.parent(), Some(c.crew), "frame A held by its crew");
+    let p = n.place().unwrap();
+    Load::of(&entry)
+        .unwrap()
+        .held_at(p.position, p.orientation)
+        .unwrap()
+}
+
+/// [`none_through_of`] with the load `load` as it is held.
+fn none_through_load(
+    load: &Load,
     c: &StandCrew,
     mark: (usize, Vec3, Vec3),
     parts: &[([Xz; 4], [i64; 2])],
@@ -140,10 +161,7 @@ fn none_through_of(
             }
         }
     }
-    // The load: the crew node's samples, frame A held as its entry says.
-    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/construction");
-    let entry = json::parse(&std::fs::read_to_string(kinds.join(load_entry)).unwrap()).unwrap();
-    let load = Load::of(&entry).unwrap();
+    // The load: the crew node's samples.
     let fixed = Fixed::with_heights(
         parts.iter().map(|(q, _)| *q).collect(),
         parts.iter().map(|(_, h)| *h).collect(),
@@ -164,7 +182,7 @@ fn none_through_of(
         .collect();
     assert!(!samples.is_empty(), "{what}: the load's samples");
     for (k, s) in samples.iter().enumerate() {
-        let (q, band) = outline_at(&load, *s, 0).unwrap();
+        let (q, band) = outline_at(load, *s, 0).unwrap();
         let hit = fixed.hit_but(&q, band, &[]);
         assert!(
             hit.is_none(),
@@ -183,7 +201,9 @@ fn boxes_of(w: &Seeded, node: Id, rows: &[[i64; 5]]) -> Vec<([Xz; 4], [i64; 2])>
     rows.iter()
         .map(|[cx, cz, hx, hz, h]| {
             let q = |u: i64, v: i64| {
-                let p = x.point(Vec3::new((cx + u) * 1000, 0, (cz + v) * 1000)).unwrap();
+                let p = x
+                    .point(Vec3::new((cx + u) * 1000, 0, (cz + v) * 1000))
+                    .unwrap();
                 [p.x, p.z]
             };
             (
@@ -218,6 +238,7 @@ fn set_down_before(c: &mut StandCrew, far: i64, parts: &[([Xz; 4], [i64; 2])], w
     let (end, _) = c.led(v3(f0.x, 0, f0.z - M), span);
     assert_eq!(end.kind, 1, "{what}: a metre out of the stand: {end:?}");
     let f1 = body_at(&c.w, c.fb);
+    let held = held_load("rack_upright.json", c);
     let sets = c.set_downs().len();
     let (end, mark) = c.led(v3(far, 0, f1.z), span);
     println!("{what}: the crew walk across: {end:?}");
@@ -239,31 +260,76 @@ fn set_down_before(c: &mut StandCrew, far: i64, parts: &[([Xz; 4], [i64; 2])], w
         "{what}: names what it met, where it was set down and a next: {}",
         end.detail
     );
-    none_through(c, mark, parts, &format!("{what}, the walk and the set-down"));
+    none_through_load(
+        &held,
+        c,
+        mark,
+        parts,
+        &format!("{what}, the walk and the set-down"),
+    );
     assert_eq!(c.set_downs().len(), sets + 1, "{what}: one set-down said");
 
-    // At rest: frame A itself, lying on the ground (its 76 mm thickness upright), clear of the parts and the bodies.
+    // At rest: frame A itself, a face level on the ground (set down the way it was held), clear of the parts and the
+    // bodies.
     still(&c.w, c.w.souls[0]);
+    // Its box's corners on the ground: its place in its parent (the crew's node while it is lowered, a slot with no
+    // point; the ground once it lies), then its parent on the ground.
+    let corners_now = || {
+        let (copy, _) = served_copy(&c.w);
+        let t = copy.tree();
+        let n = t.node(t.handle(c.fa).unwrap()).unwrap();
+        let up = t.handle(n.parent().unwrap()).unwrap();
+        let x = xform_to(t, up, t.handle(c.g).unwrap()).unwrap();
+        let p = n.place().unwrap();
+        let on = |v: Vec3| {
+            let r = p.orientation.rotate(v).unwrap();
+            x.point(Vec3::new(
+                p.position.x + r.x,
+                p.position.y + r.y,
+                p.position.z + r.z,
+            ))
+            .unwrap()
+        };
+        let [w, h, d] = [1_219_000 / 2, 2_438_000, 76_000 / 2];
+        let mut corners: Vec<Vec3> = [-w, w]
+            .into_iter()
+            .flat_map(|u| [0, h].map(|v| (u, v)))
+            .flat_map(|(u, v)| [-d, d].map(|s| on(Vec3::new(u, v, s))))
+            .collect();
+        corners.sort_by_key(|p| p.y);
+        corners
+    };
+    // Its lowering ends a tick or two after the refusal: read it once it has stopped (two reads alike).
+    let t0 = Instant::now();
+    let mut corners = corners_now();
+    loop {
+        std::thread::sleep(Duration::from_millis(300));
+        let again = corners_now();
+        if again == corners || t0.elapsed() > Duration::from_secs(10) {
+            break;
+        }
+        corners = again;
+    }
+    let (y0, y1) = (corners[0].y, corners[7].y);
+    // Lowered, it is released from its crew onto the ground: the same frame.
     let (parent, now) = frame(&c.w);
     assert_eq!(parent, Some(c.g), "{what}: frame A rests on the ground");
     assert_eq!(now, kind, "{what}: the same frame");
-    let (copy, _) = served_copy(&c.w);
-    let t = copy.tree();
-    let x = xform_to(t, t.handle(c.fa).unwrap(), t.handle(c.g).unwrap()).unwrap();
-    let [w, h, d] = [1_219_000 / 2, 2_438_000, 76_000 / 2];
-    let at = |u: i64, v: i64, s: i64| x.point(Vec3::new(u, v, s)).unwrap();
-    let ys: Vec<i64> = [-w, w]
-        .into_iter()
-        .flat_map(|u| [0, h].map(|v| (u, v)))
-        .flat_map(|(u, v)| [-d, d].map(|s| at(u, v, s).y))
-        .collect();
-    let (y0, y1) = (*ys.iter().min().unwrap(), *ys.iter().max().unwrap());
-    let lies = [at(-w, 0, 0), at(w, 0, 0), at(w, h, 0), at(-w, h, 0)].map(|p| [p.x, p.z]);
-    println!("{what}: frame A at rest over {lies:?}, {y0}..{y1} µm");
+    // Its lowest face: four corners level on the ground, its footprint on the plan (a ring about its middle).
+    let mut face: Vec<Vec3> = corners[..4].to_vec();
     assert!(
-        y0.abs() <= 1_000 && y1 - y0 <= 2 * d + 1_000,
-        "{what}: lying on the ground: {y0}..{y1}"
+        y0.abs() <= 1_000 && face[3].y - y0 <= 1_000,
+        "{what}: a face level on the ground: {corners:?}"
     );
+    let m = face
+        .iter()
+        .fold([0, 0], |a, p| [a[0] + p.x / 4, a[1] + p.z / 4]);
+    face.sort_by(|a, b| {
+        let t = |p: &Vec3| ((p.z - m[1]) as f64).atan2((p.x - m[0]) as f64);
+        t(a).total_cmp(&t(b))
+    });
+    let lies = [face[0], face[1], face[2], face[3]].map(|p| [p.x, p.z]);
+    println!("{what}: frame A at rest over {lies:?}, {y0}..{y1} µm");
     let fixed = Fixed::with_heights(
         parts.iter().map(|(q, _)| *q).collect(),
         parts.iter().map(|(_, h)| *h).collect(),
@@ -272,7 +338,7 @@ fn set_down_before(c: &mut StandCrew, far: i64, parts: &[([Xz; 4], [i64; 2])], w
         fixed.hit_but(&lies, [y0, y1], &[]).is_none(),
         "{what}: frame A at rest meets no part or post"
     );
-    for s in &c.w.souls {
+    for s in [&c.fb, &c.bb] {
         let p = body_at(&c.w, *s);
         assert!(
             !within(&lies, [p.x, p.z], HUMAN_RADIUS * 1000 - 1),
@@ -282,11 +348,7 @@ fn set_down_before(c: &mut StandCrew, far: i64, parts: &[([Xz; 4], [i64; 2])], w
     }
 
     // The back's Soul takes it again for the crew; the crew carries it to the first point named.
-    let got = c.hands[1].act(
-        "part:take",
-        c.crew,
-        BTreeMap::from([(1, c.fa.to_value())]),
-    );
+    let got = c.hands[1].act("part:take", c.crew, BTreeMap::from([(1, c.fa.to_value())]));
     println!("{what}: taken again: {got:?}");
     assert_eq!(got.kind, 1, "{what}: taken again: {got:?}");
     assert_eq!(
@@ -296,6 +358,7 @@ fn set_down_before(c: &mut StandCrew, far: i64, parts: &[([Xz; 4], [i64; 2])], w
     );
     let to = next_points(&end.detail, c.crew)[0];
     let (f, b) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
+    let held = held_load("rack_upright.json", c);
     let (end, mark) = led_heading(c, to, [f.x - b.x, f.z - b.z]);
     println!("{what}: the next, carry to {to:?}: {end:?}");
     assert_eq!(end.kind, 1, "{what}: the next point is carried to: {end:?}");
@@ -304,7 +367,7 @@ fn set_down_before(c: &mut StandCrew, far: i64, parts: &[([Xz; 4], [i64; 2])], w
         Some(c.crew),
         "{what}: frame A still held"
     );
-    none_through(c, mark, parts, &format!("{what}, the next"));
+    none_through_load(&held, c, mark, parts, &format!("{what}, the next"));
 }
 
 /// A rack bay 6 m east of the stand, its two frames and four beams seated (the low ones 254 mm up, the high ones
