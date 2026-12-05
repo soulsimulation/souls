@@ -149,8 +149,9 @@
 //                                             `in 10m`), a world time (`20:00`), or R9's pattern as JSON. The daemon
 //                                             sends it, with no model turn
 //   souls.mjs schedule [list] | schedule remove <id>   the entries and what became of each
-//   souls.mjs dashboard                       the home at a glance: each Soul's world and state, its daemon, accounts and
-//                                             unread news; read here, asks no world (#3708)
+//   souls.mjs dashboard [--json]              a local page of the home (its address printed; --json: the facts as text):
+//                                             each Soul's world and state, its daemon, accounts and unread news; read
+//                                             here, asks no world (#3708, #6084)
 //   souls.mjs news [--all|--new]              platform news from the sites of this home's worlds, asked now: unread (or the
 //                                             last 50), then read; --new: how many and the newest title, none read.
 //                                             Any other command mentions what the last check saw once (#3708, #6072)

@@ -99,12 +99,13 @@ export function needsOf(entry, f) {
 
 /**
  * The offers of thing `id` from kind entry `entry` (absent when none is held). `moving`: the copy holds a course on
- * it, so a body seated in it may steer it (#3603).
+ * it, so a body seated in it may steer it (#3603). `part`: it is a labelled part (`eden:part`, K15), whose entry may
+ * be one it borrows: it has no model, so no seat or bed, and never `sit` or `lie` (the catalog design, section 4).
  */
-export function offersOf(id, entry, { moving = false } = {}) {
+export function offersOf(id, entry, { moving = false, part = false } = {}) {
   const out = [{ name: 'walk', act: `walk:${id}`, usage: `act ${id}` }];
   const forms = entry?.forms ?? {};
-  for (const posture of ['sit', 'lie']) {
+  for (const posture of part ? [] : ['sit', 'lie']) {
     const slots = Object.entries(entry?.slots ?? {}).filter(([, s]) => s?.posture === posture).map(([n]) => n);
     if (slots.length && !forms[posture]) out.push({ name: posture, act: `${posture}:${id}`, slots, usage: `act ${posture}:${id}` });
   }

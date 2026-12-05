@@ -9,6 +9,7 @@ import { clockOf, worldNow } from '../clock/clock.mjs';
 import { worldOf, worldOps } from '../creator/world.mjs';
 import { shapeOps } from '../creator/shapes.mjs';
 import { PLACE_VERBS, placeOps, withRiders } from '../creator/places.mjs';
+import { PART_VERBS, partOps } from '../creator/parts.mjs';
 import { exportOf, importOf } from '../creator/genesis.mjs';
 import { checkedFurnish, furnishOps } from '../creator/furnish.mjs';
 import { cloneFile, moveByOps, removeOps, selectOf } from '../creator/things.mjs';
@@ -160,7 +161,7 @@ async function editOnce(req) {
     save();
   }
   const out = a.answer === 1
-    ? { ok: true, sequence, ...(undo ? { [req.op === 'undo' ? 'undone' : 'redone']: true } : { names: a.names ?? {} }), ...(defines?.length ? { defines } : {}), ...(step ?? {}), ...(w.says ? { did: w.says } : {}), ...(w.place ? { place: { id: w.place.id ?? a.names?.[1], ...w.place } } : {}) }
+    ? { ok: true, sequence, ...(undo ? { [req.op === 'undo' ? 'undone' : 'redone']: true } : { names: a.names ?? {} }), ...(defines?.length ? { defines } : {}), ...(step ?? {}), ...(w.says ? { did: w.says } : {}), ...(w.place ? { place: { id: w.place.id ?? a.names?.[1], ...w.place } } : {}), ...(w.part ? { part: { id: a.names?.[1], ...w.part } } : {}) }
     : { ok: false, sequence, code: a.reason ?? 'edit.refused', ...(a.op !== undefined ? { op: a.op } : {}) };
   // The world node is written by the world's own sky timers too: a world verb planned just before one is stale, and
   // is made again from the copy brought current, once.
@@ -294,11 +295,13 @@ async function worldBatch(req) {
     return land.landOps(copy, req.world);
   }
   // #3728: a road or an area, laid on the open ground (`creator/shapes.mjs`).
-  if (req.world.verb === 'place' || PLACE_VERBS.includes(req.world.verb)) {
+  if (req.world.verb === 'place' || PLACE_VERBS.includes(req.world.verb) || PART_VERBS.includes(req.world.verb)) {
     // A plain kind is the world's pinned one, else the one its nodes already use (a served home holds no kinds text).
-    const found = worldOf(copy), want = req.world.verb === 'place' ? String(req.world.kind ?? '') : 'eden:place';
+    const found = worldOf(copy), want = req.world.verb === 'place' ? String(req.world.kind ?? '') : req.world.verb === 'label' ? 'eden:part' : 'eden:place';
     let kind = want;
     if (!want.includes('@') && !Object.keys(pinned()).length) for (const m of found.nodes.values()) if (String(m.get(2)).split('@')[0] === want) { kind = String(m.get(2)); break; }
+    // K15: a labelled part, where a Soul stands to use it (`creator/parts.mjs`)
+    if (req.world.verb === 'label') return partOps(kind, req.world, { nodes: exportOf(copy).nodes, rows: [...rowsOf(copy).values()], entries: kindsIn(join(home, 'kinds')) });
     // K14: a named place, from things, a Soul or a shape (`creator/places.mjs`)
     if (req.world.verb !== 'place') return placeOps(kind, req.world, { nodes: exportOf(copy).nodes, rows: [...rowsOf(copy).values()], ground: found.ground?.id });
     return shapeOps(kind, req.world, found.ground?.id);
