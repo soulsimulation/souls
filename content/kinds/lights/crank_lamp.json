@@ -23,7 +23,7 @@
         { "need": "within_reach", "point": "crank" }
       ],
       "steps": [
-        { "step": "move", "move": "crank", "at": "crank" },
+        { "step": "move", "move": "turn", "at": "crank" },
         { "step": "wait", "us": 4000000 }
       ],
       "effects": [{ "change": "set", "field": "charge", "by": 2, "event": "cranked" }]

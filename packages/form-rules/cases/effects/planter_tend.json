@@ -41,7 +41,7 @@
      "press": {
       "reach_mm": 600
      },
-     "pick": {
+     "tug": {
       "reach_mm": 600
      },
      "slide": {
@@ -257,7 +257,7 @@
      "press": {
       "reach_mm": 600
      },
-     "pick": {
+     "tug": {
       "reach_mm": 600
      },
      "slide": {
@@ -394,7 +394,7 @@
      "press": {
       "reach_mm": 600
      },
-     "pick": {
+     "tug": {
       "reach_mm": 600
      },
      "slide": {
