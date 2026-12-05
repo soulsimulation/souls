@@ -127,13 +127,13 @@ test('E303.1, E303.3: in the middle, a braced frame\'s holder is told so; no loo
   assert.equal(all.places[25], `stair: a stair flight, 2 hands, can be filled now; being brought by Cy's crew (${id(400)})`);
 });
 
-test('E303.3: late, a finished assembly says built, and look <id> lists every part in its place', () => {
+test('E303.3: late, full occupancy names every part without claiming completion', () => {
   const frames = ['frame_1', 'frame_2', 'frame_3'];
   const { rows, lines, slotOf } = made({ filled: names, braced: frames, loose: [['beam', 2, 0]] });
-  assert.deepEqual(lines, [`deck row (${row}, 8 m): built, 26 of 26 places filled: \`look ${row}\``]);
+  assert.deepEqual(lines, [`deck row (${row}, 8 m): 26 of 26 places filled: \`look ${row}\``]);
   plain(lines);
   const all = assemblyLook(rows, rows.get(row), plan, { slotOf, kinds });
-  assert.equal(all.status, 'built');
+  assert.equal(all.status, undefined, 'occupancy alone does not prove completion');
   assert.equal(all.filled, '26 of 26 places filled');
   assert.equal(all.places.length, 26);
   assert.ok(all.places.every((l, k) => l.startsWith(`${names[k]}: ${names[k]} part (`)), 'each place by what fills it');
@@ -148,7 +148,7 @@ test('E303.1: two assemblies near: each count line fits the budget; a part in an
   const lines = toJoinLines([], [...early.wanted, built], { nameOf: (k) => k });
   assert.equal(lines.length, TO_JOIN_MOST);
   assert.match(lines[0], /2 of 26 places filled/);
-  assert.match(lines.at(-1), /^deck row 2 .*built, 26 of 26 places filled/);
+  assert.match(lines.at(-1), /^deck row 2 .*26 of 26 places filled/);
   const [b3, b4] = ofKind(early.rows, 'beam');
   early.rows.get(b3).parent = me;
   early.rows.set(id(600), Object.defineProperty({ id: id(600), kind: 'mars:rack_bay', name: 'other bay', parent: ground }, 'waits', { value: new Map() }));
