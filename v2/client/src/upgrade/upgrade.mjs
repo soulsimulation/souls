@@ -29,15 +29,26 @@ import { fileURLToPath } from 'node:url';
 import { CREDENTIALS, Refused, findHome } from '../home/home.mjs';
 import { localId } from '../pair/pair.mjs';
 import { pairAddress } from '../pair/address.mjs';
+import { SKILL_COPIES } from './writes.mjs';
 
 export const RECORD = 'upgrade.json';
 const RECORD_VERSION = 'souls-upgrade/1';
 const ALIASES = 'aliases.json', ALIASES_VERSION = 'souls-aliases/1';
 const BEFORE = join('upgrade', 'config-before.json');
+// 4 Dec: a Soul whose crossing the directory refused for good is asked for again by a bare `upgrade` at most once a day.
+// Only these refusals are kept: each is about the Soul, its world or its owner, and the next minute will not change it.
+// Anything else (no network, a 5xx, `store`, `account-rate`, an approval that ran out) is asked for again next time.
+const REFUSALS = join('upgrade', 'refused.json'), RETRY_AFTER_MS = 24 * 3600_000;
+const LASTING =new Set(['world-unplaced', 'unknown-soul', 'not-yours', 'soul-retired', 'not-the-creator', 'not-the-former-soul', 'former', 'declined']);
+// The home's client is replaced before its Souls cross, and the new client never hands a command to the earlier one
+// (served/loader.mjs): a Soul that has not crossed does not run until it does, or until a rollback.
+const refusedSay = (code) => `This Soul of the earlier client has not moved to the new one: its crossing was refused (${code}). `
+  + 'Its memory and files in this home are untouched, but the new client cannot run it, so it is not running now. '
+  + (LASTING.has(code) ? 'A bare `upgrade` asks again after a day. ' : 'A bare `upgrade` asks again. ')
+  + 'To run it on the earlier client meanwhile, `upgrade --rollback` brings that client back for every Soul in this home.';
 const V2_TOKEN = /^soul-[0-9a-f]{32}-\d+\.[0-9a-f]{64}$/;
 const SOUL_ID = /^s_[A-Za-z0-9_-]+$/;
 const VERSION_LINE = /^const VERSION = "([0-9.]+)";$/m;
-const SKILL_COPIES = ['SKILL.md', '.claude/skills/souls/SKILL.md', '.agents/skills/souls/SKILL.md'];
 const SELF = fileURLToPath(import.meta.url);
 
 function readJson(file, fallback = {}) {
@@ -136,6 +147,18 @@ export async function pairFormer({ directory, world, former, device, label, onAs
   }
 }
 
+/** The crossings refused, by former id: `{code, at}`. */
+const refusalsOf = (home) => readJson(join(home, REFUSALS), {});
+function noteRefusal(home, old, code, at) {
+  putJson(join(home, REFUSALS), { ...refusalsOf(home), [old]: { code, at } });
+}
+/** A refusal under a day old, which a bare `upgrade` does not ask the directory again for. */
+function recentRefusal(home, old, now) {
+  const r = refusalsOf(home)[old];
+  return r && now >= r.at && now - r.at < RETRY_AFTER_MS ? r : null;
+}
+const waitingOf = (old, r) => ({ formerly: old, refused: r.code, since: new Date(r.at).toISOString(), say: refusedSay(r.code) });
+
 /** One Soul's crossing, all synchronous so two answers in one process never interleave their writes. */
 function keep(home, soul, { token, grant }, gateway) {
   const now = localId(grant), configFile = join(home, 'config.json'), credFile = join(home, CREDENTIALS);
@@ -156,6 +179,8 @@ function keep(home, soul, { token, grant }, gateway) {
   move(home, soul.old, now);
   const record = recordOf(home);
   putJson(join(home, RECORD), { ...record, version: RECORD_VERSION, souls: { ...record.souls, [soul.old]: now } }, 0o644);
+  const refusals = refusalsOf(home);
+  if (refusals[soul.old]) { delete refusals[soul.old]; putJson(join(home, REFUSALS), refusals); }
   return now;
 }
 
@@ -191,24 +216,28 @@ function restoreParked(home, souls, addresses) {
 
 /**
  * Brings every Soul of today's client across. `onAsk({formerly, name, link, code})` is called once per Soul that needs
- * its owner's approval. Resolves to `{souls: [{formerly, soul} | {formerly, refused}]}`.
+ * its owner's approval. Resolves to `{souls: [{formerly, soul} | {formerly, refused, say}]}`; a Soul refused under a
+ * day ago is not asked for again and is answered `{formerly, refused, since, say}`.
  */
-export async function upgradeHome({ home, device = hostname().slice(0, 64), label = 'souls upgrade', onAsk, sleep, get = fetch }) {
+export async function upgradeHome({ home, device = hostname().slice(0, 64), label = 'souls upgrade', onAsk, sleep, get = fetch, now = Date.now }) {
   const all = formerSouls(home);
   // Validate every route before restoring even one parked token or changing any home file.
   const addresses = new Map(await Promise.all([...new Set(all.map(s => s.url))].map(async url => [url, await endpointsOf(url, get)])));
   const came = restoreParked(home, all, addresses);
   const left = all.filter((s) => !came.some((c) => c.formerly === s.old));
-  const paired = await Promise.all(left.map(async (s) => {
+  const waiting = left.map((s) => [s.old, recentRefusal(home, s.old, now())]).filter(([, r]) => r).map(([old, r]) => waitingOf(old, r));
+  const paired = await Promise.all(left.filter((s) => !waiting.some((w) => w.formerly === s.old)).map(async (s) => {
     const { directory, gateway } = addresses.get(s.url);
     try {
       const got = await pairFormer({ directory, world: s.formerWorld, former: s.old, device, label, sleep, onAsk: (a) => onAsk?.({ formerly: s.old, name: s.name, ...a }) });
       return { formerly: s.old, soul: keep(home, s, got, gateway) };
     } catch (e) {
-      return { formerly: s.old, refused: e.code ?? 'failed' };
+      const code = e.code ?? 'failed';
+      if (LASTING.has(code)) noteRefusal(home, s.old, code, now());
+      return { formerly: s.old, refused: code, say: refusedSay(code) };
     }
   }));
-  return { souls: [...came, ...paired] };
+  return { souls: [...came, ...paired, ...waiting] };
 }
 
 /**
@@ -220,12 +249,14 @@ export function rollbackHome(home, { running } = {}) {
   const kept = prev ? join(home, 'bin', `eden-${prev}.mjs`) : null;
   if (!kept || !existsSync(kept)) throw new Refused('nothing-to-roll-back', 'this home keeps no previous client');
   const record = recordOf(home), creds = credentialsOf(home), left = config.client;
+  let changed = false;
   for (const [old, now] of Object.entries(record.souls)) {
-    if (creds.formerly?.souls?.[old]) { creds.souls[old] = creds.formerly.souls[old]; delete creds.formerly.souls[old]; }
-    if (creds.souls[now]) { creds.upgraded = { souls: { ...creds.upgraded?.souls, [now]: creds.souls[now] } }; delete creds.souls[now]; }
+    if (creds.formerly?.souls?.[old]) { creds.souls[old] = creds.formerly.souls[old]; delete creds.formerly.souls[old]; changed = true; }
+    if (creds.souls[now]) { creds.upgraded = { souls: { ...creds.upgraded?.souls, [now]: creds.souls[now] } }; delete creds.souls[now]; changed = true; }
     move(home, now, old);
   }
-  putJson(join(home, CREDENTIALS), creds);
+  // #6071: credentials.json is written only when a token moves; a home with no crossing keeps it byte for byte.
+  if (changed) putJson(join(home, CREDENTIALS), creds);
   const restored = existsSync(join(home, BEFORE)) ? readJson(join(home, BEFORE)) : config;
   Object.assign(restored, { skippedClient: left, client: prev });
   delete restored.previousClient;
@@ -249,32 +280,62 @@ export function rollbackHome(home, { running } = {}) {
 
 const ROLLBACK_NOTE = 'Today\'s client is back with its Souls; its upgrade passes over the client left until a world serves a newer one.';
 
+// 4 Dec: the agent runs `upgrade` at every session's start, and a pair request never expires (directoryd #2258), so
+// while the detached half of an earlier `upgrade` is alive and waits on its owners no other is started: its asks are
+// given again. Its record names its process; one older than a day is not trusted, as its number may be another's now.
+const FINISHING = join('upgrade', 'finishing.json'), FINISHING_FOR_MS = 24 * 3600_000;
+const finishingOf = (home) => { try { return JSON.parse(readFileSync(join(home, FINISHING), 'utf8')); } catch { return null; } };
+function finishing(home, now) {
+  const f = finishingOf(home);
+  if (!Number.isInteger(f?.pid) || !(now >= f.at && now - f.at < FINISHING_FOR_MS)) return null;
+  try { process.kill(f.pid, 0); } catch (e) { if (e.code !== 'EPERM') return null; } // signal 0: only asks if it lives
+  return f;
+}
+const logLines = (log) => { try { return readFileSync(log, 'utf8').split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)); } catch { return []; } };
+const asksOf = (lines) => lines.filter((l) => l.step === 'approve').map(({ formerly, name, link, code }) => ({ formerly, name, link, code }));
+
 /**
  * The command: `upgrade` starts the crossing detached (its lines in `<home>/upgrade.log`) and returns each owner's link
  * and code; `upgrade --rollback` rolls back. `--finish` is the detached half.
  */
-export async function main(argv, { cwd = process.cwd(), env = process.env, running = process.argv[1], within = 15_000 } = {}) {
+export async function main(argv, { cwd = process.cwd(), env = process.env, running = process.argv[1], within = 15_000, now = Date.now } = {}) {
   const home = findHome({ cwd, env, homedir: homedir() });
   if (argv.includes('--rollback')) return { ok: true, ...rollbackHome(home, { running }), note: ROLLBACK_NOTE };
   if (argv.includes('--finish')) {
     const say = (v) => process.stdout.write(JSON.stringify(v) + '\n');
-    const out = await upgradeHome({ home, onAsk: (a) => say({ ok: true, step: 'approve', ...a, say: 'Open the link signed in, check the code matches, and approve.' }) });
-    return { ok: out.souls.every((s) => s.soul), done: true, ...out };
+    try {
+      const out = await upgradeHome({ home, onAsk: (a) => say({ ok: true, step: 'approve', ...a, say: 'Open the link signed in, check the code matches, and approve.' }) });
+      return { ok: out.souls.every((s) => s.soul), done: true, ...out };
+    } finally {
+      if (finishingOf(home)?.pid === process.pid) rmSync(join(home, FINISHING), { force: true });
+    }
   }
-  const souls = formerSouls(home);
+  const all = formerSouls(home), parked = credentialsOf(home).upgraded?.souls ?? {}, record = recordOf(home);
+  // A Soul refused under a day ago is not asked for again (unless its token is parked here and needs no directory).
+  const waiting = all.filter((s) => !parked[record.souls[s.old]] && recentRefusal(home, s.old, now()));
+  const souls = all.filter((s) => !waiting.includes(s));
+  const waits = waiting.map((s) => waitingOf(s.old, recentRefusal(home, s.old, now())));
+  if (!souls.length && waits.length) return { ok: true, upgraded: false, souls: waits, note: 'No Soul was asked for: each refused crossing is asked for again a day after it was refused.' };
   if (!souls.length) return { ok: true, upgraded: false, note: 'No Soul of today\'s client is left in this home.' };
-  const log = join(home, 'upgrade.log');
+  const log = join(home, 'upgrade.log'), pending = finishing(home, now());
+  if (pending && !logLines(log).some((l) => l.done)) {
+    const asks = asksOf(logLines(log));
+    return { ok: true, upgrading: asks.length, asks, asked: new Date(pending.at).toISOString(), ...(waits.length ? { souls: waits } : {}),
+      then: 'Asked before and still waiting: each Soul crosses once its owner approves its link; no new link is asked for meanwhile (upgrade.log).' };
+  }
   writeFileSync(log, '', { mode: 0o600 });
   const fd = openSync(log, 'a');
-  spawn(process.execPath, [SELF, '--finish'], {
+  const finish = spawn(process.execPath, [SELF, '--finish'], {
     detached: true, stdio: ['ignore', fd, fd], cwd, env: { PATH: env.PATH ?? '', SOULS_HOME: home },
-  }).unref();
+  });
+  finish.unref();
+  putJson(join(home, FINISHING), { pid: finish.pid, at: now() });
   for (const until = Date.now() + within; Date.now() < until;) {
-    const lines = readFileSync(log, 'utf8').split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l));
-    const asks = lines.filter((l) => l.step === 'approve'), done = lines.find((l) => l.done);
+    const lines = logLines(log);
+    const asks = asksOf(lines), done = lines.find((l) => l.done);
     if (done) return done;
     if (asks.length === souls.length) {
-      return { ok: true, upgrading: souls.length, asks: asks.map(({ formerly, name, link, code }) => ({ formerly, name, link, code })),
+      return { ok: true, upgrading: souls.length, asks, ...(waits.length ? { souls: waits } : {}),
         then: 'Each Soul crosses once its owner approves its link; the upgrade goes on in the background (upgrade.log).' };
     }
     await new Promise((r) => setTimeout(r, 50));

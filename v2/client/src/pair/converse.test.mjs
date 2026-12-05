@@ -216,7 +216,8 @@ test('A1 to A3: two joined Souls converse, a bystander hears no private turn, an
       const [joined] = await s.act({ op: 'act', verb: 'life:join' });
       assert.equal(joined.outcome, 'receipt', `${s.label} is born`);
     }
-    const bodyOf = async (s) => waitFor(async () => (await a.find('body')).find((r) => r.kind?.startsWith('souls:body') && r.soul === s.said.grant.replace(/^soul-/, '')));
+    // #6190: find never answers the asking Soul's own body, so each body is found by another Soul.
+    const bodyOf = async (s) => waitFor(async () => (await (s === a ? b : a).find('body')).find((r) => r.kind?.startsWith('souls:body') && r.soul === s.said.grant.replace(/^soul-/, '')));
     const [ba, bb, bc] = [await bodyOf(a), await bodyOf(b), await bodyOf(c)];
     console.log('bodies', ba.id, bb.id, bc.id, 'under', ba.parent);
     for (const [s, body] of [[a, ba], [b, bb], [c, bc]]) {

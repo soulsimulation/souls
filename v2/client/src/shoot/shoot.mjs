@@ -193,14 +193,17 @@ export async function drawnOf(page, { fallback = false, within = READY_MS, held 
  * answer, the browser closed after. `shoot` and `view` (#3687) both look through it. With `fallback` (#5934), a page
  * with no capture hook still counts once drawn, and `drawn.capture` is false: `f` takes the page's own camera.
  */
-export async function withWorld({ address, profile, size, pw, fallback = false }, f) {
+export async function withWorld({ address, profile, size, pw, fallback = false, timings = null }, f) {
   if (!pw) throw fail('no-browser', NO_BROWSER);
   mkdirSync(profile, { recursive: true, mode: 0o700 });
-  const { ctx, page, browser } = await launch(pw, profile, size);
+  const t0 = Date.now(), { ctx, page, browser } = await launch(pw, profile, size);
+  if (timings) timings.launchMs = Date.now() - t0;   // #6086: what a picture costs, step by step
   try {
     await page.goto(anonymous(address), { waitUntil: 'domcontentloaded', timeout: READY_MS })
       .catch((e) => { throw fail('page-not-reachable', `the page did not load: ${String(e.message ?? e).split('\n')[0].slice(0, 120)}`); });
+    if (timings) timings.loadMs = Date.now() - t0 - timings.launchMs;
     const drawn = await drawnOf(page, { fallback });
+    if (timings) timings.drawnMs = Date.now() - t0 - timings.launchMs - timings.loadMs;
     return await f(page, { ...drawn, browser });
   } finally {
     await ctx.close().catch(() => {});

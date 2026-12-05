@@ -1043,7 +1043,7 @@ fn deck_bay_each_joist_is_fed_over_the_near_beam_into_the_standing_bay() {
             &[(3, Bay::at(hx - PLACE, hz)), (2, Bay::at(hx + PLACE, hz))],
             "the 2x4 carried to where it is fed from",
         );
-        let (by_bay, held_by) = match rest(&k.w, &[stepper, walker])[..] {
+        let (by_bay, _) = match rest(&k.w, &[stepper, walker])[..] {
             [a, b] => (a, b),
             _ => unreachable!("two places"),
         };
@@ -1053,6 +1053,8 @@ fn deck_bay_each_joist_is_fed_over_the_near_beam_into_the_standing_bay() {
             .map(|(t, _, _)| t)
             .max()
             .unwrap_or(0);
+        // #6152: the crew's node as it is put, held where the 2x4 was taken, off its carriers' middle.
+        let node = *node_samples(&k.w, c).last().expect("the crew's node");
         let got = k.put(2, c, slot, Some(&high));
         k.ok(got, slot);
         assert_eq!(joints_at(&k.w, j), 2, "{slot} rests on both 1.8 m beams");
@@ -1108,14 +1110,15 @@ fn deck_bay_each_joist_is_fed_over_the_near_beam_into_the_standing_bay() {
             _ => unreachable!("two places"),
         };
         let aside = (after.z - by_bay.z).abs();
-        // Square to the line the 2x4 is slid along: from the crew's node, its carriers' middle as it is put, to the
-        // slot's middle (`assembly::step_asides`). That line is turned by how the carriers stood, so a 0.6 m step
-        // square to it drifts along x by up to 20 mm (CI); on the test farm the step's part along the line was 0 um
-        // in each of 50 joists, under load and alone, so this is a bound of rounding.
+        // Square to the line the 2x4 is slid along: from the crew's node as it is put (held off its carriers' middle
+        // where the 2x4 was taken, #6152) to the slot's middle (`assembly::step_asides`). That line is turned by how
+        // the carriers stood, so a 0.6 m step square to it drifts along x by up to 20 mm (CI); on the test farm the
+        // step's part along the line was 0 um in each of 50 joists, under load and alone, so this is a bound of
+        // rounding.
         let mid = Bay::at(0, dz);
         let (lx, lz) = (
-            i128::from(mid.x) - (i128::from(by_bay.x) + i128::from(held_by.x)) / 2,
-            i128::from(mid.z) - (i128::from(by_bay.z) + i128::from(held_by.z)) / 2,
+            i128::from(mid.x) - i128::from(node.x),
+            i128::from(mid.z) - i128::from(node.z),
         );
         let along = (i128::from(after.x - by_bay.x) * lx + i128::from(after.z - by_bay.z) * lz)
             / (lx * lx + lz * lz).isqrt().max(1);

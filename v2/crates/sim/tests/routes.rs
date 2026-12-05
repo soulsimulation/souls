@@ -7,6 +7,8 @@
 // Times its own runs: the wall-clock rule (K7) binds the engine, not this test.
 #![allow(clippy::disallowed_methods)]
 
+mod common;
+
 use import_eden::Import;
 use replica::ids::Id;
 use replica::pose::Vec3;
@@ -821,4 +823,179 @@ fn a3_eden_routes_before_and_after() {
         "A3: {same} routes unchanged, {changed} changed ({over_bridge} of them now over a bridge, {shorter} shorter)"
     );
     assert_eq!(changed, over_bridge, "routes change only over a bridge");
+}
+
+/// #6173: three lone walks on Eden's open ground that #6145's measure counted at 9 to 16 times their measured length
+/// each go through a hall: in by one doorway onto its floor, out by another. The floor has a frame of its own, and
+/// that measure summed the body's moves in whatever frame it stood in, so the steps on and off counted as the leap
+/// between the two frames' origins (about 35 to 170 m each). Summed in the ground's frame, each walk is within 1.5
+/// times its measure.
+#[test]
+#[ignore = "needs the exported Eden facts file"]
+fn eden_lone_walks_over_a_floor_stay_within_their_measure() {
+    use replica::pose::{Frame, Quat};
+    use sim::host::Runner;
+    use sim::spots::Target;
+    let im = eden();
+    let ground = im.nodes["ground"];
+    let (mut t, _) = common::town_of(im, b"eden-lone-walks-6173");
+    // The def of the thing a floor belongs to.
+    let def_of_floor = |t: &sim::walk::town::Town, f: Id| {
+        let thing = t
+            .tree
+            .node(t.tree.handle(f).unwrap())
+            .unwrap()
+            .parent()
+            .unwrap();
+        match t
+            .tree
+            .node(t.tree.handle(thing).unwrap())
+            .unwrap()
+            .fields()
+            .get(&import_eden::F_DEF)
+        {
+            Some(replica::encode::Value::Bytes(d)) => String::from_utf8_lossy(d).into_owned(),
+            _ => String::new(),
+        }
+    };
+    let me = common::id(1);
+    for (start, goal) in [
+        ([-153_474, 80_987], [-137_305, 81_157]),
+        ([-127_057, 76_864], [-137_172, 80_872]),
+        ([34_977, 14_351], [32_444, 6_567]),
+    ] {
+        let mm = |p: [i64; 2]| Vec3::new(p[0] * 1000, 0, p[1] * 1000);
+        let body = t.surfaces[&ground]
+            .place(
+                me,
+                Frame {
+                    node: ground,
+                    slot: None,
+                },
+                mm(start),
+                Quat::IDENTITY,
+            )
+            .expect("the start stands");
+        let (from, to) = (
+            t.map
+                .spot_near(ground, mm(start), 20)
+                .expect("the start's spot"),
+            t.map
+                .spot_near(ground, mm(goal), 20)
+                .expect("the goal's spot"),
+        );
+        let route = t.map.route(&t.tree, from, to, DRY).expect("a route");
+        let measured = t.map.walked(&route, from, to);
+        let mut r = Runner::new(50_000);
+        common::send(
+            &mut r,
+            body,
+            1_400_000,
+            Target::new(ground, mm(goal)),
+            common::id(9001),
+        )
+        .expect("sent");
+        let (mut at, mut walked, mut floors) = (start, 0i64, Vec::new());
+        for _ in 0..2400 {
+            if r.runs.is_empty() {
+                break;
+            }
+            r.tick(&mut t).expect("the tick runs");
+            let b = *r.controller.body(me).expect("the walker");
+            let node = sim::walk::node_of(&b);
+            if node != ground && !floors.contains(&node) {
+                floors.push(node);
+            }
+            // The body's place in the ground's frame, through the piece it stands on.
+            let p = b.pose.position;
+            if let Some(s) = t.map.spot_near(node, p, 20) {
+                let w = t.map.world(s.piece, [p.x / 1000, p.y / 1000, p.z / 1000]);
+                walked += (((w[0] - at[0]).pow(2) + (w[2] - at[1]).pow(2)) as f64).sqrt() as i64;
+                at = [w[0], w[2]];
+            }
+        }
+        println!(
+            "{start:?} to {goal:?}: walked {walked} mm in the ground's frame, measured {measured} mm, over floors {:?}",
+            floors
+                .iter()
+                .map(|&f| format!("{} of {}", show(f), def_of_floor(&t, f)))
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            common::arrived(&r, me).is_some(),
+            "{start:?} to {goal:?} arrives"
+        );
+        assert_eq!(floors.len(), 1, "{start:?} to {goal:?} goes over one floor");
+        assert!(
+            walked * 2 <= measured as i64 * 3,
+            "{start:?} to {goal:?}: walked {walked} mm, within 1.5 times the {measured} mm measured"
+        );
+    }
+}
+
+/// #6145: on open ground a route aims at each square's edge where the measured line crosses it, not at the middle
+/// of the stretch the two squares share (up to 8 m aside): the line a walker is given, from the start through each
+/// aim to the goal, is within 10% of [`Map::walked`], and each aim stays on its edge, clear of the stretch's ends.
+#[test]
+fn a_route_across_square_edges_aims_where_the_measure_crosses_them() {
+    // Flat open ground from -32 m to 32 m both ways, nothing on it: x = 0, ±16 m and z = 0, ±16 m are square edges.
+    let tile = |tx: i64, tz: i64| {
+        format!(
+            r#"{{"tx": {tx}, "tz": {tz}, "heights": "AAAAAAAAAAAAAAAAAAAAAA==", "classes": "AA=="}}"#
+        )
+    };
+    let text = format!(
+        r#"{{"format": "souls/import-eden/1", "kinds": [], "things": [], "doors": [], "places": [], "bake": {{}},
+          "byRef": {{}}, "ground": {{"tileM": 32, "tiles": [{}]}}}}"#,
+        [tile(-1, -1), tile(0, -1), tile(-1, 0), tile(0, 0)].join(", ")
+    );
+    let im = import_eden::load(&text).expect("the world loads");
+    let ground = im.nodes["ground"];
+    let mut map = Map::build(&im.tree, ground, &version_of).expect("the map");
+    let len = |a: [i64; 2], b: [i64; 2]| ((b[0] - a[0]).pow(2) + (b[1] - a[1]).pow(2)).isqrt();
+    // Just across one edge, across two near a corner, and across three squares' edges on a long slant (mm).
+    for (a, b) in [
+        ([14_000, 3_000], [17_000, 5_000]),
+        ([13_000, 13_500], [18_000, 17_500]),
+        ([-20_000, 2_000], [20_000, -10_000]),
+    ] {
+        let spot = |p: [i64; 2]| {
+            map.spot(ground, Vec3::new(p[0] * 1000, 0, p[1] * 1000))
+                .expect("on the open ground")
+        };
+        let (from, to) = (spot(a), spot(b));
+        let r = map.route(&im.tree, from, to, DRY).expect("a route");
+        let walked = map.walked(&r, from, to) as i64;
+        let aims: Vec<[i64; 2]> = r.waypoints.iter().map(|w| [w[0], w[2]]).collect();
+        assert!(!aims.is_empty(), "{a:?} to {b:?} crosses an edge");
+        assert_eq!(
+            r.first_line.last(),
+            aims.first(),
+            "{a:?} to {b:?}: the first line ends at the first aim"
+        );
+        for p in &aims {
+            let on = |v: i64| v.rem_euclid(16_000) == 0;
+            assert!(
+                on(p[0]) || on(p[1]),
+                "{a:?} to {b:?}: {p:?} lies on a square's edge"
+            );
+            let end = |v: i64| v.rem_euclid(16_000) < 200 || v.rem_euclid(16_000) > 15_800;
+            assert!(
+                !(end(p[0]) && end(p[1])),
+                "{a:?} to {b:?}: {p:?} keeps clear of the edge's ends"
+            );
+        }
+        let mut points = vec![a];
+        points.extend(&aims);
+        points.push(b);
+        let line: i64 = points.windows(2).map(|w| len(w[0], w[1])).sum();
+        println!(
+            "{a:?} to {b:?}: walked {walked} mm, the line through the aims {line} mm, coarse {} mm, aims {aims:?}",
+            r.length
+        );
+        assert!(
+            line * 10 <= walked * 11,
+            "{a:?} to {b:?}: the line through the aims, {line} mm, is within 10% of the walk measured, {walked} mm"
+        );
+    }
 }

@@ -1,0 +1,1637 @@
+{
+ "schema": "souls-named-batch/1",
+ "world": "mars-college-2026",
+ "from": "worlds/templates/mars-two.json",
+ "note": "K17 (#6068): the template's words about its places and things, as the creator's about: title (field 4), aliases (101, the import name kept among them) and description (106). Written by v2/tools/import-eden/export/about.ts; apply with souls-god.mjs apply-batch. A field a creator has since given other words is kept.",
+ "counts": {
+  "about": 174,
+  "with_title": 174,
+  "with_what": 141
+ },
+ "ops": [
+  {
+   "op": "about",
+   "node": "coffee-table-ceramic-cup",
+   "title": "Coffee Table Ceramic Cup",
+   "aliases": [
+    "coffee-table-ceramic-cup"
+   ],
+   "what": "A ceramic cup on the coffee table in Mimos’s south lounge."
+  },
+  {
+   "op": "about",
+   "node": "coffee-table-ceramic-cup-2",
+   "title": "Coffee Table Ceramic Cup 2",
+   "aliases": [
+    "coffee-table-ceramic-cup-2"
+   ],
+   "what": "Another ceramic cup on the coffee table in Mimos’s south lounge."
+  },
+  {
+   "op": "about",
+   "node": "coffee-table-ceramic-cup-3",
+   "title": "Coffee Table Ceramic Cup 3",
+   "aliases": [
+    "coffee-table-ceramic-cup-3"
+   ],
+   "what": "Another ceramic cup on the coffee table in Mimos’s south lounge."
+  },
+  {
+   "op": "about",
+   "node": "coffee-table-ceramic-cup-4",
+   "title": "Coffee Table Ceramic Cup 4",
+   "aliases": [
+    "coffee-table-ceramic-cup-4"
+   ],
+   "what": "Another ceramic cup on the coffee table in Mimos’s south lounge."
+  },
+  {
+   "op": "about",
+   "node": "prep-mixing-bowl",
+   "title": "Prep Mixing Bowl",
+   "aliases": [
+    "prep-mixing-bowl"
+   ],
+   "what": "A mixing bowl on the food preparation table in the campus kitchen."
+  },
+  {
+   "op": "about",
+   "node": "prep-mixing-bowl-2",
+   "title": "Prep Mixing Bowl 2",
+   "aliases": [
+    "prep-mixing-bowl-2"
+   ],
+   "what": "A second mixing bowl on the food preparation table in the campus kitchen."
+  },
+  {
+   "op": "about",
+   "node": "table-kettle",
+   "title": "Table Kettle",
+   "aliases": [
+    "table-kettle"
+   ],
+   "what": "A tea kettle on the low tea table in Mimos."
+  },
+  {
+   "op": "about",
+   "node": "table-cup",
+   "title": "Table Cup",
+   "aliases": [
+    "table-cup"
+   ],
+   "what": "A tea cup on the low tea table in Mimos."
+  },
+  {
+   "op": "about",
+   "node": "table-cup-2",
+   "title": "Table Cup 2",
+   "aliases": [
+    "table-cup-2"
+   ],
+   "what": "Another tea cup on the low tea table in Mimos."
+  },
+  {
+   "op": "about",
+   "node": "ceramic-mug",
+   "title": "Ceramic Mug",
+   "aliases": [
+    "ceramic-mug"
+   ],
+   "what": "A ceramic mug on the study table in Mimos’s main bay."
+  },
+  {
+   "op": "about",
+   "node": "ceramic-mug-2",
+   "title": "Ceramic Mug 2",
+   "aliases": [
+    "ceramic-mug-2"
+   ],
+   "what": "Another ceramic mug on the study table in Mimos’s main bay."
+  },
+  {
+   "op": "about",
+   "node": "rice-cooker",
+   "title": "Rice Cooker",
+   "aliases": [
+    "rice-cooker"
+   ],
+   "what": "The rice cooker on the counter in the campus kitchen."
+  },
+  {
+   "op": "about",
+   "node": "water-urn",
+   "title": "Water Urn",
+   "aliases": [
+    "water-urn"
+   ],
+   "what": "The water urn on the counter in the campus kitchen."
+  },
+  {
+   "op": "about",
+   "node": "tire-ring",
+   "title": "Desert Tire Track",
+   "aliases": [
+    "tire ring",
+    "tyre ring",
+    "race track",
+    "racetrack",
+    "tire-ring"
+   ],
+   "what": "An elliptical ring of half-buried tires marking an old dirt racetrack in the desert. Its gaps and tire heaps make a recognizable outdoor landmark."
+  },
+  {
+   "op": "about",
+   "node": "race-track-tracks",
+   "title": "Racetrack Tire Trails",
+   "aliases": [
+    "dirt tracks",
+    "race-track-tracks"
+   ],
+   "what": "Tire tracks in the open ground around the old racetrack, useful for recognizing the route through the desert."
+  },
+  {
+   "op": "about",
+   "node": "camp-tracks",
+   "title": "Campus Tire Trails",
+   "aliases": [
+    "camp tracks",
+    "camp-tracks"
+   ],
+   "what": "Tire trails crossing the camp’s open ground, marking routes between the structures."
+  },
+  {
+   "op": "about",
+   "node": "creosote-scrub",
+   "title": "Creosote Scrub",
+   "aliases": [
+    "desert brush",
+    "creosote-scrub"
+   ],
+   "what": "A stretch of low desert vegetation around the campus, useful for recognizing the open scrubland."
+  },
+  {
+   "op": "about",
+   "node": "scrub-toward-the-wash",
+   "title": "Wash-Side Scrub",
+   "aliases": [
+    "wash scrub",
+    "scrub-toward-the-wash"
+   ],
+   "what": "Low desert vegetation toward the wash, marking the edge of the built campus."
+  },
+  {
+   "op": "about",
+   "node": "tea-stool-11",
+   "title": "Tea Stool 11",
+   "aliases": [
+    "tea-stool-11"
+   ],
+   "what": "A tea-table stool in Mimos’s tea room."
+  },
+  {
+   "op": "about",
+   "node": "study-chair-4",
+   "title": "Study Chair 4",
+   "aliases": [
+    "study-chair-4"
+   ],
+   "what": "A study chair in Mimos’s coffee and study bay."
+  },
+  {
+   "op": "about",
+   "node": "coffee-counter-1",
+   "title": "Coffee Counter 1",
+   "aliases": [
+    "coffee-counter-1"
+   ],
+   "what": "The coffee counter in Mimos’s coffee and study bay."
+  },
+  {
+   "op": "about",
+   "node": "study-chair-6",
+   "title": "Study Chair 6",
+   "aliases": [
+    "study-chair-6"
+   ],
+   "what": "A study chair in Mimos’s coffee and study bay."
+  },
+  {
+   "op": "about",
+   "node": "honey-sofa-13",
+   "title": "Honey Sofa 13",
+   "aliases": [
+    "honey-sofa-13"
+   ],
+   "what": "The honey-colored sofa in Mimos’s tea room."
+  },
+  {
+   "op": "about",
+   "node": "tea-stool-9",
+   "title": "Tea Stool 9",
+   "aliases": [
+    "tea-stool-9"
+   ],
+   "what": "A tea-table stool in Mimos’s tea room."
+  },
+  {
+   "op": "about",
+   "node": "study-chair-5",
+   "title": "Study Chair 5",
+   "aliases": [
+    "study-chair-5"
+   ],
+   "what": "A study chair in Mimos’s coffee and study bay."
+  },
+  {
+   "op": "about",
+   "node": "papasan-8",
+   "title": "Papasan 8",
+   "aliases": [
+    "papasan-8"
+   ],
+   "what": "A round papasan chair in Mimos’s south lounge."
+  },
+  {
+   "op": "about",
+   "node": "study-table-3",
+   "title": "Study Table 3",
+   "aliases": [
+    "study-table-3"
+   ],
+   "what": "The shared study table in Mimos’s coffee and study bay."
+  },
+  {
+   "op": "about",
+   "node": "cream-recliner-14",
+   "title": "Cream Recliner 14",
+   "aliases": [
+    "cream-recliner-14"
+   ],
+   "what": "A cream-colored recliner in Mimos’s south lounge."
+  },
+  {
+   "op": "about",
+   "node": "mimos-coffee-table",
+   "title": "Mimos Coffee Table",
+   "aliases": [
+    "mimos-coffee-table"
+   ],
+   "what": "The low coffee table in Mimos’s south lounge."
+  },
+  {
+   "op": "about",
+   "node": "study-chair-7",
+   "title": "Study Chair 7",
+   "aliases": [
+    "study-chair-7"
+   ],
+   "what": "A study chair in Mimos’s coffee and study bay."
+  },
+  {
+   "op": "about",
+   "node": "tea-stool-10",
+   "title": "Tea Stool 10",
+   "aliases": [
+    "tea-stool-10"
+   ],
+   "what": "A tea-table stool in Mimos’s tea room."
+  },
+  {
+   "op": "about",
+   "node": "red-mini-refrigerator",
+   "title": "Red Mini Refrigerator",
+   "aliases": [
+    "red-mini-refrigerator"
+   ],
+   "what": "A red mini-refrigerator in Mimos’s coffee and study bay."
+  },
+  {
+   "op": "about",
+   "node": "tea-table-2",
+   "title": "Tea Table 2",
+   "aliases": [
+    "tea-table-2"
+   ],
+   "what": "The low tea table in Mimos’s tea room."
+  },
+  {
+   "op": "about",
+   "node": "red-sofa-12",
+   "title": "Red Sofa 12",
+   "aliases": [
+    "red-sofa-12"
+   ],
+   "what": "The red sofa in Mimos’s south lounge."
+  },
+  {
+   "op": "about",
+   "node": "sink-counter-lip-2",
+   "title": "Sink Counter Lip 2",
+   "aliases": [
+    "sink-counter-lip-2"
+   ],
+   "what": "The sink counter in the campus working kitchen."
+  },
+  {
+   "op": "about",
+   "node": "perimeter-counter",
+   "title": "Perimeter Counter",
+   "aliases": [
+    "perimeter-counter"
+   ],
+   "what": "The perimeter food-preparation counter in the campus working kitchen."
+  },
+  {
+   "op": "about",
+   "node": "bus-seat-25",
+   "title": "Bus Seat 25",
+   "aliases": [
+    "bus-seat-25"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "commercial-fridge-18",
+   "title": "Commercial Fridge 18",
+   "aliases": [
+    "commercial-fridge-18"
+   ],
+   "what": "A commercial refrigerator in the campus working kitchen."
+  },
+  {
+   "op": "about",
+   "node": "diner-table-26",
+   "title": "Diner Table 26",
+   "aliases": [
+    "diner-table-26"
+   ],
+   "what": "A dining table in the campus dining hall."
+  },
+  {
+   "op": "about",
+   "node": "diner-table-28",
+   "title": "Diner Table 28",
+   "aliases": [
+    "diner-table-28"
+   ],
+   "what": "A dining table in the campus dining hall."
+  },
+  {
+   "op": "about",
+   "node": "bus-seat-23",
+   "title": "Bus Seat 23",
+   "aliases": [
+    "bus-seat-23"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "prep-table-15",
+   "title": "Prep Table 15",
+   "aliases": [
+    "prep-table-15"
+   ],
+   "what": "The food preparation table in the campus working kitchen."
+  },
+  {
+   "op": "about",
+   "node": "exterior-serving-shelf",
+   "title": "Exterior Serving Shelf",
+   "aliases": [
+    "exterior-serving-shelf"
+   ],
+   "what": "The exterior serving shelf in the campus working kitchen."
+  },
+  {
+   "op": "about",
+   "node": "bus-seat-21",
+   "title": "Bus Seat 21",
+   "aliases": [
+    "bus-seat-21"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "chest-freezer-19",
+   "title": "Chest Freezer 19",
+   "aliases": [
+    "chest-freezer-19"
+   ],
+   "what": "A chest freezer in the campus working kitchen."
+  },
+  {
+   "op": "about",
+   "node": "diner-table-27",
+   "title": "Diner Table 27",
+   "aliases": [
+    "diner-table-27"
+   ],
+   "what": "A dining table in the campus dining hall."
+  },
+  {
+   "op": "about",
+   "node": "bus-seat-20",
+   "title": "Bus Seat 20",
+   "aliases": [
+    "bus-seat-20"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "north-perimeter-counter-return",
+   "title": "North Perimeter Counter Return",
+   "aliases": [
+    "north-perimeter-counter-return"
+   ],
+   "what": "The return of the perimeter counter in the campus working kitchen."
+  },
+  {
+   "op": "about",
+   "node": "white-fridge-29",
+   "title": "White Fridge 29",
+   "aliases": [
+    "white-fridge-29"
+   ],
+   "what": "A white refrigerator in the campus working kitchen."
+  },
+  {
+   "op": "about",
+   "node": "chiba",
+   "title": "Chiba",
+   "aliases": [
+    "auditorium",
+    "presentation hall",
+    "Chiba auditorium",
+    "lecture hall",
+    "chiba"
+   ],
+   "what": "The campus presentation and arts building. The auditorium brings a presenter’s timber seat and desk area together with tiered audience seating; the adjoining classroom and gallery support smaller gatherings and viewing. Chiba, the big rack-and-plywood building of the Mars College campus: the auditorium with solar panels and the mural, the gallery hall and its stairs, as the 2026 reference draws them. 0 rooms, 99 wall/solid colliders, 0 stairs. 64520 triangles. Licence: Mars College (Gene Kogan); campus CAD and the 2026 photographic recipe; private to this project. Source: the Mars 2026 campus as the corrected sim.mars.college source draws it (mars-src-fix a5376c1: release 43 + Gene's Oct 10 corrections in true compass). Cosmetic correction (2026-10-15): 7 native recipe image nodes has the source TextureLoader orientation restored by a V correction; original pixels, geometry and physical layout retained."
+  },
+  {
+   "op": "about",
+   "node": "kitchen",
+   "title": "Campus Kitchen and Dining Hall",
+   "aliases": [
+    "kitchen",
+    "dining hall",
+    "canteen",
+    "mess hall"
+   ],
+   "what": "The shared campus meal building: prepare food in the working kitchen and gather around tables in the dining hall. The room names distinguish preparation space from the place to eat. The Chiba kitchen and dining hall under the Chiba gallery, immediately west of Mimos main and as long as it (Gene's correction, true compass): the west bay is the working kitchen (perimeter counter along the west wall returning on the north with the twin sinks under the windows and on the south with the food-service window, the long stainless prep table in the middle, the commercial fridge, white fridge and chest freezer on its east side), the east bay is the dining hall with the blue wall and the bus seats along its east wall. Raised plywood floor at 0.53 m; steps up to the blue entry door on the south. 2 rooms, 16 wall/solid colliders, 1 stairs. 5877 triangles. Licence: Mars College (Gene Kogan); campus CAD and the 2026 photographic recipe; private to this project. Source: the Mars 2026 campus as the corrected sim.mars.college source draws it (mars-src-fix a5376c1: release 43 + Gene's Oct 10 corrections in true compass). Cosmetic correction (2026-10-15): 3 native recipe image nodes has the source TextureLoader orientation restored by a V correction; original pixels, geometry and physical layout retained."
+  },
+  {
+   "op": "about",
+   "node": "mimos",
+   "title": "Mimos",
+   "aliases": [
+    "café",
+    "coffee house",
+    "tea room",
+    "study lounge",
+    "Mimos cafe",
+    "mimos"
+   ],
+   "what": "The campus café, study lounge and tea room. Coffee and study occupy the raised main bay; the south lounge offers relaxed seating at ground level, and the separate tea room gathers people around a low table. Mimos, the 2026 Mars College café and lounge as Gene corrected it (true compass): an L of Mimos main (the west longitudinal bay; its northern sections a raised wooden floor at 0.53 m with the coffee counter and the MIMOS sign on the west wall and the study table at the north wall, its southern section at ground level, the lounge before the glazing) and Mimos floor, the south-east tea room with flooring throughout, the honey sofa beneath the posters on its north wall and the low tea table near the glazing. The sloping plexiglass with its brown drape fronts both on the south; the pallet racks between main and floor are pass-through; the north-east of the L is outdoors. Door at the glazing's west end; three risers from main south up to the raised floor. 3 rooms, 38 wall/solid colliders, 1 stairs. 4378 triangles. Licence: Mars College (Gene Kogan); campus CAD and the 2026 photographic recipe; private to this project. Source: the Mars 2026 campus as the corrected sim.mars.college source draws it (mars-src-fix a5376c1: release 43 + Gene's Oct 10 corrections in true compass). Cosmetic correction (2026-10-15): 2 native recipe image nodes has the source TextureLoader orientation restored by a V correction; original pixels, geometry and physical layout retained. The brown glazing cloth has a sagged upper edge and diagonal gathers up to 9 cm outward, fitted to drone f040/f117; its whole-building envelope and physical footprint are retained."
+  },
+  {
+   "op": "about",
+   "node": "showers",
+   "title": "Campus Showers",
+   "aliases": [
+    "showers",
+    "washrooms",
+    "bathhouse"
+   ],
+   "what": "The shared wash building with two separate shower rooms, identified as Shower Room One and Shower Room Two. The two wooden shower bays offset diagonally north-east of Mimos main's north-east corner, touching at a corner, doors on the south (Gene's correction; no continuous rear structure). 2 rooms, 10 wall/solid colliders, 0 stairs. 192 triangles. Licence: Mars College (Gene Kogan); campus CAD and the 2026 photographic recipe; private to this project. Source: the Mars 2026 campus as the corrected sim.mars.college source draws it (mars-src-fix a5376c1: release 43 + Gene's Oct 10 corrections in true compass). Cosmetic correction (2026-10-15): 2 native recipe image nodes has the source TextureLoader orientation restored by a V correction; original pixels, geometry and physical layout retained."
+  },
+  {
+   "op": "about",
+   "node": "dojo",
+   "title": "Dojo",
+   "aliases": [
+    "gym",
+    "exercise hall",
+    "practice hall",
+    "dojo"
+   ],
+   "what": "The campus rack building for exercise and practice. Its open interior is a place to gather for movement rather than a café or lecture hall."
+  },
+  {
+   "op": "about",
+   "node": "tool-camp",
+   "title": "Tool Camp and Library",
+   "aliases": [
+    "tool camp",
+    "workshop",
+    "tool library",
+    "library",
+    "tool-camp"
+   ],
+   "what": "The workshop and library area combines workbenches and tool storage with a smaller reading corner. Seek the bench for making and repair, or the library cushions for a seated pause."
+  },
+  {
+   "op": "about",
+   "node": "freeside",
+   "title": "Freeside and CoLab",
+   "aliases": [
+    "Freeside",
+    "CoLab",
+    "Bodywork",
+    "living house",
+    "freeside"
+   ],
+   "what": "The communal living and workshop compound, including the reused LIBRARY façade, kitchen enclosure and CoLab area. Its sofas and mattresses distinguish the living space from Tool Camp’s workshop and reading corner. The northeast compound: Freeside, the living house with the reused LIBRARY facade, its completed kitchen enclosure, Bodywork/CoLab with the roof access. 0 rooms, 106 wall/solid colliders, 0 stairs. 152802 triangles. Licence: Mars College (Gene Kogan); campus CAD and the 2026 photographic recipe; private to this project. Source: the Mars 2026 campus as the corrected sim.mars.college source draws it (mars-src-fix a5376c1: release 43 + Gene's Oct 10 corrections in true compass). Cosmetic correction (2026-10-15): 3 native recipe image nodes has the source TextureLoader orientation restored by a V correction; original pixels, geometry and physical layout retained."
+  },
+  {
+   "op": "about",
+   "node": "west-racks",
+   "title": "West Racks",
+   "aliases": [
+    "west rack building",
+    "rack shelter",
+    "west-racks"
+   ],
+   "what": "The rack-built shelter at the edge of the campus. Its distinctive frame is a useful landmark when finding the outlying camp."
+  },
+  {
+   "op": "about",
+   "node": "tool-library-stair",
+   "title": "Tool Library Stair",
+   "aliases": [
+    "tool-library-stair"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "sink-counter-lip",
+   "title": "Sink Counter Lip",
+   "aliases": [
+    "sink-counter-lip"
+   ],
+   "what": "A counter by the campus kitchen."
+  },
+  {
+   "op": "about",
+   "node": "dry-goods-long-shelf",
+   "title": "Dry Goods Long Shelf",
+   "aliases": [
+    "dry-goods-long-shelf"
+   ],
+   "what": "The long dry-goods shelf by the campus kitchen."
+  },
+  {
+   "op": "about",
+   "node": "folding-chair-4",
+   "title": "Folding Chair 4",
+   "aliases": [
+    "folding-chair-4"
+   ],
+   "what": "A folding chair in Chiba."
+  },
+  {
+   "op": "about",
+   "node": "folding-chair-5",
+   "title": "Folding Chair 5",
+   "aliases": [
+    "folding-chair-5"
+   ],
+   "what": "A folding chair in Chiba."
+  },
+  {
+   "op": "about",
+   "node": "folding-chair-6",
+   "title": "Folding Chair 6",
+   "aliases": [
+    "folding-chair-6"
+   ],
+   "what": "A folding chair in Chiba."
+  },
+  {
+   "op": "about",
+   "node": "tier-3",
+   "title": "Third Audience Tier",
+   "aliases": [
+    "bleachers",
+    "audience tier",
+    "tier 3",
+    "tier-3"
+   ],
+   "what": "An audience seat on tier 3 of Chiba’s bleachers, facing the presenter’s area."
+  },
+  {
+   "op": "about",
+   "node": "navy-sofa",
+   "title": "Navy Sofa",
+   "aliases": [
+    "navy-sofa"
+   ],
+   "what": "A navy sofa in Chiba."
+  },
+  {
+   "op": "about",
+   "node": "navy-sofa-2",
+   "title": "Navy Sofa 2",
+   "aliases": [
+    "navy-sofa-2"
+   ],
+   "what": "A navy sofa in Chiba."
+  },
+  {
+   "op": "about",
+   "node": "projector-table",
+   "title": "Projector Table",
+   "aliases": [
+    "projector-table"
+   ],
+   "what": "The projector table in Chiba."
+  },
+  {
+   "op": "about",
+   "node": "presenter-timber-box",
+   "title": "Chiba Podium Desk Seat",
+   "aliases": [
+    "podium desk",
+    "presenter seat",
+    "podium",
+    "presenter timber box",
+    "presenter-timber-box"
+   ],
+   "what": "The presenter’s timber box provides a seat at the front of Chiba’s auditorium, facing the audience tiers. Use its seat binding for a presentation; the separate laptop desk is not this podium."
+  },
+  {
+   "op": "about",
+   "node": "classroom-folding-table",
+   "title": "Chiba Classroom Table",
+   "aliases": [
+    "classroom table",
+    "classroom",
+    "classroom-folding-table"
+   ],
+   "what": "The folding table marking Chiba’s classroom area, distinct from the auditorium presenter’s seat."
+  },
+  {
+   "op": "about",
+   "node": "marzipan-desk-laptop",
+   "title": "Marzipan Laptop Desk",
+   "aliases": [
+    "Marzipan desk",
+    "laptop desk",
+    "marzipan-desk-laptop"
+   ],
+   "what": "The separate laptop desk in Chiba, away from the presenter’s podium."
+  },
+  {
+   "op": "about",
+   "node": "field-chair",
+   "title": "Field Chair",
+   "aliases": [
+    "field-chair"
+   ],
+   "what": "A field chair on the campus."
+  },
+  {
+   "op": "about",
+   "node": "field-chair-2",
+   "title": "Field Chair 2",
+   "aliases": [
+    "field-chair-2"
+   ],
+   "what": "A field chair on the campus."
+  },
+  {
+   "op": "about",
+   "node": "field-chair-3",
+   "title": "Field Chair 3",
+   "aliases": [
+    "field-chair-3"
+   ],
+   "what": "A field chair on the campus."
+  },
+  {
+   "op": "about",
+   "node": "field-chair-4",
+   "title": "Field Chair 4",
+   "aliases": [
+    "field-chair-4"
+   ],
+   "what": "A field chair on the campus."
+  },
+  {
+   "op": "about",
+   "node": "field-teal-sofa",
+   "title": "Field Teal Sofa",
+   "aliases": [
+    "field-teal-sofa"
+   ],
+   "what": "A teal sofa on the campus."
+  },
+  {
+   "op": "about",
+   "node": "tool-library-bookshelf-timber",
+   "title": "Tool Library Bookshelf Timber",
+   "aliases": [
+    "tool-library-bookshelf-timber"
+   ],
+   "what": "A timber bookshelf in Tool Camp’s reading corner. tool library bookshelf timber from the Mars 2026 campus: a 3.065 × 0.94 m top at 1.895 m Souls put things on. Licence: Mars College (Gene Kogan); campus CAD and the 2026 photographic recipe; private to this project. Source: the Mars 2026 campus as the corrected sim.mars.college source draws it (mars-src-fix a5376c1: release 43 + Gene's Oct 10 corrections in true compass). Cosmetic correction (2026-10-15): 1 native recipe image node has the source TextureLoader orientation restored by a V correction; original pixels, geometry and physical layout retained."
+  },
+  {
+   "op": "about",
+   "node": "tool-library-low-table",
+   "title": "Tool Library Low Table",
+   "aliases": [
+    "tool-library-low-table"
+   ],
+   "what": "The reading corner’s low table in Tool Camp’s reading corner."
+  },
+  {
+   "op": "about",
+   "node": "tool-library-floor-cushion",
+   "title": "Tool Library Floor Cushion",
+   "aliases": [
+    "tool-library-floor-cushion"
+   ],
+   "what": "A floor cushion in Tool Camp’s reading corner."
+  },
+  {
+   "op": "about",
+   "node": "tool-library-floor-cushion-2",
+   "title": "Tool Library Floor Cushion 2",
+   "aliases": [
+    "tool-library-floor-cushion-2"
+   ],
+   "what": "A floor cushion in Tool Camp’s reading corner."
+  },
+  {
+   "op": "about",
+   "node": "tool-library-floor-cushion-3",
+   "title": "Tool Library Floor Cushion 3",
+   "aliases": [
+    "tool-library-floor-cushion-3"
+   ],
+   "what": "A floor cushion in Tool Camp’s reading corner."
+  },
+  {
+   "op": "about",
+   "node": "tool-library-floor-cushion-4",
+   "title": "Tool Library Floor Cushion 4",
+   "aliases": [
+    "tool-library-floor-cushion-4"
+   ],
+   "what": "A floor cushion in Tool Camp’s reading corner."
+  },
+  {
+   "op": "about",
+   "node": "tool-ground-bench-lower",
+   "title": "Tool Ground Bench Lower",
+   "aliases": [
+    "tool-ground-bench-lower"
+   ],
+   "what": "The lower workbench in Tool Camp’s workshop."
+  },
+  {
+   "op": "about",
+   "node": "tool-bench-vise",
+   "title": "Tool Bench Vise",
+   "aliases": [
+    "tool-bench-vise"
+   ],
+   "what": "The bench vise in Tool Camp’s workshop."
+  },
+  {
+   "op": "about",
+   "node": "tool-workshop-folding-table",
+   "title": "Tool Workshop Folding Table",
+   "aliases": [
+    "tool-workshop-folding-table"
+   ],
+   "what": "A folding work table in Tool Camp’s workshop."
+  },
+  {
+   "op": "about",
+   "node": "freeside-hydro-cart-chrome",
+   "title": "Freeside Hydro Cart Chrome",
+   "aliases": [
+    "freeside-hydro-cart-chrome"
+   ],
+   "what": "A chrome utility cart in Freeside’s living area."
+  },
+  {
+   "op": "about",
+   "node": "freeside-lime-sofa",
+   "title": "Freeside Lime Sofa",
+   "aliases": [
+    "freeside-lime-sofa"
+   ],
+   "what": "The lime-colored sofa in Freeside’s living area."
+  },
+  {
+   "op": "about",
+   "node": "freeside-mattress",
+   "title": "Freeside Mattress",
+   "aliases": [
+    "freeside-mattress"
+   ],
+   "what": "A mattress in Freeside’s living area."
+  },
+  {
+   "op": "about",
+   "node": "freeside-mattress-2",
+   "title": "Freeside Mattress 2",
+   "aliases": [
+    "freeside-mattress-2"
+   ],
+   "what": "A mattress in Freeside’s living area."
+  },
+  {
+   "op": "about",
+   "node": "freeside-speaker",
+   "title": "Freeside Speaker",
+   "aliases": [
+    "freeside-speaker"
+   ],
+   "what": "A speaker in Freeside’s living area."
+  },
+  {
+   "op": "about",
+   "node": "freeside-speaker-2",
+   "title": "Freeside Speaker 2",
+   "aliases": [
+    "freeside-speaker-2"
+   ],
+   "what": "A speaker in Freeside’s living area."
+  },
+  {
+   "op": "about",
+   "node": "dj-table",
+   "title": "Dj Table",
+   "aliases": [
+    "dj-table"
+   ],
+   "what": "The DJ table in the Freeside compound."
+  },
+  {
+   "op": "about",
+   "node": "folding-chair",
+   "title": "Folding Chair",
+   "aliases": [
+    "folding-chair"
+   ],
+   "what": "A folding chair in the Freeside compound."
+  },
+  {
+   "op": "about",
+   "node": "folding-chair-2",
+   "title": "Folding Chair 2",
+   "aliases": [
+    "folding-chair-2"
+   ],
+   "what": "A folding chair in the Freeside compound."
+  },
+  {
+   "op": "about",
+   "node": "folding-table",
+   "title": "Folding Table",
+   "aliases": [
+    "folding-table"
+   ],
+   "what": "A table in the Freeside compound."
+  },
+  {
+   "op": "about",
+   "node": "folding-chair-3",
+   "title": "Folding Chair 3",
+   "aliases": [
+    "folding-chair-3"
+   ],
+   "what": "A folding chair in the Freeside compound."
+  },
+  {
+   "op": "about",
+   "node": "colab-taupe-sofa",
+   "title": "Colab Taupe Sofa",
+   "aliases": [
+    "colab-taupe-sofa"
+   ],
+   "what": "A taupe sofa in the CoLab area."
+  },
+  {
+   "op": "about",
+   "node": "colab-drawer-coffee",
+   "title": "Colab Drawer Coffee",
+   "aliases": [
+    "colab-drawer-coffee"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "colab-floor-lamp",
+   "title": "Colab Floor Lamp",
+   "aliases": [
+    "colab-floor-lamp"
+   ],
+   "what": "A floor lamp in the CoLab area."
+  },
+  {
+   "op": "about",
+   "node": "griddle-cart",
+   "title": "Griddle Cart",
+   "aliases": [
+    "griddle-cart"
+   ],
+   "what": "A griddle cart on the campus."
+  },
+  {
+   "op": "about",
+   "node": "clubhouse-sofa",
+   "title": "Clubhouse Sofa",
+   "aliases": [
+    "clubhouse-sofa"
+   ],
+   "what": "A clubhouse sofa in the outlying camp."
+  },
+  {
+   "op": "about",
+   "node": "clubhouse-low-blue-table",
+   "title": "Clubhouse Low Blue Table",
+   "aliases": [
+    "clubhouse-low-blue-table"
+   ],
+   "what": "A low blue table in the outlying camp."
+  },
+  {
+   "op": "about",
+   "node": "clubhouse-sofa-2",
+   "title": "Clubhouse Sofa 2",
+   "aliases": [
+    "clubhouse-sofa-2"
+   ],
+   "what": "A clubhouse sofa in the outlying camp."
+  },
+  {
+   "op": "about",
+   "node": "og-worktop",
+   "title": "OG Worktop",
+   "aliases": [
+    "og-worktop"
+   ],
+   "what": "A worktop in the outlying camp."
+  },
+  {
+   "op": "about",
+   "node": "og-east-folding-chair",
+   "title": "OG East Folding Chair",
+   "aliases": [
+    "og-east-folding-chair"
+   ],
+   "what": "A folding chair in the outlying camp."
+  },
+  {
+   "op": "about",
+   "node": "og-east-folding-dinner-table",
+   "title": "OG East Folding Dinner Table",
+   "aliases": [
+    "og-east-folding-dinner-table"
+   ],
+   "what": "A folding dinner table in the outlying camp."
+  },
+  {
+   "op": "about",
+   "node": "og-east-folding-chair-2",
+   "title": "OG East Folding Chair 2",
+   "aliases": [
+    "og-east-folding-chair-2"
+   ],
+   "what": "A folding chair in the outlying camp."
+  },
+  {
+   "op": "about",
+   "node": "og-east-folding-chair-3",
+   "title": "OG East Folding Chair 3",
+   "aliases": [
+    "og-east-folding-chair-3"
+   ],
+   "what": "A folding chair in the outlying camp."
+  },
+  {
+   "op": "about",
+   "node": "stored-stock-pot",
+   "title": "Stored Stock Pot",
+   "aliases": [
+    "stored-stock-pot"
+   ],
+   "what": "A stored stock pot by the campus kitchen."
+  },
+  {
+   "op": "about",
+   "node": "fridge-top-electric-kettle",
+   "title": "Fridge Top Electric Kettle",
+   "aliases": [
+    "fridge-top-electric-kettle"
+   ],
+   "what": "An electric kettle by the campus kitchen."
+  },
+  {
+   "op": "about",
+   "node": "vehicle",
+   "title": "Vehicle",
+   "aliases": [
+    "parked vehicle",
+    "vehicle"
+   ],
+   "what": "A parked vehicle on the campus."
+  },
+  {
+   "op": "about",
+   "node": "vehicle-2",
+   "title": "Vehicle 2",
+   "aliases": [
+    "parked vehicle",
+    "vehicle-2"
+   ],
+   "what": "A parked vehicle on the campus."
+  },
+  {
+   "op": "about",
+   "node": "vehicle-3",
+   "title": "Vehicle 3",
+   "aliases": [
+    "parked vehicle",
+    "vehicle-3"
+   ],
+   "what": "A parked vehicle on the campus."
+  },
+  {
+   "op": "about",
+   "node": "shelter",
+   "title": "Campus Shelter Element",
+   "aliases": [
+    "shelter"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "vehicle-4",
+   "title": "Vehicle 4",
+   "aliases": [
+    "parked vehicle",
+    "vehicle-4"
+   ],
+   "what": "A parked vehicle on the campus."
+  },
+  {
+   "op": "about",
+   "node": "vehicle-5",
+   "title": "Vehicle 5",
+   "aliases": [
+    "parked vehicle",
+    "vehicle-5"
+   ],
+   "what": "A parked vehicle on the campus."
+  },
+  {
+   "op": "about",
+   "node": "vehicle-6",
+   "title": "Vehicle 6",
+   "aliases": [
+    "parked vehicle",
+    "vehicle-6"
+   ],
+   "what": "A parked vehicle on the campus."
+  },
+  {
+   "op": "about",
+   "node": "vehicle-7",
+   "title": "Vehicle 7",
+   "aliases": [
+    "parked vehicle",
+    "vehicle-7"
+   ],
+   "what": "A parked vehicle on the campus."
+  },
+  {
+   "op": "about",
+   "node": "shelter-2",
+   "title": "Campus Shelter Element 2",
+   "aliases": [
+    "shelter-2"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "shelter-3",
+   "title": "Campus Shelter Element 3",
+   "aliases": [
+    "shelter-3"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "vehicle-8",
+   "title": "Vehicle 8",
+   "aliases": [
+    "parked vehicle",
+    "vehicle-8"
+   ],
+   "what": "A parked vehicle on the campus."
+  },
+  {
+   "op": "about",
+   "node": "vehicle-9",
+   "title": "Vehicle 9",
+   "aliases": [
+    "parked vehicle",
+    "vehicle-9"
+   ],
+   "what": "A parked vehicle on the campus."
+  },
+  {
+   "op": "about",
+   "node": "site-object",
+   "title": "Campus Site Object",
+   "aliases": [
+    "site-object"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "vehicle-10",
+   "title": "Vehicle 10",
+   "aliases": [
+    "parked vehicle",
+    "vehicle-10"
+   ],
+   "what": "A parked vehicle on the campus."
+  },
+  {
+   "op": "about",
+   "node": "shelter-4",
+   "title": "Campus Shelter Element 4",
+   "aliases": [
+    "shelter-4"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "shelter-5",
+   "title": "Campus Shelter Element 5",
+   "aliases": [
+    "shelter-5"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "toilet",
+   "title": "Toilet",
+   "aliases": [
+    "toilet"
+   ],
+   "what": "A toilet on the campus. A toilet on the Mars 2026 campus (3.972 × 1.374 m, 2.438 m high), as the reference draws it. Licence: Mars College (Gene Kogan); campus CAD and the 2026 photographic recipe; private to this project. Source: the Mars 2026 campus as the corrected sim.mars.college source draws it (mars-src-fix a5376c1: release 43 + Gene's Oct 10 corrections in true compass). Cosmetic correction (2026-10-15): 1 native recipe image node has the source TextureLoader orientation restored by a V correction; original pixels, geometry and physical layout retained."
+  },
+  {
+   "op": "about",
+   "node": "boat",
+   "title": "Boat",
+   "aliases": [
+    "camp boat",
+    "boat"
+   ],
+   "what": "A boat-shaped camp object on the campus."
+  },
+  {
+   "op": "about",
+   "node": "site-object-2",
+   "title": "Campus Site Object 2",
+   "aliases": [
+    "site-object-2"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "site-object-3",
+   "title": "Campus Site Object 3",
+   "aliases": [
+    "site-object-3"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "toilet-2",
+   "title": "Toilet 2",
+   "aliases": [
+    "toilet-2"
+   ],
+   "what": "A toilet on the campus. A toilet on the Mars 2026 campus (3.972 × 1.374 m, 2.438 m high), as the reference draws it. Licence: Mars College (Gene Kogan); campus CAD and the 2026 photographic recipe; private to this project. Source: the Mars 2026 campus as the corrected sim.mars.college source draws it (mars-src-fix a5376c1: release 43 + Gene's Oct 10 corrections in true compass). Cosmetic correction (2026-10-15): 1 native recipe image node has the source TextureLoader orientation restored by a V correction; original pixels, geometry and physical layout retained."
+  },
+  {
+   "op": "about",
+   "node": "site-object-4",
+   "title": "Campus Site Object 4",
+   "aliases": [
+    "site-object-4"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "site-object-5",
+   "title": "Campus Site Object 5",
+   "aliases": [
+    "site-object-5"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "vehicle-11",
+   "title": "Vehicle 11",
+   "aliases": [
+    "parked vehicle",
+    "vehicle-11"
+   ],
+   "what": "A parked vehicle on the campus."
+  },
+  {
+   "op": "about",
+   "node": "vehicle-12",
+   "title": "Vehicle 12",
+   "aliases": [
+    "parked vehicle",
+    "vehicle-12"
+   ],
+   "what": "A parked vehicle on the campus."
+  },
+  {
+   "op": "about",
+   "node": "vehicle-13",
+   "title": "Vehicle 13",
+   "aliases": [
+    "parked vehicle",
+    "vehicle-13"
+   ],
+   "what": "A parked vehicle on the campus."
+  },
+  {
+   "op": "about",
+   "node": "vehicle-14",
+   "title": "Vehicle 14",
+   "aliases": [
+    "parked vehicle",
+    "vehicle-14"
+   ],
+   "what": "A parked vehicle on the campus."
+  },
+  {
+   "op": "about",
+   "node": "vehicle-15",
+   "title": "Vehicle 15",
+   "aliases": [
+    "parked vehicle",
+    "vehicle-15"
+   ],
+   "what": "A parked vehicle on the campus."
+  },
+  {
+   "op": "about",
+   "node": "shelter-6",
+   "title": "Campus Shelter Element 6",
+   "aliases": [
+    "shelter-6"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "shelter-7",
+   "title": "Campus Shelter Element 7",
+   "aliases": [
+    "shelter-7"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "colab-hut",
+   "title": "Colab Hut",
+   "aliases": [
+    "colab-hut"
+   ],
+   "what": "A small CoLab hut in the CoLab area."
+  },
+  {
+   "op": "about",
+   "node": "colab-hut-2",
+   "title": "Colab Hut 2",
+   "aliases": [
+    "colab-hut-2"
+   ],
+   "what": "A small CoLab hut in the CoLab area."
+  },
+  {
+   "op": "about",
+   "node": "colab-hut-3",
+   "title": "Colab Hut 3",
+   "aliases": [
+    "colab-hut-3"
+   ],
+   "what": "A small CoLab hut in the CoLab area."
+  },
+  {
+   "op": "about",
+   "node": "colab-hut-4",
+   "title": "Colab Hut 4",
+   "aliases": [
+    "colab-hut-4"
+   ],
+   "what": "A small CoLab hut in the CoLab area."
+  },
+  {
+   "op": "about",
+   "node": "colab-hut-5",
+   "title": "Colab Hut 5",
+   "aliases": [
+    "colab-hut-5"
+   ],
+   "what": "A small CoLab hut in the CoLab area."
+  },
+  {
+   "op": "about",
+   "node": "boat-2",
+   "title": "Boat 2",
+   "aliases": [
+    "camp boat",
+    "boat-2"
+   ],
+   "what": "A boat-shaped camp object on the campus."
+  },
+  {
+   "op": "about",
+   "node": "og-ground",
+   "title": "OG Ground",
+   "aliases": [
+    "og-ground"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "og-clubhouse",
+   "title": "OG Clubhouse",
+   "aliases": [
+    "og-clubhouse"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "og-clubhouse-2",
+   "title": "OG Clubhouse 2",
+   "aliases": [
+    "og-clubhouse-2"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "og-kitchen",
+   "title": "OG Kitchen",
+   "aliases": [
+    "og-kitchen"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "og-kitchen-2",
+   "title": "OG Kitchen 2",
+   "aliases": [
+    "og-kitchen-2"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "og-kitchen-3",
+   "title": "OG Kitchen 3",
+   "aliases": [
+    "og-kitchen-3"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "forklift",
+   "title": "Forklift",
+   "aliases": [
+    "parked vehicle",
+    "forklift"
+   ],
+   "what": "A parked forklift on the campus."
+  },
+  {
+   "op": "about",
+   "node": "forklift-2",
+   "title": "Forklift 2",
+   "aliases": [
+    "parked vehicle",
+    "forklift-2"
+   ],
+   "what": "A parked forklift on the campus."
+  },
+  {
+   "op": "about",
+   "node": "og-east-life",
+   "title": "OG East Life",
+   "aliases": [
+    "og-east-life"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "og-east-life-2",
+   "title": "OG East Life 2",
+   "aliases": [
+    "og-east-life-2"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "og-east-life-3",
+   "title": "OG East Life 3",
+   "aliases": [
+    "og-east-life-3"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "og-east-life-4",
+   "title": "OG East Life 4",
+   "aliases": [
+    "og-east-life-4"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "og-east-life-5",
+   "title": "OG East Life 5",
+   "aliases": [
+    "og-east-life-5"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "og-east-life-6",
+   "title": "OG East Life 6",
+   "aliases": [
+    "og-east-life-6"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "og-east-life-7",
+   "title": "OG East Life 7",
+   "aliases": [
+    "og-east-life-7"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "og-east-life-8",
+   "title": "OG East Life 8",
+   "aliases": [
+    "og-east-life-8"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "og-east-life-9",
+   "title": "OG East Life 9",
+   "aliases": [
+    "og-east-life-9"
+   ]
+  },
+  {
+   "op": "about",
+   "node": "field-fire-bowl",
+   "title": "Field Fire Bowl",
+   "aliases": [
+    "field-fire-bowl"
+   ],
+   "what": "A bowl in Chiba. A fire in the black steel fire bowl in the Chiba field seating; flames show while it burns. Light it and put it out (\"light the fire bowl\")."
+  },
+  {
+   "op": "about",
+   "node": "field-beanbag",
+   "title": "Field Beanbag",
+   "aliases": [
+    "field-beanbag"
+   ],
+   "what": "The large gray beanbag in the Chiba field seating; one person sinks into it."
+  },
+  {
+   "op": "about",
+   "node": "water-tank",
+   "title": "Campus Water Tank",
+   "aliases": [
+    "storage tank",
+    "water storage",
+    "water-tank"
+   ],
+   "what": "A storage tank serving the campus garden area. This is stored water infrastructure. The camp water tank on its steel stand (about 1,500 L when full), refilled by the water truck. Residents fill a watering can they hold from it; its gauge shows what is left."
+  },
+  {
+   "op": "about",
+   "node": "garden-bed",
+   "title": "First Garden Bed",
+   "aliases": [
+    "planter",
+    "garden bed",
+    "garden-bed"
+   ],
+   "what": "A planted bed in the campus garden area, near the water supply. A raised wooden garden bed of desert greens (1.4 m); the soil darkens as it is watered. Residents water it from a watering can they carry from the water tank."
+  },
+  {
+   "op": "about",
+   "node": "garden-bed-2",
+   "title": "Second Garden Bed",
+   "aliases": [
+    "planter",
+    "garden bed",
+    "garden-bed-2"
+   ],
+   "what": "The second planted bed in the campus garden area. A raised wooden garden bed of desert greens (1.4 m); the soil darkens as it is watered. Residents water it from a watering can they carry from the water tank."
+  },
+  {
+   "op": "about",
+   "node": "watering-can",
+   "title": "Garden Watering Can",
+   "aliases": [
+    "watering can",
+    "watering-can"
+   ],
+   "what": "A watering can beside the garden beds, a landmark for the small growing area. A galvanised watering can (10 L) with a long spout and a rose; fill it at the water tank, carry it and water the garden beds."
+  },
+  {
+   "op": "about",
+   "node": "hall-projection",
+   "title": "Hall Projection",
+   "aliases": [
+    "projection",
+    "screen",
+    "hall-projection"
+   ],
+   "what": "The projection installation in Chiba’s hall, a landmark for the presentation space. The portrait projection on the plywood partition at the head of Chiba's auditorium (3.2 x 4.3 m). It shows a slowly turning neon flower, or the Mars College card for a talk. Switch it on or off, or change the picture."
+  },
+  {
+   "op": "about",
+   "node": "gallery-monitors",
+   "title": "Gallery Monitors",
+   "aliases": [
+    "gallery displays",
+    "gallery-monitors"
+   ],
+   "what": "The monitor installation in Chiba’s gallery, marking its display area. The six small monitors along Chiba's gallery wall, three on each level. They show the neon flower, or the Mars College card. One switch for the whole wall."
+  },
+  {
+   "op": "about",
+   "node": "tea-room-mat",
+   "title": "Tea Room Mat",
+   "aliases": [
+    "tea mat",
+    "tea-room-mat"
+   ],
+   "what": "The mat in Mimos’s tea room, marking the low-table gathering area. The dark ground mat that covers the floor of Mimos's glazed tea room (sim.mars.college 2026 reference), 7.1 x 3.9 m."
+  },
+  {
+   "op": "about",
+   "node": "tier",
+   "title": "First Audience Tier",
+   "aliases": [
+    "bleachers",
+    "audience tier",
+    "tier 1",
+    "tier"
+   ],
+   "what": "An audience seat on tier 1 of Chiba’s bleachers, facing the presenter’s area."
+  },
+  {
+   "op": "about",
+   "node": "tier-2",
+   "title": "Second Audience Tier",
+   "aliases": [
+    "bleachers",
+    "audience tier",
+    "tier 2",
+    "tier-2"
+   ],
+   "what": "An audience seat on tier 2 of Chiba’s bleachers, facing the presenter’s area."
+  },
+  {
+   "op": "about",
+   "node": "tier-4",
+   "title": "Fourth Audience Tier",
+   "aliases": [
+    "bleachers",
+    "audience tier",
+    "tier 4",
+    "tier-4"
+   ],
+   "what": "An audience seat on tier 4 of Chiba’s bleachers, facing the presenter’s area."
+  }
+ ],
+ "left_out": [
+  {
+   "node": "named parts",
+   "why": "29 named parts of things wait for labelled parts (K15)"
+  }
+ ]
+}

@@ -29,7 +29,7 @@ export function bareAct(w, { rows, kinds, me, ns }) {
     if (r === me || r.soul !== undefined || (me && r.kind === me.kind)) continue;
     const entry = kinds[r.entry ?? r.kind];
     if (!entry) continue;
-    for (const o of offersOf(r.id, entry, { moving: Boolean(r.moving) })) {
+    for (const o of offersOf(r.id, entry, { moving: Boolean(r.moving), part: String(r.kind).split('@')[0] === 'eden:part' })) {
       names.add(o.name);
       if (o.name === snake || o.name === word) found.push({ offer: o, row: r });
     }
