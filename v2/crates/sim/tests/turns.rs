@@ -464,9 +464,9 @@ fn a5_a_body_staying_on_the_stair_is_left_out_and_passed() {
 }
 
 /// #6263 A1 and A2: a crossing of a link taken in turns lands only on a free spot. A body stands still by its own order
-/// where the stair lands a walker: the walker, let in, is held at the stair's foot for as long as it stands there (never
-/// carried) and asks again each tick (A2); once that body walks off, the walker crosses only when its landing is APART
-/// from every body, lands APART from every body, and arrives.
+/// where the stair lands a walker, and the stair's end has no other spot: the walker is not let in (the owner counts the
+/// body in the end's room, review of #6263) and waits at the stair's foot, never carried; once that body walks off, the
+/// walker crosses only when its landing is APART from every body, lands APART from every body, and arrives.
 #[test]
 fn c6263_a_crossing_in_turns_lands_only_on_a_free_spot() {
     let (t0, nodes) = town();
@@ -535,7 +535,10 @@ fn c6263_a_crossing_in_turns_lands_only_on_a_free_spot() {
          {held_granted} of 400 ticks",
         flat(foot, landing.1) / 1000,
     );
-    assert!(grants >= 1, "let in");
+    assert_eq!(
+        grants, 0,
+        "not let in while a staying body stands where it lands"
+    );
     assert!(c.ended.get(&walker).is_none(), "its walk goes on");
     // The body walks off; the walker crosses once its landing is free.
     c.staying.remove(&blocker);
@@ -574,6 +577,84 @@ fn c6263_a_crossing_in_turns_lands_only_on_a_free_spot() {
     assert!(
         began.is_some_and(|d| d >= room),
         "it crossed onto a free spot"
+    );
+    assert!(
+        landed.is_none_or(|d| d >= room),
+        "it landed APART from every body"
+    );
+    assert!(arrived(&c, walker).is_some(), "it arrives");
+}
+
+/// #6263 A1, review: a body that comes to stand where a crossing taken in turns lands while it is under way holds it at
+/// its end for as long as it stands there, never set down on it after LANDING_WAIT (the stair's end has no free spot
+/// beside it); once the body walks off, it lands APART from every body and arrives.
+#[test]
+fn c6263_a_carry_in_turns_is_never_set_down_on_a_body_that_came_to_its_landing() {
+    let (t0, nodes) = town();
+    let (f0, f1) = (nodes["building/floor-0"], nodes["building/floor-1"]);
+    let l = t0
+        .buildings
+        .iter()
+        .flat_map(|b| b.links.iter())
+        .find(|l| l.kind == Kind::Stairs)
+        .expect("the stair")
+        .clone();
+    let (from, goal, off) = (spots(&t0, f0)[0], spots(&t0, f1)[0], spots(&t0, f1)[20]);
+    let (walker, blocker) = (id(1), id(2));
+    let flat = |a: Vec3, b: Vec3| dist(Vec3::new(a.x, 0, a.z), Vec3::new(b.x, 0, b.z));
+    let (mut t, _) = town();
+    let mut c = Runner::new(TICK);
+    let w = stand(&t, walker, f0, from);
+    walk(&mut c, &mut t, w, SPEED, f1, goal).expect("a plan");
+    // As soon as it is carried, a body stands where it lands.
+    let lands = (0..2_000)
+        .find_map(|_| {
+            c.tick(&mut t).expect("a tick");
+            (c.controller.carrying(walker) == Some(l.id))
+                .then(|| c.controller.lands_at(walker))
+                .flatten()
+        })
+        .expect("the walker crosses the stair");
+    c.add_body(humanoid(), stand(&t, blocker, lands.0, lands.1))
+        .expect("a body");
+    c.stay(blocker);
+    let room = sim::host::LANDING_ROOM;
+    let mut held = 0;
+    for _ in 0..400 {
+        c.tick(&mut t).expect("a tick");
+        let p = c.controller.body(walker).expect("the walker").pose.position;
+        if c.controller.carrying(walker).is_some() {
+            held += 1;
+        } else {
+            assert!(flat(p, lands.1) >= room, "never set down on the body");
+        }
+    }
+    println!("#6263 A1: a body came to the landing; the carry held at its end {held} of 400 ticks");
+    assert_eq!(held, 400, "held while the body stands there");
+    c.staying.remove(&blocker);
+    let b = *c.controller.body(blocker).expect("the body");
+    walk(&mut c, &mut t, b, SPEED, f1, off).expect("a plan");
+    let mut landed = None;
+    for _ in 0..2_000 {
+        let was = c.controller.carrying(walker);
+        c.tick(&mut t).expect("a tick");
+        if was.is_some() && c.controller.carrying(walker).is_none() {
+            let w = *c.controller.body(walker).expect("the walker");
+            landed = c
+                .controller
+                .bodies()
+                .filter(|o| o.id != walker && sim::walk::node_of(o) == sim::walk::node_of(&w))
+                .map(|o| flat(o.pose.position, w.pose.position))
+                .min();
+        }
+        if arrived(&c, walker).is_some() {
+            break;
+        }
+    }
+    println!(
+        "#6263 A1: the body walked off; the walker landed {:?} mm from the nearest body, arrived {:?}",
+        landed.map(|d| d / 1000),
+        arrived(&c, walker)
     );
     assert!(
         landed.is_none_or(|d| d >= room),

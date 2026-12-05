@@ -1421,6 +1421,10 @@ impl Ladder {
                                 by.entry(node_of(b))
                                     .or_default()
                                     .push((b.id, b.pose.position));
+                                // Where a crossing under way lands it is taken too (#6263).
+                                if let Some((n, at)) = runner.controller.lands_at(b.id) {
+                                    by.entry(n).or_default().push((b.id, at));
+                                }
                             }
                             by
                         });

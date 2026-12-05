@@ -584,7 +584,8 @@ pub fn carry_past(
         let r = match links.track(&b, link, speed, at) {
             // A link taken in turns (#6263): its crossing lands only on a spot APART from every body, standing there
             // or being carried to land there: the end's middle, else the nearest free spot along the end the link's
-            // width leaves room for; and it waits at its end, too, while one stands there when it lands.
+            // width leaves room for; and at its end it is held for good, never set down on a body, landing on a free
+            // spot along the end if one stands where it lands then ([`Controller::hold_along`]).
             Ok(Some(mut t)) if links.in_turns(link) => {
                 let landed = landings.get_or_insert_with(|| {
                     controller
@@ -592,10 +593,12 @@ pub fn carry_past(
                         .filter_map(|o| controller.lands_at(o).map(|(n, p)| (o, n, p)))
                         .collect()
                 });
+                let along = along_end(links, &b, link, &t);
                 let lands = t.arrive.or_else(|| t.line.last().copied());
                 let free = lands.is_none_or(|p| landing_free(controller, landed, body, t.to, p))
-                    || match along_end(links, &b, link, &t)
-                        .into_iter()
+                    || match along
+                        .iter()
+                        .copied()
                         .find(|&q| landing_free(controller, landed, body, t.to, q))
                     {
                         Some(q) => {
@@ -611,7 +614,8 @@ pub fn carry_past(
                     let lands = links.lands_on(body);
                     let r = controller
                         .cross(body, driver, t)
-                        .and_then(|()| lands.map_or(Ok(()), |g| controller.lands_on(body, g)));
+                        .and_then(|()| lands.map_or(Ok(()), |g| controller.lands_on(body, g)))
+                        .and_then(|()| controller.hold_along(body, along));
                     if let Some((n, p)) = controller.lands_at(body) {
                         landed.push((body, n, p));
                     }
@@ -627,9 +631,16 @@ pub fn carry_past(
             }
             Ok(Some(t)) if !controller.landing_taken(body, &t, LANDING_ROOM, &leaving) => {
                 let lands = links.lands_on(body);
-                controller
+                let r = controller
                     .cross(body, driver, t)
-                    .and_then(|()| lands.map_or(Ok(()), |g| controller.lands_on(body, g)))
+                    .and_then(|()| lands.map_or(Ok(()), |g| controller.lands_on(body, g)));
+                // Where it lands, for a crossing taken in turns asked after it this tick.
+                if let Some(landed) = landings.as_mut()
+                    && let Some((n, p)) = controller.lands_at(body)
+                {
+                    landed.push((body, n, p));
+                }
+                r
             }
             // A shut door being opened, or a body standing where it would land (#4215): it stands and asks again.
             Ok(_) => controller.set(

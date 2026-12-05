@@ -53,7 +53,7 @@
 
 use super::water::Water;
 use super::{Leg, Mark, World, node_of};
-use crate::controller::{Controller, Track};
+use crate::controller::{Controller, LANDING_ROOM, Track};
 use crate::ground::open::Index;
 use crate::ground::scene::{FLOOR, xform_to};
 use crate::ground::{
@@ -3539,14 +3539,23 @@ impl World for Town {
                         .push((c.from, dist2(c.start, m.at).isqrt() as i64, m.who));
                 }
             }
+            // A body staying by its own order counts only where a crossing could not land beside it (#6263): within
+            // LANDING_ROOM of the end's middle, the end too narrow for another spot. Else none is let in that the
+            // landing then holds for good.
+            let landing = i128::from(LANDING_ROOM) * i128::from(LANDING_ROOM);
             for (k, e) in l.ends.iter().enumerate() {
                 f.room[k] = e.is_some_and(|e| {
+                    let narrow_end = (flat2(e.a, e.b).isqrt() as i64 / 2) < LANDING_ROOM;
                     !marks.iter().any(|m| {
+                        let d = dist2(m.at, e.middle());
                         m.node == e.floor
                             && m.crossing.is_none()
-                            && !m.staying
                             && m.waiting.map(|w| w.0) != Some(id)
-                            && dist2(m.at, e.middle()) < i128::from(ROOM) * i128::from(ROOM)
+                            && if m.staying {
+                                narrow_end && d < landing
+                            } else {
+                                d < i128::from(ROOM) * i128::from(ROOM)
+                            }
                     })
                 });
             }

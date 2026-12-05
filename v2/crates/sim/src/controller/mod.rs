@@ -342,7 +342,8 @@ pub struct Track {
     /// Where on `to` it stands (that node's frame) when the line is in another frame; else the line's last point.
     pub arrive: Option<Vec3>,
     /// Whether the carry waits at its end, for at most [`LANDING_WAIT`] ticks, while another body stands where it
-    /// lands (#4215): a link not taken in turns, whose far end nobody keeps clear, and one taken in turns (#6263).
+    /// lands (#4215): a link not taken in turns, whose far end nobody keeps clear, and one taken in turns (#6263), which
+    /// [`Controller::hold_along`] holds for good instead.
     pub hold: bool,
 }
 
@@ -481,6 +482,9 @@ struct Slot {
     track_len: i64,
     /// Ticks its carry has stood at the last point of its track, held while another body stands where it lands (#4215).
     landing: u32,
+    /// A carry taken in turns (#6263): held at its end while its landing is taken, for good, never set down on a
+    /// body; the other spots along the link's end it may land on instead ([`Controller::hold_along`]).
+    along: Option<Vec<Vec3>>,
     voice: Voice,
     /// The ground it stands on (#3225), and the one its carry lands it on when the world named it.
     ground: Ground,
@@ -734,6 +738,7 @@ impl Controller {
                 track: None,
                 track_len: 0,
                 landing: 0,
+                along: None,
                 voice: Voice::default(),
                 ground: Ground::Dry,
                 lands: None,
@@ -1061,6 +1066,18 @@ impl Controller {
         if across {
             self.near.remove_body(body);
         }
+        Ok(())
+    }
+
+    /// Holds the carry under way of `body`, a crossing taken in turns, at its track's end for as long as a body stands
+    /// or another carry lands within [`LANDING_ROOM`] of where it lands, not only [`LANDING_WAIT`] ticks: at its end it
+    /// lands on the first of `along` that is free instead, if any (#6263). `crossing-not-under-way` when not carried.
+    pub fn hold_along(&mut self, body: Id, along: Vec<Vec3>) -> R<()> {
+        let s = self.slot(body)?;
+        if s.track.is_none() {
+            return refuse("crossing-not-under-way", replica::world_model::show(body));
+        }
+        s.along = Some(along);
         Ok(())
     }
 
@@ -1409,12 +1426,23 @@ impl Controller {
         }
         // A carry about to land waits at its track's end while another body stands where it would land, for at most
         // LANDING_WAIT ticks (#4215): never one body set down on another while it can be helped, never held for good.
+        // A carry taken in turns (`along`, #6263) is held for good instead, never set down within LANDING_ROOM of a body
+        // standing or another carry landing there; at its end it lands on a free spot along the link's end if any.
         let mut hold: BTreeSet<Id> = BTreeSet::new();
+        let mut landings: Vec<(Id, Id, Vec3)> = self
+            .bodies
+            .iter()
+            .filter_map(|(id, s)| {
+                let t = s.track.as_ref()?;
+                Some((*id, t.to, t.arrive.or_else(|| t.line.last().copied())?))
+            })
+            .collect();
+        let mut respot: Vec<(Id, Vec3)> = Vec::new();
         for (id, s) in &self.bodies {
             let Some(t) = s.track.as_ref().filter(|t| t.hold) else {
                 continue;
             };
-            if s.landing >= LANDING_WAIT {
+            if s.landing >= LANDING_WAIT && s.along.is_none() {
                 continue;
             }
             let reach = i128::from(t.speed) * i128::from(dt) / 1_000_000;
@@ -1427,14 +1455,46 @@ impl Controller {
             let Some(at) = t.arrive.or_else(|| t.line.last().copied()) else {
                 continue;
             };
-            if left <= reach
-                && self
-                    .near
-                    .bodies_within(t.to, [at.x, at.z], LANDING_ROOM)
+            let room = i128::from(LANDING_ROOM) * i128::from(LANDING_ROOM);
+            let taken = |q: Vec3, landings: &[(Id, Id, Vec3)]| {
+                self.near
+                    .bodies_within(t.to, [q.x, q.z], LANDING_ROOM)
                     .iter()
                     .any(|(o, _)| o != id)
+                    || (s.along.is_some()
+                        && landings.iter().any(|&(o, n, p)| {
+                            o != *id
+                                && n == t.to
+                                && dist2(Vec3::new(p.x, 0, p.z), Vec3::new(q.x, 0, q.z)) < room
+                        }))
+            };
+            if left <= reach && taken(at, &landings) {
+                match s
+                    .along
+                    .iter()
+                    .flatten()
+                    .copied()
+                    .find(|&q| !taken(q, &landings))
+                {
+                    Some(q) => {
+                        respot.push((*id, q));
+                        landings.retain(|&(o, _, _)| o != *id);
+                        landings.push((*id, t.to, q));
+                    }
+                    None => {
+                        hold.insert(*id);
+                    }
+                }
+            }
+        }
+        for (id, q) in respot {
+            if let Some(e) = self
+                .bodies
+                .get_mut(&id)
+                .and_then(|s| s.track.as_mut())
+                .and_then(|t| t.line.last_mut())
             {
-                hold.insert(*id);
+                *e = q;
             }
         }
         for (id, s) in self.bodies.iter_mut() {
@@ -1442,6 +1502,7 @@ impl Controller {
                 s.landing += 1;
             } else if s.track.is_none() {
                 s.landing = 0;
+                s.along = None;
             }
         }
         let mut slots: Vec<(Id, &mut Slot)> =
