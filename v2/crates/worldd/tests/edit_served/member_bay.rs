@@ -710,7 +710,7 @@ fn all_parent_leaves_after_sheet_wait(c: &mut super::member_steps::Case, parent:
     let mut latest_holds = BTreeMap::new();
     let mut bodies = BTreeMap::new();
     let mut pending_seen = false;
-    let mut lowering_samples = 0;
+    let mut lowering_samples = BTreeMap::new();
     for (record, part) in parts.iter().enumerate() {
         if record > 0 {
             structure.check(replay.tree(), &part.effects).unwrap();
@@ -774,8 +774,21 @@ fn all_parent_leaves_after_sheet_wait(c: &mut super::member_steps::Case, parent:
                     )
                     .expect("real support contact throughout lowering");
                 }
-                if part.effects.iter().any(|e| e.envelope.sequence >= before) {
-                    lowering_samples += 1;
+                for effect in part
+                    .effects
+                    .iter()
+                    .filter(|e| e.envelope.sequence >= before)
+                {
+                    if let replica::effects::Body::Changes(changes) = &effect.body {
+                        for change in changes {
+                            if let replica::effects::Change::Motion(m) = &change.change
+                                && m.node == crew
+                                && m.pose.frame.node == c.w.ground
+                            {
+                                lowering_samples.insert(m.at, m.pose.position.y);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -797,8 +810,11 @@ fn all_parent_leaves_after_sheet_wait(c: &mut super::member_steps::Case, parent:
         "the last necessary holder's Leave retains durable answer authority"
     );
     assert!(
-        lowering_samples > 1,
-        "safe release includes real lowering intervals"
+        lowering_samples
+            .iter()
+            .zip(lowering_samples.iter().skip(1))
+            .any(|((t0, y0), (t1, y1))| t1 > t0 && y1 < y0),
+        "safe release publishes distinct native times and decreasing heights: {lowering_samples:?}"
     );
     for (i, got) in leaves {
         let soul = c.hands[i].soul;
