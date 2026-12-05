@@ -43,6 +43,8 @@ before(async () => {
       if (pairAnswer) { res.writeHead(pairAnswer.status, { 'content-type': 'application/json' }); return res.end(pairAnswer.body); }
       return json({ refused: 'world-unplaced' });
     }
+    // An owner who has not answered yet.
+    if (path === '/v1/pair/poll') return json({ pending: 'authorization_pending' });
     const a = path.startsWith('/w/eden/') ? answer(served, path) : null;
     if (!a) { res.writeHead(404); return res.end(); }
     res.writeHead(a.status, { 'content-type': a.type }); res.end(a.body);
@@ -103,7 +105,7 @@ test('A1-A3: a downloaded new eden.mjs never hands off to 2.36.1; version says b
   const before = kept(home);
 
   const v = await eden(folder, home, 'version');
-  assert.deepEqual(v, { ok: true, version: NEW, local: '2.36.1', served: NEW, skill: null, latest: NEW, behind: true }, 'answered by the new copy, not handed to 2.36.1');
+  assert.deepEqual(v, { ok: true, version: NEW, local: '2.36.1', served: NEW, skill: null, copies: [], latest: NEW, behind: true }, 'answered by the new copy, not handed to 2.36.1');
 
   requests = 0;
   const up = await eden(folder, home, 'upgrade');
@@ -186,4 +188,37 @@ test('A1: a home whose config names no client still keeps the one it replaces, f
   assert.equal(up.kept, '2.36.1', JSON.stringify(up));
   assert.deepEqual(readFileSync(join(home, 'bin', 'eden-2.36.1.mjs')), OLD);
   assert.equal(readConfig(home).previousClient, '2.36.1');
+});
+
+test('#6045: while an earlier upgrade waits on its owner, another upgrade asks for no new link', async () => {
+  const { home } = oldHome('pending'), env = { PATH: process.env.PATH, SOULS_HOME: home };
+  const record = join(home, 'upgrade', 'finishing.json'), stop = () => { try { process.kill(JSON.parse(readFileSync(record, 'utf8')).pid); } catch { /* gone */ } };
+  pairAnswer = { status: 200, body: JSON.stringify({ code: 'ABCD-EFGH', link: `${site}/pair?code=ABCD-EFGH`, interval: 1 }) };
+  requests = 0;
+  try {
+    const first = await main([], { env, cwd: home });
+    assert.deepEqual(first.asks?.map((a) => a.code), ['ABCD-EFGH'], JSON.stringify(first));
+    const again = await main([], { env, cwd: home });
+    assert.deepEqual(again.asks.map((a) => a.code), ['ABCD-EFGH'], JSON.stringify(again));
+    assert.match(again.then, /no new link is asked for/);
+    assert.equal(requests, 1, 'one pair request while the first waits');
+    // Once the waiting half is gone, the next upgrade asks again.
+    stop();
+    await new Promise((ok) => setTimeout(ok, 200));
+    await main([], { env, cwd: home });
+    assert.equal(requests, 2);
+  } finally { stop(); pairAnswer = null; }
+});
+
+test('#6045: upgrade asks a site that never answers for its client within a few seconds, not 30', async () => {
+  const silent = createServer(() => { /* never answers */ });
+  await new Promise((ok) => silent.listen(0, '127.0.0.1', ok));
+  const home = join(scratch, 'silent', '.souls');
+  mkdirSync(home, { recursive: true });
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ version: 1, client: '1.0.0', clientSite: `http://127.0.0.1:${silent.address().port}/w/eden` }));
+  const t0 = Date.now();
+  try {
+    await assert.rejects(upgradeBundle({ home, version: '1.0.0', within: 300 }), (e) => e.code === 'upgrade.unreachable');
+    assert.ok(Date.now() - t0 < 3000, `${Date.now() - t0} ms`);
+  } finally { silent.closeAllConnections(); silent.close(); }
 });
