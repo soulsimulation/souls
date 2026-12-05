@@ -827,8 +827,16 @@ fn all_parent_leaves_after_sheet_wait(c: &mut super::member_steps::Case, parent:
         );
         if holders.contains(&i) {
             let mut at_answer = replica::apply::Replica::start(copy.header().stored()).unwrap();
+            let mut contact = None;
             for part in &parts {
                 at_answer.apply(part).unwrap();
+                for event in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+                    if event.name.as_str() == GRIPS
+                        && event.fields.get(&1) == Some(&crew.to_value())
+                    {
+                        contact = Holds::read(&Value::Map(event.fields.clone()));
+                    }
+                }
                 let ended = match part.rest.get(&answers::ANSWERED) {
                     Some(Value::Array(rows)) => rows.iter().any(|row| {
                         let Value::Map(row) = row else { return false; };
@@ -839,11 +847,20 @@ fn all_parent_leaves_after_sheet_wait(c: &mut super::member_steps::Case, parent:
                 if ended {
                     let t = at_answer.tree();
                     let node = t.node(t.handle(load).unwrap()).unwrap();
-                    assert_eq!(
-                        node.parent(),
-                        Some(c.w.ground),
-                        "terminal Leave follows physical release"
-                    );
+                    if node.parent() == Some(crew) {
+                        let h = contact.as_ref().expect("remaining physical support");
+                        assert!(h.phase != RELEASED && !h.holds.is_empty());
+                        assert!(
+                            h.holds.iter().all(|hold| hold.body != body_of(&c.w, soul)),
+                            "a completed departure never remains a fabricated holder"
+                        );
+                    } else {
+                        assert_eq!(
+                            node.parent(),
+                            Some(c.w.ground),
+                            "the final necessary departure follows physical release"
+                        );
+                    }
                     assert!(!belongs(t, body_of(&c.w, soul), parent));
                     break;
                 }
