@@ -760,6 +760,8 @@ fn remember_orders(active: &mut Vec<Effect>, effects: &[Effect]) {
 }
 
 pub struct Config {
+    #[cfg(test)]
+    part_checked: Option<PartCheckHook>,
     pub lineage: Scope,
     pub epoch: u64,
     /// The tick's length (K7: the loop runs at this rate).
@@ -1079,6 +1081,8 @@ impl Config {
             built_bodies: None,
             clock: None,
             lockstep: false,
+            #[cfg(test)]
+            part_checked: None,
             checkpoints: None,
             restoring: None,
             views: false,
@@ -3137,12 +3141,34 @@ impl Clock {
                 self.end(id, |c| c.refused(actor, sequence, &r));
             }
         }
-        for r in ready {
-            // A take changes no walker's map (`crate::assembly::Ready::town_part`): written at the next tick as it is.
-            if r.step == crate::assembly::Step::Taken {
-                self.seated.push((r, Ok(None)));
-                continue;
+        for mut r in ready {
+            // Resolve resting geometry on the exact post-part state before the checker cuts its maps. The
+            // resulting facts join the canonical part as well; neither reader invents a second geometry state.
+            let geometry = (|| {
+                let Some(engine) = self.engine.as_ref() else {
+                    return Ok(Vec::new());
+                };
+                let mut tree = self.replica.tree().frozen();
+                let mut effects = r.effects.clone();
+                for (k, effect) in effects.iter_mut().enumerate() {
+                    effect.envelope.sequence = tree.next() + k as u64;
+                }
+                tree.apply(
+                    self.replica.header(),
+                    &part_of(self.replica.header(), &effects)?,
+                )?;
+                let at = effects.last().map_or(0, |effect| effect.envelope.at);
+                engine.resting_solids(&tree, at)
+            })();
+            match geometry {
+                Ok(effects) => r.effects.extend(effects),
+                Err(reason) => {
+                    self.seated.push((r, Err(reason)));
+                    continue;
+                }
             }
+            // Taking also changes the load and crew frames. Prepare those same transfers before committing
+            // them, so a later lowering never starts from the walkers' former held frame.
             let job = CheckJob::Part(Box::new((r, self.replica.version())));
             match &self.edits {
                 Some(tx) => match tx.send(job) {
@@ -3193,6 +3219,15 @@ impl Clock {
                     kept.push(std::mem::take(&mut pm.maps.surfaces));
                     checked = Err(e);
                 }
+            }
+            // A member may leave while the checker prepares a lift. Never commit an obsolete candidate.
+            if let Some(engine) = self.engine.as_ref()
+                && let Err(reason) = engine.ready_current(&r)
+            {
+                if let Ok(Some(pm)) = &mut checked {
+                    kept.push(std::mem::take(&mut pm.maps.surfaces));
+                }
+                checked = Err(reason);
             }
             // The walkers' map takes the seating as they see it (`town_part`), the replica the whole part.
             let town = checked
@@ -3262,7 +3297,11 @@ impl Clock {
             if let Some(e) = self.engine.as_mut() {
                 e.part_written(&r, written, now, self.replica.tree());
             }
-            let open = self.open.get(&r.intent).map(|o| (o.actor, o.sequence));
+            let open = r.answer_intent().and_then(|intent| {
+                self.open
+                    .get(&intent)
+                    .map(|o| (intent, o.actor, o.sequence))
+            });
             match done {
                 Ok(part) => {
                     self.unsealed = true;
@@ -3272,8 +3311,7 @@ impl Clock {
                     self.receipts.index(&part.effects);
                     self.effects.extend(part.effects.iter().cloned());
                     self.parts.push(part);
-                    if let Some((actor, sequence)) = open {
-                        let id = r.intent;
+                    if let Some((id, actor, sequence)) = open {
                         self.end(id, |k| Answer::Receipt {
                             actor,
                             sequence,
@@ -3285,8 +3323,8 @@ impl Clock {
                 }
                 Err(e) => {
                     eprintln!("worldd: a crew's part was not written: {e}");
-                    if let Some((actor, sequence)) = open {
-                        self.end(r.intent, |c| c.refused(actor, sequence, &e));
+                    if let Some((id, actor, sequence)) = open {
+                        self.end(id, |c| c.refused(actor, sequence, &e));
                     }
                 }
             }
@@ -7618,6 +7656,31 @@ pub fn start<S: Storage + 'static>(
         .transpose()?
         .unwrap_or_default();
     let engine_parts = cfg.engine.take();
+    // The initial Town was cut from this same pure geometry projection. Resolve and validate its canonical
+    // facts before starting the clock; it records them before admitting any restored body or first intent.
+    let startup_solids = match &engine_parts {
+        Some((engine_rules, engine_kinds)) => {
+            let engine = Engine::new(
+                engine_header.clone(),
+                engine_rules.clone(),
+                engine_kinds.clone(),
+                engine_scope,
+            )
+            .with_loads(&engine_entries);
+            let mut effects = engine.resting_solids(world.tree(), body_start)?;
+            for (k, effect) in effects.iter_mut().enumerate() {
+                effect.envelope.sequence = world.version() + k as u64;
+            }
+            if !effects.is_empty() {
+                world
+                    .tree()
+                    .frozen()
+                    .apply(world.header(), &part_of(world.header(), &effects)?)?;
+            }
+            effects
+        }
+        None => Vec::new(),
+    };
     let (events, rx) = channel();
     // The edit checker's thread checks edits (with a creator), wear, and set-downs (with the engine's rules, #3604).
     let editing = cfg.edits.is_some();
@@ -7643,6 +7706,8 @@ pub fn start<S: Storage + 'static>(
                 (!cfg.lockstep).then_some(FRESH_WAIT),
                 // A world with births judges a creator's arrival place, from the town's entry (#5006).
                 life.as_ref().map(|_| cfg.main_entry),
+                #[cfg(test)]
+                cfg.part_checked.take(),
             )
             .map(|tx| EditQueue {
                 tx,
@@ -7864,6 +7929,14 @@ pub fn start<S: Storage + 'static>(
             sim::commit::open_room(sim::commit::TICK_PARTS_MOST);
             let beat = thread_beat;
             let mut c = build();
+            if !startup_solids.is_empty()
+                && let Err(reason) = c.try_own(startup_solids)
+            {
+                // The exact unchanged pre-state was checked before spawn. Never admit a body against a
+                // projected map if its canonical facts could not be recorded.
+                eprintln!("worldd: startup geometry was not written: {reason}");
+                return;
+            }
             // With joins (C3), a body the log placed is stood again only while its node is in the tree: a retired
             // body's last row outlives it.
             let mut placed = placed;
@@ -8126,6 +8199,70 @@ pub fn start<S: Storage + 'static>(
     })
 }
 
+/// A physical load's resting geometry belongs to the creator's edit, before its map and body guard.
+/// Resolve exact stored or same-batch definitions first; catalogue entries are only for admitted boot kinds.
+/// `edit::check` still admits the definitions and the complete enriched batch together.
+fn creator_resting_solids(
+    edit: &mut edit::Edit,
+    copy: &Replica,
+    world: &edit::World,
+    entries: &replica::rules::json::Value,
+    parts: &BTreeSet<u64>,
+) -> Result<(), Refused> {
+    use replica::kinds::defined;
+    use replica::rules::json::Value as Json;
+    use sim::ground::scene::{F_SOLIDS, solids_for_entry};
+
+    let boot = defined::namespaces(copy.header().kinds.iter().map(Name::as_str));
+    let mut made = BTreeMap::new();
+    for op in &edit.ops {
+        if let edit::Op::Place { kind, fields, .. } = op
+            && defined::is_definition(kind.as_str())
+            && let Some(Value::Bytes(sent)) = fields.get(&defined::ENTRY)
+            && let Ok(d) = defined::read(sent, &|ns| boot.contains(ns))
+        {
+            made.insert(d.full, d.entry);
+        }
+    }
+    for (i, op) in edit.ops.iter_mut().enumerate() {
+        let edit::Op::Place {
+            name, kind, fields, ..
+        } = op
+        else {
+            continue;
+        };
+        if fields.contains_key(&F_SOLIDS) || parts.contains(name) {
+            continue;
+        }
+        let exact = made
+            .get(kind.as_str())
+            .cloned()
+            .or_else(|| defined::entry_named(copy.tree(), kind.as_str()));
+        let entry = exact.as_ref().or_else(|| {
+            world.kinds.get(kind.as_str())?;
+            entries.obj()?.iter().find_map(|(_, e)| {
+                (e.get("kind").and_then(Json::str)
+                    == Some(replica::world_model::plain(kind.as_str())))
+                .then_some(e)
+            })
+        });
+        let Some(entry) = entry else { continue };
+        // Ordinary ways and building plans retain their existing normalization. Physical carry loads,
+        // including loads which also declare a floor way, use the same geometry as startup.
+        if sim::activity::carry::Load::of(entry).is_err() {
+            continue;
+        }
+        if let Some(solids) = solids_for_entry(entry).map_err(|detail| Refused {
+            op: Some(i),
+            name: "part.geometry",
+            detail,
+        })? {
+            fields.insert(F_SOLIDS, solids);
+        }
+    }
+    Ok(())
+}
+
 /// A creator's definitions' forms (#3697) pass the entry checker content entries pass: the import check, and each form
 /// that takes no arguments binds, its steps and its effects. Refused `kind.invalid`, naming the form.
 fn definitions_form_checked(c: &edit::Checked) -> Result<(), Refused> {
@@ -8229,6 +8366,7 @@ fn edit_checker(
     entries: Arc<replica::rules::json::Value>,
     fresh_wait: Option<Duration>,
     arrive: Option<Option<(Id, Vec3)>>,
+    #[cfg(test)] part_checked: Option<PartCheckHook>,
 ) -> R<Sender<(u64, CheckJob)>> {
     let (tx, rx) = channel::<(u64, CheckJob)>();
     // The Souls' kinds: the edit world's, else the engine's rules' (a world checking set-downs alone, #3604).
@@ -8471,6 +8609,10 @@ fn edit_checker(
                                 detail: "no walkers' map was prepared for the seating".into(),
                             }),
                         };
+                        #[cfg(test)]
+                        if let Some(hook) = &part_checked {
+                            hook(&r, matches!(checked, Ok(Some(_))));
+                        }
                         if events.send(Event::Part(Box::new((r, checked)))).is_err() {
                             break;
                         }
@@ -8549,6 +8691,7 @@ fn edit_checker(
                                     crate::edit_joins::with_joins(
                                         &mut e, &copy, world, &structure,
                                     )?;
+                                    creator_resting_solids(&mut e, &copy, world, &entries, &parts)?;
                                     edit::check(e, &copy, world)
                                 })
                                 .and_then(|c| definitions_form_checked(&c).map(|()| c))
@@ -11784,3 +11927,11 @@ mod state_hash_kept_tests {
         }
     }
 }
+
+// Test-only rendezvous after native map preparation and before the callback reaches the clock.
+#[cfg(test)]
+type PartCheckHook = Box<dyn Fn(&crate::assembly::Ready, bool) + Send>;
+
+#[cfg(test)]
+#[path = "../tests/pending_lift_callback/mod.rs"]
+mod pending_lift_callback_tests;
