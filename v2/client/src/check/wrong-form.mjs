@@ -20,10 +20,22 @@ export function isActWord(w, { kinds, extra }) {
   return extra.has(snake) || extra.has(String(w)) || Object.values(kinds).some((k) => Object.hasOwn(k?.forms ?? {}, snake));
 }
 
-/** A refusal by name, with the first of `acts` ({act, name}) as its `try` and the rest as `choices`. */
-function helped(code, detail, acts) {
-  return Object.assign(new Error(detail), { code, ...(acts.length ? { try: { act: acts[0].act, name: acts[0].name, checked: 'unknown' } } : {}),
+/** A refusal by name, with the first of `acts` ({act, name}) as its `try` and the rest as `choices`. `reason`: the
+ *  world's refusal of the same act, sent (`intent.not-a-form-on-a-node`, `bad_input`), which the answer keeps as its
+ *  shape (`answerOf`); `code` is the wrong form's name, which the answer carries as `wrong`. */
+function helped(code, detail, acts, reason = null) {
+  return Object.assign(new Error(detail), { code, ...(reason ? { reason } : {}), ...(acts.length ? { try: { act: acts[0].act, name: acts[0].name, checked: 'unknown' } } : {}),
     ...(acts.length > 1 ? { choices: acts.slice(0, CHOICES_MOST) } : {}) });
+}
+
+/**
+ * The daemon's answer to wrong form `e`, in the shape the same act was answered in before it was caught here: the
+ * world's refusal (`answer` 2, `phase` refused, its `reason`, which is the `code` too), or the local refusal it
+ * replaced (`was`: a bare word's code). On top: `wrong` (the form's name), `detail`, `try`, `choices`; nothing sent.
+ */
+export function answerOf(e) {
+  return { ok: false, code: e.reason ?? e.was ?? e.code, ...(e.reason ? { answer: 2, phase: 'refused', reason: e.reason } : {}), wrong: e.code,
+    detail: String(e.message).slice(0, 300), sent: false, ...(e.try ? { try: e.try } : {}), ...(e.choices ? { choices: e.choices } : {}) };
 }
 
 /** The acts `<verb>:<id>` on the things `words` find: those offering the verb first (`only`: those alone), never this
@@ -37,10 +49,11 @@ function actsOnFound(verb, words, { find, me }, only = false) {
 
 const said = (acts) => (acts.length ? `: try ${acts[0].act} (${acts[0].name})` : ': nothing in the copy goes by those words; look, or find it by other words');
 
-/** `<verb>:<words>` where the words are not an id. */
+/** `<verb>:<words>` where the words are not an id. The world refuses it as sent: a verb on no node. */
 export function needsAnId(verb, words, ctx) {
-  const acts = actsOnFound(verb, words, ctx);
-  return helped('act-needs-an-id', `${verb} takes an id after the colon, not the words "${words}"${said(acts)}`, acts);
+  const acts = words ? actsOnFound(verb, words, ctx) : [];
+  const after = words ? `not the words "${words}"` : 'and none came after it';
+  return helped('act-needs-an-id', `${verb}:${words} is not an act: ${verb} takes an id after the colon, ${after}${said(acts)}`, acts, 'intent.not-a-form-on-a-node');
 }
 
 /** A bare act word and then a thing (`walk pond`, `sit <id>`): `<verb>:<id>` is one word. Null when `rest` (the words
@@ -64,5 +77,5 @@ export function notOffered(form, id, ctx) {
   const own = offersOf(id, entry).filter((o) => o.name !== 'walk' && !o.act.startsWith('carrier:'));
   const elsewhere = actsOnFound(form, '', ctx, true).filter((a) => !a.act.endsWith(`:${id}`));
   const acts = [...elsewhere, ...own.map((o) => ({ act: o.act, name }))].slice(0, CHOICES_MOST);
-  return helped('act-not-offered', `${name} offers no ${form} (it offers walk${own.map((o) => `, ${o.name}`).join('')})${said(acts)}`, acts);
+  return helped('act-not-offered', `${name} offers no ${form} (it offers walk${own.map((o) => `, ${o.name}`).join('')})${said(acts)}`, acts, 'bad_input');
 }

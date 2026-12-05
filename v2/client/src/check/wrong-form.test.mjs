@@ -5,7 +5,7 @@
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { CODES, isActWord, missingColon, needsAnId, notOffered } from './wrong-form.mjs';
+import { answerOf, CODES, isActWord, missingColon, needsAnId, notOffered } from './wrong-form.mjs';
 
 const kind = (path) => JSON.parse(readFileSync(new URL(`../../../../content/kinds/${path}.json`, import.meta.url), 'utf8'));
 const kinds = { 'eden:humanoid': kind('body/humanoid'), 'eden:practice_mat': kind('camp/practice_mat'), 'eden:guitar_stool': kind('music/guitar_stool'), 'eden:kettle': kind('kitchen/kettle') };
@@ -34,7 +34,12 @@ test('walk:pond: a name where an id goes is refused with the found thing\'s id a
   const e = needsAnId('walk', 'pond', ctx);
   assert.equal(e.code, 'act-needs-an-id');
   assert.deepEqual(e.try, { act: `walk:${pond.id}`, name: 'pond', checked: 'unknown' });
-  assert.match(e.message, /^walk takes an id after the colon, not the words "pond": try walk:ab.*-5 \(pond\)$/);
+  assert.match(e.message, /^walk:pond is not an act: walk takes an id after the colon, not the words "pond": try walk:ab.*-5 \(pond\)$/);
+  // The answer keeps the world's refusal of the same act, sent, and adds the help on top
+  const a = answerOf(e);
+  assert.deepEqual([a.ok, a.answer, a.phase, a.reason, a.code, a.wrong, a.sent], [false, 2, 'refused', 'intent.not-a-form-on-a-node', 'intent.not-a-form-on-a-node', 'act-needs-an-id', false]);
+  assert.deepEqual(a.try, e.try);
+  assert.match(needsAnId('walk', '', ctx).message, /^walk: is not an act: walk takes an id after the colon, and none came after it/);
 });
 
 test('words in one act (sit:the stool near the mat): the things that offer the act first, never the Soul\'s own body', () => {

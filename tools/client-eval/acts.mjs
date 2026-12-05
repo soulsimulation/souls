@@ -205,7 +205,7 @@ export async function run({ dir, log = console.log }) {
         const first = await cli('act', ...acts, '--wait');
         if (first.ok !== false || first.sent !== false || !first.try?.act) return { ...first, helped: false };
         const then = await cli('act', first.try.act, '--wait');
-        return { ...then, helped: true, wrong: { code: first.code, detail: first.detail, try: first.try.act } };
+        return { ...then, helped: true, wrong: { code: first.wrong ?? first.code, detail: first.detail, try: first.try.act } };
       },
       /** The world's namespace, from the newest act's receipt (`<ns>:walk`). */
       async ns() { return String((await cli('receipt')).receipt?.verbs?.[0] ?? '').split(':')[0]; },

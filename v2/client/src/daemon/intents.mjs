@@ -181,7 +181,8 @@ export function actsOf(words) {
         let b;
         // K49: refused as a word alone and followed by a thing (`walk pond`, `sit <id>`): a missing `:`
         try { b = bareAct(w, { rows: rows ??= rowsOf(copy), kinds: kinds ??= heldKinds(), me: own().row, ns: NS }); } catch (e) {
-          throw (isActWord(w, wrongCtx()) ? missingColon(w, list.slice(i + 1), wrongCtx()) : null) ?? e;
+          const m = isActWord(w, wrongCtx()) ? missingColon(w, list.slice(i + 1), wrongCtx()) : null;
+          throw m ? Object.assign(m, { was: e.code ?? 'refused' }) : e;
         }
         if (b.words) { list.splice(i, 1, ...b.words); i--; } else out.push({ verb: b.verb, ...(b.this ? { this: b.this } : {}) });
       } else out.push({ verb: w });
