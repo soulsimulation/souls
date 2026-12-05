@@ -63,7 +63,6 @@ for (const [name, description] of Object.entries(V1_PRESETS)) test(`V1 ${name}: 
 test('V1 retains historical plan revisions and the low-first maker payload', () => {
   const hashes = {
     deck_row_2: '13603fd499bc3470df7fd8b7ff998a72b981341e50d698b7954cc4bd135989d5',
-    deck_corridor_3: '0f90922312823fc28bbbbc0dc4cba176b115f261ac3a3aaaa7ace98921b28e53',
     deck_wall: '8f033f324220ec11f7e20bcba3a304d0bef46968fef39d241081f398e7d98232',
   };
   for (const [name, hash] of Object.entries(hashes))
@@ -89,4 +88,18 @@ test('two-bay historical low-first plan remains reproducible and completion opti
   const historical=makePlan({...PRESETS.two_bays,kind:'mars:deck_row_2_no_stair',stair:false});
   assert.equal(createHash('sha256').update(write(historical)).digest('hex'),'e635511bd7d5eb7c8b9a8fe04153c7e26eabec19470a129b26b3609c9f92a677');
   for(const completeBays of ['true',1,null])assert.throws(()=>makePlan({...V1_PRESETS.two_bays,completeBays}),/invalid-complete-bays/);
+});
+
+for (const [preset, description, hash] of [
+  ['corridor', PRESETS.corridor, '0f90922312823fc28bbbbc0dc4cba176b115f261ac3a3aaaa7ace98921b28e53'],
+  ['partial_deck', {...PRESETS.two_bays, kind: 'mars:deck_partial_2', stair: false, plywoodBays: [1]}, 'ba6a995ea8b3e0ce97f9407b48b5c0003371efd677d8dbd6e92e2c6e64bb1fa1'],
+]) test(`${preset} preserves historical bytes and changes only authored arrival order`, () => {
+  const historical = makePlan(description);
+  const {format, kind, owner, slots, children, ...rest} = historical;
+  assert.equal(createHash('sha256').update(write({format, kind, owner, slots, children, ...rest})).digest('hex'), hash);
+  const plan = makePlan(V1_PRESETS[preset]);
+  assert.equal(write(plan), entry(plan.kind.split(':')[1]).toString('utf8'));
+  assert.deepEqual({...plan, slots: null}, {...historical, slots: null});
+  assert.deepEqual(plan.slots, historical.slots);
+  assert.notDeepEqual(Object.keys(plan.slots), Object.keys(historical.slots));
 });

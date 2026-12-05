@@ -54,7 +54,7 @@ for (const [name, hash] of Object.entries(original)) test(`V1 ${name} preserves 
     if (part.place === 'beam_1_high_l') part.op.at[0] = 4 - 3.6;
     if (part.place === 'sheet_1_2') part.op.at = [-0.9000000000000004, 0, 10.307];
   }
-  if (name === 'two_bays') for (const part of parts) {
+  if (['two_bays', 'partial_deck'].includes(name)) for (const part of parts) {
     if (part.place === 'beam_1_low_l') part.op.at[0] = 4 - 3.5;
     if (part.place === 'beam_1_high_l') part.op.at[0] = 4 - 3.6;
     if (part.place === 'sheet_1_2') part.op.at = [-0.9000000000000004, 0, 8.859];

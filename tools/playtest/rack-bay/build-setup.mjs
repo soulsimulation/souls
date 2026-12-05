@@ -16,7 +16,9 @@ const CORRIDOR_FRAMES = {frame_1: [-6, -6.9], frame_2: [-6, -2.3],
   frame_3: [-6, 2.3], frame_4: [-6, 6.9]};
 function corridorParts(ground) {
   const {plan} = v1BuildPlan('corridor');
-  return Object.entries(plan.slots).map(([place, slot], i) => {
+  // Keep the original stock operation order and names independently of arrival order.
+  return Object.keys(makePlan(PRESETS.corridor).slots).map((place, i) => {
+    const slot = plan.slots[place];
     let at, yaw;
     if (CORRIDOR_FRAMES[place]) {
       at = CORRIDOR_FRAMES[place];
@@ -51,7 +53,7 @@ export function setupParts(preset, ground) {
   const slots = plan.slots;
   const ops = [...partsBatch(ground).slice(1), ...['frame_1', 'frame_2', 'frame_3'].flatMap((name, i) => frameBatch(ground, name, i === 2 ? 1 : -1)), ...sheetsBatch(ground)];
   const shift = ['two_bays', 'partial_deck'].includes(preset) ? 0 : 1.448;
-  const moved = ['single_bay', 'two_bays'].includes(preset) ? SINGLE_BAY_MOVED : MOVED;
+  const moved = ['single_bay', 'two_bays', 'partial_deck'].includes(preset) ? SINGLE_BAY_MOVED : MOVED;
   const parts = ops.map(op => {
     const place = op.title.replaceAll(' ', '_');
     if (moved[place]) op.at = [ROW[0] + moved[place][0], 0, ROW[1] + moved[place][1]];

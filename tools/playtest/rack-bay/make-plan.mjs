@@ -15,8 +15,8 @@ export const PRESETS = Object.freeze({
 export const V1_PRESETS = Object.freeze({
   single_bay: {...PRESETS.single_bay, beamLevels: ['high', 'low']},
   two_bays: {...PRESETS.two_bays, kind: 'mars:deck_row_2_no_stair', stair: false, beamLevels: ['high', 'low'], completeBays: true},
-  corridor: PRESETS.corridor,
-  partial_deck: {...PRESETS.two_bays, kind: 'mars:deck_partial_2', stair: false, plywoodBays: [1]},
+  corridor: {...PRESETS.corridor, beamLevels: ['high', 'low'], completeBays: true},
+  partial_deck: {...PRESETS.two_bays, kind: 'mars:deck_partial_2', stair: false, plywoodBays: [1], beamLevels: ['high', 'low'], completeBays: true},
   one_wall: PRESETS.one_wall,
 });
 
