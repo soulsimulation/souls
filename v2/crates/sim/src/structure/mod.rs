@@ -24,7 +24,7 @@
 //!   (section 4) and their connectors (`joint` points); a hold crew from their `hold_crew` field. Read from the world's
 //!   entries by name, as worldd's `assembly::slot_turns` reads `turn_mdeg`: a join point's `brace`, a standing kind's
 //!   `state.brace_levels` (absent: 1), and a plan's places' `joins` (`to`, `own`, `its`). An assembly is a plan: a kind
-//!   whose places (its slots) admit a standing kind and a bearing one. No kind is named here.
+//!   whose places (its slots) admit a standing or bearing kind. No kind is named here.
 //! - **A holder** is a body linked to a standing part through a joint activity (B5): a started activity whose node
 //!   is a child of the part, and its membership links. A holder leaving is a change like any other.
 //! - **What it reads, and when.** At commit, on the one write path ([`crate::commit::write_guarded`], so acts and a
@@ -443,8 +443,8 @@ impl Structure {
                 );
             }
         }
-        // An assembly: a plan, a kind whose places admit a standing kind and a bearing one (a stand that holds frames
-        // is not one; a resting kind alone does not make one). Its places' joins from its entry, by place name.
+        // An assembly has places admitting standing or bearing roles, including plans with only one role.
+        // A resting kind alone does not make one. Read its places' joins from its entry, by place name.
         let of = |bearing: bool| -> BTreeSet<&str> {
             s.roles
                 .iter()
@@ -463,7 +463,7 @@ impl Structure {
         };
         let mut plans = BTreeMap::new();
         for k in &defs {
-            if !admits(k, &standing) || !admits(k, &bearing) {
+            if !admits(k, &standing) && !admits(k, &bearing) {
                 continue;
             }
             let name = plain(k.name.as_str());
@@ -1322,5 +1322,56 @@ impl Assembly {
             }
         }
         (held_up, failed)
+    }
+}
+
+#[cfg(test)]
+mod member_plan_tests {
+    use super::shade_tests::{World, shade_with};
+    use replica::rules::json::{Value as J, parse};
+
+    const STAGE: &str = include_str!("fixtures/test_stage.json");
+    const POST: &str = include_str!("fixtures/test_post.json");
+    const RAIL: &str = include_str!("fixtures/test_rail.json");
+
+    fn only_slots(prefix: &str) -> String {
+        let mut entry = parse(STAGE).unwrap();
+        let J::Obj(fields) = &mut entry else {
+            panic!("entry object")
+        };
+        let (_, J::Obj(slots)) = fields.iter_mut().find(|(k, _)| k == "slots").unwrap() else {
+            panic!("slots object")
+        };
+        slots.retain(|(name, _)| name.starts_with(prefix));
+        entry.to_json()
+    }
+
+    #[test]
+    fn single_role_member_plans_keep_support_checks_and_resting_parts_are_not_plans() {
+        for prefix in ["post_", "rail_"] {
+            let stage = only_slots(prefix);
+            let s = shade_with(
+                &[
+                    ("mars:test_stage", &stage),
+                    ("mars:test_post", POST),
+                    ("mars:test_rail", RAIL),
+                ],
+                "mars:test_stage",
+            );
+            assert!(s.structure.is_assembly("mars:test_stage"), "{prefix}");
+            assert!(s.structure.rests("mars:plywood_sheet"));
+            assert!(!s.structure.is_assembly("mars:plywood_sheet"));
+            if prefix == "post_" {
+                let mut w = World::of(s);
+                let part = w.id();
+                let hold = w.stand(part, "mars:test_post", "post_1", 1).unwrap();
+                let refused = w.let_go(hold).unwrap_err();
+                assert_eq!(refused.0, "support.none");
+                assert!(w.s.structure.checks() > 0);
+            }
+        }
+        let resting_only = only_slots("post_").replace("mars:test_post", "mars:plywood_sheet");
+        let s = shade_with(&[("mars:test_stage", &resting_only)], "mars:test_stage");
+        assert!(!s.structure.is_assembly("mars:test_stage"));
     }
 }

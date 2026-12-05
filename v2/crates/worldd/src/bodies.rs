@@ -286,6 +286,8 @@ pub struct Bodies {
     crossed: BTreeMap<Id, Pose>,
     /// Each body's motion as the world last wrote it to its node ([`Bodies::motion`]); read from the tree when absent.
     shown: BTreeMap<Id, Shown>,
+    /// Actual pre-step endpoints of rest-to-motion transitions not yet published. A catch-up may contain several.
+    motion_starts: BTreeMap<Id, Vec<(Micros, Pose)>>,
     /// The planner thread: route searches and reach distances, off the clock (K18b, #3175).
     planner: Thread,
     /// How long a tick waits for each of the planner's batches: `None` as long as it takes (lockstep, the default),
@@ -582,6 +584,7 @@ impl Bodies {
             logged: BTreeMap::new(),
             crossed: BTreeMap::new(),
             shown: BTreeMap::new(),
+            motion_starts: BTreeMap::new(),
             hearing: Hearing::new(),
             heard: Vec::new(),
             // A test world shortens the wind-down's clocks (seconds: wander, zombie, leg min, leg max, bound).
@@ -1373,6 +1376,7 @@ impl Bodies {
         let (at, tick) = (self.runner.now, self.runner.tick.max(1));
         let every = (KEYFRAME_US + tick - 1) / tick * tick;
         let c = &self.runner.controller;
+        let mut starts = std::mem::take(&mut self.motion_starts);
         let mut ids: Vec<Id> = c.ids().collect();
         ids.sort_unstable();
         let mut out = Vec::new();
@@ -1394,7 +1398,20 @@ impl Bodies {
                 || (moving && turned(was.linear, linear))
                 || (!moving && b.pose != was.pose);
             let keyframe = moving && at.saturating_sub(was.at) >= every;
-            if !(handoff || keyframe) {
+            let starts: Vec<_> = starts
+                .remove(&id)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(t, p)| {
+                    *t > was.at
+                        && *t < at
+                        && p.frame == was.pose.frame
+                        && p.frame == b.pose.frame
+                        && p.support == was.pose.support
+                        && p.support == b.pose.support
+                })
+                .collect();
+            if !(handoff || keyframe || !starts.is_empty()) {
                 continue;
             }
             let owner = |s: Support| {
@@ -1404,6 +1421,23 @@ impl Bodies {
                     Owner::Mover
                 }
             };
+            // The resting endpoint precedes the advanced pose, using its own observed clock. It is not a
+            // keyframe and does not change the cadence measured from the final sample below.
+            for (at, pose) in starts {
+                out.push(Sample {
+                    audience: was.audience,
+                    to: None,
+                    handoff: HandOff {
+                        node: id,
+                        at,
+                        from: Owner::Mover,
+                        to: Owner::Mover,
+                        pose,
+                        linear: Vec3::ZERO,
+                        angular: Vec3::ZERO,
+                    },
+                });
+            }
             self.shown.insert(
                 id,
                 Shown {
@@ -2331,7 +2365,32 @@ impl Bodies {
                 next: self.sent,
             });
             self.unstuck.planned(&self.runner, &planned);
+            // Observe immediately before each controller step, not at publication: a single call may catch up
+            // many ticks, and the first moving sample already contains a whole step of displacement.
+            let before: Vec<_> = self
+                .runner
+                .controller
+                .ids()
+                .filter_map(|id| {
+                    let b = self.runner.controller.body(id)?;
+                    Some((id, b.pose, b.linear))
+                })
+                .collect();
             let (mut wants, _) = self.runner.tick_planned(&mut self.town, &planned);
+            for (id, pose, linear) in before {
+                let Some(b) = self.runner.controller.body(id) else {
+                    self.motion_starts.remove(&id);
+                    continue;
+                };
+                if b.pose.frame != pose.frame || b.pose.support != pose.support {
+                    self.motion_starts.remove(&id);
+                } else if linear == Vec3::ZERO
+                    && b.linear != Vec3::ZERO
+                    && matches!(pose.support, Support::Surface { .. })
+                {
+                    self.motion_starts.entry(id).or_default().push((at, pose));
+                }
+            }
             // A queue's approach whose straight way was not clear asks the same planner batch for its line (B7c), and
             // as a walker's, asks again only once the batch it went in has been taken without it (S8).
             if let Some(batch) = planned.batches {
@@ -2541,7 +2600,7 @@ impl Bodies {
 
     /// The only way is blocked (0.132 A2-3, Gene's decision: no Soul is left stuck): walker `walker`'s walk stalled,
     /// and each still body on its line within [`sim::unstick::NEAR`] of it (no walk, no move, no seat, no order to stay,
-    /// not carried) is stepped aside by the world, by the smallest step that clears the line to the corner it aims at
+    /// not carried or physically holding) is stepped aside by the world, by the smallest step that clears the line to the corner it aims at
     /// (`sim::unstick::aside`), at walking speed in a straight line. Returns each body stepped aside, from where to
     /// where; none when nothing could be.
     pub fn make_way(&mut self, walker: Id) -> Vec<(Id, Vec3, Vec3)> {
@@ -2567,6 +2626,7 @@ impl Bodies {
                     && b.pose.support != Support::Slot
                     && !self.runner.running(b.id)
                     && !self.runner.staying.contains(&b.id)
+                    && !self.runner.holding(b.id)
                     && !c.carried(b.id)
                     && !self.live.contains_key(&b.id)
                     && self.slots.held_by(b.id).is_none()
@@ -2666,6 +2726,8 @@ impl Bodies {
         );
         for b in &born {
             self.town.set_class(b.body, build_of(b.soul).size);
+            // #5886: as `births` and `add_body` do; without it a body whose agent never acted after joining never wound down.
+            self.wind.add(b.body, now);
         }
         born
     }
@@ -2689,6 +2751,7 @@ impl Bodies {
         self.logged.remove(&r.body);
         self.crossed.remove(&r.body);
         self.shown.remove(&r.body);
+        self.motion_starts.remove(&r.body);
         self.wind.remove(r.body);
         self.wind_moves.remove(&r.body);
         self.sleeping.remove(&r.body);
@@ -3718,6 +3781,54 @@ mod taken_tests {
             bodies.add_body(humanoid(), m).expect("added");
         }
         (bodies, ground)
+    }
+
+    #[test]
+    fn make_way_preserves_actual_holders_and_allows_released_members() {
+        let (walker, holder) = (id(1), id(2));
+        for protected in [true, false] {
+            let at = Vec3::new(0, 0, 33 * M);
+            let (mut b, ground) = world(&[(walker, Vec3::new(0, 0, 34 * M)), (holder, at)]);
+            b.runner.crews([holder].into());
+            b.runner.holders([holder].into());
+            if !protected {
+                b.runner.holders(BTreeSet::new());
+            }
+            let goal = b
+                .goal(walker, ground, Some(Vec3::new(0, 0, 30 * M)))
+                .unwrap();
+            b.runner
+                .send(
+                    walker,
+                    Box::new(Route::sent(WALK, b.runner.tick)),
+                    goal,
+                    id(90),
+                )
+                .unwrap();
+            for _ in 0..100 {
+                b.runner.tick(&mut b.town).unwrap();
+                if b.town.next_corner_toward(walker).is_some() {
+                    break;
+                }
+            }
+            assert!(
+                b.town.next_corner_toward(walker).is_some(),
+                "walk has an actual next corner"
+            );
+            let moved = b.make_way(walker);
+            if protected {
+                assert!(moved.is_empty(), "holder is not a candidate: {moved:?}");
+                assert_eq!(b.runner.controller.body(holder).unwrap().pose.position, at);
+            } else {
+                assert_eq!(
+                    moved.len(),
+                    1,
+                    "released member remains eligible: {moved:?}"
+                );
+                assert_eq!(moved[0].0, holder);
+                assert_eq!(moved[0].1, at);
+            }
+        }
     }
 
     /// #5619: a point is taken from a walker by another body whose granted place is there, even one still on its way,

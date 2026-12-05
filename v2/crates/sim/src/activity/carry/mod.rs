@@ -1256,8 +1256,33 @@ pub fn way(fixed: &Fixed, load: &Load, from: (Xz, Xz), to: (Xz, Xz), but: &[Quad
 
 /// `load`'s outline on the plan with its carry's node at `node` (its position and turn on its ground, µm), and the
 /// heights it spans above `floor` (its carriers' feet, µm in the ground's frame): what it takes up as it is held
-/// ([`Load::held_half`]) about its middle, on a set-in's track as on a carry.
+/// about its middle, on a set-in's track as on a carry. Yaw-held material uses its composed orientation directly;
+/// tilted material retains the conservative held-frame bounds ([`Load::held_half`]).
 pub fn outline_at(load: &Load, (p, q): (Vec3, Quat), floor: i64) -> R<(Quad, [i64; 2])> {
+    let material = q.then(load.turn).map_err(pose_refusal)?;
+    let [_, qx, _, qz] = q.parts();
+    let [_, mx, _, mz] = material.parts();
+    if qx == 0 && qz == 0 && mx == 0 && mz == 0 {
+        // A yaw-held load keeps its original rectangle. Bounding it in the crew frame first and then turning
+        // that box would enlarge the occupied material when the two representations counter-rotate.
+        let corner = |x, z| -> R<[i64; 2]> {
+            let v = material
+                .rotate(Vec3::new(x * load.half.x, 0, z * load.half.z))
+                .map_err(pose_refusal)?;
+            let v = p.plus(v).map_err(pose_refusal)?;
+            Ok([v.x, v.z])
+        };
+        let middle = p.y + load.above - floor;
+        return Ok((
+            [
+                corner(1, 1)?,
+                corner(1, -1)?,
+                corner(-1, -1)?,
+                corner(-1, 1)?,
+            ],
+            [middle - load.half.y, middle + load.half.y],
+        ));
+    }
     let e = load.held_half()?;
     let u = q.rotate(Vec3::new(1 << 20, 0, 0)).map_err(pose_refusal)?;
     if u.x == 0 && u.z == 0 {
