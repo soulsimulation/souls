@@ -53,6 +53,7 @@ always counts as older than the served one; its bundle is kept as `bin/eden-<ver
 | `.move.lock` | held while a Soul moves to or from this home | `home/commands.mjs` | client | no | none |
 | `builds.json` | a world creator's build sessions: brief, steps, edits sent | `creator/session.mjs` | owner | no | none |
 | `reports/<draft>.json` | a feedback report the owner drafted, then its sent mark | `feedback/report.mjs` | owner | no | none |
+| `director/NOTES.md` | the director's notes on several Souls of this home: the cast, the owner's standing directions, the story so far, moments worth a picture (its template is `help director-notes`) | the owner's agent, as director; never the client | owner | no (no upgrade step writes it) | markdown |
 | `bin/eden.mjs` | the client in use | `upgrade/served.mjs`, `served/loader.mjs` | client | yes | the client's `VERSION` line |
 | `bin/skill.md` | the skill in use | `upgrade/served.mjs` | client | yes | the skill's version stamp |
 | `bin/.eden.mjs.next` | the new client while an install writes it; renamed over `bin/eden.mjs` | `upgrade/served.mjs` | client | yes | as `bin/eden.mjs` |
