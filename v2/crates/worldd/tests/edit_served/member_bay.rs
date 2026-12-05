@@ -789,7 +789,39 @@ fn a1_v1_twenty_five_places_with_eastern_future_beam_candidate_after_four_joins(
 }
 
 fn composed_two_bay_preparation() -> &'static str {
-    include_str!("member_bay_preparation_two_bays_v1.json")
+    use super::*;
+    const PLAN: &str = include_str!("member_bay_two_bays_v1.json");
+    const ORIGINAL: &str = include_str!("member_bay_preparation_two_bays_v1.json");
+    // Already accepted by the focused sheet control below; do not make a second recipe.
+    const PREPARATION: &str = include_str!("member_bay_preparation_future_sheets_v1.json");
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PLAN.as_bytes())),
+        "cec783201cb0c456a224fbb80c3ddc13a011b90219366ea63afb44e42feb2deb"
+    );
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PREPARATION.as_bytes())),
+        "7486868cea04bb37dde67171482c057af04162a620d210dba3a8c736125a6525"
+    );
+    let expected = ORIGINAL
+        .replacen("\"at\":[1.6,0,9.948]", "\"at\":[7.1,0,9.948]", 1)
+        .replacen("\"at\":[6.4,0,9.948]", "\"at\":[7.3,0,9.948]", 1)
+        .replacen("\"at\":[1,0,9.948]", "\"at\":[7.2,0,9.948]", 1)
+        .replacen(
+            "\"at\":[1.7000000000000002,0,12.636]",
+            "\"at\":[8.3,0,12.636]",
+            1,
+        )
+        .replacen(
+            "\"at\":[6.3,0,12.655000000000001]",
+            "\"at\":[11.5,0,12.655000000000001]",
+            1,
+        );
+    assert_eq!(
+        json::parse(PREPARATION).unwrap().to_json(),
+        json::parse(&expected).unwrap().to_json(),
+        "only the three accepted future-beam and two future-sheet x fields change"
+    );
+    PREPARATION
 }
 
 /// Small current-source acceptance before promoting the composed preparation to a full build.
@@ -845,7 +877,11 @@ fn composed_two_bay_build(tag: &str, places: usize) {
     }
     let structure =
         sim::structure::Structure::from_entries(&json::Value::Obj(seeded_entries(&c.w)));
-    let plan = tree.node(tree.handle(c.site).unwrap()).unwrap().kind().as_str();
+    let plan = tree
+        .node(tree.handle(c.site).unwrap())
+        .unwrap()
+        .kind()
+        .as_str();
     for p in c.places.iter().take(places) {
         let stock = worldd::assembly::in_slot(tree, c.site, p.number).unwrap();
         for other in structure.plan_joins(plan, p.number) {
