@@ -16,6 +16,11 @@ use sim::ground::scene::F_SOLIDS;
 
 /// The fields a thing of `record` is placed with.
 fn placed(record: &str) -> BTreeMap<u64, Value> {
+    placing(record).unwrap()
+}
+
+/// [`placed`], or the place's refusal.
+fn placing(record: &str) -> Result<BTreeMap<u64, Value>, replica::edit::Refused> {
     let entries = json::parse(&format!(r#"{{"h6000:stage": {record}}}"#)).unwrap();
     let id = Id::new(Scope([0x60; 16]), 1).unwrap();
     let mut edit = Edit {
@@ -42,9 +47,9 @@ fn placed(record: &str) -> BTreeMap<u64, Value> {
         &entries,
         &sim::structure::Structure::default(),
         &BTreeSet::new(),
-    );
+    )?;
     match edit.ops.remove(0) {
-        Op::Place { fields, .. } => fields,
+        Op::Place { fields, .. } => Ok(fields),
         _ => unreachable!(),
     }
 }
@@ -118,4 +123,21 @@ fn a_stair_flight_with_no_solids_mm_is_still_walked_by_its_ways() {
                                  "width_mm": 900}],
                      "floors": [{"top_mm": 2010, "size_mm": [500, 900], "at_mm": [1500, 0]}]}}"#;
     assert!(!placed(flight).contains_key(&F_SOLIDS));
+}
+
+#[test]
+fn a_load_lower_than_a_step_keeps_its_bounds_box() {
+    // #6022: a beam 102 mm high, carried by two at its grips. Its kind gives no walk outline (it is walked over where
+    // it lies), so it gets its bounds box, which the ground judges where it rests: seated at a body's height in a bay,
+    // walkers go round it.
+    let beam = r#"{"format": "souls-entry/1", "kind": "h6000:stage", "owner": "thing",
+        "points": {"a": {"role": "grip", "at_mm": [0, 51, -1000]}, "b": {"role": "grip", "at_mm": [0, 51, 1000]}},
+        "geometry": {"bounds_mm": [51, 102, 2743]}}"#;
+    assert_eq!(rows(&placed(beam)), vec![[0, 0, 25, 1371, 0, 0, 102]]);
+    // Bounds it cannot read refuse the place by name, never a place with no box.
+    let unread = r#"{"format": "souls-entry/1", "kind": "h6000:stage", "owner": "thing",
+        "points": {"a": {"role": "grip", "at_mm": [0, 51, -1000]}, "b": {"role": "grip", "at_mm": [0, 51, 1000]}},
+        "geometry": {"bounds_mm": [51, 102, 1000001]}}"#;
+    let refused = placing(unread).unwrap_err();
+    assert_eq!((refused.name, refused.op), ("part.geometry", Some(0)));
 }

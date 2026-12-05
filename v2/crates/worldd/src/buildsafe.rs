@@ -88,13 +88,18 @@ pub fn open_ground(copy: &Replica) -> Option<Id> {
 /// A kind that declares a stair and no boxes of its own (a stair flight) gets no walk box either: a seeded one has none,
 /// and the outline of its bounds would stand over its own stair. One that declares floors and no stair keeps the outline
 /// where its floors do not cover it ([`off_floors`]): a stage's deck is open, its back wall is not walked through.
+///
+/// A physical load lower than a step where it lies (a rack beam, 102 mm) has no walk outline of its own, so it gets
+/// its bounds box as `sim::ground::scene::solids_for_entry` reads it (#6022): the ground judges it where it rests, walked
+/// over on the floor, a wall seated in a bay at a body's height. Bounds it cannot read refuse the whole edit
+/// `part.geometry`, naming the place.
 pub fn stand_as_kinds(
     edit: &mut replica::edit::Edit,
     entries: &Json,
     structure: &sim::structure::Structure,
     parts: &BTreeSet<u64>,
-) {
-    for op in &mut edit.ops {
+) -> Result<(), replica::edit::Refused> {
+    for (i, op) in edit.ops.iter_mut().enumerate() {
         let replica::edit::Op::Place {
             name, kind, fields, ..
         } = op
@@ -112,6 +117,20 @@ pub fn stand_as_kinds(
             replica::kinds::defined::solids_of(entry),
             replica::kinds::defined::slots_of(entry),
         );
+        if solids.is_none()
+            && !fields.contains_key(&F_SOLIDS)
+            && entry
+                .get("geometry")
+                .is_some_and(|g| g.get("solids_mm").is_none())
+        {
+            solids = sim::ground::scene::solids_for_entry(entry).map_err(|detail| {
+                replica::edit::Refused {
+                    op: Some(i),
+                    name: "part.geometry",
+                    detail,
+                }
+            })?;
+        }
         // A kind that declares no boxes of its own and a stair (a stair flight) is walked by its ways, as a seeded one
         // is: the outline of its bounds would stand over its own stair. One with floors and no stair keeps the outline
         // where its floors do not cover it, so its walls stay walls (#6000).
@@ -140,6 +159,7 @@ pub fn stand_as_kinds(
                 .or_insert(replica::encode::Value::Uint(1));
         }
     }
+    Ok(())
 }
 
 /// The bounds outline `s` (field 12's one row from [`replica::kinds::defined::solids_of`], `[0, 0, hx, hz, 0, 0, h]`)

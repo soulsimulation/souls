@@ -132,8 +132,11 @@ facts in its refusal, where the load was set down and `next: part take <crew> <p
 fields 4 (the carrier), 5 (how far off its place, µm) and 6 (the thing in its way, absent when none).
 
 **Seated parts are in the crew's way (#5571).** A part lower than a step where it lies (a beam, a 2x4, a rail) has no
-walk outline of its own, so seated in a slot at knee or chest height it is in no walker's map. The engine reads each
-part seated in a slot its holder gives a point for, with no boxes of its own, by its kind's bounds (`engine::Seated`):
+walk outline of its own, so seated in a slot at knee or chest height it is in no walker's map. A creator's live place
+of one, with no boxes given, gives it its kind's bounds as its boxes (#6022, `buildsafe::stand_as_kinds`): the ground
+judges them where the part rests, so on the floor it is walked over and seated at a body's height walkers go round it.
+The engine reads each part seated in a slot its holder gives a point for, with no boxes of its own (a seeded one), by
+its kind's bounds (`engine::Seated`):
 each carry step checks the load against them with the rest of its ground's geometry, and a crew walk is held up
 (`souls:crew-held-up`, the load still held) when a carrier, looked 0.1 s ahead on its walk (`engine::SEATED_AHEAD`, no
 further than the leader's goal), would newly meet one within a body's height. The refusal says `<carrier> would walk
