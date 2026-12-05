@@ -125,6 +125,7 @@ Everything here is the Soul's own context except `runtime/`, which is the runnin
 | `souls/<id>/runtime/daemon.sock` | the daemon's socket (Windows uses a named pipe instead) | `daemon/daemon.mjs` | client | no | socket |
 | `souls/<id>/runtime/trace.jsonl` | one line per act and its end, for `stats` and reports | `stats/trace.mjs` | client | no | `souls-v2-trace/1` (lines unversioned) |
 | `souls/<id>/runtime/trace.old.jsonl` | the trace before its last rotation | `stats/trace.mjs` | client | no | as `trace.jsonl` |
+| `souls/<id>/runtime/map.json` | the last overhead map the dashboard read from the Soul's client (its body, the Souls near it, the named places), shown when the client is not running | `home/map-read.mjs` | client | no | none |
 | `souls/<id>/runtime/creator-trace.json` | a world creator's last commands | `creator/trace.mjs` | client | no | none |
 | `souls/<id>/runtime/.memory.lock` | held while memory is written | `soul/memory.mjs` | client | no | none |
 
@@ -180,7 +181,7 @@ that writes and is not here fails it.
 - `account/account.mjs`, `account/photo.mjs`; `away/install.mjs`, `away/log.mjs`, `away/runner.mjs`,
   `away/state.mjs`; `creator/session.mjs`, `creator/souls-god.mjs`, `creator/trace.mjs`;
   `daemon/client.mjs`, `daemon/daemon.mjs`, `daemon/stream-lines.mjs`; `feedback/report.mjs`; `home/commands.mjs`, `home/doctor.mjs`,
-  `home/guide.mjs`, `home/home.mjs`, `home/news.mjs`; `pair/here.mjs`, `pair/pair.mjs`; `schedule/plan.mjs`, `schedule/schedule.mjs`; `shoot/shoot.mjs`;
+  `home/guide.mjs`, `home/home.mjs`, `home/map-read.mjs`, `home/news.mjs`; `pair/here.mjs`, `pair/pair.mjs`; `schedule/plan.mjs`, `schedule/schedule.mjs`; `shoot/shoot.mjs`;
   `soul/consolidate.mjs`, `soul/memory-folder.mjs`, `soul/memory.mjs`; `stats/trace.mjs`; `upgrade/served.mjs`,
   `upgrade/upgrade.mjs`; `wake/turns.mjs`; `served/loader.mjs` (paths under `v2/client/src/`, the loader under `v2/client/`).
 

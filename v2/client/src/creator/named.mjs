@@ -24,6 +24,10 @@
 //                  is placed again on the open ground, lowered with it (a later move of such a thing in the file
 //                  places it there instead). A thing whose def keeps no params (an older revision, as live Eden's
 //                  `core-deck@1`) has only its floors moved: they are what a walk stands on
+//   about          {node, title?, aliases?: [..], what?}     the creator's words for it, as `about` sets them (fields 4,
+//                  101, 106): a field holding no creator's words yet is set, one holding other words of a creator is
+//                  kept (`changed-since`). A thing goes by its import name also when an alias holds it, so a batch's
+//                  about keeps that name among the aliases (import-eden `export/about.ts` writes it so)
 //
 // The terrain (`--terrain <file>`): a copy whose open ground holds its tile size (field 24) but not its tiles (field
 // 25) has no heights to place a thing on the ground by. The file gives them, `{ tileSize, tiles }` as field 25 holds
@@ -37,7 +41,7 @@ import { batchValue, depthOf, OPS_MOST, PLACE_DEPTH } from './genesis.mjs';
 
 export const SCHEMA = 'souls-named-batch/1';
 /** import-eden's field numbers: origin, def, name, walked surfaces, params, tile size, tiles, a place's source. */
-export const F = { ORIGIN: 1, DEF: 2, NAME: 4, SURFACES: 14, PARAMS: 19, TILE_SIZE: 24, TILES: 25, PLACE_OF: 20 };
+export const F = { ORIGIN: 1, DEF: 2, NAME: 4, SURFACES: 14, PARAMS: 19, TILE_SIZE: 24, TILES: 25, PLACE_OF: 20, ALIASES: 101 };
 /** How near a thing must stand to `from` or `at` to count as there: 10 mm, 0.01 rad. */
 export const NEAR_UM = 10_000, NEAR_RAD = 0.01;
 const Q = 2 ** 30;
@@ -63,21 +67,27 @@ const um = (m) => m.map((v) => Math.round(Number(v) * 1e6));
 /** The copy's nodes, by id, with what resolving and posing need. */
 export function indexOf(world) {
   const byId = new Map(world.nodes.map((n) => [n.id, n]));
-  const byName = new Map();
+  const byName = new Map(), keysById = new Map();
   const words = world.words ?? {};
+  const wordsIn = (f) => (Array.isArray(f?.map) && f.map.length === 1 ? words[f.map[0][1]?.id] : undefined);
   for (const n of world.nodes) {
     const f = n.fields?.[F.NAME];
     const keys = [];
     if (f?.hex) keys.push(f.hex);
-    const w = Array.isArray(f?.map) && f.map.length === 1 ? words[f.map[0][1]?.id] : undefined;
+    const w = wordsIn(f);
     if (typeof w === 'string') keys.push(sha(w.trim()));
-    for (const k of keys) { if (!byName.has(k)) byName.set(k, []); byName.get(k).push(n); }
+    // K17: a thing titled by an `about` keeps its import name among its aliases (field 101), and goes by it still
+    const a = wordsIn(n.fields?.[F.ALIASES]);
+    if (typeof a === 'string') for (const line of a.split('\n')) if (line.trim()) keys.push(sha(line.trim()));
+    const own = [...new Set(keys)];
+    keysById.set(n.id, own);
+    for (const k of own) { if (!byName.has(k)) byName.set(k, []); byName.get(k).push(n); }
   }
   const kids = new Map();
   for (const n of world.nodes) { if (!kids.has(n.parent)) kids.set(n.parent, []); kids.get(n.parent).push(n); }
   // The open ground: the node holding the terrain, or its tile size when the copy came without the tiles
   const ground = world.nodes.find((n) => n.fields?.[F.TILES] !== undefined) ?? world.nodes.find((n) => n.fields?.[F.TILE_SIZE] !== undefined) ?? null;
-  return { byId, byName, kids, ground };
+  return { byId, byName, keysById, kids, ground };
 }
 
 /** `id`'s pose in the world: `{ at: [x,y,z] µm, q }`, its parents' poses composed (the root's is none). */
@@ -106,7 +116,7 @@ export function resolveName(ix, name, def) {
   let found = (ix.byName.get(sha(thing)) ?? []).filter((n) => n.fields?.[F.DEF] !== undefined && n.fields?.[F.PLACE_OF] === undefined);
   if (building) {
     const b = sha(building);
-    found = found.filter((n) => { for (let p = ix.byId.get(n.parent); p; p = ix.byId.get(p.parent)) if (p.fields?.[F.NAME]?.hex === b) return true; return false; });
+    found = found.filter((n) => { for (let p = ix.byId.get(n.parent); p; p = ix.byId.get(p.parent)) if ((ix.keysById?.get(p.id) ?? [p.fields?.[F.NAME]?.hex]).includes(b)) return true; return false; });
   }
   if (def && found.length) {
     const want = String(def).replace('/', '-'), of = found.filter((n) => text(n.fields[F.DEF]) === want);
@@ -141,6 +151,7 @@ export function planOp(ix, op, lift) {
     if (down?.parent === ix.ground.id && down.pose && near([num(down.pose.at[0]), num(down.pose.at[2])], um(op.at_ground))) return { status: 'already', id: down.id, ops: [] };
   }
   if (!r.node) return { status: r.status, detail: r.detail, ...(r.choices ? { choices: r.choices } : {}), ops: [] };
+  if (op.op === 'about') return aboutPlan(ix, r.node, op);
   const n = r.node, id = n.id, parent = ix.byId.get(n.parent);
   if (!n.pose) return { status: 'no-pose', id, detail: `${op.node} has no spot`, ops: [] };
   const wp = worldPose(ix, n.parent), local = n.pose.at.map(num), lq = n.pose.orientation.map(num);
@@ -230,6 +241,34 @@ export function planOp(ix, op, lift) {
     return said('ready', ops, only);
   }
   return { status: 'bad-op', detail: `no op ${op.op}`, ops: [] };
+}
+
+/** K17 (#6068): `about`'s fields, as `souls-god.mjs` `about` sets them: title 4, aliases 101, description 106. */
+export const ABOUT_FIELDS = { title: 4, aliases: 101, what: 106 };
+
+/**
+ * An `about` op: the creator's words for `n` (its title, aliases and description, each optional), as `about` sets
+ * them. A field that holds no creator's words (an import's name, or nothing) is set; one that holds these words
+ * already sends nothing; one whose creator's words differ was changed since and is kept (`changed-since`).
+ */
+function aboutPlan(ix, n, op) {
+  const want = {};
+  const line = (t) => (typeof t === 'string' && t.trim() && !/[\r\n]/.test(t) ? t.trim() : null);
+  if (op.title !== undefined) want.title = line(op.title);
+  if (op.aliases !== undefined) want.aliases = Array.isArray(op.aliases) && op.aliases.every(line) ? [...new Set(op.aliases.map(line))].join('\n') : null;
+  if (op.what !== undefined) want.what = typeof op.what === 'string' && op.what.trim() ? op.what.trim() : null;
+  const bad = Object.keys(want).filter((k) => want[k] === null || (k === 'aliases' && !want[k]));
+  if (!Object.keys(want).length || bad.length) return { status: 'bad-op', id: n.id, detail: `about gives title, aliases or what as words${bad.length ? `, not ${bad.join(', ')}` : ''}`, ops: [] };
+  const ops = [], kept = [];
+  for (const [k, words] of Object.entries(want)) {
+    const f = n.fields?.[ABOUT_FIELDS[k]];
+    const now = Array.isArray(f?.map) && f.map.length === 1 ? ix.words?.[f.map[0][1]?.id] : undefined;
+    if (typeof now === 'string' && now.trim() === words) continue;
+    if (typeof now === 'string') { kept.push(k); continue; }
+    ops.push({ op: 'set', node: n.id, field: ABOUT_FIELDS[k], value: { words } });
+  }
+  const detail = kept.length ? `kept the creator's own ${kept.join(', ')}` : undefined;
+  return { status: ops.length ? 'ready' : kept.length ? 'changed-since' : 'already', id: n.id, ops, ...(detail ? { detail } : {}) };
 }
 
 /** A step, mm: a floor no higher is ground cover (`sim::ground::STEP`, import-eden `BODY_SPAN.0`). */

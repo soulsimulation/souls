@@ -19,6 +19,10 @@
 //                                             first (replay), then each new event, one JSON line each; holds the
 //                                             owner's presence while it runs; --next exits after its first lines
 //   souls.mjs stream stop                     ends this Soul's streams and keeps the owner's answer as no
+//   souls.mjs next [--soul <id>] [--within 9m] [--now]   K25: blocks until something needs a turn, prints it once
+//                                             and exits; run again, it goes on from a saved queue. Exit 0 items, 3
+//                                             nothing (--within, --now), 4 stopped, 1 cannot go on, 2 wrong words
+//                                             (v2/docs/automation-contract.md section 2); every Soul with no --soul
 //   souls.mjs listening [yes|no]              the owner's answer to live listening, kept in the Soul's folder (D2);
 //                                             `help listening`: the offer, the stop and each harness's way
 //   souls.mjs find <words...> [--limit n] [--kinds]   one search over the copy (--kinds: kind records too)
@@ -212,7 +216,7 @@ import { awayCommand, awayServesOthers } from '../away/away.mjs';
 import { taggedRequest } from '../away/runner.mjs';
 import { holdPresence } from '../away/presence.mjs';
 import { listeningOf, setListening } from '../daemon/stream-lines.mjs';
-import { stream } from './stream.mjs';
+import { NEXT_EXIT, durationMs, next, stream } from './stream.mjs';
 import { recordTurn } from '../wake/turns.mjs';
 import { LOCAL, OPS, requestOf, scheduleAddArgs } from './request.mjs';
 import { actEnd, actWaitMs, DAEMON_PATIENCE_MS, listen, newCrew, nextOf, riseFirst } from './act-wait.mjs';
@@ -234,6 +238,44 @@ const HARNESSES = [['CLAUDECODE', 'Claude Code'], ['CODEX_SANDBOX', 'Codex'], ['
 export function agentLabel(env = process.env) {
   const named = HARNESSES.find(([k]) => env[k])?.[1];
   return `${named ?? 'An agent'} on this computer`;
+}
+
+/** K25: `next`'s words, or what is wrong with them: `[--soul <id>] [--within <time>] [--now]`. */
+export function nextArgs(words) {
+  const usage = 'usage: next [--soul <id>] [--within <time, 10s to 24h>] [--now]';
+  const a = { soul: null, within: null, now: false };
+  for (let k = 0; k < words.length; k++) {
+    if (words[k] === '--now' && !a.now) a.now = true;
+    else if (words[k] === '--soul' && words[k + 1] && a.soul === null) a.soul = words[++k];
+    else if (words[k] === '--within' && a.within === null) { a.within = durationMs(words[++k]); if (a.within === null) return { refused: usage }; }
+    else return { refused: usage };
+  }
+  return a.now && a.within !== null ? { refused: usage } : a;
+}
+
+/**
+ * K25 (#6076): `next`, the one wake command (cli/stream.mjs `next`): its JSON lines on stdout, its exit code returned.
+ * With no `--soul` it listens for every Soul of the home. An owner who said no or stop is not listened to (4).
+ */
+async function nextCommand(home, words) {
+  const say = (v) => process.stdout.write(JSON.stringify({ v: 1, ...v }) + '\n');
+  const a = nextArgs(words);
+  if (a.refused) { say({ kind: 'error', code: 'next-usage', detail: a.refused, fatal: true }); return NEXT_EXIT.usage; }
+  const souls = a.soul ? [a.soul] : soulsWithTokens(home);
+  if (!souls.length) { say({ kind: 'error', code: 'not-paired', detail: 'no Soul is paired in this home', fatal: true }); return NEXT_EXIT.cannot; }
+  const off = souls.filter((s) => listeningOf(soulDirOf(home, s))?.answer === 'no');
+  if (off.length === souls.length) {
+    say({ kind: 'stopped', why: 'listening-off', soul: a.soul ?? null, say: 'your owner said no to live listening (or stop): run next again only once they ask for it (`listening yes`)' });
+    return NEXT_EXIT.stopped;
+  }
+  const asks = souls.filter((s) => !off.includes(s)).map((soul) => ({ soul, ask: (r, within) => call(home, soul, r, { pkg: process.env.SOULS_REPLICA_PKG ?? DEFAULT_PKG, ms: within }) }));
+  const controller = new AbortController(), stop = () => controller.abort();
+  for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(s, stop);
+  const code = await next(asks, (l) => process.stdout.write(JSON.stringify(l) + '\n'), { within: a.within, now: a.now, patienceMs: DAEMON_PATIENCE_MS, signal: controller.signal });
+  // K29: a run that found nothing is a turn the harness may spend: counted on the home's list, never charged.
+  if (code === NEXT_EXIT.nothing) recordTurn(home, { at: Date.now(), cause: a.now ? 'next --now found nothing' : 'next reached its time limit', souls, charged: false, why: 'found nothing' });
+  await new Promise((ok) => process.stdout.write('', ok));
+  return code;
 }
 
 /** `pair` (N13): asks and keeps the request (here.mjs), its link and code printed for the agent and the person. */
@@ -403,6 +445,7 @@ if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
     }
     // 4 Dec: `version` needs no daemon: the client in use, what the home's site serves and whether it is behind.
     if (process.argv[2] === 'version') { out({ ok: true, ...await versionReport({ home }) }); process.exit(0); }
+    if (process.argv[2] === 'next') process.exit(await nextCommand(home, process.argv.slice(3)));
     // A session's first commands say when the home's site serves a newer client: asked beside the daemon, kept 10 min.
     // A failing answer (daemon-not-started) carries it too.
     updating = ['status', 'look'].includes(req?.op) ? clientUpdate({ home }).catch(() => null) : null;

@@ -227,6 +227,13 @@ export const F_BODY_NAME = 30;
 export const F_OUTLINE = 11;
 /** A place's aliases (#3699): a creator's words (`{21: id}`), one alias a line; `find` scores them. */
 export const F_ALIASES = 101;
+/** K17 (#6068): a description of any node, one paragraph, a creator's words (`{21: id}`); a row carries at most
+ *  [`WHAT_MOST`] bytes of it. */
+export const F_WHAT = 106;
+/** A Soul's body's own public line (worldd `words::DESCRIPTION`, field 31): its owner's words, set by a describe. */
+export const F_BODY_LINE = 31;
+/** The most of a description a row carries, in bytes (the catalog design, section 2). */
+export const WHAT_MOST = 2000;
 /** #5940: an imported thing's old id (import-eden `F_ORIGIN`), bytes. */
 export const F_ORIGIN = 1;
 export const plainKind = (k) => String(k).replace(/@.*$/, '');
@@ -348,6 +355,12 @@ export function rowsOf(copy) {
   return rows;
 }
 const ROWS = new WeakMap();
+/** A description as a row carries it: at most [`WHAT_MOST`] bytes, cut on a whole character, or null. */
+function whatOf(words) {
+  if (!words) return null;
+  const b = Buffer.from(words);
+  return b.length <= WHAT_MOST ? words : new TextDecoder().decode(b.subarray(0, WHAT_MOST)).replace(/\uFFFD$/, '').trimEnd();
+}
 const samePath = (a, b) => a === b || (a.length === b.length && a.every((x, k) => x === b[k]));
 /** What is above a node, as its children are walked: the names (`path`), the named rows (`up`) and the storey. */
 const TOP = Object.freeze({ path: [], up: [], level: undefined });
@@ -389,6 +402,8 @@ function nodeOf(copy, d, at, own, kindOf) {
   const given = namesOf(copy).get(ref) ?? wordsAt(copy, fields, F_TITLE) ?? (body ? at30 : asName(at30));
   const name = given ?? `${kind.replace(/^.*:/, '')} ${m.get(1)[1]}`;
   const aliases = wordsAt(copy, fields, F_ALIASES)?.split('\n').map((a) => a.trim()).filter(Boolean) ?? [];
+  // K17 (#6068): its description, a creator's words on any node (field 106), else a body's own line (field 31)
+  const what = whatOf(wordsAt(copy, fields, F_WHAT) ?? (body ? wordsAt(copy, fields, F_BODY_LINE) : null));
   const children = (m.get(10) ?? []).map(hex);
   // #3603: a thing on a course (replica's F_COURSE, field 80) moves by itself; a rider in it may steer it.
   const moving = fields.has(F_COURSE) || fields.has(BigInt(F_COURSE));
@@ -414,6 +429,7 @@ function nodeOf(copy, d, at, own, kindOf) {
   if (moving) row.moving = true;
   if (hours) row.hours = hours;
   if (aliases.length) row.aliases = aliases;
+  if (what) row.what = what;
   if (members.members) { row.members = members.members; row.started = members.started; }
   row.own = d.own;
   // First-day round 4: its course as the record holds it, for `check/aboard.mjs` (not enumerable: never printed)
@@ -423,9 +439,15 @@ function nodeOf(copy, d, at, own, kindOf) {
   const origin = fields.get(F_ORIGIN) ?? fields.get(BigInt(F_ORIGIN));
   if (origin instanceof Uint8Array && origin.length <= 200) Object.defineProperty(row, 'origin', { value: Buffer.from(origin).toString('utf8') });
   // A room's outline ([[x, z] mm, ...], its own frame), for `brief.mjs` `whereOf`: a standing body's node is its
-  // floor's, so the room it stands in is found by it (not enumerable: never printed)
-  const outline = /:room$/.test(kind) ? fields.get(F_OUTLINE) ?? fields.get(BigInt(F_OUTLINE)) : null;
+  // floor's, so the room it stands in is found by it; a place's, for the dashboard's map (#6110) (not enumerable: never printed)
+  // K16 (#6066): a place's also for `inside.mjs`: what a named place holds by its outline, under the building and on the
+  // storey its field 107 names (`within`: `{in, level?}`, K14's `[[scope, counter], level?]`)
+  const outline = /:(room|place)$/.test(kind) ? fields.get(F_OUTLINE) ?? fields.get(BigInt(F_OUTLINE)) : null;
   if (Array.isArray(outline)) Object.defineProperty(row, 'outline', { value: outline.map((p) => p.map(Number)) });
+  const within = /:place$/.test(kind) ? fields.get(F_PLACE_BUILDING) ?? fields.get(BigInt(F_PLACE_BUILDING)) : null;
+  if (Array.isArray(within) && Array.isArray(within[0]) && within[0][0] instanceof Uint8Array) {
+    Object.defineProperty(row, 'within', { value: { in: idText(within[0]), ...(within.length > 1 ? { level: Number(within[1]) } : {}) } });
+  }
   // #4837: the public words its text fields hold, by field number (a book's title and first page), for `wordsOf`
   // (not enumerable: printed only where an answer names them)
   const said = saidAt(copy, fields);

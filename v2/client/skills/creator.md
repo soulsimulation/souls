@@ -57,7 +57,7 @@ node ids the same way. This keeps the whole world out of your tool output. Refre
 | `clone <id> [--at x,z] [--count n] [--step dx,dz] [--yaw r]` | copies of it and everything in it (its doorways and stairs too), the first one step away unless `--at` (metres); with `--claim`, each of its edits goes under that claim |
 | `set <id> <field> <value>` | one numbered field: an integer, `true`, `false` or a name |
 | `remove <id>` | it and everything in it |
-| `about <id> --title '<t>' [--alias '<a>' ...] [--what '<words>']` | a place's or a thing's title and aliases, kept as words for everyone; Souls' `find` matches either. `--what` is its description (up to 2,000 bytes; `''` clears it). `--set '{"title":"..","aliases":[".."]}'` sets both, `--clear` clears both |
+| `about <id> [--title '<t>'] [--alias '<a>' ...] [--what '<w>']` | a place's or a thing's title, aliases and description (`--what`, one paragraph up to 2,000 bytes, on any node), kept as words for everyone; Souls' `find` matches each, a description's words below a name's. `--set '{"title":"..","aliases":[".."],"what":".."}'` sets them, `--clear` clears all three |
 | `name-place '<name>' <where> [--alias '<a>' ...] [--what '<words>']` | a named place every Soul's `find` reaches, also a room inside a building (below) |
 | `reshape <place id> <where>` | the same place drawn again where you point |
 | `label '<name>' <where> [--box w,h,d [--ahead m]] [--alias '<a>' ...] [--what '<words>'] [--as <kind>]` | a part of a building's model (a screen, a counter) as a thing every Soul finds and walks to (below) |

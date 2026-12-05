@@ -141,8 +141,9 @@ test('A1 to A4: paired while the gateway runs, the Soul joins, acts and leaves, 
     const body = await waitFor(async () => (await find('body')).find((r) => r.kind?.startsWith('souls:body')));
     console.log('body', JSON.stringify(body));
 
-    // An act on the born body: the thing on the open ground nearest the entry.
-    const thing = (await find(w.find)).find((r) => /^ground/.test(r.in ?? ''));
+    // An act on the born body: the thing on the open ground nearest the entry. K16: a named place on the open ground
+    // that holds the body by its outline is where it is (`in`), so a thing there is where the body is.
+    const thing = (await find(w.find)).find((r) => r.in === body.in || /^ground/.test(r.in ?? ''));
     assert.ok(thing, `a ${w.find} on the open ground`);
     for (const verb of w.verbs) {
       const r = await act({ verb, target: thing.id });
