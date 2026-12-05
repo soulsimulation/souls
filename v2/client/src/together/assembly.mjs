@@ -68,10 +68,10 @@ function countsOf(card) {
 }
 
 /** An assembly's count line: `<name> (<id>, <m>): <filled> of <all> places filled, <n> being brought, <n> more can be
- *  filled now: \`look <id>\``; a full one says built. `m` undefined: no metres. */
+ *  filled now: \`look <id>\``; full occupancy alone does not claim completion. `m` undefined: no metres. */
 export function countLine({ bay, m, filled, all, now, bringing }) {
   const at = `${bay.name ?? 'an assembly'} (${bay.id}${m === undefined ? '' : `, ${metresText(m)}`})`;
-  const counts = filled === all ? `built, ${filled} of ${all} places filled`
+  const counts = filled === all ? `${filled} of ${all} places filled`
     : `${filled} of ${all} places filled, ${bringing} being brought${now === null ? '' : `, ${now} more can be filled now`}`;
   return `${at}: ${counts}: \`look ${bay.id}\``;
 }
@@ -119,7 +119,7 @@ export function holderLines(rows, crew, { slotOf, kinds, mine, metres = () => un
  * `look <assembly id>`: every place of it, a line each, in the plan's order: what fills it and, for a standing part
  * where the world states it, whether it is braced; else what it takes, how many hands, and that it can be filled now
  * or what it waits on, and the crew bringing it. Null for a thing with no places for things.
- * → {assembly, id, kind, filled, status?: 'built', places: [line]}
+ * → {assembly, id, kind, filled, places: [line]}
  */
 export function assemblyLook(rows, row, entry, { slotOf, kinds }) {
   const card = slotsCard(rows, row, entry, slotOf, (k) => kinds[k]);
@@ -134,5 +134,13 @@ export function assemblyLook(rows, row, entry, { slotOf, kinds }) {
     return `${s.slot}: ${a(s.takes ?? 'part')}${s.hands !== undefined ? `, ${handsText(s.hands)}` : ''}${state ? `, ${state}` : ''}${s.bringing ? `; being brought by ${s.bringing}` : ''}`;
   });
   const c = countsOf(card);
-  return { assembly: row.name, id: row.id, kind: row.kind, filled: `${c.filled} of ${c.all} places filled`, ...(c.filled === c.all ? { status: 'built' } : {}), places };
+  return { assembly: row.name, id: row.id, kind: row.kind, filled: `${c.filled} of ${c.all} places filled`, places };
+}
+
+/** A build Leave's actual receipt phase; accepted/sent never says this Soul is free. */
+export function leaveStatus(receipt) {
+  const last = receipt?.answers?.at(-1);
+  if (last?.answer === 'receipt') return { pendingLeave: false, next: 'leave completed: `look`' };
+  if (last && last.answer !== 'accepted') return { pendingLeave: false };
+  return { pendingLeave: true, next: 'leave requested: wait for its receipt; you remain engaged until the world safely releases you' };
 }
