@@ -2447,8 +2447,8 @@ bindIntents({ ageNow, answer, awayControl, copy, groundIn, heldKinds, joinsOf, M
 bindCreator({ ageAfter, answer, closing, copy, creatorTrace, editsWaiting, home, INTENT_MOST, queued, save, scope,
   seat, send, sendBulk, state, unhex, wire, daemon });
 bindPrayers({ closes, log, mail, note, save, state, daemon });
-bindInspect({ ageAfter, closing, copy, heldKinds, heldState, home, logged, ME, mineIn, NS, seat, soul, verdicts,
-  daemon });
+bindInspect({ ageAfter, closing, copy, heldKinds, heldState, home, logged, ME, mineIn, namedRows, NS, seat, soul,
+  verdicts, daemon });
 bindCalendar({ answer, closing, copy, home, ME, note, receipts, refresh, sleep });
 bindTogether({ ageAfter, ageNow, closing, copy, groundIn, heldKinds, home, logged, ME, mineIn, NS, seat, state,
   daemon });

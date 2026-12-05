@@ -14,9 +14,9 @@ import { actsOf, ID } from './intents.mjs';
 
 // The daemon's own names this file uses (daemon.mjs gives them once, before its first command): its constants and
 // functions as they are, and through `daemon` the values it changes (copyVersion).
-let ageAfter, closing, copy, heldKinds, heldState, home, logged, ME, mineIn, NS, seat, soul, verdicts, daemon;
+let ageAfter, closing, copy, heldKinds, heldState, home, logged, ME, mineIn, namedRows, NS, seat, soul, verdicts, daemon;
 export function bind(d) {
-  ({ ageAfter, closing, copy, heldKinds, heldState, home, logged, ME, mineIn, NS, seat, soul, verdicts, daemon } = d);
+  ({ ageAfter, closing, copy, heldKinds, heldState, home, logged, ME, mineIn, namedRows, NS, seat, soul, verdicts, daemon } = d);
 }
 
 /**
@@ -104,7 +104,7 @@ export async function inspect(req) {
     ...(shown?.quoted ? { note: STATE_WORDS_NOTE } : {}), ...(row.hours ? { hours: row.hours } : {}),
     ...(ways?.places.length ? { places: ways.places.map((p) => ({ id: p.id, name: p.name, walk: `act ${p.id}` })) } : {}),
     ...(ways?.ways.length ? { ways_up: ways.ways.map((w) => ({ name: w.name, to: w.to })) } : {}), offers,
-    related: related(rowsWithPlaces(rows, heldKinds()), row.id), // K11
+    related: related(rowsWithPlaces(namedRows(rows), heldKinds()), row.id), // K11
     ...(entry || activity ? {} : { note: 'its kind\'s entry is not on this machine: walking to it is all that is known here' }),
   }, null, live ? { age } : { now: true });
 }
