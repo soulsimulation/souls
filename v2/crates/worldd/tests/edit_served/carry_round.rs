@@ -374,6 +374,94 @@ fn none_through_load(
     println!("{what}: the true frame is clear at all {seen} samples");
 }
 
+/// Contacts through the release (Codex's acceptance 3 on #5733): at every sample of its crew's node from `mark` to the
+/// release, each carrier is within the carry's touch reach ([`GRIP_REACH`], 0.7 m) of frame A's own outline on the
+/// plan, and the frame's heights meet the band between the carrier's feet and its standing reach. (A frame carried
+/// standing has both its grips, `grip_low` and `grip_high`, at its middle on the plan, a metre from either end carrier,
+/// so the reach is measured to the frame.) At the last held sample its lowest face is on the ground (within 1 mm), and
+/// at rest (`rest`, its corners) it lies where it was last held, within 1 mm: a frame let go early, in the air, and
+/// dropped the rest of the way fails here.
+fn held_through_release(
+    c: &StandCrew,
+    mark: (usize, Vec3, Vec3),
+    place: &(Vec3, Quat),
+    rest: &[Vec3],
+    what: &str,
+) {
+    use replica::effects::{Body, Change};
+    use sim::activity::carry::GRIP_REACH;
+    let mut held: Vec<(Vec<Vec3>, [Vec3; 2])> = Vec::new();
+    let (mut fb, mut bb) = (mark.1, mark.2);
+    for p in &logged(&c.w)[mark.0..] {
+        if let Some(Value::Array(r)) = p.rest.get(&answers::BODIES) {
+            for (id, pose, _) in r.iter().filter_map(worldd::bodies::read_row) {
+                if id == c.fb {
+                    fb = pose.position;
+                } else if id == c.bb {
+                    bb = pose.position;
+                }
+            }
+        }
+        for e in &p.effects {
+            let Body::Changes(cs) = &e.body else { continue };
+            let Some((at, turn)) = cs.iter().find_map(|c2| match &c2.change {
+                Change::Motion(h) if h.node == c.crew => {
+                    Some((h.pose.position, h.pose.orientation))
+                }
+                _ => None,
+            }) else {
+                continue;
+            };
+            let on = |v: Vec3| {
+                let r = place.1.rotate(v).unwrap();
+                let l = Vec3::new(place.0.x + r.x, place.0.y + r.y, place.0.z + r.z);
+                let w = turn.rotate(l).unwrap();
+                Vec3::new(at.x + w.x, at.y + w.y, at.z + w.z)
+            };
+            let [w, h, d] = [1_219_000 / 2, 2_438_000, 76_000 / 2];
+            let mut corners: Vec<Vec3> = [-w, w]
+                .into_iter()
+                .flat_map(|u| [0, h].map(|v| (u, v)))
+                .flat_map(|(u, v)| [-d, d].map(|s| on(Vec3::new(u, v, s))))
+                .collect();
+            corners.sort_by_key(|p| p.y);
+            held.push((corners, [bb, fb]));
+        }
+    }
+    assert!(!held.is_empty(), "{what}: frame A's held samples");
+    for (k, (corners, bodies)) in held.iter().enumerate() {
+        let ring = hull(corners.iter().map(|v| [v.x, v.z]).collect());
+        let band = [corners[0].y, corners[7].y];
+        for body in bodies {
+            let reach = [body.y, body.y + sim::slots::STANDARD_REACH];
+            assert!(
+                ring_distance(&ring, [body.x, body.z]) <= GRIP_REACH as f64
+                    && band[0] < reach[1]
+                    && band[1] > reach[0],
+                "{what}: held sample {k}: frame A ({ring:?}, {band:?}) is out of reach of its carrier at {body:?}"
+            );
+        }
+    }
+    let (last, _) = held.last().unwrap();
+    assert!(
+        last[0].y.abs() <= 1_000,
+        "{what}: held to the ground: its lowest face at the last held sample is {} µm up",
+        last[0].y
+    );
+    for a in last {
+        assert!(
+            rest.iter().any(|b| (a.x - b.x).abs() <= 1_000
+                && (a.y - b.y).abs() <= 1_000
+                && (a.z - b.z).abs() <= 1_000),
+            "{what}: at rest where it was last held: {last:?} then {rest:?}"
+        );
+    }
+    println!(
+        "{what}: frame A held within reach at all {} samples to the release, let go on the ground",
+        held.len()
+    );
+}
+
 /// The boxes `rows` (`[cx, cz, hx, hz, h]` mm, standing on its origin) of thing `node`, on the ground's plan and their
 /// heights (µm), as the served copy places it: a frame's posts, a trestle's legs.
 fn boxes_of(w: &Seeded, node: Id, rows: &[[i64; 5]]) -> Vec<([Xz; 4], [i64; 2])> {
@@ -494,6 +582,7 @@ fn set_down_before(c: &mut StandCrew, far: i64, parts: &[([Xz; 4], [i64; 2])], w
         corners = again;
     }
     let (y0, y1) = (corners[0].y, corners[7].y);
+    held_through_release(c, mark, &place, &corners, what);
     // Lowered, it is released from its crew onto the ground: the same frame.
     let (parent, now) = frame(&c.w);
     assert_eq!(parent, Some(c.g), "{what}: frame A rests on the ground");
