@@ -249,7 +249,8 @@ pub struct Seated {
 }
 
 /// The parts seated on `ground` ([`Seated`]): every node riding a slot its parent gives a point for, not carried and
-/// with no boxes of its own or only boxes a step high or less ([`step_high`], #6022), whose kind `loads` states, its
+/// with no boxes of its own or only its kind's bounds box, as a live place gives it ([`bounds_box`], #6022), whose
+/// kind `loads` states, its
 /// box over a step above the ground under it.
 fn seated(tree: &Tree, loads: &BTreeMap<String, Load>, ground: Id) -> Result<Seated, String> {
     use sim::ground::scene::{F_SOLIDS, Terrain, carried, slot_point, xform_to};
@@ -270,14 +271,17 @@ fn seated(tree: &Tree, loads: &BTreeMap<String, Load>, ground: Id) -> Result<Sea
                 .slot()
                 .zip(n.parent().and_then(|p| tree.handle(p)))
                 .is_some_and(|(sl, p)| slot_point(tree, p, sl).is_some());
-            // A part placed live keeps its kind's thin bounds as its boxes (#6022): still a seated part here, so a
-            // crew walk is held up before it. Any other boxes (an empty list too) mean what they say.
-            if !pointed || n.fields().get(&F_SOLIDS).is_some_and(|s| !step_high(s)) {
+            if !pointed {
                 continue;
             }
             let Some(l) = loads.get(plain(n.kind().as_str())) else {
                 continue;
             };
+            // A part placed live keeps its kind's bounds box as its boxes (#6022): still a seated part here, so a
+            // crew walk is held up before it. Any other boxes (an empty list, a creator's thin box) mean what they say.
+            if n.fields().get(&F_SOLIDS).is_some_and(|s| !bounds_box(s, l)) {
+                continue;
+            }
             let x = xform_to(tree, c, gh)?;
             let (m, e) = (l.middle, l.half);
             let corner = |sx: i64, sz: i64| {
@@ -309,9 +313,10 @@ fn seated(tree: &Tree, loads: &BTreeMap<String, Load>, ground: Id) -> Result<Sea
     })
 }
 
-/// Whether a node's boxes (field 12's rows, `[cx, cz, hx, hz, yaw, y0, y1]` mm) are some and each a step high or
-/// less (`replica::kinds::place::FLAT`): a thin load's bounds, as a creator's live place gives them (#6022).
-fn step_high(solids: &Value) -> bool {
+/// Whether a node's boxes (field 12's rows, `[cx, cz, hx, hz, yaw, y0, y1]` mm) are exactly its kind's bounds box, the
+/// one row a creator's live place adds for a thin load (`sim::ground::scene::solids_for_entry`, #6022):
+/// `[0, 0, w/2, d/2, 0, 0, h]` of `load`'s bounds. Used by [`seated`] alone.
+fn bounds_box(solids: &Value, load: &Load) -> bool {
     let Value::Array(rows) = solids else {
         return false;
     };
@@ -320,13 +325,17 @@ fn step_high(solids: &Value) -> bool {
         Value::Nint(n) => i64::try_from(*n).ok().map(|n| -1 - n),
         _ => None,
     };
-    !rows.is_empty()
-        && rows.iter().all(|r| match r {
-            Value::Array(r) if r.len() == 7 => mm(&r[5])
-                .zip(mm(&r[6]))
-                .is_some_and(|(y0, y1)| y1 - y0 <= replica::kinds::place::FLAT),
-            _ => false,
-        })
+    let want = [
+        0,
+        0,
+        load.half.x / 1000,
+        load.half.z / 1000,
+        0,
+        0,
+        2 * load.half.y / 1000,
+    ];
+    matches!(&rows[..], [Value::Array(r)] if r.len() == 7
+        && r.iter().zip(want).all(|(v, w)| mm(v) == Some(w)))
 }
 
 /// `fixed` with the boxes of the parts seated on its ground (#5571): what a carried load must not meet.
@@ -7359,5 +7368,45 @@ mod aside_tests {
                 "{p:?}: the way on is clear"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod bounds_box_tests {
+    use super::*;
+
+    /// #6022: a rack beam seated live carries its bounds box (`[[0, 0, 25, 1371, 0, 0, 102]]`), and only that makes
+    /// [`seated`] read it by its kind's bounds. A thin box a creator gives (half its length) means what it says, and
+    /// so does an empty list.
+    #[test]
+    fn only_the_bounds_box_a_live_place_gives_is_read_by_the_kinds_bounds() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../content/kinds/construction/rack_beam.json");
+        let entry = replica::rules::json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let load = Load::of(&entry).unwrap();
+        let rows = |r: &[[u64; 7]]| {
+            Value::Array(
+                r.iter()
+                    .map(|r| Value::Array(r.iter().map(|n| Value::Uint(*n)).collect()))
+                    .collect(),
+            )
+        };
+        let live = sim::ground::scene::solids_for_entry(&entry)
+            .unwrap()
+            .unwrap();
+        assert_eq!(live, rows(&[[0, 0, 25, 1371, 0, 0, 102]]));
+        assert!(bounds_box(&live, &load), "the box a live place gives");
+        assert!(
+            !bounds_box(&rows(&[[0, 0, 25, 500, 0, 0, 102]]), &load),
+            "a creator's thin box"
+        );
+        assert!(!bounds_box(&rows(&[]), &load), "an empty list");
+        assert!(
+            !bounds_box(
+                &rows(&[[0, 0, 25, 1371, 0, 0, 102], [0, 0, 25, 1371, 0, 0, 102]]),
+                &load
+            ),
+            "two boxes"
+        );
     }
 }
