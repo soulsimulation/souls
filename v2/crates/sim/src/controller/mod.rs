@@ -2645,6 +2645,43 @@ mod class_tests {
     }
 
     #[test]
+    fn activity_multipoint_cancel_keeps_exact_supported_pose() {
+        let (id, mut c, floors) = gliding();
+        let mut track = owned_track(id);
+        track.line = (1..=60).map(|k| Vec3::new(0, 0, k * 10_000)).collect();
+        c.carry_for_activity(id, id, track).unwrap();
+        assert!(c.step(&floors, 1_000, 1_000).refused.is_empty());
+        let before = track_state(&c, id);
+        let checked = c.prepare_activity_track_cancel(id, id, &floors).unwrap().unwrap();
+        c.cancel_activity_track(checked);
+        assert!(!c.carried(id));
+        assert_eq!(c.body(id).unwrap(), &before.0);
+        assert_eq!(c.input(id).unwrap(), &before.1);
+    }
+
+    #[test]
+    fn activity_cancel_does_not_consume_new_same_activity_installation() {
+        for changed in [false, true] {
+            let (id, mut c, floors) = gliding();
+            let original = owned_track(id);
+            c.carry_for_activity(id, id, original.clone()).unwrap();
+            let stale = c.prepare_activity_track_cancel(id, id, &floors).unwrap().unwrap();
+            let replacement = Track {
+                speed: original.speed + i64::from(changed),
+                ..original
+            };
+            c.carry_for_activity(id, id, replacement).unwrap();
+            let before = track_state(&c, id);
+            c.cancel_activity_track(stale);
+            assert!(c.carried(id), "a newer installation keeps ownership");
+            assert_eq!(track_state(&c, id), before);
+            let current = c.prepare_activity_track_cancel(id, id, &floors).unwrap().unwrap();
+            c.cancel_activity_track(current);
+            assert!(!c.carried(id));
+        }
+    }
+
+    #[test]
     fn activity_track_completion_failure_and_removal_clear_ownership() {
         let (id, mut c, floors) = gliding();
         for fail in [false, true] {
