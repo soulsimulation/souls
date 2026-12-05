@@ -164,8 +164,8 @@ test('a forwarded address is believed only from loopback or a configured proxy',
 
 test('a proxy given as IPv4 is the same proxy when the socket reports it IPv4-mapped; its network is not trusted', () => {
   const req = (peer) => ({ socket: { remoteAddress: peer }, headers: { 'x-forwarded-for': '192.0.2.9' } });
-  const trusted = trustSet(['10.0.0.5', ' 2001:DB8::5']); // as --trust-proxy gives them
-  assert.equal(sourceOf(req('::ffff:10.0.0.5'), trusted), '192.0.2.9');
+  const trusted = trustSet(['198.51.100.5', ' 2001:DB8::5']); // as --trust-proxy gives them
+  assert.equal(sourceOf(req('::ffff:198.51.100.5'), trusted), '192.0.2.9');
   assert.equal(sourceOf(req('2001:db8::5'), trusted), '192.0.2.9');
   assert.equal(sourceOf(req('2001:db8::6'), trusted), '2001:db8:0:0::/64', 'a neighbour in its /64 is not the proxy');
 });
