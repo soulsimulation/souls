@@ -1716,8 +1716,18 @@ impl Engine {
         if let Some(observer) = &self.controller_tick_observer {
             let _ = observer.send(("act", self.controller_tick));
         }
-        let children = self.member_children(live, a);
+        let obligations = self.parent_leave_obligations(live, a)?;
         let mut current = live.frozen();
+        if let Some((child, leave)) = obligations.iter().find(|(child, leave)| {
+            leave.id == a.id && !self.member_parent_leave(live, *child, leave)
+        }) {
+            self.retire_parent_leave(&mut current, *child, leave, now)?;
+            return Err(refusal(
+                "member.authorization-ended",
+                "the pending departure no longer names the current parent and child join",
+            ));
+        }
+        let children = self.member_children(live, a);
         for child in children {
             let mut leave = a.clone();
             leave.target = Some(child);
@@ -1746,6 +1756,22 @@ impl Engine {
             }
         }
         let r = self.act_on(&current, c, slots, town, (a, a), now);
+        if !obligations.is_empty()
+            && r.is_ok()
+            && a.target.is_some_and(|parent| {
+                self.activities
+                    .members(parent)
+                    .is_none_or(|ms| ms.iter().all(|m| m.body != a.body || m.soul != a.soul))
+            })
+        {
+            let mut departed = self.member_tree(live)?;
+            for (child, leave) in obligations {
+                self.retire_parent_leave(&mut departed, child, &leave, now)?;
+                if leave.id != a.id && !self.answered.contains(&leave.id) {
+                    self.answered.push(leave.id);
+                }
+            }
+        }
         if let Some((crew, from, to)) = self.unmarked.take()
             && r.is_err()
         {
@@ -2150,6 +2176,10 @@ impl Engine {
                 if self.taking.contains_key(&activity)
                     || self.asm.as_ref().is_some_and(|s| s.busy(activity))
                 {
+                    if self.member_parent_leave(&tree, activity, original) {
+                        self.keep_parked_leave(&mut tree, activity, original, now)?;
+                        return Ok(());
+                    }
                     return Err(refusal("crew.setting-in", show(activity)));
                 }
                 // #5067: the last member's leave waits while its carry's load is on its way down: the node holds it.
@@ -4315,6 +4345,13 @@ impl Engine {
         now: Micros,
     ) -> Vec<Effect> {
         let mut tree = live.frozen();
+        let pending = match self.departing_parent_leaves(&tree, soul, Some(body)) {
+            Ok(pending) => pending,
+            Err(r) => {
+                eprintln!("worldd: a retiring parent leave was not read: {r}");
+                Vec::new()
+            }
+        };
         let ask = Ask {
             soul,
             intent,
@@ -4385,7 +4422,8 @@ impl Engine {
                 }
             }
         }
-        self.activities
+        let mut effects: Vec<_> = self
+            .activities
             .stream
             .drain(..)
             .map(|mut e| {
@@ -4393,7 +4431,13 @@ impl Engine {
                 e.envelope.actor = Actor::Soul(soul);
                 e
             })
-            .collect()
+            .collect();
+        let first = self.out.len();
+        if let Err(r) = self.complete_departed_parent_leaves(&mut tree, pending, now) {
+            eprintln!("worldd: a retiring parent leave was not completed: {r}");
+        }
+        effects.extend(self.out.drain(first..));
+        effects
     }
 
     /// Crew `activity`, holding its part with no carry, loses `body`'s hold (#5067): its side place and its grip.
@@ -4447,6 +4491,10 @@ impl Engine {
             .collect();
         self.collect(None);
         for e in &mut self.out[first..] {
+            // A completed accepted Leave retains its original receipt provenance.
+            if matches!(e.envelope.cause, Cause::Intent(id) if self.answered.contains(&id)) {
+                continue;
+            }
             e.envelope.cause = Cause::World;
             e.envelope.actor = Actor::World;
         }
@@ -4488,6 +4536,13 @@ impl Engine {
         since: Micros,
         now: Micros,
     ) -> bool {
+        let pending = match self.departing_parent_leaves(tree, soul, None) {
+            Ok(pending) => pending,
+            Err(r) => {
+                eprintln!("worldd: a gone parent leave was not read: {r}");
+                return false;
+            }
+        };
         let world = (now, Actor::World, Cause::World);
         let mut done = true;
         for activity in self.activities.ids() {
@@ -4626,6 +4681,10 @@ impl Engine {
                     s.ended(activity);
                 }
             }
+        }
+        if let Err(r) = self.complete_departed_parent_leaves(tree, pending, now) {
+            eprintln!("worldd: a gone parent leave was not completed: {r}");
+            done = false;
         }
         done
     }

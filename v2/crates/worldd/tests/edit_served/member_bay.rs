@@ -573,18 +573,79 @@ fn a1_v1_precise_sheet_arrival_recovers_after_restart() {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
+    audit_precise_restart_lowering(&c, boundary, crew, load, order);
     // Authority is withdrawn through real Leave, whether a valid joined recipe has already
     // picked up again or the native recovered load is still resting.
-    let (copy, _) = served_copy(&c.w);
-    if copy
-        .tree()
-        .node(copy.tree().handle(load).unwrap())
-        .unwrap()
-        .parent()
-        != Some(c.w.ground)
-    {
-        let (current_parent, _, _, _) = observe_active_precise_sheet(&c, outsider_at);
-        assert_eq!(current_parent, parent);
+    // The stronger exact-continuation hypothesis failed at:
+    // https://github.com/soulsimulation/souls/commit/c02270d44355b3ff1e6ad6e3178fc57653ab679a
+    // Recovery need not start another precise order; cleanup uses an actual safe native checkpoint.
+    let until = Instant::now() + Duration::from_secs(90);
+    let held_checkpoint = loop {
+        use sim::activity::carry::grips::{GRIPS, Holds, RELEASED};
+        let parts = logged(&c.w);
+        let mut holds = BTreeMap::new();
+        let mut motion = BTreeMap::new();
+        let mut fresh_wait = false;
+        for effect in parts.iter().flat_map(|p| &p.effects) {
+            for event in effect.events.iter().flatten() {
+                if event.name.as_str() == GRIPS {
+                    let held = Holds::read(&Value::Map(event.fields.clone())).unwrap();
+                    holds.insert(replica::effects::read_id(&event.fields[&1]).unwrap(), held);
+                }
+                fresh_wait |= effect.envelope.sequence >= boundary
+                    && event.name.as_str() == "souls:member-waiting"
+                    && event.fields.get(&1) == Some(&parent.to_value());
+            }
+            if let replica::effects::Body::Changes(changes) = &effect.body {
+                for change in changes {
+                    if let replica::effects::Change::Motion(m) = &change.change {
+                        motion.insert(m.node, *m);
+                    }
+                }
+            }
+        }
+        let (copy, _) = served_copy(&c.w);
+        let tree = copy.tree();
+        let node = tree.node(tree.handle(load).unwrap()).unwrap();
+        if node.parent() == Some(c.w.ground) {
+            assert!(matches!(
+                node.place().unwrap().support,
+                Support::Surface { height: 0, .. }
+            ));
+            break false;
+        }
+        if fresh_wait
+            && holds.iter().any(|(current, held)| {
+                held.load == load
+                    && held.phase != RELEASED
+                    && !held.holds.is_empty()
+                    && node.parent() == Some(*current)
+                    && tree
+                        .handle(*current)
+                        .and_then(|h| tree.node(h))
+                        .is_some_and(|n| {
+                            n.fields().get(&worldd::engine::steps::F_MEMBER_ACTIVITY)
+                                == Some(&parent.to_value())
+                        })
+                    && held.holds.iter().all(|hold| {
+                        motion.get(&hold.body).is_some_and(|m| {
+                            m.linear == Vec3::ZERO
+                                && matches!(m.pose.support, Support::Surface { height: 0, .. })
+                                && body_at(&c.w, hold.body) == m.pose.position
+                        })
+                    })
+            })
+        {
+            assert_eq!(node.place().unwrap().support, Support::Slot);
+            break true;
+        }
+        assert!(
+            Instant::now() < until,
+            "replacement crew must reach a supported native cleanup checkpoint"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    if held_checkpoint {
         all_parent_leaves_after_sheet_wait(&mut c, parent);
     } else {
         for hand in &mut c.hands {
@@ -640,7 +701,6 @@ fn a1_v1_precise_sheet_arrival_recovers_after_restart() {
         c.joins, original_joins,
         "restart introduces no replacement join"
     );
-    audit_precise_restart_lowering(&c, boundary, crew, load, order);
     let (copy, _) = served_copy(&c.w);
     for hand in &c.hands {
         let body = body_of(&c.w, hand.soul);

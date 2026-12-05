@@ -1105,6 +1105,132 @@ impl Engine {
         })
     }
 
+    /// Only the same current construction join authorizes deferring a parent departure on its child.
+    pub(super) fn member_parent_leave(&self, tree: &Tree, child: Id, act: &Act) -> bool {
+        let Some(parent) = act.target.filter(|_| act.verb == Verb::Leave) else {
+            return false;
+        };
+        if parent_activity(tree, child) != Some(parent) {
+            return false;
+        }
+        let Some((_, kind, parents)) = self
+            .activities
+            .memberships()
+            .find(|(id, _, _)| *id == parent)
+        else {
+            return false;
+        };
+        self.member_mode(kind) == Some("assembly")
+            && self.activities.members(child).is_some_and(|members| {
+                members.iter().any(|m| {
+                    m.body == act.body
+                        && m.soul == act.soul
+                        && parents
+                            .iter()
+                            .any(|p| p.body == m.body && p.soul == m.soul && p.intent == m.intent)
+                })
+            })
+    }
+
+    /// Accepted departures scoped to this body and construction parent, including a different Leave's obligation.
+    pub(super) fn parent_leave_obligations(&self, tree: &Tree, act: &Act) -> R<Vec<(Id, Act)>> {
+        let Some(parent) = act.target.filter(|_| act.verb == Verb::Leave) else {
+            return Ok(Vec::new());
+        };
+        if !self
+            .activities
+            .memberships()
+            .any(|(id, kind, _)| id == parent && self.member_mode(kind) == Some("assembly"))
+        {
+            return Ok(Vec::new());
+        }
+        let mut pending = Vec::new();
+        for child in self
+            .activities
+            .ids()
+            .into_iter()
+            .filter(|child| parent_activity(tree, *child) == Some(parent))
+        {
+            for (leave, _) in parked_leaves(tree, child)? {
+                if leave.target == Some(parent) && leave.body == act.body && leave.soul == act.soul
+                {
+                    pending.push((child, leave));
+                }
+            }
+        }
+        Ok(pending)
+    }
+
+    /// Capture accepted obligations while both the current parent and its children are still present.
+    pub(super) fn departing_parent_leaves(
+        &self,
+        tree: &Tree,
+        soul: Id,
+        body: Option<Id>,
+    ) -> R<Vec<(Id, Act)>> {
+        let mut pending = Vec::new();
+        for (parent, kind, members) in self.activities.memberships() {
+            if self.member_mode(kind) != Some("assembly") {
+                continue;
+            }
+            for member in members
+                .iter()
+                .filter(|m| m.soul == soul && body.is_none_or(|body| m.body == body))
+            {
+                let query = Act {
+                    id: member.intent,
+                    soul,
+                    body: member.body,
+                    verb: Verb::Leave,
+                    target: Some(parent),
+                    params: BTreeMap::new(),
+                };
+                pending.extend(self.parent_leave_obligations(tree, &query)?);
+            }
+        }
+        Ok(pending)
+    }
+
+    /// A child-only or refused departure leaves the original parent obligation open.
+    pub(super) fn complete_departed_parent_leaves(
+        &mut self,
+        tree: &mut Tree,
+        pending: Vec<(Id, Act)>,
+        now: Micros,
+    ) -> R<()> {
+        for (child, leave) in pending {
+            if leave.target.is_some_and(|parent| {
+                self.activities.members(parent).is_some_and(|members| {
+                    members
+                        .iter()
+                        .any(|m| m.body == leave.body && m.soul == leave.soul)
+                })
+            }) {
+                continue;
+            }
+            self.retire_parent_leave(tree, child, &leave, now)?;
+            if !self.answered.contains(&leave.id) {
+                self.answered.push(leave.id);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn retire_parent_leave(
+        &mut self,
+        tree: &mut Tree,
+        child: Id,
+        leave: &Act,
+        now: Micros,
+    ) -> R<()> {
+        self.clear_parked_leave(tree, child, leave, now)?;
+        for held in self.held.values_mut() {
+            held.retain(|act| act.id != leave.id);
+        }
+        self.rerun.retain(|act| act.id != leave.id);
+        Ok(())
+    }
+
     /// Children left by the explicit parent leave, while the parent membership still authorizes cleanup.
     pub(super) fn member_children(&self, tree: &Tree, act: &Act) -> Vec<Id> {
         let Some(parent) = act.target.filter(|_| act.verb == Verb::Leave) else {
@@ -1274,6 +1400,33 @@ impl Engine {
             .filter(|(id, _, _)| parent_activity(&tree, *id) == Some(activity))
             .map(|(id, _, m)| (id, m.to_vec()))
             .collect();
+        // A committed parent departure takes precedence over the child's next goal or a new crew.
+        // Queue it through the existing answer owner, never dispatch it both here and from an ended lift.
+        for (crew, _) in &crews {
+            for (leave, _) in parked_leaves(&tree, *crew)? {
+                if !self.member_parent_leave(&tree, *crew, &leave) {
+                    continue;
+                }
+                if self.taking.contains_key(crew)
+                    || self.raising.contains_key(crew)
+                    || self.finishing_holds.contains_key(crew)
+                    || self.asm.as_ref().is_some_and(|a| a.busy(*crew))
+                    || self
+                        .carries
+                        .get(crew)
+                        .is_some_and(|c| c.lifting() || c.lowering())
+                {
+                    return Ok(Vec::new());
+                }
+                if let Some(held) = self.held.get_mut(crew) {
+                    held.retain(|act| act.id != leave.id);
+                }
+                if !self.rerun.iter().any(|act| act.id == leave.id) {
+                    self.rerun.push(leave);
+                }
+                return Ok(Vec::new());
+            }
+        }
         for (crew, hands) in &crews {
             if pending_member_leave(&tree, *crew).is_some() {
                 return self.member_leave_step(&tree, c, slots, town, now, *crew, hands, members);
@@ -3939,6 +4092,66 @@ mod leave_tests {
     }
 
     #[test]
+    fn parent_leave_is_retained_during_a_native_take_commit() {
+        leave_child(LeaveCase::PendingTake(TakeBoundary::Accepted));
+    }
+
+    #[test]
+    fn both_accepted_parent_leaves_are_durable_in_the_retirement_tick() {
+        leave_child(LeaveCase::PendingTake(TakeBoundary::Durable));
+    }
+
+    #[test]
+    fn ordinary_child_leave_keeps_its_native_take_busy_refusal() {
+        leave_child(LeaveCase::PendingTake(TakeBoundary::Ordinary));
+    }
+
+    #[test]
+    fn pending_parent_leave_drains_once_after_failed_take_commit() {
+        leave_child(LeaveCase::PendingTake(TakeBoundary::Failed));
+    }
+
+    #[test]
+    fn both_pending_parent_leaves_drain_after_failed_take_without_new_work() {
+        leave_child(LeaveCase::PendingTake(TakeBoundary::BothFailed));
+    }
+
+    #[test]
+    fn pending_parent_leave_reopens_its_original_receipt_before_take_commit() {
+        leave_child(LeaveCase::PendingTake(TakeBoundary::Restart));
+    }
+
+    #[test]
+    fn pending_parent_leave_cannot_consume_a_newer_parent_join() {
+        leave_child(LeaveCase::PendingTake(TakeBoundary::NewerJoin));
+    }
+
+    #[test]
+    fn successful_parent_departure_completes_older_leave_before_rejoining_both_scopes() {
+        leave_child(LeaveCase::PendingTake(TakeBoundary::Rejoin));
+    }
+
+    #[test]
+    fn gone_parent_departure_completes_pending_leave_before_rejoining() {
+        leave_child(LeaveCase::PendingTake(TakeBoundary::Gone));
+    }
+
+    #[test]
+    fn retiring_parent_departure_completes_pending_leave_before_rejoining() {
+        leave_child(LeaveCase::PendingTake(TakeBoundary::Retiring));
+    }
+
+    #[test]
+    fn original_parent_leaves_finish_after_successful_take_commit() {
+        leave_child(LeaveCase::PendingTake(TakeBoundary::Successful));
+    }
+
+    #[test]
+    fn original_parent_leave_finishes_after_successful_seated_commit() {
+        leave_child(LeaveCase::SeatedDeparture);
+    }
+
+    #[test]
     fn first_carrier_leaves_before_generic_lift_commit() {
         leave_child(LeaveCase::PendingLiftDeparture);
     }
@@ -4015,6 +4228,198 @@ mod leave_tests {
         }
     }
 
+    fn checked(e: &mut Engine, tree: &mut Tree, now: Micros, step: crate::assembly::Step) {
+        let (ready, _) = e.assembled();
+        assert_eq!(ready.len(), 1, "one prepared assembly operation");
+        assert_eq!(ready[0].step, step);
+        checked_ready(e, tree, now, &ready[0]);
+    }
+
+    fn checked_ready(e: &mut Engine, tree: &mut Tree, now: Micros, ready: &crate::assembly::Ready) {
+        e.ready_current(ready).unwrap();
+        let mut effects = ready.effects.clone();
+        for (i, effect) in effects.iter_mut().enumerate() {
+            effect.envelope.sequence = tree.next() + i as u64;
+        }
+        e.asm
+            .as_ref()
+            .unwrap()
+            .structure()
+            .check(tree, &effects)
+            .unwrap();
+        let part = Part::of_effects(e.header.hash().to_bytes(), effects).unwrap();
+        tree.commit(&e.header, &part, &e.rules).unwrap();
+        e.part_written(ready, true, now, tree);
+        flush(e, tree);
+    }
+
+    // Engine-boundary proof: real controller/assembly callbacks, not a durable transport receipt.
+    #[allow(clippy::too_many_arguments)]
+    fn finish_original_parent_leaves(
+        e: &mut Engine,
+        tree: &mut Tree,
+        c: &mut Controller,
+        slots: &mut Slots,
+        town: &Town,
+        child: Id,
+        load: Id,
+        parent: Id,
+        ground: Id,
+        leaves: &[Act],
+        partner: Option<(Id, Id)>,
+        start: Micros,
+    ) {
+        let seated_before = partner.map(|_| {
+            let node = tree.node(tree.handle(load).unwrap()).unwrap();
+            assert_eq!(node.place().unwrap().support, Support::Slot);
+            (node.parent(), node.slot())
+        });
+        let mut completed = BTreeMap::<Id, usize>::new();
+        let mut held_samples = 0;
+        for now in (start + 50_000..=start + 40_000_000).step_by(50_000) {
+            assert!(c.step(&town.surfaces, 50_000, now).refused.is_empty());
+            e.tick(tree, c, slots, town, now);
+            e.asm
+                .as_ref()
+                .unwrap()
+                .structure()
+                .check(tree, &e.out)
+                .unwrap();
+            flush(e, tree);
+            let _ = e.member_builds(tree, c, slots, town, now);
+            flush(e, tree);
+            let (ready, refused) = e.assembled();
+            assert!(refused.is_empty());
+            assert!(ready.len() <= 1, "one actual prepared callback at a time");
+            if let Some(ready) = ready.first() {
+                assert_eq!(ready.activity, child);
+                assert!(
+                    ready
+                        .answer_intent()
+                        .is_none_or(|id| leaves.iter().any(|leave| leave.id == id))
+                );
+                checked_ready(e, tree, now, ready);
+            }
+            for retry in e.reruns() {
+                assert!(
+                    leaves.iter().any(|a| leave_ids(a) == leave_ids(&retry)),
+                    "only the original requests are retried"
+                );
+                e.act(tree, c, slots, town, &retry, now).unwrap();
+                flush(e, tree);
+                if !e.waits(retry.id) && !e.member_leave_pending(tree, retry.id) {
+                    *completed.entry(retry.id).or_default() += 1;
+                }
+            }
+            for id in e.answered() {
+                assert!(leaves.iter().any(|a| a.id == id));
+                *completed.entry(id).or_default() += 1;
+            }
+            let node = tree.node(tree.handle(load).unwrap()).unwrap();
+            if node.parent() == Some(child) {
+                assert_eq!(node.place().unwrap().support, Support::Slot);
+                let holds = holds_on(tree, child).unwrap();
+                assert!(!holds.holds.is_empty());
+                let x = sim::ground::scene::xform_to(
+                    tree,
+                    tree.handle(load).unwrap(),
+                    tree.handle(ground).unwrap(),
+                )
+                .unwrap();
+                for hold in &holds.holds {
+                    assert!(matches!(c.body(hold.body).unwrap().pose.support,
+                        Support::Surface { surface, height: 0 } if surface == ground));
+                }
+                let carriers: Vec<_> = holds
+                    .holds
+                    .iter()
+                    .map(|h| crate::assembly::Carrier {
+                        body: h.body,
+                        feet: c.body(h.body).unwrap().pose.position,
+                        reach: slots.reach_of(h.body),
+                        grip: h.at,
+                        hands: Some(h.hands),
+                    })
+                    .collect();
+                crate::assembly::out_of_reach(&carriers, (x.pos, x.rot)).unwrap();
+                held_samples += 1;
+            }
+            if leaves.iter().all(|leave| {
+                !e.activities.members(parent).is_some_and(|m| {
+                    m.iter()
+                        .any(|m| m.body == leave.body && m.soul == leave.soul)
+                })
+            }) {
+                if partner.is_none() {
+                    assert!(held_samples > 1, "real supported intervals precede release");
+                }
+                for leave in leaves {
+                    assert_eq!(completed.get(&leave.id), Some(&1));
+                    assert!(!e.member_leave_pending(tree, leave.id));
+                    assert!(
+                        !e.activities
+                            .members(child)
+                            .is_some_and(|ms| ms.iter().any(|m| m.body == leave.body))
+                    );
+                }
+                assert!(pending_member_leave_answers(tree).unwrap().is_empty());
+                assert_ne!(node.parent(), Some(child));
+                if let Some((body, intent)) = partner {
+                    assert!(
+                        e.activities
+                            .members(parent)
+                            .unwrap()
+                            .iter()
+                            .any(|m| m.body == body && m.intent == intent)
+                    );
+                    assert!(
+                        e.activities
+                            .members(child)
+                            .unwrap()
+                            .iter()
+                            .any(|m| m.body == body && m.intent == intent)
+                    );
+                    let holds = holds_on(tree, child).unwrap();
+                    assert_ne!(holds.phase, sim::activity::carry::grips::RELEASED);
+                    assert!(holds.holds.iter().any(|h| h.body == body));
+                    assert_eq!(Some((node.parent(), node.slot())), seated_before);
+                    assert_eq!(node.place().unwrap().support, Support::Slot);
+                } else {
+                    assert_eq!(node.parent(), Some(ground));
+                    assert!(matches!(node.place().unwrap().support,
+                        Support::Surface { surface, height: 0 } if surface == ground));
+                    assert!(
+                        holds_on(tree, child).is_none_or(|holds| holds.phase
+                            == sim::activity::carry::grips::RELEASED
+                            || holds.holds.is_empty())
+                    );
+                    assert!(e.activities.members(parent).is_none_or(|ms| ms.is_empty()));
+                    assert!(
+                        e.activities
+                            .ids()
+                            .into_iter()
+                            .all(|id| id == parent || id == child)
+                    );
+                }
+                e.tick(tree, c, slots, town, now + 50_000);
+                flush(e, tree);
+                let _ = e.member_builds(tree, c, slots, town, now + 50_000);
+                assert!(
+                    e.reruns()
+                        .iter()
+                        .all(|retry| leaves.iter().all(|leave| leave.id != retry.id))
+                );
+                assert!(
+                    e.answered()
+                        .iter()
+                        .all(|id| leaves.iter().all(|leave| leave.id != *id))
+                );
+                return;
+            }
+        }
+        panic!("original pending parent Leave must complete at the admitted checkpoint");
+    }
+
     #[derive(Clone, Copy)]
     enum LeaveCase {
         Walking,
@@ -4028,6 +4433,7 @@ mod leave_tests {
         StandingContext,
         FinishContacts,
         Stance(StanceTrack),
+        SeatedDeparture,
         LandingRefused,
         LandingRestart,
         LoweringRestart,
@@ -4041,7 +4447,23 @@ mod leave_tests {
         TrackedDeparture,
         PendingLandingDeparture,
         PendingLiftDeparture,
+        PendingTake(TakeBoundary),
         ParkedNonHolder,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum TakeBoundary {
+        Accepted,
+        Ordinary,
+        Failed,
+        BothFailed,
+        Restart,
+        NewerJoin,
+        Rejoin,
+        Durable,
+        Gone,
+        Retiring,
+        Successful,
     }
 
     fn leave_child(case: LeaveCase) {
@@ -4072,6 +4494,8 @@ mod leave_tests {
                 | LeaveCase::FinishContacts
                 | LeaveCase::StandingContext
                 | LeaveCase::Stance(_)
+                | LeaveCase::SeatedDeparture
+                | LeaveCase::PendingTake(_)
         );
         let check_recovery = matches!(case, LeaveCase::Recovery);
         let standing = matches!(
@@ -4083,6 +4507,8 @@ mod leave_tests {
                 | LeaveCase::StandingContext
                 | LeaveCase::FinishContacts
                 | LeaveCase::Stance(_)
+                | LeaveCase::SeatedDeparture
+                | LeaveCase::PendingTake(_)
         );
         let lower = matches!(case, LeaveCase::LowerCause);
         let direct = matches!(case, LeaveCase::DirectChild);
@@ -4325,14 +4751,21 @@ mod leave_tests {
                     Change::Create {
                         node: load,
                         kind: load_name.clone(),
-                        pose: Pose {
-                            frame: Frame {
-                                node: plan,
-                                slot: Some(1),
-                            },
-                            position: Vec3::ZERO,
-                            orientation: Quat::IDENTITY,
-                            support: Support::Slot,
+                        pose: if matches!(case, LeaveCase::PendingTake(_)) {
+                            Pose {
+                                position: part_at,
+                                ..pose
+                            }
+                        } else {
+                            Pose {
+                                frame: Frame {
+                                    node: plan,
+                                    slot: Some(1),
+                                },
+                                position: Vec3::ZERO,
+                                orientation: Quat::IDENTITY,
+                                support: Support::Slot,
+                            }
                         },
                         audience: Audience::Everyone,
                         fields: BTreeMap::new(),
@@ -4399,7 +4832,11 @@ mod leave_tests {
                 &mut mint,
                 join,
                 &kind_name,
-                if standing { load } else { ground },
+                if standing && !matches!(case, LeaveCase::PendingTake(_)) {
+                    load
+                } else {
+                    ground
+                },
             )
             .unwrap();
         e.activities
@@ -4420,7 +4857,13 @@ mod leave_tests {
                 .unwrap();
         }
         e.activities.start(&mut tree, &mut c, join, child).unwrap();
-        if completion && !finishing && !matches!(case, LeaveCase::Stance(_)) {
+        if completion
+            && !finishing
+            && !matches!(
+                case,
+                LeaveCase::Stance(_) | LeaveCase::SeatedDeparture | LeaveCase::PendingTake(_)
+            )
+        {
             // Setup begins a valid two-person crew, then one actual holder leaves before the measured request.
             for activity in [child, parent] {
                 e.activities
@@ -5268,41 +5711,579 @@ mod leave_tests {
             );
         }
         e.activities.stream.clear();
-        if let LeaveCase::Stance(track_case) = case {
+        if let Some(track_case) = match case {
+            LeaveCase::Stance(track_case) => Some(track_case),
+            LeaveCase::SeatedDeparture => Some(StanceTrack::Owned),
+            LeaveCase::PendingTake(_) => Some(StanceTrack::Owned),
+            _ => None,
+        } {
             // No test-installed controller track: a real unseat and put must reach the
             // checked Seated callback before Engine::tick installs the stance walk.
-            fn checked(e: &mut Engine, tree: &mut Tree, now: Micros, step: crate::assembly::Step) {
-                let (ready, _) = e.assembled();
-                assert_eq!(ready.len(), 1, "one prepared assembly operation");
-                assert_eq!(ready[0].step, step);
-                e.ready_current(&ready[0]).unwrap();
-                let mut effects = ready[0].effects.clone();
-                for (i, effect) in effects.iter_mut().enumerate() {
-                    effect.envelope.sequence = tree.next() + i as u64;
-                }
-                e.asm
-                    .as_ref()
-                    .unwrap()
-                    .structure()
-                    .check(tree, &effects)
-                    .unwrap();
-                let part = Part::of_effects(e.header.hash().to_bytes(), effects).unwrap();
-                tree.commit(&e.header, &part, &e.rules).unwrap();
-                e.part_written(&ready[0], true, now, tree);
-                flush(e, tree);
-            }
             let mut slots = Slots::new();
             e.out.clear();
             let unseat = Act {
                 id: mint.mint().unwrap(),
                 soul,
                 body,
-                verb: Verb::Unseat,
+                verb: if matches!(case, LeaveCase::PendingTake(_)) {
+                    Verb::Take
+                } else {
+                    Verb::Unseat
+                },
                 target: Some(child),
                 params: BTreeMap::from([(1, load.to_value())]),
             };
             e.act(&tree, &mut c, &mut slots, &town, &unseat, 2_000)
                 .unwrap();
+            if let LeaveCase::PendingTake(boundary) = case {
+                assert!(
+                    e.taking.contains_key(&child),
+                    "native Take awaits its actual commit"
+                );
+                assert_eq!(
+                    tree.node(tree.handle(load).unwrap()).unwrap().parent(),
+                    Some(ground)
+                );
+                assert!(
+                    matches!(tree.node(tree.handle(load).unwrap()).unwrap().place().unwrap().support,
+                    Support::Surface { surface, height: 0 } if surface == ground)
+                );
+                let leave = Act {
+                    id: mint.mint().unwrap(),
+                    soul,
+                    body,
+                    verb: Verb::Leave,
+                    target: Some(if boundary == TakeBoundary::Ordinary {
+                        child
+                    } else {
+                        parent
+                    }),
+                    params: BTreeMap::new(),
+                };
+                let outcome = e.act(&tree, &mut c, &mut slots, &town, &leave, 2_001);
+                if boundary == TakeBoundary::Ordinary {
+                    assert_eq!(outcome.unwrap_err().name, "crew.setting-in");
+                    assert!(!e.member_leave_pending(&e.member_tree(&tree).unwrap(), leave.id));
+                    return;
+                }
+                assert!(
+                    outcome.is_ok(),
+                    "one parent Leave must remain pending through Take, not terminate: {outcome:?}"
+                );
+                let mut answer = PendingLeaveAnswer {
+                    intent: leave.id,
+                    body: leave.body,
+                    key: vec![1, 2, 3],
+                    request: replica::intents::Intent {
+                        actor: Actor::Soul(leave.soul),
+                        verb: n("activity:leave"),
+                        target: Some(replica::intents::Target::Node(parent)),
+                        parameters: BTreeMap::new(),
+                        sequence: 42,
+                        basis: Value::Array(vec![
+                            Value::Bytes(vec![1; 16]),
+                            ground.to_value(),
+                            Value::Uint(1),
+                            Value::Uint(0),
+                        ]),
+                        expiry: 1_000_000,
+                        resources: Vec::new(),
+                        fallbacks: Vec::new(),
+                        replaces: None,
+                        body: None,
+                        reflex: false,
+                    },
+                };
+                if boundary == TakeBoundary::Durable {
+                    answer.request.expiry = i64::MAX;
+                    let Value::Map(request) = answer.request.to_value() else {
+                        panic!("request map")
+                    };
+                    answer.key = replica::encode::encode(&request[&1]).unwrap();
+                }
+                append_member_leave_answers(&mut e.out, |id| {
+                    (id == leave.id).then(|| answer.clone())
+                })
+                .unwrap();
+                flush(&mut e, &mut tree);
+                let pending = e.member_tree(&tree).unwrap();
+                let parked = parked_leaves(&pending, child).unwrap();
+                assert_eq!(parked.len(), 1);
+                assert_eq!(leave_ids(&parked[0].0), leave_ids(&leave));
+                assert_eq!(parked[0].0.target, Some(parent));
+                assert!(e.member_leave_pending(&pending, leave.id));
+                for activity in [parent, child] {
+                    assert!(
+                        e.activities
+                            .members(activity)
+                            .unwrap()
+                            .iter()
+                            .any(|m| m.body == body && m.intent == join.intent)
+                    );
+                    assert!(
+                        e.activities
+                            .members(activity)
+                            .unwrap()
+                            .iter()
+                            .any(|m| m.body == partner && m.intent == partner_join.intent)
+                    );
+                }
+                if boundary == TakeBoundary::Accepted {
+                    return;
+                }
+                let mut leaves = vec![leave.clone()];
+                if matches!(
+                    boundary,
+                    TakeBoundary::BothFailed | TakeBoundary::Durable | TakeBoundary::Successful
+                ) {
+                    let other = Act {
+                        id: mint.mint().unwrap(),
+                        soul: if boundary == TakeBoundary::Durable {
+                            soul
+                        } else {
+                            partner_soul
+                        },
+                        body: if boundary == TakeBoundary::Durable {
+                            body
+                        } else {
+                            partner
+                        },
+                        ..leave.clone()
+                    };
+                    e.act(&tree, &mut c, &mut slots, &town, &other, 2_002)
+                        .unwrap();
+                    let mut other_answer = answer.clone();
+                    other_answer.intent = other.id;
+                    other_answer.body = other.body;
+                    other_answer.request.actor = Actor::Soul(other.soul);
+                    other_answer.request.sequence += 1;
+                    append_member_leave_answers(&mut e.out, |id| {
+                        (id == other.id).then(|| other_answer.clone())
+                    })
+                    .unwrap();
+                    flush(&mut e, &mut tree);
+                    leaves.push(other);
+                }
+                assert!(
+                    e.member_builds(&tree, &mut c, &mut slots, &town, 2_003)
+                        .is_empty()
+                );
+                assert!(
+                    e.reruns().is_empty(),
+                    "busy Take cannot prematurely dispatch pending departure"
+                );
+                if boundary == TakeBoundary::Successful {
+                    checked(&mut e, &mut tree, 2_004, crate::assembly::Step::Taken);
+                    let lift_end = e.carries[&child].hoist.as_ref().unwrap().t1;
+                    // The real lift remains supported until its native duration ends.
+                    assert!(lift_end > 2_004);
+                    finish_original_parent_leaves(
+                        &mut e, &mut tree, &mut c, &mut slots, &town, child, load, parent, ground,
+                        &leaves, None, 2_004,
+                    );
+                    return;
+                }
+                if boundary == TakeBoundary::Restart {
+                    for (id, _) in &bodies {
+                        let drivers: Vec<_> =
+                            c.claims(*id).unwrap().running().keys().copied().collect();
+                        for driver in drivers {
+                            c.release(*id, driver).unwrap();
+                        }
+                    }
+                    let entries = Arc::clone(&e.entries);
+                    let mut resumed = Engine::new(
+                        header.clone(),
+                        e.rules.clone(),
+                        e.kinds.clone(),
+                        Scope([0x59; 16]),
+                    )
+                    .with_loads(&entries)
+                    .with_structure(&entries);
+                    resumed.restore(&tree, &mut c, &mut slots).unwrap();
+                    assert_eq!(
+                        pending_member_leave_answers(&tree).unwrap(),
+                        vec![answer.clone()]
+                    );
+                    assert!(resumed.member_leave_pending(&tree, leave.id));
+                    e = resumed;
+                } else {
+                    let (ready, _) = e.assembled();
+                    assert_eq!(ready.len(), 1);
+                    assert_eq!(ready[0].step, crate::assembly::Step::Taken);
+                    e.part_written(&ready[0], false, 2_004, &tree);
+                    flush(&mut e, &mut tree);
+                }
+                if boundary == TakeBoundary::Durable {
+                    use crate::answers::{self, Config, Event};
+                    use sim::log::{Mem, recover};
+                    use std::sync::mpsc::channel;
+                    use std::time::Duration;
+                    let pending = pending_member_leave_answers(&tree).unwrap();
+                    assert_eq!(pending.len(), 2);
+                    assert!(pending.iter().all(|p| p.body == body));
+                    // Match canonical startup geometry before the lockstep publisher snapshots the seed.
+                    let mut solids = e.resting_solids(&tree, 2_005).unwrap();
+                    assert!(
+                        !solids.is_empty(),
+                        "the raw fixture still needs canonical resting geometry"
+                    );
+                    for (offset, effect) in solids.iter_mut().enumerate() {
+                        effect.envelope.sequence = tree.next() + offset as u64;
+                    }
+                    let part = Part::of_effects(header.hash().to_bytes(), solids).unwrap();
+                    tree.commit(&header, &part, &e.rules).unwrap();
+                    assert!(e.resting_solids(&tree, 2_005).unwrap().is_empty());
+                    assert_eq!(pending_member_leave_answers(&tree).unwrap(), pending);
+                    let seed = replica::apply::Replica::restored(
+                        header.clone(),
+                        tree.frozen(),
+                        tree.next(),
+                    );
+                    let make_config = || {
+                        let mut cfg = Config::new(Scope([0x58; 16]), 1);
+                        cfg.lockstep = true;
+                        cfg.measures = false;
+                        cfg.tick = Duration::from_micros(50_000);
+                        cfg.engine = Some((e.rules.clone(), e.kinds.clone()));
+                        let town_tree = tree.frozen();
+                        let town_header = header.clone();
+                        let town_rules = e.rules.clone();
+                        let bodies = bodies.clone();
+                        let tree_next = tree.next();
+                        cfg.bodies = Some(Box::new(move |_| {
+                            let town = Town::new(
+                                town_tree,
+                                ground,
+                                Doors::new(town_header, town_rules, tree_next),
+                            )
+                            .expect("the committed fixture town is valid");
+                            let placed = bodies
+                                .into_iter()
+                                .map(|(id, at)| {
+                                    town.surfaces[&ground].place(id, pose.frame, at, Quat::IDENTITY)
+                                })
+                                .collect::<R<Vec<_>>>()?;
+                            let mut b = crate::bodies::Bodies::new(town, 50_000)?;
+                            for placed in placed {
+                                b.add_body(
+                                    Family {
+                                        name: Name::new("test:walker").unwrap(),
+                                        resources: vec![Resource {
+                                            name: Name::new("test:legs").unwrap(),
+                                            class: Class::Locomotion,
+                                            slot: None,
+                                        }],
+                                    },
+                                    placed,
+                                )?;
+                            }
+                            Ok(b)
+                        }));
+                        cfg
+                    };
+                    let rules = || crate::checkers::Rules {
+                        kinds: Arc::clone(&e.entries),
+                        moves: replica::rules::json::Value::object([]),
+                    };
+                    let store = Mem::with(Vec::new());
+                    let live = answers::start(seed.frozen(), rules(), store.clone(), make_config())
+                        .unwrap();
+                    let (done, ran) = channel();
+                    live.events.send(Event::RunTo { tick: 0, done }).unwrap();
+                    ran.recv_timeout(Duration::from_secs(30)).unwrap();
+                    live.stop();
+                    let records = recover(&store.0.lock().unwrap().bytes).unwrap().records;
+                    let mut replayed = seed.frozen();
+                    let mut terminals = BTreeMap::new();
+                    let mut retirement = None;
+                    for (record, bytes) in records.iter().enumerate() {
+                        if sim::recorder::is_input(bytes) {
+                            continue;
+                        }
+                        let part = Part::read(bytes).unwrap();
+                        replayed.apply(&part).unwrap();
+                        if pending_member_leave_answers(replayed.tree())
+                            .unwrap()
+                            .is_empty()
+                        {
+                            retirement.get_or_insert(record);
+                        }
+                        if let Some(Value::Array(rows)) = part.rest.get(&answers::ANSWERED) {
+                            for row in rows {
+                                let Value::Map(row) = row else {
+                                    panic!("terminal row")
+                                };
+                                let id = replica::effects::read_id(&row[&3]).unwrap();
+                                if leaves.iter().any(|leave| leave.id == id) {
+                                    assert!(
+                                        terminals.insert(id, (record, row[&4].clone())).is_none()
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    assert!(
+                        pending_member_leave_answers(replayed.tree())
+                            .unwrap()
+                            .is_empty()
+                    );
+                    let retirement_record =
+                        retirement.expect("a native departure retires pending authority");
+                    let retirement_part = Part::read(&records[retirement_record]).unwrap();
+                    assert!(
+                        retirement_part
+                            .effects
+                            .iter()
+                            .flat_map(|e| e.events.iter().flatten())
+                            .any(|event| event.name.as_str() == "souls:activity-left")
+                    );
+                    for activity in [parent, child] {
+                        let node = replayed
+                            .tree()
+                            .node(replayed.tree().handle(activity).unwrap())
+                            .unwrap();
+                        let members = replica::activity::Node::from_fields(node.fields())
+                            .unwrap()
+                            .members;
+                        let links = replayed.tree().links_at(activity);
+                        assert!(!members.iter().any(|m| m.body == body
+                            && m.soul == soul
+                            && links.iter().any(|link| link.link == m.link)));
+                        assert!(members.iter().any(|m| m.body == partner
+                            && m.soul == partner_soul
+                            && links.iter().any(|link| link.link == m.link)));
+                    }
+                    for leave in &leaves {
+                        if let Some((_, Value::Bytes(frame))) = terminals.get(&leave.id) {
+                            let Value::Map(frame) = replica::encode::decode(frame).unwrap().value
+                            else {
+                                panic!("saved frame map")
+                            };
+                            let Value::Map(answer) = &frame[&2] else {
+                                panic!("saved answer map")
+                            };
+                            assert_eq!(
+                                answer.get(&3),
+                                Some(&Value::Uint(1)),
+                                "the original Leave completed with a successful receipt"
+                            );
+                        }
+                        assert_eq!(
+                            terminals.get(&leave.id).map(|(record, _)| *record),
+                            retirement,
+                            "every original accepted Leave is terminal in the same durable retirement part"
+                        );
+                    }
+                    let resumed = answers::start(seed, rules(), store, make_config()).unwrap();
+                    let mut replies = Vec::new();
+                    for p in &pending {
+                        let (reply, rx) = channel();
+                        resumed
+                            .events
+                            .send(Event::ArrivalAt {
+                                tick: 1,
+                                bytes: replica::encode::encode(&p.request.to_value()).unwrap(),
+                                reply,
+                            })
+                            .unwrap();
+                        replies.push((p.intent, rx));
+                    }
+                    let (done, ran) = channel();
+                    resumed.events.send(Event::RunTo { tick: 1, done }).unwrap();
+                    ran.recv_timeout(Duration::from_secs(30)).unwrap();
+                    resumed.stop();
+                    for (id, rx) in replies {
+                        let Value::Bytes(expected) = &terminals[&id].1 else {
+                            panic!("saved frame")
+                        };
+                        assert_eq!(
+                            &rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+                            expected,
+                            "restart replays the saved original terminal receipt"
+                        );
+                    }
+                    return;
+                }
+                if matches!(boundary, TakeBoundary::Gone | TakeBoundary::Retiring) {
+                    if boundary == TakeBoundary::Gone {
+                        assert!(e.gone(&tree, &mut c, &[(soul, 0)], 2_005).is_empty());
+                    } else {
+                        let effects =
+                            e.retiring(&tree, &mut c, body, mint.mint().unwrap(), soul, 2_005);
+                        e.out.extend(effects);
+                    }
+                    flush(&mut e, &mut tree);
+                    for activity in [parent, child] {
+                        let members = e.activities.members(activity).unwrap();
+                        assert!(!members.iter().any(|m| m.body == body && m.soul == soul));
+                        assert!(
+                            members
+                                .iter()
+                                .any(|m| m.body == partner && m.soul == partner_soul)
+                        );
+                    }
+                }
+                if matches!(
+                    boundary,
+                    TakeBoundary::Rejoin | TakeBoundary::Gone | TakeBoundary::Retiring
+                ) {
+                    let departure = Act {
+                        id: mint.mint().unwrap(),
+                        ..leave.clone()
+                    };
+                    if boundary == TakeBoundary::Rejoin {
+                        e.act(&tree, &mut c, &mut slots, &town, &departure, 2_005)
+                            .unwrap();
+                        flush(&mut e, &mut tree);
+                    }
+                    assert_eq!(
+                        e.answered(),
+                        vec![leave.id],
+                        "the original accepted obligation completes once with the real departure"
+                    );
+                    assert!(!e.member_leave_pending(&tree, leave.id));
+                    assert!(pending_member_leave_answers(&tree).unwrap().is_empty());
+                    assert!(!e.waits(leave.id));
+                    let newer = Act {
+                        id: mint.mint().unwrap(),
+                        verb: Verb::Join,
+                        params: BTreeMap::from([(1, Value::Text(role.clone()))]),
+                        ..leave.clone()
+                    };
+                    e.act(&tree, &mut c, &mut slots, &town, &newer, 2_006)
+                        .unwrap();
+                    flush(&mut e, &mut tree);
+                    // A child join derives the newly admitted parent's intent through the same native admission.
+                    let ask = Ask {
+                        intent: newer.id,
+                        soul,
+                        at: 2_007,
+                    };
+                    e.activities.next = tree.next();
+                    e.activities
+                        .join(&mut tree, &mut mint, &mut c, ask, body, child, &role, 1)
+                        .unwrap();
+                    e.activities.stream.clear();
+                    e.unhold(child);
+                    assert!(
+                        e.reruns().is_empty(),
+                        "no completed old obligation survives into the newer joins"
+                    );
+                    assert!(e.answered().is_empty());
+                    for activity in [parent, child] {
+                        assert!(
+                            e.activities
+                                .members(activity)
+                                .unwrap()
+                                .iter()
+                                .any(|m| m.body == body && m.intent == newer.id)
+                        );
+                    }
+                    return;
+                }
+                if boundary == TakeBoundary::NewerJoin {
+                    e.activities.next = tree.next();
+                    e.activities
+                        .leave(
+                            &mut tree,
+                            &mut c,
+                            &mut e.moves,
+                            &mut e.due,
+                            &mut mint,
+                            Ask { at: 2_005, ..join },
+                            body,
+                            parent,
+                        )
+                        .unwrap();
+                    let newer = Ask {
+                        intent: mint.mint().unwrap(),
+                        at: 2_006,
+                        ..join
+                    };
+                    e.activities
+                        .join(&mut tree, &mut mint, &mut c, newer, body, parent, &role, 1)
+                        .unwrap();
+                    e.activities.stream.clear();
+                    assert!(!e.member_parent_leave(&tree, child, &leave));
+                    e.member_builds(&tree, &mut c, &mut slots, &town, 2_007);
+                    assert!(
+                        e.reruns().is_empty(),
+                        "old departure cannot consume the newer join"
+                    );
+                    e.unhold(child);
+                    let queued = e.reruns();
+                    assert_eq!(queued.len(), 1);
+                    assert_eq!(queued[0].id, leave.id);
+                    assert_eq!(
+                        e.act(&tree, &mut c, &mut slots, &town, &queued[0], 2_008)
+                            .unwrap_err()
+                            .name,
+                        "member.authorization-ended"
+                    );
+                    flush(&mut e, &mut tree);
+                    assert!(!e.member_leave_pending(&tree, leave.id));
+                    assert!(
+                        e.activities
+                            .members(parent)
+                            .unwrap()
+                            .iter()
+                            .any(|m| m.body == body && m.intent == newer.intent)
+                    );
+                    return;
+                }
+                let mut completed = BTreeMap::<Id, usize>::new();
+                for now in [2_010, 2_020, 2_030] {
+                    let next = e.member_builds(&tree, &mut c, &mut slots, &town, now);
+                    assert!(next.is_empty());
+                    for retry in e.reruns() {
+                        assert!(leaves.iter().any(|a| leave_ids(a) == leave_ids(&retry)));
+                        *completed.entry(retry.id).or_default() += 1;
+                        e.act(&tree, &mut c, &mut slots, &town, &retry, now)
+                            .unwrap();
+                        flush(&mut e, &mut tree);
+                    }
+                    assert_eq!(
+                        tree.node(tree.handle(load).unwrap()).unwrap().parent(),
+                        Some(ground)
+                    );
+                    assert!(
+                        c.body(body).unwrap().linear == Vec3::ZERO
+                            && c.body(partner).unwrap().linear == Vec3::ZERO
+                    );
+                }
+                for departed in &leaves {
+                    assert_eq!(completed.get(&departed.id), Some(&1));
+                    for activity in [child, parent] {
+                        assert!(
+                            e.activities
+                                .members(activity)
+                                .is_none_or(|ms| ms.iter().all(|m| m.body != departed.body))
+                        );
+                    }
+                    assert!(!e.member_leave_pending(&tree, departed.id));
+                }
+                assert!(pending_member_leave_answers(&tree).unwrap().is_empty());
+                if boundary != TakeBoundary::BothFailed {
+                    assert!(
+                        e.activities
+                            .members(parent)
+                            .unwrap()
+                            .iter()
+                            .any(|m| m.body == partner && m.intent == partner_join.intent)
+                    );
+                } else {
+                    assert!(e.activities.members(parent).is_none_or(|m| m.is_empty()));
+                    assert!(
+                        e.activities
+                            .ids()
+                            .into_iter()
+                            .all(|id| id == parent || id == child),
+                        "with all parent authority withdrawn no replacement child starts"
+                    );
+                }
+                return;
+            }
             checked(&mut e, &mut tree, 2_000, crate::assembly::Step::Taken);
             let lifted = e.carries[&child].hoist.as_ref().unwrap().t1;
             e.tick(&tree, &mut c, &mut slots, &town, lifted);
@@ -5330,6 +6311,104 @@ mod leave_tests {
                 .until;
             e.tick(&tree, &mut c, &mut slots, &town, seated);
             flush(&mut e, &mut tree);
+            if matches!(case, LeaveCase::SeatedDeparture) {
+                assert!(e.asm.as_ref().unwrap().busy(child));
+                let leave = Act {
+                    id: mint.mint().unwrap(),
+                    soul,
+                    body,
+                    verb: Verb::Leave,
+                    target: Some(parent),
+                    params: BTreeMap::new(),
+                };
+                let load_before = tree.node(tree.handle(load).unwrap()).unwrap().place();
+                e.act(&tree, &mut c, &mut slots, &town, &leave, seated)
+                    .unwrap();
+                assert!(e.waits(leave.id));
+                let held: Vec<_> = e
+                    .held
+                    .values()
+                    .flatten()
+                    .filter(|act| act.id == leave.id)
+                    .collect();
+                assert_eq!(held.len(), 1);
+                assert_eq!(leave_ids(held[0]), leave_ids(&leave));
+                assert_eq!(held[0].verb, Verb::Leave);
+                assert_eq!(held[0].params, leave.params);
+                let current = e.member_tree(&tree).unwrap();
+                assert!(e.member_parent_leave(&current, child, &leave));
+                for activity in [parent, child] {
+                    let members = e.activities.members(activity).unwrap();
+                    assert!(
+                        members
+                            .iter()
+                            .any(|m| m.body == body && m.soul == soul && m.intent == join.intent)
+                    );
+                    assert!(members.iter().any(|m| m.body == partner
+                        && m.soul == partner_soul
+                        && m.intent == partner_join.intent));
+                }
+                assert_eq!(
+                    current.node(current.handle(load).unwrap()).unwrap().place(),
+                    load_before
+                );
+                let answer = PendingLeaveAnswer {
+                    intent: leave.id,
+                    body,
+                    key: vec![1, 2, 3],
+                    request: replica::intents::Intent {
+                        actor: Actor::Soul(soul),
+                        verb: n("activity:leave"),
+                        target: Some(replica::intents::Target::Node(parent)),
+                        parameters: BTreeMap::new(),
+                        sequence: 42,
+                        basis: Value::Array(vec![
+                            Value::Bytes(vec![1; 16]),
+                            ground.to_value(),
+                            Value::Uint(1),
+                            Value::Uint(0),
+                        ]),
+                        expiry: i64::MAX,
+                        resources: Vec::new(),
+                        fallbacks: Vec::new(),
+                        replaces: None,
+                        body: None,
+                        reflex: false,
+                    },
+                };
+                append_member_leave_answers(&mut e.out, |id| {
+                    (id == leave.id).then(|| answer.clone())
+                })
+                .unwrap();
+                flush(&mut e, &mut tree);
+                assert_eq!(pending_member_leave_answers(&tree).unwrap(), vec![answer]);
+                let parked = parked_leaves(&tree, child).unwrap();
+                assert_eq!(parked.len(), 1);
+                assert_eq!(leave_ids(&parked[0].0), leave_ids(&leave));
+                assert!(e.member_leave_pending(&tree, leave.id));
+                checked(&mut e, &mut tree, seated, crate::assembly::Step::Seated);
+                let town = Town::new(
+                    tree.frozen(),
+                    ground,
+                    Doors::new(header.clone(), e.rules.clone(), tree.next()),
+                )
+                .unwrap();
+                finish_original_parent_leaves(
+                    &mut e,
+                    &mut tree,
+                    &mut c,
+                    &mut slots,
+                    &town,
+                    child,
+                    load,
+                    parent,
+                    ground,
+                    &[leave],
+                    Some((partner, partner_join.intent)),
+                    seated,
+                );
+                return;
+            }
             checked(&mut e, &mut tree, seated, crate::assembly::Step::Seated);
             assert!(
                 e.stances.contains(&child),
