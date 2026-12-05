@@ -184,3 +184,17 @@ test('K09a: --in and --verb filter exactly, alone or with words', () => {
   assert.deepEqual(find(k09, '', { kinds: entries, verb: 'cook' }).found[0].why, ['does: cook (--verb)']);
   assert.equal(find(k09, '').note, 'Say what to find.');
 });
+
+test('K17: a full alias counts as the name: a titled cottage that goes by "cottage" comes before the cottage bench', () => {
+  const rows = [
+    { id: 'aa-12', name: 'Cottage Bench', kind: 'eden:bench', aliases: ['bench'], path: [] },
+    { id: 'aa-9', name: 'Knoll Cottage', kind: 'eden:cottage', aliases: ['house', 'cottage'], path: [] },
+    { id: 'aa-8', name: 'Hamlet Pond', kind: 'eden:pond', aliases: ['swimming pond'], what: 'A small pond southwest of the cottage.', path: [] },
+  ];
+  assert.deepEqual(find(rows, 'cottage').found.map((r) => r.id), ['aa-9', 'aa-12', 'aa-8']);
+  assert.deepEqual(find(rows, 'the house on the hill').found.map((r) => r.id), [], 'every word must still hit');
+  assert.deepEqual(find(rows, 'go to the swimming pond').found.map((r) => r.id), ['aa-8'], 'a whole alias standing in the words');
+  // a name still ranks above an alias of the same words
+  rows.push({ id: 'aa-1', name: 'cottage', kind: 'eden:cottage', path: [] });
+  assert.equal(find(rows, 'cottage').found[0].id, 'aa-1');
+});

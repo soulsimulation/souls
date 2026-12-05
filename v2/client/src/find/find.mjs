@@ -4,9 +4,10 @@
 // Soul" are read through this same search, so there is no second one.
 //
 // A word scores 5 in the name, 4 in the id or an alias, 2 in the kind or in the name of what it is in (K09a, its `up`),
-// 1 in the verbs it offers or what the row says it is, and a row missing any word scores nothing. The full name scores
-// 100 more, a whole name standing in the words 50 more, and so does a row whose own words hit the rest of the words
-// once the whole name of a row it is in is taken out ("the piano in eden house 3"). Each row found says why (`why`).
+// 1 in the verbs it offers or what the row says it is (its description, `what`, and its kind's words), and a row
+// missing any word scores nothing. The full name or a full alias scores 100 more, a whole name or alias standing in the
+// words 50 more, and so does a row whose own words hit the rest of the words once the whole name of a row it is in is
+// taken out ("the piano in eden house 3"). Each row found says why (`why`).
 // What a row is in is its tree's (`up`) joined with the places that hold it by their outlines (K16, `chainOf`): "the
 // screen in the cinema" finds a screen in a named place, and a named place inside a building is in that building.
 
@@ -111,7 +112,7 @@ const wordsOf = (row) => {
   let w = WORDS.get(row);
   if (!w) {
     const upNames = upOf(row).flatMap((u) => [u.name, ...(u.aliases ?? [])].map(tokensOf)).filter((t) => t.length);
-    WORDS.set(row, (w = { name: tokensOf(row.name), id: [...tokensOf(row.id), ...tokensOf(row.soul)], alias: (row.aliases ?? []).flatMap(tokensOf), kind: tokensOf(row.kind), what: tokensOf(row.what), up: upNames.flat(), upNames, verb: [] }));
+    WORDS.set(row, (w = { name: tokensOf(row.name), id: [...tokensOf(row.id), ...tokensOf(row.soul)], alias: (row.aliases ?? []).flatMap(tokensOf), kind: tokensOf(row.kind), what: tokensOf(row.what), up: upNames.flat(), upNames, verb: [], names: [tokensOf(row.name), ...(row.aliases ?? []).map(tokensOf)] }));
   }
   return w;
 };
@@ -257,7 +258,8 @@ export function find(rows, words, { limit = 8, within, metres, kinds, kindRows =
     if (filters.length && !filters.every((f) => f(row, w, up))) continue;
     let s = 1;
     if (q.length) {
-      const full = w.name.join(' ') === q.join(' '), named = nameIn(q, w.name);
+      // An alias is another name (K17, #6068): one the words are in full, or hold whole, counts as the name does
+      const said = q.join(' '), full = w.names.some((n) => n.join(' ') === said), named = Math.max(...w.names.map((n) => nameIn(q, n)));
       s = row.id === whole || row.soul === whole ? 1000 : Math.max(full ? 100 + score(q, w) : named ? 50 + named : score(q, w), inScore(q, w));
     }
     // #5926: a creator's kind record (`souls:kind`) is no place or thing; it shows only when asked for.
