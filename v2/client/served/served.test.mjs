@@ -49,7 +49,9 @@ test('A2: each served file\'s version, length and hash equal the manifest\'s', (
   const eden = readFileSync(join(x, 'eden.mjs'), 'utf8');
   assert.deepEqual(eden.match(/^const VERSION = "[^"]*";$/gm), [`const VERSION = "${pinned}";`]);
   assert.match(readFileSync(join(x, 'skill.md'), 'utf8'), new RegExp(`^---\\nname: souls\\n[\\s\\S]*version: "${pinned.replaceAll('.', '\\.')}"`));
-  assert.deepEqual(Object.keys(client).slice(0, 6), ['contract', 'version', 'bytes', 'sha256', 'minVersion', 'skill']);
+  // A release on the soul line (0.1.0 on) adds `line: "soul"` after the version; the frozen keys keep their order.
+  if ('line' in client) assert.equal(client.line, 'soul');
+  assert.deepEqual(Object.keys(client).filter((k) => k !== 'line').slice(0, 6), ['contract', 'version', 'bytes', 'sha256', 'minVersion', 'skill']);
   assert.deepEqual({ v: client.version, b: client.bytes, s: client.sha256 }, { v: pinned, b: Buffer.byteLength(eden), s: sha(Buffer.from(eden)) });
   // Served at a world's address: /v1/config gives soulClient, a file its bytes.
   assert.deepEqual(JSON.parse(answer(x, '/w/eden/v1/config').body).soulClient, client);
