@@ -8,7 +8,15 @@
 //! [`TOL`].
 use super::*;
 
-const N: usize = 40;
+thread_local! {
+    /// The crowd's size: 40 unless a test sets it.
+    static SIZE: std::cell::Cell<usize> = const { std::cell::Cell::new(40) };
+    /// Ticks between the crowd's sends, walker 0 first (below 0: the last walker first); 0 sends all in one tick.
+    static STAGGER: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+}
+fn n() -> usize {
+    SIZE.with(|s| s.get())
+}
 const TICK_US: i64 = 50_000;
 /// The crowd's walks: sent at tick 1, read at 5 simulated minutes.
 const CROWD_TICKS: i64 = 6_000;
@@ -21,6 +29,10 @@ const TOL: i64 = 20_000;
 
 fn edge_point() -> Vec3 {
     Vec3::new(16_000_000, 0, -8_000_000) // on the line x = 16 m between two ground squares
+}
+/// 0.5 m west of the face of the test world's ring, a solid block 22 m across round (75, 0) m: half the ways in are shut.
+fn ring_face() -> Vec3 {
+    Vec3::new(63_500_000, 0, 0)
 }
 fn inland_point() -> Vec3 {
     Vec3::new(8_000_000, 0, -8_000_000) // the middle of the square [0, 16] x [-16, 0] m
@@ -67,7 +79,7 @@ fn starts(seed: u64, target: Vec3) -> Vec<Vec3> {
         .wrapping_add(5605)
         .wrapping_add(target.x as u64));
     let mut out: Vec<Vec3> = Vec::new();
-    while out.len() < N {
+    while out.len() < n() {
         let r = 3_000_000 + rng.below(7_000_001) as i64;
         let (c, s) = dir(rng.below(360_000));
         let p = Vec3::new(
@@ -173,7 +185,7 @@ fn closest_pairs(run: &Run, start: &[Vec3]) -> Vec<(usize, usize, i64, i64)> {
     let log = run.store.0.lock().unwrap().bytes.clone();
     let mut pos: Vec<Vec3> = start.to_vec();
     let mut best: BTreeMap<(usize, usize), (i64, i64)> = BTreeMap::new();
-    let index = |b: Id| (0..N).find(|k| walker(*k) == b);
+    let index = |b: Id| (0..n()).find(|k| walker(*k) == b);
     for rec in recover(&log).unwrap().records {
         if sim::recorder::is_input(&rec) {
             continue;
@@ -193,7 +205,7 @@ fn closest_pairs(run: &Run, start: &[Vec3]) -> Vec<(usize, usize, i64, i64)> {
             }
         }
         for &k in &moved {
-            for j in 0..N {
+            for j in 0..n() {
                 if j == k {
                     continue;
                 }
@@ -352,23 +364,33 @@ fn walks(
     to: &[Option<Vec3>],
     until: i64,
 ) -> (Answers, answers::Ran) {
-    let mut rx = Vec::new();
-    for (k, p) in to.iter().enumerate() {
-        let Some(p) = p else {
-            rx.push(None);
+    let mut rx: Vec<Option<_>> = (0..to.len()).map(|_| None).collect();
+    // The crowd's own walks (sequence 1) may be staggered; every later walk is sent in one tick.
+    let stagger = if seq == 1 {
+        STAGGER.with(|s| s.get())
+    } else {
+        0
+    };
+    let order: Vec<usize> = if stagger < 0 {
+        (0..to.len()).rev().collect()
+    } else {
+        (0..to.len()).collect()
+    };
+    for (i, k) in order.into_iter().enumerate() {
+        let Some(p) = to[k] else {
             continue;
         };
         let (tx, r) = std::sync::mpsc::channel();
-        let bytes = long_intent(walker(k), seq, point(*p));
+        let bytes = long_intent(walker(k), seq, point(p));
         run.world
             .events
             .send(answers::Event::ArrivalAt {
-                tick,
+                tick: tick + i as i64 * stagger.abs(),
                 bytes,
                 reply: tx,
             })
             .unwrap();
-        rx.push(Some(r));
+        rx[k] = Some(r);
     }
     let ran = run_to(run, until);
     let out = rx
@@ -397,9 +419,10 @@ fn word(a: &Answer) -> String {
 }
 
 fn crowd(label: &str, seed: u64, target: Vec3) {
+    let nn = n();
     let at = starts(seed, target);
     let run = crowd_run(at.clone());
-    let to: Vec<_> = (0..N).map(|_| Some(target)).collect();
+    let to: Vec<_> = (0..n()).map(|_| Some(target)).collect();
     let (first, ran1) = walks(&run, 1, 1, &to, CROWD_TICKS);
     let rows1 = last_rows(&run);
     let ran1b = run_to(&run, CROWD_TICKS + 40);
@@ -409,7 +432,7 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
     let mut plain = 0;
     let mut short = 0;
     let mut other = Vec::new();
-    for k in 0..N {
+    for k in 0..n() {
         let w = walker(k);
         let (p, _) = rows1.get(&w).copied().unwrap_or((at[k], -1));
         let (pb, _) = rows1b.get(&w).copied().unwrap_or((at[k], -1));
@@ -450,8 +473,8 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
     }
     // Bodies nearer than two radii: at rest after the crowd, and the closest ever per pair.
     let mut rest_overlaps = Vec::new();
-    for a in 0..N {
-        for b in a + 1..N {
+    for a in 0..n() {
+        for b in a + 1..n() {
             let pa = rows1b.get(&walker(a)).map_or(at[a], |r| r.0);
             let pb = rows1b.get(&walker(b)).map_or(at[b], |r| r.0);
             let d = dist(pa, pb);
@@ -461,10 +484,10 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
         }
     }
     // A refused walker's neighbourhood at rest: the point and every body within 2.5 m, mm from it (#5711).
-    for k in (0..N).filter(|&k| matches!(first[k], Some((_, Err(_), _)))) {
+    for k in (0..n()).filter(|&k| matches!(first[k], Some((_, Err(_), _)))) {
         let p = rows1b.get(&walker(k)).map_or(at[k], |r| r.0);
         let rel = |q: Vec3| ((q.x - p.x) / 1000, (q.z - p.z) / 1000);
-        let near: Vec<_> = (0..N)
+        let near: Vec<_> = (0..n())
             .filter(|&j| j != k)
             .map(|j| rows1b.get(&walker(j)).map_or(at[j], |r| r.0))
             .filter(|&q| dist(p, q) < 2_500_000)
@@ -487,7 +510,7 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
         .filter(|a| matches!(a, Some((_, Err(_), _))))
         .count();
     let sum = |f: fn(&Ladder) -> usize| {
-        (0..N)
+        (0..n())
             .map(|k| lad1.get(&walker(k)).map_or(0, f))
             .sum::<usize>()
     };
@@ -546,7 +569,7 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
     let mut out_n = 0;
     let mut not_out = Vec::new();
     let (mut away_n, mut not_away, mut aside_n) = (0, Vec::new(), 0);
-    for k in 0..N {
+    for k in 0..n() {
         let w = walker(k);
         let p = rows2.get(&w).map_or(from[k], |r| r.0);
         let pb = rows2b.get(&w).map_or(from[k], |r| r.0);
@@ -573,7 +596,7 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
         }
         if !walked || other.contains(&k) {
             // The nearest other body at rest, how far, and how far it stands from this walker's away point.
-            let (j, dj) = (0..N)
+            let (j, dj) = (0..n())
                 .filter(|j| *j != k)
                 .map(|j| (j, dist(pb, rows2b.get(&walker(j)).map_or(from[j], |r| r.0))))
                 .min_by_key(|e| e.1)
@@ -601,13 +624,13 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
         }
     }
     println!(
-        "C5605 {label} seed {seed} SUMMARY2 walked_away {away_n}/{N} not_away {:?} stepped_aside_by_world {aside_n} strict_out {out_n}/{N} not_out {:?} faults {} panicked {} faults_b {}",
+        "C5605 {label} seed {seed} SUMMARY2 walked_away {away_n}/{nn} not_away {:?} stepped_aside_by_world {aside_n} strict_out {out_n}/{nn} not_out {:?} faults {} panicked {} faults_b {}",
         not_away, not_out, ran2.faults, ran2.panicked, ran2b.faults
     );
     // Overlaps at rest after the walk away, each with whether either body is one not walked away.
     let mut rest2 = Vec::new();
-    for a in 0..N {
-        for b in a + 1..N {
+    for a in 0..n() {
+        for b in a + 1..n() {
             let pa = rows2b.get(&walker(a)).map_or(from[a], |r| r.0);
             let pb = rows2b.get(&walker(b)).map_or(from[b], |r| r.0);
             let d = dist(pa, pb);
@@ -651,7 +674,7 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
     let mut third_walked = 0;
     // Phase 3: each walker not walked away is sent 5 m further on along its bearing; can it walk then?
     let t3 = t2 + AWAY_TICKS + 41;
-    let mut on: Vec<Option<Vec3>> = vec![None; N];
+    let mut on: Vec<Option<Vec3>> = vec![None; n()];
     for &k in &not_away {
         let p = rows2b.get(&walker(k)).map_or(from[k], |r| r.0);
         let (dx, dz) = (p.x - target.x, p.z - target.z);
@@ -663,7 +686,7 @@ fn crowd(label: &str, seed: u64, target: Vec3) {
         ));
     }
     if !not_away.is_empty() {
-        let before: Vec<Vec3> = (0..N)
+        let before: Vec<Vec3> = (0..n())
             .map(|k| rows2b.get(&walker(k)).map_or(from[k], |r| r.0))
             .collect();
         let (third, _) = walks(&run, 3, t3, &on, t3 + AWAY_TICKS);
@@ -721,8 +744,8 @@ fn closest_at_rest(
 ) -> i64 {
     let at = |k: usize| rows.get(&walker(k)).map_or(was[k], |r| r.0);
     let counted = |k: usize| answers.is_none_or(|a| !matches!(a[k], Some((_, Err(_), _))));
-    (0..N)
-        .flat_map(|a| (a + 1..N).map(move |b| (a, b)))
+    (0..n())
+        .flat_map(|a| (a + 1..n()).map(move |b| (a, b)))
         .filter(|&(a, b)| counted(a) && counted(b))
         .map(|(a, b)| dist(at(a), at(b)))
         .min()
@@ -748,7 +771,7 @@ fn c5605_known_case_one_walker() {
     let start = Vec3::new(target.x - 5_000_000, 0, target.z);
     let mut at = vec![start];
     // The rest of the forty stand far off, 30 m south, out of the way.
-    for k in 1..N {
+    for k in 1..n() {
         at.push(Vec3::new(
             target.x - 20_000_000 + k as i64 * 1_000_000,
             0,
@@ -756,7 +779,7 @@ fn c5605_known_case_one_walker() {
         ));
     }
     let run = crowd_run(at.clone());
-    let mut to: Vec<Option<Vec3>> = vec![None; N];
+    let mut to: Vec<Option<Vec3>> = vec![None; n()];
     to[0] = Some(target);
     let (a, _) = walks(&run, 1, 1, &to, 400);
     let r1 = last_rows(&run)[&walker(0)].0;
@@ -837,4 +860,38 @@ crowds! {
     c5605_inland_7: "inland", 7, inland_point;
     c5605_inland_8: "inland", 8, inland_point;
     c5605_inland_9: "inland", 9, inland_point;
+}
+
+/// A crowd of `size` whose walks are sent `stagger` ticks apart (see [`STAGGER`]).
+fn crowd_with(size: usize, stagger: i64, label: &str, seed: u64, target: Vec3) {
+    SIZE.with(|s| s.set(size));
+    STAGGER.with(|s| s.set(stagger));
+    crowd(label, seed, target);
+}
+
+/// Crowds that leave two bodies at rest nearer than two radii in a served world (#5605, 5 Dec; the same on main and
+/// with #6022's lines): 60 or 80 walkers sent to a point 0.5 m from the ring's solid face, or a crowd whose walks are
+/// sent one at a time, the last walker first. Every walk is answered and every walker walks away after; the rest
+/// check fails. Ignored until the fix, its own task, lands.
+macro_rules! overlap_repros {
+    ($($name:ident: $size:literal, $stagger:literal, $label:literal, $seed:literal, $pt:ident;)*) => {
+        $(
+            #[test]
+            #[ignore = "pending: bodies at rest overlap in a crowd (#5605); un-ignore with the fix"]
+            fn $name() {
+                crowd_with($size, $stagger, $label, $seed, $pt());
+            }
+        )*
+    };
+}
+
+overlap_repros! {
+    // Two `done` walks 391 mm apart; the earlier one was stepped aside by the world after it ended.
+    c5605r_ring_face_n60_2: 60, 0, "ring_face-n60", 2, ring_face;
+    // A walk refused `goal-unreachable` against the face, 171 mm from a `done` walk.
+    c5605r_ring_face_n80_1: 80, 0, "ring_face-n80", 1, ring_face;
+    // Sent last walker first, 0.5 s apart: 30 pairs nearer than 540 mm, the nearest 209 mm.
+    c5605r_ring_face_n80_down_0: 80, -10, "ring_face-n80-down", 0, ring_face;
+    // Open ground, sent last walker first: a `goal-unreachable` 323 mm from the walker that took the point.
+    c5605r_edge_down_0: 40, -10, "edge-down", 0, edge_point;
 }

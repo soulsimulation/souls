@@ -18,7 +18,7 @@ use crate::slots::hands::{hands, transfer};
 
 impl World {
     /// A new book, in hand `hand` (0 or 1) of body `who`, written by the world.
-    fn hold(&mut self, who: usize, hand: usize) -> Id {
+    pub(super) fn hold(&mut self, who: usize, hand: usize) -> Id {
         let book = self.mint.mint().expect("an id");
         let slot = hands(&family())[hand].slot;
         let at = self.tree.to_state().next;

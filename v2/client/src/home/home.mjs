@@ -12,6 +12,7 @@
 
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
 
 export const HOME_NAME = '.souls';
 export const CREDENTIALS = 'credentials.json';
@@ -103,6 +104,8 @@ export function runtimeOf(root, soul) {
  * and `connect` take it synchronously). Nothing goes to a shared folder such as /tmp, which a sandbox may forbid.
  */
 export function atSocket(socket, f) {
+  // #5891: Windows listens only on a named pipe, never a file path (EACCES): each socket path has its own pipe.
+  if (process.platform === 'win32') return f(`\\\\.\\pipe\\souls-${createHash('sha256').update(resolve(socket)).digest('hex').slice(0, 32)}`);
   if (Buffer.byteLength(socket) <= SOCKET_MOST) return f(socket);
   const was = process.cwd();
   process.chdir(dirname(socket));

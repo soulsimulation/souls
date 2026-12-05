@@ -121,6 +121,18 @@ export const SING_LET_GO = 1.0;
  *  2.5 s), and the seconds such a gesture takes to come back after it ends (`released`), from where it was at `priorAge`. */
 export const RETURNS: ReadonlySet<string> = new Set(['bow', 'point']);
 export const GESTURE_RETURN = 0.5;
+export { ONE_HAND_GESTURES } from './one-hand-gestures.ts';
+/** The arm the shared rigs' authored Wave clip (people.ts EXTRA_CLIPS) raises: the body's left. */
+export const WAVE_CLIP_HAND = 'left';
+/** A one-hand frame on the recorded hand: a frame whose right arm alone has a goal, recorded on the left, has it on the
+ *  left arm instead (mirrored across the body by that arm's outward sign), with its weights and curl; the right arm is
+ *  left to the base posture. Any other frame, or the right hand, is returned as it is. Pure. */
+export function onRecordedHand(f: ActivityFrame | null, hand: 'left' | 'right' | undefined): ActivityFrame | null {
+  if (!f || hand !== 'left' || !f.hands || f.hands[0] || !f.hands[1]) return f;
+  const swap = <T>(pair: [T, T]): [T, T] => [pair[1], pair[0]];
+  return { ...f, hands: swap(f.hands), ...(f.handW ? { handW: swap(f.handW) } : {}), ...(f.handWeights ? { handWeights: swap(f.handWeights) } : {}),
+    ...(f.curl ? { curl: swap(f.curl) } : {}), ...(f.rootHands ? { rootHands: swap(f.rootHands) } : {}) };
+}
 /** Singing at a mic stand: the right hand eases onto the mic and holds it there; the left hangs easy and moves a little
  *  with the beat; she sways with the beat (one sway over two beats, eased in), leans a little toward the mic, her head
  *  lifts a touch on each sung note and her chest rises on the in-breath where a phrase ends (the rigs have no jaw). On

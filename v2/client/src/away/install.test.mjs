@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { installJob, removeJob, detectHarness, jobLoaded, launchAgents } from './install.mjs';
 const root = fileURLToPath(new URL('../../../../.local/5749/', import.meta.url)); mkdirSync(root, { recursive: true });
@@ -10,8 +10,15 @@ for (const platform of ['darwin', 'linux', 'win32']) test(`${platform} installs 
   const commands = []; const exec = async (command, args) => { commands.push({ command, args }); return { code: 0 }; };
   const opts = { home, platform, exec, uid: 501, node: '/example/node', script: '/example/souls.mjs', agentsDir: join(home, 'LaunchAgents') };
   const job = await installJob(opts); assert.ok(existsSync(job.file));
+  // #5891: Task Scheduler takes a UTF-16 task file, its byte order mark first.
+  if (platform === 'win32') assert.deepEqual([...readFileSync(job.file).subarray(0, 4)], [0xff, 0xfe, 0x3c, 0x00]);
   assert.ok(commands.some((c) => c.command === ({ darwin: 'launchctl', linux: 'systemctl', win32: 'schtasks.exe' })[platform]));
-  await removeJob({ ...opts, job }); assert.equal(existsSync(job.file), false);
+  const removed = await removeJob({ ...opts, job }); assert.equal(existsSync(job.file), false);
+  // #5923: it says what it removed: the job's id and each file that was there.
+  assert.equal(removed.id, job.id);
+  const launcher = join(home, 'away', platform === 'win32' ? 'launch.cmd' : 'launch.sh');
+  assert.deepEqual(removed.files, [job.file, ...(job.service ? [job.service] : []), launcher, join(home, 'away', 'launch.mjs')]);
+  assert.deepEqual((await removeJob({ ...opts, job })).files, [], 'a second off removes nothing');
   assert.ok(commands.length >= 2);
 });
 test('harness detection is noninteractive and refuses unknown harness', () => {

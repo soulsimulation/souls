@@ -172,8 +172,9 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
 
 `release.yml` calls this workflow twice (`v2=true` by default) so one dispatch takes a sha through both releases
 ([docs/release.md](../../docs/release.md#a-patch-release-in-one-run)): `part=stage` (its **v2** job) builds and stages
-beside today's ship, under ship's own conditions, and `part=move` (**v2-move**) runs only after ship's verdict: the
-reseed when asked, then the move and the news entry. `release.yml`'s preflight runs the checks above first, so a
+under ship's own conditions, and `part=move` (**v2-move**) runs right after it, before today's ship and its eyes
+start (#5829: the new page is walked against the origin, gateway and worlds it was built for): the reseed when asked,
+then the move and the news entry. `release.yml`'s preflight runs the checks above first, so a
 refusal stops both releases before anything moves. Called, it runs in `release.yml`'s turn on the machine (a
 concurrency group of its own), always against `production`; its own tag, Release and changelog steps are skipped,
 and `release.yml`'s publish makes them once, after both releases passed and Eden's page answers.

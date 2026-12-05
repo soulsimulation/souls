@@ -419,6 +419,7 @@ fn a_meet_lies_on_its_piece_when_a_box_beyond_the_wall_takes_part_of_the_width()
         ring: [at(s0, n0), at(s1, n0), at(s1, n1), at(s0, n1)],
         y0: d.y,
         y1: d.y + 2_000_000,
+        loose: false,
     });
     let p = cut_floor(&scene, HUMAN_RADIUS, Turn::NONE).unwrap();
     let far: Vec<_> = p

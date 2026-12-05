@@ -18,6 +18,10 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   auditor's fault lines (`worldd: audit: Fault { … }`) are printed on their own thread, so a slow journal never holds
   the clock on them; lines its queue has no room for are dropped and said (`worldd: audit: N fault lines dropped`),
   and `health.json`'s `audit` counts passes, slices cut at 2 ms, and lines queued, printed and dropped.
+- **A sunk body** (#5916). After each tick the world checks that no body on the open ground stands below what it
+  stands on (the terrain, or the top of ground cover or of a low box): one more than 10 mm below is named once in
+  the journal (`worldd: walk.body-sunk: <body> at (x, y, z) µm, <n> µm below what it stands on`) and counted in
+  `health.json`'s `sunk` (`now`, `total`). Nothing moves it: it is an engine fault to report with the world's facts.
 - **A slow edit** (#5216). A creator's edit is checked off the clock on one thread: its check, its plan with the
   build safety rule, and the walkers' maps. `health.json`'s `edit_check` has the last edit's time by stage
   (`last_us`: `basis`, `check`, `town`, `plan`, `places`, `maps`), the longest check, and the ground it was prepared

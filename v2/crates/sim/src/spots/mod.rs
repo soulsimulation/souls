@@ -12,13 +12,18 @@
 //! - **One table per target, owned by the target's node** ([`Spots::owners`]); a place has one holder. A walker never
 //!   writes it: it marks what it asks (the walk skill's `Mark::spot`), and at the start of each tick the owner reads
 //!   the marks of the last tick (T1) and grants, in id order, as N8's turns do ([`Spots::write`]).
-//! - **Nearest** is by walking, never through a wall: the free place with the least walking distance from where the
-//!   asker stands ([`Ground::walk`]) plus [`WEIGHT`] times its straight gap to the target, ties by (ring, place). The
-//!   walk keeps a place behind a wall far; the weight fills the rings nearest the target first. When the target is
-//!   itself clear ground, a place must also be joined to it on foot: a walk between them within [`DETOUR`] times
-//!   their straight gap plus a pitch. A target that is not (in a box, a wall, a doorway, on a stair, on water, off the
-//!   ground) is bound to the nearest clear place beside it the same way, and so is a clear target the asker's walk
-//!   does not reach (a pocket of ground walled in by a desk's legs and the chairs round it, #4072).
+//! - **The target itself** (#5592): a target that is clear ground, that nobody holds and that is not kept for
+//!   another body's room, is granted when the asker's walk reaches it, with nothing compared, however long the walk.
+//!   A body that holds another place for the target keeps it while it asks for the same order (the engine's own
+//!   resends); a new order is checked once the same way, and its hold moves to the target if it passes.
+//! - **Nearest**, for any other ask, is by walking, never through a wall: the free place with the least walking
+//!   distance from where the asker stands ([`Ground::walk`]) plus [`WEIGHT`] times its straight gap to the target,
+//!   ties by (ring, place). The walk keeps a place behind a wall far; the weight fills the rings nearest the target
+//!   first. When the target is itself clear ground, a place must also be joined to it on foot: a walk between them
+//!   within [`DETOUR`] times their straight gap plus a pitch. A target that is not (in a box, a wall, a doorway, on a
+//!   stair, on water, off the ground) is bound to the nearest clear place beside it the same way, and so is a clear
+//!   target the asker's walk does not reach (a pocket of ground walled in by a desk's legs and the chairs round it,
+//!   #4072).
 //! - **From where its walk leaves** (0.137 trial): an asker not on a standing point (a body left a little inside an
 //!   obstacle's cut, over a stump or against a basin) asks from the nearest point of the ground its walk leaves from
 //!   ([`Ground::start`]), so it is never refused every target for where it stands.
@@ -365,6 +370,8 @@ struct Round {
 #[derive(Clone, Copy)]
 struct Held {
     target: Target,
+    /// The order it was granted or last asked for (#5592): a new order is checked once for the target itself.
+    order: Id,
     index: usize,
     size: Size,
     at: Vec3,
@@ -665,20 +672,50 @@ impl Table {
         let Some((_, a)) = g.stand(ask.node, ask.from) else {
             return Err("spot-none-free");
         };
+        // A clear target's own place, its first, when it is free and the asker's walk reaches it: granted, with nothing
+        // compared (#5592).
+        let mut unreached = false;
+        match self.itself(g, ask, blocked) {
+            Some(Some(cost)) => return Ok((0, cost)),
+            Some(None) => unreached = true,
+            None => {}
+        }
         let found = self.nearest_by(g, ask, a, blocked, self.clear);
         // A clear target the asker's walk does not reach (a pocket under a desk, #4072) is bound to the nearest place
         // beside it, as a target in a box is. A crowd that holds every joined place of a reached target is still
-        // refused.
+        // refused. The walk to the target is not measured again when it found no way above.
         match found {
             Err(_)
                 if self.clear
-                    && g.walk(ask.node, ask.from, ask.target.node, ask.target.point())
-                        .is_none() =>
+                    && (unreached
+                        || g.walk(ask.node, ask.from, ask.target.node, ask.target.point())
+                            .is_none()) =>
             {
                 self.nearest_by(g, ask, a, blocked, false)
             }
             r => r,
         }
+    }
+
+    /// A clear target's own place, its first, when it is free, not kept for another body's room and may be reached
+    /// (#5592): its cost (µm) by the asker's walk, or `Some(None)` when that walk finds no way; `None` when it is not
+    /// asked so. One walk measured at most.
+    fn itself(
+        &self,
+        g: &mut dyn Ground,
+        ask: &Ask,
+        blocked: &BTreeSet<usize>,
+    ) -> Option<Option<i64>> {
+        let own = self.places.first()?;
+        (self.clear
+            && (own.ring, own.k) == (0, 0)
+            && own.holder.is_none()
+            && !blocked.contains(&0)
+            && g.may_reach(ask.node, ask.from, ask.target.node, own.at))
+        .then(|| {
+            g.walk(ask.node, ask.from, ask.target.node, own.at)
+                .map(|walk| walk + WEIGHT * flat(own.at, ask.target.point()))
+        })
     }
 
     /// [`Table::nearest`] from the asker's place in the ground's frame `a`; with `joined`, only places joined on foot
@@ -1308,7 +1345,14 @@ impl Spots {
                 .is_some_and(|(a, s)| a.target == *t && s == size)
         });
         for (a, size) in asks {
-            if self.held.contains_key(&a.who) || self.refused.contains_key(&a.who) {
+            // A new order to the target it holds a place beside (#5592): the target's own place is checked once, as a
+            // new ask's is, and the hold moves there if it passes; else it keeps its place. The engine's own resends
+            // keep their order, so they keep their place.
+            let moving = self
+                .held
+                .get(&a.who)
+                .is_some_and(|h| h.order != a.order && h.overflow.is_none() && h.place != (0, 0));
+            if (self.held.contains_key(&a.who) && !moving) || self.refused.contains_key(&a.who) {
                 continue;
             }
             // Carried by the world (part way up a stair, #4171; stepping off a bench, still at the seat's point) the
@@ -1371,6 +1415,7 @@ impl Spots {
                 .filter_map(|(i, p)| {
                     self.held
                         .iter()
+                        .filter(|(who, _)| **who != a.who)
                         .any(|(who, h)| {
                             // A body on an overflow point keeps its space from every table's places (A2-5).
                             if h.overflow.is_some() {
@@ -1420,10 +1465,40 @@ impl Spots {
                         })
                 })
                 .collect();
+            let moved = match moving {
+                true => {
+                    let cost = g
+                        .stand(a.node, a.from)
+                        .and_then(|_| tb.itself(&mut g, a, &blocked))
+                        .flatten();
+                    let h = self.held.get_mut(&a.who).expect("held");
+                    h.order = a.order;
+                    let Some(cost) = cost else {
+                        continue;
+                    };
+                    tb.places[h.index].holder = None;
+                    let place = h.place;
+                    self.held.remove(&a.who);
+                    if !self.unrecorded {
+                        self.record.push(Entry::Release {
+                            at,
+                            who: a.who,
+                            target: t,
+                            place,
+                            why: "spot-moved",
+                        });
+                    }
+                    Some(cost)
+                }
+                false => None,
+            };
             // The target's own places all held or out of reach: the nearest free overflow point round it (A2-5).
-            let mut found = tb
-                .nearest(&mut g, a, &blocked)
-                .map(|(i, cost)| (i, cost, None));
+            let mut found = match moved {
+                Some(cost) => Ok((0, cost, None)),
+                None => tb
+                    .nearest(&mut g, a, &blocked)
+                    .map(|(i, cost)| (i, cost, None)),
+            };
             if found == Err("spot-none-free") && tb.crowded(&mut g, a, &blocked) {
                 // A burst of overflow asks (a crowd moment) is spread over passes: each choice costs route searches,
                 // and with a planner every other answer of the batch waits for them. The rest are answered next pass,
@@ -1486,6 +1561,7 @@ impl Spots {
                         a.who,
                         Held {
                             target: t,
+                            order: a.order,
                             index: i,
                             size: *size,
                             at: p.at,

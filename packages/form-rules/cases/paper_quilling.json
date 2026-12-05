@@ -240,7 +240,8 @@
           }
         },
         "fix": {
-          "form": "roll_red"
+          "form": "roll_red",
+          "takes": ["turns"]
         },
         "says": "unwound"
       }
@@ -528,7 +529,8 @@
           }
         },
         "fix": {
-          "form": "roll_blue"
+          "form": "roll_blue",
+          "takes": ["turns"]
         },
         "says": "unwound"
       }
@@ -816,7 +818,8 @@
           }
         },
         "fix": {
-          "form": "roll_gold"
+          "form": "roll_gold",
+          "takes": ["turns"]
         },
         "says": "unwound"
       }

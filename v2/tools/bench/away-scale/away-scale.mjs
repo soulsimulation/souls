@@ -75,7 +75,9 @@ function measure(pid) {
     if (existsSync('/proc/self/stat')) {
       const status = readFileSync(`/proc/${pid}/status`, 'utf8'), kb = (k) => Number(new RegExp(`^${k}:\\s+(\\d+)`, 'm').exec(status)?.[1]);
       const stat = readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1].split(' ');
-      return { rssKb: kb('VmRSS'), peakKb: kb('VmHWM'), cpuMs: ((Number(stat[11]) + Number(stat[12])) * 1000) / CLK };
+      // #5969: proportional (shared pages split between the processes mapping them), private anonymous, and file-backed
+      const roll = readFileSync(`/proc/${pid}/smaps_rollup`, 'utf8'), rk = (k) => Number(new RegExp(`^${k}:\\s+(\\d+)`, 'm').exec(roll)?.[1]);
+      return { rssKb: kb('VmRSS'), peakKb: kb('VmHWM'), cpuMs: ((Number(stat[11]) + Number(stat[12])) * 1000) / CLK, pssKb: rk('Pss'), anonKb: rk('Anonymous'), fileKb: kb('RssFile') };
     }
     const [rss, time] = execFileSync('ps', ['-o', 'rss=,time=', '-p', String(pid)], { encoding: 'utf8' }).trim().split(/\s+/);
     const parts = time.split(/[:-]/).map(Number), cpuS = parts.reduce((s, v) => s * 60 + v, 0);
@@ -171,6 +173,8 @@ async function runArm(arm, o, lib) {
     for (const t of timers) clearTimeout(t);
     const windowMs = Date.now() - t0;
     const after = new Map([...daemons].map(([s, pid]) => [s, measure(pid)]));
+    const heapMb = await Promise.all(souls.map((s) => request(runtimeOf(home, s.id).socket, { op: 'status' }, 10_000).then((a) => a.heapBytes / 1048576, () => NaN)));
+    const bare = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], { stdio: 'ignore' }); await sleep(2000); const bareNode = measure(bare.pid); bare.kill();
     clearInterval(sampler);
     await Promise.race([Promise.all(running), sleep(300_000)]);
     // the turns, as the stub recorded them
@@ -191,6 +195,7 @@ async function runArm(arm, o, lib) {
       ...arm, seconds: o.seconds, tick: o.tick, wakeSec: o.wakeSec, bootMs, offered: summary,
       daemons: { n: daemons.size, rssMbMean: round(mean(rss)), rssMbMax: round(Math.max(...rss)), rssMbSum: round(rss.reduce((a, b) => a + b, 0)),
         peakMbSum: peaks.length ? round(peaks.reduce((a, b) => a + b, 0)) : null, cpuPctMean: round(mean(cpu), 2), cpuPctMax: round(Math.max(...cpu), 2), cpuPctSum: round(cpu.reduce((a, b) => a + b, 0), 2) },
+      memory: { bareNode, ...Object.fromEntries(['pssKb', 'anonKb', 'fileKb'].map((k) => [k.replace('Kb', 'MbMean'), round(mean([...after.values()].map((m) => m?.[k] / 1024).filter(Number.isFinite)))])), heapUsedMbMean: round(mean(heapMb.filter(Number.isFinite))) },
       world: worldMb,
       dispatcher: { runs: dispatches.length, reasons: dispatches.map((d) => d.result?.reason ?? d.result?.code ?? null), msP50: pct(dispatches.map((d) => d.ms), 0.5), msMax: Math.max(...dispatches.map((d) => d.ms)),
         spawnMsP50: pct(spawned, 0.5), spawnMsMax: spawned.length ? Math.max(...spawned) : null, rssMbMax: dispatcherMb.length ? round(Math.max(...dispatcherMb)) : null,
@@ -214,12 +219,12 @@ async function runArm(arm, o, lib) {
 
 /** The table: each arm's measures beside what EXPECTED said. */
 export function table(results) {
-  const rows = ['| Souls | load | rep | daemon RSS MB mean (exp) | daemons RSS MB sum (exp) | daemons CPU % of a core, sum (exp) | dispatcher MB | world MB (worldd/gatewayd/directoryd) | start to spawn ms p50/max (exp) | message to turn s p50/p95 | turns | prompt B max (exp) | briefs B max | refusals |',
-    '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|'];
+  const rows = ['| Souls | load | rep | daemon RSS MB mean (exp) | daemon own MB mean, PSS/private | daemons RSS MB sum (exp) | daemons PSS MB sum | daemons CPU % of a core, sum (exp) | dispatcher MB | world MB (worldd/gatewayd/directoryd) | start to spawn ms p50/max (exp) | message to turn s p50/p95 | turns | prompt B max (exp) | briefs B max | refusals |',
+    '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|'];
   for (const r of results) {
-    if (r.error) { rows.push(`| ${r.n} | ${r.shape} | ${r.repeat} | failed: ${r.error} |||||||||||`); continue; }
+    if (r.error) { rows.push(`| ${r.n} | ${r.shape} | ${r.repeat} | failed: ${r.error} |||||||||||||`); continue; }
     const d = r.daemons, t = r.turns;
-    rows.push(`| ${r.n} | ${r.shape === 'uniform' ? 'even' : `uneven (${r.shape})`} | ${r.repeat} | ${d.rssMbMean} (${EXPECTED.daemonRssMb}) | ${d.rssMbSum} (${EXPECTED.daemonRssMb * r.n}) | ${d.cpuPctSum} (${EXPECTED.daemonCpuPct * r.n}) | ${r.dispatcher.rssMbMax} (${EXPECTED.dispatcherRssMb}) | ${r.world.worldd}/${r.world.gatewayd}/${r.world.directoryd} | ${r.dispatcher.spawnMsP50}/${r.dispatcher.spawnMsMax} (${EXPECTED.spawnMs(r.n)}) | ${r.messages.toTurnSP50}/${r.messages.toTurnSP95} (${r.messages.served} of ${r.messages.sent}) | ${t.n} | ${t.promptBytesMax} (${EXPECTED.promptBytes(t.soulsMax, t.wakesMax)}) | ${t.briefBytesMax} | ${t.refusals} |`);
+    rows.push(`| ${r.n} | ${r.shape === 'uniform' ? 'even' : `uneven (${r.shape})`} | ${r.repeat} | ${d.rssMbMean} (${EXPECTED.daemonRssMb}) | ${r.memory?.pssMbMean ?? '-'}/${r.memory?.anonMbMean ?? '-'} | ${d.rssMbSum} (${EXPECTED.daemonRssMb * r.n}) | ${r.memory?.pssMbMean ? round(r.memory.pssMbMean * r.n) : '-'} | ${d.cpuPctSum} (${EXPECTED.daemonCpuPct * r.n}) | ${r.dispatcher.rssMbMax} (${EXPECTED.dispatcherRssMb}) | ${r.world.worldd}/${r.world.gatewayd}/${r.world.directoryd} | ${r.dispatcher.spawnMsP50}/${r.dispatcher.spawnMsMax} (${EXPECTED.spawnMs(r.n)}) | ${r.messages.toTurnSP50}/${r.messages.toTurnSP95} (${r.messages.served} of ${r.messages.sent}) | ${t.n} | ${t.promptBytesMax} (${EXPECTED.promptBytes(t.soulsMax, t.wakesMax)}) | ${t.briefBytesMax} | ${t.refusals} |`);
   }
   return rows.join('\n') + '\n';
 }
