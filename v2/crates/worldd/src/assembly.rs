@@ -1383,12 +1383,29 @@ pub fn fed<T>(
         };
         let beside = Vec3::new(c.feet.x + dx, c.feet.y, c.feet.z + dz);
         if walkable(c.body, c.feet, beside) {
-            walks.push(Walk {
+            let walk = Walk {
                 body: c.body,
                 from: c.feet,
                 to: beside,
                 speed: pace(c.feet, beside, slide),
-            });
+            };
+            // A clear line alone does not keep a hand on the load: the walker arrives
+            // early while the slide may also turn. Judge the exact controller steps
+            // before admitting either leg, including the ticks after arrival.
+            let mut track = sim::controller::Track {
+                link: None,
+                line: vec![walk.to],
+                speed: walk.speed,
+                to: c.body, // Position preview never uses the landing surface.
+                arrive: None,
+                hold: false,
+            };
+            let mut feet = c.feet;
+            for j in 1..=n {
+                feet = track.step_position(feet, tick)?;
+                out_of_reach(&[Carrier { feet, ..*c }], at(j)?)?;
+            }
+            walks.push(walk);
             held = true;
             continue;
         }
@@ -3384,6 +3401,13 @@ mod tests {
     /// loses the far hand near the slide's end. Admission must judge the executed walk.
     #[test]
     fn a_fed_walker_keeps_both_contacts_through_its_native_track() {
+        fed_walker_track(Quat::new(551_450_921, 0, -921_316_116, 0).unwrap(), false);
+        // The same generic pair of carriers and clear ground admits the slide without
+        // that turn. Refusing the unsafe proposal must not prohibit ordinary feeds.
+        fed_walker_track(Quat::new(533_995_715, 0, -931_541_776, 0).unwrap(), true);
+    }
+
+    fn fed_walker_track(end_turn: Quat, safe: bool) {
         use replica::effects::fixture_bytes;
         use replica::encode::{Value, decode};
         use sim::controller::{Controller, Track};
@@ -3395,10 +3419,7 @@ mod tests {
             Vec3::new(0, 1_050_000, 0),
             Quat::new(533_995_715, 0, -931_541_776, 0).unwrap(),
         );
-        let to = (
-            Vec3::new(-1_153_168, 500_000, 24_269),
-            Quat::new(551_450_921, 0, -921_316_116, 0).unwrap(),
-        );
+        let to = (Vec3::new(-1_153_168, 500_000, 24_269), end_turn);
         let crew = [
             (id(2), -488_832, 834_730, 1),
             (id(3), 488_832, -834_731, -1),
@@ -3423,13 +3444,23 @@ mod tests {
             walk: &|_: &(), _, _, _| true,
         };
         let admitted = fed(&(), &crew, from, to, &feed);
-        if let Err(reason) = &admitted {
-            assert_eq!(reason.name, "part.grip-out-of-reach");
-            return;
+        // Execute the original candidate even when admission refuses it: this checks
+        // the refusal against the native controller, not another reach predictor.
+        let (rise, slide) = (1_400_000, 2_900_000);
+        let via = (Vec3::new(0, 500_000, 0), from.1);
+        let walks = crew.map(|c| {
+            let to = Vec3::new(c.feet.x + to.0.x, 0, c.feet.z + to.0.z);
+            Walk {
+                body: c.body,
+                from: c.feet,
+                to,
+                speed: pace(c.feet, to, slide),
+            }
+        });
+        if let Ok(f) = &admitted {
+            assert_eq!((f.rise, f.slide), (rise, slide));
+            assert_eq!(f.walks.len(), 2);
         }
-        let f = admitted.unwrap();
-        assert_eq!((f.rise, f.slide), (1_400_000, 2_900_000));
-        assert_eq!(f.walks.len(), 2);
         let Value::Array(families) = decode(
             &fixture_bytes(include_str!("../../replica/fixtures/bodies/families.diag")).unwrap(),
         )
@@ -3479,35 +3510,54 @@ mod tests {
         }
         let surfaces = BTreeMap::from([(ground, surface)]);
         let tick = sim::activity::carry::HOIST_TICK;
-        for k in 0..=f.rise / tick {
-            out_of_reach(&crew, between(from, f.via, (0, f.rise), k * tick).unwrap()).unwrap();
+        for k in 0..=rise / tick {
+            out_of_reach(&crew, between(from, via, (0, rise), k * tick).unwrap()).unwrap();
         }
-        for w in &f.walks {
-            controller
-                .carry(
-                    w.body,
-                    Track {
-                        link: None,
-                        line: vec![w.to],
-                        speed: w.speed,
-                        to: ground,
-                        arrive: None,
-                        hold: false,
-                    },
-                )
-                .unwrap();
+        let mut previews = BTreeMap::new();
+        for w in &walks {
+            let track = Track {
+                link: None,
+                line: vec![w.to],
+                speed: w.speed,
+                to: ground,
+                arrive: None,
+                hold: false,
+            };
+            previews.insert(w.body, (track.clone(), w.from));
+            controller.carry(w.body, track).unwrap();
         }
-        for k in 1..=f.slide / tick {
-            let stepped = controller.step(&surfaces, tick, f.rise + k * tick);
+        let mut first_bad = None;
+        for k in 1..=slide / tick {
+            let stepped = controller.step(&surfaces, tick, rise + k * tick);
             assert!(stepped.refused.is_empty(), "{:?}", stepped.refused);
             let contacts = crew.map(|c| Carrier {
                 feet: controller.body(c.body).unwrap().pose.position,
                 ..c
             });
-            let node = between(f.via, to, (0, f.slide), k * tick).unwrap();
-            out_of_reach(&contacts, node).unwrap_or_else(|why| {
-                panic!("admitted feed loses contact at slide tick {k}: {why}")
-            });
+            for c in &contacts {
+                let (preview, feet) = previews.get_mut(&c.body).unwrap();
+                *feet = preview.step_position(*feet, tick).unwrap();
+                assert_eq!(*feet, c.feet, "native track preview at tick {k}");
+                assert!(
+                    matches!(controller.body(c.body).unwrap().pose.support, Support::Surface { surface, height: 0 } if surface == ground)
+                );
+            }
+            let node = between(via, to, (0, slide), k * tick).unwrap();
+            if out_of_reach(&contacts, node).is_err() {
+                first_bad.get_or_insert(k);
+            }
+        }
+        if safe {
+            assert_eq!(first_bad, None);
+            admitted.expect("the safe native walk remains admitted");
+        } else {
+            assert_eq!(first_bad, Some(56));
+            assert_eq!(
+                admitted
+                    .expect_err("unsafe native walk refused before either leg")
+                    .name,
+                "part.grip-out-of-reach"
+            );
         }
     }
 
