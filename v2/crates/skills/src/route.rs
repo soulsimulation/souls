@@ -120,6 +120,9 @@ pub const PASS: i64 = 100_000;
 pub const SLID: u32 = 10;
 /// A yielding walker stands this many ticks while the lower id holding it is near.
 pub const BACK: u32 = 10;
+/// A passer's lane through those waiting for a link reaches this far either side of its line, µm: two radii, slack
+/// and a margin, so a waiter standing at its edge never holds the passer (#6157).
+pub const LANE: i64 = 400_000;
 
 /// The turns a stalled step is tried at, in order: none, then 45 degrees either way, then 70 either way (cosine and
 /// sine in thousandths).
@@ -590,6 +593,8 @@ impl Skill for Route {
             _ => None,
         };
         let dist = |n: &Near| len([p.x - n.position.x, p.z - n.position.z]);
+        // The nearest passer's lane through the crowd waiting for this link, for a waiter (#6157).
+        let mut lane = None;
         if wait {
             self.mark(host, body, mark);
             let behind = near
@@ -610,6 +615,23 @@ impl Skill for Route {
                     2 * self.room + SLACK,
                     None,
                 );
+                walk(host, step);
+                return Progress::Going;
+            }
+            // In a passer's lane, or in its chain: it steps straight away from the lane's line, a walked step under
+            // the same guard as any (#6157).
+            lane = mark.and_then(|(l, _)| self.lane(host, (body, [p.x, p.z]), (l, leg.to), &near));
+            if let Some((l, true)) = lane {
+                let want = l.away([p.x, p.z], body, self.speed / 2);
+                let step = guard(
+                    [p.x, p.z],
+                    want,
+                    self.tick,
+                    &near,
+                    2 * self.room + SLACK,
+                    None,
+                );
+                self.aside = None;
                 walk(host, step);
                 return Progress::Going;
             }
@@ -766,6 +788,21 @@ impl Skill for Route {
                 self.yielding = Some((from, left - 1));
             } else {
                 self.yielding = None;
+            }
+        }
+        // A waiter keeps out of an open lane: a step that would take it in keeps only its part along the lane (#6157).
+        if let Some((l, false)) = lane {
+            let next = [
+                p.x + want[0] * self.tick / 1_000_000,
+                p.z + want[1] * self.tick / 1_000_000,
+            ];
+            if l.holds(next) && !l.holds([p.x, p.z]) {
+                let d = [i128::from(l.d[0]), i128::from(l.d[1])];
+                // Millionths of `d`.
+                let along = (i128::from(want[0]) * d[0] + i128::from(want[1]) * d[1]) * 1_000_000
+                    / (d[0] * d[0] + d[1] * d[1]).max(1);
+                let fit = |v: i128| i64::try_from(v).unwrap_or(0);
+                want = [fit(d[0] * along / 1_000_000), fit(d[1] * along / 1_000_000)];
             }
         }
         // The edge it slid along lately: its move last tick when the mover turned it from the step asked.
@@ -949,7 +986,147 @@ impl Skill for Route {
     }
 }
 
+/// A passer's lane through a waiting crowd (#6157): a point `o` on its line, the line's direction `d` (not unit), how
+/// far ahead of `o` it reaches (µm) and the passer's id.
+#[derive(Clone, Copy, Debug)]
+struct Lane {
+    o: [i64; 2],
+    d: [i64; 2],
+    reach: i64,
+    by: Id,
+}
+
+impl Lane {
+    /// How far `q` is along the lane from `o`, and across it (right of the line positive), µm.
+    fn at(&self, q: [i64; 2]) -> (i64, i64) {
+        let l = i128::from(len(self.d).max(1));
+        let o = [i128::from(q[0] - self.o[0]), i128::from(q[1] - self.o[1])];
+        let d = [i128::from(self.d[0]), i128::from(self.d[1])];
+        let fit = |v: i128| i64::try_from(v).unwrap_or(i64::MAX);
+        (
+            fit((o[0] * d[0] + o[1] * d[1]) / l),
+            fit((o[1] * d[0] - o[0] * d[1]) / l),
+        )
+    }
+
+    /// Whether `q` stands in the lane: from a radius behind the passer to its reach, within [`LANE`] of its line.
+    fn holds(&self, q: [i64; 2]) -> bool {
+        let (a, s) = self.at(q);
+        a >= -ROOM && a <= self.reach && s.abs() < LANE
+    }
+
+    /// Straight away from the lane's line, on `q`'s side (on the line: by id against the passer), µm a second.
+    fn away(&self, q: [i64; 2], me: Id, speed: i64) -> [i64; 2] {
+        let (_, s) = self.at(q);
+        let side = if s > 0 || (s == 0 && me < self.by) {
+            1
+        } else {
+            -1
+        };
+        let l = len(self.d).max(1);
+        // Across the line, positive as `at` counts it: (-d.z, d.x).
+        [
+            -side * self.d[1] * speed / l,
+            side * self.d[0] * speed / l,
+        ]
+    }
+}
+
 impl Route {
+    /// The lanes through the crowd waiting for `link` (end `end`) that a waiter at `p` makes way in (#6157), from the
+    /// bodies `near`: the body the link lets in, along its line to the end, and each body not waiting within [`MARK`]
+    /// of the end (one coming off the flight), along its velocity, or straight away from the end while it stands. Of
+    /// these, the nearest lane the waiter stands in, or in the chain of: a waiter touching one in it or in the chain,
+    /// nearer the line on the same side. With `true`, it makes way in that one; with `false`, it stands in none and
+    /// the lane is the nearest passer's, which it keeps out of.
+    fn lane(
+        &self,
+        host: &dyn Host,
+        (body, p): (Id, [i64; 2]),
+        (link, end): (Id, Vec3),
+        near: &[Near],
+    ) -> Option<(Lane, bool)> {
+        let granted = host
+            .read(link)
+            .and_then(|s| s.fields.get(&F_GRANTED).and_then(|v| read_id(v).ok()));
+        let mut lanes: Vec<(i64, Lane)> = Vec::new();
+        for n in near {
+            let q = [n.position.x, n.position.z];
+            let from_end = [q[0] - end.x, q[1] - end.z];
+            let lane = if granted == Some(n.id) {
+                let d = [end.x - q[0], end.z - q[1]];
+                Lane {
+                    o: q,
+                    d,
+                    reach: len(d),
+                    by: n.id,
+                }
+            } else if mark_of(host, n.id).is_none() && len(from_end) <= MARK {
+                let v = [n.velocity.x, n.velocity.z];
+                // One standing has a lane only within QUEUE of the end, where one coming off is walled in: farther
+                // out, one standing is most likely where its own walk ended.
+                if v == [0, 0] && len(from_end) > QUEUE {
+                    continue;
+                }
+                Lane {
+                    o: q,
+                    d: if v == [0, 0] { from_end } else { v },
+                    reach: RANGE,
+                    by: n.id,
+                }
+            } else {
+                continue;
+            };
+            if lane.d != [0, 0] {
+                lanes.push((len([q[0] - p[0], q[1] - p[1]]), lane));
+            }
+        }
+        lanes.sort_by_key(|(d, l)| (*d, l.by));
+        // Those that make way: every body near marked waiting, but the passer, and this waiter.
+        let waiters: Vec<(Id, [i64; 2])> = near
+            .iter()
+            .filter(|n| mark_of(host, n.id).is_some())
+            .map(|n| (n.id, [n.position.x, n.position.z]))
+            .chain(std::iter::once((body, p)))
+            .collect();
+        let touch = 2 * self.room + SLACK + 2 * self.speed * self.tick / 1_000_000;
+        for (_, lane) in &lanes {
+            let w: Vec<(Id, [i64; 2])> = waiters.iter().copied().filter(|(i, _)| *i != lane.by).collect();
+            let mut on: Vec<bool> = w.iter().map(|(_, q)| lane.holds(*q)).collect();
+            // The chain: one touching a waiter that makes way, farther out on the same side, makes way too.
+            loop {
+                let mut grew = false;
+                for i in 0..w.len() {
+                    if on[i] {
+                        continue;
+                    }
+                    let (a, s) = lane.at(w[i].1);
+                    if a < -ROOM - touch || a > lane.reach + touch {
+                        continue;
+                    }
+                    let joins = (0..w.len()).any(|j| {
+                        let (_, t) = lane.at(w[j].1);
+                        on[j]
+                            && len([w[i].1[0] - w[j].1[0], w[i].1[1] - w[j].1[1]]) <= touch
+                            && s.abs() > t.abs()
+                            && (t == 0 || (s > 0) == (t > 0))
+                    });
+                    if joins {
+                        on[i] = true;
+                        grew = true;
+                    }
+                }
+                if !grew {
+                    break;
+                }
+            }
+            if w.iter().zip(&on).any(|((i, _), o)| *i == body && *o) {
+                return Some((*lane, true));
+            }
+        }
+        lanes.first().map(|(_, l)| (*l, false))
+    }
+
     /// A point beside `b` (a body at rest between the walker at `p` and its aim), clear of every body near and that a
     /// straight walk from `p` reaches (`Ask::Toward` answers it itself): first on the side away from `b`, then the
     /// other, each one, two and three passes out (A2-2).
@@ -1022,13 +1199,20 @@ impl Route {
                 return Some((s, false));
             }
         }
-        // Hemmed in, no way round from here: a step back the way it came, to look again from there.
-        let back = Vec3::new(p.x - d[0] * pass / l, p.y, p.z - d[1] * pass / l);
-        if !wait
-            && self.clear_to(p, back, near)
-            && matches!(host.ask(&Ask::Toward { from: body, to: back }), Some(Answer::Point(q)) if q.x == back.x && q.z == back.z)
-        {
-            return Some((back, true));
+        // Hemmed in, no way round from here: a step back the way it came, to look again from there; straight back
+        // held, the same step turned by 45 and then 70 degrees either way, out of a pocket it walked into (#6157).
+        if wait {
+            return None;
+        }
+        for (c, s) in TURNS {
+            let v = [-d[0] * pass / l, -d[1] * pass / l];
+            let b = [(v[0] * c - v[1] * s) / 1000, (v[0] * s + v[1] * c) / 1000];
+            let back = Vec3::new(p.x + b[0], p.y, p.z + b[1]);
+            if self.clear_to(p, back, near)
+                && matches!(host.ask(&Ask::Toward { from: body, to: back }), Some(Answer::Point(q)) if q.x == back.x && q.z == back.z)
+            {
+                return Some((back, true));
+            }
         }
         None
     }
