@@ -272,8 +272,12 @@ standing reach above its feet. No carrier is exempt, at any step:
   bay's frames and beams stand, a joist cannot be set in from between its carriers: they would stand either side of
   the bay, and nothing takes it there but through a frame or a beam. So when the straight set-in is not admitted, the
   same put feeds it. The crew stands in line beside the bay, the part pointing at its slot, its near end outside what
-  it will rest on. The world raises it straight up to the slot's height, then slides it level to the slot, over the
-  top of the near beam and onto both. Both legs are checked against everything fixed on the ground at the part's own
+  it will rest on. The world first tries raising it straight up to the slot's height, then sliding it level to the
+  slot, over the top of the near beam and onto both. An admitted feed keeps that complete plan. If either load sweep
+  is blocked, it tries one first leg that also aligns the node's position and turn to the slot's lengthwise line at
+  its current longitudinal position, then slides level along that line. The first leg takes time even when it only
+  turns, and both hands of every carrier remain within reach while the carriers stand. A reach, support or
+  carrier-walk refusal does not select another path. Both legs are checked against everything fixed on the ground at the part's own
   height before anyone moves (`part.way-blocked`, naming where and what; sliding on a top is not meeting it). The
   carrier behind the part walks it in. The carrier by the bay cannot follow: it holds while it reaches, then lets go
   (`souls:carry-grips` is said again without it), which is admitted only when the part rests on a fixed part from

@@ -75,7 +75,9 @@
 //!   way takes it there but through a frame or a beam. So when the straight set-in is not admitted, a put of a resting
 //!   part tries the feed: the crew stands in line beside the bay, the part pointing at its slot; the set-in first
 //!   raises it straight up to the slot's height, then slides it level to the slot along its track, over the top of
-//!   what it will rest on. Both legs are swept at the part's own height against the ground's fixed geometry and
+//!   what it will rest on. If that load sweep is blocked, one alternative first leg aligns the node's position and
+//!   turn to the slot's lengthwise line at its current longitudinal position while raising it. An admitted original
+//!   feed keeps its complete plan; no alternative is tried for a reach, support or carrier-walk refusal. Both legs are swept at the part's own height against the ground's fixed geometry and
 //!   every other part seated in the bay, each by its kind's bounds (a beam, too low to be cut out of a walker's ground,
 //!   is still met: `crate::engine`, `sim::activity::carry::node_way`; touching the top of a bearer is not meeting
 //!   it), so a fed part passes through nothing. A carrier behind the part walks beside it as on any set-in. A carrier whose hold the slide takes out of
@@ -1326,7 +1328,9 @@ const FEED_CLEAR: i64 = 200_000;
 const FEED_COS: i128 = 966;
 
 /// The feed of a part from its crew's node at `from` to `to` (see the module's notes): raised straight up to `to`'s
-/// height, then slid level. Each leg swept by `feed.clear`; every carrier reaches its hold through the rise; on the
+/// height, then slid level. A blocked load sweep may instead align position and turn to the target's lengthwise
+/// line during the first leg. An admitted original feed retains its complete plan. Each leg is swept by
+/// `feed.clear`; every carrier reaches both actual hand contacts through the timed first leg; on the
 /// slide each stands within reach, or walks beside the part (`feed.walk`), or lets go where its reach ends, the part
 /// borne from then on (`feed.bears`) and another carrier holding it to the end. Else refused by name, saying why.
 pub fn fed<T>(
@@ -1359,17 +1363,57 @@ pub fn fed<T>(
             "the part is not held as it is seated: a feed slides it without turning it",
         ));
     }
-    let via = (Vec3::new(from.0.x, to.0.y, from.0.z), from.1);
+    let mut via = (Vec3::new(from.0.x, to.0.y, from.0.z), from.1);
     out_of_reach(carriers, from)?;
     out_of_reach(carriers, via)?;
-    (feed.clear)(t, from, via)?;
-    (feed.clear)(t, via, to)?;
-    let rise = match (via.0.y - from.0.y).abs() {
+    let mut rise = match (via.0.y - from.0.y).abs() {
         0 => 0,
         up => set_in_time(up),
     };
-    let slide = set_in_time(i64::try_from(far).unwrap_or(i64::MAX));
+    // Preserve the whole original plan whenever its two load sweeps pass. Failures
+    // later in admission (reach, bearing, walking or stepping aside) never select a
+    // different path, even if they share the collision refusal's name.
+    if let Err(blocked) = (feed.clear)(t, from, via).and_then(|()| (feed.clear)(t, via, to)) {
+        if blocked.name != "part.way-blocked" {
+            return Err(blocked);
+        }
+        // One deterministic existing waypoint: project the current node onto the
+        // target's lengthwise line, preserving its longitudinal position there.
+        let (x, z) = (i128::from(from.0.x - to.0.x), i128::from(from.0.z - to.0.z));
+        let along = x * i128::from(b.x) + z * i128::from(b.z);
+        let norm = i128::from(b.x).pow(2) + i128::from(b.z).pow(2);
+        if norm == 0 {
+            return Err(blocked);
+        }
+        let project = |axis: i64| {
+            i64::try_from(along * i128::from(axis) / norm)
+                .map_err(|e| refusal("part-pose", format!("{e:?}")))
+        };
+        via = (
+            to.0.plus(Vec3::new(project(b.x)?, 0, project(b.z)?))
+                .map_err(pose)?,
+            to.1,
+        );
+        out_of_reach(carriers, via)?;
+        (feed.clear)(t, from, via)?;
+        (feed.clear)(t, via, to)?;
+        // Translation uses its full 3D displacement. Rotation alone still takes
+        // the existing minimum set-in time; it cannot become an instantaneous turn.
+        rise = if from == via {
+            0
+        } else {
+            set_in_time(dist(from.0, via.0))
+        };
+    }
     let tick = sim::activity::carry::HOIST_TICK;
+    // The carriers stand until the slide starts. Judge both real hand contacts at
+    // every scheduled first-leg sample, including the endpoints and rotation.
+    for k in 0..=rise / tick {
+        out_of_reach(carriers, between(from, via, (0, rise), k * tick)?)?;
+    }
+    let (dx, dz) = (to.0.x - via.0.x, to.0.z - via.0.z);
+    let slide_far = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt();
+    let slide = set_in_time(i64::try_from(slide_far).unwrap_or(i64::MAX));
     let n = slide / tick;
     let at = |k: i64| between(via, to, (0, slide), k * tick);
     let (mut walks, mut lets, mut held) = (Vec::new(), Vec::new(), false);
