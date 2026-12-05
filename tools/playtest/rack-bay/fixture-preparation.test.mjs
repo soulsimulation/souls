@@ -70,3 +70,14 @@ test('native source mismatch fails even when a query reports proved',()=>{
   const refused=fixtureReceipt({proved:false,unproved:'blocked',geometrySources:pin.geometrySources},pin);
   assert.equal(refused.proved,false);assert.equal(refused.unproved,'blocked');
 });
+
+test('boot-bound loaded material revisions must match the selected checkout before joining',()=>{
+  const source=input();
+  const accepted={kind:'mars:deck_beam',state:{member_stand_mm:{default:850},member_across_mm:{default:450}}};
+  source.materialEntries={'mars:deck_beam':accepted};
+  const publish=entry=>{const bytes=Buffer.from(JSON.stringify(entry));source.entries.set('beam.json',bytes);source.boot.set(4,[...source.boot.get(4).filter(([name])=>name.toString()!=='beam.json'),[Buffer.from('beam.json'),sha(bytes)]]);};
+  publish({...accepted,state:{member_stand_mm:{default:760}}});
+  assert.throws(()=>fixtureCaptureInput(source),/loaded material revision differs/);
+  publish(accepted);
+  assert.deepEqual(fixtureCaptureInput(source).materialProvenance['mars:deck_beam'],{publishedSha256:sha(Buffer.from(JSON.stringify(accepted))).toString('hex')});
+});
