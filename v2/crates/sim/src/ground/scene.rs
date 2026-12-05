@@ -1104,6 +1104,17 @@ pub fn without_under_boxes<R>(f: impl FnOnce() -> R) -> R {
 /// The boxes of node `h` (an N1 `solids` row each), moved into the frame by `x`, and the box under its slots or its
 /// top ([`under_slots`]) when it has one.
 fn solids_of(tree: &Tree, h: Handle, x: &Xform, out: &mut Vec<Solid>) -> Result<(), String> {
+    solids_with_tops(tree, h, x, out, None)
+}
+
+// Collision envelopes and actual horizontal faces share the exact composed reader pose.
+fn solids_with_tops(
+    tree: &Tree,
+    h: Handle,
+    x: &Xform,
+    out: &mut Vec<Solid>,
+    mut tops: Option<&mut Vec<Solid>>,
+) -> Result<(), String> {
     let Some(node) = tree.node(h) else {
         return Ok(());
     };
@@ -1112,9 +1123,28 @@ fn solids_of(tree: &Tree, h: Handle, x: &Xform, out: &mut Vec<Solid>) -> Result<
         return Ok(());
     }
     let loose = replica::kinds::defined::carried_of(tree, node.kind().as_str(), fields);
-    out.extend(replica::kinds::solid::now(fields, x.pos, x.rot)?.into_iter().map(|b| Solid {
-        ring: b.ring, y0: b.y0, y1: b.y1, loose,
-    }));
+    out.extend(
+        replica::kinds::solid::now(fields, x.pos, x.rot)?
+            .into_iter()
+            .map(|b| Solid {
+                ring: b.ring,
+                y0: b.y0,
+                y1: b.y1,
+                loose,
+            }),
+    );
+    if let Some(tops) = tops.as_deref_mut() {
+        tops.extend(
+            replica::kinds::solid::tops(fields, x.pos, x.rot)?
+                .into_iter()
+                .map(|b| Solid {
+                    ring: b.ring,
+                    y0: b.y0,
+                    y1: b.y1,
+                    loose,
+                }),
+        );
+    }
     if replica::kinds::solid::tilted(x.rot).map_err(|e| e.to_string())? {
         return Ok(());
     }
@@ -1126,12 +1156,16 @@ fn solids_of(tree: &Tree, h: Handle, x: &Xform, out: &mut Vec<Solid>) -> Result<
     if let Some(([x0, z0, x1, z1], y0, y1)) = under_slots(tree, h, &legs) {
         let c = |u: i64, v: i64| on_plane(x, [u, v], 0).map(|p| [p.x, p.z]);
         let lift = on_plane(x, [(x0 + x1) / 2, (z0 + z1) / 2], 0)?.y;
-        out.push(Solid {
+        let infill = Solid {
             ring: [c(x0, z0)?, c(x1, z0)?, c(x1, z1)?, c(x0, z1)?],
             y0: y0 + lift,
             y1: y1 + lift,
             loose,
-        });
+        };
+        if let Some(tops) = tops {
+            tops.push(infill.clone());
+        }
+        out.push(infill);
     }
     Ok(())
 }
@@ -2158,7 +2192,9 @@ fn things_below_on(
                 } else {
                     xform_to(tree, h, frame)?
                 };
-                solids_of(tree, h, &x, &mut s.solids)?;
+                let mut tops = Vec::new();
+                solids_with_tops(tree, h, &x, &mut s.solids, Some(&mut tops))?;
+                s.tops.extend(box_tops(&tops, t));
             }
         }
         stack.extend(
@@ -2641,7 +2677,6 @@ impl Scene {
         let mut footprints = Vec::new();
         things_below_on(tree, c, ground, true, &mut s, Some(&mut footprints), t)?;
         s.footprints = footprints;
-        s.tops = box_tops(&s.solids, t);
         Ok(s)
     }
 

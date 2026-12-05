@@ -57,7 +57,7 @@ use replica::world_model::{Audience, show};
 
 use crate::activity::carry::yaw_toward;
 use crate::edit::safety::{self, Who};
-use crate::ground::scene::{F_OUTLINE, F_SOLIDS, Solid, Terrain, Xform, xform_to};
+use crate::ground::scene::{F_OUTLINE, F_SOLIDS, Terrain, Xform, xform_to};
 use crate::ground::{HUMAN_RADIUS, MARGIN};
 use crate::slots::hands::Entry;
 use crate::spots::Ground;
