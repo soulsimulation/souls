@@ -186,6 +186,7 @@ and `release.yml`'s publish makes them once, after both releases passed and Eden
 (K43, [soul-repository.md](../../docs/design/soul-repository.md#4-the-soul-release)). A file that hashes to anything
 else is refused before anything is touched; the folder before is kept as `client.previous`, and put back when the
 world's `/v1/config` does not then give the new version and hash. A rollback is the earlier pin, switched again.
+The `client-ship.yml` that will run it needs a concurrency group of its own, so two switches never run at once.
 
 ## A rollback
 

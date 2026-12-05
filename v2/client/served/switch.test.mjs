@@ -7,9 +7,9 @@
 import { strict as assert } from 'node:assert';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { siteRoutes } from '../../tools/origin/site.mjs';
@@ -52,6 +52,7 @@ before(async () => {
       let body; try { body = readFileSync(join(releases, path.slice(10))); } catch { res.writeHead(404); return res.end(); }
       res.writeHead(200, { 'content-type': 'application/x-tar' }); return res.end(body);
     }
+    if (path.startsWith('/hang/')) return; // a world that never answers
     if (path.startsWith('/stale/')) {      // a world on another machine, still on the folder it had
       const a = answer(stale, path);
       if (!a) { res.writeHead(404); return res.end(); }
@@ -63,7 +64,7 @@ before(async () => {
   origin = `http://127.0.0.1:${server.address().port}`;
   site = `${origin}/w/eden`;
 });
-after(() => { server?.close(); rmSync(scratch, { recursive: true, force: true }); });
+after(() => { server?.closeAllConnections(); server?.close(); rmSync(scratch, { recursive: true, force: true }); });
 
 const config = async (world = site) => (await (await fetch(`${world}/v1/config`)).json()).soulClient;
 const tree = (dir) => Object.fromEntries(readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile())
@@ -151,4 +152,58 @@ test('K43: a world that does not then give the new release gets the earlier fold
   assert.deepEqual(tree(served), servedBefore);
   assert.deepEqual(await config(), before);
   assert.deepEqual(readdirSync(lib).filter((n) => n.startsWith('.')), [], 'no staging left');
+});
+
+test('K43: a release past the pin\'s length is refused while it streams; a world that does not answer in time gets the earlier folder back', async () => {
+  const atStart = tree(lib), before = await config();
+  await assert.rejects(switchRelease({ served, pin: { ...pins[R1], bytes: 1000 }, from: `${origin}/releases/soul-client-${R1}.tar` }),
+    { code: 'switch.too-large', message: /runs past 1000 bytes; nothing changed/ });
+  assert.deepEqual(tree(lib), atStart);
+  const servedBefore = tree(served), t0 = Date.now();
+  await assert.rejects(switchRelease({ served, pin: pins[R1], from: join(releases, `soul-client-${R1}.tar`), check: `${origin}/hang/w/eden`, checkMs: 300 }),
+    { code: 'switch.not-served', message: /gives no client, not 1\.0\.0/ });
+  assert.ok(Date.now() - t0 < 5000, 'the check gave up in time');
+  assert.deepEqual(tree(served), servedBefore, 'the old folder is back in place');
+  assert.deepEqual(await config(), before, 'the world serves the release before');
+  assert.deepEqual(readdirSync(lib).filter((n) => n.startsWith('.')), [], 'no staging left');
+});
+
+test('K43: a run after a stop between the two renames keeps the one copy left as the kept one', async () => {
+  const was = (await config()).version;
+  rmSync(`${served}.previous`, { recursive: true, force: true });
+  renameSync(served, `${served}.previous`);   // the stop: the folder moved aside, the new one not yet in place
+  const r = await switchRelease({ served, pin: pins[R1], from: join(releases, `soul-client-${R1}.tar`), check: site });
+  assert.deepEqual([r.ok, r.version, r.from.version, r.kept], [true, R1, was, `${served}.previous`], JSON.stringify(r));
+  assert.equal(JSON.parse(readFileSync(join(`${served}.previous`, 'soul-client.json'), 'utf8')).version, was, 'the one copy left was not deleted');
+  assert.equal((await config()).version, R1);
+});
+
+test('K43: a rename that fails puts the old folder back, still served', async () => {
+  const servedBefore = tree(served), before = await config();
+  let failed = 0;
+  const rename = (a, b) => {
+    if (b === served && a.includes(`${sep}.client.`)) { failed++; throw Object.assign(new Error('injected rename failure'), { code: 'EIO' }); }
+    return renameSync(a, b);
+  };
+  await assert.rejects(switchRelease({ served, pin: pins[R2], from: join(releases, `soul-client-${R2}.tar`), rename }), /injected rename failure/);
+  assert.equal(failed, 1);
+  assert.deepEqual(tree(served), servedBefore, 'the old folder is back in place');
+  assert.deepEqual(await config(), before, 'and served');
+  assert.deepEqual(readdirSync(lib).filter((n) => n.startsWith('.')), [], 'no staging left');
+});
+
+test('K43: a release holding a file soul-client.json does not list, or a link in place of a file, is refused', async () => {
+  const atStart = tree(lib), pkg = join(scratch, 'pkg');
+  const release = (name, change) => {
+    const set = join(scratch, `set-${name}`), tar = join(scratch, `${name}.tar`);
+    build({ out: set, version: R2, pkg });
+    change(set);
+    assert.equal(spawnSync('tar', ['-cf', tar, '-C', set, '.'], { env: { ...process.env, COPYFILE_DISABLE: '1' } }).status, 0);
+    return { from: tar, pin: { version: R2, sha256: sha(readFileSync(tar)) } };
+  };
+  const extra = release('extra', (set) => writeFileSync(join(set, 'extra.sh'), 'echo hi\n'));
+  await assert.rejects(switchRelease({ served, ...extra }), { code: 'switch.not-a-release', message: /holds extra\.sh, not a file soul-client\.json lists/ });
+  const link = release('link', (set) => { rmSync(join(set, 'skill.md')); symlinkSync('eden.mjs', join(set, 'skill.md')); });
+  await assert.rejects(switchRelease({ served, ...link }), { code: 'switch.not-a-release', message: /holds skill\.md/ });
+  assert.deepEqual(tree(lib), atStart);
 });
