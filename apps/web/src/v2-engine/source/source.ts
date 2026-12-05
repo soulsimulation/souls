@@ -71,6 +71,16 @@ export type NodeRec = {
   /** A named place's (or room's, or thing's) public name: import-eden's field 4, by its hash, with the words from the
    *  text files' `[hash, words]` rows (#3574); null while unknown. */
   placeName?: string | null;
+  /** K18 (#6069): a creator's aliases for it (field 101, one a line) and description (field 106), by reference until
+   *  their words are read, then the words; null while unknown (docs/design/soul-catalog.md section 3). */
+  aliases?: string | null;
+  what?: string | null;
+  /** Its field 4 holds a creator's words (`{21: id}`), not the import's name hash. */
+  creatorNamed?: true;
+  /** A named place's building and storey (field 107: the building's id, and its level when it names one). */
+  placeIn?: { building: string; level: number | null };
+  /** A labelled part's box (field 108): `[cx, cy, cz, hx, hy, hz]` mm in its own frame. */
+  partBox?: number[];
   /** The world node's day, night and weather fields (E6; V19, `sky/record.ts`). */
   sky?: SkyFields;
   /** The world node's default body family (#5068, field 146; `family-record.ts`): which slot of a default body is which hand. */
