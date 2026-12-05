@@ -166,6 +166,17 @@ test('saving appends only what is new, holds the loop a few milliseconds, and a 
   assert.equal(loaded.held, 3000 + 2 + 4);
 });
 
+test('a stop while a save is under way finishes it: the copy on disk is whole', async () => {
+  const paths = pathsOf(), copy = new wire.Copy(), saver = new CopySaver({ paths, identity, copy, every: 60_000 });
+  sync(copy, world(3000), saver); // the first save of a cold start: every record
+  const saving = saver.save();
+  saver.stop(); // as the daemon stops right after its first look
+  await saving;
+  const again = new wire.Copy();
+  assert.equal(loadInto(again, readSaved(paths, identity)).held, 3000 + 4);
+  assert.equal(again.roots(), copy.roots());
+});
+
 test('a file holding more than twice what the copy holds is rewritten whole beside and renamed', async () => {
   const paths = pathsOf(), copy = new wire.Copy(), saver = new CopySaver({ paths, identity, copy, every: 0, compactLeast: 0 });
   let grew = 0;

@@ -16,9 +16,10 @@
 // records, never saved.
 //
 // Saving is off the command path: what a sync's answers brought is noted by hash as they come (`took`), and written
-// after a sync that changed the roots, at most once every SAVE_EVERY ms, by asynchronous writes; on a clean stop at
-// once (`stop`). When the file holds more than twice what the copy holds, it is rewritten whole beside and renamed,
-// after a walk of the copy from its roots in slices.
+// after a sync that changed the roots, at most once every SAVE_EVERY ms: read out a slice a turn of the loop, and
+// written off the loop a CHUNK at a time (a slow disk never holds a command); on a clean stop, synchronously at once,
+// finishing a write under way (`stop`). When the file holds more than twice what the copy holds, it is rewritten
+// whole beside and renamed, after a walk of the copy from its roots in slices.
 
 import { closeSync, existsSync, openSync, readFileSync, renameSync, writeFileSync, writeSync } from 'node:fs';
 import { open, rename, writeFile } from 'node:fs/promises';
@@ -28,6 +29,8 @@ export const COPY_FORMAT = 'souls-copy/1';
 export const SAVE_EVERY = 30_000;
 /** Records a compaction walk reads in one turn of the loop. */
 const WALK_SLICE = 400;
+/** Bytes a save writes at a time (a stop finishes what a save began, from where it got to). */
+const CHUNK = 1 << 20;
 /** A records file smaller than this (bytes) is never rewritten whole. */
 const COMPACT_LEAST = 256 * 1024;
 const HASH = 34;
@@ -162,6 +165,8 @@ export class CopySaver {
     this.savedAt = -Infinity;
     this.timer = null;
     this.busy = false;
+    this.job = null; // an append under way: `{buf, at, taken}`
+    this.stopping = false;
     this.slowest = 0; // ms: the longest a save held the loop in one turn
   }
 
@@ -197,7 +202,7 @@ export class CopySaver {
 
   /** The next save, SAVE_EVERY after the last (one at a time: a save under way schedules the next as it ends). */
   schedule() {
-    if (this.timer || this.busy || this.ended()) return;
+    if (this.timer || this.busy || this.stopping || this.ended()) return;
     const wait = Math.max(0, this.savedAt + this.every - performance.now());
     this.timer = setTimeout(() => { this.timer = null; this.save(); }, wait);
     this.timer.unref?.();
@@ -250,25 +255,27 @@ export class CopySaver {
 
   /** Writes what is new, then the head beside and renamed in; or the whole file, when it is over twice the copy. */
   async save() {
-    if (this.busy || this.ended() || !this.last || !this.dirty) return;
+    if (this.busy || this.stopping || this.ended() || !this.last || !this.dirty) return;
     this.busy = true;
     this.dirty = false;
     try {
       // By bytes: a big record that changes (a ground a body moves on) is one entry, and many bytes.
       if (this.length >= this.compactLeast && this.length > 2 * (this.heldBytes + (HASH + 4) * this.held)) { await this.compact(); return; }
       const last = this.last, finished = this.finished;
-      const { out, taken } = await this.entries(true), buf = Buffer.concat(out);
-      const fh = await open(this.paths.copy, this.fresh ? 'w' : 'r+', 0o600);
-      try { if (buf.length) await fh.write(buf, 0, buf.length, this.length); await fh.datasync(); } finally { await fh.close(); }
-      this.fresh = false;
-      this.length += buf.length;
-      for (const h of taken) { this.inFile.add(h); this.pending.delete(h); }
+      const { out, taken } = await this.entries(true);
+      if (this.stopping) return;
+      // Written a chunk at a time off the loop; a stop that comes meanwhile writes the rest itself (`stop`), the
+      // same bytes at the same places.
+      this.job = { buf: Buffer.concat(out), at: 0, taken };
+      if (this.fresh) { closeSync(openSync(this.paths.copy, 'w', 0o600)); this.fresh = false; }
+      while (this.job.at < this.job.buf.length) {
+        await this.writeChunkOff(this.paths.copy, this.job, this.length);
+        if (this.stopping) return; // the stop wrote the rest
+      }
+      this.finishJob();
       // A sync that ended meanwhile may have let go of a record `last` names before it was read: the next save.
       if (this.finished !== finished) { this.dirty = true; return; }
-      const t0 = performance.now(), head = this.headOf(this.length, last);
-      this.slowest = Math.max(this.slowest, performance.now() - t0);
-      await writeFile(`${this.paths.copyHead}.tmp`, head, { mode: 0o600 });
-      await rename(`${this.paths.copyHead}.tmp`, this.paths.copyHead);
+      await this.writeHeadOff(last);
     } catch (e) {
       this.log(`copy: not saved (${e.code ?? e.message})`);
     } finally {
@@ -296,39 +303,97 @@ export class CopySaver {
       }
       this.slowest = Math.max(this.slowest, performance.now() - t0);
       await new Promise((r) => setImmediate(r));
-      if (this.copy.roots() !== roots || this.ended()) return null;
+      if (this.copy.roots() !== roots || this.ended() || this.stopping) return null;
     }
     return { out, seen };
   }
 
-  /** The whole file written anew beside and renamed in, then its head. */
-  async compact() {
-    const walked = await this.walk();
-    if (!walked) { this.dirty = true; return; }
-    const buf = Buffer.concat(walked.out), head = this.headOf(buf.length);
-    await writeFile(`${this.paths.copy}.tmp`, buf, { mode: 0o600 });
-    await writeFile(`${this.paths.copyHead}.tmp`, head, { mode: 0o600 });
-    await rename(`${this.paths.copy}.tmp`, this.paths.copy);
-    await rename(`${this.paths.copyHead}.tmp`, this.paths.copyHead);
-    this.fresh = false;
-    this.length = buf.length;
-    this.inFile = walked.seen;
-    for (const h of walked.seen) this.pending.delete(h);
+  /** Up to `most` bytes more of `job` written into `file` at `base`, by one synchronous write (a stop). */
+  writeChunk(file, job, base, most = CHUNK) {
+    const t0 = performance.now(), fd = openSync(file, 'r+');
+    try {
+      const n = Math.min(most, job.buf.length - job.at);
+      writeSync(fd, job.buf, job.at, n, base + job.at);
+      job.at += n;
+    } finally { closeSync(fd); }
+    this.slowest = Math.max(this.slowest, performance.now() - t0);
   }
 
-  /** A clean stop: what is not yet written, written now (unless a write is under way, which the head still bounds). */
+  /** Up to CHUNK bytes more of `job` written into `file` at `base`, off the loop. */
+  async writeChunkOff(file, job, base) {
+    const fh = await open(file, 'r+');
+    try {
+      const n = Math.min(CHUNK, job.buf.length - job.at);
+      await fh.write(job.buf, job.at, n, base + job.at);
+      job.at += n;
+    } finally { await fh.close(); }
+  }
+
+  /** The head of the sync `last`, written beside and renamed in, off the loop. A stop meanwhile leaves it to land. */
+  async writeHeadOff(last = this.last) {
+    const t0 = performance.now(), text = this.headOf(this.length, last);
+    this.slowest = Math.max(this.slowest, performance.now() - t0);
+    this.headWriting = true;
+    try {
+      await writeFile(`${this.paths.copyHead}.tmp`, text, { mode: 0o600 });
+      await rename(`${this.paths.copyHead}.tmp`, this.paths.copyHead);
+    } finally { this.headWriting = false; }
+  }
+
+  /** The appended job's records are in the file: its valid length moves past them. */
+  finishJob() {
+    this.length += this.job.buf.length;
+    for (const h of this.job.taken) { this.inFile.add(h); this.pending.delete(h); }
+    this.job = null;
+  }
+
+  /** The head of the sync `last` for the file as it is, beside and renamed in. */
+  writeHead(last = this.last) {
+    const t0 = performance.now();
+    writeFileSync(`${this.paths.copyHead}.tmp`, this.headOf(this.length, last), { mode: 0o600 });
+    renameSync(`${this.paths.copyHead}.tmp`, this.paths.copyHead);
+    this.slowest = Math.max(this.slowest, performance.now() - t0);
+  }
+
+  /** The whole file written anew beside, a chunk at a time, and renamed in, then its head. A stop meanwhile leaves it. */
+  async compact() {
+    const walked = await this.walk();
+    if (!walked) { if (!this.stopping) this.dirty = true; return; }
+    const tmp = `${this.paths.copy}.tmp`, job = { buf: Buffer.concat(walked.out), at: 0 };
+    writeFileSync(tmp, '', { mode: 0o600 });
+    while (job.at < job.buf.length) {
+      await this.writeChunkOff(tmp, job, 0);
+      if (this.stopping) return;
+    }
+    // In the same turn as the check above, so a stop cannot append to the file this one replaces.
+    renameSync(tmp, this.paths.copy);
+    this.fresh = false;
+    this.length = job.buf.length;
+    this.inFile = walked.seen;
+    for (const h of walked.seen) this.pending.delete(h);
+    await this.writeHeadOff();
+  }
+
+  /** A clean stop: an append under way finished, and what is not yet written written now, then the head. */
   stop() {
     clearTimeout(this.timer);
     this.timer = null;
-    if (this.busy || !this.last || (!this.dirty && this.pending.size === 0)) return;
+    this.stopping = true;
+    const appending = this.job !== null;
+    if (!this.last || (!appending && !this.dirty && this.pending.size === 0)) return;
     try {
-      const { out, taken } = this.entriesNow(), buf = Buffer.concat(out), head = this.headOf(this.length + buf.length);
-      const fd = openSync(this.paths.copy, this.fresh ? 'w' : 'r+', 0o600);
-      try { if (buf.length) writeSync(fd, buf, 0, buf.length, this.length); } finally { closeSync(fd); }
-      this.length += buf.length;
-      for (const h of taken) { this.inFile.add(h); this.pending.delete(h); }
-      writeFileSync(`${this.paths.copyHead}.tmp`, head, { mode: 0o600 });
-      renameSync(`${this.paths.copyHead}.tmp`, this.paths.copyHead);
+      if (appending) {
+        while (this.job.at < this.job.buf.length) this.writeChunk(this.paths.copy, this.job, this.length, Infinity);
+        this.finishJob();
+      }
+      const { out, taken } = this.entriesNow();
+      this.job = { buf: Buffer.concat(out), at: 0, taken };
+      if (this.fresh) { closeSync(openSync(this.paths.copy, 'w', 0o600)); this.fresh = false; }
+      this.writeChunk(this.paths.copy, this.job, this.length, Infinity);
+      this.finishJob();
+      // A head being written for an earlier sync is left to land: either head is whole, and names only records the
+      // file holds below its length, so a start loads it and compares for the rest.
+      if (!this.headWriting) this.writeHead();
     } catch (e) {
       this.log(`copy: not saved at stop (${e.code ?? e.message})`);
     }
