@@ -1946,12 +1946,13 @@ mod each_step {
         assert_eq!(depth(band[0] + 30_000), 29_000);
     }
 
-    /// Begun 10 mm into a wall, the frame may drift 2.8 mm deeper (its carriers re-derived under load), never 6 mm;
-    /// crept 1 mm a step, each step from the depth it began at, it is refused at the step past [`DRIFT_SLACK`] (#6152).
+    /// Begun 10 mm into a wall, the frame never goes deeper: no slack for its carriers' drift since a carry keeps its
+    /// part where it rests ([`DRIFT_SLACK`] is 0, #6152). 2.8 mm deeper is refused; along the wall, or out of it, it
+    /// passes; crept 1 mm a step, each step from the depth it began at, it is refused at the first.
     #[test]
-    fn a_load_drifts_no_more_than_drift_slack_deeper_than_it_began() {
+    fn a_load_never_goes_deeper_than_it_began() {
         use super::super::{DRIFT_SLACK, no_deeper};
-        assert_eq!(DRIFT_SLACK, 5_000);
+        assert_eq!(DRIFT_SLACK, 0);
         let load = frame();
         let wall: Quad = [
             [-8 * M, 590_000],
@@ -1962,13 +1963,17 @@ mod each_step {
         let fixed = Fixed::with_heights(vec![wall], vec![[0, 2 * M]]);
         let began = [(wall, 10_000)];
         let start = held_at(&load, 0, 0);
-        assert_eq!(
-            no_deeper(&fixed, &load, start, held_at(&load, 0, 2_800), &began),
-            Ok(vec![12_800])
-        );
-        let r = no_deeper(&fixed, &load, start, held_at(&load, 0, 6_000), &began).unwrap_err();
+        let r = no_deeper(&fixed, &load, start, held_at(&load, 0, 2_800), &began).unwrap_err();
         assert_eq!(r.name, "carry-load-blocked");
-        let crept = (1..=10)
+        assert_eq!(
+            no_deeper(&fixed, &load, start, held_at(&load, M, 0), &began),
+            Ok(vec![10_000])
+        );
+        assert_eq!(
+            no_deeper(&fixed, &load, start, held_at(&load, 0, -2_800), &began),
+            Ok(vec![7_200])
+        );
+        let crept = (1..=3)
             .map(|k| {
                 let (was, now) = (
                     held_at(&load, 0, (k - 1) * 1_000),
@@ -1977,12 +1982,7 @@ mod each_step {
                 no_deeper(&fixed, &load, was, now, &began).is_ok()
             })
             .collect::<Vec<_>>();
-        assert_eq!(
-            crept,
-            [
-                true, true, true, true, true, false, false, false, false, false
-            ]
-        );
+        assert_eq!(crept, [false, false, false]);
     }
 }
 
@@ -2264,8 +2264,8 @@ mod retake {
     const FRAME: [i64; 3] = [1_219_000, 2_438_000, 76_000];
     /// How near the frame stands to the leg as it was set down, µm: within the 5 mm the fault was seen at (4.6 mm).
     const GAP: i64 = 4_600;
-    /// How deep the true frame may be measured in the leg, µm: [`DRIFT_SLACK`] (its carriers' drift, #6152) and a tenth
-    /// of a millimetre, as integer turns round at the micrometre. The fault is 20 mm deep.
+    /// How deep the true frame may be measured in the leg, µm: [`DRIFT_SLACK`] (none since #6152) and a tenth of a
+    /// millimetre, as integer turns round at the micrometre. The fault is 20 mm deep.
     const TOLERANCE: f64 = DRIFT_SLACK as f64 + 100.0;
 
     fn upright() -> Load {
@@ -2311,12 +2311,36 @@ mod retake {
         least.max(0.0)
     }
 
+    /// A frame taken again ([`taken`]): the crew's node on the tree, its carry on its take's track, where its carriers
+    /// stand, the leg beside it and the frame where it rested.
+    struct Taken {
+        tree: replica::tree::Tree,
+        carry: Carry,
+        activity: replica::ids::Id,
+        front: Vec3,
+        back: Vec3,
+        fixed: Fixed,
+        leg_ring: Vec<[f64; 2]>,
+        inside: Quat,
+        /// The frame's footprint where it rested, and its crew's node there.
+        ring: Vec<[f64; 2]>,
+        rest: (Vec3, Quat),
+        times: (replica::time::Micros, replica::time::Micros),
+    }
+
+    impl Taken {
+        /// The crew's node's pose as last written.
+        fn node(&self) -> (Vec3, Quat) {
+            let n = self.tree.node(self.tree.handle(self.activity).unwrap()).unwrap();
+            let p = n.place().unwrap();
+            (p.position, p.orientation)
+        }
+    }
+
     /// The frame taken again where it was set down, turned 1.633 degrees from its carriers' line (as on #6022's CI
     /// run), a trestle's leg (60 mm square, 0.9 m tall) [`GAP`] beside it; its carriers stand with their middle
-    /// `toward` µm from the frame's, across their line, toward the leg's side when positive. Each tick of the lift's
-    /// track, as long as the carriers stand, is stepped; returns each sample written (how deep the frame is in the
-    /// leg, µm), and the refusal that stopped it, if any.
-    fn retake(toward: i64) -> (Vec<f64>, Option<&'static str>) {
+    /// `toward` µm from the frame's, across their line, toward the leg's side when positive.
+    fn taken(toward: i64) -> Taken {
         let mut mint = Minter::new(Scope([0x57; 16]));
         let w = testworld::generate(1, 40).unwrap();
         let (mut tree, rules, ground, root) = with_carry(&w.text, &[]);
@@ -2380,36 +2404,50 @@ mod retake {
             Vec3::new(x - span / 2, 0, z + toward),
         );
         let hands = Carry::pose_at(front, back, STAND_LIFT).unwrap();
-        let (t0, t1) = carry
+        let times = carry
             .take_up(0, rest, hands, span, (ground, rest.0, inside))
             .unwrap();
-        // Precondition: the held outline, between the carriers where the take put them, begins in the leg.
+        // Precondition: the held outline where the take holds it begins in the leg.
         let (plan, _) = carry.load.as_held().unwrap();
-        let held = outline([front.x, front.z], [back.x, back.z], &plan);
+        let (f, b) = carry.ends().unwrap().unwrap();
         assert_eq!(
-            fixed.hits(&held),
+            fixed.hits(&outline(f, b, &plan)),
             vec![leg],
             "the held outline begins in the leg"
         );
+        Taken {
+            tree,
+            carry,
+            activity,
+            front,
+            back,
+            fixed,
+            leg_ring,
+            inside,
+            ring,
+            rest,
+            times,
+        }
+    }
+
+    /// [`taken`], then each tick of the lift's track, as long as the carriers stand, stepped: each sample written (how
+    /// deep the frame is in the leg, µm), and the refusal that stopped it, if any.
+    fn retake(toward: i64) -> (Vec<f64>, Option<&'static str>) {
+        let mut k = taken(toward);
         let mut written = Vec::new();
-        let mut t = t0;
-        while t < t1 + 2 * TICK {
+        let mut t = k.times.0;
+        while t < k.times.1 + 2 * TICK {
             t += TICK;
-            if let Err(r) = carry.step(&mut tree, t, front, back, &fixed) {
+            if let Err(r) = k.carry.step(&mut k.tree, t, k.front, k.back, &k.fixed) {
                 return (written, Some(r.name));
             }
-            let n = tree.node(tree.handle(activity).unwrap()).unwrap();
-            let p = n.place().unwrap();
-            written.push(depth(
-                &frame_ring((p.position, p.orientation), inside),
-                &leg_ring,
-            ));
+            written.push(depth(&frame_ring(k.node(), k.inside), &k.leg_ring));
         }
         (written, None)
     }
 
-    /// Taken again with its carriers' middle 30 mm toward the leg: the frame never goes into the leg. Its lift is
-    /// refused `carry-load-blocked` before the sample that would take it there (worldd then sets it down where it was).
+    /// Taken again with its carriers' middle 30 mm toward the leg: the frame never goes into the leg. Its lift goes
+    /// straight up (#6152) and runs to its end.
     #[test]
     fn a_retake_set_down_within_5_mm_of_a_leg_never_puts_the_frame_in_it() {
         let (written, stopped) = retake(30_000);
@@ -2422,24 +2460,145 @@ mod retake {
                 "sample {k}: the frame is {d:.0} µm into the leg: {written:?}"
             );
         }
-        assert_eq!(
-            stopped,
-            Some("carry-load-blocked"),
-            "stopped before the leg"
-        );
+        assert_eq!(stopped, None, "lifted straight up: {written:?}");
+        assert!(written.len() >= 3, "the whole lift: {written:?}");
     }
 
     /// Taken again with its carriers off-centre, their middle 7.4 mm toward the leg (drifted, as under load): the lift
-    /// takes the frame a few millimetres into the leg, within [`DRIFT_SLACK`], and is not refused (#6152 lifts it
-    /// straight up instead).
+    /// goes straight up (#6152), never into the leg, and is not refused.
     #[test]
     fn a_retake_whose_carriers_drifted_toward_a_leg_is_not_refused() {
         let (written, stopped) = retake(7_400);
         println!("drifted: the frame's depth in the leg at each sample written, µm: {written:?}");
         assert_eq!(stopped, None, "{written:?}");
-        assert!(written.len() >= 12, "the whole lift: {written:?}");
-        let most = written.iter().copied().fold(0.0, f64::max);
-        assert!(most > 0.0 && most <= TOLERANCE, "{written:?}");
+        assert!(written.len() >= 3, "the whole lift: {written:?}");
+        assert!(written.iter().all(|d| *d == 0.0), "{written:?}");
+    }
+
+    /// The most a footprint `a` is from `b`, corner for corner, µm.
+    fn moved(a: &[[f64; 2]], b: &[[f64; 2]]) -> f64 {
+        a.iter()
+            .zip(b)
+            .map(|(p, q)| (p[0] - q[0]).hypot(p[1] - q[1]))
+            .fold(0.0, f64::max)
+    }
+
+    /// #6152 H1: a take lifts its part straight up from where it rests. Its carriers stand 30 mm off its middle, their
+    /// line turned 1.633 degrees from it: at every sample of the take's track the frame's footprint is where it rested
+    /// (to a micrometre or two of integer turns), and it rises; its carriers reach. A lift does the same: a board lying
+    /// 1.6 degrees off its carriers' line and 30 mm off their middle is held where it lies, turned as it lies.
+    #[test]
+    fn h1_a_take_lifts_its_part_straight_up_and_its_carriers_reach() {
+        let mut k = taken(30_000);
+        let rest = k.rest;
+        let mut t = k.times.0;
+        let mut rises = Vec::new();
+        while t < k.times.1 + 2 * TICK {
+            t += TICK;
+            k.carry
+                .step(&mut k.tree, t, k.front, k.back, &k.fixed)
+                .unwrap();
+            let (p, q) = k.node();
+            let off = moved(&frame_ring((p, q), k.inside), &k.ring);
+            assert!(off <= 3.0, "at {t}: the frame moved {off} µm on the plan");
+            rises.push(p.y);
+        }
+        assert!(rises.len() >= 3, "{rises:?}");
+        assert!(rises.windows(2).all(|w| w[1] >= w[0]), "it rises: {rises:?}");
+        assert_eq!(rises.last(), Some(&STAND_LIFT), "into its carriers' hands");
+        let (p, _) = k.node();
+        assert_eq!((p.x, p.z), (rest.0.x, rest.0.z), "where it rested");
+        assert!(
+            (p.z - (k.front.z + k.back.z) / 2).abs() >= 29_000,
+            "held off its carriers' middle: {p:?}"
+        );
+        // A lift's node: a board lying 1.6 degrees off its carriers' line, its middle 30 mm off theirs.
+        let lies = (Vec3::new(10_000, 0, -30_000), Quat::from_yaw_mdeg(1_600).unwrap());
+        let (front, back) = (Vec3::new(1_200_000, 0, 0), Vec3::new(-1_200_000, 0, 0));
+        let hands = Carry::pose_at(front, back, super::super::HEIGHT).unwrap();
+        let up = Carry::straight_up(lies, hands).unwrap();
+        assert_eq!(up.1, lies.1, "turned as it lies");
+        assert_eq!(
+            up.0,
+            Vec3::new(lies.0.x, super::super::HEIGHT, lies.0.z),
+            "straight up"
+        );
+        k.carry.load = Load::board();
+        k.carry.hold_at(hands, up).unwrap();
+        let held = k.carry.node_at(front, back).unwrap();
+        assert!(
+            (held.0.x - up.0.x).abs() <= 2 && (held.0.z - up.0.z).abs() <= 2 && held.1 == up.1,
+            "held where it lay: {held:?} for {up:?}"
+        );
+    }
+
+    /// #6152 H2: the carry keeps its offset through every step and the set-down. Once the frame is in its carriers'
+    /// hands they walk 1 m along +x, each drifting up to 3 mm either way along and across their line at every tick: the
+    /// frame's path is their common motion (their middle's), to a tenth of a millimetre, its turn within their line's,
+    /// and it is never re-centred on them. Set down, it goes straight down from where it is held.
+    #[test]
+    fn h2_the_carry_keeps_its_offset_as_its_carriers_drift() {
+        let mut k = taken(30_000);
+        let open = Fixed::new(Vec::new());
+        let mut t = k.times.0;
+        while k.carry.lifting() {
+            t += TICK;
+            k.carry.step(&mut k.tree, t, k.front, k.back, &open).unwrap();
+        }
+        let (start, turn) = k.node();
+        let mid = |f: Vec3, b: Vec3| Vec3::new((f.x + b.x) / 2, 0, (f.z + b.z) / 2);
+        let m0 = mid(k.front, k.back);
+        let off = start.z - m0.z;
+        assert!(off.abs() >= 29_000, "held 30 mm off their middle: {off}");
+        let drift = [
+            3_000, -3_000, 1_500, -2_000, 0, 2_500, -1_000, 3_000, -3_000, 2_000,
+        ];
+        let x = Vec3::new(1 << 20, 0, 0);
+        // How far apart two turns' +x are on the plan, radians (small).
+        let apart = |a: Quat, b: Quat| {
+            let (u, v) = (a.rotate(x).unwrap(), b.rotate(x).unwrap());
+            (u.x as f64 * v.z as f64 - u.z as f64 * v.x as f64) / 2f64.powi(40)
+        };
+        let (mut f, mut b) = (k.front, k.back);
+        for s in 0..50 {
+            t += TICK;
+            let walk = 20_000 * (s + 1);
+            let d = |n: usize| drift[(s as usize + n) % drift.len()];
+            f = Vec3::new(k.front.x + walk + d(0), 0, k.front.z + d(3));
+            b = Vec3::new(k.back.x + walk + d(5), 0, k.back.z + d(7));
+            k.carry.step(&mut k.tree, t, f, b, &open).unwrap();
+            let (p, q) = k.node();
+            let m = mid(f, b);
+            let (dx, dz) = (p.x - (start.x + m.x - m0.x), p.z - (start.z + m.z - m0.z));
+            assert!(
+                dx.abs() <= 100 && dz.abs() <= 100,
+                "step {s}: {dx}, {dz} µm off its carriers' common motion"
+            );
+            assert!(
+                (p.z - m.z - off).abs() <= 100,
+                "step {s}: never re-centred"
+            );
+            // Its turn is its carriers' line's (a take holds it so), within 0.2 degrees of where it was.
+            let line = super::super::yaw_toward([f.x - b.x, f.z - b.z]).unwrap();
+            assert!(apart(line, q).abs() <= 0.000_1, "step {s}");
+            assert!(apart(turn, q).abs() <= 0.003_5, "step {s}");
+        }
+        // Set down: from where it is held, straight down, to rest under it (not under its carriers' middle).
+        let held = k.node();
+        let ground = k.carry.ground;
+        let transfer = replica::ids::Id::new(Scope([0x57; 16]), 9_999_999).unwrap();
+        k.carry
+            .set_down(&k.tree, t, ground, f, b, None, transfer)
+            .unwrap();
+        let h = k.carry.hoist.expect("a set-down's track");
+        assert_eq!(h.from, held, "from where it is held");
+        assert_eq!((h.to.0.x, h.to.0.z), (held.0.x, held.0.z), "straight down");
+        assert!(
+            (h.rest.1.x - held.0.x).abs() <= 2 && (h.rest.1.z - held.0.z).abs() <= 2,
+            "to rest under it: {:?} under {:?}",
+            h.rest,
+            held
+        );
     }
 
     /// Taken again with its carriers' middle 10 mm away from the leg: its held outline still begins in the leg's box,
