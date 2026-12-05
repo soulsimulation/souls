@@ -30,6 +30,30 @@
   "loose": {
     "ever": true
   },
+  "looks": {
+    "shape": {
+      "round": 4,
+      "shapes": [
+        { "kind": "box", "at": [0, 50, 0], "size": [1270, 100, 795], "tint": "hearthstone" },
+        { "kind": "box", "at": [0, 755, -297], "size": [1270, 1310, 200], "tint": "stone" },
+        { "kind": "box", "at": [-525, 525, 99], "size": [220, 850, 592], "tint": "stone" },
+        { "kind": "box", "at": [525, 525, 99], "size": [220, 850, 592], "tint": "stone" },
+        { "kind": "box", "at": [0, 1000, 77], "size": [1270, 100, 640], "tint": "mantel" },
+        { "kind": "box", "at": [0, 1230, -100], "size": [800, 360, 300], "tint": "stone" },
+        { "kind": "box", "at": [0, 530, -191], "size": [810, 840, 10], "tint": "soot" },
+        { "kind": "box", "at": [0, 140, 50], "size": [500, 30, 300], "tint": "iron" },
+        { "kind": "cyl", "at": [0, 215, -10], "r": 60, "h": 520, "tint": "log", "segments": 8, "roll": 90000 },
+        { "kind": "cyl", "at": [0, 215, 110], "r": 60, "h": 520, "tint": "log", "segments": 8, "roll": 90000 },
+        { "kind": "cyl", "at": [0, 320, 50], "r": 55, "h": 460, "tint": "log", "segments": 8, "roll": 90000 },
+        { "kind": "cone", "at": [0, 450, 50], "r": 170, "h": 360, "segments": 7, "tint": "flame", "glow": 900, "role": "flame", "pivot": [0, 270, 50] },
+        { "kind": "cone", "at": [0, 420, 55], "r": 90, "h": 260, "segments": 6, "tint": "ember", "glow": 1000, "role": "flame", "pivot": [0, 290, 55] },
+        { "kind": "cyl", "at": [0, 875, 40], "r": 12, "h": 150, "tint": "iron", "segments": 6 },
+        { "kind": "sphere", "at": [0, 700, 40], "r": 100, "segments": 8, "tint": "iron" }
+      ],
+      "palette": { "hearthstone": "#5e574c", "stone": "#7a7164", "mantel": "#5b3a22", "soot": "#24211e", "iron": "#3a3733", "log": "#6b4a2e", "flame": "#ffae42", "ember": "#ffd27a" },
+      "tags": ["camping", "fire", "hearth", "fireplace", "object"]
+    }
+  },
   "text": {
     "card": "A stone hearth with a log fire and a cooking hook: warm up by it.",
     "camp": "camp",
