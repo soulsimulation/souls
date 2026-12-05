@@ -229,7 +229,12 @@ async function served(name, world, dir, { bin, pkg }) {
     await ask({ op: 'stop' }, 5000).catch(() => {});
     await stopAll(procs.splice(0));
   };
-  return { ask, rows, stop };
+  // #6190: the Soul is scored with no body; then it is named, so it joins the world, and its body's id is given.
+  const born = async () => {
+    await run(process.execPath, [join(v2, 'client/src/cli/souls.mjs'), 'profile', 'name', 'Searcher', '--soul', soul], null, { cwd: folder, env: { SOULS_HOME: home, SOULS_REPLICA_PKG: pkg } });
+    return waitFor(`${name}'s Soul's body`, async () => (await ask({ op: 'status' })).body, 30_000);
+  };
+  return { ask, rows, stop, born };
 }
 
 /** The accepted ids that do not name the row the set says, in this world's copy. */
@@ -272,6 +277,13 @@ async function main(argv) {
           results.push({ q, found, ms: median(times), outcome: judge(q, found.map((f) => f.id), world, (id) => w.rows.get(id)) });
         }
         worlds[name] = { rows: w.rows.size, factsSha256: world.factsSha256, readyS: round(ready / 1000) };
+        // #6190: born, the Soul asks every query again and "somewhere to sit" (not scored): no answer may hold its body.
+        const body = await w.born();
+        for (const words of ['somewhere to sit', ...queries.map((q) => q.q)]) {
+          const a = await w.ask({ op: 'find', words });
+          if ([...(a.found ?? []), ...(a.near ?? [])].some((f) => f.id === body)) throw new Error(`"${words}": find answered the asking Soul's own body (${body})`);
+        }
+        console.log(`${name}: the Soul's body ${body} was in none of ${queries.length + 1} answers`);
       } finally { await w.stop(); }
     }
   } finally {

@@ -233,11 +233,12 @@ export function clientVersions(home) {
 }
 
 /**
- * `version`, with no daemon: `clientVersions` after `clientUpdate`'s kept check (asked of the site at most once in 10
- * minutes), and `behind` when the site serves a client newer than the one in use. `version` is the running copy's.
+ * `version`, with no daemon: `clientVersions` after asking the site what it serves now (#6190: never the kept check,
+ * which said an old version for up to 10 minutes, after an upgrade too; the answer is kept for `status`), and `behind`
+ * when the site serves a client newer than the one in use. `version` is the running copy's.
  */
 export async function versionReport({ home, version, now, within }) {
-  await clientUpdate({ home, version, now, within }).catch(() => null);
+  await clientUpdate({ home, version, now, within, fresh: true }).catch(() => null);
   const v = clientVersions(home), local = v.local ?? version ?? null, copies = skillCopies(home);
   const clientBehind = !!(v.served && local && servedIsNewer(home, v.served, local) && v.served !== readConfig(home).skippedClient);
   return { local, served: v.served, skill: v.skill, copies, latest: clientBehind ? v.served : local, behind: clientBehind || copies.some((x) => x.behind) };
@@ -345,14 +346,14 @@ const CHECKED = '.client-check.json', X_Y_Z = /^\d+\.\d+\.\d+$/;
 /**
  * `{from, to}` when the home's site serves a newer client than the one in use, the one `upgrade` would install; else
  * null. The site's answer, or that it gave none, is kept in `.client-check.json` for 10 minutes, so a session costs one
- * small request; a check that fails, or takes longer than `within`, says nothing.
+ * small request; a check that fails, or takes longer than `within`, says nothing. `fresh` asks the site whatever is kept.
  */
-export async function clientUpdate({ home, version, now = Date.now(), within = CHECK_WITHIN_MS }) {
+export async function clientUpdate({ home, version, now = Date.now(), within = CHECK_WITHIN_MS, fresh = false }) {
   const cfg = readConfig(home), site = siteOfHome(cfg), have = cfg.client ?? version;
   if (!site || !X_Y_Z.test(have ?? '')) return null;
   let kept = null;
   try { kept = JSON.parse(readFileSync(join(home, CHECKED), 'utf8')); } catch { /* not checked yet */ }
-  let served = kept?.site === site && now >= kept.at && now - kept.at < CHECK_EVERY_MS ? kept.served : undefined;
+  let served = !fresh && kept?.site === site && now >= kept.at && now - kept.at < CHECK_EVERY_MS ? kept.served : undefined;
   if (served === undefined) {
     served = await servedBy(site, within).then((c) => (Array.isArray(c.files) && c.skill && X_Y_Z.test(c.version) ? c.version : null), () => null);
     try {
