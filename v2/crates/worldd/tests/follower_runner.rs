@@ -10,6 +10,60 @@ fn world() -> (Town, Runner, [replica::ids::Id; 3]) {
     world_at([0, 0])
 }
 
+#[test]
+fn a_precise_offset_follow_keeps_native_stranger_clearance() {
+    let (mut town, mut runner, [follower, leader, stranger]) = bodies_at([85_000, 0]);
+    let before = runner.controller.body(follower).unwrap().pose;
+    let other = runner.controller.body(stranger).unwrap().pose;
+    let leader_before = runner.controller.body(leader).unwrap().pose;
+    let goal = Vec3::new(before.position.x + 19, before.position.y, before.position.z);
+    let room = 2 * skills::route::ROOM + skills::route::SLACK;
+    assert_eq!(room, 315_000, "the existing native follower clearance");
+    let mut previous = before.position;
+    runner
+        .start(
+            follower,
+            Box::new(
+                skills::close::Follow::at(leader, [-1_315_000 + 19, 0], Some(20_000_000))
+                    .with_arrival(skills::close::FollowArrival::Exact { tick: runner.tick }),
+            ),
+        )
+        .unwrap();
+    for _ in 0..8 {
+        runner.tick(&mut town).unwrap();
+        let actual = runner.controller.body(follower).unwrap().pose;
+        assert!(
+            sim::spots::to_segment(other.position, previous, actual.position) >= room,
+            "each actual native step retains stranger clearance, including a safe sidestep"
+        );
+        assert_eq!(actual.frame, before.frame);
+        let supported = town.surfaces[&actual.frame.node]
+            .place_built(
+                follower,
+                actual.frame,
+                actual.position,
+                actual.orientation,
+                runner.controller.build(follower).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            actual, supported.pose,
+            "every actual foot sample remains supported"
+        );
+        assert_ne!(
+            actual.position, goal,
+            "the blocked target cannot be reported complete"
+        );
+        previous = actual.position;
+        assert_eq!(runner.controller.body(stranger).unwrap().pose, other);
+        assert_eq!(runner.controller.body(leader).unwrap().pose, leader_before);
+        assert!(
+            !runner.ended.contains_key(&follower),
+            "blocked completion remains a safe pause"
+        );
+    }
+}
+
 fn bodies_at(offset: [i64; 2]) -> (Town, Runner, [replica::ids::Id; 3]) {
     let (town, nodes) = common::town(b"follow-runner-clearance");
     let ground = nodes["ground"];

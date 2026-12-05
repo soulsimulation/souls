@@ -18,6 +18,80 @@ pub(crate) struct Walk {
 }
 
 impl Engine {
+    /// Only a currently authorized construction approach opts into exact follower arrival.
+    pub(crate) fn member_follow_arrival(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        crew: Id,
+        leader: Id,
+        walker: Id,
+    ) -> bool {
+        let Some(carry) = self
+            .carries
+            .get(&crew)
+            .filter(|x| !x.lifting() && !x.lowering())
+        else {
+            return false;
+        };
+        let Some(parent) = parent_activity(tree, crew) else {
+            return false;
+        };
+        let Some((_, kind, parents)) = self.activities.memberships().find(|(a, _, _)| *a == parent)
+        else {
+            return false;
+        };
+        if self.member_mode(kind) != Some("assembly") || pending_member_leave(tree, crew).is_some()
+        {
+            return false;
+        }
+        let Some(members) = self.activities.members(crew) else {
+            return false;
+        };
+        if members.first().is_none_or(|m| m.body != leader)
+            || !members.iter().any(|m| m.body == walker)
+            || members.iter().any(|m| {
+                !parents
+                    .iter()
+                    .any(|p| p.body == m.body && p.intent == m.intent)
+            })
+        {
+            return false;
+        }
+        let Some(holds) = holds_on(tree, crew) else {
+            return false;
+        };
+        if holds.phase != grips::CARRY
+            || holds.load != carry.board
+            || holds.holds.len() != members.len()
+            || members
+                .iter()
+                .any(|m| !holds.holds.iter().any(|h| h.body == m.body))
+            || goal_of(tree, crew).is_none()
+        {
+            return false;
+        }
+        let Some((p, q)) = self
+            .asm
+            .as_ref()
+            .and_then(|a| a.approaches.get(&crew))
+            .copied()
+        else {
+            return false;
+        };
+        let Ok(off) = q.rotate(Vec3::new(carry.span / 2, 0, 0)) else {
+            return false;
+        };
+        let Ok((ground, feet)) = stands(c, leader) else {
+            return false;
+        };
+        ground == carry.ground
+            && feet == Vec3::new(p.x + off.x, p.y - carry.load.carried, p.z + off.z)
+            && !c.carried(leader)
+            && c.input(leader).is_some_and(|i| i.velocity == Vec3::ZERO)
+            && c.body(leader).is_some_and(|b| b.linear == Vec3::ZERO)
+    }
+
     /// Read this tick's already written effects as well as the committed world, without a second world state.
     pub(crate) fn member_tree(&self, live: &Tree) -> R<Tree> {
         let mut tree = live.frozen();
@@ -1601,6 +1675,15 @@ impl Engine {
             {
                 return Ok(vec![w.clone()]);
             }
+            // Follow retains its guarded input until the actual working hands finish.
+            // A native Put must not displace their last residual movement.
+            if hands.iter().any(|m| {
+                c.carried(m.body)
+                    || c.body(m.body).is_some_and(|b| b.linear != Vec3::ZERO)
+                    || c.input(m.body).is_some_and(|i| i.velocity != Vec3::ZERO)
+            }) {
+                return Ok(Vec::new());
+            }
             if let Some(spec) = self.raise_specs.get(plain(kind.as_str())).copied() {
                 let lay = self.member_raise_lay(tree, ground, plan, place, kind.as_str(), spec)?;
                 let carry = &self.carries[&crew];
@@ -2006,6 +2089,187 @@ mod selection_tests {
     use super::*;
 
     #[test]
+    fn precise_follow_finishes_integer_residuals_through_native_movement() {
+        use replica::bodies::{Class, Family, Resource};
+        use replica::pose::{Frame, Quat};
+        use sim::{host::Runner, links::Doors, walk::town::Town};
+        use skills::close::FollowArrival;
+        for tick in [50_000, 125_000] {
+            for delta in [[1, 0], [19, -1], [9_999, 1], [-19, 17]] {
+                let imported = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+                let header = Header::read(&imported.log.0).unwrap();
+                let ground = imported.nodes["ground"];
+                let mut town = Town::new(
+                    imported.tree.frozen(),
+                    ground,
+                    Doors::new(header, imported.rules, imported.tree.next()),
+                )
+                .unwrap();
+                let id = |n| Id::new(replica::ids::Scope([0x64; 16]), n).unwrap();
+                let (follower, leader) = (id(1), id(2));
+                let mut runner = Runner::new(tick);
+                for (who, x) in [(follower, -36_000_000), (leader, -34_600_000)] {
+                    let body = town.surfaces[&ground]
+                        .place(
+                            who,
+                            Frame {
+                                node: ground,
+                                slot: None,
+                            },
+                            Vec3::new(x, 0, 30_000_000),
+                            Quat::IDENTITY,
+                        )
+                        .unwrap();
+                    runner
+                        .add_body(
+                            Family {
+                                name: Name::new("test:precise-follower").unwrap(),
+                                resources: vec![Resource {
+                                    name: Name::new("test:legs").unwrap(),
+                                    class: Class::Locomotion,
+                                    slot: None,
+                                }],
+                            },
+                            body,
+                        )
+                        .unwrap();
+                }
+                let before = runner.controller.body(follower).unwrap().pose;
+                let leader_before = runner.controller.body(leader).unwrap().pose;
+                let goal = Vec3::new(
+                    before.position.x + delta[0],
+                    before.position.y,
+                    before.position.z + delta[1],
+                );
+                let skill = skills::close::Follow::at(
+                    leader,
+                    [-1_400_000 + delta[0], delta[1]],
+                    Some(20_000_000),
+                )
+                .with_arrival(FollowArrival::Exact { tick });
+                runner.start(follower, Box::new(skill)).unwrap();
+                let gap2 =
+                    |p: Vec3| i128::from(goal.x - p.x).pow(2) + i128::from(goal.z - p.z).pow(2);
+                let mut previous = gap2(before.position);
+                for _ in 0..16 {
+                    runner.tick(&mut town).unwrap();
+                    let actual = runner.controller.body(follower).unwrap().pose;
+                    let gap = gap2(actual.position);
+                    assert!(
+                        gap <= previous,
+                        "a terminal input never overshoots the residual"
+                    );
+                    assert_eq!(actual.frame, before.frame);
+                    assert_eq!(actual.support, before.support);
+                    assert_eq!(runner.controller.body(leader).unwrap().pose, leader_before);
+                    previous = gap;
+                    if actual.position == goal {
+                        break;
+                    }
+                }
+                assert_eq!(
+                    runner.controller.body(follower).unwrap().pose.position,
+                    goal,
+                    "finite native completion: dt={tick}, residual={delta:?}"
+                );
+                runner.tick(&mut town).unwrap();
+                assert_eq!(
+                    runner.controller.body(follower).unwrap().pose.position,
+                    goal
+                );
+                assert_eq!(
+                    runner.controller.input(follower).unwrap().velocity,
+                    Vec3::ZERO
+                );
+            }
+        }
+    }
+
+    // Direct manual-track experiments remain historical, unpassed evidence at
+    // https://github.com/soulsimulation/souls/pull/6036 (source 32f17ab0).
+    // They do not establish unsafe served admission; ordinary guarded Follow stays required.
+    #[test]
+    fn ordinary_follow_keeps_its_ten_millimetre_deadband() {
+        use replica::bodies::{Class, Family, Resource};
+        use replica::pose::{Frame, Quat};
+        use sim::{host::Runner, links::Doors, walk::town::Town};
+        for residual in [9_999, 10_000, 10_001] {
+            let imported = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+            let header = Header::read(&imported.log.0).unwrap();
+            let ground = imported.nodes["ground"];
+            let mut town = Town::new(
+                imported.tree.frozen(),
+                ground,
+                Doors::new(header, imported.rules, imported.tree.next()),
+            )
+            .unwrap();
+            let body = |n| Id::new(replica::ids::Scope([0x62; 16]), n).unwrap();
+            let (follower, leader) = (body(1), body(2));
+            let mut runner = Runner::new(50_000);
+            for (who, x) in [(follower, -36_000_000), (leader, -34_600_000)] {
+                let stood = town.surfaces[&ground]
+                    .place(
+                        who,
+                        Frame {
+                            node: ground,
+                            slot: None,
+                        },
+                        Vec3::new(x, 0, 30_000_000),
+                        Quat::IDENTITY,
+                    )
+                    .unwrap();
+                runner
+                    .add_body(
+                        Family {
+                            name: Name::new("test:ordinary-follower").unwrap(),
+                            resources: vec![Resource {
+                                name: Name::new("test:legs").unwrap(),
+                                class: Class::Locomotion,
+                                slot: None,
+                            }],
+                        },
+                        stood,
+                    )
+                    .unwrap();
+            }
+            let before = runner.controller.body(follower).unwrap().pose;
+            let leader_before = runner.controller.body(leader).unwrap().pose;
+            runner
+                .start(
+                    follower,
+                    Box::new(skills::orders::follow(
+                        leader,
+                        (0, 0),
+                        None,
+                        Some([-1_400_000 + residual, 0]),
+                        None,
+                        20_000_000,
+                    )),
+                )
+                .unwrap();
+            runner.tick(&mut town).unwrap();
+            let after = runner.controller.body(follower).unwrap().pose;
+            if residual <= 10_000 {
+                assert_eq!(after, before, "ordinary Follow retains its deadband");
+                assert_eq!(
+                    runner.controller.input(follower).unwrap().velocity,
+                    Vec3::ZERO
+                );
+            } else {
+                assert!(
+                    after.position.x > before.position.x,
+                    "outside the deadband it actually moves"
+                );
+                assert!(after.position.x <= before.position.x + residual);
+                assert_eq!(after.frame, before.frame);
+                assert_eq!(after.support, before.support);
+            }
+            assert_eq!(runner.controller.body(leader).unwrap().pose, leader_before);
+            assert!(!runner.ended.contains_key(&follower));
+        }
+    }
+
+    #[test]
     fn rejected_approach_keeps_the_original_reason_only_after_the_whole_crew_settles() {
         let id = |n| Id::new(replica::ids::Scope([0x61; 16]), n).unwrap();
         let walk = Walk {
@@ -2047,6 +2311,42 @@ mod selection_tests {
     /// Static native admission only: neither branch is an executed joined build or a live pose edit.
     #[test]
     fn adjacent_sheet_feed_distinguishes_recorded_and_exact_offered_poses() {
+        let _ = adjacent_sheet_native_admission(replica::pose::Quat::IDENTITY, false);
+    }
+
+    #[test]
+    fn adjacent_sheet_feed_is_invariant_under_equivalent_held_representations() {
+        let identity =
+            adjacent_sheet_native_admission(replica::pose::Quat::IDENTITY, true).unwrap();
+        let held = replica::pose::Quat::new(1_073_741_821, 0, -84_331, 0).unwrap();
+        let conjugate = adjacent_sheet_native_admission(held, true).unwrap();
+        eprintln!(
+            "same-world-segment native results: identity={identity:?}; conjugate={conjugate:?}"
+        );
+        assert!(identity.0, "both identity-offered native legs are admitted");
+        assert!(
+            identity.1,
+            "identity representation retains the recorded small feed offer"
+        );
+        assert!(
+            conjugate.0,
+            "the same world legs must remain clear under an equivalent held representation"
+        );
+        assert!(
+            conjugate.1,
+            "the equivalent held representation admits a feed offer"
+        );
+        assert_eq!(
+            identity.2, conjugate.2,
+            "the physical terminal outline is unchanged"
+        );
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn adjacent_sheet_native_admission(
+        held_turn: replica::pose::Quat,
+        representation_only: bool,
+    ) -> Option<(bool, bool, ([[i64; 2]; 4], [i64; 2]))> {
         use crate::assembly::{Carrier, Feed, fed, fed_from, out_of_reach};
         use replica::activity::Role;
         use replica::bodies::{Class, Family, Resource, Want};
@@ -2083,7 +2383,7 @@ mod selection_tests {
             .str()
             .unwrap();
         let raw_load = Load::of(&entries[sheet_kind]).unwrap();
-        let load = raw_load.held_at(Vec3::ZERO, Quat::IDENTITY).unwrap();
+        let load = raw_load.held_at(Vec3::ZERO, held_turn).unwrap();
         assert_eq!(
             load.carried, 1_050_500,
             "native entry agrees with the recorded carried height"
@@ -2102,8 +2402,12 @@ mod selection_tests {
         };
         let site_at = Vec3::new(65_000_000, 0, -24_000_000);
         let target_at = xyz(target.1.get("at_mm").unwrap());
-        let to = (site_at.plus(target_at).unwrap(), Quat::IDENTITY);
-        for exact in [false, true] {
+        let target_pose = (site_at.plus(target_at).unwrap(), Quat::IDENTITY);
+        for exact in if representation_only {
+            vec![true]
+        } else {
+            vec![false, true]
+        } {
             let imported = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
             let mut tree = imported.tree;
             let mut rules = imported.rules;
@@ -2292,9 +2596,73 @@ mod selection_tests {
             )
             .unwrap();
             let fixed = bay_fixed(&tree, &loads, ground, site, site, 0).unwrap();
-            let clear = |_: &Tree, a, b| sim::activity::carry::node_way(&fixed, &load, 0, a, b);
+            let entries_value = Json::Obj(
+                entries
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
+            );
+            let structure = sim::structure::Structure::from_entries(&entries_value);
+            let mut assembly =
+                crate::assembly::Assembly::new(header.clone(), rules.clone(), structure);
+            assembly.symmetric = crate::assembly::symmetric_kinds(&entries_value);
+            assembly.slot_turns = crate::assembly::slot_turns(&entries_value);
+            let [w, x, y, z] = held_turn.parts();
+            let inverse = Quat::new(w, -x, -y, -z)
+                .or_else(|_| Quat::new(-w, x, y, z))
+                .unwrap();
+            let current_material = inverse.then(held_turn).unwrap();
+            assert_eq!(
+                current_material,
+                Quat::IDENTITY,
+                "the represented material orientation is unchanged"
+            );
+            let turn = assembly
+                .seating_turn(
+                    sheet_kind,
+                    plan_entry.get("kind").unwrap().str().unwrap(),
+                    Some(slots.len() as u64),
+                    current_material,
+                    target_pose.1,
+                )
+                .unwrap();
+            let end_q = target_pose.1.then(turn).unwrap().then(inverse).unwrap();
+            // The actual recorded held position is zero in both representations.
+            let off = end_q.rotate(Vec3::ZERO).unwrap();
+            let to = (target_pose.0.minus(off).unwrap(), end_q);
+            let legs = std::cell::RefCell::new(Vec::new());
+            let clear = |_: &Tree, a, b| {
+                let result = sim::activity::carry::node_way(&fixed, &load, 0, a, b);
+                legs.borrow_mut()
+                    .push((a, b, result.as_ref().err().map(|e| format!("{e:?}"))));
+                result
+            };
             let bears =
                 |_: &Tree, at| sim::activity::carry::node_bears(&fixed, &load, 0, at).unwrap();
+            let same_legs = representation_only.then(|| {
+                let identity_load = raw_load.held_at(Vec3::ZERO, Quat::IDENTITY).unwrap();
+                let identity_end = (target_pose.0, target_pose.1.then(turn).unwrap());
+                let identity_clear = |_: &Tree, a, b| {
+                    sim::activity::carry::node_way(&fixed, &identity_load, 0, a, b)
+                };
+                let identity_bears = |_: &Tree, at| {
+                    sim::activity::carry::node_bears(&fixed, &identity_load, 0, at).unwrap()
+                };
+                let common = fed_from(&tree, identity_end, identity_load.carried, &Feed {
+                    most: 2 * identity_load.half_length + crate::assembly::PUT_REACH,
+                    half_length: identity_load.half_length,
+                    place: identity_load.places()[1],
+                    clear: &identity_clear,
+                    bears: &identity_bears,
+                    walk: &|_, _, _, _| panic!("fed_from must not ask for a carrier walk"),
+                }).expect("the actual identity native offer supplies the shared world legs");
+                let from = (common.0, to.1);
+                let via = (Vec3::new(common.0.x, to.0.y, common.0.z), to.1);
+                let lift = clear(&tree, from, via);
+                let slide = clear(&tree, via, to);
+                eprintln!("same identity-offered WORLD legs held={held_turn:?}: from={from:?}; via={via:?}; to={to:?}; first={lift:?}; second={slide:?}");
+                (lift.is_ok(), slide.is_ok())
+            });
             let offered = fed_from(
                 &tree,
                 to,
@@ -2309,8 +2677,36 @@ mod selection_tests {
                         panic!("fed_from must not invent or ask for a carrier walk")
                     },
                 },
-            )
-            .expect("native geometry offers an approach");
+            );
+            if representation_only {
+                let same_legs = same_legs.unwrap();
+                let terminal = sim::activity::carry::outline_at(&load, to, 0).unwrap();
+                eprintln!(
+                    "held-local={held_turn:?}; end={to:?}; same-world-legs={same_legs:?}; terminal={terminal:?}; offered={offered:?}"
+                );
+                for (a, b, refused) in legs.borrow().iter() {
+                    eprintln!("native attempted leg {a:?} -> {b:?}: {refused:?}");
+                    if refused.is_some() {
+                        for (index, (quad, height)) in
+                            fixed.quads.iter().zip(&fixed.heights).enumerate()
+                        {
+                            let one = sim::activity::carry::Fixed::with_heights(
+                                vec![*quad],
+                                vec![*height],
+                            );
+                            if let Err(reason) =
+                                sim::activity::carry::node_way(&one, &load, 0, *a, *b)
+                            {
+                                eprintln!(
+                                    "blocking native quad {index}: {quad:?}, span={height:?}: {reason:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+                return Some((same_legs.0 && same_legs.1, offered.is_some(), terminal));
+            }
+            let offered = offered.expect("native geometry offers an approach");
             // fed_from reads only native clear; the real feed below uses the complete native walk checks.
             let from = if exact {
                 (offered.0, Quat::IDENTITY)
@@ -2567,6 +2963,7 @@ mod selection_tests {
                 }
             }
         }
+        None
     }
 
     // #5955: endpoint/reach reduction only. The served case must additionally prove the

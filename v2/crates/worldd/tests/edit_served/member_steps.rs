@@ -605,6 +605,91 @@ impl Case {
         self.holders.push(self.hands.remove(0)); // the setup footer who already left
     }
 
+    /// Move the existing nonjoining setup Soul through its ordinary authenticated Walk.
+    pub fn setup_walk(&mut self, at: Vec3) -> Vec3 {
+        let body = body_of(&self.w, self.setup.soul);
+        let boundary = served_copy(&self.w).0.tree().next();
+        let moved = self.setup.act(
+            "eden:walk",
+            self.w.ground,
+            BTreeMap::from([(1, Value::Array(vec![int(at.x), int(at.y), int(at.z)]))]),
+        );
+        walked(
+            &self.w,
+            self.setup.soul,
+            &moved,
+            at,
+            "nonjoining outsider ordinary Walk",
+        );
+        // A successful ordinary Walk receipt permits its arrival tolerance; it is not a stopped-body witness.
+        let until = Instant::now() + Duration::from_secs(90);
+        loop {
+            let parts = logged(&self.w);
+            let stop = parts
+                .iter()
+                .flat_map(|p| &p.effects)
+                .filter(|e| e.envelope.sequence >= boundary)
+                .filter_map(|e| match &e.body {
+                    replica::effects::Body::Changes(changes) => Some(changes),
+                    _ => None,
+                })
+                .flatten()
+                .filter_map(|c| match &c.change {
+                    replica::effects::Change::Motion(m) if m.node == body => Some(m),
+                    _ => None,
+                })
+                .next_back();
+            if let Some(stop) = stop
+                && stop.linear == Vec3::ZERO
+                && matches!(stop.pose.support, replica::pose::Support::Surface { surface, height: 0 } if surface == self.w.ground)
+            {
+                let mut latest = None;
+                for part in &parts {
+                    if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+                        for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                            if id == body {
+                                latest = Some(pose);
+                            }
+                        }
+                    }
+                }
+                if latest == Some(stop.pose) {
+                    return stop.pose.position;
+                }
+            }
+            assert!(
+                Instant::now() < until,
+                "outsider Walk never published a supported zero-linear stop matching its latest native body pose"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// Restart the actual served process and reconnect its existing people without repeating joins.
+    pub fn restart(&mut self) -> u64 {
+        assert!(self.holders.is_empty());
+        let people: Vec<_> = self.hands.iter().map(|h| (h.soul, h.sequence)).collect();
+        let setup = (self.setup.soul, self.setup.sequence);
+        self.hands.clear();
+        self.server.child.kill().unwrap();
+        self.server.child.wait().unwrap();
+        let boundary = served_copy(&self.w).0.tree().next();
+        let socket = self.w.dir.parent().unwrap().join("s");
+        self.server = serve_with(&self.w, &socket, None);
+        self.server.line("listening ", 120);
+        self.hands = people
+            .into_iter()
+            .map(|(soul, sequence)| {
+                let mut h = Hand::new(&socket, &self.w, soul);
+                h.sequence = sequence;
+                h
+            })
+            .collect();
+        self.setup = Hand::new(&socket, &self.w, setup.0);
+        self.setup.sequence = setup.1;
+        boundary
+    }
+
     pub fn setup_soul(&self) -> Id {
         self.setup.soul
     }
