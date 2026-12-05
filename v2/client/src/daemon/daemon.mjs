@@ -174,7 +174,7 @@ import { find } from '../find/find.mjs';
 import { publicNameHydration } from '../find/public-names.mjs';
 import { achievedOf, causeOf, openTrace } from '../stats/trace.mjs';
 import { REPLY_AFTER_CLOSE_MS, closesOf, keepEnd, noteReplaced, replyAfterClose, servedEnd } from './served.mjs';
-import { STREAM_KINDS, lineOf, listeningOf, mailLine, wakeLine } from './stream-lines.mjs';
+import { STREAM_KINDS, lineOf, listeningOf, mailLine, setListening, wakeLine } from './stream-lines.mjs';
 import { NextQueue } from './next-queue.mjs';
 import { rankedArgs, receivedParams } from './ranked.mjs';
 import { stats, transcriptOf } from '../stats/stats.mjs';
@@ -1865,6 +1865,8 @@ async function answer(req, conn = null) {
         nextListener = id;
         for (const w of nextStops.splice(0)) w();
       }
+      // The owner said stop (kept before the stop wakes the listeners): a read that starts after it ends at once.
+      if (!req.now && listeningOf(soulDirOf(home, soul))?.answer === 'no') return { ok: true, stopped: true, lines: [], daemon: process.pid };
       const gen = streamGen, gone = () => conn?.destroyed === true;
       const superseded = () => !req.now && nextListener !== id;
       const over = () => gone() || superseded() || streamGen !== gen;
@@ -1917,6 +1919,8 @@ async function answer(req, conn = null) {
     case 'stream-stop': {
       // #5921: the owner said stop: every stream of this Soul ends at its next read, and the presence each held goes.
       const ended = [...streams.values()].filter((s) => s.gen === streamGen);
+      // K25: the answer is kept before any listener is woken, so a `next` that starts in between is stopped too.
+      setListening(soulDirOf(home, soul), 'no');
       streamGen++;
       for (const s of ended) if (s.session) try { awayControl.presence({ do: 'release', sessionId: s.session }); } catch { /* gone already */ }
       // K25: and so does a `next` listener.
