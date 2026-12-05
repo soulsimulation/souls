@@ -45,13 +45,13 @@
 //!   middle of its two hands as its hold is said (`sim::activity::carry::grips::assign`), from its feet: at most
 //!   [`GRIP_REACH`] on the plan and its standing reach above them ([`Carrier`], [`out_of_reach`]).
 //!   - **At the take** ([`Crew`]): every carrier, its front, its back and each side, must reach its hold as the crew
-//!     will hold the part (in its slot, straight above where it rests, #6152; an unseat's between its front and its
-//!     back), or the take is refused
+//!     will hold the part (in its slot, straight above where it rests when every carrier reaches it there, #6152;
+//!     else, and for an unseat, between its front and its back), or the take is refused
 //!     `part.grip-out-of-reach`, naming the carrier and how far it is, before anything is written. A frame that stands
 //!     is held at its edges along the line its carriers stand on, so it is taken from beside its edges, not from its
 //!     faces. The lift (`carry:lift`, `crate::engine`) checks the same holds, `carry-grip-out-of-reach`, with its load
-//!     at their middle, where a lift holds it. A taken part stays held where it was taken, up to [`GRASP`] off their
-//!     middle, so a carrier that does not reach it there is refused, not stretched.
+//!     at their middle, where a lift holds it. A part taken straight up stays held there, up to [`GRASP`] off their
+//!     middle; one its carriers do not all reach there is brought to their middle on the take's track, as before.
 //!   - **At the put** ([`ways`]): every carrier must be within reach where the set-in track starts
 //!     (`part.grip-out-of-reach`, naming it: one who stepped away walks back to its grip, an ordinary walk, and the crew
 //!     puts again). On the track each carrier either stands or walks beside the part, keeping its place from it
@@ -968,6 +968,9 @@ pub struct Taken {
     /// Whether the part rested on the crew's ground itself (not in a bay's slot or a stand's): where a take broken off
     /// on its track may set it back.
     pub rested: bool,
+    /// Whether the take lifts the part straight up and holds it there, off its carriers' middle (#6152): every carrier
+    /// reaches its grip there. Else (and for an unseat) it brings the part to their middle, at `to`.
+    pub held: bool,
 }
 
 /// A carrier where it stands (#5067): its body, its feet on the crew's ground (µm) and its standing reach (µm).
@@ -2173,18 +2176,18 @@ impl Assembly {
         // crew's carry takes it into its carriers' hands on a track (`Carry::take_up`), never in one step.
         let slid = turn.rotate(slot).map_err(pose)?;
         let from = Vec3::new(at.pos.x - slid.x, at.pos.y - slid.y, at.pos.z - slid.z);
-        // #6152: a take lifts its part straight up and the carry holds it there, off its carriers' middle; an unseat
-        // brings it out to their middle (`Carry::take_up`). Reach is judged where it will be held.
-        let held_at = match unseat {
-            true => frame,
-            false => Carry::straight_up((from, turn), (frame, turn)).0,
-        };
         // #5067: every carrier reaches the hold the carry's rule gives it, as the crew will hold the part (the node
         // where the take holds it, the part in its slot turned as it is).
         let carriers = match crew {
             Some(crew) => crew.carriers((slot, inside))?,
             None => Vec::new(),
         };
+        // #6152: one rule, chosen here and kept by the carry. A take lifts its part straight up and the carry holds it
+        // there, off its carriers' middle, when every carrier reaches its grip there; otherwise (and for an unseat)
+        // it brings the part to their middle on its track, and reach is judged there (`Carry::take_up`).
+        let up = Carry::straight_up((from, turn), (frame, turn)).0;
+        let held = !unseat && out_of_reach(&carriers, (up, turn)).is_ok();
+        let held_at = if held { up } else { frame };
         // E202: refused naming the grip and where to stand for it.
         if let Some(c) = crew {
             let axis = c.load.lies_along(at.rot)?;
@@ -2199,6 +2202,7 @@ impl Assembly {
                 lay: (at.pos, at.rot),
                 carriers,
                 rested,
+                held,
             },
             (slot, inside),
         ))
@@ -3704,19 +3708,28 @@ mod tests {
         );
     }
 
-    /// #6152: a take holds its part straight above where it rests, so its carriers' reach is judged there, not at their
-    /// middle. A crew of two beside a standing frame's edges takes it; the same crew stood 1.4 m to one side of it
-    /// (their middle within [`GRASP`] of it) is refused `part.grip-out-of-reach`, with where to stand, since each would
-    /// hold its edge 1.4 m from its feet.
+    /// #6152: a take holds its part straight above where it rests when every carrier reaches its grip there, and its
+    /// reach is judged where it holds it. A crew of two beside a standing frame's edges takes it straight up; the same
+    /// crew stood 1.4 m to one side of it (each 1.4 m from its grip straight up, their middle within [`GRASP`] of it)
+    /// has it brought to their middle, as before; a crew 2.5 m either side of it, beyond reach of its grips at their
+    /// middle too, is refused `part.grip-out-of-reach`, with where to stand.
     #[test]
     fn a_take_judges_its_carriers_reach_where_it_holds_the_part() {
-        let taken = |side| {
+        let taken = |line, side| {
             let away = Vec3::new(20_000_000, 0, 20_000_000);
             let ground = sim::ground::scene::GROUND;
-            PutWorld::taking(ground, away, [1_000_000, 0], Rests::Ground, Some(side))
+            PutWorld::taking(ground, away, [line, 0], Rests::Ground, Some(side))
         };
-        assert!(taken(0).is_ok(), "beside its edges: admitted");
-        let r = taken(1_400_000).err().expect("1.4 m to one side: refused");
+        let beside = taken(1_000_000, 0).expect("beside its edges: admitted");
+        assert!(beside.straight, "beside its edges: straight up");
+        let aside = taken(1_000_000, 1_400_000).expect("1.4 m to one side: admitted");
+        assert!(
+            !aside.straight,
+            "1.4 m to one side: brought to their middle"
+        );
+        let r = taken(2_500_000, 0)
+            .err()
+            .expect("2.5 m either side: refused");
         assert_eq!(r.name, "part.grip-out-of-reach");
         assert!(r.detail.contains("next: stand at"), "{}", r.detail);
     }
@@ -3843,6 +3856,8 @@ mod tests {
         rise: [i64; 2],
         /// When the put is asked.
         now: Micros,
+        /// Whether its take held the frame straight up where it stood (#6152, [`Taken::held`]).
+        straight: bool,
     }
 
     /// Half the frame's width: where each carrier holds its edge, µm from its middle.
@@ -4242,7 +4257,8 @@ mod tests {
                 2_060_000,
                 reach.as_ref(),
             );
-            let turn = taken?.to.1;
+            let taken = taken?;
+            let (turn, straight) = (taken.to.1, taken.held);
             Ok(PutWorld {
                 tree,
                 acts,
@@ -4259,6 +4275,7 @@ mod tests {
                 turn,
                 rise: [0, 0],
                 now: 3_000,
+                straight,
             })
         }
 

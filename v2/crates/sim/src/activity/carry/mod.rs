@@ -2055,8 +2055,9 @@ impl Carry {
     /// exactly where it was, so its change of parent moved nothing), goes into its carriers' hands, their pose at its
     /// carrying height `to`, as a lift's does ([`Hoist`], [`Carry::step`]): one motion sample a tick, never in one
     /// step. It goes straight up from where it rests, however far that is from their middle: they reach, and it is held
-    /// there off them from now on (#6152, [`Carry::held`]); but when `unseat`, a part taken out of a bay's slot comes
-    /// out of it to their middle, the way a set-in goes back. `span`: between its carriers at the take. `rest`: the ground the part was on and its place there,
+    /// there off them from now on (#6152, [`Carry::held`]); but when `centred` (an unseat: a part taken out of a bay's
+    /// slot comes out of it, the way a set-in goes back; or a take whose carriers do not all reach it straight up), it
+    /// comes to their middle and is held there, as a lift's load is. The world chooses once, at the take. `span`: between its carriers at the take. `rest`: the ground the part was on and its place there,
     /// where a take broken off sets it back when it rested on that ground ([`Carry::back`]); one taken out of a slot or
     /// a stand goes straight down instead. It takes [`hoist_time`] of how far it goes. Returns the track's times.
     pub fn take_up(
@@ -2066,12 +2067,12 @@ impl Carry {
         to: (Vec3, Quat),
         span: i64,
         rest: (Id, Vec3, Quat),
-        unseat: bool,
+        centred: bool,
     ) -> R<(Micros, Micros)> {
-        // #6152: straight up from where it rests, its carriers reaching; held there off them from now on (an unseat at
-        // their middle). Held only once the take is sure, so a refused one leaves no offset behind.
+        // #6152: straight up from where it rests, its carriers reaching; held there off them from now on (a centred
+        // take at their middle). Held only once the take is sure, so a refused one leaves no offset behind.
         let hands = to;
-        let to = match unseat {
+        let to = match centred {
             true => to,
             false => Carry::straight_up(from, to),
         };
@@ -2080,7 +2081,7 @@ impl Carry {
         let t1 = at + hoist_time(i64::try_from(far).unwrap_or(i64::MAX));
         let floor = self.low(from)?.min(self.low(to)?);
         self.held = None;
-        if !unseat {
+        if !centred {
             self.hold_at(hands, to)?;
         }
         self.track.push((at, to.0, to.1));

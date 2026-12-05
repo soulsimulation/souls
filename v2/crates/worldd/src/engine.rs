@@ -227,6 +227,8 @@ type Taking = (
     bool,
     // An unseat (`part:unseat`): its way out of the slot goes at a set-in's pace (#5067).
     bool,
+    // Held straight up where it rested (#6152, `assembly::Taken::held`), else brought to its carriers' middle.
+    bool,
 );
 
 /// A carrying ground's fixed geometry and what it was read at (0.135 C7, [`Engine`]'s `fixed`): the walkers' ground
@@ -2284,10 +2286,10 @@ impl Engine {
                         crew.as_ref(),
                     )?;
                     let (at, turn) = taken.to;
-                    // #6152: a take holds its part straight above where it rests; an unseat at its carriers' middle.
-                    let held = match a.verb == Verb::Unseat {
-                        true => taken.to,
-                        false => Carry::straight_up(taken.from, taken.to),
+                    // #6152: a take its carriers all reach straight up holds its part there; any other at their middle.
+                    let held = match taken.held {
+                        true => Carry::straight_up(taken.from, taken.to),
+                        false => taken.to,
                     };
                     face_holds(c, &taken.carriers, held);
                     // A crew's sides (0.135 C5) carry beside the part from where they stand at the take.
@@ -2307,6 +2309,7 @@ impl Engine {
                             taken.lay,
                             taken.rested,
                             a.verb == Verb::Unseat,
+                            taken.held,
                         ),
                     );
                 }
@@ -5611,7 +5614,7 @@ impl Engine {
             self.stop_refused(&mut tree, now);
             return;
         }
-        let Some((ground, at, turn, span, sides, from, lay, rested, unseat)) = taking else {
+        let Some((ground, at, turn, span, sides, from, lay, rested, unseat, held)) = taking else {
             return;
         };
         let part = self
@@ -5662,7 +5665,7 @@ impl Engine {
                 // their hands, `souls:carry` once it is there (`souls:lifted`, or at once with no track).
                 let mut phase = grips::CARRY;
                 let took = carry
-                    .take_up(now, from, (at, turn), span, (ground, lay.0, lay.1), unseat)
+                    .take_up(now, from, (at, turn), span, (ground, lay.0, lay.1), !held)
                     .map(|times| {
                         // An unseat's way out of its slot at a set-in's pace (#5067): `distance / 0.4 m/s`, 0.6 s at least.
                         match carry.hoist.as_mut().filter(|_| unseat) {
