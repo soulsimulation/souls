@@ -67,6 +67,7 @@ const M: i64 = 1_000_000;
 /// How far the two carry each load, µm.
 const CARRIED: i64 = 25 * M;
 
+const PLACE: &str = "souls:place";
 const WALKER: &str = "test:body"; // K1: a body as the old page knows one (`:body`), so the scene draws its carriers
 const BEAM: &str = "mars:rack_beam";
 const UPRIGHT: &str = "mars:rack_upright";
@@ -92,7 +93,7 @@ fn name(s: &str) -> Name {
 /// The kinds in pinned order: (plain name, full name).
 fn kinds() -> Vec<(&'static str, String)> {
     [
-        WALKER, BEAM, UPRIGHT, CRATE, WALL, CARRY, BRIEF, CREW, PLANK,
+        PLACE, WALKER, BEAM, UPRIGHT, CRATE, WALL, CARRY, BRIEF, CREW, PLANK,
     ]
     .iter()
     .enumerate()
@@ -291,6 +292,7 @@ fn tree_rules_for(im: &Import) -> TreeRules {
     };
     let mut rules = TreeRules {
         kinds: BTreeMap::from([
+            (full(PLACE), k("place", &[import_eden::GROUND], &[], None)),
             (full(WALKER), k("family", &[], &[1, 2], None)),
             (full(BEAM), k("thing", &[], &[], Some(2))),
             (full(UPRIGHT), k("thing", &[], &[], Some(2))),
