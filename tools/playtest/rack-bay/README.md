@@ -245,11 +245,18 @@ The current draft single-bay revision is
 `25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f`:
 frames, high-left, high-right, low-left, low-right, then unchanged joists/sheets.
 Its generated preparation is
-`8795fa4c277867dcd28ab4459cc43887f21fbbf5a360347f5e066ee8837aeba6`.
-These bytes match the two fixtures preserved at Task 1 checkpoint
-`73ccb7695524df7a923bde222f962f3c3dc67af2`. This is ordinary kind revision
-handling: a launcher must integrate the unchanged data commit before using it;
-a conflicting checkout revision remains refused.
+`2976fdc72b4671fbe7da0a79ea75bc10af0a6ed1602027ca95ed7f66c5f4ce4f`,
+with final sheet stock at `[1.5, 0, 9.107]`. These are the plan and preparation
+used by the thirteen-place native PASS at
+`48df80536cfc0999e4f5510f87b281cfe15a5417`, including the existing physical
+audits and replay. This source composition retains that accepted engine source
+unchanged; a current-page film and larger-family acceptance remain open.
+The plan revision is unchanged, and conflicting launcher revisions remain refused.
+
+The earlier preparation
+`8795fa4c277867dcd28ab4459cc43887f21fbbf5a360347f5e066ee8837aeba6`
+is preserved with the same plan at Task 1 checkpoint
+`73ccb7695524df7a923bde222f962f3c3dc67af2`.
 
 The native full case at `f8074bb0e45cc886e592204d32783bbdcbbafbf3`
 reached 12/13, safely refusing the last sheet at 5027 mm against a 2829 mm limit.
@@ -258,7 +265,7 @@ Its journal SHA256 is
 receipt SHA256 is
 `7e07f586ad0f60caf3691e2a92eb7bc8c986511f1d31efe948482174d82e2ffc`.
 The pushed checkpoint above changes only formatting after that native source.
-This alignment neither executes its new head nor proves 13/13 or a film.
+That historical alignment did not execute its own head or prove 13/13 or a film.
 
 Historical bytes and failures remain attributable to their original sources:
 `8d346af11c4ed3f0fbdffa1fea6ebdfb765fabed` preserves low-first plan

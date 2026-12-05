@@ -6,8 +6,9 @@ import {v1BuildPlan} from './v1-build-plan.mjs';
 // Move only the first frame's pile south: its two posts must clear the second frame's lying approach.
 const MOVED = {frame_1: [0, -5.985], frame_2: [2, -5.389], beam_1_low_l: [-3.5, -1.448], beam_1_high_l: [-3.6, -1.448],
   sheet_1_1: [4.3, -3.66], sheet_1_2: [-4.9, .359], sheet_2_1: [-2.3, 4.136], sheet_2_2: [2.3, 4.155]};
-// Single-bay authored preparation candidate. Native execution must prove its paths.
-const SINGLE_BAY_MOVED = {...MOVED, beam_1_low_l: [0.3, -1.448], beam_1_high_l: [0.4, -1.448]};
+// Single-bay preparation used by the native thirteen-place build.
+const SINGLE_BAY_MOVED = {...MOVED, beam_1_low_l: [0.3, -1.448], beam_1_high_l: [0.4, -1.448],
+  sheet_1_2: [-2.5, -.841]};
 
 // Authored corridor piles, metres from ROW. Four separate frame piles sit west of
 // every target lay corridor; beams and joists keep separate outside rows.
