@@ -2006,6 +2006,87 @@ mod selection_tests {
     use super::*;
 
     #[test]
+    fn ordinary_follow_keeps_its_ten_millimetre_deadband() {
+        use replica::bodies::{Class, Family, Resource};
+        use replica::pose::{Frame, Quat};
+        use sim::{host::Runner, links::Doors, walk::town::Town};
+        for residual in [9_999, 10_000, 10_001] {
+            let imported = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+            let header = Header::read(&imported.log.0).unwrap();
+            let ground = imported.nodes["ground"];
+            let mut town = Town::new(
+                imported.tree.frozen(),
+                ground,
+                Doors::new(header, imported.rules, imported.tree.next()),
+            )
+            .unwrap();
+            let body = |n| Id::new(replica::ids::Scope([0x62; 16]), n).unwrap();
+            let (follower, leader) = (body(1), body(2));
+            let mut runner = Runner::new(50_000);
+            for (who, x) in [(follower, -36_000_000), (leader, -34_600_000)] {
+                let stood = town.surfaces[&ground]
+                    .place(
+                        who,
+                        Frame {
+                            node: ground,
+                            slot: None,
+                        },
+                        Vec3::new(x, 0, 30_000_000),
+                        Quat::IDENTITY,
+                    )
+                    .unwrap();
+                runner
+                    .add_body(
+                        Family {
+                            name: Name::new("test:ordinary-follower").unwrap(),
+                            resources: vec![Resource {
+                                name: Name::new("test:legs").unwrap(),
+                                class: Class::Locomotion,
+                                slot: None,
+                            }],
+                        },
+                        stood,
+                    )
+                    .unwrap();
+            }
+            let before = runner.controller.body(follower).unwrap().pose;
+            let leader_before = runner.controller.body(leader).unwrap().pose;
+            runner
+                .start(
+                    follower,
+                    Box::new(skills::orders::follow(
+                        leader,
+                        (0, 0),
+                        None,
+                        Some([-1_400_000 + residual, 0]),
+                        None,
+                        20_000_000,
+                    )),
+                )
+                .unwrap();
+            runner.tick(&mut town).unwrap();
+            let after = runner.controller.body(follower).unwrap().pose;
+            if residual <= 10_000 {
+                assert_eq!(after, before, "ordinary Follow retains its deadband");
+                assert_eq!(
+                    runner.controller.input(follower).unwrap().velocity,
+                    Vec3::ZERO
+                );
+            } else {
+                assert!(
+                    after.position.x > before.position.x,
+                    "outside the deadband it actually moves"
+                );
+                assert!(after.position.x <= before.position.x + residual);
+                assert_eq!(after.frame, before.frame);
+                assert_eq!(after.support, before.support);
+            }
+            assert_eq!(runner.controller.body(leader).unwrap().pose, leader_before);
+            assert!(!runner.ended.contains_key(&follower));
+        }
+    }
+
+    #[test]
     fn rejected_approach_keeps_the_original_reason_only_after_the_whole_crew_settles() {
         let id = |n| Id::new(replica::ids::Scope([0x61; 16]), n).unwrap();
         let walk = Walk {
