@@ -172,9 +172,24 @@ const textOf = (v) => (v && typeof v === 'object' && v.hex !== undefined ? Buffe
  *  or line's middle, drawn in its own frame). A thing in a room stands in the room's frame, never at the room's middle
  *  (#5006 row 30: a hall's chairs were matched at the hall's own origin). */
 export function spotsOf(nodes) {
-  const byId = new Map(nodes.map((n) => [n.id, n])), frames = new Map(), out = new Map();
-  /** A point (x, z metres) in frame `f`, on the open ground. */
-  const put = (f, x, z) => { const c = Math.cos(f.yaw), si = Math.sin(f.yaw); return { x: f.x + x * c + z * si, z: f.z - x * si + z * c, yaw: f.yaw }; };
+  const frame = framesOf(nodes), out = new Map();
+  for (const n of nodes) {
+    const f = frame(n);
+    // A shape draws its points in its own frame: its spot is their middle there.
+    const pts = n.fields?.[F.OUTLINE] ?? n.fields?.[F.LINE];
+    const shape = Array.isArray(pts) && pts.length && n.parent !== null;
+    out.set(n.id, shape ? put(f, pts.reduce((a, q) => a + Number(q[0]), 0) / pts.length / 1000, pts.reduce((a, q) => a + Number(q[1]), 0) / pts.length / 1000) : f);
+  }
+  return out;
+}
+
+/** A point (x, z metres) in frame `f` ({ x, z, yaw }, on the open ground), on the open ground. */
+export const put = (f, x, z) => { const c = Math.cos(f.yaw), si = Math.sin(f.yaw); return { x: f.x + x * c + z * si, z: f.z - x * si + z * c, yaw: f.yaw }; };
+
+/** Each node's frame on the open ground (`{ x, z, yaw }`, metres and radians): its pose carried up through its
+ *  parents' frames. Gives `frame(node)`. */
+export function framesOf(nodes) {
+  const byId = new Map(nodes.map((n) => [n.id, n])), frames = new Map();
   const frame = (n) => {
     if (frames.has(n.id)) return frames.get(n.id);
     const p = n.parent === null ? null : byId.get(n.parent);
@@ -187,14 +202,7 @@ export function spotsOf(nodes) {
     frames.set(n.id, f);
     return f;
   };
-  for (const n of nodes) {
-    const f = frame(n);
-    // A shape draws its points in its own frame: its spot is their middle there.
-    const pts = n.fields?.[F.OUTLINE] ?? n.fields?.[F.LINE];
-    const shape = Array.isArray(pts) && pts.length && n.parent !== null;
-    out.set(n.id, shape ? put(f, pts.reduce((a, q) => a + Number(q[0]), 0) / pts.length / 1000, pts.reduce((a, q) => a + Number(q[1]), 0) / pts.length / 1000) : f);
-  }
-  return out;
+  return frame;
 }
 
 /**

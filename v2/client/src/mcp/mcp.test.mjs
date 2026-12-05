@@ -84,6 +84,9 @@ async function tool(name, args = {}, opts) {
   return JSON.parse(result.content[0].text);
 }
 
+/** The sessions' folders under the service's root (it also keeps the chat sign-in's key, oauth.key). */
+const sessionFolders = () => readdirSync(root).filter((f) => /^[0-9a-f]{16}-\d+$/.test(f));
+
 /** The open session's home and Soul: the newest folder under the service's root (an older one may be closing). */
 function session() {
   const [name] = readdirSync(root).filter((f) => /^[0-9a-f]{16}-\d+$/.test(f)).sort((x, y) => y.split('-')[1] - x.split('-')[1]);
@@ -115,14 +118,14 @@ after(async () => {
   await stopThenRemove(procs.reverse(), dir);
 });
 
-test('A1: a host given the URL and a token lists the six tools and uses each on the world', async () => {
+test('A1: a host given the URL and a token lists the tools and uses each on the world', async () => {
   const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test-host', version: '1' } });
   assert.equal(init.protocolVersion, '2025-06-18');
   assert.deepEqual(init.capabilities, { tools: { listChanged: false } });
   const note = await http({ jsonrpc: '2.0', method: 'notifications/initialized' });
   assert.equal(note.status, 202);
   const { tools } = await rpc('tools/list');
-  assert.deepEqual(tools.map((t) => t.name), ['eden_status', 'eden_look', 'eden_find', 'eden_act', 'eden_wait', 'eden_stop']);
+  assert.deepEqual(tools.map((t) => t.name), ['eden_status', 'eden_look', 'eden_find', 'eden_act', 'eden_wait', 'eden_stop', 'eden_messages', 'eden_reply', 'eden_news']);
   const status = await tool('eden_status');
   assert.equal(status.ok, true);
   assert.equal(status.connected, true);
@@ -140,14 +143,15 @@ test('A1: a host given the URL and a token lists the six tools and uses each on 
   assert.equal((await tool('eden_status', {}, { inPath: true })).pid, status.pid);
   const stop = await tool('eden_stop');
   assert.equal(stop.ok, true);
-  await waitFor(() => readdirSync(root).length === 0, 30_000);
+  await waitFor(() => sessionFolders().length === 0, 30_000);
   // A bad argument is the host's error, not a daemon request.
   const bad = await http({ jsonrpc: '2.0', id: 99, method: 'tools/call', params: { name: 'eden_wait', arguments: { seconds: 600 } } });
   assert.equal(bad.body.error.code, -32602);
   if (process.env.R21_REPORT) console.log(JSON.stringify(transcript, null, 1));
 });
 
-const VOLATILE = ['age', 'stale', 'gap', 'unchangedMs', 'rssBytes', 'heapBytes', 'upMs', 'started', 'beatLateMs', 'clientNowUtc'];
+// `lastCommand`: K31's check of what waits, which follows each MCP answer, is the daemon's last command (`pending`).
+const VOLATILE = ['age', 'stale', 'gap', 'unchangedMs', 'rssBytes', 'heapBytes', 'upMs', 'started', 'beatLateMs', 'clientNowUtc', 'lastCommand'];
 /** An answer without what moves between two calls a moment apart: its age and the process's memory, uptime and how
  *  late its own loop's beat came (`beatLateMs`, a gauge of this machine's load, not of the world's version). */
 function steady(answer) {
@@ -192,7 +196,7 @@ test('A2: over 50 scripted calls, each tool\'s answer equals the thin command\'s
   }
   // stop: each ends its session's daemon with the same answer; the next MCP call opens another.
   const stopped = await tool('eden_stop');
-  await waitFor(() => readdirSync(root).length === 0, 30_000);
+  await waitFor(() => sessionFolders().length === 0, 30_000);
   await tool('eden_status');
   const closing = session();
   const thinStopped = thin(['quit']);
@@ -238,7 +242,7 @@ test('A3: 401 without a token or with one the world refuses, 405 for a GET, 413 
     answers.push(r.status);
     assert.equal(r.status, want, JSON.stringify(opts.token ? { ...opts, token: '…' } : opts));
     assert.equal(r.headers.get('cache-control'), 'no-store');
-    if (want === 401) assert.equal(r.headers.get('www-authenticate'), 'Bearer');
+    if (want === 401) assert.equal(r.headers.get('www-authenticate'), `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource/w/local/mcp"`);
   }
   assert.equal((await http({ jsonrpc: '2.0', id: 2, method: 'ping' })).status, 200, 'the good token still works');
   // The token is on disk only until its daemon has read it.

@@ -1,0 +1,24 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:part",
+  "owner": "thing",
+  "motion": {
+    "how": "fixed"
+  },
+  "loose": {
+    "ever": true
+  },
+  "text": {
+    "card": "A part of a building or a model its creator named: walk to it to use it.",
+    "part": "part",
+    "feature": "feature"
+  },
+  "card": {
+    "text": "card",
+    "category": "part",
+    "synonyms": [
+      "part",
+      "feature"
+    ]
+  }
+}
