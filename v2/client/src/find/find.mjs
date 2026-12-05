@@ -234,8 +234,10 @@ function rowsHit(x, q, into) {
 /** The rows the words find, best first (then nearest, then by name), at most `limit`, and how many more there were.
  *  `rows` is the rows' list, or the copy's Map of rows by id (`rowsOf`), which is searched by its words (`indexOf`).
  *  `metres(row)`, when given, is how far the row is from the asker: each found row carries it (world-wide, no radius).
- *  `kinds`, the kind entries by kind, adds each kind's words (`kindWordsOf`). */
-export function find(rows, words, { limit = 8, within, metres, kinds, kindRows = false, in: place = null, verb = null } = {}) {
+ *  `kinds`, the kind entries by kind, adds each kind's words (`kindWordsOf`). `self`, the asking Soul's id (#6190): its
+ *  own body is never found, nor named as nearest ("somewhere to sit" is never the body that asks). */
+export function find(rows, words, { limit = 8, within, metres, kinds, kindRows = false, in: place = null, verb = null, self = null } = {}) {
+  const mine = (row) => self != null && (row.id === self || row.soul === self);
   // #6062: an id given whole (a row's, or a Soul's for its body, as `memory` names people) is that row, first.
   const q = tokensOf(words), kindWords = new Map(), whole = String(words ?? '').trim();
   // K09a: `--in <place>` keeps the rows inside that place (its id, or its name or an alias exactly), `--verb <v>` the
@@ -298,7 +300,7 @@ export function find(rows, words, { limit = 8, within, metres, kinds, kindRows =
       for (const g of fewest.named) for (const id of ins.holds(g.id)) hits.add(map.get(id));
     }
     for (const row of hits ?? each()) {
-      if (!row || (within && !within.has(row.id))) continue;
+      if (!row || (within && !within.has(row.id)) || mine(row)) continue;
       const { w, up } = infoOf(row);
       if (filters.length && !filters.every((f) => f(row, w, up))) continue;
       let s = 1;
@@ -365,7 +367,7 @@ export function find(rows, words, { limit = 8, within, metres, kinds, kindRows =
       for (const w of kept) for (const row of x ? hitsOf(w) : each()) if (x || hit(w, FIELDS.flatMap((f) => wordsOfRow(row)[f]))) n.set(row, (n.get(row) ?? 0) + 1);
       let most = 0;
       for (const k of n.values()) most = Math.max(most, k);
-      const o = [...n].filter(([row, k]) => k === most && (kindRows || !isKindRow(row)) && (!within || within.has(row.id)))
+      const o = [...n].filter(([row, k]) => k === most && (kindRows || !isKindRow(row)) && (!within || within.has(row.id)) && !mine(row))
         .map(([row]) => ({ row, ...infoOf(row), m: metres?.(row) ?? Infinity }))
         .sort((a, b) => bigness(b.row) - bigness(a.row) || a.m - b.m || byName(String(a.row.name), String(b.row.name)));
       if (!o.length) for (const w of missing) for (const t of spelt(w, nameWords(), true, 2)) o.push(...rank([t]).slice(0, 1));

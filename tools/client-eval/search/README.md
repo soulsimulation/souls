@@ -126,6 +126,9 @@ under 30 ms. With 20 `none` queries in `tune` and 9 in `held`, under 3% means no
 A query the run could not ask (no world, an id that no longer names its row) fails the run. It is never dropped
 from the total.
 
+The test Soul is scored with no body. Then it is named, so it joins the world, and asks every query again, and
+"somewhere to sit": an answer that holds its own body, found or nearest, fails the run (#6190). Those asks are not scored.
+
 ## Queries that wait for a creator's label
 
 Mars is where a creator's words are missing: the rooms of the main building, the camps, parts of a mesh, and the
