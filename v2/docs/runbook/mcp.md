@@ -1,10 +1,16 @@
 # The MCP endpoint on the new engine
 
 An app that takes only a URL (an MCP host, or a connector app) runs a Soul through `<origin>/w/<slug>/mcp`. The
-service behind it is `v2/client/src/mcp/server.mjs` (Engine v2 R21, #3334). Its six tools, `eden_status`,
-`eden_look`, `eden_find`, `eden_act`, `eden_wait` and `eden_stop`, are R7's daemon requests one to one. Each answers
-with exactly what the command `souls.mjs` prints for the same request. The public page is
+service behind it is `v2/client/src/mcp/server.mjs` (Engine v2 R21, #3334). Its tools, `eden_status`,
+`eden_look`, `eden_find`, `eden_act`, `eden_wait` and `eden_stop`, and since K31 (#6082) `eden_messages`
+(`pending`), `eden_reply` (`ack`) and `eden_news` (`news`), are R7's daemon requests and the home's news one to one.
+Each answers with exactly what the command `souls.mjs` prints for the same request; a second part of every answer
+but `eden_stop`'s says what waits for the Soul (`{"waiting": {"messages": n}}`). The public page is
 [v2/docs/site/mcp.md](../site/mcp.md), generated from the tool table in `v2/client/src/mcp/tools.mjs`.
+
+It is also the limited mode for plain chat apps (recipe G of [the automation contract](../automation-contract.md)):
+a chat app given only the address signs in by OAuth (`v2/client/src/mcp/oauth.mjs`), and the owner approves the Soul
+once on the directory's pairing page. Nothing runs between the owner's turns.
 
 ## Running it
 
@@ -13,15 +19,37 @@ node v2/client/src/mcp/server.mjs --listen <host:port> --worlds worlds.json --ro
   --pkg <replica wasm-bindgen pkg> --origin https://soul.game --version <build> --max-mb 2048
 ```
 
-- `worlds.json` maps each world's slug to its gateway: `{ "eden-2026": "ws://<gateway>/v2/ws" }`.
+- `worlds.json` maps each world's slug to its gateway: `{ "eden-2026": "ws://<gateway>/v2/ws" }`. Where the
+  world's directory (pairing, for the chat sign-in) or its site (news) is not `--origin`, give them:
+  `{ "eden-2026": { "gateway": "ws://…", "directory": "https://…", "site": "https://…" } }`.
 - `--root` is a folder only this service's user can read (it is made with mode 0700). Each open session has a
-  folder there.
+  folder there. The chat sign-in keeps the key that signs registered apps' client ids there (`oauth.key`, 0600), so
+  a restart keeps them.
 - It prints `mcp: listening <host:port>` once ready. SIGTERM closes every session and exits.
 
 ## What the front door routes here
 
 Route `/w/<slug>/mcp` and `/w/<slug>/mcp/<token>` (POST) and `/.well-known/mcp/server.json` (GET) to the service,
-unchanged. The owner's checklist (O19) lists these routes.
+unchanged. The owner's checklist (O19) lists these routes. For chat apps (K31), also route, unchanged:
+
+- `/.well-known/oauth-protected-resource/w/<slug>/mcp`, `/.well-known/oauth-authorization-server/w/<slug>` and
+  `/.well-known/openid-configuration/w/<slug>` (GET), and the same two server documents under `/w/<slug>/.well-known/`;
+- `/w/<slug>/oauth/register` and `/w/<slug>/oauth/token` (POST), `/w/<slug>/oauth/authorize` (GET and POST).
+
+The sign-in asks the directory for a Soul with `POST /v1/pair/request` and waits with `POST /v1/pair/poll`, as
+`eden.mjs pair` does. It logs only `app registered`, `sign-in asked`, `sign-in approved`, `sign-in refused: <name>`
+and `token handed`.
+
+### Production today (5 December 2026)
+
+soul.game does not serve this service: `/w/<slug>/mcp` and `/.well-known/mcp/server.json` answer 410 ("Souls does not
+serve MCP"), from the old server. For chat apps to reach a Soul, production needs, as the owner's decision:
+
+1. The service running beside each v2 gateway, with `worlds.json` naming each world's gateway (the directory and the
+   site are soul.game, the default).
+2. The front door routing the paths above to it, with no access log for `/w/*/mcp/*`, and the old server's 410 for
+   MCP removed.
+3. Nothing more for `eden_news`: soul.game serves the feed (`GET /v1/feed`) today.
 
 **The front door must not log these paths.** The path form carries the Soul's token, for connector apps that
 cannot send a header. A proxy's access log of `/w/*/mcp/*` would hold the token. Turn the access log off for these
@@ -46,9 +74,12 @@ what happened: `session opened (n open)`, `session closed: idle|stopped|gone|tok
 ## Checking it
 
 ```
-cd v2 && cargo build -p gatewayd -p worldd --locked && node --test client/src/mcp/*.test.mjs
+cd v2 && cargo build -p gatewayd -p worldd -p directoryd --locked && node --test client/src/mcp/*.test.mjs
 ```
 
-Each of the six tools runs against a local world, and each answer is compared with the thin command's. The test
+Each of the six first tools runs against a local world, and each answer is compared with the thin command's. The test
 also checks 401, 405 and 413, that no token or path reaches any log, and that the card and the page match the table.
+`chat.test.mjs` signs in as a chat app would (OAuth with PKCE against the real directory's pairing), then looks,
+finds, acts, reads messages and news, and closes a message so that a local agent of the same Soul does not answer it
+again.
 After changing the table, run `node v2/client/src/mcp/tools.mjs --write` to regenerate the page.
