@@ -1403,6 +1403,20 @@ function doneCrew(rows, crew, poses) {
   if (!g || !rows.has(g.bay) || [...rows.values()].some((r) => r.parent === crew.id && !r.soul)) return null;
   return [...rows.values()].some((r) => r.parent === g.bay && poses.get(r.id)?.slot === g.slot) ? rows.get(g.bay) : null;
 }
+/** Membership guidance for look and pending: a build owns its working crews, whose support facts stay in the copy. */
+function doingOf(rows) {
+  const mine = mineIn(rows), kinds = heldKinds(), context = { kinds, entryOf: r => kinds[r?.entry ?? r?.kind] };
+  const joined = busyIn(rows, mine, context), assembly = assemblyOf(rows, joined, context);
+  if (!assembly) return doingLines(rows, mine);
+  const names = joined.members.map(m => nameIn(rows, m.body, mine));
+  const leaving = [...receipts.values()].findLast(r => r.buildLeave && r.target === joined.id);
+  const pending = leaving && leaveStatus(leaving).pendingLeave;
+  const next = pending ? `${leaveStatus(leaving).next}: hold \`wait\`` : 'the world runs its steps: hold `wait`';
+  const line = `you are in ${assembly.name ?? 'the assembly'} build (${joined.id}), ${joined.started ? 'started' : 'not started yet'}, ${names.length} members: ${names.join(', ')}; ${next}`;
+  // Keep unrelated conversation/activity lines; the world's physical crews are not separate offers or departures.
+  const other = new Map([...rows].filter(([id, r]) => id !== joined.id && !(isCrew(r.kind) && r.members?.some(m => mine.includes(m.body) || mine.includes(m.soul)))));
+  return [line, ...doingLines(other, mine)];
+}
 /** #5375: `look`'s `to_join` (`../together/join.mjs`): each open activity near this Soul and each wanted step, a line
  *  each ending in its command. */
 function toJoinOf(rows, metres) {
@@ -2232,7 +2246,7 @@ async function answer(req, conn = null) {
       (rows, changes) => {
         // #3782: the brief `look` gives, after the messages and arrivals (today's `pending` carries it, N-C18), so the
         // turn needs no `look` first. What was heard is in `events` above, so not again in the brief.
-        const b = brief(rows, { me: ME, changes, doing: doingLines(rows, mineIn(rows)), ...meNow(rows), ageMs: performance.now() - (confirmedAt ?? startedAt) });
+        const b = brief(rows, { me: ME, changes, doing: doingOf(rows), ...meNow(rows), ageMs: performance.now() - (confirmedAt ?? startedAt) });
         delete b.changed; // the answer's own closes it
         return { events: got.map((e) => shownOf(rows, e)), brief: b };
       }, { now: true });
@@ -2305,7 +2319,7 @@ async function answer(req, conn = null) {
     const lookMost = BRIEF_MOST - CLOCK_BYTES - (req.away ? 0 : Buffer.byteLength(JSON.stringify(lookExtra)) - 2);
     return closing({ ok: true, ...lookExtra }, (rows, changes) => {
       const heard = named(rows, heardSince.splice(0)), mn = meNow(rows);
-      const b = brief(rows, { me: ME, places: placesIn(rows, heldKinds()), changes, heard, doing: doingLines(rows, mineIn(rows)), ...mn, souls: soulsAround(rows, mn.metres), work: groupWork(rows, mn.metres), toJoin: toJoinOf(rows, mn.metres), ageMs: performance.now() - (confirmedAt ?? startedAt), most: lookMost });
+      const b = brief(rows, { me: ME, places: placesIn(rows, heldKinds()), changes, heard, doing: doingOf(rows), ...mn, souls: soulsAround(rows, mn.metres), work: groupWork(rows, mn.metres), toJoin: toJoinOf(rows, mn.metres), ageMs: performance.now() - (confirmedAt ?? startedAt), most: lookMost });
       delete b.changed; // the answer's own closes it
       // Plainly, while this Soul has no body here: what it sees is the world without it, and what happens next.
       const away = (arrive(), arrival());
