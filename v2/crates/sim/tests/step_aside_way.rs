@@ -1,11 +1,12 @@
 //! #6182: a body the world steps aside walks a straight line to a place checked only at its end, so the way there
 //! can pass through another body. Found in #5605's `ring_face-n80` crowd, seed 1 (the same on main and on #6161's
 //! head): at tick 182 walker 8's `make-way` stepped walker 67 aside; its straight step passed walker 68, standing
-//! still, 115 mm off at tick 192. `aside` keeps its end two standard radii from every body, but not its way.
+//! still, 115 mm off at tick 192. `aside` kept its end two standard radii from every body, but not its way; it now
+//! keeps its way too (#6178).
 use replica::ids::{Id, Scope};
 use replica::pose::Vec3;
 use sim::mover::Body;
-use sim::unstick::{Unstick, aside};
+use sim::unstick::{APART, Unstick, aside};
 use sim::walk::{Leg, World};
 
 /// Open ground: every point legal, nothing to plan.
@@ -50,24 +51,32 @@ fn to_segment(a: Vec3, b: Vec3, p: Vec3) -> i64 {
 /// A walker's line runs east along z = 0. A still body stands on it, 100 mm north; the nearer spots across the line
 /// (660 mm north and 660 mm south of it) are taken by bodies standing there, so `aside` gives the next spot north,
 /// 1.32 m off the line. That spot is clear of both, but the straight way to it runs through the body standing 700 mm
-/// north. No step of that way should come nearer another body than two personal radii (#4215), or than it began.
+/// north. No step of that way should come nearer another body than two bodies' room ([`APART`], #4215), or than it
+/// began: every way across passes one of them, so the body is not moved. With only the body north, it steps south,
+/// its way clear of that body.
 #[test]
 fn c6182_a_step_aside_never_walks_through_another_body() {
     let node = Id::new(Scope([7; 16]), 1).unwrap();
     let line = (mm(0, 0), mm(4_000, 0));
     let at = mm(2_000, 100);
-    let taken = [mm(2_000, 700), mm(2_000, -700)];
-    let Some(to) = aside(&Open, node, at, line, &taken, |_| true) else {
-        return; // not moved: nothing walks through anyone
-    };
-    let room = 2 * skills::route::ROOM;
-    for t in taken {
-        let near = to_segment(at, to, t);
-        assert!(
-            near >= len(at, t).min(room),
-            "the step aside from {at:?} to {to:?} passes {} mm from the body at {t:?} (two personal radii: {} mm)",
-            near / 1000,
-            room / 1000
-        );
+    let both = [mm(2_000, 700), mm(2_000, -700)];
+    assert_eq!(
+        aside(&Open, node, at, line, &both, |_| true),
+        None,
+        "every way aside passes a body"
+    );
+    let north = [mm(2_000, 700)];
+    for (taken, want) in [(&north[..], mm(2_000, -660))] {
+        let to = aside(&Open, node, at, line, taken, |_| true).expect("a way aside");
+        assert_eq!(to, want, "with bodies at {taken:?}");
+        for &t in taken {
+            let near = to_segment(at, to, t);
+            assert!(
+                near >= len(at, t).min(APART),
+                "the step aside from {at:?} to {to:?} passes {} mm from the body at {t:?} (two bodies' room: {} mm)",
+                near / 1000,
+                APART / 1000
+            );
+        }
     }
 }

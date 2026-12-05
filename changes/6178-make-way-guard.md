@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-A Soul the world steps aside to make way for a stuck walker no longer walks into or through another Soul's space: its way there is chosen clear of the others, and each tick of the step is checked, stopping where it stands if the next one would close on someone.
+When the world steps a still Soul aside to make way for a stuck walker, each tick of the step keeps the 315 mm walking clearance from other Souls (it stops where it stands, on legal ground, if the next one would close in), and its straight way there is chosen clear of other Souls and, where one exists, over ground a Soul can stand on.
