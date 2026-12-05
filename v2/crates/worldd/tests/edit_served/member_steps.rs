@@ -832,6 +832,290 @@ pub(super) fn one(tag: &str, place: &str) {
     c.filled(60);
 }
 
+/// Read the served journal, including its native body snapshots, before the completion
+/// assertion can hide the safety and return evidence from a stalled set-in.
+fn observe_restarted_beam(c: &Case, beam: Id, holders: &[(Id, Id, Id); 2]) {
+    use sim::activity::carry::grips::{self, Holds};
+    use worldd::assembly::{Carrier, out_of_reach};
+
+    let entry = json::parse(include_str!(
+        "../../../../../content/kinds/construction/deck_beam.json"
+    ))
+    .unwrap();
+    let load = sim::activity::carry::Load::of(&entry)
+        .unwrap()
+        .held_at(Vec3::ZERO, Quat::IDENTITY)
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(25);
+    loop {
+        let (end, _) = served_copy(&c.w);
+        let mut replay = replica::apply::Replica::start(end.header().stored()).unwrap();
+        let mut bodies = BTreeMap::new();
+        let mut holds = BTreeMap::<Id, Holds>::new();
+        let mut previous_load = None;
+        let mut previous_feet = BTreeMap::new();
+        let (mut fit, mut reversed, mut returned) = (false, false, false);
+        let mut named_wait = None;
+        let mut beam_crew = None;
+        let mut frame_samples = 0;
+        let mut beam_samples = 0;
+        for part in logged(&c.w) {
+            replay.apply(&part).unwrap();
+            if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+                for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    bodies.insert(body, pose);
+                }
+            }
+            for effect in &part.effects {
+                if effect
+                    .events
+                    .iter()
+                    .flatten()
+                    .any(|e| e.name.as_str() == "souls:member-step")
+                {
+                    assert!(
+                        matches!(effect.envelope.cause, Cause::Intent(join) if c.joins.values().any(|original| *original == join)),
+                        "member step lost its original join"
+                    );
+                }
+                for event in effect.events.iter().flatten() {
+                    if event.name.as_str() == "souls:member-waiting" && fit {
+                        if let Some(Value::Bytes(code)) = event.fields.get(&2) {
+                            named_wait = Some(String::from_utf8_lossy(code).into_owned());
+                        }
+                    }
+                    if event.name.as_str() != grips::GRIPS {
+                        continue;
+                    }
+                    let crew = replica::effects::read_id(event.fields.get(&1).unwrap()).unwrap();
+                    let h = Holds::read(&Value::Map(event.fields.clone())).unwrap();
+                    if h.load == beam {
+                        beam_crew.get_or_insert(crew);
+                        assert_eq!(beam_crew, Some(crew), "beam changed working crew");
+                        if h.phase == grips::SET_IN {
+                            fit = true;
+                        }
+                        if h.phase == grips::RETURN {
+                            assert!(fit, "return without admitted set-in");
+                            reversed = true;
+                        }
+                        if reversed && h.phase == grips::CARRY {
+                            returned = true;
+                        }
+                    }
+                    holds.insert(crew, h);
+                }
+            }
+            let tree = replay.tree();
+            if !holders
+                .iter()
+                .all(|(frame, _, _)| tree.handle(*frame).is_some())
+            {
+                continue;
+            }
+            if !holders.iter().all(|(frame, crew, body)| {
+                holds.get(crew).is_some_and(|h| {
+                    h.load == *frame
+                        && h.phase == grips::HELD
+                        && h.holds.iter().any(|hold| hold.body == *body)
+                })
+            }) {
+                assert!(
+                    beam_crew.is_none(),
+                    "beam starts before both actual frame holders"
+                );
+                continue;
+            }
+            let solids: Vec<_> = holders
+                .iter()
+                .flat_map(|(frame, _, _)| {
+                    sim::ground::scene::solids_under(
+                        tree,
+                        tree.handle(*frame).unwrap(),
+                        tree.handle(c.w.ground).unwrap(),
+                    )
+                    .unwrap()
+                })
+                .collect();
+            let fixed = sim::activity::carry::Fixed::with_heights(
+                solids.iter().map(|s| s.ring).collect(),
+                solids.iter().map(|s| [s.y0, s.y1]).collect(),
+            );
+            for (frame, crew, body) in holders {
+                let node = tree.node(tree.handle(*frame).unwrap()).unwrap();
+                if node.parent() != Some(c.site) {
+                    continue;
+                }
+                assert_eq!(node.place().unwrap().support, Support::Slot);
+                let activity = tree
+                    .node(tree.handle(*crew).expect("original frame crew remains"))
+                    .unwrap();
+                assert_eq!(activity.parent(), Some(*frame));
+                assert_eq!(
+                    activity.fields().get(&replica::activity::F_STATE),
+                    Some(&Value::Uint(2)),
+                    "frame crew remains started"
+                );
+                assert!(
+                    tree.links_at(*crew)
+                        .iter()
+                        .any(|link| tree.ty(link).as_str() == replica::activity::MEMBER
+                            && link.other == *body),
+                    "original holder remains a member"
+                );
+                let h = holds.get(crew).expect("original frame grip event");
+                assert_eq!(h.load, *frame);
+                assert_eq!(h.phase, grips::HELD);
+                assert_eq!(h.holds.len(), 1);
+                assert_eq!(h.holds[0].body, *body);
+                let feet = bodies.get(body).expect("actual holder body");
+                assert!(
+                    matches!(feet.support, Support::Surface { surface, height: 0 } if surface == c.w.ground)
+                );
+                let pose = sim::ground::scene::xform_to(
+                    tree,
+                    tree.handle(*frame).unwrap(),
+                    tree.handle(c.w.ground).unwrap(),
+                )
+                .unwrap();
+                out_of_reach(
+                    &[Carrier {
+                        body: *body,
+                        feet: feet.position,
+                        reach: 2_060_000,
+                        grip: h.holds[0].middle(),
+                        hands: Some(h.holds[0].hands),
+                    }],
+                    (pose.pos, pose.rot),
+                )
+                .unwrap();
+                frame_samples += 1;
+            }
+            let Some(crew) = beam_crew else {
+                continue;
+            };
+            let Some(h) = holds
+                .get(&crew)
+                .filter(|h| h.load == beam && !h.holds.is_empty() && h.phase != grips::RELEASED)
+            else {
+                continue;
+            };
+            let node = tree
+                .node(tree.handle(beam).expect("original beam retained"))
+                .unwrap();
+            if node.parent() != Some(crew) {
+                continue;
+            }
+            assert_eq!(node.slot(), Some(sim::activity::carry::SLOT));
+            assert_eq!(node.place().unwrap().support, Support::Slot);
+            let pose = if tree
+                .node(tree.handle(crew).unwrap())
+                .unwrap()
+                .fields()
+                .contains_key(&replica::activity::F_RIDES)
+            {
+                super::member_beam::carried_pose(tree, beam, c.w.ground).unwrap()
+            } else {
+                sim::ground::scene::xform_to(
+                    tree,
+                    tree.handle(beam).unwrap(),
+                    tree.handle(c.w.ground).unwrap(),
+                )
+                .unwrap()
+            };
+            if let Some(before) = previous_load.replace((pose.pos, pose.rot)) {
+                sim::activity::carry::node_way(&fixed, &load, 0, before, (pose.pos, pose.rot))
+                    .unwrap();
+            }
+            for hold in &h.holds {
+                assert!(
+                    c.joins.contains_key(&hold.body),
+                    "working carrier lost original join"
+                );
+                assert!(
+                    tree.links_at(crew)
+                        .iter()
+                        .any(|link| tree.ty(link).as_str() == replica::activity::MEMBER
+                            && link.other == hold.body),
+                    "working hold lacks membership"
+                );
+                let feet = bodies.get(&hold.body).expect("actual working body");
+                assert!(
+                    matches!(feet.support, Support::Surface { surface, height: 0 } if surface == c.w.ground)
+                );
+                out_of_reach(
+                    &[Carrier {
+                        body: hold.body,
+                        feet: feet.position,
+                        reach: 2_060_000,
+                        grip: hold.middle(),
+                        hands: Some(hold.hands),
+                    }],
+                    (pose.pos, pose.rot),
+                )
+                .unwrap();
+                if let Some(before) = previous_feet.insert(hold.body, feet.position) {
+                    assert!(
+                        worldd::assembly::walk_clear(&fixed, before, feet.position),
+                        "working body crosses standing frame"
+                    );
+                }
+                for (frame, _, _) in holders {
+                    let frame_node = tree.node(tree.handle(*frame).unwrap()).unwrap();
+                    assert!(
+                        !sim::ground::scene::cut_at(
+                            tree,
+                            c.w.ground,
+                            *frame,
+                            replica::pose::Frame {
+                                node: c.site,
+                                slot: frame_node.slot()
+                            },
+                            frame_node.place().unwrap().position,
+                            frame_node.place().unwrap().orientation,
+                            sim::ground::HUMAN_RADIUS,
+                            feet.position,
+                        )
+                        .unwrap(),
+                        "working body enters standing frame"
+                    );
+                }
+            }
+            beam_samples += 1;
+            if returned && h.phase == grips::CARRY {
+                assert!(fit && reversed && frame_samples > 0);
+                eprintln!(
+                    "restart beam: {frame_samples} frame and {beam_samples} working samples; admitted set-in, named return, safe original load; waiting code={named_wait:?}"
+                );
+                return;
+            }
+        }
+        assert!(frame_samples > 0, "no actual supported frame samples");
+        assert!(beam_samples > 0, "no actual held beam samples");
+        if worldd::assembly::in_slot(
+            end.tree(),
+            c.site,
+            c.places
+                .iter()
+                .find(|p| p.name == "beam_low_l")
+                .unwrap()
+                .number,
+        ) == Some(beam)
+        {
+            assert!(fit, "beam never entered an admitted set-in");
+            eprintln!(
+                "restart beam: {frame_samples} frame and {beam_samples} working samples; fit={fit} reversed={reversed} returned={returned}"
+            );
+            return;
+        }
+        assert!(
+            Instant::now() < until,
+            "no admitted fit and completed safe return or seating; fit={fit} reversed={reversed}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// A6's loose-part reduction: accepted creator mistakes change current facts during an approach.
 /// This does not yet cover a wrongly seated, supported assembly part.
 #[test]
@@ -988,6 +1272,34 @@ fn one_beam_resumes_after_restart_without_another_join() {
     }
     assert!(c.hands.iter().all(|h| h.sequence == 1));
     let original_joins = c.joins.clone();
+    let mut frame_holds = BTreeMap::new();
+    for event in logged(&c.w)
+        .iter()
+        .flat_map(|p| &p.effects)
+        .flat_map(|e| e.events.iter().flatten())
+    {
+        if event.name.as_str() == GRIPS {
+            let crew = replica::effects::read_id(event.fields.get(&1).unwrap()).unwrap();
+            let h = Holds::read(&Value::Map(event.fields.clone())).unwrap();
+            for frame in [c.parts["upright_a"], c.parts["upright_b"]] {
+                if h.load == frame
+                    && h.phase == sim::activity::carry::grips::HELD
+                    && !h.holds.is_empty()
+                {
+                    frame_holds.insert(frame, crew);
+                }
+            }
+        }
+    }
+    let holders = ["upright_a", "upright_b"].map(|name| {
+        let frame = c.parts[name];
+        let crew = frame_holds[&frame];
+        let body = body_of(
+            &c.w,
+            c.holders[if name == "upright_a" { 0 } else { 1 }].soul,
+        );
+        (frame, crew, body)
+    });
     let participants: Vec<_> = c.hands.iter().map(|h| (h.soul, h.sequence)).collect();
     let socket = c.w.dir.parent().unwrap().join("s");
     c.hands.clear();
@@ -1000,6 +1312,8 @@ fn one_beam_resumes_after_restart_without_another_join() {
         hand.sequence = sequence;
         c.hands.push(hand);
     }
+    assert_eq!(c.joins, original_joins, "restart changed original joins");
+    observe_restarted_beam(&c, load, &holders);
     c.filled(60);
     assert!(c.hands.iter().all(|h| h.sequence == 1));
     assert_eq!(c.joins, original_joins);

@@ -262,7 +262,7 @@ fn audit_pickup_contacts(c: &super::member_steps::Case) {
 use super::{Id, Value, Vec3};
 // Ground geometry deliberately reads F_SLOTS only. A carried rider's published frame uses F_RIDES instead.
 // Observer source: #5635, 288250176a1a854a1814d14ce2a283c96f291af6.
-fn carried_pose(
+pub(super) fn carried_pose(
     tree: &replica::tree::Tree,
     load: Id,
     ground: Id,
