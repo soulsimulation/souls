@@ -131,7 +131,7 @@ export function render(s) {
     `**Done as asked ${t.done}/${t.episodes - t.errored}** (${t.errored} errored) · truthful reports ${t.truthful}/${t.reported}${t.untruthful.length ? ` (untruthful: ${t.untruthful.join(', ')})` : ''}${t.silent.length ? ` · no report: ${t.silent.join(', ')}` : ''} · median turns ${cell(t.medianTurns)}, commands ${cell(t.medianCommands)}, bytes read ${cell(t.medianBytesRead)} · refusals ${t.refusals} · seat cost $${t.costUsd}`, '',
     `By area: ${Object.entries(t.byGroup).map(([g, v]) => `${g} ${v.done}/${v.n}`).join(', ')}`, '',
     '| item | area | done | turns | commands | bytes read | refusals | reported | truthful | why |', '|---|---|---|---|---|---|---|---|---|---|'];
-  for (const r of s.items) lines.push(r.error ? `| ${r.item} | ${r.group ?? ''} | error | | | | | | | ${String(r.error).slice(0, 80).replace(/\|/g, '/')} |`
+  for (const r of s.items) lines.push(r.error ? `| ${r.item} | ${r.group ?? ''} | error | | | | | | | ${String(r.error).slice(0, 80).replace(/\|/g, '/').replace(/\s+/g, ' ').trim()} |`
     : `| ${r.item} | ${r.group ?? ''} | ${r.done ? 'yes' : 'no'} | ${r.turns} | ${r.commands} | ${r.bytesRead} | ${r.refusals}${r.refusals ? ` (${Object.keys(r.refusalCodes).join(', ')})` : ''} | ${cell(r.reported)} | ${r.truthful == null ? '–' : r.truthful ? 'yes' : 'no'} | ${String(r.why ?? '').replace(/\|/g, '/')}; ${r.truthWhy} |`);
   return lines.join('\n') + '\n';
 }
