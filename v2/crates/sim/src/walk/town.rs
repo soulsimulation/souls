@@ -53,7 +53,7 @@
 
 use super::water::Water;
 use super::{Leg, Mark, World, node_of};
-use crate::controller::{Controller, Track};
+use crate::controller::{Controller, LANDING_ROOM, Track};
 use crate::ground::open::Index;
 use crate::ground::scene::{FLOOR, xform_to};
 use crate::ground::{
@@ -3540,14 +3540,29 @@ impl World for Town {
                         .push((c.from, dist2(c.start, m.at).isqrt() as i64, m.who));
                 }
             }
+            // A body staying by its own order counts only where a crossing could not land beside it (#6263): within
+            // LANDING_ROOM of the end's middle, the link too narrow for another spot: the narrower of its two ends'
+            // half spans, as the spots a landing may take instead are kept (`end_room`). Else none is let in that the
+            // landing then holds.
+            let landing = i128::from(LANDING_ROOM) * i128::from(LANDING_ROOM);
+            let narrow_end = l
+                .ends
+                .iter()
+                .map(|e| e.as_ref().map_or(0, |e| flat2(e.a, e.b).isqrt() as i64 / 2))
+                .min()
+                .is_some_and(|h| h < LANDING_ROOM);
             for (k, e) in l.ends.iter().enumerate() {
                 f.room[k] = e.is_some_and(|e| {
                     !marks.iter().any(|m| {
+                        let d = dist2(m.at, e.middle());
                         m.node == e.floor
                             && m.crossing.is_none()
-                            && !m.staying
                             && m.waiting.map(|w| w.0) != Some(id)
-                            && dist2(m.at, e.middle()) < i128::from(ROOM) * i128::from(ROOM)
+                            && if m.staying {
+                                narrow_end && d < landing
+                            } else {
+                                d < i128::from(ROOM) * i128::from(ROOM)
+                            }
                     })
                 });
             }
@@ -4701,6 +4716,18 @@ impl Links for Town {
 
     fn in_turns(&self, link: Id) -> bool {
         self.read_link(link).is_some()
+    }
+
+    fn end_room(&self, body: Id, link: Id) -> Option<i64> {
+        let l = find_link(&self.link_at, &self.buildings, link)?;
+        let half = |e: &crate::links::End| flat2(e.a, e.b).isqrt() as i64 / 2;
+        (self.size_of(body) == Size::Standard).then_some(())?;
+        l.ends.iter().map(|e| e.as_ref().map_or(0, half)).min()
+    }
+
+    fn stands(&self, body: Id, node: Id, at: Vec3) -> bool {
+        let q = self.landing(self.size_of(body), node, at);
+        q.is_some_and(|q| (q.x, q.z) == (at.x, at.z))
     }
 
     fn lands_on(&mut self, body: Id) -> Option<crate::gaits::Ground> {
