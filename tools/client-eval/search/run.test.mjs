@@ -2,7 +2,7 @@
 // and a served world; this checks only what it counts.
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { failure, judge, measures, mismatched, report, scaleOf, SET } from './run.mjs';
+import { failure, judge, measures, mismatched, report, scaleOf, SET, waits } from './run.mjs';
 
 const world = { regions: ['w-9'] };
 const one = { id: 'x1', world: 'eden', q: 'the bench', class: 'exact', scale: 'thing', expect: 'one', accept: [{ id: 'w-1', name: 'bench' }, { id: 'w-2', name: 'bench 2' }], set: 'tune' };
@@ -55,6 +55,14 @@ test('report: sets apart, waiting queries out of the measures and counted beside
   assert.equal(rep.tune.queries, 1); assert.equal(rep.held.queries, 1);
   assert.deepEqual(rep.held.waiting, { queries: 1, passing: 1 });
   assert.deepEqual(rep.tune.world.eden.top1, { n: 1, of: 1, share: 100 });
+  // A query waits only for tasks its world's labels script does not give (K19): the Mars labels give K14 to K19 but K17.
+  const mars = SET.worlds.mars;
+  assert.equal(waits({ needs: { tasks: ['K14', 'K19'] } }, mars), false);
+  assert.equal(waits({ needs: { tasks: ['K14', 'K17', 'K19'] } }, mars), true);
+  assert.equal(waits({ needs: { tasks: ['K19'] } }, SET.worlds.eden), true);
+  assert.equal(waits(one, mars), false);
+  const counted = report([{ q: waiting, waiting: false, outcome: { top1: true, top3: true }, ms: 1 }]);
+  assert.equal(counted.held.queries, 1); assert.equal(counted.held.waiting.queries, 0);
 });
 
 test('a failure says what was asked, what came back and what was expected', () => {

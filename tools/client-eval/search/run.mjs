@@ -21,9 +21,9 @@
 // (the machine's shared build of this checkout's engine; built once if the machine has none). Fake minds, a new
 // folder under the OS temp folder that is removed at the end (`--keep` keeps it), nothing on the network but the local world.
 // Failures print for the tuning set; the held-out third prints its measures only (`--show-held` prints its failures).
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createConnection, createServer as netServer } from 'node:net';
 import { cpus, loadavg, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -80,11 +80,14 @@ export function measures(results) {
 }
 const round = (x) => (x === null ? null : Math.round(x * 100) / 100);
 
+/** Whether query `q` still waits for a creator's label: it names a task its world's labels script does not give. */
+export const waits = (q, world) => Boolean(q.needs) && !q.needs.tasks.every((t) => (world?.labels?.gives ?? []).includes(t));
+
 /** Per set (`tune`, `held`): the measures, beneath them per world, class and scale, and the waiting queries apart. */
 export function report(results) {
-  const out = {};
+  const out = {}, isWaiting = (r) => r.waiting ?? Boolean(r.q.needs);
   for (const set of ['tune', 'held']) {
-    const inSet = results.filter((r) => r.q.set === set), counted = inSet.filter((r) => !r.q.needs), waiting = inSet.filter((r) => r.q.needs);
+    const inSet = results.filter((r) => r.q.set === set), counted = inSet.filter((r) => !isWaiting(r)), waiting = inSet.filter(isWaiting);
     const by = (key) => Object.fromEntries([...new Set(counted.map((r) => r.q[key]))].sort().map((k) => [k, measures(counted.filter((r) => r.q[key] === k))]));
     out[set] = { ...measures(counted), world: by('world'), class: by('class'), scale: by('scale'), waiting: { queries: waiting.length, passing: waiting.filter((r) => r.outcome.top1).length } };
   }
@@ -184,12 +187,24 @@ async function served(name, world, dir, { bin, pkg }) {
   const sha = createHash('sha256').update(readFileSync(facts)).digest('hex');
   if (sha !== world.factsSha256) throw new Error(`${name}: not the world the set was written for (facts ${sha.slice(0, 12)}, the set's ${world.factsSha256.slice(0, 12)}): update the set in its own change`);
   const w = join(dir, 'world');
-  const seeded = await run(join(bin, 'worldd'), ['seed', '--facts', facts, '--dir', w, '--souls', '0', '--at', '0,0', '--entries', join(repo, 'content/kinds')]);
+  // A world with a labels script (`labels.script`) gets a creator, who runs it before the Soul is paired.
+  const creator = world.labels ? `${randomBytes(16).toString('hex')}-1` : null, godToken = creator && `creator-${creator}.${randomBytes(32).toString('hex')}`;
+  const seeded = await run(join(bin, 'worldd'), ['seed', '--facts', facts, '--dir', w, '--souls', '0', '--at', '0,0', '--entries', join(repo, 'content/kinds'), ...(creator ? ['--creator', creator] : [])]);
   if (seeded.code !== 0) throw new Error(`${name}: worldd seed failed: ${seeded.out.slice(-1000)}`);
+  if (creator) appendFileSync(join(w, 'tokens'), `creator-${creator} ${createHash('sha256').update(godToken).digest('hex')}\n`);
   await run(join(bin, 'worldd'), ['serve', '--dir', w], /listening /);
   const gw = await freePort();
   await run(join(bin, 'gatewayd'), ['--listen', `127.0.0.1:${gw}`, '--world', join(w, 'gateway.sock'), '--tokens', join(w, 'tokens'),
     '--build', `1220${'ab'.repeat(32)}`, '--entries', join(w, 'entries')], /listening (\S+)\n/);
+  const godHome = creator && join(dir, 'creator', '.souls');
+  if (creator) {
+    mkdirSync(godHome, { recursive: true });
+    writeFileSync(join(godHome, 'config.json'), JSON.stringify({ worlds: { local: { url: 'http://127.0.0.1/', gateway: `ws://127.0.0.1:${gw}/v2/ws` } } }));
+    writeFileSync(join(godHome, 'credentials.json'), JSON.stringify({ souls: { [`c_${creator}`]: { local: { token: godToken } } } }), { mode: 0o600 });
+    const labelled = await run(process.execPath, [join(repo, world.labels.script)], null, { cwd: repo, env: { SOULS_HOME: godHome, SOULS_REPLICA_PKG: pkg } });
+    await request(join(godHome, 'souls', `c_${creator}`, 'runtime', 'daemon.sock'), { op: 'stop' }, 5000).catch(() => {});
+    if (labelled.code !== 0) throw new Error(`${name}: the labels script failed: ${labelled.out.slice(-1500)}`);
+  }
   const { m } = await run(join(bin, 'directoryd'), ['--listen', '127.0.0.1:0', '--public-url', 'http://127.0.0.1:1',
     '--store', join(dir, 'accounts.sqlite'), '--test-sign-in', '--pairing', join(dir, 'pairing.sqlite'), '--gateway-tokens', join(w, 'tokens')], /listening on (\S+)\n/);
   const directory = `http://${m[1]}`;
@@ -269,7 +284,7 @@ async function main(argv) {
           const times = [];
           for (let k = 0; k < 5; k++) { const a = performance.now(); await w.ask(req); times.push(performance.now() - a); }
           const found = answer.found.map((f) => ({ ...f, scale: scaleOf(w.rows.get(f.id) ?? f, world) }));
-          results.push({ q, found, ms: median(times), outcome: judge(q, found.map((f) => f.id), world, (id) => w.rows.get(id)) });
+          results.push({ q, found, ms: median(times), waiting: waits(q, world), outcome: judge(q, found.map((f) => f.id), world, (id) => w.rows.get(id)) });
         }
         worlds[name] = { rows: w.rows.size, factsSha256: world.factsSha256, readyS: round(ready / 1000) };
       } finally { await w.stop(); }
@@ -283,7 +298,7 @@ async function main(argv) {
   load.end = round(loadavg()[0]);
   console.log(`search test set ${SET.schema}, frozen ${SET.frozen}: ${results.length} queries over ${names.join(', ')} in ${round((performance.now() - t0) / 1000)} s; cold first find ${cold?.ms} ms; load ${load.start} to ${load.end} on ${load.cores} cores`);
   console.log(printed(rep));
-  const failing = results.filter((r) => !r.outcome.top1 && !r.q.needs && (r.q.set === 'tune' || argv.includes('--show-held')));
+  const failing = results.filter((r) => !r.outcome.top1 && !r.waiting && (r.q.set === 'tune' || argv.includes('--show-held')));
   if (failing.length) console.log(`\nNot right at 1 (${failing.length}${argv.includes('--show-held') ? '' : ', tuning set only'}):\n` + failing.map(failure).join('\n'));
   const out = opt('--write');
   if (out) {

@@ -147,7 +147,13 @@ none. An accepted answer that is a label (`{"label": …}`) is the row that labe
 name beside it once Mars is labelled, and changes nothing else in the query.
 
 Until a query's labels exist it is scored apart: a run reports `waiting` (how many, and how many already pass) and
-leaves them out of the measures above. Once K19 lands they count like any other. Eight of the 21 are held out.
+leaves them out of the measures above. Eight of the 21 are held out.
+
+A world's labels come from its `labels` entry in `worlds`: a creator's script (`script`, run from the repository root)
+and the tasks whose labels it gives (`gives`). The runner seeds such a world with a creator, runs the script in the
+creator's home before the test Soul is paired, and then counts every query whose `needs.tasks` are all in `gives`
+like any other; a query that also needs another task (K17's descriptions, which the runner does not apply) still
+waits. Mars's is K19's `worlds/patches/mars-labels-20261205/labels.mjs`, giving K14, K15, K16 and K19.
 
 ## Running it
 
