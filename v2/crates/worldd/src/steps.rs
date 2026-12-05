@@ -2526,7 +2526,7 @@ mod selection_tests {
         };
         let site_at = Vec3::new(65_000_000, 0, -24_000_000);
         let target_at = xyz(target.1.get("at_mm").unwrap());
-        let seat = (site_at.plus(target_at).unwrap(), Quat::IDENTITY);
+        let target_pose = (site_at.plus(target_at).unwrap(), Quat::IDENTITY);
         for exact in if representation_only {
             vec![true]
         } else {
@@ -2747,13 +2747,13 @@ mod selection_tests {
                     plan_entry.get("kind").unwrap().str().unwrap(),
                     Some(slots.len() as u64),
                     current_material,
-                    seat.1,
+                    target_pose.1,
                 )
                 .unwrap();
-            let end_q = seat.1.then(turn).unwrap().then(inverse).unwrap();
+            let end_q = target_pose.1.then(turn).unwrap().then(inverse).unwrap();
             // The actual recorded held position is zero in both representations.
             let off = end_q.rotate(Vec3::ZERO).unwrap();
-            let to = (seat.0.minus(off).unwrap(), end_q);
+            let to = (target_pose.0.minus(off).unwrap(), end_q);
             let legs = std::cell::RefCell::new(Vec::new());
             let clear = |_: &Tree, a, b| {
                 let result = sim::activity::carry::node_way(&fixed, &load, 0, a, b);
@@ -2765,7 +2765,7 @@ mod selection_tests {
                 |_: &Tree, at| sim::activity::carry::node_bears(&fixed, &load, 0, at).unwrap();
             let same_legs = representation_only.then(|| {
                 let identity_load = raw_load.held_at(Vec3::ZERO, Quat::IDENTITY).unwrap();
-                let identity_end = (seat.0, seat.1.then(turn).unwrap());
+                let identity_end = (target_pose.0, target_pose.1.then(turn).unwrap());
                 let identity_clear = |_: &Tree, a, b| {
                     sim::activity::carry::node_way(&fixed, &identity_load, 0, a, b)
                 };
