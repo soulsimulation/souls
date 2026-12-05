@@ -193,8 +193,9 @@ import { sitByKind } from '../check/by-kind.mjs';
 import { ORDER_ENDED, STUCK, stuckOf, whyOf } from './stuck.mjs';
 import { afarFor, afarOf, satInOf } from './afar.mjs';
 import { definedIn, kindsHeld, kindsIn, stateOf } from '../check/state.mjs';
+import { activityHelp } from '../help/activity.mjs';
 import { folderStamp, keptKinds, keptOne } from '../check/kept.mjs';
-import { actWords, isGesture, nearestIds, nearestOffers, offerNamed, offersOf, repeatsOf } from '../check/offers.mjs';
+import { actWords, isGesture, nearestIds, nearestOffers, offerNamed, offersOf, repeatsOf, rowOfId } from '../check/offers.mjs';
 import { Table } from '../reflex/reflex.mjs';
 import { Wakes } from '../wake/wake.mjs';
 import { history } from '../history/history.mjs';
@@ -202,6 +203,8 @@ import { readLog, soulDirOf } from '../memory/memory.mjs';
 import { clockOf, worldNow } from '../clock/clock.mjs';
 import { worldOf, worldOps } from '../creator/world.mjs';
 import { shapeOps } from '../creator/shapes.mjs';
+import { PLACE_VERBS, placeOps, withRiders } from '../creator/places.mjs';
+import { PART_VERBS, partOps } from '../creator/parts.mjs';
 import { exportOf, importOf } from '../creator/genesis.mjs';
 import { checkedFurnish, furnishOps } from '../creator/furnish.mjs';
 import { cloneFile, moveByOps, removeOps, selectOf } from '../creator/things.mjs';
@@ -315,7 +318,7 @@ const counts = { sent: 0, answered: 0, connects: 0, resumed: 0, cannotResume: 0,
 const viewKinds = [];
 let viewGrants = 0;
 const reflexes = new Table(soul); // R9: onEvent(event, now) per named event, from the stream (R9b)
-const wakes = new Wakes(soul, { nameOf: () => givenName(), saved: state.wake }); // R13 (a `called` rule reads the name, T6 of #5269): its budget's deliveries are kept on disk, so a restart never resets them
+const wakes = new Wakes(soul, { nameOf: () => givenName(), saved: state.wake, home }); // K29: the home's one turn budget. R13 (a `called` rule reads the name, T6 of #5269): its budget's deliveries are kept on disk, so a restart never resets them
 const wakeState = () => JSON.stringify([wakes.snapshot(), reflexes.rules, reflexes.next]);
 const saveWakes = () => { state.wake = wakes.snapshot(); state.reflex = { rules: reflexes.rules, next: reflexes.next }; wakesWritten = wakeState(); save(); };
 if (state.reflex) Object.assign(reflexes, state.reflex);
@@ -1557,6 +1560,7 @@ const OPS = new Set([
   'fields',
   'find',
   'halt',
+  'help',
   'history',
   'import',
   'inspect',
@@ -1731,7 +1735,7 @@ async function editOnce(req) {
     save();
   }
   const out = a.answer === 1
-    ? { ok: true, sequence, ...(undo ? { [req.op === 'undo' ? 'undone' : 'redone']: true } : { names: a.names ?? {} }), ...(defines?.length ? { defines } : {}), ...(step ?? {}), ...(w.says ? { did: w.says } : {}) }
+    ? { ok: true, sequence, ...(undo ? { [req.op === 'undo' ? 'undone' : 'redone']: true } : { names: a.names ?? {} }), ...(defines?.length ? { defines } : {}), ...(step ?? {}), ...(w.says ? { did: w.says } : {}), ...(w.place ? { place: { id: w.place.id ?? a.names?.[1], ...w.place } } : {}), ...(w.part ? { part: { id: a.names?.[1], ...w.part } } : {}) }
     : { ok: false, sequence, code: a.reason ?? 'edit.refused', ...(a.op !== undefined ? { op: a.op } : {}) };
   // The world node is written by the world's own sky timers too: a world verb planned just before one is stale, and
   // is made again from the copy brought current, once.
@@ -2079,7 +2083,14 @@ async function clonePlan(w) {
 /** The batch an edit or a check carries: its own ops, or a world verb's (#3695) made from the copy now. The land
  *  verbs load today's ground model (`packages/ground`, zod) only when used. */
 async function worldBatch(req) {
-  if (!req.world) return { ops: req.ops };
+  // K14: a named place inside a building is not under it, so it moves and goes with the building in the same batch.
+  // The places count toward the world's 256 operations an edit, so a batch they push past it is refused here, by name.
+  const ridden = (w) => {
+    if (!Array.isArray(w?.ops) || !w.ops.some((o) => o?.op === 'move' || o?.op === 'remove')) return w;
+    const ops = withRiders(exportOf(copy).nodes, w.ops);
+    return ops.length > 256 && ops.length > w.ops.length ? { ok: false, code: 'edit.too-many-operations', detail: `${w.ops.length} operations and ${ops.length - w.ops.length} named places that go with them: at most 256` } : { ...w, ops };
+  };
+  if (!req.world) return ridden({ ops: req.ops });
   if (req.world.verb === 'land' || req.world.verb === 'expand') {
     let land;
     try { land = await import('../creator/terrain/land.mjs'); } catch (e) {
@@ -2088,16 +2099,20 @@ async function worldBatch(req) {
     return land.landOps(copy, req.world);
   }
   // #3728: a road or an area, laid on the open ground (`creator/shapes.mjs`).
-  if (req.world.verb === 'place') {
+  if (req.world.verb === 'place' || PLACE_VERBS.includes(req.world.verb) || PART_VERBS.includes(req.world.verb)) {
     // A plain kind is the world's pinned one, else the one its nodes already use (a served home holds no kinds text).
-    const found = worldOf(copy), want = String(req.world.kind ?? '');
+    const found = worldOf(copy), want = req.world.verb === 'place' ? String(req.world.kind ?? '') : req.world.verb === 'label' ? 'eden:part' : 'eden:place';
     let kind = want;
     if (!want.includes('@') && !Object.keys(pinned()).length) for (const m of found.nodes.values()) if (String(m.get(2)).split('@')[0] === want) { kind = String(m.get(2)); break; }
+    // K15: a labelled part, where a Soul stands to use it (`creator/parts.mjs`)
+    if (req.world.verb === 'label') return partOps(kind, req.world, { nodes: exportOf(copy).nodes, rows: [...rowsOf(copy).values()], entries: kindsIn(join(home, 'kinds')) });
+    // K14: a named place, from things, a Soul or a shape (`creator/places.mjs`)
+    if (req.world.verb !== 'place') return placeOps(kind, req.world, { nodes: exportOf(copy).nodes, rows: [...rowsOf(copy).values()], ground: found.ground?.id });
     return shapeOps(kind, req.world, found.ground?.id);
   }
   if (req.world.verb === 'furnish') return furnishBatch(req.world, req.claim);
-  if (req.world.verb === 'move') return moveBatch(req.world);
-  if (req.world.verb === 'select') return selectBatch(req.world);
+  if (req.world.verb === 'move') return ridden(await moveBatch(req.world));
+  if (req.world.verb === 'select') return ridden(await selectBatch(req.world));
   return worldOps(copy, req.world, worldNowOrReal());
 }
 
@@ -2502,7 +2517,9 @@ async function answer(req, conn = null) {
     case 'upload': return upload(req);
     case 'whatson': case 'calendar': return calendar(req);
     // #3704 (today's `query`, `catalog`, `context` and `batch`): reads from the copy, asking the world nothing.
-    case 'query': { const rows = rowsWithPlaces(namedRows(rowsOf(copy)), heldKinds()), me = [...rows.values()].find((r) => r.id === ME || r.soul === ME)?.id ?? null; const q = query(rows, req.questions, { budget: req.budget, me }); return q.ok ? closing(q, null, { now: true }) : { ...q, ...ageNow() }; }
+    case 'query': { const rows = rowsWithPlaces(namedRows(rowsOf(copy)), heldKinds()), me = [...rows.values()].find((r) => r.id === ME || r.soul === ME)?.id ?? null; const q = query(rows, req.questions, { budget: req.budget, me, kinds: heldKinds() }); return q.ok ? closing(q, null, { now: true }) : { ...q, ...ageNow() }; }
+    // K12: `help <activity>` from every kind this Soul holds, the creator's own (in the copy) with the folder's.
+    case 'help': return activityHelp(home, String(req.topic ?? ''), kindsHeld(join(home, 'kinds'), copy)) ?? { ok: false, code: 'help.none' };
     case 'catalog': return closing(catalog(rowsOf(copy), kindsHeld(join(home, 'kinds'), copy)), null, { now: true });
     case 'context': return closing(context(namedRows(rowsOf(copy)), req.words ?? '', { cursor: req.cursor, kinds: req.kinds === true }), null, { now: true });
     case 'batch': {
@@ -2845,7 +2862,7 @@ function suggestionFor(r) {
  * refusal naming the ids nearest it. It reads the copy as it is: no sync, nothing asked of the world.
  */
 function thingOf(id) {
-  const rows = rowsOf(copy), row = rows.get(String(id ?? ''));
+  const rows = rowsOf(copy), row = rowOfId(rows, id);
   if (!row) {
     return { ok: false, code: 'inspect.unknown-id', detail: `${id ?? '(none)'} is not an id this Soul's copy holds; ids come from look and find`, did_you_mean: nearestIds(rows.values(), id) };
   }
@@ -2853,7 +2870,7 @@ function thingOf(id) {
   const kinds = heldKinds(), entry = kinds[row.entry ?? row.kind];
   // A part's ways (`../view/ways.mjs`): its places that exist now, the ways up to them, and a climb to each standing place.
   const ways = waysOf(rows, row, entry, undefined, kinds);
-  return { ok: true, row, entry, ways, offers: [...offersOf(row.id, entry, { moving: Boolean(row.moving) }), ...climbOffers(ways)], fields: heldState(kinds).nodes[row.id]?.fields };
+  return { ok: true, row, entry, ways, offers: [...offersOf(row.id, entry, { moving: Boolean(row.moving), part: String(row.kind).split('@')[0] === 'eden:part' }), ...climbOffers(ways)], fields: heldState(kinds).nodes[row.id]?.fields };
 }
 
 /** `inspect <id>`: what the thing is, where, its state as the copy holds it, and its own offers with their parameters. */
@@ -3235,9 +3252,11 @@ async function historyAnswer(req) {
   if (!by) return { ok: false, code: 'history-asks-one', detail: 'history --at <place> | --thing <id> | --soul <name>' };
   const memory = readLog(soulDirOf(home, soul)), rows = rowsOf(copy), names = new Map();
   for (const { value: v } of memory) if (v?.person?.id && v.person.name) names.set(v.person.id, String(v.person.name).slice(0, 40));
-  const asked = String(req.at ?? req.thing ?? req.soul), low = asked.toLowerCase();
+  // #6062: a joined body is its own node; the world's history and memory name its Soul, so `--soul <name>` asks that.
+  for (const r of rows.values()) if (r.soul && r.name && !names.has(r.soul)) names.set(r.soul, r.name);
+  const asked = String(req.at ?? req.thing ?? req.soul), low = asked.toLowerCase(), named = [...rows.values()].find((r) => r.name.toLowerCase() === low);
   const id = ID.test(asked) ? asked : low === 'me' ? ME
-    : [...rows.values()].find((r) => r.name.toLowerCase() === low)?.id ?? [...names].find(([, n]) => n.toLowerCase() === low)?.[0];
+    : (by === 'soul' ? named?.soul ?? named?.id : named?.id) ?? [...names].find(([, n]) => n.toLowerCase() === low)?.[0];
   if (!id) return { ok: false, code: 'history-unknown', detail: `no ${by} named ${asked.slice(0, 60)} in the copy or memory` };
   const num = (v) => (v == null ? undefined : Number(v));
   const get = async (key) => { const r = await fetch(new URL(key, seat.history)); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; };

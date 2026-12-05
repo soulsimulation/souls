@@ -14,7 +14,7 @@ const commandIn = (line) => {
   return cmd && !/[<>|]/.test(cmd) && /^[a-z][a-z-]*( |$)/.test(cmd) ? cmd : null;
 };
 import { slotsCard } from './members.mjs';
-import { HOLD_WAIT, busyIn, crewLoad, fillsLast, joinPlan, joinSteps, memberNext, openNear, openSteps, requiredRoles, rolesOf, spaceOf, toJoinLines, wantedNear } from './join.mjs';
+import { HOLD_WAIT, busyIn, crewLoad, fillsLast, floorLink, joinPlan, joinSteps, memberNext, openNear, openSteps, requiredRoles, rolesOf, spaceOf, toJoinLines, wantedNear } from './join.mjs';
 
 const ROOT = join(import.meta.dirname, '../../../../content/kinds');
 const read = (f) => JSON.parse(readFileSync(join(ROOT, 'construction', `${f}.json`), 'utf8'));
@@ -522,4 +522,67 @@ test('#5883: a lecture in a large hall fills the hall\'s seats beyond 12 m and n
   assert.match(joinPlan(open(), { activity: talk }, roleCtx(open())).seat, new RegExp(`^${out1}/`));
   const fullOut = open([[ada, out1, 1], [bo, out1, 2]]);
   assert.equal(joinPlan(fullOut, { activity: talk }, roleCtx(fullOut)).code, 'seats-full', 'neither the far field bench nor the pavilion\'s');
+});
+
+// #6090: several presenters (the hall panel, #6092): `look` names each holder of a role held by several and who has the
+// floor, read from the entry's own `roles.now.floor`; a plain `join` or `any` takes only an `optional` role, never
+// the `replaceable` moderator, and its refusal names the commands that do. Nothing here names a kind.
+test('#6090: look names every speaker and who has the floor; a plain join never takes the moderator\'s place', () => {
+  const PANEL = entryAt('hall/panel.json');
+  assert.equal(floorLink(PANEL), 'floor', 'the panel\'s floor is a link of its own');
+  assert.equal(floorLink(LECTURE), null, 'the lecture\'s floor is its speaker role: its lines read as before');
+  assert.deepEqual(rolesOf(PANEL).map((r) => [r.role, r.need, r.enter, r.exit]),
+    [['speaker', 'required', 'take_a_place', 'step_down'], ['listener', 'optional', 'attend', 'leave'], ['moderator', 'replaceable', 'moderate', 'stop_moderating']],
+    'the floor is not a role: no join takes it');
+  const panel = id(70);
+  // speakers stand at the panel's own places (`[body, 1-based slot]`), others sit on the benches (`[body, bench, slot]`)
+  const panelOf = (entry, linked = {}, standing = [], seated = []) => {
+    const pk = { [entry.kind]: entry, [BENCH.kind]: BENCH }, pe = (r) => (r ? pk[r.entry ?? r.kind] : null);
+    const rows = rowsOf([
+      [panel, Object.defineProperty({ id: panel, name: 'panel', kind: entry.kind, parent: ground, pos: [0, 0, 4e6] }, 'linked', { value: linked })],
+      [benchL, { id: benchL, name: 'audience-left', kind: BENCH.kind, parent: ground, pos: [-1.4e6, 0, 0] }],
+      [benchR, { id: benchR, name: 'audience-right', kind: BENCH.kind, parent: ground, pos: [1.4e6, 0, 0] }],
+    ]);
+    for (const [who, slot] of standing) Object.defineProperty(rows.get(who), 'slot', { value: slot }).parent = panel;
+    for (const [who, bench, slot] of seated) Object.defineProperty(rows.get(who), 'slot', { value: slot }).parent = bench;
+    const ctx = (as = me, ids = mine) => ({ served, kinds: pk, mine: ids, me: as, metres: metresOf(rows), entryOf: pe, at: placer(rows, (k) => rows.get(k)?.slot ?? null, pe) });
+    return { rows, ctx, nameOf: (k) => rows.get(k)?.name ?? k };
+  };
+  const lineOf = ({ rows, ctx, nameOf }, c = ctx()) => toJoinLines(openNear(rows, c), [], { nameOf })[0];
+  const stays = `Joining walks you to your place and you stay until you send \`leave ${panel}\``;
+
+  // 2.3: nobody holds the floor: the line says it is open; the plain join comes last (the strangers' policy runs it)
+  const empty = panelOf(PANEL);
+  const open = lineOf(empty);
+  assert.equal(open, `the hall panel (${panel}, 7.2 m, the floor is open) has free places: speaker (4), listener (4), moderator. ${stays}: \`join ${panel} speaker\` or \`join ${panel} moderator\` or \`join ${panel}\``);
+  assert.equal(commandIn(open), `join ${panel}`);
+  assert.equal(joinPlan(empty.rows, { activity: panel }, empty.ctx()).role, 'listener');
+  assert.deepEqual(joinPlan(empty.rows, { activity: panel, place: 'moderator' }, empty.ctx()),
+    { thing: panel, word: 'hall panel', role: 'moderator', place: 'moderator', form: 'moderate', act: [`moderate:${panel}`, `seat=${benchR}/right`], seat: `${benchR}/right` });
+
+  // 2.1, 2.3: two speakers at their own places, Bo with the floor, Cy moderating, Frame listening
+  const linked = { 'eden:speaker': [ada, bo], 'eden:floor': [bo], 'eden:moderator': [cy], 'eden:listener': [frame] };
+  const two = panelOf(PANEL, linked, [[ada, 1], [bo, 2]], [[cy, benchL, 1], [frame, benchL, 2]]);
+  assert.equal(lineOf(two), `the hall panel (${panel}, 7.2 m, speakers Ada and Bo, moderator Cy, Bo has the floor) has free places: speaker (2), listener (2). ${stays}: \`join ${panel} speaker\` or \`join ${panel}\``);
+  assert.deepEqual(joinPlan(two.rows, { activity: panel, place: 'speaker' }, two.ctx()).act, [`take_a_place:${panel}`, 'place=place_3'], 'a third speaker gets the next free place');
+  // each speaker's own line says who has the floor
+  assert.equal(lineOf(two, two.ctx(bo, [id(103), bo])), `you are the speaker at the hall panel (${panel}), you have the floor: stay as long as you like; to go: \`leave ${panel}\``);
+  assert.equal(lineOf(two, two.ctx(ada, [id(102), ada])), `you are the speaker at the hall panel (${panel}), Bo has the floor: stay as long as you like; to go: \`leave ${panel}\``);
+  // four speakers: the place is refused naming each of them
+  const four = panelOf(PANEL, { 'eden:speaker': [ada, bo, cy, frame2] }, [[ada, 1], [bo, 2], [cy, 3], [frame2, 4]]);
+  assert.match(lineOf(four), new RegExp(`, speakers Ada, Bo, Cy and rack frame 2, the floor is open\\) has free places: listener \\(4\\), moderator\\.`));
+  assert.match(joinPlan(four.rows, { activity: panel, place: 'speaker' }, four.ctx()).detail, /^speaker by Ada, Bo, Cy, rack frame 2;/);
+
+  // 2.2: the same panel with its moderator listed first and two seats for listeners (no kind named: any entry so made):
+  // a plain join or any takes a listener's seat, never the moderator's, and with the listeners full it names the
+  // commands that join the others
+  const MOD_FIRST = structuredClone(PANEL), { moderator: mod, ...rest } = MOD_FIRST.links;
+  MOD_FIRST.links = { moderator: mod, ...rest, listener: { ...rest.listener, most: 2 } };
+  const firstFree = panelOf(MOD_FIRST);
+  for (const place of [undefined, 'any']) assert.equal(joinPlan(firstFree.rows, { activity: panel, place }, firstFree.ctx()).role, 'listener', `${place ?? 'plain'}: a listener`);
+  const heard = panelOf(MOD_FIRST, { 'eden:listener': [ada, bo] }, [], [[ada, benchL, 1], [bo, benchL, 2]]);
+  const refused = { code: 'seats-full', detail: `the listener places at the hall panel (${panel}) are full; a plain join never takes the moderator or speaker place; free: moderator, speaker (4): \`join ${panel} moderator\` or \`join ${panel} speaker\`` };
+  for (const place of [undefined, 'any']) assert.deepEqual(joinPlan(heard.rows, { activity: panel, place }, heard.ctx()), refused);
+  assert.equal(joinPlan(heard.rows, { activity: panel, place: 'moderator' }, heard.ctx()).form, 'moderate', 'asked by name, the moderator\'s form');
+  assert.equal(lineOf(heard).match(/`join [^`]*`/g).join(), `\`join ${panel} moderator\`,\`join ${panel} speaker\``, 'no plain join on the line');
 });

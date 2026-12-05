@@ -7,7 +7,7 @@
 //   souls.mjs look | here                     the brief: my room, cards outward, what changed, the age
 //   (status, look and here add `update: {from, to}` when the home's site serves a newer client: upgrade/served.mjs;
 //    a failing status or look carries it too)
-//   souls.mjs version                         no daemon: {local, served, skill, latest, behind} (served.mjs versionReport)
+//   souls.mjs version                         no daemon: {local, served, skill, copies, latest, behind} (served.mjs versionReport)
 //   souls.mjs look set <preset | params file> puts a humanoid look on your default body (`life:look`, G3): a preset
 //                                             (casual, punk, woman) or a core/humanoid@2 params JSON file; prints
 //                                             the receipt
@@ -147,8 +147,9 @@
 //   souls.mjs schedule [list] | schedule remove <id>   the entries and what became of each
 //   souls.mjs dashboard                       the home at a glance: each Soul's world and state, its daemon, accounts and
 //                                             unread news; read here, asks no world (#3708)
-//   souls.mjs news [--all]                    platform news from the sites of this home's worlds, unread (or the last 50),
-//                                             then read; any other command mentions new news once (#3708)
+//   souls.mjs news [--all|--new]              platform news from the sites of this home's worlds, asked now: unread (or the
+//                                             last 50), then read; --new: how many and the newest title, none read.
+//                                             Any other command mentions what the last check saw once (#3708, #6072)
 //   souls.mjs profile [name "<Name>" | description "<text>" | photo <file.png|file.jpg|auto>]   the Soul's name,
 //                                             description and picture on its owner's page, set by its agent (#3707)
 //   souls.mjs retire <name|id> | retire wait  asks to retire a Soul; the owner's click on the page decides (#3707)
@@ -171,14 +172,14 @@
 // The home is SOULS_HOME, else the nearest .souls; the daemon's library is SOULS_REPLICA_PKG.
 
 import { isMain } from '../../../../tools/lib/is-main.mjs';
-import { spawn } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_PKG, call as daemonCall, request as daemonRequest } from '../daemon/client.mjs';
 import { ADDS, findHome, namedHome, runtimeOf, soulsWithTokens } from '../home/home.mjs';
 import { chooseCommandSoul, chooseSoul, HOME_COMMANDS, homeCommand, listSouls } from '../home/commands.mjs';
+import { keepGoodSettings, withDoctor } from '../home/doctor.mjs';
 import { feedbackCommand } from '../feedback/feedback.mjs';
 import { reportCommand } from '../feedback/report.mjs';
 import { consolidateIn, digestOf, rememberIn, searchIn, soulDirOf } from '../memory/memory.mjs';
@@ -186,16 +187,17 @@ import { addEntry, listed, readSchedule, removeEntry, shown } from '../schedule/
 import { CAMERAS, runShoot } from '../shoot/shoot.mjs';
 import { runView } from '../view/view.mjs';
 import { accountPair, hasAccount, soulProfile } from '../account/account.mjs';
-import { feedDue, mention } from '../home/news.mjs';
+import { mention } from '../home/news.mjs';
 import { clientUpdate, clientVersions, versionReport } from '../upgrade/served.mjs';
 import { clearNext, goOn, goTime, nextStep, putFromAdmitted } from '../carry/carry.mjs';
 import { joinSteps, openSteps } from '../together/join.mjs';
-import { activityHelp } from '../help/activity.mjs';
+import { activityHelp, clientHelp } from '../help/activity.mjs';
 import { awayCommand, awayServesOthers } from '../away/away.mjs';
 import { taggedRequest } from '../away/runner.mjs';
 import { holdPresence } from '../away/presence.mjs';
 import { STREAM_FATAL, kindsOf, listeningOf, setListening } from '../daemon/stream-lines.mjs';
 import { durationMs, stream } from './stream.mjs';
+import { recordTurn } from '../wake/turns.mjs';
 // One transport boundary stamps nested wrappers as well as direct CLI commands.
 const call = (home, soul, req, opts) => daemonCall(home, soul, taggedRequest(req), opts);
 const request = (socket, req, ms) => daemonRequest(socket, taggedRequest(req), ms);
@@ -255,6 +257,7 @@ const RENAMED = { stop: 'halt', quit: 'stop', conversations: 'converse', here: '
 const CALENDAR_USAGE = 'calendar | calendar add "<title>" --place <placeId> --in <minutes> --for <minutes> ["description"] | calendar interest|not-coming <id>';
 /** Commands that read the Soul's own memory in the home and never reach the daemon or a world. */
 export const LOCAL = [
+  'automation',
   'away',
   'consolidate',
   'digest',
@@ -342,6 +345,8 @@ export function requestOf(argv, env = process.env) {
     return { soul, req: { op: 'away', do: argv[1], ...(argv[1] === 'snapshot' ? {} : { turnId: env.SOULS_AWAY_TURN_ID, generation: env.SOULS_AWAY_GENERATION, wakeIds: args, ...evidence }) } };
   }
   if (argv[0] === 'away') return { local: 'away', args: argv.slice(1) };
+  // K29: everything automatic in one view, one budget, and one pause.
+  if (argv[0] === 'automation') return { local: 'automation', args: argv.slice(1) };
   // An exact act never adds preparation, fallback, status writes or join choreography.
   if (argv[0] === 'act' && argv.includes('--request-json')) {
     const args = [...argv], k = args.indexOf('--soul'), soul = k >= 0 ? args[k + 1] : undefined;
@@ -599,7 +604,7 @@ export const WAKES = {
   // T6 of #5269: an activity opened near this Soul (a crew or an offer proposed), or words heard that say its name.
   called: () => ({ when: { event: ['souls:activity-proposed', 'souls:said'] }, called: true, why: 'an activity opened near you, or your name was said' }),
 };
-const WAKE_USAGE = "wake | wake add act-ended | wake add soul-arrives [<soul id>] | wake add idle <minutes> | wake add called | wake add '<rule json>' | wake remove <id> | wake budget <quiet|normal|lively|unlimited|n> [--day <n>]";
+const WAKE_USAGE = "wake | wake add act-ended | wake add soul-arrives [<soul id>] | wake add idle <minutes> | wake add called | wake add '<rule json>' | wake remove <id> | wake budget <quiet|normal|lively|n> [--day <n>]";
 
 /** R5: the daemon request for `wake` words, or a refusal by name. */
 export function wakeOf([what, arg, ...more]) {
@@ -833,7 +838,8 @@ export async function listen(ask, print, { follow = false, seconds = 60, pause =
 /** A local command: the Soul named, else the home's only Soul with a memory folder. */
 async function local({ local: op, soul: named, since, refs, force, ...asked }, home) {
   if (op === 'schedule') return schedule(home, named, asked);
-  if (op === 'help') return help(home, named, asked.topic);
+  // K12: an activity's words go first to the Soul's running client, which holds the creator's own kinds too.
+  if (op === 'help') return (asked.topic !== undefined && !HELP_TOPICS.includes(asked.topic) && await clientHelp(home, named, asked.topic)) || help(home, named, asked.topic);
   if (op === 'listening') return listening(home, named, asked.args);
   const kept =existsSync(join(home, 'souls')) ? readdirSync(join(home, 'souls')).filter((s) => existsSync(join(soulDirOf(home, s), 'memory'))) : [];
   // A newly paired Soul has no memory folder yet, and may still remember.
@@ -855,17 +861,6 @@ function listening(home, named, args) {
   if (args.length !== 1 || !['yes', 'no'].includes(args[0])) throw Object.assign(new Error('listening | listening yes | listening no: what your owner answered'), { code: 'listening-usage' });
   const kept = setListening(dir, args[0]);
   return { ok: true, soul, ...kept, next: kept.answer === 'yes' ? 'start `stream` as your harness watches it (help listening)' : 'run `stream stop` if a stream runs; then `pending` at the start of each turn' };
-}
-
-/** #3708: when an HTTPS site's news is due, one detached `news --fetch` checks it, at most every 5 minutes (as today). */
-function fetchNewsLater(home) {
-  try {
-    if (!feedDue(JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')), Date.now()).some((s) => s.startsWith('https:'))) return;
-    const mark = join(home, '.feed-check');
-    try { if (Date.now() - statSync(mark).mtimeMs < 5 * 60_000) return; } catch { /* never started */ }
-    writeFileSync(mark, '');
-    spawn(process.execPath, [fileURLToPath(import.meta.url), 'news', '--fetch'], { detached: true, stdio: 'ignore', env: { PATH: process.env.PATH ?? '', SOULS_HOME: home } }).on('error', () => {}).unref();
-  } catch { /* the next command tries */ }
 }
 
 const shq = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
@@ -1089,13 +1084,18 @@ if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
   try {
     const home = findHome({ cwd: process.cwd(), env: process.env, homedir: homedir(), adds: ADDS.has(process.argv[2]), named: homeNamed });
     newsHome = home;
+    keepGoodSettings(home); // #6073: the settings' last good copy, for `doctor --fix`
     if (asked.local === 'away') {
       const answer = await awayCommand(asked.args, { home, env: process.env, script: fileURLToPath(import.meta.url) });
       out(answer); process.exit(answer.ok === false ? 1 : 0);
     }
+    if (asked.local === 'automation') {
+      const { automationCommand } = await import('../home/automation.mjs');
+      const answer = await automationCommand(asked.args, { home, env: process.env });
+      out(answer); process.exit(answer.ok === false ? 1 : 0);
+    }
     // 4 Dec: `version` needs no daemon: the client in use, what the home's site serves and whether it is behind.
     if (process.argv[2] === 'version') { out({ ok: true, ...await versionReport({ home }) }); process.exit(0); }
-    if (!['news', 'pair', 'start'].includes(process.argv[2])) fetchNewsLater(home);
     // A session's first commands say when the home's site serves a newer client: asked beside the daemon, kept 10 min.
     // A failing answer (daemon-not-started) carries it too.
     updating = ['status', 'look'].includes(req?.op) ? clientUpdate({ home }).catch(() => null) : null;
@@ -1220,6 +1220,8 @@ if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
       const awayOn = req.quit && answer && typeof answer === 'object' ? awayServesOthers(home, soul) : null;
       if (awayOn) answer.away = awayOn;
       if (req.op === 'status' && answer && typeof answer === 'object') answer.client = clientVersions(home);
+      // K29: a wait that reached its time limit is a turn that found nothing: counted on the home's list, never charged.
+      if (req.op === 'wait' && answer?.timedOut === true) recordTurn(home, { at: Date.now(), cause: 'a wait reached its time limit', souls: [soul], charged: false, why: 'found nothing' });
       // R20: pending --check prints nothing: exit 0 when a turn has something to serve, 1 when not, 2 on a failure.
       if (req.op === 'pending' && !req.list) {
         if (answer.ok !== true) throw Object.assign(new Error(answer.detail ?? 'pending failed'), { code: answer.code });
@@ -1232,7 +1234,7 @@ if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
       process.exitCode = 2;
     } else {
       const update = await updating;
-      out({ ok: false, code: e.code ?? 'failed', detail: String(e.message ?? e).slice(0, 200), ...(update ? { update } : {}) });
+      out(withDoctor({ ok: false, code: e.code ?? 'failed', detail: String(e.message ?? e).slice(0, 200), ...(update ? { update } : {}) }, newsHome));
       process.exitCode = 1;
     }
   }
