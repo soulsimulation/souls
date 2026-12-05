@@ -142,6 +142,24 @@ fn fixture_reports_standing_arrival_hypotheses_separately_from_site_validity() {
 }
 
 #[test]
+fn standing_non_raise_arrival_reports_a_checker_limitation_without_panicking() {
+    let entry = json::parse(include_str!(
+        "../../../../../content/kinds/carpentry/timber_bent.json"
+    ))
+    .unwrap();
+    let plan = json::parse(include_str!(
+        "../../../../../content/kinds/construction/timber_shade.json"
+    ))
+    .unwrap();
+    let slot = plan.get("slots").unwrap().get("bent_a").unwrap();
+    assert!(sim::activity::carry::raise::Spec::of(&entry).is_none());
+    let reason = motion::arrival(&entry, slot, true, &[]).unwrap_err();
+    assert_eq!(reason.name, "carry.standing-arrival-unproven");
+    assert!(reason.detail.contains("checker"));
+    assert!(reason.detail.contains("ordinary standing take/put"));
+}
+
+#[test]
 fn fixture_clear_nonoverlapping_stocks_are_not_rejected() {
     let t = tree(&[
         (Vec3::new(5_000_000, 0, 0), Quat::IDENTITY, box_row()),
