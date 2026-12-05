@@ -313,6 +313,12 @@ pub fn assign(
     if n < 2 {
         return Ok(Vec::new());
     }
+    // A load held by its grip line (#5521) is turned back by the carry's own inverse, which takes a half turn. Any
+    // other keeps [`conj`], which refuses one: what its crews are told is as it was.
+    let undo = |q: Quat| match load.level {
+        Some(_) => super::inverse(q),
+        None => conj(q),
+    };
     // Where along the carry, from its back toward its front, a point of the load lies as it is held.
     let x = |p: Vec3| -> R<i64> { Ok(held.1.rotate(p).map_err(pose_refusal)?.x + held.0.x) };
     let (first, last) = (&grips[0], &grips[n - 1]);
@@ -324,8 +330,9 @@ pub fn assign(
     // The grips between, as many as `Load::of` keeps, in the load's own order.
     let inner: Vec<&Grip> = grips[1..n - 1].iter().take(INNER).collect();
     let unit = {
+        // Its whole length, not its largest part: a load held by its grip line has a slanted one (#5521).
         let l = load.long;
-        let m = l.x.abs().max(l.y.abs()).max(l.z.abs()).max(1);
+        let m = load.half_length.max(1);
         Vec3::new(
             l.x * 1_000_000 / m,
             l.y * 1_000_000 / m,
@@ -344,22 +351,9 @@ pub fn assign(
     let standing = load.lies_along(held.1)?.is_none();
     let middle_c = held
         .0
-        .plus(held.1.rotate(load.middle).map_err(pose_refusal)?)
+        .plus(held.1.rotate(load.centre()).map_err(pose_refusal)?)
         .map_err(pose_refusal)?;
-    let mut ext = Vec3::ZERO;
-    for k in 0..8 {
-        let s = |b: i64, v: i64| if k & b == 0 { v } else { -v };
-        let h = load.half;
-        let c = held
-            .1
-            .rotate(Vec3::new(s(1, h.x), s(2, h.y), s(4, h.z)))
-            .map_err(pose_refusal)?;
-        ext = Vec3::new(
-            ext.x.max(c.x.abs()),
-            ext.y.max(c.y.abs()),
-            ext.z.max(c.z.abs()),
-        );
-    }
+    let ext = load.extent(held.1)?;
     let stood_at = |g: &Grip, across: Option<i64>| -> R<Vec3> {
         let z = match across {
             Some(c) if c < 0 => middle_c.z - ext.z,
@@ -377,7 +371,7 @@ pub fn assign(
             (middle_c.y - ext.y + STAND_HOLD).min(middle_c.y + ext.y),
             z,
         );
-        conj(held.1)?
+        undo(held.1)?
             .rotate(c.minus(held.0).map_err(pose_refusal)?)
             .map_err(pose_refusal)
     };
@@ -386,13 +380,13 @@ pub fn assign(
         let contact = match across {
             _ if standing => stood_at(g, across)?,
             Some(c) => {
-                let a = conj(held.1)?
+                let a = undo(held.1)?
                     .rotate(Vec3::new(0, 0, if c < 0 { -1_000_000 } else { 1_000_000 }))
                     .map_err(pose_refusal)?;
-                let h = load.half;
-                let e = (i128::from(h.x) * i128::from(a.x).abs()
-                    + i128::from(h.y) * i128::from(a.y).abs()
-                    + i128::from(h.z) * i128::from(a.z).abs())
+                let (h, b) = load.box_axes(a)?;
+                let e = (i128::from(h.x) * i128::from(b.x).abs()
+                    + i128::from(h.y) * i128::from(b.y).abs()
+                    + i128::from(h.z) * i128::from(b.z).abs())
                     / 1_000_000;
                 let s = |v: i64| i64::try_from(i128::from(v) * e / 1_000_000).unwrap_or(0);
                 Vec3::new(g.at.x + s(a.x), g.at.y + s(a.y), g.at.z + s(a.z))
@@ -400,7 +394,7 @@ pub fn assign(
             None => g.at,
         };
         // Its hands either side along the long axis, kept within the load's length.
-        let middle = i64::try_from(dot(load.middle, unit)).unwrap_or(0);
+        let middle = i64::try_from(dot(load.centre(), unit)).unwrap_or(0);
         let t = i64::try_from(dot(contact, unit)).unwrap_or(0) - middle;
         let half = load.half_length;
         let hand = |d: i64| {
@@ -478,6 +472,67 @@ mod tests {
             let kept: Vec<i64> = load.inner.iter().flatten().copied().collect();
             assert_eq!(inner, kept, "{kind}");
         }
+    }
+
+    /// #5521: [`super::super::inverse`], used for a load held by its grip line only, gives [`conj`]'s own answer wherever
+    /// [`conj`] gives one, and [`conj`] refuses only a half turn (no w). Wherever there is an answer it undoes the turn: a
+    /// point turned and turned back is where it was, to the rounding. Yaws, pitches and rolls by every degree, and each
+    /// yaw with each of the others by fifteens.
+    #[test]
+    fn the_carrys_inverse_is_conj_wherever_conj_has_an_answer_and_always_undoes_the_turn() {
+        use super::super::inverse;
+        let lay = Quat::new(1 << 29, -(1 << 29), -(1 << 29), -(1 << 29)).unwrap();
+        let yaw = |d: i64| Quat::from_yaw_mdeg(d * 1000).unwrap();
+        // A yaw seen with the axes passed round once and twice: a turn about each of the other two.
+        let about = |d: i64, n: i64| {
+            let mut q = yaw(d);
+            for _ in 0..n {
+                q = lay
+                    .then(q)
+                    .and_then(|q| q.then(inverse(lay).unwrap()))
+                    .unwrap();
+            }
+            q
+        };
+        let mut turns: Vec<Quat> = (0..360)
+            .flat_map(|d| (0..3).map(move |n| (d, n)))
+            .map(|(d, n)| about(d, n))
+            .collect();
+        for a in (0..360).step_by(15) {
+            for b in (0..360).step_by(15) {
+                for n in [1, 2] {
+                    turns.push(yaw(a).then(about(b, n)).unwrap());
+                }
+            }
+        }
+        let (mut same, mut half) = (0, 0);
+        for q in &turns {
+            let back = inverse(*q).expect("an inverse");
+            match conj(*q) {
+                Ok(c) => {
+                    assert_eq!(c, back, "{q:?}");
+                    same += 1;
+                }
+                Err(_) => {
+                    assert_eq!(q.parts()[0], 0, "refused, not a half turn: {q:?}");
+                    half += 1;
+                }
+            }
+            for v in [
+                Vec3::new(1_000_000, 0, 0),
+                Vec3::new(0, 1_000_000, 0),
+                Vec3::new(300_000, -700_000, 1_100_000),
+            ] {
+                let w = back.rotate(q.rotate(v).unwrap()).unwrap();
+                let off = [(w.x - v.x).abs(), (w.y - v.y).abs(), (w.z - v.z).abs()];
+                assert!(off.iter().all(|d| *d <= 2), "{q:?}: {v:?} came back {w:?}");
+            }
+        }
+        println!(
+            "INVERSE {} turns: {same} as conj, {half} half turns conj refuses",
+            turns.len()
+        );
+        assert!(same > 0 && half > 0);
     }
 
     fn names(h: &[Hold]) -> Vec<&str> {

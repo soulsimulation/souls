@@ -143,6 +143,40 @@ export function loadOf(entry) {
   return { axis, long, halfLength: half, halfWidth, wide, hold, joins, inner, middle: [0, b[1] * 500, 0], reach, places: [along[0] - reach[0], along.at(-1) + reach[1]], carried: carriedOf(b, axis, grips[0].at, grips.at(-1).at) };
 }
 
+/** sim::activity::carry's GRIPS_MOST: how far apart along a side a load's end grips may be, µm (1 km). */
+const GRIPS_MOST = 1_000_000_000;
+
+/**
+ * A load held with the line through its two end grips level (`sim::activity::carry::Load::level_of`, #5521): one whose
+ * entry states its size as held (`geometry.held_mm`: its length, how far above and below that line, across, mm) and
+ * whose end grips do not lie along one of its sides. As `loadOf`, its middle that of the box it takes up so; null for
+ * any other entry; `{ refused }`, the engine's own reason and no places, for one whose size cannot be held, which must
+ * not be read by `loadOf` instead. No command uses it yet, as no world does.
+ */
+export function levelOf(entry) {
+  const load = loadOf(entry), held = entry?.geometry?.held_mm;
+  if (!load || held === undefined) return null;
+  if (!Array.isArray(held) || held.length !== 4 || !held.every((v) => Number.isInteger(v) && v >= 0 && v <= 2 * GRIPS_MOST / 1000)) return { refused: 'geometry.held_mm is [length, above, below, across]' };
+  const grips = Object.entries(entry.points ?? {}).filter(([, p]) => p?.role === 'grip' && [0, 1, 2].every((k) => Number.isInteger(p.at_mm?.[k])))
+    .map(([name, p]) => ({ name, at: p.at_mm.map((c) => c * 1000) }))
+    .sort((x, y) => x.at[load.axis] - y.at[load.axis] || (x.name < y.name ? -1 : 1));
+  const [b, f] = [grips[0].at, grips.at(-1).at], g = f.map((c, k) => c - b[k]);
+  if (g.filter((c) => c !== 0).length < 2) return null;
+  if (g.some((c) => Math.abs(c) > GRIPS_MOST)) return { refused: `load-grip-line: its end grips are too far apart; next: put its end grips along one of its sides, or at most ${GRIPS_MOST / 1000} mm apart along each` };
+  // along the line; level across it; and up from it, in the load's own frame
+  const [length, above, below, across] = held.map((v) => v * 1000), flat = Math.hypot(g[0], g[2]), far = Math.hypot(flat, g[1]);
+  const along = g.map((c) => c / far), up = [(-along[1] * g[0]) / flat, flat / far, (-along[1] * g[2]) / flat];
+  const mid = b.map((c, k) => (c + f[k]) / 2), middle = mid.map((c, k) => c + (up[k] * (above - below)) / 2);
+  const at = grips.map((q) => q.at.reduce((sum, c, k) => sum + (c - middle[k]) * along[k], 0));
+  const half = length / 2, rest = (above + below) / 2;
+  if (at.some((v, k) => k > 0 && v < at[k - 1] - 1)) return { refused: "a load's grips are in order along its grip line" };
+  if (at[0] < -half || at.at(-1) > half) return { refused: 'geometry.held_mm is at least as long as its grips are apart' };
+  const low = rest > 0 && 2 * rest <= 220_000, end = (over) => (low ? Math.max(over + END_CLEAR, 250_000) : REACH);
+  const reach = [end(half + at[0]), end(half - at.at(-1))], node = Math.max(HEIGHT - (below - above) / 2, LOW_CLEAR + rest);
+  return { ...load, long: along.map((c) => c * half), halfLength: half, halfWidth: Math.max(rest, across / 2), middle, reach,
+    inner: at.slice(1, -1).slice(0, 4), places: [at[0] - reach[0], at.at(-1) + reach[1]], carried: node + rest > TOP_CLEAR ? HEIGHT : node };
+}
+
 /** sim::activity::carry::Load::carried_at for a load lifted as its entry lies (E210, E103 D4): its carry's node above
  *  its carriers' feet, µm, so its two end grips (`back`, `front`, mm in its own frame) are HEIGHT up; its lowest side
  *  never under LOW_CLEAR; a load whose top would then be above TOP_CLEAR at HEIGHT. Laid as `Load::of` lays it, its own
