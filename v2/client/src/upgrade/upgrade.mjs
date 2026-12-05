@@ -278,6 +278,20 @@ export function rollbackHome(home, { running } = {}) {
 
 const ROLLBACK_NOTE = 'Today\'s client is back with its Souls; its upgrade passes over the client left until a world serves a newer one.';
 
+// 4 Dec: the agent runs `upgrade` at every session's start, and a pair request never expires (directoryd #2258), so
+// while the detached half of an earlier `upgrade` is alive and waits on its owners no other is started: its asks are
+// given again. Its record names its process; one older than a day is not trusted, as its number may be another's now.
+const FINISHING = join('upgrade', 'finishing.json'), FINISHING_FOR_MS = 24 * 3600_000;
+const finishingOf = (home) => { try { return JSON.parse(readFileSync(join(home, FINISHING), 'utf8')); } catch { return null; } };
+function finishing(home, now) {
+  const f = finishingOf(home);
+  if (!Number.isInteger(f?.pid) || !(now >= f.at && now - f.at < FINISHING_FOR_MS)) return null;
+  try { process.kill(f.pid, 0); } catch (e) { if (e.code !== 'EPERM') return null; } // signal 0: only asks if it lives
+  return f;
+}
+const logLines = (log) => { try { return readFileSync(log, 'utf8').split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)); } catch { return []; } };
+const asksOf = (lines) => lines.filter((l) => l.step === 'approve').map(({ formerly, name, link, code }) => ({ formerly, name, link, code }));
+
 /**
  * The command: `upgrade` starts the crossing detached (its lines in `<home>/upgrade.log`) and returns each owner's link
  * and code; `upgrade --rollback` rolls back. `--finish` is the detached half.
@@ -287,8 +301,12 @@ export async function main(argv, { cwd = process.cwd(), env = process.env, runni
   if (argv.includes('--rollback')) return { ok: true, ...rollbackHome(home, { running }), note: ROLLBACK_NOTE };
   if (argv.includes('--finish')) {
     const say = (v) => process.stdout.write(JSON.stringify(v) + '\n');
-    const out = await upgradeHome({ home, onAsk: (a) => say({ ok: true, step: 'approve', ...a, say: 'Open the link signed in, check the code matches, and approve.' }) });
-    return { ok: out.souls.every((s) => s.soul), done: true, ...out };
+    try {
+      const out = await upgradeHome({ home, onAsk: (a) => say({ ok: true, step: 'approve', ...a, say: 'Open the link signed in, check the code matches, and approve.' }) });
+      return { ok: out.souls.every((s) => s.soul), done: true, ...out };
+    } finally {
+      if (finishingOf(home)?.pid === process.pid) rmSync(join(home, FINISHING), { force: true });
+    }
   }
   const all = formerSouls(home), parked = credentialsOf(home).upgraded?.souls ?? {}, record = recordOf(home);
   // A Soul refused under a day ago is not asked for again (unless its token is parked here and needs no directory).
@@ -297,18 +315,25 @@ export async function main(argv, { cwd = process.cwd(), env = process.env, runni
   const waits = waiting.map((s) => waitingOf(s.old, recentRefusal(home, s.old, now())));
   if (!souls.length && waits.length) return { ok: true, upgraded: false, souls: waits, note: 'No Soul was asked for: each refused crossing is asked for again a day after it was refused.' };
   if (!souls.length) return { ok: true, upgraded: false, note: 'No Soul of today\'s client is left in this home.' };
-  const log = join(home, 'upgrade.log');
+  const log = join(home, 'upgrade.log'), pending = finishing(home, now());
+  if (pending && !logLines(log).some((l) => l.done)) {
+    const asks = asksOf(logLines(log));
+    return { ok: true, upgrading: asks.length, asks, asked: new Date(pending.at).toISOString(), ...(waits.length ? { souls: waits } : {}),
+      then: 'Asked before and still waiting: each Soul crosses once its owner approves its link; no new link is asked for meanwhile (upgrade.log).' };
+  }
   writeFileSync(log, '', { mode: 0o600 });
   const fd = openSync(log, 'a');
-  spawn(process.execPath, [SELF, '--finish'], {
+  const finish = spawn(process.execPath, [SELF, '--finish'], {
     detached: true, stdio: ['ignore', fd, fd], cwd, env: { PATH: env.PATH ?? '', SOULS_HOME: home },
-  }).unref();
+  });
+  finish.unref();
+  putJson(join(home, FINISHING), { pid: finish.pid, at: now() });
   for (const until = Date.now() + within; Date.now() < until;) {
-    const lines = readFileSync(log, 'utf8').split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l));
-    const asks = lines.filter((l) => l.step === 'approve'), done = lines.find((l) => l.done);
+    const lines = logLines(log);
+    const asks = asksOf(lines), done = lines.find((l) => l.done);
     if (done) return done;
     if (asks.length === souls.length) {
-      return { ok: true, upgrading: souls.length, asks: asks.map(({ formerly, name, link, code }) => ({ formerly, name, link, code })), ...(waits.length ? { souls: waits } : {}),
+      return { ok: true, upgrading: souls.length, asks, ...(waits.length ? { souls: waits } : {}),
         then: 'Each Soul crosses once its owner approves its link; the upgrade goes on in the background (upgrade.log).' };
     }
     await new Promise((r) => setTimeout(r, 50));

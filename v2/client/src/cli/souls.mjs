@@ -148,8 +148,9 @@
 //   souls.mjs dashboard [--json]              a local page of the home (its address printed; --json: the facts as text):
 //                                             each Soul's world and state, its daemon, accounts and unread news; read
 //                                             here, asks no world (#3708, #6084)
-//   souls.mjs news [--all]                    platform news from the sites of this home's worlds, unread (or the last 50),
-//                                             then read; any other command mentions new news once (#3708)
+//   souls.mjs news [--all|--new]              platform news from the sites of this home's worlds, asked now: unread (or the
+//                                             last 50), then read; --new: how many and the newest title, none read.
+//                                             Any other command mentions what the last check saw once (#3708, #6072)
 //   souls.mjs profile [name "<Name>" | description "<text>" | photo <file.png|file.jpg|auto>]   the Soul's name,
 //                                             description and picture on its owner's page, set by its agent (#3707)
 //   souls.mjs retire <name|id> | retire wait  asks to retire a Soul; the owner's click on the page decides (#3707)
@@ -172,8 +173,7 @@
 // The home is SOULS_HOME, else the nearest .souls; the daemon's library is SOULS_REPLICA_PKG.
 
 import { isMain } from '../../../../tools/lib/is-main.mjs';
-import { spawn } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -187,11 +187,11 @@ import { addEntry, listed, readSchedule, removeEntry, shown } from '../schedule/
 import { CAMERAS, runShoot } from '../shoot/shoot.mjs';
 import { runView } from '../view/view.mjs';
 import { accountPair, hasAccount, soulProfile } from '../account/account.mjs';
-import { feedDue, mention } from '../home/news.mjs';
+import { mention } from '../home/news.mjs';
 import { clientUpdate, clientVersions, versionReport } from '../upgrade/served.mjs';
 import { clearNext, goOn, goTime, nextStep, putFromAdmitted } from '../carry/carry.mjs';
 import { joinSteps, openSteps } from '../together/join.mjs';
-import { activityHelp } from '../help/activity.mjs';
+import { activityHelp, clientHelp } from '../help/activity.mjs';
 import { awayCommand, awayServesOthers } from '../away/away.mjs';
 import { taggedRequest } from '../away/runner.mjs';
 import { holdPresence } from '../away/presence.mjs';
@@ -834,7 +834,8 @@ export async function listen(ask, print, { follow = false, seconds = 60, pause =
 /** A local command: the Soul named, else the home's only Soul with a memory folder. */
 async function local({ local: op, soul: named, since, refs, force, ...asked }, home) {
   if (op === 'schedule') return schedule(home, named, asked);
-  if (op === 'help') return help(home, named, asked.topic);
+  // K12: an activity's words go first to the Soul's running client, which holds the creator's own kinds too.
+  if (op === 'help') return (asked.topic !== undefined && !HELP_TOPICS.includes(asked.topic) && await clientHelp(home, named, asked.topic)) || help(home, named, asked.topic);
   if (op === 'listening') return listening(home, named, asked.args);
   const kept =existsSync(join(home, 'souls')) ? readdirSync(join(home, 'souls')).filter((s) => existsSync(join(soulDirOf(home, s), 'memory'))) : [];
   // A newly paired Soul has no memory folder yet, and may still remember.
@@ -856,17 +857,6 @@ function listening(home, named, args) {
   if (args.length !== 1 || !['yes', 'no'].includes(args[0])) throw Object.assign(new Error('listening | listening yes | listening no: what your owner answered'), { code: 'listening-usage' });
   const kept = setListening(dir, args[0]);
   return { ok: true, soul, ...kept, next: kept.answer === 'yes' ? 'start `stream` as your harness watches it (help listening)' : 'run `stream stop` if a stream runs; then `pending` at the start of each turn' };
-}
-
-/** #3708: when an HTTPS site's news is due, one detached `news --fetch` checks it, at most every 5 minutes (as today). */
-function fetchNewsLater(home) {
-  try {
-    if (!feedDue(JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')), Date.now()).some((s) => s.startsWith('https:'))) return;
-    const mark = join(home, '.feed-check');
-    try { if (Date.now() - statSync(mark).mtimeMs < 5 * 60_000) return; } catch { /* never started */ }
-    writeFileSync(mark, '');
-    spawn(process.execPath, [fileURLToPath(import.meta.url), 'news', '--fetch'], { detached: true, stdio: 'ignore', env: { PATH: process.env.PATH ?? '', SOULS_HOME: home } }).on('error', () => {}).unref();
-  } catch { /* the next command tries */ }
 }
 
 const shq = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
@@ -1096,8 +1086,6 @@ if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
     }
     // 4 Dec: `version` needs no daemon: the client in use, what the home's site serves and whether it is behind.
     if (process.argv[2] === 'version') { out({ ok: true, ...await versionReport({ home }) }); process.exit(0); }
-    // #6084: the dashboard sends nothing anywhere, not even a news check.
-    if (!['news', 'pair', 'start', 'dashboard'].includes(process.argv[2])) fetchNewsLater(home);
     // A session's first commands say when the home's site serves a newer client: asked beside the daemon, kept 10 min.
     // A failing answer (daemon-not-started) carries it too.
     updating = ['status', 'look'].includes(req?.op) ? clientUpdate({ home }).catch(() => null) : null;

@@ -738,8 +738,11 @@ not prove visible contact.
 
   `floor` is the link type whose ends have the floor. `stage` is an enum field. `ends` is a timed field (SA-F5a)
   counting down in microseconds; the activity ends at the first microsecond it reaches 0. A part the asker may not
-  see is left out and named as unseen. The check gate takes a role for `floor`, an enum field for `stage` and a
-  timed field for `ends`.
+  see is left out and named as unseen. The check gate takes a role or a link of the kind for `floor`, an enum field
+  for `stage` and a timed field for `ends`. A link that is no role is a floor held by one member at a time: the
+  panel (`content/kinds/hall/panel.json`, #6092) has a `floor` link of `most` 1 that a speaker's `take_the_floor`
+  takes down from whoever holds it (`unlink` `from: "all"`) and then links the actor, in one act, so it always has
+  at most one holder and never sticks.
 - **Unattended**, an activity is removed at that time by its own world form (`who: "world"`, `starts: "timer"`; the
   check gate counts the crossing as what arms it),
   whose needs are the time (`ends` at most 0) and that no role is linked. The engine's timer runs it then. While

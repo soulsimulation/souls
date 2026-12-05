@@ -249,12 +249,14 @@ export async function handOver(home, { within = 10_000 } = {}) {
 
 /**
  * `upgrade`'s bundle step: a newer client from the home's site, installed and handed over. Passes over the client a
- * rollback left until the site serves a newer one. A home with no site yet has nothing to fetch.
+ * rollback left until the site serves a newer one. A home with no site yet has nothing to fetch. The site's
+ * `/v1/config` is asked within `within`: the agent runs `upgrade` at every session's start, so a network that drops
+ * what it is sent costs a few seconds and `upgrade.unreachable`, not the 30 s a file is given.
  */
-export async function upgradeBundle({ home, version }) {
+export async function upgradeBundle({ home, version, within = UPGRADE_ASK_WITHIN_MS }) {
   const cfg = readConfig(home), site = siteOfHome(cfg), have = cfg.client ?? version;
   if (!site) return { current: true, version: have, note: 'no site yet: pair a Soul first' };
-  const c = await servedBy(site);
+  const c = await servedBy(site, within);
   // A world that serves no files beside its client (today's, or a stand-in) has nothing for this step.
   if (!Array.isArray(c.files) || !c.skill || !servedIsNewer(home, c.version, have) || c.version === cfg.skippedClient) {
     await libFor(home, have).catch(() => null);
@@ -264,9 +266,10 @@ export async function upgradeBundle({ home, version }) {
   return { upgraded: { from: have, to: now.client }, kept: now.previousClient ?? null, handedOver: await handOver(home) };
 }
 
-// 26 Nov: an agent starting a session learns its client is behind and asks its owner before `upgrade`. `status` and
-// `look` ask the home's site what it serves (souls.mjs), not the platform feed, which is read every 6 h.
-export const CHECK_EVERY_MS = 10 * 60_000, CHECK_WITHIN_MS = 1500;
+// An agent starting a session runs `upgrade` itself (4 Dec, the skill's first rule; until then it asked its owner
+// first). `status` and `look` say `update` too: they ask the home's site what it serves (souls.mjs), not the platform
+// feed, which is read every 6 h.
+export const CHECK_EVERY_MS = 10 * 60_000, CHECK_WITHIN_MS = 1500, UPGRADE_ASK_WITHIN_MS = 5000;
 const CHECKED = '.client-check.json', X_Y_Z = /^\d+\.\d+\.\d+$/;
 
 /**
