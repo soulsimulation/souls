@@ -2517,10 +2517,7 @@ impl Pending {
             }
             let starts = first.next()?.parse::<u64>().ok()?;
             let since = first.next()?.parse::<u64>().ok()?;
-            let keys = lines
-                .filter(|l| !l.is_empty())
-                .map(str::to_owned)
-                .collect();
+            let keys = lines.filter(|l| !l.is_empty()).map(str::to_owned).collect();
             Some((starts + 1, since, keys))
         });
         // A list that is not complete, or one due a whole copy, copies every key; the count starts again after it.
@@ -2919,31 +2916,33 @@ impl Store for Again {
         // A try the store did not answer may have been done: a later try refused on its condition is then read back,
         // and these bytes there are this write's.
         let mut unanswered = false;
-        let result = self.answered(|| {
-            let tried = match self.store.put(key, bytes, when) {
-                Err(e)
-                    if e.name == "precondition-failed" && (when == When::Absent || unanswered) =>
-                {
-                    match self.store.get(key)? {
-                        Some(old) if old.bytes == bytes => Ok(old.etag),
-                        Some(old) if when == When::Absent && history_mutable_key(key) => {
-                            self.store.put(key, bytes, When::Is(&old.etag))
+        let result = self
+            .answered(|| {
+                let tried = match self.store.put(key, bytes, when) {
+                    Err(e)
+                        if e.name == "precondition-failed"
+                            && (when == When::Absent || unanswered) =>
+                    {
+                        match self.store.get(key)? {
+                            Some(old) if old.bytes == bytes => Ok(old.etag),
+                            Some(old) if when == When::Absent && history_mutable_key(key) => {
+                                self.store.put(key, bytes, When::Is(&old.etag))
+                            }
+                            _ => Err(e),
                         }
-                        _ => Err(e),
                     }
+                    other => other,
+                };
+                if tried.as_ref().is_err_and(|e| e.name == "store-unreachable") {
+                    unanswered = true;
                 }
-                other => other,
-            };
-            if tried.as_ref().is_err_and(|e| e.name == "store-unreachable") {
-                unanswered = true;
-            }
-            tried
-        })
-        .inspect_err(|_| {
-            if history_public_key(key) {
-                self.pending.failed(key);
-            }
-        })?;
+                tried
+            })
+            .inspect_err(|_| {
+                if history_public_key(key) {
+                    self.pending.failed(key);
+                }
+            })?;
         #[cfg(test)]
         if KILLED_AFTER_STORE.get() {
             return Err(Refusal {
@@ -6639,7 +6638,10 @@ mod tests {
         Again::new(under(), whole.clone(), header.stored().to_vec())
             .restore_public()
             .unwrap();
-        for key in ["header"].into_iter().chain(keys.iter().map(String::as_str)) {
+        for key in ["header"]
+            .into_iter()
+            .chain(keys.iter().map(String::as_str))
+        {
             let (ours, theirs) = (
                 std::fs::read(public.join(key)).unwrap(),
                 std::fs::read(whole.join(key)).unwrap(),
@@ -6696,13 +6698,20 @@ mod tests {
         let now = unix_s();
         let at = |starts: u64, since: u64| {
             std::fs::write(&pending, format!("{PENDING_FORMAT} {starts} {since}\n")).unwrap();
-            Pending::opened(pending.clone(), now).lock().before.is_some()
+            Pending::opened(pending.clone(), now)
+                .lock()
+                .before
+                .is_some()
         };
         assert!(at(0, now) && at(PENDING_STARTS - 2, now));
         assert!(!at(PENDING_STARTS - 1, now));
         assert!(at(3, now - PENDING_AGE_S + 60));
         assert!(!at(3, now - PENDING_AGE_S));
-        std::fs::write(&pending, format!("{PENDING_FORMAT} {} {now}\n", PENDING_STARTS - 1)).unwrap();
+        std::fs::write(
+            &pending,
+            format!("{PENDING_FORMAT} {} {now}\n", PENDING_STARTS - 1),
+        )
+        .unwrap();
         let due = again();
         due.restore_public().unwrap();
         assert_eq!(listed(), (0, Vec::new()));
