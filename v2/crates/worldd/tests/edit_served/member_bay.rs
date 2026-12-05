@@ -3233,7 +3233,8 @@ fn observe_active_precise_sheet(
                                 at: Some(_),
                                 turn: Some((goal, end)),
                                 ..
-                            } = parsed.what else {
+                            } = parsed.what
+                            else {
                                 panic!("precise sheet order must Follow a turning place");
                             };
                             assert_eq!(target, leader, "published Follow targets its leader");
