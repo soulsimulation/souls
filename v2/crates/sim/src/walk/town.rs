@@ -4702,6 +4702,15 @@ impl Links for Town {
         self.read_link(link).is_some()
     }
 
+    fn width(&self, link: Id) -> Option<i64> {
+        find_link(&self.link_at, &self.buildings, link).map(|l| l.width)
+    }
+
+    fn stands(&self, body: Id, node: Id, at: Vec3) -> bool {
+        let q = self.landing(self.size_of(body), node, at);
+        q.is_some_and(|q| (q.x, q.z) == (at.x, at.z))
+    }
+
     fn lands_on(&mut self, body: Id) -> Option<crate::gaits::Ground> {
         self.water.lands.remove(&body)
     }

@@ -506,10 +506,12 @@ fn a3_a_body_in_a_piece_with_no_way_out_is_named() {
 }
 
 /// A4 (as Gene decided for 0.132 A2-3: no Soul is left stuck): a still body with no order to stay is sent
-/// `make-way`; a body staying by its own order in the same place is sent nothing, never moved, and is passed. In the
-/// doorway the still body has no way aside on legal ground: every spot across the walker's line is through the door's
-/// walls, and the corridor beyond is too narrow for one. It is not moved, as worldd's make-way leaves it (#6196; before,
-/// the ladder alone carried it through the wall), and the walker's order ends by name at 15 s, naming a next step.
+/// `make-way`; a body staying by its own order in the same place is sent nothing and never moved. In the doorway the
+/// still body has no way aside on legal ground: every spot across the walker's line is through the door's walls, and
+/// the corridor beyond is too narrow for one. It is not moved, as worldd's make-way leaves it (#6196; before, the ladder
+/// alone carried it through the wall). It stands where the narrow door lands the walker, and the door's end has no other
+/// spot APART from it, so the crossing is held, not landed on it (#6263; before, the staying body was landed on), and
+/// either way the walker's order ends by name, naming a next step.
 #[test]
 fn a4_make_way_steps_aside_only_a_still_body_with_no_order_to_stay() {
     for staying in [false, true] {
@@ -552,19 +554,14 @@ fn a4_make_way_steps_aside_only_a_still_body_with_no_order_to_stay() {
         );
         if staying {
             assert!(asked.is_empty(), "sent nothing: {asked:?}");
-            assert!(
-                matches!(ends[0].1, End::Arrived(_)),
-                "the walker arrives: {:?}",
-                ends[0].1
-            );
         } else {
             assert_eq!(asked, vec![id(200)], "make-way to the still body");
-            assert!(
-                matches!(&ends[0].1, End::Named(_, n) if n == "goal-unreachable"),
-                "the walker's order ends by name: {:?}",
-                ends[0].1
-            );
         }
+        assert!(
+            matches!(&ends[0].1, End::Named(_, n) if n == "goal-unreachable"),
+            "the walker's order ends by name: {:?}",
+            ends[0].1
+        );
     }
     // Thirty to one point: every make-way goes to a still body (one that has arrived), none to a walker.
     let mut s = scenes().remove(5);
