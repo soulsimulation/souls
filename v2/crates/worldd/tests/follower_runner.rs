@@ -10,6 +10,39 @@ fn world() -> (Town, Runner, [replica::ids::Id; 3]) {
     world_at([0, 0])
 }
 
+#[test]
+fn a_precise_offset_follow_waits_for_native_stranger_clearance() {
+    let (mut town, mut runner, [follower, leader, stranger]) = bodies_at([85_000, 0]);
+    let before = runner.controller.body(follower).unwrap().pose;
+    let other = runner.controller.body(stranger).unwrap().pose;
+    runner
+        .start(
+            follower,
+            Box::new(
+                skills::close::Follow::at(leader, [-1_315_000 + 19, 0], Some(20_000_000))
+                    .with_arrival(skills::close::FollowArrival::Exact { tick: runner.tick }),
+            ),
+        )
+        .unwrap();
+    for _ in 0..8 {
+        runner.tick(&mut town).unwrap();
+        assert_eq!(
+            runner.controller.body(follower).unwrap().pose,
+            before,
+            "the precise terminal input must pass the same native body guard"
+        );
+        assert_eq!(
+            runner.controller.input(follower).unwrap().velocity,
+            Vec3::ZERO
+        );
+        assert_eq!(runner.controller.body(stranger).unwrap().pose, other);
+        assert!(
+            !runner.ended.contains_key(&follower),
+            "blocked completion remains a safe pause"
+        );
+    }
+}
+
 fn bodies_at(offset: [i64; 2]) -> (Town, Runner, [replica::ids::Id; 3]) {
     let (town, nodes) = common::town(b"follow-runner-clearance");
     let ground = nodes["ground"];

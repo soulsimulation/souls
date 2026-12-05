@@ -18,6 +18,80 @@ pub(crate) struct Walk {
 }
 
 impl Engine {
+    /// Only a currently authorized construction approach opts into exact follower arrival.
+    pub(crate) fn member_follow_arrival(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        crew: Id,
+        leader: Id,
+        walker: Id,
+    ) -> bool {
+        let Some(carry) = self
+            .carries
+            .get(&crew)
+            .filter(|x| !x.lifting() && !x.lowering())
+        else {
+            return false;
+        };
+        let Some(parent) = parent_activity(tree, crew) else {
+            return false;
+        };
+        let Some((_, kind, parents)) = self.activities.memberships().find(|(a, _, _)| *a == parent)
+        else {
+            return false;
+        };
+        if self.member_mode(kind) != Some("assembly") || pending_member_leave(tree, crew).is_some()
+        {
+            return false;
+        }
+        let Some(members) = self.activities.members(crew) else {
+            return false;
+        };
+        if members.first().is_none_or(|m| m.body != leader)
+            || !members.iter().any(|m| m.body == walker)
+            || members.iter().any(|m| {
+                !parents
+                    .iter()
+                    .any(|p| p.body == m.body && p.intent == m.intent)
+            })
+        {
+            return false;
+        }
+        let Some(holds) = holds_on(tree, crew) else {
+            return false;
+        };
+        if holds.phase != grips::CARRY
+            || holds.load != carry.board
+            || holds.holds.len() != members.len()
+            || members
+                .iter()
+                .any(|m| !holds.holds.iter().any(|h| h.body == m.body))
+            || goal_of(tree, crew).is_none()
+        {
+            return false;
+        }
+        let Some((p, q)) = self
+            .asm
+            .as_ref()
+            .and_then(|a| a.approaches.get(&crew))
+            .copied()
+        else {
+            return false;
+        };
+        let Ok(off) = q.rotate(Vec3::new(carry.span / 2, 0, 0)) else {
+            return false;
+        };
+        let Ok((ground, feet)) = stands(c, leader) else {
+            return false;
+        };
+        ground == carry.ground
+            && feet == Vec3::new(p.x + off.x, p.y - carry.load.carried, p.z + off.z)
+            && !c.carried(leader)
+            && c.input(leader).is_some_and(|i| i.velocity == Vec3::ZERO)
+            && c.body(leader).is_some_and(|b| b.linear == Vec3::ZERO)
+    }
+
     /// Read this tick's already written effects as well as the committed world, without a second world state.
     pub(crate) fn member_tree(&self, live: &Tree) -> R<Tree> {
         let mut tree = live.frozen();
@@ -1600,6 +1674,15 @@ impl Engine {
                 .filter(|w| w.crew && w.activity == crew)
             {
                 return Ok(vec![w.clone()]);
+            }
+            // Follow retains its guarded input until the actual working hands finish.
+            // A native Put must not displace their last residual movement.
+            if hands.iter().any(|m| {
+                c.carried(m.body)
+                    || c.body(m.body).is_some_and(|b| b.linear != Vec3::ZERO)
+                    || c.input(m.body).is_some_and(|i| i.velocity != Vec3::ZERO)
+            }) {
+                return Ok(Vec::new());
             }
             if let Some(spec) = self.raise_specs.get(plain(kind.as_str())).copied() {
                 let lay = self.member_raise_lay(tree, ground, plan, place, kind.as_str(), spec)?;

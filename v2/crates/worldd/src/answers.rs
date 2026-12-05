@@ -6152,7 +6152,23 @@ impl Clock {
         for k in running {
             let (a, walker, walk) = (k.activity, k.walker, k.led.walk);
             let going = b.moving(k.front) == Some(walk);
+            let precise = e.member_follow_arrival(
+                self.replica.tree(),
+                &b.runner.controller,
+                a,
+                k.front,
+                walker,
+            );
+            let arrival = if precise {
+                skills::close::FollowArrival::Exact {
+                    tick: b.runner.tick,
+                }
+            } else {
+                skills::close::FollowArrival::Ordinary
+            };
+            let profile_changed = b.orders.follow_arrival(walker) != arrival;
             let (replaces, finish) = match self.carry_follows.get(&(a, walker)).copied() {
+                Some((_, made_for, _)) if made_for == walk && profile_changed => (true, true),
                 // The walk that turns the crew has ended, wherever the front stood (a spot short of its goal, say):
                 // the turn is finished there, each place its turned one.
                 Some((_, made_for, true)) if made_for == walk && !going => (true, true),
@@ -6174,7 +6190,7 @@ impl Clock {
                 }
                 None => (false, false),
             };
-            if (!going && !finish)
+            if (!going && !finish && !precise)
                 || b.moving(walker).is_some()
                 || (!replaces && b.orders.open(walker).is_some())
             {
@@ -6219,7 +6235,12 @@ impl Clock {
                 body: None,
                 reflex: false,
             };
-            match crate::orders::accept(b, &order, walker, id, now) {
+            let accepted = if precise {
+                crate::orders::accept_precise_follow(b, &order, walker, id, now)
+            } else {
+                crate::orders::accept(b, &order, walker, id, now)
+            };
+            match accepted {
                 Ok(()) => {
                     self.carry_follows
                         .insert((a, walker), (id, walk, turn.is_some() && !finish));

@@ -74,6 +74,27 @@ fn available(slots: &Slots, thing: Id) -> bool {
 
 /// `body` is resolved by the authenticated actor's world membership, never taken from the submitted field.
 pub fn accept(b: &mut Bodies, source: &Intent, body: Id, id: Id, now: Micros) -> R<()> {
+    accept_with_arrival(b, source, body, id, now, false)
+}
+
+pub(crate) fn accept_precise_follow(
+    b: &mut Bodies,
+    source: &Intent,
+    body: Id,
+    id: Id,
+    now: Micros,
+) -> R<()> {
+    accept_with_arrival(b, source, body, id, now, true)
+}
+
+fn accept_with_arrival(
+    b: &mut Bodies,
+    source: &Intent,
+    body: Id,
+    id: Id,
+    now: Micros,
+    precise: bool,
+) -> R<()> {
     let mut intent = source.clone();
     intent.body = Some(body);
     if intent.verb.as_str() == "souls:queue"
@@ -91,8 +112,19 @@ pub fn accept(b: &mut Bodies, source: &Intent, body: Id, id: Id, now: Micros) ->
             slots: &b.slots,
             approaches: &BTreeMap::new(),
         };
-        b.orders
-            .accept(&mut b.runner.controller, &w, &intent, id, now)?;
+        if precise {
+            b.orders.accept_precise_follow(
+                &mut b.runner.controller,
+                &w,
+                &intent,
+                id,
+                now,
+                b.runner.tick,
+            )?;
+        } else {
+            b.orders
+                .accept(&mut b.runner.controller, &w, &intent, id, now)?;
+        }
         if intent.verb.as_str() == "souls:queue"
             && let Some(Target::Node(slot)) = intent.target
             && available(&b.slots, slot)
