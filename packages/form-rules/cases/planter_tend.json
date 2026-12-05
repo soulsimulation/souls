@@ -40,7 +40,7 @@
      "press": {
       "reach_mm": 600
      },
-     "pick": {
+     "tug": {
       "reach_mm": 600
      },
      "slide": {
@@ -93,7 +93,7 @@
      "press": {
       "reach_mm": 600
      },
-     "pick": {
+     "tug": {
       "reach_mm": 600
      },
      "slide": {
@@ -156,7 +156,7 @@
      "press": {
       "reach_mm": 600
      },
-     "pick": {
+     "tug": {
       "reach_mm": 600
      },
      "slide": {
@@ -228,7 +228,7 @@
      "press": {
       "reach_mm": 600
      },
-     "pick": {
+     "tug": {
       "reach_mm": 600
      },
      "slide": {
@@ -287,7 +287,7 @@
      "press": {
       "reach_mm": 600
      },
-     "pick": {
+     "tug": {
       "reach_mm": 600
      },
      "slide": {
@@ -350,7 +350,7 @@
      "press": {
       "reach_mm": 600
      },
-     "pick": {
+     "tug": {
       "reach_mm": 600
      },
      "slide": {
@@ -403,7 +403,7 @@
      "press": {
       "reach_mm": 600
      },
-     "pick": {
+     "tug": {
       "reach_mm": 600
      },
      "slide": {
@@ -474,7 +474,7 @@
      "press": {
       "reach_mm": 600
      },
-     "pick": {
+     "tug": {
       "reach_mm": 600
      },
      "slide": {
@@ -543,7 +543,7 @@
      "press": {
       "reach_mm": 600
      },
-     "pick": {
+     "tug": {
       "reach_mm": 600
      },
      "slide": {
@@ -602,7 +602,7 @@
      "press": {
       "reach_mm": 600
      },
-     "pick": {
+     "tug": {
       "reach_mm": 600
      },
      "slide": {
@@ -619,7 +619,7 @@
     "need": 3,
     "detail": {
      "point": "soil",
-     "move": "pick"
+     "move": "tug"
     },
     "fix": {
      "step": "walk_to",
@@ -679,7 +679,7 @@
      "press": {
       "reach_mm": 600
      },
-     "pick": {
+     "tug": {
       "reach_mm": 600
      },
      "slide": {
@@ -740,7 +740,7 @@
      "press": {
       "reach_mm": 600
      },
-     "pick": {
+     "tug": {
       "reach_mm": 600
      },
      "slide": {
@@ -819,7 +819,7 @@
      "press": {
       "reach_mm": 600
      },
-     "pick": {
+     "tug": {
       "reach_mm": 600
      },
      "slide": {
@@ -892,7 +892,7 @@
      "press": {
       "reach_mm": 600
      },
-     "pick": {
+     "tug": {
       "reach_mm": 600
      },
      "slide": {
@@ -971,7 +971,7 @@
      "press": {
       "reach_mm": 600
      },
-     "pick": {
+     "tug": {
       "reach_mm": 600
      },
      "slide": {
@@ -1047,7 +1047,7 @@
      "press": {
       "reach_mm": 600
      },
-     "pick": {
+     "tug": {
       "reach_mm": 600
      },
      "slide": {
@@ -1132,7 +1132,7 @@
      "press": {
       "reach_mm": 600
      },
-     "pick": {
+     "tug": {
       "reach_mm": 600
      },
      "slide": {
@@ -1205,7 +1205,7 @@
      "press": {
       "reach_mm": 600
      },
-     "pick": {
+     "tug": {
       "reach_mm": 600
      },
      "slide": {

@@ -1,6 +1,5 @@
 //! Engine v2 C23 (#3494) A1: worldd's move library is read from `content/moves` (`worldd::moves`), and every move a
-//! form in `content/kinds` names is in it, but for the moves no `content/moves` file declares yet (a content gap,
-//! handed to C18 #3454).
+//! form in `content/kinds` names is in it.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -25,8 +24,10 @@ fn files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-/// Moves forms name that no `content/moves` file declares yet: content to write (C18 #3454), not the reader's.
-const NOT_IN_CONTENT: [&str; 2] = ["crank", "pick"];
+/// Moves forms name that no `content/moves` file declares yet: content to write (C18 #3454), not the reader's. None
+/// since the crank lamp's `crank` became `turn` and the planter's `pick` became `tug`: a form naming an unknown move is
+/// refused `move-unknown` on every act.
+const NOT_IN_CONTENT: [&str; 0] = [];
 
 #[test]
 fn a1_the_library_is_every_move_in_content_and_the_bodys_own() {
@@ -85,6 +86,44 @@ fn a1_every_move_a_form_in_content_names_is_known() {
     assert_eq!(
         unknown, gap,
         "every move a form names is known, but the content gap"
+    );
+}
+
+/// The crank lamp's `crank` and the planter's `weed` and `pick` bind to moves the world's library has, found by the
+/// lookup that refused them `move-unknown` on every act (`sim::forms`), and `crank` adds 2 to the lamp's `charge`
+/// (field 28). Before, they named `crank` and `pick`, which no move file declares.
+#[test]
+fn the_crank_lamps_crank_and_the_planters_weed_and_pick_bind_known_moves() {
+    use skills::form_runner::{Effect, Step, bind, bind_effects};
+    let library = worldd::acts::library().expect("every move reads");
+    let entry = |p: &str| {
+        parse(&std::fs::read_to_string(format!("{}/content/kinds/{p}.json", root())).unwrap())
+            .unwrap()
+    };
+    for (path, form, mv) in [
+        ("lights/crank_lamp", "crank", "souls:turn"),
+        ("garden/planter", "weed", "souls:tug"),
+        ("garden/planter", "pick", "souls:tug"),
+    ] {
+        let steps = bind(&entry(path), form).expect("binds");
+        let moves: Vec<&str> = steps
+            .iter()
+            .filter_map(|s| match s {
+                Step::Move { name, .. } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        println!("{path} {form}: {moves:?}");
+        assert_eq!(moves, [mv], "{path} {form}");
+        assert!(
+            library.iter().any(|m| m.name.as_str() == mv),
+            "{mv} is in the library"
+        );
+    }
+    let effects = bind_effects(&entry("lights/crank_lamp"), "crank").expect("binds");
+    assert!(
+        matches!(effects.as_slice(), [Effect::Add { field: 28, by: 2 }]),
+        "{effects:?}"
     );
 }
 

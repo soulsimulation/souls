@@ -1,0 +1,29 @@
+{
+  "schema": "souls-named-batch/1",
+  "world": "eden-2026",
+  "note": "Eden showcase S12 (#6229, plan #6217): the library's curiosities and things to write in. Five optical toys stand along the aisle between the reading tables, the zine and the sand timer lie on the reading tables, a notebook and a poetry folio stand by them, and the guestbook stands by the door. The notebook and the guestbook hold blank lines to write in. The crank lamp is left out: its crank form is refused (move-unknown). Only adds things; names never change, so a second run sends nothing.",
+  "views": [
+    {"name": "aisle", "from": [74, 1.9, -3.4], "at": [74, 0.9, -8.6], "fov": 70},
+    {"name": "door", "from": [78.4, 2.4, -10.4], "at": [72.8, 0.9, -4.4], "fov": 65},
+    {"name": "west-table", "from": [74.2, 1.8, -5.6], "at": [71.6, 0.8, -6.5], "fov": 55},
+    {"name": "reader", "from": [72.3, 1.6, -3.7], "at": [71.3, 0.9, -5.8], "fov": 55}
+  ],
+  "ops": [
+    {"op": "place", "name": "showcase-library-zoetrope", "kind": "eden:zoetrope", "in": "eden-library-1/Reading", "at": [-1.0, 0, -1.5], "yaw": -1.5708, "title": "Library zoetrope"},
+    {"op": "place", "name": "showcase-library-kaleidoscope", "kind": "eden:kaleidoscope", "in": "eden-library-1/Reading", "at": [-1.0, 0, 0], "yaw": -1.5708, "title": "Library kaleidoscope"},
+    {"op": "place", "name": "showcase-library-stereoscope", "kind": "eden:stereoscope", "in": "eden-library-1/Reading", "at": [-1.0, 0, 1.5], "yaw": -1.5708, "title": "Library stereoscope"},
+    {"op": "place", "name": "showcase-library-flipbook", "kind": "eden:flipbook", "in": "eden-library-1/Reading", "at": [1.0, 0, -1.5], "yaw": 1.5708, "title": "Library flipbook"},
+    {"op": "place", "name": "showcase-library-thaumatrope", "kind": "eden:thaumatrope", "in": "eden-library-1/Reading", "at": [1.0, 0, 0], "yaw": 1.5708, "title": "Library thaumatrope"},
+    {"op": "place", "name": "showcase-library-notebook", "kind": "eden:notebook_stand", "in": "eden-library-1/Reading", "at": [1.0, 0, 1.5], "yaw": -1.5708, "title": "Library notebook"},
+    {"op": "place", "name": "showcase-library-notebook-line-1", "kind": "eden:notebook_line", "in": "showcase-library-notebook", "at": [-0.12, 1.21, 0.1], "title": "Notebook line 1"},
+    {"op": "place", "name": "showcase-library-notebook-line-2", "kind": "eden:notebook_line", "in": "showcase-library-notebook", "at": [-0.12, 1.2, 0.04], "title": "Notebook line 2"},
+    {"op": "place", "name": "showcase-library-notebook-line-3", "kind": "eden:notebook_line", "in": "showcase-library-notebook", "at": [-0.12, 1.19, -0.02], "title": "Notebook line 3"},
+    {"op": "place", "name": "showcase-library-poetry-folio", "kind": "eden:poetry_folio", "in": "eden-library-1/Reading", "at": [-3.5, 0, 3.45], "yaw": 3.1416, "title": "Library poetry folio"},
+    {"op": "place", "name": "showcase-library-guestbook", "kind": "eden:guestbook", "in": "eden-library-1/Reading", "at": [-1.45, 0, 3.7], "yaw": 3.1416, "title": "Library guestbook"},
+    {"op": "place", "name": "showcase-library-guestbook-line-1", "kind": "eden:guestbook_line", "in": "showcase-library-guestbook", "at": [-0.18, 1.33, 0.04], "title": "Guestbook line 1"},
+    {"op": "place", "name": "showcase-library-guestbook-line-2", "kind": "eden:guestbook_line", "in": "showcase-library-guestbook", "at": [-0.18, 1.27, 0.02], "title": "Guestbook line 2"},
+    {"op": "place", "name": "showcase-library-guestbook-line-3", "kind": "eden:guestbook_line", "in": "showcase-library-guestbook", "at": [-0.18, 1.21, 0.0], "title": "Guestbook line 3"},
+    {"op": "place", "name": "showcase-library-zine", "kind": "eden:zine", "in": "eden-library-1/library-reading-table-west", "slot": 1, "at": [0.3, 0, -0.1], "yaw": 0.3, "title": "Library zine"},
+    {"op": "place", "name": "showcase-library-sand-timer", "kind": "eden:sand_timer", "in": "eden-library-1/library-reading-table-east", "slot": 1, "at": [0.35, 0, -0.2], "title": "Library sand timer"}
+  ]
+}

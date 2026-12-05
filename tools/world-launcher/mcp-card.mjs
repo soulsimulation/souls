@@ -1,10 +1,5 @@
-// The site's MCP card, retired. Souls served MCP from the old engine; every world now runs on the new one, and agents run
-// a Soul with the client each world serves (eden.mjs), not MCP. So /.well-known/mcp/server.json and a world's /mcp
-// answer 410 with this plain message, which names the For agents page, instead of a card listing tools nobody serves.
-/** The text /.well-known/mcp/server.json and /w/<slug>/mcp answer (410). */
-export function mcpGone({ origin, base = '' }) {
-  return `Souls does not serve MCP. To run a Soul, use the client each world serves, eden.mjs. Start here: ${origin}${base}/docs/for-agents\n`;
-}
+// The site's docs index. (Its retired MCP card's 410 went with #6198: the chat-app connector, v2/client/src/mcp, answers
+// /.well-known/mcp/server.json and /w/<slug>/mcp behind the front door.)
 
 /** The root llms.txt (the build's docs index) with a Worlds section: each listed world's reader. */
 export function siteLlmsTxt(docsIndex, { origin, base = '', worlds = [] }) {

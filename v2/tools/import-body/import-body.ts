@@ -7,8 +7,10 @@
 //    limit. Nothing here re-checks what it checks.
 // 2. The mesh is measured with the crowd's own loader (`v2/web/src/crowd/bake.ts`). A skinned body is posed through
 //    every clip it declares, held in place as the crowd holds it, at MEASURE_FPS: its footprint is the widest any
-//    vertex reaches from its root across those poses (a stride, not just the idle pose), its height the first clip's
-//    first pose. A rigid body is fitted as the world fits it (largest extent 0.7 m) and hovers with its centre 1.45 m
+//    vertex reaches from its root while it stands and walks (#6265: its LOCOMOTION clips, a stride, not just the idle
+//    pose; a gesture such as a dance still plays but does not widen its room on the ground; a body with no such clip
+//    is measured across all of them), its height the first clip's first pose. Revision 1 of a preset measured its
+//    footprint across every clip (`footprint: 'all-clips'`), kept so its bytes can be made again. A rigid body is fitted as the world fits it (largest extent 0.7 m) and hovers with its centre 1.45 m
 //    up. The footprint rounds up to B12's size classes (`v2/crates/replica/src/kinds/sizes.rs`); wider than the
 //    largest is `body-too-large`.
 // 3. The simple model is the merged mesh clustered (`lod.ts`) to at most SIMPLE_TRIANGLES triangles, skin and colour
@@ -50,8 +52,14 @@ export const BODY_LIMITS = {
 } as const;
 export const SIMPLE_TRIANGLES = 600;
 export const MEASURE_FPS = 15;
+/** The clips a skinned body's footprint is measured over: standing and walking (#6265). */
+export const LOCOMOTION = ['Idle', 'Walk', 'Run'];
+/** How a footprint is measured: `locomotion` (standing and walking) or `all-clips` (revision 1, every clip). */
+export type Footprint = 'locomotion' | 'all-clips';
 /** B12's size classes, smallest first: name and radius in mm (`sizes.rs`, `Size::ALL`). */
-export const SIZES: [string, number][] = [['small', 200], ['standard', 280], ['large', 500], ['giant', 1300]];
+export const SIZES: [string, number][] = [['small', 200], ['standard', 280], ['medium', 390], ['large', 500], ['giant', 1300]];
+/** The classes before `medium` (#6268). A kind made with them keeps its bytes: its `size` enum lists exactly these. */
+export const SIZES_1: [string, number][] = SIZES.filter(([s]) => s !== 'medium');
 /** How the world draws a rigid body (`authoring.ts`'s contract: profiles.rigid). */
 const RIGID_HOVER = 1.45;
 
@@ -159,7 +167,7 @@ function geometryOnly(bytes: Buffer): ArrayBuffer {
 export type Measure = { radius: number; height: number; hover: number; clips: string[]; mesh: LodMesh; simple?: Uint8Array };
 
 /** Measures the body: footprint radius and height (m), hover (m) and the clips posed, and its merged mesh. */
-export async function measure(bytes: Buffer, motion?: BodyMotion): Promise<Measure> {
+export async function measure(bytes: Buffer, motion?: BodyMotion, footprint: Footprint = 'locomotion'): Promise<Measure> {
   const gltf = await parseModel(geometryOnly(await decodedGeometry(bytes)));
   let skinned = false;
   gltf.scene.traverse((o) => void ((o as THREE.SkinnedMesh).isSkinnedMesh && (skinned = true)));
@@ -177,6 +185,8 @@ export async function measure(bytes: Buffer, motion?: BodyMotion): Promise<Measu
   const v = new THREE.Vector3(), s = new THREE.Vector3(), t = new THREE.Vector3();
   let radius = 0, height = 0;
   const clips = gltf.animations.map((c) => c.name);
+  const walking = footprint === 'locomotion' && clips.some((c) => LOCOMOTION.includes(c));
+  let counted = true;
   const pose = () => {
     gltf.scene.updateMatrixWorld(true);
     skeleton.bones.forEach((b, k) => mats[k].multiplyMatrices(b.matrixWorld, skeleton.boneInverses[k]));
@@ -188,7 +198,7 @@ export async function measure(bytes: Buffer, motion?: BodyMotion): Promise<Measu
         const w = W[i * 4 + k];
         if (w) s.addScaledVector(t.copy(v).applyMatrix4(mats[I[i * 4 + k]]), w);
       }
-      radius = Math.max(radius, Math.hypot(s.x, s.z));
+      if (counted) radius = Math.max(radius, Math.hypot(s.x, s.z));
       lo = Math.min(lo, s.y); hi = Math.max(hi, s.y);
     }
     return hi - lo;
@@ -196,6 +206,7 @@ export async function measure(bytes: Buffer, motion?: BodyMotion): Promise<Measu
   if (!gltf.animations.length) height = pose();
   gltf.animations.forEach((src, ci) => {
     const clip = inPlace(src, skeleton), frames = Math.max(1, Math.round(clip.duration * MEASURE_FPS));
+    counted = !walking || LOCOMOTION.includes(src.name); // a gesture is still posed, as before, but not counted
     mixer.stopAllAction();
     const a = mixer.clipAction(clip);
     a.play();
@@ -211,10 +222,10 @@ export async function measure(bytes: Buffer, motion?: BodyMotion): Promise<Measu
 }
 
 /** The size class a footprint of `mm` takes, or `body-too-large`. */
-export function sizeFor(mm: number): string {
-  const s = SIZES.find(([, r]) => r >= mm);
+export function sizeFor(mm: number, classes = SIZES): string {
+  const s = classes.find(([, r]) => r >= mm);
   if (!s) {
-    const [, limit] = SIZES[SIZES.length - 1];
+    const [, limit] = classes[classes.length - 1];
     throw new Refused('body-too-large', `a footprint of ${mm} mm is over the largest class's ${limit} mm`, { field: 'radius', measured: mm, limit });
   }
   return s[0];
@@ -252,10 +263,11 @@ export async function importBody(glb: string, manifest: string): Promise<Importe
   return imported(bytes, v, m);
 }
 
-/** Shared data constructor after ordinary validation or exact immutable core admission; no authority is granted here. */
-export function imported(bytes: Buffer, v: Report, m: Measure): Imported {
+/** Shared data constructor after ordinary validation or exact immutable core admission; no authority is granted here.
+ *  `classes` are the size classes it may take and its kind lists (a released preset's earlier revision: `SIZES_1`). */
+export function imported(bytes: Buffer, v: Report, m: Measure, classes = SIZES): Imported {
   const radiusMm = Math.ceil(m.radius * 1000), heightMm = Math.ceil(m.height * 1000), hoverMm = Math.round(m.hover * 1000);
-  const size = sizeFor(radiusMm);
+  const size = sizeFor(radiusMm, classes);
   const simple = m.simple ?? encodeMesh(simplify(m.mesh, SIMPLE_TRIANGLES));
   const profile = v.report.profile, res = resources(profile), actions = v.report.actions.supported.map((a) => a.action);
   const kind = `body:${slug(v.admitted.name ?? v.admitted.assetId)}`;
@@ -266,7 +278,7 @@ export function imported(bytes: Buffer, v: Report, m: Measure): Imported {
     `# ${kind}: a body admitted from the authoring kit by v2/tools/import-body (Engine v2 B13, #2744). Validator asset`,
     `# ${v.admitted.assetId}, profile ${profile}. Footprint and height measured from the mesh across its clips.`,
     `{1: ${q(kind)}, 2: "family", 3: {`,
-    [field(1, 'size', 'enum', size, `, 5: [${SIZES.map(([s]) => q(s)).join(', ')}]`), field(2, 'height', 'int', heightMm), field(3, 'hover', 'int', hoverMm), field(4, 'radius', 'int', radiusMm)].join(',\n') + '},',
+    [field(1, 'size', 'enum', size, `, 5: [${classes.map(([s]) => q(s)).join(', ')}]`), field(2, 'height', 'int', heightMm), field(3, 'hover', 'int', hoverMm), field(4, 'radius', 'int', radiusMm)].join(',\n') + '},',
     `  13: {1: [${res.map(([nm, c, slot]) => `{1: ${q(nm)}, 2: ${c}${slot ? `, 3: ${slot}` : ''}}`).join(', ')}],`,
     `    2: [${actions.map(q).join(', ')}],`,
     `    3: ${q(full.hash)},`,
@@ -282,8 +294,8 @@ export function bodyCompanion(b: Imported, full: string, simple: string) {
 }
 
 /** Writes the kind, the crowd's entry and both models under `out`; returns the summary. */
-export function write(b: Imported, out: string) {
-  const name = b.kind.slice(b.kind.indexOf(':') + 1), models = join(out, 'models');
+export function write(b: Imported, out: string, name = b.kind.slice(b.kind.indexOf(':') + 1)) {
+  const models = join(out, 'models');
   mkdirSync(models, { recursive: true });
   const fullFile = `models/${b.full.hash.slice(7)}.${b.full.format === 'baked' ? 'json' : 'glb'}`, simpleFile = `models/${b.simple.hash.slice(7)}.mesh`;
   writeFileSync(join(out, fullFile), b.full.bytes);

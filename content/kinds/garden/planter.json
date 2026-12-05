@@ -65,7 +65,7 @@
         { "need": "within_reach", "point": "soil" }
       ],
       "steps": [
-        { "step": "move", "move": "pick", "at": "soil" }
+        { "step": "move", "move": "tug", "at": "soil" }
       ],
       "effects": [
         { "change": "set", "field": "weeds", "to": false, "event": "weeded" },
@@ -123,7 +123,7 @@
         { "need": "room" }
       ],
       "steps": [
-        { "step": "move", "move": "pick", "at": "soil" }
+        { "step": "move", "move": "tug", "at": "soil" }
       ],
       "effects": [
         { "change": "transfer", "field": "fruit", "from": "this", "into": { "arg": "basket" }, "amount": 3, "event": "picked" },

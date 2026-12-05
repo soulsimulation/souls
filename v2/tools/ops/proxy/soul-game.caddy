@@ -27,6 +27,8 @@
 #   /v1/worlds/visitors go to the directory too; the world list, /v1/worlds, stays with the launcher.
 # - Body files: /assets/* comes from the install's page folder (/usr/local/lib/souls/web: the body files under
 #   assets/bodies/, v2/tools/ops/release/bodies.ts) where such a file exists, else from today's launcher.
+# - The chat-app connector (#6198): /w/<slug>/mcp, its OAuth sign-in and their .well-known documents, to
+#   souls-mcp.service (7360), for every world.
 # - The visitor's address: X-Forwarded-For is replaced with {client_ip}, trusted only from cdn-trust.snippet's ranges.
 # - Pages refuse framing by other sites; API answers are not indexed. Neither replaces a header the answer already has.
 # - When an origin cannot answer, a page a browser asked for gets today's poster ("back in a moment"), as before.
@@ -125,6 +127,17 @@ https://soul.game {
 	handle_path /s/* {
 		header X-Souls-System v2
 		reverse_proxy localhost:7320 {
+			header_up X-Forwarded-For {client_ip}
+		}
+	}
+	# The chat-app connector (K31 #6082, deployed by #6198; v2/docs/runbook/mcp.md): souls-mcp.service on loopback 7360.
+	# Every world's /w/<slug>/mcp[/<token>], its OAuth sign-in and their .well-known documents, as soul-game-moved.caddy
+	# routes them. No access log here: the token form's path and the sign-in's query are never logged.
+	@mcp path_regexp mcp ^/(w/[a-z0-9][a-z0-9-]{0,62}/(mcp(/[^/]+)?/?|oauth/(register|authorize|token|revoke)|\.well-known/(oauth-authorization-server|openid-configuration))|\.well-known/(mcp/server\.json|(oauth-protected-resource|oauth-authorization-server|openid-configuration)/w/[a-z0-9][a-z0-9-]{0,62}(/mcp)?))$
+	handle @mcp {
+		header X-Souls-System v2
+		header X-Robots-Tag "noindex, nofollow"
+		reverse_proxy localhost:7360 {
 			header_up X-Forwarded-For {client_ip}
 		}
 	}

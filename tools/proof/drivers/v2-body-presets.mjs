@@ -39,7 +39,7 @@ export async function prepare({ paths, recipe, signal, arm }) {
   let status;
   do { status = await command(['status']); if (status.connected && !status.syncing) break; if (Date.now() >= until) fail('agent-sync'); await delay(20, signal); } while (true);
   const sent = await command(['act', 'life:join']), answer = await receipt(sent.sequence); if (answer.answer !== 1) fail('ordinary-join');
-  const catalogue = JSON.parse(readFileSync(recipe.catalogue, 'utf8')); if (catalogue.bodies.length !== 20) fail('twenty-presets');
+  const catalogue = JSON.parse(readFileSync(recipe.catalogue, 'utf8')); if (catalogue.bodies.filter(row => !row.preset.includes('@')).length !== 20) fail('twenty-presets'); // `<preset>@1`: an earlier revision (#6265)
   owned.catalogue = catalogue.bodies.map(row => {
     const entry = JSON.parse(readFileSync(join(dirname(recipe.catalogue), row.entry), 'utf8'));
     let textured = false;

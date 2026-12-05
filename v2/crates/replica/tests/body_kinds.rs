@@ -7,7 +7,7 @@ use replica::bodies::Class;
 use replica::encode::Value;
 use replica::kinds::body::Decl;
 use replica::kinds::sizes::{Build, Size};
-use replica::kinds::{KindDef, Kinds};
+use replica::kinds::{KindDef, Kinds, Type};
 
 const PIP: &str = include_str!("../fixtures/bodies/pip_the_rolling_robot.diag");
 const GHOST: &str = include_str!("../fixtures/bodies/wisp_the_ghost.diag");
@@ -29,11 +29,22 @@ fn a1_authored_bodies_load_with_hash_size_and_resources() {
         let k = kinds.get(name).unwrap();
         let build = Build::of(k).expect("B12's build");
         let r = radius(k);
-        assert_eq!(
-            Size::for_radius(r).unwrap(),
-            build.size,
-            "{name}: a {r} mm footprint"
-        );
+        // The smallest class its own `size` enum lists at or above its footprint (#6268): these fixtures were made
+        // before the medium class (and before giant), list small, standard and large, and keep their class and bytes.
+        let listed = match &k
+            .state
+            .values()
+            .find(|f| f.name.as_str() == "size")
+            .unwrap()
+            .ty
+        {
+            Type::Enum(v) => v.iter().map(|n| n.as_str().to_owned()).collect::<Vec<_>>(),
+            t => panic!("{t:?}"),
+        };
+        let class = Size::ALL
+            .into_iter()
+            .find(|s| listed.iter().any(|n| n == s.name()) && s.radius_mm() >= r);
+        assert_eq!(class, Some(build.size), "{name}: a {r} mm footprint");
         let body = Decl::of(k).expect("a body section");
         assert!(body.full.as_str().starts_with("sha256:"));
         assert!(body.simple.as_str().starts_with("sha256:"));
