@@ -261,8 +261,15 @@ fn a1_v1_sixth_beam_east_stock_native_pickup_diagnostic() {
     );
     assert_eq!(
         activity.fields().get(&F_LOAD),
-        Some(&Value::Array(vec![west.to_value()]))
+        Some(&Value::Array(Vec::new()))
     );
+    // F_LOAD is a queued hint, cleared after actual Take; native material and contacts own the held identity.
+    let western = tree.node(tree.handle(west).unwrap()).unwrap();
+    assert_eq!(western.parent(), Some(working));
+    assert_eq!(western.slot(), Some(sim::activity::carry::SLOT));
+    assert_eq!(western.place().unwrap().support, Support::Slot);
+    assert_eq!(held.load, west);
+    assert_eq!(held.phase, sim::activity::carry::grips::CARRY);
     let workers: Vec<_> = held
         .holds
         .iter()
