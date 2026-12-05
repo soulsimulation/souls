@@ -435,6 +435,7 @@ fn a1_v1_sixth_beam_east_stock_native_pickup_diagnostic() {
         .filter(|bytes| !sim::recorder::is_input(bytes))
         .map(|bytes| Part::read(&bytes).unwrap())
         .collect();
+    let mut boundary_reached = false;
     for (record, part) in parts.iter().enumerate() {
         if record > 0 {
             structure.check(replay.tree(), &part.effects).unwrap();
@@ -453,7 +454,9 @@ fn a1_v1_sixth_beam_east_stock_native_pickup_diagnostic() {
                 );
             }
         }
-        if !part.effects.iter().any(|e| e.envelope.sequence >= boundary) {
+        // `boundary` is the first uncommitted sequence; retain this phase across body-only Parts.
+        boundary_reached |= replay.tree().next() > boundary;
+        if !boundary_reached {
             continue;
         }
         let tree = replay.tree();
@@ -500,7 +503,10 @@ fn a1_v1_sixth_beam_east_stock_native_pickup_diagnostic() {
             .unwrap();
             for hold in &held.holds {
                 let feet = bodies[&hold.body];
-                assert!(matches!(feet.support, Support::Surface { height: 0, .. }));
+                assert!(matches!(feet.support,
+                    Support::Surface { surface, height: 0 } if surface == c.w.ground));
+                assert_eq!(feet.frame.node, c.w.ground);
+                assert_eq!(feet.frame.slot, None);
                 assert!(
                     tree.links_at(hold.body)
                         .iter()
@@ -563,6 +569,10 @@ fn a1_v1_sixth_beam_east_stock_native_pickup_diagnostic() {
             );
         }
     }
+    assert!(
+        boundary_reached,
+        "native withdrawal advances past the captured prefix"
+    );
     assert_eq!(c.joins, original_joins);
     for (i, hand) in c.hands.iter().enumerate() {
         if !workers.contains(&i) {
