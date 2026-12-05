@@ -249,7 +249,8 @@ pub struct Seated {
 }
 
 /// The parts seated on `ground` ([`Seated`]): every node riding a slot its parent gives a point for, not carried and
-/// with no boxes of its own, whose kind `loads` states, its box over a step above the ground under it.
+/// with no boxes of its own or only boxes a step high or less ([`step_high`], #6022), whose kind `loads` states, its
+/// box over a step above the ground under it.
 fn seated(tree: &Tree, loads: &BTreeMap<String, Load>, ground: Id) -> Result<Seated, String> {
     use sim::ground::scene::{F_SOLIDS, Terrain, carried, slot_point, xform_to};
     let gh = tree.handle(ground).ok_or("no such ground")?;
@@ -269,7 +270,9 @@ fn seated(tree: &Tree, loads: &BTreeMap<String, Load>, ground: Id) -> Result<Sea
                 .slot()
                 .zip(n.parent().and_then(|p| tree.handle(p)))
                 .is_some_and(|(sl, p)| slot_point(tree, p, sl).is_some());
-            if !pointed || n.fields().contains_key(&F_SOLIDS) {
+            // A part placed live keeps its kind's thin bounds as its boxes (#6022): still a seated part here, so a
+            // crew walk is held up before it. Any other boxes (an empty list too) mean what they say.
+            if !pointed || n.fields().get(&F_SOLIDS).is_some_and(|s| !step_high(s)) {
                 continue;
             }
             let Some(l) = loads.get(plain(n.kind().as_str())) else {
@@ -304,6 +307,26 @@ fn seated(tree: &Tree, loads: &BTreeMap<String, Load>, ground: Id) -> Result<Sea
         fixed: Fixed::with_heights(quads, heights),
         parts,
     })
+}
+
+/// Whether a node's boxes (field 12's rows, `[cx, cz, hx, hz, yaw, y0, y1]` mm) are some and each a step high or
+/// less (`replica::kinds::place::FLAT`): a thin load's bounds, as a creator's live place gives them (#6022).
+fn step_high(solids: &Value) -> bool {
+    let Value::Array(rows) = solids else {
+        return false;
+    };
+    let mm = |v: &Value| match v {
+        Value::Uint(u) => i64::try_from(*u).ok(),
+        Value::Nint(n) => i64::try_from(*n).ok().map(|n| -1 - n),
+        _ => None,
+    };
+    !rows.is_empty()
+        && rows.iter().all(|r| match r {
+            Value::Array(r) if r.len() == 7 => mm(&r[5])
+                .zip(mm(&r[6]))
+                .is_some_and(|(y0, y1)| y1 - y0 <= replica::kinds::place::FLAT),
+            _ => false,
+        })
 }
 
 /// `fixed` with the boxes of the parts seated on its ground (#5571): what a carried load must not meet.
