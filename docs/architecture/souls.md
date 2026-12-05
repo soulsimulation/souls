@@ -191,6 +191,9 @@ version match and the served skill is the Souls skill, both checked before eithe
 working: it never downgrades the home. An upgrade keeps the client and skill it replaced, one version back, as
 `bin/eden-<version>.mjs` and `bin/skill-<version>.md`; `upgrade --rollback` makes them current again, unless a world in the
 home needs more, and the notice and `upgrade` then pass over the version left until a newer one is served or `--force`.
+The served client's `upgrade` writes only what `v2/client/src/upgrade/writes.mjs` lists, never a Soul's own files (#6071):
+it keeps `config.json` as `upgrade/config-last.json` before an install changes anything, a failed install puts every file
+back, and with nothing newer served it refreshes a skill copy older than the home's; `version` lists the copies.
 A running `serve` follows `config.client` (#1940): on its 20 s beat, with no plan step in flight, it saves its state and starts
 the installed client's serve, which takes the lock and socket; the old one exits only once the new one answers `status`, and
 one that does not within 20 s is stopped while the old one keeps serving and names it in `serve --status` (`handoverFailed`).
