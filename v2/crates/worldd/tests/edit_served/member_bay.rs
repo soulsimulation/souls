@@ -2463,7 +2463,15 @@ fn a1_v1_recorded_west_refused_second_feed_all_parent_leaves_safely() {
         }
     );
     all_parent_leaves_after_sheet_wait(&mut c, parent);
-    audit_vertical_sheet_release(&c, &before, boundary, crew, stock, stopped_pose);
+    audit_sheet_release(
+        &c,
+        &before,
+        boundary,
+        crew,
+        stock,
+        stopped_pose,
+        Some(parent),
+    );
     assert_eq!(
         c.joins, joins,
         "only the four original joins authorize construction"
@@ -2594,7 +2602,7 @@ fn recorded_west_sheet_case(tag: &str) -> (super::member_steps::Case, replica::a
     (c, initial)
 }
 
-// The same native vertical-release audit is used after restart and after parent withdrawal.
+// Restart retains its strict vertical-from-durable-pose contract.
 fn audit_vertical_sheet_release(
     c: &super::member_steps::Case,
     before: &replica::apply::Replica,
@@ -2603,7 +2611,20 @@ fn audit_vertical_sheet_release(
     stock: super::Id,
     stopped_pose: replica::pose::Pose,
 ) {
+    audit_sheet_release(c, before, boundary, crew, stock, stopped_pose, None);
+}
+
+fn audit_sheet_release(
+    c: &super::member_steps::Case,
+    before: &replica::apply::Replica,
+    boundary: u64,
+    crew: super::Id,
+    stock: super::Id,
+    stopped_pose: replica::pose::Pose,
+    parent_leave: Option<super::Id>,
+) {
     use super::*;
+    let partner_left = parent_leave.is_some();
     let material = before
         .tree()
         .node(before.tree().handle(stock).unwrap())
@@ -2638,12 +2659,76 @@ fn audit_vertical_sheet_release(
         fixed.hit_but(&quad, band, &[]).is_none(),
         "last durable sheet pose is clear before recovery"
     );
+    let mut holder_leaves = BTreeMap::new();
+    if partner_left {
+        let holders = feed_restart_parts(c)
+            .iter()
+            .flat_map(|part| &part.effects)
+            .filter(|effect| effect.envelope.sequence < boundary)
+            .flat_map(|effect| effect.events.iter().flatten())
+            .filter(|event| {
+                event.name.as_str() == sim::activity::carry::grips::GRIPS
+                    && event.fields.get(&1) == Some(&crew.to_value())
+            })
+            .filter_map(|event| {
+                sim::activity::carry::grips::Holds::read(&Value::Map(event.fields.clone()))
+            })
+            .next_back()
+            .expect("actual held contacts before parent withdrawal");
+        assert_eq!(holders.load, stock);
+        assert_ne!(holders.phase, sim::activity::carry::grips::RELEASED);
+        assert_eq!(holders.holds.len(), 2);
+        let records = sim::log::recover(&std::fs::read(c.w.dir.join("log")).unwrap())
+            .unwrap()
+            .records;
+        for (_, inputs) in sim::recorder::inputs(&records).unwrap() {
+            for input in inputs {
+                if let sim::recorder::Input::Intent { id, soul, verb, .. } = input
+                    && verb.as_str() == "activity:leave"
+                    && holders.holds.iter().any(|hold| hold.body == soul)
+                {
+                    let hand = c
+                        .hands
+                        .iter()
+                        .find(|hand| body_of(&c.w, hand.soul) == soul)
+                        .expect("recorded holder Leave belongs to an original participant");
+                    // Recorder inputs omit the target. Bind this same admitted request to
+                    // its durable withdrawal at the observed construction parent; the helper
+                    // submitted that parent explicitly and verifies its terminal receipt.
+                    let parent = parent_leave.unwrap();
+                    assert!(
+                        feed_restart_parts(c)
+                            .iter()
+                            .flat_map(|part| &part.effects)
+                            .any(|effect| effect.envelope.sequence >= boundary
+                                && effect.envelope.node == parent
+                                && effect.envelope.cause == replica::effects::Cause::Intent(id)
+                                && effect.envelope.actor
+                                    == replica::effects::Actor::Soul(hand.soul)
+                                && effect
+                                    .events
+                                    .iter()
+                                    .flatten()
+                                    .any(|event| event.name.as_str() == "souls:activity-left")),
+                        "holder Leave retains the original construction-parent target and authority"
+                    );
+                    holder_leaves.insert(id, hand.soul);
+                }
+            }
+        }
+        assert_eq!(
+            holder_leaves.len(),
+            2,
+            "both actual holders submitted their ordinary Leave"
+        );
+    }
     let until = Instant::now() + Duration::from_secs(60);
     loop {
         let (copy, _) = served_copy(&c.w);
         let mut history = replica::apply::Replica::start(copy.header().stored()).unwrap();
         let mut rested = false;
         let mut latest_pose = stopped_pose;
+        let mut descent = (!partner_left).then_some(stopped_pose);
         for part in feed_restart_parts(c) {
             let recovery = part.effects.iter().any(|e| e.envelope.sequence >= boundary);
             if recovery {
@@ -2655,50 +2740,105 @@ fn audit_vertical_sheet_release(
                 // Include any terminal crew Motion before examining release. If none is
                 // emitted in this record, the preceding authoritative pose still applies.
                 for effect in &part.effects {
-                    let replica::effects::Body::Changes(changes) = &effect.body else {
-                        continue;
-                    };
-                    for change in changes {
-                        let replica::effects::Change::Motion(m) = &change.change else {
-                            continue;
-                        };
-                        if m.node != crew {
-                            continue;
+                    if let replica::effects::Body::Changes(changes) = &effect.body {
+                        for change in changes {
+                            let replica::effects::Change::Motion(m) = &change.change else {
+                                continue;
+                            };
+                            if m.node != crew {
+                                continue;
+                            }
+                            assert_eq!(m.pose.frame, stopped_pose.frame);
+                            if partner_left {
+                                sim::activity::carry::node_way(
+                                    &fixed, &load, 0,
+                                    (latest_pose.position, latest_pose.orientation),
+                                    (m.pose.position, m.pose.orientation),
+                                ).unwrap_or_else(|r| panic!(
+                                    "actual carried interval overlaps fixed geometry: from={latest_pose:?} to={:?}: {r}",
+                                    m.pose
+                                ));
+                            }
+                            if let Some(anchor) = descent {
+                                assert_eq!(
+                                    (m.pose.position.x, m.pose.position.z, m.pose.orientation),
+                                    (anchor.position.x, anchor.position.z, anchor.orientation),
+                                    "first recovery descent preserves the durable crew's horizontal pose and turn"
+                                );
+                                assert!(
+                                    m.pose.position.y <= latest_pose.position.y,
+                                    "recovery may begin below its last durable sample, but never rises"
+                                );
+                                let (quad, from) = sim::activity::carry::outline_at(
+                                    &load,
+                                    (latest_pose.position, latest_pose.orientation),
+                                    0,
+                                )
+                                .unwrap();
+                                let (next_quad, to) = sim::activity::carry::outline_at(
+                                    &load,
+                                    (m.pose.position, m.pose.orientation),
+                                    0,
+                                )
+                                .unwrap();
+                                assert_eq!(
+                                    quad, next_quad,
+                                    "vertical recovery has one exact outline"
+                                );
+                                let band = [from[0].min(to[0]), from[1].max(to[1])];
+                                assert!(
+                                    fixed.hit_but(&quad, band, &[]).is_none(),
+                                    "recovery sheet sweep overlaps fixed geometry: band={band:?} hit={:?}",
+                                    fixed.hit_but(&quad, band, &[])
+                                );
+                            }
+                            latest_pose = m.pose;
                         }
-                        assert_eq!(m.pose.frame, stopped_pose.frame);
-                        assert_eq!(
-                            (m.pose.position.x, m.pose.position.z, m.pose.orientation),
-                            (
-                                stopped_pose.position.x,
-                                stopped_pose.position.z,
-                                stopped_pose.orientation
-                            ),
-                            "first recovery descent preserves the durable crew's horizontal pose and turn"
-                        );
-                        assert!(
-                            m.pose.position.y <= latest_pose.position.y,
-                            "recovery may begin below its last durable sample, but never rises"
-                        );
-                        let (quad, from) = sim::activity::carry::outline_at(
-                            &load,
-                            (latest_pose.position, latest_pose.orientation),
-                            0,
-                        )
-                        .unwrap();
-                        let (next_quad, to) = sim::activity::carry::outline_at(
-                            &load,
-                            (m.pose.position, m.pose.orientation),
-                            0,
-                        )
-                        .unwrap();
-                        assert_eq!(quad, next_quad, "vertical recovery has one exact outline");
-                        let band = [from[0].min(to[0]), from[1].max(to[1])];
-                        assert!(
-                            fixed.hit_but(&quad, band, &[]).is_none(),
-                            "recovery sheet sweep overlaps fixed geometry: band={band:?} hit={:?}",
-                            fixed.hit_but(&quad, band, &[])
-                        );
-                        latest_pose = m.pose;
+                    }
+                    // Effects are ordered: an approach Motion earlier in this same Part is
+                    // audited above before the actual named set-down establishes its anchor.
+                    if partner_left {
+                        for event in effect.events.iter().flatten() {
+                            if event.name.as_str() != "souls:carry-track"
+                                || event.fields.get(&1) != Some(&crew.to_value())
+                                || event.fields.get(&2) != Some(&stock.to_value())
+                                || event.fields.get(&3)
+                                    != Some(&Value::Text(Name::new("souls:set-down").unwrap()))
+                            {
+                                continue;
+                            }
+                            assert_eq!(
+                                event.fields.get(&6),
+                                Some(&Value::Text(Name::new("souls:partner-left").unwrap()))
+                            );
+                            let (Some(Value::Uint(begin)), Some(Value::Uint(end))) =
+                                (event.fields.get(&4), event.fields.get(&5))
+                            else {
+                                panic!("native set-down track has its actual interval");
+                            };
+                            assert!(end > begin);
+                            assert_eq!(effect.envelope.at, i64::try_from(*begin).unwrap());
+                            let replica::effects::Cause::Intent(intent) = effect.envelope.cause
+                            else {
+                                panic!(
+                                    "partner-left set-down retains the original holder Leave intent"
+                                );
+                            };
+                            let soul = holder_leaves
+                                .get(&intent)
+                                .expect("set-down caused by an actual recorded holder Leave");
+                            assert_eq!(effect.envelope.actor, replica::effects::Actor::Soul(*soul));
+                            assert!(descent.is_none(), "one actual set-down begins this release");
+                            let [_, x, _, z] = latest_pose.orientation.parts();
+                            let [_, mx, _, mz] =
+                                latest_pose.orientation.then(load.turn).unwrap().parts();
+                            assert_eq!(
+                                (x, z, mx, mz),
+                                (0, 0, 0, 0),
+                                "exact yaw-only descent anchor"
+                            );
+                            descent = Some(latest_pose);
+                        }
                     }
                 }
             }
@@ -2711,6 +2851,10 @@ fn audit_vertical_sheet_release(
                 assert_eq!(material.id(), stock);
                 let at = material.place().unwrap();
                 if material.parent() == Some(c.w.ground) {
+                    assert!(
+                        descent.is_some(),
+                        "parent withdrawal reaches its actual partner-left set-down before release"
+                    );
                     assert_eq!(material.slot(), None);
                     assert_eq!(
                         (at.position, at.orientation),
