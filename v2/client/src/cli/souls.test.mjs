@@ -166,7 +166,7 @@ test('A1 (hall of 1,000), A4, A5: the brief is under 2,000 bytes, says what it l
   const far = `item ${FIRST_ITEM + CUPS - 1}`;
   assert.ok(!look.here.includes(far));
   const found = souls(['find', far]);
-  assert.deepEqual(found.found[0], { id: found.found[0].id, name: far, kind: 'souls:item', in: 'room 1, place 0' });
+  assert.deepEqual(found.found[0], { id: found.found[0].id, name: far, kind: 'souls:item', in: 'room 1, place 0', why: [`name: ${far}`] });
   assert.ok(!JSON.stringify(found).includes('"at":['), 'no coordinates');
   if (process.env.R7_REPORT) console.log(JSON.stringify({ hallBriefBytes: bytes, named: look.here.length }));
 });
