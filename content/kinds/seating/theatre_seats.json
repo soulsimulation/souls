@@ -35,7 +35,44 @@
   },
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
-  "looks": { "model": "look:theatre_seats" },
+  "looks": {
+    "model": "look:theatre_seats",
+    "shape": {
+      "round": 4,
+      "shapes": [
+        { "kind": "box", "at": [0, 30, -450], "size": [1600, 60, 420], "tint": "iron" },
+        { "kind": "box", "at": [-750, 310, -470], "size": [50, 620, 480], "tint": "arm" },
+        { "kind": "box", "at": [-250, 310, -470], "size": [50, 620, 480], "tint": "arm" },
+        { "kind": "box", "at": [250, 310, -470], "size": [50, 620, 480], "tint": "arm" },
+        { "kind": "box", "at": [750, 310, -470], "size": [50, 620, 480], "tint": "arm" },
+        { "kind": "box", "at": [-500, 235, -450], "size": [60, 350, 60], "tint": "iron" },
+        { "kind": "box", "at": [-500, 430, -430], "size": [440, 40, 440], "tint": "pad" },
+        { "kind": "box", "at": [-500, 660, -665], "size": [440, 480, 70], "tint": "pad" },
+        { "kind": "box", "at": [0, 235, -450], "size": [60, 350, 60], "tint": "iron" },
+        { "kind": "box", "at": [0, 430, -430], "size": [440, 40, 440], "tint": "pad" },
+        { "kind": "box", "at": [0, 660, -665], "size": [440, 480, 70], "tint": "pad" },
+        { "kind": "box", "at": [500, 235, -450], "size": [60, 350, 60], "tint": "iron" },
+        { "kind": "box", "at": [500, 430, -430], "size": [440, 40, 440], "tint": "pad" },
+        { "kind": "box", "at": [500, 660, -665], "size": [440, 480, 70], "tint": "pad" },
+        { "kind": "box", "at": [0, 30, 450], "size": [1600, 60, 420], "tint": "iron" },
+        { "kind": "box", "at": [-750, 310, 430], "size": [50, 620, 480], "tint": "arm" },
+        { "kind": "box", "at": [-250, 310, 430], "size": [50, 620, 480], "tint": "arm" },
+        { "kind": "box", "at": [250, 310, 430], "size": [50, 620, 480], "tint": "arm" },
+        { "kind": "box", "at": [750, 310, 430], "size": [50, 620, 480], "tint": "arm" },
+        { "kind": "box", "at": [-500, 235, 450], "size": [60, 350, 60], "tint": "iron" },
+        { "kind": "box", "at": [-500, 430, 470], "size": [440, 40, 440], "tint": "pad" },
+        { "kind": "box", "at": [-500, 660, 235], "size": [440, 480, 70], "tint": "pad" },
+        { "kind": "box", "at": [0, 235, 450], "size": [60, 350, 60], "tint": "iron" },
+        { "kind": "box", "at": [0, 430, 470], "size": [440, 40, 440], "tint": "pad" },
+        { "kind": "box", "at": [0, 660, 235], "size": [440, 480, 70], "tint": "pad" },
+        { "kind": "box", "at": [500, 235, 450], "size": [60, 350, 60], "tint": "iron" },
+        { "kind": "box", "at": [500, 430, 470], "size": [440, 40, 440], "tint": "pad" },
+        { "kind": "box", "at": [500, 660, 235], "size": [440, 480, 70], "tint": "pad" }
+      ],
+      "palette": { "pad": "#8a2f35", "arm": "#3a2a22", "iron": "#3b3d40" },
+      "tags": ["furniture", "seat", "theatre"]
+    }
+  },
   "text": {
     "card": "Two rows of three theatre seats, each with a first and a last seat."
   },
