@@ -14,6 +14,8 @@
 //
 // Wakes are not here: the wake budget (../wake/wake.mjs) keeps its own handed and taken, and `next` asks it beside.
 
+import { pickLines } from '../cli/fit.mjs';
+
 export const HAND_AGAIN_MS = 600_000, HANDS_MOST = 3, MOST = 50;
 /** The order a delivery is handed in: the owner first, then people, then events. */
 const ORDER = ['mail', 'act-end', 'invite', 'called'];
@@ -90,6 +92,14 @@ export class NextQueue {
     return i.kind === 'mail' && !i.left && !serving(i.id) && ten;
   }
 
+  /** K47 (#6181): items handed and left out of what the reader prints (its character budget) wait again, as if never
+   *  handed: the next read hands them, in delivery order. Returns how many. */
+  unhand(ids) {
+    let k = 0;
+    for (const i of this.items) if (ids.includes(i.id) && i.state === 'handed') { Object.assign(i, { state: 'waiting' }); delete i.handedAt; delete i.via; i.hands--; k++; }
+    return k;
+  }
+
   /** A command of the turn: everything handed is taken. Taken words of others go; a taken message stays until it
    *  closes (handed again only if no act serves it and it is still open ten minutes later). Returns how many. */
   take(now = Date.now()) {
@@ -113,4 +123,17 @@ export class NextQueue {
     for (const i of this.items) c[i.state]++;
     return c;
   }
+}
+
+/**
+ * K47 (#6181): one `next` read within a reader's character budget. `lines` were handed (queue items carry `item`,
+ * wakes `wakeId`); those that do not fit go back, unhanded, to `queue` and `wakes`, so the next read hands them again
+ * and none is lost or handed twice. Returns `{ lines, left }` (`left`: counts by kind, or null when nothing was cut).
+ */
+export function cutToFit(lines, chars, soul, { queue, wakes }) {
+  const picked = pickLines(lines, chars, soul);
+  if (!picked.cut.length) return { lines, left: null, wakesBack: 0 };
+  queue.unhand(picked.cut.map((l) => l.item).filter(Boolean));
+  const wakesBack = wakes?.unhand(picked.cut.map((l) => l.wakeId).filter(Boolean)) ?? 0;
+  return { lines: picked.kept, left: picked.left, wakesBack };
 }

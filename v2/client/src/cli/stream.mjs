@@ -4,6 +4,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { STREAM_FATAL, STREAM_KINDS } from '../daemon/stream-lines.mjs';
+import { cutLine } from './fit.mjs';
 
 /** The presence lease a stream holds (the most the daemon takes) and how often it renews it. */
 export const HOLD_LEASE_MS = 60_000, HOLD_RENEW_MS = 10_000;
@@ -92,8 +93,10 @@ export const NEXT_READ_S = 45;
  * listener took over); 1: the Soul cannot go on (not paired, token refused). A daemon that restarts, a lost connection
  * or a sleeping computer are waited through. With several Souls the first to answer wins and the other reads are
  * dropped: a reader that closed takes nothing, and what was handed to it is handed again at once to the next run.
+ * K47 (#6181): `chars`, a character budget: the daemon hands only what fits it and leaves the rest waiting for the next
+ * run; a last `cut` line counts what it left.
  */
-export async function next(souls, print, { within = null, now = false, listener = randomUUID(), readS = NEXT_READ_S, patienceMs = 10_000,
+export async function next(souls, print, { within = null, now = false, chars = null, listener = randomUUID(), readS = NEXT_READ_S, patienceMs = 10_000,
   clock = () => new Date(), pause = (ms) => new Promise((ok) => setTimeout(ok, ms)), signal } = {}) {
   const until = within === null ? null : Date.now() + within;
   const done = new AbortController();
@@ -107,7 +110,7 @@ export async function next(souls, print, { within = null, now = false, listener 
       if (left <= 0) return { code: NEXT_EXIT.nothing, soul };
       const seconds = now ? 0 : Math.max(1, Math.min(readS, Math.ceil(left / 1000)));
       const got = await Promise.race([
-        ask({ op: 'next', listener, start, now, seconds }, seconds * 1000 + patienceMs).catch((e) => ({ ok: false, code: e.code ?? 'failed', detail: String(e.message ?? e).slice(0, 200) })),
+        ask({ op: 'next', listener, start, now, seconds, ...(chars ? { chars } : {}) }, seconds * 1000 + patienceMs).catch((e) => ({ ok: false, code: e.code ?? 'failed', detail: String(e.message ?? e).slice(0, 200) })),
         ended.then(() => null)]);
       if (got === null) return null;
       if (got?.ok !== true) {
@@ -121,7 +124,7 @@ export async function next(souls, print, { within = null, now = false, listener 
       start = false; backoff = 1000;
       if (got.superseded) return { code: NEXT_EXIT.stopped, soul, error: { kind: 'stopped', why: 'newer-listener', say: 'a newer listener took over: do not run next again from here' } };
       if (got.stopped) return { code: NEXT_EXIT.stopped, soul, error: { kind: 'stopped', why: 'listening-off', say: 'your owner said stop: run next again only when they ask' } };
-      if (got.lines?.length) return { code: NEXT_EXIT.items, soul, lines: got.lines };
+      if (got.lines?.length) return { code: NEXT_EXIT.items, soul, lines: got.left ? [...got.lines, cutLine(chars, got.left)] : got.lines };
       if (now) return { code: NEXT_EXIT.nothing, soul };
     }
   };
