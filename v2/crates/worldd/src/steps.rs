@@ -2052,7 +2052,7 @@ mod selection_tests {
         use replica::bodies::{Class, Family, Resource, Want};
         use replica::effects::{Actor, Cause, Change, Part};
         use replica::pose::{Frame, Pose, Quat, Support};
-        use replica::world_model::Kind;
+        use replica::world_model::{Audience, Kind};
         use sim::links::Doors;
         use sim::walk::town::Town;
         const PLAN: &str =
@@ -2090,7 +2090,7 @@ mod selection_tests {
         );
         let loads: BTreeMap<_, _> = entries
             .iter()
-            .filter_map(|(kind, e)| Load::of(e).map(|l| (kind.clone(), l)))
+            .filter_map(|(kind, e)| Load::of(e).ok().map(|l| (kind.clone(), l)))
             .collect();
         let xyz = |value: &Json| {
             let a = value.arr().unwrap();
