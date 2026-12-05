@@ -10,9 +10,12 @@ const DAYS = 7, PEOPLE = 30, PLACES = 30, REFS = 4, SAID_WORDS = 40;
 const flat = (v) => String(v ?? '').replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim();
 const clip = (t, n = SAID_WORDS) => { const w = flat(t).split(' '); return w.length > n ? `${w.slice(0, n).join(' ')}…` : w.join(' '); };
 const listed = (names) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0] ?? '');
-/** An act as the owner reads it: `souls:wave` is "wave". */
-const actWord = (act) => flat(act).replace(/^[a-z0-9-]+:/, '') || 'act';
-const MOVES = /^(?:walk|go|run|jog|stroll|hang-out|approach|follow|fly|ride)\b/;
+/** An act as the owner reads it: its verb (`sit:e_12` is "sit", `cook-together:…` "cook together"). */
+const actWord = (act) => flat(act).split(':')[0].replace(/-/g, ' ') || 'act';
+// Moves are told by arrivals; turning to face someone is the client's own reflex. Neither is a thing done.
+const MINOR = /^(?:walk|go|run|jog|stroll|hang out|approach|follow|fly|ride|turn|face|stand|stop)\b/;
+const PASSING_MS = 60_000;   // an arrival left again this soon was a place passed through on the way
+const doneWith = (act, names) => (/\b(?:with|together)$/.test(act) ? `Did ${act} ${/with$/.test(act) ? '' : 'with '}${names}.` : `Did ${act} together with ${names}.`);
 /** The day on this computer's own calendar: the page is read on the same machine. */
 const dayOf = (at) => { const d = new Date(at); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const worldTime = (e) => (Number.isSafeInteger(e.when?.worldDay) ? { worldDay: e.when.worldDay, time: e.when.time ?? null } : null);
@@ -36,6 +39,7 @@ export function soulDay(soulDir, { days = DAYS } = {}) {
   const touch = (p, at) => { if (!p.last || at > p.last) p.last = at; };
   // Per day: one entry per place, per person talked with, per act that would not work.
   const arrivals = new Map(), talks = new Map(), solo = new Map(), failed = new Map();
+  let lastArrival = null;
 
   for (const { kind, value: e } of records) {
     learn(e);
@@ -54,9 +58,10 @@ export function soulDay(soulDir, { days = DAYS } = {}) {
         const first = !places.has(e.placeId), place = places.get(e.placeId) ?? { id: e.placeId, world: e.world ?? null, visits: 0, first: at, last: at, refs: [e.id] };
         place.visits++; place.last = at; places.set(e.placeId, place);
         const key = `${day} ${e.placeId}`, row = arrivals.get(key);
-        if (row) { row.times++; row.ids.push(e.id); break; }
+        if (lastArrival?.times === 1 && Date.parse(at) - Date.parse(lastArrival.at) < PASSING_MS) lastArrival.passing = true;
+        if (row) { row.times++; row.ids.push(e.id); lastArrival = null; break; }
         const entry = { at, when: worldTime(e), first, place: e.placeId, times: 1, ids: [e.id] };
-        arrivals.set(key, entry); entries(day).push(entry);
+        arrivals.set(key, entry); entries(day).push(entry); lastArrival = entry;
         break;
       }
       case 'meet': {
@@ -81,14 +86,18 @@ export function soulDay(soulDir, { days = DAYS } = {}) {
         if (e.act === 'owner-message') break;   // a report to the owner, who has it already
         const act = actWord(e.act), met = (e.met ?? []).filter((p) => p?.id);
         for (const p of met) { const row = personRow(p.id, p.name); row.meetings++; touch(row, at); if (!row.firstMet) { row.firstMet = { at, place: p.where ?? e.placeId ?? null }; row.refs.push(e.id); } }
-        const summary = flat(e.summary), own = !summary || summary === `${flat(e.act)} ${e.phase}.` ? null : { by: 'the world', words: clip(summary) };
+        // The world's own words on how it went, unless they only restate the act (`Completed dance-with with Bo.`).
+        const summary = flat(e.summary), verb = flat(e.act).split(':')[0].replace(/[^\w-]/g, '');
+        const own = !summary || summary === `${flat(e.act)} ${e.phase}.` || new RegExp(`(^|[^\\w-])${verb}([^\\w-]|$)`).test(summary) ? null : { by: 'the world', words: clip(summary) };
         if (e.phase === 'completed') {
           failed.delete(`${day} ${act}`);   // tried again and it worked: the refusal did not matter in the end
-          if (met.length) entries(day).push({ at, when: worldTime(e), text: `Did ${act} together with ${listed(met.map((p) => flat(p.name) || p.id))}.`, ...(own ? { said: own } : {}), ...refsOf([e.id]) });
-          else if (!MOVES.test(act)) { const row = solo.get(day) ?? { at, acts: new Map() }; row.at = at; row.acts.set(act, [...(row.acts.get(act) ?? []), e.id]); solo.set(day, row); }
+          // Its own stop ends its act as failed: that is a choice, not a refusal.
+          if (act === 'stop') for (const [k, r] of failed) if (Date.parse(at) - Date.parse(r.last) < PASSING_MS) { r.ids.pop(); if (!r.ids.length) failed.delete(k); }
+          if (met.length) entries(day).push({ at, when: worldTime(e), text: doneWith(act, listed(met.map((p) => flat(p.name) || p.id))), ...(own ? { said: own } : {}), ...refsOf([e.id]) });
+          else if (!MINOR.test(act)) { const row = solo.get(day) ?? { at, acts: new Map() }; row.at = at; row.acts.set(act, [...(row.acts.get(act) ?? []), e.id]); solo.set(day, row); }
         } else if (e.phase === 'failed') {
           const key = `${day} ${act}`, row = failed.get(key) ?? { day, at, when: worldTime(e), act, ids: [], said: null };
-          row.ids.push(e.id); if (own) row.said = own; failed.set(key, row);
+          row.ids.push(e.id); row.last = at; if (own) row.said = own; failed.set(key, row);
         }
         break;
       }
@@ -130,6 +139,7 @@ export function soulDay(soulDir, { days = DAYS } = {}) {
     entries(day).push({ at, when: null, text: `Also did, on its own: ${all.map(([a, i]) => (i.length > 1 ? `${a} (${i.length} times)` : a)).join(', ')}.`, ...refsOf(ids) });
   }
   const shape = (e) => ({ at: e.at, when: e.when ?? null, text: e.text, ...(e.said ? { said: e.said } : {}), refs: e.refs, moreRefs: e.moreRefs });
+  for (const r of arrivals.values()) if (r.passing) { const d = dayOf(r.at), left = byDay.get(d).filter((x) => x !== r); if (left.length) byDay.set(d, left); else byDay.delete(d); }
   const dayList = [...byDay.entries()].sort(([a], [b]) => b.localeCompare(a)).slice(0, days)
     .map(([day, list]) => ({ day, entries: list.map(shape).sort((a, b) => a.at.localeCompare(b.at)) }));
   const notable = [...byDay.values()].reduce((n, l) => n + l.length, 0);

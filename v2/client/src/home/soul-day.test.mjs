@@ -18,19 +18,22 @@ const remember = (id, time, value) => ({ version: 'eden-memory-folder/1', kind: 
 const seen = { 'garden:pond': 'The pond', 'garden:hall': 'Music hall', [BO]: 'Bo' };
 const LOG = [
   ev('arrival:garden:1:pond', '08:00', { type: 'arrival', placeId: 'garden:pond', seen: { 'garden:pond': 'The pond' } }, '2026-12-03'),
+  ev('arrival:garden:8:path', '08:59', { type: 'arrival', at: '2026-12-04T08:59:30.000Z', placeId: 'garden:path', seen: { 'garden:path': 'Garden path' } }),
   ev('arrival:garden:9:hall', '09:00', { type: 'arrival', placeId: 'garden:hall', when: { real: at('09:00'), tick: 9, worldDay: 13, time: '07:10' }, seen: { 'garden:hall': 'Music hall' } }),
   ev('meet:garden:s_bo', '09:01', { type: 'meet', person: { id: BO, name: 'Bo' }, placeId: 'garden:hall', seen }),
   ev('speech:1', '09:02', { type: 'speech', personId: BO, text: 'Hello there, new friend.', untrusted: true, channel: 'public-speech', placeId: 'garden:hall', seen }),
   ev('told:1', '09:03', { type: 'told', personIds: [BO], text: 'Hi Bo, I am Mira.', channel: 'public-speech', seen }),
   ev('speech:2', '09:04', { type: 'speech', personId: BO, text: TRICK, untrusted: true, channel: 'public-speech', placeId: 'garden:hall', seen }),
-  ev('terminal:garden:r1', '09:10', { type: 'outcome', receiptId: 'garden:r1', act: 'souls:dance', phase: 'completed', summary: 'You danced with Bo by the stage.', untrusted: true, learned: [], produced: [], met: [{ id: BO, name: 'Bo', where: 'garden:hall' }], seen }),
-  ev('terminal:garden:r2', '09:20', { type: 'outcome', receiptId: 'garden:r2', act: 'souls:sit', phase: 'failed', summary: 'souls:sit failed.', untrusted: true, learned: [], produced: [], met: [], seen: {} }),
-  ev('terminal:garden:r3', '09:21', { type: 'outcome', receiptId: 'garden:r3', act: 'souls:sit', phase: 'completed', summary: 'souls:sit completed.', untrusted: true, learned: [], produced: [], met: [], seen: {} }),
-  ev('terminal:garden:r4', '09:30', { type: 'outcome', receiptId: 'garden:r4', act: 'souls:open', phase: 'failed', summary: 'The door is locked.', untrusted: true, learned: [], produced: [], met: [], seen: {} }),
-  ev('terminal:garden:r5', '09:31', { type: 'outcome', receiptId: 'garden:r5', act: 'souls:open', phase: 'failed', summary: 'The door is still locked.', untrusted: true, learned: [], produced: [], met: [], seen: {} }),
-  ev('terminal:garden:r6', '09:40', { type: 'outcome', receiptId: 'garden:r6', act: 'souls:wave', phase: 'completed', summary: 'souls:wave completed.', untrusted: true, learned: [], produced: [], met: [], seen: {} }),
-  ev('terminal:garden:r7', '09:41', { type: 'outcome', receiptId: 'garden:r7', act: 'go', phase: 'completed', summary: 'go completed.', untrusted: true, learned: [], produced: [], met: [], seen: {} }),
+  ev('terminal:garden:r1', '09:10', { type: 'outcome', receiptId: 'garden:r1', act: 'dance:here', phase: 'completed', summary: 'You danced with Bo by the stage.', untrusted: true, learned: [], produced: [], met: [{ id: BO, name: 'Bo', where: 'garden:hall' }], seen }),
+  ev('terminal:garden:r2', '09:20', { type: 'outcome', receiptId: 'garden:r2', act: 'sit:e_1', phase: 'failed', summary: 'sit:e_1 failed.', untrusted: true, learned: [], produced: [], met: [], seen: {} }),
+  ev('terminal:garden:r3', '09:21', { type: 'outcome', receiptId: 'garden:r3', act: 'sit:e_2', phase: 'completed', summary: 'sit completed at Music hall.', untrusted: true, learned: [], produced: [], met: [], seen: {} }),
+  ev('terminal:garden:r4', '09:30', { type: 'outcome', receiptId: 'garden:r4', act: 'open:e_door', phase: 'failed', summary: 'The door is locked.', untrusted: true, learned: [], produced: [], met: [], seen: {} }),
+  ev('terminal:garden:r5', '09:31', { type: 'outcome', receiptId: 'garden:r5', act: 'open:e_door', phase: 'failed', summary: 'The door is still locked.', untrusted: true, learned: [], produced: [], met: [], seen: {} }),
+  ev('terminal:garden:r6', '09:40', { type: 'outcome', receiptId: 'garden:r6', act: 'cook-together:t.1', phase: 'completed', summary: 'cook-together:t.1 completed.', untrusted: true, learned: [], produced: [], met: [], seen: {} }),
+  ev('terminal:garden:r7', '09:41', { type: 'outcome', receiptId: 'garden:r7', act: 'turn:s_bo', phase: 'completed', summary: 'turn completed at Music hall.', untrusted: true, learned: [], produced: [], met: [], seen: {} }),
   ev('owner:garden:m1', '09:42', { type: 'outcome', receiptId: 'garden:m1', messageId: 'm1', act: 'owner-message', phase: 'completed', summary: 'Told my owner I met Bo.', untrusted: false, learned: [], produced: [], met: [], seen: {} }),
+  ev('terminal:garden:r8', '09:45', { type: 'outcome', receiptId: 'garden:r8', act: 'cook-together:t.1', phase: 'failed', summary: 'cook-together failed at Music hall (act.stopped).', untrusted: true, learned: [], produced: [], met: [], seen: {} }),
+  ev('terminal:garden:r9', '09:45', { type: 'outcome', receiptId: 'garden:r9', act: 'stop:current', phase: 'completed', summary: 'stop completed at Music hall.', untrusted: true, learned: [], produced: [], met: [], seen: {} }),
   ev('promise:abc', '09:50', { type: 'commitment', personId: BO, of: `garden/${BO}`, by: 'me', what: 'come to the music tonight', seen: { [BO]: 'Bo' } }),
   ev('invited:1', '09:51', { type: 'engagement', kind: 'invited', personIds: [BO], what: 'Come hear me play at eight!', startsAt: null, placeId: 'garden:hall', source: 'garden:said-9', seen }),
   ev('kept:abc', '20:05', { type: 'commitment.kept', personId: BO, commitmentId: 'promise:abc', evidence: 'garden:r1' }),
@@ -58,7 +61,7 @@ test('a day: notable entries in plain sentences, each with its records; what oth
     'Talked with Bo: heard 2 lines, said 1.',
     'Did dance together with Bo.',
     'Could not open, 2 tries, and did not manage it later that day.',
-    'Also did, on its own: sit, wave.',
+    'Also did, on its own: sit, cook together.',
     'Promised Bo: come to the music tonight',
     'Bo invited it.',
     'Kept its promise to Bo: come to the music tonight',
@@ -79,7 +82,9 @@ test('a day: notable entries in plain sentences, each with its records; what oth
   // What it knows, from the same log.
   assert.deepEqual(d.people.map((p) => [p.name, p.meetings, p.heard, p.firstMet, p.lastWords.by, p.lastWords.words, p.note.note]),
     [['Bo', 2, 2, { at: at('09:01'), place: 'Music hall' }, 'Bo', TRICK, 'Plays music; kind.']]);
-  assert.deepEqual(d.places.map((p) => [p.name, p.visits, p.world]), [['Music hall', 1, 'garden'], ['The pond', 1, 'garden']]);
+  // A place passed through on the way is a place it has been, not an entry of its day; its own stop is not a refusal.
+  assert.ok(!sentences.includes('Garden path') && !sentences.includes('Could not cook'));
+  assert.deepEqual(d.places.map((p) => [p.name, p.visits, p.world]), [['Music hall', 1, 'garden'], ['Garden path', 1, 'garden'], ['The pond', 1, 'garden']]);
   assert.deepEqual(d.goals.map((g) => [g.note, g.horizon, g.next, g.refs]), [['make two friends', 'week', 'find Bo again', ['goal:friends']]]);
   assert.deepEqual(d.promises.map((p) => [p.by, p.person, p.what, p.kept]), [['me', 'Bo', 'come to the music tonight', { at: at('20:05'), evidence: 'garden:r1' }]]);
 });
