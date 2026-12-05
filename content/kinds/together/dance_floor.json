@@ -141,8 +141,13 @@
           "tint": "mirror",
           "material": "metal",
           "glow": 250,
-          "role": "wheel"
-        }
+          "role": "wheel",
+          "pivot": [0, 3680, 0]
+        },
+        { "kind": "box", "at": [275, 3400, 0], "size": [30, 140, 140], "tint": "light_a", "glow": 600, "role": "wheel" },
+        { "kind": "box", "at": [-275, 3400, 0], "size": [30, 140, 140], "tint": "light_b", "glow": 600, "role": "wheel" },
+        { "kind": "box", "at": [0, 3400, 275], "size": [140, 140, 30], "tint": "chain", "role": "wheel" },
+        { "kind": "box", "at": [0, 3400, -275], "size": [140, 140, 30], "tint": "chain", "role": "wheel" }
       ],
       "palette": {
         "tile_a": "#c45fb0",
