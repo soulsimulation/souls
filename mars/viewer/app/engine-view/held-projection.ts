@@ -38,6 +38,12 @@ export function heldProjections(set: HeldSet | undefined, body: NativeHands | un
   });
 }
 
+/** The one hand the world names for what the body holds, or undefined: nothing held, or more than one thing. */
+export function soleHeldHand(set: HeldSet | undefined, body: NativeHands | undefined): 'left' | 'right' | undefined {
+  const projections = heldProjections(set, body);
+  return projections.length === 1 ? projections[0].hand : undefined;
+}
+
 /** Actual visible mesh geometry, without shadow duplicates or decorative flame/steam/smoke branches. */
 export function heldMeshBounds(object: THREE.Object3D): THREE.Box3 {
   object.updateMatrixWorld(true); const box = new THREE.Box3();

@@ -1,5 +1,5 @@
 import {HELD_ARM_EASE,heldArmBinding,type HeldArmOrigin} from './held-arm-origin.ts';
-import { heldProjections, heldBackExtent, heldGripBounds, placeHeld, type HeldPicture, type HeldPictureFactory, type NativeHands } from './held-projection.ts';
+import { heldProjections, soleHeldHand, heldBackExtent, heldGripBounds, placeHeld, type HeldPicture, type HeldPictureFactory, type NativeHands } from './held-projection.ts';
 import {wavePose,WAVE_BLEND_SECONDS,type WaveSample} from './wave-blend.ts';
 import {actuatorHand,handActuatorFrame,posterLocal,strokeWork,twoHanded,HAND_REACH_SECONDS,HAND_RELEASE_SECONDS,type HandActuatorMotion} from '../../engine/social/hand-actuator.ts';
 import {insidePoint,itemPoseOf,ITEM_RECOVERY_SECONDS,type ItemPoseView} from '../../engine/items/presentation.ts';
@@ -1448,6 +1448,9 @@ export class HumanViews {
     const carryAge = seatExit?.activity === 'stand-up' ? v.seatSample!.postureChange!.age - seatExit.end : tSec - v.carrySince!;
     const carryW = carried ? smooth(Math.min(1, carryAge / CARRY_EASE)) : 0;
     const wantProp = held ? carriedProp(propKind, v.activity) : propKind;
+    // #5068: while an arm owner keeps the canonical picture off, the carried stand-in goes in the hand the world names
+    // for the thing's slot, never a default side (a right-held bowl stays right while the left hand waves).
+    const namedHand = held && !canonicalHeld ? soleHeldHand(v.heldEntries, v.nativeHands) : undefined;
     if (v.prop && v.prop.kind !== wantProp) v.prop.obj.visible = false;
     // A free standing overlay shares ordinary idle's foot policy. Floor layout and
     // airborne frames keep their own contacts until the standing settle takes over.
@@ -1755,7 +1758,7 @@ export class HumanViews {
       // a carried thing: its hand at the carry point from its own shoulder (forearm forward, elbow bent), walking or
       // standing; the other arm keeps the clip (its walk swing, its idle). The prop follows the drawn palm (below).
       source = 'carry';
-      const side = carrySide(wantProp!), i = v.arms.findIndex((_, k) => armSide(v, k) === side);
+      const side = namedHand ?? carrySide(wantProp!), i = v.arms.findIndex((_, k) => armSide(v, k) === side);
       if (i >= 0) {
         const arm = v.arms[i], out = side === 'left' ? -1 : 1;
         const t = arm.upper.getWorldPosition(V()).addScaledVector(_fwd, CARRY_HAND[0]).addScaledVector(_right, out * CARRY_HAND[1]).addScaledVector(UP, CARRY_HAND[2]);
@@ -1868,7 +1871,7 @@ export class HumanViews {
         const centre=head.addScaledVector(_fwd,.1).addScaledVector(UP,.02).addScaledVector(_right,.24);
         if(L&&R)centre.lerp(V().copy(L).add(R).multiplyScalar(.5),1-act.flute.weight);
         _m.makeBasis(_right,UP,V().copy(_fwd).negate()).setPosition(centre);v.prop.obj.matrixAutoUpdate=false;v.prop.obj.matrix.copy(_m);v.prop.obj.matrixWorldNeedsUpdate=true;v.prop.obj.visible=true;
-      }else placeProp(v.prop.obj, wantProp, L, R, V().copy(_fwd));
+      }else placeProp(v.prop.obj, wantProp, namedHand === 'right' ? null : L, namedHand === 'left' ? null : R, V().copy(_fwd));
       // placeProp wrote a world matrix: express it in the holder's frame (the prop is the holder's child)
       v.prop.obj.matrix.premultiply(_inv.copy(h.matrixWorld).invert());
     }
