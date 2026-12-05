@@ -837,6 +837,456 @@ fn a1_v1_ordinary_turn_at_the_rejected_sheet_approach() {
     c.replay();
 }
 
+/// A real outsider blocks only the final follower station; no build command or extra join.
+#[test]
+fn a1_v1_precise_sheet_arrival_preserves_all_parent_leave_recovery() {
+    use super::*;
+    let mut c = super::member_steps::Case::exact_plan_loose_with_preparation(
+        "ms-v1-ex-leave",
+        include_str!("member_bay_single_high_first_v1.json"),
+        include_str!("member_bay_preparation_last_sheet_v1.json"),
+        &["sheet_1_1", "sheet_1_2"],
+        4,
+    );
+    // Source-bound native target at marker 697: [66105000, 0, -23393000].
+    // Actual follower there was [66120549, 0, -23416921]: initially >315 mm away.
+    let outsider_at = v3(66_105_000, 0, -23_079_000);
+    c.setup_walk(outsider_at);
+    c.join();
+    let (parent, _, _, _) = observe_active_precise_sheet(&c, outsider_at);
+    all_parent_leaves_after_sheet_wait(&mut c, parent);
+    c.setup_walk(v3(69_000_000, 0, -23_079_000));
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    c.replay();
+}
+
+#[test]
+fn a1_v1_precise_sheet_arrival_recovers_after_restart() {
+    use super::*;
+    use replica::effects::{Cause, read_id};
+    let mut c = super::member_steps::Case::exact_plan_loose_with_preparation(
+        "ms-v1-ex-boot",
+        include_str!("member_bay_single_high_first_v1.json"),
+        include_str!("member_bay_preparation_last_sheet_v1.json"),
+        &["sheet_1_1", "sheet_1_2"],
+        4,
+    );
+    let outsider_at = v3(66_105_000, 0, -23_079_000);
+    c.setup_walk(outsider_at);
+    c.join();
+    let (parent, crew, load, order) = observe_active_precise_sheet(&c, outsider_at);
+    let original_joins = c.joins.clone();
+    let boundary = served_copy(&c.w).0.tree().next();
+    c.restart();
+    let until = Instant::now() + Duration::from_secs(60);
+    loop {
+        let (copy, _) = served_copy(&c.w);
+        let node = copy.tree().node(copy.tree().handle(load).unwrap()).unwrap();
+        if node.parent() == Some(c.w.ground) {
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "native restart must lower the retained sheet to real ground"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Authority is withdrawn through real Leave, whether a valid joined recipe has already
+    // picked up again or the native recovered load is still resting.
+    let (copy, _) = served_copy(&c.w);
+    if copy
+        .tree()
+        .node(copy.tree().handle(load).unwrap())
+        .unwrap()
+        .parent()
+        != Some(c.w.ground)
+    {
+        let (current_parent, _, _, _) = observe_active_precise_sheet(&c, outsider_at);
+        assert_eq!(current_parent, parent);
+        all_parent_leaves_after_sheet_wait(&mut c, parent);
+    } else {
+        for hand in &mut c.hands {
+            hand.send("activity:leave", parent, BTreeMap::new());
+        }
+        let mut departures = Vec::new();
+        for hand in &mut c.hands {
+            let got = socket_end(&mut hand.s);
+            assert_eq!(got.kind, 1, "resting-parent Leave: {got:?}");
+            departures.push((hand.soul, got));
+        }
+        let parts = logged(&c.w);
+        for (soul, got) in departures {
+            let intent = parts
+                .iter()
+                .flat_map(|p| &p.effects)
+                .find_map(|e| {
+                    (got.entries.contains(&e.envelope.sequence)
+                        && e.envelope.actor == replica::effects::Actor::Soul(soul))
+                    .then_some(e.envelope.cause)
+                    .and_then(|c| {
+                        if let Cause::Intent(id) = c {
+                            Some(id)
+                        } else {
+                            None
+                        }
+                    })
+                })
+                .unwrap();
+            let answered = parts
+                .iter()
+                .filter_map(|p| p.rest.get(&answers::ANSWERED))
+                .filter_map(|v| {
+                    if let Value::Array(rows) = v {
+                        Some(rows)
+                    } else {
+                        None
+                    }
+                })
+                .flatten()
+                .filter(|v| {
+                    let Value::Map(row) = v else {
+                        return false;
+                    };
+                    row.get(&3) == Some(&intent.to_value())
+                        && matches!(row.get(&4), Some(Value::Bytes(b)) if !answers::is_progress(b))
+                })
+                .count();
+            assert_eq!(answered, 1, "each departure completes exactly once");
+        }
+    }
+    assert_eq!(
+        c.joins, original_joins,
+        "restart introduces no replacement join"
+    );
+    audit_precise_restart_lowering(&c, boundary, crew, load, order);
+    let (copy, _) = served_copy(&c.w);
+    for hand in &c.hands {
+        let body = body_of(&c.w, hand.soul);
+        assert!(
+            !copy
+                .tree()
+                .links_at(body)
+                .iter()
+                .any(|l| copy.tree().ty(l).as_str() == replica::activity::MEMBER
+                    && l.other == parent)
+        );
+    }
+    assert!(
+        worldd::engine::steps::pending_member_leave_answers(copy.tree())
+            .unwrap()
+            .is_empty()
+    );
+    for part in c.parts.values() {
+        assert!(copy.tree().handle(*part).is_some());
+    }
+    let quiet = copy.tree().next();
+    for hand in &mut c.hands {
+        let feet = body_at(&c.w, body_of(&c.w, hand.soul));
+        let at = v3(feet.x + 10_000, 0, feet.z - 300_000);
+        hand.walk_to(c.w.ground, at);
+        let got = socket_end(&mut hand.s);
+        assert_eq!(got.kind, 1, "ordinary freedom after restart/Leave: {got:?}");
+        walked(
+            &c.w,
+            hand.soul,
+            &got,
+            at,
+            "ordinary freedom after restart/Leave",
+        );
+    }
+    assert!(
+        logged(&c.w)
+            .iter()
+            .flat_map(|p| &p.effects)
+            .filter(|e| e.envelope.sequence >= quiet)
+            .flat_map(|e| e.events.iter().flatten())
+            .all(|e| e.name.as_str() != "souls:member-step")
+    );
+    c.setup_walk(v3(69_000_000, 0, -23_079_000));
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    c.replay();
+}
+
+fn audit_precise_restart_lowering(
+    c: &super::member_steps::Case,
+    boundary: u64,
+    crew: super::Id,
+    load: super::Id,
+    order: super::Id,
+) {
+    use super::*;
+    use replica::effects::{Body, Change, read_id};
+    use sim::activity::carry::grips::{GRIPS, Holds, RELEASED};
+    let (end, _) = served_copy(&c.w);
+    let mut replay = replica::apply::Replica::start(end.header().stored()).unwrap();
+    let structure =
+        sim::structure::Structure::from_entries(&json::Value::Obj(seeded_entries(&c.w)));
+    let mut bodies = BTreeMap::new();
+    let mut holds = None;
+    let mut heights = BTreeMap::new();
+    let mut released = false;
+    let mut ended = 0;
+    for (record, part) in logged(&c.w).iter().enumerate() {
+        if record > 0 {
+            structure.check(replay.tree(), &part.effects).unwrap();
+        }
+        replay.apply(part).unwrap();
+        if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                bodies.insert(body, pose);
+            }
+        }
+        for e in &part.effects {
+            for ev in e.events.iter().flatten() {
+                if ev.name.as_str() == GRIPS && read_id(&ev.fields[&1]).unwrap() == crew {
+                    holds = Holds::read(&Value::Map(ev.fields.clone()));
+                }
+                if e.envelope.sequence >= boundary && ev.fields.get(&1) == Some(&order.to_value()) {
+                    assert_ne!(
+                        ev.name.as_str(),
+                        "souls:order-input",
+                        "old precise order cannot emit input after restart"
+                    );
+                    if ev.name.as_str() == "souls:order-ended" {
+                        assert_eq!(
+                            ev.fields.get(&2),
+                            Some(&Value::Text(
+                                Name::new("souls:follow-arrival-restart").unwrap()
+                            ))
+                        );
+                        ended += 1;
+                    }
+                }
+            }
+            if e.envelope.sequence >= boundary
+                && !released
+                && let Body::Changes(changes) = &e.body
+            {
+                for change in changes {
+                    if let Change::Motion(m) = &change.change
+                        && m.node == crew
+                    {
+                        heights.insert(m.at, m.pose.position.y);
+                    }
+                }
+            }
+        }
+        let tree = replay.tree();
+        let Some(node) = tree.handle(load).and_then(|h| tree.node(h)) else {
+            continue;
+        };
+        if node.parent() == Some(crew) {
+            assert_eq!(node.place().unwrap().support, Support::Slot);
+            let held = holds.as_ref().unwrap();
+            assert!(held.phase != RELEASED && !held.holds.is_empty());
+            let x = sim::ground::scene::xform_to(
+                tree,
+                tree.handle(crew).unwrap(),
+                tree.handle(c.w.ground).unwrap(),
+            )
+            .unwrap();
+            let p = node.place().unwrap();
+            let actual = (
+                x.point(p.position).unwrap(),
+                x.rot.then(p.orientation).unwrap(),
+            );
+            for hold in &held.holds {
+                let feet = bodies[&hold.body];
+                assert!(matches!(feet.support, Support::Surface { height: 0, .. }));
+                worldd::assembly::out_of_reach(
+                    &[worldd::assembly::Carrier {
+                        body: hold.body,
+                        feet: feet.position,
+                        reach: 2_060_000,
+                        grip: hold.middle(),
+                        hands: Some(hold.hands),
+                    }],
+                    actual,
+                )
+                .unwrap();
+            }
+        } else if part.effects.iter().any(|e| e.envelope.sequence >= boundary)
+            && node.parent() == Some(c.w.ground)
+        {
+            assert!(matches!(
+                node.place().unwrap().support,
+                Support::Surface { height: 0, .. }
+            ));
+            released = true;
+        }
+    }
+    assert_eq!(
+        ended, 1,
+        "old precise order ends exactly once before staging"
+    );
+    assert!(
+        released,
+        "native restart physically releases the same retained material"
+    );
+    assert!(
+        heights
+            .iter()
+            .zip(heights.iter().skip(1))
+            .any(|((t0, y0), (t1, y1))| t1 > t0 && y1 < y0),
+        "restart lowering has distinct native times and decreasing heights"
+    );
+}
+
+/// Require the actual precise order and guarded movement; an earlier stall is invalid setup.
+fn observe_active_precise_sheet(
+    c: &super::member_steps::Case,
+    outsider_at: super::Vec3,
+) -> (super::Id, super::Id, super::Id, super::Id) {
+    use super::*;
+    use replica::effects::read_id;
+    use sim::activity::carry::grips::{CARRY, GRIPS, Holds};
+    let until = Instant::now() + Duration::from_secs(90);
+    loop {
+        let parts = logged(&c.w);
+        let mut orders = BTreeMap::new();
+        let mut ended = std::collections::BTreeSet::new();
+        let mut holds = BTreeMap::new();
+        let mut bodies = BTreeMap::new();
+        let mut samples = BTreeMap::<Id, Vec<(usize, i64, replica::pose::Pose)>>::new();
+        let mut inputs = std::collections::BTreeSet::new();
+        for (record, part) in parts.iter().enumerate() {
+            for effect in &part.effects {
+                for event in effect.events.iter().flatten() {
+                    match event.name.as_str() {
+                        "souls:order"
+                            if event.fields.get(&7)
+                                == Some(&Value::Array(vec![
+                                    Value::Uint(1),
+                                    Value::Uint(50_000),
+                                ])) =>
+                        {
+                            let order = read_id(&event.fields[&1]).unwrap();
+                            let leader = read_id(&event.fields[&3]).unwrap();
+                            orders.insert(order, (record, effect.envelope.node, leader));
+                        }
+                        "souls:order-ended" => {
+                            ended.insert(read_id(&event.fields[&1]).unwrap());
+                        }
+                        "souls:order-input" => {
+                            inputs.insert(read_id(&event.fields[&1]).unwrap());
+                        }
+                        GRIPS => {
+                            holds.insert(
+                                read_id(&event.fields[&1]).unwrap(),
+                                Holds::read(&Value::Map(event.fields.clone())).unwrap(),
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+                let time = part
+                    .effects
+                    .iter()
+                    .map(|e| e.envelope.at)
+                    .max()
+                    .unwrap_or(0);
+                for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    bodies.insert(body, pose);
+                    samples.entry(body).or_default().push((record, time, pose));
+                }
+            }
+        }
+        for (order, (record, follower, leader)) in &orders {
+            if ended.contains(order) || !inputs.contains(order) {
+                continue;
+            }
+            let Some((crew, held)) = holds.iter().find(|(_, h)| {
+                h.phase == CARRY
+                    && h.holds.iter().any(|h| h.body == *follower)
+                    && ["sheet_1_1", "sheet_1_2"]
+                        .iter()
+                        .any(|name| c.parts[*name] == h.load)
+            }) else {
+                continue;
+            };
+            let Some(history) = samples.get(follower) else {
+                continue;
+            };
+            let recent: Vec<_> = history
+                .iter()
+                .filter(|(r, t, _)| r >= record && *t > 0)
+                .collect();
+            let times: std::collections::BTreeSet<_> = recent.iter().map(|(_, t, _)| *t).collect();
+            if times.len() < 3
+                || !recent
+                    .windows(2)
+                    .any(|w| w[0].2.position != w[1].2.position)
+            {
+                continue;
+            }
+            let room = 2 * skills::route::ROOM + skills::route::SLACK;
+            assert_eq!(room, 315_000);
+            for pair in recent.windows(2) {
+                assert!(
+                    sim::spots::to_segment(outsider_at, pair[0].2.position, pair[1].2.position)
+                        >= room
+                );
+                assert!(matches!(
+                    pair[1].2.support,
+                    Support::Surface { height: 0, .. }
+                ));
+            }
+            let target = v3(66_105_000, 0, -23_393_000);
+            let actual = bodies[follower];
+            assert_ne!(
+                actual.position, target,
+                "blocked profile is not false completion"
+            );
+            assert!(apart_mm(outsider_at, target) * 1000 < room);
+            assert_eq!(bodies[leader].position, v3(68_633_000, 0, -23_393_000));
+            assert_eq!(bodies[&body_of(&c.w, c.setup_soul())].position, outsider_at);
+            let (copy, _) = served_copy(&c.w);
+            let tree = copy.tree();
+            assert_eq!(
+                tree.node(tree.handle(held.load).unwrap()).unwrap().parent(),
+                Some(*crew)
+            );
+            assert_eq!(
+                tree.node(tree.handle(held.load).unwrap())
+                    .unwrap()
+                    .place()
+                    .unwrap()
+                    .support,
+                Support::Slot
+            );
+            let parent = tree
+                .links_at(*follower)
+                .iter()
+                .filter(|l| tree.ty(l).as_str() == replica::activity::MEMBER)
+                .map(|l| l.other)
+                .find(|a| {
+                    c.joins.keys().all(|body| {
+                        tree.links_at(*body).iter().any(|l| {
+                            tree.ty(l).as_str() == replica::activity::MEMBER && l.other == *a
+                        })
+                    })
+                })
+                .unwrap();
+            assert!(
+                !tree
+                    .links_at(body_of(&c.w, c.setup_soul()))
+                    .iter()
+                    .any(|l| tree.ty(l).as_str() == replica::activity::MEMBER)
+            );
+            return (parent, *crew, held.load, *order);
+        }
+        assert!(
+            Instant::now() < until,
+            "fixture must reach an active precise sheet profile with real guarded movement"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Withdraw existing authority through ordinary Leave; no replacement join or fabricated helper.
 fn all_parent_leaves_after_sheet_wait(c: &mut super::member_steps::Case, parent: super::Id) {
     use super::*;
