@@ -120,9 +120,11 @@ says "that is the cinema screen", label it: `label`, its name, then where a Soul
 [--yaw r]`, metres in that node's frame (0 faces +z). `--box w,h,d --ahead m` is the part's size and how far in front
 of that spot its middle is, for the page's camera. `--as <kind>` lends it a kind's acts (`--as eden:television`: a
 Soul can switch it on); `find <words>` lists the kinds. A part has no model, so never a seat or a bed: for those,
-place a thing of that kind (`label.seat`).
+place a thing of that kind (`label.seat`). With `--as`, point `--at` a spot no Soul stands on: the world judges the
+lent kind's size there (`label.here-as`). `describe <your Soul>` gives where it stood, on its floor.
 
-    node souls-god.mjs label 'Cinema screen' --here <your Soul> --box 8,4,0.2 --ahead 6 --alias 'big screen' --what 'Films are shown on it on Friday nights.' --as eden:television
+    node souls-god.mjs label 'Ticket window' --here <your Soul> --box 1.2,1,0.3 --what 'Tickets are sold here before a film.'
+    node souls-god.mjs label 'Cinema screen' --at 4,0,-6 --in <the hall's floor> --yaw 3.14 --box 8,4,0.2 --ahead 6 --alias 'big screen' --what 'Films are shown on it on Friday nights.' --as eden:television
 
 The answer's `part` has its id, the spot in metres and its box. Every Soul's `find` reaches it by its name and
 aliases, `inspect` shows its acts (always `walk`), and `act <id>` walks a Soul there. Fix its words with

@@ -150,6 +150,9 @@ test('a creator labels a part of the mesh; a connected Soul finds it, walks to i
   const spot = cli(GOD, godHome, ['label', 'Ticket window', '--here', soul, '--box', '1.2,1,0.3', '--what', 'Where tickets are sold before a film.']);
   assert.equal(spot.ok, true, JSON.stringify(spot));
   assert.equal((await found('ticket window', (r) => r.id === spot.part.id)).name, 'Ticket window');
+  // Borrowed acts where the Soul stands: the world judges the borrowed kind's bounds over the standing Soul
+  // (edit.would-bury), so the client refuses it first, by name.
+  assert.equal(cli(GOD, godHome, ['label', 'Remote', '--here', soul, '--as', 'eden:television']).code, 'label.here-as');
 
   // Seats are refused by name; so is a Soul's edit.
   const seat = cli(GOD, godHome, ['check', 'label', 'Bench', '--at', '8,0,8', '--in', ground.id, '--as', 'eden:chair']);

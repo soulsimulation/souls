@@ -117,6 +117,9 @@ export function partOps(kind, w, { nodes, rows = [], entries = {} }) {
   if (box?.ok === false) return box;
   const as = asOf(w.as, entries);
   if (as?.ok === false) return as;
+  // The world judges a place by the bounds of the kind it borrows, so it would refuse this one over the Soul that
+  // stands on its spot (`edit.would-bury`), though a part has no walk box.
+  if (as && w.here !== undefined) return no('label.here-as', `--as ${as} with --here: the world will not place a ${as}'s bounds over the Soul standing there. Note the spot, walk the Soul aside, and label it --at that spot --in its floor`);
   const fields = {
     [F.NAME]: { words: name },
     ...(aliases.length ? { [F.ALIASES]: { words: [...new Set(aliases)].join('\n') } } : {}),

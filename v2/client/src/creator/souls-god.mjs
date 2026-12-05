@@ -365,6 +365,7 @@ export const FIX = {
   'label.box': '--box w,h,d in metres [--ahead m, its middle in front of where one stands]',
   'label.as': 'name a kind of this world as namespace:name: find <words> lists them',
   'label.seat': 'a part offers no seat or bed: place a thing of that kind instead',
+  'label.here-as': 'label it --at x,y,z --in <floor> where no Soul stands (describe <your Soul> gives its spot on its floor), or --here without --as',
   'label.words': 'a name is one line, up to 120 characters; aliases one line each, up to 64; --what up to 2,000 bytes',
   'move.by': 'move <id> --by dx,dz in metres [--yaw r in radians]',
   'move.where': 'use ids describe lists',
