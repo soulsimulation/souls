@@ -2928,4 +2928,62 @@ mod turned {
             ]
         );
     }
+
+    #[test]
+    fn a_lying_frame_also_turned_about_the_vertical_keeps_its_walk_boxes_turned_with_it() {
+        let im = import_eden::load(FRAME).expect("the frame loads");
+        let h = im.tree.handle(im.nodes["e_frame"]).unwrap();
+        let [w, _, s, _] = yaw(90_000).unwrap().parts();
+        let roll = Quat::new(w, s, 0, 0).unwrap();
+        let lift = Vec3::new(0, 50_000, 0);
+        let flat = Xform {
+            pos: lift,
+            rot: roll,
+        };
+        let mut lying = Vec::new();
+        solids_of(&im.tree, h, &flat, &mut lying).unwrap();
+        // The same lying frame, then turned 30 degrees about the vertical (an oblique turn: a yaw and a tilt).
+        let turn = yaw(30_000).unwrap();
+        let oblique = Xform {
+            pos: lift,
+            rot: turn.then(roll).unwrap(),
+        };
+        let mut out = Vec::new();
+        solids_of(&im.tree, h, &oblique, &mut out).unwrap();
+        assert_eq!(out.len(), 2);
+        for (a, b) in out.iter().zip(&lying) {
+            // Its walk boxes are the lying frame's, turned the same 30 degrees, within a few µm of rounding.
+            for (p, q) in a.ring.iter().zip(&b.ring) {
+                let q = turn.rotate(Vec3::new(q[0], 0, q[1])).unwrap();
+                assert!(
+                    (p[0] - q.x).abs() <= 3 && (p[1] - q.z).abs() <= 3,
+                    "{p:?} against {q:?}"
+                );
+            }
+            assert_eq!((a.y0, a.y1), (b.y0, b.y1));
+        }
+    }
+
+    #[test]
+    fn a_frame_on_its_side_reads_its_walk_boxes_along_its_z() {
+        let im = import_eden::load(FRAME).expect("the frame loads");
+        let h = im.tree.handle(im.nodes["e_frame"]).unwrap();
+        // On its side: a quarter turn about +z, so its own x points up (its up to -x); the low post's face on the
+        // floor (lifted 1.05 m). Its x's plan is nothing, so the plan box runs along its z.
+        let [w, _, s, _] = yaw(90_000).unwrap().parts();
+        let side = Xform {
+            pos: Vec3::new(0, 1_050_000, 0),
+            rot: Quat::new(w, 0, 0, s).unwrap(),
+        };
+        let mut out = Vec::new();
+        solids_of(&im.tree, h, &side, &mut out).unwrap();
+        // Each post lies along -x, 2.4 m long and 0.1 m wide: one on the floor, the other 2 m above it.
+        assert_eq!(
+            spans(&out),
+            vec![
+                ([-2400, -50, 0, 50], 0, 100),
+                ([-2400, -50, 0, 50], 2000, 2100)
+            ]
+        );
+    }
 }
