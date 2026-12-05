@@ -2447,6 +2447,7 @@ mod selection_tests {
         eprintln!(
             "same-world-segment native results: identity={identity:?}; conjugate={conjugate:?}"
         );
+        assert!(identity.0, "both identity-offered native legs are admitted");
         assert!(
             identity.1,
             "identity representation retains the recorded small feed offer"
@@ -2755,6 +2756,30 @@ mod selection_tests {
             };
             let bears =
                 |_: &Tree, at| sim::activity::carry::node_bears(&fixed, &load, 0, at).unwrap();
+            let same_legs = representation_only.then(|| {
+                let identity_load = raw_load.held_at(Vec3::ZERO, Quat::IDENTITY).unwrap();
+                let identity_end = (seat.0, seat.1.then(turn).unwrap());
+                let identity_clear = |_: &Tree, a, b| {
+                    sim::activity::carry::node_way(&fixed, &identity_load, 0, a, b)
+                };
+                let identity_bears = |_: &Tree, at| {
+                    sim::activity::carry::node_bears(&fixed, &identity_load, 0, at).unwrap()
+                };
+                let common = fed_from(&tree, identity_end, identity_load.carried, &Feed {
+                    most: 2 * identity_load.half_length + crate::assembly::PUT_REACH,
+                    half_length: identity_load.half_length,
+                    place: identity_load.places()[1],
+                    clear: &identity_clear,
+                    bears: &identity_bears,
+                    walk: &|_, _, _, _| panic!("fed_from must not ask for a carrier walk"),
+                }).expect("the actual identity native offer supplies the shared world legs");
+                let from = (common.0, to.1);
+                let via = (Vec3::new(common.0.x, to.0.y, common.0.z), to.1);
+                let lift = clear(&tree, from, via);
+                let slide = clear(&tree, via, to);
+                eprintln!("same identity-offered WORLD legs held={held_turn:?}: from={from:?}; via={via:?}; to={to:?}; first={lift:?}; second={slide:?}");
+                (lift.is_ok(), slide.is_ok())
+            });
             let offered = fed_from(
                 &tree,
                 to,
@@ -2771,11 +2796,10 @@ mod selection_tests {
                 },
             );
             if representation_only {
-                let same_from = (Vec3::new(to.0.x + 1_800_000, to.0.y, to.0.z), to.1);
-                let same_segment = clear(&tree, same_from, to);
+                let same_legs = same_legs.unwrap();
                 let terminal = sim::activity::carry::outline_at(&load, to, 0).unwrap();
                 eprintln!(
-                    "held-local={held_turn:?}; end={to:?}; same-world-segment={same_segment:?}; terminal={terminal:?}; offered={offered:?}"
+                    "held-local={held_turn:?}; end={to:?}; same-world-legs={same_legs:?}; terminal={terminal:?}; offered={offered:?}"
                 );
                 for (a, b, refused) in legs.borrow().iter() {
                     eprintln!("native attempted leg {a:?} -> {b:?}: {refused:?}");
@@ -2797,7 +2821,7 @@ mod selection_tests {
                         }
                     }
                 }
-                return Some((same_segment.is_ok(), offered.is_some(), terminal));
+                return Some((same_legs.0 && same_legs.1, offered.is_some(), terminal));
             }
             let offered = offered.expect("native geometry offers an approach");
             // fed_from reads only native clear; the real feed below uses the complete native walk checks.
