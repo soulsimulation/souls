@@ -2682,6 +2682,37 @@ mod class_tests {
     }
 
     #[test]
+    fn activity_multipoint_cancel_preserves_support_and_applicability_guards() {
+        let original = |id| Track {
+            line: (1..=60).map(|k| Vec3::new(0, 0, k * 10_000)).collect(),
+            ..owned_track(id)
+        };
+        for variant in 0..8 {
+            let (id, mut c, floors) = gliding();
+            let mut track = original(id);
+            match variant {
+                0 => track.arrive = Some(GLIDE_TO),
+                1 => track.line.clear(),
+                2 => track.hold = true,
+                3 => track.speed = 0,
+                _ => {}
+            }
+            c.carry_for_activity(id, id, track).unwrap();
+            match variant {
+                4 => c.slot(id).unwrap().moved.pose.support = Support::None,
+                5 => c.slot(id).unwrap().moved.pose.frame.slot = Some(1),
+                6 => c.slot(id).unwrap().build.hover_mm = 1,
+                _ => {}
+            }
+            let before = track_state(&c, id);
+            let absent = BTreeMap::new();
+            assert!(c.prepare_activity_track_cancel(id, id,
+                if variant == 7 { &absent } else { &floors }).is_err(), "guard {variant}");
+            assert_eq!(track_state(&c, id), before);
+        }
+    }
+
+    #[test]
     fn activity_track_completion_failure_and_removal_clear_ownership() {
         let (id, mut c, floors) = gliding();
         for fail in [false, true] {
