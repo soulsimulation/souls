@@ -42,6 +42,14 @@ win 1 and the named places of win 3. Two steps, both run by hand:
    thick, drawn a hair towards the camera as today. Its licence is its file's (`modelRecord`: served-public or a
    reviewed CC0 derivative), so it is not added to `generated`. v2/web loads every model with the meshopt decoder and
    keeps WebP and AVIF textures.
+4. **Words** (TypeScript, `export/about.ts`, K17 #6068), from the repository root:
+   `node v2/tools/import-eden/export/about.ts --template <file> --world <name> --out <batch.json>`. The load keeps only
+   each thing's name and cannot write words into a world's text store, so the old format's `about` (title, aliases,
+   description, and a template-defined kind's description) becomes a creator's batch of `about` ops
+   (`souls-named-batch/1`): title as field 4, aliases as 101 (the import name kept among them), description as 106.
+   A creator applies it with `souls-god.mjs apply-batch` to a world born from that template, live or local; a live
+   world is never re-imported. Mars's and Eden's are `worlds/patches/mars-about-20261205/` and
+   `worlds/patches/eden-2026-about-20261205/`.
 
 The mapping, the field numbers and what each node holds are in the module doc of `src/lib.rs`. In short: world →
 open ground → things; a thing with rooms → a floor per level → rooms → the things in them and the windows; a doorway
