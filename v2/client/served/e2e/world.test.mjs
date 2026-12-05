@@ -55,7 +55,9 @@ const v2 = resolve(here, '../../..');
 const content = resolve(v2, '../content/kinds');
 const bin = (n) => process.env[n.toUpperCase()] ?? join(v2, 'target/debug', n);
 const PKG = process.env.SOULS_REPLICA_PKG ?? join(v2, 'target/wasm-load/pkg');
-const CLI = join(v2, 'client/src/cli/souls.mjs');
+// SERVED_E2E_CLIENT=<eden.mjs> walks a served client in place of this tree's (K36b: the pinned `soul` release, its
+// library as SOULS_REPLICA_PKG: `node v2/client/pin.mjs served --out <dir>`, then both pointed at <dir>).
+const CLI = process.env.SERVED_E2E_CLIENT ?? join(v2, 'client/src/cli/souls.mjs');
 const WORKER = join(v2, 'web/src/source/worker.ts');
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 

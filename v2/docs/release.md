@@ -46,8 +46,10 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
 1. **Preflight.** `sha` (default: main's HEAD, under `RELEASE_FREEZE` as today's release) is a full sha on main; the
    checks above passed at it.
 2. **Build once.** At that commit: the world process (`worldd`), the gateway (`gatewayd`), the page (`v2/web`'s
-   build, as `page.tar`) and the served client (`v2/client/served/build.mjs`, stamped with the version: `eden.mjs`,
-   `skill.md`, `instructions.md`, the daemon's library and `soul-client.json`, as `client.tar`), the directory
+   build, as `page.tar`) and the served client (not built here since K36b, #6094: the `soul` release that
+   `v2/client/release.json` names by version and hash, fetched and checked by `v2/client/pin.mjs served`: `eden.mjs`,
+   `skill.md`, `instructions.md`, the daemon's library and `soul-client.json` with this repository's `minVersion`, as
+   `client.tar`; the run needs `SOUL_READ_TOKEN` while that repository is internal), the directory
    (`directoryd`), the viewers' origin (its files as the install places them, `install.sh origin`, as `origin.tar`) and
    their two unit files (`souls-directory.service`, `souls-origin.service`, as `units.tar`), with the tools that move
    them (`deploy`, `gateway-upgrade`), `publish-template` and the placement scripts (`ops/`, New world below).

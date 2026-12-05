@@ -52,14 +52,19 @@ export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-edit', 'wasm', 'client'
  * apps/server modules) select no leg, as before; the daily full run on main runs every leg. */
 const V2_EVERY = String.raw`v2/(?!(?:client|web|docs)/)|content/(?:kinds|moves|worlds)/`;
 const v2Paths = extra => new RegExp(`^(?:${V2_EVERY}${extra ? `|${extra}` : ''})`);
+// The client pin (v2/client/release.json, K36b #6094) is read by no leg: it names a `soul` release, which the pick-up
+// job checks (PICKUP_PATHS), so a pin-only change runs that job alone, with no Rust build.
 export const V2_PATHS = {
-  rust: v2Paths(String.raw`v2/(?:client|web)/`),
+  rust: v2Paths(String.raw`v2/(?:client/(?!release\.json$)|web/)`),
   sim: v2Paths(String.raw`v2/(?:client|web)/src/hatch/`),
   worldd: v2Paths(''),
   'worldd-edit': v2Paths(''),
   wasm: v2Paths(String.raw`v2/client/src/history/`),
-  client: v2Paths(String.raw`v2/(?:client|web|docs/site)/`),
+  client: v2Paths(String.raw`v2/(?:client/(?!release\.json$)|web/|docs/site/)`),
 };
+/** What the pick-up job reads: the pin, the pick-up, K43's switch and the served addresses it uses, and the
+ * compatibility tests against released clients (docs/design/soul-repository.md, section 6). */
+export const PICKUP_PATHS = /^v2\/client\/(?:release\.json$|pin(?:\.test)?\.mjs$|test\/compat\/|served\/(?:switch|serve)\.mjs$)/;
 
 export const JOBS = [
   // paths: a baseline or budget change is tools-only, so no step selects it, and this job is what compares it (#1117).
@@ -86,6 +91,9 @@ export const JOBS = [
   // V2_LEGS parallel legs (`ci.sh <leg>`): together the same checks as one `ci.sh` run, in about half the wall time.
   // Each leg by its own inputs (V2_PATHS): a client or page change skips the sim, worldd and WASM legs.
   ...V2_LEGS.map(leg => ({ name: `v2-${leg}`, kind: 'v2', leg, assets: false, steps: [], paths: V2_PATHS[leg] })),
+  // The pick-up check (K36b #6094): the `soul` release the pin names, fetched and checked by hash, its kit's protocol
+  // the world's, and the compatibility tests with it. No Rust build. `pathsOnly`: only its own paths and the full runs.
+  { name: 'pickup', kind: 'pickup', light: true, assets: false, steps: [], pathsOnly: true, paths: PICKUP_PATHS },
   // worldd's nightly tests (`ci.sh worldd-nightly`: a3, a4 and the real-grips step-out, about 20 minutes together), on
   // their own runner so neither they nor tests/edit_served.rs (about 23 minutes, v2-worldd-edit) runs into the v2 jobs'
   // 45-minute limit. `fullOnly`: no diff selects it, and only the daily and manual full runs (FULL_EVENTS) run it, the

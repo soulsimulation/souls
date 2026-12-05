@@ -11,6 +11,8 @@ const names = files => jobsFor(files).include.map(j => j.name);
 const FULL = JOBS.filter(j => !j.pathsOnly && !j.fullOnly).map(j => j.name);
 // Every job a diff can select: all but the full-run-only ones (v2-worldd-nightly).
 const BY_DIFF = JOBS.filter(j => !j.fullOnly).map(j => j.name);
+/** BY_DIFF less the pick-up check, which only the pin's own paths select (K36b). */
+const BY_DIFF_NO_PIN = BY_DIFF.filter(n => n !== 'pickup');
 
 /** The parallel legs of a kind split by test-legs.mjs (launcher-0 ...), in matrix order. */
 const LEGS = kind => JOBS.filter(j => j.kind === kind).map(j => j.name);
@@ -77,7 +79,7 @@ test('routing: the server shards and the long legs go to CI_HEAVY_RUNNER; the sh
 
 test('routing: the short legs go to CI_LIGHT_RUNNER when set; native and latency keep their wall-time budgets hosted', () => {
   const light = JOBS.filter(j => j.light).map(j => j.name).sort();
-  assert.deepEqual(light, ['client-cli', 'kinds', 'soul-tools', 'types-web', 'web']);
+  assert.deepEqual(light, ['client-cli', 'kinds', 'pickup', 'soul-tools', 'types-web', 'web']);
   for (const job of JOBS) assert.deepEqual(runnerFor(job, 'souls-heavy', 'souls-light'), job.heavy ? 'souls-heavy' : job.light ? 'souls-light' : 'ubuntu-latest', job.name);
   for (const kind of ['native', 'latency']) assert.equal(runnerFor(JOBS.find(j => j.kind === kind), 'souls-heavy', 'souls-light'), 'ubuntu-latest', kind);
   assert.ok(jobsFor(['package.json']).include.some(j => j.light === true), 'the flag reaches the matrix');
@@ -108,6 +110,14 @@ test('the kinds job (case files) runs only when a kind, the form rules or the en
   assert.ok(names(null).includes('kinds'), 'the daily and manual full runs run them');
   const job = jobsFor(['content/kinds/chair.json']).include.find(j => j.name === 'kinds');
   assert.ok(!('paths' in job) && !('pathsOnly' in job));
+});
+
+test('K36b: a pin-only change runs the pick-up check alone, with no Rust build; the pick-up\'s own files add it', () => {
+  assert.deepEqual(names(['v2/client/release.json']), ['pickup']);
+  assert.deepEqual(names(['v2/client/release.json', 'changes/k36b.md']), ['pickup']);
+  for (const f of ['v2/client/pin.mjs', 'v2/client/pin.test.mjs', 'v2/client/test/compat/upgrade-compat.test.mjs', 'v2/client/test/compat/pinned/pinned.test.mjs', 'v2/client/served/switch.mjs']) assert.ok(names([f]).includes('pickup'), f);
+  for (const f of ['v2/client/src/cli/souls.mjs', 'v2/crates/replica/src/intents.rs', 'pnpm-lock.yaml']) assert.ok(!names([f]).includes('pickup'), f);
+  assert.ok(names(null).includes('pickup'), 'the daily and manual full runs run it');
 });
 
 const V2_NAMES = ['v2-rust', 'v2-sim', 'v2-worldd', 'v2-worldd-edit', 'v2-wasm', 'v2-client'];
@@ -451,8 +461,8 @@ test('low-risk: exact prefixes; one file outside the allowlist runs the full bat
     assert.notEqual(jobsFor([...LOW, f]).scope, 'low-risk', f);
   // a PR carries a changelog fragment, which the path map does not name: beside any outside file, every job runs
   for (const f of ['apps/server/src/world.ts', 'tools/proof/tier.mjs', 'AGENTS.md', 'pnpm-lock.yaml', '.github/workflows/ci.yml'])
-    assert.deepEqual(names([...LOW, f]), BY_DIFF, f);
-  assert.deepEqual(names(['tools/entry/check.mjs', 'mars/viewer/x.js']), BY_DIFF, 'an unmapped path, no fragment');
+    assert.deepEqual(names([...LOW, f]), BY_DIFF_NO_PIN, f);
+  assert.deepEqual(names(['tools/entry/check.mjs', 'mars/viewer/x.js']), BY_DIFF_NO_PIN, 'an unmapped path, no fragment');
   assert.equal(smokeFor([...LOW, 'apps/server/src/world.ts']), true);
 });
 
@@ -475,7 +485,7 @@ test('low-risk: a merge group of two allowlist PRs is scoped; one with a server 
   const group = run('--files', [...a, ...b].join(','), '--event', 'merge_group');
   assert.deepEqual([group.scope, group.matrix, group.smoke, group.deferred, group.any], ['low-risk', ['soul-tools', 'kinds', ...V2_NAMES], 'false', 'false', 'true']);
   const mixed = run('--files', [...a, ...b, 'apps/server/src/world.ts', 'changes/server.md'].join(','), '--event', 'merge_group');
-  assert.deepEqual([mixed.scope, mixed.matrix, mixed.smoke], ['full', JOBS.filter(j => !j.heavy && !j.fullOnly).map(j => j.name), 'true']);
+  assert.deepEqual([mixed.scope, mixed.matrix, mixed.smoke], ['full', JOBS.filter(j => !j.heavy && !j.fullOnly && j.name !== 'pickup').map(j => j.name), 'true']);
 });
 
 test('v2-worldd-nightly runs only in the daily and manual full runs, the runs where ci.sh runs the nightly tests', () => {
