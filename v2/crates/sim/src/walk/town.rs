@@ -4285,8 +4285,8 @@ impl<'a> View<'a> {
         let mut points = vec![p];
         points.extend(corners.iter().map(|c| [c[0] * 1000, c[1] * 1000]));
         // On the open ground the first line ends on its square's edge: the line goes on to the next portal the route
-        // crosses (its middle, the ground's frame), or the goal, so the walker is searched for again inside the next
-        // square, not on the edge between the two.
+        // crosses (where the route aims at it, the ground's frame), or the goal, so the walker is searched for again
+        // inside the next square, not on the edge between the two.
         let mut past = None;
         if !whole && node == self.ground {
             let edge = corners[corners.len() - 1];
