@@ -2870,7 +2870,7 @@ function thingOf(id) {
   const kinds = heldKinds(), entry = kinds[row.entry ?? row.kind];
   // A part's ways (`../view/ways.mjs`): its places that exist now, the ways up to them, and a climb to each standing place.
   const ways = waysOf(rows, row, entry, undefined, kinds);
-  return { ok: true, row, entry, ways, offers: [...offersOf(row.id, entry, { moving: Boolean(row.moving) }), ...climbOffers(ways)], fields: heldState(kinds).nodes[row.id]?.fields };
+  return { ok: true, row, entry, ways, offers: [...offersOf(row.id, entry, { moving: Boolean(row.moving), part: String(row.kind).split('@')[0] === 'eden:part' }), ...climbOffers(ways)], fields: heldState(kinds).nodes[row.id]?.fields };
 }
 
 /** `inspect <id>`: what the thing is, where, its state as the copy holds it, and its own offers with their parameters. */

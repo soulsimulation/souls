@@ -1,9 +1,10 @@
 // K15 (#6065) on a real local world: N2's test world (an import-eden world: the open ground and a turned building of
-// two storeys) seeded with one Soul, a creator (`worldd seed --creator`) and four library entries (a body, `eden:part`,
-// `eden:television` and `eden:chair`), served by `worldd serve` behind the real gateway. The creator labels a part of the mesh twice:
-// at coordinates on the open ground, acting as a television, and where the Soul stands. The Soul's daemon, connected
-// all along, finds each by its name, an alias and its description, inspects it, walks to it and takes its borrowed
-// act. Then the creator moves and removes a part, and a Soul's token is refused.
+// two storeys) seeded with one Soul, a creator (`worldd seed --creator`) and five library entries (a body, `eden:part`,
+// `eden:television`, `eden:swap_shelf` and `eden:chair`), served by `worldd serve` behind the real gateway. The creator
+// labels parts of the mesh: at coordinates on the open ground, acting as a television; where the Soul stands; and as a
+// shelf, which keeps no slot of the shelf's. The Soul's daemon, connected all along, finds a part by its name and an
+// alias, inspects it, walks to it and takes its borrowed act. Then the creator moves and removes a part, a seat is
+// refused, and a Soul's token is refused.
 // Run from v2/ after `cargo build -p gatewayd -p worldd -p testworld --locked`, with replica's wasm-bindgen package in
 // target/wasm-load/pkg (or WORLDD, GATEWAYD, TESTWORLD and SOULS_REPLICA_PKG naming a build). Fake minds; its own
 // folder under the OS temp dir.
@@ -73,7 +74,7 @@ before(async () => {
   assert.equal(made.code, 0, made.out);
   const folder = join(dir, 'world'), entries = join(dir, 'entries');
   mkdirSync(entries);
-  for (const [to, from] of [['body-humanoid.json', 'body/humanoid.json'], ['places-part.json', 'places/part.json'], ['music-television.json', 'music/television.json'], ['seating-chair.json', 'seating/chair.json']]) {
+  for (const [to, from] of [['body-humanoid.json', 'body/humanoid.json'], ['places-part.json', 'places/part.json'], ['music-television.json', 'music/television.json'], ['seating-chair.json', 'seating/chair.json'], ['containers-swap_shelf.json', 'containers/swap_shelf.json']]) {
     writeFileSync(join(entries, to), readFileSync(resolve(v2, '../content/kinds', from)));
   }
   const seeded = await run(bin('worldd'), ['seed', '--facts', join(dir, 'testworld-s1-t0.facts.json'), '--dir', folder, '--souls', '1', '--at', '5,5', '--entries', entries, '--creator', creator]);
@@ -145,6 +146,14 @@ test('a creator labels a part of the mesh; a connected Soul finds it, walks to i
   assert.equal(on.phase ?? on.final ?? on.result, 'done', JSON.stringify(on));
   const now = await waitFor(() => { const s = showing(); return s && s !== 'off' ? s : null; }, 10_000);
   console.log(`after switch_on the part's showing (field 28) is ${now}`);
+
+  // Borrowing a kind with slots (a shelf at 1,015 mm) lends its forms, never its slots or walk boxes: fields 13 and 12
+  // stay empty on the world's node, though the world gives a placed thing its kind's slots unless the batch gives its own.
+  const shelf = cli(GOD, godHome, ['label', 'Swap shelf', '--at', '14,0,9', '--in', ground.id, '--as', 'eden:swap_shelf']);
+  assert.equal(shelf.ok, true, JSON.stringify(shelf));
+  const shelfFields = cli(GOD, godHome, ['describe', shelf.part.id]).fields;
+  assert.equal(shelfFields['27'], 'eden:swap_shelf');
+  assert.deepEqual([shelfFields['13'], shelfFields['12']], [[], []], JSON.stringify(shelfFields));
 
   // Where the Soul stands, a plain part (no borrowed acts).
   const spot = cli(GOD, godHome, ['label', 'Ticket window', '--here', soul, '--box', '1.2,1,0.3', '--what', 'Where tickets are sold before a film.']);

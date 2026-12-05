@@ -120,7 +120,9 @@ says "that is the cinema screen", label it: `label`, its name, then where a Soul
 [--yaw r]`, metres in that node's frame (0 faces +z). `--box w,h,d --ahead m` is the part's size and how far in front
 of that spot its middle is, for the page's camera. `--as <kind>` lends it a kind's acts (`--as eden:television`: a
 Soul can switch it on); `find <words>` lists the kinds. A part has no model, so never a seat or a bed: for those,
-place a thing of that kind (`label.seat`). With `--as`, point `--at` a spot no Soul stands on: the world judges the
+place a thing of that kind (`label.seat`). A part takes the lent kind's forms, never its seats, shelves or other
+slots. Tried on a local world: `eden:television` (a Soul walks there and switches it on) and `eden:swap_shelf` (its
+shelf is not lent); `eden:chair` is refused. With `--as`, point `--at` a spot no Soul stands on: the world judges the
 lent kind's size there (`label.here-as`). `describe <your Soul>` gives where it stood, on its floor.
 
     node souls-god.mjs label 'Ticket window' --here <your Soul> --box 1.2,1,0.3 --what 'Tickets are sold here before a film.'

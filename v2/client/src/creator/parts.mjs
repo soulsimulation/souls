@@ -4,8 +4,9 @@
 // stands to use the part, on the floor and facing it, so `walk` goes there; field 108 is the part's own box in the
 // node's frame. Its name, aliases and description are fields 4, 101 and 106, the creator's words, as a named place's
 // (`places.mjs`), and `about <id>` changes them as it changes any node's. With `--as <kind>` (field 27) it borrows that
-// kind's entry and offers its forms, as a Mars chair borrows `eden:chair`; never a seat or a bed, whose heights come
-// from a model's geometry (SEATDEF). It moves and is removed like any thing, and rides with its building.
+// kind's entry and offers its forms, as a Mars chair borrows `eden:chair`; never its walk boxes or slots (empty fields
+// 12 and 13), and never a seat or a bed, whose heights come from a model's geometry (SEATDEF). It moves and is removed
+// like any thing, and rides with its building.
 //
 //   label '<name>' (--here <soul> | --at x,y,z --in <floor, room or ground> [--yaw r]) [--box w,h,d [--ahead m]]
 //                  [--alias '<a>' ...] [--what '<words>'] [--as <kind>]
@@ -17,8 +18,9 @@
 import { ALIASES_MOST, F, NAME_MOST, WHAT_MOST } from './places.mjs';
 
 export const PART_VERBS = ['label'];
-/** A labelled part's fields beyond a place's: the kind whose entry it borrows, its box, and its walk boxes (none). */
-export const F_PART = { AS: 27, BOX: 108, SOLIDS: 12 };
+/** A labelled part's fields beyond a place's: the kind whose entry it borrows, its box, and its walk boxes and slots
+ *  (none: a borrowed kind's would be given to it by the world when it is placed, `worldd` `stand_as_kinds`). */
+export const F_PART = { AS: 27, BOX: 108, SOLIDS: 12, SLOTS: 13 };
 /** How far in front of where one stands the part's middle is, by default (m). */
 export const AHEAD_M = 1;
 const HOW = "label '<name>' (--here <soul> | --at x,y,z --in <floor, room or ground> [--yaw r]) [--box w,h,d [--ahead m]] [--alias '<a>' ...] [--what '<words>'] [--as <kind>]";
@@ -93,9 +95,11 @@ export function asOf(as, entries = {}) {
   const name = plain(as);
   if (!/^[a-z0-9_]+:[a-z0-9_]+$/.test(name)) return no('label.as', `--as names a kind as namespace:name (eden:television), not ${as}`);
   if (name === 'eden:part') return no('label.as', '--as names another kind: a part is one already');
-  const known = Object.keys(entries).length > 0, entry = entries[name];
-  if (known && !entry) return no('label.as', `${name} is not a kind of this world: find <words> lists them`);
-  const seats = Object.values(entry?.slots ?? {}).filter((s) => s?.admits === 'body' || s?.posture);
+  // Without the world's kinds here, a seat or a bed could not be told apart: refused, never left to the world.
+  if (!Object.keys(entries).length) return no('label.as', `this home holds none of the world's kinds, so ${name} cannot be checked: sync the world's kinds (status), then label again`);
+  const entry = entries[name];
+  if (!entry) return no('label.as', `${name} is not a kind of this world: find <words> lists them`);
+  const seats = Object.values(entry.slots ?? {}).filter((s) => s?.admits === 'body' || s?.posture);
   if (seats.length) return no('label.seat', `${name} has a seat or a bed, and a part has none: seat heights come from a model (SEATDEF). Place a thing of kind ${name} there instead`);
   return name;
 }
@@ -125,8 +129,9 @@ export function partOps(kind, w, { nodes, rows = [], entries = {} }) {
     ...(aliases.length ? { [F.ALIASES]: { words: [...new Set(aliases)].join('\n') } } : {}),
     ...(what ? { [F.WHAT]: { words: what } } : {}),
     ...(box ? { [F_PART.BOX]: box } : {}),
-    // A borrowed kind's bounds would give the part a walk box where Souls stand to use it: it has none of its own.
-    ...(as ? { [F_PART.AS]: as, [F_PART.SOLIDS]: [] } : {}),
+    // A borrowed kind's bounds and slots would give the part a walk box where Souls stand to use it, and a seat or a
+    // shelf in the air with nothing under it: it has neither of its own.
+    ...(as ? { [F_PART.AS]: as, [F_PART.SOLIDS]: [], [F_PART.SLOTS]: [] } : {}),
   };
   const part = { in: stand.in, at: stand.at.map((v) => round2(v / 1000)), yaw: round2((stand.yaw / 1000) * (Math.PI / 180)), ...(box ? { box: box.map((v) => v / 1000) } : {}), ...(as ? { as } : {}) };
   return {

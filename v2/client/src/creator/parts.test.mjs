@@ -5,6 +5,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { asOf, boxOf, partOps, partVerbOf, standOf } from './parts.mjs';
 import { requestOf } from './souls-god.mjs';
+import { offersOf } from '../check/offers.mjs';
 
 const nodes = [
   { id: 'aa-0', kind: 'souls:place', parent: null },
@@ -22,6 +23,7 @@ const rows = [
 const entries = {
   'eden:television': { kind: 'eden:television', forms: { switch_on: {} } },
   'eden:chair': { kind: 'eden:chair', slots: { 1: { admits: 'body', posture: 'sit' } } },
+  'eden:swap_shelf': { kind: 'eden:swap_shelf', slots: { shelf: { admits: 'thing', most: 3, at_mm: [0, 1015, -10] } } },
 };
 
 test('label reads its words; the god command sends it as a world verb', () => {
@@ -52,15 +54,16 @@ test('the box is in the node frame, ahead of where one stands, resting on the fl
   assert.equal(asOf('eden:television@ab12', entries), 'eden:television');
   assert.equal(asOf('eden:chair', entries).code, 'label.seat');
   assert.equal(asOf('eden:fridge', entries).code, 'label.as', 'not a kind of this world');
-  assert.equal(asOf('eden:fridge', {}), 'eden:fridge', 'no kinds in the home: the world judges it');
+  assert.equal(asOf('eden:fridge', {}).code, 'label.as', 'no kinds in the home: a seat could not be told, so refused');
+  assert.equal(asOf('eden:chair', {}).code, 'label.as', 'nor a chair');
   for (const bad of ['fridge', 'eden:part', 'Eden:TV']) assert.equal(asOf(bad, entries).code, 'label.as', bad);
 });
 
-test('a part is one place of eden:part: its words, its box, and what it borrows with no walk box', () => {
+test('a part is one place of eden:part: its words, its box, and what it borrows with no walk box and no slots', () => {
   const out = partOps('eden:part@p', { verb: 'label', name: ' Cinema screen ', at: '2,0,3', in: 'aa-3', yaw: String(Math.PI / 2), box: '8,4,0.2', ahead: '6', aliases: ['big screen', 'big screen'], what: 'Films are shown on it.', as: 'eden:television' }, { nodes, rows, entries });
   assert.deepEqual(out.ops, [{
     op: 'place', name: 1, kind: 'eden:part@p', in: 'aa-3', at: [2000, 0, 3000], yaw: 90_000,
-    fields: { 4: { words: 'Cinema screen' }, 101: { words: 'big screen' }, 106: { words: 'Films are shown on it.' }, 108: [0, 2000, 6000, 4000, 2000, 100], 27: 'eden:television', 12: [] },
+    fields: { 4: { words: 'Cinema screen' }, 101: { words: 'big screen' }, 106: { words: 'Films are shown on it.' }, 108: [0, 2000, 6000, 4000, 2000, 100], 27: 'eden:television', 12: [], 13: [] },
   }]);
   assert.deepEqual(out.part, { in: 'aa-3', at: [2, 0, 3], yaw: 1.57, box: [0, 2, 6, 4, 2, 0.1], as: 'eden:television' });
   assert.equal(partOps('eden:part', { verb: 'label', name: 'Remote', here: 'Ada', as: 'eden:television' }, { nodes, rows, entries }).code, 'label.here-as', 'the world would judge the borrowed bounds over the Soul');
@@ -69,4 +72,13 @@ test('a part is one place of eden:part: its words, its box, and what it borrows 
   for (const w of [{ name: '' }, { name: 'a\nb' }, { name: 'x'.repeat(121) }, { name: 'ok', aliases: [''] }, { name: 'ok', what: 'x'.repeat(2001) }]) {
     assert.equal(partOps('eden:part', { verb: 'label', at: '0,0,0', in: 'aa-1', ...w }, { nodes }).code, 'label.words', JSON.stringify(w).slice(0, 40));
   }
+});
+
+test('a part never has slots: a borrowed shelf is lent its forms, not its shelf; its offers never sit or lie', () => {
+  const shelf = partOps('eden:part@p', { verb: 'label', name: 'Swap shelf', at: '0,0,0', in: 'aa-3', as: 'eden:swap_shelf' }, { nodes, entries });
+  assert.deepEqual(shelf.ops[0].fields, { 4: { words: 'Swap shelf' }, 27: 'eden:swap_shelf', 12: [], 13: [] });
+  // A row whose kind is eden:part leaves out the moves its (borrowed) entry's slots would offer; another kind keeps them.
+  const bench = { kind: 'eden:bench', slots: { 1: { posture: 'sit' }, 2: { posture: 'lie' } }, forms: { polish: {} } };
+  assert.deepEqual(offersOf('aa-5', bench, { part: true }).map((o) => o.name), ['walk', 'polish']);
+  assert.deepEqual(offersOf('aa-5', bench).map((o) => o.name), ['walk', 'sit', 'lie', 'polish']);
 });
