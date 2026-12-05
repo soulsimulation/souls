@@ -195,7 +195,7 @@ import { afarFor, afarOf, satInOf } from './afar.mjs';
 import { definedIn, kindsHeld, kindsIn, stateOf } from '../check/state.mjs';
 import { activityHelp } from '../help/activity.mjs';
 import { folderStamp, keptKinds, keptOne } from '../check/kept.mjs';
-import { actWords, isGesture, nearestIds, nearestOffers, offerNamed, offersOf, repeatsOf } from '../check/offers.mjs';
+import { actWords, isGesture, nearestIds, nearestOffers, offerNamed, offersOf, repeatsOf, rowOfId } from '../check/offers.mjs';
 import { Table } from '../reflex/reflex.mjs';
 import { Wakes } from '../wake/wake.mjs';
 import { history } from '../history/history.mjs';
@@ -2849,7 +2849,7 @@ function suggestionFor(r) {
  * refusal naming the ids nearest it. It reads the copy as it is: no sync, nothing asked of the world.
  */
 function thingOf(id) {
-  const rows = rowsOf(copy), row = rows.get(String(id ?? ''));
+  const rows = rowsOf(copy), row = rowOfId(rows, id);
   if (!row) {
     return { ok: false, code: 'inspect.unknown-id', detail: `${id ?? '(none)'} is not an id this Soul's copy holds; ids come from look and find`, did_you_mean: nearestIds(rows.values(), id) };
   }
@@ -3239,9 +3239,11 @@ async function historyAnswer(req) {
   if (!by) return { ok: false, code: 'history-asks-one', detail: 'history --at <place> | --thing <id> | --soul <name>' };
   const memory = readLog(soulDirOf(home, soul)), rows = rowsOf(copy), names = new Map();
   for (const { value: v } of memory) if (v?.person?.id && v.person.name) names.set(v.person.id, String(v.person.name).slice(0, 40));
-  const asked = String(req.at ?? req.thing ?? req.soul), low = asked.toLowerCase();
+  // #6062: a joined body is its own node; the world's history and memory name its Soul, so `--soul <name>` asks that.
+  for (const r of rows.values()) if (r.soul && r.name && !names.has(r.soul)) names.set(r.soul, r.name);
+  const asked = String(req.at ?? req.thing ?? req.soul), low = asked.toLowerCase(), named = [...rows.values()].find((r) => r.name.toLowerCase() === low);
   const id = ID.test(asked) ? asked : low === 'me' ? ME
-    : [...rows.values()].find((r) => r.name.toLowerCase() === low)?.id ?? [...names].find(([, n]) => n.toLowerCase() === low)?.[0];
+    : (by === 'soul' ? named?.soul ?? named?.id : named?.id) ?? [...names].find(([, n]) => n.toLowerCase() === low)?.[0];
   if (!id) return { ok: false, code: 'history-unknown', detail: `no ${by} named ${asked.slice(0, 60)} in the copy or memory` };
   const num = (v) => (v == null ? undefined : Number(v));
   const get = async (key) => { const r = await fetch(new URL(key, seat.history)); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; };

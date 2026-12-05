@@ -195,6 +195,13 @@ export function nearestOffers(offers, action) {
   return (near.length ? near : ranked).slice(0, 3).map((r) => r.name);
 }
 
+/** #6062: the row an id names: the node's own, else the body of the Soul it names (a joined body is its own node, and
+ *  `memory` names people by their Soul's id). */
+export function rowOfId(rows, id) {
+  const s = String(id ?? '');
+  return rows.get(s) ?? (s ? [...rows.values()].find((r) => r.soul === s) : undefined);
+}
+
 /** Up to three ids of rows nearest `id`: the search's best for it as words, else the ids nearest it by spelling. */
 export function nearestIds(rows, id) {
   const all = [...rows];

@@ -4,7 +4,7 @@
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { actWords, isGesture, nearestIds, nearestOffers, needsOf, offerNamed, offersOf, repeatsOf } from './offers.mjs';
+import { actWords, isGesture, nearestIds, nearestOffers, needsOf, offerNamed, offersOf, repeatsOf, rowOfId } from './offers.mjs';
 import { argsOf, requestOf } from '../cli/souls.mjs';
 
 const ID = `${'ab'.repeat(16)}-7`;
@@ -137,4 +137,12 @@ test('K12: inspect shows what each act needs before it can be taken, in plain wo
   ] }), ['its on is false', 'its level is 1 to 3', 'the seat given is free', 'you are not its speaker', 'it has a sleeper',
     'your vote links on things like it here are fewer than 1', 'the pail in your hand', 'it in no one\'s hand', 'the bike moved by push',
     'red + blue is at most 6 after it', 'one of 5 fields (a to e) is not rest']);
+});
+
+test('#6062: inspect takes a node\'s id, or a Soul\'s id for its body, as memory names people', () => {
+  const rows = new Map([['ab-12', { id: 'ab-12', name: 'Kofi', kind: 'souls:body', soul: 'ab-9' }], ['ab-33', { id: 'ab-33', name: 'chair', kind: 'eden:chair' }]]);
+  assert.equal(rowOfId(rows, 'ab-33').id, 'ab-33');
+  assert.equal(rowOfId(rows, 'ab-9').id, 'ab-12', 'the Soul\'s body');
+  assert.equal(rowOfId(rows, 'ab-7'), undefined);
+  assert.equal(rowOfId(rows, ''), undefined);
 });
