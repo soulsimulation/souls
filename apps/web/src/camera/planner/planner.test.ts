@@ -731,3 +731,49 @@ test('Broadcast: within one scene a beat to one of its members, and back, is a m
   // a member of another scene (another group's id) is a change of scene: cut to, as before
   assert.equal(film(() => member('group:2')).cuts.filter((t) => t < 22).length, 1, 'another scene: one cut');
 });
+
+// #5835 (street follow, design R1 to R5): the walking Soul's way is no place for a standing camera, and the camera is
+// not left behind her. "Behind": the camera more than 120° off the way she walks (the catalogue's `face` over 120°).
+const headingOf = (walk: Walk, t: number) => { const a = walk(t), b = walk(t + 0.1); return Math.atan2(b[2] - a[2], b[0] - a[0]); };
+/** The longest stretch, seconds, with the camera behind the walker, over the frames from `from` to `to`. */
+function behindFor(frames: Frame[], walk: Walk, from: number, to: number): number {
+  let run = 0, most = 0;
+  for (const f of frames) {
+    if (f.t < from || f.t > to) continue;
+    run = Math.abs(wrap(bearingOf(f) - headingOf(walk, f.t))) > 120 * DEG ? run + 1 / 60 : 0;
+    most = Math.max(most, run);
+  }
+  return most;
+}
+
+test('a standing camera ahead of a walker, 2.4 m beside her line, is left before she walks up to it (#5835 R1, R2)', () => {
+  // the audit's street take at 0:17: a hold ahead of the Soul, which she walked past 2.4 m from the lens. Its framing
+  // distance is a hold's usual 5 m, so it does not fail by range (under 0.45 of it) before she is level with it.
+  const space = mapOf(), walk = along([[0, 0], [80, 0]]), planner = new FollowPlanner(space), dt = 1 / 60, frames: Frame[] = [];
+  let view = VIEW;
+  for (let i = 0; i < 14 * 60; i++) {
+    const t = i * dt;
+    if (i === 4 * 60) { const p = walk(t), anchor: Vec3 = [p[0] + 9, 1.5, 2.4]; planner.shot = { kind: 'hold', az: Math.atan2(2.4, 9), frame: 0, dist: 5, height: 1.5, fov: 45, anchor }; }
+    const pose = planner.update(t, dt, input(walk, t), view);
+    frames.push({ ...pose, t, p: walk(t) });
+    view = { ...view, eye: pose.eye, look: pose.look };
+  }
+  // (the camera is set down at the hold on the frame it is handed in: that cut is the test's own)
+  const late = frames.filter((f) => f.t > 4 + dt);
+  const nearest = Math.min(...late.map((f) => Math.hypot(f.eye[0] - f.p[0], f.eye[2] - f.p[2])));
+  assert.ok(nearest >= 3, `the camera came within ${nearest.toFixed(2)} m of the walker`);
+  assert.equal(late.filter((f) => f.cut).length, 0, 'no cut');
+  const behind = behindFor(frames, walk, 4, 14);
+  assert.ok(behind <= 3, `behind her for ${behind.toFixed(2)} s`);
+});
+
+test('an L walk in an upright frame: no hold in her way, not long behind after the corner, no cut (#5835)', () => {
+  const space = mapOf(), walk = along([[0, 0], [20, 0], [20, 20]]);
+  const { frames } = run(space, walk, 30, { eye: [-6, 4, 6], look: [0, 1, 0], fov: 45, aspect: 390 / 844 });
+  const close = frames.filter((f) => f.shot === 'hold' && Math.hypot(f.eye[0] - f.p[0], f.eye[2] - f.p[2]) < 3);
+  assert.equal(close.length, 0, `a hold under 3 m from her at ${close[0]?.t.toFixed(2)} s`);
+  const corner = 20 / 1.4, end = 40 / 1.4;
+  const behind = behindFor(frames, walk, corner, end - 0.2);
+  assert.ok(behind < 3, `behind her for ${behind.toFixed(2)} s after the corner`);
+  assert.equal(frames.filter((f) => f.cut).length, 0, 'no cut');
+});
