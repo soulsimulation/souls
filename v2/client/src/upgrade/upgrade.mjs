@@ -34,10 +34,17 @@ export const RECORD = 'upgrade.json';
 const RECORD_VERSION = 'souls-upgrade/1';
 const ALIASES = 'aliases.json', ALIASES_VERSION = 'souls-aliases/1';
 const BEFORE = join('upgrade', 'config-before.json');
-// 4 Dec: a Soul whose crossing the directory refused is asked for again by a bare `upgrade` at most once a day.
+// 4 Dec: a Soul whose crossing the directory refused for good is asked for again by a bare `upgrade` at most once a day.
+// Only these refusals are kept: each is about the Soul, its world or its owner, and the next minute will not change it.
+// Anything else (no network, a 5xx, `store`, `account-rate`, an approval that ran out) is asked for again next time.
 const REFUSALS = join('upgrade', 'refused.json'), RETRY_AFTER_MS = 24 * 3600_000;
+const LASTING =new Set(['world-unplaced', 'unknown-soul', 'not-yours', 'soul-retired', 'not-the-creator', 'not-the-former-soul', 'former', 'declined']);
+// The home's client is replaced before its Souls cross, and the new client never hands a command to the earlier one
+// (served/loader.mjs): a Soul that has not crossed does not run until it does, or until a rollback.
 const refusedSay = (code) => `This Soul of the earlier client has not moved to the new one: its crossing was refused (${code}). `
-  + 'Its memory and files in this home are untouched, and it still runs on the earlier client. A bare `upgrade` asks again after a day.';
+  + 'Its memory and files in this home are untouched, but the new client cannot run it, so it is not running now. '
+  + (LASTING.has(code) ? 'A bare `upgrade` asks again after a day. ' : 'A bare `upgrade` asks again. ')
+  + 'To run it on the earlier client meanwhile, `upgrade --rollback` brings that client back for every Soul in this home.';
 const V2_TOKEN = /^soul-[0-9a-f]{32}-\d+\.[0-9a-f]{64}$/;
 const SOUL_ID = /^s_[A-Za-z0-9_-]+$/;
 const VERSION_LINE = /^const VERSION = "([0-9.]+)";$/m;
@@ -226,7 +233,7 @@ export async function upgradeHome({ home, device = hostname().slice(0, 64), labe
       return { formerly: s.old, soul: keep(home, s, got, gateway) };
     } catch (e) {
       const code = e.code ?? 'failed';
-      noteRefusal(home, s.old, code, now());
+      if (LASTING.has(code)) noteRefusal(home, s.old, code, now());
       return { formerly: s.old, refused: code, say: refusedSay(code) };
     }
   }));

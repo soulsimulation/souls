@@ -142,14 +142,16 @@ function install(home, site, c, got) {
   const lib = putLib(home, got), was = readConfig(home);
   for (const n of ['eden.mjs', 'skill.md']) writeFileSync(join(bin, `.${n}.next`), got[n]);
   for (const f of readdirSync(bin)) if (/^(eden|skill)-[0-9.]+\.(mjs|md)$/.test(f)) rmSync(join(bin, f));
-  const keep = /^[0-9.]+$/.test(was.client ?? '') && existsSync(inUse);
-  if (keep) renameSync(inUse, join(bin, `eden-${was.client}.mjs`));
+  // The client replaced is kept back under its config version, else (a home whose config names none) its own.
+  const prior = existsSync(inUse) ? (/^[0-9.]+$/.test(was.client ?? '') ? was.client : clientVersion(readFileSync(inUse, 'utf8'))) : null;
+  const keep = !!prior;
+  if (keep) renameSync(inUse, join(bin, `eden-${prior}.mjs`));
   const skill = join(bin, 'skill.md'), keptSkill = keep && existsSync(skill) ? skillVersion(readFileSync(skill, 'utf8')) : null;
   if (keptSkill) renameSync(skill, join(bin, `skill-${keptSkill}.md`));
   for (const n of ['eden.mjs', 'skill.md']) renameSync(join(bin, `.${n}.next`), join(bin, n));
   const cfg = updateConfig(home, (x) => {
     x.client = c.version;
-    x.previousClient = keep ? was.client : null;
+    x.previousClient = keep ? prior : null;
     if (keptSkill) x.previousSkill = keptSkill; else delete x.previousSkill;
     delete x.skippedClient;
     x.clientSite = site;
