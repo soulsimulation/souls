@@ -5,10 +5,10 @@ import {setupParts} from './build-setup.mjs';
 import {makePlan, PRESETS, V1_PRESETS} from './make-plan.mjs';
 import {ROW} from './first-build.mjs';
 
-test('single-bay preparation reproduces the preserved twelve-place-progress candidate bytes', () => {
+test('single-bay preparation reproduces the native thirteen-place passing recipe bytes', () => {
   const bytes = JSON.stringify(setupParts('single_bay', 'fixture-ground'));
   assert.equal(createHash('sha256').update(bytes).digest('hex'),
-    '8795fa4c277867dcd28ab4459cc43887f21fbbf5a360347f5e066ee8837aeba6');
+    '2976fdc72b4671fbe7da0a79ea75bc10af0a6ed1602027ca95ed7f66c5f4ce4f');
 });
 
 test('joined setup stages every part exactly once before participants join', () => {
@@ -39,4 +39,13 @@ test('the single-bay preparation change leaves every other preset byte intact', 
   for (const [preset, hash] of Object.entries(retained)) {
     assert.equal(createHash('sha256').update(JSON.stringify(setupParts(preset, 'fixture-ground'))).digest('hex'), hash, preset);
   }
+});
+
+
+test('single-bay final sheet uses the native passing pile and retains every other preparation row', () => {
+  const parts = setupParts('single_bay', 'fixture-ground');
+  assert.deepEqual(parts.find(p => p.place === 'sheet_1_2').op.at, [1.5, 0, 9.107]);
+  const historical = parts.map(p => p.place === 'sheet_1_2' ? {...p, op: {...p.op, at: [-0.9000000000000004, 0, 10.307]}} : p);
+  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'),
+    '8795fa4c277867dcd28ab4459cc43887f21fbbf5a360347f5e066ee8837aeba6');
 });
