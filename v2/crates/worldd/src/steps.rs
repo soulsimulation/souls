@@ -2439,7 +2439,7 @@ mod selection_tests {
     }
 
     #[test]
-    fn adjacent_sheet_feed_compares_equivalent_held_representations() {
+    fn adjacent_sheet_feed_is_invariant_under_equivalent_held_representations() {
         let identity =
             adjacent_sheet_native_admission(replica::pose::Quat::IDENTITY, true).unwrap();
         let held = replica::pose::Quat::new(1_073_741_821, 0, -84_331, 0).unwrap();
@@ -2453,10 +2453,17 @@ mod selection_tests {
             "identity representation retains the recorded small feed offer"
         );
         assert!(
-            !conjugate.1,
-            "recorded full representation reproduces the missing offer"
+            conjugate.0,
+            "the same world legs must remain clear under an equivalent held representation"
         );
-        // The same-segment results and outlines are reported independently of search outcome.
+        assert!(
+            conjugate.1,
+            "the equivalent held representation admits a feed offer"
+        );
+        assert_eq!(
+            identity.2, conjugate.2,
+            "the physical terminal outline is unchanged"
+        );
     }
 
     #[allow(clippy::type_complexity)]
