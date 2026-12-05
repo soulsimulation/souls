@@ -583,6 +583,10 @@ jobs:
       statuses: write   # release/eyes
       actions: read     # eyes.mjs reads this run (the Actions runs API) before it answers
     env:
+      # The GPU runner's Ubuntu 24.04 also has Mesa's software Vulkan (llvmpipe), which Chromium picks over the NVIDIA
+      # cards: the loader sees only the NVIDIA driver, so the checks draw on the GPU (timed-run.yml does the same).
+      VK_DRIVER_FILES: /usr/share/vulkan/icd.d/nvidia_icd.json
+      VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/nvidia_icd.json
       SHA: ${{ needs.preflight.outputs.sha }}
       RUN: ${{ github.run_id }}.${{ github.run_attempt }}
       LABEL: ${{ needs.preflight.outputs.label }}
@@ -770,6 +774,11 @@ jobs:
     # walk never finished inside its timeout. A hardware GL renderer or nothing (SHIP_GPU, picked as eyes.mjs --gpu does).
     runs-on: [self-hosted, souls-timed]
     timeout-minutes: 45   # 2 worlds at a time, about 4 min each; a world whose page never loads stops after its load step
+    env:
+      # The GPU runner's Ubuntu 24.04 also has Mesa's software Vulkan (llvmpipe), which Chromium picks over the NVIDIA
+      # cards: the loader sees only the NVIDIA driver, so the checks draw on the GPU (timed-run.yml does the same).
+      VK_DRIVER_FILES: /usr/share/vulkan/icd.d/nvidia_icd.json
+      VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/nvidia_icd.json
     permissions:
       contents: read
     steps:
