@@ -71,6 +71,14 @@ test('structured join preserves empty params and existing Away authority without
   assert.ok(f.seen.filter(r => r.op === 'receipt').every(r => r.away?.turnId === 'turn-test'));
 });
 
+test('structured join without Away preserves empty params through the public process', async t => {
+  const f = await fixture(t, r => r.op === 'act' ? { ok: true, sequence: 17 } : receipt([{ answer: 'receipt' }]));
+  const req = { op: 'act', verb: 'activity:join', target: 'ab-3', params: {} };
+  const { answer } = await f.run(args(req));
+  assert.equal(answer.phase, 'done');
+  oneAct(f.seen, req);
+});
+
 test('equivalent decimal and exponent spellings preserve their numeric values', async t => {
   const f = await fixture(t, r => r.op === 'act' ? { ok: true, sequence: 17 } : receipt([{ answer: 'receipt' }]));
   const raw = '{"op":"act","verb":"activity:propose","target":null,"params":{"1":[100.00,1e3,0.0012300,-42.500,0e400,1e-7,0.1]}}';
