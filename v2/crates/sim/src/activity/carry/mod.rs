@@ -71,8 +71,9 @@
 //!   step is read, however high (a lintel, a beam seated high); B9's checks still read only those a walking body meets
 //!   ([`Fixed::hit`], [`Fixed::within`]). What the load met where the carry began (a part taken from beside the parts
 //!   of its bay) does not count until it is clear of it ([`Carry::began_in`], [`step_way`]), so it can be carried out
-//!   from there and not back through it; the load itself, where its node is written (a take's track included), may
-//!   leave such a box or slide along it, never go deeper into it ([`no_deeper`], #5733).
+//!   from there and not back through it; the load itself, as it is carried (its own outline on the plan where its node
+//!   is written, a take's track included, and the heights it spans as carried), may leave such a box or slide along
+//!   it, never go deeper into it ([`no_deeper`], #5733).
 //!
 //! - **A way that turns (0.135 R2, #2814).** When the straight way to a lift's destination clips, [`turn`] searches
 //!   the load's poses for a way that turns it (through a door narrower than its length, say), each move checked by
@@ -1350,12 +1351,14 @@ pub fn step_way(
     Ok(())
 }
 
-/// How deep `load` is in the fixed box `f`, its carry's node at `node` (µm), in three dimensions: the least overlap,
-/// across any edge of the box or of the load on the plan, of the box and the load's own outline there (the corners of
-/// its bounds turned as it is held, about its middle over the node, which its held outline bounds, [`outline_at`]),
-/// and up, of the heights the box and the load as it is carried span ([`Load::as_held`], the heights [`way`] reads),
-/// less [`RESTS_ON`] (a load on a box's top is on it, not in it); 0 when they are apart or touch. The deepest of the
-/// boxes of `fixed` with that outline (#5733).
+/// How deep `load` is in the fixed box `f`, its carry's node at `node` (µm), in three dimensions: how far it would
+/// have to move to be clear of it, the least, across any edge of the box or of the load on the plan, of how far the
+/// load's own outline there (the corners of its bounds turned as it is held, about its middle over the node, which its
+/// held outline bounds, [`outline_at`]) must go either way along it to clear the box, and up, how far the heights the
+/// load spans as it is carried ([`Load::as_held`], the heights [`way`] reads) must go up or down to clear the box's,
+/// less [`RESTS_ON`] (a load on a box's top is on it, not in it); 0 when they are apart or touch. A box that runs
+/// through the load is as deep as the way out is far, not as the load is thick. The deepest of the boxes of `fixed`
+/// with that outline (#5733).
 pub fn depth_in(fixed: &Fixed, load: &Load, (p, q): (Vec3, Quat), f: &Quad) -> R<i64> {
     let (_, band) = load.as_held()?;
     let o = q.then(load.turn).map_err(pose_refusal)?;
@@ -1388,8 +1391,9 @@ pub fn depth_in(fixed: &Fixed, load: &Load, (p, q): (Vec3, Quat), f: &Quad) -> R
         if fixed.quads[k] != *f || lo >= band[1] || hi <= band[0] {
             continue;
         }
-        // Up: how far their heights overlap, but what a load resting on the box's top (or a box on the load's) has.
-        let up = band[1].min(hi) - band[0].max(lo) - RESTS_ON;
+        // Up: how far the load must go up or down to clear the box, but what a load resting on its top (or a box on the
+        // load's) has; a box with no heights given spans all of them.
+        let up = band[1].saturating_sub(lo).min(hi.saturating_sub(band[0])) - RESTS_ON;
         let mut least = i128::from(up.max(0));
         for a in &axes {
             let l = (a[0] * a[0] + a[1] * a[1]).isqrt();
@@ -1403,7 +1407,7 @@ pub fn depth_in(fixed: &Fixed, load: &Load, (p, q): (Vec3, Quat), f: &Quad) -> R
                 })
             };
             let ((a0, a1), (b0, b1)) = (shadow(&points), shadow(f));
-            least = least.min((a1.min(b1) - a0.max(b0)).max(0) / l);
+            least = least.min((a1 - b0).min(b1 - a0).max(0) / l);
         }
         deepest = deepest.max(i64::try_from(least).unwrap_or(i64::MAX));
     }
@@ -1411,7 +1415,8 @@ pub fn depth_in(fixed: &Fixed, load: &Load, (p, q): (Vec3, Quat), f: &Quad) -> R
 }
 
 /// Whether `load`, its carry's node going from `was` to `now` as it is written (a lift's track included: where the
-/// load is, not where its carriers have it), never goes deeper into a box it began in (#5733): `began`, each box with
+/// load is on the plan, not where its carriers have it; up, the heights it spans as it is carried), never goes deeper
+/// into a box it began in (#5733): `began`, each box with
 /// how deep it may be ([`depth_in`]), at every [`SWEEP_STEP`] of the way, each no deeper than the sample before. It may
 /// leave the box or hold its depth (slide along it). Else `carry-load-blocked`, naming where. Returns how deep it is in
 /// each at `now`.

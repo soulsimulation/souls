@@ -1838,6 +1838,113 @@ mod each_step {
         let end = carry.hoist.expect("a track").to.0.y;
         assert!(end.abs() <= 2, "its underside on the floor: {end}");
     }
+
+    /// The frame as carried, its node at (x, z) on the plan at its carried height, not turned: its length along x,
+    /// its width along z (#5733).
+    fn held_at(load: &Load, x: i64, z: i64) -> (replica::pose::Vec3, replica::pose::Quat) {
+        let (plan, band) = load.as_held().unwrap();
+        assert_eq!((plan.half_length, plan.half_width), (3_050_000, 600_000));
+        (
+            replica::pose::Vec3::new(x, (band[0] + band[1]) / 2, z),
+            replica::pose::Quat::IDENTITY,
+        )
+    }
+
+    /// A tall post (200 mm, 2 m) the frame began 120 mm into from its +z side, deeper than the frame is thick (76 mm):
+    /// it is as deep as the way out is far, 120 mm, not capped at the frame's thickness. Carried 50 mm further onto it
+    /// it is refused at the first sample deeper; 50 mm back off it, or 1 m along it, it passes, its depth after.
+    #[test]
+    fn a_load_begun_deeper_than_it_is_thick_in_a_tall_post_never_goes_deeper() {
+        use super::super::{depth_in, no_deeper};
+        let load = frame();
+        let p = post(0, 580_000, 100_000);
+        let fixed = Fixed::with_heights(vec![p], vec![[0, 2 * M]]);
+        let start = held_at(&load, 0, 0);
+        assert_eq!(depth_in(&fixed, &load, start, &p), Ok(120_000));
+        let began = [(p, 120_000)];
+        let r = no_deeper(&fixed, &load, start, held_at(&load, 0, 50_000), &began).unwrap_err();
+        assert_eq!(r.name, "carry-load-blocked");
+        let r = no_deeper(&fixed, &load, start, held_at(&load, 0, 400_000), &began).unwrap_err();
+        assert_eq!(
+            r.name, "carry-load-blocked",
+            "the post never comes to its middle"
+        );
+        assert_eq!(
+            no_deeper(&fixed, &load, start, held_at(&load, 0, -50_000), &began),
+            Ok(vec![70_000])
+        );
+        assert_eq!(
+            no_deeper(&fixed, &load, start, held_at(&load, M, 0), &began),
+            Ok(vec![120_000])
+        );
+    }
+
+    /// Slid along a wall it began 10 mm into, the frame is 10 mm in it all the way; with a post in each side, each is
+    /// held to its own depth: away from one is deeper into the other, refused either way, naming the deeper one.
+    #[test]
+    fn a_load_slides_along_a_box_and_is_held_to_each_of_two_boxes_by_itself() {
+        use super::super::{depth_in, no_deeper};
+        let load = frame();
+        let wall: Quad = [
+            [-8 * M, 590_000],
+            [8 * M, 590_000],
+            [8 * M, 800_000],
+            [-8 * M, 800_000],
+        ];
+        let fixed = Fixed::with_heights(vec![wall], vec![[0, 2 * M]]);
+        for x in [-2 * M, -1_234_567, 0, 777_777, 2 * M] {
+            assert_eq!(
+                depth_in(&fixed, &load, held_at(&load, x, 0), &wall),
+                Ok(10_000)
+            );
+        }
+        assert_eq!(
+            no_deeper(
+                &fixed,
+                &load,
+                held_at(&load, 0, 0),
+                held_at(&load, 3 * M, 0),
+                &[(wall, 10_000)]
+            ),
+            Ok(vec![10_000])
+        );
+        let (a, b) = (
+            post(1_000_000, 650_000, 80_000),
+            post(-1_000_000, -670_000, 120_000),
+        );
+        let fixed = Fixed::with_heights(vec![a, b], vec![[0, 2 * M], [0, 2 * M]]);
+        let start = held_at(&load, 0, 0);
+        assert_eq!(depth_in(&fixed, &load, start, &a), Ok(30_000));
+        assert_eq!(depth_in(&fixed, &load, start, &b), Ok(50_000));
+        let began = [(a, 30_000), (b, 50_000)];
+        assert_eq!(
+            no_deeper(&fixed, &load, start, held_at(&load, 500_000, 0), &began),
+            Ok(vec![30_000, 50_000])
+        );
+        let r = no_deeper(&fixed, &load, start, held_at(&load, 0, -20_000), &began).unwrap_err();
+        assert!(r.detail.contains("(-1120, -790) mm"), "{}", r.detail);
+        let r = no_deeper(&fixed, &load, start, held_at(&load, 0, 20_000), &began).unwrap_err();
+        assert!(r.detail.contains("(920, 570) mm"), "{}", r.detail);
+    }
+
+    /// A box whose top is within [`RESTS_ON`] above the frame's underside as carried is under it, not in it (0); a
+    /// micrometre more and it is in it by that much.
+    #[test]
+    fn a_load_within_a_millimetre_of_a_box_top_rests_on_it() {
+        use super::super::{RESTS_ON, depth_in};
+        let load = frame();
+        let at = held_at(&load, 0, 0);
+        let (_, band) = load.as_held().unwrap();
+        let under = post(0, 0, M);
+        let depth = |top: i64| {
+            let fixed = Fixed::with_heights(vec![under], vec![[0, top]]);
+            depth_in(&fixed, &load, at, &under).unwrap()
+        };
+        assert_eq!(depth(band[0]), 0);
+        assert_eq!(depth(band[0] + RESTS_ON), 0);
+        assert_eq!(depth(band[0] + RESTS_ON + 1), 1);
+        assert_eq!(depth(band[0] + 30_000), 29_000);
+    }
 }
 
 /// 0.135 R2 (#2814): a long load turned through a door narrower than it is long, by the search over its poses; every
