@@ -1,0 +1,44 @@
+{
+  "schema": "souls-named-batch/1",
+  "world": "eden-2026",
+  "note": "Eden showcase S11 (#6228): the barn and the market pavilion become craft workshops. Adds only; nothing moved or removed.",
+  "ops": [
+    {"op": "place", "name": "showcase-makers-papermaking", "kind": "eden:papermaking_station", "in": "eden-barn-1/Barn", "at": [5.43, 0, -1.25], "yaw": 4.7124, "title": "Papermaking station"},
+    {"op": "place", "name": "showcase-makers-pottery", "kind": "eden:pottery_bench", "in": "eden-barn-1/Barn", "at": [5.48, 0, 0.6], "yaw": 4.7124, "title": "Pottery bench"},
+    {"op": "place", "name": "showcase-makers-loom", "kind": "eden:table_loom", "in": "eden-barn-1/Barn", "at": [2.7, 0, 0.9], "yaw": 4.7124, "title": "Table loom"},
+    {"op": "place", "name": "showcase-makers-vice", "kind": "eden:bench_vice", "in": "eden-barn-1/Barn", "at": [2.7, 0, -0.3], "yaw": 4.7124, "title": "Bench vice"},
+    {"op": "place", "name": "showcase-makers-carving", "kind": "eden:wood_carving_bench", "in": "eden-barn-1/Barn", "at": [-3.3, 0, -1.2], "yaw": 1.5708, "title": "Wood carving bench"},
+    {"op": "place", "name": "showcase-makers-blank-1", "kind": "eden:wooden_blank", "on": "showcase-makers-carving", "slot": "top", "title": "Wooden blank"},
+    {"op": "place", "name": "showcase-makers-blank-2", "kind": "eden:wooden_blank", "on": "barn-craft-table", "title": "Wooden blank"},
+    {"op": "place", "name": "showcase-makers-blank-3", "kind": "eden:wooden_blank", "on": "barn-craft-table", "title": "Wooden blank"},
+    {"op": "place", "name": "showcase-makers-leather", "kind": "eden:leatherworking_bench", "in": "eden-barn-1/Barn", "at": [-4.2, 0, 3.45], "yaw": 3.1416, "title": "Leatherworking bench"},
+    {"op": "place", "name": "showcase-makers-candles", "kind": "eden:candle_mold_bench", "in": "eden-barn-1/Barn", "at": [-2.8, 0, 3.55], "yaw": 3.1416, "title": "Candle mould bench"},
+
+    {"op": "place", "name": "showcase-makers-bookbinding", "kind": "eden:bookbinding_bench", "in": "eden-market-1/Pavilion", "at": [-4.6, 0, -2.35], "yaw": 0, "title": "Bookbinding bench"},
+    {"op": "place", "name": "showcase-makers-braid", "kind": "eden:braid_frame", "in": "eden-market-1/Pavilion", "at": [-2.6, 0, -2.5], "yaw": 0, "title": "Braid frame"},
+    {"op": "place", "name": "showcase-makers-folding", "kind": "eden:folding_desk", "in": "eden-market-1/Pavilion", "at": [2.0, 0, -2.4], "yaw": 0, "title": "Paper folding desk"},
+    {"op": "place", "name": "showcase-makers-mosaic", "kind": "eden:mosaic_board", "in": "eden-market-1/Pavilion", "at": [4.4, 0, -2.45], "yaw": 0, "title": "Mosaic board"},
+    {"op": "place", "name": "showcase-makers-mosaic-tile-1", "kind": "eden:mosaic_tile", "on": "showcase-makers-mosaic", "slot": "cell_a1", "title": "Mosaic tile"},
+    {"op": "place", "name": "showcase-makers-mosaic-tile-2", "kind": "eden:mosaic_tile", "on": "showcase-makers-mosaic", "slot": "cell_b2", "title": "Mosaic tile"},
+
+    {"op": "place", "name": "showcase-makers-desk-embroidery", "kind": "eden:school_desk", "in": "eden-market-1/Pavilion", "at": [-4.6, 0, 2.3], "yaw": 3.1416, "title": "Embroidery table"},
+    {"op": "place", "name": "showcase-makers-embroidery", "kind": "eden:embroidery_hoop", "on": "showcase-makers-desk-embroidery", "title": "Embroidery hoop"},
+    {"op": "place", "name": "showcase-makers-desk-spindle", "kind": "eden:school_desk", "in": "eden-market-1/Pavilion", "at": [-3.2, 0, 2.3], "yaw": 3.1416, "title": "Spinning table"},
+    {"op": "place", "name": "showcase-makers-spindle", "kind": "eden:hand_spindle", "on": "showcase-makers-desk-spindle", "title": "Hand spindle"},
+    {"op": "place", "name": "showcase-makers-desk-knots", "kind": "eden:school_desk", "in": "eden-market-1/Pavilion", "at": [-1.8, 0, 2.3], "yaw": 3.1416, "title": "Knot table"},
+    {"op": "place", "name": "showcase-makers-knots", "kind": "eden:knot_board", "on": "showcase-makers-desk-knots", "title": "Knot board"},
+    {"op": "place", "name": "showcase-makers-desk-quilling", "kind": "eden:school_desk", "in": "eden-market-1/Pavilion", "at": [1.8, 0, 2.3], "yaw": 3.1416, "title": "Quilling table"},
+    {"op": "place", "name": "showcase-makers-quilling", "kind": "eden:quilling_board", "on": "showcase-makers-desk-quilling", "title": "Quilling board"},
+    {"op": "place", "name": "showcase-makers-desk-print", "kind": "eden:school_desk", "in": "eden-market-1/Pavilion", "at": [3.2, 0, 2.3], "yaw": 3.1416, "title": "Block printing table"},
+    {"op": "place", "name": "showcase-makers-print", "kind": "eden:block_print_sheet", "on": "showcase-makers-desk-print", "title": "Block print sheet"},
+    {"op": "place", "name": "showcase-makers-desk-tiles", "kind": "eden:school_desk", "in": "eden-market-1/Pavilion", "at": [4.6, 0, 2.3], "yaw": 3.1416, "title": "Mosaic tile table"},
+    {"op": "place", "name": "showcase-makers-tile-1", "kind": "eden:mosaic_tile", "on": "showcase-makers-desk-tiles", "title": "Spare mosaic tile 1"},
+    {"op": "place", "name": "showcase-makers-tile-2", "kind": "eden:mosaic_tile", "on": "showcase-makers-desk-tiles", "title": "Spare mosaic tile 2"},
+    {"op": "place", "name": "showcase-makers-tile-3", "kind": "eden:mosaic_tile", "on": "showcase-makers-desk-tiles", "title": "Spare mosaic tile 3"}
+  ],
+  "views": [
+    {"name": "barn-east", "from": [85.5, 2.6, 54.2], "at": [92.5, 0.8, 49.8], "fov": 70},
+    {"name": "barn-west", "from": [90.8, 2.6, 54.2], "at": [84.0, 0.8, 50.0], "fov": 70},
+    {"name": "market", "from": [70.0, 3.0, 36.5], "at": [70.0, 0.8, 28.5], "fov": 70}
+  ]
+}
