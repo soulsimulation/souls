@@ -106,7 +106,10 @@ export function bodyAssetFiles(root: string, repo = resolve(import.meta.dirname,
     }
   }
   const required = [...FLOATER_MODELS.map((m) => m.id), 'pip', 'monster', 'ghost', 'centaur', ...CREATURE_IDS];
-  if (seen.size !== required.length || required.some((name) => !seen.has(name))) throw Error('body.assets-presets');
+  // #6265: a preset's earlier revision stays as `<preset>@<n>` beside the one its name wears.
+  const revision = (name: string) => /^(.+)@[1-9][0-9]*$/.exec(name)?.[1];
+  const current = [...seen].filter((name) => !revision(name));
+  if (current.length !== required.length || required.some((name) => !seen.has(name)) || [...seen].some((name) => revision(name) && !required.includes(revision(name)!))) throw Error('body.assets-presets');
   return [...files].map(([path, bytes]) => ({ path, bytes }));
 }
 
