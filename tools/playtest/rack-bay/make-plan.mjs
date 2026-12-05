@@ -14,14 +14,14 @@ export const PRESETS = Object.freeze({
 
 export const V1_PRESETS = Object.freeze({
   single_bay: {...PRESETS.single_bay, beamLevels: ['high', 'low']},
-  two_bays: {...PRESETS.two_bays, kind: 'mars:deck_row_2_no_stair', stair: false},
+  two_bays: {...PRESETS.two_bays, kind: 'mars:deck_row_2_no_stair', stair: false, beamLevels: ['high', 'low'], completeBays: true},
   corridor: PRESETS.corridor,
   partial_deck: {...PRESETS.two_bays, kind: 'mars:deck_partial_2', stair: false, plywoodBays: [1]},
   one_wall: PRESETS.one_wall,
 });
 
 export function makePlan(description, {kinds = libraryKinds()} = {}) {
-  const {baysLong = 1, baysWide = 1, levels = 2, deckMm = 1800, plywood = true, plywoodBays, stair = true, walls = [], kind = 'mars:made_plan', beamLevels = ['low', 'high']} = description;
+  const {baysLong = 1, baysWide = 1, levels = 2, deckMm = 1800, plywood = true, plywoodBays, stair = true, walls = [], kind = 'mars:made_plan', beamLevels = ['low', 'high'], completeBays = false} = description;
   if (levels !== 2) throw new Error('unsupported-levels: only the ground and 1.8 m deck are supported');
   if (deckMm !== 1800) throw new Error('unsupported-height: handing parts to higher floors is not supported');
   if (![baysLong, baysWide].every(n => Number.isSafeInteger(n) && n > 0)) throw new Error('invalid-bays');
@@ -34,6 +34,7 @@ export function makePlan(description, {kinds = libraryKinds()} = {}) {
   if (!Array.isArray(beamLevels) || beamLevels.length !== 2 ||
       !['low', 'high'].every(level => beamLevels.includes(level)))
     throw new Error('invalid-beam-level-order');
+  if (typeof completeBays !== 'boolean') throw new Error('invalid-complete-bays');
   const base = deckRow({bays: baysLong, deckMm, stair: stair ? {bay: 1, side: 'l'} : null, kind, kinds});
   // Explicit authored recipes serialize activity admission beside their slots.
   // Historical descriptions retain their original object layout and bytes.
@@ -48,9 +49,15 @@ export function makePlan(description, {kinds = libraryKinds()} = {}) {
   for (let bay = 1; bay <= baysLong; bay++) {
     if (bay > 1) order.push(`frame_${bay + 1}`);
     for (const level of beamLevels) for (const side of ['l', 'r']) order.push(`beam_${bay}_${level}_${side}`);
+    if (completeBays) {
+      order.push(...Object.keys(source).filter(n => n.startsWith(`joist_${bay}_`)));
+      if (sheetBays.has(bay)) order.push(...Object.keys(source).filter(n => n.startsWith(`sheet_${bay}_`)));
+    }
   }
-  order.push(...Object.keys(source).filter(n => n.startsWith('joist_')));
-  order.push(...Object.keys(source).filter(n => n.startsWith('sheet_') && sheetBays.has(Number(n.split('_')[1]))));
+  if (!completeBays) {
+    order.push(...Object.keys(source).filter(n => n.startsWith('joist_')));
+    order.push(...Object.keys(source).filter(n => n.startsWith('sheet_') && sheetBays.has(Number(n.split('_')[1]))));
+  }
   if (stair) order.push('stair');
   const slots = {};
   // Adjacent sheet edges meet exactly. Each strip keeps its own structural

@@ -84,3 +84,9 @@ test('two-bay maker completes the passing first bay before starting the next',()
   assert.deepEqual(Object.keys(plan.slots).slice(0,13),Object.keys(makePlan(V1_PRESETS.single_bay).slots));
   assert.equal(write(plan),entry('deck_row_2_no_stair').toString('utf8'));
 });
+
+test('two-bay historical low-first plan remains reproducible and completion option is explicit',()=>{
+  const historical=makePlan({...PRESETS.two_bays,kind:'mars:deck_row_2_no_stair',stair:false});
+  assert.equal(createHash('sha256').update(write(historical)).digest('hex'),'e635511bd7d5eb7c8b9a8fe04153c7e26eabec19470a129b26b3609c9f92a677');
+  for(const completeBays of ['true',1,null])assert.throws(()=>makePlan({...V1_PRESETS.two_bays,completeBays}),/invalid-complete-bays/);
+});

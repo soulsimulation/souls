@@ -21,6 +21,13 @@ single-bay entry through the CLI, pass its complete V1 description:
 node tools/playtest/rack-bay/make-plan.mjs '{"kind":"mars:deck_single","baysLong":1,"baysWide":1,"levels":2,"plywood":true,"stair":false,"beamLevels":["high","low"]}'
 ```
 
+The 25-place V1 recipe also uses high-first beams and maker-only
+`completeBays: true`: finish the first bay's 13 places, then add the next
+frame, high/low beams, joists and sheets. Its first-bay stock piles reuse the
+passing single-bay preparation translated by 1448 mm. Historical presets and
+old 25-place hashes remain explicit controls. This new revision is not yet a
+completed 25-place build.
+
 The joined runtime selects the committed V1 revision separately.
 `levels: 2` means ground plus the existing 1.8 m deck. Other storey counts and
 beam heights return a named unsupported reason; this tool does not implement

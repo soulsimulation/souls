@@ -29,9 +29,8 @@ test('single bay authors the high-first candidate beam piles before joining', ()
   }
 });
 
-test('the single-bay preparation change leaves every other preset byte intact', () => {
+test('the bay preparation changes leave every other preset byte intact', () => {
   const retained = {
-    two_bays: 'eb911e74bfab0d3c6ec093d5fe0665cf4371723ba1d093314f3f2b4c70d98f54',
     partial_deck: '0288734796f5113b10dc695209b81c6713f4b2cbdec3af163e1bf9b6172a2f8a',
     corridor: '4677703b978c904c3252f5136d7f6577c24cf3cb942dfa9d287def7c61a3d533',
     one_wall: '8f20bdfd4990e0f947f27db1ba0815392a42a6e2c094be5cafed4d97fabc88ad',

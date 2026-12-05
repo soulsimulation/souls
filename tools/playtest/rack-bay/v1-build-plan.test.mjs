@@ -34,12 +34,17 @@ const original = {
 };
 for (const [name, hash] of Object.entries(original)) test(`V1 ${name} preserves retained creator staging operations`, () => {
   const parts = setupParts(name, 'fixture-ground');
-  // The single-bay profile deliberately moves only these two stock x coordinates.
-  // Restore their historical values to retain the full original-operation control;
+  // Restore the three accepted first-bay staging changes to retain the original-operation control;
   // build-setup.test.mjs separately checks the exact new authored coordinates.
   if (name === 'single_bay') for (const part of parts) {
     if (part.place === 'beam_1_low_l') part.op.at[0] = 4 - 3.5;
     if (part.place === 'beam_1_high_l') part.op.at[0] = 4 - 3.6;
+    if (part.place === 'sheet_1_2') part.op.at = [-0.9000000000000004, 0, 10.307];
+  }
+  if (name === 'two_bays') for (const part of parts) {
+    if (part.place === 'beam_1_low_l') part.op.at[0] = 4 - 3.5;
+    if (part.place === 'beam_1_high_l') part.op.at[0] = 4 - 3.6;
+    if (part.place === 'sheet_1_2') part.op.at = [-0.9000000000000004, 0, 8.859];
   }
   assert.equal(createHash('sha256').update(JSON.stringify(parts)).digest('hex'), hash);
 });
