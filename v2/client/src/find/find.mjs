@@ -164,12 +164,20 @@ export function find(rows, words, { limit = 8, within, metres, kinds, kindRows =
   if (rows instanceof Map) {
     list = rows.values();
     x = indexOf(rows, kinds);
-    // K16: the places holding rows by their outlines; a word naming a place reaches the rows it holds
+    // K16: the places holding rows by their outlines. A row the words score holds every word, in its own words or a
+    // holding place's: so the rows held by the places one word names are enough, the word whose places hold fewest
+    // (none, when a word names no place: every row it scores then holds that word itself, and the index has it).
     ins = insideOf(rows);
     if (x) {
       hits = new Set();
       for (const w of q) rowsHit(x, w, hits);
-      for (const g of ins.places.values()) if (q.some((w) => hit(w, placeWordsOf(g.row)))) for (const id of ins.holds(g.id)) hits.add(rows.get(id));
+      let fewest = null;
+      for (const w of q) {
+        const named = [...ins.places.values()].filter((g) => hit(w, placeWordsOf(g.row))), n = named.reduce((s, g) => s + ins.holds(g.id).length, 0);
+        if (!fewest || n < fewest.n) fewest = { named, n };
+        if (!n) break;
+      }
+      for (const g of fewest.named) for (const id of ins.holds(g.id)) hits.add(rows.get(id));
     }
   }
   for (const row of list) {

@@ -54,8 +54,8 @@ export function fromRing(pts, x, z) {
 
 // Kept from the last read, by id, checked by value before each use (so any set of rows, a copy's or one `find` named
 // differently, reads right; reuse only saves the work). `frames`: id -> {up, pos, rot, level, f}; `held`: id -> {f,
-// token, list}; `geo`: place id -> {f, own, g}.
-let kept = { frames: new Map(), held: new Map(), geo: new Map(), key: '', token: {} };
+// self, list}; `geo`: place id -> {f, own, g}; `all`: the places' geometries.
+let kept = { frames: new Map(), held: new Map(), geo: new Map(), all: new Set() };
 const DONE = new WeakMap();
 let serial = 0;
 
@@ -68,18 +68,19 @@ let serial = 0;
 export function insideOf(rows) {
   const done = DONE.get(rows);
   if (done) return done;
-  const was = kept, frames = new Map(), now = new Map();
+  const was = kept, frames = new Map();
   /** A row's frame in the world's (µm, a unit quaternion), the same object while its pose and its parents' are. */
   const frameOf = (id, depth = 0) => {
-    if (now.has(id)) return now.get(id);
+    const has = frames.get(id);
+    if (has) return has.f;
     const r = rows.get(id);
     if (!r || depth > 64) return null;
-    const up = r.parent ? frameOf(r.parent, depth + 1) : null, pos = r.pos ?? [0, 0, 0], rot = r.rot ?? [ONE, 0, 0, 0], level = r.level;
+    const up = r.parent ? frameOf(r.parent, depth + 1) : null, pos = r.pos, rot = r.rot, level = r.level;
     const old = was.frames.get(id);
-    const f = old && old.up === up && old.level === level && same(old.pos, pos) && same(old.rot, rot) ? old.f
-      : up ? { pos: turn(up.rot, pos).map((c, k) => c + up.pos[k]), rot: times(up.rot, rot) } : { pos, rot: times([1, 0, 0, 0], rot) };
+    if (old && old.up === up && old.level === level && same(old.pos, pos) && same(old.rot, rot)) { frames.set(id, old); return old.f; }
+    const p = pos ?? [0, 0, 0], q = rot ?? [ONE, 0, 0, 0];
+    const f = up ? { pos: turn(up.rot, p).map((c, k) => c + up.pos[k]), rot: times(up.rot, q) } : { pos: p, rot: times([1, 0, 0, 0], q) };
     frames.set(id, { up, pos, rot, level, f });
-    now.set(id, f);
     return f;
   };
   // The places, each with its ring in the world's frame, kept while its record and frame are the same.
@@ -90,12 +91,13 @@ export function insideOf(rows) {
     if (!f) continue;
     const old = was.geo.get(r.id);
     const g = old && old.f === f && old.own === r.own ? old.g : placeGeo(r, f, rows);
-    geo.set(r.id, { f, own: r.own, g });
+    geo.set(r.id, old?.g === g ? old : { f, own: r.own, g });
     places.set(r.id, g);
   }
-  // The places as a whole: the same token while every place is, so a row's answer is kept with it.
-  const key = [...places.values()].map((g) => g.n).sort((a, b) => a - b).join(' ');
-  const token = key === was.key ? was.token : {};
+  // The places that changed since the last read (made, removed or changed): only a row in one of their boxes, before
+  // or now, is tested again.
+  const all = new Set(places.values()), changed = [...all].filter((g) => !was.all.has(g)).concat([...was.all].filter((g) => !all.has(g)));
+  const inChanged = (x, z) => changed.some((g) => x >= g.box[0] && x <= g.box[2] && z >= g.box[1] && z <= g.box[3]);
   // Each place in the grid's cells its box covers, or among the wide ones.
   const grid = new Map(), wide = [];
   for (const g of places.values()) {
@@ -122,31 +124,32 @@ export function insideOf(rows) {
     const u = under(r, g.in);
     return u.yes && (g.level === undefined || u.level === g.level);
   };
-  const held = new Map(), holds = new Map();
+  const held = new Map(), NONE = [];
   for (const r of rows.values()) {
     if (NOT_HELD.test(r.kind)) continue;
     const self = places.get(r.id), f = frameOf(r.id);
     if (!f) continue;
+    // A place's own point is its box's middle (it stands at the ground's origin); it is held only by larger places.
+    const x = self ? (self.box[0] + self.box[2]) / 2 : f.pos[0] / 1000, z = self ? (self.box[1] + self.box[3]) / 2 : f.pos[2] / 1000;
     const old = was.held.get(r.id);
-    let list;
-    if (old && old.f === f && old.token === token && old.self === self) list = old.list;
-    else {
-      // A place's own point is its box's middle (it stands at the ground's origin); it is held only by larger places.
-      const x = self ? (self.box[0] + self.box[2]) / 2 : f.pos[0] / 1000, z = self ? (self.box[1] + self.box[3]) / 2 : f.pos[2] / 1000;
-      const near = grid.get(`${Math.floor(x / GRID_MM)},${Math.floor(z / GRID_MM)}`) ?? [];
-      list = [...near, ...wide].filter((g) => holdsRow(g, r, x, z) && (!self || g.area > self.area)).sort(nearer).map((g) => g.id);
-    }
-    held.set(r.id, { f, token, self, list });
-    for (const p of list) (holds.get(p) ?? holds.set(p, []).get(p)).push(r.id);
+    if (old && old.f === f && old.self === self && !inChanged(x, z)) { held.set(r.id, old); continue; }
+    const near = grid.get(`${Math.floor(x / GRID_MM)},${Math.floor(z / GRID_MM)}`) ?? NONE;
+    const list = [...near, ...wide].filter((g) => holdsRow(g, r, x, z) && (!self || g.area > self.area)).sort(nearer);
+    held.set(r.id, { f, self, list: list.length ? list : NONE });
   }
-  kept = { frames, held, geo, key, token };
+  kept = { frames, held, geo, all };
+  let holds = null;
   const out = {
     places,
-    of: (id) => (held.get(id)?.list ?? []).map((p) => places.get(p)),
-    holds: (id) => holds.get(id) ?? [],
+    of: (id) => held.get(id)?.list ?? NONE,
+    /** The ids of the rows a place holds, worked out when first asked. */
+    holds: (id) => {
+      if (!holds) { holds = new Map(); for (const [row, h] of held) for (const g of h.list) (holds.get(g.id) ?? holds.set(g.id, []).get(g.id)).push(row); }
+      return holds.get(id) ?? NONE;
+    },
     /** The row's point in the world's frame, `[x, z]` mm (a place's: its box's middle), or null. */
     point: (id) => {
-      const g = places.get(id), f = now.get(id);
+      const g = places.get(id), f = frames.get(id)?.f;
       return g ? [(g.box[0] + g.box[2]) / 2, (g.box[1] + g.box[3]) / 2] : f ? [f.pos[0] / 1000, f.pos[2] / 1000] : null;
     },
   };
