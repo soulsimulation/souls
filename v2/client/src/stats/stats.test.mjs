@@ -44,6 +44,20 @@ test('A3: per achieved intent, the commands, the bytes printed and the first sen
   assert.deepEqual([s.perIntent.commands, s.perIntent.bytes], [2.5, 1210]);
 });
 
+test('a part of a command (a wait\'s last read, a rise first) adds its bytes, not a command', () => {
+  const s = stats([
+    { t: T, k: 'cmd', op: 'find', bytes: 200 },
+    { t: T + 1, k: 'send', seq: 1, ranked: 1 },
+    { t: T + 2, k: 'cmd', op: 'act', bytes: 300 },
+    { t: T + 3, k: 'answer', seq: 1, cause: 'accepted-first', achieved: true },
+    { t: T + 4, k: 'cmd', op: 'receipt', bytes: 500, part: true },
+    { t: T + 5, k: 'send', seq: 2, ranked: 1 },
+    { t: T + 6, k: 'cmd', op: 'act', bytes: 100 },
+    { t: T + 7, k: 'answer', seq: 2, cause: 'accepted-first', achieved: true },
+  ]);
+  assert.deepEqual(s.last.map(({ commands, bytes }) => [commands, bytes]), [[2, 500], [1, 600]]);
+});
+
 test('A3: an answer\'s kind and reason make its cause, and a receipt is achieved', () => {
   assert.equal(causeOf(1, '-', 1), 'accepted-first');
   assert.equal(causeOf(1, '-', 3), 'accepted-rank-unstated');

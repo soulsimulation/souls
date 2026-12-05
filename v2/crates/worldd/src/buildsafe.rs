@@ -472,6 +472,14 @@ pub fn with_buildings(
 /// width and depth about its origin, its height up from it), its walkable lane included, even where the ground would
 /// let it stand there afterwards. `planned` is the edit as the check planned it, `souls` the bodies G2 judges. The
 /// walk boxes a placed thing gets are as before ([`stand_as_kinds`]); this judges the bounds alone.
+///
+/// A set of a node's borrowed kind (field 27, `import_eden::F_ENTRY`) is judged as a place of that kind where the
+/// node stands (#6136): refused by name where the place would be. A node that borrows its kind's bounds and whose
+/// field 12 is explicitly empty (a labelled part: no walk box, nothing drawn of the lent kind) is not judged by the
+/// lent bounds, so a part labelled where a Soul stands is accepted. Empty means empty on the place's own fields (or,
+/// for a node the batch did not place, before the batch) and still after it: a later set of field 12 never switches
+/// the judgement off for a place whose floors and ways were added from its fields. A place's own kind's bounds are always judged, as
+/// well as any it borrows: a drawn thing never lands on a Soul by borrowing a kind with smaller bounds, or none.
 pub fn bounds_clear(
     copy: &Replica,
     planned: &sim::edit::Planned,
@@ -479,32 +487,67 @@ pub fn bounds_clear(
     souls: &[Who],
     names: replica::ids::Minter,
 ) -> Result<(), replica::edit::Refused> {
-    use replica::edit::{Op, Unsafe};
+    use replica::edit::{Op, Ref, Unsafe};
+    use replica::encode::Value;
     use sim::ground::scene::{slot_point, xform_to};
-    let bounded: Vec<(usize, u64, [i64; 3])> = planned
-        .checked
-        .edit
-        .ops
+    let bounds = |entry: &str| -> Option<[i64; 3]> {
+        let b = entries
+            .get(entry)?
+            .get("geometry")?
+            .get("bounds_mm")?
+            .arr()?;
+        let mm = |k: usize| match b.get(k) {
+            Some(Json::Int(n)) => i64::try_from(*n).ok(),
+            _ => None,
+        };
+        Some([mm(0)?, mm(1)?, mm(2)?])
+    };
+    let empty = |v: Option<&Value>| matches!(v, Some(Value::Array(rows)) if rows.is_empty());
+    let ops = &planned.checked.edit.ops;
+    // Whether `node`'s field 12 is explicitly empty as the batch found or placed it: on the place's own fields for a
+    // node it places (never a later set: a place's floors and ways are added from its own fields), else on the copy.
+    let placed_empty = |node: Ref| match node {
+        Ref::New(n) => ops.iter().any(|op| match op {
+            Op::Place { name, fields, .. } => *name == n && empty(fields.get(&F_SOLIDS)),
+            _ => false,
+        }),
+        Ref::Node(id) => {
+            let t = copy.tree();
+            t.handle(id)
+                .and_then(|h| t.node(h))
+                .is_some_and(|n| empty(n.fields().get(&F_SOLIDS)))
+        }
+    };
+    // (operation, node, bounds, whether they are a borrowed kind's over a field 12 the batch found or placed empty).
+    let bounded: Vec<(usize, Ref, [i64; 3], bool)> = ops
         .iter()
         .enumerate()
-        .filter_map(|(i, op)| {
-            let Op::Place {
+        .flat_map(|(i, op)| match op {
+            // A place is judged by its own kind's bounds and, when it borrows one, by the lent kind's too.
+            Op::Place {
                 name, kind, fields, ..
-            } = op
-            else {
-                return None;
-            };
-            let b = entries
-                .get(import_eden::entry_name(kind.as_str(), fields))?
-                .get("geometry")?
-                .get("bounds_mm")?
-                .arr()?;
-            let mm = |k: usize| match b.get(k) {
-                Some(Json::Int(n)) => i64::try_from(*n).ok(),
-                _ => None,
-            };
-            Some((i, *name, [mm(0)?, mm(1)?, mm(2)?]))
+            } => {
+                let lent = match fields.get(&import_eden::F_ENTRY) {
+                    Some(Value::Text(e)) => bounds(plain(e.as_str())),
+                    _ => None,
+                };
+                let skips = empty(fields.get(&F_SOLIDS));
+                [
+                    bounds(plain(kind.as_str())).map(|b| (i, Ref::New(*name), b, false)),
+                    lent.map(|b| (i, Ref::New(*name), b, skips)),
+                ]
+            }
+            Op::Set {
+                node,
+                field: import_eden::F_ENTRY,
+                to: Value::Text(e),
+            } => [
+                bounds(plain(e.as_str())).map(|b| (i, *node, b, placed_empty(*node))),
+                None,
+            ],
+            _ => [None, None],
         })
+        .flatten()
         .collect();
     if bounded.is_empty() || souls.is_empty() {
         return Ok(());
@@ -532,10 +575,23 @@ pub fn bounds_clear(
             Some((w, xform_to(tree, h, gh).ok()?.point(p).ok()?))
         })
         .collect();
-    for (i, name, [w, h, d]) in bounded {
-        let Some(th) = done.names.get(&name).and_then(|id| tree.handle(*id)) else {
+    for (i, node, [w, h, d], skips) in bounded {
+        let id = match node {
+            Ref::New(name) => done.names.get(&name).copied(),
+            Ref::Node(id) => Some(id),
+        };
+        let Some(th) = id.and_then(|id| tree.handle(id)) else {
             continue;
         };
+        // An explicitly empty field 12, as placed or found and still after the batch: no walk box, so the lent kind's
+        // bounds stand over nothing.
+        if skips
+            && tree
+                .node(th)
+                .is_some_and(|n| empty(n.fields().get(&F_SOLIDS)))
+        {
+            continue;
+        }
         let Ok(x) = xform_to(tree, th, gh) else {
             continue;
         };
