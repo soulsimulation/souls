@@ -8540,7 +8540,7 @@ fn edit_checker(
                             let mut e = e;
                             buildsafe::with_buildings(&mut e, &entries, &world.kinds)
                                 .and_then(|parts| {
-                                    buildsafe::stand_as_kinds(&mut e, &entries, &structure, &parts);
+                                    buildsafe::stand_as_kinds(&mut e, &entries, &structure, &parts)?;
                                     buildsafe::rest_as_kinds(&mut e, &entries, copy.tree(), &parts);
                                     crate::assembly::turned_into_slots(
                                         &mut e,
