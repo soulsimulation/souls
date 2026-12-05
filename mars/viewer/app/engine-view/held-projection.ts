@@ -1,7 +1,11 @@
 /** Canonical held pictures: native identity/slot/local pose, declared resources and measured rig palms only. */
 import * as THREE from 'three';
 import type { HeldEntry, HeldSet } from './held-entry.ts';
-export type NativeHands = { body: string; kindHash: string; resources: readonly (readonly [string, number, number?])[] };
+/** Who says which slot is which hand: a catalogue body's hash-verified kind file (`kindHash`), or, for a body that
+ *  wears none, the world itself (`kind`: the default body's exact pinned kind its node field 146 names, #5068). */
+export type NativeHands = { body: string; kindHash?: string; kind?: string; resources: readonly (readonly [string, number, number?])[] };
+const HASH = /^[a-f0-9]{64}$/, PINNED = /^[^\s:@]+:[^\s@]+@\S+$/;
+const spoken = (b: NativeHands): boolean => b.kindHash !== undefined ? HASH.test(b.kindHash) : PINNED.test(b.kind ?? '');
 export type HeldPicture = { object: THREE.Object3D; grip: readonly [number, number, number]; bounds?: {min: readonly [number,number,number]; max: readonly [number,number,number]}; dispose(): void };
 export type HeldPictureFactory = (entry: HeldEntry, mode?:'probe') => HeldPicture | null;
 export type HeldProjection = { entry: HeldEntry; hand: 'left' | 'right' };
@@ -9,16 +13,20 @@ export type HeldProjection = { entry: HeldEntry; hand: 'left' | 'right' };
 /** Additive public body metadata is optional; malformed recorded fields never become a hand mapping. */
 export function nativeHandsOf(value: unknown): NativeHands | undefined {
   if (!value || typeof value !== 'object') return undefined;
-  const b = value as { nativeBody?: unknown; nativeKindHash?: unknown; nativeResources?: unknown };
-  if (typeof b.nativeBody !== 'string' || !b.nativeBody || typeof b.nativeKindHash !== 'string' || !/^[a-f0-9]{64}$/.test(b.nativeKindHash)
+  const b = value as { nativeBody?: unknown; nativeKindHash?: unknown; nativeKind?: unknown; nativeResources?: unknown };
+  const by = b.nativeKindHash !== undefined
+    ? typeof b.nativeKindHash === 'string' && HASH.test(b.nativeKindHash) ? {kindHash: b.nativeKindHash} : null
+    : typeof b.nativeKind === 'string' && PINNED.test(b.nativeKind) ? {kind: b.nativeKind} : null;
+  if (typeof b.nativeBody !== 'string' || !b.nativeBody || !by
     || !Array.isArray(b.nativeResources) || b.nativeResources.some(r => !Array.isArray(r) || r.length < 2 || r.length > 3
       || typeof r[0] !== 'string' || !Number.isSafeInteger(r[1]) || r[2] !== undefined && (!Number.isSafeInteger(r[2]) || r[2] < 1))) return undefined;
-  return {body:b.nativeBody,kindHash:b.nativeKindHash,resources:b.nativeResources};
+  return {body:b.nativeBody,...by,resources:b.nativeResources};
 }
 
-/** Unknown/default metadata is not a default left hand. Ambiguous slots/occupants are unsupported. */
+/** Unknown metadata is not a default left hand: only the hands a kind file or the world names. Ambiguous
+ *  slots/occupants are unsupported. */
 export function heldProjections(set: HeldSet | undefined, body: NativeHands | undefined): HeldProjection[] {
-  if (!set || !body || !/^[a-f0-9]{64}$/.test(body.kindHash)) return [];
+  if (!set || !body || !spoken(body)) return [];
   const hands = body.resources.filter(r => r[1] === 2 && r[2] !== undefined);
   if (new Set(hands.map(r => r[0])).size !== hands.length || new Set(hands.map(r => r[2])).size !== hands.length) return [];
   const entries = set.entries.filter(e => e.parent === body.body && e.slot !== null && e.rot.some(n => n !== 0));
