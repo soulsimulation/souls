@@ -6,7 +6,7 @@ import { recordedConsumeMove, type ConsumeMove } from '../../../../mars/viewer/a
 import type { MoveRec } from './source/source.ts';
 
 /** Old activity ids by content move name (`content/moves`); the rest of the moves are not gestures and draw nothing. */
-const GESTURES: Readonly<Record<string, string>> = {
+export const GESTURES: Readonly<Record<string, string>> = {
   wave: 'wave', bow: 'bow', clap: 'clap', nod: 'nod', shake_head: 'shake-head', cheer: 'cheer', point: 'point',
   dance: 'dance', jump: 'jump', stretch: 'stretch',
   // 0.134 B2: each its own pose, never another move's (shrug, look-around, slump, look and touch were drawn for this).
@@ -33,7 +33,7 @@ export const LOOP_HOLD = 700_000;
  *  when it began, world x and z in mm; whether it holds that body's hand. */
 /** The existing humanoid resource names, with the move’s authoritative phase times in world µs. */
 export type FormPress = { hand: 'left' | 'right'; start: number; contact: number; end: number; cut?: number; current?: boolean };
-export type Gesture = { press?: FormPress; point?: { hand: 'left' | 'right'; ends: readonly number[]; contact?: string }; start: number; end: number; activity: string | null; target?: string | null; toward?: [number, number] | [number, number, number]; hold?: boolean; run?: string };
+export type Gesture = { press?: FormPress; point?: { hand: 'left' | 'right'; ends: readonly number[]; contact?: string }; hand?: 'left' | 'right'; start: number; end: number; activity: string | null; target?: string | null; toward?: [number, number] | [number, number, number]; hold?: boolean; run?: string };
 
 export const isConsume = (name: string): boolean => name.slice(name.indexOf(':') + 1).split('@')[0] === 'consume';
 
@@ -111,7 +111,8 @@ export function gestureFrom(move: { name: string; start: number; ends: readonly 
     ? { hand: hands[0] === 'souls:hand-left' ? 'left' : 'right', start: move.start, contact: move.ends[0], end: last } : undefined;
   const point: Gesture['point'] = activity === 'point' && hands.length === 1 && move.target && toward?.every(Number.isFinite)
     ? { hand: hands[0] === 'souls:hand-left' ? 'left' : 'right', ends: [...move.ends], ...(move.contact ? { contact: move.contact } : {}) } : undefined;
-  return { ...(press ? { press } : {}), ...(point ? { point } : {}), start: move.start, end, activity: hold ? null : activity, ...(move.target ? { target: move.target } : {}), ...(toward ? { toward: [...toward] as [number, number] | [number, number, number] } : {}), ...(hold ? { hold } : {}), ...(move.run ? { run: move.run } : {}) };
+  const hand = hands.length === 1 ? hands[0] === 'souls:hand-left' ? 'left' : 'right' : undefined;
+  return { ...(press ? { press } : {}), ...(point ? { point } : {}), ...(hand ? { hand } : {}), start: move.start, end, activity: hold ? null : activity, ...(move.target ? { target: move.target } : {}), ...(toward ? { toward: [...toward] as [number, number] | [number, number, number] } : {}), ...(hold ? { hold } : {}), ...(move.run ? { run: move.run } : {}) };
 }
 
 /** Cosmetic named-target bearing only, metres/world µs. Retain the existing half-second point return. */
@@ -157,6 +158,17 @@ export function gestureNow(gestures: readonly Gesture[] | undefined, t: number):
 export function towardAt(gestures: readonly Gesture[] | undefined, t: number): [number, number] | null {
   const toward = gestureNow(gestures, t)?.toward;
   return toward ? [toward[0], toward[1]] : null;
+}
+
+/** How long a one-hand gesture's recorded hand still names the arm after its end, µs: past a wave's own return
+ *  (wave-blend.ts, 2 s) and a gesture's crossfade back to rest, so the arm that lowers is the arm that rose. */
+export const HAND_RETURN = 2_500_000;
+/** #6028: the hand the world recorded for the newest begun one-hand gesture, while it plays and returns; null when it
+ *  names two hands or none (drawn as it always was). */
+export function gestureHandAt(gestures: readonly Gesture[] | undefined, t: number): 'left' | 'right' | null {
+  let g: Gesture | undefined;
+  for (const candidate of gestures ?? []) if (candidate.start <= t) g = candidate;
+  return g?.hand && t < g.end + HAND_RETURN ? g.hand : null;
 }
 
 /** The activity of the gesture playing at world time t, or null (none, or a hand hold). */
