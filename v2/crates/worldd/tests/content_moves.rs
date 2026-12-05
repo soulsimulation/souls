@@ -89,6 +89,44 @@ fn a1_every_move_a_form_in_content_names_is_known() {
     );
 }
 
+/// The crank lamp's `crank` and the planter's `weed` and `pick` bind to moves the world's library has, found by the
+/// lookup that refused them `move-unknown` on every act (`sim::forms`), and `crank` adds 2 to the lamp's `charge`
+/// (field 28). Before, they named `crank` and `pick`, which no move file declares.
+#[test]
+fn the_crank_lamps_crank_and_the_planters_weed_and_pick_bind_known_moves() {
+    use skills::form_runner::{Effect, Step, bind, bind_effects};
+    let library = worldd::acts::library().expect("every move reads");
+    let entry = |p: &str| {
+        parse(&std::fs::read_to_string(format!("{}/content/kinds/{p}.json", root())).unwrap())
+            .unwrap()
+    };
+    for (path, form, mv) in [
+        ("lights/crank_lamp", "crank", "souls:turn"),
+        ("garden/planter", "weed", "souls:tug"),
+        ("garden/planter", "pick", "souls:tug"),
+    ] {
+        let steps = bind(&entry(path), form).expect("binds");
+        let moves: Vec<&str> = steps
+            .iter()
+            .filter_map(|s| match s {
+                Step::Move { name, .. } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        println!("{path} {form}: {moves:?}");
+        assert_eq!(moves, [mv], "{path} {form}");
+        assert!(
+            library.iter().any(|m| m.name.as_str() == mv),
+            "{mv} is in the library"
+        );
+    }
+    let effects = bind_effects(&entry("lights/crank_lamp"), "crank").expect("binds");
+    assert!(
+        matches!(effects.as_slice(), [Effect::Add { field: 28, by: 2 }]),
+        "{effects:?}"
+    );
+}
+
 #[test]
 fn a1_a_move_reads_as_b2s_fixture_gives_it() {
     let lib = worldd::acts::library().unwrap();
