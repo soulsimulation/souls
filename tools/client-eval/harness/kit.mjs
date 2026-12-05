@@ -94,6 +94,8 @@ export async function run({ dir, idleMs = 120_000, makeHarness = null, log = con
     const send = async (text) => { const r = await post('/v1/mailbox/put', { soul: mailboxSoul(wren.soul), text }); if (!r?.id) throw new Error(`mailbox put refused: ${JSON.stringify(r).slice(0, 200)}`); return { id: r.id, at: Date.now() }; };
     const closedAt = (id) => until(async () => { const m = await post('/v1/mailbox/read', { id }); return ['done', 'failed'].includes(m?.state) ? Date.now() : null; }, 180_000, 300);
     const attached = async () => { const a = (await command(wren, ['automation'])).lines.at(-1); return (a?.souls ?? []).find((s) => s.soul === wren.soul)?.listening?.attached === true; };
+    // A `next` read is open now (automation's "attached" also covers the turn after a delivery, ten minutes).
+    const waiting = async () => (await command(wren, ['status', '--soul', wren.soul])).lines.at(-1)?.listener?.next?.waiting === true;
 
     const turns = [];
     const ctx = { seat: wren, turns, command: (words, o) => command(wren, words, o), log };
@@ -111,8 +113,8 @@ export async function run({ dir, idleMs = 120_000, makeHarness = null, log = con
     // 1. Armed.
     let t0 = Date.now();
     await harness.start();
-    const armed = await until(attached, 30_000, 500);
-    rows.push({ step: '1 armed', pass: Boolean(armed), resumeS: secs(armed ? Date.now() - t0 : null), note: 'automation shows the Soul listening' });
+    const armed = await until(async () => (await waiting()) && attached(), 30_000, 500);
+    rows.push({ step: '1 armed', pass: Boolean(armed), resumeS: secs(armed ? Date.now() - t0 : null), note: `automation ${armed ? 'shows' : 'does not show'} the Soul listening` });
 
     // 2. An owner's message answered.
     const a2 = await answered('kit step 2: please answer');
@@ -129,9 +131,10 @@ export async function run({ dir, idleMs = 120_000, makeHarness = null, log = con
 
     // 4. The harness killed while idle, and between a hand and its answer, then started again.
     await harness.kill();
+    const dead = await until(async () => !(await waiting()), 30_000, 250);
     t0 = Date.now();
     await harness.start();
-    const back = await until(attached, 60_000, 500);
+    const back = dead && await until(waiting, 60_000, 250);
     const resumeMs = back ? Date.now() - t0 : null;
     harness.killOnNextHand = true;
     const m4 = await send('kit step 4: answer after your restart');
@@ -169,16 +172,16 @@ export async function run({ dir, idleMs = 120_000, makeHarness = null, log = con
     const next = (words = [], o) => command(wren, ['next', '--soul', wren.soul, ...words], o);
     // 7. The background process ended while `next` waits.
     let child = null;
-    const waiting = next([], { onChild: (c) => { child = c; } });
+    const open7 = next([], { onChild: (c) => { child = c; } });
     await sleep(3000);
     await command(wren, ['quit', '--soul', wren.soul]);
     await sleep(3000);
     const stillWaiting = child.exitCode === null;
     const m7 = await send('kit check 7: after the restart');
-    const r7 = await Promise.race([waiting, sleep(90_000).then(() => null)]);
+    const r7 = await Promise.race([open7, sleep(90_000).then(() => null)]);
     if (!r7) child.kill('SIGKILL');
     const printed7 = (r7?.lines ?? []).filter((l) => l.id === m7.id).length;
-    rows.push({ step: '7 client restart', pass: stillWaiting && r7?.code === 0 && printed7 === 1, note: `next ${stillWaiting ? 'waited' : 'exited'}; printed ${printed7}` });
+    rows.push({ step: '7 client restart', pass: stillWaiting && r7?.code === 0 && printed7 === 1, startS: secs(r7 ? Date.now() - m7.at : null), note: `next ${stillWaiting ? 'waited' : 'exited'}; printed ${printed7}` });
     await command(wren, ['ack', m7.id, 'kit: seen', '--close', 'done', '--soul', wren.soul]);
 
     // 8. An invitation and a name called between two runs.

@@ -32,6 +32,8 @@ export function request(socket, req, ms = 5000) {
       if (k >= 0) { clearTimeout(timer); c.end(); ok(JSON.parse(buf.slice(0, k))); }
     });
     c.on('error', (e) => { clearTimeout(timer); fail(e); });
+    // K25: a daemon that ended mid-request (quit, a crash) closes the socket with no answer: said now, not at the timeout.
+    c.on('close', () => { clearTimeout(timer); fail(Object.assign(new Error('daemon-closed'), { code: 'daemon-closed' })); });
   });
 }
 

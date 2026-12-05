@@ -425,6 +425,7 @@ const nextQueue = new NextQueue(state.next);
 const saveNext = () => { state.next = nextQueue.snapshot(); save(); };
 const NEXT_PRESENCE = 'next-listener', NEXT_LEASE_MS = 60_000, NEXT_KEEP_MS = 600_000;
 let nextListener = null, nextStops = [], nextSince = 0;
+const nextReads = new Set(); // the connections of the `next` reads open now (one whose caller died is not waiting)
 /** An event that needs a turn (an owner's message, an act's end while its message is open, an invitation, a name
  *  called) is queued for `next`, so a run that starts later still has it. */
 function queueForNext(e) {
@@ -439,7 +440,7 @@ function listenerOf() {
   const nextOn = awayControl.data.presence[NEXT_PRESENCE] > now;
   return { streams: live.length, presence: awayControl.present() ? 'held' : 'none',
     since: live.length ? new Date(Math.min(...live.map((s) => s.at))).toISOString() : null, answer: listeningOf(soulDirOf(home, soul))?.answer ?? null,
-    ...(nextOn ? { next: { since: new Date(nextSince).toISOString() } } : {}) };
+    ...(nextOn ? { next: { since: new Date(nextSince).toISOString(), waiting: [...nextReads].some((c) => !c?.destroyed) } } : {}) };
 }
 const note = (e) => {
   events.push(e);
@@ -1856,15 +1857,17 @@ async function answer(req, conn = null) {
       // listener's start, the wakes handed and not taken; returns at the first or empty at the timeout (`now`: at once).
       const id = String(req.listener ?? '');
       if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return { ok: false, code: 'next-listener', detail: 'a listener names itself: 1 to 64 letters, digits, - or _' };
-      // The newest listener wins; one this daemon has not seen (it restarted) is taken as the newest.
-      if (nextListener !== id) {
+      // The newest listener wins; one this daemon has not seen (it restarted) is taken as the newest. `--now` is a
+      // look, not a listener: it ends none.
+      if (req.now) { /* no listener */ } else if (nextListener !== id) {
         if (req.start !== true && nextListener !== null) return { ok: true, superseded: true, lines: [], daemon: process.pid };
         if (!(awayControl.data.presence[NEXT_PRESENCE] > Date.now())) nextSince = Date.now(); // attached anew, not a loop's next run
         nextListener = id;
         for (const w of nextStops.splice(0)) w();
       }
       const gen = streamGen, gone = () => conn?.destroyed === true;
-      const over = () => gone() || nextListener !== id || streamGen !== gen;
+      const superseded = () => !req.now && nextListener !== id;
+      const over = () => gone() || superseded() || streamGen !== gen;
       const ms = req.now ? 0 : Math.min(Math.max(Number(req.seconds ?? 30), 0), WAIT_MOST_S) * 1000, until = Date.now() + ms;
       if (req.now) {
         // As `pending`: a daemon just signed in waits for the gateway's first read of the mailbox.
@@ -1885,16 +1888,20 @@ async function answer(req, conn = null) {
       };
       let lines = collect();
       readerOpened();
+      const read = conn ?? {};
+      nextReads.add(read);
       try {
         while (lines.length === 0 && !over() && !req.now && Date.now() < until) {
           const free = wakes.nextFree(Date.now());
           const left = Math.min(until, free ?? until) - Date.now();
           let w;
-          await new Promise((ok) => { const t = setTimeout(ok, Math.max(left, 0)); w = () => { clearTimeout(t); ok(); }; wakers.push(w); nextStops.push(w); });
+          // A caller that died (a killed harness) ends its read at once, so it stops counting as a listener.
+          await new Promise((ok) => { const t = setTimeout(ok, Math.max(left, 0)); w = () => { clearTimeout(t); ok(); }; wakers.push(w); nextStops.push(w); conn?.once?.('close', w); });
           nextStops = nextStops.filter((x) => x !== w);
+          conn?.off?.('close', w);
           lines = collect();
         }
-      } finally { readerClosed(); }
+      } finally { readerClosed(); nextReads.delete(read); }
       if (lines.length) {
         saveNext();
         if (wokeHanded) saveWakes();
@@ -1904,7 +1911,7 @@ async function answer(req, conn = null) {
       }
       if (gone()) return { ok: false, code: 'reader-gone' };
       if (streamGen !== gen) return { ok: true, stopped: true, lines: [], daemon: process.pid };
-      if (nextListener !== id) return { ok: true, superseded: true, lines: [], daemon: process.pid };
+      if (superseded()) return { ok: true, superseded: true, lines: [], daemon: process.pid };
       return { ok: true, lines, daemon: process.pid, queue: nextQueue.view(), ...(lines.length ? {} : { timedOut: true }) };
     }
     case 'stream-stop': {
