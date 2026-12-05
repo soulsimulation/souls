@@ -52,7 +52,11 @@
 //                                             still-running line saying how to check; at once, with when the world
 //                                             ends it, for an act it gives longer (a held dance)
 //   souls.mjs inspect <id>                    the thing as the copy holds it and its own offers, each with its parameters
-//                                             and the act that sends it; asks the world nothing (#3686)
+//                                             and the act that sends it, and its related rows: what it is part of, its
+//                                             parts, what is near and the nearest of its kind (K11); asks the world nothing (#3686)
+//   souls.mjs browse [<id>] [--kind <k>] [--all] [--cursor n]   what a row holds, a page at a time, each with its
+//                                             kind, scale and how many it holds; no id: the top of the world. More than
+//                                             a page of few kinds: the kinds, then --kind <k> its rows, --all all (K11)
 //   souls.mjs object <id> [<offer> [<name>=<value>... | '<params json>']]   no offer: inspect's offers; an offer:
 //                                             sent through act, `<offer>:<id>` with its arguments (#3686)
 //   souls.mjs can <act> [<arg id>...]         the daemon's local check (R8): yes, no with the reason, or unknown
@@ -145,6 +149,10 @@
 //                                             `in 10m`), a world time (`20:00`), or R9's pattern as JSON. The daemon
 //                                             sends it, with no model turn
 //   souls.mjs schedule [list] | schedule remove <id>   the entries and what became of each
+//   souls.mjs reflex [list] | reflex add accept <kind> <soul id>... [--hours <n>] [--max <n>] --yes
+//            | reflex add '<rule json>' --yes | reflex remove <id>
+//                                             answers in the client with no model turn (K30, ./reflex.mjs); each
+//                                             expires and has a firing limit; add only on the owner's yes
 //   souls.mjs dashboard [--json]              a local page of the home (its address printed; --json: the facts as text):
 //                                             each Soul's world and state, its daemon, accounts and unread news; read
 //                                             here, asks no world (#3708, #6084)
@@ -165,7 +173,8 @@
 //                                             {"in":"<id>"}; asks the world nothing
 //   souls.mjs batch '<json list>'             several read commands in one call: [{"look":{}},{"find":"library"},
 //                                             {"inspect":"<id>"}]; a write in it is refused, not sent (#3704)
-//   souls.mjs catalog                         the kinds in the copy, how many of each, and their offers where known
+//   souls.mjs catalog [--cursor n]            the kinds in the copy, how many of each, where the nearest is, and their
+//                                             offers where known, a page at a time (K11)
 //   souls.mjs context [<words>] [--cursor n] [--kinds]  the named places and things, with the world's text for them (#3704)
 //   souls.mjs views <name> [<name>...] [--out f.png]   reference pictures: each drawn here as shoot draws it (#3704)
 //   any of them [--soul <id>]                 which Soul, when the home has more than one
@@ -406,7 +415,7 @@ if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
       out(await runView(process.argv.slice(3), { home, env: process.env, map: process.argv[2] === 'map', askOf }));
       process.exit(0);
     }
-    if (refused && process.argv[2] !== 'upgrade') throw Object.assign(new Error(detail), { code: refused });
+    if (refused && process.argv[2] !== 'upgrade') throw Object.assign(new Error(detail), { code: refused, ...(asked.ask ? { ask: asked.ask } : {}) });
     if (asked.home) {
       const answer = await homeCommand(home, asked.home, asked.args, { onAsk: (a) => out({ ok: true, step: 'approve', ...a }) });
       // #5923: retiring one Soul leaves the away job serving the others; the answer says so.
@@ -528,7 +537,7 @@ if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
       process.exitCode = 2;
     } else {
       const update = await updating;
-      out(withDoctor({ ok: false, code: e.code ?? 'failed', detail: String(e.message ?? e).slice(0, 200), ...(update ? { update } : {}) }, newsHome));
+      out(withDoctor({ ok: false, code: e.code ?? 'failed', detail: String(e.message ?? e).slice(0, 200), ...(e.ask ? { ask: e.ask } : {}), ...(update ? { update } : {}) }, newsHome));
       process.exitCode = 1;
     }
   }

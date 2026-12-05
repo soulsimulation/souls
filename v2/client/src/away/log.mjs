@@ -26,6 +26,16 @@ export function logWake(home, wake, event, { soul, turnId = null, outcome = null
   return row;
 }
 const HOUR = 3_600_000;
+/** Each ended away turn since `from`, once by its id, with the tokens its harness reported (null: none). */
+export function turnTokens(rows, from = -Infinity) {
+  const turns = new Map();
+  for (const r of rows) {
+    if (!r.turnId || !('tokens' in r) || turns.has(r.turnId)) continue;
+    const at = Date.parse(r.at);
+    if (Number.isFinite(at) && at >= from) turns.set(r.turnId, { at, tokens: r.tokens });
+  }
+  return turns;
+}
 /**
  * #5887: tokens per away turn and per away hour, over the last 24 hours of the log. A turn's end rows each carry the
  * whole turn's tokens, so each turn is counted once, by its id. Per away hour divides by the hours away was on in
@@ -33,12 +43,7 @@ const HOUR = 3_600_000;
  * with no count from their harness.
  */
 export function tokenSummary(rows, { now = Date.now(), enabledAt = null } = {}) {
-  const from = now - 24 * HOUR, turns = new Map();
-  for (const r of rows) {
-    if (!r.turnId || !('tokens' in r) || turns.has(r.turnId)) continue;
-    const at = Date.parse(r.at);
-    if (Number.isFinite(at) && at >= from) turns.set(r.turnId, { at, tokens: r.tokens });
-  }
+  const from = now - 24 * HOUR, turns = turnTokens(rows, from);
   const reported = [...turns.values()].filter((t) => Number.isFinite(t.tokens?.total));
   const sum = (list) => list.reduce((n, t) => n + t.tokens.total, 0), day = sum(reported);
   const hours = Math.max((now - Math.max(from, Number.isFinite(enabledAt) ? enabledAt : from)) / HOUR, 1);

@@ -160,7 +160,12 @@ frame (N16, against T2).
   Delaunay triangulation).
 - **Portal:** the edge a walker crosses between two triangles or two patches.
 - **String pulling** (the funnel method): turning a chain of triangles into the shortest bent line through
-  their portals.
+  their portals. It is the shortest line only for the chain it is given: on a piece with a hole (a pond, a box)
+  there is a chain each side of the hole. So the line inside one piece (#5595) is straight where the two ends walk
+  straight to each other; else, on a piece with a hole, the shorter of the pulled line and an exact search over the
+  piece's turning corners (where its edge turns by more than a half turn). A point where a hole touches the
+  piece's edge has no width: a line bends there only on one side, never passes through it. A body started on it
+  leaves on the side its own place (µm) is on.
 - **Raster:** a grid of small cells. Today's walk grid has 0.1 m cells.
 - **ORCA:** a published method of crowd avoidance in which each walker treats each neighbour as a hard limit
   on its own velocity.
