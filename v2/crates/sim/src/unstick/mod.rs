@@ -35,7 +35,8 @@
 //!   step is guarded as a walk's step is (#4215, #6178): one that would close on a body near it on its level ends the
 //!   step where the body stands (`Ladder::guard_steps`). A body staying by its own order (E3;
 //!   `Runner::staying`) is sent nothing and never moved, and the walker passes it (other bodies are a preference, not
-//!   a wall).
+//!   a wall), except where it stands on a crossing's landing with no free spot beside it: the crossing is held
+//!   (#6263).
 //! - **The last rung.** A body found on illegal ground (by [`crate::ground::exits::check`], on a rebuild, a size
 //!   change or a birth) walks at its own speed in a straight line to the nearest legal point, collision off: a
 //!   `walk-out` record that names it when it starts, `walked-out` when it stands on the ground again. The controller

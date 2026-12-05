@@ -27,7 +27,9 @@
 //!   its own link, one farther from the end) and for a walker not waiting that touches it, so a queue never stands in
 //!   a mouth or walls a walker in. A walker without leave inside [`KEEP`] of the near end steps back out of it. A wide
 //!   link whose mouth is crowded ([`CROWD`] within [`CROWD_AT`]) is marked waiting for too, and taken in turns while
-//!   anyone waits for it (0.133 A2-4).
+//!   anyone waits for it (0.133 A2-4). Let in, it stays marked waiting until it is carried: a crossing the world holds
+//!   (no free spot where it would land, #6263) keeps its grant, and it asks again each tick while granted; a grant
+//!   gone, it waits for the next as before.
 //! - **As near as the crowd allows.** Held near its goal (within [`CROWDED`]) by a body at rest nearer it, the walk is
 //!   done short of it and says so: [`F_SHORT`] on its body, which the world names in the walk's `done` (A2-4). A walk
 //!   to its own granted spot (N9) ends short only when a body at rest stands on that spot (within two radii of it), or
