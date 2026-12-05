@@ -7,24 +7,26 @@
 // Each world is built from its template the way the README says (the exporter, `worldd seed`), checked to be the
 // world the set was written for (the facts file's hash, and every accepted id naming the row the set says), served
 // with a gateway and a directory as the client's served-world test starts them (`v2/client/served/e2e/world.test.mjs`),
-// and one test Soul is paired through the directory's test sign-in. Each query is the thin command's own request
-// (`souls.mjs` `requestOf(['find', ...words])`) sent to that Soul's daemon, which answers it with `find`
-// (`v2/client/src/find/find.mjs`) over its copy's rows (`rowsOf`): the answer `souls.mjs find <words>` prints.
+// and one test Soul is paired through the directory's test sign-in. Its daemon is started by the thin command
+// (`souls.mjs status`), and each query is the thin command's own request (`{op: 'find', words}`, as `souls.mjs find
+// <words>` sends it) on that daemon's socket, which answers it with `find` (`v2/client/src/find/find.mjs`) over its
+// copy's rows (`rowsOf`). Nothing here imports from v2/ (the scrub guard's rule): its programs are run, and the
+// daemon's socket is spoken to as the thin command speaks to it, one JSON line each way.
 //
 // Time is the round trip of that request to the daemon: the time an agent waits for `find`, which holds the time
 // `find` takes inside the daemon and the copy's freshness check against the local world beside it, so it is at most
 // that much above the README's measure. The median of five asks after the scored one; the first ask of the run is cold.
 //
-// The engine's programs come from V2_BIN and V2_REPLICA_PKG when set, else from `v2/tools/dev/engine-build.mjs`
+// The engine's programs come from V2_BIN and V2_REPLICA_PKG when set, else the engine-build tool's `--env` answer
 // (the machine's shared build of this checkout's engine; built once if the machine has none). Fake minds, a new
 // folder under the OS temp folder that is removed at the end (`--keep` keeps it), nothing on the network but the local world.
 // Failures print for the tuning set; the held-out third prints its measures only (`--show-held` prints its failures).
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { createServer as netServer } from 'node:net';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createConnection, createServer as netServer } from 'node:net';
 import { cpus, loadavg, tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMain } from '../../lib/is-main.mjs';
 
@@ -138,17 +140,43 @@ async function waitFor(what, f, ms) {
   }
 }
 
-/** The engine's programs and replica's package: V2_BIN / V2_REPLICA_PKG, else the machine's shared build. */
+/** Stops each process (TERM, KILL after 15 s, as the repository's teardown does: a stopped worldd backs up its
+ *  stream for up to 8 s) and resolves once each has ended. */
+const stopAll = (ps) => Promise.all(ps.map((p) => new Promise((done) => {
+  if (p.exitCode !== null || p.signalCode !== null) return done();
+  const hard = setTimeout(() => p.kill('SIGKILL'), 15_000), last = setTimeout(done, 20_000);
+  p.once('exit', () => { clearTimeout(hard); clearTimeout(last); done(); });
+  p.kill('SIGTERM');
+})));
+
+/** The engine's programs and replica's package: V2_BIN / V2_REPLICA_PKG, else the machine's shared build, as the
+ *  engine-build tool's `--env` answer names them. */
 async function engine() {
   if (process.env.V2_BIN && process.env.V2_REPLICA_PKG) return { bin: process.env.V2_BIN, pkg: process.env.V2_REPLICA_PKG };
-  const { engineBuild } = await import('../../../v2/tools/dev/engine-build.mjs');
-  return engineBuild();
+  const built = await run(process.execPath, [join(v2, 'tools/dev/engine-build.mjs'), '--env'], null, { cwd: repo, env: { ...process.env } });
+  const env = Object.fromEntries(built.out.split('\n').map((l) => /^(V2_BIN|V2_REPLICA_PKG)=(.+)$/.exec(l)).filter(Boolean).map((m) => [m[1], m[2]]));
+  if (built.code !== 0 || !env.V2_BIN) throw new Error(`the engine build failed: ${built.out.slice(-1000)}`);
+  return { bin: env.V2_BIN, pkg: env.V2_REPLICA_PKG };
+}
+
+/** One request to a Soul's daemon on its socket and its one-line answer, as the thin command sends it. A socket path
+ *  past about 100 bytes is reached from its folder by its bare name (the client does the same). */
+function request(socket, req, ms) {
+  return new Promise((ok, fail) => {
+    const was = process.cwd();
+    let c;
+    if (Buffer.byteLength(socket) <= 100) c = createConnection(socket);
+    else { process.chdir(dirname(socket)); try { c = createConnection(`./${basename(socket)}`); } finally { process.chdir(was); } }
+    let buf = '';
+    const timer = setTimeout(() => { c.destroy(); fail(new Error(`the daemon did not answer ${req.op} in ${ms} ms`)); }, ms);
+    c.on('connect', () => c.write(JSON.stringify(req) + '\n'));
+    c.on('data', (d) => { buf += d; const k = buf.indexOf('\n'); if (k >= 0) { clearTimeout(timer); c.end(); ok(JSON.parse(buf.slice(0, k))); } });
+    c.on('error', (e) => { clearTimeout(timer); fail(e); });
+  });
 }
 
 /** Builds, checks, serves and pairs one world; → `{ask(req), rows: Map id → {id, name, kind, root}, stop()}`. */
 async function served(name, world, dir, { bin, pkg }) {
-  const { request, call } = await import('../../../v2/client/src/daemon/client.mjs');
-  const { runtimeOf } = await import('../../../v2/client/src/home/home.mjs');
   mkdirSync(dir, { recursive: true });
   const facts = join(dir, 'facts.json');
   const exported = await run(process.execPath, [join(v2, 'tools/import-eden/export/export.ts'), '--template', world.template, '--map', world.map, '--out', facts], null, { cwd: repo });
@@ -177,10 +205,12 @@ async function served(name, world, dir, { bin, pkg }) {
   if (approved.status !== 200) throw new Error(`${name}: the test owner's approval answered ${approved.status}`);
   const paired = await asking;
   if (paired.code !== 0) throw new Error(`${name}: pairing failed: ${paired.out.slice(-1000)}`);
-  const soul = JSON.parse(paired.out.trim().split('\n').at(-1)).soul, rt = runtimeOf(home, soul);
-  // The Soul's background process, started as the thin command starts it; asked once its copy has synced.
-  await call(home, soul, { op: 'status' }, { pkg, ms: 30_000 });
-  const ask = (req, ms = 30_000) => request(rt.socket, req, ms);
+  const soul = JSON.parse(paired.out.trim().split('\n').at(-1)).soul;
+  // The Soul's background process, started by the thin command; asked on its socket once its copy has synced.
+  const started = await run(process.execPath, [join(v2, 'client/src/cli/souls.mjs'), 'status', '--soul', soul], null, { cwd: folder, env: { SOULS_HOME: home, SOULS_REPLICA_PKG: pkg } });
+  if (started.code !== 0) throw new Error(`${name}: the daemon did not start: ${started.out.slice(-1000)}`);
+  const socket = join(home, 'souls', soul, 'runtime', 'daemon.sock');
+  const ask = (req, ms = 30_000) => request(socket, req, ms);
   const rows = new Map();
   await waitFor(`${name}'s copy (${world.rows} rows)`, async () => {
     const s = await ask({ op: 'status' });
@@ -197,7 +227,6 @@ async function served(name, world, dir, { bin, pkg }) {
   // A world scored is stopped before the next is built, so no world's clock runs beside another's timings.
   const stop = async () => {
     await ask({ op: 'stop' }, 5000).catch(() => {});
-    const { stopAll } = await import('../../../v2/tools/teardown/stop.mjs');
     await stopAll(procs.splice(0));
   };
   return { ask, rows, stop };
@@ -222,7 +251,6 @@ async function main(argv) {
   for (const [k, f] of [['bin', 'worldd'], ['pkg', 'replica.js']]) if (!existsSync(join(eng[k], f))) throw new Error(`${join(eng[k], f)}: not built`);
   // Under the OS temp folder, as the client's own tests put their worlds: a world's sockets need a short path.
   const dir = mkdtempSync(join(tmpdir(), 'souls-search-'));
-  const { requestOf } = await import('../../../v2/client/src/cli/souls.mjs');
   const results = [], worlds = {};
   let cold = null;
   try {
@@ -234,7 +262,7 @@ async function main(argv) {
         if (bad.length) throw new Error(`${name}: not the world the set was written for:\n  ${bad.slice(0, 10).join('\n  ')}`);
         const ready = performance.now() - t;
         for (const q of queries) {
-          const req = requestOf(['find', ...q.q.split(/\s+/)]).req;
+          const req = { op: 'find', words: q.q.split(/\s+/).join(' ') }; // `souls.mjs find <words>`'s request
           const a0 = performance.now(), answer = await w.ask(req), first = performance.now() - a0;
           if (!answer.ok) throw new Error(`${q.id}: find answered ${JSON.stringify(answer).slice(0, 300)}`);
           cold ??= { query: q.id, ms: round(first) };
@@ -247,8 +275,8 @@ async function main(argv) {
       } finally { await w.stop(); }
     }
   } finally {
-    const { stopThenRemove } = await import('../../../v2/tools/teardown/stop.mjs');
-    await stopThenRemove(procs, dir, { keep: argv.includes('--keep') });
+    await stopAll(procs.splice(0));
+    if (!argv.includes('--keep')) rmSync(dir, { recursive: true, force: true }); // this run's own new folder
     if (argv.includes('--keep')) console.log(`kept: ${dir}`);
   }
   const rep = report(results);

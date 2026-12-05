@@ -164,8 +164,8 @@ alone; `--show-held` prints its failures too, for a report, never while tuning. 
 file: the measures, the client's tree and commit, and the tuning set's answers query by query.
 
 Time is the round trip of the request to the background process, which holds `find` and the copy's freshness check
-against the local world: at most that much above the time inside it. The engine's programs come from `V2_BIN` and
-`V2_REPLICA_PKG`, else from `v2/tools/dev/engine-build.mjs`. A run takes about 45 s on a quiet laptop with the engine
+against the local world: at most that much above the time inside it. The engine's programs are the ones `V2_BIN` and
+`V2_REPLICA_PKG` name, else the ones `node v2/tools/dev/engine-build.mjs --env` names. A run takes about 45 s on a quiet laptop with the engine
 built; the worlds live under the OS temp folder and are removed at the end.
 
 [`baseline.json`](baseline.json) is today's `find` (main's client on 5 December 2026), the score later tasks compare
