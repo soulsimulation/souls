@@ -79,3 +79,56 @@ export async function stream(ask, print, { soul = null, kinds = STREAM_KINDS, re
     if (next && batch > 0) return finish(0);
   }
 }
+
+/** K25: `next`'s exit codes (v2/docs/automation-contract.md section 2). */
+export const NEXT_EXIT = { items: 0, nothing: 3, stopped: 4, cannot: 1, usage: 2 };
+/** How long one read of `next` waits at the daemon before it asks again (a daemon that restarted is found by then). */
+export const NEXT_READ_S = 45;
+
+/**
+ * K25 (#6076): `next`, the one wake command. Blocks until at least one item needs a model turn for one of `souls`
+ * (`[{ soul, ask }]`), prints those items once and resolves 0; run again, it continues from the daemon's saved queue.
+ * `within` (ms) gives up with 3; `now` never blocks (3 when nothing waits). 4: stopped (the owner said stop, or a newer
+ * listener took over); 1: the Soul cannot go on (not paired, token refused). A daemon that restarts, a lost connection
+ * or a sleeping computer are waited through. With several Souls the first to answer wins and the other reads are
+ * dropped: a reader that closed takes nothing, and what was handed to it is handed again at once to the next run.
+ */
+export async function next(souls, print, { within = null, now = false, listener = randomUUID(), readS = NEXT_READ_S, patienceMs = 10_000,
+  clock = () => new Date(), pause = (ms) => new Promise((ok) => setTimeout(ok, ms)), signal } = {}) {
+  const until = within === null ? null : Date.now() + within;
+  const done = new AbortController();
+  signal?.addEventListener('abort', () => done.abort(), { once: true });
+  const ended = new Promise((ok) => { if (done.signal.aborted) ok(); else done.signal.addEventListener('abort', () => ok(), { once: true }); });
+  const line = (soul, { n: _n, ...rest }) => print({ v: 1, ...rest, soul, clientNowUtc: clock().toISOString() });
+  const one = async ({ soul, ask }) => {
+    let start = true, backoff = 1000;
+    for (;;) {
+      const left = until === null ? Infinity : until - Date.now();
+      if (left <= 0) return { code: NEXT_EXIT.nothing, soul };
+      const seconds = now ? 0 : Math.max(1, Math.min(readS, Math.ceil(left / 1000)));
+      const got = await Promise.race([
+        ask({ op: 'next', listener, start, now, seconds }, seconds * 1000 + patienceMs).catch((e) => ({ ok: false, code: e.code ?? 'failed', detail: String(e.message ?? e).slice(0, 200) })),
+        ended.then(() => null)]);
+      if (got === null) return null;
+      if (got?.ok !== true) {
+        if (STREAM_FATAL.has(String(got?.code))) return { code: NEXT_EXIT.cannot, soul, error: { kind: 'error', code: got.code, detail: got.detail ?? null, fatal: true } };
+        // The daemon restarted or is not answering yet: wait through it, as a new listener of the next one.
+        start = true;
+        if (await Promise.race([pause(Math.min(backoff, left)).then(() => false), ended.then(() => true)])) return null;
+        backoff = Math.min(backoff * 2, 30_000);
+        continue;
+      }
+      start = false; backoff = 1000;
+      if (got.superseded) return { code: NEXT_EXIT.stopped, soul, error: { kind: 'stopped', why: 'newer-listener', say: 'a newer listener took over: do not run next again from here' } };
+      if (got.stopped) return { code: NEXT_EXIT.stopped, soul, error: { kind: 'stopped', why: 'listening-off', say: 'your owner said stop: run next again only when they ask' } };
+      if (got.lines?.length) return { code: NEXT_EXIT.items, soul, lines: got.lines };
+      if (now) return { code: NEXT_EXIT.nothing, soul };
+    }
+  };
+  const runs = souls.map((s) => one(s).then((r) => { if (r && r.code !== NEXT_EXIT.nothing) done.abort(); return r; }));
+  const results = (await Promise.all(runs)).filter(Boolean);
+  const first = results.find((r) => r.code === NEXT_EXIT.items) ?? results.find((r) => r.code === NEXT_EXIT.cannot) ?? results.find((r) => r.code === NEXT_EXIT.stopped);
+  if (!first) return results.length ? NEXT_EXIT.nothing : NEXT_EXIT.stopped;
+  for (const l of first.lines ?? [first.error]) line(first.soul, l);
+  return first.code;
+}
