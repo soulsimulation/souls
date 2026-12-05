@@ -29,6 +29,7 @@ import { fileURLToPath } from 'node:url';
 import { CREDENTIALS, Refused, findHome } from '../home/home.mjs';
 import { localId } from '../pair/pair.mjs';
 import { pairAddress } from '../pair/address.mjs';
+import { SKILL_COPIES } from './writes.mjs';
 
 export const RECORD = 'upgrade.json';
 const RECORD_VERSION = 'souls-upgrade/1';
@@ -48,7 +49,6 @@ const refusedSay = (code) => `This Soul of the earlier client has not moved to t
 const V2_TOKEN = /^soul-[0-9a-f]{32}-\d+\.[0-9a-f]{64}$/;
 const SOUL_ID = /^s_[A-Za-z0-9_-]+$/;
 const VERSION_LINE = /^const VERSION = "([0-9.]+)";$/m;
-const SKILL_COPIES = ['SKILL.md', '.claude/skills/souls/SKILL.md', '.agents/skills/souls/SKILL.md'];
 const SELF = fileURLToPath(import.meta.url);
 
 function readJson(file, fallback = {}) {
@@ -249,12 +249,14 @@ export function rollbackHome(home, { running } = {}) {
   const kept = prev ? join(home, 'bin', `eden-${prev}.mjs`) : null;
   if (!kept || !existsSync(kept)) throw new Refused('nothing-to-roll-back', 'this home keeps no previous client');
   const record = recordOf(home), creds = credentialsOf(home), left = config.client;
+  let changed = false;
   for (const [old, now] of Object.entries(record.souls)) {
-    if (creds.formerly?.souls?.[old]) { creds.souls[old] = creds.formerly.souls[old]; delete creds.formerly.souls[old]; }
-    if (creds.souls[now]) { creds.upgraded = { souls: { ...creds.upgraded?.souls, [now]: creds.souls[now] } }; delete creds.souls[now]; }
+    if (creds.formerly?.souls?.[old]) { creds.souls[old] = creds.formerly.souls[old]; delete creds.formerly.souls[old]; changed = true; }
+    if (creds.souls[now]) { creds.upgraded = { souls: { ...creds.upgraded?.souls, [now]: creds.souls[now] } }; delete creds.souls[now]; changed = true; }
     move(home, now, old);
   }
-  putJson(join(home, CREDENTIALS), creds);
+  // #6071: credentials.json is written only when a token moves; a home with no crossing keeps it byte for byte.
+  if (changed) putJson(join(home, CREDENTIALS), creds);
   const restored = existsSync(join(home, BEFORE)) ? readJson(join(home, BEFORE)) : config;
   Object.assign(restored, { skippedClient: left, client: prev });
   delete restored.previousClient;

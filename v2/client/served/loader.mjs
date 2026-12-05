@@ -18,7 +18,7 @@
 // - `god <verb> ...` runs the creator's command (`../src/creator/souls-god.mjs`); `god pair <world url> --creator
 //   <grant>` in a home with no client first installs it, as `pair` does.
 // - `version` prints this copy's version and, with no daemon, served.mjs `versionReport`: `{local, served, skill,
-//   latest, behind}` from the site check kept 10 minutes.
+//   copies, latest, behind}` from the site check kept 10 minutes and the skill's copies beside the home.
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';

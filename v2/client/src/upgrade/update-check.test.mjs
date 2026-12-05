@@ -129,7 +129,7 @@ test('4 Dec: `version` answers with no daemon, and a failing status or look stil
   const home = homeWith('nodaemon', { client: '1.0.0', clientSite: site, worlds: { local: { url: site } } });
   writeFileSync(join(home, 'credentials.json'), JSON.stringify({ souls: { [SOUL]: { local: { token: 'stand-in' } } } }), { mode: 0o600 });
   serving = '1.1.0';
-  assert.deepEqual(await souls(home, 'version'), { ok: true, local: '1.0.0', served: '1.1.0', skill: null, latest: '1.1.0', behind: true });
+  assert.deepEqual(await souls(home, 'version'), { ok: true, local: '1.0.0', served: '1.1.0', skill: null, copies: [], latest: '1.1.0', behind: true });
   // A daemon that takes the connection and ends it unanswered: the command fails, and says the update all the same.
   const daemon = netServer((c) => c.destroy());
   servers.push(daemon);
