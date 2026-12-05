@@ -714,7 +714,7 @@ export async function actEnd(ask, sent, { ms = ACT_WAIT_MS, every = 200, mail = 
     const over = now() >= until || outlasts;
     if (ENDED(last) || over || message) {
       // The last read closes the answer as any command does: the copy's version and what changed since the act.
-      const r = await ask({ op: 'receipt', sequence: sent.sequence }, DAEMON_PATIENCE_MS);
+      const r = await ask({ op: 'receipt', sequence: sent.sequence, part: true }, DAEMON_PATIENCE_MS);
       const end = r?.ok ? r.receipt.answers.at(-1) : last;
       if (ENDED(end)) {
         const phase = end.answer === 'receipt' ? 'done' : end.answer;
@@ -764,14 +764,18 @@ export async function actEnd(ask, sent, { ms = ACT_WAIT_MS, every = 200, mail = 
  * call: rise, wait for it to be done, send the same act again, and answer with that second act's end and
  * `rose: {from, sequence}`. A rise that is refused (aboard a balloon away from its stop) is the answer, as before; any
  * other refusal is returned unchanged. Never more than one rise. `end` waits for an act's end (actEnd).
+ * An act the daemon's own check knows would be refused so (`rise-first`, not sent: the copy shows the body seated, the
+ * act a walk or a sit elsewhere) rises first the same way, so its first send is never refused for it.
  */
 export async function riseFirst(ask, req, answer, { ms = ACT_WAIT_MS, end = actEnd } = {}) {
   const hint = answer?.try;
-  if (answer?.phase !== 'refused' || answer.reason !== 'resource-held' || !/^[^\s:]+:rise$/.test(String(hint?.act ?? '')) || !hint.then) return answer;
+  // Refused by the world, or not sent: the daemon's copy shows it seated and its check would refuse the act (`rise-first`).
+  const held = (answer?.phase === 'refused' && answer.reason === 'resource-held') || (answer?.code === 'rise-first' && answer.sent === false);
+  if (!held || !/^[^\s:]+:rise$/.test(String(hint?.act ?? '')) || !hint.then) return answer;
   // #5670: the rise waits to its end whatever arrives, so the act asked is always sent; that act's wait may end early.
-  const rose = await end(ask, await ask({ op: 'act', acts: [hint.act] }, DAEMON_PATIENCE_MS), { ms: ACT_WAIT_MS, mail: false });
+  const rose = await end(ask, await ask({ op: 'act', acts: [hint.act], part: true }, DAEMON_PATIENCE_MS), { ms: ACT_WAIT_MS, mail: false });
   if (rose?.phase !== 'done') return rose;
-  const again = await end(ask, await ask(req, DAEMON_PATIENCE_MS), { ms });
+  const again = await end(ask, await ask({ ...req, rise: undefined, part: true }, DAEMON_PATIENCE_MS), { ms });
   return again && typeof again === 'object' ? { ...again, rose: { from: hint.from ?? null, sequence: rose.sequence } } : again;
 }
 
@@ -1204,6 +1208,8 @@ if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
       const ended = async (r) => actEnd(ask, await ask(r, ms), { ms: actWaitMs(r), mail: false });
       const steps = req.op === 'join' ? () => joinSteps((r) => ask(r, ms), req, ended)
         : req.op === 'carry' && req.do === 'open' ? () => openSteps((r) => ask(r, ms), req, ended) : null;
+      // Seated, an act waited for that the client's own check knows the world would refuse is not sent: it rises first.
+      if (asked.wait && !asked.exact && req.op === 'act') req.rise = true;
       let answer = asked.exact ? await ended(req) : steps ? await steps() : asked.wait ? await actEnd(ask, await ask(req, ms), { ms: actWaitMs(req), mail: ['act', 'look-set'].includes(req.op) }) : await ask(req, ms);
       // First day (28 Nov): seated or lying, an act waited for rises first by itself, once (riseFirst).
       if (asked.wait && !asked.exact && req.op === 'act') answer = await riseFirst(ask, req, answer, { ms: actWaitMs(req) });

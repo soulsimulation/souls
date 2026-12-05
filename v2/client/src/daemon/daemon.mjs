@@ -2422,6 +2422,13 @@ async function answer(req, conn = null) {
       }
       // The basis is what the model was shown (R8), taken before this act's own check brings the copy current.
       const basis = shownVersion ?? state.cursor;
+      // Seated or lying, an act waited for (`rise`: the CLI's `--wait`) that the world would refuse for it is not sent:
+      // the CLI rises first and then sends it (riseFirst), so the world never refuses its first send.
+      if (req.rise === true) {
+        const age = await ageAfter();
+        const first = isCurrent(age, CURRENT_MS) ? riseBefore(candidates) : null;
+        if (first) return closing({ ok: false, code: 'rise-first', sent: false, try: first }, null, { age });
+      }
       let age = null, keep = candidates, dropped = [];
       if (candidates.some((c) => c.form)) {
         const t0 = performance.now();
@@ -2791,6 +2798,22 @@ async function answer(req, conn = null) {
     }
     default: return { ok: false, code: 'unknown-op' };
   }
+}
+
+/**
+ * The rise an act must wait for, as `suggestionFor` gives it after a `resource-held` refusal, or null: this Soul's body
+ * is in a thing that admits bodies (a seat, a bed) and every candidate is a walk, or a sit or a lie on another thing,
+ * that the world's own move check refuses for it (`resource-held`, `place-already-held`: what `can` says).
+ */
+function riseBefore(candidates) {
+  const rows = rowsOf(copy), body = [...rows.values()].find((x) => x.soul === ME), on = body?.parent ? rows.get(body.parent) : null;
+  if (!on || !inBodySlot(rows)) return null;
+  const nodes = heldState(heldKinds()).nodes;
+  const held = (c) => ['walk', 'sit', 'lie'].includes(moveForm(c.verb)) && c.this !== on.id
+    && ['resource-held', 'place-already-held'].includes(moveVerdict(wire.move_check, c, { nodes, seated: true }).reason);
+  if (!candidates.every(held)) return null;
+  const c = candidates[0], verb = moveForm(c.verb);
+  return { act: `${NS}:rise`, name: 'rise', checked: 'unknown', then: verb === 'walk' && c.this ? c.this : `${verb}:${c.this ?? ''}`, why: `${body.name} is in ${on.name}`, from: on.name };
 }
 
 /**
@@ -3282,9 +3305,12 @@ const server = createServer((c) => {
           }
 
           // Every answer carries its age (R10); each but stats's is traced with the bytes it prints, and a refusal's
-          // code (#5950: `feedback` sends the last few ops and codes, never their words).
+          // code (#5950: `feedback` sends the last few ops and codes, never their words). The CLI's own waiting polls
+          // (`act --wait`'s quiet receipts) print nothing and are not traced; a request the CLI sends as part of the one
+          // command the agent ran (`part`: a wait's last read, a rise first) is traced as part of it: its bytes, no command.
           const said = JSON.stringify('age' in out ? out : { ...out, ...ageNow() }) + '\n';
-          if (op !== 'stats' && !check) trace.write({ k: 'cmd', op, bytes: Buffer.byteLength(said), ...(out?.ok === false && typeof out.code === 'string' ? { code: out.code.slice(0, 60) } : {}) });
+          const polled = op === 'receipt' && asked?.quiet === true;
+          if (op !== 'stats' && !check && !polled) trace.write({ k: 'cmd', op, bytes: Buffer.byteLength(said), ...(asked?.part === true ? { part: true } : {}), ...(out?.ok === false && typeof out.code === 'string' ? { code: out.code.slice(0, 60) } : {}) });
           if (creatorTrace && asked && !UNTRACED.has(asked.op)) creatorTrace.add(rowOf(asked, out));
           if (op === 'stop') stop(c, said, asked?.quit === true);
           else if (!c.destroyed) c.write(said);
