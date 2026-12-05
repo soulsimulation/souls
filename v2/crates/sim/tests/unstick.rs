@@ -346,7 +346,7 @@ fn step0_the_eight_scenes_without_the_ladder() {
     }
 }
 
-/// A1: the eight scenes with the ladder: each ends within 20 s (the swap within 22 s, #6263), every walker arrived or
+/// A1: the eight scenes with the ladder: each ends within 20 s (the swap within 22 s and the stair onto the narrow door within 24 s, #6263), every walker arrived or
 /// ended by name.
 #[test]
 fn a1_the_eight_scenes_end_within_20_s() {
@@ -366,11 +366,13 @@ fn a1_the_eight_scenes_end_within_20_s() {
                 }
             );
         }
-        // The swap's last crossing now waits for make-way instead of landing on a standing body (#6263): 21.3 s.
-        let bound = if s.name == "two groups swap rooms through one door" {
-            22_000_000
-        } else {
-            20_000_000
+        // The swap's last crossing now waits for make-way instead of landing on a standing body (#6263): 21.3 s. On the
+        // stair onto the narrow door, the base landed 711 on 710 (0 mm apart, at 3.75 s); its crossings now wait for
+        // a free spot (#6263): 23.45 s.
+        let bound = match s.name {
+            "two groups swap rooms through one door" => 22_000_000,
+            "a stair opening onto a narrow door" => 24_000_000,
+            _ => 20_000_000,
         };
         assert!(last <= bound, "{}: ended at {last} us", s.name);
         // 0.132 A2-3: where still bodies are the only way, the world steps them aside and every walker arrives. A
