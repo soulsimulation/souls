@@ -21,6 +21,11 @@ import type {Take} from '../../../../mars/viewer/engine/take/types.ts';
 type Point = readonly number[];
 type Drawn = {root: Point; left?: Point; right?: Point};
 type Fault = {frame: number; atUs: number; part: string; phase: string; body: string; fault: string; metres?: number};
+// Historical diagnostic fields only: the current observation API supplies neither contact timestamp nor
+// interval coverage (`at` is query time). Missing raise/lower interval coverage therefore remains unproved.
+type DiagnosticCarryPageFrame = Omit<CarryPageFrame, 'observations'> & {
+  observations: (CarryPageFrame['observations'][number] & {contactUntil?: number; contactAt?: number})[];
+};
 const distance = (a: Point, b: Point) => Math.hypot(...a.map((x, i) => x - b[i]));
 /** 5 cm is the task's contact limit. 10 cm in a 60 Hz frame permits a 6 m/s hand transit, four times ordinary
  * walking speed. Scale with elapsed time; 1 mm covers quantized body tracks and the palm diagnostic's rounding.
@@ -39,7 +44,7 @@ export class CarryFrameCheck {
   private assignments = new Map<string, {load:string;phase:string}>();
   private names: (id: string) => string;
   constructor(names: (id: string) => string = id => id) { this.names = names; }
-  check(page: CarryPageFrame, drawn: ReadonlyMap<string, Drawn>, byBody: ReadonlyMap<string, string>) {
+  check(page: DiagnosticCarryPageFrame, drawn: ReadonlyMap<string, Drawn>, byBody: ReadonlyMap<string, string>) {
     const frame = this.frames++;
     const add = (part: string, phase: string, body: string, fault: string, metres?: number) =>
       this.faults.push({frame, atUs: page.at, part: this.names(part), phase, body: this.names(body), fault,
