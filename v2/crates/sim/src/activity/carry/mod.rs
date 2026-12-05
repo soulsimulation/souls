@@ -73,7 +73,7 @@
 //!   of its bay) does not count until it is clear of it ([`Carry::began_in`], [`step_way`]), so it can be carried out
 //!   from there and not back through it; the load itself, as it is carried (its own outline on the plan where its node
 //!   is written, a take's track included, and the heights it spans as carried), may leave such a box or slide along
-//!   it, never go deeper into it ([`no_deeper`], #5733).
+//!   it, never go deeper into it than it began, but for its carriers' drift ([`no_deeper`], [`DRIFT_SLACK`], #5733).
 //!
 //! - **A way that turns (0.135 R2, #2814).** When the straight way to a lift's destination clips, [`turn`] searches
 //!   the load's poses for a way that turns it (through a door narrower than its length, say), each move checked by
@@ -1414,12 +1414,18 @@ pub fn depth_in(fixed: &Fixed, load: &Load, (p, q): (Vec3, Quat), f: &Quad) -> R
     Ok(deepest)
 }
 
+/// How much deeper than it began a load may go into a box it began in, µm: 5 mm. A carry re-derives its load's pose
+/// from where its carriers stand at every step ([`Carry::pose_at`]), and a take's lift carries the part toward their
+/// middle, so carriers drifting by millimetres (as they do under load) move the load by as much. Measured from the
+/// depth the carry began at, never step by step, so it cannot creep. It goes to 0 once a carry keeps its part where it
+/// rests and its carriers reach (#6152).
+pub const DRIFT_SLACK: i64 = 5_000;
+
 /// Whether `load`, its carry's node going from `was` to `now` as it is written (a lift's track included: where the
 /// load is on the plan, not where its carriers have it; up, the heights it spans as it is carried), never goes deeper
-/// into a box it began in (#5733): `began`, each box with
-/// how deep it may be ([`depth_in`]), at every [`SWEEP_STEP`] of the way, each no deeper than the sample before. It may
-/// leave the box or hold its depth (slide along it). Else `carry-load-blocked`, naming where. Returns how deep it is in
-/// each at `now`.
+/// into a box it began in (#5733): `began`, each box with how deep the load was in it when the carry began
+/// ([`depth_in`]), at every [`SWEEP_STEP`] of the way no deeper than that and [`DRIFT_SLACK`]. It may leave the box or
+/// slide along it. Else `carry-load-blocked`, naming where. Returns how deep it is in each at `now`.
 pub fn no_deeper(
     fixed: &Fixed,
     load: &Load,
@@ -1441,19 +1447,18 @@ pub fn no_deeper(
     let n = i64::try_from((far + swing) / i128::from(SWEEP_STEP) + 1).unwrap_or(i64::MAX);
     for k in 1..=n {
         let at = between(was, now, (0, n), k)?;
-        for ((f, _), most) in began.iter().zip(most.iter_mut()) {
+        for ((f, first), most) in began.iter().zip(most.iter_mut()) {
             let deep = depth_in(fixed, load, at, f)?;
-            if deep > *most {
+            if deep > first.saturating_add(DRIFT_SLACK) {
                 return refuse(
                     "carry-load-blocked",
                     format!(
                         "at ({}, {}) mm the load would go {deep} µm into the box at ({}, {}) mm it began in, deeper \
-                         than its {} µm",
+                         than its {first} µm and {DRIFT_SLACK} µm",
                         at.0.x / 1000,
                         at.0.z / 1000,
                         f[0][0] / 1000,
                         f[0][1] / 1000,
-                        *most
                     ),
                 );
             }
@@ -1560,8 +1565,9 @@ pub struct Carry {
     /// its bay), read at its first step and kept only while it still meets them ([`step_way`]): the way is checked
     /// against every other. None before its first step.
     pub began_in: Option<Vec<Quad>>,
-    /// How deep the load itself is in each of [`Carry::began_in`]'s boxes, in its order, µm ([`depth_in`], #5733): it
-    /// may leave one or hold that depth, never go deeper ([`no_deeper`]).
+    /// How deep the load itself was in each of [`Carry::began_in`]'s boxes when the carry began, in its order, µm
+    /// ([`depth_in`], #5733): it may leave one or slide along it, never go deeper than that and [`DRIFT_SLACK`]
+    /// ([`no_deeper`]).
     pub began_deep: Vec<i64>,
     /// How far above its carriers' floor it comes to rest when set down where the carry last had it, µm (0.135 C7: a
     /// carry stopped over a low box sets its load on top of it, [`rest_top`]).
@@ -2102,19 +2108,16 @@ impl Carry {
         let mut but = boxes;
         let checked = step_way(fixed, &self.load, from, to, &mut but)
             .and_then(|()| no_deeper(fixed, &self.load, was, (p, o), &began));
-        let deep = match checked {
-            Ok(deep) => deep,
-            Err(r) => {
-                // Set down where it stopped, it rests on what it was carried over (0.135 C7).
-                self.raise = rest_top(fixed, &self.load, from, &[])?;
-                return Err(r);
-            }
-        };
+        if let Err(r) = checked {
+            // Set down where it stopped, it rests on what it was carried over (0.135 C7).
+            self.raise = rest_top(fixed, &self.load, from, &[])?;
+            return Err(r);
+        }
+        // Each box it still meets keeps the depth it began at ([`DRIFT_SLACK`] is from there, never from the last step).
         let (kept, deep): (Vec<Quad>, Vec<i64>) = began
             .iter()
-            .zip(deep)
-            .filter(|((f, _), _)| but.contains(f))
-            .map(|((f, _), d)| (*f, d))
+            .filter(|(f, _)| but.contains(f))
+            .copied()
             .unzip();
         let e = (
             self.activity,

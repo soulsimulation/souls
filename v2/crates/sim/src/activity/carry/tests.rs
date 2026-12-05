@@ -1945,6 +1945,45 @@ mod each_step {
         assert_eq!(depth(band[0] + RESTS_ON + 1), 1);
         assert_eq!(depth(band[0] + 30_000), 29_000);
     }
+
+    /// Begun 10 mm into a wall, the frame may drift 2.8 mm deeper (its carriers re-derived under load), never 6 mm;
+    /// crept 1 mm a step, each step from the depth it began at, it is refused at the step past [`DRIFT_SLACK`] (#6152).
+    #[test]
+    fn a_load_drifts_no_more_than_drift_slack_deeper_than_it_began() {
+        use super::super::{DRIFT_SLACK, no_deeper};
+        assert_eq!(DRIFT_SLACK, 5_000);
+        let load = frame();
+        let wall: Quad = [
+            [-8 * M, 590_000],
+            [8 * M, 590_000],
+            [8 * M, 800_000],
+            [-8 * M, 800_000],
+        ];
+        let fixed = Fixed::with_heights(vec![wall], vec![[0, 2 * M]]);
+        let began = [(wall, 10_000)];
+        let start = held_at(&load, 0, 0);
+        assert_eq!(
+            no_deeper(&fixed, &load, start, held_at(&load, 0, 2_800), &began),
+            Ok(vec![12_800])
+        );
+        let r = no_deeper(&fixed, &load, start, held_at(&load, 0, 6_000), &began).unwrap_err();
+        assert_eq!(r.name, "carry-load-blocked");
+        let crept = (1..=10)
+            .map(|k| {
+                let (was, now) = (
+                    held_at(&load, 0, (k - 1) * 1_000),
+                    held_at(&load, 0, k * 1_000),
+                );
+                no_deeper(&fixed, &load, was, now, &began).is_ok()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            crept,
+            [
+                true, true, true, true, true, false, false, false, false, false
+            ]
+        );
+    }
 }
 
 /// 0.135 R2 (#2814): a long load turned through a door narrower than it is long, by the search over its poses; every
@@ -2216,7 +2255,7 @@ mod retake {
     use replica::rules::json::parse;
     use replica::world_model::Audience;
 
-    use super::super::{Carry, Fixed, Load, STAND_LIFT, outline};
+    use super::super::{Carry, DRIFT_SLACK, Fixed, Load, STAND_LIFT, outline};
     use super::{ACTIVITY, TICK, ask, carry_kind, header, n, with_carry};
     use crate::activity::Activities;
 
@@ -2225,9 +2264,9 @@ mod retake {
     const FRAME: [i64; 3] = [1_219_000, 2_438_000, 76_000];
     /// How near the frame stands to the leg as it was set down, µm: within the 5 mm the fault was seen at (4.6 mm).
     const GAP: i64 = 4_600;
-    /// How deep the true frame may be measured in the leg, µm, and still count as clear: integer turns round at the
-    /// micrometre, the fault is 20 mm deep and the frame 4.6 mm clear, so a tenth of a millimetre tells them apart.
-    const TOLERANCE: f64 = 100.0;
+    /// How deep the true frame may be measured in the leg, µm: [`DRIFT_SLACK`] (its carriers' drift, #6152) and a tenth
+    /// of a millimetre, as integer turns round at the micrometre. The fault is 20 mm deep.
+    const TOLERANCE: f64 = DRIFT_SLACK as f64 + 100.0;
 
     fn upright() -> Load {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -2388,6 +2427,19 @@ mod retake {
             Some("carry-load-blocked"),
             "stopped before the leg"
         );
+    }
+
+    /// Taken again with its carriers off-centre, their middle 7.4 mm toward the leg (drifted, as under load): the lift
+    /// takes the frame a few millimetres into the leg, within [`DRIFT_SLACK`], and is not refused (#6152 lifts it
+    /// straight up instead).
+    #[test]
+    fn a_retake_whose_carriers_drifted_toward_a_leg_is_not_refused() {
+        let (written, stopped) = retake(7_400);
+        println!("drifted: the frame's depth in the leg at each sample written, µm: {written:?}");
+        assert_eq!(stopped, None, "{written:?}");
+        assert!(written.len() >= 12, "the whole lift: {written:?}");
+        let most = written.iter().copied().fold(0.0, f64::max);
+        assert!(most > 0.0 && most <= TOLERANCE, "{written:?}");
     }
 
     /// Taken again with its carriers' middle 10 mm away from the leg: its held outline still begins in the leg's box,
