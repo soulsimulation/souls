@@ -35,6 +35,7 @@ test('while playing, the ball turns with world time and the lights pulse; stoppe
     const on = draw(true);
     now += 2_000_000; on.frame(on.ball);
     assert.ok(Math.abs(on.ball.rotation.y - Math.PI / 2) < 1e-6, `a quarter turn in 2 s: ${on.ball.rotation.y}`);
+    assert.equal(on.ball.userData.animates, true, 'a turning ball keeps its thing from freezing its matrices');
     const peak = glow(on.frame(on.light));
     now += 400_000; const late = glow(on.frame(on.light));
     assert.ok(late < peak * 0.5, `the light dims through the beat: ${peak} then ${late}`);

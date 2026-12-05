@@ -127,7 +127,8 @@ function beatRoles(root: THREE.Object3D, ctx: MeshCtx) {
   const hook = (mesh: THREE.Mesh, step: () => void) => { const before = mesh.onBeforeRender; mesh.onBeforeRender = function (...a) { before.apply(this, a); step(); }; step(); };
   root.traverse((o) => {
     const mesh = o as THREE.Mesh, part = mesh.isMesh ? roleOf(mesh) : null; if (!part) return;
-    if (part.userData.role === 'wheel') { const rest = part.rotation.y; hook(mesh, () => { part.rotation.y = rest + beatAt(beatSeconds()).turn; }); }
+    // animates: a turning part's thing never freezes its matrices (WorldEntityLayer.freeze), or the turn would never show
+    if (part.userData.role === 'wheel') { const rest = part.rotation.y; part.userData.animates = true; hook(mesh, () => { part.rotation.y = rest + beatAt(beatSeconds()).turn; }); }
     else if (!Array.isArray(mesh.material)) {
       // a level is a shared variant of the light's own material (material-variants.ts), BEAT_LEVELS of them at most
       const base = mesh.material as THREE.MeshStandardMaterial;
