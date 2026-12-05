@@ -68,6 +68,68 @@ fn a1_v1_thirteen_places_with_near_final_sheet_after_four_joins() {
     c.replay();
 }
 
+/// Normal Task 4 two-bay recipe: all stocks start loose; only four original joins drive work.
+#[test]
+fn a1_v1_twenty_five_places_with_normal_two_bay_plan_after_four_joins() {
+    const PLAN: &str = include_str!("member_bay_two_bays_v1.json");
+    const PREPARATION: &str = include_str!("member_bay_preparation_two_bays_v1.json");
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PLAN.as_bytes())),
+        "cec783201cb0c456a224fbb80c3ddc13a011b90219366ea63afb44e42feb2deb"
+    );
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PREPARATION.as_bytes())),
+        "bdd0901116272671c1bab61b32c3445fff4cf12e87add0bc60b27dfcfa197326"
+    );
+    let mut c = super::member_steps::Case::exact_plan_with_preparation(
+        "ms-v1-two-25",
+        PLAN,
+        PREPARATION,
+        4,
+    );
+    assert_eq!(c.places.len(), 25);
+    assert_eq!(c.parts.len(), 25);
+    assert_eq!(
+        c.places.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+        [
+            "frame_2",
+            "frame_1",
+            "beam_1_high_l",
+            "beam_1_high_r",
+            "beam_1_low_l",
+            "beam_1_low_r",
+            "joist_1_1",
+            "joist_1_2",
+            "joist_1_3",
+            "joist_1_4",
+            "joist_1_5",
+            "sheet_1_1",
+            "sheet_1_2",
+            "frame_3",
+            "beam_2_high_l",
+            "beam_2_high_r",
+            "beam_2_low_l",
+            "beam_2_low_r",
+            "joist_2_1",
+            "joist_2_2",
+            "joist_2_3",
+            "joist_2_4",
+            "joist_2_5",
+            "sheet_2_1",
+            "sheet_2_2",
+        ]
+    );
+    c.join();
+    let joins = c.joins.clone();
+    assert_eq!(joins.len(), 4);
+    high_first_audit(&c, 90, true);
+    assert_eq!(c.joins, joins);
+    assert!(c.hands.iter().all(|h| h.sequence == 1));
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    c.replay();
+}
+
 /// A separate authored preparation candidate; native pickup and seating remain decisive.
 #[test]
 fn a1_v1_last_sheet_with_near_preparation_after_four_joins() {
@@ -1539,8 +1601,9 @@ fn high_first_observe(
                 }
             }
             let tree = copy.tree();
-            for name in ["frame_2", "frame_1"] {
-                let slot = c.places.iter().find(|p| p.name == name).unwrap().number;
+            for place in c.places.iter().filter(|p| p.name.starts_with("frame_")) {
+                let name = place.name.as_str();
+                let slot = place.number;
                 if let Some(stock) = worldd::assembly::in_slot(tree, c.site, slot) {
                     assert!(c.parts.values().any(|id| *id == stock));
                     assert_eq!(
@@ -1853,9 +1916,9 @@ fn high_first_observe(
                 }
                 high_seen = true;
             }
-            if all && seated.len() == 13 {
+            if all && seated.len() == c.places.len() {
                 assert!(high_seen);
-                assert_eq!(retained_materials.len(), 13);
+                assert_eq!(retained_materials.len(), c.parts.len());
                 return None;
             }
         }
