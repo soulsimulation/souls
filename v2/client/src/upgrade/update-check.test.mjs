@@ -125,6 +125,26 @@ test('#5922: status says the client in use, the one served, the skill copy\'s an
   serving = '1.1.0';
 });
 
+test('4 Dec: `version` answers with no daemon, and a failing status or look still carries `update`', async () => {
+  const home = homeWith('nodaemon', { client: '1.0.0', clientSite: site, worlds: { local: { url: site } } });
+  writeFileSync(join(home, 'credentials.json'), JSON.stringify({ souls: { [SOUL]: { local: { token: 'stand-in' } } } }), { mode: 0o600 });
+  serving = '1.1.0';
+  assert.deepEqual(await souls(home, 'version'), { ok: true, local: '1.0.0', served: '1.1.0', skill: null, latest: '1.1.0', behind: true });
+  // A daemon that takes the connection and ends it unanswered: the command fails, and says the update all the same.
+  const daemon = netServer((c) => c.destroy());
+  servers.push(daemon);
+  await new Promise((ok) => atSocket(runtimeOf(home, SOUL).socket, (p) => daemon.listen(p, ok)));
+  for (const cmd of ['status', 'look']) {
+    const r = await souls(home, cmd);
+    assert.equal(r.ok, false, JSON.stringify(r));
+    assert.deepEqual(r.update, { from: '1.0.0', to: '1.1.0' }, cmd);
+  }
+  serving = '1.0.0';
+  rmSync(join(home, '.client-check.json'));
+  assert.equal((await souls(home, 'version')).behind, false);
+  serving = '1.1.0';
+});
+
 test('the skill and the home\'s guide say: at a session\'s start, ask the owner before `upgrade`', () => {
   const skill = readFileSync(join(dirname(CLI), '../../skill/SKILL.md'), 'utf8');
   assert.match(skill, /\*\*First rule:\*\* at session start, an answer with `update`: tell your owner the new version \(`to`\) and ask; only on their yes, `upgrade`/);

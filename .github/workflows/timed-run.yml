@@ -81,6 +81,10 @@ jobs:
     runs-on: ${{ inputs.runner == 'hosted' && 'ubuntu-latest' || inputs.runner == 'souls-wide' && fromJSON('["self-hosted","souls-wide"]') || fromJSON('["self-hosted","souls-timed"]') }}
     timeout-minutes: 120
     env:
+      # Saturn (Ubuntu 24.04) also has Mesa's software Vulkan (llvmpipe), which Chromium picks over the NVIDIA cards:
+      # the loader sees only the NVIDIA driver, so the page draws on the GPU. Hosted runs keep Chromium's own.
+      VK_DRIVER_FILES: ${{ inputs.runner == 'hosted' && '' || '/usr/share/vulkan/icd.d/nvidia_icd.json' }}
+      VK_ICD_FILENAMES: ${{ inputs.runner == 'hosted' && '' || '/usr/share/vulkan/icd.d/nvidia_icd.json' }}
       INPUT_REF: ${{ inputs.ref }}
       INPUT_COMMAND: ${{ inputs.command }}
       INPUT_REPEATS: ${{ inputs.repeats }}
@@ -264,6 +268,10 @@ jobs:
     runs-on: ${{ inputs.runner == 'souls-wide' && fromJSON('["self-hosted","souls-wide"]') || fromJSON('["self-hosted","souls-timed"]') }}
     timeout-minutes: 150
     env:
+      # Saturn (Ubuntu 24.04) also has Mesa's software Vulkan (llvmpipe), which Chromium picks over the NVIDIA cards:
+      # the loader sees only the NVIDIA driver, so the page draws on the GPU. Hosted runs keep Chromium's own.
+      VK_DRIVER_FILES: /usr/share/vulkan/icd.d/nvidia_icd.json
+      VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/nvidia_icd.json
       INPUT_REF: ${{ inputs.ref }}
       INPUT_ARGS: ${{ inputs.args }}
       INPUT_RUNNER: ${{ inputs.runner }}
@@ -433,6 +441,10 @@ jobs:
     runs-on: ${{ inputs.runner == 'souls-wide' && fromJSON('["self-hosted","souls-wide"]') || fromJSON('["self-hosted","souls-timed"]') }}
     timeout-minutes: 240
     env:
+      # Saturn (Ubuntu 24.04) also has Mesa's software Vulkan (llvmpipe), which Chromium picks over the NVIDIA cards:
+      # the loader sees only the NVIDIA driver, so the page draws on the GPU. Hosted runs keep Chromium's own.
+      VK_DRIVER_FILES: /usr/share/vulkan/icd.d/nvidia_icd.json
+      VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/nvidia_icd.json
       INPUT_REF: ${{ inputs.ref }}
       INPUT_ARGS: ${{ inputs.args }}
       INPUT_RUNNER: ${{ inputs.runner }}
