@@ -4,9 +4,43 @@ const clock = (v) => { const d = new Date(v); return Number.isFinite(d.getTime()
 const date = (v) => { const d = new Date(v); return Number.isFinite(d.getTime()) ? d.toLocaleDateString(undefined, { dateStyle: 'medium' }) : 'date not recorded'; };
 const dayName = (day) => { const [y, m, d] = day.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }); };
 
-export function dayView(section, day, node) {
+// #6086 (K35): recordings in retrospect. Off until the owner's click; with no browser on this computer, it says so and
+// offers nothing to film. A picture is shown at the moment it is of; a moment with a place can be filmed on a click.
+const MB = (n) => `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+export function recordingsLine(r, browser) {
+  if (!r) return { text: 'Recordings: not available for this Soul.', can: null };
+  if (r.unreadable) return { text: 'Recordings: its index could not be read, so nothing is made or removed.', can: null };
+  if (!r.on) return { text: `Recordings are off. When on, a picture of a remembered moment is made only when you ask for it, afterwards, from the world's public history as any visitor would see it; kept up to ${MB(r.limitBytes)} on this computer, oldest removed first.`, can: 'on' };
+  if (!browser) return { text: 'Recordings are on, but this computer has no headless browser, so no recording can be made here.', can: 'off', warn: true };
+  const last = r.lastRefusal ? ` The last request made nothing (${r.lastRefusal.code}).` : '';
+  return { text: `Recordings are on: ${r.items.length} kept, ${MB(r.usedBytes)} of ${MB(r.limitBytes)}; the oldest go first.${last}`, can: 'off' };
+}
+
+export function dayView(section, day, node, { soul = null, api = null, picture = null, browser = false, again = null } = {}) {
   section.append(node('h3', 'Its day'));
   if (!day || !day.records) { section.append(node('p', 'Nothing in its memory on this computer yet: no day to show.', 'empty')); return; }
+  const rec = day.recordings, line = recordingsLine(rec, browser), canFilm = !!(api && rec?.on && browser && !rec.unreadable);
+  const status = node('p', line.text, line.warn ? 'warning' : 'muted');
+  if (api && line.can) {
+    const b = node('button', line.can === 'on' ? 'Turn recordings on' : 'Turn recordings off');
+    b.addEventListener('click', async () => { b.disabled = true; try { await api('/api/recordings', { soul, on: line.can === 'on' }); await again?.(); } catch (e) { status.textContent = e.message; b.disabled = false; } });
+    status.append(document.createTextNode(' '), b);
+  }
+  section.append(status);
+  const recording = (li, e) => {
+    if (e.recording && picture) {
+      const img = node('img', undefined, 'recording'); img.alt = `A picture of this moment, made afterwards from the world's history`;
+      void picture(`/api/recording?soul=${encodeURIComponent(soul)}&record=${encodeURIComponent(e.recording)}`).then((url) => { if (url) img.src = url; else img.remove(); });
+      li.append(img);
+    } else if (e.film && canFilm) {
+      const b = node('button', 'Film this moment'), note = node('span', '', 'muted');
+      b.addEventListener('click', async () => {
+        b.disabled = true; note.textContent = ' Filming from the world\'s history…';
+        try { const r = await api('/api/film', { soul, record: e.film }); if (r.ok) await again?.(); else { note.textContent = ` ${r.detail ?? r.code}`; b.disabled = false; } } catch (err) { note.textContent = ` ${err.message}`; b.disabled = false; }
+      });
+      li.append(b, note);
+    }
+  };
   const said = (parent, s) => {
     if (!s) return;
     const q = node('blockquote', undefined, 'said');
@@ -23,7 +57,7 @@ export function dayView(section, day, node) {
     for (const e of d.entries) {
       const li = node('li');
       li.append(node('span', `${clock(e.at)}${e.when ? ` · world day ${e.when.worldDay}${e.when.time ? `, ${e.when.time}` : ''}` : ''}`, 'at'), node('p', e.text));
-      said(li, e.said); record(li, e.refs, e.moreRefs); list.append(li);
+      said(li, e.said); recording(li, e); record(li, e.refs, e.moreRefs); list.append(li);
     }
     box.append(list); section.append(box);
   });

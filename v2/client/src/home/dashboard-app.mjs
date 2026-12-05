@@ -12,6 +12,8 @@ async function api(path, body) {
   if (!r.ok) throw new Error('Could not read this local session. Reopen the dashboard command if needed.');
   return r.json();
 }
+// #6086: a kept recording, as a blob the page shows (its CSP allows blob: pictures only).
+const picture = async (path) => { const r = await fetch(path, { headers: { 'x-souls-dashboard': token } }); return r.ok ? URL.createObjectURL(await r.blob()) : null; };
 function outcome(parent, rows) {
   if (!rows?.some((r) => r.action || r.receipt)) { parent.append(node('p', 'No act result recorded for this wake.', 'muted')); return; }
   for (const r of rows.filter((r) => r.action || r.receipt)) parent.append(node('p', `${r.action?.verbs.join(', ') || 'Act'} · receipt ${r.receipt?.sequence ?? r.action?.sequence ?? 'not recorded'} · ${r.receipt?.phase ?? 'sent; final result not recorded'}${r.receipt?.code ? ` · ${r.receipt.code}` : ''}`, 'evidence'));
@@ -69,7 +71,7 @@ async function refresh() {
       const section = node('section'); section.id = `soul-${encodeURIComponent(id)}`;
       const link = node('a', meta?.name ?? id); link.href = `#${section.id}`; nav.append(link);
       section.append(node('h2', meta?.name ?? id), node('p', meta?.world ?? 'Local Soul', 'eyebrow'));
-      basicsOf(section, (data.basics ?? []).find((b) => b.soul === id), meta, () => dayView(section, (data.days ?? []).find((d) => d.soul === id), node));
+      basicsOf(section, (data.basics ?? []).find((b) => b.soul === id), meta, () => dayView(section, (data.days ?? []).find((d) => d.soul === id), node, { soul: id, api, picture, browser: data.browser, again: refresh }));
       if (!snapshot?.available) section.append(node('p', 'Client unavailable. Current intentions and cancellations cannot be verified; this history may be incomplete.', 'warning'));
       else {
         const state = node('p', snapshot.ownerPresent ? 'Owner chat is present.' : snapshot.restingReason ? `Resting: ${reasonWords(snapshot.restingReason)}.` : snapshot.connected ? 'Client connected.' : 'Client disconnected.');
