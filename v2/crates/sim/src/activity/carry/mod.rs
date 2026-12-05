@@ -1319,13 +1319,17 @@ pub fn node_way(
     Ok(())
 }
 
+/// How far a load's underside may be from the top of a box and still rest on it, µm: within a millimetre (a joist on
+/// the beam it slides over, [`node_bears`]); a load that far into a box from above is on it, not in it ([`depth_in`]).
+pub const RESTS_ON: i64 = 1_000;
+
 /// Whether `load`, its carry's node at `node`, rests on a fixed box: one under its outline whose top is where its
-/// underside is, within a millimetre (a joist on the beam it slides over).
+/// underside is, within [`RESTS_ON`] (a joist on the beam it slides over).
 pub fn node_bears(fixed: &Fixed, load: &Load, floor: i64, node: (Vec3, Quat)) -> R<bool> {
     let (q, band) = outline_at(load, node, floor)?;
     Ok(fixed.near(bounds(&q)).into_iter().any(|k| {
         let [lo, hi] = fixed.heights[k];
-        lo < hi && (hi - band[0]).abs() <= 1_000 && overlap(&q, &fixed.quads[k])
+        lo < hi && (hi - band[0]).abs() <= RESTS_ON && overlap(&q, &fixed.quads[k])
     }))
 }
 
@@ -1346,11 +1350,11 @@ pub fn step_way(
     Ok(())
 }
 
-/// How deep `load` is in the fixed box `f`, its carry's node at `node` and its carriers' feet at `floor` (µm): the
-/// least overlap, across any edge of the box or of the load, of the box and the load's own outline on the plan (the
-/// corners of its bounds turned as it is held, about its middle over the node, which its held outline bounds,
-/// [`outline_at`]); 0 when they are apart or touch, or the box is wholly above or below it. The deepest of the boxes
-/// of `fixed` with that outline (#5733).
+/// How deep `load` is in the fixed box `f`, its carry's node at `node` and its carriers' feet at `floor` (µm), in three
+/// dimensions: the least overlap, across any edge of the box or of the load on the plan, of the box and the load's own
+/// outline there (the corners of its bounds turned as it is held, about its middle over the node, which its held
+/// outline bounds, [`outline_at`]), and up, of the heights they span, less [`RESTS_ON`] (a load on a box's top is on
+/// it, not in it); 0 when they are apart or touch. The deepest of the boxes of `fixed` with that outline (#5733).
 pub fn depth_in(fixed: &Fixed, load: &Load, (p, q): (Vec3, Quat), floor: i64, f: &Quad) -> R<i64> {
     let (_, band) = outline_at(load, (p, q), floor)?;
     let o = q.then(load.turn).map_err(pose_refusal)?;
@@ -1383,7 +1387,9 @@ pub fn depth_in(fixed: &Fixed, load: &Load, (p, q): (Vec3, Quat), floor: i64, f:
         if fixed.quads[k] != *f || lo >= band[1] || hi <= band[0] {
             continue;
         }
-        let mut least = i128::MAX;
+        // Up: how far their heights overlap, but what a load resting on the box's top (or a box on the load's) has.
+        let up = band[1].min(hi) - band[0].max(lo) - RESTS_ON;
+        let mut least = i128::from(up.max(0));
         for a in &axes {
             let l = (a[0] * a[0] + a[1] * a[1]).isqrt();
             if l == 0 {
@@ -1398,9 +1404,7 @@ pub fn depth_in(fixed: &Fixed, load: &Load, (p, q): (Vec3, Quat), floor: i64, f:
             let ((a0, a1), (b0, b1)) = (shadow(&points), shadow(f));
             least = least.min((a1.min(b1) - a0.max(b0)).max(0) / l);
         }
-        if least != i128::MAX {
-            deepest = deepest.max(i64::try_from(least).unwrap_or(i64::MAX));
-        }
+        deepest = deepest.max(i64::try_from(least).unwrap_or(i64::MAX));
     }
     Ok(deepest)
 }
