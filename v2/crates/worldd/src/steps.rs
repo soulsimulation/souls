@@ -2006,6 +2006,103 @@ mod selection_tests {
     use super::*;
 
     #[test]
+    fn precise_follow_finishes_integer_residuals_through_native_movement() {
+        use replica::bodies::{Class, Family, Resource};
+        use replica::pose::{Frame, Quat};
+        use sim::{host::Runner, links::Doors, walk::town::Town};
+        use skills::close::FollowArrival;
+        for tick in [50_000, 125_000] {
+            for delta in [[1, 0], [19, -1], [9_999, 1], [-19, 17]] {
+                let imported = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+                let header = Header::read(&imported.log.0).unwrap();
+                let ground = imported.nodes["ground"];
+                let mut town = Town::new(
+                    imported.tree.frozen(),
+                    ground,
+                    Doors::new(header, imported.rules, imported.tree.next()),
+                )
+                .unwrap();
+                let id = |n| Id::new(replica::ids::Scope([0x64; 16]), n).unwrap();
+                let (follower, leader) = (id(1), id(2));
+                let mut runner = Runner::new(tick);
+                for (who, x) in [(follower, -36_000_000), (leader, -34_600_000)] {
+                    let body = town.surfaces[&ground]
+                        .place(
+                            who,
+                            Frame {
+                                node: ground,
+                                slot: None,
+                            },
+                            Vec3::new(x, 0, 30_000_000),
+                            Quat::IDENTITY,
+                        )
+                        .unwrap();
+                    runner
+                        .add_body(
+                            Family {
+                                name: Name::new("test:precise-follower").unwrap(),
+                                resources: vec![Resource {
+                                    name: Name::new("test:legs").unwrap(),
+                                    class: Class::Locomotion,
+                                    slot: None,
+                                }],
+                            },
+                            body,
+                        )
+                        .unwrap();
+                }
+                let before = runner.controller.body(follower).unwrap().pose;
+                let leader_before = runner.controller.body(leader).unwrap().pose;
+                let goal = Vec3::new(
+                    before.position.x + delta[0],
+                    before.position.y,
+                    before.position.z + delta[1],
+                );
+                let skill = skills::close::Follow::at(
+                    leader,
+                    [-1_400_000 + delta[0], delta[1]],
+                    Some(20_000_000),
+                )
+                .with_arrival(FollowArrival::Exact { tick });
+                runner.start(follower, Box::new(skill)).unwrap();
+                let gap2 =
+                    |p: Vec3| i128::from(goal.x - p.x).pow(2) + i128::from(goal.z - p.z).pow(2);
+                let mut previous = gap2(before.position);
+                for _ in 0..16 {
+                    runner.tick(&mut town).unwrap();
+                    let actual = runner.controller.body(follower).unwrap().pose;
+                    let gap = gap2(actual.position);
+                    assert!(
+                        gap <= previous,
+                        "a terminal input never overshoots the residual"
+                    );
+                    assert_eq!(actual.frame, before.frame);
+                    assert_eq!(actual.support, before.support);
+                    assert_eq!(runner.controller.body(leader).unwrap().pose, leader_before);
+                    previous = gap;
+                    if actual.position == goal {
+                        break;
+                    }
+                }
+                assert_eq!(
+                    runner.controller.body(follower).unwrap().pose.position,
+                    goal,
+                    "finite native completion: dt={tick}, residual={delta:?}"
+                );
+                runner.tick(&mut town).unwrap();
+                assert_eq!(
+                    runner.controller.body(follower).unwrap().pose.position,
+                    goal
+                );
+                assert_eq!(
+                    runner.controller.input(follower).unwrap().velocity,
+                    Vec3::ZERO
+                );
+            }
+        }
+    }
+
+    #[test]
     fn activity_track_keeps_separation_from_an_intervening_multipoint_track() {
         activity_track_body_separation(true);
     }
