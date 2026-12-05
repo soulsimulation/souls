@@ -475,18 +475,25 @@ fn cross(o: [i64; 2], a: [i64; 2], b: [i64; 2]) -> i64 {
 /// Where a walk from `s` to `t` (mm) crosses the portal `a`–`b`: where the straight line between them meets it, else
 /// the portal's end that makes the way through it shorter.
 fn crossing(a: [i64; 2], b: [i64; 2], s: [i64; 2], t: [i64; 2]) -> [i64; 2] {
-    let (ca, cb) = (i128::from(cross(s, t, a)), i128::from(cross(s, t, b)));
-    let (ds, dt) = (i128::from(cross(a, b, s)), i128::from(cross(a, b, t)));
-    // `a` and `b` on either side of the line s–t (or on it), and `s` and `t` on either side of the portal's.
-    if ca != cb && ca * cb <= 0 && ds * dt <= 0 {
-        let k = |u: i64, v: i64| u + (i128::from(v - u) * ca / (ca - cb)) as i64;
-        return [k(a[0], b[0]), k(a[1], b[1])];
+    if let Some(c) = meets(a, b, s, t) {
+        return c;
     }
     if len2(s, a) + len2(a, t) <= len2(s, b) + len2(b, t) {
         a
     } else {
         b
     }
+}
+
+/// Where the straight line from `s` to `t` (mm) meets the portal `a`–`b`, if it does.
+fn meets(a: [i64; 2], b: [i64; 2], s: [i64; 2], t: [i64; 2]) -> Option<[i64; 2]> {
+    let (ca, cb) = (i128::from(cross(s, t, a)), i128::from(cross(s, t, b)));
+    let (ds, dt) = (i128::from(cross(a, b, s)), i128::from(cross(a, b, t)));
+    // `a` and `b` on either side of the line s–t (or on it), and `s` and `t` on either side of the portal's.
+    (ca != cb && ca * cb <= 0 && ds * dt <= 0).then(|| {
+        let k = |u: i64, v: i64| u + (i128::from(v - u) * ca / (ca - cb)) as i64;
+        [k(a[0], b[0]), k(a[1], b[1])]
+    })
 }
 
 /// The point `c` on the portal `a`–`b` (mm) moved along it to at least [`AIM_OFF`] from each end; the portal's middle
@@ -2640,7 +2647,8 @@ impl Map {
     /// [`AIM_OFF`] from its ends (#6145: a square's edge is up to 16 m long, and a walker aimed at its middle walked
     /// up to 8 m aside and back), as long as that way is the shorter, as `walked_in` takes the shorter: on a route of
     /// one or two crossings exactly as `walked_in` weighs it, on a longer one over its first two pieces. Otherwise,
-    /// and across a link (the goal lies on another frame), each portal's middle.
+    /// across a link (the goal lies on another frame), and where the walker's straight stretch past its first edge
+    /// would run into something the measured line goes round, each portal's middle.
     fn aims(
         &self,
         sc: &mut Scratch,
@@ -2670,7 +2678,18 @@ impl Map {
         let aims: Vec<(u32, [i64; 2])> = (chain.iter().filter(|(p, _)| *p != goal))
             .map(|&(p, _)| {
                 let por = &self.portals[p as usize];
-                at = off_ends(por.a, por.b, crossing(por.a, por.b, at, end));
+                // Where the straight way on misses the portal, the measured line crosses at its nearer end. An end
+                // on a squares' corner is open ground going on into the next square; any other end is where
+                // something stands, which the walker's straight stretch to it would run into: it aims at the middle.
+                let corner =
+                    |p: [i64; 2]| p[0].rem_euclid(SQUARE) == 0 && p[1].rem_euclid(SQUARE) == 0;
+                at = match meets(por.a, por.b, at, end) {
+                    Some(c) => off_ends(por.a, por.b, c),
+                    None => match crossing(por.a, por.b, at, end) {
+                        c if corner(c) => off_ends(por.a, por.b, c),
+                        _ => por.mid(),
+                    },
+                };
                 (por.pieces[0], at)
             })
             .collect();
@@ -2680,22 +2699,31 @@ impl Map {
         // Which way is shorter, weighed over the first `AHEAD` pieces (a walker is given only the first two aims, and
         // searched for again at each edge), then straight on to the goal; to the goal itself when it lies within
         // them. Through the middles the search's own cost to the last of them (`length` to the goal).
+        // The walker goes on from its first aim straight to the second (or the goal), whatever stands on that piece
+        // (#5650): where the piece's own line there bends, the straight stretch would run into what it bends round,
+        // so the middles are kept.
         const AHEAD: usize = 2;
         let k = aims.len().min(AHEAD);
-        let (mut by_aims, mut at) = (0u64, start);
-        for (i, &(_, via)) in chain.iter().enumerate().take(k) {
-            by_aims += u64::from(self.run(sc, via, at, aims[i].1));
-            at = aims[i].1;
+        let (mut by_aims, mut at, mut bends) = (0u64, start, false);
+        for (j, &(_, via)) in chain.iter().enumerate().take(k + 1) {
+            let to = match aims.get(j) {
+                Some(&(_, to)) if j < k => to,
+                _ if j == aims.len() => end,
+                _ => break,
+            };
+            let line = self.line_in(sc, via, at, to);
+            by_aims += line.windows(2).map(|w| len2(w[0], w[1])).sum::<i64>() as u64;
+            bends |= j == 1 && line.windows(2).filter(|w| w[0] != w[1]).count() > 1;
+            at = to;
         }
         let by_middles = if k == aims.len() {
-            by_aims += u64::from(self.run(sc, chain[k].1, at, end));
             length
         } else {
             by_aims += len2(at, end) as u64;
             let p = chain[k - 1].0;
             u64::from(sc.seen[p as usize].1) + len2(self.portals[p as usize].mid(), end) as u64
         };
-        if by_aims < by_middles {
+        if !bends && by_aims < by_middles {
             aims
         } else {
             middles()
