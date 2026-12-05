@@ -2488,8 +2488,7 @@ mod retake {
 
     /// #6152 H1: a take lifts its part straight up from where it rests. Its carriers stand 30 mm off its middle, their
     /// line turned 1.633 degrees from it: at every sample of the take's track the frame's footprint is where it rested
-    /// (to a micrometre or two of integer turns), and it rises; its carriers reach. A lift does the same: a board lying
-    /// 1.6 degrees off its carriers' line and 30 mm off their middle is held where it lies, turned as it lies.
+    /// (to a micrometre or two of integer turns), neither slid nor turned, and it rises; its carriers reach.
     #[test]
     fn h1_a_take_lifts_its_part_straight_up_and_its_carriers_reach() {
         let mut k = taken(30_000);
@@ -2517,27 +2516,6 @@ mod retake {
         assert!(
             (p.z - (k.front.z + k.back.z) / 2).abs() >= 29_000,
             "held off its carriers' middle: {p:?}"
-        );
-        // A lift's node: a board lying 1.6 degrees off its carriers' line, its middle 30 mm off theirs.
-        let lies = (
-            Vec3::new(10_000, 0, -30_000),
-            Quat::from_yaw_mdeg(1_600).unwrap(),
-        );
-        let (front, back) = (Vec3::new(1_200_000, 0, 0), Vec3::new(-1_200_000, 0, 0));
-        let hands = Carry::pose_at(front, back, super::super::HEIGHT).unwrap();
-        let up = Carry::straight_up(lies, hands).unwrap();
-        assert_eq!(up.1, lies.1, "turned as it lies");
-        assert_eq!(
-            up.0,
-            Vec3::new(lies.0.x, super::super::HEIGHT, lies.0.z),
-            "straight up"
-        );
-        k.carry.load = Load::board();
-        k.carry.hold_at(hands, up).unwrap();
-        let held = k.carry.node_at(front, back).unwrap();
-        assert!(
-            (held.0.x - up.0.x).abs() <= 2 && (held.0.z - up.0.z).abs() <= 2 && held.1 == up.1,
-            "held where it lay: {held:?} for {up:?}"
         );
     }
 

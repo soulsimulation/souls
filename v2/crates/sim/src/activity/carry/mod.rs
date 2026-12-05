@@ -1414,9 +1414,9 @@ pub fn depth_in(fixed: &Fixed, load: &Load, (p, q): (Vec3, Quat), f: &Quad) -> R
     Ok(deepest)
 }
 
-/// How much deeper than it began a load may go into a box it began in, µm: none. A carry keeps its part where it rested
-/// (a take or a lift goes straight up and its carriers reach) and holds it there off them (#6152, [`Carry::held`]), so
-/// it moves only by its carriers' common motion. Measured from the depth the carry began at, never step by step.
+/// How much deeper than it began a load may go into a box it began in, µm: none. A take keeps its part where it rested
+/// (it goes straight up and its carriers reach) and holds it there off them (#6152, [`Carry::held`]), so it moves only
+/// by its carriers' common motion. Measured from the depth the carry began at, never step by step.
 pub const DRIFT_SLACK: i64 = 0;
 
 /// Whether `load`, its carry's node going from `was` to `now` as it is written (a lift's track included: where the
@@ -1581,10 +1581,10 @@ pub struct Carry {
     /// it goes straight down from where it is, to rest on the ground.
     pub back: bool,
     /// Where the node is held off its carriers' pose (#6152): its position from their middle at its carrying height
-    /// and its turn from their line's, both in their frame, µm. Set at the lift or the take, where its part rested (it
-    /// goes straight up from there and its carriers reach), and kept through every step and the set-down, so carriers
-    /// that drift move it only by their common motion and it is never re-centred on them ([`Carry::node_at`]). None:
-    /// the node between them.
+    /// and its turn from their line's, both in their frame, µm. Set at a take, where its part rested (it goes straight
+    /// up from there and its carriers reach), and kept through every step and the set-down, so carriers that drift move
+    /// it only by their common motion and it is never re-centred on them ([`Carry::node_at`]). None: the node between
+    /// them (a lift's, an unseat's).
     pub held: Option<(Vec3, Quat)>,
 }
 
@@ -1941,26 +1941,11 @@ impl Carry {
         Ok(())
     }
 
-    /// Where a lift or a take takes its node from `from`, where its part rests, with its carriers' pose `to` at its
-    /// carrying height (#6152): straight up, its place on the plan kept, at their height; turned as it lay about the
-    /// vertical when its +x lies along the plan within a quarter turn of their line, else turned as their line is.
-    fn straight_up(from: (Vec3, Quat), to: (Vec3, Quat)) -> R<(Vec3, Quat)> {
-        let p = Vec3::new(from.0.x, to.0.y, from.0.z);
-        if from.1 == to.1 {
-            return Ok((p, to.1));
-        }
-        let x = Vec3::new(1 << 20, 0, 0);
-        let (u, w) = (
-            from.1.rotate(x).map_err(pose_refusal)?,
-            to.1.rotate(x).map_err(pose_refusal)?,
-        );
-        let along = 2 * len([u.x, u.z]) >= 1 << 20;
-        let ahead = i128::from(u.x) * i128::from(w.x) + i128::from(u.z) * i128::from(w.z) > 0;
-        if along && ahead {
-            Ok((p, yaw_toward([u.x, u.z])?))
-        } else {
-            Ok((p, to.1))
-        }
+    /// Where a take takes its node from `from`, where its part rests (turned as its carriers' line is, the part in its
+    /// slot turned as it lies), with its carriers' pose `to` at its carrying height (#6152): straight up, its place on
+    /// the plan and its turn kept, at their height.
+    fn straight_up(from: (Vec3, Quat), to: (Vec3, Quat)) -> (Vec3, Quat) {
+        (Vec3::new(from.0.x, to.0.y, from.0.z), from.1)
     }
 
     /// The ends of its held outline with its node at `(c, q)` on the plan, µm: its span apart along the node's turn,
@@ -1992,12 +1977,11 @@ impl Carry {
         lay: (Vec3, Quat),
         transfer: Id,
     ) -> R<(Micros, Micros)> {
-        let carriers = Carry::pose_at(front, back, self.load.carried)?;
+        // #6152: a lift still takes its load into its carriers' middle (a take goes straight up, `Carry::take_up`): a
+        // loose load held off a crew's middle left a passer-by's walk round it stuck in `carry_served`'s passer test.
+        let (c, q) = Carry::pose_at(front, back, self.load.carried)?;
         let (position, orientation) = self.load.held()?;
         let from = self.load.lying(lay)?;
-        // #6152: straight up from where it lies, its carriers reaching; held there off them from now on.
-        let (c, q) = Carry::straight_up(from, carriers)?;
-        self.hold_at(carriers, (c, q))?;
         let leave = TransferRec::Leave {
             transfer,
             node: self.board,
@@ -2073,7 +2057,7 @@ impl Carry {
         let to = match unseat {
             true => to,
             false => {
-                let up = Carry::straight_up(from, to)?;
+                let up = Carry::straight_up(from, to);
                 self.hold_at(to, up)?;
                 up
             }
@@ -2160,7 +2144,7 @@ impl Carry {
         if self.lowering() {
             return refuse("carry-setting-down", "the load is on its way down");
         }
-        // #6152: the node held off its carriers as it was at the lift or the take, never re-centred on them.
+        // #6152: the node held off its carriers as it was at the take, never re-centred on them.
         let (c, q) = self.node_at(front, back)?;
         let to = self.ends_at((c, q))?;
         let from = self.ends()?.unwrap_or(to);
