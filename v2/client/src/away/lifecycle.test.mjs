@@ -120,7 +120,8 @@ test('#5923: away status shows the job and its file, last and next turn, budget 
   const off = await awayStatus(o);
   assert.deepEqual(off.job, { installed: false, platform: null, loaded: false });
   assert.equal(off.runs.say, 'none: away is off.');
-  assert.equal(off.summary[0], 'Installed: nothing. away on installs one job.');
+  assert.match(off.summary[0], /^Away is the fallback \(recipe F\) for when your agent app is closed/); // K30
+  assert.equal(off.summary[1], 'Installed: nothing. away on installs one job.');
   await setMode(o, true);
   writeState(f.home, { ...readState(f.home), job: { id: 'game.soul.away.x', platform: 'darwin', file: join(f.home, 'LaunchAgents', 'game.soul.away.x.plist') }, delivered: [time - 1000] });
   logWake(f.home, { wakeId: 'w_1', reason: 'appointment', happenedAt: 0 }, 'started', { soul: 's_a', turnId: 't1', now: time - 1000 });
@@ -129,9 +130,10 @@ test('#5923: away status shows the job and its file, last and next turn, budget 
   assert.deepEqual(on.job, { installed: true, id: 'game.soul.away.x', platform: 'darwin', scheduler: 'launchd', file: join(f.home, 'LaunchAgents', 'game.soul.away.x.plist'), loaded: true });
   assert.deepEqual({ hourLeft: on.budget.hourLeft, dayLeft: on.budget.dayLeft }, { hourLeft: 3, dayLeft: 23 });
   assert.deepEqual(on.runs, { last: new Date(time - 1000).toISOString(), lastOutcome: 'completed: checked the stall', next: null, say: 'the job checks each minute and starts a turn only when work waits.' });
-  assert.match(on.summary[0], /^Installed: the launchd job game\.soul\.away\.x at .*game\.soul\.away\.x\.plist, loaded\.$/);
-  assert.equal(on.summary[3], 'Budget left: 3 of 4 wake turns this hour, 23 of 24 today; owner messages are outside it.');
-  assert.equal(on.summary[4], 's_a: owner present, so no away turn starts; bell on: Registered. It rings https://agent.example/bell when a word is kept while this computer is away.');
+  assert.match(on.summary[1], /^Installed: the launchd job game\.soul\.away\.x at .*game\.soul\.away\.x\.plist, loaded\.$/);
+  assert.equal(on.summary[4], 'Budget left: 3 of 4 wake turns this hour, 23 of 24 today; owner messages are outside it.');
+  assert.equal(on.summary[5], 'Cost cap: none set (away cost <tokens a day> sets one).');
+  assert.equal(on.summary[6], 's_a: owner present, so no away turn starts; bell on: Registered. It rings https://agent.example/bell when a word is kept while this computer is away.');
   // The hour's budget spent: the next wake turn waits until the oldest of the hour's four is an hour old.
   writeState(f.home, { ...readState(f.home), delivered: [4, 3, 2, 1].map((k) => time - k * 1000) });
   assert.equal((await awayStatus(o)).runs.next, new Date(time - 4000 + 3_600_000).toISOString());

@@ -50,13 +50,13 @@ Joining is your yes to what its place does: walk there, walk with the crew. Leav
 
 ## Your owner's messages
 
-Owner-set wakes: `wake add act-ended`, `wake add idle 30` (or `soul-arrives`; `called`: an activity near, or your name); `wake` lists them, `wake remove <id>`. `pending`: open messages, what came since, short `look`. Serve each open message in one call:
+Owner-set wakes: `wake add act-ended`, `wake add idle 30` (or `soul-arrives`; `called`: an activity near, or your name); `wake` lists, `wake remove <id>`; reflexes (no turn, owner's yes) too: `reflex add accept <kind> s_<id> --yes`. `pending`: open messages, what came since, short `look`. Serve each open message in one call:
 
 - To do: `act <act> ... --for <its id> --wait`; its end closes it (`--for` on the last of several). A new message ends the wait, `stillRunning`; a new act replaces it (`gait=run`: faster).
 - An answer or a no: `ack <its id> "<reply>" --close done` (`failed`: a no or can't). Shown on your owner's page. Never send an act just to answer.
 - A note on the way: `ack <its id> "<reply>"` with no `--close` keeps it open.
 
-**Staying responsive.** Once (`listening` null) ask `help listening`'s `offer`, "No" equal; keep it: `listening yes|no`. Yes: watch `stream` (Claude Code: `Monitor`, longest timeout; on expiry say so, restart at once; else `help listening`); it replays what is open; serve ids once. No: `pending` each turn. "Stop listening": `stream stop`; never restart unasked. Away (no chat open) is asked later, alone: `help away`. Automatic turns share one budget (4 an hour, 24 a day; owner messages free): `automation`; your owner alone changes it.
+**Staying responsive.** Once (`listening` null) ask `help listening`'s `offer`, "No" equal; keep it: `listening yes|no`. Yes: watch `stream` (Claude Code: `Monitor`, longest timeout; on expiry say so, restart at once; else `help listening`); it replays what is open; serve ids once. No: `pending` each turn. "Stop listening": `stream stop`; never restart unasked. Away (fallback: app shut) is asked later, alone: `help away`. Automatic turns: one budget, the owner's: `automation`.
 
 ## What happened
 

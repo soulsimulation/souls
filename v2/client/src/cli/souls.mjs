@@ -145,6 +145,10 @@
 //                                             `in 10m`), a world time (`20:00`), or R9's pattern as JSON. The daemon
 //                                             sends it, with no model turn
 //   souls.mjs schedule [list] | schedule remove <id>   the entries and what became of each
+//   souls.mjs reflex [list] | reflex add accept <kind> <soul id>... [--hours <n>] [--max <n>] --yes
+//            | reflex add '<rule json>' --yes | reflex remove <id>
+//                                             answers in the client with no model turn (K30, ./reflex.mjs); each
+//                                             expires and has a firing limit; add only on the owner's yes
 //   souls.mjs dashboard                       the home at a glance: each Soul's world and state, its daemon, accounts and
 //                                             unread news; read here, asks no world (#3708)
 //   souls.mjs news [--all]                    platform news from the sites of this home's worlds, unread (or the last 50),
@@ -197,6 +201,7 @@ import { holdPresence } from '../away/presence.mjs';
 import { STREAM_FATAL, kindsOf, listeningOf, setListening } from '../daemon/stream-lines.mjs';
 import { durationMs, stream } from './stream.mjs';
 import { recordTurn } from '../wake/turns.mjs';
+import { reflexRequest } from './reflex.mjs';
 // One transport boundary stamps nested wrappers as well as direct CLI commands.
 const call = (home, soul, req, opts) => daemonCall(home, soul, taggedRequest(req), opts);
 const request = (socket, req, ms) => daemonRequest(socket, taggedRequest(req), ms);
@@ -236,6 +241,7 @@ export const OPS = [
   'query',
   'quit',
   'receipt',
+  'reflex',
   'say',
   'set-down',
   'shout',
@@ -514,6 +520,10 @@ export function requestOf(argv, env = process.env) {
     const w = wakeOf(rest);
     if (w.refused) return w;
     return { req: w, soul: opts.soul };
+  }
+  // K30: the Soul's reflexes; an add needs the owner's yes and is refused with the question to ask.
+  if (op === 'reflex') {
+    try { return { req: reflexRequest(rest, env), soul: opts.soul }; } catch (e) { return { refused: e.code ?? 'reflex-usage', detail: e.message, ...(e.ask ? { ask: e.ask } : {}) }; }
   }
   // G3: `look set <preset | params file>` is the Soul's own `life:look`, waited for like `act --wait`.
   if (op === 'look' && rest[0] === 'set') {
@@ -922,10 +932,10 @@ export const LISTENING_HELP = {
   kinds: '`stream` prints mail, wake, invite, called, act-end, daemon, update and error lines; `--kinds mail,wake` prints fewer, `--all` adds heard, member and calendar. `--heartbeat 25m` prints a heartbeat line for watchers with idle timeouts.',
   modes: {
     live: 'this chat: answers in seconds, knows the whole conversation, can be corrected mid-act; runs only while the chat is open; installs nothing.',
-    away: 'a scheduled job: works when no chat is open, a fresh agent run within about a minute of something due, only on intentions your owner set; at most 4 runs an hour and 24 a day; installs one OS job.',
+    away: 'the fallback for a closed agent app: a scheduled job, a fresh agent run within about a minute of something due, only on intentions your owner set; at most 4 runs an hour and 24 a day, and a daily cost cap if your owner sets one; installs one OS job. With the app open, live listening is the better way.',
     switch: 'presence: while `stream` holds it, no away turn runs. `status` (`listener`) and `away status` say which is on. Ask about away only after this, as its own question.',
   },
-  none: 'No chat open: away mode (`away on`), or `help schedule-wake`.',
+  none: 'No chat open: away mode (`away on`, the fallback), or `help schedule-wake`.',
 };
 /** First day (26 Nov): `help` with no topic lists the commands, as a newcomer expects; it had answered an error. */
 export function help(home, named, topic) {
@@ -1123,7 +1133,7 @@ if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
       out(await runView(process.argv.slice(3), { home, env: process.env, map: process.argv[2] === 'map', askOf }));
       process.exit(0);
     }
-    if (refused && process.argv[2] !== 'upgrade') throw Object.assign(new Error(detail), { code: refused });
+    if (refused && process.argv[2] !== 'upgrade') throw Object.assign(new Error(detail), { code: refused, ...(asked.ask ? { ask: asked.ask } : {}) });
     if (asked.home) {
       const answer = await homeCommand(home, asked.home, asked.args, { onAsk: (a) => out({ ok: true, step: 'approve', ...a }) });
       // #5923: retiring one Soul leaves the away job serving the others; the answer says so.
@@ -1243,7 +1253,7 @@ if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
       process.exitCode = 2;
     } else {
       const update = await updating;
-      out({ ok: false, code: e.code ?? 'failed', detail: String(e.message ?? e).slice(0, 200), ...(update ? { update } : {}) });
+      out({ ok: false, code: e.code ?? 'failed', detail: String(e.message ?? e).slice(0, 200), ...(e.ask ? { ask: e.ask } : {}), ...(update ? { update } : {}) });
       process.exitCode = 1;
     }
   }
