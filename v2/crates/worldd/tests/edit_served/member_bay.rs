@@ -2529,7 +2529,6 @@ fn high_first_observe(
 struct SheetLiftAudit {
     stock: super::Id,
     since: i64,
-    until: i64,
     load: sim::activity::carry::Load,
     last: (super::Vec3, super::Quat),
     fixed: sim::activity::carry::Fixed,
@@ -2669,7 +2668,6 @@ fn audit_sheet_lifts(
             SheetLiftAudit {
                 stock: h.load,
                 since: h.since,
-                until: h.until.expect("native lift end"),
                 load,
                 last: first,
                 fixed,
@@ -2678,10 +2676,8 @@ fn audit_sheet_lifts(
             },
         );
         eprintln!(
-            "sheet Take audit starts record={journal_cursor} stock={:?} crew={crew:?} since={} until={}",
-            h.load,
-            h.since,
-            h.until.unwrap()
+            "sheet Take audit starts record={journal_cursor} stock={:?} crew={crew:?} since={} until={:?}",
+            h.load, h.since, h.until
         );
     }
     for (crew, lift) in lifts.iter_mut() {
@@ -2757,9 +2753,10 @@ fn audit_sheet_lifts(
             lift.samples > 0,
             "lift finished without actual audited Motion"
         );
-        if holds.get(crew).is_some_and(|h| h.phase == grips::CARRY) {
-            assert!(
-                lift.last_at >= lift.until,
+        if let Some(h) = holds.get(crew).filter(|h| h.phase == grips::CARRY) {
+            assert_eq!(h.load, lift.stock, "completed lift retains its material");
+            assert_eq!(
+                lift.last_at, h.since,
                 "completed lift lacks its terminal Motion"
             );
             completed.insert(lift.stock);
