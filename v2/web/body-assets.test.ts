@@ -13,7 +13,9 @@ test('prepared publication carries every pinned preset and refuses modified, mis
   const files = bodyAssetFiles(prepared);
   const catalogue = JSON.parse(files.find((f) => f.path === 'bodies.json')!.bytes.toString('utf8'));
   assert.equal(catalogue.bodies.filter((body: { preset: string }) => !body.preset.includes('@')).length, 20);
-  assert.deepEqual(catalogue.bodies.filter((body: { preset: string }) => body.preset.includes('@')).map((body: { preset: string }) => body.preset), ['pip@1', 'monster@1'], '#6265: revision 1 of each re-measured preset stays');
+  // #6265: revision 1 of each re-measured preset stays; #6268: so does the revision before each one made medium.
+  const medium = ['verdelis', 'kweku', 'mycos', 'ada', 'shuijing', 'nyx', 'green-patterns-blue', 'chebel', 'colors-lemuet', 'crystal-freeman', 'dark-blue', 'green-brains-out'];
+  assert.deepEqual(catalogue.bodies.filter((body: { preset: string }) => body.preset.includes('@')).map((body: { preset: string }) => body.preset), [...medium.map((p) => p + '@1'), 'pip@2', 'pip@1', 'monster@1', 'ghost@1'], 'every earlier revision stays');
   assert.equal(catalogue.legacyDefaults.length, 4);
   assert.ok(catalogue.bodies.every((body: { legacy: unknown[] }) => body.legacy.length === 1));
   const scratch = join(repo, '.local/2750'); mkdirSync(scratch, { recursive: true });

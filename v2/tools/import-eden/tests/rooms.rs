@@ -86,7 +86,7 @@ fn which_eden_rooms_a_body_walks_into() {
     let texts: Vec<(String, String)> = found.into_iter().collect();
     let im = import_eden::load_with(&text, &texts).expect("Eden loads");
     let ground = im.nodes["ground"];
-    for size in [Size::Small, Size::Standard, Size::Large, Size::Giant] {
+    for size in Size::ALL {
         let map = Map::build_for(&im.tree, ground, size, &|_| 0).expect("the map");
         let (n, ..) = map.counts();
         let parts = map.parts(HANDS);

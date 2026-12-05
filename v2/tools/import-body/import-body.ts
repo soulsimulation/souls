@@ -57,7 +57,9 @@ export const LOCOMOTION = ['Idle', 'Walk', 'Run'];
 /** How a footprint is measured: `locomotion` (standing and walking) or `all-clips` (revision 1, every clip). */
 export type Footprint = 'locomotion' | 'all-clips';
 /** B12's size classes, smallest first: name and radius in mm (`sizes.rs`, `Size::ALL`). */
-export const SIZES: [string, number][] = [['small', 200], ['standard', 280], ['large', 500], ['giant', 1300]];
+export const SIZES: [string, number][] = [['small', 200], ['standard', 280], ['medium', 390], ['large', 500], ['giant', 1300]];
+/** The classes before `medium` (#6268). A kind made with them keeps its bytes: its `size` enum lists exactly these. */
+export const SIZES_1: [string, number][] = SIZES.filter(([s]) => s !== 'medium');
 /** How the world draws a rigid body (`authoring.ts`'s contract: profiles.rigid). */
 const RIGID_HOVER = 1.45;
 
@@ -220,10 +222,10 @@ export async function measure(bytes: Buffer, motion?: BodyMotion, footprint: Foo
 }
 
 /** The size class a footprint of `mm` takes, or `body-too-large`. */
-export function sizeFor(mm: number): string {
-  const s = SIZES.find(([, r]) => r >= mm);
+export function sizeFor(mm: number, classes = SIZES): string {
+  const s = classes.find(([, r]) => r >= mm);
   if (!s) {
-    const [, limit] = SIZES[SIZES.length - 1];
+    const [, limit] = classes[classes.length - 1];
     throw new Refused('body-too-large', `a footprint of ${mm} mm is over the largest class's ${limit} mm`, { field: 'radius', measured: mm, limit });
   }
   return s[0];
@@ -261,10 +263,11 @@ export async function importBody(glb: string, manifest: string): Promise<Importe
   return imported(bytes, v, m);
 }
 
-/** Shared data constructor after ordinary validation or exact immutable core admission; no authority is granted here. */
-export function imported(bytes: Buffer, v: Report, m: Measure): Imported {
+/** Shared data constructor after ordinary validation or exact immutable core admission; no authority is granted here.
+ *  `classes` are the size classes it may take and its kind lists (a released preset's earlier revision: `SIZES_1`). */
+export function imported(bytes: Buffer, v: Report, m: Measure, classes = SIZES): Imported {
   const radiusMm = Math.ceil(m.radius * 1000), heightMm = Math.ceil(m.height * 1000), hoverMm = Math.round(m.hover * 1000);
-  const size = sizeFor(radiusMm);
+  const size = sizeFor(radiusMm, classes);
   const simple = m.simple ?? encodeMesh(simplify(m.mesh, SIMPLE_TRIANGLES));
   const profile = v.report.profile, res = resources(profile), actions = v.report.actions.supported.map((a) => a.action);
   const kind = `body:${slug(v.admitted.name ?? v.admitted.assetId)}`;
@@ -275,7 +278,7 @@ export function imported(bytes: Buffer, v: Report, m: Measure): Imported {
     `# ${kind}: a body admitted from the authoring kit by v2/tools/import-body (Engine v2 B13, #2744). Validator asset`,
     `# ${v.admitted.assetId}, profile ${profile}. Footprint and height measured from the mesh across its clips.`,
     `{1: ${q(kind)}, 2: "family", 3: {`,
-    [field(1, 'size', 'enum', size, `, 5: [${SIZES.map(([s]) => q(s)).join(', ')}]`), field(2, 'height', 'int', heightMm), field(3, 'hover', 'int', hoverMm), field(4, 'radius', 'int', radiusMm)].join(',\n') + '},',
+    [field(1, 'size', 'enum', size, `, 5: [${classes.map(([s]) => q(s)).join(', ')}]`), field(2, 'height', 'int', heightMm), field(3, 'hover', 'int', hoverMm), field(4, 'radius', 'int', radiusMm)].join(',\n') + '},',
     `  13: {1: [${res.map(([nm, c, slot]) => `{1: ${q(nm)}, 2: ${c}${slot ? `, 3: ${slot}` : ''}}`).join(', ')}],`,
     `    2: [${actions.map(q).join(', ')}],`,
     `    3: ${q(full.hash)},`,

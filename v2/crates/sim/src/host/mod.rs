@@ -1704,8 +1704,9 @@ impl Runner {
                 surfaces[match size {
                     replica::kinds::sizes::Size::Small => 0,
                     replica::kinds::sizes::Size::Standard => 1,
-                    replica::kinds::sizes::Size::Large => 2,
-                    replica::kinds::sizes::Size::Giant => 3,
+                    replica::kinds::sizes::Size::Medium => 2,
+                    replica::kinds::sizes::Size::Large => 3,
+                    replica::kinds::sizes::Size::Giant => 4,
                 }]
             },
             self.tick,
