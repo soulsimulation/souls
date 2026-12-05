@@ -6,7 +6,7 @@
 use replica::ids::{Id, Scope};
 use replica::pose::Vec3;
 use sim::mover::Body;
-use sim::unstick::{APART, Unstick, aside};
+use sim::unstick::{APART, Unstick, aside, way_aside};
 use sim::walk::{Leg, World};
 
 /// Open ground: every point legal, nothing to plan.
@@ -76,6 +76,54 @@ fn c6182_a_step_aside_never_walks_through_another_body() {
                 "the step aside from {at:?} to {to:?} passes {} mm from the body at {t:?} (two bodies' room: {} mm)",
                 near / 1000,
                 APART / 1000
+            );
+        }
+    }
+}
+
+/// #6196: a still body in a ring's gap, as worldd's N1 (0.133) stands it. The walker is ringed 600 mm round, every way
+/// but east, and walks east; the body stands in the gap, 459 mm from the ring's two bodies either side of it, and the
+/// walker 318 mm behind it. No straight way aside keeps two bodies' room: a spot 660 mm across is 294 mm from a ring
+/// body, and the way to one 1,320 mm across passes 176 mm from one. The way out is two legs, first on along the
+/// walker's line out of the gap, then across it, and no step of either comes nearer a body than [`APART`] or than the
+/// body stood.
+#[test]
+fn c6196_a_body_in_a_ring_gap_steps_out_in_two_legs() {
+    let node = Id::new(Scope([7; 16]), 1).unwrap();
+    let walker = mm(310, -129);
+    let line = (walker, mm(5_000, 0));
+    let at = mm(600, 0);
+    let mut taken = vec![walker];
+    for (x, z) in [
+        (424, 424),
+        (0, 600),
+        (-424, 424),
+        (-600, 0),
+        (-424, -424),
+        (0, -600),
+        (424, -424),
+    ] {
+        taken.push(mm(x, z));
+    }
+    assert_eq!(
+        aside(&Open, node, at, line, &taken, |_| true),
+        None,
+        "no straight way aside"
+    );
+    let way = way_aside(&Open, node, at, line, &taken, |_, _| true).expect("a way out");
+    println!("the way out of the gap: {way:?}");
+    let [mid, to] = way[..] else {
+        panic!("two legs: {way:?}")
+    };
+    assert!(mid.x > at.x, "on along the walker's line first: {mid:?}");
+    for &t in &taken {
+        assert!(len(to, t) >= 560_000, "its end has both radii from {t:?}");
+        for (a, b) in [(at, mid), (mid, to)] {
+            let near = to_segment(a, b, t);
+            assert!(
+                near >= len(at, t).min(APART),
+                "the leg from {a:?} to {b:?} passes {} mm from the body at {t:?}",
+                near / 1000
             );
         }
     }

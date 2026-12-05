@@ -29,9 +29,11 @@
 //! - **Still bodies** (Gene's decision, 0.132 A2-3: no Soul is left stuck). When the only way is blocked, the world
 //!   moves a still body aside by the smallest step that clears the walker's line: across that line, to
 //!   [`CLEAR`] from it, onto legal ground and clear of every other body, the nearer side first, at walking speed and
-//!   in a straight line, as the last rung walks (nothing teleports). Each tick of that step is guarded as a walk's step
-//!   is (#4215, #6178): one that would close on a body near it on its level ends the step where the body stands
-//!   (`Ladder::guard_steps`). A body staying by its own order (E3;
+//!   in a straight line, as the last rung walks (nothing teleports); where no straight way keeps two bodies' room (a
+//!   body in a ring's gap), in two legs, first out along the walker's line, then across it ([`way_aside`], #6196).
+//!   None found (a body in a doorway, whose every way aside is through a wall): it is not moved. Each tick of that
+//!   step is guarded as a walk's step is (#4215, #6178): one that would close on a body near it on its level ends the
+//!   step where the body stands (`Ladder::guard_steps`). A body staying by its own order (E3;
 //!   `Runner::staying`) is sent nothing and never moved, and the walker passes it (other bodies are a preference, not
 //!   a wall).
 //! - **The last rung.** A body found on illegal ground (by [`crate::ground::exits::check`], on a rebuild, a size
@@ -127,16 +129,17 @@ fn across(at: Vec3, line: (Vec3, Vec3)) -> (i64, i64, i64, i64) {
     (nx, nz, lat, len(Vec3::ZERO, Vec3::new(nx, 0, nz)))
 }
 
-/// How far from `at` a place in `taken` can be and still change what [`aside`] answers for `at` and `line`: a place
-/// farther than this is two radii or more from every spot it tries, so leaving it out gives the same answer. A step is
-/// under four [`CLEAR`]s across, but its direction's length is rounded down (a short line's is a few µm), so a spot
-/// can be up to `1 + 1/n` times as far; one µm more for the rounding of `len`, and a millimetre to spare.
+/// How far from `at` a place in `taken` can be and still change what [`way_aside`] answers for `at` and `line`: a
+/// place farther than this is two radii or more from every spot it tries, so leaving it out gives the same answer. A
+/// step is under four [`CLEAR`]s across, after a first leg of at most [`LEG_MAX`], but its direction's length is
+/// rounded down (a short line's is a few µm), so a spot can be up to `1 + 1/n` times as far; one µm more for the
+/// rounding of `len`, and a millimetre to spare.
 pub fn away(at: Vec3, line: (Vec3, Vec3)) -> i64 {
     let (_, _, _, n) = across(at, line);
     if n == 0 {
         return 0;
     }
-    let far = 4 * CLEAR;
+    let far = 4 * CLEAR + LEG_MAX;
     far + (far + n - 1) / n + 1 + 2 * crate::ground::HUMAN_RADIUS * 1000 + 1_000
 }
 
@@ -156,29 +159,84 @@ pub fn aside(
     taken: &[Vec3],
     walks: impl Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
-    aside_by(world, node, at, line, taken, walks, true)
+    let (nx, nz, lat, n) = on_the_way(at, line)?;
+    spots(at, (nx, nz, lat, n)).find(|&to| {
+        free(to, taken) && passes(at, to, at, taken) && legal_way(world, node, at, to) && walks(to)
+    })
 }
 
-/// [`aside`], its way's ground checked when `way`, else only its end's (the rule before #6187: the ladder's last try,
-/// for a body whose every way aside crosses ground no body stands on, such as one in a doorway's opening).
-fn aside_by(
+/// How far the first leg of a way aside in two legs goes at most, µm ([`way_aside`]): three half [`CLEAR`]s.
+pub const LEG_MAX: i64 = 3 * CLEAR / 2;
+
+/// The way a still body at `at` on `node` steps out of the walker's `line` (#6196): [`aside`]'s one straight step
+/// when there is one, else two legs. A body in a ring's gap has no straight way aside that keeps [`APART`] from the
+/// bodies either side of it (#6187's review: 459 mm from each, a spot 660 mm across is 294 mm from one, and the way to
+/// one 1,320 mm across passes 176 mm from one). Its first leg goes out of the gap, a half [`CLEAR`] to [`LEG_MAX`]
+/// along the walker's line, onward first and then turned each side by 30° more to straight back ([`BACK_TURNS`]); the
+/// second goes from there across the line to a spot [`aside`] would take. Each leg stays on legal ground
+/// ([`legal_way`]), passes no place in `taken` nearer than [`APART`] or than the body stands at `at`, never closes on
+/// one faster than the guard lets a step aside close ([`guarded`], #6178), and `walks` says the body could walk it
+/// (from, to); its end is two standard radii from every place in `taken`. The points to walk through in order, None
+/// when neither is found.
+pub fn way_aside(
     world: &impl Unstick,
     node: Id,
     at: Vec3,
     line: (Vec3, Vec3),
     taken: &[Vec3],
-    walks: impl Fn(Vec3) -> bool,
-    way: bool,
-) -> Option<Vec3> {
+    walks: impl Fn(Vec3, Vec3) -> bool,
+) -> Option<Vec<Vec3>> {
+    if let Some(to) = aside(world, node, at, line, taken, |to| walks(at, to)) {
+        return Some(vec![to]);
+    }
+    let (nx, nz, lat, n) = on_the_way(at, line)?;
+    // Along the line: the direction across it turned a quarter back.
+    let (ux, uz) = (i128::from(nz), i128::from(-nx));
+    let n128 = i128::from(n);
+    for k in 1..=LEG_MAX / (CLEAR / 2) {
+        let d = i128::from(k * CLEAR / 2);
+        for (c, s) in BACK_TURNS {
+            let (c, s) = (i128::from(c), i128::from(s));
+            let (rx, rz) = ((ux * c - uz * s) / 1000, (ux * s + uz * c) / 1000);
+            let mid = Vec3::new(
+                at.x + (rx * d / n128) as i64,
+                at.y,
+                at.z + (rz * d / n128) as i64,
+            );
+            let leg = |a: Vec3, b: Vec3| {
+                passes(a, b, at, taken)
+                    && guarded(a, b, taken)
+                    && legal_way(world, node, a, b)
+                    && walks(a, b)
+            };
+            if !leg(at, mid) {
+                continue;
+            }
+            // How far across the line the first leg's end is.
+            let lat = lat
+                + ((i128::from(mid.x - at.x) * i128::from(nx)
+                    + i128::from(mid.z - at.z) * i128::from(nz))
+                    / n128) as i64;
+            if let Some(to) =
+                spots(mid, (nx, nz, lat, n)).find(|&to| free(to, taken) && leg(mid, to))
+            {
+                return Some(vec![mid, to]);
+            }
+        }
+    }
+    None
+}
+
+/// Across `line` at `at` ([`across`]), when `at` is on the walker's way: within [`CLEAR`] across the line, and not
+/// behind the walker or past the line's end. None otherwise, or for a line of no length with `at` on its point.
+fn on_the_way(at: Vec3, line: (Vec3, Vec3)) -> Option<(i64, i64, i64, i64)> {
     let (a, b) = line;
     let (dx, dz) = (b.x - a.x, b.z - a.z);
     let d = len(a, b);
-    // Across the line (a line of no length: across the way from the walker to the body).
     let (nx, nz, lat, n) = across(at, line);
     if n == 0 {
         return None;
     }
-    // Only a body on the way: across the line within [`CLEAR`], and not behind the walker or past the line's end.
     if d > 0 {
         let along = (i128::from(at.x - a.x) * i128::from(dx)
             + i128::from(at.z - a.z) * i128::from(dz))
@@ -188,33 +246,63 @@ fn aside_by(
             return None;
         }
     }
+    Some((nx, nz, lat, n))
+}
+
+/// The spots [`aside`] tries from `at`, `lat` across the line whose direction across is (`nx`, `nz`) of length `n`: to
+/// [`CLEAR`] across the line, the side `at` is on first, then each side a [`CLEAR`] further, up to three.
+fn spots(at: Vec3, (nx, nz, lat, n): (i64, i64, i64, i64)) -> impl Iterator<Item = Vec3> {
     let side = if lat < 0 { -1 } else { 1 };
-    let apart = 2 * crate::ground::HUMAN_RADIUS * 1000;
-    for k in 0..3 {
-        for s in [side, -side] {
+    (0..3).flat_map(move |k| {
+        [side, -side].map(|s| {
             let step = s * (CLEAR + k * CLEAR) - lat;
-            let to = Vec3::new(
+            Vec3::new(
                 at.x + (i128::from(nx) * i128::from(step) / i128::from(n)) as i64,
                 at.y,
                 at.z + (i128::from(nz) * i128::from(step) / i128::from(n)) as i64,
-            );
-            // Free first: in a crowd most spots are taken, and the ground's nearest point is the dearer question. Its
-            // straight way there passes no place in `taken` nearer than two bodies' room, or than it stands (#6182).
-            if taken
-                .iter()
-                .all(|&t| len(t, to) >= apart && to_segment(at, to, t) >= len(t, at).min(APART))
-                && if way {
-                    legal_way(world, node, at, to)
-                } else {
-                    world.legal(node, to)
-                }
-                && walks(to)
-            {
-                return Some(to);
-            }
-        }
-    }
-    None
+            )
+        })
+    })
+}
+
+/// Whether `to` is two standard radii from every place in `taken`. Checked first: in a crowd most spots are taken, and
+/// the ground is the dearer question.
+fn free(to: Vec3, taken: &[Vec3]) -> bool {
+    let apart = 2 * crate::ground::HUMAN_RADIUS * 1000;
+    taken.iter().all(|&t| len(t, to) >= apart)
+}
+
+/// Whether the straight way from `a` to `b` passes no place in `taken` nearer than [`APART`], or than the body stood
+/// from it at `at`, where its step aside began (#6182).
+fn passes(a: Vec3, b: Vec3, at: Vec3, taken: &[Vec3]) -> bool {
+    taken
+        .iter()
+        .all(|&t| to_segment(a, b, t) >= len(t, at).min(APART))
+}
+
+/// A way aside is checked against the guard in steps of this, µm ([`guarded`]): longer than a walking step aside's
+/// tick (1.4 m/s for 50 ms), so a step closes more in one of these than in a tick, and is held sooner.
+pub const GUARD_STEP: i64 = 100_000;
+
+/// Whether the guard would let a step aside walk the straight way from `a` to `b` past the places in `taken` (#6178,
+/// [`Ladder::stepping_aside`]): in steps of [`GUARD_STEP`], none closes on a place by more than half the gap beyond
+/// [`APART`], nor at all inside it. A way the guard would cut short leaves the body on the walker's way.
+fn guarded(a: Vec3, b: Vec3, taken: &[Vec3]) -> bool {
+    let n = (len(a, b) + GUARD_STEP - 1) / GUARD_STEP;
+    let at = |i: i64| {
+        Vec3::new(
+            a.x + (i128::from(b.x - a.x) * i128::from(i) / i128::from(n)) as i64,
+            a.y,
+            a.z + (i128::from(b.z - a.z) * i128::from(i) / i128::from(n)) as i64,
+        )
+    };
+    (0..n).all(|i| {
+        let (p, next) = (at(i), at(i + 1));
+        taken.iter().all(|&t| {
+            let (was, will) = (len(t, p), len(t, next));
+            will >= was || was - will <= ((was - APART) / 2).max(0)
+        })
+    })
 }
 
 /// A walk refused `goal-unreachable` inside a body's room steps back by at most this, µm ([`back_out`]).
@@ -637,12 +725,32 @@ pub struct Ladder {
     spread: usize,
     /// Where still bodies stepped aside this tick are going (node and point), so two are not sent to one place.
     aside: Vec<(Id, Vec3)>,
-    /// The still bodies being stepped aside, each one's speed and the last legal point it stood on: each tick's step
-    /// is guarded (#6178), and cut only on legal ground (#6187).
-    stepping: BTreeMap<Id, (i64, Vec3)>,
+    /// The still bodies being stepped aside, each one's speed, the last legal point it stood on, and whether it is
+    /// going back to it: each tick's step is guarded (#6178), and cut only on legal ground (#6187), or where it stands
+    /// on its way back (#6196).
+    stepping: BTreeMap<Id, (i64, Vec3, bool)>,
     /// A served world's ladder (`worldd`, 0.133 N1): no route search on the clock thread; the reroute rung asks the
     /// world's planner again ([`Ladder::served`]).
     served: bool,
+}
+
+/// Where a track from `p` through the points of `line` reaches after `reach` µm, as the controller advances one (on
+/// the plan; the height of the point it is going to).
+fn along(mut p: Vec3, line: &[Vec3], mut reach: i64) -> Vec3 {
+    for &next in line {
+        let d = len(p, next);
+        if d <= reach {
+            reach -= d;
+            p = next;
+            continue;
+        }
+        return Vec3::new(
+            p.x + (i128::from(next.x - p.x) * i128::from(reach) / i128::from(d)) as i64,
+            next.y,
+            p.z + (i128::from(next.z - p.z) * i128::from(reach) / i128::from(d)) as i64,
+        );
+    }
+    p
 }
 
 fn len(a: Vec3, b: Vec3) -> i64 {
@@ -1225,29 +1333,21 @@ impl Ladder {
                             )
                             .filter(|&at| len(at, sp) <= reach)
                             .collect::<Vec<_>>();
-                        // Its straight way on its own walkable surface too, by the controller's own rule, as a step
-                        // back walks (never across a wall or a fence, #5628, #6187). When no such way is found, the
-                        // rule before #6187 (its end only), as the last try: the guard then cuts it only on legal
-                        // ground.
-                        let may = |to| {
-                            runner
-                                .controller
-                                .body(s)
-                                .is_some_and(|b| town.may_walk_to(b, to))
+                        // Each leg straight on its own walkable surface too, by the controller's own rule, as a step
+                        // back walks (never across a wall or a fence, #5628, #6187). None found: it is not moved, as
+                        // worldd's make-way does (#6196).
+                        let straight = |from: Vec3, to| {
+                            runner.controller.body(s).is_some_and(|b| {
+                                let mut b = *b;
+                                b.pose.position = from;
+                                town.may_walk_to(&b, to) && town.walks_straight(&b, to)
+                            })
                         };
-                        let straight = |to| {
-                            may(to)
-                                && runner
-                                    .controller
-                                    .body(s)
-                                    .is_some_and(|b| town.walks_straight(b, to))
-                        };
-                        if let Some(to) = aside(town, sn, sp, line, &taken, straight)
-                            .or_else(|| aside_by(town, sn, sp, line, &taken, may, false))
-                        {
+                        if let Some(way) = way_aside(town, sn, sp, line, &taken, straight) {
+                            let to = *way.last().expect("a way aside has an end");
                             let track = Track {
                                 link: None,
-                                line: vec![to],
+                                line: way,
                                 speed,
                                 to: sn,
                                 arrive: None,
@@ -1255,7 +1355,7 @@ impl Ladder {
                             };
                             if runner.controller.carry(s, track).is_ok() {
                                 self.aside.push((sn, to));
-                                self.stepping.insert(s, (speed, sp));
+                                self.stepping.insert(s, (speed, sp, false));
                                 self.record(
                                     now,
                                     who,
@@ -1296,36 +1396,32 @@ impl Ladder {
         self.guard_steps(runner, town);
     }
 
-    /// Each still body being stepped aside, guarded as the walk guards a step (#4215): its next tick's step closes on
-    /// each body near it on its level by at most half the gap beyond two bodies' room ([`APART`]), and not at all when
-    /// already inside it. A step the guard holds ends the step aside where the body stands when that is legal ground,
-    /// else back at the last legal point it stood on this step (#6187): its track cut short along its own way, no
-    /// other move. A step aside that has ended is let go.
+    /// Each still body being stepped aside, guarded as the walk guards a step (#4215): its next tick's step along its
+    /// track (both legs of a way in two, #6196) closes on each body near it on its level by at most half the gap beyond
+    /// two bodies' room ([`APART`]), and not at all when already inside it. A step the guard holds ends the step aside
+    /// where the body stands when that is legal ground, else back at the last legal point it stood on this step
+    /// (#6187): its track cut short along its own way, no other move. That way back is guarded too: held, it ends
+    /// where the body stands (#6196). A step aside that has ended is let go.
     fn guard_steps(&mut self, runner: &mut Runner, town: &Town) {
-        let stepping: Vec<(Id, (i64, Vec3))> =
+        let stepping: Vec<(Id, (i64, Vec3, bool))> =
             self.stepping.iter().map(|(&s, &v)| (s, v)).collect();
-        for (s, (speed, last)) in stepping {
-            let (Some(b), Some((node, to)), true) = (
+        for (s, (speed, last, back)) in stepping {
+            let (Some(b), Some((node, _)), Some(line)) = (
                 runner.controller.body(s).copied(),
                 runner.controller.lands_at(s),
-                runner.controller.carried(s),
+                runner.controller.track_line(s),
             ) else {
                 self.stepping.remove(&s);
                 continue;
             };
             let p = b.pose.position;
-            let last = if town.legal(node_of(&b), p) { p } else { last };
-            self.stepping.insert(s, (speed, last));
-            let left = len(p, to);
-            if left == 0 {
+            let legal = town.legal(node_of(&b), p);
+            let last = if legal { p } else { last };
+            self.stepping.insert(s, (speed, last, back));
+            let next = along(p, line, speed * runner.tick / 1_000_000);
+            if next == p {
                 continue;
             }
-            let step = (speed * runner.tick / 1_000_000).min(left);
-            let next = Vec3::new(
-                p.x + (i128::from(to.x - p.x) * i128::from(step) / i128::from(left)) as i64,
-                p.y,
-                p.z + (i128::from(to.z - p.z) * i128::from(step) / i128::from(left)) as i64,
-            );
             let (n, here) = crate::index::place_of(&b);
             let held = runner
                 .controller
@@ -1340,15 +1436,19 @@ impl Ladder {
                     will < was && was - will > ((was - APART) / 2).max(0)
                 });
             if held {
+                // On its way back, or on legal ground (where `last` is), it stops where it stands.
+                let stop = if back { p } else { last };
                 let track = Track {
                     link: None,
-                    line: vec![last],
+                    line: vec![stop],
                     speed,
                     to: node,
                     arrive: None,
                     hold: false,
                 };
-                let _ = runner.controller.carry_on(s, track);
+                if runner.controller.carry_on(s, track).is_ok() {
+                    self.stepping.insert(s, (speed, last, !legal));
+                }
             }
         }
     }

@@ -1196,6 +1196,11 @@ impl Controller {
         }
     }
 
+    /// The points left of the track `body` is carried along, if any (a step aside's guard, #6196).
+    pub fn track_line(&self, body: Id) -> Option<&[Vec3]> {
+        Some(&self.bodies.get(&body)?.track.as_ref()?.line)
+    }
+
     /// Whether `body` is being carried, across a link or by the world's own rule (a track or a glide).
     pub fn carried(&self, body: Id) -> bool {
         self.bodies
