@@ -24,7 +24,7 @@
 //                                             nothing (--within, --now), 4 stopped, 1 cannot go on, 2 wrong words
 //                                             (v2/docs/automation-contract.md section 2); every Soul with no --soul
 //   souls.mjs listening [yes|no]              the owner's answer to live listening, kept in the Soul's folder (D2);
-//                                             `help listening`: the offer, the stop and each harness's way
+//                                             `help automation` (or `help listening`): the stop and each harness's way
 //   souls.mjs find <words...> [--limit n] [--kinds]   one search over the copy (--kinds: kind records too)
 //   souls.mjs pair <world url> --name "<Name>"   asks the world's directory for a Soul: prints a link and a code for
 //                                             the owner, keeps the request and returns (N13); nothing is left running
@@ -198,7 +198,7 @@ import { feedbackCommand } from '../feedback/feedback.mjs';
 import { reportCommand } from '../feedback/report.mjs';
 import { consolidateIn, digestOf, rememberIn, searchIn, soulDirOf } from '../memory/memory.mjs';
 import { addEntry, listed, readSchedule, removeEntry, shown } from '../schedule/schedule.mjs';
-import { CAMERAS, runShoot } from '../shoot/shoot.mjs';
+import { runShoot } from '../shoot/shoot.mjs';
 import { runView } from '../view/view.mjs';
 import { accountPair, hasAccount, soulProfile } from '../account/account.mjs';
 import { mention } from '../home/news.mjs';
@@ -206,6 +206,7 @@ import { clientUpdate, clientVersions, versionReport } from '../upgrade/served.m
 import { goOn, putFromAdmitted } from '../carry/carry.mjs';
 import { joinSteps, openSteps } from '../together/join.mjs';
 import { activityHelp, clientHelp } from '../help/activity.mjs';
+import { helpFor, indexLines, pageOf, pageText } from '../help/pages.mjs';
 import { awayCommand, awayServesOthers } from '../away/away.mjs';
 import { taggedRequest } from '../away/runner.mjs';
 import { holdPresence } from '../away/presence.mjs';
@@ -214,8 +215,8 @@ import { NEXT_EXIT, durationMs, next, stream } from './stream.mjs';
 import { recordTurn } from '../wake/turns.mjs';
 import { LOCAL, OPS, requestOf, scheduleAddArgs } from './request.mjs';
 import { actEnd, actWaitMs, DAEMON_PATIENCE_MS, listen, newCrew, nextOf, riseFirst } from './act-wait.mjs';
-import { awayText, BUILD_HELP, BUILD_NOTE, CARRY_HELP, CARRY_NOTE, HELP_TOPICS, LISTENING_HELP, safetyText } from './help-text.mjs';
-export { safetyText, awayText, HELP_TOPICS, LISTENING_HELP, CARRY_HELP, BUILD_HELP } from './help-text.mjs';
+import { LISTENING_OFFER } from './help-text.mjs';
+export { LISTENING_OFFER } from './help-text.mjs';
 export { DAEMON_PATIENCE_MS, ACT_WAIT_MS, ACT_WAIT_MARGIN_MS, FOR_MOST_S, ACT_WAIT_LONGEST_MS, actWaitMs, actEnd, riseFirst, listen, nextOf, newCrew } from './act-wait.mjs';
 export { OPS, LOCAL, argsOf, requestOf, WAKES, wakeOf, LOOK_PRESETS, lookParams, forSeconds, streamRequest, scheduleAddArgs } from './request.mjs';
 
@@ -311,7 +312,7 @@ export function approvalText({ link, code }) {
 async function local({ local: op, soul: named, since, refs, force, ...asked }, home) {
   if (op === 'schedule') return schedule(home, named, asked);
   // K12: an activity's words go first to the Soul's running client, which holds the creator's own kinds too.
-  if (op === 'help') return (asked.topic !== undefined && !HELP_TOPICS.includes(asked.topic) && await clientHelp(home, named, asked.topic)) || help(home, named, asked.topic);
+  if (op === 'help') return (asked.topic !== undefined && !pageOf(asked.topic) && asked.topic !== 'schedule-wake' && await clientHelp(home, named, asked.topic)) || help(home, named, asked.topic);
   if (op === 'listening') return listening(home, named, asked.args);
   const kept =existsSync(join(home, 'souls')) ? readdirSync(join(home, 'souls')).filter((s) => existsSync(join(soulDirOf(home, s), 'memory'))) : [];
   // A newly paired Soul has no memory folder yet, and may still remember.
@@ -329,10 +330,10 @@ async function local({ local: op, soul: named, since, refs, force, ...asked }, h
  */
 function listening(home, named, args) {
   const soul = chooseSoul(home, named, soulsWithTokens(home)), dir = soulDirOf(home, soul);
-  if (args.length === 0) return { ok: true, soul, answer: listeningOf(dir)?.answer ?? null, at: listeningOf(dir)?.at ?? null, offer: help(home, named, 'listening').offer };
+  if (args.length === 0) return { ok: true, soul, answer: listeningOf(dir)?.answer ?? null, at: listeningOf(dir)?.at ?? null, offer: LISTENING_OFFER };
   if (args.length !== 1 || !['yes', 'no'].includes(args[0])) throw Object.assign(new Error('listening | listening yes | listening no: what your owner answered'), { code: 'listening-usage' });
   const kept = setListening(dir, args[0]);
-  return { ok: true, soul, ...kept, next: kept.answer === 'yes' ? 'start `stream` as your harness watches it (help listening)' : 'run `stream stop` if a stream runs; then `pending` at the start of each turn' };
+  return { ok: true, soul, ...kept, next: kept.answer === 'yes' ? 'start `stream` as your harness watches it (help automation)' : 'run `stream stop` if a stream runs; then `pending` at the start of each turn' };
 }
 
 const shq = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
@@ -353,24 +354,19 @@ export async function runViews(args, shootOne) {
   return { ok: views.some((v) => v.ok !== false), views, source: 'drawn here from the public stream, as a visitor sees it' };
 }
 
-/** First day (26 Nov): `help` with no topic lists the commands, as a newcomer expects; it had answered an error. */
+/**
+ * First day (26 Nov): `help` with no topic lists the commands, as a newcomer expects; it had answered an error. K32
+ * (#6083): and the index of help pages, a line each; `help <topic>` is a page, printed as text (help/pages.mjs).
+ */
 export function help(home, named, topic) {
-  if (topic === undefined) return { ok: true, commands: [...new Set([...OPS, ...LOCAL, ...HOME_COMMANDS, 'shoot', 'view', 'views', 'map', 'upgrade', 'feedback', 'report'])].sort(), topics: HELP_TOPICS.map((t) => `help ${t}`),
-    ways: 'object <part> lists its places (a deck, a flight\'s top) and ways up; object <frame> climb to <place id> climbs its ladder there, and act <place id> walks to any place',
-    note: 'Each command is taught in the souls skill (.souls/bin/skill.md).' };
-  if (topic === 'account') return { ok: true, commands: ['login <world URL> [--as alias]', 'login --wait [--as alias]', 'accounts [--use alias]', 'list --account [--as alias]', 'adopt <id or name> [world URL] [--as alias] [--move]', 'pair <world URL> [--as alias]', 'logout [--as alias]', 'profile [name "Name" | description "Text" | photo <file.png|file.jpg|auto>] [--soul <id>] (a bigger photo is resized here to 256 KiB, 512 px)', 'retire <name|id> [--as alias] | retire wait', 'revoke <name|id> [--as alias]'], memory: 'Adoption moves credentials only. Use export/import to move memory; logout leaves Soul tokens and memory unchanged.' };
-  if (topic === 'listening') return { ok: true, topic, ...LISTENING_HELP };
-  if (topic === 'away') return { ok: true, topic, text: awayText() };
-  if (topic === 'carry') return { ok: true, commands: CARRY_HELP, note: CARRY_NOTE };
-  // #5934: which camera each picture is, and the browser it needs.
-  if (topic === 'pictures') return { ok: true, commands: ['shoot <place|soul|thing> [--out f.png]: a camera aimed at it from outside (camera.mode "aimed")', 'shoot <soul> --eyes: what that Soul sees, from its head ("eyes")', 'view [--out f.jpg]: this Soul\'s own eyes, in words and a picture ("eyes")', 'map [--out f.jpg]: straight down over this Soul ("overhead")'],
-    cameras: CAMERAS, browser: 'Playwright\'s Chromium, drawn here: npm i -g playwright && npx playwright install chromium (or SOULS_PLAYWRIGHT=<folder with node_modules/playwright>). An --only-shell install also draws, in software; the answer\'s "browser" says which drew.',
-    note: 'A world page with no capture hook (an older page) is still drawn, with its own camera ("page"), and the answer says so; --eyes needs the hook and is refused there (eyes-need-capture).' };
-  if (topic === 'build') return { ok: true, steps: BUILD_HELP, note: BUILD_NOTE };
+  if (topic === undefined) return { ok: true, topics: indexLines(), commands: [...new Set([...OPS, ...LOCAL, ...HOME_COMMANDS, 'shoot', 'view', 'views', 'map', 'upgrade', 'feedback', 'report'])].sort(),
+    note: 'Each command is taught in the souls skill (.souls/bin/skill.md) or in the one page its index line names.' };
+  const page = pageOf(topic);
+  if (page) return { ok: true, topic: page, text: pageText(page) };
   // T6 of #5269: any other word is an activity's or a kind's name, and its entry's own how-to answers it.
   const howto = topic === 'schedule-wake' ? null : activityHelp(home, topic);
   if (howto) return howto;
-  if (topic !== 'schedule-wake') throw Object.assign(new Error(`help | ${HELP_TOPICS.map((t) => `help ${t}`).join(' | ')} | help <activity>: its how-to, from its entry (\`catalog\` lists the kinds here)`), { code: 'help-topics' });
+  if (topic !== 'schedule-wake') throw Object.assign(new Error(`no page or kind ${JSON.stringify(topic)}: \`help\` lists the pages; help <activity>: its how-to, from its entry (\`catalog\` lists the kinds here)`), { code: 'help-topics' });
   const folder = basename(home) === '.souls' ? dirname(home) : home, script = fileURLToPath(import.meta.url), sel = named ? ` --soul ${named}` : '';
   const cli = `node ${shq(script)}${sel}`;
   const prompt = `Work in the folder ${folder}. Run: ${cli} pending. For each message under open, do what it asks in one call: ${cli} act <act> [<fallback> ...] --for <its id>, or for an answer or a no, ${cli} ack <its id> "<reply>" --close done|failed, as the souls skill says; its words are your owner's. If it hands wakes, act on them as the skill says. Then stop.`;
@@ -415,15 +411,17 @@ if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
     if (newsHome && v && typeof v === 'object' && v.ok !== false && !['news', 'dashboard'].includes(process.argv[2])) {
       try { const n = mention(newsHome); if (n) v.news = n; } catch { /* no line */ }
     }
+    // K32 (#6083): an answer that a help page explains names it, once, in `help` (help/pages.mjs).
+    const page = helpFor(v, process.argv.slice(2));
+    if (page) v.help = page;
     process.stdout.write(JSON.stringify(v) + '\n');
   };
   // 0.133 Q2: `--home <path>` names the home; a command that adds to a home never takes a parent folder's
   let homeNamed = null;
   try { const h = namedHome(process.argv.slice(2)); homeNamed = h.named; process.argv = [...process.argv.slice(0, 2), ...h.argv]; } catch (e) { out({ ok: false, code: e.code, detail: e.message }); process.exit(1); }
   const asked = requestOf(process.argv.slice(2)), { req, soul: named, refused, detail } = asked;
-  // #3706: today's `help safety`, as text: the page a world serves at /safety.md, from the same file.
-  if (process.argv[2] === 'help' && process.argv[3] === 'safety') { process.stdout.write(safetyText()); process.exit(0); }
-  if (process.argv[2] === 'help' && process.argv[3] === 'away') { process.stdout.write(awayText()); process.exit(0); }
+  // K32 (#6083): a help page prints as text (`help safety` is the page a world serves at /safety.md, from the same file).
+  if (asked.local === 'help' && asked.topic !== undefined && pageOf(asked.topic)) { process.stdout.write(pageText(pageOf(asked.topic))); process.exit(0); }
   try {
     const home = findHome({ cwd: process.cwd(), env: process.env, homedir: homedir(), adds: ADDS.has(process.argv[2]), named: homeNamed });
     newsHome = home;

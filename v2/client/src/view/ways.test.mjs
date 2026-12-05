@@ -102,8 +102,8 @@ test('the command: object <frame> climb to <place> names the offer by the place 
   assert.equal(climbNamed(offers, 'climb to standing place, 1.8 m, back face of frame-1').act, 'walk:f-5');
   assert.equal(climbNamed(offers, 'climb', ['to', 'f-6']), null, 'a place not there now is no offer');
   assert.equal(climbNamed(offers, 'walk'), undefined, 'not a climb');
-  const h = help(undefined, undefined, undefined);
-  assert.equal(JSON.stringify(h).split('climb to').length - 1, 1, 'climb to, once');
+  const h = help(undefined, undefined, 'acts').text; // K32 (#6083): the acts page holds the ways up
+  assert.equal(h.split('climb to').length - 1, 1, 'climb to, once');
 });
 
 // N14: the 12 ft frame as its kind now declares it, ladders only (no standing place of its own), in a deck bay whose
