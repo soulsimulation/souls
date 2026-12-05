@@ -5796,7 +5796,8 @@ mod leave_tests {
                                 town_tree,
                                 ground,
                                 Doors::new(town_header, town_rules, tree_next),
-                            )?;
+                            )
+                            .expect("the committed fixture town is valid");
                             let placed = bodies
                                 .into_iter()
                                 .map(|(id, at)| {
