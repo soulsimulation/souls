@@ -2713,7 +2713,8 @@ pub struct Line {
 struct Past {
     /// The stretch's far end: an index into the line's points.
     at: usize,
-    /// The stretch as the route gave it: the edge's point, then the next portal's middle or the goal, x and z mm.
+    /// The stretch as the route gave it: the edge's point, then where the route aims at the next portal (#6145) or the
+    /// goal, x and z mm.
     stretch: [[i64; 2]; 2],
     /// The line with the stretch replaced by the next piece's own line between its ends, its corners moved out as
     /// [`View::round`] moves them.
@@ -4285,8 +4286,8 @@ impl<'a> View<'a> {
         let mut points = vec![p];
         points.extend(corners.iter().map(|c| [c[0] * 1000, c[1] * 1000]));
         // On the open ground the first line ends on its square's edge: the line goes on to the next portal the route
-        // crosses (its middle, the ground's frame), or the goal, so the walker is searched for again inside the next
-        // square, not on the edge between the two.
+        // crosses (where the route aims at it, the ground's frame), or the goal, so the walker is searched for again
+        // inside the next square, not on the edge between the two.
         let mut past = None;
         if !whole && node == self.ground {
             let edge = corners[corners.len() - 1];

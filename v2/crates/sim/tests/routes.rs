@@ -822,3 +822,70 @@ fn a3_eden_routes_before_and_after() {
     );
     assert_eq!(changed, over_bridge, "routes change only over a bridge");
 }
+
+/// #6145: on open ground a route aims at each square's edge where the measured line crosses it, not at the middle
+/// of the stretch the two squares share (up to 8 m aside): the line a walker is given, from the start through each
+/// aim to the goal, is within 10% of [`Map::walked`], and each aim stays on its edge, clear of the stretch's ends.
+#[test]
+fn a_route_across_square_edges_aims_where_the_measure_crosses_them() {
+    // Flat open ground from -32 m to 32 m both ways, nothing on it: x = 0, ±16 m and z = 0, ±16 m are square edges.
+    let tile = |tx: i64, tz: i64| {
+        format!(
+            r#"{{"tx": {tx}, "tz": {tz}, "heights": "AAAAAAAAAAAAAAAAAAAAAA==", "classes": "AA=="}}"#
+        )
+    };
+    let text = format!(
+        r#"{{"format": "souls/import-eden/1", "kinds": [], "things": [], "doors": [], "places": [], "bake": {{}},
+          "byRef": {{}}, "ground": {{"tileM": 32, "tiles": [{}]}}}}"#,
+        [tile(-1, -1), tile(0, -1), tile(-1, 0), tile(0, 0)].join(", ")
+    );
+    let im = import_eden::load(&text).expect("the world loads");
+    let ground = im.nodes["ground"];
+    let mut map = Map::build(&im.tree, ground, &version_of).expect("the map");
+    let len = |a: [i64; 2], b: [i64; 2]| ((b[0] - a[0]).pow(2) + (b[1] - a[1]).pow(2)).isqrt();
+    // Just across one edge, across two near a corner, and across three squares' edges on a long slant (mm).
+    for (a, b) in [
+        ([14_000, 3_000], [17_000, 5_000]),
+        ([13_000, 13_500], [18_000, 17_500]),
+        ([-20_000, 2_000], [20_000, -10_000]),
+    ] {
+        let spot = |p: [i64; 2]| {
+            map.spot(ground, Vec3::new(p[0] * 1000, 0, p[1] * 1000))
+                .expect("on the open ground")
+        };
+        let (from, to) = (spot(a), spot(b));
+        let r = map.route(&im.tree, from, to, DRY).expect("a route");
+        let walked = map.walked(&r, from, to) as i64;
+        let aims: Vec<[i64; 2]> = r.waypoints.iter().map(|w| [w[0], w[2]]).collect();
+        assert!(!aims.is_empty(), "{a:?} to {b:?} crosses an edge");
+        assert_eq!(
+            r.first_line.last(),
+            aims.first(),
+            "{a:?} to {b:?}: the first line ends at the first aim"
+        );
+        for p in &aims {
+            let on = |v: i64| v.rem_euclid(16_000) == 0;
+            assert!(
+                on(p[0]) || on(p[1]),
+                "{a:?} to {b:?}: {p:?} lies on a square's edge"
+            );
+            let end = |v: i64| v.rem_euclid(16_000) < 200 || v.rem_euclid(16_000) > 15_800;
+            assert!(
+                !(end(p[0]) && end(p[1])),
+                "{a:?} to {b:?}: {p:?} keeps clear of the edge's ends"
+            );
+        }
+        let mut points = vec![a];
+        points.extend(&aims);
+        points.push(b);
+        let line: i64 = points.windows(2).map(|w| len(w[0], w[1])).sum();
+        println!(
+            "{a:?} to {b:?}: walked {walked} mm, the line through the aims {line} mm, coarse {} mm, aims {aims:?}",
+            r.length
+        );
+        assert!(
+            line * 10 <= walked * 11,
+            "{a:?} to {b:?}: the line through the aims, {line} mm, is within 10% of the walk measured, {walked} mm"
+        );
+    }
+}
