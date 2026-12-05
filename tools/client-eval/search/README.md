@@ -2,7 +2,8 @@
 
 What an owner's agent asks `find` for, with the right answers, so search accuracy is a number (Soul client tranche,
 K02). The set is [`queries.json`](queries.json): 264 queries over three worlds. This page says what each field means
-and how a run is scored. The runner and the first recorded score are K06's.
+and how a run is scored. [`run.mjs`](run.mjs) runs it, and [`baseline.json`](baseline.json) is the first recorded score
+(see "Running it").
 
 ## The worlds
 
@@ -147,6 +148,28 @@ name beside it once Mars is labelled, and changes nothing else in the query.
 
 Until a query's labels exist it is scored apart: a run reports `waiting` (how many, and how many already pass) and
 leaves them out of the measures above. Once K19 lands they count like any other. Eight of the 21 are held out.
+
+## Running it
+
+```
+node tools/client-eval/search/run.mjs [--world eden|mars|hamlet[,...]] [--write <results.json>] [--show-held] [--keep]
+```
+
+For each world (all three unless `--world` names some) the runner builds it as "The worlds" says, refuses it if the
+facts hash or an accepted id's name differs, serves it with a gateway and a directory, pairs one test Soul, and asks
+every query of that Soul's background process with the thin command's own `find` request: the answer
+`souls.mjs find <q>` gets. It prints the measures per set, and per world, class and scale beneath, then every tuning
+query not right at 1 with what was asked, what came back and what was expected. The held-out third prints its measures
+alone; `--show-held` prints its failures too, for a report, never while tuning. `--write` keeps the run as a results
+file: the measures, the client's tree and commit, and the tuning set's answers query by query.
+
+Time is the round trip of the request to the background process, which holds `find` and the copy's freshness check
+against the local world: at most that much above the time inside it. The engine's programs come from `V2_BIN` and
+`V2_REPLICA_PKG`, else from `v2/tools/dev/engine-build.mjs`. A run takes about 45 s on a quiet laptop with the engine
+built; the worlds live under the OS temp folder and are removed at the end.
+
+[`baseline.json`](baseline.json) is today's `find` (main's client on 5 December 2026), the score later tasks compare
+against. Write a new results file beside it for a change; replace the baseline only in its own change.
 
 ## Changing the set
 
