@@ -366,8 +366,22 @@ fn check(name: &str, t: &mut Town, holed: usize, plain: usize) -> u64 {
         let hole = pc.outline.len() > 1;
         let slow = Slow::of(&pc);
         let mut rng = Rng(u64::from(q) * 7919 + 1);
-        for _ in 0..if hole { holed } else { plain } {
-            let (s, e) = (point_on(&pc, &mut rng), point_on(&pc, &mut rng));
+        let verts: Vec<P> = (pc.outline.iter().flatten())
+            .map(|v| [i64::from(v[0]), i64::from(v[2])])
+            .collect();
+        let random = if hole { holed } else { plain };
+        // Besides the random pairs, some with an end on a vertex of the outline (a pinch's among them), which
+        // `point_on` all but never picks: one end on a vertex, then both.
+        let on_vertex = if hole { holed / 10 } else { 1 };
+        for i in 0..random + on_vertex {
+            let vertex = |rng: &mut Rng| verts[(rng.next() % verts.len() as u64) as usize];
+            let (s, e) = if i < random {
+                (point_on(&pc, &mut rng), point_on(&pc, &mut rng))
+            } else if i % 2 == 0 {
+                (vertex(&mut rng), point_on(&pc, &mut rng))
+            } else {
+                (vertex(&mut rng), vertex(&mut rng))
+            };
             let probe = t.map.line_probe(q, s, e);
             let line = probe.line.clone();
             most_corners = most_corners.max(probe.corners);
@@ -585,6 +599,146 @@ fn a_line_never_passes_a_pinch() {
         (um_len(&line) - best).abs() <= 1000 * legs,
         "{line:?}: the shortest {best} µm"
     );
+}
+
+/// Every pair of `points` (each way) on `piece`, put in place of a piece of the test world, against the slow search:
+/// each leg on the piece, no bend through a pinch, within 1 mm a leg of the shortest, and the same both ways.
+fn every_pair_agrees(name: &str, piece: sim::ground::Piece, points: &[P]) {
+    let mut t = world(0, "");
+    let q = (0..t.map.counts().0 as u32)
+        .find(|&q| t.map.piece(q).triangles.len() > 1)
+        .expect("a piece");
+    let slow = Slow::of(&piece);
+    t.map.reshape_for_test(q, piece);
+    for &s in points {
+        for &e in points {
+            let line = t.map.line(q, s, e);
+            let mut back = t.map.line(q, e, s);
+            back.reverse();
+            let at = format!("{name}, {s:?} to {e:?}: {line:?}");
+            assert_eq!(back, line, "{at}: the same both ways");
+            for w in line.windows(2) {
+                assert!(slow.leg(w[0], w[1]), "{at}: the leg {w:?} leaves the piece");
+            }
+            for w in line.windows(3) {
+                assert!(
+                    slow.bends_within(w[0], w[1], w[2]),
+                    "{at}: through the pinch {:?}",
+                    w[1]
+                );
+            }
+            let best = slow.shortest(s, e).expect("a line");
+            let legs = line.len() as i128 - 1;
+            assert!(
+                (um_len(&line) - best).abs() <= 1000 * legs.max(1),
+                "{at}: {} µm, the shortest {best} µm",
+                um_len(&line)
+            );
+        }
+    }
+}
+
+/// Ends on a pinch and on ordinary vertices (#5595): a body standing on a pinch stands in every fan round it and may
+/// leave into any, as the slow search lets it. Every pair of the vertices and a few points, on the diamond touching
+/// the square's edge above, and on two diamonds touching each other at (5, 5) m in a 10 m square.
+#[test]
+fn ends_on_a_pinch_leave_into_any_fan() {
+    let v = |x: i32, z: i32| [x, 0, z];
+    let p3 = |p: &[i32; 3]| [i64::from(p[0]), i64::from(p[2])];
+    let edge = sim::ground::Piece {
+        outline: vec![
+            vec![v(0, 0), v(10_000, 0), v(10_000, 10_000), v(0, 10_000)],
+            vec![
+                v(5_000, 0),
+                v(3_000, 3_000),
+                v(5_000, 6_000),
+                v(7_000, 3_000),
+            ],
+        ],
+        vertices: vec![
+            v(0, 0),
+            v(5_000, 0),
+            v(10_000, 0),
+            v(10_000, 10_000),
+            v(0, 10_000),
+            v(7_000, 3_000),
+            v(5_000, 6_000),
+            v(3_000, 3_000),
+        ],
+        triangles: vec![
+            [0, 1, 7],
+            [0, 7, 4],
+            [7, 6, 4],
+            [6, 3, 4],
+            [6, 5, 3],
+            [5, 2, 3],
+            [1, 2, 5],
+        ],
+        ground: sim::gaits::Ground::Dry,
+    };
+    let mut points: Vec<P> = edge.vertices.iter().map(p3).collect();
+    points.extend([
+        [1_000, 500],
+        [9_000, 500],
+        [5_000, 9_000],
+        [4_000, 100],
+        [6_000, 100],
+    ]);
+    every_pair_agrees("a hole touching the edge", edge, &points);
+    let holes = sim::ground::Piece {
+        outline: vec![
+            vec![v(0, 0), v(10_000, 0), v(10_000, 10_000), v(0, 10_000)],
+            vec![
+                v(5_000, 5_000),
+                v(4_000, 3_500),
+                v(5_000, 2_000),
+                v(6_000, 3_500),
+            ],
+            vec![
+                v(5_000, 5_000),
+                v(6_000, 6_500),
+                v(5_000, 8_000),
+                v(4_000, 6_500),
+            ],
+        ],
+        vertices: vec![
+            v(0, 0),
+            v(10_000, 0),
+            v(10_000, 10_000),
+            v(0, 10_000),
+            v(5_000, 5_000),
+            v(6_000, 3_500),
+            v(5_000, 2_000),
+            v(4_000, 3_500),
+            v(4_000, 6_500),
+            v(5_000, 8_000),
+            v(6_000, 6_500),
+        ],
+        triangles: vec![
+            [0, 1, 6],
+            [0, 6, 7],
+            [0, 7, 3],
+            [7, 4, 3],
+            [4, 8, 3],
+            [8, 9, 3],
+            [9, 2, 3],
+            [1, 5, 6],
+            [1, 2, 5],
+            [5, 2, 4],
+            [4, 2, 10],
+            [10, 2, 9],
+        ],
+        ground: sim::gaits::Ground::Dry,
+    };
+    let mut points: Vec<P> = holes.vertices.iter().map(p3).collect();
+    points.extend([
+        [4_000, 5_000],
+        [6_000, 5_000],
+        [4_900, 5_000],
+        [5_100, 5_000],
+        [5_000, 1_000],
+    ]);
+    every_pair_agrees("two holes touching", holes, &points);
 }
 
 /// Random pairs on every piece of the test world (plain, both ponds, 60 boxes) against the slow exact search; and

@@ -1826,8 +1826,10 @@ impl Map {
     /// triangles it passes, from `from`, by exact integer side tests, no point made on the way. Where it meets a
     /// triangle's corner it goes on into whichever triangle of that corner's fan it enters: the triangles round it
     /// joined by their sides to the one it came in by, never across a point where two parts of the piece's edge
-    /// touch, which nothing can walk through. It fails where it would cross an edge of the piece, or leave a corner
-    /// into no triangle of its fan. With `to`, `b` is a corner, reached only from within that fan.
+    /// touch, which nothing can walk through. A walk from `Start::In` that starts on a vertex may leave into any fan
+    /// round it: a body standing on a pinch stands in all of them. It fails where it would cross an edge of the piece,
+    /// or leave a corner into no triangle of its fan. With `to`, `b` is a corner, reached only from within that fan; an
+    /// end `b` on a pinch with no `to` is reached from any fan.
     fn sees(
         &self,
         adj: &[[u32; 3]],
@@ -1856,10 +1858,17 @@ impl Map {
         };
         let (mut here, mut tri, mut fan) = match from {
             Start::In(t) => {
-                if !holds(&self.tri(q, t), a) {
+                let c = self.tri(q, t);
+                if !holds(&c, a) {
                     return false;
                 }
-                (a, Some(t), Vec::new())
+                if c.contains(&a) {
+                    // Standing on a vertex: a body there stands in every fan round it, a pinch's too, so the walk
+                    // may leave into any of them.
+                    (a, None, round_at(&rec.piece, &rec.bounds, a))
+                } else {
+                    (a, Some(t), Vec::new())
+                }
             }
             Start::At(f) => (a, None, f.to_vec()),
         };
@@ -2744,6 +2753,19 @@ fn corners_of(pc: &Piece, adj: &[[u32; 3]]) -> Vec<Corner> {
         }
     }
     corners
+}
+
+/// Every triangle of `pc` with a corner at `v`, in order of their numbers, every fan round it together (#5595):
+/// `bounds` skips a triangle whose box does not hold `v`.
+fn round_at(pc: &Piece, bounds: &[[i64; 4]], v: [i64; 2]) -> Vec<u32> {
+    (0..pc.triangles.len() as u32)
+        .filter(|&k| {
+            bounds
+                .get(k as usize)
+                .is_none_or(|bx| v[0] >= bx[0] && v[1] >= bx[1] && v[0] <= bx[2] && v[1] <= bx[3])
+        })
+        .filter(|&k| tri(pc, k).contains(&v))
+        .collect()
 }
 
 /// The fan of triangles of `pc` round its point `v` that holds triangle `t` (#5595): those joined to `t` by their
