@@ -2415,42 +2415,48 @@ fn a1_v1_recorded_west_second_feed_first_leg_recovers_after_restart() {
     assert_eq!(material.slot(), Some(sim::activity::carry::SLOT));
     let held = material.place().unwrap();
     let held_transform = (held.position, held.orientation, held.support);
+    let entries = json::Value::Obj(seeded_entries(&c.w));
+    let load = sim::activity::carry::Load::of(entries.get("mars:plywood_sheet").unwrap())
+        .unwrap()
+        .held_at(held.position, held.orientation)
+        .unwrap();
+    let middle = held
+        .position
+        .plus(held.orientation.rotate(load.middle).unwrap())
+        .unwrap();
+    assert_eq!((middle.x, middle.z), (0, 0), "actual centered held slot");
+    let [_, x, _, z] = stopped_pose.orientation.parts();
+    let [_, mx, _, mz] = stopped_pose.orientation.then(load.turn).unwrap().parts();
+    assert_eq!((x, z, mx, mz), (0, 0, 0, 0), "exact yaw-only sheet outline");
+    // Capture after the first sheet seats. The fixture issues no further creator commands;
+    // compare the pre-apply geometry while carried, before landing adds this stock's solids.
+    let fixed = sheet_lift_fixed(&c, before.tree(), &entries, stock);
+    let (quad, band) = sim::activity::carry::outline_at(
+        &load,
+        (stopped_pose.position, stopped_pose.orientation),
+        0,
+    )
+    .unwrap();
+    assert!(
+        fixed.hit_but(&quad, band, &[]).is_none(),
+        "last durable sheet pose is clear before recovery"
+    );
     let until = Instant::now() + Duration::from_secs(60);
     loop {
         let (copy, _) = served_copy(&c.w);
         let mut history = replica::apply::Replica::start(copy.header().stored()).unwrap();
         let mut rested = false;
-        let mut previous_y = stopped_pose.position.y;
+        let mut latest_pose = stopped_pose;
         for part in feed_restart_parts(&c) {
-            history.apply(&part).unwrap();
-            if part.effects.iter().any(|e| e.envelope.sequence >= boundary)
-                && history
-                    .tree()
-                    .handle(stock)
-                    .and_then(|h| history.tree().node(h))
-                    .is_some_and(|node| node.parent() == Some(c.w.ground))
-            {
-                rested = true;
-                break; // End continuity at the first physical release, before any later re-take.
-            }
-            if part
-                .effects
-                .iter()
-                .any(|effect| effect.envelope.sequence >= boundary)
-            {
-                let material = history
-                    .tree()
-                    .node(history.tree().handle(stock).unwrap())
-                    .unwrap();
-                assert_eq!(material.id(), stock);
-                assert_eq!(material.parent(), Some(crew));
-                assert_eq!(material.slot(), Some(sim::activity::carry::SLOT));
-                let held = material.place().unwrap();
+            let recovery = part.effects.iter().any(|e| e.envelope.sequence >= boundary);
+            if recovery {
                 assert_eq!(
-                    (held.position, held.orientation, held.support),
-                    held_transform,
-                    "first recovery descent preserves the actual held transform"
+                    sheet_lift_fixed(&c, history.tree(), &entries, stock),
+                    fixed,
+                    "fixed geometry remains unchanged through the carried recovery"
                 );
+                // Include any terminal crew Motion before examining release. If none is
+                // emitted in this record, the preceding authoritative pose still applies.
                 for effect in &part.effects {
                     let replica::effects::Body::Changes(changes) = &effect.body else {
                         continue;
@@ -2473,12 +2479,63 @@ fn a1_v1_recorded_west_second_feed_first_leg_recovers_after_restart() {
                             "first recovery descent preserves the durable crew's horizontal pose and turn"
                         );
                         assert!(
-                            m.pose.position.y <= previous_y,
+                            m.pose.position.y <= latest_pose.position.y,
                             "recovery may begin below its last durable sample, but never rises"
                         );
-                        previous_y = m.pose.position.y;
+                        let (quad, from) = sim::activity::carry::outline_at(
+                            &load,
+                            (latest_pose.position, latest_pose.orientation),
+                            0,
+                        )
+                        .unwrap();
+                        let (next_quad, to) = sim::activity::carry::outline_at(
+                            &load,
+                            (m.pose.position, m.pose.orientation),
+                            0,
+                        )
+                        .unwrap();
+                        assert_eq!(quad, next_quad, "vertical recovery has one exact outline");
+                        let band = [from[0].min(to[0]), from[1].max(to[1])];
+                        assert!(
+                            fixed.hit_but(&quad, band, &[]).is_none(),
+                            "recovery sheet sweep overlaps fixed geometry: band={band:?} hit={:?}",
+                            fixed.hit_but(&quad, band, &[])
+                        );
+                        latest_pose = m.pose;
                     }
                 }
+            }
+            history.apply(&part).unwrap();
+            if recovery {
+                let material = history
+                    .tree()
+                    .node(history.tree().handle(stock).unwrap())
+                    .unwrap();
+                assert_eq!(material.id(), stock);
+                let at = material.place().unwrap();
+                if material.parent() == Some(c.w.ground) {
+                    assert_eq!(material.slot(), None);
+                    assert_eq!(
+                        (at.position, at.orientation),
+                        (
+                            latest_pose
+                                .position
+                                .plus(latest_pose.orientation.rotate(held_transform.0).unwrap())
+                                .unwrap(),
+                            latest_pose.orientation.then(held_transform.1).unwrap()
+                        ),
+                        "physical release composes the retained held transform with the latest crew pose"
+                    );
+                    rested = true;
+                    break; // Stop before later ordinary re-takes or build continuation.
+                }
+                assert_eq!(material.parent(), Some(crew));
+                assert_eq!(material.slot(), Some(sim::activity::carry::SLOT));
+                assert_eq!(
+                    (at.position, at.orientation, at.support),
+                    held_transform,
+                    "first recovery descent preserves the actual held transform"
+                );
             }
         }
         if rested {
@@ -2490,9 +2547,9 @@ fn a1_v1_recorded_west_second_feed_first_leg_recovers_after_restart() {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
-    // Reuse the established physical lowering audit, without an unrelated precise-arrival order.
-    // Like that audit, this checks actual support/contacts/descent; collision clearance of the
-    // recovery descent remains a separate proof obligation, not an inference from the feed sweep.
+    // Also retain the established actual support/contact audit and exactly-once checks,
+    // without the unrelated precise-arrival order contract. These assertions need a native
+    // run reaching the interrupted feed before they establish recovery acceptance.
     audit_restart_lowering(&c, boundary, crew, stock, None);
     assert_eq!(c.joins, joins, "restart introduces no replacement join");
     assert!(
