@@ -649,11 +649,25 @@ fn a1_v1_ordinary_turn_at_the_rejected_sheet_approach() {
     );
     eprintln!("ordinary-Turn diagnostic Turn result: {turned:?}");
     assert!(matches!(turned.kind, 1 | 2));
+    let mut outcome_boundary = None;
     if turned.kind == 2 {
         assert!(!turned.reason.is_empty() && !turned.detail.is_empty());
     } else {
         let start = Instant::now();
-        let mut track_end = None;
+        let explicit = parts()
+            .iter()
+            .flat_map(|p| &p.effects)
+            .find_map(|e| {
+                if turned.entries.contains(&e.envelope.sequence)
+                    && e.envelope.actor == replica::effects::Actor::Soul(c.hands[leader].soul)
+                    && let replica::effects::Cause::Intent(id) = e.envelope.cause
+                {
+                    return Some(id);
+                }
+                None
+            })
+            .expect("the explicit Turn's real intent");
+        let mut track_interval = None;
         loop {
             let mut through = 0;
             for part in parts() {
@@ -664,18 +678,20 @@ fn a1_v1_ordinary_turn_at_the_rejected_sheet_approach() {
                 {
                     through = through.max(effect.envelope.at);
                     for event in effect.events.iter().flatten() {
-                        if event.name.as_str() == "souls:carry-track"
+                        if effect.envelope.cause == replica::effects::Cause::Intent(explicit)
+                            && event.name.as_str() == "souls:carry-track"
                             && event.fields.get(&1) == Some(&crew.to_value())
                             && event.fields.get(&3)
                                 == Some(&Value::Text(Name::new("souls:turn").unwrap()))
-                            && let Some(Value::Uint(end)) = event.fields.get(&5)
+                            && let (Some(Value::Uint(begin)), Some(Value::Uint(end))) =
+                                (event.fields.get(&4), event.fields.get(&5))
                         {
-                            track_end = Some(*end as i64);
+                            track_interval = Some((*begin as i64, *end as i64));
                         }
                     }
                 }
             }
-            if track_end.is_some_and(|end| through > end) {
+            if track_interval.is_some_and(|(_, end)| through > end) {
                 break;
             }
             assert!(
@@ -688,6 +704,7 @@ fn a1_v1_ordinary_turn_at_the_rejected_sheet_approach() {
             assert_eq!(got.kind, 2);
             std::thread::sleep(Duration::from_millis(50));
         }
+        let (turn_start, turn_end) = track_interval.unwrap();
         let after_parts = parts();
         let mut native_poses = Vec::new();
         for effect in after_parts
@@ -699,6 +716,8 @@ fn a1_v1_ordinary_turn_at_the_rejected_sheet_approach() {
                 for change in changes {
                     if let Change::Motion(m) = &change.change
                         && m.node == crew
+                        && m.at >= turn_start
+                        && m.at <= turn_end
                     {
                         native_poses.push((m.at, m.pose.position, m.pose.orientation));
                     }
@@ -710,6 +729,7 @@ fn a1_v1_ordinary_turn_at_the_rejected_sheet_approach() {
             "an admitted nonzero Turn must produce actual native load movement"
         );
         eprintln!("ordinary-Turn diagnostic native crew samples: {native_poses:?}");
+        outcome_boundary = Some(served_copy(&c.w).0.tree().next());
         let put = c.hands[leader].act(
             "part:put",
             crew,
@@ -719,6 +739,37 @@ fn a1_v1_ordinary_turn_at_the_rejected_sheet_approach() {
         eprintln!("ordinary-Turn diagnostic unchanged Put result: {put:?}");
         if put.kind == 2 {
             assert!(!put.reason.is_empty() && !put.detail.is_empty());
+        }
+    }
+    if let Some(after) = outcome_boundary {
+        let start = Instant::now();
+        loop {
+            let (copy, _) = served_copy(&c.w);
+            if worldd::assembly::in_slot(copy.tree(), c.site, target) == Some(load) {
+                break;
+            }
+            let returned_wait = parts()
+                .iter()
+                .flat_map(|p| &p.effects)
+                .filter(|e| e.envelope.sequence >= after)
+                .flat_map(|e| e.events.iter().flatten())
+                .any(|event| {
+                    event.name.as_str() == "souls:member-waiting"
+                        && event.fields.get(&1) == Some(&parent.to_value())
+                        && event.fields.get(&2)
+                            == Some(&Value::Bytes(b"part.out-of-reach".to_vec()))
+                });
+            if returned_wait {
+                for h in &c.hands {
+                    still(&c.w, h.soul);
+                }
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(90),
+                "Put reaches native seating or a settled rejected return before cleanup"
+            );
+            std::thread::sleep(Duration::from_millis(50));
         }
     }
     let (copy, _) = served_copy(&c.w);
