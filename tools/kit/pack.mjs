@@ -32,6 +32,7 @@ export const SHARE = [
   'content/kinds/**',
   'packages/ground/src',
   'tools/god-skill/recipes/furnish',
+  'tools/world-launcher/owner-overview-data.mjs',   // v2/tools/origin/ops.mjs imports it
   'v2/tools/origin',
   'v2/tools/teardown/stop.mjs',
   'v2/client/served/serve.mjs',

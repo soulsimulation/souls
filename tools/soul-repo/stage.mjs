@@ -126,6 +126,9 @@ export function rewrite(text, from, to, exists = (p) => existsSync(join(ROOT, p)
  * Each text must appear exactly once in its file, or staging stops.
  */
 export const PATCHES = {
+  'src/hatch/hatch.test.mjs': [
+    ['const pkg = `${target}wasm-load/pkg/`;', "const pkg = fileURLToPath(new URL('../../kit/lib/', import.meta.url));"],
+  ],
   'served/build.mjs': [
     ["export const REPOSITORY = 'https://github.com/soulsimulation/souls';", "export const REPOSITORY = 'https://github.com/soulsimulation/soul';"],
     ['export const sourceOf = (commit) => `${REPOSITORY}/tree/${commit ?? \'main\'}/v2/client`;', 'export const sourceOf = (commit) => `${REPOSITORY}/tree/${commit ?? \'main\'}`;'],
