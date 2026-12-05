@@ -131,8 +131,9 @@ pub trait Links {
     fn in_turns(&self, _link: Id) -> bool {
         false
     }
-    /// `link`'s width, µm, if the world knows it (#6263: how far along its end a crossing may land).
-    fn width(&self, _link: Id) -> Option<i64> {
+    /// How far either side of the middle of `link`'s ends `body` may stand with its whole collision radius inside the
+    /// link, µm (the narrower end's half span), if the world knows it (#6263: how far along its end a crossing may land).
+    fn end_room(&self, _body: Id, _link: Id) -> Option<i64> {
         None
     }
     /// Whether `body` may stand at `at` (x and z) on `node`'s ground as a crossing lands it there (#6263).
@@ -667,16 +668,17 @@ fn landing_free(
 }
 
 /// The other spots along `link`'s far end that `track` could land `body` on (#6263), nearest the end's middle first,
-/// one [`LANDING_ROOM`] apart: across the track's last stretch, as far either side as the link's width leaves room for
-/// the body's whole space, each on ground it may stand on. None when the track lands it in another frame than its line's.
+/// one [`LANDING_ROOM`] apart: across the track's last stretch, within the span of the link's ends (cut for the body's
+/// collision radius, [`Links::end_room`]), each on ground it may stand on. None when the track lands it in another frame
+/// than its line's.
 fn along_end(links: &impl Links, body: &Moved, link: Id, track: &Track) -> Vec<Vec3> {
-    let (Some(width), None, [.., from, last]) = (links.width(link), track.arrive, &track.line[..])
+    let (Some(half), None, [.., from, last]) =
+        (links.end_room(body.id, link), track.arrive, &track.line[..])
     else {
         return Vec::new();
     };
     let (dx, dz) = (last.x - from.x, last.z - from.z);
     let len = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt() as i64;
-    let half = width / 2 - skills::route::ROOM - skills::route::SLACK;
     if len == 0 {
         return Vec::new();
     }

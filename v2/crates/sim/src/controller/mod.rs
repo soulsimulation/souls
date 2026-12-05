@@ -342,7 +342,7 @@ pub struct Track {
     /// Where on `to` it stands (that node's frame) when the line is in another frame; else the line's last point.
     pub arrive: Option<Vec3>,
     /// Whether the carry waits at its end, for at most [`LANDING_WAIT`] ticks, while another body stands where it
-    /// lands (#4215): a link not taken in turns, whose far end nobody keeps clear.
+    /// lands (#4215): a link not taken in turns, whose far end nobody keeps clear, and one taken in turns (#6263).
     pub hold: bool,
 }
 

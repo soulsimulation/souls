@@ -4702,8 +4702,11 @@ impl Links for Town {
         self.read_link(link).is_some()
     }
 
-    fn width(&self, link: Id) -> Option<i64> {
-        find_link(&self.link_at, &self.buildings, link).map(|l| l.width)
+    fn end_room(&self, body: Id, link: Id) -> Option<i64> {
+        let l = find_link(&self.link_at, &self.buildings, link)?;
+        let half = |e: &crate::links::End| flat2(e.a, e.b).isqrt() as i64 / 2;
+        (self.size_of(body) == Size::Standard).then_some(())?;
+        l.ends.iter().map(|e| e.as_ref().map_or(0, half)).min()
     }
 
     fn stands(&self, body: Id, node: Id, at: Vec3) -> bool {
