@@ -5259,14 +5259,19 @@ mod leave_tests {
             }
         }
         if landing_build {
-            let stage = include_str!("../../sim/src/structure/fixtures/test_stage.json")
-                .replace("mars:test_post", "test:member_load");
+            let stage = include_str!("../../sim/src/structure/fixtures/test_stage.json").replacen(
+                "mars:test_post",
+                "test:member_load",
+                1,
+            );
             let entries = Arc::new(Json::Obj(vec![
                 ("mars:test_stage".into(), replica::rules::json::parse(&stage).unwrap()),
                 ("test:member_load".into(), replica::rules::json::parse(
                     r#"{"kind":"test:member_load","geometry":{"bounds_mm":[2000,100,100]},"points":{"grip_back":{"role":"grip","at_mm":[-1000,0,0]},"grip_front":{"role":"grip","at_mm":[1000,0,0]}}}"#).unwrap()),
                 ("test:member".into(), replica::rules::json::parse(
                     r#"{"state":{"member_steps":{"default":"assembly"}}}"#).unwrap()),
+                ("mars:test_post".into(), replica::rules::json::parse(include_str!("../../sim/src/structure/fixtures/test_post.json")).unwrap()),
+                ("mars:test_rail".into(), replica::rules::json::parse(include_str!("../../sim/src/structure/fixtures/test_rail.json")).unwrap()),
             ]));
             e = e.with_loads(&entries).with_structure(&entries);
             assert_eq!(e.member_mode(&kind_name), Some("assembly"));
