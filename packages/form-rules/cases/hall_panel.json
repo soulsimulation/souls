@@ -1,0 +1,1146 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "eden:hall_panel, two to four presenters and a floor (#6092, from #5882): speakers at their own lecterns, listeners and a moderator in the seats near it (a bench stands in for any seat), and a floor link one speaker holds at a time. A case where every need of each form is met, and one per need unmet. Its countdown left_us runs from 3600 s at -1 s per s, set at world time 0.",
+ "cases": [
+  {
+   "name": "take_a_place_every_need_met",
+   "act": {
+    "this": "h1",
+    "form": "take_a_place",
+    "args": {
+     "place": {
+      "node": "h1",
+      "slot": "place_1"
+     }
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel"
+     },
+     "b1": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "take_a_place_a_second_speaker_at_its_own_place",
+   "act": {
+    "this": "h1",
+    "form": "take_a_place",
+    "args": {
+     "place": {
+      "node": "h1",
+      "slot": "place_2"
+     }
+    }
+   },
+   "state": {
+    "actor": "b2",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel",
+      "links": {
+       "speaker": [
+        "b1"
+       ]
+      },
+      "slots": {
+       "place_1": [
+        "b1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "take_a_place_someone_stands_there",
+   "act": {
+    "this": "h1",
+    "form": "take_a_place",
+    "args": {
+     "place": {
+      "node": "h1",
+      "slot": "place_1"
+     }
+    }
+   },
+   "state": {
+    "actor": "b2",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel",
+      "links": {
+       "speaker": [
+        "b1"
+       ]
+      },
+      "slots": {
+       "place_1": [
+        "b1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "slot_taken",
+    "need": 0,
+    "detail": {
+     "node": "h1",
+     "slot": "place_1"
+    }
+   }
+  },
+  {
+   "name": "take_a_place_refused_to_a_listener",
+   "act": {
+    "this": "h1",
+    "form": "take_a_place",
+    "args": {
+     "place": {
+      "node": "h1",
+      "slot": "place_1"
+     }
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel",
+      "links": {
+       "listener": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 1,
+    "detail": {
+     "link": "listener",
+     "count": 1
+    }
+   }
+  },
+  {
+   "name": "take_a_place_refused_to_the_moderator",
+   "act": {
+    "this": "h1",
+    "form": "take_a_place",
+    "args": {
+     "place": {
+      "node": "h1",
+      "slot": "place_1"
+     }
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel",
+      "links": {
+       "moderator": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 2,
+    "detail": {
+     "link": "moderator",
+     "count": 1
+    }
+   }
+  },
+  {
+   "name": "take_the_floor_while_it_is_open",
+   "act": {
+    "this": "h1",
+    "form": "take_the_floor"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel",
+      "links": {
+       "speaker": [
+        "b1",
+        "b2"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "take_the_floor_from_the_speaker_who_holds_it",
+   "act": {
+    "this": "h1",
+    "form": "take_the_floor"
+   },
+   "state": {
+    "actor": "b2",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel",
+      "links": {
+       "speaker": [
+        "b1",
+        "b2"
+       ],
+       "floor": [
+        "b1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "take_the_floor_refused_to_its_holder",
+   "act": {
+    "this": "h1",
+    "form": "take_the_floor"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel",
+      "links": {
+       "speaker": [
+        "b1",
+        "b2"
+       ],
+       "floor": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 0,
+    "detail": {
+     "link": "floor",
+     "count": 1
+    }
+   }
+  },
+  {
+   "name": "yield_the_floor_by_its_holder",
+   "act": {
+    "this": "h1",
+    "form": "yield_the_floor"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel",
+      "links": {
+       "speaker": [
+        "b1"
+       ],
+       "floor": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "step_down_holding_the_floor",
+   "act": {
+    "this": "h1",
+    "form": "step_down"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel",
+      "links": {
+       "speaker": [
+        "b1"
+       ],
+       "floor": [
+        "b1"
+       ]
+      },
+      "slots": {
+       "place_1": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "step_down_without_the_floor",
+   "act": {
+    "this": "h1",
+    "form": "step_down"
+   },
+   "state": {
+    "actor": "b2",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel",
+      "links": {
+       "speaker": [
+        "b1",
+        "b2"
+       ],
+       "floor": [
+        "b1"
+       ]
+      },
+      "slots": {
+       "place_1": [
+        "b1"
+       ],
+       "place_2": [
+        "b2"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "attend_every_need_met",
+   "act": {
+    "this": "h1",
+    "form": "attend",
+    "args": {
+     "seat": {
+      "node": "k1",
+      "slot": "left"
+     }
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel"
+     },
+     "k1": {
+      "kind": "eden:bench"
+     },
+     "b1": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "attend_seat_taken",
+   "act": {
+    "this": "h1",
+    "form": "attend",
+    "args": {
+     "seat": {
+      "node": "k1",
+      "slot": "left"
+     }
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel"
+     },
+     "k1": {
+      "kind": "eden:bench",
+      "slots": {
+       "left": [
+        "b3"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "slot_taken",
+    "need": 0,
+    "detail": {
+     "node": "k1",
+     "slot": "left"
+    }
+   }
+  },
+  {
+   "name": "attend_refused_to_a_speaker",
+   "act": {
+    "this": "h1",
+    "form": "attend",
+    "args": {
+     "seat": {
+      "node": "k1",
+      "slot": "left"
+     }
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel",
+      "links": {
+       "speaker": [
+        "b1"
+       ]
+      }
+     },
+     "k1": {
+      "kind": "eden:bench"
+     },
+     "b1": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 1,
+    "detail": {
+     "link": "speaker",
+     "count": 1
+    }
+   }
+  },
+  {
+   "name": "attend_refused_to_the_moderator",
+   "act": {
+    "this": "h1",
+    "form": "attend",
+    "args": {
+     "seat": {
+      "node": "k1",
+      "slot": "left"
+     }
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel",
+      "links": {
+       "moderator": [
+        "b1"
+       ]
+      }
+     },
+     "k1": {
+      "kind": "eden:bench"
+     },
+     "b1": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 2,
+    "detail": {
+     "link": "moderator",
+     "count": 1
+    }
+   }
+  },
+  {
+   "name": "leave_every_need_met",
+   "act": {
+    "this": "h1",
+    "form": "leave"
+   },
+   "state": {
+    "actor": "b2",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel",
+      "links": {
+       "listener": [
+        "b2"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "moderate_every_need_met",
+   "act": {
+    "this": "h1",
+    "form": "moderate",
+    "args": {
+     "seat": {
+      "node": "k1",
+      "slot": "left"
+     }
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel"
+     },
+     "k1": {
+      "kind": "eden:bench"
+     },
+     "b1": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "moderate_seat_taken",
+   "act": {
+    "this": "h1",
+    "form": "moderate",
+    "args": {
+     "seat": {
+      "node": "k1",
+      "slot": "left"
+     }
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel"
+     },
+     "k1": {
+      "kind": "eden:bench",
+      "slots": {
+       "left": [
+        "b3"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "slot_taken",
+    "need": 0,
+    "detail": {
+     "node": "k1",
+     "slot": "left"
+    }
+   }
+  },
+  {
+   "name": "moderate_refused_while_another_moderates",
+   "act": {
+    "this": "h1",
+    "form": "moderate",
+    "args": {
+     "seat": {
+      "node": "k1",
+      "slot": "left"
+     }
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel",
+      "links": {
+       "moderator": [
+        "b3"
+       ]
+      }
+     },
+     "k1": {
+      "kind": "eden:bench"
+     },
+     "b1": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 1,
+    "detail": {
+     "link": "moderator",
+     "count": 1
+    }
+   }
+  },
+  {
+   "name": "moderate_refused_to_a_speaker",
+   "act": {
+    "this": "h1",
+    "form": "moderate",
+    "args": {
+     "seat": {
+      "node": "k1",
+      "slot": "left"
+     }
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel",
+      "links": {
+       "speaker": [
+        "b1"
+       ]
+      }
+     },
+     "k1": {
+      "kind": "eden:bench"
+     },
+     "b1": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 2,
+    "detail": {
+     "link": "speaker",
+     "count": 1
+    }
+   }
+  },
+  {
+   "name": "moderate_refused_to_a_listener",
+   "act": {
+    "this": "h1",
+    "form": "moderate",
+    "args": {
+     "seat": {
+      "node": "k1",
+      "slot": "left"
+     }
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel",
+      "links": {
+       "listener": [
+        "b1"
+       ]
+      }
+     },
+     "k1": {
+      "kind": "eden:bench"
+     },
+     "b1": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 3,
+    "detail": {
+     "link": "listener",
+     "count": 1
+    }
+   }
+  },
+  {
+   "name": "open_the_floor_while_a_speaker_holds_it",
+   "act": {
+    "this": "h1",
+    "form": "open_the_floor"
+   },
+   "state": {
+    "actor": "b3",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel",
+      "links": {
+       "moderator": [
+        "b3"
+       ],
+       "speaker": [
+        "b1"
+       ],
+       "floor": [
+        "b1"
+       ]
+      }
+     },
+     "b3": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "open_the_floor_when_it_is_open",
+   "act": {
+    "this": "h1",
+    "form": "open_the_floor"
+   },
+   "state": {
+    "actor": "b3",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel",
+      "links": {
+       "moderator": [
+        "b3"
+       ],
+       "speaker": [
+        "b1"
+       ]
+      }
+     },
+     "b3": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "not_linked",
+    "need": 0,
+    "detail": {
+     "link": "floor",
+     "count": 0
+    }
+   }
+  },
+  {
+   "name": "stop_moderating_every_need_met",
+   "act": {
+    "this": "h1",
+    "form": "stop_moderating"
+   },
+   "state": {
+    "actor": "b3",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel",
+      "links": {
+       "moderator": [
+        "b3"
+       ]
+      }
+     },
+     "b3": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "lapse_at_its_time_with_nobody_in_it",
+   "act": {
+    "this": "h1",
+    "form": "lapse"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 3600000000,
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel"
+     },
+     "b1": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "lapse_one_microsecond_early",
+   "act": {
+    "this": "h1",
+    "form": "lapse"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 3599999999,
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel"
+     },
+     "b1": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "left_us",
+     "found": 1,
+     "wanted": {
+      "at_most": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "lapse_refused_while_a_speaker_is_in_it",
+   "act": {
+    "this": "h1",
+    "form": "lapse"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 3600000000,
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel",
+      "links": {
+       "speaker": [
+        "b2"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 1,
+    "detail": {
+     "link": "speaker",
+     "count": 1
+    }
+   }
+  },
+  {
+   "name": "lapse_refused_while_a_listener_is_in_it",
+   "act": {
+    "this": "h1",
+    "form": "lapse"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 3600000000,
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel",
+      "links": {
+       "listener": [
+        "b3"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 2,
+    "detail": {
+     "link": "listener",
+     "count": 1
+    }
+   }
+  },
+  {
+   "name": "lapse_refused_while_a_moderator_is_in_it",
+   "act": {
+    "this": "h1",
+    "form": "lapse"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 3600000000,
+    "nodes": {
+     "h1": {
+      "kind": "eden:hall_panel",
+      "links": {
+       "moderator": [
+        "b3"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {}
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 3,
+    "detail": {
+     "link": "moderator",
+     "count": 1
+    }
+   }
+  }
+ ]
+}

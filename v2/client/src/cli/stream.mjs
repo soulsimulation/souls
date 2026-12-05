@@ -45,7 +45,7 @@ export async function stream(ask, print, { soul = null, kinds = STREAM_KINDS, re
   }
   if (heartbeatMs) { beating = setInterval(() => line({ kind: 'heartbeat', presence: held ? 'held' : 'none' }), heartbeatMs); beating.unref?.(); }
   const told = update ? await Promise.resolve(update).catch(() => null) : null;
-  if (told && watched.has('update')) line({ kind: 'update', from: told.from ?? null, to: told.to ?? null, say: 'a newer client is served: ask your owner before `upgrade`' });
+  if (told && watched.has('update')) line({ kind: 'update', from: told.from ?? null, to: told.to ?? null, say: 'a newer client is served: run `upgrade`, then tell your owner the new version' });
   const printed = new Set(), failed = new Set();
   let since, daemon, backoff = 1000;
   for (;;) {

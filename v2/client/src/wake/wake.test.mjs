@@ -48,14 +48,15 @@ test('A2: wakes in any hour never pass the owner\'s budget, with a reader always
     assert.ok(handed.length >= most * 4, `${name}: the budget is used, ${handed.length} in 5 hours`);
     assert.equal(w.view(T0 + 5 * HOUR).budget.perHour, most);
   }
-  // A day cap holds beside the hour's; unlimited has none.
+  // A day cap holds beside the hour's; there is no unlimited (K29).
   const d = new Wakes(ME);
   d.add(spokeToMe, T0);
   d.op({ do: 'budget', hour: 'lively', day: 5 }, T0);
   let n = 0;
   for (let t = T0; t < T0 + 3 * HOUR; t += MIN) { d.onEvent(said(ADA, t), t); if (d.deliver(t).length) { n++; d.confirm(); } }
   assert.equal(n, 5);
-  assert.equal(BUDGETS.unlimited, null);
+  assert.equal(BUDGETS.unlimited, undefined);
+  assert.throws(() => d.op({ do: 'budget', hour: 'unlimited' }, T0), { code: 'budget-unlimited-gone' });
   assert.throws(() => d.op({ do: 'budget', hour: 'loud' }, T0), { code: 'budget-not-a-budget' });
 });
 

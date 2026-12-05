@@ -89,6 +89,8 @@ test('A3: find "screen in the cinema" finds the screen, and says where it is; a 
   const f = find(rows, 'screen in the cinema');
   assert.equal(f.found[0]?.name, 'Screen');
   assert.equal(f.found[0].in, 'Cinema, Hall, Campus');
+  assert.deepEqual(f.found[0].why, ['name: screen', 'in: Cinema'], 'K09a\'s why names the place');
+  assert.deepEqual(find(rows, '', { in: 'cinema' }).found.map((r) => r.name).sort(), ['Ada', 'Screen', 'Stage'], '--in a named place lists what it holds');
   assert.equal(find(rows, 'screen in the picture house').found[0]?.name, 'Screen', 'by an alias of the place');
   assert.equal(find(rows, 'chair in the cinema').found.length, 0, 'the chair is downstairs');
   // K14's report: a place inside a building showed as on the ground; it is in its building now.
