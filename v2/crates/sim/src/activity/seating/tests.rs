@@ -1,6 +1,6 @@
 //! B19's checks (#3340), on the test world's yard and build site (B17's sizes and places, `v2/tools/testworld`): the
 //! rack kinds are B17's entries in `content/kinds/construction/`, read at run time, the 8 ft frames standing on the
-//! yard's stand and the 9 ft beams lying beside it, an empty bay 25 m east. Six Souls in three crews of two (B5)
+//! yard's stand held by two real crews and the 9 ft beams lying beside it, an empty bay 25 m east. Six Souls (B5)
 //! seat two frames and two beams and take them out again, and each refusal is returned before anyone moves.
 //! `cargo test -p sim seating -- --nocapture` prints each step. With `SEATING_TRACE=<prefix>` the run is also written
 //! as bird's-eye traces (V14's `v2/tools/birdseye/view.html`), one a phase (`<prefix>-frames-in.trace`, `-beams-in`,
@@ -8,7 +8,9 @@
 //! carriers.
 //!
 //! The carriers' walk is scripted here (B9's walk is proven on Eden): each tick their positions are handed to B9's
-//! `Carry::step`, which writes the crew node's sample.
+//! `Carry::step`, which writes the crew node's sample. The same scripted body samples are recorded in the tree and
+//! controller; they do not prove native walking or loaded paths. Held staging and return are checked physically;
+//! unattended stand storage remains separate coverage in #6137 (original source c53154d96).
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -32,7 +34,7 @@ use replica::world_model::{Audience, Kind, plain};
 use super::{Seating, Target};
 use crate::activity::carry::{Carry, Fixed, HEIGHT, yaw_toward};
 use crate::activity::{Activities, Ask};
-use crate::controller::Controller;
+use crate::controller::{Controller, facing_toward};
 use crate::ground::Piece;
 use crate::ground::scene::{F_SLOTS, F_SOLIDS};
 use crate::mover::Surface;
@@ -232,6 +234,7 @@ struct W {
     intents: Minter,
     acts: Activities,
     c: Controller,
+    surface: Surface,
     seating: Seating,
     ground: Id,
     stand: Id,
@@ -393,19 +396,6 @@ fn world() -> W {
             fields: slot_points(&bay_slots),
         },
     ];
-    for (k, f) in frames.iter().enumerate() {
-        cs.push(Change::Create {
-            node: *f,
-            kind: n(&upright),
-            pose: pose(
-                stand,
-                Some(stand_slots[&format!("frame_{}", k + 1)].0),
-                Vec3::ZERO,
-            ),
-            audience: Audience::Everyone,
-            fields: solids(FRAME_BOX),
-        });
-    }
     for (k, b) in beams.iter().enumerate() {
         cs.push(Change::Create {
             node: *b,
@@ -433,12 +423,38 @@ fn world() -> W {
     let mut c = Controller::new();
     let mut carriers = BTreeMap::new();
     for (k, b) in bodies.iter().enumerate() {
-        let at = add(YARD, v(-3_000_000 - k as i64 * 1_000_000, 0, 3_000_000));
+        let at = if k < 4 {
+            add(
+                YARD,
+                v(
+                    if k % 2 == 0 { 1_009_000 } else { -1_009_000 },
+                    0,
+                    if k < 2 { -500_000 } else { 500_000 },
+                ),
+            )
+        } else {
+            add(YARD, v(-3_000_000 - k as i64 * 1_000_000, 0, 3_000_000))
+        };
+        let facing = if k < 4 {
+            let contact = add(
+                YARD,
+                v(
+                    if k % 2 == 0 { 609_500 } else { -609_500 },
+                    0,
+                    if k < 2 { -150_000 } else { 150_000 },
+                ),
+            );
+            facing_toward(at, contact).expect("face the actual post")
+        } else {
+            Quat::IDENTITY
+        };
         carriers.insert(*b, at);
+        let mut placed = pose(ground, None, at);
+        placed.orientation = facing;
         cs.push(Change::Create {
             node: *b,
             kind: n(WALKER),
-            pose: pose(ground, None, at),
+            pose: placed,
             audience: Audience::Everyone,
             fields: BTreeMap::new(),
         });
@@ -446,11 +462,8 @@ fn world() -> W {
             node: ground,
             slot: None,
         };
-        c.add(
-            family(),
-            surface.place(*b, f, at, Quat::IDENTITY).expect("placed"),
-        )
-        .expect("added");
+        c.add(family(), surface.place(*b, f, at, facing).expect("placed"))
+            .expect("added");
     }
     tree.commit(&header, &part(&header, &[effect(0, ground, cs)]), &rules)
         .expect("the yard and the site");
@@ -475,13 +488,14 @@ fn world() -> W {
         plain(&beam).split(':').next().expect("a namespace")
     ));
     assert!(seating.structure.joint(joint.as_str()));
-    W {
+    let mut w = W {
         tree,
         header,
         mint,
         intents: Minter::new(Scope([0x20; 16])),
         acts,
         c,
+        surface,
         seating,
         ground,
         stand,
@@ -497,7 +511,42 @@ fn world() -> W {
         frames_out: Vec::new(),
         phases: Vec::new(),
         carriers,
+    };
+    let holds = [w.crew(ground, &[0, 1]), w.crew(ground, &[2, 3])];
+    let mut entries = Vec::new();
+    let mut cs = Vec::new();
+    for (k, f) in frames.iter().enumerate() {
+        cs.push(Change::Create {
+            node: *f,
+            kind: n(&upright),
+            pose: pose(
+                stand,
+                Some(w.stand_slots[&format!("frame_{}", k + 1)].0),
+                Vec3::ZERO,
+            ),
+            audience: Audience::Everyone,
+            fields: solids(FRAME_BOX),
+        });
     }
+    entries.push((stand, Audience::Everyone, super::changes(cs)));
+    for (k, act) in holds.into_iter().enumerate() {
+        let target = w.onto_stand(&format!("frame_{}", k + 1));
+        // Create at the final slot, then use the native hold:true crew representation.
+        // The first two entries transfer the part; its Create above already establishes that pose.
+        entries.extend(
+            w.seating
+                .entries(&w.tree, &mut w.mint, act, frames[k], &target, w.t)
+                .expect("native held entries")
+                .into_iter()
+                .skip(2),
+        );
+    }
+    w.seating
+        .write(&mut w.tree, w.t, entries)
+        .expect("checked held staging batch");
+    w.assert_held(frames[0], [0, 1]);
+    w.assert_held(frames[1], [2, 3]);
+    w
 }
 
 /// Where beam `k` lies in the yard, µm on the ground.
@@ -512,70 +561,246 @@ fn named<T>(r: Result<T, replica::effects::Refusal>) -> Res<T> {
 }
 
 impl W {
+    fn source_crew(&self, frame: Id) -> Id {
+        self.tree
+            .children(self.tree.handle(frame).expect("frame"))
+            .expect("children")
+            .iter()
+            .map(|h| self.tree.node(*h).unwrap().id())
+            .find(|a| self.acts.started(*a))
+            .expect("real source crew")
+    }
+
+    /// These are scripted unit samples, not proof of walking or a loaded path.
+    /// Preserve the native claims while recording the same pose in controller and tree.
+    fn sample_bodies(&mut self, samples: &[(usize, Vec3)]) {
+        for (k, at) in samples {
+            self.c
+                .carry_on(
+                    self.bodies[*k],
+                    crate::controller::Track {
+                        link: None,
+                        line: vec![*at],
+                        speed: 1_000_000_000,
+                        to: self.ground,
+                        arrive: None,
+                        hold: false,
+                    },
+                )
+                .expect("scripted controller sample");
+        }
+        let stepped = self.c.step(
+            &BTreeMap::from([(self.ground, self.surface.clone())]),
+            TICK,
+            self.t,
+        );
+        assert!(stepped.refused.is_empty(), "{:?}", stepped.refused);
+        // Controller track steps update its authoritative body without emitting a mover sample
+        // (controller::Slot::step_one). As worldd::Bodies::samples does, publish that actual
+        // pose with the existing mover-to-mover HandOff; this adds no motion or interpolation.
+        let entries = samples
+            .iter()
+            .map(|(k, _)| {
+                let body = self
+                    .c
+                    .body(self.bodies[*k])
+                    .expect("sampled controller body");
+                let sample = replica::pose::HandOff {
+                    node: body.id,
+                    at: self.t,
+                    from: replica::pose::Owner::Mover,
+                    to: replica::pose::Owner::Mover,
+                    pose: body.pose,
+                    linear: body.linear,
+                    angular: Vec3::ZERO,
+                };
+                (
+                    body.id,
+                    Audience::Everyone,
+                    super::changes(vec![Change::Motion(sample)]),
+                )
+            })
+            .collect();
+        let (p, _) = self
+            .seating
+            .part(&self.tree, self.t, entries)
+            .expect("body-owned samples");
+        self.tree
+            .commit(&self.header, &p, &self.seating.rules)
+            .expect("recorded body samples");
+        for (k, at) in samples {
+            assert_eq!(self.c.body(self.bodies[*k]).unwrap().pose.position, *at);
+            self.carriers.insert(self.bodies[*k], *at);
+        }
+    }
+
+    fn held_stance(&mut self, frame: Id, ks: [usize; 2]) {
+        let centre = self.place_of(frame);
+        let z = if self.parent(frame).0 == Some(self.stand) {
+            if frame == self.frames[0] {
+                YARD.z - 500_000
+            } else {
+                YARD.z + 500_000
+            }
+        } else {
+            centre.z
+        };
+        let samples = [
+            (ks[0], v(centre.x + 1_009_000, 0, z)),
+            (ks[1], v(centre.x - 1_009_000, 0, z)),
+        ];
+        for (i, (k, feet)) in samples.iter().enumerate() {
+            let contact = add(centre, v(if i == 0 { 609_500 } else { -609_500 }, 0, 0));
+            self.c
+                .face(
+                    self.bodies[*k],
+                    facing_toward(*feet, contact).expect("face the post"),
+                )
+                .expect("holder facing");
+        }
+        self.sample_bodies(&samples);
+        self.assert_held(frame, ks);
+    }
+
     /// Physical controls for the held transaction fixture, independent of Structure's membership count.
     fn assert_held(&self, frame: Id, ks: [usize; 2]) {
         use crate::activity::carry::{Load, grips};
-        use crate::ground::{BODY_HIGH, BODY_LOW, HUMAN_RADIUS};
         use crate::ground::scene::{Scene, within};
+        use crate::ground::{BODY_HIGH, BODY_LOW, HUMAN_RADIUS};
         let h = self.tree.handle(frame).expect("a frame");
-        let crews: Vec<_> = self.tree.children(h).expect("children").iter()
+        let crews: Vec<_> = self
+            .tree
+            .children(h)
+            .expect("children")
+            .iter()
             .map(|h| self.tree.node(*h).expect("child").id())
-            .filter(|a| self.acts.started(*a)).collect();
-        assert_eq!(crews.len(), 1, "one real started source crew holds the frame");
+            .filter(|a| self.acts.started(*a))
+            .collect();
+        assert_eq!(
+            crews.len(),
+            1,
+            "one real started source crew holds the frame"
+        );
         let act = crews[0];
         let members = self.acts.members(act).expect("actual memberships");
         assert_eq!(members.len(), 2);
         let entry = replica::rules::json::parse(include_str!(
             "../../../../../../content/kinds/construction/rack_upright.json"
-        )).expect("unchanged frame entry");
+        ))
+        .expect("unchanged frame entry");
         let load = Load::of(&entry).expect("entry load");
         let grips = grips::grips_of(&entry).expect("entry grips");
-        let holds = grips::standing(&grips::assign(&grips, &load,
-            (Vec3::ZERO, Quat::IDENTITY), self.bodies[ks[0]], self.bodies[ks[1]], &[])
-            .expect("assigned contacts"), load.half);
+        let holds = grips::standing(
+            &grips::assign(
+                &grips,
+                &load,
+                (Vec3::ZERO, Quat::IDENTITY),
+                self.bodies[ks[0]],
+                self.bodies[ks[1]],
+                &[],
+            )
+            .expect("assigned contacts"),
+            load.half,
+        );
         assert_eq!(holds.len(), 2, "both physical holders");
         let centre = self.place_of(frame);
         let scene = Scene::of(&self.tree, self.ground).expect("real material geometry");
         for hold in holds {
-            let k = ks.into_iter().find(|k| self.bodies[*k] == hold.body).expect("crew body");
-            let member = members.iter().find(|m| m.body == hold.body).expect("actual member");
+            let k = ks
+                .into_iter()
+                .find(|k| self.bodies[*k] == hold.body)
+                .expect("crew body");
+            let member = members
+                .iter()
+                .find(|m| m.body == hold.body)
+                .expect("actual member");
             assert_eq!(member.soul, self.souls[k]);
             let driver = self.acts.live[&act].drivers[&hold.body];
             let claims = self.c.claims(hold.body).expect("body resources");
-            let hands: Vec<_> = claims.family().resources.iter()
-                .filter(|r| r.class == Class::Manipulator).collect();
+            assert_eq!(
+                claims.family(),
+                &family(),
+                "the fixture's unchanged humanoid family"
+            );
+            let hands: Vec<_> = claims
+                .family()
+                .resources
+                .iter()
+                .filter(|r| r.class == Class::Manipulator)
+                .collect();
             assert_eq!(hands.len(), 2);
-            for hand in hands { assert_eq!(claims.holder(&hand.name), Some(driver)); }
+            for hand in hands {
+                assert_eq!(claims.holder(&hand.name), Some(driver));
+            }
             let body = self.c.body(hold.body).expect("controller body");
             let feet = self.carriers[&hold.body];
-            assert_eq!(body.pose.position, feet, "controller follows the scripted sample");
-            let tree_pose = self.tree.node(self.tree.handle(hold.body).unwrap()).unwrap().place().unwrap();
-            assert_eq!(tree_pose.position, body.pose.position, "tree and controller positions agree");
+            assert_eq!(
+                body.pose.position, feet,
+                "controller follows the scripted sample"
+            );
+            let tree_pose = self
+                .tree
+                .node(self.tree.handle(hold.body).unwrap())
+                .unwrap()
+                .place()
+                .unwrap();
+            assert_eq!(
+                tree_pose.position, body.pose.position,
+                "tree and controller positions agree"
+            );
             assert_eq!(tree_pose.orientation, body.pose.orientation);
             assert_eq!(tree_pose.support, body.pose.support);
+            assert_eq!(self.parent(hold.body), (Some(self.ground), None));
+            self.surface
+                .place(hold.body, body.pose.frame, feet, body.pose.orientation)
+                .expect("feet are supported by the real fixture ground");
             assert_eq!(feet.y, 0, "supported feet on the level ground");
-            assert_eq!(body.pose.support, Support::Surface { surface: self.ground, height: 0 });
+            assert_eq!(
+                body.pose.support,
+                Support::Surface {
+                    surface: self.ground,
+                    height: 0
+                }
+            );
             for solid in &scene.solids {
                 if solid.y1 > BODY_LOW * 1000 && solid.y0 < BODY_HIGH * 1000 {
-                    assert!(!within(&solid.ring, [feet.x, feet.z], HUMAN_RADIUS * 1000),
-                        "a holder clears every material solid");
+                    assert!(
+                        !within(&solid.ring, [feet.x, feet.z], HUMAN_RADIUS * 1000),
+                        "a holder clears every material solid"
+                    );
                 }
             }
             for other in self.bodies {
                 if other != hold.body {
                     let p = self.carriers[&other];
-                    let d2 = i128::from(feet.x-p.x).pow(2) + i128::from(feet.z-p.z).pow(2);
-                    assert!(d2 >= i128::from(2 * HUMAN_RADIUS * 1000).pow(2), "bodies stay separate");
+                    let d2 = i128::from(feet.x - p.x).pow(2) + i128::from(feet.z - p.z).pow(2);
+                    assert!(
+                        d2 >= i128::from(2 * HUMAN_RADIUS * 1000).pow(2),
+                        "bodies stay separate"
+                    );
                 }
             }
-            // Same observed production shoulder/arm bound as carry::raise's contact regression.
-            let shoulder = add(feet, v(0, 1_351_100, 0));
-            for hand in hold.hands {
+            // Canonical default-body model: mars/viewer/engine/body/model.ts BODY_MODEL,
+            // shoulderHeight=1.34m, shoulderHalf=0.15m, armLength=0.62m. Identity faces +x;
+            // the two shoulders lie on opposite z sides, transformed by the recorded facing.
+            // These fixture bodies all use the unchanged humanoid family asserted above.
+            for (i, hand) in hold.hands.into_iter().enumerate() {
+                let local_shoulder = v(0, 1_340_000, if i == 0 { 150_000 } else { -150_000 });
+                let shoulder = add(
+                    feet,
+                    body.pose
+                        .orientation
+                        .rotate(local_shoulder)
+                        .expect("shoulder transform"),
+                );
                 let contact = add(centre, hand);
-                let d2 = i128::from(contact.x-shoulder.x).pow(2)
-                    + i128::from(contact.y-shoulder.y).pow(2)
-                    + i128::from(contact.z-shoulder.z).pow(2);
-                assert!(d2 <= i128::from(620_000_i64).pow(2), "both hands reach the actual frame: {contact:?} from {feet:?}");
+                let d2 = i128::from(contact.x - shoulder.x).pow(2)
+                    + i128::from(contact.y - shoulder.y).pow(2)
+                    + i128::from(contact.z - shoulder.z).pow(2);
+                assert!(
+                    d2 <= i128::from(620_000_i64).pow(2),
+                    "hand {i} reaches its actual post from its own shoulder: {contact:?} from {shoulder:?}"
+                );
             }
         }
     }
@@ -707,7 +932,7 @@ impl W {
     }
 
     /// The carriers `ks` walk to `to` (front, back) at the carry's pace, for the trace: the gathering walk is not
-    /// this task's, and their bodies are not moved in the tree.
+    /// this task's. Controller and tree keep the same scripted body samples.
     fn gather(&mut self, ks: [usize; 2], to: [Vec3; 2]) {
         loop {
             let mut done = true;
@@ -725,6 +950,7 @@ impl W {
                 self.carriers.insert(b, next);
             }
             self.t += TICK;
+            self.sample_bodies(&ks.map(|k| (k, self.carriers[&self.bodies[k]])));
             self.snapshot(None);
             if done {
                 return;
@@ -792,8 +1018,7 @@ impl W {
             // The way here is scripted, not walked, with B9's board for the part: it is not checked against geometry.
             let fixed = Fixed::new(Vec::new());
             named(carry.step(&mut self.tree, self.t, f, b, &fixed))?;
-            self.carriers.insert(self.bodies[ks[0]], f);
-            self.carriers.insert(self.bodies[ks[1]], b);
+            self.sample_bodies(&[(ks[0], f), (ks[1], b)]);
             self.snapshot(None);
             if c == end {
                 break;
@@ -837,6 +1062,9 @@ impl W {
             part,
             target,
         ))?;
+        if target.hold {
+            self.held_stance(part, ks);
+        }
         self.snapshot(None);
         Ok(taken)
     }
@@ -867,7 +1095,7 @@ impl W {
             turn: Quat::IDENTITY,
             at: add(YARD, at),
             joins: Vec::new(),
-            hold: false,
+            hold: true,
         }
     }
 
@@ -962,7 +1190,7 @@ fn a1_to_a4_two_frames_and_two_beams_seated_held_released_and_taken_back_to_the_
         .into_iter()
         .enumerate()
     {
-        let act = w.crew(ground, &ks);
+        let act = w.source_crew(f);
         let from = w.place_of(f);
         let target = w.in_bay(slot, vec![], true);
         let mut m = w.mint.clone();
@@ -1090,8 +1318,9 @@ fn a1_to_a4_two_frames_and_two_beams_seated_held_released_and_taken_back_to_the_
         );
         assert_eq!((moved, unjoined), (vec![act, f], 0));
         assert_eq!(w.parent(f), (Some(w.stand), target.to.slot));
-        w.leave(act, ks[0]).expect("go");
-        w.leave(act, ks[1]).expect("go");
+        w.assert_held(f, ks);
+        assert_eq!(w.leave(act, ks[0]).unwrap_err().0, "support.holders");
+        w.assert_held(f, ks);
     }
     let bay_h = w.tree.handle(w.bay).expect("the bay");
     assert!(
@@ -1131,13 +1360,27 @@ fn a1_to_a4_two_frames_and_two_beams_seated_held_released_and_taken_back_to_the_
 }
 
 /// `part` takes the crew that carries (0.135 C5): a crew of three, a side beside its front and back, passes the
-/// checks a pair passes. One Soul alone is still too few.
+/// checks a pair passes. This admission proves membership, not a third physical grip. One Soul alone is still too few.
 #[test]
 fn a5_a_crew_with_a_side_moves_a_part() {
     let mut w = world();
     let ground = w.ground;
     let fa = w.frames[0];
-    let act = w.crew(ground, &[0, 1, 2]);
+    let act = w.source_crew(fa);
+    w.sync();
+    let ask = w.ask(4);
+    w.acts
+        .join(
+            &mut w.tree,
+            &mut w.mint,
+            &mut w.c,
+            ask,
+            w.bodies[4],
+            act,
+            &n(SIDE),
+            1,
+        )
+        .expect("free side member joins the real crew");
     assert_eq!(w.acts.members(act).map(<[_]>::len), Some(3));
     assert!(w.acts.started(act), "a crew of three starts");
     let t = w.in_bay("upright_a", vec![], true);
@@ -1147,7 +1390,7 @@ fn a5_a_crew_with_a_side_moves_a_part() {
             .check(&w.tree, &w.acts, &mut m, act, fa, &t, REACH, &[]),
     );
     assert!(r.is_ok(), "a crew of three is a crew: {r:?}");
-    let alone = w.crew(ground, &[3]);
+    let alone = w.crew(ground, &[5]);
     let r = named(
         w.seating
             .check(&w.tree, &w.acts, &mut m, alone, fa, &t, REACH, &[]),
@@ -1175,13 +1418,13 @@ fn a5_each_refusal_is_returned_before_anyone_moves() {
         r
     };
     // crew.size: one Soul alone.
-    let alone = w.crew(ground, &[0]);
+    let alone = w.crew(ground, &[5]);
     let t = w.in_bay("upright_a", vec![], true);
     let r = check(&mut w, alone, fa, &t, REACH).expect_err("refused");
     println!("A5: one Soul for a frame: {}: {}", r.0, r.1);
     assert_eq!(r.0, "crew.size");
     // B18: a beam into the empty bay would hang by nothing.
-    let act = w.crew(ground, &[2, 3]);
+    let act = w.source_crew(fa);
     let t = w.in_bay("beam_low_l", vec![], false);
     let r = check(&mut w, act, b1, &t, REACH).expect_err("refused");
     println!("A5: a beam into the empty bay: {}: {}", r.0, r.1);
@@ -1194,7 +1437,26 @@ fn a5_each_refusal_is_returned_before_anyone_moves() {
         r.0, r.1
     );
     assert_eq!(r.0, "reach.too-high");
-    // B18: a frame into the bay with no one to hold it.
+    // B18: actually take the held frame first, so no child crew can supply support.
+    let from = w.place_of(fa);
+    w.seating
+        .take(
+            &mut w.tree,
+            &w.acts,
+            &mut w.mint,
+            w.t,
+            act,
+            fa,
+            (v(from.x, HEIGHT, from.z), Quat::IDENTITY),
+            (Vec3::ZERO, Quat::IDENTITY),
+        )
+        .expect("actual take before the no-holder control");
+    assert!(
+        w.tree
+            .children(w.tree.handle(fa).unwrap())
+            .unwrap()
+            .is_empty()
+    );
     let t = w.in_bay("upright_a", vec![], false);
     let r = check(&mut w, act, fa, &t, REACH).expect_err("refused");
     println!("A5: a frame set in and let go: {}: {}", r.0, r.1);
@@ -1204,7 +1466,7 @@ fn a5_each_refusal_is_returned_before_anyone_moves() {
     let from = w.place_of(fa);
     w.move_part(
         act,
-        [2, 3],
+        [0, 1],
         fa,
         from,
         v(FRAME_HANDS, 0, 0),
@@ -1212,7 +1474,7 @@ fn a5_each_refusal_is_returned_before_anyone_moves() {
         &t,
     )
     .expect("seated");
-    let other = w.crew(ground, &[4, 5]);
+    let other = w.source_crew(fb);
     let r = check(&mut w, other, fb, &t, REACH).expect_err("refused");
     println!("A5: frame B into frame A's slot: {}: {}", r.0, r.1);
     assert_eq!(r.0, "slot.occupied");
@@ -1227,7 +1489,7 @@ fn a5_each_refusal_is_returned_before_anyone_moves() {
         .and_then(|(_, b)| b.get("mars:carry_activity"))
         .copied();
     assert_eq!(bound, Some(2), "the frame entry's bound on its crews");
-    let second = w.crew(fa, &[1]);
+    let second = w.crew(fa, &[4]);
     assert_eq!(
         w.parent(second).0,
         Some(fa),
