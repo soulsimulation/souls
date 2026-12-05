@@ -128,3 +128,100 @@ fn c6196_a_body_in_a_ring_gap_steps_out_in_two_legs() {
         }
     }
 }
+
+/// Two treads of a flight of wide steps, as at #6179's hub (Eden's cd:8841): standable x 0 to 640 mm and 1,320 to
+/// 1,960 mm, z within 1.1 m, with the riser between them no body stands on. With `link`, a step link 3.2 m wide joins
+/// them, its ends along x = 640 and x = 1,320.
+struct Steps {
+    link: bool,
+}
+impl World for Steps {
+    fn plan(&mut self, _: &Body, _: Id, _: Vec3) -> Result<Vec<Leg>, replica::effects::Refusal> {
+        Ok(Vec::new())
+    }
+}
+impl Unstick for Steps {
+    fn moved(&self, _: Id) -> Option<replica::time::Micros> {
+        None
+    }
+    fn far_end(&self, _: Id, _: Id, _: Vec3) -> Option<(Id, Vec3)> {
+        None
+    }
+    fn nearest(&self, _: Id, at: Vec3) -> Option<Vec3> {
+        let x = if at.x < 980_000 {
+            at.x.clamp(0, 640_000)
+        } else {
+            at.x.clamp(1_320_000, 1_960_000)
+        };
+        Some(Vec3::new(x, at.y, at.z.clamp(-1_100_000, 1_100_000)))
+    }
+    fn steps(&self, _: Id, at: Vec3, within: i64) -> Vec<[(Vec3, Vec3); 2]> {
+        let (a, b) = (
+            (mm(640, -1_600), mm(640, 1_600)),
+            (mm(1_320, -1_600), mm(1_320, 1_600)),
+        );
+        match (
+            self.link,
+            (at.x - 640_000).abs() <= within,
+            (at.x - 1_320_000).abs() <= within,
+        ) {
+            (false, ..) | (true, false, false) => Vec::new(),
+            (true, true, _) => vec![[a, b]],
+            (true, false, true) => vec![[b, a]],
+        }
+    }
+}
+
+/// #6179: at the hub's jam a still body stands at a step link's end, its tread full along its length (bodies 400 mm
+/// apart in both columns), and a walker waits on the next tread to come up by that end. No way aside stays on the
+/// tread, and the straight way to the next tread crosses the riser. With the link, the body steps through it, at its
+/// own place across the flight, then along the far tread out of the walker's way and the far end's room; every leg
+/// keeps two bodies' room. Without the link, it is not moved: never across the riser.
+#[test]
+fn c6179_a_still_body_at_a_full_treads_step_steps_through_it() {
+    let node = Id::new(Scope([7; 16]), 1).unwrap();
+    let walker = mm(1_800, -500);
+    let at = mm(640, 0);
+    let line = (walker, at);
+    let mut taken = vec![walker];
+    for x in [0, 640] {
+        for z in [-800, -400, 0, 400, 800] {
+            if (x, z) != (640, 0) {
+                taken.push(mm(x, z));
+            }
+        }
+    }
+    assert_eq!(
+        way_aside(&Steps { link: false }, node, at, line, &taken, |_, _| true),
+        None,
+        "no way aside on the tread, and none across the riser without a link"
+    );
+    let way = way_aside(&Steps { link: true }, node, at, line, &taken, |_, _| true)
+        .expect("a way through the step");
+    println!("the way through the step: {way:?}");
+    assert_eq!(
+        way,
+        vec![mm(1_600, 0), mm(1_600, 660)],
+        "across at its own place and a radius onto the far tread, then along it"
+    );
+    let to = *way.last().unwrap();
+    let mut from = at;
+    for &b in &way {
+        for &t in &taken {
+            let near = to_segment(from, b, t);
+            assert!(
+                near >= len(at, t).min(APART),
+                "the leg from {from:?} to {b:?} passes {} mm from the body at {t:?}",
+                near / 1000
+            );
+        }
+        from = b;
+    }
+    for &t in &taken {
+        assert!(len(to, t) >= 560_000, "its end has both radii from {t:?}");
+    }
+    assert!(
+        len(to, mm(1_320, 0)) >= 600_000,
+        "it keeps the far end's room"
+    );
+}

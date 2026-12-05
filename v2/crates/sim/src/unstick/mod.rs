@@ -178,8 +178,9 @@ pub const LEG_MAX: i64 = 3 * CLEAR / 2;
 /// on along it, away from the end). Each leg stays on legal ground
 /// ([`legal_way`]), passes no place in `taken` nearer than [`APART`] or than the body stands at `at`, never closes on
 /// one faster than the guard lets a step aside close ([`guarded`], #6178), and `walks` says the body could walk it
-/// (from, to); its end is two standard radii from every place in `taken`. The points to walk through in order, None
-/// when neither is found.
+/// (from, to); its end is two standard radii from every place in `taken`. With neither, a body at a wide step's end
+/// steps through it to the next tread ([`through`], #6179). The points to walk through in order, None when none is
+/// found.
 pub fn way_aside(
     world: &impl Unstick,
     node: Id,
@@ -229,6 +230,98 @@ pub fn way_aside(
             {
                 return Some(vec![mid, to]);
             }
+        }
+    }
+    through(world, node, at, line, taken, &walks)
+}
+
+/// The way through a wide step a still body stands at the end of, when no way aside stays on its own tread (#6179): a
+/// flight of wide steps is treads about 0.6 m deep, each joined to the next by a link as wide as the flight
+/// ([`Unstick::steps`]), and a tread crowded along its length has no free spot. Within [`turns::ROOM`] of the link's
+/// end (where it blocks that end's room), the body walks to the end at its own place across it (a radius in from
+/// either side), steps across to the far end's same place, as a crossing of that link would carry it, and from there
+/// stands at that place or a [`CLEAR`], two or three along the far tread: the first spot two standard radii from every
+/// place in `taken`, a [`CLEAR`] from the walker's whole line, and [`turns::ROOM`] from the far end's middle (it keeps
+/// the room of the end it lands by). Each leg passes no place in `taken` nearer than [`APART`] or than the body stands,
+/// and closes on none faster than the guard allows ([`guarded`]); the legs on a tread stay on legal ground and `walks`
+/// says the body could walk them. The whole way stays within [`away`]'s reach. None when no such way is found.
+fn through(
+    world: &impl Unstick,
+    node: Id,
+    at: Vec3,
+    line: (Vec3, Vec3),
+    taken: &[Vec3],
+    walks: &impl Fn(Vec3, Vec3) -> bool,
+) -> Option<Vec<Vec3>> {
+    use crate::links::turns;
+    let r = crate::ground::HUMAN_RADIUS * 1000;
+    let reach = 4 * CLEAR + LEG_MAX;
+    let mid = |a: Vec3, b: Vec3| Vec3::new((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
+    let on = |a: Vec3, b: Vec3| {
+        passes(a, b, at, taken)
+            && guarded(a, b, taken)
+            && legal_way(world, node, a, b)
+            && walks(a, b)
+    };
+    for [(na, nb), (fa, fb)] in world.steps(node, at, turns::ROOM) {
+        let (w, nm, fm) = (len(na, nb), mid(na, nb), mid(fa, fb));
+        if w < 2 * r || len(nm, fm) > LEG_MAX {
+            continue;
+        }
+        // Where across the near end the body stands, a radius in from either side.
+        let t = (i128::from(at.x - na.x) * i128::from(nb.x - na.x)
+            + i128::from(at.z - na.z) * i128::from(nb.z - na.z))
+            / i128::from(w);
+        let t = t.clamp(i128::from(r), i128::from(w - r));
+        let p = Vec3::new(
+            na.x + (i128::from(nb.x - na.x) * t / i128::from(w)) as i64,
+            at.y,
+            na.z + (i128::from(nb.z - na.z) * t / i128::from(w)) as i64,
+        );
+        // Its same place at the far end and a radius on, on that tread's legal ground (its edge is the ground's edge,
+        // which a straight walk along it may leave).
+        let (dx, dz, d) = (fm.x - nm.x, fm.z - nm.z, len(nm, fm).max(1));
+        let across = Vec3::new(
+            p.x + dx + (i128::from(dx) * i128::from(r) / i128::from(d)) as i64,
+            fm.y,
+            p.z + dz + (i128::from(dz) * i128::from(r) / i128::from(d)) as i64,
+        );
+        let Some(q) = world.nearest(node, across).filter(|&q| len(q, across) <= r) else {
+            continue;
+        };
+        if to_segment(fa, fb, q) > 2 * r || (p != at && !on(at, p)) {
+            continue;
+        }
+        // The step across: over the riser, which is no tread's legal ground, as the link's crossing goes.
+        if !(passes(p, q, at, taken) && guarded(p, q, taken)) {
+            continue;
+        }
+        // Along the far tread: the far end's direction.
+        let fw = len(fa, fb).max(1);
+        let ends = [0, 1, -1, 2, -2, 3, -3].map(|k| {
+            Vec3::new(
+                q.x + (i128::from(fb.x - fa.x) * i128::from(k * CLEAR) / i128::from(fw)) as i64,
+                q.y,
+                q.z + (i128::from(fb.z - fa.z) * i128::from(k * CLEAR) / i128::from(fw)) as i64,
+            )
+        });
+        let found = ends.into_iter().find(|&to| {
+            free(to, taken)
+                && len(at, to) <= reach
+                && to_segment(line.0, line.1, to) >= CLEAR
+                && len(to, fm) >= turns::ROOM
+                && (to == q || on(q, to))
+        });
+        if let Some(to) = found {
+            let mut way = Vec::new();
+            if p != at {
+                way.push(p);
+            }
+            way.push(q);
+            if to != q {
+                way.push(to);
+            }
+            return Some(way);
         }
     }
     None
@@ -513,6 +606,13 @@ pub trait Unstick: World {
     /// Whether `at` is legal on `node`: its own nearest legal point. A world may answer it faster, never otherwise.
     fn legal(&self, node: Id, at: Vec3) -> bool {
         self.nearest(node, at).is_some_and(|q| len(q, at) == 0)
+    }
+    /// The open step links (walked, `links::Kind::Step`) with both ends on `node` (a flight of wide steps, each tread
+    /// joined to the next, #6179) that have an end within `within` of `at`: each one's ends as (a, b) segments, the
+    /// end nearer `at` first (µm, the node's frame). None in a world without them.
+    fn steps(&self, node: Id, at: Vec3, within: i64) -> Vec<[(Vec3, Vec3); 2]> {
+        let _ = (node, at, within);
+        Vec::new()
     }
 }
 

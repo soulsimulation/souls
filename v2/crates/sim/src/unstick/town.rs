@@ -35,6 +35,32 @@ impl Unstick for Town {
         exits::nearest(s.pieces(), at).map(|(_, p)| p)
     }
 
+    fn steps(&self, node: Id, at: Vec3, within: i64) -> Vec<[(Vec3, Vec3); 2]> {
+        let near = |e: &crate::links::End| super::to_segment(e.a, e.b, at) <= within;
+        self.buildings
+            .iter()
+            .flat_map(|b| &b.links)
+            .filter(|l| {
+                l.kind == crate::links::Kind::Step && l.blocked.is_none() && !l.line.is_empty()
+            })
+            .filter_map(|l| {
+                let [Some(e0), Some(e1)] = l.ends else {
+                    return None;
+                };
+                if e0.floor != node || e1.floor != node {
+                    return None;
+                }
+                let (n, f) = match (near(&e0), near(&e1)) {
+                    (false, false) => return None,
+                    (true, true) if dist2(at, e1.middle()) < dist2(at, e0.middle()) => (e1, e0),
+                    (false, true) => (e1, e0),
+                    _ => (e0, e1),
+                };
+                Some([(n.a, n.b), (f.a, f.b)])
+            })
+            .collect()
+    }
+
     /// A point in a triangle of the ground (found through its cells) is its own nearest point, as `exits::nearest`
     /// finds it after reading every triangle of the surface; only a point that is not asks that way. A crowd's step
     /// asides ask this for each spot they try.
