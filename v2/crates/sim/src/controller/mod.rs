@@ -3117,7 +3117,7 @@ mod class_tests {
         let other = Id::new(Scope([0x66; 16]), 2).unwrap();
         for on in [
             Surface::new(id, vec![]),
-            Surface::new(other, floors[&id].pieces().to_vec()),
+            Surface::new(other, floors[&id].pieces().iter().cloned().collect()),
             Surface::new(id, vec![raised]),
         ] {
             let before = track_state(&c, id);

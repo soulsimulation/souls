@@ -3214,6 +3214,7 @@ impl Acts {
                 // A slot of another thing is checked as `Forms::commit` checks it (E14): no body, nothing private
                 // to another, a slot its kind declares or a seat the world holds.
                 forms.other_slots(w, body, &entry, form, &all)?;
+                forms.needs_held(intent.id, &entry, form);
                 forms.start(w, body, *node, intent, steps, effects, limits(), now)
             });
             match r {

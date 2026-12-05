@@ -102,3 +102,24 @@ test('first-day E5: find\'s metres, from the Soul to anything placed; a zone at 
   assert.equal(any(rows.get('zone')), 1, 'near queries keep every pose');
   assert.equal(metresFrom(rows, 'nobody'), null);
 });
+
+test('#5926: kind records are left out of context, find and query by default, counted, and shown with --kinds', () => {
+  const withKinds = new Map([...rows,
+    row('k-1', 'library lamp', 'souls:kind', 'w-1', ['Eden']),
+    row('k-2', 'library shelf', 'souls:kind@3', 'w-1', ['Eden'])]);
+  const c = context(withKinds, 'library');
+  assert.ok(!c.targets.some((t) => t.ref.startsWith('k-')), JSON.stringify(c.targets));
+  assert.deepEqual(c.hidden, { kinds: 2, show: '--kinds' });
+  assert.deepEqual(context(withKinds, 'library', { kinds: true }).targets.filter((t) => t.ref.startsWith('k-')).map((t) => t.ref), ['k-1', 'k-2']);
+  assert.equal(context(rows, 'library').hidden, undefined, 'nothing hidden, nothing said');
+  const [found, shown, place, shownPlace] = query(withKinds, [{ find: 'library' }, { find: 'library', kinds: true }, { place: 'w-1' }, { place: 'w-1', kinds: true }]).answers;
+  assert.ok(!found.found.some((f) => f.id.startsWith('k-')));
+  assert.deepEqual(found.hidden, { kinds: 2, show: '--kinds' });
+  assert.ok(shown.found.some((f) => f.id === 'k-1'));
+  assert.deepEqual(place.inside.map((r) => r.id), ['w-2', 'w-3']);
+  assert.deepEqual(place.hidden, { kinds: 2, show: '"kinds":true' });
+  assert.equal(shownPlace.inside.length, 4);
+  assert.deepEqual(requestOf(['find', 'library', '--kinds']).req, { op: 'find', words: 'library', kinds: true });
+  assert.deepEqual(requestOf(['context', 'library', '--kinds']).req, { op: 'context', words: 'library', kinds: true });
+  assert.equal(requestOf(['find', 'library']).req.kinds, undefined);
+});

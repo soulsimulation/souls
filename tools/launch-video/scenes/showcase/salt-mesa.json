@@ -1,0 +1,662 @@
+{
+ "schema": "genesis/1",
+ "name": "Salt Mesa",
+ "description": "Pale salt flats under a high desert sun, ringed by flat-topped mesas and a canyon wall, with saguaro, boulders and a small camp round a painted totem.",
+ "constants": {
+  "extent": 1000,
+  "ground": "land"
+ },
+ "state": {
+  "constitution": "# Salt Mesa\nPale salt flats under a high desert sun, ringed by flat-topped mesas and a canyon wall, with saguaro, boulders and a small camp round a painted totem."
+ },
+ "batches": [
+  {
+   "note": "climate",
+   "ops": [
+    {
+     "op": "world",
+     "state": {
+      "sky": {
+       "palette": "mars-desert",
+       "sun": 0.9
+      },
+      "ground": {
+       "palette": "playa"
+      },
+      "weather": {
+       "kind": "manual",
+       "clouds": 0.05,
+       "wind": 0.2,
+       "rain": 0,
+       "fog": 0.05,
+       "intensity": 1
+      },
+      "time": {
+       "set": {
+        "hour": 10.5,
+        "n": 1
+       },
+       "calendar": "05-10"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "note": "mesas and canyon",
+   "ops": [
+    {
+     "op": "place",
+     "def": "core/plateau@1",
+     "name": "great-mesa",
+     "shape": {
+      "area": [
+       [
+        -60,
+        -90
+       ],
+       [
+        40,
+        -110
+       ],
+       [
+        90,
+        -90
+       ],
+       [
+        70,
+        -60
+       ],
+       [
+        10,
+        -55
+       ],
+       [
+        -50,
+        -60
+       ]
+      ]
+     },
+     "params": {
+      "height": 22,
+      "edge": 4
+     }
+    },
+    {
+     "op": "place",
+     "def": "core/plateau@1",
+     "name": "west-butte",
+     "shape": {
+      "area": [
+       [
+        -70.92,
+        10
+       ],
+       [
+        -74.93,
+        20.95
+       ],
+       [
+        -84.43,
+        27.14
+       ],
+       [
+        -94.9,
+        25.09
+       ],
+       [
+        -106.82,
+        22.22
+       ],
+       [
+        -106.92,
+        10
+       ],
+       [
+        -104.05,
+        -0.21
+       ],
+       [
+        -95.56,
+        -7.1
+       ],
+       [
+        -83.78,
+        -9.15
+       ],
+       [
+        -77.7,
+        1.06
+       ]
+      ]
+     },
+     "params": {
+      "height": 18,
+      "edge": 3
+     }
+    },
+    {
+     "op": "place",
+     "def": "core/plateau@1",
+     "name": "east-butte",
+     "shape": {
+      "area": [
+       [
+        110.05,
+        30
+       ],
+       [
+        106.82,
+        38.59
+       ],
+       [
+        99.33,
+        43.34
+       ],
+       [
+        91.32,
+        41.34
+       ],
+       [
+        81.48,
+        39.82
+       ],
+       [
+        82.05,
+        30
+       ],
+       [
+        84.17,
+        22.13
+       ],
+       [
+        90.68,
+        16.71
+       ],
+       [
+        99.97,
+        14.71
+       ],
+       [
+        104.13,
+        23.37
+       ]
+      ]
+     },
+     "params": {
+      "height": 26,
+      "edge": 3
+     }
+    },
+    {
+     "op": "place",
+     "def": "core/plateau@1",
+     "name": "far-mesa",
+     "shape": {
+      "area": [
+       [
+        -300,
+        120
+       ],
+       [
+        -120,
+        160
+       ],
+       [
+        -80,
+        240
+       ],
+       [
+        -320,
+        260
+       ]
+      ]
+     },
+     "params": {
+      "height": 35,
+      "edge": 8
+     }
+    },
+    {
+     "op": "place",
+     "def": "core/cliff@1",
+     "name": "south-wall",
+     "shape": {
+      "path": [
+       [
+        -160,
+        90
+       ],
+       [
+        -60,
+        80
+       ],
+       [
+        40,
+        86
+       ],
+       [
+        160,
+        70
+       ]
+      ]
+     },
+     "params": {
+      "height": 14,
+      "side": 1,
+      "face": 3,
+      "steps": 2,
+      "back": 20
+     }
+    },
+    {
+     "op": "place",
+     "def": "core/knoll@1",
+     "name": "dune-1",
+     "p": [
+      40,
+      40
+     ],
+     "params": {
+      "height": 3,
+      "radius": 20
+     }
+    },
+    {
+     "op": "place",
+     "def": "core/knoll@1",
+     "name": "dune-2",
+     "p": [
+      -40,
+      35
+     ],
+     "params": {
+      "height": 2.5,
+      "radius": 16
+     }
+    }
+   ]
+  },
+  {
+   "note": "desert plants and rocks",
+   "ops": [
+    {
+     "op": "place",
+     "def": "core/woodland@1",
+     "name": "desert-scrub-0",
+     "shape": {
+      "area": [
+       [
+        -140,
+        -50
+       ],
+       [
+        140,
+        -50
+       ],
+       [
+        140,
+        -32
+       ],
+       [
+        -140,
+        -32
+       ]
+      ]
+     },
+     "params": {
+      "palette": [
+       {
+        "kind": "cactus",
+        "weight": 3,
+        "scale": [
+         0.8,
+         1.6
+        ]
+       },
+       {
+        "kind": "rock",
+        "weight": 3,
+        "scale": [
+         0.5,
+         2
+        ]
+       },
+       {
+        "kind": "boulder",
+        "weight": 1
+       },
+       {
+        "kind": "grass",
+        "weight": 2
+       }
+      ],
+      "density": 0.006,
+      "cluster": 0.4,
+      "minSpacing": 5
+     }
+    },
+    {
+     "op": "place",
+     "def": "core/woodland@1",
+     "name": "desert-scrub-1",
+     "shape": {
+      "area": [
+       [
+        -140,
+        34
+       ],
+       [
+        140,
+        34
+       ],
+       [
+        140,
+        70
+       ],
+       [
+        -140,
+        70
+       ]
+      ]
+     },
+     "params": {
+      "palette": [
+       {
+        "kind": "cactus",
+        "weight": 3,
+        "scale": [
+         0.8,
+         1.6
+        ]
+       },
+       {
+        "kind": "rock",
+        "weight": 3,
+        "scale": [
+         0.5,
+         2
+        ]
+       },
+       {
+        "kind": "boulder",
+        "weight": 1
+       },
+       {
+        "kind": "grass",
+        "weight": 2
+       }
+      ],
+      "density": 0.006,
+      "cluster": 0.4,
+      "minSpacing": 5
+     }
+    },
+    {
+     "op": "place",
+     "def": "core/woodland@1",
+     "name": "desert-scrub-2",
+     "shape": {
+      "area": [
+       [
+        -140,
+        -32
+       ],
+       [
+        -40,
+        -32
+       ],
+       [
+        -40,
+        34
+       ],
+       [
+        -140,
+        34
+       ]
+      ]
+     },
+     "params": {
+      "palette": [
+       {
+        "kind": "cactus",
+        "weight": 3,
+        "scale": [
+         0.8,
+         1.6
+        ]
+       },
+       {
+        "kind": "rock",
+        "weight": 3,
+        "scale": [
+         0.5,
+         2
+        ]
+       },
+       {
+        "kind": "boulder",
+        "weight": 1
+       },
+       {
+        "kind": "grass",
+        "weight": 2
+       }
+      ],
+      "density": 0.006,
+      "cluster": 0.4,
+      "minSpacing": 5
+     }
+    },
+    {
+     "op": "place",
+     "def": "core/woodland@1",
+     "name": "desert-scrub-3",
+     "shape": {
+      "area": [
+       [
+        40,
+        -32
+       ],
+       [
+        140,
+        -32
+       ],
+       [
+        140,
+        34
+       ],
+       [
+        40,
+        34
+       ]
+      ]
+     },
+     "params": {
+      "palette": [
+       {
+        "kind": "cactus",
+        "weight": 3,
+        "scale": [
+         0.8,
+         1.6
+        ]
+       },
+       {
+        "kind": "rock",
+        "weight": 3,
+        "scale": [
+         0.5,
+         2
+        ]
+       },
+       {
+        "kind": "boulder",
+        "weight": 1
+       },
+       {
+        "kind": "grass",
+        "weight": 2
+       }
+      ],
+      "density": 0.006,
+      "cluster": 0.4,
+      "minSpacing": 5
+     }
+    },
+    {
+     "op": "place",
+     "def": "core/rock-field@1",
+     "name": "mesa-foot-rocks",
+     "shape": {
+      "area": [
+       [
+        -70,
+        -60
+       ],
+       [
+        90,
+        -60
+       ],
+       [
+        90,
+        -45
+       ],
+       [
+        -70,
+        -45
+       ]
+      ]
+     },
+     "params": {
+      "density": 0.03
+     }
+    }
+   ]
+  },
+  {
+   "note": "camp",
+   "ops": [
+    {
+     "op": "place",
+     "def": "core/totem@1",
+     "name": "totem",
+     "p": [
+      0,
+      -14
+     ]
+    },
+    {
+     "op": "place",
+     "def": "core/tent@3",
+     "name": "camp-tent-1",
+     "p": [
+      -18,
+      -12
+     ],
+     "r": 0.4,
+     "params": {
+      "canvas": "#e8e0cf",
+      "canvas2": "#c9bfa8",
+      "variant": "dome"
+     }
+    },
+    {
+     "op": "place",
+     "def": "core/tent@3",
+     "name": "camp-tent-2",
+     "p": [
+      17,
+      -13
+     ],
+     "r": -0.5,
+     "params": {
+      "canvas": "#c8432e",
+      "canvas2": "#a8382a"
+     }
+    },
+    {
+     "op": "place",
+     "def": "core/parasol@1",
+     "name": "camp-shade",
+     "p": [
+      -14,
+      6
+     ]
+    },
+    {
+     "op": "place",
+     "def": "core/parasol@1",
+     "name": "camp-shade-2",
+     "p": [
+      15,
+      8
+     ],
+     "params": {
+      "cloth": "#d24a3a"
+     }
+    },
+    {
+     "op": "place",
+     "def": "core/timber-pile@1",
+     "name": "camp-timber",
+     "p": [
+      24,
+      2
+     ],
+     "r": 1.2
+    },
+    {
+     "op": "place",
+     "def": "core/cactus@1",
+     "name": "camp-cactus-0",
+     "p": [
+      -26,
+      18
+     ],
+     "r": 0
+    },
+    {
+     "op": "place",
+     "def": "core/cactus@1",
+     "name": "camp-cactus-1",
+     "p": [
+      30,
+      22
+     ],
+     "r": 1
+    },
+    {
+     "op": "place",
+     "def": "core/cactus@1",
+     "name": "camp-cactus-2",
+     "p": [
+      -8,
+      26
+     ],
+     "r": 2
+    },
+    {
+     "op": "place",
+     "def": "core/cactus@1",
+     "name": "camp-cactus-3",
+     "p": [
+      12,
+      -30
+     ],
+     "r": 3
+    },
+    {
+     "op": "place",
+     "def": "core/cactus@1",
+     "name": "camp-cactus-4",
+     "p": [
+      -34,
+      -2
+     ],
+     "r": 4
+    }
+   ]
+  }
+ ]
+}

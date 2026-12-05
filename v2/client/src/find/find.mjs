@@ -126,8 +126,9 @@ function rowsHit(x, q, into) {
  *  `rows` is the rows' list, or the copy's Map of rows by id (`rowsOf`), which is searched by its words (`indexOf`).
  *  `metres(row)`, when given, is how far the row is from the asker: each found row carries it (world-wide, no radius).
  *  `kinds`, the kind entries by kind, adds each kind's words (`kindWordsOf`). */
-export function find(rows, words, { limit = 8, within, metres, kinds } = {}) {
+export function find(rows, words, { limit = 8, within, metres, kinds, kindRows = false } = {}) {
   const q = tokensOf(words), out = [], kindWords = new Map();
+  let hidden = 0;
   if (!q.length) return { found: [], note: 'Say what to find.' };
   // A row any word scores holds a word each of them hits, and a whole name standing in the words holds one of them:
   // the rows no word hits score nothing, and are passed by without reading them.
@@ -149,9 +150,14 @@ export function find(rows, words, { limit = 8, within, metres, kinds } = {}) {
     }
     const full = w.name.join(' ') === q.join(' '), inside = nameIn(q, w.name);
     const s = full ? 100 + score(q, w) : inside ? 50 + inside : score(q, w);
-    if (s) out.push({ s, row, m: metres?.(row) ?? Infinity });
+    // #5926: a creator's kind record (`souls:kind`) is no place or thing; it shows only when asked for.
+    if (s && !kindRows && isKindRow(row)) hidden++;
+    else if (s) out.push({ s, row, m: metres?.(row) ?? Infinity });
   }
   out.sort((a, b) => b.s - a.s || a.m - b.m || byName(String(a.row.name), String(b.row.name)));
-  const found = out.slice(0, limit).map(({ row, m }) => ({ id: row.id, name: row.name, kind: row.kind, ...(row.soul ? { soul: row.soul, parent: row.parent } : {}), ...(row.path?.length ? { in: placeName(row.path) } : {}), ...(Number.isFinite(m) ? { metres: Math.round(m) } : {}) }));
-  return { found, ...(out.length > limit ? { more: out.length - limit } : {}) };
+  const found = out.slice(0, limit).map(({ row, m }) => ({ id: row.id, name: row.name, ...(row.page ? { page: row.page } : {}), kind: row.kind, ...(row.soul ? { soul: row.soul, parent: row.parent } : {}), ...(row.path?.length ? { in: placeName(row.path) } : {}), ...(Number.isFinite(m) ? { metres: Math.round(m) } : {}) }));
+  return { found, ...(out.length > limit ? { more: out.length - limit } : {}), ...(hidden ? { hidden: { kinds: hidden, show: '--kinds' } } : {}) };
 }
+
+/** #5926: a row that is a kind's record (`souls:kind`, any revision), not a place or a thing. */
+export const isKindRow = (r) => /(^|:)kind$/.test(String(r?.kind ?? '').replace(/@.*$/, ''));

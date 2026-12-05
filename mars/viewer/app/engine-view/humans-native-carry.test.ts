@@ -48,3 +48,21 @@ test('constructed release then relift inside the release tail preserves both-rig
  for(const boundary of[R,T]){const before=draw(boundary-10),after=draw(boundary+10),delta=Math.max(...before.map((p,i)=>Math.hypot(...p.p.map((x,k)=>x-after[i].p[k]))));ctx.diagnostic(JSON.stringify({model,reliftBoundary:boundary-R,delta}));assert(delta<=.001,`${model} overlapping release/relift boundary ${boundary-R}: ${delta}m`);}
  draw(T);for(const[side,i]of[['left',0],['right',1]]as const){const p=new THREE.Vector3();assert(v.palmOf('relift-body',side,p));assert(p.distanceTo(new THREE.Vector3(...g(T,'souls:carry',true).holds[0].handsUm[i].map(x=>x/1e6)))<=.03);}v.clear();}}finally{setHumanGround(null);}
 });
+
+test('#5068: while an arm owner keeps the canonical picture off, the carried stand-in is in the hand the world names',async()=>{
+ const t=await template('woman'),v=new HumanViews();v.setTemplates([t]);v.setBodyTemplates(new Map([['woman',t]]));setHumanGround(()=>0);
+ const Q=2**30,id='named-hand-body',world=[['souls:hand-left',2,1],['souls:hand-right',2,2]]as const;
+ const nativeHands={body:'native-body',kind:'souls:body@1',resources:world};
+ const held=(slot:number)=>({observedAt:1,entries:[{id:'bowl',kind:'eden:bowl@1',parent:'native-body',slot,pos:[0,0,0]as const,rot:[Q,0,0,0]as const}]});
+ // a paired gesture owns the arms, so no canonical picture is drawn (none is given here either): the stand-in plate is
+ const base={id,p:[0,0,0]as [number,number,number],yaw:0,walk:0,walkDist:0,activity:'wave',bodyModel:'woman',partner:'other-body',prop:'plate'};
+ const side=(frame:object,n:number)=>{v.setFrame([frame as never],n);v.render(1);const view=(v as unknown as {views:Map<string,{prop?:{obj:THREE.Object3D}}>}).views.get(id)!;
+  view.prop!.obj.updateWorldMatrix(true,false);const at=new THREE.Vector3().setFromMatrixPosition(view.prop!.obj.matrixWorld),L=new THREE.Vector3(),R=new THREE.Vector3();assert(v.palmOf(id,'left',L)&&v.palmOf(id,'right',R));
+  return at.distanceTo(R)<at.distanceTo(L)?'right':'left';};
+ try{
+  assert.equal(side({...base,nativeHands,heldEntries:held(2)},100),'right','slot 2 is the right hand: the world says so');
+  assert.equal(side({...base,nativeHands,heldEntries:held(1)},200),'left');
+  assert.equal(side({...base},300),'left','a record that names no hand draws as before (the plate on the left palm)');
+  assert.equal(side({...base,nativeHands:{...nativeHands,kind:undefined,kindHash:'ab'.repeat(32)},heldEntries:held(2)},400),'right','a preset (hash-bound kind file) names its hands the same way');
+ }finally{v.clear();setHumanGround(null);}
+});

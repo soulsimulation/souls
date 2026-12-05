@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-03 #5734: new stair_flight revision places member stations 1595 mm from the middle, beyond its existing final cut including grid rounding. The previous 1350 mm stations intersected the final landing cut. Both published hands remain within the unchanged reach, including rotated placements. Dimensions, contacts, geometry, margins and prior revision bytes remain unchanged.",
+  "findings": []
+}

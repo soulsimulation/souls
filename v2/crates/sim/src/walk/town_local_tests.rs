@@ -623,15 +623,17 @@ fn class_differences(t: Class<'_>, w: Class<'_>, routes: usize) -> Vec<String> {
             .wrapping_add(1_442_695_040_888_963_407);
         (seed >> 33) as usize
     };
-    let mut differ = 0;
+    let (mut differ, mut first) = (0, None);
     for _ in 0..routes {
         let (a, b) = (spots[next() % spots.len()], spots[next() % spots.len()]);
-        if go(&mut *t.map, t.tree, a, b) != go(&mut *w.map, w.tree, a, b) {
+        let (here, whole) = (go(&mut *t.map, t.tree, a, b), go(&mut *w.map, w.tree, a, b));
+        if here != whole {
             differ += 1;
+            first.get_or_insert(format!("{a:?} to {b:?}: {here} / whole {whole}"));
         }
     }
-    if differ > 0 {
-        out.push(format!("{differ} of {routes} routes"));
+    if let Some(first) = first {
+        out.push(format!("{differ} of {routes} routes; the first, {first}"));
     }
     out
 }
@@ -896,6 +898,135 @@ fn with_deck_at(text: &str, (x, z): (i64, i64), y: i64) -> String {
         }
     }
     facts.to_json()
+}
+
+/// #5963: a route search breaks ties between ways of one cost by where its portals are, never by their numbers. Each
+/// square of the open ground is put back on its route map with the same pieces, as a local rebuild puts back the
+/// squares it cuts again, which numbers those pieces and their portals anew. Every route sampled between standing
+/// spots, and from each square's middle to each diagonal neighbour's (two ways of one cost, through either square
+/// beside them, round the box on their corner), is the same as on the map as built: in a yard of 4 by 4 squares with
+/// a box on each inner corner, and in two test worlds, in each class.
+#[test]
+fn a_map_whose_portals_are_numbered_again_chooses_the_same_routes() {
+    // A box 4 m square and 2 m high on each inner corner of the yard's squares: a walk from a square's middle to its
+    // diagonal neighbour's goes round it, either way at one cost.
+    let boxes: Vec<String> = (-1..=1)
+        .flat_map(|i| (-1..=1).map(move |j| (i * 16_000, j * 16_000)))
+        .enumerate()
+        .map(|(k, (x, z))| {
+            format!(
+                r#"{{"id": "box_{k}", "def": "core-thing@1", "ref": "core-thing@1", "parent": null,
+                    "pose": [{x}, 0, {z}, 0], "world": [{x}, 0, {z}, 0], "scale_ppm": 1000000, "name": "box {k}",
+                    "solids": [[0, 0, 2000, 2000, 0, 0, 2000]]}}"#
+            )
+        })
+        .collect();
+    let yard = format!(
+        r#"{{"format": "souls/import-eden/1",
+  "kinds": [{{"ref": "core-thing@1", "hash": "cc", "name": "core:thing", "form": "point"}}],
+  "things": [{}], "doors": [],
+  "places": [{{"id": "p_yard", "name": "yard", "kind": "zone", "of": "area",
+              "polygon": [[-32000, -32000], [32000, -32000], [32000, 32000], [-32000, 32000]]}}],
+  "bake": {{"things": 9, "doors": 0, "rooms": 0, "floors": 0, "floor surfaces": 0, "solids": 9, "slots": 0,
+           "windows": 0, "doorways": 0}},
+  "byRef": {{"core-thing@1": 9}}
+}}"#,
+        boxes.join(", ")
+    );
+    let w = testworld::generate(1, 0).expect("the test world");
+    // The same answers' world (`tests/same_answers.rs`), whose routes include ways of one cost.
+    let w3 = testworld::generate(1, 3).expect("the test world, seed 3");
+    for (what, text) in [
+        ("the yard of boxes", yard),
+        ("the test world", w.text),
+        ("the test world, seed 3", w3.text),
+    ] {
+        let mut t = town_of(&text);
+        t.prepare_classes(CLASSES).unwrap();
+        let sizes: Vec<Size> = std::iter::once(Size::Standard)
+            .chain(t.classes.keys().copied())
+            .collect();
+        for size in sizes {
+            let c = class_of(&mut t, size);
+            let (n, differ) = numbered_again(&c);
+            assert!(
+                differ.is_empty(),
+                "{what}, {size:?}: {} of {n} routes differ; the first: {}",
+                differ.len(),
+                differ[0]
+            );
+        }
+    }
+}
+
+/// Routes on class `c`'s map as built and on the same map with every square put back in turn: how many were compared,
+/// and where they differ.
+fn numbered_again(c: &Class<'_>) -> (usize, Vec<String>) {
+    let mut built = c.map.clone();
+    let mut again = c.map.clone();
+    let link_of = |id: Id| find_link(c.link_at, c.buildings, id).cloned();
+    // Column by column from the last: a square put back numbers its portals after those of the squares put back
+    // before it, so the portals of two ways round a corner, through the square beside it on x and the one beside it
+    // on z, swap their order. Row by row from the last keeps their order as built.
+    let mut order: Vec<_> = c.basis.open.squares.iter().collect();
+    order.sort_by_key(|((i, j), _)| std::cmp::Reverse((*j, *i)));
+    for (sq, pieces) in order {
+        // Its wet pieces too, as the map holds them (#5602).
+        let wet = (0..built.counts().0 as u32)
+            .filter(|&q| built.patch_of(q).square == Some(*sq))
+            .filter_map(|q| Some((built.water_of(q)?, built.piece(q).clone())))
+            .collect();
+        again
+            .replace_squares(c.ground, 1, vec![(*sq, (**pieces).clone(), wet)], &link_of)
+            .expect("the same pieces put back");
+    }
+    let mut spots = Vec::new();
+    for q in 0..built.counts().0 as u32 {
+        let node = built.patch_of(q).node;
+        for s in built.standing(q) {
+            spots.push((node, Vec3::new(s[0] * 1000, s[1] * 1000, s[2] * 1000)));
+        }
+    }
+    let go = |m: &mut Map, a: (Id, Vec3), b: (Id, Vec3)| {
+        let (Some(from), Some(to)) = (m.spot(a.0, a.1), m.spot(b.0, b.1)) else {
+            return "no spot".to_owned();
+        };
+        match m.route(c.tree, from, to, HANDS) {
+            Ok(r) => route_key(m, &r),
+            Err(e) => format!("{}: {}", e.name, e.detail),
+        }
+    };
+    let mut seed = 0x5_963u64;
+    let mut next = || {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) as usize
+    };
+    let mut pairs: Vec<((Id, Vec3), (Id, Vec3))> = (0..1_000)
+        .map(|_| (spots[next() % spots.len()], spots[next() % spots.len()]))
+        .collect();
+    let squares = &c.basis.open.squares;
+    let middle = |(i, j): (i32, i32)| {
+        let sq = crate::ground::SQUARE;
+        let at = |k: i32| (i64::from(k) * sq + sq / 2) * 1000;
+        (c.ground, Vec3::new(at(i), 0, at(j)))
+    };
+    for &(i, j) in squares.keys() {
+        for d in [(1, 1), (1, -1)] {
+            if squares.contains_key(&(i + d.0, j + d.1)) {
+                pairs.push((middle((i, j)), middle((i + d.0, j + d.1))));
+            }
+        }
+    }
+    let mut differ = Vec::new();
+    for &(a, b) in &pairs {
+        let (one, two) = (go(&mut built, a, b), go(&mut again, a, b));
+        if one != two {
+            differ.push(format!("{a:?} to {b:?}: {one} / numbered again {two}"));
+        }
+    }
+    (pairs.len(), differ)
 }
 
 /// #5216: a deck's one floor removed (Eden's commons deck, 27 Nov) left a thing with no floor, which no rebuild read
@@ -1326,7 +1457,7 @@ fn eden_building_path_and_wall_rebuild_times() {
             let mut n = 0;
             for _ in 0..5 {
                 let t1 = Instant::now();
-                let covers = t.basis.index.covers();
+                let covers = t.basis.index.tops();
                 n = covers.len();
                 std::hint::black_box(raw.with_tops(&covers));
                 times.push(t1.elapsed().as_secs_f64() * 1000.0);

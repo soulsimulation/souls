@@ -69,6 +69,7 @@ impl Pairing {
         if changed != 1 {
             return Err("unknown-code");
         }
+        Self::note_answered(&tx, &code, now).map_err(|_| "store")?;
         tx.commit().map_err(|_| "store")?;
         Ok(grant)
     }

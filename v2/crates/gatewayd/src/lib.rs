@@ -76,6 +76,7 @@ pub mod control;
 pub mod creator;
 pub mod entries;
 pub mod gate;
+pub mod inbox;
 pub mod mailbox;
 pub mod receipts;
 pub mod resume;
@@ -133,6 +134,7 @@ pub struct Gateway {
     pub link: world_link::Link,
     /// The sockets' view subscriptions and their link to the world's view tier.
     pub views: views::Views,
+    pub inbox: std::sync::OnceLock<Arc<inbox::Runtime>>,
     pub log: Log,
     /// The receipts file's writer (`--receipts`), or off.
     pub receipts: Receipts,
@@ -184,6 +186,10 @@ pub const AGENT_REPLACED: &str = "agent.replaced";
 /// asks now and then only if the Soul is free ([`FREE`]). A sign-in that asks so while a live socket holds the grant
 /// is closed with the same code and the reason `agent.held`.
 pub const REPLACED: u16 = 4001;
+
+/// #5924: how many of a grant's closed messages take one reply after the close, and for how long, µs (10 min).
+pub const CLOSED_KEPT: usize = 16;
+pub const CLOSED_REPLY_US: u64 = 600_000_000;
 
 /// The query a sign-in that must not take the Soul from a live socket carries on its URL (`?free=1`).
 pub const FREE: &str = "free=1";
@@ -240,6 +246,9 @@ struct Held {
     who: Option<Arc<Who>>,
     /// The ids of the owner's messages given to the grant's sockets (each socket's own are in [`Live::mailed`]).
     mailed: BTreeSet<String>,
+    /// #5924: the grant's last [`CLOSED_KEPT`] messages whose close the directory took, and when (the steady clock,
+    /// µs): one reply sent after the close is told to the owner's page within [`CLOSED_REPLY_US`].
+    closed: std::collections::VecDeque<(String, u64)>,
     /// Whether the view sockets were last told the grant's agent listens ([`Held::listening`]): a socket let go for a
     /// full queue leaves without a word, so a change is found against what was said, not what was.
     said_listening: bool,
@@ -386,6 +395,7 @@ impl Gateway {
             build,
             link: world_link::Link::default(),
             views: views::Views::default(),
+            inbox: std::sync::OnceLock::new(),
             log,
             receipts,
             view_key: std::sync::OnceLock::new(),
@@ -722,6 +732,35 @@ impl Gateway {
                 self.tell_watchers(&grant.key(), mailbox::agent(grant, true, now));
             }
         }
+    }
+
+    /// #5924: the directory took `grant`'s close of message `id`: kept, the newest [`CLOSED_KEPT`], for a reply after it.
+    pub fn closed_mail(&self, grant: Grant, id: &str) {
+        let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(held) = hub.grants.get_mut(&grant.key()) {
+            held.closed.retain(|(c, _)| c != id);
+            held.closed.push_back((id.to_owned(), times::stamp()));
+            while held.closed.len() > CLOSED_KEPT {
+                held.closed.pop_front();
+            }
+        }
+    }
+
+    /// #5924: whether a close of `id` that the directory did not take (the message is closed already) is `grant`'s
+    /// one reply after its close, within [`CLOSED_REPLY_US`]: true once, and the id is forgotten.
+    pub fn reply_after_close(&self, grant: Grant, id: &str) -> bool {
+        let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(held) = hub.grants.get_mut(&grant.key()) else {
+            return false;
+        };
+        let now = times::stamp();
+        held.closed
+            .retain(|(_, at)| now.saturating_sub(*at) < CLOSED_REPLY_US);
+        let Some(k) = held.closed.iter().position(|(c, _)| c == id) else {
+            return false;
+        };
+        held.closed.remove(k);
+        true
     }
 
     /// The agent of `grant` read message `id` (its client handed it to the agent's turn): told to the view sockets
@@ -1529,5 +1568,38 @@ mod tests {
         assert_eq!(gw.grants_held(), 1000);
         assert_eq!(gw.let_go_idle(times::stamp() + RESUME_WINDOW), 1000);
         assert_eq!(gw.grants_held(), 0);
+    }
+
+    #[test]
+    fn a5924_one_reply_after_a_close_for_the_grants_own_recent_closes() {
+        let gw = gateway();
+        let (soul, other) = (
+            grant("soul"),
+            Grant::parse(&format!("soul-{}-1", "6b".repeat(16))).unwrap(),
+        );
+        let (_a, _b) = (sign_in(&gw, soul), sign_in(&gw, other));
+        assert_eq!(
+            mailbox::close_id(
+                r#"{"close":{"id":"m_1a","state":"done","outcome":"completed","reply":"x"}}"#
+            ),
+            Some("m_1a")
+        );
+        assert_eq!(
+            mailbox::close_id(r#"{"close":{"state":"done","id":"m_1a"}}"#),
+            None
+        );
+        assert_eq!(mailbox::close_id(r#"{"close":{"id":"m 1"}}"#), None);
+        // Not closed through this gateway: no reply after it.
+        assert!(!gw.reply_after_close(soul, "m_1a"));
+        gw.closed_mail(soul, "m_1a");
+        assert!(!gw.reply_after_close(other, "m_1a"), "another grant's");
+        assert!(gw.reply_after_close(soul, "m_1a"));
+        assert!(!gw.reply_after_close(soul, "m_1a"), "once");
+        // The newest CLOSED_KEPT are kept.
+        for n in 0..=CLOSED_KEPT {
+            gw.closed_mail(soul, &format!("m_{n}"));
+        }
+        assert!(!gw.reply_after_close(soul, "m_0"));
+        assert!(gw.reply_after_close(soul, &format!("m_{CLOSED_KEPT}")));
     }
 }

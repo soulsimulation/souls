@@ -862,7 +862,8 @@ impl<'a> Rules<'a> {
     }
 
     /// A fix taken only from data: a form of this kind that anyone may start as an act, that `ready` lets through,
-    /// with an effect that `meets`.
+    /// with an effect that `meets`. A form that needs no argument (one the world does not choose by a `select`) comes
+    /// first, then name order; a fix that needs arguments names them in `takes` (#5980).
     fn form_fix(
         &self,
         entry: &Value,
@@ -871,25 +872,36 @@ impl<'a> Rules<'a> {
     ) -> Value {
         let forms = entry.get("forms");
         let current = js_text(self.act.get("form"));
+        let mut first = Value::Null;
         for name in sorted(forms) {
             let Some(f) = has(forms, name) else { continue };
             if name == current
                 || !matches!(f.get("who").and_then(Value::str), Some("anyone" | "holder"))
                 || f.get("starts").and_then(Value::str) != Some("act")
                 || !ready(f)
+                || !f
+                    .get("effects")
+                    .and_then(Value::arr)
+                    .unwrap_or(&[])
+                    .iter()
+                    .any(&meets)
             {
                 continue;
             }
-            if f.get("effects")
-                .and_then(Value::arr)
-                .unwrap_or(&[])
-                .iter()
-                .any(&meets)
-            {
+            let takes = f.get("takes").filter(|t| t.obj().is_some());
+            let needed: Vec<Value> = sorted(takes)
+                .into_iter()
+                .filter(|k| has(has(takes, k), "select").is_none())
+                .map(Value::s)
+                .collect();
+            if needed.is_empty() {
                 return Value::object([("form", Value::s(name))]);
             }
+            if first == Value::Null {
+                first = Value::object([("form", Value::s(name)), ("takes", Value::Arr(needed))]);
+            }
         }
-        Value::Null
+        first
     }
 
     fn state_need(

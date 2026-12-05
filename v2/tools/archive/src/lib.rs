@@ -37,7 +37,7 @@ use replica::encode::{Name, Value, decode, encode};
 use replica::history::events::Indexer;
 use replica::history::{Bundle, DayIndex, WINDOW_LEAST, day_of, public_snapshot};
 use replica::ids::{Id, sha256};
-use replica::stream::public::{digest, observation_delta, project};
+use replica::stream::public::{Projection, project, touched};
 use replica::tree::Tree;
 use replica::views::{Key, Level, Redactions, View};
 use replica::world_model::Audience;
@@ -873,9 +873,8 @@ struct BasedWindow {
     snapshot: Value,
     view: View,
     baseline: Value,
-    observed: Value,
-    /// `observed`'s digest, once taken (M20, #5554).
-    observed_digest: Option<Vec<u8>>,
+    /// The digest of the projection last observed in the window (its last row's, or its baseline's).
+    observed_digest: Vec<u8>,
     cursor: (u64, u64),
     rows: Vec<Value>,
     base_hash: [u8; 32],
@@ -887,88 +886,6 @@ struct BasedHistory {
     base_hash: [u8; 32],
 }
 
-/// What a based bundler knows of `before`'s public projection (M20, #5554), so that an effect projects the world once
-/// at most: the last projected effect's `after` is the next one's `before`.
-enum Public {
-    /// Not known (at the start, and after an effect it did not project): projected again when needed.
-    Unknown,
-    /// The open window's `observed`, but for field 1 (`State::next`), which is `before.next`.
-    Observed,
-    /// This value, exactly.
-    Held(Value),
-}
-
-/// [`observation_delta`] between two projections this bundler made, each checked when it was projected (M20, #5554):
-/// the same rows, found by walking both id-ordered lists in step, so neither is checked again nor copied whole.
-/// `None` if a list is not in strict id order, as a projection's always is; the caller then asks replica.
-fn projected_delta(before: &Value, after: &Value) -> R<Option<Value>> {
-    let (Value::Map(old), Value::Map(new)) = (before, after) else {
-        return Ok(None);
-    };
-    let mut delta = BTreeMap::new();
-    for (k, v) in new.iter().filter(|(k, v)| old.get(k) != Some(*v)) {
-        if ![2, 3, 4, 6, 8, 9].contains(k) {
-            delta.insert(*k, v.clone());
-            continue;
-        }
-        let (Some(Value::Array(a)), Value::Array(b)) = (old.get(k), v) else {
-            return Ok(None);
-        };
-        let id = |rows: &[Value], i: usize| -> R<Option<Id>> {
-            rows.get(i)
-                .map(|r| match r {
-                    Value::Array(p) if p.len() == 2 => read_id(&p[0]),
-                    _ => refuse("public-stream-record", "expected an id/value pair"),
-                })
-                .transpose()
-        };
-        let mut rows = Vec::new();
-        let (mut i, mut j) = (0, 0);
-        let mut last: Option<Id> = None;
-        loop {
-            let (x, y) = (id(a, i)?, id(b, j)?);
-            let at = match (x, y) {
-                (None, None) => break,
-                (Some(x), Some(y)) => x.min(y),
-                (Some(x), None) => x,
-                (None, Some(y)) => y,
-            };
-            if last.is_some_and(|l| l >= at) {
-                return Ok(None);
-            }
-            last = Some(at);
-            let was = (x == Some(at)).then(|| &a[i]);
-            let now = (y == Some(at)).then(|| &b[j]);
-            i += usize::from(was.is_some());
-            j += usize::from(now.is_some());
-            fn value(r: Option<&Value>) -> Option<&Value> {
-                match r {
-                    Some(Value::Array(p)) => p.get(1),
-                    _ => None,
-                }
-            }
-            if value(was) != value(now) {
-                let mut row = vec![at.to_value()];
-                row.extend(value(now).cloned());
-                rows.push(Value::Array(row));
-            }
-        }
-        delta.insert(*k, Value::Array(rows));
-    }
-    Ok(Some(Value::Map(delta)))
-}
-
-/// Two projections equal but for field 1 (`State::next`), compared in place.
-fn same_but_next(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Map(a), Value::Map(b)) => a
-            .iter()
-            .filter(|(k, _)| **k != 1)
-            .eq(b.iter().filter(|(k, _)| **k != 1)),
-        _ => a == b,
-    }
-}
-
 pub struct Bundler {
     header: Option<Header>,
     redactions: Redactions,
@@ -977,7 +894,9 @@ pub struct Bundler {
     root: Id,
     open: Option<(i64, Value, View)>,
     based: Option<BasedHistory>,
-    public: Public,
+    /// `before`'s public projection, by rows (#5577); stale after an effect whose rows could not be told one by one.
+    public: Option<Projection>,
+    stale: bool,
 }
 
 impl Bundler {
@@ -991,7 +910,8 @@ impl Bundler {
             root,
             open: None,
             based: None,
-            public: Public::Unknown,
+            public: None,
+            stale: false,
         }
     }
 
@@ -1018,7 +938,8 @@ impl Bundler {
                 base_hash: sha256(&base.bytes()?),
                 ..BasedHistory::default()
             }),
-            public: Public::Unknown,
+            public: None,
+            stale: false,
         })
     }
     fn projected(&self, header: &Header, state: &State) -> R<Value> {
@@ -1061,10 +982,7 @@ impl Bundler {
                     None
                 }
             });
-        let observed = match &open.observed_digest {
-            Some(d) => d.clone(),
-            None => digest(&open.observed)?,
-        };
+        let observed = open.observed_digest.clone();
         let observation = map(vec![
             (1, Value::Uint(1)),
             (2, Value::Bytes(header.hash().to_bytes())),
@@ -1092,10 +1010,11 @@ impl Bundler {
         .map(Some)
     }
     /// Feeds one record of a based archive. With no whole-world copy (M20, #5554): `before` and `after` take each
-    /// effect in turn; the world is projected only for an effect that may be observed (a motion sample the view thins
-    /// is not), and `before`'s projection is the last projected effect's `after`, so an effect projects it once at
-    /// most. The part is not first applied whole to a copy: every caller stops at a refusal, and an archiver's record
-    /// was applied whole to its canonical tree before it gets here.
+    /// effect in turn, and `before`'s public projection is kept by rows (#5577): an effect works out, checks and
+    /// encodes only the rows it changed, and the world is projected whole only for an effect that takes nodes out or
+    /// moves a subtree, or a row that cannot be told alone. The part is not first applied whole to a copy: every
+    /// caller stops at a refusal, and an archiver's record was applied whole to its canonical tree before it gets
+    /// here.
     fn feed_based(&mut self, header: &Header, record: u64, bytes: &[u8]) -> R<Vec<Bundle>> {
         let part = Part::read(bytes)?;
         if part.header != header.hash().to_bytes() {
@@ -1144,41 +1063,51 @@ impl Bundler {
                 let kept = view.output().records.len() != prior;
                 let thinned = matches!(&e.body,replica::effects::Body::Changes(cs) if !cs.is_empty() && cs.iter().all(|c|matches!(&c.change,replica::effects::Change::Motion(_))))
                     && !kept;
+                let rows = match (&self.public, touched(e)) {
+                    (Some(p), Some(t)) if !self.stale => {
+                        p.rows(header, &self.after, &self.redactions, &t)
+                    }
+                    _ => None,
+                };
                 if thinned {
-                    // Never observed, so neither projection is needed; `before`'s is no longer known.
-                    self.public = Public::Unknown;
+                    // Never observed: its rows are taken in if they can be told alone; if not, `before`'s projection
+                    // is worked out whole when it is next needed.
+                    match (self.public.as_mut(), rows) {
+                        (Some(p), Some(r)) => p.commit(r),
+                        _ => self.stale = true,
+                    }
                     self.before.apply_entry(header, e)?;
                     continue;
                 }
-                let computed = match self.public {
-                    Public::Unknown => Some(self.projected(header, &self.before)?),
-                    _ => None,
+                if self.public.is_none() || self.stale {
+                    let v = self.projected(header, &self.before)?;
+                    match &mut self.public {
+                        Some(p) => {
+                            let r = p.whole(header, &self.before, v)?;
+                            p.commit(r);
+                        }
+                        None => self.public = Some(Projection::new(header, &self.before, v)?),
+                    }
+                    self.stale = false;
+                }
+                let rows = match rows {
+                    Some(r) => r,
+                    None => {
+                        let v = self.projected(header, &self.after)?;
+                        self.public
+                            .as_ref()
+                            .expect("projected")
+                            .whole(header, &self.after, v)?
+                    }
                 };
-                let after = self.projected(header, &self.after)?;
-                let observe = kept || {
-                    let old = match (&computed, &self.public) {
-                        (Some(v), _) | (None, Public::Held(v)) => v,
-                        _ => &mode.open.as_ref().expect("observed window").observed,
-                    };
-                    !same_but_next(old, &after)
-                };
+                let observe = kept || self.public.as_ref().expect("projected").changes(&rows);
                 if observe {
                     mode.anchor.get_or_insert(e.envelope.at);
                     if !same {
-                        let old = match computed {
-                            Some(v) => v,
-                            None => match std::mem::replace(&mut self.public, Public::Unknown) {
-                                Public::Held(v) => v,
-                                _ => {
-                                    let open = mode.open.as_ref().expect("observed window");
-                                    let mut v = open.observed.clone();
-                                    if let Value::Map(m) = &mut v {
-                                        m.insert(1, Value::Uint(self.before.next));
-                                    }
-                                    v
-                                }
-                            },
-                        };
+                        let public = self.public.as_mut().expect("projected");
+                        public.observed();
+                        let old = public.value()?;
+                        let observed_digest = public.digest();
                         if let Some(open) = mode.open.take() {
                             done.extend(self.close_based(header, &open)?);
                         }
@@ -1189,39 +1118,30 @@ impl Bundler {
                                 &self.redactions,
                             ),
                             view: probe.take().expect("candidate view"),
-                            baseline: old.clone(),
-                            observed: old,
-                            observed_digest: None,
+                            baseline: old,
+                            observed_digest,
                             cursor: (record, offset as u64),
                             rows: Vec::new(),
                             base_hash: mode.base_hash,
                         });
                     }
+                    let public = self.public.as_mut().expect("projected");
+                    public.commit(rows);
+                    let delta = public.observe()?;
+                    let next = public.digest();
                     let open = mode.open.as_mut().expect("observation window");
-                    let delta = match projected_delta(&open.observed, &after)? {
-                        Some(d) => d,
-                        None => observation_delta(header, &open.observed, &after)?,
-                    };
-                    let prior = match open.observed_digest.take() {
-                        Some(d) => d,
-                        None => digest(&open.observed)?,
-                    };
-                    let next = digest(&after)?;
+                    let prior = std::mem::replace(&mut open.observed_digest, next.clone());
                     open.rows.push(Value::Array(vec![
                         Value::Uint(record),
                         Value::Uint(offset as u64 + 1),
                         Value::Uint(e.envelope.sequence),
                         int(e.envelope.at),
                         Value::Bytes(prior),
-                        Value::Bytes(next.clone()),
+                        Value::Bytes(next),
                         delta,
                     ]));
-                    open.observed = after;
-                    open.observed_digest = Some(next);
-                    self.public = Public::Observed;
-                } else if !matches!(self.public, Public::Observed) {
-                    // `before` takes the effect next: `after` is then its projection, exactly.
-                    self.public = Public::Held(after);
+                } else {
+                    self.public.as_mut().expect("projected").commit(rows);
                 }
                 self.before.apply_entry(header, e)?;
             }

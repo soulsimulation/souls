@@ -18,6 +18,14 @@ test('the committed scenes are valid, and a bad one is refused with its reasons'
   for (const w of ['name', 'beats[0].souls', 'beats[0].do', 'beats[0].at', 'camera']) assert.ok(errs.some((e) => e.startsWith(w)), `${w}: ${errs}`);
 });
 
+test('the showcase scenes are valid; each Soul may have its own words, or several in order, and its own ground to dress on', () => {
+  for (const f of ['lagoon-fire-circle', 'frost-ridge-line', 'salt-mesa-yoga-dance']) assert.deepEqual(checkScene(JSON.parse(readFileSync(new URL(`./scenes/showcase/${f}.json`, import.meta.url), 'utf8'))), [], f);
+  const each = scene({ souls: [{ id: 'ada', look: 'punk', at: [1, 2] }, { id: 'bo', body: 'dog', at: [4, 2] }], setup: [{ each: { ada: ['act', 'walk:0,0', '--wait'], bo: [['act', 'walk:1,1'], ['act', 'rise']] } }], beats: [{ at: 1, each: { bo: ['say', 'hi'] } }] });
+  assert.deepEqual(checkScene(each), []);
+  const errs = checkScene(scene({ souls: [{ id: 'ada', at: [1] }, { id: 'bo' }], beats: [{ at: 0, each: { cy: ['say', 'hi'] } }, { at: 1, each: { bo: [] } }] }));
+  for (const w of ['souls[].at', 'beats[0].each', 'beats[1].each']) assert.ok(errs.some((e) => e.startsWith(w)), `${w}: ${errs}`);
+});
+
 test('a fixed camera holds one pose; a path eases between its keyframes and holds the last', () => {
   const fixed = cameraShot({ fixed: { position: [1, 2, 3], target: [0, 0, 0], fov: 40 } }, 2, 16 / 9);
   assert.equal(fixed.live, true); assert.equal(fixed.seconds, 2); assert.equal(fixed.track.hz, 30);
@@ -33,6 +41,7 @@ test("words are bound in the Soul's own copy: ?<words> is the first thing found,
   const seat = { cli: async (...w) => { asked.push(w); return { found: [{ id: 'b-1', kind: 'souls:body@1' }, { id: 't-9', kind: 'eden:bench' }] }; } };
   assert.deepEqual(await bind(seat, ['act', '?the bench', '@bo', '--wait'], { bo: 'b-2' }), ['act', 't-9', 'b-2', '--wait']);
   assert.deepEqual(asked, [['find', 'the', 'bench']]);
+  assert.deepEqual(await bind(seat, ['act', 'sit:?fire log', 'walk:@bo'], { bo: 'b-2' }), ['act', 'sit:t-9', 'walk:b-2'], 'a verb keeps its thing found');
   await assert.rejects(bind({ cli: async () => ({ found: [] }) }, ['act', '?nothing'], {}), /nothing found/);
 });
 
@@ -40,7 +49,8 @@ test('a take is as long as its range, its live track or its seconds, and its add
   assert.equal(takeSeconds({ fromTick: 100, toTick: 300, dt: 0.05 }, 9), 10);
   assert.equal(takeSeconds({ live: true, seconds: 4 }, 9), 4);
   assert.equal(takeSeconds(null, 9), 9);
-  assert.equal(takeUrl('http://127.0.0.1:1/w/a/', { hour: '17:30', shot: true }), 'http://127.0.0.1:1/w/a/?hour=17%3A30&track=%2F__lv%2Fshot.json');
+  assert.equal(takeUrl('http://127.0.0.1:1/w/a/', { hour: '17:30', shot: true }), 'http://127.0.0.1:1/w/a/?dpr=1&hour=17%3A30&track=%2F__lv%2Fshot.json');
+  assert.equal(takeUrl('http://127.0.0.1:1/w/a/?dpr=2', {}), 'http://127.0.0.1:1/w/a/?dpr=2', 'a pinned ratio is kept');
 });
 
 test('a span is named by moments as the page names them, and its camera is a range of take ticks', async () => {

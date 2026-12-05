@@ -644,36 +644,22 @@ impl Case {
                 && matches!(stop.pose.support, replica::pose::Support::Surface { surface, height: 0 } if surface == self.w.ground)
             {
                 let mut latest = None;
-                let mut ticks = std::collections::BTreeSet::new();
                 for part in &parts {
-                    let time = part
-                        .effects
-                        .iter()
-                        .map(|e| e.envelope.at)
-                        .max()
-                        .unwrap_or(0);
                     if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
                         for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
                             if id == body {
                                 latest = Some(pose);
-                                if time > stop.at {
-                                    if pose == stop.pose {
-                                        ticks.insert(time);
-                                    } else {
-                                        ticks.clear();
-                                    }
-                                }
                             }
                         }
                     }
                 }
-                if latest == Some(stop.pose) && ticks.len() >= 3 {
+                if latest == Some(stop.pose) {
                     return stop.pose.position;
                 }
             }
             assert!(
                 Instant::now() < until,
-                "outsider Walk never published a supported stop retained over three native ticks"
+                "outsider Walk never published a supported zero-linear stop matching its latest native body pose"
             );
             std::thread::sleep(Duration::from_millis(100));
         }

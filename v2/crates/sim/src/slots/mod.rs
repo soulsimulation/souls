@@ -402,6 +402,10 @@ pub enum Resumed {
     /// climbing out of ([`Slots::over`]), so its next rise climbs out or is refused by name; with no such seat free it
     /// stands at the floor's nearest legal point (`worldd`'s `resume-placed`).
     Held,
+    /// On its floor but more than [`RESUME_ABOVE`] below it (#5993: logged before its ground was corrected, as #5984
+    /// raised dry ground beside water to the covers' tops): placed on the floor at once, at this point, and named
+    /// (`resume-lifted`) with where the log had it, never lifted silently.
+    Lifted(Vec3),
 }
 
 impl Resumed {
@@ -409,7 +413,7 @@ impl Resumed {
     pub fn to(self) -> Option<Vec3> {
         match self {
             Resumed::Climbs(p) | Resumed::Nearest(p) => Some(p),
-            Resumed::Stood | Resumed::Held => None,
+            Resumed::Stood | Resumed::Held | Resumed::Lifted(_) => None,
         }
     }
 
@@ -419,6 +423,7 @@ impl Resumed {
             Resumed::Climbs(_) => CLIMB_OUT,
             Resumed::Nearest(_) => "resume-nearest",
             Resumed::Held => "resume-held",
+            Resumed::Lifted(_) => "resume-lifted",
         }
     }
 }
@@ -892,7 +897,8 @@ impl Slots {
 
     /// What a restart does with a body the log had standing at `at` on `floor` (`frame`'s node), E11d. Standing on the
     /// floor, it stands ([`Resumed::Stood`]); over it but more than [`RESUME_ABOVE`] above it (a step down from a raised
-    /// standing slot under way, #5669), it is carried on down to the floor under it ([`Resumed::Climbs`], #5695). Off
+    /// standing slot under way, #5669), it is carried on down to the floor under it ([`Resumed::Climbs`], #5695); more
+    /// than [`RESUME_ABOVE`] below it (its ground corrected since), it is placed on it, named ([`Resumed::Lifted`]). Off
     /// it (a kill during a climb out), it climbs on by the climb's own rule from where it is: the nearest landing within [`CLIMB_BOUND`] whose line passes off the floor only over water
     /// or the boxes of a thing on that floor that hold `at` ([`Resumed::Climbs`]); else the floor's nearest legal
     /// point, when its line is such a way out ([`Resumed::Nearest`]); else it is left where it is
@@ -919,6 +925,11 @@ impl Slots {
             // #5669): carried on down to the floor under it, never set down there at once (#5695).
             if at.y - b.pose.position.y > RESUME_ABOVE {
                 return Resumed::Climbs(b.pose.position);
+            }
+            // Below its floor (its ground corrected since the log was written, #5993): set on it at once, as a body is
+            // never left inside the ground, but named, never silently.
+            if b.pose.position.y - at.y > RESUME_ABOVE {
+                return Resumed::Lifted(b.pose.position);
             }
             return Resumed::Stood;
         }

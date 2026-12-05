@@ -5718,6 +5718,12 @@ impl Clock {
         let mut effects = self.forms.out();
         let mut assembled = (Vec::new(), Vec::new());
         if let Some(e) = self.engine.as_mut() {
+            // Acts and direct departures can finish older accepted Leaves after start_forms' drain.
+            for id in e.answered() {
+                if !self.engine_done.contains(&id) {
+                    self.engine_done.push(id);
+                }
+            }
             effects.extend(e.out());
             assembled = e.assembled();
         }
@@ -7610,7 +7616,10 @@ pub fn start<S: Storage + 'static>(
                     r.root.record
                 );
             }
+            // #5983: the carried kinds stand beside the tree, not in the checkpoint: kept from the world it replaces.
+            let carried = world.tree().carried_kinds().clone();
             world = Replica::restored(world.header().clone(), r.tree, r.root.version.sequence);
+            world.tree_for_seal().set_carried_kinds(carried);
             if let Some(c) = Carry::read(&r.root.seed)? {
                 for (actor, last_seq, kept) in c.sequences {
                     sequences.restore(&actor, last_seq, kept);

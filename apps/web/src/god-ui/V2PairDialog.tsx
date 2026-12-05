@@ -19,6 +19,7 @@ import { countPairing } from '../visitor-counts.ts';
 import { accountSoulsOf, v2Approved, v2WorldName } from '../v2-engine/owner-mailbox.ts';
 import { v2Creator } from './god-api.ts';
 import { nameRefusedLine } from './pair-name.ts';
+import { alreadyLine } from '../pairing/words.ts';
 import './approval-card.css';
 
 /** `name`: the name a new Soul's agent asked for (`souls.mjs pair --name`), when it asked for one. */
@@ -115,6 +116,8 @@ export function V2PairDialog({ place, request, onDone }: { place: Directory; req
   const asked = request.soul || request.former ? '' : (request.name ?? '').trim().slice(0, 40);
   const [name, setName] = useState(asked), [soul, setSoul] = useState<string | null>(null), [late, setLate] = useState(false);
   const creator = isCreatorRequest(request), [built, setBuilt] = useState(false);
+  // #5914: answered already (on its link, or another tab): what the directory says it was, in place of a refusal
+  const [over, setOver] = useState<string | null>(null);
   useEffect(() => {
     const node = ref.current;
     if (!node || typeof node.showModal !== 'function') return;
@@ -177,7 +180,8 @@ export function V2PairDialog({ place, request, onDone }: { place: Directory; req
             .then(async (n) => { if (n?.ok) return; const why = await n?.json().catch(() => null) as { refused?: string } | null | undefined; setSaid(nameRefusedLine(why?.refused)); })
             .catch(() => setSaid(nameRefusedLine(null)));
         }
-      } else setSaid(!r ? 'Sign in first.' : `Not approved: ${body?.refused ?? r.status}${body?.device ? ` (connected to ${clip(body.device, 'a device')})` : ''}`);
+      } else if (alreadyLine(body?.refused)) setOver(alreadyLine(body?.refused));
+      else setSaid(!r ? 'Sign in first.' : `Not approved:${body?.refused ?? r.status}${body?.device ? ` (connected to ${clip(body.device, 'a device')})` : ''}`);
     } catch { setSaid('The directory could not be reached. Try again.'); } finally { setBusy(false); answering.current = false; }
   };
   // first day (28 Nov): Decline tells the directory, so the agent's `start` ends now instead of waiting out its 90 s
@@ -185,23 +189,30 @@ export function V2PairDialog({ place, request, onDone }: { place: Directory; req
     if (busy) return;
     answering.current = true;
     setBusy(true); setSaid(null);
-    let declined = false;
-    try { declined = (await directoryPost(place, '/v1/pair/decline', { code: request.code }))?.status === 200; } catch { /* said below */ }
+    let declined = false, already: string | null = null;
+    try {
+      const r = await directoryPost(place, '/v1/pair/decline', { code: request.code });
+      declined = r?.status === 200;
+      if (r && !declined) already = alreadyLine((await r.json().catch(() => null) as { refused?: string } | null)?.refused);
+    } catch { /* said below */ }
     setBusy(false);
     answering.current = false;
-    if (declined) close(); else setSaid('Could not decline. Try again.');
+    if (declined) close(); else if (already) setOver(already); else setSaid('Could not decline. Try again.');
   };
   const fresh = !request.soul && !request.former;
   const what = creator ? 'build this world as its creator: place, change and remove things in it' : request.soul ? 'reconnect your Soul and control it' : request.former ? 'bring over your Soul from the old client and control it' : 'make a new Soul and control it';
   return <dialog ref={ref} className="ap-dialog" data-pair-dialog={request.code} aria-label="Approve your agent" tabIndex={-1}
     onCancel={(e) => { e.preventDefault(); close(); }}>
-    <div className="ap-card" data-pair-request={request.code} data-pair-scope={creator ? 'creator' : 'soul'} data-pair-state={built ? 'approved' : soul ? 'arriving' : 'pending'}>
+    <div className="ap-card" data-pair-request={request.code} data-pair-scope={creator ? 'creator' : 'soul'} data-pair-state={over ? 'answered' : built ? 'approved' : soul ? 'arriving' : 'pending'}>
       <button type="button" className="ap-close" aria-label="Close" onClick={close}>×</button>
       <div className="ap-head"><div className="ap-who">
         <span className="ap-kicker">{creator ? 'Connect your agent' : request.soul ? 'Connect your Soul' : 'New Soul'}</span>
         <b className="ap-name">{(soul || asked) && name.trim() ? clip(name, 'Your Soul') : agentWords(request.label)}</b>
       </div></div>
-      {built ? <>
+      {over ? <>
+        <p className="ap-line" role="status" data-pair-answered={request.code}>{over}</p>
+        <div className="ap-actions"><button type="button" className="ap-btn ap-primary" onClick={close}>Close</button></div>
+      </> : built ? <>
         <p className="ap-line" role="status" data-pair-approved="creator">Approved. Your agent can build this world once it connects; the command box in God Mode then opens.</p>
         <div className="ap-actions"><button type="button" className="ap-btn ap-primary" onClick={close}>Close</button></div>
       </> : soul ? <>

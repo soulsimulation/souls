@@ -112,7 +112,13 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    place in an activity (a handshake, holding hands) is to that activity's. A body standing on the ground at rest that
    holds no spot (after a restart, which rebuilds bodies from the log's rows and not their grants; after a walk that
    ended short; born or risen there) counts as holding the place it stands on, by the same rule: no walker is granted
-   a spot inside both bodies' radii of it, unless it is in a crew (#5617). A seated body does not, yet. A place whose own standing spots its walk reaches are all held overflows (A2-5): the next sent there is granted the
+   a spot inside both bodies' radii of it, unless it is in a crew (#5617). A seated body does not, yet.
+   **A walk to a clear point (#5592).** A point that is clear ground, that no body holds and that is not kept for
+   another body's room, is granted itself when the walk reaches it, however long the walk is, and whether or not it
+   goes through doorways. Of bodies sent to it in one tick, the lowest id gets it; the others, and a walk to any
+   other point, are given the place that costs least by walk and gap. A body that holds another place for that point
+   keeps it while the same order is sent again (the world's own resends of a walk); a new order to the point is
+   checked once the same way, and the body is given the point if it passes, else keeps its place. A place whose own standing spots its walk reaches are all held overflows (A2-5): the next sent there is granted the
    nearest free standing point round it on the open ground (never in a room), out to 15 m, a body's room from every
    other and joined to the place on foot; it walks there, holds it like any spot (kept across a change of the ground
    while it is still one), and its walk ends `done.as-near-as-the-crowd-allows`. A place the walker cannot reach at
@@ -140,6 +146,8 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    ground a body may stand on at that point on the plan, the open ground's own (at its terrain's height) or a floor's
    (a deck's top, a room), whichever is nearest the walker's own level, those its walk may reach first: a Soul on
    a deck sent to a point beside a frame's foot climbs down to it; one sent to a point on the deck stays up. A point with no such
+   ground under it but some within 0.4 m (in a wall's clearance on a raised floor) is walked to on the level of that
+   ground, the floor and not the open ground cut out under it (#5596: the Mars kitchen). A point with no such
    ground under it and none within 0.4 m is refused `walk.no-ground-there`, naming the nearest point the walker may
    stand on and reach on the spot tables' rings out to 7 m, or that there is none; a point in a doorway's or a
    stair's clearance is moved out of it as above.
@@ -152,7 +160,9 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    landing or the floor's nearest legal point (`climb-out`, `resume-nearest`), its height kept and no faster up or
    down than a walk climbs (`slots::step_down_track`), so a body logged over its floor but more than 35 mm above it
    (killed during a step down from a raised standing slot, #5695) is carried on down to the floor under it
-   (`climb-out`), never set down at once; else seated again in the seat it was
+   (`climb-out`), never set down at once; a body logged over its floor but more than 35 mm below it (its ground
+   corrected since the log was written, as #5984 raised dry ground beside water, #5993) is placed on it at once and
+   named (`resume-lifted`, from the height the log had to the one it stands at); else seated again in the seat it was
    climbing out of when that seat is free and, moving with a cabin, at its own stop (`resume-seated`,
    `resume-seated-other`); else placed at once at its floor's nearest legal point at least a body's width from every
    other body there (`resume-placed`). A body logged seated whose seat is still there sits in it again; with its seat
@@ -217,7 +227,18 @@ nod, a bow and a look aim at their target instead of reaching it. An aimed move 
 on its target's side (P4e, `Reach::side`): worldd compares the body's forward (its facing turning +x; in a slot, the
 thing's +z, the way its seat faces) with the line to the thing it aims at; within about 10° of straight ahead or behind,
 for a body in a slot of a thing whose entry has a `ride` (a thing with only a `vehicle` is not excluded), or when a
-running move holds that hand (a thing carried in it does not), it takes the first free hand as before. The record's `limbs` name the hand, and the page raises that arm. An aimed move has no contact, and its reach is the
+running move holds that hand (a thing carried in it does not), it takes the first free hand as before. A one-hand move
+that reaches with its hand (`hand`) and whose content names a hand as its `contact` (a handshake, a high five and a
+fist bump name `hand_right`, holding hands `hand_left`), started by a form or an activity's role, takes that hand of its
+own when no running move holds it and it holds nothing; else the first free, then an empty one as below (with both
+hands full, the first free as before). A move whose content names no hand (a
+hug's `chest`) takes the first free hand. The record's `limbs` name the hand, and the page raises that arm. **An empty hand first** (#5608): a move a form or an activity's role starts that
+claims one hand and reaches with it or aims it (`hand`, `aim`), when the hand it would get holds something, is given a
+hand that holds nothing (`free_hands`: a two-handed thing fills both) and that no running move holds, the one on its
+target's side first, if the move is accepted so; else the hand it gets as above. A move whose form needs a thing in
+the hand (a `hand` need that `holds` a kind, or `held_by_actor`: a planter's `pour` from the can, a book slid back), a
+move at a thing the body holds (a `consume`), a move from a held tool's tip and a move from a named held point
+(`HeldPoint`) are not steered, and a hand an activity holds (a crew's carry) stays the activity's. An aimed move has no contact, and its reach is the
 target's distance, as the geometry measures it, up to `AIM_MOST` (20 m). Every other move touches, and its reach
 stays at most `REACH_MOST` (700 mm), so a hand still reaches no farther than an arm. Within 20 m distance alone is
 checked; a wall between does not block an aim. Beyond it, up to `SIGHT` (60 m, the client's sight), an aim at a thing
@@ -289,7 +310,14 @@ within it behind or beside the seat's place is in the way too. No timeout is add
   (`seated` in `content/moves`: a stretch, a slump) by a body in a slot leaves the legs to the slot: it neither claims
   nor blocks them, so the seat's hold never refuses it `resource-held` (#4143). A body the slot holds standing
   (handed in on its feet, `Stance::Stand`, once it is in the slot) makes any move so (a move changes no place and no support): its legs stay the slot's, so it
-  stays on its point and standing (#5430: a speaker at a lectern gestures, a Soul on a floor's place dances). This is
+  stays on its point and standing (#5430: a speaker at a lectern gestures, a Soul on a floor's place dances). A form
+  whose last walk is to the standing slot it hands the actor into, followed only by moves with no point and pauses,
+  is handed in right after that walk, before its moves; its effect lands at that hand-off, and its run holds only that
+  slot, not the whole thing (#5873: each dancer's turn holds its own spot, so several dance at once). A standing slot
+  of several places (E16, its `most` above one, its places a grid `apart_mm` apart: a dance floor's one slot of 120)
+  is taken where the body walked to: a form's walk to it aims at the walker's own place (the slot's free places, lowest
+  first, to its walkers by body id, `worldd` `Acts::with`), and the hand-off takes the free place nearest the body
+  (`sim::slots` `take`, #5883); a seat or bed of several places keeps the lowest free one. This is
   wider on purpose: a ground move (push-ups, yoga) is made there too, and the page drawing it lying down at the slot's
   point is a known stand-in until moves say in their data which ones lie on the ground. Every
   other move that claims the legs (a jump, a bow) by a body held sitting or lying is still refused `resource-held`

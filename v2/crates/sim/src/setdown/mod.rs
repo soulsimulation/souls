@@ -57,7 +57,7 @@ use replica::world_model::{Audience, show};
 
 use crate::activity::carry::yaw_toward;
 use crate::edit::safety::{self, Who};
-use crate::ground::scene::{F_OUTLINE, F_SOLIDS, Solid, Terrain, Xform, xform_to};
+use crate::ground::scene::{F_OUTLINE, F_SOLIDS, Terrain, Xform, xform_to};
 use crate::ground::{HUMAN_RADIUS, MARGIN};
 use crate::slots::hands::Entry;
 use crate::spots::Ground;
@@ -705,7 +705,7 @@ fn on_top(w: &mut World, a: &Ask, thing: Id, o: &Outlines, now: Quat) -> R<Chose
         && !solid::now(n.fields(), ax.pos, ax.rot)
             .map_err(err)?
             .is_empty();
-    let mut tops: Vec<(Xform, [i64; 2], i64, Option<Solid>)> = if selected {
+    let mut tops: Vec<(Xform, [i64; 2], i64, Option<solid::Solid>)> = if selected {
         solid::tops(n.fields(), ax.pos, ax.rot)
             .map_err(err)?
             .into_iter()

@@ -147,25 +147,88 @@ impl RebindTriangle {
 
 /// The walkable pieces of one node, in its frame, ready to walk on. Cheap to clone: the cut is shared (M15, #5514), so
 /// the clock's, the planner's and the build check's towns hold one copy of each node's ground; a town that cuts a node
-/// again ([`Surface::replace`]) copies that node's cut first and never writes through a shared one.
+/// again ([`Surface::replace`]) copies that node's list of pieces and cells first, never a piece (M21, #5558), and
+/// never writes through a shared one.
 #[derive(Clone)]
 pub struct Surface {
     pub node: Id,
     cut: Arc<Cut>,
 }
 
-/// A surface's pieces as cut, with what the mover finds in them.
+/// A surface's pieces as cut, with what the mover finds in them. Each piece and each cell's list is shared on its own,
+/// so a copy of the cut is a list of handles: a cut again writes only the pieces and cells it changes.
 #[derive(Clone)]
 struct Cut {
-    pieces: Vec<Piece>,
-    /// Per piece, per triangle: its vertices counter-clockwise (µm, x and z), and the triangle across each edge `k`
-    /// (vertex `k` to `k + 1`), or `NONE`.
-    tris: Vec<Vec<Tri>>,
+    pieces: Vec<Arc<PieceCut>>,
     /// The pieces whose bounds meet each 16 m cell.
-    cells: BTreeMap<(i64, i64), Vec<u32>>,
-    /// The terrain under the open ground (N11a, #2735), and per piece, per triangle, whether the triangle lies on it
-    /// (each corner at the terrain's height there): such a triangle's heights are the terrain's own.
-    terrain: Option<(std::sync::Arc<Terrain>, Vec<Vec<bool>>)>,
+    cells: BTreeMap<(i64, i64), Arc<Vec<u32>>>,
+    /// The terrain under the open ground (N11a, #2735).
+    terrain: Option<Arc<Terrain>>,
+}
+
+/// One piece of a surface as cut.
+pub struct PieceCut {
+    piece: Piece,
+    /// Per triangle: its vertices counter-clockwise (µm, x and z), and the triangle across each edge `k` (vertex `k` to
+    /// `k + 1`), or `NONE`.
+    tris: Vec<Tri>,
+    /// With the surface's terrain, per triangle, whether the triangle lies on it (each corner at the terrain's height
+    /// there): such a triangle's heights are the terrain's own. Empty without a terrain.
+    on: Vec<bool>,
+}
+
+impl Cut {
+    /// Whether triangle `t` of piece `q` lies on the terrain, with the terrain.
+    fn terrain_at(&self, q: u32, t: u32) -> Option<&Arc<Terrain>> {
+        let on = self.pieces.get(q as usize)?.on.get(t as usize).copied();
+        self.terrain.as_ref().filter(|_| on.unwrap_or(false))
+    }
+}
+
+/// A surface's pieces, in order: what [`Surface::pieces`] gives.
+#[derive(Clone, Copy)]
+pub struct Pieces<'a>(&'a [Arc<PieceCut>]);
+
+impl<'a> Pieces<'a> {
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn iter(&self) -> PiecesIter<'a> {
+        self.0.iter().map(piece_in as fn(&Arc<PieceCut>) -> &Piece)
+    }
+}
+
+fn piece_in(c: &Arc<PieceCut>) -> &Piece {
+    &c.piece
+}
+
+pub type PiecesIter<'a> =
+    std::iter::Map<std::slice::Iter<'a, Arc<PieceCut>>, fn(&Arc<PieceCut>) -> &Piece>;
+
+impl<'a> IntoIterator for Pieces<'a> {
+    type Item = &'a Piece;
+    type IntoIter = PiecesIter<'a>;
+    fn into_iter(self) -> PiecesIter<'a> {
+        self.iter()
+    }
+}
+
+impl std::ops::Index<usize> for Pieces<'_> {
+    type Output = Piece;
+    fn index(&self, q: usize) -> &Piece {
+        &self.0[q].piece
+    }
+}
+
+impl std::fmt::Debug for Pieces<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
 }
 
 /// A body the mover owns: its pose and velocity (in its frame), and the piece and triangle it stands in.
@@ -183,7 +246,7 @@ fn cell(v: i128) -> i64 {
 }
 
 /// Piece `q`'s triangles, counter-clockwise, with the triangle across each edge, the piece put in `cells`.
-fn tris_of(pc: &Piece, q: u32, cells: &mut BTreeMap<(i64, i64), Vec<u32>>) -> Vec<Tri> {
+fn tris_of(pc: &Piece, q: u32, cells: &mut BTreeMap<(i64, i64), Arc<Vec<u32>>>) -> Vec<Tri> {
     let um = |k: u32| {
         let v = pc.vertices[k as usize];
         [i128::from(v[0]) * 1000, i128::from(v[2]) * 1000]
@@ -224,7 +287,7 @@ fn tris_of(pc: &Piece, q: u32, cells: &mut BTreeMap<(i64, i64), Vec<u32>>) -> Ve
     if !list.is_empty() {
         for i in cell(lo[0])..=cell(hi[0]) {
             for j in cell(lo[1])..=cell(hi[1]) {
-                cells.entry((i, j)).or_default().push(q);
+                Arc::make_mut(cells.entry((i, j)).or_default()).push(q);
             }
         }
     }
@@ -234,16 +297,21 @@ fn tris_of(pc: &Piece, q: u32, cells: &mut BTreeMap<(i64, i64), Vec<u32>>) -> Ve
 impl Surface {
     /// The pieces of node `node` (one floor's patch, or every square of the open ground), in its frame.
     pub fn new(node: Id, pieces: Vec<Piece>) -> Surface {
-        let mut tris = Vec::with_capacity(pieces.len());
-        let mut cells: BTreeMap<(i64, i64), Vec<u32>> = BTreeMap::new();
-        for (q, pc) in pieces.iter().enumerate() {
-            tris.push(tris_of(pc, q as u32, &mut cells));
-        }
+        let mut cells = BTreeMap::new();
+        let pieces = (pieces.into_iter().enumerate())
+            .map(|(q, piece)| {
+                let tris = tris_of(&piece, q as u32, &mut cells);
+                Arc::new(PieceCut {
+                    piece,
+                    tris,
+                    on: Vec::new(),
+                })
+            })
+            .collect();
         Surface {
             node,
             cut: Arc::new(Cut {
                 pieces,
-                tris,
                 cells,
                 terrain: None,
             }),
@@ -286,51 +354,71 @@ impl Surface {
             let Some(pc) = c.pieces.get_mut(q as usize) else {
                 continue;
             };
-            pc.outline.clear();
-            pc.vertices.clear();
-            pc.triangles.clear();
-            c.tris[q as usize].clear();
-            if let Some((_, flags)) = &mut c.terrain
-                && let Some(f) = flags.get_mut(q as usize)
-            {
-                f.clear();
-            }
+            // A piece of its own, empty, so one another surface shares is not copied only to be emptied.
+            *pc = Arc::new(PieceCut {
+                piece: Piece {
+                    outline: Vec::new(),
+                    vertices: Vec::new(),
+                    triangles: Vec::new(),
+                    ground: pc.piece.ground,
+                },
+                tris: Vec::new(),
+                on: Vec::new(),
+            });
         }
         if !drop.is_empty() {
             for list in c.cells.values_mut() {
-                list.retain(|q| !drop.contains(q));
+                if list.iter().any(|q| drop.contains(q)) {
+                    Arc::make_mut(list).retain(|q| !drop.contains(q));
+                }
             }
         }
         let first = c.pieces.len() as u32;
-        for (k, pc) in add.iter().enumerate() {
-            let t = tris_of(pc, first + k as u32, &mut c.cells);
-            c.tris.push(t);
+        let mut on = on.into_iter();
+        for (k, piece) in add.into_iter().enumerate() {
+            let tris = tris_of(&piece, first + k as u32, &mut c.cells);
+            let on = match c.terrain {
+                Some(_) => on
+                    .next()
+                    .unwrap_or_else(|| vec![false; piece.triangles.len()]),
+                None => Vec::new(),
+            };
+            c.pieces.push(Arc::new(PieceCut { piece, tris, on }));
         }
-        if let Some((_, flags)) = &mut c.terrain {
-            let mut on = on.into_iter();
-            for pc in &add {
-                flags.push(on.next().unwrap_or_else(|| vec![false; pc.triangles.len()]));
-            }
-        }
-        c.pieces.extend(add);
         first
     }
 
     /// The same surface on terrain `t` (the open ground's, `crate::ground::OpenGround::terrain`): inside a triangle
     /// that `on` marks (per piece, per triangle: `crate::ground::OpenGround::on_terrain`), the height is the
-    /// terrain's, read at the point; elsewhere (a pier over water, a floor) it is the triangle's.
+    /// terrain's, read at the point, the covers' tops included (a pier over water stands at its top, #5984); elsewhere
+    /// (open water at its level, a floor) it is the triangle's.
     pub fn on_terrain(self, t: Terrain, on: Vec<Vec<bool>>) -> Surface {
         self.on_terrain_shared(Arc::new(t), on)
     }
 
     /// Uses the authoritative immutable terrain without cloning its tile storage.
     pub fn on_terrain_shared(mut self, t: Arc<Terrain>, on: Vec<Vec<bool>>) -> Surface {
-        Arc::make_mut(&mut self.cut).terrain = Some((t, on));
+        let c = Arc::make_mut(&mut self.cut);
+        c.terrain = Some(t);
+        let mut on = on.into_iter();
+        for pc in &mut c.pieces {
+            let flags = on.next().unwrap_or_default();
+            match Arc::get_mut(pc) {
+                Some(pc) => pc.on = flags,
+                None => {
+                    *pc = Arc::new(PieceCut {
+                        piece: pc.piece.clone(),
+                        tris: pc.tris.clone(),
+                        on: flags,
+                    })
+                }
+            }
+        }
         self
     }
 
-    pub fn pieces(&self) -> &[Piece] {
-        &self.cut.pieces
+    pub fn pieces(&self) -> Pieces<'_> {
+        Pieces(&self.cut.pieces)
     }
 
     /// Whether `other` holds this very cut, not a copy (M15's tests).
@@ -343,9 +431,9 @@ impl Surface {
     pub fn inside(&self, q: u32, t: u32, p: [i64; 2]) -> bool {
         let Some((v, ..)) = self
             .cut
-            .tris
+            .pieces
             .get(q as usize)
-            .and_then(|l| l.get(t as usize))
+            .and_then(|l| l.tris.get(t as usize))
         else {
             return false;
         };
@@ -362,7 +450,7 @@ impl Surface {
             return false;
         };
         qs.iter().any(|&q| {
-            self.cut.tris[q as usize].iter().any(|(v, ..)| {
+            self.cut.pieces[q as usize].tris.iter().any(|(v, ..)| {
                 orient(v[0], v[1], v[2]) != 0
                     && (0..3).all(|k| orient(v[k], v[(k + 1) % 3], p) >= 0)
             })
@@ -373,7 +461,8 @@ impl Surface {
     fn locate(&self, p: [i128; 2], not: u32) -> Option<(u32, u32)> {
         let qs = self.cut.cells.get(&(cell(p[0]), cell(p[1])))?;
         qs.iter().filter(|&&q| q != not).find_map(|&q| {
-            self.cut.tris[q as usize]
+            self.cut.pieces[q as usize]
+                .tris
                 .iter()
                 .position(|(v, ..)| (0..3).all(|k| orient(v[k], v[(k + 1) % 3], p) >= 0))
                 .map(|t| (q, t as u32))
@@ -385,7 +474,8 @@ impl Surface {
     fn enter(&self, p: [i128; 2], to: [i128; 2], not: u32) -> Option<(u32, u32)> {
         let qs = self.cut.cells.get(&(cell(p[0]), cell(p[1])))?;
         qs.iter().filter(|&&q| q != not).find_map(|&q| {
-            self.cut.tris[q as usize]
+            self.cut.pieces[q as usize]
+                .tris
                 .iter()
                 .position(|(v, ..)| {
                     (0..3).all(|k| {
@@ -400,17 +490,11 @@ impl Surface {
 
     /// The surface's height at `p` in triangle `t` of piece `q`, µm.
     fn height(&self, q: u32, t: u32, p: [i128; 2]) -> i64 {
-        let (v, idx, _) = &self.cut.tris[q as usize][t as usize];
+        let (v, idx, _) = &self.cut.pieces[q as usize].tris[t as usize];
         let heights = std::array::from_fn(|k| {
-            i128::from(self.cut.pieces[q as usize].vertices[idx[k] as usize][1]) * 1000
+            i128::from(self.cut.pieces[q as usize].piece.vertices[idx[k] as usize][1]) * 1000
         });
-        let terrain = self.cut.terrain.as_ref().and_then(|(ground, on)| {
-            on.get(q as usize)
-                .and_then(|l| l.get(t as usize))
-                .copied()
-                .unwrap_or(false)
-                .then_some(ground.as_ref())
-        });
+        let terrain = self.cut.terrain_at(q, t).map(Arc::as_ref);
         triangle_height(v, heights, terrain, p)
     }
 
@@ -419,9 +503,9 @@ impl Surface {
         crate::commit::off_clock();
         let Some((v, idx, _)) = self
             .cut
-            .tris
+            .pieces
             .get(q as usize)
-            .and_then(|l| l.get(t as usize))
+            .and_then(|l| l.tris.get(t as usize))
         else {
             return refuse("edit.body-stale", "prepared triangle missing");
         };
@@ -438,15 +522,9 @@ impl Surface {
             node: self.node,
             vertices: *v,
             heights: std::array::from_fn(|k| {
-                i128::from(self.cut.pieces[q as usize].vertices[idx[k] as usize][1]) * 1000
+                i128::from(self.cut.pieces[q as usize].piece.vertices[idx[k] as usize][1]) * 1000
             }),
-            terrain: self.cut.terrain.as_ref().and_then(|(ground, on)| {
-                on.get(q as usize)
-                    .and_then(|l| l.get(t as usize))
-                    .copied()
-                    .unwrap_or(false)
-                    .then(|| Arc::clone(ground))
-            }),
+            terrain: self.cut.terrain_at(q, t).cloned(),
         })
     }
 
@@ -513,18 +591,12 @@ impl Surface {
         }
         let mut crossed = Vec::new();
         let check = |q: u32, t: u32| {
-            let (v, idx, _) = &self.cut.tris[q as usize][t as usize];
+            let (v, idx, _) = &self.cut.pieces[q as usize].tris[t as usize];
             if orient(v[0], v[1], v[2]) <= 0 {
                 return false;
             }
             crossed.push(*v);
-            if let Some((terrain, flags)) = &self.cut.terrain
-                && flags
-                    .get(q as usize)
-                    .and_then(|f| f.get(t as usize))
-                    .copied()
-                    .unwrap_or(false)
-            {
+            if let Some(terrain) = self.cut.terrain_at(q, t) {
                 return terrain.check_level_chord(from, to, v, y);
             }
             // A plane's height along a line is affine: equality at both ends proves
@@ -534,7 +606,8 @@ impl Surface {
                 for k in 0..3 {
                     let weight = orient(v[(k + 1) % 3], v[(k + 2) % 3], p);
                     let delta =
-                        i128::from(self.cut.pieces[q as usize].vertices[idx[k] as usize][1]) * 1000
+                        i128::from(self.cut.pieces[q as usize].piece.vertices[idx[k] as usize][1])
+                            * 1000
                             - i128::from(y);
                     sum =
                         sum.and_then(|s| weight.checked_mul(delta).and_then(|w| s.checked_add(w)));
@@ -585,7 +658,7 @@ impl Surface {
             if !check(q, t) {
                 return None;
             }
-            let (v, _, adj) = &self.cut.tris[q as usize][t as usize];
+            let (v, _, adj) = &self.cut.pieces[q as usize].tris[t as usize];
             let out: Vec<usize> = (0..3)
                 .filter(|&k| orient(v[k], v[(k + 1) % 3], target) < 0)
                 .collect();
@@ -613,7 +686,7 @@ impl Surface {
             let (a, b) = (v[k], v[(k + 1) % 3]);
             if adj[k] < SEAM {
                 let n = adj[k];
-                entry = (0..3).find(|&e| self.cut.tris[q as usize][n as usize].2[e] == t);
+                entry = (0..3).find(|&e| self.cut.pieces[q as usize].tris[n as usize].2[e] == t);
                 t = n;
                 continue;
             }

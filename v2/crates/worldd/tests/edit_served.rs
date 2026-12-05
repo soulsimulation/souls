@@ -2395,6 +2395,8 @@ mod carry_blocked;
 mod carry_round;
 #[path = "edit_served/edge_walk.rs"]
 mod edge_walk;
+#[path = "edit_served/edit_order.rs"]
+mod edit_order;
 #[path = "edit_served/live_cut_off.rs"]
 mod live_cut_off;
 #[path = "edit_served/live_ground.rs"]

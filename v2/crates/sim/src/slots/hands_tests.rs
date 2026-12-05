@@ -29,7 +29,7 @@ use crate::timers::DueList;
 const FAMILIES: &str = include_str!("../../../replica/fixtures/bodies/families.diag");
 
 /// The kinds: one place, a two-handed walker, a handless family, two things held in one hand, a stand with one slot,
-/// a table with two, and a thing with a point to press. Section 18 says how a thing moves.
+/// a table with two, a thing with a point to press, and a crate held in two hands (#5608). Section 18 says how a thing moves.
 const KINDS: &str = r#"
 {1: "test:ground", 2: "place", 11: ["body", "thing"]}
 {1: "test:walker", 2: "family", 6: {1: ["thing"], 2: ["thing"]}}
@@ -40,6 +40,7 @@ const KINDS: &str = r#"
 {1: "test:table", 2: "thing", 6: {1: ["thing"], 2: ["thing"]}}
 {1: "test:switch", 2: "thing", 18: {1: "fixed"}}
 {1: "test:cart", 2: "thing", 6: {1: ["body"]}, 18: {1: "one_hand"}}
+{1: "test:crate", 2: "thing", 18: {1: "two_hands"}}
 "#;
 
 /// The world: the walker (2), the hound (3), the stand (4) with the mug (6) in its slot, the table (5), the pole (7) on
@@ -684,4 +685,60 @@ fn i5275_a_thing_in_another_bodys_hand_is_refused_held_by_another_naming_the_hol
         Some("held-by-another"),
         "a body's own held thing is not another's"
     );
+}
+
+/// #5608 over the tree as it stands: with a mug in the left hand, a one-hand press is given the right, which
+/// [`super::free_hands`] reads empty; with a two-handed crate in the left, none is empty and it gets today's hand, the
+/// left; with the pole in the left, it presses the switch from the pole's tip and is not steered.
+#[test]
+fn i5608_a_one_hand_move_is_given_the_hand_free_hands_reads_empty() {
+    let walker = id(2);
+    let mug = WORLD.replace(
+        r#"{1: 6, 2: "test:mug", 3: 4, 4: 1}"#,
+        r#"{1: 6, 2: "test:mug", 3: 2, 4: 1}"#,
+    );
+    let pole = WORLD.replace(
+        r#"{1: 7, 2: "test:pole", 3: 1}"#,
+        r#"{1: 7, 2: "test:pole", 3: 2, 4: 1}"#,
+    );
+    let crate_ = WORLD.replace(
+        r#"{1: 10, 2: "test:hound", 3: 9, 4: 1}"#,
+        r#"{1: 10, 2: "test:hound", 3: 9, 4: 1}, {1: 11, 2: "test:crate", 3: 2, 4: 1}"#,
+    );
+    // The stand (4) is within a bare hand's reach; the switch (8) only from the pole's tip.
+    for (what, text, at, want) in [
+        ("a mug", &mug, id(4), "souls:hand-right"),
+        ("a two-handed crate", &crate_, id(4), "souls:hand-left"),
+        ("the pole", &pole, id(8), "souls:hand-left"),
+    ] {
+        assert_ne!(text.as_str(), WORLD, "{what} placed");
+        let mut w = world_with(text, &[]);
+        w.sync();
+        let all = hands(&w.family);
+        assert!(
+            in_slot(&w.tree, walker, all[0].slot).is_some(),
+            "{what} in the left hand"
+        );
+        let empty: Vec<Name> = super::free_hands(&w.tree, &w.log.rules, walker, &all)
+            .into_iter()
+            .map(|h| h.resource)
+            .collect();
+        let n = w
+            .moves
+            .start_with_empty(
+                &mut w.c,
+                &mut w.due,
+                &mut w.mint,
+                &w.geo,
+                walker,
+                &press(),
+                at,
+                0,
+                &empty,
+            )
+            .unwrap_or_else(|r| panic!("{what}: {r}"));
+        let limbs = &w.moves.record(n).expect("in progress").limbs;
+        assert_eq!(limbs.len(), 1);
+        assert_eq!(limbs[0].as_str(), want, "{what} in the left hand");
+    }
 }
