@@ -181,6 +181,7 @@ import { stats, transcriptOf } from '../stats/stats.mjs';
 import { FOLLOW_AGAIN_MS, ageOf, followsAgain } from './age.mjs';
 import { moveForm, moveVerdict, seatedAfter } from './moves.mjs';
 import { BATCH_MOST, BATCH_READS, catalog, context, metresFrom, query } from './reads.mjs';
+import { browse, related } from './browse.mjs';
 import { climbNamed, climbOffers, nothingToStandOn, placeAt, placesIn, rowsWithPlaces, waysOf } from '../view/ways.mjs';
 import { pageNamesOf, withPageNames } from '../find/page-names.mjs';
 import { placeCheck } from '../view/in-place.mjs';
@@ -1543,6 +1544,7 @@ const OPS = new Set([
   'act',
   'answer',
   'batch',
+  'browse',
   'calendar',
   'can',
   'catalog',
@@ -2507,7 +2509,9 @@ async function answer(req, conn = null) {
     case 'query': { const rows = rowsWithPlaces(namedRows(rowsOf(copy)), heldKinds()), me = [...rows.values()].find((r) => r.id === ME || r.soul === ME)?.id ?? null; const q = query(rows, req.questions, { budget: req.budget, me, kinds: heldKinds() }); return q.ok ? closing(q, null, { now: true }) : { ...q, ...ageNow() }; }
     // K12: `help <activity>` from every kind this Soul holds, the creator's own (in the copy) with the folder's.
     case 'help': return activityHelp(home, String(req.topic ?? ''), kindsHeld(join(home, 'kinds'), copy)) ?? { ok: false, code: 'help.none' };
-    case 'catalog': return closing(catalog(rowsOf(copy), kindsHeld(join(home, 'kinds'), copy)), null, { now: true });
+    case 'catalog': { const rows = rowsOf(copy); return closing(catalog(rows, kindsHeld(join(home, 'kinds'), copy), { me: [...rows.values()].find((r) => r.soul === ME)?.id ?? null, cursor: req.cursor }), null, { now: true }); }
+    // K11: the copy as a tree, a page at a time.
+    case 'browse': return closing(browse(rowsWithPlaces(namedRows(rowsOf(copy)), heldKinds()), req.this ?? null, { cursor: req.cursor, kind: req.kind, all: req.all === true }), null, { now: true });
     case 'context': return closing(context(namedRows(rowsOf(copy)), req.words ?? '', { cursor: req.cursor, kinds: req.kinds === true }), null, { now: true });
     case 'batch': {
       // Several reads in one call, each answered as it would be alone, in order; a write in it is refused, not sent.
@@ -2882,6 +2886,7 @@ async function inspect(req) {
     ...(shown?.quoted ? { note: STATE_WORDS_NOTE } : {}), ...(row.hours ? { hours: row.hours } : {}),
     ...(ways?.places.length ? { places: ways.places.map((p) => ({ id: p.id, name: p.name, walk: `act ${p.id}` })) } : {}),
     ...(ways?.ways.length ? { ways_up: ways.ways.map((w) => ({ name: w.name, to: w.to })) } : {}), offers,
+    related: related(rowsWithPlaces(namedRows(rows), heldKinds()), row.id), // K11
     ...(entry || activity ? {} : { note: 'its kind\'s entry is not on this machine: walking to it is all that is known here' }),
   }, null, live ? { age } : { now: true });
 }

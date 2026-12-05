@@ -52,7 +52,11 @@
 //                                             still-running line saying how to check; at once, with when the world
 //                                             ends it, for an act it gives longer (a held dance)
 //   souls.mjs inspect <id>                    the thing as the copy holds it and its own offers, each with its parameters
-//                                             and the act that sends it; asks the world nothing (#3686)
+//                                             and the act that sends it, and its related rows: what it is part of, its
+//                                             parts, what is near and the nearest of its kind (K11); asks the world nothing (#3686)
+//   souls.mjs browse [<id>] [--kind <k>] [--all] [--cursor n]   what a row holds, a page at a time, each with its
+//                                             kind, scale and how many it holds; no id: the top of the world. More than
+//                                             a page of few kinds: the kinds, then --kind <k> its rows, --all all (K11)
 //   souls.mjs object <id> [<offer> [<name>=<value>... | '<params json>']]   no offer: inspect's offers; an offer:
 //                                             sent through act, `<offer>:<id>` with its arguments (#3686)
 //   souls.mjs can <act> [<arg id>...]         the daemon's local check (R8): yes, no with the reason, or unknown
@@ -164,7 +168,8 @@
 //                                             {"in":"<id>"}; asks the world nothing
 //   souls.mjs batch '<json list>'             several read commands in one call: [{"look":{}},{"find":"library"},
 //                                             {"inspect":"<id>"}]; a write in it is refused, not sent (#3704)
-//   souls.mjs catalog                         the kinds in the copy, how many of each, and their offers where known
+//   souls.mjs catalog [--cursor n]            the kinds in the copy, how many of each, where the nearest is, and their
+//                                             offers where known, a page at a time (K11)
 //   souls.mjs context [<words>] [--cursor n] [--kinds]  the named places and things, with the world's text for them (#3704)
 //   souls.mjs views <name> [<name>...] [--out f.png]   reference pictures: each drawn here as shoot draws it (#3704)
 //   any of them [--soul <id>]                 which Soul, when the home has more than one
@@ -206,6 +211,7 @@ export const OPS = [
   'presence',
   'act',
   'batch',
+  'browse',
   'calendar',
   'can',
   'carry',
@@ -393,7 +399,7 @@ export function requestOf(argv, env = process.env) {
   // history's --soul is its question; --as is the Soul asking.
   const asking = args.includes('history');
   // #3703: whatson's and calendar's own flags are theirs alone (`remember --place` is another command's).
-  const own = ['whatson', 'calendar'].includes(args[0]) ? ['--hours', '--place', '--in'] : args[0] === 'find' ? ['--in', '--verb'] : [];
+  const own = ['whatson', 'calendar'].includes(args[0]) ? ['--hours', '--place', '--in'] : args[0] === 'find' ? ['--in', '--verb'] : args[0] === 'browse' ? ['--kind'] : [];
   for (const name of ['--soul', '--limit', '--since', '--until', '--at', '--thing', '--as', '--missed', '--for', '--close', '--to', '--gesture', '--budget', '--cursor', '--key', ...own]) {
     const k = args.indexOf(name);
     if (k >= 0) { opts[name.slice(2)] = args[k + 1]; args.splice(k, 2); }
@@ -458,6 +464,13 @@ export function requestOf(argv, env = process.env) {
   if (op === 'act' || op === 'can') req.acts = rest.map(forSeconds);
   if ((op === 'act' || op === 'object') && opts.for !== undefined) req.for = opts.for;
   if (op === 'inspect') req.this = rest[0];
+  // K11: `browse [<id>]` and `catalog`, a page from --cursor.
+  if (op === 'browse') {
+    if (rest.includes('--all')) { req.all = true; rest.splice(rest.indexOf('--all'), 1); }
+    if (rest[0] !== undefined) req.this = rest[0];
+    if (opts.kind) req.kind = opts.kind;
+  }
+  if ((op === 'browse' || op === 'catalog') && opts.cursor !== undefined) req.cursor = Number(opts.cursor);
   if (op === 'object') {
     const [id, action, ...more] = rest;
     let args;
