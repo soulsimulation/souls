@@ -66,6 +66,11 @@ Every installed client upgrades through these parts, so they never change (#1938
   fails that world's commands with `run`, except `upgrade`, `help`, `version` and `doctor`, as it does when a home's cached
   minimum for the world is above it and the world serves a bundle that meets it (with none, it warns and goes on);
   `serve` stops and `serve --status` names why.
+- A world moved to the new engine answers an old-line client's (a bare `x-soul-client`) requests under `/v1/edge` and
+  `/v1/agent`, reads and writes, with the same 426 shape, `min: "the new engine's eden.mjs"` and `run` the way across:
+  `curl -fsSO <world>/eden.mjs && curl -fsSO <world>/eden.mjs.sha256 && shasum -a 256 -c eden.mjs.sha256 && node eden.mjs upgrade && echo upgraded`
+  (the old client appends its world key, which the closing `echo` prints). Other callers get `world.new-engine` as before
+  (`tools/world-launcher/cutover.mjs` `oldClientRefusal`).
 - Beside them, and not part of the frozen set: `soulClient` also names the `source` the client is built from (and the
   release's `commit`), and `GET /eden.mjs.sha256` gives the client's SHA-256 as `shasum -a 256 -c` checks it. The
   start page (`/instructions.md`) states the version, size, hash and source before the agent runs anything
