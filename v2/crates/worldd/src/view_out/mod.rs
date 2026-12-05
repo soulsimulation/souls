@@ -1365,6 +1365,12 @@ pub struct PublicWriter<S> {
     header: Header,
     canonical: Replica,
     player: PublicPlayer,
+    /// The current generation's baseline as the writer reads it once written (#6012): its SHA-256, the generation's
+    /// id, and its format ([`baseline_identity`]). Its bytes are in its file and the recovery seed, not held here.
+    baseline_id: ([u8; 32], Option<u64>),
+    /// In tests only, a copy of the baseline's bytes ([`PublicWriter::set_baseline`] writes it), which they compare
+    /// with the files.
+    #[cfg(test)]
     baseline: Vec<u8>,
     seed: Vec<u8>,
     head: Option<Vec<u8>>,
@@ -1598,9 +1604,25 @@ fn refs_of(v: &Value) -> std::collections::BTreeSet<Id> {
 fn int(n: i64) -> Value {
     u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint)
 }
-/// Whether two baselines name the same stream format (a viewer crosses between generations only then).
-fn same_format(old: &[u8], new: &[u8]) -> bool {
-    replica::stream::public::baseline_format(old) == replica::stream::public::baseline_format(new)
+/// A baseline's SHA-256, its generation's id, and its format (a viewer crosses between generations only when the
+/// two name the same): all the writer reads of it once it is written (#6012).
+fn baseline_identity(bytes: &[u8]) -> ([u8; 32], Option<u64>) {
+    (
+        replica::ids::sha256(bytes),
+        replica::stream::public::baseline_format(bytes),
+    )
+}
+/// Whether the published state is the projection `current` but for its version (field 1), as the state with
+/// `current`'s version put in compares: read in place, never copied (#6012; a copy was 49 MB on Eden content).
+fn same_but_version(published: &Value, current: &Value) -> bool {
+    match (published, current) {
+        (Value::Map(a), Value::Map(b)) => {
+            b.contains_key(&1)
+                && a.len() - usize::from(a.contains_key(&1)) + 1 == b.len()
+                && a.iter().all(|(k, v)| *k == 1 || b.get(k) == Some(v))
+        }
+        _ => published == current,
+    }
 }
 fn wire(v: Value) -> R<Vec<u8>> {
     encode(&v).map_err(|e| fault("encoding", e.to_string()))
@@ -2564,7 +2586,9 @@ impl<S: ObjectStore> PublicWriter<S> {
             header: header.clone(),
             canonical: initial,
             player,
-            baseline,
+            baseline_id: baseline_identity(&baseline),
+            #[cfg(test)]
+            baseline: baseline.clone(),
             seed: Vec::new(),
             head: None,
             etag: None,
@@ -2621,6 +2645,8 @@ impl<S: ObjectStore> PublicWriter<S> {
             fresh_at: 0,
             poisoned: None,
         };
+        // The baseline's bytes, held only until its file is written below (#6012).
+        let mut opened = baseline;
         // What a part's group killed midway left (#2803 follow-up): its recovery objects and head in the spool, its
         // pointer and its generations' part files.
         if let Some(spool) = &w.spool {
@@ -2653,7 +2679,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         if let Some(head) = head {
             let h = object_map(&head.bytes)?;
             let hash = obj_bytes(&h, 1)?;
-            w.recover(&hash)?;
+            opened = w.recover(&hash)?;
             if from_store && let Some(spool) = &w.spool {
                 // The store's head as this writer found it: what its backup writes against, and fences on.
                 spool.confirm(&head_key, &head.bytes, &head.etag)?;
@@ -2789,12 +2815,13 @@ impl<S: ObjectStore> PublicWriter<S> {
                 } else {
                     record
                 };
-                w.baseline = replica::stream::public::baseline_from_projection(
+                opened = replica::stream::public::baseline_from_projection(
                     header,
                     prefix,
                     public_record,
                 )?;
-                w.player = PublicPlayer::start(header.stored(), &w.baseline)?;
+                w.set_baseline(&opened);
+                w.player = PublicPlayer::start(header.stored(), &opened)?;
                 w.legacy = Some((target, reader.next(), digest(&expected)?));
                 w.force_remainder = w.canonical.version() > target;
                 bootstrap = std::mem::take(&mut w.chunks);
@@ -2815,7 +2842,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                 (1, Value::Bytes(header.stored().to_vec())),
                 (2, Value::Bytes(checkpoint.unwrap_or_default())),
                 (3, Value::Uint(record)),
-                (4, Value::Bytes(w.baseline.clone())),
+                (4, Value::Bytes(opened.clone())),
                 (
                     5,
                     Value::Array(bootstrap.iter().map(|b| Value::Bytes(b.clone())).collect()),
@@ -2846,7 +2873,8 @@ impl<S: ObjectStore> PublicWriter<S> {
             w.commit(&manifest)?;
         }
         immutable(&w.root.join(stream::header_path(header)), header.stored())?;
-        immutable(&w.generation_dir().join("baseline"), &w.baseline)?;
+        immutable(&w.generation_dir().join("baseline"), &opened)?;
+        drop(opened);
         w.text_again(
             &w.generation_dir().join("baseline.text"),
             &w.get(&w.baseline_text)?,
@@ -3060,9 +3088,19 @@ impl<S: ObjectStore> PublicWriter<S> {
     fn generation_dir(&self) -> PathBuf {
         self.dir
             .join("g")
-            .join(replica::encode::to_hex(&replica::ids::sha256(
-                &self.baseline,
-            )))
+            .join(replica::encode::to_hex(&self.baseline_id().0))
+    }
+    /// The current generation's baseline's SHA-256 and format ([`baseline_identity`]).
+    fn baseline_id(&self) -> ([u8; 32], Option<u64>) {
+        self.baseline_id
+    }
+    /// Makes `bytes` the current generation's baseline: the writer keeps what it reads of them, not them (#6012).
+    fn set_baseline(&mut self, bytes: &[u8]) {
+        self.baseline_id = baseline_identity(bytes);
+        #[cfg(test)]
+        {
+            self.baseline = bytes.to_vec();
+        }
     }
     pub fn source_cursor(&self) -> u64 {
         self.cursor
@@ -3104,6 +3142,8 @@ impl<S: ObjectStore> PublicWriter<S> {
     }
     /// The next generation's baseline: the public state now, at the source cursor (#3825).
     fn generation_baseline(&self) -> R<Vec<u8>> {
+        #[cfg(test)]
+        tests::STATE_COPIES.set(tests::STATE_COPIES.get() + 1);
         replica::stream::public::baseline_from_projection(
             &self.header,
             self.player.state().clone(),
@@ -3112,14 +3152,26 @@ impl<S: ObjectStore> PublicWriter<S> {
     }
     /// Starts the next generation from `baseline` (#3825), keeping how a live viewer crosses over: the old
     /// generation, the public version and part count it ends at, and its state's digest, which the new baseline's is.
-    fn next_generation(&mut self, baseline: Vec<u8>, text: Vec<u8>, switch: bool) -> R<()> {
-        let handoff = (
-            replica::ids::sha256(&self.baseline).to_vec(),
-            self.player.version(),
-            self.player.next(),
-            self.player.hash()?,
-        );
-        let player = PublicPlayer::start(self.header.stored(), &baseline)?;
+    fn next_generation(
+        &mut self,
+        baseline: impl AsRef<[u8]>,
+        text: Vec<u8>,
+        switch: bool,
+    ) -> R<()> {
+        #[cfg(test)]
+        tests::BASELINE_STARTS.set(tests::BASELINE_STARTS.get() + 1);
+        let player = PublicPlayer::start(self.header.stored(), baseline.as_ref())?;
+        self.next_generation_with(baseline.as_ref(), player, text, switch)
+    }
+    /// [`PublicWriter::next_generation`] with its player already started from `baseline` (#6012).
+    fn next_generation_with(
+        &mut self,
+        baseline: &[u8],
+        player: PublicPlayer,
+        text: Vec<u8>,
+        switch: bool,
+    ) -> R<()> {
+        let handoff = self.handoff_now()?;
         // A generation that begins to keep closed contents out (#3948) holds less than the last: no hand-off, so a
         // viewer starts again from its baseline, as a new viewer does.
         // A baseline in another format has no hand-off either: a viewer re-installs, and a page that cannot read the
@@ -3128,9 +3180,9 @@ impl<S: ObjectStore> PublicWriter<S> {
         if !digest_same && !switch {
             return Err(fault("stream-rollover", "baseline digest differs"));
         }
-        let same = same_format(&self.baseline, &baseline);
+        let same = self.baseline_id().1 == replica::stream::public::baseline_format(baseline);
         let handoff = (same && digest_same).then_some(handoff);
-        self.baseline = baseline;
+        self.set_baseline(baseline);
         self.player = player;
         self.baseline_text = text;
         self.handoff = handoff;
@@ -3153,23 +3205,25 @@ impl<S: ObjectStore> PublicWriter<S> {
         // records it took since in its baseline, and no hand-off.
         let switch = !self.hides || self.fresh;
         let hides = self.hides;
-        let (baseline, state) = if switch {
+        // A new generation's baseline text holds every public name, as the first baseline's does (#3574). The state
+        // is lent to the words and the baseline, copied once at most (#6012).
+        let (baseline, words) = if switch {
             let state = shown(
                 &self.header,
                 Some(&self.closed_kinds),
                 self.canonical.tree(),
             )?;
+            let words = self.words(&state, &state)?;
             let baseline = replica::stream::public::baseline_from_projection(
                 &self.header,
-                state.clone(),
+                state,
                 self.cursor,
             )?;
-            (baseline, state)
+            (baseline, words)
         } else {
-            (self.generation_baseline()?, self.player.state().clone())
+            let words = self.words(self.player.state(), self.player.state())?;
+            (self.generation_baseline()?, words)
         };
-        // A new generation's baseline text holds every public name, as the first baseline's does (#3574).
-        let words = self.words(&state, &state)?;
         let text = self.put(&words)?;
         let closed_at = crate::answers::now();
         let record = self.put(&wire(Value::Map(BTreeMap::from([
@@ -3184,11 +3238,18 @@ impl<S: ObjectStore> PublicWriter<S> {
             ),
         ])))?)?;
         let handoff = self.handoff_now()?;
-        let crosses = same_format(&self.baseline, &baseline)
-            && PublicPlayer::start(self.header.stored(), &baseline)?.hash()? == handoff.3;
+        // The next generation's player, started once: it says whether a viewer crosses, then plays on (#6012).
+        #[cfg(test)]
+        tests::BASELINE_STARTS.set(tests::BASELINE_STARTS.get() + 1);
+        let player = PublicPlayer::start(self.header.stored(), &baseline)?;
+        let crosses = self.baseline_id().1 == replica::stream::public::baseline_format(&baseline)
+            && player.hash()? == handoff.3;
         self.hides = true;
-        let seed = self.generation_seed(&baseline, &text, crosses.then_some(&handoff), &record)?;
-        let seed_hash = self.put(&seed)?;
+        let seed_hash = {
+            let seed =
+                self.generation_seed(&baseline, &text, crosses.then_some(&handoff), &record)?;
+            self.put(&seed)?
+        };
         let manifest = wire(Value::Map(BTreeMap::from([
             (1, Value::Bytes(seed_hash.clone())),
             (2, Value::Bytes(Vec::new())),
@@ -3207,10 +3268,10 @@ impl<S: ObjectStore> PublicWriter<S> {
         }
         self.seed = seed_hash;
         self.closed.insert(0, (record, closed_at));
-        self.next_generation(baseline, text, switch)?;
+        self.next_generation_with(&baseline, player, text, switch)?;
         self.send(Op::Immutable(
             self.generation_dir().join("baseline"),
-            self.baseline.clone(),
+            baseline,
         ))?;
         self.send(Op::TextAgain(
             self.generation_dir().join("baseline.text"),
@@ -3236,7 +3297,7 @@ impl<S: ObjectStore> PublicWriter<S> {
     /// ends at, and its state's digest.
     fn handoff_now(&self) -> R<(Vec<u8>, u64, u64, Vec<u8>)> {
         Ok((
-            replica::ids::sha256(&self.baseline).to_vec(),
+            self.baseline_id().0.to_vec(),
             self.player.version(),
             self.player.next(),
             self.player.hash()?,
@@ -3521,7 +3582,7 @@ impl<S: ObjectStore> PublicWriter<S> {
     /// the stream's writes, after the new generation's baseline, and removed on the stream's clean-up thread once its
     /// backup runs ([`remove_old_generations`]), never on the stream's.
     fn prune(&self) -> R<()> {
-        let keep: Vec<String> = std::iter::once(replica::ids::sha256(&self.baseline).to_vec())
+        let keep: Vec<String> = std::iter::once(self.baseline_id().0.to_vec())
             .chain(self.handoff.as_ref().map(|h| h.0.clone()))
             .map(|h| replica::encode::to_hex(&h))
             .collect();
@@ -3675,7 +3736,9 @@ impl<S: ObjectStore> PublicWriter<S> {
             }
         }
     }
-    fn recover(&mut self, head: &[u8]) -> R<()> {
+    /// Replays the recovery chain from `head`: the current generation's baseline's bytes, which the open writes to
+    /// its file again (#6012).
+    fn recover(&mut self, head: &[u8]) -> R<Vec<u8>> {
         let mut chain = Vec::new();
         let mut h = head.to_vec();
         let mut seen = std::collections::BTreeSet::new();
@@ -3699,11 +3762,12 @@ impl<S: ObjectStore> PublicWriter<S> {
         if obj_bytes(&seed, 1)? != self.header.stored() {
             return Err(fault("header-mismatch", "recovery seed"));
         }
-        self.baseline = take_bytes(&mut seed, 4)?;
+        let mut baseline = take_bytes(&mut seed, 4)?;
+        self.set_baseline(&baseline);
         self.baseline_text = take_bytes(&mut seed, 9)?;
         self.hides = seed.get(&17) == Some(&Value::Uint(1));
         self.live.insert(self.baseline_text.clone());
-        self.player = PublicPlayer::start(self.header.stored(), &self.baseline)?;
+        self.player = PublicPlayer::start(self.header.stored(), &baseline)?;
         let checkpoint = take_bytes(&mut seed, 2)?;
         let record = obj_uint(&seed, 3)?;
         self.canonical = if seed.contains_key(&10) {
@@ -3815,11 +3879,12 @@ impl<S: ObjectStore> PublicWriter<S> {
                     if obj_uint(&m, 4)? != self.player.next() {
                         return Err(fault("stream-recovery", "rollover part number"));
                     }
-                    let baseline = self.generation_baseline()?;
-                    if *id != Value::Bytes(replica::ids::sha256(&baseline).to_vec()) {
+                    let next = self.generation_baseline()?;
+                    if *id != Value::Bytes(replica::ids::sha256(&next).to_vec()) {
                         return Err(fault("stream-recovery", "rollover baseline differs"));
                     }
-                    self.next_generation(baseline, obj_bytes(&m, 9)?, false)?;
+                    self.next_generation(&next, obj_bytes(&m, 9)?, false)?;
+                    baseline = next;
                 }
                 continue;
             }
@@ -3881,7 +3946,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                 immutable(&path, &bytes)?;
             }
         }
-        Ok(())
+        Ok(baseline)
     }
     /// Writes a text file again (rule 10, W7 #2826): `recovered` without the rows of references removed since it was
     /// published, written whole when the disk holds other bytes (a purge, or a hidden reference since restored). With
@@ -4600,16 +4665,10 @@ impl<S: ObjectStore> PublicWriter<S> {
         self.whole_cuts += after.is_some() as u64;
         if self.records.is_empty()
             && let Some(after) = &after
+            && same_but_version(self.player.state(), after)
+            && !self.force_remainder
         {
-            let mut old = self.player.state().clone();
-            if let Value::Map(m) = &mut old
-                && let Value::Map(a) = after
-            {
-                m.insert(1, a[&1].clone());
-            }
-            if &old == after && !self.force_remainder {
-                return Ok(());
-            }
+            return Ok(());
         }
         let expected = self.player.version();
         let version = self.canonical.version();
@@ -4793,8 +4852,10 @@ impl<S: ObjectStore> PublicWriter<S> {
         };
         // The digests are already worked out: the player's state's, and the cut's above (#4192). Hashing either
         // state again was a sixth of the writer's core at 500 agents.
-        let context = replica::stream::public::context_with(
-            &self.baseline,
+        let (baseline_hash, baseline_format) = self.baseline_id();
+        let context = replica::stream::public::context_of(
+            &baseline_hash,
+            baseline_format,
             self.player.digest(),
             &after_digest,
             cut_delta,
@@ -4951,10 +5012,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             quiet_until: quiet,
         };
         let mut value = object_map(&pointer.to_bytes()?)?;
-        value.insert(
-            8,
-            Value::Bytes(replica::ids::sha256(&self.baseline).to_vec()),
-        );
+        value.insert(8, Value::Bytes(self.baseline_id().0.to_vec()));
         if let Some((from, version, number, hash)) = &self.handoff {
             value.insert(
                 9,
@@ -5045,12 +5103,8 @@ impl<S: ObjectStore> PublicWriter<S> {
         if self.still_at != Some(at) {
             #[cfg(test)]
             tests::IDLE_PROJECTIONS.set(tests::IDLE_PROJECTIONS.get() + 1);
-            let mut published = self.player.state().clone();
             let current = self.shown(self.canonical.tree())?;
-            if let (Value::Map(a), Value::Map(b)) = (&mut published, &current) {
-                a.insert(1, b[&1].clone());
-            }
-            if published != current {
+            if !same_but_version(self.player.state(), &current) {
                 lap.mark(11);
                 return Ok(false);
             }
