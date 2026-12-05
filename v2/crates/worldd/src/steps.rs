@@ -5775,6 +5775,19 @@ mod leave_tests {
                     let pending = pending_member_leave_answers(&tree).unwrap();
                     assert_eq!(pending.len(), 2);
                     assert!(pending.iter().all(|p| p.body == body));
+                    // Match canonical startup geometry before the lockstep publisher snapshots the seed.
+                    let mut solids = e.resting_solids(&tree, 2_005).unwrap();
+                    assert!(
+                        !solids.is_empty(),
+                        "the raw fixture still needs canonical resting geometry"
+                    );
+                    for (offset, effect) in solids.iter_mut().enumerate() {
+                        effect.envelope.sequence = tree.next() + offset as u64;
+                    }
+                    let part = Part::of_effects(header.hash().to_bytes(), solids).unwrap();
+                    tree.commit(&header, &part, &e.rules).unwrap();
+                    assert!(e.resting_solids(&tree, 2_005).unwrap().is_empty());
+                    assert_eq!(pending_member_leave_answers(&tree).unwrap(), pending);
                     let seed = replica::apply::Replica::restored(
                         header.clone(),
                         tree.frozen(),
