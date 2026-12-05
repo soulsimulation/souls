@@ -766,6 +766,49 @@ async fn a_borrowed_kind_is_judged_as_placed_and_an_empty_field_12_buries_no_one
             "a flight on the Soul, its field 12 empty, borrowing a kind",
         );
     }
+    // A field 12 emptied later in the batch does not count: the place borrowing the flight with no field 12 of its
+    // own brings the flight's floors and stair, so it is judged by the flight's bounds and refused.
+    let hall = Name::new(
+        rules
+            .kinds
+            .keys()
+            .find(|k| replica::world_model::plain(k) == "testworld:hall")
+            .expect("the hall kind"),
+    )
+    .unwrap();
+    let got = site
+        .edit_next(
+            &mut sequence,
+            vec![
+                Op::Place {
+                    name: 1,
+                    kind: hall,
+                    parent: Ref::Node(g),
+                    at: Spot {
+                        slot: None,
+                        position: here,
+                        orientation: Quat::IDENTITY,
+                        support: Support::Surface {
+                            surface: g,
+                            height: 0,
+                        },
+                    },
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::from([(27, flight())]),
+                },
+                Op::Set {
+                    node: Ref::New(1),
+                    field: 12,
+                    to: Value::Array(Vec::new()),
+                },
+            ],
+        )
+        .await;
+    refused_as(
+        &got,
+        "edit.would-bury",
+        "a hall on the Soul borrowing the flight, its field 12 emptied later in the batch",
+    );
 }
 
 /// The two-bay row's plan (`content/kinds/construction/deck_row_2.json`, E301): each place's number, the kind it

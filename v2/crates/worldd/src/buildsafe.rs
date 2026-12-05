@@ -476,7 +476,9 @@ pub fn with_buildings(
 /// A set of a node's borrowed kind (field 27, `import_eden::F_ENTRY`) is judged as a place of that kind where the
 /// node stands (#6136): refused by name where the place would be. A node that borrows its kind's bounds and whose
 /// field 12 is explicitly empty (a labelled part: no walk box, nothing drawn of the lent kind) is not judged by the
-/// lent bounds, so a part labelled where a Soul stands is accepted. A place's own kind's bounds are always judged, as
+/// lent bounds, so a part labelled where a Soul stands is accepted. Empty means empty on the place's own fields (or,
+/// for a node the batch did not place, before the batch) and still after it: a later set of field 12 never switches
+/// the judgement off for a place whose floors and ways were added from its fields. A place's own kind's bounds are always judged, as
 /// well as any it borrows: a drawn thing never lands on a Soul by borrowing a kind with smaller bounds, or none.
 pub fn bounds_clear(
     copy: &Replica,
@@ -500,11 +502,24 @@ pub fn bounds_clear(
         };
         Some([mm(0)?, mm(1)?, mm(2)?])
     };
-    // (operation, node, bounds, whether the bounds are a borrowed kind's).
-    let bounded: Vec<(usize, Ref, [i64; 3], bool)> = planned
-        .checked
-        .edit
-        .ops
+    let empty = |v: Option<&Value>| matches!(v, Some(Value::Array(rows)) if rows.is_empty());
+    let ops = &planned.checked.edit.ops;
+    // Whether `node`'s field 12 is explicitly empty as the batch found or placed it: on the place's own fields for a
+    // node it places (never a later set: a place's floors and ways are added from its own fields), else on the copy.
+    let placed_empty = |node: Ref| match node {
+        Ref::New(n) => ops.iter().any(|op| match op {
+            Op::Place { name, fields, .. } => *name == n && empty(fields.get(&F_SOLIDS)),
+            _ => false,
+        }),
+        Ref::Node(id) => {
+            let t = copy.tree();
+            t.handle(id)
+                .and_then(|h| t.node(h))
+                .is_some_and(|n| empty(n.fields().get(&F_SOLIDS)))
+        }
+    };
+    // (operation, node, bounds, whether they are a borrowed kind's over a field 12 the batch found or placed empty).
+    let bounded: Vec<(usize, Ref, [i64; 3], bool)> = ops
         .iter()
         .enumerate()
         .flat_map(|(i, op)| match op {
@@ -516,16 +531,20 @@ pub fn bounds_clear(
                     Some(Value::Text(e)) => bounds(plain(e.as_str())),
                     _ => None,
                 };
+                let skips = empty(fields.get(&F_SOLIDS));
                 [
                     bounds(plain(kind.as_str())).map(|b| (i, Ref::New(*name), b, false)),
-                    lent.map(|b| (i, Ref::New(*name), b, true)),
+                    lent.map(|b| (i, Ref::New(*name), b, skips)),
                 ]
             }
             Op::Set {
                 node,
                 field: import_eden::F_ENTRY,
                 to: Value::Text(e),
-            } => [bounds(plain(e.as_str())).map(|b| (i, *node, b, true)), None],
+            } => [
+                bounds(plain(e.as_str())).map(|b| (i, *node, b, placed_empty(*node))),
+                None,
+            ],
             _ => [None, None],
         })
         .flatten()
@@ -556,7 +575,7 @@ pub fn bounds_clear(
             Some((w, xform_to(tree, h, gh).ok()?.point(p).ok()?))
         })
         .collect();
-    for (i, node, [w, h, d], borrowed) in bounded {
+    for (i, node, [w, h, d], skips) in bounded {
         let id = match node {
             Ref::New(name) => done.names.get(&name).copied(),
             Ref::Node(id) => Some(id),
@@ -564,11 +583,12 @@ pub fn bounds_clear(
         let Some(th) = id.and_then(|id| tree.handle(id)) else {
             continue;
         };
-        // An explicitly empty field 12: no walk box, so the lent kind's bounds stand over nothing.
-        if borrowed
-            && tree.node(th).is_some_and(|n| {
-                matches!(n.fields().get(&F_SOLIDS), Some(Value::Array(rows)) if rows.is_empty())
-            })
+        // An explicitly empty field 12, as placed or found and still after the batch: no walk box, so the lent kind's
+        // bounds stand over nothing.
+        if skips
+            && tree
+                .node(th)
+                .is_some_and(|n| empty(n.fields().get(&F_SOLIDS)))
         {
             continue;
         }
