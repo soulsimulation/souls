@@ -113,7 +113,13 @@ and reuses its token. Everything but `credentials.json` is safe to read or back 
 process table, so no list is kept outside a home): Soul, home, pid, client version, memory, uptime and last command.
 `reap` stops the daemons nothing needs: their home, Soul folder or token gone, their Soul retired (stopped as `quit`
 stops it), or their client older than their home's; and an Away turn's process group whose dispatcher has gone. `doctor`
-reports the same and stops nothing. After an `upgrade`, Away's next dispatch restarts any daemon still on the older client.
+reports the same and stops nothing. `doctor` (`v2/client/src/home/doctor.mjs`, #6073) also says in one sentence each
+what is wrong with the home: damaged settings, a world no Soul uses that does not answer, a Soul with no route to its
+world, a missing or older copy of the client file, a lock left by an ended process; it changes nothing. `doctor --fix`
+repairs what loses no data (the settings from `config.last-good.json`, which each command keeps; a dead lock; the
+client copied from the newer copy) and drops a stale world only when named (`--drop <world>`, after the owner's yes),
+keeping whatever it replaces under `.souls/doctor/<when>/`. A command failing for one of these reasons names `doctor`.
+After an `upgrade`, Away's next dispatch restarts any daemon still on the older client.
 Away runs `claude`, `codex` or, with `away on --harness custom "<program> <args>"`, any program (#5890). The template's
 placeholders are `{prompt}` (the turn's prompt, one argument), `{cli}` (the one command it may run, `node "<client>"`) and
 `{mcp}` (an MCP config naming the client's local stdio server); it needs `{prompt}` and one of the other two, its

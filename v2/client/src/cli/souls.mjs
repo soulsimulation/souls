@@ -179,6 +179,7 @@ import { fileURLToPath } from 'node:url';
 import { DEFAULT_PKG, call as daemonCall, request as daemonRequest } from '../daemon/client.mjs';
 import { ADDS, findHome, namedHome, runtimeOf, soulsWithTokens } from '../home/home.mjs';
 import { chooseCommandSoul, chooseSoul, HOME_COMMANDS, homeCommand, listSouls } from '../home/commands.mjs';
+import { keepGoodSettings, withDoctor } from '../home/doctor.mjs';
 import { feedbackCommand } from '../feedback/feedback.mjs';
 import { reportCommand } from '../feedback/report.mjs';
 import { consolidateIn, digestOf, rememberIn, searchIn, soulDirOf } from '../memory/memory.mjs';
@@ -1083,6 +1084,7 @@ if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
   try {
     const home = findHome({ cwd: process.cwd(), env: process.env, homedir: homedir(), adds: ADDS.has(process.argv[2]), named: homeNamed });
     newsHome = home;
+    keepGoodSettings(home); // #6073: the settings' last good copy, for `doctor --fix`
     if (asked.local === 'away') {
       const answer = await awayCommand(asked.args, { home, env: process.env, script: fileURLToPath(import.meta.url) });
       out(answer); process.exit(answer.ok === false ? 1 : 0);
@@ -1232,7 +1234,7 @@ if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
       process.exitCode = 2;
     } else {
       const update = await updating;
-      out({ ok: false, code: e.code ?? 'failed', detail: String(e.message ?? e).slice(0, 200), ...(update ? { update } : {}) });
+      out(withDoctor({ ok: false, code: e.code ?? 'failed', detail: String(e.message ?? e).slice(0, 200), ...(update ? { update } : {}) }, newsHome));
       process.exitCode = 1;
     }
   }
