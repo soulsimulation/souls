@@ -522,6 +522,39 @@ fn two_sheets_with_preparation(tag: &str, plan: &str, preparation: &str) {
     c.replay();
 }
 
+/// Regression for the original two-sheet approach's unannounced settled retry loop.
+/// This fixture supplies native pickup/feed admission; no refusal is invented by the test.
+#[test]
+fn a1_v1_rejected_sheet_approach_publishes_its_native_reason() {
+    const PLAN: &str = include_str!("member_bay_single_high_first_v1.json");
+    const PREPARATION: &str = include_str!("member_bay_preparation_last_sheet_v1.json");
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PREPARATION.as_bytes())),
+        "2976fdc72b4671fbe7da0a79ea75bc10af0a6ed1602027ca95ed7f66c5f4ce4f"
+    );
+    let mut c = super::member_steps::Case::exact_plan_loose_with_preparation(
+        "ms-v1-put-wait",
+        PLAN,
+        PREPARATION,
+        &["sheet_1_1", "sheet_1_2"],
+        4,
+    );
+    c.join();
+    let joins = c.joins.clone();
+    assert_eq!(joins.len(), 4);
+    let (_, code, reason) =
+        high_first_observe(&c, 90, true, Some(&["sheet_1_1", "sheet_1_2"]), true)
+            .expect("a failed native Put at its settled approach publishes a named wait");
+    assert_eq!(code, "part.out-of-reach");
+    assert!(!reason.is_empty());
+    eprintln!("settled native Put refusal: {code}: {reason}");
+    assert_eq!(c.joins, joins);
+    assert!(c.hands.iter().all(|h| h.sequence == 1));
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    c.replay();
+}
+
 /// Observe two native frame seats and the first high-left seat or named refusal.
 /// Reuses the fifth-place audit with no low-beam prefix or placement commands.
 fn high_first_prefix(c: &super::member_steps::Case, seconds: u64) {
@@ -540,6 +573,17 @@ fn high_first_audit_from(
     all: bool,
     only: Option<&[&str]>,
 ) {
+    assert!(high_first_observe(c, seconds, all, only, false).is_none());
+}
+
+// The named-wait control shares every existing native audit up to its explicit pause endpoint.
+fn high_first_observe(
+    c: &super::member_steps::Case,
+    seconds: u64,
+    all: bool,
+    only: Option<&[&str]>,
+    wait: bool,
+) -> Option<(super::Id, String, String)> {
     use super::*;
     use sim::activity::carry::grips::{self, Holds};
     use std::collections::BTreeSet;
@@ -900,6 +944,15 @@ fn high_first_audit_from(
                                 continue;
                             }
                         }
+                        if wait {
+                            let activity =
+                                replica::effects::read_id(event.fields.get(&1).unwrap()).unwrap();
+                            return Some((
+                                activity,
+                                String::from_utf8(code.clone()).unwrap(),
+                                String::from_utf8(reason.clone()).unwrap(),
+                            ));
+                        }
                         panic!(
                             "high-first admission refusal {}: {}; place {:?}; selected stock {:?}",
                             String::from_utf8_lossy(code),
@@ -956,14 +1009,14 @@ fn high_first_audit_from(
                     assert_eq!(replica::world_model::plain(node.kind().as_str()), p.kind);
                 }
                 if !all {
-                    return;
+                    return None;
                 }
                 high_seen = true;
             }
             if all && seated.len() == 13 {
                 assert!(high_seen);
                 assert_eq!(retained_materials.len(), 13);
-                return;
+                return None;
             }
         }
         consumed = records.len();
