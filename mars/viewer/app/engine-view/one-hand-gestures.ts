@@ -1,0 +1,6 @@
+/** #6028: the one-hand gestures of the page's moves (take-gestures.ts) whose pose is drawn on one arm, right-handed in
+ *  activityFrame; drawn on the arm the world's record names (a point is aimed on its own recorded arm, humans.ts). Not a
+ *  handshake or a high-five: their moves touch with the right hand (content/moves, contact hand_right) while the engine
+ *  records an unaimed move on the first free hand, the left, so they stay drawn on the right arm. On its own, without
+ *  imports, so the take code reads it without the pose code. */
+export const ONE_HAND_GESTURES: ReadonlySet<string> = new Set(['wave', 'touch', 'operate']);

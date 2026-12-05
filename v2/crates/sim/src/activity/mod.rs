@@ -1833,7 +1833,21 @@ impl Activities {
                 let Some(target) = other else {
                     continue;
                 };
-                let n = match self.aim(c, moves, due, mint, geo, m.body, found, target, at) {
+                // #5608: the member's hands that hold nothing, so a role's one-hand move (a handshake) is given its
+                // declared hand or an empty one, as a form's move is.
+                let empty: Vec<Name> = c
+                    .claims(m.body)
+                    .map(|b| {
+                        let all = crate::slots::hands::hands(b.family());
+                        crate::slots::hands::free_hands(tree, &self.rules, m.body, &all)
+                    })
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|h| h.resource)
+                    .collect();
+                let aimed = self
+                    .aim_with_empty(c, moves, due, mint, geo, m.body, found, target, at, &empty);
+                let n = match aimed {
                     Ok(n) => n,
                     Err(r) => {
                         refused.push((m.body, r));
@@ -2448,6 +2462,25 @@ impl Activities {
         target: Id,
         at: Micros,
     ) -> R<Instance> {
+        self.aim_with_empty(c, moves, due, mint, geo, actor, mv, target, at, &[])
+    }
+
+    /// [`Activities::aim`], where `empty` are the actor's hands that hold nothing (#5608, [`Moves::start_with_empty`]):
+    /// a role's one-hand move is given its declared hand or an empty one as a form's move is.
+    #[allow(clippy::too_many_arguments)]
+    pub fn aim_with_empty(
+        &mut self,
+        c: &mut Controller,
+        moves: &mut Moves,
+        due: &mut DueList,
+        mint: &mut Minter,
+        geo: &impl Reach,
+        actor: Id,
+        mv: &Move,
+        target: Id,
+        at: Micros,
+        empty: &[Name],
+    ) -> R<Instance> {
         // A move at the actor's own body touches nobody (0.134 T3: a dance on the beat). The activity both are in: the
         // one besides a conversation, else the conversation they share.
         let shared = |m: &BTreeMap<Id, Id>| {
@@ -2480,13 +2513,13 @@ impl Activities {
             .find(|m| m.body == actor)
             .expect("a held body is a member");
         let shape = shape_of(kind, kind.role(&m.role).expect("a member's role"), l.bound);
-        let first = moves.start(c, due, mint, geo, actor, mv, target, at);
+        let first = moves.start_with_empty(c, due, mint, geo, actor, mv, target, at, empty);
         let held =
             matches!(&first, Err(r) if r.name == "resource-held" || r.name == "resource-blocked");
         let started = match (first, l.drivers.remove(&actor)) {
             (Err(_), Some(d)) if held => {
                 let _ = c.release(actor, d);
-                let again = moves.start(c, due, mint, geo, actor, mv, target, at);
+                let again = moves.start_with_empty(c, due, mint, geo, actor, mv, target, at, empty);
                 if again.is_err()
                     && let Ok(d) = c.claim(actor, &shape)
                 {

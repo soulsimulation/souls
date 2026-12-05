@@ -26,7 +26,18 @@
 //!    of the hearers the entry records, and to no other; nothing is worked out again. It goes as `{1: 9, 2: entry, 3:
 //!    words}`, the words read from K16 for that subscriber's audiences, and left out when it may not read them (C6,
 //!    #3390). An entry that records no hearers (a `say` on a world whose tick does not work them out yet, C5 #3369) is
-//!    heard by the bodies within its reach in the tier's own index, the one interest sets read. An offer goes to the
+//!    heard by the bodies within its reach in the tier's own index, the one interest sets read. Who hears a public
+//!    `say` is the activity, not distance (#5880): one by a member of an activity that holds another member is heard
+//!    by the members of its activities within `words::CIRCLE_REACH_MM` (30 m, over the floor they share) and by no one
+//!    else, however near; a member is a body holding a `souls:member` link to the activity, or one of an activity
+//!    kind's role links on its thing (B10: a lecture's speaker and listeners, written by its forms, [`Hub::roles`]);
+//!    whoever the world recorded near it at write (the sim's `speech::said_by` Talk rule, by distance, which stays the
+//!    entry's public record). One in no such activity (a hail, an asker alone in its pending offer) is heard by the
+//!    hearers recorded, or within the say's reach when none are. A turn into an activity (recorded hearers, the say's
+//!    reach) is heard by those of its hearers within the circle's reach of the speaker's floor node, so a member on
+//!    another floor or farther hears it no more. Shouts and whispers keep their reach. The record itself stays public:
+//!    its entry is in the log whoever heard it. The speaker's own copy always comes back to it, even off any floor, and
+//!    counts the others who heard it (`4: count`, [`replica::speech::HEARD_BY`]). An offer goes to the
 //!    bodies asked, its answer to the asker, and its lapse to the bodies it names too
 //!    (`replica::activity::addressed`); an activity's join, start, leave, end and carry set-down
 //!    (`replica::activity::TO_MEMBERS`, 0.135) to its members wherever they stand: those it held as the entry was
@@ -47,18 +58,19 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
-use replica::activity::MEMBER;
+use replica::activity::{MEMBER, RoleLink};
 use replica::effects::{Body, Change, Effect, Part, Refusal, read_id};
 use replica::encode::{Value, encode};
 use replica::ids::Id;
 use replica::pose::Vec3;
-use replica::speech::{HEARD_WORDS, SAID, Said};
+use replica::speech::{HEARD_BY, HEARD_WORDS, SAID, Said};
 use replica::tree::Tree;
 use replica::views::{Grant, Level, ORDER, SAMPLE_US, Scope as ViewScope, Subscription, grant};
 use replica::world_model::{Audience, End};
 use sim::text::Store;
 
 use super::interest::{Interest, Places, Table};
+use crate::words::{CIRCLE_REACH_MM, SAY_REACH_MM};
 
 type R<T> = Result<T, Refusal>;
 
@@ -67,9 +79,9 @@ type R<T> = Result<T, Refusal>;
 type Readers = Option<Arc<BTreeSet<Id>>>;
 /// A tick's entries of each body, each encoded once, whether `sampled` keeps it in any second, and who may read it.
 type ByBody = BTreeMap<Id, Vec<(Arc<[u8]>, bool, Readers)>>;
-/// An utterance of a tick: its entry encoded once, its hearers, who may read it and its words' reference (none for
-/// an offer, addressed like speech: C2).
-type Utterance = (Arc<[u8]>, BTreeSet<Id>, Readers, Option<Id>);
+/// An utterance of a tick: its entry encoded once, its hearers, who may read it, its words' reference (none for
+/// an offer, addressed like speech: C2) and its speaker (none for an offer or an activity's news).
+type Utterance = (Arc<[u8]>, BTreeSet<Id>, Readers, Option<Id>, Option<Id>);
 
 /// The budget a client starts with, bytes a world second.
 pub const START_BUDGET: u64 = 8_000;
@@ -280,11 +292,18 @@ impl Sub {
         )
     }
 
-    /// An utterance this subscriber heard, with its words when it may read them: `{1: 9, 2: entry, 3: words}`.
-    fn address_said(&mut self, bytes: &[u8], words: Option<Vec<u8>>) -> R<()> {
+    /// An utterance this subscriber heard, with its words when it may read them: `{1: 9, 2: entry, 3: words}`; on the
+    /// speaker's own copy, `4: how many others heard it` (#5880).
+    fn address_said(
+        &mut self,
+        bytes: &[u8],
+        words: Option<Vec<u8>>,
+        heard_by: Option<u64>,
+    ) -> R<()> {
         self.stats.addressed_in += 1;
         let mut v = vec![(1, Value::Uint(9)), (2, Value::Bytes(bytes.to_vec()))];
         v.extend(words.map(|w| (HEARD_WORDS, Value::Bytes(w))));
+        v.extend(heard_by.map(|n| (HEARD_BY, Value::Uint(n))));
         self.push_urgent(Kind::Addressed, map(v))
     }
 
@@ -399,6 +418,110 @@ struct NodeSecond {
     count: Arc<[u8]>,
 }
 
+/// A kind's name without its revision (`eden:hall_lecture@…` is `eden:hall_lecture`).
+fn plain(kind: &str) -> &str {
+    kind.split('@').next().unwrap_or(kind)
+}
+
+/// A role link's (holder, thing): the thing owns it (B10).
+fn role_ends(ends: [Id; 2], owner: End) -> (Id, Id) {
+    match owner {
+        End::First => (ends[1], ends[0]),
+        End::Second => (ends[0], ends[1]),
+    }
+}
+
+/// The `souls:member` links held now (B5, E26a), indexed by body and by activity (#5880): a speaker's circles and
+/// their members are read from the index, never by scanning every link.
+#[derive(Default)]
+struct Members {
+    /// link → (body, activity).
+    links: BTreeMap<Id, (Id, Id)>,
+    /// body → activity → how many of its links hold it.
+    of_body: BTreeMap<Id, BTreeMap<Id, u32>>,
+    /// activity → body → how many links hold it.
+    of_activity: BTreeMap<Id, BTreeMap<Id, u32>>,
+}
+
+/// Takes one link of `inner` off `map[outer]`, forgetting what no link holds any more.
+fn let_go(map: &mut BTreeMap<Id, BTreeMap<Id, u32>>, outer: Id, inner: Id) {
+    let Some(m) = map.get_mut(&outer) else { return };
+    if let Some(n) = m.get_mut(&inner) {
+        *n -= 1;
+        if *n == 0 {
+            m.remove(&inner);
+        }
+    }
+    if m.is_empty() {
+        map.remove(&outer);
+    }
+}
+
+impl Members {
+    fn insert(&mut self, link: Id, body: Id, activity: Id) {
+        if let Some((b, a)) = self.links.insert(link, (body, activity)) {
+            let_go(&mut self.of_body, b, a);
+            let_go(&mut self.of_activity, a, b);
+        }
+        *self
+            .of_body
+            .entry(body)
+            .or_default()
+            .entry(activity)
+            .or_default() += 1;
+        *self
+            .of_activity
+            .entry(activity)
+            .or_default()
+            .entry(body)
+            .or_default() += 1;
+    }
+
+    fn remove(&mut self, link: Id) -> Option<(Id, Id)> {
+        let (b, a) = self.links.remove(&link)?;
+        let_go(&mut self.of_body, b, a);
+        let_go(&mut self.of_activity, a, b);
+        Some((b, a))
+    }
+
+    /// Lets go of every link whose (body, activity) `keep` refuses.
+    fn retain(&mut self, keep: impl Fn(Id, Id) -> bool) {
+        let gone: Vec<Id> = self
+            .links
+            .iter()
+            .filter(|(_, (b, a))| !keep(*b, *a))
+            .map(|(l, _)| *l)
+            .collect();
+        for l in gone {
+            self.remove(l);
+        }
+    }
+
+    fn get(&self, link: &Id) -> Option<&(Id, Id)> {
+        self.links.get(link)
+    }
+
+    /// The bodies that are members of `activity` now, in id order.
+    fn of(&self, activity: Id) -> impl Iterator<Item = Id> + '_ {
+        self.of_activity
+            .get(&activity)
+            .into_iter()
+            .flat_map(|m| m.keys().copied())
+    }
+
+    fn any_of(&self, activity: Id) -> bool {
+        self.of_activity.contains_key(&activity)
+    }
+
+    /// The activities `body` is a member of now, in id order.
+    fn circles(&self, body: Id) -> impl Iterator<Item = Id> + '_ {
+        self.of_body
+            .get(&body)
+            .into_iter()
+            .flat_map(|m| m.keys().copied())
+    }
+}
+
 /// The subscriptions of one zone, run by the view tier on the log's parts.
 #[derive(Default)]
 pub struct Hub {
@@ -412,8 +535,16 @@ pub struct Hub {
     tables: BTreeMap<Id, (i64, Table)>,
     /// K16's text store, where an utterance's words are read for each subscriber that hears it (C6).
     words: Option<Arc<Store>>,
-    /// The `souls:member` links held now: link → (body, activity) (B5, E26a).
-    member_links: BTreeMap<Id, (Id, Id)>,
+    /// The `souls:member` links held now, by body and by activity (B5, E26a, #5880).
+    members: Members,
+    /// The role links held now (B10): a body's link of an activity kind's role on the thing it is offered at, by body
+    /// and by thing (#5880). A lecture's speaker and listeners hold these, written by its forms, with no member link.
+    roles: Members,
+    /// The tree types of those role links, each with the plain kinds of thing that declare it, from the world's
+    /// activity kinds ([`Hub::roles`]): a link of the type on a thing of another kind is no role.
+    role_types: BTreeMap<String, BTreeSet<String>>,
+    /// The things of those kinds, and each one's plain kind.
+    role_things: BTreeMap<Id, String>,
     /// The bodies that left each activity still standing (0.135): its end is told to them too, so the first of two
     /// to leave a touch that finishes hears that it ended. Forgotten with the activity.
     former: BTreeMap<Id, BTreeSet<Id>>,
@@ -435,6 +566,38 @@ impl Hub {
         }
     }
 
+    /// The world's activity kinds' role links (B10, #5880): a body that holds one on a thing is in that thing's circle,
+    /// as a member is in its activity's. A role held by a Soul rather than its body is not counted. Called before
+    /// [`Hub::seed`].
+    pub fn roles<'a>(&mut self, links: impl IntoIterator<Item = &'a RoleLink>) {
+        self.role_types.clear();
+        for l in links.into_iter().filter(|l| !l.soul) {
+            self.role_types
+                .entry(l.ty.as_str().to_owned())
+                .or_default()
+                .insert(plain(&l.on).to_owned());
+        }
+    }
+
+    /// Notes `node` when its kind declares a role link, so its role links count (#5880).
+    fn note_kind(&mut self, node: Id, kind: &str) {
+        let kind = plain(kind);
+        if self.role_types.values().any(|ks| ks.contains(kind)) {
+            self.role_things.insert(node, kind.to_owned());
+        }
+    }
+
+    /// A link that is a role of an activity kind on its own thing: (holder, thing). None for any other link, a
+    /// same-named one on a thing of another kind included.
+    fn role_of(&self, ty: &str, ends: [Id; 2], owner: End) -> Option<(Id, Id)> {
+        let kinds = self.role_types.get(ty)?;
+        let (holder, thing) = role_ends(ends, owner);
+        self.role_things
+            .get(&thing)
+            .is_some_and(|k| kinds.contains(k))
+            .then_some((holder, thing))
+    }
+
     /// The world's closed kinds (#3915): an entry that puts a thing into one, or touches one in it, is sent to its
     /// actor alone. Called before [`Hub::seed`].
     pub fn closed(&mut self, closed: &crate::closed::Closed) {
@@ -448,10 +611,15 @@ impl Hub {
         let mut todo = vec![tree.root()];
         while let Some(h) = todo.pop() {
             todo.extend(tree.children(h).unwrap_or_default());
+            if let Some(n) = tree.node(h) {
+                self.note_kind(n.id(), n.kind().as_str());
+            }
             for e in tree.links_of(h).unwrap_or_default() {
                 if let Some((ty, ends, owner, _)) = tree.link(e.link) {
                     if ty.as_str() == MEMBER {
-                        self.member_links.insert(e.link, (ends[0], ends[1]));
+                        self.members.insert(e.link, ends[0], ends[1]);
+                    } else if let Some((holder, thing)) = self.role_of(ty.as_str(), ends, owner) {
+                        self.roles.insert(e.link, holder, thing);
                     } else if ty.as_str() == "souls:body-of" {
                         self.ownership(e.link, ends, owner);
                     }
@@ -489,10 +657,22 @@ impl Hub {
         for c in cs {
             match &c.change {
                 Change::Link { link, ty, ends, .. } if ty.as_str() == MEMBER => {
-                    self.member_links.insert(*link, (ends[0], ends[1]));
+                    self.members.insert(*link, ends[0], ends[1]);
                     // One who joins another activity is no longer told the end of one it left.
                     for f in self.former.values_mut() {
                         f.remove(&ends[0]);
+                    }
+                }
+                Change::Create { node, kind, .. } => self.note_kind(*node, kind.as_str()),
+                Change::Link {
+                    link,
+                    ty,
+                    ends,
+                    owner,
+                    ..
+                } if self.role_of(ty.as_str(), *ends, *owner).is_some() => {
+                    if let Some((holder, thing)) = self.role_of(ty.as_str(), *ends, *owner) {
+                        self.roles.insert(*link, holder, thing);
                     }
                 }
                 Change::Link {
@@ -505,13 +685,16 @@ impl Hub {
                     self.ownership(*link, *ends, *owner);
                 }
                 Change::Unlink { link } => {
-                    if let Some((body, activity)) = self.member_links.remove(link) {
+                    self.roles.remove(*link);
+                    if let Some((body, activity)) = self.members.remove(*link) {
                         self.former.entry(activity).or_default().insert(body);
                     }
                     self.unown(*link);
                 }
                 Change::Remove { node } => {
-                    self.member_links.retain(|_, (b, a)| b != node && a != node);
+                    self.members.retain(|b, a| b != *node && a != *node);
+                    self.roles.retain(|b, a| b != *node && a != *node);
+                    self.role_things.remove(node);
                     self.former.remove(node);
                     let gone: Vec<_> = self
                         .owner_links
@@ -540,7 +723,7 @@ impl Hub {
         let linked = match &e.body {
             Body::Changes(cs) => cs.iter().find_map(|c| match &c.change {
                 Change::Link { ty, ends, .. } if ty.as_str() == MEMBER => Some(ends[1]),
-                Change::Unlink { link } => self.member_links.get(link).map(|(_, a)| *a),
+                Change::Unlink { link } => self.members.get(link).map(|(_, a)| *a),
                 _ => None,
             }),
             _ => None,
@@ -555,22 +738,13 @@ impl Hub {
 
     /// The bodies that are members of `activity` now.
     fn members_of(&self, activity: Id) -> BTreeSet<Id> {
-        self.member_links
-            .values()
-            .filter(|(_, a)| *a == activity)
-            .map(|(body, _)| *body)
-            .collect()
+        self.members.of(activity).collect()
     }
 
     /// Who may read what audience `a` holds now ([`Readers`]).
     fn readers(&self, a: Audience) -> Readers {
         let Audience::Of(id) = a else { return None };
-        let mut ids: BTreeSet<Id> = self
-            .member_links
-            .values()
-            .filter(|(_, act)| *act == id)
-            .map(|(body, _)| *body)
-            .collect();
+        let mut ids: BTreeSet<Id> = self.members.of(id).collect();
         ids.insert(id);
         let principals: Vec<_> = ids
             .iter()
@@ -609,6 +783,38 @@ impl Hub {
             })
         }));
         near
+    }
+
+    /// Of `bodies`, those within [`CIRCLE_REACH_MM`] of `speaker` over the floor they share, and the speaker itself
+    /// wherever it is (#5880): measured body by body from the places' index, never a crowd query.
+    fn in_circle_reach(&self, speaker: Id, bodies: impl IntoIterator<Item = Id>) -> BTreeSet<Id> {
+        let mut near = BTreeSet::from([speaker]);
+        let Some((node, p)) = self.places.on_floor(speaker) else {
+            return near;
+        };
+        let reach = i128::from(CIRCLE_REACH_MM) * 1_000;
+        let r2 = reach * reach;
+        near.extend(bodies.into_iter().filter(|&b| {
+            self.places.on_floor(b).is_some_and(|(n, q)| {
+                let (dx, dz) = (i128::from(q[0] - p[0]), i128::from(q[1] - p[1]));
+                n == node && dx * dx + dz * dz <= r2
+            })
+        }));
+        near
+    }
+
+    /// Who hears a public `say` by `speaker` (#5880): when it is a member of an activity
+    /// that holds another member, those activities' members within [`CIRCLE_REACH_MM`] and nobody else, however near;
+    /// `None` when it is in no such activity (one alone in an offer it made, or in none), which hails as before.
+    fn circle_of(&self, speaker: Id) -> Option<BTreeSet<Id>> {
+        let others: BTreeSet<Id> = self
+            .members
+            .circles(speaker)
+            .flat_map(|a| self.members.of(a))
+            .chain(self.roles.circles(speaker).flat_map(|t| self.roles.of(t)))
+            .filter(|&b| b != speaker)
+            .collect();
+        (!others.is_empty()).then(|| self.in_circle_reach(speaker, others))
     }
 
     pub fn places(&self) -> &Places {
@@ -747,9 +953,8 @@ impl Hub {
                 Some(a) if ended_at_body(e) => {
                     let body = e.envelope.node;
                     members.insert(body);
-                    self.member_links
-                        .retain(|_, (b, act)| !(*b == body && *act == a));
-                    if !self.member_links.values().any(|(_, act)| *act == a) {
+                    self.members.retain(|b, act| !(b == body && act == a));
+                    if !self.members.any_of(a) {
                         self.former.remove(&a);
                     }
                 }
@@ -791,25 +996,57 @@ impl Hub {
             for ev in e.events.iter().flatten() {
                 if ev.name.as_str() == SAID {
                     let s = Said::read(&ev.to_value(), e.envelope.audience)?;
-                    let hearers = if s.hearers.is_empty() {
-                        self.within_reach(e.envelope.node, s.reach_mm)
+                    let speaker = e.envelope.node;
+                    // #5880: who hears is the speaker's activity, not distance. A public say (the say's reach) by a
+                    // member of an activity with another member reaches those members within the circle's reach
+                    // alone, whoever the world recorded near it at write (the sim's `said_by`, by distance); a say
+                    // by one in no circle (a hail) reaches the hearers recorded, or those within its reach when none
+                    // are. A turn into an activity (recorded hearers, the say's reach) reaches its members within
+                    // the circle's reach. Shouts and whispers are as before. The speaker's own copy of a say always
+                    // comes back to it.
+                    let say = s.reach_mm == SAY_REACH_MM;
+                    let hearers = if say && s.audience == Audience::Everyone {
+                        let mut h = match self.circle_of(speaker) {
+                            Some(circle) => circle,
+                            None if s.hearers.is_empty() => self.within_reach(speaker, s.reach_mm),
+                            None => s.hearers,
+                        };
+                        h.insert(speaker);
+                        h
+                    } else if s.hearers.is_empty() {
+                        self.within_reach(speaker, s.reach_mm)
+                    } else if say
+                        && matches!(s.audience, Audience::Of(a) if !s.hearers.contains(&a))
+                    {
+                        // Of those recorded, the ones still in it: one who left since is not counted.
+                        let held: BTreeSet<Id> = match s.audience {
+                            Audience::Of(a) => self.members.of(a).chain(self.roles.of(a)).collect(),
+                            Audience::Everyone => BTreeSet::new(),
+                        };
+                        self.in_circle_reach(speaker, s.hearers.intersection(&held).copied())
                     } else {
                         s.hearers
                     };
                     if !hearers.is_empty() {
                         let b = bytes_of(e.to_value())?;
-                        said.push((b, hearers, readers.clone(), Some(s.words)));
+                        said.push((b, hearers, readers.clone(), Some(s.words), Some(speaker)));
                     }
                 } else if let Some(to) = replica::activity::addressed(ev.name.as_str(), &ev.fields)
                     && !to.is_empty()
                 {
                     // An offer to each body asked, its decline to the asker, its lapse to the asker and those it names (E8,
                     // C2): addressed like speech.
-                    said.push((bytes_of(e.to_value())?, to, readers.clone(), None));
+                    said.push((bytes_of(e.to_value())?, to, readers.clone(), None, None));
                 }
             }
             if !members.is_empty() {
-                said.push((bytes_of(e.to_value())?, members, readers.clone(), None));
+                said.push((
+                    bytes_of(e.to_value())?,
+                    members,
+                    readers.clone(),
+                    None,
+                    None,
+                ));
             }
         }
         let new_second = self.second != Some(second);
@@ -822,12 +1059,19 @@ impl Hub {
             self.second = Some(second);
             self.nodes = self.node_seconds(second)?;
         }
-        for (bytes, hearers, readers, words) in &said {
+        for (bytes, hearers, readers, words, speaker) in &said {
+            // The speaker's own copy counts the others who heard it (#5880).
+            let others = speaker.map(|sp| hearers.len() as u64 - u64::from(hearers.contains(&sp)));
             for s in self.subs.iter_mut().flatten() {
                 let hears = s.sees(readers)
                     && s.scopes
                         .iter()
                         .any(|sc| matches!(sc, Scope::Follow(b) if hearers.contains(b)));
+                let own = speaker.is_some_and(|sp| {
+                    s.scopes
+                        .iter()
+                        .any(|sc| matches!(sc, Scope::Follow(b) if *b == sp))
+                });
                 if hears {
                     // Its words as this subscriber may read them (T8 rule 6): none when it may not, or none are kept. A
                     // member reads an activity's words as its audience (E26a).
@@ -841,7 +1085,7 @@ impl Hub {
                         .words
                         .as_ref()
                         .and_then(|t| t.read((*words)?, &reader).ok());
-                    s.address_said(bytes, text)?;
+                    s.address_said(bytes, text, others.filter(|_| own))?;
                 }
             }
         }
@@ -1242,5 +1486,166 @@ mod ownership_tests {
         live.members_apply(&effect(vec![owned(id(7), id(4), End::First)]));
         live.members_apply(&effect(vec![Change::Remove { node: id(2) }]));
         assert!(!reader(&mut live, id(4)), "removal revokes the alias");
+    }
+}
+
+#[cfg(test)]
+mod seed_speech_tests {
+    use super::*;
+    use replica::effects::{Actor, Cause, ChangeRec, Envelope, Event, Header, Rest, schema_hash};
+    use replica::encode::Name;
+    use replica::ids::{Hash, Purpose, Scope as IdScope};
+    use replica::pose::{Frame, Pose, Quat, Support};
+    use replica::speech::heard;
+
+    fn id(n: u64) -> Id {
+        Id::new(IdScope([0x58; 16]), n).unwrap()
+    }
+    fn name(s: &str) -> Name {
+        Name::new(s).unwrap()
+    }
+    fn pinned(kind: &str) -> Name {
+        name(&format!("{kind}@1220{}", "00".repeat(32)))
+    }
+    fn on_ground(x: i64) -> Pose {
+        Pose {
+            frame: Frame {
+                node: id(1),
+                slot: None,
+            },
+            position: Vec3::new(x, 0, 0),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: id(1),
+                height: 0,
+            },
+        }
+    }
+    fn effect(node: Id, changes: Vec<Change>, events: Option<Vec<Event>>) -> Effect {
+        Effect {
+            envelope: Envelope {
+                sequence: 0,
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node,
+            },
+            body: Body::Changes(
+                changes
+                    .into_iter()
+                    .map(|change| ChangeRec {
+                        change,
+                        rest: Rest::new(),
+                    })
+                    .collect(),
+            ),
+            events,
+            rest: Rest::new(),
+        }
+    }
+
+    /// #5880: a world started again from its checkpoint (`Hub::seed`, no part replayed) knows its lectures' circles.
+    /// A tree holding a hall lecture's role links, the speaker's and the back row's at 11 m: a say reaches the back
+    /// row and not the outsider 2 m away whom the world recorded near.
+    #[test]
+    fn a_seeded_lectures_role_links_are_its_circle() {
+        let (body, ground, hall) = (
+            pinned("souls:body"),
+            pinned("test:ground"),
+            pinned("eden:hall_lecture"),
+        );
+        let mut kinds = vec![body.clone(), ground.clone(), hall.clone()];
+        kinds.sort();
+        let header = Header::read(
+            &encode(&Value::Map(BTreeMap::from([
+                (
+                    1,
+                    Value::Bytes(Hash::of(Purpose::Fixture, b"5880/seed").to_bytes()),
+                ),
+                (2, Value::Bytes(schema_hash().to_bytes())),
+                (3, Value::Bytes(id(1).scope().0.to_vec())),
+                (4, id(1).to_value()),
+                (5, Value::Uint(0)),
+                (
+                    6,
+                    Value::Array(kinds.into_iter().map(Value::Text).collect()),
+                ),
+                (7, Value::Array(vec![])),
+            ])))
+            .unwrap(),
+        )
+        .unwrap();
+        let (lecture, speaker, back, outsider) = (id(50), id(10), id(12), id(13));
+        let create = |node, kind: &Name, x| Change::Create {
+            node,
+            kind: kind.clone(),
+            pose: on_ground(x),
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        let role = |link, holder, ty: &str| Change::Link {
+            link,
+            ty: name(ty),
+            ends: [holder, lecture],
+            owner: End::Second,
+            audience: Audience::Everyone,
+        };
+        let mut tree = Tree::start(id(1), ground);
+        for (i, mut e) in [
+            effect(id(1), vec![create(lecture, &hall, 0)], None),
+            effect(id(1), vec![create(speaker, &body, 0)], None),
+            effect(id(1), vec![create(back, &body, 11_000_000)], None),
+            effect(id(1), vec![create(outsider, &body, -2_000_000)], None),
+            effect(lecture, vec![role(id(60), speaker, "eden:speaker")], None),
+            effect(lecture, vec![role(id(62), back, "eden:listener")], None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            e.envelope.sequence = u64::try_from(i).unwrap();
+            let part = replica::views::entry_part(&header, &e).unwrap();
+            tree.apply(&header, &part).unwrap();
+        }
+        let links = ["eden:speaker", "eden:listener"].map(|t| RoleLink {
+            ty: name(t),
+            soul: false,
+            on: "eden:hall_lecture".into(),
+            most: None,
+        });
+        let mut hub = Hub::new();
+        hub.roles(&links);
+        hub.seed(&tree);
+        let follow = |h: &mut Hub, b: Id| {
+            h.subscribe_as(
+                Request {
+                    scopes: vec![Scope::Follow(b)],
+                    level: Level::Full,
+                    budget: 10_000_000,
+                },
+                BTreeSet::from([b]),
+            )
+            .unwrap()
+        };
+        let (sb, so) = (follow(&mut hub, back), follow(&mut hub, outsider));
+        let said = Said {
+            words: id(90),
+            reach_mm: SAY_REACH_MM,
+            audience: Audience::Everyone,
+            hearers: BTreeSet::from([speaker, outsider]),
+            length: 1_000_000,
+        };
+        let mut say = effect(speaker, Vec::new(), Some(vec![said.event()]));
+        say.envelope.sequence = 6;
+        hub.tick(&replica::views::entry_part(&header, &say).unwrap())
+            .unwrap();
+        let lines = |h: &mut Hub, s: usize| {
+            h.drain(s)
+                .iter()
+                .filter(|o| heard(&o.bytes).ok().flatten().is_some())
+                .count()
+        };
+        assert_eq!(lines(&mut hub, sb), 1, "the back row hears after a restart");
+        assert_eq!(lines(&mut hub, so), 0, "the outsider does not");
     }
 }

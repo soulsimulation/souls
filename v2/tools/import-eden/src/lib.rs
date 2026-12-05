@@ -1909,6 +1909,11 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
 
     // --- Commit: every node by its parent's entry, parents first; then every link by its owning end. -----------------
     let mut tree = Tree::start(root, name(&full[WORLD])?);
+    // #5983: whether each entry's kind can be carried, beside the tree: its things' boxes are never tops.
+    let parsed: Vec<replica::rules::json::Value> = (entries.iter())
+        .filter_map(|(_, e)| replica::rules::json::parse(e).ok())
+        .collect();
+    tree.set_carried_kinds(replica::kinds::defined::carried_kinds(&parsed));
     let header = header(root, &rules)?;
     let mut below: HashMap<Id, Vec<usize>> = HashMap::new();
     for (k, sp) in b.specs.iter().enumerate() {

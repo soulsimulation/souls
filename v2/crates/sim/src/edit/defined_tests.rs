@@ -422,14 +422,19 @@ fn review_blockers_are_refused_at_define_by_name() {
     }
     assert_eq!(w.code(vec![private]), "kind.audience");
     // kind.effects: a create of a kind the world neither pins nor defines (by its full name) ...
+    // The seed is carried (a grip): low and carried, it has no solids, so a form may make it into a slot (#5916).
     let (seed_def, seed) = w
         .define(
             1,
             &BIRDBATH
                 .replace("birdbath", "seed")
-                .replace("[1000,1200,1000]", "[100,100,100]"),
+                .replace("[1000,1200,1000]", "[100,100,100]")
+                .replace(
+                    r#""text":"#,
+                    r#""points":{"grip":{"role":"grip","at_mm":[0,50,0]}},"text":"#,
+                ),
         )
-        .expect("a seed, too low to have solids");
+        .expect("a seed, carried and too low to have solids");
     let day = 86_400_000_000;
     for makes in ["eden:apple@1220aa", "gene:typo", "gene:seed"] {
         let r = pod("\"gene:seed\"", makes, day, None);
@@ -708,4 +713,53 @@ fn a_form_cannot_put_a_creators_solid_thing_into_a_slot_with_a_point() {
     println!("put the birdbath into the bay's pointed slot: {no:?}");
     assert_eq!(no.name, "solid-into-slot", "{}", no.detail);
     put(carried, &mut minter).expect("into a slot with no point, it is carried");
+}
+
+/// #5983: whether a thing of a creator's kind can be carried is read from the kind's own record at each cut, never
+/// from a field on the thing: a low wide box of a kind with a grip point is loose (never a top a body stands on,
+/// `ground::scene::box_tops`), placed or made by a form, where a fixed kind's box the same size is not.
+#[test]
+fn a_creators_load_is_never_a_top_placed_or_made() {
+    let mut w = W::new();
+    let sheets = |kind: &str, grip: bool| {
+        format!(
+            r#"{{"format":"souls-entry/1","kind":"gene:{kind}","owner":"thing",
+              "geometry":{{"bounds_mm":[1200,100,2400],"solids_mm":[[0,0,600,1200,0,0,100]]}}{}}}"#,
+            if grip {
+                r#","points":{"grip":{"role":"grip","at_mm":[0,100,0]}}"#
+            } else {
+                ""
+            }
+        )
+    };
+    let (_, load) = w.define(1, &sheets("sheets", true)).expect("defined");
+    let (_, fixed) = w.define(2, &sheets("deck", false)).expect("defined");
+    let room = w.room;
+    let made = crate::forms::amounts::made_fields(w.live.tree(), &full(&load));
+    assert!(made.contains_key(&12), "a made load has its box");
+    let names = w
+        .edit(vec![
+            place(1, &full(&load), Ref::Node(room), BTreeMap::new()),
+            place(2, &full(&load), Ref::Node(room), made),
+            place(3, &full(&fixed), Ref::Node(room), BTreeMap::new()),
+        ])
+        .expect("placed");
+    // Each thing's boxes as the ground reads them where it stands (a room has no ground of its own to cut).
+    let tree = w.live.tree();
+    let at = tree.handle(room).expect("the room");
+    let loose: Vec<bool> = [1, 2, 3]
+        .iter()
+        .flat_map(|k| {
+            let thing = tree.handle(names[k]).expect("placed");
+            crate::ground::scene::Scene::of_child(tree, at, thing, None)
+                .expect("its part")
+                .solids
+        })
+        .map(|s| s.loose)
+        .collect();
+    assert_eq!(
+        loose,
+        vec![true, true, false],
+        "a box each: the placed and the made load loose, the deck not"
+    );
 }

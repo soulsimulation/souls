@@ -3745,3 +3745,250 @@ fn a_world_made_from_a_template_is_rehearsed_and_served_again_as_a_deploy_moves_
     drop(deployed);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// #5983: a served world reads whether a load can be carried from its folder's entries, at its first start and after a
+/// restart from a checkpoint (`serve`'s start sets the entries' map beside the tree, `answers::start` keeps it across
+/// the checkpoint's restore). A low, wide load (1.2 m by 2.4 m, 100 mm high, with a grip) is never a top: a Soul sent
+/// onto its middle stands at the ground there. The control: the same world with no entry for the load, where the
+/// Soul stands on its top, 100 mm up.
+#[test]
+#[allow(clippy::disallowed_methods)]
+fn i5983_a_carried_load_is_no_top_at_start_or_after_a_checkpoint_restart() {
+    const LOAD: &str = r#"{"format": "souls-entry/1", "kind": "eden:load", "owner": "thing",
+        "points": {"grip": {"role": "grip", "at_mm": [0, 100, 0]}}}"#;
+    for (with_entry, y_mm) in [(true, 0), (false, 100)] {
+        // Each arm is a new world whose Soul has the same id and sequences: its acts' progress answers are its own.
+        PROGRESSED.with(|p| p.borrow_mut().clear());
+        let d = scratch(&format!("c5983-{}", u8::from(with_entry)));
+        let mut facts = json::parse(&testworld::generate(1, 0).expect("the test world").text)
+            .expect("the test world's facts");
+        let json::Value::Obj(top) = &mut facts else {
+            panic!("facts")
+        };
+        let load = json::parse(
+            r#"{"id": "e_load5983", "def": "core-load@1", "ref": "core-load@1", "parent": null,
+                "pose": [-37000, 0, 30000, 0], "world": [-37000, 0, 30000, 0], "scale_ppm": 1000000,
+                "name": "test-load", "solids": [[0, 0, 600, 1200, 0, 0, 100, 1, 0]]}"#,
+        )
+        .unwrap();
+        let kind = json::parse(
+            r#"{"ref": "core-load@1", "hash": "cd", "name": "core:load", "form": "point"}"#,
+        )
+        .unwrap();
+        for (k, v) in top.iter_mut() {
+            match (k.as_str(), v) {
+                ("things", json::Value::Arr(a)) => a.push(load.clone()),
+                ("kinds", json::Value::Arr(a)) => a.push(kind.clone()),
+                ("byRef", json::Value::Obj(o)) => {
+                    o.push(("core-load@1".into(), json::Value::Int(1)))
+                }
+                _ => {}
+            }
+        }
+        // One flat 64 m tile of terrain under the Soul and the load: a low box is a top only on terrain
+        // (`sim::ground::scene::box_tops`), and the test world has none.
+        let flat = json::parse(&format!(
+            r#"{{"tileM": 64, "tiles": [{{"tx": -1, "tz": 0, "heights": "{}", "classes": "AAAAAA=="}}]}}"#,
+            "A".repeat(48)
+        ))
+        .unwrap();
+        top.retain(|(k, _)| k != "ground");
+        top.push(("ground".into(), flat));
+        let path = d.join("facts.json");
+        std::fs::write(&path, facts.to_json()).expect("facts");
+        let im = import_eden::load(&std::fs::read_to_string(&path).unwrap()).expect("loads");
+        let (root, ground) = (im.nodes["world"], im.nodes["ground"]);
+        let entries = d.join("entries");
+        std::fs::create_dir_all(&entries).unwrap();
+        let doors =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/doors/door.json");
+        std::fs::copy(doors, entries.join("door.json")).expect("the door's entry");
+        if with_entry {
+            std::fs::write(entries.join("load.json"), LOAD).unwrap();
+        }
+        let dir = d.join("w");
+        let out = worldd()
+            .args(["seed", "--facts"])
+            .arg(&path)
+            .arg("--dir")
+            .arg(&dir)
+            .arg("--entries")
+            .arg(&entries)
+            .args(["--souls", "1", "--at", "-40,30"])
+            .output()
+            .expect("seed runs");
+        assert!(
+            out.status.success(),
+            "seed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let meta = json::parse(&std::fs::read_to_string(dir.join("world.json")).unwrap()).unwrap();
+        let scope: [u8; 16] = from_hex(meta.get("souls_scope").and_then(json::Value::str).unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let soul = Id::new(Scope(scope), 1).unwrap();
+        let socket = d.join("s");
+        // Where the Soul stands once its walk onto the load's middle has ended, mm up.
+        let onto = |s: &mut UnixStream, sequence: u64| {
+            walk(s, soul, root.scope(), ground, sequence, -37, 30);
+            let (kind, why) = answer(s);
+            assert_eq!(
+                (kind, why.as_str()),
+                (1, ""),
+                "the walk onto the load ends in a receipt"
+            );
+            // The sync's records name the Soul's body node, born by its first intent, not the Soul.
+            let body = body_in_log(&dir, soul);
+            // Where the running world holds it once it stands still on the load, by a whole sync over its socket.
+            let end = Instant::now() + Duration::from_secs(30);
+            loop {
+                let at = live(&socket, &[body]).get(&body).copied();
+                if let Some((p, false)) = at
+                    && (p.x + 37_000_000).abs() < 300_000
+                {
+                    break p.y / 1000;
+                }
+                assert!(Instant::now() < end, "not at rest on the load: {at:?}");
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        };
+        let w = serve(&dir, &socket);
+        w.line("worldd: started at tick");
+        let mut s = connect(&socket);
+        let first = onto(&mut s, 1);
+        walk(&mut s, soul, root.scope(), ground, 2, -40, 30);
+        assert_eq!(answer(&mut s).0, 1, "the walk off it");
+        std::thread::sleep(Duration::from_millis(1500));
+        w.kill();
+        let w = serve(&dir, &socket);
+        let restart = w.line("restart: ");
+        w.line("worldd: started at tick");
+        let mut s = connect(&socket);
+        let again = onto(&mut s, 3);
+        println!(
+            "entry given {with_entry}: on the load's middle at {first} mm, after the restart ({restart}) at {again} mm"
+        );
+        assert!(
+            restart.starts_with("restart: checkpoint Some("),
+            "{restart}"
+        );
+        assert!(
+            (first - y_mm).abs() <= 10,
+            "at the first start: {first} mm, not {y_mm}"
+        );
+        assert!(
+            (again - y_mm).abs() <= 10,
+            "after the restart: {again} mm, not {y_mm}"
+        );
+        w.kill();
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+/// The body born for `soul`, as `born_body` reads it but from the log's file while the world runs (no writer lock),
+/// within 20 s.
+#[allow(clippy::disallowed_methods)] // a test's wall-clock deadline
+fn body_in_log(dir: &Path, soul: Id) -> Id {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let found = sim::log::recover(&std::fs::read(dir.join("log")).expect("the log"))
+            .expect("recovers")
+            .records
+            .iter()
+            .filter(|r| !sim::recorder::is_input(r))
+            .flat_map(|r| Part::read(r).expect("a part").effects)
+            .filter_map(|e| match e.body {
+                Body::Changes(c) => Some(c),
+                _ => None,
+            })
+            .flatten()
+            .find_map(|c| match c.change {
+                Change::Link {
+                    ty, ends: [b, s], ..
+                } if ty.as_str() == "souls:body-of" && s == soul => Some(b),
+                _ => None,
+            });
+        if let Some(b) = found {
+            return b;
+        }
+        assert!(Instant::now() < end, "no body born for the Soul in the log");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Each of `bodies` as the running world holds it, by a whole sync over its socket (#5612's reader): where it is, and
+/// whether it moves.
+fn live(socket: &Path, bodies: &[Id]) -> BTreeMap<Id, (replica::pose::Vec3, bool)> {
+    use replica::sync::{self, Copy, wire};
+    let mut s = UnixStream::connect(socket).expect("the world's socket");
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    let mut ask = |m: BTreeMap<u64, Value>| -> BTreeMap<u64, Value> {
+        let bytes = encode(&Value::Map(m)).unwrap();
+        s.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        s.write_all(&bytes).unwrap();
+        loop {
+            let mut len = [0u8; 4];
+            s.read_exact(&mut len).unwrap();
+            let mut out = vec![0u8; u32::from_be_bytes(len) as usize];
+            s.read_exact(&mut out).unwrap();
+            if let Value::Map(m) = decode(&out).unwrap().value
+                && m.contains_key(&wire::ASK)
+            {
+                return m;
+            }
+        }
+    };
+    let a = ask(BTreeMap::from([
+        (wire::ASK, Value::Uint(1)),
+        (wire::IDS, Value::Array(vec![])),
+    ]));
+    let (ids, hashes) = sync::read_hashes(&a).expect("hashes");
+    let mut copy = Copy::default();
+    let mut d = copy.compare(&ids, hashes);
+    loop {
+        let asked = copy.ask(&mut d, wire::RECORDS_MOST);
+        if asked.is_empty() {
+            copy.finish(d).expect("the sync finishes");
+            break;
+        }
+        let hs = asked.iter().cloned().map(Value::Bytes).collect();
+        let a = ask(BTreeMap::from([
+            (wire::ASK, Value::Uint(2)),
+            (wire::RECORDS, Value::Array(hs)),
+        ]));
+        copy.take(&mut d, &asked, sync::read_records(&a).expect("records"))
+            .expect("taken");
+    }
+    let mut out = BTreeMap::new();
+    for h in copy.reach().expect("reached") {
+        let Some(Value::Map(m)) = copy
+            .record(&h)
+            .and_then(|b| decode(b).ok())
+            .map(|d| d.value)
+        else {
+            continue;
+        };
+        let Some(id) = m
+            .get(&1)
+            .and_then(|v| replica::effects::read_id(v).ok())
+            .filter(|i| bodies.contains(i))
+        else {
+            continue;
+        };
+        if let Some(p) = m
+            .get(&7)
+            .and_then(|v| replica::pose::Pose::from_value(v).ok())
+        {
+            out.insert(id, (p.position, false));
+        }
+        if let Some(h) = m
+            .get(&8)
+            .and_then(|v| replica::pose::HandOff::from_value(v).ok())
+        {
+            out.insert(id, (h.pose.position, h.linear != replica::pose::Vec3::ZERO));
+        }
+    }
+    out
+}

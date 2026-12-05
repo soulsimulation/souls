@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 
 pub const F_OPEN_DOOR_LINK: u64 = 7; // a door thing: the doorway link it stands in (N1's F_DOORWAY)
 pub const F_OUTLINE: u64 = 11;
-pub use replica::kinds::solid::{F_SOLIDS, Solid};
+pub use replica::kinds::solid::F_SOLIDS;
 pub const F_SLOTS: u64 = 13;
 pub const F_SURFACES: u64 = 14;
 pub const F_LINE: u64 = 16;
@@ -105,6 +105,17 @@ pub struct Surface {
     pub ring: Vec<Xz>,
 }
 
+/// An oriented box: its four corners on the ground plane and its height span, all in the node's frame.
+#[derive(Clone, Debug)]
+pub struct Solid {
+    pub ring: [Xz; 4],
+    pub y0: i64,
+    pub y1: i64,
+    /// A box of a thing whose kind can be carried (#5916), as its kind's record says at each read
+    /// ([`replica::kinds::defined::carried_of`], #5983): never a top a body stands on.
+    pub loose: bool,
+}
+
 /// A doorway at this node: the link, its centre, a metre along its wall (`along`) and through it (`across`), its
 /// width and the height of the floor it opens from. A step ([`steps_of`]) is a doorway of no depth on a low floor's
 /// open edge, `across` pointing off the floor, or between two of a floor's surfaces ([`inner_steps_of`]); its link is
@@ -141,6 +152,10 @@ pub struct Scene {
     /// Ground cover on the open ground (footpaths, lawns, beds, shores, piers): floors with no room whose every
     /// surface is within [`STEP`] of the ground. They are walked as the open ground, over water too (a pier).
     pub covers: Vec<Surface>,
+    /// The tops of the open ground's low boxes a body stands on (#5916, [`box_tops`]): each such box's outline at its
+    /// top. Not ground cover: the open ground is cut as before, and where a body stands on one it stands on its top
+    /// ([`Terrain::with_tops`]).
+    pub tops: Vec<Surface>,
     pub doorways: Vec<Doorway>,
     pub waters: Vec<Water>,
     /// The outlines of the open ground's other named places (a square, a park): open ground, which they only widen
@@ -811,10 +826,11 @@ impl Terrain {
         self.tops == other.tops
     }
 
-    /// The highest top of ground cover holding (x, z), µm, if any, of those no more than a [`STEP`] over the terrain
-    /// there (`h`): a flat cover on a slope is judged at its middle, so its low end can lie higher, and there a body
-    /// walks the terrain, not the top, and never rises more than a step at once.
-    fn top_at(&self, x: i64, z: i64, h: i64) -> Option<i64> {
+    /// The highest top holding (x, z), µm, if any, however high over the terrain there (#5916, #5984): what a body
+    /// stands on there ([`Terrain::height_at`]) and its feet are checked against ([`crate::walk::town::Town::sunk`]).
+    /// On a slope a flat cover's low end stands higher over the terrain than its middle; a body there stands on its
+    /// top, and the ground is cut along its edge where that is more than a step over what lies beyond ([`high_edges`]).
+    pub fn top_over(&self, x: i64, z: i64) -> Option<i64> {
         let ks = self
             .tops
             .cells
@@ -825,7 +841,6 @@ impl Terrain {
                 b[0] <= x && x <= b[2] && b[1] <= z && z <= b[3] && inside(r, [x, z])
             })
             .map(|(_, y, _)| *y)
-            .filter(|y| y - h <= STEP * 1000)
             .max()
     }
 
@@ -867,13 +882,13 @@ impl Terrain {
 
     /// The ground's height at (x, z), µm: bilinear between the four samples of the cell holding it, as today's
     /// `Terrain.sample` reads a tile, rounded to the nearest micrometre; inside ground cover whose top lies above
-    /// that, by no more than a [`STEP`], the top ([`Terrain::with_tops`]).
+    /// that, the top ([`Terrain::with_tops`], [`Terrain::top_over`]).
     pub fn height_at(&self, x: i64, z: i64) -> Option<i64> {
         let h = self.terrain_at(x, z)?;
         if self.tops.list.is_empty() {
             return Some(h);
         }
-        Some(self.top_at(x, z, h).map_or(h, |t| t.max(h)))
+        Some(self.top_over(x, z).map_or(h, |t| t.max(h)))
     }
 
     /// The terrain's own height at (x, z), µm, its tops aside.
@@ -906,8 +921,9 @@ impl Terrain {
     }
 
     /// The open ground's height at (x, z) under something at height `y`, µm: of the terrain's height (`t`) and 0, the
-    /// nearer `y` (#3227). The open ground is the terrain, but ground cover over water (a pier, a shore) is at 0 over a
-    /// bed far below, as N11a's mover reads it; 0 off the terrain or with none.
+    /// nearer `y` (#3227). The open ground is the terrain; over water, where `t` carries the covers' tops
+    /// ([`Terrain::with_tops`]), ground cover (a pier, a shore) is at its top, as the mover reads it (#5984), and on the
+    /// terrain alone the bed lies far below and 0 is the nearer; 0 off the terrain or with none.
     pub fn ground(t: Option<&Terrain>, x: i64, z: i64, y: i64) -> i64 {
         match t.and_then(|t| t.height_at(x, z)) {
             Some(h) if (y - h).abs() < y.abs() => h,
@@ -1088,6 +1104,17 @@ pub fn without_under_boxes<R>(f: impl FnOnce() -> R) -> R {
 /// The boxes of node `h` (an N1 `solids` row each), moved into the frame by `x`, and the box under its slots or its
 /// top ([`under_slots`]) when it has one.
 fn solids_of(tree: &Tree, h: Handle, x: &Xform, out: &mut Vec<Solid>) -> Result<(), String> {
+    solids_with_tops(tree, h, x, out, None)
+}
+
+// Collision envelopes and actual horizontal faces share the exact composed reader pose.
+fn solids_with_tops(
+    tree: &Tree,
+    h: Handle,
+    x: &Xform,
+    out: &mut Vec<Solid>,
+    mut tops: Option<&mut Vec<Solid>>,
+) -> Result<(), String> {
     let Some(node) = tree.node(h) else {
         return Ok(());
     };
@@ -1095,7 +1122,29 @@ fn solids_of(tree: &Tree, h: Handle, x: &Xform, out: &mut Vec<Solid>) -> Result<
     if !fields.contains_key(&F_SOLIDS) {
         return Ok(());
     }
-    out.extend(replica::kinds::solid::now(fields, x.pos, x.rot)?);
+    let loose = replica::kinds::defined::carried_of(tree, node.kind().as_str(), fields);
+    out.extend(
+        replica::kinds::solid::now(fields, x.pos, x.rot)?
+            .into_iter()
+            .map(|b| Solid {
+                ring: b.ring,
+                y0: b.y0,
+                y1: b.y1,
+                loose,
+            }),
+    );
+    if let Some(tops) = tops.as_deref_mut() {
+        tops.extend(
+            replica::kinds::solid::tops(fields, x.pos, x.rot)?
+                .into_iter()
+                .map(|b| Solid {
+                    ring: b.ring,
+                    y0: b.y0,
+                    y1: b.y1,
+                    loose,
+                }),
+        );
+    }
     if replica::kinds::solid::tilted(x.rot).map_err(|e| e.to_string())? {
         return Ok(());
     }
@@ -1107,11 +1156,16 @@ fn solids_of(tree: &Tree, h: Handle, x: &Xform, out: &mut Vec<Solid>) -> Result<
     if let Some(([x0, z0, x1, z1], y0, y1)) = under_slots(tree, h, &legs) {
         let c = |u: i64, v: i64| on_plane(x, [u, v], 0).map(|p| [p.x, p.z]);
         let lift = on_plane(x, [(x0 + x1) / 2, (z0 + z1) / 2], 0)?.y;
-        out.push(Solid {
+        let infill = Solid {
             ring: [c(x0, z0)?, c(x1, z0)?, c(x1, z1)?, c(x0, z1)?],
             y0: y0 + lift,
             y1: y1 + lift,
-        });
+            loose,
+        };
+        if let Some(tops) = tops {
+            tops.push(infill.clone());
+        }
+        out.push(infill);
     }
     Ok(())
 }
@@ -1435,6 +1489,156 @@ pub fn above_ground(t: Option<&Terrain>, s: &Surface) -> i64 {
         .iter()
         .fold((0, 0), |(x, z), p| (x + p[0] / n, z + p[1] / n));
     s.y - Terrain::ground(t, x, z, s.y)
+}
+
+/// The stretches of ground cover `c`'s edge (the open ground's frame, µm; #5984) where its top stands more than a
+/// [`STEP`] over what lies just beyond it: the terrain (`raw`, its tops aside; 0 off it) or another cover's top
+/// (`lifted`, the terrain with the covers' tops). On a slope a flat cover's low end stands higher over the terrain than
+/// its middle: nobody steps on or off there, and the cut takes the ground along it as along a footprint's edge. Where
+/// a water lies beyond (`waters`: a pier's edge over the sea) the edge is left as it is. Each stretch runs from the last
+/// sample before it to the first after, every 250 mm.
+pub fn high_edges(raw: &Terrain, lifted: &Terrain, waters: &[Water], c: &Surface) -> Vec<(Xz, Xz)> {
+    const EVERY: i64 = 250_000;
+    const BEYOND: i64 = 50_000;
+    let mut out = Vec::new();
+    let n = c.ring.len();
+    for k in 0..n {
+        let (a, b) = (c.ring[k], c.ring[(k + 1) % n]);
+        let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+        let len = i64::try_from((i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt())
+            .unwrap_or(i64::MAX);
+        if len == 0 {
+            continue;
+        }
+        let steps = (len / EVERY).max(1);
+        let at = |i: i64| [a[0] + dx * i / steps, a[1] + dz * i / steps];
+        let normal = [dz * BEYOND / len, -dx * BEYOND / len];
+        let high = |p: Xz| {
+            let mut q = [p[0] + normal[0], p[1] + normal[1]];
+            if inside(&c.ring, q) {
+                q = [p[0] - normal[0], p[1] - normal[1]];
+            }
+            if wet(waters, q) {
+                return false;
+            }
+            let ground = raw.height_at(q[0], q[1]).unwrap_or(0);
+            let beyond = lifted
+                .top_over(q[0], q[1])
+                .map_or(ground, |t| t.max(ground));
+            c.y - beyond > STEP * 1000
+        };
+        let mut run: Option<Xz> = None;
+        let mut before = a;
+        for i in 0..=steps {
+            let p = at(i);
+            match (run, high(p)) {
+                (None, true) => run = Some(before),
+                (Some(s0), false) => {
+                    out.push((s0, p));
+                    run = None;
+                }
+                _ => {}
+            }
+            before = p;
+        }
+        if let Some(s0) = run {
+            out.push((s0, b));
+        }
+    }
+    out
+}
+
+/// Whether (x, z) lies in one of `waters`: inside its outline, or within half its width of a river's line.
+fn wet(waters: &[Water], q: Xz) -> bool {
+    waters.iter().any(|w| {
+        (w.ring.len() >= 3 && inside(&w.ring, q))
+            || w.line.windows(2).any(|s| {
+                let (a, b) = (s[0], s[1]);
+                let (dx, dz) = (i128::from(b[0] - a[0]), i128::from(b[1] - a[1]));
+                let (px, pz) = (i128::from(q[0] - a[0]), i128::from(q[1] - a[1]));
+                let l2 = dx * dx + dz * dz;
+                let t = if l2 == 0 {
+                    0
+                } else {
+                    (px * dx + pz * dz).clamp(0, l2)
+                };
+                let (ex, ez) = if l2 == 0 {
+                    (px, pz)
+                } else {
+                    (px - dx * t / l2, pz - dz * t / l2)
+                };
+                let r = i128::from(w.width / 2);
+                ex * ex + ez * ez <= r * r
+            })
+    })
+}
+
+/// How far a body's feet may lie below the top of what it stands on or in, µm, before it is sunk (#5916,
+/// `walk.body-sunk`). A box that stands no higher than this over the ground is walked as the ground.
+pub const SUNK: i64 = 10_000;
+
+/// The least width a low box is stood on at, µm (#5916): a standard body's footprint, twice its radius. A low box
+/// narrower than this either way is walked round (the cut's `blocks`), never stood on.
+pub const FOOTPRINT: i64 = 2 * super::HUMAN_RADIUS * 1000;
+
+/// How far box `b` (the open ground's frame) stands above the open ground under its middle, µm, as the cut measures
+/// it ([`Terrain::ground`]).
+pub fn box_over_ground(t: Option<&Terrain>, b: &Solid) -> i64 {
+    let (x, z) = b
+        .ring
+        .iter()
+        .fold((0, 0), |(x, z), p| (x + p[0] / 4, z + p[1] / 4));
+    b.y1 - Terrain::ground(t, x, z, b.y0)
+}
+
+/// How far box `b` (the open ground's frame) stands above the open ground where that lies lowest under it, µm: the
+/// most of its top over the ground at its middle and at each of its corners (#5916). On a slope its downhill side
+/// stands higher than its middle does; a box is low only where it is low all over.
+pub fn box_over_lowest(t: Option<&Terrain>, b: &Solid) -> i64 {
+    b.ring
+        .iter()
+        .map(|p| b.y1 - Terrain::ground(t, p[0], p[1], b.y0))
+        .fold(box_over_ground(t, b), i64::max)
+}
+
+/// Whether box `b` is at least [`FOOTPRINT`] wide both ways (its two sides, compared squared).
+pub(crate) fn wide(b: &Solid) -> bool {
+    let side = |a: Xz, c: Xz| {
+        let (dx, dz) = (i128::from(c[0] - a[0]), i128::from(c[1] - a[1]));
+        dx * dx + dz * dz
+    };
+    let f = i128::from(FOOTPRINT) * i128::from(FOOTPRINT);
+    side(b.ring[0], b.ring[1]) >= f && side(b.ring[1], b.ring[2]) >= f
+}
+
+/// The highest a low box that no top carries may stand over the floor under it and be stepped over, µm (#5916): half a
+/// [`STEP`]. A body crosses one no higher in a stride (a beam or a board lying on the ground, a rack's parts laid out
+/// to be built), never walks round it; one higher (a bucket) is walked round.
+pub const STRIDE: i64 = STEP * 1000 / 2;
+
+/// Whether a box whose top lies `over` above the floor under it is low: above [`SUNK`] and within a [`STEP`].
+pub fn low(over: i64) -> bool {
+    over > SUNK && over <= STEP * 1000
+}
+
+/// The tops a body stands on of the open ground's boxes `solids` on the terrain `t` (#5916): each box low all over
+/// ([`box_over_lowest`]) and at least a [`FOOTPRINT`] wide both ways, its outline at its top. A body there stands on
+/// its top ([`Terrain::with_tops`]), never in it; the cut takes nothing from the ground for it, as for ground cover.
+/// Boxes come only from fixed things (carried ones are none), and never from a thing whose kind can be carried
+/// ([`Solid::loose`]): a crew may lift it from under a body, and its set-down changes no tops. With no terrain there
+/// are none: no top carries a body there.
+pub fn box_tops(solids: &[Solid], t: Option<&Terrain>) -> Vec<Surface> {
+    if t.is_none() {
+        return Vec::new();
+    }
+    solids
+        .iter()
+        .filter(|b| !b.loose && low(box_over_lowest(t, b)) && wide(b))
+        .map(|b| Surface {
+            y: b.y1,
+            ring: b.ring.to_vec(),
+        })
+        .collect()
 }
 
 /// An entrance tread's depth, µm (#5906): a body's standing clearance (360 mm) each side of it and 300 mm, the depth
@@ -1988,7 +2192,9 @@ fn things_below_on(
                 } else {
                     xform_to(tree, h, frame)?
                 };
-                solids_of(tree, h, &x, &mut s.solids)?;
+                let mut tops = Vec::new();
+                solids_with_tops(tree, h, &x, &mut s.solids, Some(&mut tops))?;
+                s.tops.extend(box_tops(&tops, t));
             }
         }
         stack.extend(
@@ -2487,6 +2693,7 @@ impl Scene {
         self.solids.extend(part.solids);
         self.footprints.extend(part.footprints);
         self.covers.extend(part.covers);
+        self.tops.extend(part.tops);
         self.doorways.extend(part.doorways);
         self.waters.extend(part.waters);
         self.areas.extend(part.areas);

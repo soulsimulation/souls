@@ -9,7 +9,7 @@
 
 import { heldAt, heldEntriesAt, postureOf, type Held, type Seat } from './take-bodies.ts';
 import type { HeldSet, ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
-import { LOOPS, RISE_GLIDE, SEATED_GESTURES, consumeAt, glideOf, pointAimAt, gestureNow, pressAt, type Gesture, type SeatMove } from './take-gestures.ts';
+import { LOOPS, RISE_GLIDE, SEATED_GESTURES, consumeAt, glideOf, gestureHandAt, pointAimAt, gestureNow, pressAt, type Gesture, type SeatMove } from './take-gestures.ts';
 import { markOf, type Talk } from './take-speech.ts';
 
 /** Seconds a tick, as the old engine's takes. */
@@ -461,7 +461,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     const handoffAt = facingHandoffs(b.samples, b.heading, b.turns, b.standing, b.seatMoves);
     let baseActivity: string | null | undefined;
     let activity = '', speedQ: number | null = -1, heading = b.heading, p: [number, number, number] = b.samples[0].p;
-    let pressKey: string | undefined, pointKey: string | undefined, seatMoveKey: string | undefined;
+    let pressKey: string | undefined, pointKey: string | undefined, seatMoveKey: string | undefined, gestureHand: 'left' | 'right' | null | undefined;
     let heldSet: HeldSet | undefined;
     let consume: ConsumeMove | undefined;
     let seatH: number | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined;
@@ -499,6 +499,9 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       const point = pointAimAt(b.gestures, t), nextPoint = JSON.stringify(point);
       if (k < ticks && nextPoint !== pointKey) { changes.push([k, b.entity, 'pointAim', point]); pointKey = nextPoint; }
       if (k < ticks && nextPress !== pressKey) { changes.push([k, b.entity, 'formPress', press]); pressKey = nextPress; }
+      // #6028: a one-hand gesture is drawn on the arm its record names; a take whose records name none never names it.
+      const hand = gestureHandAt(b.gestures, t);
+      if (k < ticks && hand !== (gestureHand ?? null)) { changes.push([k, b.entity, 'gestureHand', hand]); gestureHand = hand; }
       // P5d D1b: the sit or rise being drawn, so the page plays its clip over the world's record (take-replay.ts)
       const move = seatMoveRec(b.seatMoves, t), nextMove = JSON.stringify(move);
       if (k < ticks && nextMove !== seatMoveKey && (move !== null || seatMoveKey !== undefined)) { changes.push([k, b.entity, 'seatMove', move]); seatMoveKey = nextMove; }
