@@ -118,3 +118,12 @@ test('A5: a line the world wrote reads as untrusted; the owner\'s own lines do n
     assert.ok(mine.every((m) => m.untrusted === false), `${words.join(' ')}: ${JSON.stringify(mine)}`);
   }
 });
+
+test('#6062: a line from a person\'s file names that person\'s id, so find and inspect can take it', () => {
+  const lines = searchIn(home, SOUL, ['Bram']).matches.filter((m) => m.file.startsWith('people'));
+  assert.ok(lines.length > 0, 'the words are in a person\'s file');
+  for (const m of lines) assert.equal(m.id, 'bram-old', JSON.stringify(m));
+  const said = searchIn(home, SOUL, ['Good', 'morning', 'day', '29']).matches.filter((m) => m.file.startsWith('people'));
+  assert.ok(said.length > 0 && said.every((m) => ['maya-old', 'bram-old'].includes(m.id)), `a line inside the file too: ${JSON.stringify(said)}`);
+  assert.ok(searchIn(home, SOUL, ['Library']).matches.filter((m) => !m.file.startsWith('people')).every((m) => m.id === undefined), 'only a person\'s file names one');
+});
