@@ -10,8 +10,11 @@
 // taken out ("the piano in eden house 3"). Each row found says why (`why`).
 // What a row is in is its tree's (`up`) joined with the places that hold it by their outlines (K16, `chainOf`): "the
 // screen in the cinema" finds a screen in a named place, and a named place inside a building is in that building.
+// K09b (#6093): a row's state words (`state.mjs`: "free", "taken", "lit", "silent", "held") score 2 as the words of
+// what it is now, in the same index; `--state <word>` keeps the rows whose state reads that word exactly.
 
 import { insideOf } from '../brief/inside.mjs';
+import { stateDefsOf, stateOf, stateWordsOf } from './state.mjs';
 
 const byName = new Intl.Collator('en', { numeric: true }).compare;
 const STOP = new Set(['the', 'a', 'an', 'to', 'into', 'onto', 'of', 'in', 'at', 'on', 'for', 'and', 'some', 'somewhere', 'place', 'go', 'walk', 'find', 'near', 'nearest', 'closest', 'me',
@@ -22,11 +25,11 @@ export const stem = (w) => (w.length > 4 && w.endsWith('ies') ? w.slice(0, -3) +
 export const hit = (q, words) => words.some((w) => w === q || stem(w) === stem(q) || (q.length >= 4 && w.startsWith(q)));
 
 /** The fields a word may hit, in the order it is tried, with what each scores. */
-const SCORES = [['name', 5], ['id', 4], ['alias', 4], ['kind', 2], ['up', 2], ['verb', 1], ['what', 1]];
+const SCORES = [['name', 5], ['id', 4], ['alias', 4], ['kind', 2], ['up', 2], ['state', 2], ['verb', 1], ['what', 1]];
 const SCORE = new Map(SCORES);
 /** The first field word `w` hits, or null. */
 const fieldOf = (w, fields) => SCORES.find(([f]) => hit(w, fields[f] ?? []))?.[0] ?? null;
-const OWN = new Set(['name', 'id', 'alias', 'kind', 'verb', 'what']);
+const OWN = new Set(['name', 'id', 'alias', 'kind', 'state', 'verb', 'what']);
 
 /** catalog.mjs `score`: every word must hit a field; the name exactly adds 6. */
 export function score(q, fields) {
@@ -112,7 +115,7 @@ const wordsOf = (row) => {
   let w = WORDS.get(row);
   if (!w) {
     const upNames = upOf(row).flatMap((u) => [u.name, ...(u.aliases ?? [])].map(tokensOf)).filter((t) => t.length);
-    WORDS.set(row, (w = { name: tokensOf(row.name), id: [...tokensOf(row.id), ...tokensOf(row.soul)], alias: (row.aliases ?? []).flatMap(tokensOf), kind: tokensOf(row.kind), what: tokensOf(row.what), up: upNames.flat(), upNames, verb: [], names: [tokensOf(row.name), ...(row.aliases ?? []).map(tokensOf)] }));
+    WORDS.set(row, (w = { name: tokensOf(row.name), id: [...tokensOf(row.id), ...tokensOf(row.soul)], alias: (row.aliases ?? []).flatMap(tokensOf), kind: tokensOf(row.kind), what: tokensOf(row.what), up: upNames.flat(), upNames, verb: [], state: [], states: [], names: [tokensOf(row.name), ...(row.aliases ?? []).map(tokensOf)] }));
   }
   return w;
 };
@@ -123,14 +126,16 @@ export function verbsOf(e) {
   const forms = Object.keys(e?.forms ?? {}), slots = Object.values(e?.slots ?? {});
   return ['walk', ...['sit', 'lie'].filter((p) => !forms.includes(p) && slots.some((s) => s?.posture === p)), ...forms];
 }
-/** A row's words with its kind's: its words for what it is (`kindWordsOf`) and its verbs, kept per kind in `cache`. */
-function withKind(row, kinds, cache) {
+/** A row's words with its kind's: its words for what it is (`kindWordsOf`) and its verbs, kept per kind in `cache`;
+ *  and K09b, its state's (`state.mjs`), read from the row and its kind's fields, `rows` naming who holds it. */
+function withKind(row, kinds, cache, rows = null) {
   const own = wordsOf(row);
   if (!kinds) return own;
   const k = row.entry ?? row.kind;
   let c = cache.get(k);
-  if (!c) { const verbs = verbsOf(kinds[k]); cache.set(k, (c = { what: kindWordsOf(kinds[k]), verbs, verb: verbs.flatMap(tokensOf) })); }
-  return { ...own, what: c.what.length ? [...own.what, ...c.what] : own.what, verb: c.verb, verbs: c.verbs };
+  if (!c) { const verbs = verbsOf(kinds[k]); cache.set(k, (c = { what: kindWordsOf(kinds[k]), verbs, verb: verbs.flatMap(tokensOf), defs: stateDefsOf(kinds[k]) })); }
+  const states = stateWordsOf(stateOf(row, c.defs, rows));
+  return { ...own, what: c.what.length ? [...own.what, ...c.what] : own.what, verb: c.verb, verbs: c.verbs, state: states.flatMap((s) => tokensOf(s.word)), states };
 }
 
 /** A kind entry's own words for what its things are and do (souls-entry/1): its card's category and synonyms, and its
@@ -171,7 +176,7 @@ function indexOf(rows, kinds) {
     const list = [...rows.values()];
     let i = 0;
     const slice = () => {
-      for (const end = Math.min(list.length, i + INDEX_SLICE); i < end; i++) add(x, list[i], kinds);
+      for (const end = Math.min(list.length, i + INDEX_SLICE); i < end; i++) add(x, list[i], kinds, rows);
       if (i < list.length) setImmediate(slice);
       else x.rows = rows;
     };
@@ -185,15 +190,15 @@ function indexOf(rows, kinds) {
     const old = was.get(id);
     if (old === row) continue;
     if (old) drop(x, old);
-    add(x, row, kinds);
+    add(x, row, kinds, rows);
   }
   for (const [id, old] of was) if (!rows.has(id)) drop(x, old);
   x.rows = rows;
   return x;
 }
-const FIELDS = ['name', 'id', 'alias', 'kind', 'up', 'verb', 'what'];
-function add(x, row, kinds) {
-  const w = withKind(row, kinds, x.kindWords);
+const FIELDS = ['name', 'id', 'alias', 'kind', 'up', 'state', 'verb', 'what'];
+function add(x, row, kinds, rows) {
+  const w = withKind(row, kinds, x.kindWords, rows);
   x.of.set(row, { w });
   for (const f of FIELDS) for (const word of w[f]) { put(x.byStem, stem(word), row); put(x.words, word, row); }
 }
@@ -217,7 +222,7 @@ function rowsHit(x, q, into) {
  *  `rows` is the rows' list, or the copy's Map of rows by id (`rowsOf`), which is searched by its words (`indexOf`).
  *  `metres(row)`, when given, is how far the row is from the asker: each found row carries it (world-wide, no radius).
  *  `kinds`, the kind entries by kind, adds each kind's words (`kindWordsOf`). */
-export function find(rows, words, { limit = 8, within, metres, kinds, kindRows = false, in: place = null, verb = null } = {}) {
+export function find(rows, words, { limit = 8, within, metres, kinds, kindRows = false, in: place = null, verb = null, state = null } = {}) {
   // #6062: an id given whole (a row's, or a Soul's for its body, as `memory` names people) is that row, first.
   const q = tokensOf(words), out = [], kindWords = new Map(), whole = String(words ?? '').trim();
   let hidden = 0;
@@ -226,6 +231,9 @@ export function find(rows, words, { limit = 8, within, metres, kinds, kindRows =
   const inside = String(place ?? '').trim(), does = String(verb ?? '').trim().toLowerCase(), filters = [];
   if (inside) { const lp = inside.toLowerCase(); filters.push((row, w, up) => up.some((u) => u.id === inside || String(u.name).toLowerCase() === lp || (u.aliases ?? []).some((a) => a.toLowerCase() === lp))); }
   if (does) filters.push((row, w) => (w.verbs ?? []).includes(does));
+  // K09b: `--state <word>` the rows whose state reads that word exactly ("free", "lit", "quiet_piano")
+  const is = String(state ?? '').trim().toLowerCase().replace(/\s+/g, '_');
+  if (is) filters.push((row, w) => (w.states ?? []).some((s) => s.word === is));
   if (!q.length && !filters.length) return { found: [], note: 'Say what to find.' };
   // A row any word scores holds a word each of them hits, and a whole name standing in the words holds one of them:
   // the rows no word hits score nothing, and are passed by without reading them.
@@ -254,7 +262,7 @@ export function find(rows, words, { limit = 8, within, metres, kinds, kindRows =
     if (hits && !hits.has(row)) continue;
     if (within && !within.has(row.id)) continue;
     const chain = chainOf(rows instanceof Map ? rows : null, ins, row), up = chain ?? upOf(row);
-    const own = x?.of.get(row)?.w ?? withKind(row, kinds, kindWords), w = chain ? withChain(own, chain) : own;
+    const own = x?.of.get(row)?.w ?? withKind(row, kinds, kindWords, rows instanceof Map ? rows : null), w = chain ? withChain(own, chain) : own;
     if (filters.length && !filters.every((f) => f(row, w, up))) continue;
     let s = 1;
     if (q.length) {
@@ -268,7 +276,7 @@ export function find(rows, words, { limit = 8, within, metres, kinds, kindRows =
   }
   out.sort((a, b) => b.s - a.s || a.m - b.m || byName(String(a.row.name), String(b.row.name)));
   const found = out.slice(0, limit).map(({ row, w, up, m }) => {
-    const at = inOf(row, up), why = whyOf(q, w, up, inside, does);
+    const at = inOf(row, up), why = whyOf(q, w, up, inside, does, is);
     return { id: row.id, name: row.name, ...(row.page ? { page: row.page } : {}), kind: row.kind, ...(row.soul ? { soul: row.soul, parent: row.parent } : {}), ...(at ? { in: at } : {}), ...(Number.isFinite(m) ? { metres: Math.round(m) } : {}), ...(why.length ? { why } : {}) };
   });
   return { found, ...(out.length > limit ? { more: out.length - limit } : {}), ...(hidden ? { hidden: { kinds: hidden, show: '--kinds' } } : {}) };
@@ -283,24 +291,27 @@ const placeWordsOf = (row) => {
 };
 
 /** K09a: why a row was found, a line per field its words hit (`name: piano`, `in: <the name it is in>`, `does: sit`,
- *  `kind`, `alias`, `id`, `is`: its kind's words for what it is), and the filters it passed. */
-function whyOf(q, w, up, inside, does) {
+ *  `kind`, `alias`, `id`, `is`: its kind's words for what it is; K09b `state`: the fact a word reads, `free: 2 of 2`,
+ *  `held by Oriel`, `music: silent`), and the filters it passed. */
+function whyOf(q, w, up, inside, does, is) {
   const by = new Map();
   for (const word of q) {
     const f = fieldOf(word, w);
     if (!f) continue;
     const said = f === 'up' ? up.find((u) => [u.name, ...(u.aliases ?? [])].some((n) => hit(word, tokensOf(n))))?.name ?? word
-      : f === 'verb' ? (w.verbs ?? []).find((v) => hit(word, tokensOf(v))) ?? word : word;
+      : f === 'verb' ? (w.verbs ?? []).find((v) => hit(word, tokensOf(v))) ?? word
+      : f === 'state' ? (w.states ?? []).find((s) => hit(word, tokensOf(s.word)))?.said ?? word : word;
     const key = WHY[f];
     if (!by.has(key)) by.set(key, []);
     if (!by.get(key).includes(said)) by.get(key).push(said);
   }
-  const out = [...by].map(([k, v]) => `${k}: ${v.join(k === 'in' ? '; ' : ' ')}`);
+  const out = [...by].map(([k, v]) => `${k}: ${v.join(k === 'in' || k === 'state' ? '; ' : ' ')}`);
   if (inside) out.push(`in: ${up.find((u) => u.id === inside)?.name ?? inside} (--in)`);
   if (does) out.push(`does: ${does} (--verb)`);
+  if (is) out.push(`state: ${(w.states ?? []).find((s) => s.word === is)?.said ?? is} (--state)`);
   return out;
 }
-const WHY = { name: 'name', id: 'id', alias: 'alias', kind: 'kind', up: 'in', verb: 'does', what: 'is' };
+const WHY = { name: 'name', id: 'id', alias: 'alias', kind: 'kind', up: 'in', state: 'state', verb: 'does', what: 'is' };
 
 /** #5926: a row that is a kind's record (`souls:kind`, any revision), not a place or a thing. */
 export const isKindRow = (r) => /(^|:)kind$/.test(String(r?.kind ?? '').replace(/@.*$/, ''));
