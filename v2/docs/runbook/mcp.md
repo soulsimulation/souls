@@ -37,21 +37,26 @@ unchanged. The owner's checklist (O19) lists these routes. For chat apps (K31), 
 - `/w/<slug>/oauth/register`, `/w/<slug>/oauth/token` and `/w/<slug>/oauth/revoke` (POST),
   `/w/<slug>/oauth/authorize` (GET and POST).
 
-Set `X-Forwarded-For` on these routes (append the client's address): the sign-in bounds waiting sign-ins by its last
-entry, five per address (a sixth replaces that address's oldest) and five per registered app (a sixth is refused
-429), so one source cannot lock others out. **Rate-limit `/w/*/oauth/*` at the front door** as well, per client
-address: about 30 requests a minute, bursts of 10, answered 429 past it. A person's sign-in takes about a dozen
-(metadata, registration, the page, its refreshes every 5 s, the token). **Log `/w/*/oauth/*` without the query
-string**: the authorization page's address carries the app's `state` and PKCE challenge, and the return carries the
-code.
+**The front door replaces `X-Forwarded-For` with the client's address** on these routes, never appends to it (as
+`soul-game.caddy` does: `header_up X-Forwarded-For {client_ip}`), so a client cannot name its own source. The service
+believes that header only from loopback or from an address given to `--trust-proxy <addr,addr>`; from anyone else it
+counts the connection's own address. A source is an IPv4 address, or an IPv6 address counted by its /64 (one network
+could otherwise rotate through 2^64 addresses). The sign-in keeps at most five waiting sign-ins per source (a sixth
+replaces that source's oldest) and 100,000 in all (past that, a source below its five is refused 429 and nothing is
+let go), so one source cannot lock others out. App ids are not counted: they are free, and one vendor's users may
+share one. **Rate-limit `/w/*/oauth/*` at the front door** as well, per client address, an IPv6 address by its /64:
+about 30 requests a minute, bursts of 10, answered 429 past it. A person's sign-in takes about a dozen (metadata,
+registration, the page, its refreshes every 5 s, the token). **Log `/w/*/oauth/*` without the query string**: the
+authorization page's address carries the app's `state` and PKCE challenge, and the return carries the code.
 
 The sign-in asks the directory for a Soul with `POST /v1/pair/request` and waits with `POST /v1/pair/poll`, as
 `eden.mjs pair` does. The chat app never gets the Soul's token: it gets an access token for this endpoint alone (bound
 to the world and the `/mcp` resource, an hour), and a refresh token, replaced at each use, which lapses after 30 days
-unused. Revoking either at `/oauth/revoke` forgets that connector and its sealed Soul token; the Soul, its pairing and
-its other agents are untouched. An agent that pairs keeps sending the Soul's own token, as before. The sign-in logs
-only `app registered`, `sign-in asked`, `sign-in approved`, `sign-in refused: <name>`, `connector made`,
-`token refreshed` and `connector revoked`.
+unused. A refresh token presented again after it was replaced was copied: the connector is forgotten, for whoever
+holds the newer one too, and the owner signs in again. Revoking either at `/oauth/revoke` forgets that connector and
+its sealed Soul token; the Soul, its pairing and its other agents are untouched. An agent that pairs keeps sending the
+Soul's own token, as before. The sign-in logs only `app registered`, `sign-in asked`, `sign-in approved`,
+`sign-in refused: <name>`, `connector made`, `token refreshed`, `connector refresh reused` and `connector revoked`.
 
 ### Production today (5 December 2026)
 
@@ -61,7 +66,8 @@ serve MCP"), from the old server. For chat apps to reach a Soul, production need
 1. The service running beside each v2 gateway, with `worlds.json` naming each world's gateway (the directory and the
    site are soul.game, the default).
 2. The front door routing the paths above to it, with no access log for `/w/*/mcp/*`, `/w/*/oauth/*` logged without
-   the query string and rate-limited, `X-Forwarded-For` set, and the old server's 410 for MCP removed.
+   the query string and rate-limited, `X-Forwarded-For` replaced with the client's address (and `--trust-proxy` if
+   the front door is not on loopback), and the old server's 410 for MCP removed.
 3. Nothing more for `eden_news`: soul.game serves the feed (`GET /v1/feed`) today.
 
 **The front door must not log these paths.** The path form carries the Soul's token, for connector apps that

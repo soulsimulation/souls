@@ -14,6 +14,7 @@
 //
 //   node v2/client/src/mcp/server.mjs --listen 127.0.0.1:0 --worlds <worlds.json> --root <sessions folder>
 //     [--pkg <replica pkg>] [--origin https://soul.game] [--version <build>] [--max-mb 2048]
+//     [--trust-proxy <addr,addr>]   (a front door not on loopback whose X-Forwarded-For is believed)
 //   worlds.json: { "<slug>": "ws://<gateway>/v2/ws" }, or { "<slug>": { "gateway": "ws://…", "directory":
 //   "https://…", "site": "https://…" } } where the directory (pairing) and the site (news) are not the origin.
 //   Prints `listening <host:port>` once ready.
@@ -37,11 +38,11 @@ const rpcError = (code, message, id = null) => JSON.stringify({ jsonrpc: '2.0', 
  * The service: `handle(req, res)` for an HTTP server, and `close()`. Options as `openSessions`'s, plus the card's,
  * and `directoryOf(slug)`, the world's directory for the chat sign-in (the origin when left out).
  */
-export function mcpService({ origin, base = '', version = '0.0.0', log = () => {}, directoryOf, ...opts }) {
+export function mcpService({ origin, base = '', version = '0.0.0', log = () => {}, directoryOf, trustedProxies = [], ...opts }) {
   const sessions = openSessions({ log, ...opts });
   const originOf = (req) => origin ?? `http://${req.headers.host}`;
   const signIn = chatSignIn({
-    root: opts.root, log, originOf,
+    root: opts.root, log, originOf, trustedProxies,
     directoryOf: (slug) => (opts.gatewayOf(slug) ? (directoryOf?.(slug) ?? origin ?? null) : null),
   });
 
@@ -150,6 +151,7 @@ if (isMain(import.meta.url)) {
     siteOf: (slug) => world(slug)?.site ?? world(slug)?.directory ?? opt('--origin') ?? null,
     root: opt('--root'), pkg: opt('--pkg', process.env.SOULS_REPLICA_PKG ?? DEFAULT_PKG),
     origin: opt('--origin'), version: opt('--version', '0.0.0-dev'), maxBytes: Number(opt('--max-mb', 2048)) * 1024 ** 2, log,
+    trustedProxies: String(opt('--trust-proxy', '')).split(',').map((a) => a.trim()).filter(Boolean),
   });
   const [host, port] = opt('--listen', '127.0.0.1:0').split(/:(?=\d+$)/);
   const server = createServer(service.handle);

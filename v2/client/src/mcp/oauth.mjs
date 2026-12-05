@@ -11,18 +11,23 @@
 // unused. Revoking it (RFC 7009 at `/oauth/revoke`) forgets the connector and its sealed Soul token; the Soul and any
 // other agent of it are untouched.
 //
-// Waiting sign-ins are bounded per source (the front door's forwarded address) and per client id, so one source cannot
-// fill them; a new one from a source at its bound replaces that source's oldest. The key (`oauth.key`) and the
-// connectors file live in the sessions folder, mode 0600. The log gets what happened, never a token, a code, a path or
-// a world.
+// Waiting sign-ins are bounded per source, so one source cannot fill them: a new one from a source at its bound
+// replaces that source's oldest. A source is the address that asks, an IPv6 address counted by its /64 (#2543's
+// addressKey); the address a proxy forwards is believed only from loopback or a configured proxy. A refresh token
+// presented again after it was replaced means it was copied: the connector is forgotten for whoever holds it. The key
+// (`oauth.key`) and the connectors file live in the sessions folder, mode 0600. The log gets what happened, never a
+// token, a code, a path or a world.
 
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { join } from 'node:path';
+import { addressKey } from '../../../../tools/world-launcher/address-key.mjs';
 
 export const ASK_LIVES_MS = 15 * 60_000, CODE_LIVES_MS = 60_000;
 export const ACCESS_S = 3600, REFRESH_MS = 30 * 24 * 3_600_000;
-export const ASKS_PER_SOURCE = 5, ASKS_PER_CLIENT = 5, ASKS_MOST = 100_000;
+export const ASKS_PER_SOURCE = 5, ASKS_MOST = 100_000;
+const REFRESH_KEPT = 16; // replaced refresh tokens remembered per connector, to see one presented again
 const POLL_FLOOR_S = 5;
 const b64 = (buf) => Buffer.from(buf).toString('base64url');
 const sha = (text) => createHash('sha256').update(text).digest();
@@ -38,18 +43,28 @@ function redirectOk(text) {
   } catch { return false; }
 }
 
-/** Who asks: the address the front door forwards (the last hop it appended), else the connection's. */
-export function sourceOf(req) {
-  const forwarded = String(req.headers['x-forwarded-for'] ?? '').split(',').map((s) => s.trim()).filter(Boolean).at(-1);
-  return (forwarded ?? req.socket?.remoteAddress ?? 'unknown').slice(0, 64);
+const isLoopback = (a) => /^(?:127\.|::ffff:127\.)/.test(a) || a === '::1';
+
+/**
+ * Who asks, as the key a limit counts under: the connection's address, or, when the connection is from loopback or a
+ * proxy in `trusted`, the address in `X-Forwarded-For` (the front door replaces it with the client's). An IPv6
+ * address counts by its /64.
+ */
+export function sourceOf(req, trusted = new Set()) {
+  const peer = String(req.socket?.remoteAddress ?? '');
+  const forwarded = String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim();
+  const from = (isLoopback(peer) || trusted.has(peer)) && isIP(forwarded) ? forwarded : peer;
+  return (addressKey(from) ?? 'unknown').slice(0, 64);
 }
 
 /**
  * The sign-in for one service. `root` is the sessions folder (its key and connectors live there); `directoryOf(slug)`
  * the world's directory origin, or null for a world it does not serve; `originOf(req)` the public origin; `log(line)`
- * the service's log. `post(url, body)` and `now()` are for tests.
+ * the service's log; `trustedProxies` the front doors not on loopback whose `X-Forwarded-For` is believed.
+ * `post(url, body)`, `now()` and `asksMost` are for tests.
  */
-export function chatSignIn({ root, directoryOf, originOf, log = () => {}, post, now = Date.now }) {
+export function chatSignIn({ root, directoryOf, originOf, trustedProxies = [], log = () => {}, post, now = Date.now, asksMost = ASKS_MOST }) {
+  const trusted = new Set(trustedProxies);
   const keyFile = join(root, 'oauth.key'), storeFile = join(root, 'connectors.json');
   if (!existsSync(keyFile)) writeFileSync(keyFile, randomBytes(32).toString('hex'), { mode: 0o600 });
   chmodSync(keyFile, 0o600);
@@ -74,7 +89,7 @@ export function chatSignIn({ root, directoryOf, originOf, log = () => {}, post, 
     return b64(Buffer.concat([iv, c.getAuthTag(), body]));
   }
   function unseal(sealed, id) {
-    const raw = Buffer.from(sealed, 'base64url'), d = createDecipheriv('aes-256-gcm', sealKey, raw.subarray(0, 12));
+    const raw = Buffer.from(sealed, 'base64url'), d = createDecipheriv('aes-256-gcm', sealKey, raw.subarray(0, 12), { authTagLength: 16 });
     d.setAAD(Buffer.from(id));
     d.setAuthTag(raw.subarray(12, 28));
     return Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString('utf8');
@@ -85,6 +100,8 @@ export function chatSignIn({ root, directoryOf, originOf, log = () => {}, post, 
   function grant(id) {
     const c = store[id], exp = Math.floor(now() / 1000) + ACCESS_S;
     const refresh = `sr1.${id}.${b64(randomBytes(32))}`;
+    // The one replaced is remembered: presented again, it was copied (RFC 9700 §4.14.2).
+    if (c.refresh) c.used = [c.refresh, ...(c.used ?? [])].slice(0, REFRESH_KEPT);
     c.refresh = b64(sha(refresh));
     c.refreshUntil = now() + REFRESH_MS;
     save();
@@ -208,13 +225,13 @@ export function chatSignIn({ root, directoryOf, originOf, log = () => {}, post, 
 <p><small>The chat app gets a key for this world's connector alone. You can disconnect it from the chat app at any time.</small></p>`, `${Math.max(POLL_FLOOR_S, a.interval)};url=${self}`);
   }
 
-  /** Room for one more waiting sign-in from this source and app: the source's oldest gives way; past the app's or
-   *  the service's bound it is refused. */
-  function roomFor(source, clientId) {
+  /** Room for one more waiting sign-in from this source. At the service's bound it is refused, and nothing is let go,
+   *  unless the source is at its own bound; only then does the source's own oldest give way. App ids are free and may be
+   *  shared by every user of one vendor, so they are not counted. */
+  function roomFor(source) {
     const mine = [...asks.entries()].filter(([, a]) => a.source === source);
+    if (asks.size >= asksMost && mine.length < ASKS_PER_SOURCE) return 'service';
     while (mine.length >= ASKS_PER_SOURCE) asks.delete(mine.shift()[0]);
-    if ([...asks.values()].filter((a) => a.clientId === clientId).length >= ASKS_PER_CLIENT) return 'app';
-    if (asks.size >= ASKS_MOST) return 'service';
     return null;
   }
 
@@ -265,10 +282,10 @@ export function chatSignIn({ root, directoryOf, originOf, log = () => {}, post, 
     const soulId = String(p.soul ?? '').trim();
     const m = /^s_([0-9a-f]{32}-\d+)$/.exec(soulId);
     if (soulId && !m) return page(res, 400, 'That is not a Soul id', '<p>A Soul id looks like s_ followed by its number, as your page shows it. Go back and try again.</p>');
-    const source = sourceOf(req), full = roomFor(source, ask.clientId);
+    const source = sourceOf(req, trusted), full = roomFor(source);
     if (full) {
       log(`sign-in refused: ${full} busy`);
-      return page(res, 429, 'Busy', '<p>Too many sign-ins from this app are waiting. Try again in a few minutes.</p>');
+      return page(res, 429, 'Busy', '<p>Too many sign-ins are waiting. Try again in a few minutes.</p>');
     }
     const secret = randomBytes(32).toString('hex');
     let asked;
@@ -299,7 +316,7 @@ export function chatSignIn({ root, directoryOf, originOf, log = () => {}, post, 
     if (p.token_endpoint_auth_method !== undefined && p.token_endpoint_auth_method !== 'none') return oauthError(res, 400, 'invalid_client_metadata', 'public clients only: token_endpoint_auth_method none');
     const name = typeof p.client_name === 'string' ? p.client_name.replace(/[^\p{L}\p{N} .,'()-]/gu, '').trim().slice(0, 60) : '';
     // A nonce makes each registration its own id: two apps that register the same address (every user of one chat
-    // app) never share an id, so no one can use up another's bound of waiting sign-ins.
+    // app) never share an id.
     const client_id = clientIdOf({ r: redirects, n: name, k: b64(randomBytes(9)) });
     log('app registered');
     return json(res, 201, {
@@ -314,8 +331,14 @@ export function chatSignIn({ root, directoryOf, originOf, log = () => {}, post, 
     if (!resourceOk(origin, slug, p.resource)) return oauthError(res, 400, 'invalid_target', 'the resource is this world\'s MCP endpoint');
     if (p.grant_type === 'refresh_token') {
       const m = /^sr1\.([A-Za-z0-9_-]{22})\.[A-Za-z0-9_-]{43}$/.exec(String(p.refresh_token ?? ''));
-      const c = m && store[m[1]];
-      if (!c || c.slug !== slug || !same(c.refresh, b64(sha(p.refresh_token))) || (p.client_id !== undefined && p.client_id !== c.clientId)) {
+      const c = m && store[m[1]], hash = b64(sha(String(p.refresh_token)));
+      // An old refresh token presented again was copied: whoever holds the newer one may be the thief, so the
+      // connector goes for both (RFC 9700 §4.14.2). The Soul's own token and agent stay.
+      if (c && c.slug === slug && (c.used ?? []).some((h) => same(h, hash))) {
+        forget(m[1], 'refresh reused');
+        return oauthError(res, 400, 'invalid_grant', 'this refresh token was already used; sign in again');
+      }
+      if (!c || c.slug !== slug || !same(c.refresh, hash) || (p.client_id !== undefined && p.client_id !== c.clientId)) {
         return oauthError(res, 400, 'invalid_grant', 'unknown, used, revoked or lapsed refresh token');
       }
       log('token refreshed');
