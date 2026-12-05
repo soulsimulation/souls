@@ -5215,7 +5215,7 @@ mod leave_tests {
                         target: Some(target),
                         params: BTreeMap::new(),
                     };
-                    let mut answer = PendingLeaveAnswer {
+                    let answer = PendingLeaveAnswer {
                         intent: leave.id,
                         body,
                         key: vec![index as u8, 42],
@@ -5637,7 +5637,7 @@ mod leave_tests {
                     outcome.is_ok(),
                     "one parent Leave must remain pending through Take, not terminate: {outcome:?}"
                 );
-                let answer = PendingLeaveAnswer {
+                let mut answer = PendingLeaveAnswer {
                     intent: leave.id,
                     body: leave.body,
                     key: vec![1, 2, 3],
@@ -5786,11 +5786,25 @@ mod leave_tests {
                         cfg.measures = false;
                         cfg.tick = Duration::from_micros(50_000);
                         cfg.engine = Some((e.rules.clone(), e.kinds.clone()));
-                        let town = town.clone();
+                        let town_tree = tree.frozen();
+                        let town_header = header.clone();
+                        let town_rules = e.rules.clone();
                         let bodies = bodies.clone();
+                        let tree_next = tree.next();
                         cfg.bodies = Some(Box::new(move |_| {
-                            let mut b = crate::bodies::Bodies::new(town.clone(), 50_000)?;
-                            for (id, at) in bodies {
+                            let town = Town::new(
+                                town_tree,
+                                ground,
+                                Doors::new(town_header, town_rules, tree_next),
+                            )?;
+                            let placed = bodies
+                                .into_iter()
+                                .map(|(id, at)| {
+                                    town.surfaces[&ground].place(id, pose.frame, at, Quat::IDENTITY)
+                                })
+                                .collect::<R<Vec<_>>>()?;
+                            let mut b = crate::bodies::Bodies::new(town, 50_000)?;
+                            for placed in placed {
                                 b.add_body(
                                     Family {
                                         name: Name::new("test:walker").unwrap(),
@@ -5800,12 +5814,7 @@ mod leave_tests {
                                             slot: None,
                                         }],
                                     },
-                                    town.surfaces[&ground].place(
-                                        id,
-                                        pose.frame,
-                                        at,
-                                        Quat::IDENTITY,
-                                    )?,
+                                    placed,
                                 )?;
                             }
                             Ok(b)
@@ -5814,7 +5823,7 @@ mod leave_tests {
                     };
                     let rules = || crate::checkers::Rules {
                         kinds: Arc::clone(&e.entries),
-                        moves: replica::rules::json::Value::Object(BTreeMap::new()),
+                        moves: replica::rules::json::Value::object([]),
                     };
                     let store = Mem::with(Vec::new());
                     let live = answers::start(seed.frozen(), rules(), store.clone(), make_config())
@@ -5858,7 +5867,47 @@ mod leave_tests {
                             .unwrap()
                             .is_empty()
                     );
+                    let retirement_record =
+                        retirement.expect("a native departure retires pending authority");
+                    let retirement_part = Part::read(&records[retirement_record]).unwrap();
+                    assert!(
+                        retirement_part
+                            .effects
+                            .iter()
+                            .flat_map(|e| e.events.iter().flatten())
+                            .any(|event| event.name.as_str() == "souls:activity-left")
+                    );
+                    for activity in [parent, child] {
+                        let node = replayed
+                            .tree()
+                            .node(replayed.tree().handle(activity).unwrap())
+                            .unwrap();
+                        let members = replica::activity::Node::from_fields(node.fields())
+                            .unwrap()
+                            .members;
+                        let links = replayed.tree().links_at(activity);
+                        assert!(!members.iter().any(|m| m.body == body
+                            && m.soul == soul
+                            && links.iter().any(|link| link.link == m.link)));
+                        assert!(members.iter().any(|m| m.body == partner
+                            && m.soul == partner_soul
+                            && links.iter().any(|link| link.link == m.link)));
+                    }
                     for leave in &leaves {
+                        if let Some((_, Value::Bytes(frame))) = terminals.get(&leave.id) {
+                            let Value::Map(frame) = replica::encode::decode(frame).unwrap().value
+                            else {
+                                panic!("saved frame map")
+                            };
+                            let Value::Map(answer) = &frame[&2] else {
+                                panic!("saved answer map")
+                            };
+                            assert_eq!(
+                                answer.get(&3),
+                                Some(&Value::Uint(1)),
+                                "the original Leave completed with a successful receipt"
+                            );
+                        }
                         assert_eq!(
                             terminals.get(&leave.id).map(|(record, _)| *record),
                             retirement,
