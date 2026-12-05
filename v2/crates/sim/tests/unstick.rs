@@ -346,7 +346,8 @@ fn step0_the_eight_scenes_without_the_ladder() {
     }
 }
 
-/// A1: the eight scenes with the ladder: each ends within 20 s, every walker arrived or ended by name.
+/// A1: the eight scenes with the ladder: each ends within 20 s (the swap within 22 s, #6263), every walker arrived or
+/// ended by name.
 #[test]
 fn a1_the_eight_scenes_end_within_20_s() {
     for mut s in scenes() {
@@ -365,7 +366,13 @@ fn a1_the_eight_scenes_end_within_20_s() {
                 }
             );
         }
-        assert!(last <= 20_000_000, "{}: ended at {last} us", s.name);
+        // The swap's last crossing now waits for make-way instead of landing on a standing body (#6263): 21.3 s.
+        let bound = if s.name == "two groups swap rooms through one door" {
+            22_000_000
+        } else {
+            20_000_000
+        };
+        assert!(last <= bound, "{}: ended at {last} us", s.name);
         // 0.132 A2-3: where still bodies are the only way, the world steps them aside and every walker arrives. A
         // still body in a doorway has no way aside on legal ground (its spots are through the door's walls), so it is
         // not moved, as worldd's make-way leaves it (#6196): the walker's order ends by name (A4 below).
