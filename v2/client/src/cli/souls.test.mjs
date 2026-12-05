@@ -107,6 +107,7 @@ after(async () => {
 test('the arguments make the daemon request: act takes a ranked list, find its words, wait its seconds', () => {
   assert.deepEqual(requestOf(['act', 'eden:sit', 'eden:lean', '--soul', 's_x']), { req: { op: 'act', acts: ['eden:sit', 'eden:lean'] }, soul: 's_x' });
   assert.deepEqual(requestOf(['find', 'the', 'red', 'cup', '--limit', '3']).req, { op: 'find', words: 'the red cup', limit: 3 });
+  assert.deepEqual(requestOf(['find', 'bench', '--in', 'orchard', '--verb', 'sit']).req, { op: 'find', words: 'bench', in: 'orchard', verb: 'sit' });
   assert.deepEqual(requestOf(['wait', '5']).req, { op: 'wait', seconds: 5 });
   assert.equal(requestOf(['dance']).refused, 'unknown-command');
   // FOR-FABLE 14: `walk <x>,<z>` is `act walk:<x>,<z>`, its fallbacks and --wait as an act's.
@@ -165,7 +166,7 @@ test('A1 (hall of 1,000), A4, A5: the brief is under 2,000 bytes, says what it l
   const far = `item ${FIRST_ITEM + CUPS - 1}`;
   assert.ok(!look.here.includes(far));
   const found = souls(['find', far]);
-  assert.deepEqual(found.found[0], { id: found.found[0].id, name: far, kind: 'souls:item', in: 'room 1, place 0' });
+  assert.deepEqual(found.found[0], { id: found.found[0].id, name: far, kind: 'souls:item', in: 'room 1, place 0', why: [`name: ${far}`] });
   assert.ok(!JSON.stringify(found).includes('"at":['), 'no coordinates');
   if (process.env.R7_REPORT) console.log(JSON.stringify({ hallBriefBytes: bytes, named: look.here.length }));
 });

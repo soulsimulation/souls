@@ -18,7 +18,8 @@ function home() {
   const h = mkdtempSync(join(tmpdir(), 'k29-view-'));
   writeFileSync(runtimeOf(h, SOUL).state, JSON.stringify({
     wake: { rules: [{ id: 'w1', when: { event: 'souls:said' }, why: 'someone spoke to you', fired: 2, expiresAt: null }], queue: [] },
-    reflex: { rules: [{ id: 'r1', when: { event: 'souls:said' }, send: { verb: 'eden:wave' }, fired: 1, max: 3, expiresAt: NOW + 60 * MIN }] },
+    reflex: { rules: [{ id: 'r1', when: { event: 'souls:said' }, send: { verb: 'eden:wave' }, fired: 1, max: 3, expiresAt: NOW + 60 * MIN,
+      lastFired: NOW - MIN, firings: [{ at: NOW - MIN, event: 'souls:said', from: 's_ada' }] }] },
     schedule: { marks: {} },
   }));
   mkdirSync(join(h, 'souls', SOUL, 'memory'), { recursive: true });
@@ -50,7 +51,11 @@ test('the view: listening and how, wake rules, scheduled items, the plan, reflex
   assert.deepEqual(v.spent.lastHour, { charged: 2, free: 1, live: 1, away: 1 });
   assert.deepEqual(v.spent.turns.map((t) => [t.mode, t.charged, t.cause]), [['live', false, 'owner message'], ['away', true, 'meet for dinner'], ['live', true, 'someone spoke to you (from s_ada)']]);
   assert.deepEqual(v.spent.turns[1].tokens, { total: 1200 }, 'an Away turn carries what its harness reported');
-  assert.deepEqual(v.away.cap, { hour: 2, day: 10, spentLastHour: 1, spentLastDay: 1 }, 'Away keeps its own cap inside the budget');
+  assert.deepEqual(v.away.cap, { hour: 2, day: 10, spentLastHour: 1, spentLastDay: 1, tokensDay: null, tokensLastDay: 0 }, 'Away keeps its own cap inside the budget');
+  // K30: a reflex's firings, kept on its rule after the answer took them; Away labelled as the fallback.
+  assert.deepEqual(s.reflexes[0].recent, [{ at: new Date(NOW - MIN).toISOString(), event: 'souls:said', from: 's_ada' }]);
+  assert.match(v.lines[4], /1 reflex \(last fired 2026-12-05T11:59:00\.000Z\)/);
+  assert.match(v.lines[3], /^Away \(the fallback for a closed agent app\): on,/);
   assert.match(v.lines[1], /Budget: 4 turns an hour, 24 a day, for every Soul and Away together; your own messages are outside it\. Spent 2 in the last hour, 2 in the last day\./);
   assert.match(v.lines[4], /no listener is attached/);
 });
