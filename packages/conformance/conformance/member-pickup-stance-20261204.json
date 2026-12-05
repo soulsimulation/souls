@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-04 #5955: a new immutable Engine v2 mars:deck_beam entry revision declares paired pickup stations 850 mm along and 450 mm across its lying axis (member_stand_mm and new optional signed member_across_mm, state number 64). The two end stations use opposite across signs, preserving the pickup midpoint through the existing Load::stand_at and crew pose composition. The previous revision and the zero-across 800/900 mm diagnostic evidence retain their original bytes. Geometry, contacts, crew sizes, support, collision admission and movement rules are unchanged. No findings or budgets relaxed.",
+  "findings": []
+}

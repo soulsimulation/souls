@@ -1045,6 +1045,8 @@ pub struct Config {
     /// The world's rules and its activity kinds, for the engine's own acts (C2: activities, offers, carrying);
     /// without them those acts are refused `engine-acts-off`.
     pub engine: Option<(replica::tree::Rules, Vec<replica::activity::ActivityKind>)>,
+    #[cfg(test)]
+    controller_tick_observer: Option<Sender<(&'static str, Option<Micros>)>>,
     /// Joins and leaves (C3, #3367): a Soul's first intent births its body here; none, the Souls' bodies are the
     /// ones [`Config::bodies`] makes.
     pub join: Option<Join>,
@@ -1318,6 +1320,8 @@ impl Config {
             follow: None,
             rate: None,
             engine: None,
+            #[cfg(test)]
+            controller_tick_observer: None,
             join: None,
             main_entry: None,
             wear: None,
@@ -5307,12 +5311,17 @@ impl Clock {
             b.runner.carrying(e.carried_loads());
             b.runner.crews(e.crew_bodies(self.replica.tree()));
             let mut memberships: BTreeMap<Id, BTreeSet<Id>> = BTreeMap::new();
-            for (activity, members) in e.activity_groups() {
+            let groups = e.activity_groups();
+            b.runner
+                .holders(actual_holders(self.replica.tree(), &groups));
+            for (activity, members) in groups {
                 for body in members {
                     memberships.entry(body).or_default().insert(activity);
                 }
             }
             b.runner.activity_memberships(memberships);
+        } else {
+            b.runner.holders(BTreeSet::new());
         }
         let mut ended = b.step(now);
         let orders = std::mem::take(&mut b.orders.log);
@@ -5374,6 +5383,7 @@ impl Clock {
         self.forms
             .tick(self.replica.tree(), self.bodies.as_mut(), tick, now);
         if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) {
+            e.controller_tick = Some(b.runner.tick);
             e.tick(
                 self.replica.tree(),
                 &mut b.runner.controller,
@@ -5651,14 +5661,17 @@ impl Clock {
             };
             let (actor, sequence) = (o.actor, o.sequence);
             let r = match (self.engine.as_mut(), self.bodies.as_mut()) {
-                (Some(e), Some(b)) => e.act(
-                    self.replica.tree(),
-                    &mut b.runner.controller,
-                    &mut b.slots,
-                    &b.town,
-                    &a,
-                    now,
-                ),
+                (Some(e), Some(b)) => {
+                    e.controller_tick = Some(b.runner.tick);
+                    e.act(
+                        self.replica.tree(),
+                        &mut b.runner.controller,
+                        &mut b.slots,
+                        &b.town,
+                        &a,
+                        now,
+                    )
+                }
                 _ => Err(Refusal {
                     name: "engine-acts-off",
                     detail: "the world has no rules or no bodies for them".into(),
@@ -8251,11 +8264,17 @@ pub fn start<S: Storage + 'static>(
         engine: engine_parts
             // 0.135 C2: a load is carried as its kind's entry states.
             .map(|(rules, kinds)| {
-                Engine::new(engine_header, rules, kinds, engine_scope)
+                #[allow(unused_mut)]
+                let mut engine = Engine::new(engine_header, rules, kinds, engine_scope)
                     .with_beats(beats)
                     .with_loads(&engine_entries)
                     // 0.135 A2: crews seat parts by the joined-part rule of the world's entries.
-                    .with_structure(&engine_entries)
+                    .with_structure(&engine_entries);
+                #[cfg(test)]
+                {
+                    engine.controller_tick_observer = cfg.controller_tick_observer.take();
+                }
+                engine
             }),
         engine_acts: Vec::new(),
         engine_done: Vec::new(),
@@ -8546,19 +8565,15 @@ pub fn start<S: Storage + 'static>(
                     }
                     continue;
                 }
-                // The ticks due by the clock run first, back to back when behind (K7), so a busy queue never starves
-                // them; then events are taken until the next is due.
-                if let Err(e) = ticker.run_due(&mut *pace, &beat, &mut |n, s| c.tick(n, s)) {
+                // One complete due tick, then one FIFO event: neither catch-up nor a busy queue starves the other.
+                if let Err(e) = ticker.run_one_due(&mut *pace, &beat, &mut |n, s| c.tick(n, s)) {
                     eprintln!("worldd: {}", e.name());
                     break;
                 }
                 thread_quiet.set(c.still(), c.next_due(), c.records);
                 let Ok(due) = ticker.due() else { break };
                 let wait = due - pace.now();
-                if wait <= 0 {
-                    continue;
-                }
-                match rx.recv_timeout(Duration::from_micros(wait as u64)) {
+                match rx.recv_timeout(Duration::from_micros(wait.max(0) as u64)) {
                     Ok(Event::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                     Ok(Event::RunTo { done, .. }) => {
                         let _ = done.send(c.ran());
@@ -9434,6 +9449,58 @@ mod tests {
     use sim::log::{Mem, recover};
     use std::sync::{Condvar, Mutex};
 
+    #[test]
+    fn controller_duration_reaches_actual_tick_and_act_entries() {
+        let seed = toggles::World::build(1, 1, 0);
+        let (body, target) = seed.pairs[0];
+        let (observer, observed) = channel();
+        let mut cfg = Config::new(LINEAGE, 1);
+        cfg.lockstep = true;
+        cfg.measures = false;
+        cfg.tick = Duration::from_micros(100_000);
+        cfg.engine = Some((replica::tree::Rules::default(), Vec::new()));
+        // Observer-only fault injection clears context after the real Engine::tick finishes.
+        // Since ticks precede acts, this makes the act assertion independent of tick assignment.
+        cfg.controller_tick_observer = Some(observer);
+        cfg.bodies = Some(Box::new(|_| {
+            let (town, _) = crate::testbodies::town()?;
+            Bodies::new(town, 125_000)
+        }));
+        let world = start(seed.replica, toggles::rules(), Mem::default(), cfg).unwrap();
+        let mut intent = toggle(body, target, 1, i64::MAX);
+        intent.verb = name("carry:turn");
+        let (reply, replies) = channel();
+        world
+            .events
+            .send(Event::ArrivalAt {
+                tick: 0,
+                bytes: encode(&intent.to_value()).unwrap(),
+                reply,
+            })
+            .unwrap();
+        let (done, ran) = channel();
+        world.events.send(Event::RunTo { tick: 2, done }).unwrap();
+        ran.recv_timeout(Duration::from_secs(30)).unwrap();
+        world.stop();
+        assert!(replies.try_recv().is_ok(), "the served admission answered");
+        let entries: Vec<_> = observed.try_iter().collect();
+        for boundary in ["tick", "act"] {
+            let durations: Vec<_> = entries
+                .iter()
+                .filter(|(name, _)| *name == boundary)
+                .map(|(_, duration)| *duration)
+                .collect();
+            assert!(
+                !durations.is_empty(),
+                "actual {boundary} entry observed: {entries:?}"
+            );
+            assert!(
+                durations.iter().all(|d| *d == Some(125_000)),
+                "{boundary} must receive Runner duration, independently of Config: {durations:?}"
+            );
+        }
+    }
+
     /// K2 (#3934): a link is named a new id when the edit is lowered, so it is reserved at intake as a place is. Before,
     /// an import's links took ids the live counter then gave again: the next edit was refused `id-duplicate`.
     #[test]
@@ -9775,6 +9842,152 @@ mod tests {
             entries,
             "the receipt names the log's entries"
         );
+    }
+
+    /// Catch-up owes more time on every reading, but complete ticks still give FIFO events a turn.
+    #[test]
+    fn a5995_overrun_services_expired_arrivals_and_stop_before_catching_up() {
+        use std::sync::{
+            Barrier,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        const ANCHOR: Micros = 1_000_000;
+        const PERIOD: Micros = 50_000;
+        const ADVANCES: usize = 32;
+        struct OverrunPace {
+            startup: bool,
+            entered: Option<Sender<()>>,
+            gate: Arc<Barrier>,
+            advances: Arc<AtomicUsize>,
+            at: Micros,
+        }
+        impl Pace for OverrunPace {
+            fn now(&mut self) -> Micros {
+                if self.startup {
+                    self.startup = false;
+                    return self.at;
+                }
+                if let Some(entered) = self.entered.take() {
+                    entered.send(()).unwrap();
+                    self.gate.wait();
+                } else if self.advances.load(Ordering::SeqCst) < ADVANCES {
+                    self.advances.fetch_add(1, Ordering::SeqCst);
+                    self.at += 2 * PERIOD;
+                }
+                self.at
+            }
+            fn sleep_until(&mut self, _: Micros) {}
+        }
+
+        let gate = Arc::new(Barrier::new(2));
+        let advances = Arc::new(AtomicUsize::new(0));
+        let (entered, ready) = channel();
+        let seed = toggles::World::build(1, 1, 0);
+        let (body, thing) = seed.pairs[0];
+        let store = Held::new(Vec::new());
+        let mut cfg = Config::new(LINEAGE, 1);
+        cfg.tick = Duration::from_micros(PERIOD as u64);
+        cfg.rate = Some((1, 1));
+        cfg.clock = Some(Box::new(OverrunPace {
+            startup: true,
+            entered: Some(entered),
+            gate: Arc::clone(&gate),
+            advances: Arc::clone(&advances),
+            at: ANCHOR,
+        }));
+        let world = start(seed.replica, toggles::rules(), store.clone(), cfg).unwrap();
+        ready.recv_timeout(Duration::from_secs(30)).unwrap();
+        let (reply, replies) = channel();
+        for sequence in 1..=3 {
+            let intent = toggle(body, thing, sequence, 1);
+            assert!(
+                world
+                    .door()
+                    .arrive(encode(&intent.to_value()).unwrap(), reply.clone())
+            );
+        }
+        let (done, ran) = channel();
+        world.events.send(Event::RunTo { tick: 0, done }).unwrap();
+        world.events.send(Event::Stop).unwrap();
+        let beat = Arc::clone(&world.beat);
+        gate.wait();
+        // Join before any behavioral assertion: the finite script lets the old draining loop stop too.
+        world.stop();
+
+        let first = ANCHOR / PERIOD;
+        assert_eq!(
+            ran.try_recv().unwrap().tick,
+            first + 3,
+            "report follows the fourth completed tick"
+        );
+        assert_eq!(
+            beat.read().0,
+            first + 4,
+            "Stop follows the fifth completed tick"
+        );
+        let used = advances.load(Ordering::SeqCst);
+        assert!(
+            used < ADVANCES,
+            "Stop was serviced while the clock still advanced"
+        );
+        assert!(
+            ANCHOR + used as Micros * 2 * PERIOD > (beat.read().0 + 1) * PERIOD,
+            "Stop was serviced with ticks still owed"
+        );
+        let frames: Vec<_> = replies.try_iter().collect();
+        assert_eq!(frames.len(), 3, "every queued expired intent is answered");
+        for (frame, sequence) in frames.iter().zip(1..=3) {
+            assert_eq!(reason(frame), "intent.expired");
+            let Value::Map(frame) = decode(frame).unwrap().value else {
+                panic!("frame")
+            };
+            let Some(Value::Map(answer)) = frame.get(&2) else {
+                panic!("answer")
+            };
+            assert_eq!(
+                answer.get(&1),
+                Some(&Value::Map(
+                    [(1, Value::Uint(1)), (2, body.to_value())].into()
+                ))
+            );
+            assert_eq!(
+                answer.get(&2),
+                Some(&Value::Uint(sequence)),
+                "attributed FIFO reply"
+            );
+        }
+        let parts: Vec<_> = recover(&store.bytes())
+            .unwrap()
+            .records
+            .iter()
+            .filter(|r| !recorder::is_input(r))
+            .map(|r| Part::read(r).unwrap())
+            .collect();
+        let ticks: Vec<_> = parts
+            .iter()
+            .filter_map(|p| match p.rest.get(&TICK) {
+                Some(Value::Uint(n)) => Some(*n as i64),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            ticks,
+            (first..=first + 3).collect::<Vec<_>>(),
+            "consecutive journal ticks; final idle tick needs no record"
+        );
+        for part in parts {
+            let Some(Value::Uint(n)) = part.rest.get(&TICK) else {
+                continue;
+            };
+            for effect in part.effects {
+                assert_eq!(
+                    effect.envelope.at,
+                    *n as Micros * PERIOD,
+                    "the unchanged mapped tick start"
+                );
+            }
+        }
     }
 
     #[test]
@@ -11714,12 +11927,98 @@ fn made_way_entry(at: Micros, walker: Id, body: Id, from: Vec3, to: Vec3) -> Eff
     }
 }
 
+/// Physical holders are current members named by active contacts, never membership alone. Released contacts
+/// remain in the tree for the page, and an old contact can outlive its member; neither keeps a body in place.
+fn actual_holders(tree: &replica::tree::Tree, groups: &[(Id, Vec<Id>)]) -> BTreeSet<Id> {
+    let mut holders = BTreeSet::new();
+    for (activity, members) in groups {
+        if let Some(holds) = engine::holds_on(tree, *activity)
+            && holds.phase != sim::activity::carry::grips::RELEASED
+        {
+            holders.extend(
+                holds
+                    .holds
+                    .iter()
+                    .filter_map(|h| members.contains(&h.body).then_some(h.body)),
+            );
+        }
+    }
+    holders
+}
+
 /// The event of a still body the world stepped aside ([`made_way_entry`]).
 pub const MADE_WAY: &str = "souls:made-way";
 
 #[cfg(test)]
 mod made_way_tests {
     use super::*;
+
+    #[test]
+    fn actual_holders_exclude_released_and_stale_contacts_and_plain_members() {
+        use sim::activity::carry::grips::{self, Hold, Holds};
+        let mut imported = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+        let activity = imported.nodes["world"];
+        let id = |n| Id::new(Scope([0x4c; 16]), n).unwrap();
+        let (holder, departed, member) = (id(1), id(2), id(3));
+        let groups = vec![(activity, vec![holder, member])];
+        assert!(
+            actual_holders(&imported.tree, &groups).is_empty(),
+            "membership is not holding"
+        );
+        let header = import_eden::header(activity, &imported.rules).unwrap();
+        let mut contacts = Holds {
+            load: imported.nodes["building"],
+            phase: grips::HELD.into(),
+            since: 0,
+            until: None,
+            holds: [holder, departed]
+                .into_iter()
+                .map(|body| Hold {
+                    body,
+                    grip: "test".into(),
+                    at: Vec3::ZERO,
+                    hands: [Vec3::ZERO; 2],
+                })
+                .collect(),
+        };
+        for phase in [grips::HELD, grips::RELEASED, grips::CARRY] {
+            contacts.phase = phase.into();
+            let mut envelope = Clock::own(activity, 0);
+            envelope.sequence = imported.tree.next();
+            let effect = Effect {
+                envelope,
+                body: Body::Changes(recs_of(vec![Change::Set {
+                    node: activity,
+                    by: None,
+                    field: grips::F_GRIPS,
+                    to: Value::Map(contacts.fields(activity).unwrap()),
+                }])),
+                events: None,
+                rest: Rest::new(),
+            };
+            imported
+                .tree
+                .apply(&header, &part_of(&header, &[effect]).unwrap())
+                .unwrap();
+            let got = actual_holders(&imported.tree, &groups);
+            if phase == grips::RELEASED {
+                assert!(
+                    got.is_empty(),
+                    "release retains contact data but removes protection"
+                );
+            } else {
+                assert_eq!(
+                    got,
+                    [holder].into(),
+                    "stale departed contact and plain member are not holders"
+                );
+            }
+            assert!(
+                actual_holders(&imported.tree, &[]).is_empty(),
+                "ended activity's contacts are stale"
+            );
+        }
+    }
 
     /// 0.132 A2-3: the entry for a body the world stepped aside names the world as its actor and cause, is on the
     /// body moved, and its event names the body, the walker it made way for, and where it stood and goes.
