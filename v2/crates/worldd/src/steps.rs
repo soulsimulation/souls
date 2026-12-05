@@ -23,6 +23,7 @@ impl Engine {
         &self,
         tree: &Tree,
         c: &Controller,
+        town: &mut sim::walk::town::Town,
         crew: Id,
         leader: Id,
         walker: Id,
@@ -85,8 +86,20 @@ impl Engine {
         let Ok((ground, feet)) = stands(c, leader) else {
             return false;
         };
+        let target = Vec3::new(p.x + off.x, p.y - carry.load.carried, p.z + off.z);
+        let Ok(view) = town.view_for(leader) else {
+            return false;
+        };
+        // Resolve through the same native endpoint lookup as Bodies::ground_point.
+        let Some((node, point)) = c
+            .body(leader)
+            .and_then(|body| view.level_under(body, target))
+        else {
+            return false;
+        };
         ground == carry.ground
-            && feet == Vec3::new(p.x + off.x, p.y - carry.load.carried, p.z + off.z)
+            && node == ground
+            && feet == point
             && !c.carried(leader)
             && c.input(leader).is_some_and(|i| i.velocity == Vec3::ZERO)
             && c.body(leader).is_some_and(|b| b.linear == Vec3::ZERO)
@@ -5219,7 +5232,7 @@ mod leave_tests {
                 ),
             );
             assert_eq!(
-                e.member_follow_arrival(&tree, &c, child, body, partner),
+                e.member_follow_arrival(&tree, &c, &mut town, child, body, partner),
                 expected,
                 "exact Follow is enabled only at the leader's native admitted endpoint"
             );
