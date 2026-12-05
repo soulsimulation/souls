@@ -14,6 +14,37 @@ function outcome(parent, rows) {
   if (!rows?.some((r) => r.action || r.receipt)) { parent.append(node('p', 'No act result recorded for this wake.', 'muted')); return; }
   for (const r of rows.filter((r) => r.action || r.receipt)) parent.append(node('p', `${r.action?.verbs.join(', ') || 'Act'} · receipt ${r.receipt?.sequence ?? r.action?.sequence ?? 'not recorded'} · ${r.receipt?.phase ?? 'sent; final result not recorded'}${r.receipt?.code ? ` · ${r.receipt.code}` : ''}`, 'evidence'));
 }
+// #6084 (K33): where the Soul is and what it is doing, its client, what runs by itself, and its journal.
+const CURRENT = { current: 'current', behind: 'a newer client is served: ask your agent to upgrade', restart: 'running an older client than the one installed: it changes at its next restart', source: 'run from a source checkout', unknown: 'version not reported' };
+function basicsOf(section, b, meta) {
+  if (!b) { section.append(node('p', 'Nothing more is recorded for this Soul on this computer.', 'muted')); return; }
+  const c = b.client, w = b.where, d = b.doing, a = b.automation;
+  section.append(node('h3', 'Now'));
+  if (!c.running) section.append(node('p', 'Its client is not running on this computer: what follows is what is on disk, as last saved.', 'warning'));
+  section.append(node('p', w ? `At ${w.placeName ?? w.place ?? 'an unnamed place'} in ${w.world ?? meta?.world ?? 'its world'}${w.posture ? ` · ${w.posture}` : ''}${w.seenAt ? ` · seen ${time(w.seenAt)}` : ''}${w.worldDay !== null && w.time ? ` (world day ${w.worldDay}, ${w.time})` : ''}` : 'Where it is: not recorded on this computer yet.'));
+  if (d.status) section.append(node('p', `Its status line: ${d.status}`));
+  if (d.inWorld === false && d.say) section.append(node('p', d.say, 'warning'));
+  section.append(node('p', `Last act sent: ${d.lastActAt ? time(d.lastActAt) : 'none recorded'}${d.unanswered ? ` · ${d.unanswered} waiting for the world's answer` : ''}${d.lastCommand ? ` · last asked of its client: ${d.lastCommand.op}, ${time(d.lastCommand.at)}` : ''}`, 'muted'));
+  if (c.running) section.append(node('p', `Client: ${c.connected ? 'connected to its world' : 'running, not connected to its world'} · ${c.version ? `${c.version}, ` : ''}${CURRENT[c.current] ?? c.current}${c.latest && c.current === 'behind' ? ` (${c.latest})` : ''}.`, c.running && c.connected && c.current === 'current' ? '' : 'warning'));
+  section.append(node('h3', 'What runs by itself'));
+  if (!a.saved) section.append(node('p', 'No saved client state: no wake rules or reflexes recorded.', 'muted'));
+  const budget = a.budget ? `${a.budget.hour ?? 'default'} an hour${a.budget.day !== null ? `, at most ${a.budget.day} a day` : ''}` : 'not set';
+  section.append(node('p', `Wake rules: ${a.wakes.length} · budget ${budget} · ${a.deliveredLastDay} delivered in the last 24 hours${a.queued ? ` · ${a.queued} waiting` : ''}`));
+  for (const r of a.wakes) section.append(node('p', `${r.id} · ${r.why}${r.called ? ' · when its name is said' : ''} · fired ${r.fired}${r.expiresAt ? ` · until ${time(r.expiresAt)}` : ''}`, 'rule'));
+  section.append(node('p', `Schedule: ${a.schedule.length ? `${a.schedule.length} entries` : 'nothing scheduled'}${a.scheduleUnread ? ` · ${a.scheduleUnread} lines could not be read` : ''}`));
+  for (const e of a.schedule) section.append(node('p', `${e.line} · ${e.status}`, 'rule'));
+  section.append(node('p', `Reflexes: ${a.reflexes.length || 'none'}`));
+  for (const r of a.reflexes) section.append(node('p', `${r.id} · when ${r.when} · send ${r.send ?? '?'} · fired ${r.fired}`, 'rule'));
+  section.append(node('h3', 'Journal'));
+  if (!b.journal.lines.length) section.append(node('p', 'No journal on this computer yet.', 'empty'));
+  else {
+    section.append(node('p', `Newest first, from ${b.journal.days} day${b.journal.days === 1 ? '' : 's'} kept. Words from worlds and other Souls are theirs, shown as written.`, 'muted'));
+    const list = node('ol', undefined, 'journal');
+    for (const l of b.journal.lines) { const li = node('li'); li.append(node('span', l.day, 'day'), document.createTextNode(` ${l.line}`)); list.append(li); }
+    section.append(list);
+  }
+  section.append(node('h3', 'While you were away'));
+}
 async function refresh() {
   const notice = document.querySelector('#notice');
   try {
@@ -34,6 +65,7 @@ async function refresh() {
       const section = node('section'); section.id = `soul-${encodeURIComponent(id)}`;
       const link = node('a', meta?.name ?? id); link.href = `#${section.id}`; nav.append(link);
       section.append(node('h2', meta?.name ?? id), node('p', meta?.world ?? 'Local Soul', 'eyebrow'));
+      basicsOf(section, (data.basics ?? []).find((b) => b.soul === id), meta);
       if (!snapshot?.available) section.append(node('p', 'Client unavailable. Current intentions and cancellations cannot be verified; this history may be incomplete.', 'warning'));
       else {
         const state = node('p', snapshot.ownerPresent ? 'Owner chat is present.' : snapshot.restingReason ? `Resting: ${reasonWords(snapshot.restingReason)}.` : snapshot.connected ? 'Client connected.' : 'Client disconnected.');

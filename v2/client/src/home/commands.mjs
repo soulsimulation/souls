@@ -4,6 +4,7 @@
 // adopt <id|grant> [world URL] [--force]; doctor. Adoption prints W2's owner approval link before waiting.
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { CREDENTIALS, Refused, runtimeOf, soulsWithTokens } from './home.mjs';
 import { request } from '../daemon/client.mjs';
 import { localId, pair } from '../pair/pair.mjs';
@@ -330,20 +331,44 @@ export async function dashboard(home) {
     note: 'Read on this machine only: it asks no world, starts no daemon and runs no model.' };
 }
 
+/** #6084: a page left open in the background closes this long after its last request. */
+export const DASHBOARD_IDLE_MS = 60 * 60_000;
+
+/**
+ * #6084 (K33): `dashboard`, one command: the page is started in the background (`dashboard --serve`, detached) and its
+ * address given, for the agent to hand its owner. The page reads this home and its Souls' own clients, nothing else.
+ */
+async function openDashboard(home, { within = 15_000 } = {}) {
+  const { spawn } = await import('node:child_process');
+  const cli = fileURLToPath(new URL('../cli/souls.mjs', import.meta.url));
+  const child = spawn(process.execPath, [cli, 'dashboard', '--serve'], { detached: true, stdio: ['ignore', 'pipe', 'ignore'], env: { PATH: process.env.PATH ?? '', SOULS_HOME: home } });
+  const said = await new Promise((ok) => {
+    let buf = '';
+    const done = (v) => { clearTimeout(timer); child.stdout.destroy(); child.unref(); ok(v); };
+    const timer = setTimeout(() => done(null), within);
+    child.stdout.on('data', (d) => { buf += d; const k = buf.indexOf('\n'); if (k >= 0) { try { done(JSON.parse(buf.slice(0, k))); } catch { done(null); } } });
+    child.on('error', () => done(null));
+    child.on('exit', () => done(null));
+  });
+  if (!said?.ok || typeof said.url !== 'string') return { ok: false, code: 'dashboard-not-started', detail: 'the local page did not start: try `dashboard` again; `dashboard --json` gives the same facts as text' };
+  return { ok: true, url: said.url, pid: child.pid, note: 'Give your owner this address to open in their browser. The page runs on this computer only and reads only this home; it closes after an hour unused, and `dashboard` again gives a new address.' };
+}
+
 export async function homeCommand(home, command, args = [], options = {}) {
   const asAt = args.indexOf('--as'), as = asAt < 0 ? undefined : args[asAt + 1];
   if (['login', 'accounts', 'logout'].includes(command)) return accountCommand(home, command, args);
   if (command === 'list') return args.includes('--account') ? accountList(home, as) : { ok: true, souls: listSouls(home) };
   if (command === 'dashboard') {
-    if (args.includes('--serve')) {
+    if (args.length === 1 && args[0] === '--json') return dashboard(home);
+    if (args.length === 1 && args[0] === '--serve') {
       // Loaded here only: `look` and every other command never load the page server or node:http.
-      const { startDashboard } = await import('./dashboard.mjs');
-      const { automationView } = await import('./automation.mjs');
-      const page = await startDashboard({ read: () => dashboard(home), cancel: (soul, id) => cancelIntention(home, soul, id, listSouls(home)), automation: () => automationView({ home }) });
-      return { ok: true, url: page.url, automation: page.automation, note: 'Open this local review in your browser; automation is its Automation page. Keep this command running; Ctrl-C closes it. Ordinary dashboard preserves JSON output.' };
+      const [{ startDashboard }, { soulBasics }, { automationView }] = await Promise.all([import('./dashboard.mjs'), import('./dashboard-data.mjs'), import('./automation.mjs')]);
+      const read = async () => { const d = await dashboard(home); return { ...d, basics: await soulBasics(home, d.souls) }; };
+      const page = await startDashboard({ read, cancel: (soul, id) => cancelIntention(home, soul, id, listSouls(home)), automation: () => automationView({ home }), idleMs: DASHBOARD_IDLE_MS });
+      return { ok: true, url: page.url, automation: page.automation, note: 'Open this local page in your browser; automation is its Automation page. It closes after an hour unused, or with Ctrl-C. Ordinary dashboard preserves JSON output.' };
     }
-    if (args.length) throw new Refused('dashboard-usage', 'dashboard [--serve]');
-    return dashboard(home);
+    if (args.length) throw new Refused('dashboard-usage', 'dashboard [--json]');
+    return openDashboard(home, options);
   }
   if (command === 'news') return newsCommand(home, args);
   // #3707: the agent's profile, retire and revoke (today's commands). profile names its Soul by --soul.
