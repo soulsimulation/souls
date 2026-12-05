@@ -83,10 +83,21 @@ export const ERRANDS = [
   { id: 'leave-hold-hands', does: 'join', run: (s) => s.cli('together', 'leave', 'hold-hands') },
   { id: 'say-otto', does: 'speak', run: (s) => s.cli('say', 'good to see you, Otto') },
   { id: 'walk-kitchen-3', does: 'walk', run: async (s) => s.act(await s.id('kitchen')) },
+  // K49 (#6191): likely but wrong forms, counted apart: each should be refused on the Soul's machine with a `try`
+  // (nothing sent), and that `try`, sent next, accepted by the world
+  { id: 'wrong-walk-name', does: 'walk', wrong: true, run: (s) => s.helped('walk:living room') },
+  { id: 'wrong-sit-phrase', does: 'sit', wrong: true, run: (s) => s.helped('sit:the sofa in the living room') },
+  { id: 'wrong-walk-no-colon', does: 'walk', wrong: true, run: (s) => s.helped('walk', 'lamp') },
+  { id: 'wrong-sit-no-colon', does: 'sit', wrong: true, run: async (s) => s.helped('sit', await s.id('armchair')) },
+  { id: 'wrong-not-offered', does: 'use', wrong: true, run: async (s) => s.helped(`straighten:${await s.id('sofa')}`) },
+  { id: 'wrong-walk-kitchen', does: 'walk', wrong: true, run: (s) => s.helped('walk:kitchen') },
   // probes: each aims at one refusal cause
   { id: 'probe-ranked', does: 'sit', probe: 'accepted-rank-unstated', run: async (s) => s.act(`sit:${await s.id('kitchen chair 1')}`, `sit:${await s.id('kitchen chair 2')}`) },
   { id: 'probe-lamp-on-again', does: 'use', probe: 'stopped-locally', run: async (s) => s.act(`switch_on:${await s.id('lamp')}`) },
-  { id: 'probe-wrong-verb', does: 'sit', probe: 'refused-never', run: async (s) => s.act(`eat:${await s.id('kitchen chair 2')}`) },
+  // K49: `eat:<chair>` is refused on the Soul's machine now, so the world's own refusal is reached by the exact form,
+  // which the client does not check; its answer carries the client's detail and try (the world gives none)
+  { id: 'probe-wrong-verb', does: 'sit', probe: 'refused-never', run: async (s) => s.cli('act', '--request-json',
+    JSON.stringify({ op: 'act', verb: `${await s.ns()}:eat`, target: await s.id('kitchen chair 2'), params: {} })) },
   { id: 'probe-taken-seat', does: 'sit', probe: 'refused-stale', run: async (s) => {
     const chair = await s.id('kitchen chair 1');
     await s.cli('look');
@@ -117,9 +128,11 @@ export function scorecard(records, windows, { stats = null, commands = [] } = {}
     const cause = first ? (firstAnswer.get(first.seq) ?? 'unanswered') : 'not-sent';
     return { id: w.id, does: w.does, ...(w.probe ? { probe: w.probe } : {}), sends: sends.length, cause,
       achieved: sends.some((x) => achieved.has(x.seq)), ...(!ACCEPTED.has(cause) && w.answer?.code ? { code: w.answer.code } : {}),
-      ...(w.answer?.rose ? { rose: true } : {}) };
+      ...(w.answer?.rose ? { rose: true } : {}),
+      // K49: a wrong form is helped when the client refused it with a `try` and sent nothing; its sends are the try's
+      ...(w.wrong ? { wrong: true, helped: w.answer?.helped === true, ...(w.answer?.wrong ? { refusedAs: w.answer.wrong.code } : {}) } : {}) };
   });
-  const ordinary = errands.filter((e) => !e.probe), probes = errands.filter((e) => e.probe);
+  const ordinary = errands.filter((e) => !e.probe && !e.wrong), probes = errands.filter((e) => e.probe), wrong = errands.filter((e) => e.wrong);
   const tally = (list) => Object.fromEntries([...CAUSES, 'unanswered', 'not-sent'].map((c) => [c, list.filter((e) => e.cause === c).length]).filter(([c, n]) => n || CAUSES.includes(c)));
   const allSends = windows.flatMap((w) => records.slice(w.from, w.to).filter((r) => r.k === 'send'));
   const refusals = {};
@@ -134,6 +147,8 @@ export function scorecard(records, windows, { stats = null, commands = [] } = {}
     errands: errands.length,
     ordinary: { errands: ordinary.length, acceptedFirstTry: acceptedFirst, firstTry: ordinary.length ? Math.round((acceptedFirst / ordinary.length) * 1000) / 10 : null, byCause: tally(ordinary) },
     probes: { errands: probes.length, byCause: tally(probes), reached: probesReached, unreachable: UNREACHABLE },
+    // K49 (#6191): wrong forms refused on the Soul's machine with a `try`, and that try accepted by the world next
+    wrongForms: { errands: wrong.length, helped: wrong.filter((e) => e.helped).length, helpedThenAccepted: wrong.filter((e) => e.helped && ACCEPTED.has(e.cause)).length },
     refusalsByCause: refusals,
     achievedActs,
     perAchievedAct: {
@@ -146,9 +161,10 @@ export function scorecard(records, windows, { stats = null, commands = [] } = {}
 
 /** A line per errand and the summary, for a terminal. */
 export function printable(card) {
-  const lines = card.list.map((e) => `${ACCEPTED.has(e.cause) ? 'ok  ' : 'NO  '}${e.id.padEnd(22)} ${e.does.padEnd(6)} ${e.cause}${e.probe ? ` (probe for ${e.probe})` : ''}${e.achieved ? '' : ' [not achieved]'}${e.code ? ` ${e.code}` : ''}${e.rose ? ' (rose and sent again)' : ''}`);
-  const o = card.ordinary, p = card.perAchievedAct;
+  const lines = card.list.map((e) => `${ACCEPTED.has(e.cause) && (!e.wrong || e.helped) ? 'ok  ' : 'NO  '}${e.id.padEnd(22)} ${e.does.padEnd(6)} ${e.cause}${e.probe ? ` (probe for ${e.probe})` : ''}${e.wrong ? (e.helped ? ` (refused here as ${e.refusedAs}, its try sent)` : ' (not helped)') : ''}${e.achieved ? '' : ' [not achieved]'}${e.code ? ` ${e.code}` : ''}${e.rose ? ' (rose and sent again)' : ''}`);
+  const o = card.ordinary, p = card.perAchievedAct, w = card.wrongForms;
   lines.push('', `first-try acceptance: ${o.acceptedFirstTry}/${o.errands} ordinary errands (${o.firstTry}%)`,
+    `wrong forms helped, then accepted on the next try: ${w.helpedThenAccepted}/${w.errands} (helped ${w.helped})`,
     `refusals by cause (every intent sent): ${JSON.stringify(card.refusalsByCause)}`,
     `probes reached: ${JSON.stringify(card.probes.reached)}; unreachable: ${Object.keys(card.probes.unreachable).join(', ')}`,
     `per achieved act (${card.achievedActs}): seat ${p.seat.commands} commands, ${p.seat.bytes} bytes; client stats ${p.stats?.commands} commands, ${p.stats?.bytes} bytes`);
@@ -184,6 +200,15 @@ export async function run({ dir, log = console.log }) {
     const s = {
       cli, otto,
       act: (...acts) => cli('act', ...acts, '--wait'),
+      /** K49: a wrong form, then, when the client refused it with a `try` and sent nothing, that `try`. */
+      async helped(...acts) {
+        const first = await cli('act', ...acts, '--wait');
+        if (first.ok !== false || first.sent !== false || !first.try?.act) return { ...first, helped: false };
+        const then = await cli('act', first.try.act, '--wait');
+        return { ...then, helped: true, wrong: { code: first.wrong ?? first.code, detail: first.detail, try: first.try.act } };
+      },
+      /** The world's namespace, from the newest act's receipt (`<ns>:walk`). */
+      async ns() { return String((await cli('receipt')).receipt?.verbs?.[0] ?? '').split(':')[0]; },
       /** The first id `find` gives for `words` in HOUSE, else anywhere; `named`: the thing named exactly `words`. */
       async id(words, { named = false } = {}) {
         const found = (await cli('find', words)).found ?? [];
@@ -214,8 +239,8 @@ export async function run({ dir, log = console.log }) {
       const from = trace.read().length;
       let answer;
       try { answer = await e.run(s); } catch (err) { answer = { ok: false, code: 'battery-error', why: String(err?.message ?? err).slice(0, 200) }; }
-      windows.push({ id: e.id, does: e.does, probe: e.probe, from, to: trace.read().length, answer });
-      log(`${e.id}: ${JSON.stringify(answer?.phase ?? answer?.code ?? answer?.ok)}${answer?.why ? ` ${answer.why}` : ''}`);
+      windows.push({ id: e.id, does: e.does, probe: e.probe, wrong: e.wrong, from, to: trace.read().length, answer });
+      log(`${e.id}: ${JSON.stringify(answer?.phase ?? answer?.code ?? answer?.ok)}${answer?.why ? ` ${answer.why}` : ''}${answer?.wrong ? ` after ${JSON.stringify(answer.wrong)}` : ''}${e.probe === 'refused-never' ? ` ${JSON.stringify({ code: answer?.code, detail: answer?.detail, try: answer?.try })}` : ''}`);
     }
     // late answers (a receipt after the CLI returned) are in the trace by now
     await new Promise((r) => setTimeout(r, 1000));
