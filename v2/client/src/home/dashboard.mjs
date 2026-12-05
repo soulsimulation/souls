@@ -4,10 +4,13 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { HTML, CSS } from './dashboard-assets.mjs';
 const asset = (name) => readFileSync(new URL(name, import.meta.url));
-export async function startDashboard({ read, cancel }) {
+// #6084: `idleMs`, when given, closes the page that long after its last request, so one left in the background ends.
+export async function startDashboard({ read, cancel, idleMs = null }) {
   const token = randomBytes(32).toString('hex');
-  let origin;
+  let origin, idle = null;
+  const rest = () => { if (!idleMs) return; clearTimeout(idle); idle = setTimeout(() => { server.close(); server.closeAllConnections(); }, idleMs); idle.unref(); };
   const server = createServer(async (req, res) => {
+    rest();
     const send = (status, body, type = 'application/json') => { res.writeHead(status, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'" }); res.end(type === 'application/json' ? JSON.stringify(body) : body); };
     if (req.headers.host !== new URL(origin).host || (req.headers.origin && req.headers.origin !== origin) || (req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site']))) return send(403, { ok: false, code: 'local-only' });
     const path = req.url;
@@ -29,5 +32,6 @@ export async function startDashboard({ read, cancel }) {
   server.requestTimeout = 5000; server.headersTimeout = 5000;
   await new Promise((ok, fail) => { server.once('error', fail); server.listen(0, '127.0.0.1', ok); });
   origin = `http://127.0.0.1:${server.address().port}`;
+  rest();
   return { server, url: `${origin}/#${token}` };
 }

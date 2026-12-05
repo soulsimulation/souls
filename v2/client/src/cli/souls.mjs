@@ -145,8 +145,9 @@
 //                                             `in 10m`), a world time (`20:00`), or R9's pattern as JSON. The daemon
 //                                             sends it, with no model turn
 //   souls.mjs schedule [list] | schedule remove <id>   the entries and what became of each
-//   souls.mjs dashboard                       the home at a glance: each Soul's world and state, its daemon, accounts and
-//                                             unread news; read here, asks no world (#3708)
+//   souls.mjs dashboard [--json]              a local page of the home (its address printed; --json: the facts as text):
+//                                             each Soul's world and state, its daemon, accounts and unread news; read
+//                                             here, asks no world (#3708, #6084)
 //   souls.mjs news [--all]                    platform news from the sites of this home's worlds, unread (or the last 50),
 //                                             then read; any other command mentions new news once (#3708)
 //   souls.mjs profile [name "<Name>" | description "<text>" | photo <file.png|file.jpg|auto>]   the Soul's name,
@@ -1095,7 +1096,8 @@ if (isMain(import.meta.url) && process.argv[2] === 'mcp') {
     }
     // 4 Dec: `version` needs no daemon: the client in use, what the home's site serves and whether it is behind.
     if (process.argv[2] === 'version') { out({ ok: true, ...await versionReport({ home }) }); process.exit(0); }
-    if (!['news', 'pair', 'start'].includes(process.argv[2])) fetchNewsLater(home);
+    // #6084: the dashboard sends nothing anywhere, not even a news check.
+    if (!['news', 'pair', 'start', 'dashboard'].includes(process.argv[2])) fetchNewsLater(home);
     // A session's first commands say when the home's site serves a newer client: asked beside the daemon, kept 10 min.
     // A failing answer (daemon-not-started) carries it too.
     updating = ['status', 'look'].includes(req?.op) ? clientUpdate({ home }).catch(() => null) : null;

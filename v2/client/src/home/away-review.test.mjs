@@ -45,7 +45,7 @@ test('empty and missing/off state are explicit; JSON dashboard still works witho
   const home = fixture(t);
   const review = await readAwayReview(home, [{ id: A }, { id: B }]);
   assert.equal(review.mode, 'off'); assert.equal(review.events.length, 0);
-  assert.equal((await homeCommand(home, 'dashboard')).away.mode, 'off');
+  assert.equal((await homeCommand(home, 'dashboard', ['--json'])).away.mode, 'off');
   writeFileSync(join(home, 'away/state.json'), '{');
   assert.equal((await readAwayReview(home, [])).mode, 'unknown');
 });
@@ -115,7 +115,7 @@ test('served client retains browser assets and HOME_COMMANDS forwards --serve wi
   });
   assert.equal(line.ok, true);
   const url = new URL(line.url);
-  assert.match(await (await fetch(url)).text(), /While you were away/);
+  assert.match(await (await fetch(url)).text(), /Your Souls/);
   assert.match(await (await fetch(new URL('/style.css', url))).text(), /color-scheme/);
   assert.match(await (await fetch(new URL('/app.mjs', url))).text(), /textContent/);
   assert.match(await (await fetch(new URL('/inbox-review.mjs', url))).text(), /Historical gateway loss reports may overlap/);
