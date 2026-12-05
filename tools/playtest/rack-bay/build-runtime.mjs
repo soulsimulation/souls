@@ -1,5 +1,6 @@
 import {waitForFilmArt} from './film-ready.mjs';
 import {launchFilmBrowser, filmBrowserBackend} from './film-browser.mjs';
+import {readFilmTrack, routeFilmTrack, startFilmTrack} from './film-track.mjs';
 // Local joined-build runtime. Setup may create and propose; measured builders
 // send one activity:join each. Everything afterward is observation.
 import {existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync} from 'node:fs';
@@ -62,6 +63,8 @@ export async function main(argv = process.argv.slice(2)) {
   const staged = preset === 'focused_frame' ? null : setupParts(preset, null);
   const selection = Object.hasOwn(V1_BUILD_CASES, preset) ? v1BuildPlan(preset) : null;
   const recording = argv.includes('--record');
+  if (opt('camera-track') && !recording) throw Error('film camera track requires recording');
+  const cameraTrack = readFilmTrack(REPO_ROOT, opt('camera-track'));
   const bodiesDir = opt('bodies') ? localOutputPath(REPO_ROOT, opt('bodies')) : undefined;
   const bodies = filmBodies(opt('body-presets') ? JSON.parse(readFileSync(localOutputPath(REPO_ROOT, join(bodiesDir ?? '', 'bodies.json')))) : null, opt('body-presets'), count + 1);
   const artifacts = prebuiltArtifacts(REPO_ROOT, {bin: opt('bin'), pkg: opt('pkg')});
@@ -73,6 +76,7 @@ export async function main(argv = process.argv.slice(2)) {
   Object.assign(process.env, env);
   const pin = focusedPin(REPO_ROOT, opt('artifact-pin'), artifacts);
   writeFileSync(join(dir, 'artifact-pin.json'), pin.manifest);
+  if (cameraTrack) writeFileSync(join(dir, 'camera-track.json'), cameraTrack.bytes);
   const fixturePin = selection ? fixtureReaderPin({root:REPO_ROOT,file:opt('fixture-pin'),executable,engineHead:JSON.parse(pin.manifest).engineHead}) : null;
   const focus = preset === 'focused_frame' ? focusedFrame({frame: pin.frame, bay: JSON.parse(readFileSync(join(pin.checkout, 'content/kinds/construction/deck_bay.json')))}) : null;
   if (focus && count !== focus.crew) throw Error('focused frame requires two join-only builders');
@@ -92,7 +96,7 @@ export async function main(argv = process.argv.slice(2)) {
   }
   const slotMm = (kind, n) => Object.values(kinds.get(kind)?.slots ?? {})[n - 1]?.at_mm ?? null;
   const seats = [], setupActors = ['setup-proposer'];
-  let run, viewer, god, browser, context, capture, observer, video, measurement;
+  let run, viewer, god, browser, context, capture, observer, video, measurement, filmPage;
   const invariants = [];
   const samples = [], codes = namesInSource();
   return preserveBuildFailure(async () => {
@@ -152,9 +156,13 @@ export async function main(argv = process.argv.slice(2)) {
     if (recording) {
       browser = await launchFilmBrowser(REPO_ROOT, opt('browser-cache'));
       context = await browser.newContext({viewport: {width: 1280, height: 720}, recordVideo: {dir: join(dir, 'video'), size: {width: 1280, height: 720}}});
-      const page = await context.newPage(), [eye, at] = CAMERAS.wide;
+      const page = await context.newPage(), [eye, at] = cameraTrack
+        ? [cameraTrack.shot.track.samples[0].position.join(','), cameraTrack.shot.track.samples[0].target.join(',')]
+        : CAMERAS.wide;
+      filmPage = page;
+      await routeFilmTrack(page, cameraTrack);
       video = page.video();
-      await page.goto(`${run.page}?hour=12:00&eye=${eye}&at=${at}`);
+      await page.goto(`${run.page}?hour=12:00&eye=${eye}&at=${at}${cameraTrack ? '&shot=1&track=/__rack/shot.json' : ''}`);
       await waitForFilmArt(page);
       writeFileSync(join(dir, 'browser-backend.json'), JSON.stringify(await filmBrowserBackend(page)));
       await sleep(8000);
@@ -168,6 +176,7 @@ export async function main(argv = process.argv.slice(2)) {
           saveSetup:setup=>writeFileSync(join(dir,'physical-setup.json'),evidenceJson(setup))});
         if (selection) measurement.fixture=checkPreparedFixture({root:REPO_ROOT,executable,pin:fixturePin,worldDir:join(run.world.dir,'world'),
           output:dir,events:[...setupEvents,measurement.marker],anchorBody:proposer.info().body,ground,planId,stocks:[...expected],selection,env});
+        if (cameraTrack) await startFilmTrack(filmPage);
         return {activity: clientKey(activity), setupActors, places: slots};
       },
       timeoutMs: seconds * 1000,
@@ -206,6 +215,7 @@ export async function main(argv = process.argv.slice(2)) {
       const path = await video.path();
       const probe = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,avg_frame_rate', '-of', 'json', path], {encoding: 'utf8'}));
       film = {...filmVideo(probe.streams?.[0]), bodies};
+      if (cameraTrack) film.camera = {sha256:cameraTrack.sha256,move:cameraTrack.shot.move,seconds:cameraTrack.shot.seconds,interface:'souls-shot/1'};
       writeFileSync(join(dir, 'film.json'), JSON.stringify(film, null, 2));
     }
     const physical = physicalVerdict(invariants);
