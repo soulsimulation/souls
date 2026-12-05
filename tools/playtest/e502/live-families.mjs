@@ -89,11 +89,12 @@ export function measure(logs, { lead, start }) {
 
 /** One seat: a fresh home, paired the ordinary way and approved by its own test owner, then started. Its agent's
  *  `eden.mjs` is the served client behind a wrapper that logs each command (live.mjs); the cast's own calls use the
- *  served client directly and are not logged. → {name, index, folder, env, soul, body, cli, log} */
+ *  served client directly and are not logged, as is the `listen --follow` that hands the agent its turns (the wrapper
+ *  passes output on only when a command ends). → {name, index, folder, env, soul, body, cli, log, client} */
 async function pairSeat({ world, page, dir, client, name, index }) {
   const folder = join(dir, 'seats', name.toLowerCase()), log = join(folder, 'commands.jsonl');
   mkdirSync(folder, { recursive: true });
-  writeFileSync(join(folder, 'eden.mjs'), wrapperSource({ cli: client, log }));
+  writeFileSync(join(folder, 'eden.mjs'), seatWrapper({ cli: client, log }));
   copyFileSync(SKILL, join(folder, 'skill.md'));
   const env = { PATH: process.env.PATH, HOME: process.env.HOME, SOULS_HOME: join(folder, '.souls'), BRAIN_MODE: 'fake' };
   const cli = (...words) => {
@@ -109,10 +110,16 @@ async function pairSeat({ world, page, dir, client, name, index }) {
   cli('start');
   for (const until = Date.now() + 60_000; Date.now() < until; await sleep(250)) {
     const s = cli('status');
-    if (s.connected && !s.syncing && s.body && s.soul) return { name, index, folder, env, soul: s.soul, body: s.body, cli, log };
+    if (s.connected && !s.syncing && s.body && s.soul) return { name, index, folder, env, soul: s.soul, body: s.body, cli, log, client };
   }
   throw new Error(`${name}: the paired Soul did not arrive`);
 }
+
+/** live.mjs's logging wrapper, except that `listen` streams its lines as the served client prints them (the wrapper
+ *  passes output on only when a command ends, and `listen --follow` does not end); its start is logged. */
+export const seatWrapper = ({ cli, log }) => wrapperSource({ cli, log }).replace(
+  'const r = spawnSync(',
+  `if (words[0] === 'listen') { appendFileSync(${JSON.stringify(log)}, JSON.stringify({ at: t, ms: 0, words, answer: { ok: true, streamed: true }, by: 'agent' }) + '\\n'); const l = spawnSync(process.execPath, [${JSON.stringify(cli)}, ...words], { env: { ...process.env, SOULS_HOME: new URL('./.souls', import.meta.url).pathname, BRAIN_MODE: 'fake' }, stdio: 'inherit' }); process.exit(l.status ?? 1); }\nconst r = spawnSync(`);
 
 /** The case's fixed camera by the take path, 1280x720 at 30 fps, until stop(). */
 async function film({ url, dir, seconds, camera, log }) {
@@ -177,7 +184,7 @@ export async function run({ family, dir, minutes = 12, filmIt = false, model = n
     for (const s of seats) {
       const a = agentOf({ seat: s, model, log: say, limited: (who) => { limitedBy ??= who; }, tainted: (what) => { taintedBy ??= what; }, names });
       agents.push(a);
-      const p = spawn(process.execPath, [join(s.folder, 'eden.mjs'), 'listen', '--follow'], { cwd: s.folder, env: s.env, stdio: ['ignore', 'pipe', 'ignore'], detached: true });
+      const p = spawn(process.execPath, [s.client, 'listen', '--follow'], { cwd: s.folder, env: s.env, stdio: ['ignore', 'pipe', 'ignore'], detached: true });
       let buf = '';
       p.stdout.on('data', (d) => {
         buf += d; const lines = buf.split('\n'); buf = lines.pop();
