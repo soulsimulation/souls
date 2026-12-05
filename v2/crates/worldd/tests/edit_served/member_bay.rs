@@ -410,7 +410,7 @@ fn a1_v1_last_sheet_with_near_preparation_after_four_joins() {
         ),
         "only the final-sheet stock staging changes"
     );
-    last_sheet_with_preparation("ms-v1-last-sheet", PLAN, PREPARATION);
+    last_sheet_with_preparation("ms-v1-last-near", PLAN, PREPARATION);
 }
 
 fn last_sheet_with_preparation(tag: &str, plan: &str, preparation: &str) {
@@ -465,7 +465,7 @@ fn a1_v1_two_sheets_with_near_final_preparation_after_four_joins() {
         replica::encode::to_hex(&replica::ids::sha256(PREPARATION.as_bytes())),
         "2976fdc72b4671fbe7da0a79ea75bc10af0a6ed1602027ca95ed7f66c5f4ce4f"
     );
-    two_sheets_with_preparation(PLAN, PREPARATION);
+    two_sheets_with_preparation("ms-v1-two-sheets", PLAN, PREPARATION);
 }
 
 /// Separate staging candidate; the prior unannounced-stall RED remains preserved.
@@ -487,14 +487,14 @@ fn a1_v1_two_sheets_with_both_near_preparation_after_four_joins() {
         replica::encode::to_hex(&replica::ids::sha256(PREPARATION.as_bytes())),
         "9f6449e47c63d6ce94034d4db7644b272b637908954a0c1276b18c6ecdad5943"
     );
-    two_sheets_with_preparation(PLAN, PREPARATION);
+    two_sheets_with_preparation("ms-v1-two-near", PLAN, PREPARATION);
 }
 
-fn two_sheets_with_preparation(plan: &str, preparation: &str) {
+fn two_sheets_with_preparation(tag: &str, plan: &str, preparation: &str) {
     use super::*;
     const LOOSE: &[&str] = &["sheet_1_1", "sheet_1_2"];
     let mut c = super::member_steps::Case::exact_plan_loose_with_preparation(
-        "ms-v1-two-sheets",
+        tag,
         plan,
         preparation,
         LOOSE,
