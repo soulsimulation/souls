@@ -185,8 +185,33 @@ fn unobstructed_turned_feed_retains_its_native_plan_baseline() {
         .expect("an unobstructed turned feed remains admitted");
     assert_ne!(from.1, to.1);
     assert_eq!(plan.via, (Vec3::new(from.0.x, to.0.y, from.0.z), from.1));
-    // Freeze the complete native plan after this baseline probe, before a production change.
-    eprintln!("NATIVE_FED_COMPATIBILITY_BASELINE={plan:#?}");
+    // Entire admitted native plan captured at 61565e20, before any fallback source change.
+    assert_eq!((plan.rise, plan.slide), (2_400_000, 5_950_000));
+    assert_eq!(
+        plan.walks
+            .iter()
+            .map(|walk| (walk.body, walk.from, walk.to, walk.speed))
+            .collect::<Vec<_>>(),
+        vec![
+            (
+                id(2),
+                Vec3::new(63_868_107, 0, -23_414_556),
+                Vec3::new(66_240_900, 0, -23_372_824),
+                405_669
+            ),
+            (
+                id(4),
+                Vec3::new(61_386_308, 0, -23_454_908),
+                Vec3::new(63_759_101, 0, -23_413_176),
+                405_669
+            ),
+        ]
+    );
+    assert!(plan.lets.is_empty(), "the admitted plan releases nobody");
+    assert!(
+        plan.asides.is_empty(),
+        "the admitted plan steps nobody aside"
+    );
 }
 
 #[test]
