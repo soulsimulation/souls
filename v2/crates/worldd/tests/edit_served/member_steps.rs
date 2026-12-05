@@ -701,6 +701,15 @@ impl Case {
     }
 
     pub fn join(&mut self) {
+        self.join_from(0);
+    }
+
+    /// Explicit authored participant setup: one ordinary Walk precedes each original join.
+    pub fn join_after_setup_walks(&mut self) {
+        self.join_from(1);
+    }
+
+    fn join_from(&mut self, prior_commands: u64) {
         assert!(
             self.hands
                 .iter()
@@ -715,11 +724,15 @@ impl Case {
         let activity = created_by(&self.w, &got.entries, "mars:carry_activity@");
         for hand in &mut self.hands {
             assert_eq!(
-                hand.sequence, 0,
-                "measured participant sent no setup commands"
+                hand.sequence, prior_commands,
+                "participant command history matches the explicit setup contract"
             );
             let got = hand.act("activity:join", activity, BTreeMap::new());
-            assert_eq!(hand.sequence, 1, "the participant sends exactly one join");
+            assert_eq!(
+                hand.sequence,
+                prior_commands + 1,
+                "the participant sends exactly one join after its explicit setup"
+            );
             assert_eq!(got.kind, 1, "join: {got:?}");
             let join = logged(&self.w)
                 .iter()

@@ -193,8 +193,8 @@ fn a1_v1_six_place_prefix_with_normal_two_bay_plan_after_four_joins() {
     c.replay();
 }
 
-// Exact candidate data and native loose setup shared by its prefix and full-recipe controls.
-fn eastern_future_beam_candidate_case(tag: &str) -> super::member_steps::Case {
+// Exact candidate data shared by the native loose and static-prefix controls.
+fn eastern_future_beam_candidate_preparation() -> &'static str {
     use super::*;
     const PLAN: &str = include_str!("member_bay_two_bays_v1.json");
     const ORIGINAL: &str = include_str!("member_bay_preparation_two_bays_v1.json");
@@ -600,7 +600,18 @@ fn eastern_future_beam_candidate_case(tag: &str) -> super::member_steps::Case {
         json::parse(&expected).unwrap().to_json(),
         "only the three authored future-stock x fields change; formatting is immaterial"
     );
-    let c = super::member_steps::Case::exact_plan_with_preparation(tag, PLAN, PREPARATION, 4);
+    PREPARATION
+}
+
+// Every stock starts loose in the original prefix and full-recipe controls.
+fn eastern_future_beam_candidate_case(tag: &str) -> super::member_steps::Case {
+    use super::*;
+    let c = super::member_steps::Case::exact_plan_with_preparation(
+        tag,
+        include_str!("member_bay_two_bays_v1.json"),
+        eastern_future_beam_candidate_preparation(),
+        4,
+    );
     assert_eq!(c.places.len(), 25);
     assert_eq!(c.parts.len(), 25);
     assert_eq!(
@@ -721,6 +732,153 @@ fn a1_v1_twenty_five_places_with_eastern_future_beam_candidate_after_four_joins(
             "the sixth actual beam retains both native frame joints"
         );
     }
+    c.replay();
+}
+
+/// Authored eleven-part supported prefix, not a restored full-run checkpoint: no claims are seeded.
+/// All fourteen future stocks, including all four competing sheets, remain loose and world-selected.
+#[test]
+fn a1_v1_two_sheets_with_future_stock_competition_after_setup_walks_and_four_joins() {
+    use super::*;
+    use sim::activity::carry::grips::{self, Holds};
+    const LOOSE: &[&str] = &[
+        "sheet_1_1",
+        "sheet_1_2",
+        "frame_3",
+        "beam_2_high_l",
+        "beam_2_high_r",
+        "beam_2_low_l",
+        "beam_2_low_r",
+        "joist_2_1",
+        "joist_2_2",
+        "joist_2_3",
+        "joist_2_4",
+        "joist_2_5",
+        "sheet_2_1",
+        "sheet_2_2",
+    ];
+    let mut c = super::member_steps::Case::exact_plan_loose_with_preparation(
+        "ms-v1-sheet-competition",
+        include_str!("member_bay_two_bays_v1.json"),
+        eastern_future_beam_candidate_preparation(),
+        LOOSE,
+        4,
+    );
+    assert_eq!(c.places.len(), 25);
+    assert_eq!(c.parts.len(), 25);
+    let (copy, _) = served_copy(&c.w);
+    for p in &c.places {
+        assert_eq!(
+            worldd::assembly::in_slot(copy.tree(), c.site, p.number),
+            (!LOOSE.contains(&p.name.as_str())).then_some(c.parts[&p.name]),
+            "only the first eleven authored parts start seated: {}",
+            p.name
+        );
+        if LOOSE.contains(&p.name.as_str()) {
+            let node = copy
+                .tree()
+                .node(copy.tree().handle(c.parts[&p.name]).unwrap())
+                .unwrap();
+            assert_eq!(node.parent(), Some(c.w.ground));
+            assert!(matches!(node.place().unwrap().support,
+                Support::Surface { surface, height: 0 } if surface == c.w.ground));
+        }
+    }
+    for (name, at) in [
+        ("sheet_1_1", v3(69_300_000, 0, -27_660_000)),
+        ("sheet_1_2", v3(62_500_000, 0, -24_841_000)),
+        ("sheet_2_1", v3(62_700_000, 0, -19_864_000)),
+        ("sheet_2_2", v3(67_300_000, 0, -19_845_000)),
+    ] {
+        let node = copy
+            .tree()
+            .node(copy.tree().handle(c.parts[name]).unwrap())
+            .unwrap();
+        assert_eq!(
+            node.place().unwrap().position,
+            at,
+            "original competing stock: {name}"
+        );
+    }
+    // Measured preselection feet become ordinary authored Walk goals, without restoring claims.
+    for (hand, at) in c.hands.iter_mut().zip([
+        v3(64_027_736, 0, -24_299_718),
+        v3(63_735_717, 0, -26_061_039),
+        v3(65_118_334, 0, -24_590_595),
+        v3(66_025_667, 0, -26_305_406),
+    ]) {
+        let moved = hand.act(
+            "eden:walk",
+            c.w.ground,
+            BTreeMap::from([(1, Value::Array(vec![int(at.x), int(at.y), int(at.z)]))]),
+        );
+        assert_eq!(moved.kind, 1, "authored prejoin setup Walk: {moved:?}");
+        assert_eq!(hand.sequence, 1, "one visible setup command before joining");
+        eprintln!(
+            "sheet competition setup Walk: requested {at:?}; actual {:?}",
+            stand_now(&c.w, hand.soul, hand.soul)
+        );
+    }
+    c.join_after_setup_walks();
+    let joins = c.joins.clone();
+    assert_eq!(joins.len(), 4);
+    // Keep the native physical audit's exact failure, but establish the competing selection
+    // before classifying this authored reduction as the full-run sheet counterexample.
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        assert!(high_first_observe_until(&c, 90, true, Some(LOOSE), false, Some(13)).is_none());
+    }));
+    let first = c
+        .places
+        .iter()
+        .find(|p| p.name == "sheet_1_1")
+        .unwrap()
+        .number;
+    let second = c
+        .places
+        .iter()
+        .find(|p| p.name == "sheet_1_2")
+        .unwrap()
+        .number;
+    let (end, _) = served_copy(&c.w);
+    let mut selected_copy = replica::apply::Replica::start(end.header().stored()).unwrap();
+    let mut competing_selection = false;
+    for record in sim::log::recover(&std::fs::read(c.w.dir.join("log")).unwrap())
+        .unwrap()
+        .records
+    {
+        if sim::recorder::is_input(&record) {
+            continue;
+        }
+        let part = replica::effects::Part::read(&record).unwrap();
+        selected_copy.apply(&part).unwrap();
+        if worldd::assembly::in_slot(selected_copy.tree(), c.site, first)
+            == Some(c.parts["sheet_1_2"])
+            && worldd::assembly::in_slot(selected_copy.tree(), c.site, second).is_none()
+        {
+            for event in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+                if event.name.as_str() == grips::GRIPS {
+                    let h = Holds::read(&Value::Map(event.fields.clone())).unwrap();
+                    if h.phase != grips::RELEASED && h.load == c.parts["sheet_2_1"] {
+                        competing_selection = true;
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        competing_selection,
+        "setup reduction did not reproduce the original second-target selection of future sheet_2_1"
+    );
+    eprintln!(
+        "sheet competition matched: sheet_1_2 seated first; future sheet_2_1 selected for second target"
+    );
+    assert_eq!(c.joins, joins);
+    assert!(c.hands.iter().all(|h| h.sequence == 2));
+    if let Err(failure) = outcome {
+        std::panic::resume_unwind(failure);
+    }
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
     c.replay();
 }
 
