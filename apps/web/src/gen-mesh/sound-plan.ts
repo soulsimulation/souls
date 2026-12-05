@@ -116,6 +116,8 @@ export function impliedSpecs(def: DefLike | undefined): SoundSpec[] {
   const tags = new Set(def.tags ?? []), name = String(def.name ?? '').replace(/^core[-/]/, '').replace(/@\d+$/, '');
   const has = (...t: string[]) => t.some((x) => tags.has(x));
   const own = specsOf(def), kinds = new Set(own.map((s) => s.kind)), out: SoundSpec[] = [];
+  // S04: a dance floor with no sound row of its own plays while its DJ field says so (sound.ts playDanceFloors)
+  if (!own.length && isDanceFloor(def)) return [S('music', DANCE_RADIUS, DANCE_VOLUME, { when: DJ_FIELD })];
   if (own.length) {
     // a second sound for things that already make one
     if (has('fountain') || /fountain/.test(name)) { out.push(S('water', 6, 0.22, { variant: 2 }), S('birds', 14, 0.12, { variant: 1, when: 'day' })); }
@@ -333,6 +335,48 @@ export class Movement {
     if (low && speed > 0.6 && speed < 7) out.push({ id: 'me:steps', source: 'visitor', state: { speed }, area: false, pts: [[cam.x, cam.ground!, cam.z]], spec: { kind: 'footsteps', radius: 6, volume: 0.18, variant: 1 } });
     return out;
   }
+}
+
+// ---------------------------------------------------------------- the dance floor (S04, #6221)
+
+/** The world's beat, s: worldd's timeline runs at 120 beats a minute from world time 0 (`Tempo::per_minute(0, 0, 120)`),
+ *  and each cycle of a dance loop starts on a whole beat of it (take-gestures.ts `LOOPS`), so the track's kick falls
+ *  where the dancers' cycles begin. Half a beat is the piano score's step (piano-score.ts `PIANO_STEP`). */
+export const DANCE_BEAT = 0.5;
+/** The state field a dance floor plays by when its looks table has no sound row naming one: true while a DJ plays. */
+export const DJ_FIELD = 'playing';
+export const DANCE_RADIUS = 28, DANCE_VOLUME = 0.55;
+/** A dance floor or hall (`eden:dance_floor`, S03's hall): its kind is tagged `dance` and `floor`, or named so. */
+export function isDanceFloor(def: { name?: string; tags?: readonly string[] } | undefined): boolean {
+  const tags = def?.tags ?? [];
+  return (tags.includes('dance') && tags.includes('floor')) || /dance[-_](floor|hall)/.test(String(def?.name ?? ''));
+}
+export type DanceHit = { t: number; kind: 'kick' | 'clap' | 'hat' | 'bass' | 'lead'; midi?: number; vel: number };
+/** The score's pieces (piano-score.ts `pieceNotes` and `PIECE_COUNT`), passed in so this eager module does not pull the
+ *  score into the page's first chunk. */
+export type DanceScore = { notes: (piece: number, a: number, b: number) => readonly { t: number; midi: number; hand: 0 | 1; vel: number }[]; pieces: number };
+/** The dance track a floor plays in [a, b) world seconds, on half beats over a 2 s bar: a kick on every beat, a clap on
+ *  the second and fourth, a hat and the bass on each off-beat (the bass an octave under the piano's left hand of the
+ *  bar), and over it the melody of the score piece the floor's id picks. A pure function of (floor, world time), so
+ *  every viewer hears the same bar at the same moment, and the dancers' beat is its beat. */
+export function danceHits(seed: string, a: number, b: number, { notes: pieceNotes, pieces }: DanceScore): DanceHit[] {
+  const half = DANCE_BEAT / 2, piece = hash('dance:' + seed) % pieces, out: DanceHit[] = [];
+  for (let k = Math.ceil(a / half - 1e-9); k * half < b; k++) {
+    const t = k * half, i = ((k % 8) + 8) % 8;
+    if (i % 2 === 0) out.push({ t, kind: 'kick', vel: i === 0 ? 1 : 0.85 });
+    if (i === 2 || i === 6) out.push({ t, kind: 'clap', vel: 0.8 });
+    if (i % 2 === 1) {
+      const bar = (k - i) * half, root = pieceNotes(piece, bar, bar + half / 2).find((n) => n.hand === 0)?.midi ?? 48;
+      out.push({ t, kind: 'hat', vel: i === 7 ? 0.7 : 0.5 }, { t, kind: 'bass', midi: root - 12, vel: 0.8 });
+    }
+  }
+  for (const n of pieceNotes(piece, a, b)) if (n.hand === 1) out.push({ t: n.t, kind: 'lead', midi: n.midi, vel: n.vel });
+  return out.sort((x, y) => x.t - y.t);
+}
+/** Whether the dance track sounds on this page: the music switch on and the sound not muted, and never under automation
+ *  (`navigator.webdriver`), unless `?sound=1` asks for it (a recorded proof). */
+export function danceAudible(o: { muted: boolean; music: boolean; webdriver: boolean; search: string }): boolean {
+  return !o.muted && o.music && (!o.webdriver || new URLSearchParams(o.search).get('sound') === '1');
 }
 
 // ---------------------------------------------------------------- the listener's settings
