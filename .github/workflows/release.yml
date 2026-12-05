@@ -627,7 +627,16 @@ jobs:
           if grep -q 'VERSION_ID="20.04"' /etc/os-release; then echo "PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64" >> "$GITHUB_ENV"; export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64; fi
           pnpm --filter mars-campus-viewer exec playwright install chromium 2>&1 | grep -v "%" | tail -4
           # ship/poster-count.py classifies the poster frames with Pillow
-          python3 -c 'import PIL' 2>/dev/null || python3 -m pip install --quiet --target "$PER_RUN/py" pillow
+          # a runner image without pip (no python3-pip) runs pip from its pinned wheel instead
+          pip_cmd="python3 -m pip"
+          if ! python3 -m pip --version >/dev/null 2>&1; then
+            # pinned: PyPI lists this sha256 for pip 25.3's wheel
+            whl="$PER_RUN/pip-25.3-py3-none-any.whl"
+            curl -fsSL -o "$whl" https://files.pythonhosted.org/packages/44/3c/d717024885424591d5376220b5e836c2d5293ce2011523c9de23ff7bf068/pip-25.3-py3-none-any.whl
+            echo "9655943313a94722b7774661c21049070f6bbb0a1516bf02f7c8d5d9201514cd  $whl" | sha256sum -c --quiet
+            pip_cmd="python3 $whl/pip"
+          fi
+          python3 -c 'import PIL' 2>/dev/null || $pip_cmd install --quiet --target "$PER_RUN/py" pillow
           python3 -c 'import PIL; print("Pillow", PIL.__version__)'
           # eyes.mjs and handover.mjs speak to the GitHub API through gh
           if ! command -v gh >/dev/null; then
