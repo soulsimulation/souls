@@ -3,8 +3,9 @@
 // holds, `{ id, name, kind, path }`, its name as `brief/copy.mjs` gives it. E1's world-wide index and "where is this
 // Soul" are read through this same search, so there is no second one.
 //
-// A word scores 5 in the name, 4 in the id or an alias, 2 in the kind, 1 in what the row says it is, and a row
-// missing any word scores nothing. The full name scores 100 more, a whole name standing in the words 50 more.
+// A word scores 5 in the name, 4 in the id or an alias, 2 in the kind, 1 in what the row says it is (its description,
+// `what`, and its kind's words), and a row missing any word scores nothing. The full name or a full alias scores 100
+// more, a whole name or alias standing in the words 50 more.
 
 const byName = new Intl.Collator('en', { numeric: true }).compare;
 const STOP = new Set(['the', 'a', 'an', 'to', 'into', 'onto', 'of', 'in', 'at', 'on', 'for', 'and', 'some', 'somewhere', 'place', 'go', 'walk', 'find', 'near', 'nearest', 'closest', 'me']);
@@ -36,7 +37,7 @@ export function nameIn(q, name) {
 const WORDS = new WeakMap();
 const wordsOf = (row) => {
   let w = WORDS.get(row);
-  if (!w) WORDS.set(row, (w = { name: tokensOf(row.name), id: [...tokensOf(row.id), ...tokensOf(row.soul)], alias: (row.aliases ?? []).flatMap(tokensOf), kind: tokensOf(row.kind), what: tokensOf(row.what) }));
+  if (!w) WORDS.set(row, (w = { name: tokensOf(row.name), id: [...tokensOf(row.id), ...tokensOf(row.soul)], alias: (row.aliases ?? []).flatMap(tokensOf), kind: tokensOf(row.kind), what: tokensOf(row.what), names: [tokensOf(row.name), ...(row.aliases ?? []).map(tokensOf)] }));
   return w;
 };
 
@@ -149,7 +150,8 @@ export function find(rows, words, { limit = 8, within, metres, kinds, kindRows =
       const own = wordsOf(row), kw = kindWords.get(k);
       w = kw?.length ? { ...own, what: [...own.what, ...kw] } : own;
     }
-    const full = w.name.join(' ') === q.join(' '), inside = nameIn(q, w.name);
+    // An alias is another name (K17, #6068): one the words are in full, or hold whole, counts as the name does
+    const said = q.join(' '), full = w.names.some((n) => n.join(' ') === said), inside = Math.max(...w.names.map((n) => nameIn(q, n)));
     const s = row.id === whole || row.soul === whole ? 1000 : full ? 100 + score(q, w) : inside ? 50 + inside : score(q, w);
     // #5926: a creator's kind record (`souls:kind`) is no place or thing; it shows only when asked for.
     if (s && !kindRows && isKindRow(row)) hidden++;
