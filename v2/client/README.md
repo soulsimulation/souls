@@ -21,8 +21,12 @@ What stays here:
 - **`test/compat/`**: the world keeps answering released clients: the two 2.36 bundles, and the pinned release
   with each supported one (`test/compat/pinned/`), fetched by hash.
 
-Until the move completes, the client's source (`src/`, `skill/`, `skills/`, `served/build.mjs`) is still here and
-its pull requests still land here; what worlds serve is the pinned release, not a build of this tree.
+**Client work goes to soul** (owner, 5 Dec; #6216). The client's source still here (`src/`, `skill/`, `skills/`,
+`served/build.mjs`) is the tree soul was carried from and is no longer changed here: CI's `client-moved` job fails a
+pull request that changes anything under `v2/client/` but `release.json` and this README, and names soul. A
+world-side fix to the files above that the coordinator allows carries the label `client:souls-ok`. What worlds
+serve is the pinned release, not a build of this tree. Releases start at `soul` 0.1.0, on the `soul` line: a home on
+it never takes a client built from this tree (0.15x).
 
 To serve a new release: tag it in soul, then `node v2/client/pin.mjs pin <x.y.z>` and `node v2/client/pin.mjs check`
 here, and open a pull request with the new `release.json`. Production serves it with the next Souls release, or at
