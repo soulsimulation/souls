@@ -164,8 +164,11 @@ export function actsOf(words) {
       const snake = form.replace(/-/g, '_'), f = HANDS[form] ?? snake, mine = theirs && !theirs[snake] && tail !== own().id ? own().forms[f] : null;
       const take = mine ? Object.entries(mine.takes ?? {}).find(([, t]) => t?.type === 'thing' && !t.select)?.[0] : null;
       if (take && own().id) { out.push({ verb: `${NS}:${f}`, this: own().id, form: f, args: { [take]: tail } }); continue; }
-      // K49: the thing's kind is here and offers no act by that word: the world would refuse it with no detail
-      if (theirs && !theirs[snake] && !theirs[form] && !(HANDS[form] && theirs[HANDS[form]])) throw notOffered(form, tail, wrongCtx());
+      // K49: the thing's kind is here and offers no act by that word: the world would refuse it with no detail. A
+      // creator's kind (a row with an `entry`, #3697) is the world's to refuse, as a built-in kind's unknown form is
+      // (`refused bad_input`): its receipt then carries this help (`formHelp`), so only that path checks it here.
+      const checked = helping || !(rows ??= rowsOf(copy)).get(tail)?.entry;
+      if (checked && theirs && !theirs[snake] && !theirs[form] && !(HANDS[form] && theirs[HANDS[form]])) throw notOffered(form, tail, wrongCtx());
       out.push({ verb: verb.includes(':') ? verb : `${NS}:${verb}`, this: tail, ...(MOVES.has(form) ? {} : { form }) });
     } else {
       // Q1: a bare word that names an act of the Soul's own body (`wave`, `clap`, `lie_down`, `pick_up`): that act on
@@ -194,11 +197,14 @@ export function actsOf(words) {
 export function formHelp(r) {
   const verb = String(r.verbs?.[0] ?? ''), target = String(r.target ?? '').split(' ')[0];
   const word = target ? `${verb.replace(/^[^:]*:(?=[^:]+$)/, '')}:${target}` : verb;
+  helping = true;
   try { actsOf([word]); } catch (e) {
     if (WRONG.includes(e.code)) return { detail: e.message, ...(e.try ? { try: e.try } : {}) };
-  }
+  } finally { helping = false; }
   return null;
 }
+/** Whether `actsOf` runs for `formHelp`: then a creator's kind's missing form is named too. */
+let helping = false;
 
 /** Continuous activities: how long candidate `c`'s form keeps its moves up, s (`repeatsOf`), from its target's kind. */
 export function repeatsFor(c) {
