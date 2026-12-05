@@ -6,9 +6,11 @@ import { fileURLToPath } from 'node:url';
 import { clientOf, outdated, runtimeOf, soulsWithTokens } from '../home/home.mjs';
 import { jobLoaded, launchError } from './install.mjs';
 import { lock, readState, writeState, withControl } from './state.mjs';
-import { ownerBudget } from './budget.mjs';
+import { costCap, ownerBudget } from './budget.mjs';
 import { settingsView } from './settings.mjs';
-import { droppedLogRows, logWake, plainRow, readLog, tokenSummary } from './log.mjs';
+import { droppedLogRows, logWake, plainRow, readLog, tokenSummary, turnTokens } from './log.mjs';
+/** K30: Away's cost cap from its own log: the turns of the last day and what each harness reported. */
+export const costOf = (state, log, now) => costCap(state, [...turnTokens(log, now - 86_400_000).values()], now);
 import { readAutomation, recordTurn } from '../wake/turns.mjs';
 /** Only Souls holding a token can be served. Off and status ask running daemons alone, and never start one. The owner's
  * `quit` leaves a marker in the Soul's runtime folder (its next start removes it): dispatch restarts, once per dispatch,
@@ -82,9 +84,10 @@ export async function awayStatus(options) {
   const missing = state.enabled && loaded === false, launch = state.enabled ? launchError(o.home) : null;
   const running = state.enabled && loaded === true && !launch, b = ownerBudget(state, o.now());
   const budget = { ...b, hourLeft: Math.max(0, b.hour - b.deliveredLastHour), dayLeft: Math.max(0, b.day - b.deliveredLast24h) };
-  const restingReason = launch?.reason ?? state.restingReason ?? b.restingReason;
-  const view = awayView(state, { log, budget, souls, loaded, running, restingReason });
-  return { ok: true, enabled: state.enabled, running, job: view.job,
+  const cost = costOf(state, log, o.now());
+  const restingReason = launch?.reason ?? state.restingReason ?? cost.restingReason ?? b.restingReason;
+  const view = awayView(state, { log, budget, cost, souls, loaded, running, restingReason });
+  return { ok: true, enabled: state.enabled, running, job: view.job, fallback: FALLBACK, cost: { ...cost, nextAt: cost.nextAt ? new Date(cost.nextAt).toISOString() : null },
     ...(missing ? { code: 'away-job-not-loaded', say: 'Away is switched on, but its background job is not loaded, so no away turn can start. Run away on again.' }
       : launch ? { code: launch.reason, say: 'Away is switched on, but its job could not find node or the Souls client (moved or upgraded), so no away turn can start. Run away on again.' } : {}),
     restingReason, failedStarts: state.failedStarts ?? 0,
@@ -93,29 +96,35 @@ export async function awayStatus(options) {
     note: 'This computer must stay awake. A closed or sleeping computer cannot run its Souls. The local log keeps the newest 1000 rows.' };
 }
 const SCHEDULER = { darwin: 'launchd', linux: 'systemd user timer', win32: 'Task Scheduler' };
+/** K30: how Away is labelled wherever it is shown (the automation contract's recipe F). */
+export const FALLBACK = 'Away is the fallback (recipe F) for when your agent app is closed: a fresh run, slower and without the chat\'s memory. With the app open, a listener in the chat (stream, help listening) answers sooner and is the better way.';
 /**
  * #5923: what away installed and where, its last turn and when the next can start, the budget left, and each Soul's
  * presence and bell, as fields and as plain lines for the owner.
  */
-export function awayView(state, { log = [], budget, souls = [], loaded = false, running = false, restingReason = null }) {
+export function awayView(state, { log = [], budget, cost = costCap(state, [], 0), souls = [], loaded = false, running = false, restingReason = null }) {
   const j = state.job;
   const job = j ? { installed: true, id: j.id ?? null, platform: j.platform ?? null, scheduler: SCHEDULER[j.platform] ?? null, file: j.file ?? null, ...(j.service ? { service: j.service } : {}), loaded }
     : { installed: false, platform: null, loaded: false };
   const started = log.findLast((r) => r.event === 'started');
   const ended = started && log.findLast((r) => r.turnId === started.turnId && ['completed', 'failed', 'cancelled'].includes(r.event));
   const next = state.enabled && running && budget.nextAt ? new Date(budget.nextAt).toISOString() : null;
+  const costAt = cost.nextAt ? new Date(cost.nextAt).toISOString() : null;
   const nextSay = !state.enabled ? 'none: away is off.'
     : !running ? `none: ${restingReason ?? (loaded === null ? 'the scheduler could not say whether the job is loaded' : 'the job is not loaded')}; run away on again.`
-      : restingReason && restingReason !== 'wake-budget-exhausted' ? `none: resting (${restingReason}); run away on to retry.`
-        : next ? `wake turns wait until ${next}; owner messages are served at the next check.`
-          : 'the job checks each minute and starts a turn only when work waits.';
+      : restingReason === 'away-cost-cap' ? `none: Away is paused, its cap of ${cost.tokensDay} tokens a day is reached (${cost.spentLastDay} in the last 24 hours); it starts again by itself at ${costAt}, owner messages too, or sooner if the owner raises it (away cost).`
+        : restingReason && restingReason !== 'wake-budget-exhausted' ? `none: resting (${restingReason}); run away on to retry.`
+          : next ? `Away is paused for wakes: its cap of ${budget.hourLeft === 0 ? `${budget.hour} turns an hour` : `${budget.day} turns a day`} is reached; wake turns wait until ${next}; owner messages are served at the next check.`
+            : 'the job checks each minute and starts a turn only when work waits.';
   const runs = { last: started?.at ?? null, lastOutcome: ended ? `${ended.event}: ${ended.outcome ?? 'no outcome'}` : started ? 'still running or unknown' : null, next, say: nextSay };
   const where = j?.file ? ` at ${j.file}${j.service ? ` and ${j.service}` : ''}` : '';
   const summary = [
+    FALLBACK,
     job.installed ? `Installed: the ${job.scheduler ?? job.platform} job ${job.id}${where}, ${loaded === true ? 'loaded' : loaded === false ? 'not loaded' : 'load state unknown'}.` : 'Installed: nothing. away on installs one job.',
     `Last turn: ${runs.last ?? 'none yet'}${runs.lastOutcome ? ` (${runs.lastOutcome})` : ''}.`,
     `Next turn: ${nextSay}`,
     `Budget left: ${budget.hourLeft} of ${budget.hour} wake turns this hour, ${budget.dayLeft} of ${budget.day} today; owner messages are outside it.`,
+    `Cost cap: ${cost.tokensDay === null ? 'none set (away cost <tokens a day> sets one)' : `${cost.tokensDay} tokens a day, ${cost.spentLastDay} spent in the last 24 hours`}${cost.unreported ? `; ${cost.unreported} turn${cost.unreported === 1 ? '' : 's'} reported no cost, so only the turn cap holds that harness` : ''}.`,
     ...souls.map((s) => `${s.soul}: ${s.code ? `client not answering (${s.code})` : `${s.connected === false ? 'not connected to its world, ' : ''}${s.ownerPresent ? 'owner present, so no away turn starts' : 'owner away'}`}; bell ${s.bell ? `on: ${String(s.bell.say).replace(/\.$/, '')}` : 'off'}.`),
   ];
   return { job, runs, summary };
@@ -126,6 +135,9 @@ export async function dispatch(options) {
   if (state.restingReason) return { ok: true, reason: state.restingReason };
   // K29: the owner paused automation: Away starts no turn, for wakes or messages.
   if (readAutomation(o.home).paused) return { ok: true, reason: 'automation-paused' };
+  // K30: Away's daily cost cap reached: Away is paused, owner messages too, until the day's spending ages out.
+  const cost = costOf(state, readLog(o.home), o.now());
+  if (cost.over) return { ok: true, reason: cost.restingReason, nextAt: cost.nextAt };
   const unlock = lock(o.home);
   if (!unlock) return { ok: true, reason: 'turn-running' };
   const budget = ownerBudget(readState(o.home), o.now());

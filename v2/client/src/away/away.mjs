@@ -1,7 +1,7 @@
 // CLI orchestration. Installation follows owner consent in chat; this command never asks terminal questions.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { dispatch, awayStatus, setMode } from './dispatcher.mjs';
+import { FALLBACK, dispatch, awayStatus, setMode } from './dispatcher.mjs';
 import { detectHarness, installJob, removeJob } from './install.mjs';
 import { harnessCommand, runAgent } from './runner.mjs';
 import { parseTemplate, resolveProgram } from './custom.mjs';
@@ -17,7 +17,7 @@ export async function awayCommand(args, options) {
   const [sub = 'status', ...rest] = args;
   if (sub === 'status') return awayStatus(options);
   if (sub === 'bell') return bellCommand(rest, options);
-  if (['budget', 'quiet', 'limit', 'model', 'skip'].includes(sub)) return settingsCommand(sub, rest, options);
+  if (['budget', 'cost', 'quiet', 'limit', 'model', 'skip'].includes(sub)) return settingsCommand(sub, rest, options);
   if (sub === 'on') {
     const k = rest.indexOf('--harness'), custom = k >= 0 && rest[k + 1] === 'custom' ? parseTemplate(rest[k + 2]) : null;
     // #5890: a custom harness is the owner's own program and template; claude and codex as before.
@@ -33,7 +33,7 @@ export async function awayCommand(args, options) {
     catch (e) { await setMode(options, false); throw e; }
     writeState(home, { ...readState(home), job });
     return { ok: true, enabled: true, harness, job: { platform: job.platform, installed: true }, budget: { hour: 4, day: 24 },
-      say: 'Away is on for every Soul in this home. One background job checks each minute and starts one agent turn only when work waits. Default wake budget: 4 an hour, 24 a day; owner messages are outside it. Your computer must stay awake. Run away off to remove the job.', approval: job.approval };
+      fallback: FALLBACK, say: 'Away is on for every Soul in this home, as the fallback for when your agent app is closed. One background job checks each minute and starts one agent turn only when work waits. Default wake budget: 4 an hour, 24 a day; owner messages are outside it. Your computer must stay awake. Run away off to remove the job.', approval: job.approval };
   }
   if (sub === 'off') {
     const state = readState(home);

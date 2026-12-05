@@ -190,3 +190,30 @@ test('a field keyed by place numbers, place 21 among them, is not a words refere
   assert.doesNotThrow(() => takeRecords(copy, frame, encode(new Map([[22, [Buffer.from(row.h, 'hex')]]]))));
   assert.equal(rowsOf(copy).get('73636f7065-7').name, 'deck row', 'its own words still name it');
 });
+
+// K09a (#6059): a row carries its scale, what it is in by the tree (named rows only, nearest first) and its storey.
+test('K09a: a row\'s scale, its chain of parents by the tree and its level; a renamed parent re-reads its rows', () => {
+  const held = new Map(), put = (m) => { const raw = encode(m), h = hashOf(raw); held.set(h, raw); return { raw, h, b: Buffer.from(h, 'hex') }; };
+  const ref = (n) => new Map([[21, [scope, n]]]), pub = new Map([[5, new Map([[1, 1]])]]);
+  const named = (n, kind, parent, words, kids = [], extra = []) => put(new Map([[1, [scope, n]], [2, kind], [3, [scope, parent]], ...pub, [6, new Map([[4, ref(words)], ...extra])], [10, kids.map((k) => k.b)]]));
+  const bench = named(6, 'eden:bench', 4, 61);
+  const floor = put(new Map([[1, [scope, 4]], [2, 'eden:floor'], [3, [scope, 3]], [6, new Map([[5, 1]])], [10, [bench.b]]]));
+  const house = named(3, 'eden:hall', 2, 31, [floor]);
+  const area = named(2, 'eden:place', 1, 21, [house]);
+  const ground = put(new Map([[1, [scope, 1]], [2, 'eden:ground'], [10, [area.b]]]));
+  const copy = { roots: () => JSON.stringify({ 0: ground.h }), record: (h) => held.get(h) };
+  const words = (pairs) => rememberPublicWords(copy, encode(new Map([[22, [bench.raw, house.raw, area.raw]], [27, pairs.map(([n, w]) => [[scope, n], Buffer.from(w)])]])));
+  words([[61, 'garden bench'], [31, 'Eden House 3'], [21, 'Old Town']]);
+  const rows = rowsOf(copy), b = rows.get('73636f7065-6');
+  assert.deepEqual(b.up, [{ id: '73636f7065-3', name: 'Eden House 3', scale: 'building', by: 'tree' }, { id: '73636f7065-2', name: 'Old Town', scale: 'region', by: 'tree' }],
+    'nearest first; the floor and the ground have no name of their own and are left out');
+  assert.equal(b.level, 1, 'its storey, from the floor above it');
+  assert.equal(b.scale, 'thing');
+  assert.equal(rows.get('73636f7065-3').scale, 'building', 'a thing with a floor among its children');
+  assert.equal(rows.get('73636f7065-4').scale, undefined, 'a floor is no place or thing');
+  assert.equal(rows.get('73636f7065-1').scale, 'region', 'the ground');
+  words([[61, 'garden bench'], [31, 'Eden House Three'], [21, 'Old Town']]);
+  const again = rowsOf(copy).get('73636f7065-6');
+  assert.notEqual(again, b, 'a parent renamed: a new row, so the find index reads it again');
+  assert.equal(again.up[0].name, 'Eden House Three');
+});
