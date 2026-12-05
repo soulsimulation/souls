@@ -530,6 +530,8 @@ impl Skill for Route {
             let carried = host.field(body, F_CROSSING).is_some();
             match (c, carried) {
                 (_, true) => {
+                    // Inside: it no longer waits for the link (its owner ended the grant as it went in).
+                    self.mark(host, body, None);
                     self.crossing = Some(Crossing::Carried);
                     return Progress::Going;
                 }
@@ -541,10 +543,28 @@ impl Skill for Route {
                     return Progress::Going;
                 }
                 (Crossing::Asked, false) => {
-                    if let Some(link) = leg.link {
-                        host.cross(link, self.speed);
+                    let Some(link) = leg.link else {
+                        return Progress::Going;
+                    };
+                    // Held, a body standing where it would land (#6263): at a link taken in turns it stays waiting for
+                    // the link, so its owner keeps its grant, and asks again while granted; its grant gone, it waits for
+                    // the next one as any walker does.
+                    match host.read(link).filter(|s| s.fields.contains_key(&F_TURNS)) {
+                        None => {
+                            host.cross(link, self.speed);
+                            return Progress::Going;
+                        }
+                        Some(s)
+                            if s.fields.get(&F_GRANTED).and_then(|v| read_id(v).ok())
+                                == Some(body) =>
+                        {
+                            let gap = len([leg.to.x - p.x, leg.to.z - p.z]);
+                            self.mark(host, body, Some((link, gap)));
+                            host.cross(link, self.speed);
+                            return Progress::Going;
+                        }
+                        Some(_) => self.crossing = None,
                     }
-                    return Progress::Going;
                 }
             }
         }
@@ -675,7 +695,9 @@ impl Skill for Route {
         match leg.link {
             // Held a step short of the end by a body standing by the mouth: it asks from there (A2-2).
             Some(link) if (gap <= AT_LINK || (gap <= NEAR_LINK && self.short)) && !wait => {
-                self.mark(host, body, None);
+                // Let into a link taken in turns, it stays waiting for it until it is inside: a crossing held where it
+                // would land keeps its grant (#6263).
+                self.mark(host, body, if narrow { mark } else { None });
                 walk(host, [0, 0]);
                 host.cross(link, self.speed);
                 self.crossing = Some(Crossing::Asked);

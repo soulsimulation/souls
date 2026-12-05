@@ -126,8 +126,8 @@ pub trait Links {
         speed: i64,
         at: Micros,
     ) -> Result<Option<Track>, Refusal>;
-    /// Whether `link` is taken in turns (N8): its owner's turns keep its far end clear, so a crossing of it is not held
-    /// for a body standing where it lands (#4215).
+    /// Whether `link` is taken in turns (N8): its owner's turns keep its far end clear of the walkers it lets in, and a
+    /// crossing of it lands only where no body stands or lands (#6263).
     fn in_turns(&self, _link: Id) -> bool {
         false
     }
@@ -544,7 +544,8 @@ pub fn carry(
     carry_past(staged, controller, links, at, &BTreeSet::new())
 }
 
-/// [`carry`], with a crossing held while a body other than those in `queued` stands where it would land (#4215).
+/// [`carry`], with a crossing held while a body other than those in `queued` stands where it would land (#4215); a
+/// crossing of a link taken in turns is held while any other body stands or lands there (#6263).
 pub fn carry_past(
     staged: &Staged,
     controller: &mut Controller,
@@ -557,6 +558,9 @@ pub fn carry_past(
     // hold a crossing toward it.
     let mut leaving: BTreeSet<Id> = staged.crossings.iter().map(|c| c.0).collect();
     leaving.extend(queued);
+    // Where the bodies being carried land (node and point), read once when a crossing taken in turns is first asked
+    // and added to as crossings begin.
+    let mut landings: Option<Vec<(Id, Id, Vec3)>> = None;
     for &(body, driver, link, speed) in &staged.crossings {
         let Some(b) = controller.body(body).copied() else {
             refused.push((
@@ -569,10 +573,34 @@ pub fn carry_past(
             continue;
         };
         let r = match links.track(&b, link, speed, at) {
-            Ok(Some(t))
-                if links.in_turns(link)
-                    || !controller.landing_taken(body, &t, LANDING_ROOM, &leaving) =>
-            {
+            // A link taken in turns (#6263): its crossing lands only on a spot APART from every body, standing there
+            // or being carried to land there, and waits at its end, too, while one stands there when it lands.
+            Ok(Some(mut t)) if links.in_turns(link) => {
+                let landed = landings.get_or_insert_with(|| {
+                    controller
+                        .ids()
+                        .filter_map(|o| controller.lands_at(o).map(|(n, p)| (o, n, p)))
+                        .collect()
+                });
+                if landing_free(controller, landed, body, &t) {
+                    t.hold = true;
+                    let lands = links.lands_on(body);
+                    let r = controller
+                        .cross(body, driver, t)
+                        .and_then(|()| lands.map_or(Ok(()), |g| controller.lands_on(body, g)));
+                    if let Some((n, p)) = controller.lands_at(body) {
+                        landed.push((body, n, p));
+                    }
+                    r
+                } else {
+                    controller.set(
+                        body,
+                        driver,
+                        Part::Velocity(Vec3::ZERO, replica::pose::Mode::Surface),
+                    )
+                }
+            }
+            Ok(Some(t)) if !controller.landing_taken(body, &t, LANDING_ROOM, &leaving) => {
                 let lands = links.lands_on(body);
                 controller
                     .cross(body, driver, t)
@@ -591,6 +619,29 @@ pub fn carry_past(
         }
     }
     refused
+}
+
+/// Whether where `track` lands `body` is free (#6263): no other body stands within [`LANDING_ROOM`] of it (x and z) on
+/// its node, and none of `landings` (the bodies being carried: body, node, point) lands there.
+fn landing_free(
+    controller: &Controller,
+    landings: &[(Id, Id, Vec3)],
+    body: Id,
+    track: &Track,
+) -> bool {
+    let Some(at) = track.arrive.or_else(|| track.line.last().copied()) else {
+        return true;
+    };
+    let room = i128::from(LANDING_ROOM).pow(2);
+    let apart = |p: Vec3| i128::from(p.x - at.x).pow(2) + i128::from(p.z - at.z).pow(2) >= room;
+    !controller
+        .near()
+        .bodies_within(track.to, [at.x, at.z], LANDING_ROOM)
+        .iter()
+        .any(|&(o, _)| o != body)
+        && landings
+            .iter()
+            .all(|&(o, n, p)| o == body || n != track.to || apart(p))
 }
 
 /// Skills on bodies in the controller over a town, a tick at a time (T9c #3127).
