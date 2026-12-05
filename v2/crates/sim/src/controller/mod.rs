@@ -2696,13 +2696,34 @@ mod class_tests {
         c.carry_for_activity(id, id, track).unwrap();
         assert!(c.step(&floors, 1_000, 1_000).refused.is_empty());
         let before = track_state(&c, id);
+        let placed = floors[&id]
+            .place_built(
+                id,
+                before.0.pose.frame,
+                before.0.pose.position,
+                before.0.pose.orientation,
+                c.build(id).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(placed.pose, before.0.pose);
+        assert_ne!(
+            placed.tri, before.0.tri,
+            "exercise the actual triangle seam"
+        );
+        // The earlier full-body assertion incorrectly retained the stale triangle.
+        // Cancellation refreshes its surface certificate while preserving every physical field.
+        let expected = Moved {
+            piece: placed.piece,
+            tri: placed.tri,
+            ..before.0
+        };
         let checked = c
             .prepare_activity_track_cancel(id, id, &floors)
             .unwrap()
             .unwrap();
         c.cancel_activity_track(checked);
         assert!(!c.carried(id));
-        assert_eq!(c.body(id).unwrap(), &before.0);
+        assert_eq!(c.body(id).unwrap(), &expected);
         assert_eq!(c.input(id).unwrap(), &before.1);
     }
 
