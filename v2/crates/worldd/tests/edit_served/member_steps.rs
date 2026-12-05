@@ -57,12 +57,20 @@ pub(super) struct Case {
 impl Case {
     /// One empty place, or every place empty. The supports are real parts with the plan's real joints.
     pub fn build(tag: &str, plan: &str, only: Option<&str>, souls: u64) -> Self {
-        Self::build_plan(tag, plan, only, souls, None, None)
+        Self::build_plan(tag, plan, only, souls, None, None, None)
     }
 
     /// Preserve an explicit plan and the checkout's part entries byte for byte.
     pub fn exact_plan(tag: &str, bytes: &str, souls: u64) -> Self {
-        Self::build_plan(tag, "member-single-v1", None, souls, Some(bytes), None)
+        Self::build_plan(
+            tag,
+            "member-single-v1",
+            None,
+            souls,
+            Some(bytes),
+            None,
+            None,
+        )
     }
 
     /// A separate authored setup, through the same creator placement and resting conversion.
@@ -79,6 +87,7 @@ impl Case {
             souls,
             Some(bytes),
             Some(preparation),
+            None,
         )
     }
 
@@ -97,6 +106,26 @@ impl Case {
             souls,
             Some(bytes),
             Some(preparation),
+            None,
+        )
+    }
+
+    /// Several loose stocks, with every other authored part and its actual joints seeded.
+    pub fn exact_plan_loose_with_preparation(
+        tag: &str,
+        bytes: &str,
+        preparation: &str,
+        loose: &[&str],
+        souls: u64,
+    ) -> Self {
+        Self::build_plan(
+            tag,
+            "member-single-v1",
+            None,
+            souls,
+            Some(bytes),
+            Some(preparation),
+            Some(loose),
         )
     }
 
@@ -107,6 +136,7 @@ impl Case {
         souls: u64,
         exact: Option<&str>,
         preparation: Option<&str>,
+        loose: Option<&[&str]>,
     ) -> Self {
         let d = scratch(tag);
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
@@ -327,9 +357,22 @@ impl Case {
             .unwrap()
         };
         let mut ops = Vec::new();
+        let seated = |name: &str| {
+            loose.map_or_else(
+                || only.is_some_and(|target| target != "beam_low_l" && target != name),
+                |targets| !targets.contains(&name),
+            )
+        };
+        if let Some(targets) = loose {
+            assert!(exact.is_some() && !targets.is_empty());
+            assert!(
+                targets
+                    .iter()
+                    .all(|name| places.iter().any(|p| p.name == *name))
+            );
+        }
         for p in &places {
-            let seated = only.is_some_and(|target| target != "beam_low_l" && target != p.name);
-            let (parent, position, orientation, slot, support) = if seated {
+            let (parent, position, orientation, slot, support) = if seated(&p.name) {
                 (
                     site,
                     Vec3::ZERO,
@@ -412,8 +455,6 @@ impl Case {
         }
         // Pre-seated supports need the same real joints as ordinary part:put.
         // Create only the plan's authored edges whose two parts are in this setup.
-        let seated =
-            |name: &str| only.is_some_and(|target| target != "beam_low_l" && target != name);
         let mut joint_name = places.len() as u64 + 1;
         for p in places.iter().filter(|p| seated(&p.name)) {
             let slot = &slots.iter().find(|(name, _)| *name == p.name).unwrap().1;

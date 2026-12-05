@@ -436,7 +436,7 @@ fn last_sheet_with_preparation(tag: &str, plan: &str, preparation: &str) {
     c.join();
     let joins = c.joins.clone();
     assert_eq!(joins.len(), 4);
-    high_first_audit_from(&c, 90, true, Some("sheet_1_2"));
+    high_first_audit_from(&c, 90, true, Some(&["sheet_1_2"]));
     let (copy, _) = served_copy(&c.w);
     let target = c.places.iter().find(|p| p.name == "sheet_1_2").unwrap();
     assert_eq!(
@@ -444,6 +444,51 @@ fn last_sheet_with_preparation(tag: &str, plan: &str, preparation: &str) {
         Some(c.parts["sheet_1_2"]),
         "final seat uses the exact loose stock"
     );
+    assert_eq!(c.joins, joins);
+    assert!(c.hands.iter().all(|h| h.sequence == 1));
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    c.replay();
+}
+
+/// Two-sheet reduction of the full 12/13 stock-selection counterexample at 8ea528fa4.
+/// Eleven supported parts start seated; both sheet stocks stay loose and world-selected.
+#[test]
+fn a1_v1_two_sheets_with_near_final_preparation_after_four_joins() {
+    use super::*;
+    const PLAN: &str = include_str!("member_bay_single_high_first_v1.json");
+    const PREPARATION: &str = include_str!("member_bay_preparation_last_sheet_v1.json");
+    const LOOSE: &[&str] = &["sheet_1_1", "sheet_1_2"];
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PLAN.as_bytes())),
+        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f"
+    );
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PREPARATION.as_bytes())),
+        "2976fdc72b4671fbe7da0a79ea75bc10af0a6ed1602027ca95ed7f66c5f4ce4f"
+    );
+    let mut c = super::member_steps::Case::exact_plan_loose_with_preparation(
+        "ms-v1-two-sheets",
+        PLAN,
+        PREPARATION,
+        LOOSE,
+        4,
+    );
+    assert_eq!(c.places.len(), 13);
+    assert_eq!(c.parts.len(), 13);
+    let (copy, _) = served_copy(&c.w);
+    for p in &c.places {
+        assert_eq!(
+            worldd::assembly::in_slot(copy.tree(), c.site, p.number),
+            (!LOOSE.contains(&p.name.as_str())).then_some(c.parts[&p.name]),
+            "exact authored static fixture: {}",
+            p.name
+        );
+    }
+    c.join();
+    let joins = c.joins.clone();
+    assert_eq!(joins.len(), 4);
+    high_first_audit_from(&c, 90, true, Some(LOOSE));
     assert_eq!(c.joins, joins);
     assert!(c.hands.iter().all(|h| h.sequence == 1));
     c.server.child.kill().unwrap();
@@ -467,7 +512,7 @@ fn high_first_audit_from(
     c: &super::member_steps::Case,
     seconds: u64,
     all: bool,
-    only: Option<&str>,
+    only: Option<&[&str]>,
 ) {
     use super::*;
     use sim::activity::carry::grips::{self, Holds};
@@ -640,7 +685,7 @@ fn high_first_audit_from(
                             p.name
                         );
                     } else {
-                        if only.is_some_and(|target| target != p.name) {
+                        if only.is_some_and(|targets| !targets.contains(&p.name.as_str())) {
                             assert_eq!(stock, c.parts[&p.name], "authored static stock");
                             assert!(
                                 c.joins.values().all(|join| !part
@@ -655,8 +700,14 @@ fn high_first_audit_from(
                                 selected_stocks.contains(&stock),
                                 "seat lacks native stock selection"
                             );
-                            if only.is_some() {
-                                assert_eq!(stock, c.parts[&p.name], "exact loose target stock");
+                            if let Some(targets) = only {
+                                assert!(
+                                    targets.iter().any(|name| c.parts[*name] == stock),
+                                    "native selection must use an exact loose stock"
+                                );
+                                if targets.len() == 1 {
+                                    assert_eq!(stock, c.parts[&p.name], "exact loose target stock");
+                                }
                             }
                             assert!(part.effects.iter().any(|e| matches!(e.envelope.cause,
                                 replica::effects::Cause::Intent(id) if c.joins.values().any(|join| *join == id)
@@ -674,7 +725,7 @@ fn high_first_audit_from(
                         current_selected = None;
                     }
                     let authored_joins = structure.plan_joins(&plan_kind, p.number);
-                    if only == Some(p.name.as_str()) {
+                    if only.is_some_and(|targets| targets.contains(&p.name.as_str())) {
                         assert_eq!(
                             authored_joins.len(),
                             3,
