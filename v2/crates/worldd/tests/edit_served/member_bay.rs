@@ -599,7 +599,7 @@ fn a1_v1_precise_sheet_arrival_recovers_after_restart() {
             if let replica::effects::Body::Changes(changes) = &effect.body {
                 for change in changes {
                     if let replica::effects::Change::Motion(m) = &change.change {
-                        motion.insert(m.node, m.clone());
+                        motion.insert(m.node, *m);
                     }
                 }
             }
