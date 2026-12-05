@@ -214,7 +214,7 @@ import { filterAnswer, filterChanged } from '../schedule/filter.mjs';
 import { activitiesServed, refreshEntries, refreshKindsText } from '../pair/pair.mjs';
 import { answerParts, readableDetail } from './refusal.mjs';
 import { reconnectWait } from './reconnect.mjs';
-import { actsOf, formOf, ID, keyAnswered, keyed, KEYED, keyOk, repeatsFor, sendIntent, standsFromSeat, towardOf, bind as bindIntents } from './intents.mjs';
+import { actsOf, formHelp, formOf, ID, keyAnswered, keyed, KEYED, keyOk, repeatsFor, sendIntent, standsFromSeat, towardOf, bind as bindIntents } from './intents.mjs';
 import { creatorOp, EDIT_WITHIN, worldNowOrReal, bind as bindCreator } from './ops-creator.mjs';
 import { onPrayerText, prayerOp, bind as bindPrayers } from './ops-prayers.mjs';
 import { historyAnswer, inspect, suggestionFor, thingOf, bind as bindInspect } from './ops-inspect.mjs';
@@ -2182,6 +2182,9 @@ async function answer(req, conn = null) {
       if (why) got.receipt.why = why;
       const instead = r.answers.at(-1)?.answer === 'refused' && !stuck ? suggestionFor(r) : null;
       if (instead) got.receipt.try = instead;
+      // K49: a refusal with a code and no detail: the help the client gives the same act before it is sent
+      const help = r.answers.at(-1)?.answer === 'refused' && !r.answers.at(-1)?.detail && !stuck ? formHelp(r) : null;
+      if (help) Object.assign(got.receipt, { detail: help.detail }, help.try ? { try: help.try } : {});
       // 0.133: a walk that ended says how far from its target it stood, metres (a fact: 0 is on or in it)
       // By sequence: its end is an entry after the newest seen when it went and before the receipt's version (the
       // version after an entry is its sequence and one). That entry can trail the receipt: it is waited for until the
@@ -2271,7 +2274,7 @@ const server = createServer((c) => {
         op = !OPS.has(req.op) ? 'unknown' : req.op === 'pending' && req.list ? 'pending-list' : req.op; // a listing is the agent's
         return requestAuthority.run(req.away ?? null, () => answer(req, c));
       })
-        .catch((e) => ({ ok: false, code: e.code ?? 'refused', detail: String(e.message ?? e).slice(0, 200), ...(e.choices ? { choices: e.choices } : {}), ...(e.did_you_mean ? { did_you_mean: e.did_you_mean } : {}) }))
+        .catch((e) => ({ ok: false, code: e.code ?? 'refused', detail: String(e.message ?? e).slice(0, 200), ...(e.try ? { sent: false, try: e.try } : {}), ...(e.choices ? { choices: e.choices } : {}), ...(e.did_you_mean ? { did_you_mean: e.did_you_mean } : {}) }))
         .then((out) => {
           // R20: a scheduler's check is not the agent: it takes nothing an answer to the agent would carry.
           // #6110: the owner's dashboard reads `status` with `peek`: a page, not the agent, so it takes nothing either.
@@ -2618,7 +2621,10 @@ const daemon = {
   get signedIn() { return signedIn; },
   get ws() { return ws; },
 };
-bindIntents({ ageNow, answer, awayControl, copy, groundIn, heldKinds, joinsOf, ME, movesOf, NS, queued, receiptSent,
+// K49: `find` on the copy as the find command answers it, for a wrong act form's `try`.
+const findRows = (words, verb) => { const rows = rowsOf(copy); return find(rowsWithPlaces(namedRows(rows), heldKinds()), words, { verb, kinds: heldKinds(),
+  metres: metresFrom(rows, [...rows.values()].find((r) => r.soul === ME)?.id, { placed: true }) ?? undefined }).found ?? []; };
+bindIntents({ ageNow, answer, awayControl, copy, findRows, groundIn, heldKinds, joinsOf, ME, movesOf, NS, queued, receiptSent,
   requestAuthority, save, scope, seat, send, state, unhex, wire, daemon });
 bindCreator({ ageAfter, answer, closing, copy, creatorTrace, editsWaiting, home, INTENT_MOST, queued, save, scope,
   seat, send, sendBulk, state, unhex, wire, daemon });

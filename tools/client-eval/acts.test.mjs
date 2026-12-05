@@ -52,11 +52,27 @@ test('refusals by cause count every intent sent; per achieved act both the seat\
 });
 
 test('the battery: about 40 errands of every family asked, a probe for each reachable cause', () => {
-  assert.ok(ERRANDS.length >= 36 && ERRANDS.length <= 44, `${ERRANDS.length} errands`);
+  assert.ok(ERRANDS.length >= 36 && ERRANDS.length <= 50, `${ERRANDS.length} errands`);
+  assert.equal(ERRANDS.filter((e) => !e.probe && !e.wrong).length, 36, 'the 36 ordinary errands, unchanged');
+  assert.ok(ERRANDS.filter((e) => e.wrong).length >= 5, 'K49: the wrong forms');
   assert.equal(new Set(ERRANDS.map((e) => e.id)).size, ERRANDS.length);
   for (const family of ['walk', 'sit', 'take', 'read', 'eat', 'speak', 'join']) assert.ok(ERRANDS.some((e) => e.does === family && !e.probe), family);
   const aimed = new Set(ERRANDS.filter((e) => e.probe).map((e) => e.probe));
   for (const cause of CAUSES.filter((c) => c !== 'accepted-first')) assert.ok(aimed.has(cause) || UNREACHABLE[cause], cause);
+});
+
+test('K49: a wrong form counts as helped when refused here with a try, and apart from the ordinary errands', () => {
+  const recs = [{ t: T, k: 'send', seq: 1, ranked: 1 }, { t: T + 1, k: 'answer', seq: 1, cause: 'accepted-first', achieved: true },
+    { t: T + 2, k: 'send', seq: 2, ranked: 1 }, { t: T + 3, k: 'answer', seq: 2, cause: 'refused-never', achieved: false }];
+  const card = scorecard(recs, [
+    { id: 'wrong-walk-name', does: 'walk', wrong: true, from: 0, to: 2, answer: { ok: true, helped: true, wrong: { code: 'act-needs-an-id' } } },
+    { id: 'wrong-sent', does: 'use', wrong: true, from: 2, to: 4, answer: { ok: false, code: 'refused-never', helped: false } },
+  ]);
+  assert.equal(card.ordinary.errands, 0);
+  assert.deepEqual(card.wrongForms, { errands: 2, helped: 1, helpedThenAccepted: 1 });
+  assert.equal(card.list[0].refusedAs, 'act-needs-an-id');
+  assert.match(printable(card), /wrong forms helped, then accepted on the next try: 1\/2 \(helped 1\)/);
+  assert.match(printable(card), /^NO {2}wrong-sent .* \(not helped\)/m);
 });
 
 test('the causes and the trace are the client\'s own: its closed list, its files read as written', () => {
