@@ -56,6 +56,7 @@ Souls is pre-beta, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 
 - Clarify joined-build V1 scope, safe leave and restart requirements while preserving the same-activity proximity exception and future construction extensions.
 - Define the first joined-build release around varied flat-site plans and restart safety, retaining stairs, take-down and broader recovery as future improvements.
+
 ## 0.154.1 (2026-12-04)
 
 ### Fixes
