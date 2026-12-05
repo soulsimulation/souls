@@ -1,6 +1,5 @@
 //! Engine v2 C23 (#3494) A1: worldd's move library is read from `content/moves` (`worldd::moves`), and every move a
-//! form in `content/kinds` names is in it, but for the moves no `content/moves` file declares yet (a content gap,
-//! handed to C18 #3454).
+//! form in `content/kinds` names is in it.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -25,8 +24,10 @@ fn files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-/// Moves forms name that no `content/moves` file declares yet: content to write (C18 #3454), not the reader's.
-const NOT_IN_CONTENT: [&str; 2] = ["crank", "pick"];
+/// Moves forms name that no `content/moves` file declares yet: content to write (C18 #3454), not the reader's. None
+/// since the crank lamp's `crank` became `turn` and the planter's `pick` became `tug`: a form naming an unknown move is
+/// refused `move-unknown` on every act.
+const NOT_IN_CONTENT: [&str; 0] = [];
 
 #[test]
 fn a1_the_library_is_every_move_in_content_and_the_bodys_own() {
