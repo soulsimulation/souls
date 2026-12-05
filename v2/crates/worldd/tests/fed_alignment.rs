@@ -140,19 +140,7 @@ fn recorded_feed_refuses_the_first_seated_sheet() {
 #[test]
 fn target_line_and_turn_first_leg_passes_native_first_sheet_checks() {
     let (load, carriers, from, to, fixed, surface) = recorded();
-    // Candidate for the existing two-leg waypoint, not a production path or a clearance exception.
-    let axis = to.1.rotate(Vec3::new(1 << 20, 0, 0)).unwrap();
-    let (dx, dz) = (i128::from(from.0.x - to.0.x), i128::from(from.0.z - to.0.z));
-    let dot = dx * i128::from(axis.x) + dz * i128::from(axis.z);
-    let norm = i128::from(axis.x).pow(2) + i128::from(axis.z).pow(2);
-    let via = (
-        Vec3::new(
-            to.0.x + (dot * i128::from(axis.x) / norm) as i64,
-            to.0.y,
-            to.0.z + (dot * i128::from(axis.z) / norm) as i64,
-        ),
-        to.1,
-    );
+    let via = aligned_waypoint(from, to);
     assert_ne!(via.0.z, from.0.z, "first leg aligns position");
     assert_ne!(via.1, from.1, "first leg aligns orientation");
     node_way(&fixed, &load, 0, from, via).expect("actual aligned rise sweep");
@@ -171,4 +159,93 @@ fn target_line_and_turn_first_leg_passes_native_first_sheet_checks() {
     assert!(outline.iter().all(|point| point[1] >= -24_002_500));
     check_feed(&load, &carriers, via, to, &fixed, &surface)
         .expect("existing native feed admits the aligned slide in this reduced geometry");
+}
+
+// Candidate only: the production API still decides whether any fallback is admitted.
+fn aligned_waypoint(from: Pose, to: Pose) -> Pose {
+    let axis = to.1.rotate(Vec3::new(1 << 20, 0, 0)).unwrap();
+    let (dx, dz) = (i128::from(from.0.x - to.0.x), i128::from(from.0.z - to.0.z));
+    let dot = dx * i128::from(axis.x) + dz * i128::from(axis.z);
+    let norm = i128::from(axis.x).pow(2) + i128::from(axis.z).pow(2);
+    (
+        Vec3::new(
+            to.0.x + (dot * i128::from(axis.x) / norm) as i64,
+            to.0.y,
+            to.0.z + (dot * i128::from(axis.z) / norm) as i64,
+        ),
+        to.1,
+    )
+}
+
+#[test]
+fn unobstructed_turned_feed_retains_its_native_plan_baseline() {
+    let (load, carriers, from, to, _, surface) = recorded();
+    let fixed = Fixed::with_heights(Vec::new(), Vec::new());
+    let plan = check_feed(&load, &carriers, from, to, &fixed, &surface)
+        .expect("an unobstructed turned feed remains admitted");
+    assert_ne!(from.1, to.1);
+    assert_eq!(plan.via, (Vec3::new(from.0.x, to.0.y, from.0.z), from.1));
+    // Freeze the complete native plan after this baseline probe, before a production change.
+    eprintln!("NATIVE_FED_COMPATIBILITY_BASELINE={plan:#?}");
+}
+
+#[test]
+fn obstruction_across_both_feed_paths_remains_refused() {
+    let (load, carriers, from, to, fixed, surface) = recorded();
+    let mut quads = fixed.quads.clone();
+    let mut heights = fixed.heights.clone();
+    quads.push([
+        [64_000_000, -23_550_000],
+        [64_100_000, -23_550_000],
+        [64_100_000, -23_200_000],
+        [64_000_000, -23_200_000],
+    ]);
+    heights.push([1_900_000, 2_100_000]);
+    let fixed = Fixed::with_heights(quads, heights);
+    node_way(&fixed, &load, 0, from, from).expect("fixture starts clear");
+    let vertical = (Vec3::new(from.0.x, to.0.y, from.0.z), from.1);
+    let aligned = aligned_waypoint(from, to);
+    assert_eq!(
+        node_way(&fixed, &load, 0, vertical, to).unwrap_err().name,
+        "part.way-blocked"
+    );
+    assert_eq!(
+        node_way(&fixed, &load, 0, aligned, to).unwrap_err().name,
+        "part.way-blocked"
+    );
+    assert_eq!(
+        check_feed(&load, &carriers, from, to, &fixed, &surface)
+            .unwrap_err()
+            .name,
+        "part.way-blocked"
+    );
+}
+
+#[test]
+fn a_zero_height_alignment_fallback_still_takes_time() {
+    let (load, carriers, from, to, fixed, surface) = recorded();
+    let from = (Vec3::new(from.0.x, to.0.y, from.0.z), from.1);
+    let aligned = aligned_waypoint(from, to);
+    assert_eq!(from.0.y, aligned.0.y);
+    assert_ne!(from.1, aligned.1);
+    assert_ne!(from.0, aligned.0);
+    out_of_reach(&carriers, from).unwrap();
+    node_way(&fixed, &load, 0, from, aligned).expect("zero-height alignment sweep is legal");
+    node_way(&fixed, &load, 0, aligned, to).expect("aligned slide sweep is legal");
+    // Current fed has no aligned fallback: this desired public contract is a meaningful RED.
+    let plan = check_feed(&load, &carriers, from, to, &fixed, &surface)
+        .expect("a legal zero-height alignment fallback is admitted");
+    assert_eq!(plan.via, aligned);
+    assert!(
+        plan.rise > 0,
+        "alignment or turning cannot occur in zero time"
+    );
+    assert_eq!(plan.rise % HOIST_TICK, 0);
+    for at in (0..=plan.rise).step_by(HOIST_TICK as usize) {
+        out_of_reach(
+            &carriers,
+            between(from, plan.via, (0, plan.rise), at).unwrap(),
+        )
+        .expect("both hands stay within reach during zero-height alignment");
+    }
 }
