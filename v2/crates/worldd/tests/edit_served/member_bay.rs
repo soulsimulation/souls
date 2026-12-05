@@ -744,6 +744,20 @@ fn a1_v1_ordinary_turn_at_the_rejected_sheet_approach() {
         eprintln!("ordinary-Turn diagnostic unchanged Put result: {put:?}");
         if put.kind == 2 {
             assert!(!put.reason.is_empty() && !put.detail.is_empty());
+            if put.reason == "part.out-of-reach" {
+                let (held, _) = served_copy(&c.w);
+                assert_eq!(
+                    held.tree()
+                        .node(held.tree().handle(load).unwrap())
+                        .unwrap()
+                        .parent(),
+                    Some(crew)
+                );
+                for h in &c.hands {
+                    still(&c.w, h.soul);
+                }
+                outcome_boundary = None;
+            }
         }
     }
     if let Some(after) = outcome_boundary {
