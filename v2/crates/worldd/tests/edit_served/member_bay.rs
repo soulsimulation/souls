@@ -657,7 +657,6 @@ fn all_parent_leaves_after_sheet_wait(c: &mut super::member_steps::Case, parent:
         node.place().unwrap().support,
         Support::Surface { height: 0, .. }
     ));
-    let center = node.place().unwrap().position;
     // Each former participant can use ordinary locomotion independently after withdrawal.
     for hand in &mut c.hands {
         let body = body_of(&c.w, hand.soul);
@@ -673,16 +672,9 @@ fn all_parent_leaves_after_sheet_wait(c: &mut super::member_steps::Case, parent:
                     .find_map(|(id, pose, _)| (id == body).then_some(pose.position))
             })
             .expect("a published former participant body");
-        let at = v3(
-            feet.x
-                + if feet.x >= center.x {
-                    600_000
-                } else {
-                    -600_000
-                },
-            0,
-            feet.z,
-        );
+        // The former west carrier's lateral target lay under the first sheet.
+        // Its recorded ordinary path instead escaped south, slightly east of the sheet edge.
+        let at = v3(feet.x + 10_000, 0, feet.z - 300_000);
         hand.walk_to(c.w.ground, at);
         let got = socket_end(&mut hand.s);
         assert_eq!(
