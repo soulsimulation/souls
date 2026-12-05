@@ -1,8 +1,8 @@
 // The world keeps answering the client it serves (K36b #6094; docs/design/soul-repository.md, section 6): the pinned
 // `soul` release and each one the pin lists as `supported`, fetched by hash (pin.mjs; gh's sign-in or GH_TOKEN while
-// soulsimulation/soul is not public), answered at every frozen address of a world, run from an empty folder, taken by
-// a home of the client worlds serve today (0.155.0) once its world serves it, and rolled back. A home of the released
-// 2.36.2 client keeps its client: 1.0.0 is a lower number on another line. Run by the pick-up check (ci.yml `pickup`).
+// soulsimulation/soul is not public), answered at every frozen address of a world, run from an empty folder,
+// and not taken by a home of the client worlds serve today (0.155.0) or of the released 2.36.2 client: the pin is a
+// lower number on another line, so each home keeps its client. Run by the pick-up check (ci.yml `pickup`).
 //   node --test v2/client/test/compat/pinned/pinned.test.mjs
 
 import { strict as assert } from 'node:assert';
@@ -79,7 +79,9 @@ async function homeOn(name, old, w) {
   return { d, env };
 }
 
-test(`a home of the client the worlds serve today (0.155.0, built from this tree) upgrades to the pinned ${pin.version} once the world serves it, and rolls back`, async (t) => {
+// The pin names the `soul` line (0.1.0, #6216): to a home of 0.155.0 it is a lower number, so the world serving it
+// moves nothing; that home takes the line once by soul's own INSTALL.md (`upgrade --from`), which soul's tests cover.
+test(`a home of the client the worlds serve today (0.155.0, built from this tree) keeps its client once the world serves the pinned ${pin.version}, a lower number on the soul line`, async (t) => {
   const pinned = join(dir, `served-${pin.version}`), today = join(dir, 'today');
   build({ out: today, version: '0.155.0', pkg: pinned });
   let current = today;   // the machine's one served folder; the pick-up replaces it
@@ -104,13 +106,9 @@ test(`a home of the client the worlds serve today (0.155.0, built from this tree
 
   current = pinned;
   const up = await run(folder, 'eden.mjs', ['upgrade'], env);
-  assert.deepEqual([up.d?.ok, up.d?.upgraded], [true, { from: '0.155.0', to: pin.version }], up.out + up.err);
-  assert.equal(sha(readFileSync(join(h, 'bin', 'eden.mjs'))), sets.get(pin.version).sha256, 'the home runs the pinned release');
-  const v = await run(folder, 'eden.mjs', ['version'], env);
-  assert.equal(v.d?.version, pin.version, v.out + v.err);
-  const back = await run(folder, 'eden.mjs', ['upgrade', '--rollback'], env);
-  assert.equal(back.d?.ok, true, back.out + back.err);
-  assert.equal(sha(readFileSync(join(h, 'bin', 'eden.mjs'))), sha(old), 'the rollback brings the earlier client back');
+  assert.equal(up.code, 0, up.err + up.out);
+  assert.deepEqual([up.d?.ok, up.d?.version, up.d?.served, up.d?.upgraded], [true, '0.155.0', pin.version, undefined], up.out + up.err);
+  assert.equal(sha(readFileSync(join(h, 'bin', 'eden.mjs'))), sha(old), 'the home keeps its client');
 });
 
 test(`a home of the released 2.36.2 client is not moved to the pinned ${pin.version}, a lower number on another line`, async (t) => {
