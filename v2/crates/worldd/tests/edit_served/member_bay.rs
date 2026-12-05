@@ -542,7 +542,7 @@ fn a1_v1_rejected_sheet_approach_publishes_its_native_reason() {
     c.join();
     let joins = c.joins.clone();
     assert_eq!(joins.len(), 4);
-    let (_, code, reason) =
+    let (parent, code, reason) =
         high_first_observe(&c, 90, true, Some(&["sheet_1_1", "sheet_1_2"]), true)
             .expect("a failed native Put at its settled approach publishes a named wait");
     assert_eq!(code, "part.out-of-reach");
@@ -550,9 +550,321 @@ fn a1_v1_rejected_sheet_approach_publishes_its_native_reason() {
     eprintln!("settled native Put refusal: {code}: {reason}");
     assert_eq!(c.joins, joins);
     assert!(c.hands.iter().all(|h| h.sequence == 1));
+    all_parent_leaves_after_sheet_wait(&mut c, parent);
     c.server.child.kill().unwrap();
     c.server.child.wait().unwrap();
     c.replay();
+}
+
+/// Withdraw existing authority through ordinary Leave; no replacement join or fabricated helper.
+fn all_parent_leaves_after_sheet_wait(c: &mut super::member_steps::Case, parent: super::Id) {
+    use super::*;
+    use replica::effects::{Cause, Part, read_id};
+    use sim::activity::carry::grips::{GRIPS, Holds, RELEASED};
+    let belongs = |tree: &replica::tree::Tree, body, activity| {
+        tree.links_at(body).iter().any(|link| {
+            tree.ty(link).as_str() == replica::activity::MEMBER && link.other == activity
+        })
+    };
+    let mut holds = BTreeMap::new();
+    for event in logged(&c.w)
+        .iter()
+        .flat_map(|p| &p.effects)
+        .flat_map(|e| e.events.iter().flatten())
+    {
+        if event.name.as_str() == GRIPS {
+            holds.insert(
+                read_id(event.fields.get(&1).unwrap()).unwrap(),
+                Holds::read(&Value::Map(event.fields.clone())).unwrap(),
+            );
+        }
+    }
+    let (crew, active) = holds
+        .iter()
+        .find(|(_, h)| {
+            h.phase != RELEASED
+                && !h.holds.is_empty()
+                && ["sheet_1_1", "sheet_1_2"]
+                    .iter()
+                    .any(|name| c.parts[*name] == h.load)
+        })
+        .expect("the paused real sheet crew retains actual holds");
+    let crew = *crew;
+    let load = active.load;
+    let holders: Vec<_> = c
+        .hands
+        .iter()
+        .enumerate()
+        .filter_map(|(i, h)| {
+            active
+                .holds
+                .iter()
+                .any(|hold| hold.body == body_of(&c.w, h.soul))
+                .then_some(i)
+        })
+        .collect();
+    assert_eq!(holders.len(), 2);
+    let mut leaves = Vec::new();
+    for i in 0..c.hands.len() {
+        if holders.contains(&i) {
+            continue;
+        }
+        let got = c.hands[i].act("activity:leave", parent, BTreeMap::new());
+        assert_eq!(got.kind, 1, "idle parent member leaves: {got:?}");
+        leaves.push((i, got));
+        let (copy, _) = served_copy(&c.w);
+        let tree = copy.tree();
+        assert!(!belongs(tree, body_of(&c.w, c.hands[i].soul), parent));
+        for j in &holders {
+            assert!(
+                belongs(tree, body_of(&c.w, c.hands[*j].soul), parent),
+                "one departure never revokes another person's valid join"
+            );
+        }
+    }
+    let before = served_copy(&c.w).0.tree().next();
+    // Both requests are submitted before either terminal answer is awaited.
+    for i in &holders {
+        c.hands[*i].send("activity:leave", parent, BTreeMap::new());
+    }
+    for i in &holders {
+        let got = socket_end(&mut c.hands[*i].s);
+        assert_eq!(
+            got.kind, 1,
+            "holder Leave completes after safe release: {got:?}"
+        );
+        leaves.push((*i, got));
+    }
+    let (copy, _) = served_copy(&c.w);
+    let tree = copy.tree();
+    let quiet = tree.next();
+    assert!(
+        worldd::engine::steps::pending_member_leave_answers(tree)
+            .unwrap()
+            .is_empty()
+    );
+    for h in &c.hands {
+        let body = body_of(&c.w, h.soul);
+        assert!(
+            !belongs(tree, body, parent) && !belongs(tree, body, crew),
+            "all withdrawn parent and child memberships are cleared"
+        );
+    }
+    let node = tree.node(tree.handle(load).unwrap()).unwrap();
+    assert_eq!(node.parent(), Some(c.w.ground));
+    assert_eq!(node.slot(), None);
+    assert!(matches!(
+        node.place().unwrap().support,
+        Support::Surface { height: 0, .. }
+    ));
+    let center = node.place().unwrap().position;
+    // Each former participant can use ordinary locomotion independently after withdrawal.
+    for hand in &mut c.hands {
+        let body = body_of(&c.w, hand.soul);
+        let feet = logged(&c.w)
+            .iter()
+            .rev()
+            .find_map(|part| {
+                let Value::Array(rows) = part.rest.get(&answers::BODIES)? else {
+                    return None;
+                };
+                rows.iter()
+                    .filter_map(worldd::bodies::read_row)
+                    .find_map(|(id, pose, _)| (id == body).then_some(pose.position))
+            })
+            .expect("a published former participant body");
+        let at = v3(
+            feet.x
+                + if feet.x >= center.x {
+                    600_000
+                } else {
+                    -600_000
+                },
+            0,
+            feet.z,
+        );
+        hand.walk_to(c.w.ground, at);
+        let got = socket_end(&mut hand.s);
+        assert_eq!(
+            got.kind, 1,
+            "independent ordinary Walk after Leave: {got:?}"
+        );
+        walked(
+            &c.w,
+            hand.soul,
+            &got,
+            at,
+            "ordinary Walk after all parent leaves",
+        );
+    }
+    let parts: Vec<_> = sim::log::recover(&std::fs::read(c.w.dir.join("log")).unwrap())
+        .unwrap()
+        .records
+        .into_iter()
+        .filter(|r| !sim::recorder::is_input(r))
+        .map(|r| Part::read(&r).unwrap())
+        .collect();
+    let structure =
+        sim::structure::Structure::from_entries(&json::Value::Obj(seeded_entries(&c.w)));
+    let mut replay = replica::apply::Replica::start(copy.header().stored()).unwrap();
+    let mut latest_holds = BTreeMap::new();
+    let mut bodies = BTreeMap::new();
+    let mut pending_seen = false;
+    let mut lowering_samples = 0;
+    for (record, part) in parts.iter().enumerate() {
+        if record > 0 {
+            structure.check(replay.tree(), &part.effects).unwrap();
+        }
+        replay.apply(part).unwrap();
+        let tree = replay.tree();
+        if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                bodies.insert(body, pose);
+            }
+        }
+        for event in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+            if event.name.as_str() == GRIPS {
+                latest_holds.insert(
+                    read_id(event.fields.get(&1).unwrap()).unwrap(),
+                    Holds::read(&Value::Map(event.fields.clone())).unwrap(),
+                );
+            }
+        }
+        let pending = worldd::engine::steps::pending_member_leave_answers(tree).unwrap();
+        pending_seen |= !pending.is_empty();
+        if let Some(node) = tree.handle(load).and_then(|h| tree.node(h)) {
+            if node.parent() == Some(crew) {
+                assert_eq!(node.place().unwrap().support, Support::Slot);
+                let h = latest_holds
+                    .get(&crew)
+                    .expect("carried sheet has published actual holds");
+                assert!(
+                    h.phase != RELEASED && !h.holds.is_empty(),
+                    "no unsupported interval before release"
+                );
+                let held = node.place().unwrap();
+                let crew_pose = sim::ground::scene::xform_to(
+                    tree,
+                    tree.handle(crew).unwrap(),
+                    tree.handle(c.w.ground).unwrap(),
+                )
+                .unwrap();
+                let actual = (
+                    crew_pose.point(held.position).unwrap(),
+                    crew_pose.rot.then(held.orientation).unwrap(),
+                );
+                for hold in &h.holds {
+                    assert!(
+                        belongs(tree, hold.body, crew),
+                        "actual holder remains a member"
+                    );
+                    let feet = bodies
+                        .get(&hold.body)
+                        .expect("published necessary holder body");
+                    assert!(matches!(feet.support, Support::Surface { height: 0, .. }));
+                    worldd::assembly::out_of_reach(
+                        &[worldd::assembly::Carrier {
+                            body: hold.body,
+                            feet: feet.position,
+                            reach: 2_060_000,
+                            grip: hold.middle(),
+                            hands: Some(hold.hands),
+                        }],
+                        actual,
+                    )
+                    .expect("real support contact throughout lowering");
+                }
+                if part.effects.iter().any(|e| e.envelope.sequence >= before) {
+                    lowering_samples += 1;
+                }
+            }
+        }
+        for effect in &part.effects {
+            if effect.envelope.sequence >= quiet {
+                assert!(
+                    effect
+                        .events
+                        .iter()
+                        .flatten()
+                        .all(|e| e.name.as_str() != "souls:member-step"),
+                    "construction never restarts after every parent join is withdrawn"
+                );
+            }
+        }
+    }
+    assert!(
+        pending_seen,
+        "the last necessary holder's Leave retains durable answer authority"
+    );
+    assert!(
+        lowering_samples > 1,
+        "safe release includes real lowering intervals"
+    );
+    for (i, got) in leaves {
+        let soul = c.hands[i].soul;
+        let intent = parts
+            .iter()
+            .flat_map(|p| &p.effects)
+            .find_map(|effect| {
+                if got.entries.contains(&effect.envelope.sequence)
+                    && effect.envelope.actor == replica::effects::Actor::Soul(soul)
+                    && let Cause::Intent(id) = effect.envelope.cause
+                {
+                    return Some(id);
+                }
+                None
+            })
+            .expect("Leave completion keeps its original Soul and intent");
+        let terminal = parts.iter().flat_map(|p| match p.rest.get(&answers::ANSWERED) {
+            Some(Value::Array(rows)) => rows.as_slice(), _ => &[],
+        }).filter(|row| {
+            let Value::Map(row) = row else { return false; };
+            row.get(&3) == Some(&intent.to_value()) && matches!(row.get(&4), Some(Value::Bytes(frame)) if !answers::is_progress(frame))
+        }).count();
+        assert_eq!(
+            terminal, 1,
+            "each original Leave has exactly one durable completion"
+        );
+        if holders.contains(&i) {
+            let mut at_answer = replica::apply::Replica::start(copy.header().stored()).unwrap();
+            for part in &parts {
+                at_answer.apply(part).unwrap();
+                let ended = match part.rest.get(&answers::ANSWERED) {
+                    Some(Value::Array(rows)) => rows.iter().any(|row| {
+                        let Value::Map(row) = row else { return false; };
+                        row.get(&3) == Some(&intent.to_value()) && matches!(row.get(&4), Some(Value::Bytes(frame)) if !answers::is_progress(frame))
+                    }),
+                    _ => false,
+                };
+                if ended {
+                    let t = at_answer.tree();
+                    let node = t.node(t.handle(load).unwrap()).unwrap();
+                    assert_eq!(
+                        node.parent(),
+                        Some(c.w.ground),
+                        "terminal Leave follows physical release"
+                    );
+                    assert!(!belongs(t, body_of(&c.w, soul), parent));
+                    break;
+                }
+            }
+        }
+    }
+    let tree = replay.tree();
+    for p in &c.places {
+        let node = tree
+            .node(
+                tree.handle(c.parts[&p.name])
+                    .expect("all original materials retained"),
+            )
+            .unwrap();
+        assert_eq!(replica::world_model::plain(node.kind().as_str()), p.kind);
+    }
+    assert!(
+        worldd::engine::steps::pending_member_leave_answers(tree)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 /// Observe two native frame seats and the first high-left seat or named refusal.
