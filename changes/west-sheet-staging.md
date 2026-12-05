@@ -1,4 +1,4 @@
 ---
 type: internal
 ---
-Add a separate joined two-sheet construction check with authored west-side stock staging.
+Add separate joined two-sheet and full thirteen-part construction checks with authored west-side stock staging.

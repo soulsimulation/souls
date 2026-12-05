@@ -68,6 +68,55 @@ fn a1_v1_thirteen_places_with_near_final_sheet_after_four_joins() {
     c.replay();
 }
 
+/// Separate full-build acceptance of the west-staged supported-site recipe.
+/// Every stock starts loose; the historical near-final-sheet case remains unchanged.
+#[test]
+fn a1_v1_thirteen_places_with_west_stock_staging_after_four_joins() {
+    use super::*;
+    const PLAN: &str = include_str!("member_bay_single_high_first_v1.json");
+    const PREPARATION: &str = include_str!("member_bay_preparation_west_staging_v1.json");
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PLAN.as_bytes())),
+        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f"
+    );
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PREPARATION.as_bytes())),
+        "f713a05ca2c3d8a95fb93636df695f8ad393e19d8b8f33135fee561010229cf5"
+    );
+    let mut c = super::member_steps::Case::exact_plan_with_preparation(
+        "ms-v1-west13",
+        PLAN,
+        PREPARATION,
+        4,
+    );
+    assert_eq!(c.places.len(), 13);
+    assert_eq!(c.parts.len(), 13);
+    let (copy, _) = served_copy(&c.w);
+    for p in &c.places {
+        assert!(worldd::assembly::in_slot(copy.tree(), c.site, p.number).is_none());
+        let node = copy
+            .tree()
+            .node(copy.tree().handle(c.parts[&p.name]).unwrap())
+            .unwrap();
+        assert_eq!(
+            node.parent(),
+            Some(c.w.ground),
+            "all thirteen stocks start loose"
+        );
+        assert!(matches!(node.place().unwrap().support,
+            Support::Surface { surface, height: 0 } if surface == c.w.ground));
+    }
+    c.join();
+    let joins = c.joins.clone();
+    assert_eq!(joins.len(), 4);
+    high_first_audit(&c, 90, true);
+    assert_eq!(c.joins, joins);
+    assert!(c.hands.iter().all(|h| h.sequence == 1));
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    c.replay();
+}
+
 /// Normal Task 4 two-bay recipe: all stocks start loose; only four original joins drive work.
 #[test]
 fn a1_v1_twenty_five_places_with_normal_two_bay_plan_after_four_joins() {
