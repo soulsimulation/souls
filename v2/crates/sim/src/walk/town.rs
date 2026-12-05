@@ -2713,7 +2713,8 @@ pub struct Line {
 struct Past {
     /// The stretch's far end: an index into the line's points.
     at: usize,
-    /// The stretch as the route gave it: the edge's point, then the next portal's middle or the goal, x and z mm.
+    /// The stretch as the route gave it: the edge's point, then where the route aims at the next portal (#6145) or the
+    /// goal, x and z mm.
     stretch: [[i64; 2]; 2],
     /// The line with the stretch replaced by the next piece's own line between its ends, its corners moved out as
     /// [`View::round`] moves them.

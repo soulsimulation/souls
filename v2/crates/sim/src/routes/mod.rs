@@ -2638,9 +2638,9 @@ impl Map {
     /// and the point on it, in that piece's frame. On a chain that crosses no link, the line [`Map::walked_in`]
     /// measures: each crossing where the straight way on from the last one to the goal meets the portal, kept
     /// [`AIM_OFF`] from its ends (#6145: a square's edge is up to 16 m long, and a walker aimed at its middle walked
-    /// up to 8 m aside and back), as long as that way, each piece's own line between, is shorter than the coarse
-    /// `length` (through the middles), as `walked_in` takes the shorter. Otherwise, and across a link (the goal lies
-    /// on another frame), each portal's middle.
+    /// up to 8 m aside and back), as long as that way is the shorter, as `walked_in` takes the shorter: on a route of
+    /// one or two crossings exactly as `walked_in` weighs it, on a longer one over its first two pieces. Otherwise,
+    /// and across a link (the goal lies on another frame), each portal's middle.
     fn aims(
         &self,
         sc: &mut Scratch,
@@ -2666,21 +2666,40 @@ impl Map {
         if !plain {
             return middles();
         }
-        let (mut at, mut total, mut aims) = (start, 0u64, Vec::new());
-        for &(p, via) in chain {
-            let to = if p == goal {
-                end
-            } else {
+        let mut at = start;
+        let aims: Vec<(u32, [i64; 2])> = (chain.iter().filter(|(p, _)| *p != goal))
+            .map(|&(p, _)| {
                 let por = &self.portals[p as usize];
-                off_ends(por.a, por.b, crossing(por.a, por.b, at, end))
-            };
-            total += u64::from(self.run(sc, via, at, to));
-            if p != goal {
-                aims.push((self.portals[p as usize].pieces[0], to));
-            }
-            at = to;
+                at = off_ends(por.a, por.b, crossing(por.a, por.b, at, end));
+                (por.pieces[0], at)
+            })
+            .collect();
+        if aims.is_empty() {
+            return aims;
         }
-        if total < length { aims } else { middles() }
+        // Which way is shorter, weighed over the first `AHEAD` pieces (a walker is given only the first two aims, and
+        // searched for again at each edge), then straight on to the goal; to the goal itself when it lies within
+        // them. Through the middles the search's own cost to the last of them (`length` to the goal).
+        const AHEAD: usize = 2;
+        let k = aims.len().min(AHEAD);
+        let (mut by_aims, mut at) = (0u64, start);
+        for (i, &(_, via)) in chain.iter().enumerate().take(k) {
+            by_aims += u64::from(self.run(sc, via, at, aims[i].1));
+            at = aims[i].1;
+        }
+        let by_middles = if k == aims.len() {
+            by_aims += u64::from(self.run(sc, chain[k].1, at, end));
+            length
+        } else {
+            by_aims += len2(at, end) as u64;
+            let p = chain[k - 1].0;
+            u64::from(sc.seen[p as usize].1) + len2(self.portals[p as usize].mid(), end) as u64
+        };
+        if by_aims < by_middles {
+            aims
+        } else {
+            middles()
+        }
     }
 
     /// [`Map::walked_in`] with the map's own scratch.
