@@ -179,7 +179,7 @@ import { STREAM_KINDS, lineOf, listeningOf, mailLine, setListening, wakeLine } f
 import { NextQueue } from './next-queue.mjs';
 import { rankedArgs, receivedParams } from './ranked.mjs';
 import { stats, transcriptOf } from '../stats/stats.mjs';
-import { FOLLOW_AGAIN_MS, ageOf, followsAgain } from './age.mjs';
+import { FOLLOW_AGAIN_MS, FRESH_MS, ageOf, followsAgain } from './age.mjs';
 import { moveForm, moveVerdict, seatedAfter } from './moves.mjs';
 import { BATCH_MOST, BATCH_READS, catalog, context, metresFrom, query } from './reads.mjs';
 import { browse } from './browse.mjs';
@@ -508,6 +508,13 @@ let stopped = 0; // acts stopped locally, for the trace
 // (and why) it has not been known current; null while it is.
 const startedAt = performance.now();
 let confirmedAt = null, changedAt = null, cutAt = startedAt, cutWhy = 'not-connected';
+// K08: a copy loaded from disk (K07) is as old as its last confirmation before the stop (`heldSince`, steady clock), and
+// its gap says `loaded` until the world first confirms it (`gapWhy`).
+let heldSince = startedAt, loadedCopy = false;
+const gapWhy = () => (loadedCopy && confirmedAt === null && cutWhy !== 'replaced' ? 'loaded' : cutWhy);
+/** When a copy found not current at `t` stopped being known current: no later than FRESH_MS past its last confirmation,
+ *  where a read's answer already counted its gap from (`unconfirmed`), so the gap a later answer gives only grows. */
+const cutSince = (t) => (confirmedAt === null ? t : Math.min(t, confirmedAt + FRESH_MS));
 let laggingAt = null; // when the socket, frames still arriving, was found behind on a sync's answer (#4979)
 // A link found behind: until a whole sync is answered within SYNC_WITHIN again, a socket on it is given up only after
 // SLOW_QUIET with nothing received (#4979), not SYNC_WITHIN (#4980's bound on a link that kept up).
@@ -811,7 +818,7 @@ function awaitAnswer(sock) {
     if (laggingAt === null && (slowLink || sock.heardAt > syncing.settledAt)) {
       laggingAt = performance.now();
       slowLink = true;
-      cutAt ??= laggingAt;
+      cutAt ??= cutSince(laggingAt);
       cutWhy = 'behind';
       log('sync: no answer yet while frames still arrive; behind, not reconnecting');
     }
@@ -1077,7 +1084,7 @@ function connect() {
     if (ws === sock) {
       ws = null; signedIn = false;
       laggingAt = null;
-      cutAt ??= performance.now();
+      cutAt ??= cutSince(performance.now());
       cutWhy = behind ? 'behind' : 'not-connected';
       if (syncing) { clearTimeout(syncing.timer); for (const w of syncing.waiters) w(false); syncing = null; }
       for (const w of carried.splice(0)) w(false);
@@ -1466,9 +1473,22 @@ async function ageAfter({ now = false } = {}) {
   // A gateway that does not answer leaves the copy as it is, and the answer says it is stale, since when and why.
   const asking = performance.now();
   const current = now ? signedIn && !syncing : await Promise.race([refresh(), new Promise((ok) => setTimeout(ok, REFRESH_WITHIN, false))]);
-  if (!now && !current && cutAt === null) { cutAt = asking; cutWhy = signedIn ? 'no-answer' : 'not-connected'; }
-  const age = ageOf({ now: performance.now(), startedAt, confirmedAt, changedAt, cutAt, why: cutWhy, asked: !now });
+  if (!now && !current && cutAt === null) { cutAt = cutSince(asking); cutWhy = signedIn ? 'no-answer' : 'not-connected'; }
+  const age = ageOf({ now: performance.now(), startedAt: heldSince, confirmedAt, changedAt, cutAt, why: gapWhy(), asked: !now });
   return !current && !age.gap ? { ...age, stale: true, gap: { ms: 0, why: signedIn ? 'syncing' : 'not-connected' } } : age;
+}
+
+/**
+ * K08: a read's age (`look`, `find`, `inspect`, `query`, `catalog`, `context`, `browse`, `batch`). It answers at once
+ * from the copy as the last finished sync left it (a sync under way replaces the copy's roots only when it ends), and
+ * starts a compare behind the answer when none is running; the beat confirms a still copy every 3 to 5 s besides, so a
+ * connected read stays inside FRESH_MS. `--fresh` waits for the copy to be brought current first, at most
+ * REFRESH_WITHIN, as every read did before.
+ */
+async function readAge(req) {
+  if (req?.fresh === true) return ageAfter();
+  if (!syncing && ws && signedIn) refresh();
+  return ageNow();
 }
 
 /** The kind entries held in `<home>/kinds/` and the creator's own from the copy (#3697), the Soul's own body kind given
@@ -1503,7 +1523,7 @@ function verdicts(candidates) {
 }
 
 /** The age fields of an answer that does not ask the gateway first (status, read, stats, stop, a refusal). */
-const ageNow = () => ageOf({ now: performance.now(), startedAt, confirmedAt, changedAt, cutAt, why: cutWhy, asked: false });
+const ageNow = () => ageOf({ now: performance.now(), startedAt: heldSince, confirmedAt, changedAt, cutAt, why: gapWhy(), asked: false });
 
 const ME = `${seat.grant.scope}-${seat.grant.counter}`;
 const ACT_MOST = 5, WAIT_MOST_S = 600, REFRESH_WITHIN = 2000;
@@ -1659,7 +1679,7 @@ async function answer(req, conn = null) {
   if (req.away && ['pending', 'listen', 'wait'].includes(req.op)) {
     const age = await ageAfter();
     return closing({ ok: true, connected: signedIn, ...awayControl.brief(req.away) },
-      (rows, changes) => ({ brief: brief(rows, { me: ME, changes, ...meNow(rows), ageMs: performance.now() - (confirmedAt ?? startedAt) }) }), { age });
+      (rows, changes) => ({ brief: brief(rows, { me: ME, changes, ...meNow(rows), ageMs: performance.now() - (confirmedAt ?? heldSince) }) }), { age });
   }
   if (req.key !== undefined && !PASSIVE.has(req.op)) takeBack();
   if (req.key !== undefined) {
@@ -1704,7 +1724,7 @@ async function answer(req, conn = null) {
       (rows, changes) => {
         // #3782: the brief `look` gives, after the messages and arrivals (today's `pending` carries it, N-C18), so the
         // turn needs no `look` first. What was heard is in `events` above, so not again in the brief.
-        const b = brief(rows, { me: ME, changes, doing: doingLines(rows, mineIn(rows)), ...meNow(rows), ageMs: performance.now() - (confirmedAt ?? startedAt) });
+        const b = brief(rows, { me: ME, changes, doing: doingLines(rows, mineIn(rows)), ...meNow(rows), ageMs: performance.now() - (confirmedAt ?? heldSince) });
         delete b.changed; // the answer's own closes it
         return { events: got.map((e) => shownOf(rows, e)), brief: b };
       }, { now: true });
@@ -1766,7 +1786,7 @@ async function answer(req, conn = null) {
       };
     }
     case 'look': if (req.this !== undefined) { // E303: `look <assembly id>`, every place of it
-      const age = await ageAfter(), rows = rowsOf(copy), row = rows.get(String(req.this)), kinds = heldKinds(), poses = posesOf(copy);
+      const age = await readAge(req), rows = rowsOf(copy), row = rows.get(String(req.this)), kinds = heldKinds(), poses = posesOf(copy);
       const card = row && assemblyLook(rows, row, kinds[row.entry ?? row.kind], { slotOf: (id) => poses.get(id)?.slot ?? null, kinds });
       const fill = card ? fillableLines(rows, row, meNow(rows).metres) : [];
       return closing(card ? { ok: true, ...card, ...(fill.length ? { can_fill: fill } : {}) } : { ok: false, code: 'look.not-an-assembly', detail: `${req.this} is no assembly this Soul's copy holds: \`look\` names those near` }, null, { age });
@@ -1774,15 +1794,15 @@ async function answer(req, conn = null) {
     const lookMost = BRIEF_MOST - CLOCK_BYTES - (req.away ? 0 : Buffer.byteLength(JSON.stringify(lookExtra)) - 2);
     return closing({ ok: true, ...lookExtra }, (rows, changes) => {
       const heard = named(rows, heardSince.splice(0)), mn = meNow(rows);
-      const b = brief(rows, { me: ME, places: placesIn(rows, heldKinds()), changes, heard, doing: doingLines(rows, mineIn(rows)), ...mn, souls: soulsAround(rows, mn.metres), work: groupWork(rows, mn.metres), toJoin: toJoinOf(rows, mn.metres), ageMs: performance.now() - (confirmedAt ?? startedAt), most: lookMost });
+      const b = brief(rows, { me: ME, places: placesIn(rows, heldKinds()), changes, heard, doing: doingLines(rows, mineIn(rows)), ...mn, souls: soulsAround(rows, mn.metres), work: groupWork(rows, mn.metres), toJoin: toJoinOf(rows, mn.metres), ageMs: performance.now() - (confirmedAt ?? heldSince), most: lookMost });
       delete b.changed; // the answer's own closes it
       // Plainly, while this Soul has no body here: what it sees is the world without it, and what happens next.
       const away = (arrive(), arrival());
       if (away) b.not_in_world = away.say;
       return b;
-    });
+    }, { age: await readAge(req) });
     case 'find': {
-      const age = await ageAfter();
+      const age = await readAge(req);
       // Names the copy holds no words for are asked for in the background, never waited on: the answer is what the copy
       // knows now (waiting for them, every find past a world's restart answered stale, `public-names-timeout`, in 2 s+).
       if (!age.stale && ws) publicNames.hydrate(ws, performance.now() + SYNC_WITHIN).catch((e) => log(`public names: ${String(e.message ?? e).slice(0, 160)}`));
@@ -2076,17 +2096,18 @@ async function answer(req, conn = null) {
     case 'upload': return upload(req);
     case 'whatson': case 'calendar': return calendar(req);
     // #3704 (today's `query`, `catalog`, `context` and `batch`): reads from the copy, asking the world nothing.
-    case 'query': { const rows = rowsWithPlaces(namedRows(rowsOf(copy)), heldKinds()), me = [...rows.values()].find((r) => r.id === ME || r.soul === ME)?.id ?? null; const q = query(rows, req.questions, { budget: req.budget, me, kinds: heldKinds() }); return q.ok ? closing(q, null, { now: true }) : { ...q, ...ageNow() }; }
+    case 'query': { const age = await readAge(req), rows = rowsWithPlaces(namedRows(rowsOf(copy)), heldKinds()), me = [...rows.values()].find((r) => r.id === ME || r.soul === ME)?.id ?? null; const q = query(rows, req.questions, { budget: req.budget, me, kinds: heldKinds() }); return q.ok ? closing(q, null, { age }) : { ...q, ...age }; }
     // K12: `help <activity>` from every kind this Soul holds, the creator's own (in the copy) with the folder's.
     case 'help': return activityHelp(home, String(req.topic ?? ''), kindsHeld(join(home, 'kinds'), copy)) ?? { ok: false, code: 'help.none' };
-    case 'catalog': { const rows = rowsOf(copy); return closing(catalog(rows, kindsHeld(join(home, 'kinds'), copy), { me: [...rows.values()].find((r) => r.soul === ME)?.id ?? null, cursor: req.cursor }), null, { now: true }); }
+    case 'catalog': { const age = await readAge(req), rows = rowsOf(copy); return closing(catalog(rows, kindsHeld(join(home, 'kinds'), copy), { me: [...rows.values()].find((r) => r.soul === ME)?.id ?? null, cursor: req.cursor }), null, { age }); }
     // K11: the copy as a tree, a page at a time.
-    case 'browse': return closing(browse(rowsWithPlaces(namedRows(rowsOf(copy)), heldKinds()), req.this ?? null, { cursor: req.cursor, kind: req.kind, all: req.all === true }), null, { now: true });
-    case 'context': return closing(context(namedRows(rowsOf(copy)), req.words ?? '', { cursor: req.cursor, kinds: req.kinds === true }), null, { now: true });
+    case 'browse': { const age = await readAge(req); return closing(browse(rowsWithPlaces(namedRows(rowsOf(copy)), heldKinds()), req.this ?? null, { cursor: req.cursor, kind: req.kind, all: req.all === true }), null, { age }); }
+    case 'context': { const age = await readAge(req); return closing(context(namedRows(rowsOf(copy)), req.words ?? '', { cursor: req.cursor, kinds: req.kinds === true }), null, { age }); }
     case 'batch': {
       // Several reads in one call, each answered as it would be alone, in order; a write in it is refused, not sent.
       const reads = Array.isArray(req.reads) ? req.reads : [];
       if (reads.length < 1 || reads.length > BATCH_MOST) return { ok: false, code: 'batch-form', detail: `batch '<json list>': 1 to ${BATCH_MOST} reads`, ...ageNow() };
+      await readAge(req); // K08: `batch --fresh` waits once, before its reads
       const results = [];
       for (const r of reads) {
         const read = r && BATCH_READS.has(r.op) && (r.op !== 'converse' || r.do === 'list');
@@ -2094,7 +2115,7 @@ async function answer(req, conn = null) {
         const { at: _a, changed: _c, ...one } = await answer(r);
         results.push({ op: r.op, ...one });
       }
-      return closing({ ok: true, results }, null, { now: true });
+      return closing({ ok: true, results }, null, { age: ageNow() });
     }
     case 'object': {
       // #3686: today's `object <id> [action]`: no action lists the offers (as inspect); an action is that offer sent
@@ -2638,7 +2659,7 @@ bindIntents({ ageNow, answer, awayControl, copy, groundIn, heldKinds, joinsOf, M
 bindCreator({ ageAfter, answer, closing, copy, creatorTrace, editsWaiting, home, INTENT_MOST, queued, save, scope,
   seat, send, sendBulk, state, unhex, wire, daemon });
 bindPrayers({ closes, log, mail, note, save, state, daemon });
-bindInspect({ ageAfter, closing, copy, heldKinds, heldState, home, logged, ME, mineIn, namedRows, NS, seat, soul,
+bindInspect({ readAge, closing, copy, heldKinds, heldState, home, logged, ME, mineIn, namedRows, NS, seat, soul,
   verdicts, daemon });
 bindCalendar({ answer, closing, copy, home, ME, note, receipts, refresh, sleep });
 bindTogether({ ageAfter, ageNow, closing, copy, groundIn, heldKinds, home, logged, ME, mineIn, NS, seat, state,
@@ -2666,6 +2687,11 @@ let copySaver;
       const l = loadInto(copy, saved);
       loaded = saved;
       copyVersion = l.version;
+      // K08: its rows are known, not new (the first look lists what changed since the stop, not every row), and it is
+      // as old as its last confirmation before the stop; `loaded` until the world confirms it.
+      shown = rowsOf(copy);
+      loadedCopy = true;
+      if (Number.isFinite(saved.head.confirmedAt)) heldSince = startedAt - Math.max(0, Date.now() - saved.head.confirmedAt);
       log(`copy: ${l.held} records loaded from disk in ${l.ms} ms`);
     } catch (e) { log(`copy: the saved copy did not load (${String(e.message ?? e).slice(0, 80)}); set aside`); }
   } else if (saved.why !== 'none') log(`copy: the saved copy is not this seat's or not whole (${saved.why}); set aside`);

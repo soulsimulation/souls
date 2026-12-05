@@ -14,9 +14,9 @@ import { actsOf, ID } from './intents.mjs';
 
 // The daemon's own names this file uses (daemon.mjs gives them once, before its first command): its constants and
 // functions as they are, and through `daemon` the values it changes (copyVersion).
-let ageAfter, closing, copy, heldKinds, heldState, home, logged, ME, mineIn, namedRows, NS, seat, soul, verdicts, daemon;
+let readAge, closing, copy, heldKinds, heldState, home, logged, ME, mineIn, namedRows, NS, seat, soul, verdicts, daemon;
 export function bind(d) {
-  ({ ageAfter, closing, copy, heldKinds, heldState, home, logged, ME, mineIn, namedRows, NS, seat, soul, verdicts, daemon } = d);
+  ({ readAge, closing, copy, heldKinds, heldState, home, logged, ME, mineIn, namedRows, NS, seat, soul, verdicts, daemon } = d);
 }
 
 /**
@@ -84,13 +84,10 @@ export function thingOf(id) {
 
 /** `inspect <id>`: what the thing is, where, its state as the copy holds it, and its own offers with their parameters. */
 export async function inspect(req) {
-  let seen = thingOf(req.this);
-  if (!seen.ok) return closing(seen, null, { now: true });
-  // 0.135: an activity's members, roles and leave; a bay's slots, what fills each and what is left to build. Those
-  // change while others act far from this Soul, so the copy is brought current first.
-  const live = seen.row.members || Object.values(seen.entry?.slots ?? {}).some((s) => s?.admits === 'thing');
-  const age = live ? await ageAfter() : null;
-  if (live) seen = thingOf(req.this);
+  // K08: answered at once from the copy, with its age; a compare starts behind it (`--fresh` waits for one first). An
+  // activity's members and a bay's slots change while others act far from this Soul: an answer with `gap` or `stale`
+  // says to look again before choosing.
+  const age = await readAge(req), seen = thingOf(req.this);
   if (!seen.ok) return closing(seen, null, { age });
   const { row, entry, offers, fields, ways } = seen;
   const rows = rowsOf(copy), poses = posesOf(copy);
@@ -108,7 +105,7 @@ export async function inspect(req) {
     ...(ways?.ways.length ? { ways_up: ways.ways.map((w) => ({ name: w.name, to: w.to })) } : {}), offers,
     related: related(rowsWithPlaces(namedRows(rows), heldKinds()), row.id), // K11
     ...(entry || activity ? {} : { note: 'its kind\'s entry is not on this machine: walking to it is all that is known here' }),
-  }, null, live ? { age } : { now: true });
+  }, null, { age });
 }
 
 /**

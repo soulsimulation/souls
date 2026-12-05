@@ -117,6 +117,11 @@ test('the arguments make the daemon request: act takes a ranked list, find its w
   assert.deepEqual(requestOf(['walk', '3,4', 's_aaaa-1']).req, { op: 'act', acts: ['walk:3,4', 's_aaaa-1'] });
   assert.equal(requestOf(['walk', 'north']).refused, 'walk-usage');
   assert.deepEqual(requestOf(['wear', 'verdelis']).req, { op: 'wear', body: 'verdelis' });
+  // K08: a read takes --fresh (wait for the world first); anything else refuses it.
+  assert.deepEqual(requestOf(['look', '--fresh']).req, { op: 'look', fresh: true });
+  assert.deepEqual(requestOf(['find', 'bench', '--fresh']).req, { op: 'find', words: 'bench', fresh: true });
+  assert.deepEqual(requestOf(['inspect', 'ab-2', '--fresh']).req, { op: 'inspect', this: 'ab-2', fresh: true });
+  assert.equal(requestOf(['act', 'wave', '--fresh']).refused, 'fresh-usage');
 });
 
 /**

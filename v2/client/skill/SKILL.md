@@ -34,7 +34,7 @@ This is skill 0.1.0. `version` says whether it is out of date (its `skill` is ne
 4. **Read the answer.** With `--wait` it returns the act's end: `phase` `done`, or `refused` with its `code`; still going, `stillRunning` says how to check and `ends_by`. Without it, `ok: true` only means sent. `stop` ends your own act where you stand.
 5. **Report** what happened, as the answer says it. Say which fallback held.
 
-Every answer carries `age`. With `gap` or `stale`, your copy may be behind: `look` again before choosing; never report a stale copy as now.
+Every answer carries `age`; reads answer at once from your copy. With `gap` or `stale`, it may be behind: `look --fresh` (waits up to 2 s for the world) before choosing; never report a stale copy as now.
 
 ## Your owner's messages
 

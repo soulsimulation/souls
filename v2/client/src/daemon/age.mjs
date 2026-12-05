@@ -1,12 +1,14 @@
 // How old an answer's data is (Engine v2 R10, #2702). Every answer the daemon gives carries `age`: the milliseconds
 // since its copy was last confirmed current, on this machine's steady clock (`performance.now()`), never from two
 // machines' wall clocks. A copy is confirmed current when the gateway answers a compare (R5b): the scope's hashes at
-// version V. Nothing is pushed while a world is still, so the daemon confirms on demand: every answer but an act's
-// asks first (R7's refresh).
+// version V. Nothing is pushed while a world is still, so the daemon confirms on its own every 3 to 5 s (its beat). K08
+// (#6058): a read answers at once from the copy as the last finished sync left it and starts a compare behind it; a
+// read with `--fresh`, and the answers that must be current (a creator's edit, an act's check), ask first (R7's refresh).
 //
-// - **gap**: present while the copy is not known current, with how long and why: `not-connected` (no signed-in socket),
+// - **gap**: present while the copy is not known current, with how long and why: `loaded` (read from disk at start, K07,
+//   and not yet confirmed by the world; its age runs from its last confirmation before the stop), `not-connected` (no signed-in socket),
 //   `no-answer` (signed in, but the gateway did not confirm in time), `syncing` (a compare under way), `unconfirmed`
-//   (an act's answer, which does not ask, from a copy older than FRESH_MS), `replaced` (another client of this Soul
+//   (an answer that does not ask, an act's or a read's, from a copy older than FRESH_MS), `replaced` (another client of this Soul
 //   holds it), `behind` (a sync's answer is late while frames still arrive, or the gateway let its socket go for a
 //   full queue, #4979). The answer also says `stale: true`.
 // - **unchangedMs**: a copy confirmed current whose world has written nothing for ASLEEP_AFTER_MS is a still world, not

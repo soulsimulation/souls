@@ -62,6 +62,8 @@ export const OPS = [
 /** #3705: today's names, kept: `stop` ends your act (the daemon's op `halt`), `quit` ends the daemon (its op `stop`). */
 // 0.134 T1: a touch is offered as a give is, to one body on the open ground; the daemon's give handler sends it.
 const RENAMED = { stop: 'halt', quit: 'stop', conversations: 'converse', here: 'look', together: 'give', part: 'carry' };
+/** K08: the reads that answer from the copy at once and take `--fresh` (wait for the world first, at most 2 s). */
+export const FRESH_READS = ['look', 'here', 'find', 'inspect', 'query', 'catalog', 'context', 'browse', 'batch'];
 const CALENDAR_USAGE = 'calendar | calendar add "<title>" --place <placeId> --in <minutes> --for <minutes> ["description"] | calendar interest|not-coming <id>';
 /** Commands that read the Soul's own memory in the home and never reach the daemon or a world. */
 export const LOCAL = [
@@ -178,7 +180,12 @@ export function requestOf(argv, env = process.env) {
   const waits = (args[0] === 'act' && args.includes('--wait')) || (['carry', 'part'].includes(args[0]) && args[1] !== 'list')
     || (['together', 'give'].includes(args[0]) && args[1] !== 'kinds');
   if (args.includes('--wait')) args.splice(args.indexOf('--wait'), 1);
+  // K08 (#6058): a read answers at once from the copy, with its age; `--fresh` waits for the world to confirm it first,
+  // at most 2 s (the daemon's REFRESH_WITHIN), as every read did before.
+  const fresh = args.includes('--fresh');
+  if (fresh) args.splice(args.indexOf('--fresh'), 1);
   const [op = 'status', ...rest] = args;
+  if (fresh && !FRESH_READS.includes(op)) return { refused: 'fresh-usage', detail: `--fresh goes on a read: ${FRESH_READS.join(', ')}` };
   if (op === 'schedule') {
     const [sub = 'list', ...more] = rest;
     return { local: op, soul: opts.soul, sub, args: more, until: opts.until, missed: opts.missed };
@@ -188,6 +195,7 @@ export function requestOf(argv, env = process.env) {
   if (LOCAL.includes(op)) return { local: op, soul: opts.soul, since: opts.since ?? null, refs: rest.includes('--refs'), force: rest.includes('--force') };
   if (!OPS.includes(op)) return { refused: 'unknown-command', detail: `one of ${OPS.join(', ')}` };
   const req = { op: RENAMED[op] ?? op };
+  if (fresh) req.fresh = true;
   if (op === 'quit') req.quit = true; // the owner's quit: the daemon leaves a marker so Away does not restart it
   if (op === 'presence') {
     const [action = 'hold', sessionId] = rest;
