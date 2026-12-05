@@ -20,7 +20,9 @@
 //!   turn, kept with the piece), each leg a straight walk; equal costs go by the corners' coordinates, and both
 //!   searches run from the lower end, so a walk and its reverse are one line. A point where a hole touches the
 //!   piece's edge has no width and nothing walks through it: it is a corner for each fan of triangles round it, and
-//!   a walk that reaches a vertex goes on only within the fan it came in by. A route carries the first piece's line;
+//!   a walk that reaches a vertex goes on only within the fan it came in by. A body started on such a point (rounded
+//!   or pushed onto it) leaves into the fan on its own side, given by its place in µm ([`Map::route_from`]); with no
+//!   side, into any. A route carries the first piece's line;
 //!   the rest is cut as the body goes. The line treats the body as a point, which is right here: the patch is the
 //!   ground already shrunk by the body's radius.
 //! - **Ability masks.** A link needs bits ([`HANDS`], [`CLIMB`], [`WADE`], [`SWIM`]) and a body has bits; a body
@@ -1698,8 +1700,21 @@ impl Map {
     /// hole, the shorter of that and the corner search's line (#5595). An end off the piece (a doorway's meet may lie a
     /// few millimetres off it) is first moved to its nearest point.
     pub fn line(&mut self, q: u32, s: [i64; 2], t: [i64; 2]) -> Vec<[i64; 2]> {
+        self.line_from(q, s, None, t)
+    }
+
+    /// As [`Map::line`], for a body at `side` (µm, the piece's frame): a start on a point where two parts of the
+    /// piece's edge touch leaves only into the fan of triangles on the body's side of it (#5595). With no `side`, it
+    /// may leave into any fan round it.
+    pub fn line_from(
+        &mut self,
+        q: u32,
+        s: [i64; 2],
+        side: Option<[i64; 2]>,
+        t: [i64; 2],
+    ) -> Vec<[i64; 2]> {
         let mut scratch = std::mem::take(&mut self.scratch);
-        let line = self.line_in(&mut scratch, q, s, t);
+        let line = self.line_full(&mut scratch, q, s, side, t).line;
         self.keep(&mut scratch);
         self.scratch = scratch;
         line
@@ -1710,7 +1725,7 @@ impl Map {
     pub fn line_probe(&mut self, q: u32, s: [i64; 2], t: [i64; 2]) -> LineProbe {
         let mut scratch = std::mem::take(&mut self.scratch);
         (scratch.walks, scratch.pops) = (0, 0);
-        let mut probe = self.line_full(&mut scratch, q, s, t);
+        let mut probe = self.line_full(&mut scratch, q, s, None, t);
         (probe.walks, probe.pops) = (scratch.walks, scratch.pops);
         probe.corners = (self.pieces[q as usize].corners.get()).map_or(0, |c| c.list.len());
         self.keep(&mut scratch);
@@ -1753,12 +1768,27 @@ impl Map {
 
     /// [`Map::line`] on a shared map, with `scratch`'s caches.
     fn line_in(&self, scratch: &mut Scratch, q: u32, s: [i64; 2], t: [i64; 2]) -> Vec<[i64; 2]> {
-        self.line_full(scratch, q, s, t).line
+        self.line_full(scratch, q, s, None, t).line
     }
 
-    /// [`Map::line_in`], with what was weighed for it.
-    fn line_full(&self, scratch: &mut Scratch, q: u32, s: [i64; 2], t: [i64; 2]) -> LineProbe {
+    /// [`Map::line_in`] for a body at `side` ([`Map::line_from`]), with what was weighed for it.
+    fn line_full(
+        &self,
+        scratch: &mut Scratch,
+        q: u32,
+        s: [i64; 2],
+        side: Option<[i64; 2]>,
+        t: [i64; 2],
+    ) -> LineProbe {
         let ((ts, _, s), (tt, _, t)) = (self.gap(q, s), self.gap(q, t));
+        // A start on a vertex, with the body's side: the fan it leaves into, and a triangle of it to start in.
+        let side = side.and_then(|h| {
+            self.adjacency(scratch, q);
+            let rec = &self.pieces[q as usize];
+            side_at(&rec.piece, &rec.bounds, self.adj_of(scratch, q), s, h)
+        });
+        let ts = side.as_ref().map_or(ts, |(k, _)| *k);
+        let side = side.map(|(_, fan)| fan);
         if ts == tt {
             return LineProbe {
                 line: vec![s, t],
@@ -1774,14 +1804,20 @@ impl Map {
         } else {
             ((ts, s), (tt, t))
         };
+        // The start's fan, at whichever end it is.
+        let (sa, sb) = if back {
+            (None, side.as_deref())
+        } else {
+            (side.as_deref(), None)
+        };
         scratch.walks += 1;
         if self.sees(
             self.adj_of(scratch, q),
             q,
-            Start::In(lo.0),
+            sa.map_or(Start::In(lo.0), Start::At),
             lo.1,
             hi.1,
-            None,
+            sb,
         ) {
             return LineProbe {
                 line: vec![s, t],
@@ -1797,13 +1833,20 @@ impl Map {
             l
         };
         let chain = turned(self.chain_line(scratch, q, lo, hi));
+        // From a start on a vertex with the body's side, the pulled line may leave into another fan round it (the
+        // chain's sides all meet at the start, so pulling never sees the pinch): its first leg is walked from the side.
+        let fits = side.as_deref().is_none_or(|f| {
+            chain
+                .get(1)
+                .is_none_or(|&n| self.sees(self.adj_of(scratch, q), q, Start::At(f), s, n, None))
+        });
         // A piece with no hole has one chain of triangles between two of them: its pulled line is the shortest.
-        let corner = (self.pieces[q as usize].piece.outline.len() > 1)
-            .then(|| self.corner_line(scratch, q, lo, hi))
+        let corner = (self.pieces[q as usize].piece.outline.len() > 1 || !fits)
+            .then(|| self.corner_line(scratch, q, lo, hi, (sa, sb)))
             .flatten()
             .map(turned);
         let line = match &corner {
-            Some(c) if um_len(c) <= um_len(&chain) => c.clone(),
+            Some(c) if !fits || um_len(c) <= um_len(&chain) => c.clone(),
             _ => chain.clone(),
         };
         LineProbe {
@@ -1956,13 +1999,15 @@ impl Map {
     /// guess to the end the straight distance. Corner to corner, the legs are the piece's kept ones ([`Map::corners`]);
     /// from `a` and to `b`, a leg to a corner a line may bend round is walked ([`Map::sees`]) only when it would bring
     /// that corner, or `b`, nearer. Equal costs go to the corner first in the corners' order, by their coordinates.
-    /// None when it finds no line.
+    /// An end on a vertex with a fan in `fans` (the body's side, [`Map::line_from`]) is left or reached within that
+    /// fan only. None when it finds no line.
     fn corner_line(
         &self,
         scratch: &mut Scratch,
         q: u32,
         a: (u32, [i64; 2]),
         b: (u32, [i64; 2]),
+        fans: (Option<&[u32]>, Option<&[u32]>),
     ) -> Option<Vec<[i64; 2]>> {
         let adj = self.adj_of(scratch, q);
         let Corners { list, seen } = self.corners(adj, q);
@@ -2008,11 +2053,15 @@ impl Map {
                 if walk {
                     walks += 1;
                     let from = if u == 0 {
-                        Start::In(a.0)
+                        fans.0.map_or(Start::In(a.0), Start::At)
                     } else {
                         Start::At(&list[u - 2].tris)
                     };
-                    let to = (w > 1).then(|| &list[w - 2].tris[..]);
+                    let to = if w > 1 {
+                        Some(&list[w - 2].tris[..])
+                    } else {
+                        fans.1
+                    };
                     if !self.sees(adj, q, from, at(u), at(w), to) {
                         continue;
                     }
@@ -2394,12 +2443,26 @@ impl Map {
         to: Spot,
         has: Mask,
     ) -> Result<Route, Refusal> {
+        self.route_from(sc, tree, from, None, to, has)
+    }
+
+    /// [`Map::route_in`] for a body at `side` (µm, the start piece's frame): its first line leaves a start on a
+    /// point where two parts of the piece's edge touch into the body's side only ([`Map::line_from`], #5595).
+    pub fn route_from(
+        &self,
+        sc: &mut Scratch,
+        tree: &Tree,
+        from: Spot,
+        side: Option<[i64; 2]>,
+        to: Spot,
+        has: Mask,
+    ) -> Result<Route, Refusal> {
         crate::commit::off_clock();
         sc.fit(self.portals.len());
         let goal_xz = [to.at[0], to.at[2]];
         let start_xz = [from.at[0], from.at[2]];
         let direct = (from.piece == to.piece).then(|| {
-            let first_line = self.line_in(sc, from.piece, start_xz, goal_xz);
+            let first_line = (self.line_full(sc, from.piece, start_xz, side, goal_xz)).line;
             let length = first_line.windows(2).map(|w| len2(w[0], w[1])).sum::<i64>() as u64;
             Route {
                 size: self.size,
@@ -2491,7 +2554,7 @@ impl Map {
             .first()
             .filter(|(p, _)| *p != goal)
             .map_or(goal_xz, |(p, _)| self.portals[*p as usize].mid());
-        let first_line = self.line_in(sc, from.piece, start_xz, target);
+        let first_line = (self.line_full(sc, from.piece, start_xz, side, target)).line;
         Ok(Route {
             size: self.size,
             hops,
@@ -2788,6 +2851,53 @@ fn fan_at(pc: &Piece, adj: &[[u32; 3]], t: u32, v: [i64; 2]) -> Vec<u32> {
     }
     fan.sort_unstable();
     fan
+}
+
+/// The side of the vertex `v` (mm) of `pc` a body at `at` (µm, the same frame) is on (#5595): a triangle round `v`
+/// and its fan. Where two parts of the edge touch at `v`, a body rounded or pushed onto it still stands on one side.
+/// The triangle whose corner at `v` holds `at`, else the one whose side through `v` passes nearest it; equal ones go
+/// to the lowest number. None where `v` is no vertex, or `at` is `v` itself.
+fn side_at(
+    pc: &Piece,
+    bounds: &[[i64; 4]],
+    adj: &[[u32; 3]],
+    v: [i64; 2],
+    at: [i64; 2],
+) -> Option<(u32, Vec<u32>)> {
+    let d = [
+        i128::from(at[0]) - i128::from(v[0]) * 1000,
+        i128::from(at[1]) - i128::from(v[1]) * 1000,
+    ];
+    if d == [0, 0] {
+        return None;
+    }
+    let cr = |u: [i128; 2]| u[0] * d[1] - u[1] * d[0];
+    // The squared distance (µm²) from `at` to the ray from `v` along `u` (mm), as a fraction.
+    let ray = |u: [i128; 2]| {
+        if u[0] * d[0] + u[1] * d[1] > 0 {
+            (cr(u).saturating_mul(cr(u)), u[0] * u[0] + u[1] * u[1])
+        } else {
+            (d[0] * d[0] + d[1] * d[1], 1)
+        }
+    };
+    let less = |a: (i128, i128), b: (i128, i128)| a.0.saturating_mul(b.1) < b.0.saturating_mul(a.1);
+    let mut best: Option<(u32, (i128, i128))> = None;
+    for k in round_at(pc, bounds, v) {
+        let c = tri(pc, k);
+        let i = c.iter().position(|&x| x == v)?;
+        let u = |x: [i64; 2]| [i128::from(x[0] - v[0]), i128::from(x[1] - v[1])];
+        let (p, r) = (u(c[(i + 1) % 3]), u(c[(i + 2) % 3]));
+        let gap = if cr(p) >= 0 && cr(r) <= 0 {
+            (0, 1)
+        } else {
+            let (x, y) = (ray(p), ray(r));
+            if less(y, x) { y } else { x }
+        };
+        if best.is_none_or(|(_, g)| less(gap, g)) {
+            best = Some((k, gap));
+        }
+    }
+    best.map(|(k, _)| (k, fan_at(pc, adj, k, v)))
 }
 
 /// The length from `a` to `b` (mm), in µm (#5595): to choose between two lines more finely than by their whole

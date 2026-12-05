@@ -271,17 +271,45 @@ impl Slow {
                 .all(|w| self.holds2([w[0].1[0] + w[1].1[0], w[0].1[1] + w[1].1[1]]))
     }
 
+    /// Which wedge of the pinch `v` a body at `h` (µm) is on: none where `v` is no pinch or `h` stands on it.
+    fn side_of(&self, v: P, h: P) -> Option<usize> {
+        let k = |p: P| [p[0] * 1000, p[1] * 1000];
+        if h == k(v) {
+            return None;
+        }
+        (self.pinch.get(&v)?.iter()).position(|&(r, p)| in_wedge(k(v), (k(r), k(p)), h))
+    }
+
     /// The shortest line's length from `s` to `t` on the piece, µm: Dijkstra over the two and every corner.
     fn shortest(&self, s: P, t: P) -> Option<i128> {
+        self.shortest_from(s, None, t)
+    }
+
+    /// As [`Slow::shortest`], for a body at `side` (µm): a start on a pinch leaves only within the wedge the body is
+    /// on; with no side, within any.
+    fn shortest_from(&self, s: P, side: Option<P>, t: P) -> Option<i128> {
         let n = self.nodes.len() + 2;
         let at = |i: usize| match i {
             0 => s,
             1 => t,
             _ => self.nodes[i - 2].0,
         };
+        let wedge = side.and_then(|h| self.side_of(s, h));
+        // Leaving `s` towards `x`, or, where `x` is `s` itself, as its corner of wedge `w`.
+        let leaves = |x: P, w: Option<usize>| {
+            wedge.is_none_or(|k| {
+                if x == s {
+                    w.is_none_or(|w| w == k)
+                } else {
+                    in_wedge(s, self.pinch[&s][k], x)
+                }
+            })
+        };
         let ok = |i: usize, j: usize| match (i, j) {
-            (0, 1) | (1, 0) => self.leg(s, t),
-            (0, j) | (j, 0) => self.leg(s, at(j)) && self.allows(j - 2, s),
+            (0, 1) | (1, 0) => self.leg(s, t) && leaves(t, None),
+            (0, j) | (j, 0) => {
+                self.leg(s, at(j)) && self.allows(j - 2, s) && leaves(at(j), self.nodes[j - 2].1)
+            }
             (1, j) | (j, 1) => self.leg(at(j), t) && self.allows(j - 2, t),
             (i, j) => self.sees[i - 2][j - 2],
         };
@@ -638,14 +666,10 @@ fn every_pair_agrees(name: &str, piece: sim::ground::Piece, points: &[P]) {
     }
 }
 
-/// Ends on a pinch and on ordinary vertices (#5595): a body standing on a pinch stands in every fan round it and may
-/// leave into any, as the slow search lets it. Every pair of the vertices and a few points, on the diamond touching
-/// the square's edge above, and on two diamonds touching each other at (5, 5) m in a 10 m square.
-#[test]
-fn ends_on_a_pinch_leave_into_any_fan() {
+/// A 10 m square with a diamond hole touching its south edge at (5, 0) m: one pinch, its two fans west and east.
+fn edge_piece() -> sim::ground::Piece {
     let v = |x: i32, z: i32| [x, 0, z];
-    let p3 = |p: &[i32; 3]| [i64::from(p[0]), i64::from(p[2])];
-    let edge = sim::ground::Piece {
+    sim::ground::Piece {
         outline: vec![
             vec![v(0, 0), v(10_000, 0), v(10_000, 10_000), v(0, 10_000)],
             vec![
@@ -675,17 +699,13 @@ fn ends_on_a_pinch_leave_into_any_fan() {
             [1, 2, 5],
         ],
         ground: sim::gaits::Ground::Dry,
-    };
-    let mut points: Vec<P> = edge.vertices.iter().map(p3).collect();
-    points.extend([
-        [1_000, 500],
-        [9_000, 500],
-        [5_000, 9_000],
-        [4_000, 100],
-        [6_000, 100],
-    ]);
-    every_pair_agrees("a hole touching the edge", edge, &points);
-    let holes = sim::ground::Piece {
+    }
+}
+
+/// A 10 m square with two diamond holes touching each other at (5, 5) m: one pinch, its two fans west and east.
+fn holes_piece() -> sim::ground::Piece {
+    let v = |x: i32, z: i32| [x, 0, z];
+    sim::ground::Piece {
         outline: vec![
             vec![v(0, 0), v(10_000, 0), v(10_000, 10_000), v(0, 10_000)],
             vec![
@@ -729,7 +749,26 @@ fn ends_on_a_pinch_leave_into_any_fan() {
             [10, 2, 9],
         ],
         ground: sim::gaits::Ground::Dry,
-    };
+    }
+}
+
+/// Ends on a pinch and on ordinary vertices (#5595): a body standing on a pinch, with no side given, stands in every
+/// fan round it and may leave into any, as the slow search lets it. Every pair of the vertices and a few points, on
+/// the diamond touching the square's edge above, and on two diamonds touching each other at (5, 5) m in a 10 m square.
+#[test]
+fn ends_on_a_pinch_leave_into_any_fan() {
+    let p3 = |p: &[i32; 3]| [i64::from(p[0]), i64::from(p[2])];
+    let edge = edge_piece();
+    let mut points: Vec<P> = edge.vertices.iter().map(p3).collect();
+    points.extend([
+        [1_000, 500],
+        [9_000, 500],
+        [5_000, 9_000],
+        [4_000, 100],
+        [6_000, 100],
+    ]);
+    every_pair_agrees("a hole touching the edge", edge, &points);
+    let holes = holes_piece();
     let mut points: Vec<P> = holes.vertices.iter().map(p3).collect();
     points.extend([
         [4_000, 5_000],
@@ -739,6 +778,111 @@ fn ends_on_a_pinch_leave_into_any_fan() {
         [5_000, 1_000],
     ]);
     every_pair_agrees("two holes touching", holes, &points);
+}
+
+/// A start on a pinch with the body's side (#5595): a body rounded or pushed onto the pinch still stands on one side
+/// of it, and its line leaves into that fan only, as the slow search's does. On both pinch pieces, from the pinch with
+/// the body half a millimetre west or east of it, to every vertex and a few points: the first leg within the body's
+/// wedge, each leg on the piece, no bend through the pinch, within 1 mm a leg of the slow search's shortest from that
+/// side; with no side, some of the same lines leave into the other fan. A body off the piece beside the pinch takes
+/// the side nearest it. A start 1 mm off the pinch, with and without a side, against the slow search too.
+#[test]
+fn a_start_on_a_pinch_leaves_on_the_bodys_side() {
+    let p3 = |p: &[i32; 3]| [i64::from(p[0]), i64::from(p[2])];
+    let um_at = |p: P, dx: i64, dz: i64| [p[0] * 1000 + dx, p[1] * 1000 + dz];
+    for (name, piece, pinch, extra) in [
+        (
+            "a hole touching the edge",
+            edge_piece(),
+            [5_000, 0],
+            vec![
+                [1_000, 500],
+                [9_000, 500],
+                [5_000, 9_000],
+                [4_000, 100],
+                [6_000, 100],
+            ],
+        ),
+        (
+            "two holes touching",
+            holes_piece(),
+            [5_000, 5_000],
+            vec![
+                [4_000, 5_000],
+                [6_000, 5_000],
+                [5_000, 1_000],
+                [5_000, 9_000],
+            ],
+        ),
+    ] {
+        let mut t = world(0, "");
+        let q = (0..t.map.counts().0 as u32)
+            .find(|&q| t.map.piece(q).triangles.len() > 1)
+            .expect("a piece");
+        let slow = Slow::of(&piece);
+        let mut points: Vec<P> = piece.vertices.iter().map(p3).collect();
+        points.extend(extra);
+        t.map.reshape_for_test(q, piece);
+        let agrees = |at: &str, line: &[P], best: i128| {
+            for w in line.windows(2) {
+                assert!(slow.leg(w[0], w[1]), "{at}: the leg {w:?} leaves the piece");
+            }
+            for w in line.windows(3) {
+                assert!(
+                    slow.bends_within(w[0], w[1], w[2]),
+                    "{at}: through the pinch"
+                );
+            }
+            let legs = line.len() as i128 - 1;
+            assert!(
+                (um_len(line) - best).abs() <= 1000 * legs.max(1),
+                "{at}: {} µm, the shortest {best} µm",
+                um_len(line)
+            );
+        };
+        let mut other = 0;
+        for (side, dx) in [("west", -500), ("east", 500)] {
+            let hint = um_at(pinch, dx, 100);
+            let w = slow.side_of(pinch, hint).expect("the body on a side");
+            for &e in points.iter().filter(|&&e| e != pinch) {
+                let line = t.map.line_from(q, pinch, Some(hint), e);
+                let at = format!("{name}, from the pinch on its {side} side to {e:?}: {line:?}");
+                assert_eq!(line[0], pinch, "{at}");
+                assert!(
+                    in_wedge(pinch, slow.pinch[&pinch][w], line[1]),
+                    "{at}: leaves into the other fan"
+                );
+                let best = slow.shortest_from(pinch, Some(hint), e).expect("a line");
+                agrees(&at, &line, best);
+                let free = t.map.line(q, pinch, e);
+                other += usize::from(!in_wedge(pinch, slow.pinch[&pinch][w], free[1]));
+                if name == "a hole touching the edge" {
+                    // Pushed onto the pinch from off the piece, south of the edge: the side nearest the body.
+                    let off = t.map.line_from(q, pinch, Some(um_at(pinch, dx, -300)), e);
+                    assert_eq!(off, line, "{at}: from off the piece");
+                }
+            }
+            // 1 mm off the pinch, on this side: a body there is in one fan already.
+            let s = [pinch[0] + dx.signum(), pinch[1]];
+            for &e in points.iter().filter(|&&e| e != s) {
+                let best = slow.shortest(s, e).expect("a line");
+                for line in [
+                    t.map.line(q, s, e),
+                    t.map.line_from(q, s, Some(um_at(s, 0, 0)), e),
+                ] {
+                    agrees(
+                        &format!("{name}, from {s:?} to {e:?}: {line:?}"),
+                        &line,
+                        best,
+                    );
+                }
+            }
+        }
+        assert!(
+            other > 0,
+            "{name}: with no side, no line left into the other fan"
+        );
+    }
 }
 
 /// Random pairs on every piece of the test world (plain, both ponds, 60 boxes) against the slow exact search; and

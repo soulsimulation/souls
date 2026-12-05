@@ -4253,7 +4253,15 @@ impl<'a> View<'a> {
             return Err(refusal("off-ground", show(node)));
         };
         let t0 = self.now();
-        let r = map.route_in(&mut self.scratch.borrow_mut(), self.tree, from, goal, has);
+        // The body's own place (µm) tells which side of a pinch a start rounded or pushed onto it is on (#5595).
+        let r = map.route_from(
+            &mut self.scratch.borrow_mut(),
+            self.tree,
+            from,
+            Some(p),
+            goal,
+            has,
+        );
         let t1 = self.now();
         self.spend(|s| {
             s.searches += 1;
