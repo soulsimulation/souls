@@ -1002,7 +1002,11 @@ fn a1_v1_two_sheets_with_authored_future_sheet_candidate_after_setup_walks_and_f
     }
     let structure =
         sim::structure::Structure::from_entries(&json::Value::Obj(seeded_entries(&c.w)));
-    let plan = tree.node(tree.handle(c.site).unwrap()).unwrap().kind().as_str();
+    let plan = tree
+        .node(tree.handle(c.site).unwrap())
+        .unwrap()
+        .kind()
+        .as_str();
     for p in c.places.iter().take(13) {
         let stock = worldd::assembly::in_slot(tree, c.site, p.number).unwrap();
         for other in structure.plan_joins(plan, p.number) {
