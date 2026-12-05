@@ -1549,9 +1549,11 @@ pub struct Carry {
     pub sides: Vec<(Id, [i64; 2])>,
     /// The fixed outlines its load already met where the carry began (0.135 C7: a part taken from beside the parts of
     /// its bay), read at its first step and kept only while it still meets them ([`step_way`]): the way is checked
-    /// against every other. Each with how deep the load itself is in it, µm ([`depth_in`], #5733): it may leave it or
-    /// hold that depth, never go deeper ([`no_deeper`]). None before its first step.
-    pub began_in: Option<Vec<(Quad, i64)>>,
+    /// against every other. None before its first step.
+    pub began_in: Option<Vec<Quad>>,
+    /// How deep the load itself is in each of [`Carry::began_in`]'s boxes, in its order, µm ([`depth_in`], #5733): it
+    /// may leave one or hold that depth, never go deeper ([`no_deeper`]).
+    pub began_deep: Vec<i64>,
     /// How far above its carriers' floor it comes to rest when set down where the carry last had it, µm (0.135 C7: a
     /// carry stopped over a low box sets its load on top of it, [`rest_top`]).
     pub raise: i64,
@@ -1614,6 +1616,7 @@ impl Carry {
             load: Load::board(),
             sides: Vec::new(),
             began_in: None,
+            began_deep: Vec::new(),
             raise: 0,
             way: Vec::new(),
             hoist: None,
@@ -2075,16 +2078,22 @@ impl Carry {
             .unwrap_or((p, o));
         let floor = (front.y + back.y) / 2;
         if self.began_in.is_none() {
-            let mut began = Vec::new();
-            for f in fixed.hits(&outline(from.0, from.1, &plan)) {
-                began.push((f, depth_in(fixed, &self.load, was, floor, &f)?));
+            let boxes = fixed.hits(&outline(from.0, from.1, &plan));
+            let mut deep = Vec::with_capacity(boxes.len());
+            for f in &boxes {
+                deep.push(depth_in(fixed, &self.load, was, floor, f)?);
             }
-            self.began_in = Some(began);
+            (self.began_in, self.began_deep) = (Some(boxes), deep);
         }
-        let began = self.began_in.as_deref().unwrap_or(&[]);
-        let mut but: Vec<Quad> = began.iter().map(|b| b.0).collect();
+        let boxes = self.began_in.clone().unwrap_or_default();
+        let began: Vec<(Quad, i64)> = boxes
+            .iter()
+            .copied()
+            .zip(self.began_deep.iter().copied())
+            .collect();
+        let mut but = boxes;
         let checked = step_way(fixed, &self.load, from, to, &mut but)
-            .and_then(|()| no_deeper(fixed, &self.load, floor, was, (p, o), began));
+            .and_then(|()| no_deeper(fixed, &self.load, floor, was, (p, o), &began));
         let deep = match checked {
             Ok(deep) => deep,
             Err(r) => {
@@ -2093,12 +2102,12 @@ impl Carry {
                 return Err(r);
             }
         };
-        let began: Vec<(Quad, i64)> = began
+        let (kept, deep): (Vec<Quad>, Vec<i64>) = began
             .iter()
             .zip(deep)
             .filter(|((f, _), _)| but.contains(f))
             .map(|((f, _), d)| (*f, d))
-            .collect();
+            .unzip();
         let e = (
             self.activity,
             self.audience,
@@ -2108,7 +2117,7 @@ impl Carry {
             }]),
         );
         self.write(tree, at, vec![e])?;
-        self.began_in = Some(began);
+        (self.began_in, self.began_deep) = (Some(kept), deep);
         self.track.push((at, c, q));
         if let Some(h) = lift {
             self.hoist = (at < h.t1).then_some(Hoist {
