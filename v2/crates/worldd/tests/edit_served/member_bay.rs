@@ -729,7 +729,12 @@ fn a1_v1_ordinary_turn_at_the_rejected_sheet_approach() {
             "an admitted nonzero Turn must produce actual native load movement"
         );
         eprintln!("ordinary-Turn diagnostic native crew samples: {native_poses:?}");
-        outcome_boundary = Some(served_copy(&c.w).0.tree().next());
+        let (before_put, _) = served_copy(&c.w);
+        eprintln!(
+            "ordinary-Turn diagnostic auto-seated before explicit Put: {}",
+            worldd::assembly::in_slot(before_put.tree(), c.site, target) == Some(load)
+        );
+        outcome_boundary = Some(before_put.tree().next());
         let put = c.hands[leader].act(
             "part:put",
             crew,
