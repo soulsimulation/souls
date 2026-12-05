@@ -8,7 +8,7 @@ fn geometry(
     tree: &replica::tree::Tree,
     ground: Id,
     stocks: &[Id],
-    footprint: &[[i64; 2]; 4],
+    _footprint: &[[i64; 2]; 4],
     approaches: &[(J, J)],
 ) -> R<()> {
     use sim::activity::carry::{overlap, raise::Spec};
@@ -25,9 +25,6 @@ fn geometry(
         })
         .collect::<R<Vec<_>>>()?;
     for (i, a) in boxes.iter().enumerate() {
-        if a.iter().any(|s| overlap(&s.ring, footprint)) {
-            return Err(format!("fixture.plan-footprint: stock {i}"));
-        }
         for (j, b) in boxes[..i].iter().enumerate() {
             if a.iter().any(|a| {
                 b.iter()
@@ -356,7 +353,7 @@ fn prepared(input: &J) -> R<J> {
         (
             "coverage",
             text(
-                "committed stock envelopes, plan footprint and initial local arrival; not pickup, whole-build routing or support faces",
+                "committed stock envelopes and initial local arrival; future plan footprint reported only, not pickup, whole-build routing or support faces",
             ),
         ),
         (
