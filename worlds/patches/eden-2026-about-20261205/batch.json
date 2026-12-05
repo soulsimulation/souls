@@ -1,0 +1,3979 @@
+{
+ "schema": "souls-named-batch/1",
+ "world": "eden-2026",
+ "from": "worlds/templates/eden-2026.json",
+ "note": "K17 (#6068): the template's words about its places and things, as the creator's about: title (field 4), aliases (101, the import name kept among them) and description (106). Written by v2/tools/import-eden/export/about.ts; apply with souls-god.mjs apply-batch. A field a creator has since given other words is kept.",
+ "counts": {
+  "about": 474,
+  "with_title": 340,
+  "with_what": 474
+ },
+ "ops": [
+  {
+   "op": "about",
+   "node": "land-southern-sea",
+   "title": "Southern Sea",
+   "aliases": [
+    "sea",
+    "ocean",
+    "coastal water",
+    "land-southern-sea"
+   ],
+   "what": "The open water beyond the harbour and resort beaches, stretching across Eden’s southern edge. The piers and lighthouse mark the waterfront."
+  },
+  {
+   "op": "about",
+   "node": "land-west-lake",
+   "title": "West Lake",
+   "aliases": [
+    "lake",
+    "swimming lake",
+    "west water",
+    "land-west-lake"
+   ],
+   "what": "The broad lake west of the Commons, edged by a pebble shore, willows and a jetty. Lakeside cabins and an inn stand along the northern shore. Approach the bank for a swim."
+  },
+  {
+   "op": "about",
+   "node": "land-commons-shore-pond",
+   "title": "Commons Pond",
+   "aliases": [
+    "commons water",
+    "shore pond",
+    "nearby pond",
+    "land-commons-shore-pond"
+   ],
+   "what": "The small pond just west of Commons Field. Its eastern bank is the nearby approach from the central gathering places."
+  },
+  {
+   "op": "about",
+   "node": "land-park-pond",
+   "title": "Park Pond",
+   "aliases": [
+    "park lake",
+    "land-park-pond"
+   ],
+   "what": "The pond within Town Park, with a stone edge, reeds and a short jetty. It is distinct from the larger West Lake."
+  },
+  {
+   "op": "about",
+   "node": "land-botanic-koi-pond",
+   "title": "Koi Pond",
+   "aliases": [
+    "botanic pond",
+    "garden pond",
+    "land-botanic-koi-pond"
+   ],
+   "what": "The ornamental pond in the Botanic Garden, crossed by the red bridge and close to the tea pavilion."
+  },
+  {
+   "op": "about",
+   "node": "land-canal",
+   "title": "Town Canal",
+   "aliases": [
+    "canal",
+    "waterway",
+    "land-canal"
+   ],
+   "what": "The narrow waterway running through Canal Quarter between the east and west quays. The bridges connect the two residential banks."
+  },
+  {
+   "op": "about",
+   "node": "land-golf-water-hazard",
+   "title": "Golf Water Hazard",
+   "aliases": [
+    "golf pond",
+    "land-golf-water-hazard"
+   ],
+   "what": "The small water feature within the golf course, distinct from the lakes used as larger waterside destinations."
+  },
+  {
+   "op": "about",
+   "node": "eden-house-1",
+   "title": "Eden House 1",
+   "aliases": [
+    "eden-house-1"
+   ],
+   "what": "A home among the Eden Courtyard Homes."
+  },
+  {
+   "op": "about",
+   "node": "eden-house-1-kitchen",
+   "title": "Eden House 1 Kitchen",
+   "aliases": [
+    "eden-house-1-kitchen"
+   ],
+   "what": "The kitchen belonging to Eden House 1."
+  },
+  {
+   "op": "about",
+   "node": "eden-house-1-bedroom",
+   "title": "Eden House 1 Bedroom",
+   "aliases": [
+    "eden-house-1-bedroom"
+   ],
+   "what": "The sleeping room belonging to Eden House 1."
+  },
+  {
+   "op": "about",
+   "node": "eden-house-1-study",
+   "title": "Eden House 1 Study",
+   "aliases": [
+    "eden-house-1-study"
+   ],
+   "what": "The study belonging to Eden House 1."
+  },
+  {
+   "op": "about",
+   "node": "eden-house-2",
+   "title": "Eden House 2",
+   "aliases": [
+    "eden-house-2"
+   ],
+   "what": "A home among the Eden Courtyard Homes."
+  },
+  {
+   "op": "about",
+   "node": "eden-house-2-kitchen",
+   "title": "Eden House 2 Kitchen",
+   "aliases": [
+    "eden-house-2-kitchen"
+   ],
+   "what": "The kitchen belonging to Eden House 2."
+  },
+  {
+   "op": "about",
+   "node": "eden-house-2-bedroom",
+   "title": "Eden House 2 Bedroom",
+   "aliases": [
+    "eden-house-2-bedroom"
+   ],
+   "what": "The sleeping room belonging to Eden House 2."
+  },
+  {
+   "op": "about",
+   "node": "eden-house-2-study",
+   "title": "Eden House 2 Study",
+   "aliases": [
+    "eden-house-2-study"
+   ],
+   "what": "The study belonging to Eden House 2."
+  },
+  {
+   "op": "about",
+   "node": "eden-house-3",
+   "title": "Eden House 3",
+   "aliases": [
+    "eden-house-3"
+   ],
+   "what": "A home among the Eden Courtyard Homes."
+  },
+  {
+   "op": "about",
+   "node": "eden-house-3-kitchen",
+   "title": "Eden House 3 Kitchen",
+   "aliases": [
+    "eden-house-3-kitchen"
+   ],
+   "what": "The kitchen belonging to Eden House 3."
+  },
+  {
+   "op": "about",
+   "node": "eden-house-3-bedroom",
+   "title": "Eden House 3 Bedroom",
+   "aliases": [
+    "eden-house-3-bedroom"
+   ],
+   "what": "The sleeping room belonging to Eden House 3."
+  },
+  {
+   "op": "about",
+   "node": "eden-house-3-study",
+   "title": "Eden House 3 Study",
+   "aliases": [
+    "eden-house-3-study"
+   ],
+   "what": "The study belonging to Eden House 3."
+  },
+  {
+   "op": "about",
+   "node": "eden-house-4",
+   "title": "Eden House 4",
+   "aliases": [
+    "eden-house-4"
+   ],
+   "what": "A home among the Eden Courtyard Homes."
+  },
+  {
+   "op": "about",
+   "node": "eden-house-4-kitchen",
+   "title": "Eden House 4 Kitchen",
+   "aliases": [
+    "eden-house-4-kitchen"
+   ],
+   "what": "The kitchen belonging to Eden House 4."
+  },
+  {
+   "op": "about",
+   "node": "eden-house-4-bedroom",
+   "title": "Eden House 4 Bedroom",
+   "aliases": [
+    "eden-house-4-bedroom"
+   ],
+   "what": "The sleeping room belonging to Eden House 4."
+  },
+  {
+   "op": "about",
+   "node": "eden-house-4-study",
+   "title": "Eden House 4 Study",
+   "aliases": [
+    "eden-house-4-study"
+   ],
+   "what": "The study belonging to Eden House 4."
+  },
+  {
+   "op": "about",
+   "node": "region-courtyard-quarter-house-1",
+   "title": "Courtyard House 1",
+   "aliases": [
+    "region-courtyard-quarter-house-1"
+   ],
+   "what": "A home in Courtyard Quarter."
+  },
+  {
+   "op": "about",
+   "node": "region-courtyard-quarter-house-1-kitchen",
+   "title": "Courtyard House 1 Kitchen",
+   "aliases": [
+    "region-courtyard-quarter-house-1-kitchen"
+   ],
+   "what": "The kitchen belonging to Courtyard House 1."
+  },
+  {
+   "op": "about",
+   "node": "region-courtyard-quarter-house-1-bedroom",
+   "title": "Courtyard House 1 Bedroom",
+   "aliases": [
+    "region-courtyard-quarter-house-1-bedroom"
+   ],
+   "what": "The sleeping room belonging to Courtyard House 1."
+  },
+  {
+   "op": "about",
+   "node": "region-courtyard-quarter-house-1-study",
+   "title": "Courtyard House 1 Study",
+   "aliases": [
+    "region-courtyard-quarter-house-1-study"
+   ],
+   "what": "The study belonging to Courtyard House 1."
+  },
+  {
+   "op": "about",
+   "node": "region-courtyard-quarter-house-2",
+   "title": "Courtyard House 2",
+   "aliases": [
+    "region-courtyard-quarter-house-2"
+   ],
+   "what": "A home in Courtyard Quarter."
+  },
+  {
+   "op": "about",
+   "node": "region-courtyard-quarter-house-2-kitchen",
+   "title": "Courtyard House 2 Kitchen",
+   "aliases": [
+    "region-courtyard-quarter-house-2-kitchen"
+   ],
+   "what": "The kitchen belonging to Courtyard House 2."
+  },
+  {
+   "op": "about",
+   "node": "region-courtyard-quarter-house-2-bedroom",
+   "title": "Courtyard House 2 Bedroom",
+   "aliases": [
+    "region-courtyard-quarter-house-2-bedroom"
+   ],
+   "what": "The sleeping room belonging to Courtyard House 2."
+  },
+  {
+   "op": "about",
+   "node": "region-courtyard-quarter-house-2-study",
+   "title": "Courtyard House 2 Study",
+   "aliases": [
+    "region-courtyard-quarter-house-2-study"
+   ],
+   "what": "The study belonging to Courtyard House 2."
+  },
+  {
+   "op": "about",
+   "node": "region-courtyard-quarter-house-3",
+   "title": "Courtyard House 3",
+   "aliases": [
+    "region-courtyard-quarter-house-3"
+   ],
+   "what": "A home in Courtyard Quarter."
+  },
+  {
+   "op": "about",
+   "node": "region-courtyard-quarter-house-3-kitchen",
+   "title": "Courtyard House 3 Kitchen",
+   "aliases": [
+    "region-courtyard-quarter-house-3-kitchen"
+   ],
+   "what": "The kitchen belonging to Courtyard House 3."
+  },
+  {
+   "op": "about",
+   "node": "region-courtyard-quarter-house-3-bedroom",
+   "title": "Courtyard House 3 Bedroom",
+   "aliases": [
+    "region-courtyard-quarter-house-3-bedroom"
+   ],
+   "what": "The sleeping room belonging to Courtyard House 3."
+  },
+  {
+   "op": "about",
+   "node": "region-courtyard-quarter-house-3-study",
+   "title": "Courtyard House 3 Study",
+   "aliases": [
+    "region-courtyard-quarter-house-3-study"
+   ],
+   "what": "The study belonging to Courtyard House 3."
+  },
+  {
+   "op": "about",
+   "node": "region-courtyard-quarter-house-4-bedroom",
+   "title": "Courtyard House 4 Bedroom",
+   "aliases": [
+    "region-courtyard-quarter-house-4-bedroom"
+   ],
+   "what": "The sleeping room belonging to Courtyard House 4."
+  },
+  {
+   "op": "about",
+   "node": "eden-office-1",
+   "title": "Eden Offices",
+   "aliases": [
+    "office building",
+    "offices",
+    "meeting rooms",
+    "eden-office-1"
+   ],
+   "what": "A three-level office building with ground-floor reception, offices above and a meeting room on the top floor. Choose the room and level for your visit."
+  },
+  {
+   "op": "about",
+   "node": "region-courtyard-quarter-house-4",
+   "title": "Courtyard House 4",
+   "aliases": [
+    "region-courtyard-quarter-house-4"
+   ],
+   "what": "A home in Courtyard Quarter."
+  },
+  {
+   "op": "about",
+   "node": "eden-barn-1",
+   "title": "Village Barn",
+   "aliases": [
+    "village barn",
+    "eden-barn-1"
+   ],
+   "what": "The village barn beside the market and growing area, south of the main courtyard homes."
+  },
+  {
+   "op": "about",
+   "node": "eden-market-1",
+   "title": "Eden Market Hall",
+   "aliases": [
+    "market hall",
+    "covered market",
+    "eden-market-1"
+   ],
+   "what": "The covered market beside the village gardens and greenhouse, with small stalls for browsing and meeting."
+  },
+  {
+   "op": "about",
+   "node": "int-cafe",
+   "title": "Eden Café",
+   "aliases": [
+    "cafe",
+    "café",
+    "coffee shop",
+    "int-cafe"
+   ],
+   "what": "The village café has a counter and tables for coffee and conversation, near the dome quarter."
+  },
+  {
+   "op": "about",
+   "node": "int-music-room",
+   "title": "Eden Music Room",
+   "aliases": [
+    "music room",
+    "music venue",
+    "concert hall",
+    "int-music-room"
+   ],
+   "what": "A music hall with audience benches and an adjoining gallery. Come here for an indoor musical gathering, or use the village bandstand for an outdoor one."
+  },
+  {
+   "op": "about",
+   "node": "int-games-room",
+   "title": "Eden Games Room",
+   "aliases": [
+    "games hall",
+    "game room",
+    "int-games-room"
+   ],
+   "what": "An indoor gathering room centered on a long table, with benches for shared games and conversation."
+  },
+  {
+   "op": "about",
+   "node": "int-bakery",
+   "title": "Eden Bakery",
+   "aliases": [
+    "bakery",
+    "bread shop",
+    "int-bakery"
+   ],
+   "what": "The bakery’s public shop fronts a separate storeroom. Enter the shop to visit the bakery rather than heading into its back storage area."
+  },
+  {
+   "op": "about",
+   "node": "int-chapel",
+   "title": "Village Chapel",
+   "aliases": [
+    "village church",
+    "chapel",
+    "int-chapel"
+   ],
+   "what": "A small chapel with pews in its nave, suited to a quiet indoor visit near the southern edge of Eden Village."
+  },
+  {
+   "op": "about",
+   "node": "int-clinic",
+   "title": "Village Clinic",
+   "aliases": [
+    "clinic",
+    "ward",
+    "int-clinic"
+   ],
+   "what": "The clinic’s ward is a quiet room with chairs and a washbasin, north of the main village homes."
+  },
+  {
+   "op": "about",
+   "node": "int-bathhouse",
+   "title": "Village Bathhouse",
+   "aliases": [
+    "bathhouse",
+    "bath room",
+    "int-bathhouse"
+   ],
+   "what": "The village bathing room, separate from the clinic and bakery nearby."
+  },
+  {
+   "op": "about",
+   "node": "int-potting-shed",
+   "title": "Garden Workshop",
+   "aliases": [
+    "potting shed",
+    "garden shed",
+    "int-potting-shed"
+   ],
+   "what": "A small workshop beside the village gardens, with a work area and tool storage."
+  },
+  {
+   "op": "about",
+   "node": "eden-observatory",
+   "title": "Village Observatory",
+   "aliases": [
+    "village observatory",
+    "small observatory",
+    "eden-observatory"
+   ],
+   "what": "The small observatory at the southern edge of Eden Village, beside the garden workshop. It is distinct from the Northern Observatory above the vineyard."
+  },
+  {
+   "op": "about",
+   "node": "eden-windmill",
+   "title": "Village Windmill",
+   "aliases": [
+    "village mill",
+    "eden-windmill"
+   ],
+   "what": "The windmill by the market is an easy landmark within Eden Village. The Farm Hamlet has a separate windmill farther west."
+  },
+  {
+   "op": "about",
+   "node": "eden-greenhouse",
+   "title": "Village Greenhouse",
+   "aliases": [
+    "greenhouse",
+    "glasshouse",
+    "eden-greenhouse"
+   ],
+   "what": "The greenhouse beside the market and gardens, a sheltered growing space within Eden Village."
+  },
+  {
+   "op": "about",
+   "node": "eden-a-frame",
+   "title": "Village A-Frame",
+   "aliases": [
+    "village a-frame",
+    "eden-a-frame"
+   ],
+   "what": "The A-frame house near the northern edge of Eden Village, close to the bakery and bandstand."
+  },
+  {
+   "op": "about",
+   "node": "eden-yurt",
+   "title": "Village Yurt",
+   "aliases": [
+    "village yurt",
+    "eden-yurt"
+   ],
+   "what": "The round tent-like home near the classroom and bakery, distinct from the domed gathering room farther east."
+  },
+  {
+   "op": "about",
+   "node": "eden-tower-house",
+   "title": "Village Tower House",
+   "aliases": [
+    "village tower house",
+    "eden-tower-house"
+   ],
+   "what": "The tall narrow house beside the village market, a distinctive residential landmark."
+  },
+  {
+   "op": "about",
+   "node": "region-old-town-domed-hall",
+   "title": "Old Town Domed Hall",
+   "aliases": [
+    "town hall",
+    "domed hall",
+    "civic hall",
+    "region-old-town-domed-hall"
+   ],
+   "what": "The civic hall at the eastern side of Old Town’s plaza, facing the bell tower across the square."
+  },
+  {
+   "op": "about",
+   "node": "region-old-town-bell-tower",
+   "title": "Old Town Bell Tower",
+   "aliases": [
+    "bell tower",
+    "region-old-town-bell-tower"
+   ],
+   "what": "The bell tower at the western edge of the civic plaza, opposite the domed hall."
+  },
+  {
+   "op": "about",
+   "node": "region-sports-ground-clubhouse",
+   "title": "Sports Clubhouse",
+   "aliases": [
+    "sports clubhouse",
+    "region-sports-ground-clubhouse"
+   ],
+   "what": "The clubhouse beside Town Park and the sports fields, a place to gather before or after outdoor games."
+  },
+  {
+   "op": "about",
+   "node": "region-farm-hamlet-barn",
+   "title": "Farm Barn",
+   "aliases": [
+    "farm barn",
+    "region-farm-hamlet-barn"
+   ],
+   "what": "The barn serving Farm Hamlet’s crop fields, near the farmhouse and windmill."
+  },
+  {
+   "op": "about",
+   "node": "region-farm-hamlet-farmhouse",
+   "title": "Farmhouse",
+   "aliases": [
+    "farmhouse",
+    "region-farm-hamlet-farmhouse"
+   ],
+   "what": "The home in Farm Hamlet, beside the barn and cultivated fields."
+  },
+  {
+   "op": "about",
+   "node": "region-farm-hamlet-windmill",
+   "title": "Farm Windmill",
+   "aliases": [
+    "farm windmill",
+    "region-farm-hamlet-windmill"
+   ],
+   "what": "The windmill overlooking Farm Hamlet’s fields, distinct from the smaller village market windmill."
+  },
+  {
+   "op": "about",
+   "node": "region-harbour-lighthouse",
+   "title": "Harbour Lighthouse",
+   "aliases": [
+    "lighthouse",
+    "region-harbour-lighthouse"
+   ],
+   "what": "The lighthouse at the outer edge of the harbour, marking the coast beyond the piers."
+  },
+  {
+   "op": "about",
+   "node": "region-harbour-fish-market",
+   "title": "Harbour Fish Market",
+   "aliases": [
+    "fish market",
+    "harbour market",
+    "region-harbour-fish-market"
+   ],
+   "what": "The waterfront market building near the boardwalk, a meeting point before heading out along the piers."
+  },
+  {
+   "op": "about",
+   "node": "region-vineyard-villa",
+   "title": "Vineyard Villa",
+   "aliases": [
+    "vineyard villa",
+    "region-vineyard-villa"
+   ],
+   "what": "The estate house overlooking the vineyard and orchard, beside the tower and wine cellar."
+  },
+  {
+   "op": "about",
+   "node": "region-vineyard-villa-tower",
+   "title": "Vineyard Villa Tower",
+   "aliases": [
+    "vineyard villa tower",
+    "region-vineyard-villa-tower"
+   ],
+   "what": "The tower adjoining the vineyard estate, a landmark above the rows of vines."
+  },
+  {
+   "op": "about",
+   "node": "region-vineyard-wine-cellar",
+   "title": "Vineyard Wine Cellar",
+   "aliases": [
+    "vineyard wine cellar",
+    "region-vineyard-wine-cellar"
+   ],
+   "what": "The cellar building beside the villa, associated with the vineyard’s wine-making setting."
+  },
+  {
+   "op": "about",
+   "node": "region-artists-village-warehouse-studio",
+   "title": "Artists’ Warehouse Studio",
+   "aliases": [
+    "warehouse studio",
+    "artists warehouse",
+    "large studio",
+    "region-artists-village-warehouse-studio"
+   ],
+   "what": "The large shared studio at the edge of Artists’ Village, distinct from the smaller individual studios around the green."
+  },
+  {
+   "op": "about",
+   "node": "region-west-lake-inn",
+   "title": "West Lake Inn",
+   "aliases": [
+    "lake inn",
+    "lakeside inn",
+    "region-west-lake-inn"
+   ],
+   "what": "The inn on the northern side of West Lake, close to the lakeside cabins and the route toward the campsite."
+  },
+  {
+   "op": "about",
+   "node": "region-campsite-lodge",
+   "title": "Campsite Lodge",
+   "aliases": [
+    "camp lodge",
+    "campground lodge",
+    "region-campsite-lodge"
+   ],
+   "what": "The lodge stands at the approach to the woodland campsite, separate from the smaller tents around its fire circle."
+  },
+  {
+   "op": "about",
+   "node": "region-railway-station-station-building",
+   "title": "Station Building",
+   "aliases": [
+    "station building",
+    "railway hall",
+    "region-railway-station-station-building"
+   ],
+   "what": "The indoor railway station building beside the platform, north of Canal Quarter."
+  },
+  {
+   "op": "about",
+   "node": "region-makers-yard-workshop-1",
+   "title": "Makers’ Workshop 1",
+   "aliases": [
+    "region-makers-yard-workshop-1"
+   ],
+   "what": "A workshop for making and repair in Makers’ Yard."
+  },
+  {
+   "op": "about",
+   "node": "region-makers-yard-workshop-2",
+   "title": "Makers’ Workshop 2",
+   "aliases": [
+    "region-makers-yard-workshop-2"
+   ],
+   "what": "A workshop for making and repair in Makers’ Yard."
+  },
+  {
+   "op": "about",
+   "node": "region-makers-yard-workshop-3",
+   "title": "Makers’ Workshop 3",
+   "aliases": [
+    "region-makers-yard-workshop-3"
+   ],
+   "what": "A workshop for making and repair in Makers’ Yard."
+  },
+  {
+   "op": "about",
+   "node": "region-botanic-garden-pagoda",
+   "title": "Garden Pagoda",
+   "aliases": [
+    "pagoda",
+    "region-botanic-garden-pagoda"
+   ],
+   "what": "The pagoda is a prominent landmark among the Botanic Garden’s planting, close to the palm house."
+  },
+  {
+   "op": "about",
+   "node": "region-botanic-garden-tea-house",
+   "title": "Botanic Tea Pavilion",
+   "aliases": [
+    "garden tea house",
+    "botanic tea house",
+    "region-botanic-garden-tea-house"
+   ],
+   "what": "The garden’s sheltered tea pavilion near the koi pond and specimen planting, separate from the Village Tea House."
+  },
+  {
+   "op": "about",
+   "node": "region-botanic-garden-palm-house",
+   "title": "Palm House",
+   "aliases": [
+    "palm house",
+    "region-botanic-garden-palm-house"
+   ],
+   "what": "The glasshouse among the Botanic Garden’s specimen plants, near the pagoda."
+  },
+  {
+   "op": "about",
+   "node": "region-observatory-dome",
+   "title": "Northern Observatory Dome",
+   "aliases": [
+    "northern dome",
+    "observatory dome",
+    "region-observatory-dome"
+   ],
+   "what": "The dome building in the Northern Observatory grounds above the vineyard."
+  },
+  {
+   "op": "about",
+   "node": "region-courtyard-quarter-house-4-study",
+   "title": "Courtyard House 4 Study",
+   "aliases": [
+    "region-courtyard-quarter-house-4-study"
+   ],
+   "what": "The study belonging to Courtyard House 4."
+  },
+  {
+   "op": "about",
+   "node": "region-courtyard-quarter-house-4-kitchen",
+   "title": "Courtyard House 4 Kitchen",
+   "aliases": [
+    "region-courtyard-quarter-house-4-kitchen"
+   ],
+   "what": "The kitchen belonging to Courtyard House 4."
+  },
+  {
+   "op": "about",
+   "node": "region-west-river-watermill",
+   "title": "West River Watermill",
+   "aliases": [
+    "west river watermill",
+    "region-west-river-watermill"
+   ],
+   "what": "The mill beside the western river, north of the stone bridge."
+  },
+  {
+   "op": "about",
+   "node": "region-east-crossroads-pub",
+   "title": "Crossroads Pub",
+   "aliases": [
+    "crossroads pub",
+    "region-east-crossroads-pub"
+   ],
+   "what": "The pub at East Crossroads, with an outdoor beer garden nearby."
+  },
+  {
+   "op": "about",
+   "node": "region-golf-course-clubhouse",
+   "title": "Golf Clubhouse",
+   "aliases": [
+    "golf clubhouse",
+    "region-golf-course-clubhouse"
+   ],
+   "what": "The clubhouse at the edge of the golf grounds, a gathering point before entering the course."
+  },
+  {
+   "op": "about",
+   "node": "region-festival-meadow-big-top",
+   "title": "Festival Big Top",
+   "aliases": [
+    "big top",
+    "festival tent",
+    "region-festival-meadow-big-top"
+   ],
+   "what": "The large tented venue in Festival Meadow, distinct from the open-air stage and food stalls."
+  },
+  {
+   "op": "about",
+   "node": "region-campus-library-annex",
+   "title": "Campus Library Annex",
+   "aliases": [
+    "campus library",
+    "library annex",
+    "university library",
+    "region-campus-library-annex"
+   ],
+   "what": "The larger library north of Eden Village has reading areas on two levels and a separate stacks room. Use the ground reading room or upstairs reading room according to the requested floor."
+  },
+  {
+   "op": "about",
+   "node": "region-campus-east-hall",
+   "title": "Campus East Hall",
+   "aliases": [
+    "east hall",
+    "region-campus-east-hall"
+   ],
+   "what": "The eastern campus hall beside the quadrangle, opposite the West Hall."
+  },
+  {
+   "op": "about",
+   "node": "region-campus-west-hall",
+   "title": "Campus West Hall",
+   "aliases": [
+    "west hall",
+    "region-campus-west-hall"
+   ],
+   "what": "The western campus hall beside the quadrangle, opposite the East Hall."
+  },
+  {
+   "op": "about",
+   "node": "region-campus-clock-tower",
+   "title": "Campus Clock Tower",
+   "aliases": [
+    "campus tower",
+    "clock tower",
+    "region-campus-clock-tower"
+   ],
+   "what": "The clock tower marks the southern approach to the campus quadrangle."
+  },
+  {
+   "op": "about",
+   "node": "campus-residence-1",
+   "title": "Campus Residence 1",
+   "aliases": [
+    "campus-residence-1"
+   ],
+   "what": "A residence in the campus near the library annex."
+  },
+  {
+   "op": "about",
+   "node": "campus-residence-2",
+   "title": "Campus Residence 2",
+   "aliases": [
+    "campus-residence-2"
+   ],
+   "what": "A residence in the campus near the library annex."
+  },
+  {
+   "op": "about",
+   "node": "eden-hex-pavilion",
+   "title": "Village Hexagonal Pavilion",
+   "aliases": [
+    "village hexagonal pavilion",
+    "eden-hex-pavilion"
+   ],
+   "what": "The six-sided pavilion near the offices and tea house, a small sheltered gathering place."
+  },
+  {
+   "op": "about",
+   "node": "region-park-gazebo",
+   "title": "Park Gazebo",
+   "aliases": [
+    "park gazebo",
+    "region-park-gazebo"
+   ],
+   "what": "The sheltered pavilion in Town Park, beside the pond and walking lawns."
+  },
+  {
+   "op": "about",
+   "node": "canal-west-home-1",
+   "title": "West Canal House 1",
+   "aliases": [
+    "canal-west-home-1"
+   ],
+   "what": "A home on the west bank of Canal Quarter."
+  },
+  {
+   "op": "about",
+   "node": "canal-west-home-2",
+   "title": "West Canal House 2",
+   "aliases": [
+    "canal-west-home-2"
+   ],
+   "what": "A home on the west bank of Canal Quarter."
+  },
+  {
+   "op": "about",
+   "node": "canal-west-home-3",
+   "title": "West Canal House 3",
+   "aliases": [
+    "canal-west-home-3"
+   ],
+   "what": "A home on the west bank of Canal Quarter."
+  },
+  {
+   "op": "about",
+   "node": "canal-west-home-4",
+   "title": "West Canal House 4",
+   "aliases": [
+    "canal-west-home-4"
+   ],
+   "what": "A home on the west bank of Canal Quarter."
+  },
+  {
+   "op": "about",
+   "node": "canal-west-home-5",
+   "title": "West Canal House 5",
+   "aliases": [
+    "canal-west-home-5"
+   ],
+   "what": "A home on the west bank of Canal Quarter."
+  },
+  {
+   "op": "about",
+   "node": "canal-west-home-6",
+   "title": "West Canal House 6",
+   "aliases": [
+    "canal-west-home-6"
+   ],
+   "what": "A home on the west bank of Canal Quarter."
+  },
+  {
+   "op": "about",
+   "node": "canal-west-home-7",
+   "title": "West Canal House 7",
+   "aliases": [
+    "canal-west-home-7"
+   ],
+   "what": "A home on the west bank of Canal Quarter."
+  },
+  {
+   "op": "about",
+   "node": "canal-west-home-8",
+   "title": "West Canal House 8",
+   "aliases": [
+    "canal-west-home-8"
+   ],
+   "what": "A home on the west bank of Canal Quarter."
+  },
+  {
+   "op": "about",
+   "node": "canal-west-home-9",
+   "title": "West Canal House 9",
+   "aliases": [
+    "canal-west-home-9"
+   ],
+   "what": "A home on the west bank of Canal Quarter."
+  },
+  {
+   "op": "about",
+   "node": "canal-west-home-10",
+   "title": "West Canal House 10",
+   "aliases": [
+    "canal-west-home-10"
+   ],
+   "what": "A home on the west bank of Canal Quarter."
+  },
+  {
+   "op": "about",
+   "node": "canal-west-home-11",
+   "title": "West Canal House 11",
+   "aliases": [
+    "canal-west-home-11"
+   ],
+   "what": "A home on the west bank of Canal Quarter."
+  },
+  {
+   "op": "about",
+   "node": "canal-west-home-12",
+   "title": "West Canal House 12",
+   "aliases": [
+    "canal-west-home-12"
+   ],
+   "what": "A home on the west bank of Canal Quarter."
+  },
+  {
+   "op": "about",
+   "node": "canal-east-home-1",
+   "title": "East Canal House 1",
+   "aliases": [
+    "canal-east-home-1"
+   ],
+   "what": "A home on the east bank of Canal Quarter."
+  },
+  {
+   "op": "about",
+   "node": "canal-east-home-2",
+   "title": "East Canal House 2",
+   "aliases": [
+    "canal-east-home-2"
+   ],
+   "what": "A home on the east bank of Canal Quarter."
+  },
+  {
+   "op": "about",
+   "node": "canal-east-home-3",
+   "title": "East Canal House 3",
+   "aliases": [
+    "canal-east-home-3"
+   ],
+   "what": "A home on the east bank of Canal Quarter."
+  },
+  {
+   "op": "about",
+   "node": "canal-east-home-4",
+   "title": "East Canal House 4",
+   "aliases": [
+    "canal-east-home-4"
+   ],
+   "what": "A home on the east bank of Canal Quarter."
+  },
+  {
+   "op": "about",
+   "node": "canal-east-home-5",
+   "title": "East Canal House 5",
+   "aliases": [
+    "canal-east-home-5"
+   ],
+   "what": "A home on the east bank of Canal Quarter."
+  },
+  {
+   "op": "about",
+   "node": "canal-east-home-6",
+   "title": "East Canal House 6",
+   "aliases": [
+    "canal-east-home-6"
+   ],
+   "what": "A home on the east bank of Canal Quarter."
+  },
+  {
+   "op": "about",
+   "node": "canal-east-home-7",
+   "title": "East Canal House 7",
+   "aliases": [
+    "canal-east-home-7"
+   ],
+   "what": "A home on the east bank of Canal Quarter."
+  },
+  {
+   "op": "about",
+   "node": "canal-east-home-8",
+   "title": "East Canal House 8",
+   "aliases": [
+    "canal-east-home-8"
+   ],
+   "what": "A home on the east bank of Canal Quarter."
+  },
+  {
+   "op": "about",
+   "node": "canal-east-home-9",
+   "title": "East Canal House 9",
+   "aliases": [
+    "canal-east-home-9"
+   ],
+   "what": "A home on the east bank of Canal Quarter."
+  },
+  {
+   "op": "about",
+   "node": "canal-east-home-10",
+   "title": "East Canal House 10",
+   "aliases": [
+    "canal-east-home-10"
+   ],
+   "what": "A home on the east bank of Canal Quarter."
+  },
+  {
+   "op": "about",
+   "node": "canal-east-home-11",
+   "title": "East Canal House 11",
+   "aliases": [
+    "canal-east-home-11"
+   ],
+   "what": "A home on the east bank of Canal Quarter."
+  },
+  {
+   "op": "about",
+   "node": "canal-east-home-12",
+   "title": "East Canal House 12",
+   "aliases": [
+    "canal-east-home-12"
+   ],
+   "what": "A home on the east bank of Canal Quarter."
+  },
+  {
+   "op": "about",
+   "node": "market-street-shop-1",
+   "title": "Market Street Shop 1",
+   "aliases": [
+    "market-street-shop-1"
+   ],
+   "what": "A shop on Market Street along Old Town’s southern edge."
+  },
+  {
+   "op": "about",
+   "node": "market-street-shop-2",
+   "title": "Market Street Shop 2",
+   "aliases": [
+    "market-street-shop-2"
+   ],
+   "what": "A shop on Market Street along Old Town’s southern edge."
+  },
+  {
+   "op": "about",
+   "node": "market-street-shop-3",
+   "title": "Market Street Shop 3",
+   "aliases": [
+    "market-street-shop-3"
+   ],
+   "what": "A shop on Market Street along Old Town’s southern edge."
+  },
+  {
+   "op": "about",
+   "node": "market-street-shop-4",
+   "title": "Market Street Shop 4",
+   "aliases": [
+    "market-street-shop-4"
+   ],
+   "what": "A shop on Market Street along Old Town’s southern edge."
+  },
+  {
+   "op": "about",
+   "node": "market-street-shop-5",
+   "title": "Market Street Shop 5",
+   "aliases": [
+    "market-street-shop-5"
+   ],
+   "what": "A shop on Market Street along Old Town’s southern edge."
+  },
+  {
+   "op": "about",
+   "node": "market-street-shop-6",
+   "title": "Market Street Shop 6",
+   "aliases": [
+    "market-street-shop-6"
+   ],
+   "what": "A shop on Market Street along Old Town’s southern edge."
+  },
+  {
+   "op": "about",
+   "node": "market-street-shop-7",
+   "title": "Market Street Shop 7",
+   "aliases": [
+    "market-street-shop-7"
+   ],
+   "what": "A shop on Market Street along Old Town’s southern edge."
+  },
+  {
+   "op": "about",
+   "node": "market-street-shop-8",
+   "title": "Market Street Shop 8",
+   "aliases": [
+    "market-street-shop-8"
+   ],
+   "what": "A shop on Market Street along Old Town’s southern edge."
+  },
+  {
+   "op": "about",
+   "node": "market-street-shop-9",
+   "title": "Market Street Shop 9",
+   "aliases": [
+    "market-street-shop-9"
+   ],
+   "what": "A shop on Market Street along Old Town’s southern edge."
+  },
+  {
+   "op": "about",
+   "node": "old-town-north-arcade-1",
+   "title": "Old Town North Arcade 1",
+   "aliases": [
+    "old-town-north-arcade-1"
+   ],
+   "what": "A arcade in the Old Town’s north arcade."
+  },
+  {
+   "op": "about",
+   "node": "old-town-north-arcade-2",
+   "title": "Old Town North Arcade 2",
+   "aliases": [
+    "old-town-north-arcade-2"
+   ],
+   "what": "A arcade in the Old Town’s north arcade."
+  },
+  {
+   "op": "about",
+   "node": "old-town-north-arcade-3",
+   "title": "Old Town North Arcade 3",
+   "aliases": [
+    "old-town-north-arcade-3"
+   ],
+   "what": "A arcade in the Old Town’s north arcade."
+  },
+  {
+   "op": "about",
+   "node": "old-town-north-arcade-4",
+   "title": "Old Town North Arcade 4",
+   "aliases": [
+    "old-town-north-arcade-4"
+   ],
+   "what": "A arcade in the Old Town’s north arcade."
+  },
+  {
+   "op": "about",
+   "node": "old-town-south-arcade-1",
+   "title": "Old Town South Arcade 1",
+   "aliases": [
+    "old-town-south-arcade-1"
+   ],
+   "what": "A arcade in the Old Town’s south arcade."
+  },
+  {
+   "op": "about",
+   "node": "old-town-south-arcade-2",
+   "title": "Old Town South Arcade 2",
+   "aliases": [
+    "old-town-south-arcade-2"
+   ],
+   "what": "A arcade in the Old Town’s south arcade."
+  },
+  {
+   "op": "about",
+   "node": "old-town-south-arcade-3",
+   "title": "Old Town South Arcade 3",
+   "aliases": [
+    "old-town-south-arcade-3"
+   ],
+   "what": "A arcade in the Old Town’s south arcade."
+  },
+  {
+   "op": "about",
+   "node": "old-town-south-arcade-4",
+   "title": "Old Town South Arcade 4",
+   "aliases": [
+    "old-town-south-arcade-4"
+   ],
+   "what": "A arcade in the Old Town’s south arcade."
+  },
+  {
+   "op": "about",
+   "node": "seafront-hotel-1",
+   "title": "Seafront Hotel 1",
+   "aliases": [
+    "seafront-hotel-1"
+   ],
+   "what": "A hotel in the resort waterfront."
+  },
+  {
+   "op": "about",
+   "node": "seafront-hotel-2",
+   "title": "Seafront Hotel 2",
+   "aliases": [
+    "seafront-hotel-2"
+   ],
+   "what": "A hotel in the resort waterfront."
+  },
+  {
+   "op": "about",
+   "node": "seafront-hotel-3",
+   "title": "Seafront Hotel 3",
+   "aliases": [
+    "seafront-hotel-3"
+   ],
+   "what": "A hotel in the resort waterfront."
+  },
+  {
+   "op": "about",
+   "node": "seafront-hotel-4",
+   "title": "Seafront Hotel 4",
+   "aliases": [
+    "seafront-hotel-4"
+   ],
+   "what": "A hotel in the resort waterfront."
+  },
+  {
+   "op": "about",
+   "node": "makers-greenhouse-1",
+   "title": "Makers’ Greenhouse 1",
+   "aliases": [
+    "makers-greenhouse-1"
+   ],
+   "what": "A sheltered growing space in Makers’ Yard."
+  },
+  {
+   "op": "about",
+   "node": "makers-greenhouse-2",
+   "title": "Makers’ Greenhouse 2",
+   "aliases": [
+    "makers-greenhouse-2"
+   ],
+   "what": "A sheltered growing space in Makers’ Yard."
+  },
+  {
+   "op": "about",
+   "node": "makers-greenhouse-3",
+   "title": "Makers’ Greenhouse 3",
+   "aliases": [
+    "makers-greenhouse-3"
+   ],
+   "what": "A sheltered growing space in Makers’ Yard."
+  },
+  {
+   "op": "about",
+   "node": "castle-keep",
+   "title": "Castle Keep",
+   "aliases": [
+    "castle keep",
+    "castle-keep"
+   ],
+   "what": "The central keep of the castle north of the western woods, surrounded by four towers."
+  },
+  {
+   "op": "about",
+   "node": "castle-tower-1",
+   "title": "Castle Tower 1",
+   "aliases": [
+    "castle-tower-1"
+   ],
+   "what": "A tower in the castle beside the keep."
+  },
+  {
+   "op": "about",
+   "node": "castle-tower-2",
+   "title": "Castle Tower 2",
+   "aliases": [
+    "castle-tower-2"
+   ],
+   "what": "A tower in the castle beside the keep."
+  },
+  {
+   "op": "about",
+   "node": "castle-tower-3",
+   "title": "Castle Tower 3",
+   "aliases": [
+    "castle-tower-3"
+   ],
+   "what": "A tower in the castle beside the keep."
+  },
+  {
+   "op": "about",
+   "node": "castle-tower-4",
+   "title": "Castle Tower 4",
+   "aliases": [
+    "castle-tower-4"
+   ],
+   "what": "A tower in the castle beside the keep."
+  },
+  {
+   "op": "about",
+   "node": "beach-hut-1",
+   "title": "Beach Hut 1",
+   "aliases": [
+    "beach-hut-1"
+   ],
+   "what": "A beach hut in the beach west of the harbour."
+  },
+  {
+   "op": "about",
+   "node": "beach-hut-2",
+   "title": "Beach Hut 2",
+   "aliases": [
+    "beach-hut-2"
+   ],
+   "what": "A beach hut in the beach west of the harbour."
+  },
+  {
+   "op": "about",
+   "node": "beach-hut-3",
+   "title": "Beach Hut 3",
+   "aliases": [
+    "beach-hut-3"
+   ],
+   "what": "A beach hut in the beach west of the harbour."
+  },
+  {
+   "op": "about",
+   "node": "beach-hut-4",
+   "title": "Beach Hut 4",
+   "aliases": [
+    "beach-hut-4"
+   ],
+   "what": "A beach hut in the beach west of the harbour."
+  },
+  {
+   "op": "about",
+   "node": "beach-hut-5",
+   "title": "Beach Hut 5",
+   "aliases": [
+    "beach-hut-5"
+   ],
+   "what": "A beach hut in the beach west of the harbour."
+  },
+  {
+   "op": "about",
+   "node": "beach-hut-6",
+   "title": "Beach Hut 6",
+   "aliases": [
+    "beach-hut-6"
+   ],
+   "what": "A beach hut in the beach west of the harbour."
+  },
+  {
+   "op": "about",
+   "node": "beach-hut-7",
+   "title": "Beach Hut 7",
+   "aliases": [
+    "beach-hut-7"
+   ],
+   "what": "A beach hut in the beach west of the harbour."
+  },
+  {
+   "op": "about",
+   "node": "beach-hut-8",
+   "title": "Beach Hut 8",
+   "aliases": [
+    "beach-hut-8"
+   ],
+   "what": "A beach hut in the beach west of the harbour."
+  },
+  {
+   "op": "about",
+   "node": "beach-hut-9",
+   "title": "Beach Hut 9",
+   "aliases": [
+    "beach-hut-9"
+   ],
+   "what": "A beach hut in the beach west of the harbour."
+  },
+  {
+   "op": "about",
+   "node": "beach-hut-10",
+   "title": "Beach Hut 10",
+   "aliases": [
+    "beach-hut-10"
+   ],
+   "what": "A beach hut in the beach west of the harbour."
+  },
+  {
+   "op": "about",
+   "node": "beach-hut-11",
+   "title": "Beach Hut 11",
+   "aliases": [
+    "beach-hut-11"
+   ],
+   "what": "A beach hut in the beach west of the harbour."
+  },
+  {
+   "op": "about",
+   "node": "beach-hut-12",
+   "title": "Beach Hut 12",
+   "aliases": [
+    "beach-hut-12"
+   ],
+   "what": "A beach hut in the beach west of the harbour."
+  },
+  {
+   "op": "about",
+   "node": "beach-hut-13",
+   "title": "Beach Hut 13",
+   "aliases": [
+    "beach-hut-13"
+   ],
+   "what": "A beach hut in the beach west of the harbour."
+  },
+  {
+   "op": "about",
+   "node": "suburb-house-1",
+   "title": "Suburban House 1",
+   "aliases": [
+    "suburb-house-1"
+   ],
+   "what": "A home in the residential streets east of Old Town."
+  },
+  {
+   "op": "about",
+   "node": "suburb-house-2",
+   "title": "Suburban House 2",
+   "aliases": [
+    "suburb-house-2"
+   ],
+   "what": "A home in the residential streets east of Old Town."
+  },
+  {
+   "op": "about",
+   "node": "suburb-house-3",
+   "title": "Suburban House 3",
+   "aliases": [
+    "suburb-house-3"
+   ],
+   "what": "A home in the residential streets east of Old Town."
+  },
+  {
+   "op": "about",
+   "node": "suburb-house-4",
+   "title": "Suburban House 4",
+   "aliases": [
+    "suburb-house-4"
+   ],
+   "what": "A home in the residential streets east of Old Town."
+  },
+  {
+   "op": "about",
+   "node": "suburb-house-5",
+   "title": "Suburban House 5",
+   "aliases": [
+    "suburb-house-5"
+   ],
+   "what": "A home in the residential streets east of Old Town."
+  },
+  {
+   "op": "about",
+   "node": "suburb-house-6",
+   "title": "Suburban House 6",
+   "aliases": [
+    "suburb-house-6"
+   ],
+   "what": "A home in the residential streets east of Old Town."
+  },
+  {
+   "op": "about",
+   "node": "suburb-house-7",
+   "title": "Suburban House 7",
+   "aliases": [
+    "suburb-house-7"
+   ],
+   "what": "A home in the residential streets east of Old Town."
+  },
+  {
+   "op": "about",
+   "node": "suburb-house-8",
+   "title": "Suburban House 8",
+   "aliases": [
+    "suburb-house-8"
+   ],
+   "what": "A home in the residential streets east of Old Town."
+  },
+  {
+   "op": "about",
+   "node": "suburb-house-9",
+   "title": "Suburban House 9",
+   "aliases": [
+    "suburb-house-9"
+   ],
+   "what": "A home in the residential streets east of Old Town."
+  },
+  {
+   "op": "about",
+   "node": "suburb-house-10",
+   "title": "Suburban House 10",
+   "aliases": [
+    "suburb-house-10"
+   ],
+   "what": "A home in the residential streets east of Old Town."
+  },
+  {
+   "op": "about",
+   "node": "suburb-house-11",
+   "title": "Suburban House 11",
+   "aliases": [
+    "suburb-house-11"
+   ],
+   "what": "A home in the residential streets east of Old Town."
+  },
+  {
+   "op": "about",
+   "node": "suburb-house-12",
+   "title": "Suburban House 12",
+   "aliases": [
+    "suburb-house-12"
+   ],
+   "what": "A home in the residential streets east of Old Town."
+  },
+  {
+   "op": "about",
+   "node": "suburb-house-13",
+   "title": "Suburban House 13",
+   "aliases": [
+    "suburb-house-13"
+   ],
+   "what": "A home in the residential streets east of Old Town."
+  },
+  {
+   "op": "about",
+   "node": "suburb-house-14",
+   "title": "Suburban House 14",
+   "aliases": [
+    "suburb-house-14"
+   ],
+   "what": "A home in the residential streets east of Old Town."
+  },
+  {
+   "op": "about",
+   "node": "suburb-house-15",
+   "title": "Suburban House 15",
+   "aliases": [
+    "suburb-house-15"
+   ],
+   "what": "A home in the residential streets east of Old Town."
+  },
+  {
+   "op": "about",
+   "node": "suburb-house-16",
+   "title": "Suburban House 16",
+   "aliases": [
+    "suburb-house-16"
+   ],
+   "what": "A home in the residential streets east of Old Town."
+  },
+  {
+   "op": "about",
+   "node": "lake-cabin-1",
+   "title": "West Lake Cabin 1",
+   "aliases": [
+    "lake-cabin-1"
+   ],
+   "what": "A cabin on the northern shore of West Lake."
+  },
+  {
+   "op": "about",
+   "node": "lake-cabin-2",
+   "title": "West Lake Cabin 2",
+   "aliases": [
+    "lake-cabin-2"
+   ],
+   "what": "A cabin on the northern shore of West Lake."
+  },
+  {
+   "op": "about",
+   "node": "lake-cabin-3",
+   "title": "West Lake Cabin 3",
+   "aliases": [
+    "lake-cabin-3"
+   ],
+   "what": "A cabin on the northern shore of West Lake."
+  },
+  {
+   "op": "about",
+   "node": "lake-cabin-4",
+   "title": "West Lake Cabin 4",
+   "aliases": [
+    "lake-cabin-4"
+   ],
+   "what": "A cabin on the northern shore of West Lake."
+  },
+  {
+   "op": "about",
+   "node": "lake-cabin-5",
+   "title": "West Lake Cabin 5",
+   "aliases": [
+    "lake-cabin-5"
+   ],
+   "what": "A cabin on the northern shore of West Lake."
+  },
+  {
+   "op": "about",
+   "node": "lake-cabin-6",
+   "title": "West Lake Cabin 6",
+   "aliases": [
+    "lake-cabin-6"
+   ],
+   "what": "A cabin on the northern shore of West Lake."
+  },
+  {
+   "op": "about",
+   "node": "artists-studio-1",
+   "title": "Artists’ Studio 1",
+   "aliases": [
+    "artists-studio-1"
+   ],
+   "what": "A place for art and making in Artists’ Village around the shared green."
+  },
+  {
+   "op": "about",
+   "node": "artists-studio-2",
+   "title": "Artists’ Studio 2",
+   "aliases": [
+    "artists-studio-2"
+   ],
+   "what": "A place for art and making in Artists’ Village around the shared green."
+  },
+  {
+   "op": "about",
+   "node": "artists-studio-3",
+   "title": "Artists’ Studio 3",
+   "aliases": [
+    "artists-studio-3"
+   ],
+   "what": "A place for art and making in Artists’ Village around the shared green."
+  },
+  {
+   "op": "about",
+   "node": "artists-studio-4",
+   "title": "Artists’ Studio 4",
+   "aliases": [
+    "artists-studio-4"
+   ],
+   "what": "A place for art and making in Artists’ Village around the shared green."
+  },
+  {
+   "op": "about",
+   "node": "artists-studio-5",
+   "title": "Artists’ Studio 5",
+   "aliases": [
+    "artists-studio-5"
+   ],
+   "what": "A place for art and making in Artists’ Village around the shared green."
+  },
+  {
+   "op": "about",
+   "node": "artists-studio-8",
+   "title": "Artists’ Studio 8",
+   "aliases": [
+    "artists-studio-8"
+   ],
+   "what": "A place for art and making in Artists’ Village around the shared green."
+  },
+  {
+   "op": "about",
+   "node": "artists-studio-9",
+   "title": "Artists’ Studio 9",
+   "aliases": [
+    "artists-studio-9"
+   ],
+   "what": "A place for art and making in Artists’ Village around the shared green."
+  },
+  {
+   "op": "about",
+   "node": "cliff-house-4",
+   "title": "Cliff Village House 4",
+   "aliases": [
+    "cliff-house-4"
+   ],
+   "what": "A home in the Cliff Village above its small quay."
+  },
+  {
+   "op": "about",
+   "node": "cliff-house-13",
+   "title": "Cliff Village House 13",
+   "aliases": [
+    "cliff-house-13"
+   ],
+   "what": "A home in the Cliff Village above its small quay."
+  },
+  {
+   "op": "about",
+   "node": "cliff-house-18",
+   "title": "Cliff Village House 18",
+   "aliases": [
+    "cliff-house-18"
+   ],
+   "what": "A home in the Cliff Village above its small quay."
+  },
+  {
+   "op": "about",
+   "node": "cliff-house-3",
+   "title": "Cliff Village House 3",
+   "aliases": [
+    "cliff-house-3"
+   ],
+   "what": "A home in the Cliff Village above its small quay."
+  },
+  {
+   "op": "about",
+   "node": "cliff-house-23",
+   "title": "Cliff Village House 23",
+   "aliases": [
+    "cliff-house-23"
+   ],
+   "what": "A home in the Cliff Village above its small quay."
+  },
+  {
+   "op": "about",
+   "node": "cliff-house-24",
+   "title": "Cliff Village House 24",
+   "aliases": [
+    "cliff-house-24"
+   ],
+   "what": "A home in the Cliff Village above its small quay."
+  },
+  {
+   "op": "about",
+   "node": "cliff-house-25",
+   "title": "Cliff Village House 25",
+   "aliases": [
+    "cliff-house-25"
+   ],
+   "what": "A home in the Cliff Village above its small quay."
+  },
+  {
+   "op": "about",
+   "node": "cliff-house-27",
+   "title": "Cliff Village House 27",
+   "aliases": [
+    "cliff-house-27"
+   ],
+   "what": "A home in the Cliff Village above its small quay."
+  },
+  {
+   "op": "about",
+   "node": "hillside-home-1",
+   "title": "Hillside Home 1",
+   "aliases": [
+    "hillside-home-1"
+   ],
+   "what": "A home in the eastern hillside settlement."
+  },
+  {
+   "op": "about",
+   "node": "cliff-house-15",
+   "title": "Cliff Village House 15",
+   "aliases": [
+    "cliff-house-15"
+   ],
+   "what": "A home in the Cliff Village above its small quay."
+  },
+  {
+   "op": "about",
+   "node": "cliff-house-17",
+   "title": "Cliff Village House 17",
+   "aliases": [
+    "cliff-house-17"
+   ],
+   "what": "A home in the Cliff Village above its small quay."
+  },
+  {
+   "op": "about",
+   "node": "cliff-house-19",
+   "title": "Cliff Village House 19",
+   "aliases": [
+    "cliff-house-19"
+   ],
+   "what": "A home in the Cliff Village above its small quay."
+  },
+  {
+   "op": "about",
+   "node": "cliff-house-20",
+   "title": "Cliff Village House 20",
+   "aliases": [
+    "cliff-house-20"
+   ],
+   "what": "A home in the Cliff Village above its small quay."
+  },
+  {
+   "op": "about",
+   "node": "cliff-house-21",
+   "title": "Cliff Village House 21",
+   "aliases": [
+    "cliff-house-21"
+   ],
+   "what": "A home in the Cliff Village above its small quay."
+  },
+  {
+   "op": "about",
+   "node": "cliff-house-5",
+   "title": "Cliff Village House 5",
+   "aliases": [
+    "cliff-house-5"
+   ],
+   "what": "A home in the Cliff Village above its small quay."
+  },
+  {
+   "op": "about",
+   "node": "cliff-house-6",
+   "title": "Cliff Village House 6",
+   "aliases": [
+    "cliff-house-6"
+   ],
+   "what": "A home in the Cliff Village above its small quay."
+  },
+  {
+   "op": "about",
+   "node": "cliff-house-7",
+   "title": "Cliff Village House 7",
+   "aliases": [
+    "cliff-house-7"
+   ],
+   "what": "A home in the Cliff Village above its small quay."
+  },
+  {
+   "op": "about",
+   "node": "cliff-house-8",
+   "title": "Cliff Village House 8",
+   "aliases": [
+    "cliff-house-8"
+   ],
+   "what": "A home in the Cliff Village above its small quay."
+  },
+  {
+   "op": "about",
+   "node": "cliff-house-9",
+   "title": "Cliff Village House 9",
+   "aliases": [
+    "cliff-house-9"
+   ],
+   "what": "A home in the Cliff Village above its small quay."
+  },
+  {
+   "op": "about",
+   "node": "cliff-house-11",
+   "title": "Cliff Village House 11",
+   "aliases": [
+    "cliff-house-11"
+   ],
+   "what": "A home in the Cliff Village above its small quay."
+  },
+  {
+   "op": "about",
+   "node": "cliff-house-12",
+   "title": "Cliff Village House 12",
+   "aliases": [
+    "cliff-house-12"
+   ],
+   "what": "A home in the Cliff Village above its small quay."
+  },
+  {
+   "op": "about",
+   "node": "region-cliff-village-chapel",
+   "title": "Cliff Village Chapel",
+   "aliases": [
+    "cliff chapel",
+    "region-cliff-village-chapel"
+   ],
+   "what": "The small chapel among the cliffside houses, between the village’s two windmills."
+  },
+  {
+   "op": "about",
+   "node": "cliff-house-2",
+   "title": "Cliff Village House 2",
+   "aliases": [
+    "cliff-house-2"
+   ],
+   "what": "A home in the Cliff Village above its small quay."
+  },
+  {
+   "op": "about",
+   "node": "hillside-home-4",
+   "title": "Hillside Home 4",
+   "aliases": [
+    "hillside-home-4"
+   ],
+   "what": "A home in the eastern hillside settlement."
+  },
+  {
+   "op": "about",
+   "node": "hillside-home-5",
+   "title": "Hillside Home 5",
+   "aliases": [
+    "hillside-home-5"
+   ],
+   "what": "A home in the eastern hillside settlement."
+  },
+  {
+   "op": "about",
+   "node": "hillside-home-7",
+   "title": "Hillside Home 7",
+   "aliases": [
+    "hillside-home-7"
+   ],
+   "what": "A home in the eastern hillside settlement."
+  },
+  {
+   "op": "about",
+   "node": "hillside-home-2",
+   "title": "Hillside Home 2",
+   "aliases": [
+    "hillside-home-2"
+   ],
+   "what": "A home in the eastern hillside settlement."
+  },
+  {
+   "op": "about",
+   "node": "hillside-home-3",
+   "title": "Hillside Home 3",
+   "aliases": [
+    "hillside-home-3"
+   ],
+   "what": "A home in the eastern hillside settlement."
+  },
+  {
+   "op": "about",
+   "node": "hillside-home-13",
+   "title": "Hillside Home 13",
+   "aliases": [
+    "hillside-home-13"
+   ],
+   "what": "A home in the eastern hillside settlement."
+  },
+  {
+   "op": "about",
+   "node": "hillside-home-14",
+   "title": "Hillside Home 14",
+   "aliases": [
+    "hillside-home-14"
+   ],
+   "what": "A home in the eastern hillside settlement."
+  },
+  {
+   "op": "about",
+   "node": "hillside-home-15",
+   "title": "Hillside Home 15",
+   "aliases": [
+    "hillside-home-15"
+   ],
+   "what": "A home in the eastern hillside settlement."
+  },
+  {
+   "op": "about",
+   "node": "hillside-home-16",
+   "title": "Hillside Home 16",
+   "aliases": [
+    "hillside-home-16"
+   ],
+   "what": "A home in the eastern hillside settlement."
+  },
+  {
+   "op": "about",
+   "node": "region-east-crossroads-petrol-station",
+   "title": "Crossroads Petrol Station",
+   "aliases": [
+    "crossroads petrol station",
+    "region-east-crossroads-petrol-station"
+   ],
+   "what": "The petrol station at East Crossroads, across from the pub and beer garden."
+  },
+  {
+   "op": "about",
+   "node": "hillside-home-9",
+   "title": "Hillside Home 9",
+   "aliases": [
+    "hillside-home-9"
+   ],
+   "what": "A home in the eastern hillside settlement."
+  },
+  {
+   "op": "about",
+   "node": "hillside-home-10",
+   "title": "Hillside Home 10",
+   "aliases": [
+    "hillside-home-10"
+   ],
+   "what": "A home in the eastern hillside settlement."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-1",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-2",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-3",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-4",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-5",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-6",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-7",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-8",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-9",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-10",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-11",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-12",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-13",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-14",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-15",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-16",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-17",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-18",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-19",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-20",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-21",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-22",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-23",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-24",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-25",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-26",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-27",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-28",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-29",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-mat-30",
+   "what": "A commons sleeping mat and pillow."
+  },
+  {
+   "op": "about",
+   "node": "commons-deck",
+   "title": "Commons Deck",
+   "aliases": [
+    "central deck",
+    "commons-deck"
+   ],
+   "what": "The open deck beside the central pavilion, a place to gather at the edge of Commons Field."
+  },
+  {
+   "op": "about",
+   "node": "commons-pavilion",
+   "title": "Commons Pavilion",
+   "aliases": [
+    "commons pavilion",
+    "central pavilion",
+    "commons-pavilion"
+   ],
+   "what": "The sheltered meeting pavilion near the center of Commons Field, close to the deck and shared kitchen."
+  },
+  {
+   "op": "about",
+   "node": "eden-balloon",
+   "what": "The library balloon moored at Eden launch height; the route needs a separate native ride binding."
+  },
+  {
+   "op": "about",
+   "node": "market-stall-1",
+   "title": "Village Market Stall 1",
+   "aliases": [
+    "market-stall-1"
+   ],
+   "what": "A stall in the village market’s covered gathering area."
+  },
+  {
+   "op": "about",
+   "node": "market-stall-2",
+   "title": "Village Market Stall 2",
+   "aliases": [
+    "market-stall-2"
+   ],
+   "what": "A stall in the village market’s covered gathering area."
+  },
+  {
+   "op": "about",
+   "node": "market-stall-3",
+   "title": "Village Market Stall 3",
+   "aliases": [
+    "market-stall-3"
+   ],
+   "what": "A stall in the village market’s covered gathering area."
+  },
+  {
+   "op": "about",
+   "node": "market-stall-4",
+   "title": "Village Market Stall 4",
+   "aliases": [
+    "market-stall-4"
+   ],
+   "what": "A stall in the village market’s covered gathering area."
+  },
+  {
+   "op": "about",
+   "node": "sports-football",
+   "title": "Town Football Pitch",
+   "aliases": [
+    "town football pitch",
+    "sports-football"
+   ],
+   "what": "The marked playing field in the Sports Ground, with the tennis courts alongside."
+  },
+  {
+   "op": "about",
+   "node": "sports-tennis-1",
+   "title": "First Tennis Court",
+   "aliases": [
+    "first tennis court",
+    "sports-tennis-1"
+   ],
+   "what": "One of the two tennis courts along the eastern side of the Sports Ground."
+  },
+  {
+   "op": "about",
+   "node": "sports-tennis-2",
+   "title": "Second Tennis Court",
+   "aliases": [
+    "second tennis court",
+    "sports-tennis-2"
+   ],
+   "what": "The second tennis court along the eastern side of the Sports Ground."
+  },
+  {
+   "op": "about",
+   "node": "park-ice-cream-kiosk",
+   "title": "Park Ice-Cream Kiosk",
+   "aliases": [
+    "park-ice-cream-kiosk"
+   ],
+   "what": "An ice-cream stall near the park’s walking and play areas."
+  },
+  {
+   "op": "about",
+   "node": "library-pendant-1",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "library-pendant-2",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "library-pendant-3",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "library-pendant-4",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "library-pendant-5",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "cafe-pendant-1",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "cafe-pendant-2",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "cafe-pendant-3",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "cafe-pendant-4",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "cafe-pendant-5",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "office-f0-pendant-1",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "office-f0-pendant-2",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "office-f0-pendant-3",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "office-f0-pendant-4",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "office-f1-pendant-1",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "office-f1-pendant-2",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "office-f1-pendant-3",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "office-f1-pendant-4",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "office-f2-pendant-1",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "office-f2-pendant-2",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "office-f2-pendant-3",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "office-f2-pendant-4",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "eden-house-3-dining-pendant",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "eden-house-3-kitchen-pendant",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "eden-house-3-living-pendant",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "eden-house-4-dining-pendant",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "eden-house-4-kitchen-pendant",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "eden-house-4-living-pendant",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "barn-lantern-1",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "barn-lantern-2",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "barn-lantern-3",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "barn-lantern-4",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "eden-house-1-kitchen/eden-house-1-pendant",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "eden-house-1/eden-house-1-pendant",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "eden-house-2-kitchen/eden-house-2-pendant",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "eden-house-2/eden-house-2-pendant",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "hotel1-pendant-1",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "hotel1-pendant-2",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "hotel1-101-pendant",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "hotel1-102-pendant",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "hotel1-201-pendant",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "hotel1-202-pendant",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "hotel2-pendant-1",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "hotel2-pendant-2",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "hotel2-101-pendant",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "hotel2-102-pendant",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "hotel2-201-pendant",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "hotel2-202-pendant",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "hotel3-pendant-1",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "hotel3-pendant-2",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "hotel3-101-pendant",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "hotel3-102-pendant",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "hotel3-201-pendant",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "hotel3-202-pendant",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "hotel4-pendant-1",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "hotel4-pendant-2",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "hotel4-101-pendant",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "hotel4-102-pendant",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "hotel4-201-pendant",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "hotel4-202-pendant",
+   "what": "A ceiling pendant lamp: a dark conical shade on a cord, warm light (old Eden library and café)."
+  },
+  {
+   "op": "about",
+   "node": "land-west-lake-pebble-shore",
+   "title": "West Lake Pebble Shore",
+   "aliases": [
+    "lake bank",
+    "pebble beach",
+    "west lake shore",
+    "land-west-lake-pebble-shore"
+   ],
+   "what": "The stony edge of West Lake, where the land meets the water. This shore is the approach to the lake from the surrounding paths."
+  },
+  {
+   "op": "about",
+   "node": "land-harbour-boardwalk",
+   "title": "Harbour Boardwalk",
+   "aliases": [
+    "boardwalk",
+    "harbour promenade",
+    "waterfront walk",
+    "land-harbour-boardwalk"
+   ],
+   "what": "The long waterfront walkway connects the fish market, piers and route toward the lighthouse."
+  },
+  {
+   "op": "about",
+   "node": "land-harbour-west-pier",
+   "title": "Harbour West Pier",
+   "aliases": [
+    "west pier",
+    "western pier",
+    "harbor west pier",
+    "land-harbour-west-pier"
+   ],
+   "what": "The western harbour pier projects from the boardwalk over the sea. A bench at its outer end offers a seat with a waterfront view."
+  },
+  {
+   "op": "about",
+   "node": "land-harbour-east-pier",
+   "title": "Harbour East Pier",
+   "aliases": [
+    "east pier",
+    "eastern pier",
+    "land-harbour-east-pier"
+   ],
+   "what": "The eastern harbour pier extends farther into the sea from the boardwalk, opposite the West Pier."
+  },
+  {
+   "op": "about",
+   "node": "land-lighthouse-breakwater",
+   "title": "Lighthouse Breakwater",
+   "aliases": [
+    "lighthouse walkway",
+    "breakwater",
+    "land-lighthouse-breakwater"
+   ],
+   "what": "The coastal walkway leading toward the harbour lighthouse, beyond the two main piers."
+  },
+  {
+   "op": "about",
+   "node": "land-west-lake-jetty",
+   "title": "West Lake Jetty",
+   "aliases": [
+    "lake jetty",
+    "lake pier",
+    "land-west-lake-jetty"
+   ],
+   "what": "A short pier projecting over West Lake from its shore, useful for a waterside pause."
+  },
+  {
+   "op": "about",
+   "node": "land-park-pond-jetty",
+   "title": "Park Pond Jetty",
+   "aliases": [
+    "park jetty",
+    "land-park-pond-jetty"
+   ],
+   "what": "The small jetty over Park Pond, beside the stone-edged water and park lawns."
+  },
+  {
+   "op": "about",
+   "node": "land-harbour-sand",
+   "title": "Harbour Beach",
+   "aliases": [
+    "harbour beach",
+    "land-harbour-sand"
+   ],
+   "what": "The sandy shore beside the harbour’s boardwalk and piers."
+  },
+  {
+   "op": "about",
+   "node": "land-resort-strand",
+   "title": "Resort Beach",
+   "aliases": [
+    "resort beach",
+    "land-resort-strand"
+   ],
+   "what": "The seaside strand in front of the resort, close to the hotels and marina."
+  },
+  {
+   "op": "about",
+   "node": "region-alpine-valley-station",
+   "title": "Alpine Valley Station",
+   "aliases": [
+    "valley station",
+    "lower mountain station",
+    "region-alpine-valley-station"
+   ],
+   "what": "The lower station at the foot of the alpine valley, below the chalets and mountain restaurant."
+  },
+  {
+   "op": "about",
+   "node": "land-north-woods",
+   "title": "North Woods",
+   "aliases": [
+    "north woods",
+    "land-north-woods"
+   ],
+   "what": "The woodland beyond the northern edge of the Commons, a wooded route toward the outlying districts."
+  },
+  {
+   "op": "about",
+   "node": "land-western-forest",
+   "title": "Western Forest",
+   "aliases": [
+    "western forest",
+    "land-western-forest"
+   ],
+   "what": "The wooded country around the western side of Eden, away from the built village."
+  },
+  {
+   "op": "about",
+   "node": "marina-pontoon-1",
+   "title": "Marina Pontoon 1",
+   "aliases": [
+    "marina-pontoon-1"
+   ],
+   "what": "A waterside landing in the resort marina."
+  },
+  {
+   "op": "about",
+   "node": "marina-pontoon-2",
+   "title": "Marina Pontoon 2",
+   "aliases": [
+    "marina-pontoon-2"
+   ],
+   "what": "A waterside landing in the resort marina."
+  },
+  {
+   "op": "about",
+   "node": "marina-pontoon-3",
+   "title": "Marina Pontoon 3",
+   "aliases": [
+    "marina-pontoon-3"
+   ],
+   "what": "A waterside landing in the resort marina."
+  },
+  {
+   "op": "about",
+   "node": "canal-narrowboat-1",
+   "title": "Canal Narrowboat",
+   "aliases": [
+    "canal narrowboat",
+    "canal-narrowboat-1"
+   ],
+   "what": "The narrowboat along the Town Canal, a distinctive waterside landmark between the residential banks."
+  },
+  {
+   "op": "about",
+   "node": "hillside-home-8",
+   "title": "Hillside Home 8",
+   "aliases": [
+    "hillside-home-8"
+   ],
+   "what": "A home in the eastern hillside settlement."
+  },
+  {
+   "op": "about",
+   "node": "hillside-home-11",
+   "title": "Hillside Home 11",
+   "aliases": [
+    "hillside-home-11"
+   ],
+   "what": "A home in the eastern hillside settlement."
+  },
+  {
+   "op": "about",
+   "node": "hillside-home-12",
+   "title": "Hillside Home 12",
+   "aliases": [
+    "hillside-home-12"
+   ],
+   "what": "A home in the eastern hillside settlement."
+  },
+  {
+   "op": "about",
+   "node": "region-hillside-village-lookout-temple",
+   "title": "Hillside Lookout Temple",
+   "aliases": [
+    "lookout temple",
+    "hillside lookout",
+    "region-hillside-village-lookout-temple"
+   ],
+   "what": "An open lookout pavilion among the hillside homes, overlooking the eastern settlements."
+  },
+  {
+   "op": "about",
+   "node": "festival-big-top-canopy",
+   "what": "The canvas of a circus big top: a red and white striped canopy (33 m) with a gold rim, a striped canvas skirt round the hall below, open at both doors, and a pennant on the king pole; sits on an enterable hall."
+  },
+  {
+   "op": "about",
+   "node": "festival-helter-skelter",
+   "what": "A yellow helter-skelter tower with a red spiral slide (old Eden festival meadow)."
+  },
+  {
+   "op": "about",
+   "node": "festival-food-stall-1",
+   "title": "Festival Food Stall 1",
+   "aliases": [
+    "festival-food-stall-1"
+   ],
+   "what": "A food stall among the gathering spaces in Festival Meadow."
+  },
+  {
+   "op": "about",
+   "node": "festival-food-stall-2",
+   "title": "Festival Food Stall 2",
+   "aliases": [
+    "festival-food-stall-2"
+   ],
+   "what": "A food stall among the gathering spaces in Festival Meadow."
+  },
+  {
+   "op": "about",
+   "node": "festival-food-stall-3",
+   "title": "Festival Food Stall 3",
+   "aliases": [
+    "festival-food-stall-3"
+   ],
+   "what": "A food stall among the gathering spaces in Festival Meadow."
+  },
+  {
+   "op": "about",
+   "node": "golf-flag-1",
+   "what": "A golf green pin: a white pole with a red flag."
+  },
+  {
+   "op": "about",
+   "node": "golf-flag-2",
+   "what": "A golf green pin: a white pole with a red flag."
+  },
+  {
+   "op": "about",
+   "node": "golf-flag-3",
+   "what": "A golf green pin: a white pole with a red flag."
+  },
+  {
+   "op": "about",
+   "node": "golf-flag-4",
+   "what": "A golf green pin: a white pole with a red flag."
+  },
+  {
+   "op": "about",
+   "node": "golf-flag-5",
+   "what": "A golf green pin: a white pole with a red flag."
+  },
+  {
+   "op": "about",
+   "node": "campsite-tent-1",
+   "title": "Campsite Tent 1",
+   "aliases": [
+    "campsite-tent-1"
+   ],
+   "what": "A tent in the woodland campsite, close to the shared fire circle."
+  },
+  {
+   "op": "about",
+   "node": "campsite-tent-2",
+   "title": "Campsite Tent 2",
+   "aliases": [
+    "campsite-tent-2"
+   ],
+   "what": "A tent in the woodland campsite, close to the shared fire circle."
+  },
+  {
+   "op": "about",
+   "node": "campsite-tent-3",
+   "title": "Campsite Tent 3",
+   "aliases": [
+    "campsite-tent-3"
+   ],
+   "what": "A tent in the woodland campsite, close to the shared fire circle."
+  },
+  {
+   "op": "about",
+   "node": "campsite-tent-4",
+   "title": "Campsite Tent 4",
+   "aliases": [
+    "campsite-tent-4"
+   ],
+   "what": "A tent in the woodland campsite, close to the shared fire circle."
+  },
+  {
+   "op": "about",
+   "node": "campsite-tent-5",
+   "title": "Campsite Tent 5",
+   "aliases": [
+    "campsite-tent-5"
+   ],
+   "what": "A tent in the woodland campsite, close to the shared fire circle."
+  },
+  {
+   "op": "about",
+   "node": "campsite-tent-6",
+   "title": "Campsite Tent 6",
+   "aliases": [
+    "campsite-tent-6"
+   ],
+   "what": "A tent in the woodland campsite, close to the shared fire circle."
+  },
+  {
+   "op": "about",
+   "node": "harbour-lighthouse-bands",
+   "what": "Three red paint bands round the harbour lighthouse tower (old Eden: a red-and-white banded lighthouse)."
+  },
+  {
+   "op": "about",
+   "node": "campus-annex-portico",
+   "what": "A stone portico of six columns under a flat entablature, in front of a library entrance (old Eden campus annex)."
+  },
+  {
+   "op": "about",
+   "node": "harbour-market-stall",
+   "title": "Harbour Market Stall",
+   "aliases": [
+    "harbour-market-stall"
+   ],
+   "what": "A small stall beside the fish market and waterfront boardwalk."
+  },
+  {
+   "op": "about",
+   "node": "market-pergola-stall-1",
+   "title": "Market Pergola Stall 1",
+   "aliases": [
+    "market-pergola-stall-1"
+   ],
+   "what": "A stall in the village market’s covered gathering area."
+  },
+  {
+   "op": "about",
+   "node": "market-pergola-stall-2",
+   "title": "Market Pergola Stall 2",
+   "aliases": [
+    "market-pergola-stall-2"
+   ],
+   "what": "A stall in the village market’s covered gathering area."
+  },
+  {
+   "op": "about",
+   "node": "park-ice-cream-stall",
+   "title": "Park Ice-Cream Stall",
+   "aliases": [
+    "park-ice-cream-stall"
+   ],
+   "what": "An ice-cream stall near the park’s walking and play areas."
+  },
+  {
+   "op": "about",
+   "node": "gym-pull-up-bar-low",
+   "what": "An outdoor gym pull-up bar: two steel posts and a bar at 2.2 m; do pull-ups."
+  },
+  {
+   "op": "about",
+   "node": "gym-pull-up-bar-mid",
+   "what": "An outdoor gym pull-up bar: two steel posts and a bar at 2.2 m; do pull-ups."
+  },
+  {
+   "op": "about",
+   "node": "gym-pull-up-bar-high",
+   "what": "An outdoor gym pull-up bar: two steel posts and a bar at 2.2 m; do pull-ups."
+  },
+  {
+   "op": "about",
+   "node": "gym-dip-bars",
+   "what": "Outdoor gym parallel dip bars (1.2 m high); do dips."
+  },
+  {
+   "op": "about",
+   "node": "gym-flat-bench-1",
+   "what": "An outdoor gym flat bench (0.46 m) for sit-ups."
+  },
+  {
+   "op": "about",
+   "node": "gym-flat-bench-2",
+   "what": "An outdoor gym flat bench (0.46 m) for sit-ups."
+  },
+  {
+   "op": "about",
+   "node": "gym-bench-press",
+   "what": "An outdoor gym bench press: a padded flat bench (0.49 m) under a barbell rack; lie on it and press."
+  },
+  {
+   "op": "about",
+   "node": "gym-dumbbells",
+   "what": "A low rack of dumbbells by the outdoor gym; lift weights."
+  },
+  {
+   "op": "about",
+   "node": "gym-yoga-mat",
+   "what": "A rolled-out exercise mat on the lawn; do yoga."
+  },
+  {
+   "op": "about",
+   "node": "park-petanque-piste",
+   "what": "A gravel pétanque piste (3 × 12 m) edged with timber; throw boules toward the jack."
+  },
+  {
+   "op": "about",
+   "node": "bandstand-violin-1",
+   "what": "A music stand with a violin case open beside it; play the violin."
+  },
+  {
+   "op": "about",
+   "node": "bandstand-violin-2",
+   "what": "A music stand with a violin case open beside it; play the violin."
+  },
+  {
+   "op": "about",
+   "node": "bandstand-cello",
+   "what": "A music stand with a cello resting on its side; play the cello."
+  },
+  {
+   "op": "about",
+   "node": "stage-microphone-lead",
+   "what": "A microphone on a stand; sing into it."
+  },
+  {
+   "op": "about",
+   "node": "stage-microphone-2",
+   "what": "A microphone on a stand; sing into it."
+  },
+  {
+   "op": "about",
+   "node": "stage-drum-kit",
+   "what": "A drum kit: bass drum, snare, toms and two cymbals; play the drums."
+  },
+  {
+   "op": "about",
+   "node": "amphitheatre-microphone",
+   "what": "A microphone on a stand; sing into it."
+  },
+  {
+   "op": "about",
+   "node": "park-volleyball-court",
+   "what": "A beach volleyball net (9 m) on posts across a sand court; two a side play."
+  },
+  {
+   "op": "about",
+   "node": "place-field",
+   "title": "Commons Field",
+   "aliases": [
+    "commons",
+    "central field",
+    "place-field"
+   ],
+   "what": "The open center of Eden: a place to meet outdoors, with the pavilion, shared kitchen and nearby pond at its edges."
+  },
+  {
+   "op": "about",
+   "node": "place-eden-east",
+   "title": "Eden Village",
+   "aliases": [
+    "village",
+    "central village",
+    "place-eden-east"
+   ],
+   "what": "The compact village east of Commons Field, bringing homes, the library, classroom, café, market and music room within a short walk."
+  },
+  {
+   "op": "about",
+   "node": "place-eden-housing",
+   "title": "Eden Courtyard Homes",
+   "aliases": [
+    "housing",
+    "courtyard homes",
+    "place-eden-housing"
+   ],
+   "what": "Four courtyard homes in the village, with separate living spaces, kitchens, bedrooms and studies. House numbers distinguish the homes and their rooms."
+  },
+  {
+   "op": "about",
+   "node": "place-eden-gardens",
+   "title": "Village Gardens",
+   "aliases": [
+    "village gardens",
+    "place-eden-gardens"
+   ],
+   "what": "The growing and garden area between the courtyard homes, greenhouse and southern village."
+  },
+  {
+   "op": "about",
+   "node": "place-eden-dome-quarter",
+   "title": "Dome Quarter",
+   "aliases": [
+    "dome quarter",
+    "place-eden-dome-quarter"
+   ],
+   "what": "The small gathering area around Eden Dome and the pergola court."
+  },
+  {
+   "op": "about",
+   "node": "place-eden-stone-garden",
+   "title": "Village Stone Garden",
+   "aliases": [
+    "village stone garden",
+    "place-eden-stone-garden"
+   ],
+   "what": "A small stone garden between the classroom and library."
+  },
+  {
+   "op": "about",
+   "node": "place-region-canal-quarter",
+   "title": "Canal Quarter",
+   "aliases": [
+    "canal district",
+    "canal neighbourhood",
+    "place-region-canal-quarter"
+   ],
+   "what": "A narrow canal runs between two rows of homes and long quays. Two bridges connect the banks; allotments lie along the western side."
+  },
+  {
+   "op": "about",
+   "node": "place-region-canal-quarter-bridge-south",
+   "title": "Mid-Canal Bridge",
+   "aliases": [
+    "mid-canal bridge",
+    "place-region-canal-quarter-bridge-south"
+   ],
+   "what": "The bridge near the canal’s midpoint, connecting its east and west quays."
+  },
+  {
+   "op": "about",
+   "node": "place-region-canal-quarter-bridge-north",
+   "title": "Old Town Canal Bridge",
+   "aliases": [
+    "old town canal bridge",
+    "place-region-canal-quarter-bridge-north"
+   ],
+   "what": "The bridge on the Old Town side of Canal Quarter, connecting the two quays."
+  },
+  {
+   "op": "about",
+   "node": "place-region-canal-quarter-west-quay",
+   "title": "West Canal Quay",
+   "aliases": [
+    "west canal quay",
+    "place-region-canal-quarter-west-quay"
+   ],
+   "what": "The long walkway between the canal and its western row of homes."
+  },
+  {
+   "op": "about",
+   "node": "place-region-canal-quarter-east-quay",
+   "title": "East Canal Quay",
+   "aliases": [
+    "east canal quay",
+    "place-region-canal-quarter-east-quay"
+   ],
+   "what": "The long walkway between the canal and its eastern row of homes."
+  },
+  {
+   "op": "about",
+   "node": "place-region-old-town",
+   "title": "Old Town",
+   "aliases": [
+    "old town",
+    "civic quarter",
+    "place-region-old-town"
+   ],
+   "what": "A civic quarter around a broad plaza, with a domed hall, bell tower and arcaded streets. Market Street leads toward the seafront."
+  },
+  {
+   "op": "about",
+   "node": "place-region-old-town-plaza",
+   "title": "Old Town Plaza",
+   "aliases": [
+    "old town plaza",
+    "place-region-old-town-plaza"
+   ],
+   "what": "The civic square between the domed hall and bell tower."
+  },
+  {
+   "op": "about",
+   "node": "place-region-old-town-market-street",
+   "title": "Market Street",
+   "aliases": [
+    "market street",
+    "place-region-old-town-market-street"
+   ],
+   "what": "The shopping street along the southern edge of Old Town, leading toward the resort."
+  },
+  {
+   "op": "about",
+   "node": "place-region-park",
+   "title": "Town Park",
+   "aliases": [
+    "park",
+    "public park",
+    "place-region-park"
+   ],
+   "what": "A public green with a pond, gazebo, playground and ice-cream stalls. It is a place for a short walk, play or a seated break south of the Commons."
+  },
+  {
+   "op": "about",
+   "node": "place-region-park-playground",
+   "title": "Park Playground",
+   "aliases": [
+    "park playground",
+    "place-region-park-playground"
+   ],
+   "what": "The play area within Town Park, beside the pond and lawns."
+  },
+  {
+   "op": "about",
+   "node": "place-region-sports-ground",
+   "title": "Sports Ground",
+   "aliases": [
+    "sports",
+    "playing fields",
+    "place-region-sports-ground"
+   ],
+   "what": "The recreation grounds beside Town Park, with a football pitch, tennis courts and a clubhouse."
+  },
+  {
+   "op": "about",
+   "node": "place-region-farm-hamlet",
+   "title": "Farm Hamlet",
+   "aliases": [
+    "farm",
+    "farm district",
+    "place-region-farm-hamlet"
+   ],
+   "what": "The small farming settlement west of Town Park: a farmhouse, barn and windmill overlook wheat and vegetable plots."
+  },
+  {
+   "op": "about",
+   "node": "place-region-harbour",
+   "title": "Harbour",
+   "aliases": [
+    "harbor",
+    "waterfront",
+    "place-region-harbour"
+   ],
+   "what": "Eden’s working waterfront on the southern sea. Follow the boardwalk to the fish market, the west and east piers, or the lighthouse beyond."
+  },
+  {
+   "op": "about",
+   "node": "place-region-seaside-resort",
+   "title": "Seaside Resort",
+   "aliases": [
+    "resort",
+    "seafront",
+    "place-region-seaside-resort"
+   ],
+   "what": "The leisure waterfront east of the harbour, with hotels, a beach, amusement rides and a marina."
+  },
+  {
+   "op": "about",
+   "node": "place-region-seaside-resort-marina",
+   "title": "Resort Marina",
+   "aliases": [
+    "resort marina",
+    "place-region-seaside-resort-marina"
+   ],
+   "what": "The small boating harbour with three pontoons along the resort waterfront."
+  },
+  {
+   "op": "about",
+   "node": "place-region-vineyard",
+   "title": "Vineyard",
+   "aliases": [
+    "vineyard estate",
+    "wine country",
+    "place-region-vineyard"
+   ],
+   "what": "Rows of vines and an orchard surround the villa and wine cellar north of the village. The villa tower distinguishes this rural estate from the nearby campus."
+  },
+  {
+   "op": "about",
+   "node": "place-region-campus-quad",
+   "title": "Campus Quadrangle",
+   "aliases": [
+    "campus quadrangle",
+    "place-region-campus-quad"
+   ],
+   "what": "The lawn between East Hall and West Hall, with the library annex to the north and clock tower to the south."
+  },
+  {
+   "op": "about",
+   "node": "place-region-artists-village-green",
+   "title": "Artists’ Village Green",
+   "aliases": [
+    "artists’ village green",
+    "place-region-artists-village-green"
+   ],
+   "what": "The shared green surrounded by individual studios, with the warehouse studio beyond."
+  },
+  {
+   "op": "about",
+   "node": "place-region-artists-village-mural-wall",
+   "title": "Artists’ Mural Wall",
+   "aliases": [
+    "artists’ mural wall",
+    "place-region-artists-village-mural-wall"
+   ],
+   "what": "The long mural wall along the approach to Artists’ Village."
+  },
+  {
+   "op": "about",
+   "node": "place-region-campsite",
+   "title": "Woodland Campsite",
+   "aliases": [
+    "campground",
+    "camping ground",
+    "place-region-campsite"
+   ],
+   "what": "A lodge and six tents gather around a fire circle among the woods north of West Lake."
+  },
+  {
+   "op": "about",
+   "node": "place-region-campsite-fire-circle",
+   "title": "Campsite Fire Circle",
+   "aliases": [
+    "campsite fire circle",
+    "place-region-campsite-fire-circle"
+   ],
+   "what": "The gathering circle among the campsite’s tents, away from the lodge."
+  },
+  {
+   "op": "about",
+   "node": "place-region-railway-station",
+   "title": "Railway Station",
+   "aliases": [
+    "station",
+    "train station",
+    "place-region-railway-station"
+   ],
+   "what": "The station building, platform and train area form the rail stop north of the Canal Quarter. The platform is distinct from the indoor station rooms."
+  },
+  {
+   "op": "about",
+   "node": "place-region-makers-yard",
+   "title": "Makers’ Yard",
+   "aliases": [
+    "makers yard",
+    "workshop district",
+    "place-region-makers-yard"
+   ],
+   "what": "A cluster of workshops and greenhouses north of the railway station, for making, repair and growing."
+  },
+  {
+   "op": "about",
+   "node": "place-region-abbey",
+   "title": "Abbey Grounds",
+   "aliases": [
+    "abbey",
+    "monastery",
+    "place-region-abbey"
+   ],
+   "what": "The church and cloister stand among lavender and kitchen gardens. The cloister offers quieter domestic rooms away from the main church."
+  },
+  {
+   "op": "about",
+   "node": "place-region-courtyard-quarter",
+   "title": "Courtyard Quarter",
+   "aliases": [
+    "courtyard quarter",
+    "western homes",
+    "place-region-courtyard-quarter"
+   ],
+   "what": "Four courtyard houses form a small residential neighbourhood between the Commons and the Abbey. Use the house number to distinguish their kitchens, studies and bedrooms."
+  },
+  {
+   "op": "about",
+   "node": "place-region-botanic-garden",
+   "title": "Botanic Garden",
+   "aliases": [
+    "botanical garden",
+    "botanic gardens",
+    "place-region-botanic-garden"
+   ],
+   "what": "A garden of specimen planting, a koi pond and red bridge, with a pagoda, palm house and tea pavilion. The gravel court offers a quieter corner."
+  },
+  {
+   "op": "about",
+   "node": "place-region-botanic-garden-red-bridge",
+   "title": "Red Garden Bridge",
+   "aliases": [
+    "red garden bridge",
+    "place-region-botanic-garden-red-bridge"
+   ],
+   "what": "The red bridge crossing the Botanic Garden’s koi pond."
+  },
+  {
+   "op": "about",
+   "node": "place-region-botanic-garden-zen-court",
+   "title": "Garden Gravel Court",
+   "aliases": [
+    "garden gravel court",
+    "place-region-botanic-garden-zen-court"
+   ],
+   "what": "The quiet gravel court at the edge of the Botanic Garden."
+  },
+  {
+   "op": "about",
+   "node": "place-region-observatory",
+   "title": "Northern Observatory",
+   "aliases": [
+    "northern observatory",
+    "hill observatory",
+    "place-region-observatory"
+   ],
+   "what": "The observatory grounds above the vineyard, marked by the dome. This destination is distinct from the smaller observatory in Eden Village."
+  },
+  {
+   "op": "about",
+   "node": "place-region-west-river",
+   "title": "West River Valley",
+   "aliases": [
+    "river valley",
+    "western river",
+    "place-region-west-river"
+   ],
+   "what": "The long river corridor at the western edge of Eden, with a stone bridge, watermill and fishing hamlet along its banks."
+  },
+  {
+   "op": "about",
+   "node": "place-region-west-river-stone-bridge",
+   "title": "West River Stone Bridge",
+   "aliases": [
+    "west river stone bridge",
+    "place-region-west-river-stone-bridge"
+   ],
+   "what": "The stone crossing over the western river corridor."
+  },
+  {
+   "op": "about",
+   "node": "place-region-cliff-village-harbour-quay",
+   "title": "Cliff Village Quay",
+   "aliases": [
+    "cliff village quay",
+    "place-region-cliff-village-harbour-quay"
+   ],
+   "what": "The small waterfront quay below the cliffside houses, separate from Eden’s main harbour."
+  },
+  {
+   "op": "about",
+   "node": "place-region-east-crossroads",
+   "title": "East Crossroads",
+   "aliases": [
+    "crossroads",
+    "roadside stop",
+    "place-region-east-crossroads"
+   ],
+   "what": "A roadside stop on the eastern edge of town, with a petrol station, pub and beer garden."
+  },
+  {
+   "op": "about",
+   "node": "place-region-east-crossroads-beer-garden",
+   "title": "Crossroads Beer Garden",
+   "aliases": [
+    "crossroads beer garden",
+    "place-region-east-crossroads-beer-garden"
+   ],
+   "what": "The outdoor gathering garden beside the crossroads pub."
+  },
+  {
+   "op": "about",
+   "node": "place-region-golf-course",
+   "title": "Golf Course",
+   "aliases": [
+    "golf",
+    "golf grounds",
+    "place-region-golf-course"
+   ],
+   "what": "The landscaped golf grounds north of the eastern settlements, with a clubhouse and a small water hazard."
+  },
+  {
+   "op": "about",
+   "node": "place-region-festival-meadow",
+   "title": "Festival Meadow",
+   "aliases": [
+    "festival",
+    "fairground",
+    "place-region-festival-meadow"
+   ],
+   "what": "The outdoor festival grounds east of town, with a big top, stage, food stalls and a helter-skelter."
+  },
+  {
+   "op": "about",
+   "node": "place-region-festival-meadow-stage",
+   "title": "Festival Stage",
+   "aliases": [
+    "festival stage",
+    "place-region-festival-meadow-stage"
+   ],
+   "what": "The outdoor performance stage at the eastern edge of Festival Meadow."
+  },
+  {
+   "op": "about",
+   "node": "place-region-eastern-hills",
+   "title": "Eastern Hills",
+   "aliases": [
+    "east hills",
+    "hills",
+    "place-region-eastern-hills"
+   ],
+   "what": "The open hills beyond the eastern settlements, forming the town’s eastern backdrop."
+  },
+  {
+   "op": "about",
+   "node": "place-region-northern-mountains",
+   "title": "Northern Mountains",
+   "aliases": [
+    "mountains",
+    "north mountains",
+    "place-region-northern-mountains"
+   ],
+   "what": "The mountain country beyond the alpine settlements and upper station, forming Eden’s northern horizon."
+  },
+  {
+   "op": "about",
+   "node": "park-picnic-blanket",
+   "what": "A checked picnic blanket spread on the lawn, with a basket; sit round it and have a picnic."
+  },
+  {
+   "op": "about",
+   "node": "stage-guitar",
+   "what": "An acoustic guitar on a floor stand; play the guitar."
+  },
+  {
+   "op": "about",
+   "node": "stage-keyboard",
+   "what": "A stage keyboard on an X stand; play the keys."
+  },
+  {
+   "op": "about",
+   "node": "stage-bass",
+   "what": "A bass guitar on a floor stand, long neck and dark body; play the bass."
+  },
+  {
+   "op": "about",
+   "node": "bandstand-viola",
+   "what": "A music stand with a viola case open beside it; play the viola (a violin pose)."
+  },
+  {
+   "op": "about",
+   "node": "amphitheatre-guitar",
+   "what": "A tall stool with a guitar leaning on it, on the amphitheatre stage; sit and play."
+  },
+  {
+   "op": "about",
+   "node": "amphitheatre-steps",
+   "what": "Two curved rows of stone steps facing the amphitheatre stage; sit and watch."
+  },
+  {
+   "op": "about",
+   "node": "place-commons-kitchen",
+   "title": "Commons Kitchen",
+   "aliases": [
+    "commons kitchen",
+    "place-commons-kitchen"
+   ],
+   "what": "The shared outdoor kitchen along the western edge of Commons Field."
+  },
+  {
+   "op": "about",
+   "node": "place-social-eden-fire-circle",
+   "title": "Commons Fire Circle",
+   "aliases": [
+    "commons fire circle",
+    "place-social-eden-fire-circle"
+   ],
+   "what": "The fire gathering area on the eastern side of Commons Field."
+  },
+  {
+   "op": "about",
+   "node": "place-social-eden-dining",
+   "title": "Commons Dining Area",
+   "aliases": [
+    "commons dining area",
+    "place-social-eden-dining"
+   ],
+   "what": "The outdoor dining area beside Commons Field, close to the shared kitchen."
+  },
+  {
+   "op": "about",
+   "node": "eden-classroom-1",
+   "title": "Eden Classroom",
+   "aliases": [
+    "classroom",
+    "schoolroom",
+    "teaching room",
+    "eden-classroom-1"
+   ],
+   "what": "The village classroom has a teacher’s desk facing rows of student desks and chairs. It is a compact place for lessons and small presentations."
+  },
+  {
+   "op": "about",
+   "node": "eden-library-1",
+   "title": "Eden Library",
+   "aliases": [
+    "library",
+    "village library",
+    "reading room",
+    "eden-library-1"
+   ],
+   "what": "The village library offers reading tables, book-lined walls and quieter desk seats. It is the nearby library in Eden Village; the larger campus annex lies farther north."
+  },
+  {
+   "op": "about",
+   "node": "eden-dome",
+   "title": "Eden Dome",
+   "aliases": [
+    "dome",
+    "roundhouse",
+    "eden-dome"
+   ],
+   "what": "The round domed gathering room at the heart of the dome quarter, beside the pergola court and café."
+  },
+  {
+   "op": "about",
+   "node": "eden-pergola-court",
+   "title": "Pergola Court",
+   "aliases": [
+    "pergola",
+    "dome court",
+    "eden-pergola-court"
+   ],
+   "what": "An open sheltered court beside Eden Dome, for meeting and resting outdoors in the village."
+  },
+  {
+   "op": "about",
+   "node": "place-eden-amphitheatre",
+   "title": "Village Amphitheatre",
+   "aliases": [
+    "village amphitheatre",
+    "place-eden-amphitheatre"
+   ],
+   "what": "The open-air performance and audience area at the southern edge of Eden Village."
+  },
+  {
+   "op": "about",
+   "node": "eden-bandstand",
+   "title": "Eden Bandstand",
+   "aliases": [
+    "bandstand",
+    "outdoor music pavilion",
+    "eden-bandstand"
+   ],
+   "what": "A raised outdoor pavilion for music and small performances on the northern edge of the village."
+  },
+  {
+   "op": "about",
+   "node": "place-eden-performance-stage",
+   "title": "Village Performance Stage",
+   "aliases": [
+    "village performance stage",
+    "place-eden-performance-stage"
+   ],
+   "what": "The outdoor stage north of the village, near the games room and bakery."
+  },
+  {
+   "op": "about",
+   "node": "eden-tea-house",
+   "title": "Village Tea House",
+   "aliases": [
+    "village tea house",
+    "tea pavilion",
+    "eden-tea-house"
+   ],
+   "what": "A tea pavilion near the offices, providing a quieter meeting place within Eden Village."
+  },
+  {
+   "op": "about",
+   "node": "land-abbey-cloister-court",
+   "title": "Cloister Court",
+   "aliases": [
+    "cloister court",
+    "land-abbey-cloister-court"
+   ],
+   "what": "The quiet open court beside the Abbey Cloister."
+  },
+  {
+   "op": "about",
+   "node": "region-abbey-cloister",
+   "title": "Abbey Cloister",
+   "aliases": [
+    "cloister",
+    "abbey residence",
+    "region-abbey-cloister"
+   ],
+   "what": "The abbey’s quieter residential building around the cloister court, with a separate kitchen, bedroom and study nearby."
+  },
+  {
+   "op": "about",
+   "node": "region-abbey-church",
+   "title": "Abbey Church",
+   "aliases": [
+    "abbey church",
+    "monastery church",
+    "region-abbey-church"
+   ],
+   "what": "The main church in the Abbey Grounds, distinct from the domestic rooms of the cloister behind it."
+  },
+  {
+   "op": "about",
+   "node": "region-abbey-cloister-kitchen",
+   "title": "Cloister Kitchen",
+   "aliases": [
+    "cloister kitchen",
+    "region-abbey-cloister-kitchen"
+   ],
+   "what": "The kitchen belonging to the Abbey Cloister, beside its domestic rooms."
+  },
+  {
+   "op": "about",
+   "node": "region-abbey-cloister-bedroom",
+   "title": "Cloister Bedroom",
+   "aliases": [
+    "cloister bedroom",
+    "region-abbey-cloister-bedroom"
+   ],
+   "what": "The sleeping room belonging to the Abbey Cloister."
+  },
+  {
+   "op": "about",
+   "node": "region-abbey-cloister-study",
+   "title": "Cloister Study",
+   "aliases": [
+    "cloister study",
+    "region-abbey-cloister-study"
+   ],
+   "what": "The study belonging to the Abbey Cloister, for a quieter indoor visit."
+  },
+  {
+   "op": "about",
+   "node": "land-alpine-restaurant-terrace",
+   "title": "Mountain Restaurant Terrace",
+   "aliases": [
+    "mountain restaurant terrace",
+    "land-alpine-restaurant-terrace"
+   ],
+   "what": "The outdoor terrace alongside the mountain restaurant near the upper station."
+  },
+  {
+   "op": "about",
+   "node": "fair-bunting-1",
+   "what": "A 10 m run of coloured bunting: fourteen pennants on a sagging cord between two wooden poles (3.2 m)."
+  },
+  {
+   "op": "about",
+   "node": "fair-bunting-2",
+   "what": "A 10 m run of coloured bunting: fourteen pennants on a sagging cord between two wooden poles (3.2 m)."
+  },
+  {
+   "op": "about",
+   "node": "fair-bunting-3",
+   "what": "A 10 m run of coloured bunting: fourteen pennants on a sagging cord between two wooden poles (3.2 m)."
+  },
+  {
+   "op": "about",
+   "node": "fair-bunting-4",
+   "what": "A 10 m run of coloured bunting: fourteen pennants on a sagging cord between two wooden poles (3.2 m)."
+  },
+  {
+   "op": "about",
+   "node": "resort-ferris-wheel",
+   "what": "A big ferris wheel (29 m) on red A-frames with sixteen hanging gondolas; it turns slowly and residents ride it."
+  },
+  {
+   "op": "about",
+   "node": "resort-ferris-ticket-booth",
+   "title": "Ferris Wheel Ticket Booth",
+   "aliases": [
+    "ferris wheel ticket booth",
+    "resort-ferris-ticket-booth"
+   ],
+   "what": "The small booth beside the seaside resort’s Ferris wheel."
+  },
+  {
+   "op": "about",
+   "node": "amphitheatre-stage-floor",
+   "what": "A round painted stage floor (3.8 m) in eight bright segments with a white rim, laid on the ground for open-air music."
+  },
+  {
+   "op": "about",
+   "node": "cliff-house-14",
+   "title": "Cliff Village House 14",
+   "aliases": [
+    "cliff-house-14"
+   ],
+   "what": "A home in the Cliff Village above its small quay."
+  },
+  {
+   "op": "about",
+   "node": "region-cliff-village-windmill-east",
+   "title": "Cliff Village East Windmill",
+   "aliases": [
+    "cliff village east windmill",
+    "region-cliff-village-windmill-east"
+   ],
+   "what": "The eastern windmill above Cliff Village, opposite the western mill across the homes."
+  },
+  {
+   "op": "about",
+   "node": "region-cliff-village-windmill-west",
+   "title": "Cliff Village West Windmill",
+   "aliases": [
+    "cliff village west windmill",
+    "region-cliff-village-windmill-west"
+   ],
+   "what": "The western windmill above Cliff Village’s homes, on the chapel side of the settlement."
+  },
+  {
+   "op": "about",
+   "node": "alpine-chalet-2",
+   "title": "Alpine Chalet 2",
+   "aliases": [
+    "alpine-chalet-2"
+   ],
+   "what": "A chalet in the alpine valley above the lower station."
+  },
+  {
+   "op": "about",
+   "node": "alpine-chalet-4",
+   "title": "Alpine Chalet 4",
+   "aliases": [
+    "alpine-chalet-4"
+   ],
+   "what": "A chalet in the alpine valley above the lower station."
+  },
+  {
+   "op": "about",
+   "node": "alpine-cable-car",
+   "what": "The alpine cable car as scenery: five steel pylons, two cables and a red and a yellow cabin from the valley station up to the mountain station (116 m). Placed at the valley station with its height given."
+  },
+  {
+   "op": "about",
+   "node": "region-alpine-mountain-station",
+   "title": "Alpine Mountain Station",
+   "aliases": [
+    "mountain station",
+    "upper station",
+    "region-alpine-mountain-station"
+   ],
+   "what": "The upper station above the alpine village, beside the mountain restaurant and below the northern peaks."
+  },
+  {
+   "op": "about",
+   "node": "region-alpine-mountain-restaurant",
+   "title": "Mountain Restaurant",
+   "aliases": [
+    "alpine restaurant",
+    "mountain restaurant",
+    "region-alpine-mountain-restaurant"
+   ],
+   "what": "The restaurant building near the upper alpine station, with a kitchen, main room and upstairs rooms. The terrace lies alongside it."
+  },
+  {
+   "op": "about",
+   "node": "alpine-chalet-1",
+   "title": "Alpine Chalet 1",
+   "aliases": [
+    "alpine-chalet-1"
+   ],
+   "what": "A chalet in the alpine valley above the lower station."
+  },
+  {
+   "op": "about",
+   "node": "alpine-chalet-3",
+   "title": "Alpine Chalet 3",
+   "aliases": [
+    "alpine-chalet-3"
+   ],
+   "what": "A chalet in the alpine valley above the lower station."
+  },
+  {
+   "op": "about",
+   "node": "alpine-chalet-5",
+   "title": "Alpine Chalet 5",
+   "aliases": [
+    "alpine-chalet-5"
+   ],
+   "what": "A chalet in the alpine valley above the lower station."
+  },
+  {
+   "op": "about",
+   "node": "alpine-chalet-6",
+   "title": "Alpine Chalet 6",
+   "aliases": [
+    "alpine-chalet-6"
+   ],
+   "what": "A chalet in the alpine valley above the lower station."
+  },
+  {
+   "op": "about",
+   "node": "alpine-chalet-7",
+   "title": "Alpine Chalet 7",
+   "aliases": [
+    "alpine-chalet-7"
+   ],
+   "what": "A chalet in the alpine valley above the lower station."
+  },
+  {
+   "op": "about",
+   "node": "harbour-west-pier-bench",
+   "title": "West Pier Bench",
+   "aliases": [
+    "pier bench",
+    "west pier seat",
+    "harbour-west-pier-bench"
+   ],
+   "what": "A two-person bench at the outer end of Harbour West Pier, looking over the sea."
+  },
+  {
+   "op": "about",
+   "node": "classroom-conference-question",
+   "what": "Post a question, mark it answered, then withdraw your request."
+  },
+  {
+   "op": "about",
+   "node": "classroom-hall-lecture",
+   "what": "A lecture: one Soul speaks at the lectern, others sit in the seats near it."
+  }
+ ],
+ "left_out": [
+  {
+   "node": "named parts",
+   "why": "149 named parts of things wait for labelled parts (K15)"
+  }
+ ]
+}
