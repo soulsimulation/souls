@@ -1,116 +1,98 @@
-# Group builds V1: supported sites, varied plans, safe persistence
+# Group builds V1: authored plans, continuous safety, valid restart
 
-Owner-approved scope, 3 December 2026: [decision and coordinator handoff #5879](https://github.com/soulsimulation/souls/issues/5879),
-under [the rack-build tranche #5733](https://github.com/soulsimulation/souls/issues/5733).
-This page narrows the first delivery described in [group builds](group-builds.md). It supersedes that page's
-unconditional recovery/completion claims and the former requirement to build the stair before V1. It records
-acceptance, not a claim that the implementation has passed it. Current evidence stays on the task issues and PRs.
+Current owner contract, refined 4 December 2026 under [#5879](https://github.com/soulsimulation/souls/issues/5879)
+and [#5733](https://github.com/soulsimulation/souls/issues/5733). This is the current acceptance for
+[group builds](group-builds.md), not evidence that the runner has passed it. Earlier requirements and proof
+remain historical records; deferred behavior has a [resumable V2 backlog](group-builds-v2.md).
 
-## What V1 delivers
+## Supported delivery
 
-A Soul joins once. The world executes the author's plan through the existing moves; the Soul's agent decides
-whether to join or leave, not each obvious construction step. One crew works at a time while existing holders
-keep holding. The world never runs a Soul's mind.
+Souls join once; the deterministic world executes authored plan data through kind-independent physical moves.
+V1 supports prepared flat sites with staged materials, clear approaches, reachable working heights, one working
+crew plus holders, and real parts and connections. Progress comes from authoritative world state, never a second
+completion checklist. The engine need not discover every possible construction path or run a Soul's mind.
 
-V1 supports prepared flat sites, staged materials, clear approaches and heights reachable through existing
-supported operations. A plan may state its order, staging and approach information. The engine checks each
-operation against the current world. It does not need a new planner, stand-point search or a promise that a
-previously approved plan can finish regardless of later changes.
+Plans may author order, staging, approaches and material assignments. Reuse existing fields and interfaces first.
+Any necessary small general field or binding must specify its meaning, validation, ownership and cost on the task
+before implementation. No procedure framework, kind or actor IDs in engine code, test-only coordinator steps,
+blind playback or universal planner is authorized. Parts and connections retain their identities. A parameterized
+plan maker suffices; agent and God Mode authoring and on-building storage remain V2.
 
-The supported family includes one bay, two bays without a stair, three adjacent bays, and an asymmetric
-configuration with a partial deck or roof. Each must satisfy actual support, reach and construction access.
-These are variations in plan data using the same runner, not separate engine mechanisms. Retain the existing
-non-rack control. Three adjacent bays do not imply three storeys: supplying upper floors needs additional moves.
-A raised deck at a supported working height does not imply that access to that deck is included.
+The supported variations are 13-place one bay, 25-place two bays without a stair, 31-place three adjacent bays,
+and a 23-place asymmetric configuration. Exact plan revisions, part counts, working heights and site/material
+prerequisites belong in the evidence. These counts are the current delivery targets, not a declaration that all
+plans have executed. Keep old revision bytes and conformance supplements; an omitted required place is incomplete.
+A supported raised deck does not imply access to it or supplying a true upper floor.
 
-Publish the exact plan revisions, required part counts, working heights and site prerequisites. All required
-places must be filled; an omitted stair is not a completed part. Preserve old plan revision bytes and their
-evidence. New or changed kind revisions still require conformance supplements.
+## Safety and departure
 
-## Safety and interruption
+Actual support and collision checks remain binding continuously throughout executed motion, as do ownership,
+consent, admission, body exclusion and escape. No passage through fixed geometry, unsupported loads, burial,
+teleport, fabricated holders, weakened reach/support tolerance or second movement path is permitted.
 
-Authoritative support, fixed-geometry collision, ownership, consent, admission, body exclusion and escape
-remain binding. No floating unsupported stair, passage through solids, fabricated holder, teleport or respawn
-is a V1 shortcut. The page observes authoritative movement and contacts rather than supplying a second path.
+Leave is always accepted. Joined construction may keep departure pending until the next physically safe
+**operation checkpoint**, through general activity/entry semantics. It may not wait for the entire building or
+release a member merely at animation end while support still depends on that member. A stalled operation needs
+explicit tested safe recovery or abort. Reuse pending leave, lowering, movement ownership and receipts; preserve
+already stronger behavior. Ordinary carry and unrelated activities and commands keep their existing semantics.
+The exact policy boundary, affected files and estimate must amend the task before implementation; this contract
+prescribes no new policy field or API.
 
-Leave is always accepted. Other members leave immediately; the last physical holder of an unbraced standing
-part or carried load, with nobody to take over, remains engaged until safe lowering finishes, then is released
-where it stands. If lowering is blocked, the actual reason remains visible. No part is abandoned unsupported.
+A changed site, missing material, departure or misplaced part may cause a named safe pause with demonstrated
+recovery through supported actions after prerequisites are restored. Distinguish an invalid operation, a blocked
+proposed approach, a missing supported method, and missing materials, members or site prerequisites. Prepared
+authored staging is legitimate. Arbitrary immediate departure and guaranteed automatic recovery remain V2.
 
-A changed site, departure, missing material or misplaced part may cause a named safe pause. Guaranteed
-autonomous repair and completion after arbitrary interference is deferred. A pause must have a demonstrated
-valid recovery through supported actions after its prerequisites are restored, without an unexplained permanent
-body lock. Wiping the world, editing a save, teleporting or repeatedly restarting is not recovery.
+#5851 requires an applicability audit: determine which Turn defects construction can avoid and which remain
+reachable through ordinary commands. The changed construction policy neither automatically retires #5851 nor
+authorizes an obsolete policy repair. #5995's general request/Stop service remains required. #5858's support
+consumer must judge actual executed controller steps, including steps crossing authored vertices; endpoint
+checks alone are insufficient. These safety obligations are not waived by the narrower completion scope.
 
-The runner still derives progress from actual parts, connections, memberships and support. Authored choreography
-does not authorize blind playback when world conditions change, or a second checklist that invents completion.
+## Restart and recovery
 
-## Restart safety is required now
+Restart must preserve identities, valid support, bodies, geometry/map agreement, pending authority and
+exactly-once effects. Exact animation continuation is not required. Admitted return to a checkpoint or a named
+pause with demonstrated recovery is acceptable. No save editing, teleport, wipe or restart loop counts as recovery.
+Distinguish clean restart, interrupted operation and crash replay; none proves every other case.
 
-Restarting during construction must preserve a valid, recoverable world. Authoritative geometry, the walk map,
-parts, connections, body positions, physical holds, memberships and pending commands must agree after recovery.
-Runtime creation and movement must agree with startup reconstruction. Recovery must not duplicate effects,
-lose material, move a body to repair an inconsistency or leave an irreversible invalid partial structure.
-
-Prove restart behavior at meaningful physical boundaries, including held loads and pending commits or leaves.
-Continue automatically where supported, or enter a named safe pause with a tested recovery path. Retain task 2's
-twenty-restart/no-displacement acceptance. State separately whether evidence covers clean restarts, interrupted
-operations or crash replay; a clean restart does not establish every crash case.
-
-Restarts are not a normal construction-recovery mechanism. Fix causes of crashes or defects that require a
-restart. Deliberately forced restart tests do not establish that deployed engines crash frequently. Distinguish
-test restarts, deployment restarts and unexpected failures; investigate actual repeated failures when observed.
+Retain the current-source tests `pending_landing_kill_reopens_the_actual_durable_world`,
+`pending_landing_exact_request_is_not_readmitted_after_restart` and
+`one_beam_resumes_after_restart_without_another_join`, plus the twenty settled-daemon no-displacement evidence
+where source applicability holds. Focus remaining restart proof on meaningful rack placement/commit boundaries;
+no exhaustive crash programme is required. Fix observed crash causes rather than using restart as a build step.
 
 ## Visual acceptance
 
-Modest hand/pose imperfections, awkward ordering, pauses and imperfect blends are acceptable in V1. Preserve
-the contact and transition diagnostics and report residual defects. The universal five-centimetre/no-pop polish
-target is deferred, not silently passed by changing a threshold or deleting failing evidence.
+Bodies, parts, movement and contacts must be truthful. Modest pose, hand-gap, ordering and blend imperfections
+are accepted. #5997's approved current-sample cosmetic left/right assignment is permitted; native contact targets
+remain authoritative. Preserve strict diagnostics and historical failures as deferred evidence; never turn them green
+by relabelling them or deleting their history. Actual safety concerns become focused native tests.
 
-Authoritative positions, contacts and support must remain truthful. A rendering defect does not authorize an
-illegal world move. Retain affected page tests, the non-rack control and the bundle check. Provide uncut,
-real-speed clips of the joined one-bay build and a materially different configuration; use the same two-bay
-recording for runner and page proof where possible.
+Keep affected tests, typecheck, build and bundle checks, with proportional uncut real-speed review on the current
+page. Reuse native, page, plan and film evidence across lanes; do not require eight separate films, continuous-time
+certification, exhaustive historical reconstruction or a bespoke proof framework. Earlier page film cannot prove
+later behavior. The historical #5988 clip is not current-page or full-build proof (see V2's evidence record).
 
-## Acceptance by lane
+## Delivery and evidence
 
-The current task issue is the detailed contract; its V1 amendment supersedes conflicting older lines.
+First prove the faithful four-place right-beam prefix on supported authored staging through admitted moves.
+Preserve the original layout's `4064 mm` versus `3743 mm` refusal as a negative control; a prepared-site positive
+does not make that invalid approach legal. Nearest-stock selection can change which approach is attempted;
+its contribution does not explain every later failure. Then deliver the 13-place bay with a real-speed clip,
+then 25 places, then 31 and 23
+using the same machinery. Keep two repetitions for each full variation and the non-rack control. Static checking
+is not execution. Changing an inappropriate test requires the revised contract and historical/V2 preservation,
+not silent weakening or deletion.
 
-| Task | Required V1 evidence | Deferred requirement |
-|---|---|---|
-| [Runner #5734](https://github.com/soulsimulation/souls/issues/5734) | Four small standard-part tests; joined one/two-bay builds; non-rack and no-load controls; safe leave; valid restart and recoverable pauses; ordinary moves unchanged | Stair step, arbitrary stock layouts, guaranteed automatic repair after disruption |
-| [Map #5735](https://github.com/soulsimulation/souls/issues/5735) | B1–B7 on supported sites/moves, including twenty restarts with no displacement; creation/movement/startup agreement; no unsafe landing | New advanced movement solely to guarantee recovery on unsupported sites |
-| [Page #5736](https://github.com/soulsimulation/souls/issues/5736) | Faithful authoritative state and contacts, diagnostic report, affected tests, non-rack control, bundle check and actual build clip | Universal strict hand-gap and transition perfection |
-| [Plans #5737](https://github.com/soulsimulation/souls/issues/5737) | Explicit V1 plans and supplements; checker/maker with refusals; one/two/three-bay and asymmetric runs, two repeats each; share runner evidence | Stair-inclusive full plan, unbounded terrain and upper floors |
+| Lane | Current acceptance |
+|---|---|
+| Runner #5734 | Small part tests and faithful four-place repair; ordered full builds; non-rack/no-load controls; operation-safe departure, valid restart and tested recovery; ordinary moves unchanged; #5995 and applicable #5851/#5858 safety work |
+| Map #5735 | Supported-site B1–B7; creation/movement/startup agreement; no unsafe landing; retain applicable twenty settled-daemon no-displacement proof and current-source restart tests |
+| Page #5736 | Truthful current-page rendering, diagnostic report, affected tests/typecheck/build/bundle and proportional shared real-speed review; approved cosmetic assignment only |
+| Plans #5737 | Explicit revisions, supplements, checker/maker and refusals; authored staging/material assignments using existing interfaces; ordered full variations with two repeats and non-rack control; shared native/page/film evidence |
 
-Already-passing evidence belongs to its exact source and plan revision. A changed acceptance line or a new plan
-is unproved until executed. Static plan validation does not prove successful execution in a mutable world.
-
-## Retained extensions
-
-These are parked improvements, not cancelled goals or completed tasks:
-
-- Stair carry, seating and route: [#5521](https://github.com/soulsimulation/souls/issues/5521),
-  [#5601](https://github.com/soulsimulation/souls/issues/5601), [#5473](https://github.com/soulsimulation/souls/issues/5473).
-- Multiple storeys and supplying upper floors: [#5434](https://github.com/soulsimulation/souls/issues/5434) and related access work.
-- Disassembly and return of the same materials to piles: [#5453](https://github.com/soulsimulation/souls/issues/5453)
-  provides the reverse-operation foundation; automation through the runner needs its own bounded follow-up.
-- Several simultaneous crews; uneven terrain and broader staging freedom; stronger autonomous recovery.
-- Strict hand-contact and transition polish; agent-authored or God Mode plans; plans stored on the building.
-
-Keep their original acceptance, failures, dependencies and resumable work. Preserve independently useful green
-safety fixes. A defect reachable in V1 remains required even if a stair or advanced-recovery test exposed it.
-For example, [carrier-track support #5858](https://github.com/soulsimulation/souls/issues/5858) is not waived:
-either V1 safely refuses the unsupported operation or the necessary support repair remains required.
-
-## Extending V1 without replacing it
-
-Preserve kind data, plan data, general moves, join authority and the runner as separate layers. Parts and
-connections keep their identities; the completed building is not collapsed into decoration. Do not hard-code
-the two-bay layout, actor identities or test-only stand positions into the engine. A restriction belongs in
-explicit admission or preconditions that later work can extend. No speculative framework rewrite is required.
-
-Real-site join/look integration and normal deployment verification remain necessary before declaring production
-V1. A local build or clip alone is not that endpoint. The main coordinator/steward retains merge and release
-authority; client changes retain their ownership handoffs. Existing numeric lane ceilings remain visible until
-explicitly changed, despite the owner's willingness to fund additional well-defined work.
+Normal-client join/look #5896, client ownership sequencing and main-coordinator deployment verification remain
+required for production acceptance. Local clips or raw-act tooling do not prove that endpoint. This contract
+grants no merge or release authority. Existing lane ceilings and all prior spend carry forward; new departure or
+stock-binding implementation requires its concrete bounded task amendment before writes.
