@@ -100,6 +100,7 @@ Everything here is the Soul's own context except `runtime/`, which is the runnin
 | `souls/<id>/MEMORY.md` | above the marker line the owner's; below it, what consolidation summarized | `soul/consolidate.mjs` | owner | no | markdown, the marker line |
 | `souls/<id>/listening.json` | the owner's answer to live listening, and when | `daemon/stream-lines.mjs` | owner | no | none |
 | `souls/<id>/plan.json` | the Soul's one plan (K28): its steps, the step it is on, its state and end time; written whole before each step and when it ends | `schedule/plan.mjs` | owner | no | none |
+| `souls/<id>/wishes.json` | the owner's wishes for this Soul's turns (K52, `direct`): at most five, 300 bytes each, numbered; shown apart at the top of each `turn` until ended; written whole (a temporary file, then a rename) | `wake/turns.mjs` | owner | no | `v: 1` |
 | `souls/<id>/worlds/<world>.json` | presence in a world: home or visiting, last place, last seen | `soul/memory.mjs` | owner | no | none |
 | `souls/<id>/memory/log/memory-events.jsonl` | the append-only record everything else in `memory/` is made from | `soul/memory-folder.mjs` | owner | no | each line names `eden-memory-folder/1` |
 | `souls/<id>/memory/self.md` | projection: who the Soul says it is | `soul/memory-folder.mjs` | owner | no | made from the log |
