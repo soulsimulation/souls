@@ -277,10 +277,11 @@ async function nextCommand(home, words, chars = null) {
   const asks = souls.filter((s) => !off.includes(s)).map((soul) => ({ soul, ask: (r, within) => call(home, soul, r, { pkg: process.env.SOULS_REPLICA_PKG ?? DEFAULT_PKG, ms: within }) }));
   const controller = new AbortController(), stop = () => controller.abort();
   for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(s, stop);
-  // K47 (#6181): within a character budget, its lines are printed together, the owner's messages first (fit.mjs).
+  // K47 (#6181): within a character budget, the daemon hands only what fits (the rest waits for the next run), the
+  // owner's messages first; the lines are printed together (fit.mjs).
   const lines = [];
-  const code = await next(asks, chars ? (l) => lines.push(l) : (l) => process.stdout.write(JSON.stringify(l) + '\n'), { within: a.within, now: a.now, patienceMs: DAEMON_PATIENCE_MS, signal: controller.signal });
-  if (lines.length) process.stdout.write(fitLines(lines, chars, { soul: lines[0].soul }));
+  const code = await next(asks, chars ? (l) => lines.push(l) : (l) => process.stdout.write(JSON.stringify(l) + '\n'), { within: a.within, now: a.now, chars, patienceMs: DAEMON_PATIENCE_MS, signal: controller.signal });
+  if (lines.length) process.stdout.write(fitLines(lines, chars));
   // K29: a run that found nothing is a turn the harness may spend: counted on the home's list, never charged.
   if (code === NEXT_EXIT.nothing) recordTurn(home, { at: Date.now(), cause: a.now ? 'next --now found nothing' : 'next reached its time limit', souls, charged: false, why: 'found nothing' });
   await new Promise((ok) => process.stdout.write('', ok));

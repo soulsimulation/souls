@@ -7,8 +7,6 @@
 export const CHARS_LEAST = 500;
 /** Parts of an answer that come last when it is cut: what the client adds beside the Soul's situation. */
 const LAST = new Set(['update', 'news', 'help', 'client']);
-/** `next`'s lines by what matters first: the owner's messages, then what calls this Soul, then the rest. */
-const RANK = { mail: 0, called: 1, invite: 2, plan: 3, wake: 3, 'act-end': 4, error: 5, stopped: 5, daemon: 6, update: 7 };
 const GET = 'the same command with --chars 0 prints all of it';
 
 /** A budget as words give it: a number of characters at least CHARS_LEAST, 0 or `off` for none; null when it is wrong. */
@@ -59,26 +57,47 @@ export function fitAnswer(v, chars) {
   return JSON.stringify({ ...out, cut: cut() });
 }
 
+/** `next`'s last line when its daemon left items out: how many of each kind, and that the next `next` hands them. */
+export const cutLine = (chars, left) => ({ kind: 'cut', chars, left, get: 'not handed yet: the next `next` hands them, oldest first' });
+const ISO = new Date(0).toISOString();
+/** A line's characters as `next` prints it (cli/stream.mjs `next`: `v`, the Soul and the client's clock added). */
+const printed = ({ n: _n, ...l }, soul) => JSON.stringify({ v: 1, ...l, soul, clientNowUtc: ISO }).length + 1;
+
 /**
- * `next`'s lines (objects), as the text it prints, within `chars` characters when that is a budget: the owner's
- * messages first, then what calls this Soul, then the rest, each line whole while it fits; a last `cut` line counts
- * what was left out by kind and says where it still waits. The first line is cut itself if it alone is over.
+ * K47: which of a `next` read's handed lines fit `chars` as printed (the daemon's choice, daemon/next-queue.mjs
+ * `cutToFit`): the owner's messages first, then the rest in the order handed (the queue's oldest first), while they
+ * fit with room for the `cut` line; the first is kept even alone over it (its text is cut when printed, `fitLines`).
+ * Returns `{ kept, cut, left }`: `cut` the lines to hand again, `left` their counts by kind (null when none).
  */
-export function fitLines(lines, chars, { v = 1, soul } = {}) {
-  const text = (ls) => ls.map((l) => JSON.stringify(l) + '\n').join('');
-  if (!chars || text(lines).length <= chars) return text(lines);
-  const ranked = lines.map((l, i) => ({ l, i })).sort((a, b) => (RANK[a.l.kind] ?? 8) - (RANK[b.l.kind] ?? 8) || a.i - b.i).map((x) => x.l);
-  const note = (kept) => {
-    const left = {};
-    for (const l of lines) if (!kept.includes(l)) left[l.kind ?? 'line'] = (left[l.kind ?? 'line'] ?? 0) + 1;
-    return { v, kind: 'cut', ...(soul ? { soul } : {}), chars, left, get: '`pending` lists what still waits: messages stay open until closed' };
-  };
-  const kept = [];
-  for (const l of ranked) if (text([...kept, l, note([...kept, l])]).length <= chars) kept.push(l);
-  if (!kept.length) {
-    // One line alone over the budget: its own start, cut as an answer is, beside the note.
-    const room = chars - text([note([ranked[0]])]).length - 1;
-    return fitAnswer(ranked[0], room) + '\n' + text([note([ranked[0]])]);
+export function pickLines(lines, chars, soul) {
+  if (!chars || lines.reduce((s, l) => s + printed(l, soul), 0) <= chars) return { kept: lines, cut: [], left: null };
+  const ordered = [...lines.filter((l) => l.kind === 'mail'), ...lines.filter((l) => l.kind !== 'mail')];
+  const worst = Object.fromEntries(lines.map((l) => [l.kind, lines.length]));
+  let used = printed(cutLine(chars, worst), soul), k = 0;
+  for (; k < ordered.length; k++) {
+    const s = printed(ordered[k], soul);
+    if (k > 0 && used + s > chars) break;
+    used += s;
   }
-  return text([...kept, note(kept)]);
+  const cut = ordered.slice(k), left = {};
+  for (const l of cut) left[l.kind] = (left[l.kind] ?? 0) + 1;
+  return { kept: ordered.slice(0, k), cut, left: cut.length ? left : null };
+}
+
+/**
+ * `next`'s printed lines (objects) as its text. Its daemon has already handed only what fits `chars` (pickLines), so
+ * the text is over only when one line alone is (a very long message): that line keeps its start, cut as an answer is
+ * (fitAnswer), and the item itself stays whole in the queue and in `pending`. No line is dropped here.
+ */
+export function fitLines(lines, chars) {
+  const text = (ls) => ls.map((l) => JSON.stringify(l) + '\n').join('');
+  const whole = text(lines);
+  if (!chars || whole.length <= chars) return whole;
+  const sizes = lines.map((l) => JSON.stringify(l).length), k = sizes.indexOf(Math.max(...sizes));
+  const room = chars - (whole.length - sizes[k]) - 1;
+  const fitted = lines.map((l, i) => (i === k ? fitAnswer(l, room) : JSON.stringify(l)) + '\n').join('');
+  if (fitted.length <= chars) return fitted;
+  // A daemon that took no budget (an older client's): every line keeps its start, within its share.
+  const share = Math.floor(chars / lines.length) - 1;
+  return lines.map((l) => fitAnswer(l, share) + '\n').join('');
 }

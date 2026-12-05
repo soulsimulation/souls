@@ -8,7 +8,11 @@ import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { makeHome } from '../home/home.mjs';
-import { charsOf, fitAnswer, fitLines, takeChars } from './fit.mjs';
+import { charsOf, fitAnswer, fitLines, pickLines, takeChars } from './fit.mjs';
+import { next } from './stream.mjs';
+import { cutToFit, NextQueue } from '../daemon/next-queue.mjs';
+import { wakeLine } from '../daemon/stream-lines.mjs';
+import { Wakes } from '../wake/wake.mjs';
 
 const HERMES = 2000;
 const tail = (text) => text.slice(-HERMES);
@@ -60,33 +64,73 @@ test('A1: an act --wait whose say is long keeps its outcome and the start of its
   assert.ok(v.cut.left.includes('say: its start'));
 });
 
-test('A2: a long next fits 2,000 characters: the owner\'s message first, a cut line counts the rest and where it waits', () => {
-  const heard = Array.from({ length: 40 }, (_, i) => ({ v: 1, kind: 'heard', from: `Soul ${i}`, words: `words number ${i} of a long chatter in the square`, whisper: false, untrusted: true, soul: 's_me', clientNowUtc: '2026-12-05T16:00:00.000Z' }));
-  const mail = { v: 1, kind: 'mail', id: 'm7', text: 'please meet Ada at the bandstand', at: 1, serving: false, serve: 'act <act> --for m7, or ack m7 "<reply>" --close done|failed', soul: 's_me', clientNowUtc: '2026-12-05T16:00:00.000Z' };
-  const wake = { v: 1, kind: 'wake', wakeId: 'w3', rule: 'idle', why: 'idle 30 min', count: 1, soul: 's_me', clientNowUtc: '2026-12-05T16:00:00.000Z' };
-  const lines = [...heard.slice(0, 20), wake, ...heard.slice(20), mail];
-  const whole = lines.map((l) => JSON.stringify(l) + '\n').join('');
-  assert.ok(whole.length > 6000);
-  assert.ok(!parsed(tail(whole).replace(/^[^\n]*\n/, '')).some((l) => l.kind === 'wake'), 'without a budget, Hermes would not see the wake');
-  const text = fitLines(lines, HERMES, { soul: 's_me' });
-  assert.ok(text.length <= HERMES, `${text.length} characters`);
-  const got = parsed(tail(text));
-  assert.deepEqual(got[0], mail, 'the owner\'s message first, whole');
-  assert.deepEqual(got[1], wake, 'then the wake');
-  const cut = got.at(-1);
+// The daemon's `next` read (daemon/daemon.mjs): the queue's due items and the wakes delivered, then cut to the budget.
+function daemonOf() {
+  const queue = new NextQueue(), wakes = new Wakes('s_me');
+  const ask = async (r) => {
+    assert.equal(r.op, 'next');
+    const lines = [...queue.hand(Date.now(), { start: r.start, via: 'next' }), ...wakes.deliver(Date.now(), { charge: false }).map((w) => wakeLine(w))];
+    const fit = r.chars ? cutToFit(lines, r.chars, 's_me', { queue, wakes }) : { lines, left: null };
+    return { ok: true, lines: fit.lines, ...(fit.left ? { left: fit.left } : {}) };
+  };
+  // A command of the turn (`ack`, `look`...): what was handed is taken.
+  const turn = () => { queue.take(Date.now()); wakes.confirm(); };
+  return { queue, wakes, ask, turn };
+}
+const run = async (d, chars) => {
+  const printed = [];
+  const code = await next([{ soul: 's_me', ask: d.ask }], (l) => printed.push(l), { now: true, chars });
+  return { code, text: printed.length ? fitLines(printed, chars) : '' };
+};
+const idOf = (l) => l.item ?? l.wakeId;
+
+test('A2: a long next fits 2,000 characters, the owner\'s message first; a second next hands exactly what was cut, none lost or doubled', async () => {
+  const d = daemonOf();
+  for (let i = 0; i < 10; i++) d.queue.add({ kind: 'called', from: `Soul ${i}`, words: `Wren, number ${i} here: ${'come and see the new hall by the river '.repeat(2)}`, whisper: false, untrusted: true }, i);
+  d.queue.add({ kind: 'mail', id: 'm7', text: 'please meet Ada at the bandstand', at: '2026-12-05T16:00:00Z', serving: false, serve: 'act <act> --for m7, or ack m7 "<reply>" --close done|failed' }, 20);
+  d.wakes.merge([{ rule: 'idle', why: 'idle 30 min', count: 1, at: 0, priority: 'events' }, { rule: 'arrives', why: 'Ada arrives', count: 1, at: 0, priority: 'people' }]);
+  const all = [...d.queue.items.map((i) => i.id), ...d.wakes.queue.map((w) => w.wakeId)];
+
+  const first = await run(d, HERMES);
+  assert.equal(first.code, 0);
+  assert.ok(first.text.length <= HERMES, `${first.text.length} characters`);
+  const got1 = parsed(tail(first.text)), cut = got1.at(-1);
+  assert.equal(got1[0].id, 'm7', "the owner's message first, whole");
+  assert.equal(got1[0].text, 'please meet Ada at the bandstand');
   assert.equal(cut.kind, 'cut');
-  assert.equal(cut.left.heard, 40 - (got.length - 3), 'the heard lines left out, counted');
-  assert.match(cut.get, /pending/);
+  const shown1 = got1.slice(0, -1).map(idOf), left1 = all.filter((id) => !shown1.includes(id));
+  assert.ok(left1.length > 0, 'some items were cut');
+  assert.equal(Object.values(cut.left).reduce((a, b) => a + b, 0), left1.length, 'the cut line counts each one left');
+  d.turn(); // the agent answers: what it was shown is taken; what was cut was never handed
+
+  const second = await run(d, HERMES);
+  assert.equal(second.code, 0);
+  const got2 = parsed(second.text);
+  assert.equal(got2.at(-1).kind === 'cut', false, 'the rest fits');
+  assert.deepEqual(got2.map(idOf).sort(), [...left1].sort(), 'exactly the items cut');
+  assert.deepEqual(got2.filter((l) => l.item).map(idOf), left1.filter((id) => !id.startsWith('wake-')), 'the queue\'s, oldest first; then the wakes, in the budget\'s own order');
+  d.turn();
+
+  assert.deepEqual([...shown1, ...got2.map(idOf)].sort(), [...all].sort(), 'every item once: none lost, none doubled');
+  assert.equal((await run(d, HERMES)).code, 3, 'nothing left');
 });
 
-test('A1: one owner\'s message alone over the budget keeps its start and says it was cut', () => {
+test('A3: with no budget the daemon hands all, as before', async () => {
+  const d = daemonOf();
+  for (let i = 0; i < 10; i++) d.queue.add({ kind: 'called', from: `Soul ${i}`, words: 'x'.repeat(300), whisper: false, untrusted: true }, i);
+  const r = await run(d, null);
+  assert.equal(parsed(r.text).length, 10);
+});
+
+test('A1: one owner\'s message alone over the budget is handed, its text cut when printed; the item stays whole', () => {
   const mail = { v: 1, kind: 'mail', id: 'm9', text: 'a very long message '.repeat(200), soul: 's_me' };
-  const text = fitLines([mail], 1000, { soul: 's_me' });
+  const picked = pickLines([mail], 1000, 's_me');
+  assert.deepEqual([picked.kept.length, picked.cut.length], [1, 0], 'handed, never held back for ever');
+  const text = fitLines([mail], 1000);
   assert.ok(text.length <= 1000, `${text.length}`);
-  const [m, note] = parsed(text);
+  const [m] = parsed(text);
   assert.equal(m.id, 'm9');
   assert.ok(m.text.startsWith('a very long message') && m.cut.left.includes('text: its start'));
-  assert.equal(note.kind, 'cut');
 });
 
 test('--chars: a number at least 500, 0 or off for none; anything else is refused', () => {

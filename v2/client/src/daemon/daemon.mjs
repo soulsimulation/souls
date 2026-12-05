@@ -175,7 +175,7 @@ import { publicNameHydration } from '../find/public-names.mjs';
 import { achievedOf, causeOf, openTrace } from '../stats/trace.mjs';
 import { REPLY_AFTER_CLOSE_MS, closesOf, keepEnd, noteReplaced, replyAfterClose, servedEnd } from './served.mjs';
 import { STREAM_KINDS, lineOf, listeningOf, mailLine, setListening, wakeLine } from './stream-lines.mjs';
-import { NextQueue } from './next-queue.mjs';
+import { NextQueue, cutToFit } from './next-queue.mjs';
 import { rankedArgs, receivedParams } from './ranked.mjs';
 import { stats, transcriptOf } from '../stats/stats.mjs';
 import { FOLLOW_AGAIN_MS, ageOf, followsAgain } from './age.mjs';
@@ -1926,6 +1926,13 @@ async function answer(req, conn = null) {
           lines = collect();
         }
       } finally { readerClosed(); nextReads.delete(read); }
+      // K47 (#6181): a reader's character budget: what does not fit is unhanded and waits for its next read.
+      let left = null;
+      if (lines.length && Number.isSafeInteger(req.chars) && req.chars > 0) {
+        const fit = cutToFit(lines, req.chars, soul, { queue: nextQueue, wakes });
+        ({ lines, left } = fit);
+        if (fit.wakesBack) wokeHanded += fit.wakesBack;
+      }
       if (lines.length) {
         saveNext();
         if (wokeHanded) saveWakes();
@@ -1936,7 +1943,7 @@ async function answer(req, conn = null) {
       if (gone()) return { ok: false, code: 'reader-gone' };
       if (streamGen !== gen) return { ok: true, stopped: true, lines: [], daemon: process.pid };
       if (superseded()) return { ok: true, superseded: true, lines: [], daemon: process.pid };
-      return { ok: true, lines, daemon: process.pid, queue: nextQueue.view(), ...(lines.length ? {} : { timedOut: true }) };
+      return { ok: true, lines, ...(left ? { left } : {}), daemon: process.pid, queue: nextQueue.view(), ...(lines.length ? {} : { timedOut: true }) };
     }
     case 'stream-stop': {
       // #5921: the owner said stop: every stream of this Soul ends at its next read, and the presence each held goes.

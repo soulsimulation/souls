@@ -304,9 +304,11 @@ first command takes all that was handed. The kit's messages are short and stayed
 once would not. So the recipe sets the home's character budget first (K47): `output --chars 2000` keeps it in the
 home's `config.json`, and `next`, `look` and `act --wait` then fit every answer within it. Over it, an answer keeps
 its most important part first and whole (for `look`, where the Soul is and what it is doing; for `next`, the owner's
-messages, then what calls the Soul, then the rest) and ends with a `cut` part (in `next`, a last `cut` line) naming
-what was left out and how to get it (`pending`; the same command with `--chars 0`). With no budget set, the output
-is as it was. A command's own `--chars <n>` wins over the home's.
+messages, then the rest in the order handed) and ends with a `cut` part naming what was left out and how to get it
+(the same command with `--chars 0`). `next` passes the budget to the client's background process, which hands only
+the items that fit: the rest are not handed, stay waiting in the queue (wakes go back to the wake queue), and the
+next `next` hands them, oldest first, so none is lost or handed twice; a last `cut` line counts them. With no budget
+set, the output is as it was. A command's own `--chars <n>` wins over the home's.
 
 ## 6. Conformance checklist
 
