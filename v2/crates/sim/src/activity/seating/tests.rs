@@ -550,7 +550,9 @@ impl W {
             let feet = self.carriers[&hold.body];
             assert_eq!(body.pose.position, feet, "controller follows the scripted sample");
             let tree_pose = self.tree.node(self.tree.handle(hold.body).unwrap()).unwrap().place().unwrap();
-            assert_eq!(tree_pose, &body.pose, "tree and controller agree");
+            assert_eq!(tree_pose.position, body.pose.position, "tree and controller positions agree");
+            assert_eq!(tree_pose.orientation, body.pose.orientation);
+            assert_eq!(tree_pose.support, body.pose.support);
             assert_eq!(feet.y, 0, "supported feet on the level ground");
             assert_eq!(body.pose.support, Support::Surface { surface: self.ground, height: 0 });
             for solid in &scene.solids {
