@@ -4166,6 +4166,11 @@ mod leave_tests {
     }
 
     #[test]
+    fn both_accepted_parent_leaves_are_durable_in_the_retirement_tick() {
+        leave_child(LeaveCase::PendingTake(TakeBoundary::Durable));
+    }
+
+    #[test]
     fn ordinary_child_leave_keeps_its_native_take_busy_refusal() {
         leave_child(LeaveCase::PendingTake(TakeBoundary::Ordinary));
     }
@@ -4311,6 +4316,7 @@ mod leave_tests {
         Restart,
         NewerJoin,
         Rejoin,
+        Durable,
     }
 
     fn leave_child(case: LeaveCase) {
@@ -5209,7 +5215,7 @@ mod leave_tests {
                         target: Some(target),
                         params: BTreeMap::new(),
                     };
-                    let answer = PendingLeaveAnswer {
+                    let mut answer = PendingLeaveAnswer {
                         intent: leave.id,
                         body,
                         key: vec![index as u8, 42],
@@ -5655,6 +5661,13 @@ mod leave_tests {
                         reflex: false,
                     },
                 };
+                if boundary == TakeBoundary::Durable {
+                    answer.request.expiry = i64::MAX;
+                    let Value::Map(request) = answer.request.to_value() else {
+                        panic!("request map")
+                    };
+                    answer.key = replica::encode::encode(&request[&1]).unwrap();
+                }
                 append_member_leave_answers(&mut e.out, |id| {
                     (id == leave.id).then(|| answer.clone())
                 })
@@ -5686,19 +5699,28 @@ mod leave_tests {
                     return;
                 }
                 let mut leaves = vec![leave.clone()];
-                if boundary == TakeBoundary::BothFailed {
+                if matches!(boundary, TakeBoundary::BothFailed | TakeBoundary::Durable) {
                     let other = Act {
                         id: mint.mint().unwrap(),
-                        soul: partner_soul,
-                        body: partner,
+                        soul: if boundary == TakeBoundary::Durable {
+                            soul
+                        } else {
+                            partner_soul
+                        },
+                        body: if boundary == TakeBoundary::Durable {
+                            body
+                        } else {
+                            partner
+                        },
                         ..leave.clone()
                     };
                     e.act(&tree, &mut c, &mut slots, &town, &other, 2_002)
                         .unwrap();
                     let mut other_answer = answer.clone();
                     other_answer.intent = other.id;
-                    other_answer.body = partner;
-                    other_answer.request.actor = Actor::Soul(partner_soul);
+                    other_answer.body = other.body;
+                    other_answer.request.actor = Actor::Soul(other.soul);
+                    other_answer.request.sequence += 1;
                     append_member_leave_answers(&mut e.out, |id| {
                         (id == other.id).then(|| other_answer.clone())
                     })
@@ -5744,6 +5766,134 @@ mod leave_tests {
                     assert_eq!(ready[0].step, crate::assembly::Step::Taken);
                     e.part_written(&ready[0], false, 2_004, &tree);
                     flush(&mut e, &mut tree);
+                }
+                if boundary == TakeBoundary::Durable {
+                    use crate::answers::{self, Config, Event};
+                    use sim::log::{Mem, recover};
+                    use std::sync::mpsc::channel;
+                    use std::time::Duration;
+                    let pending = pending_member_leave_answers(&tree).unwrap();
+                    assert_eq!(pending.len(), 2);
+                    assert!(pending.iter().all(|p| p.body == body));
+                    let seed = replica::apply::Replica::restored(
+                        header.clone(),
+                        tree.frozen(),
+                        tree.next(),
+                    );
+                    let make_config = || {
+                        let mut cfg = Config::new(Scope([0x58; 16]), 1);
+                        cfg.lockstep = true;
+                        cfg.measures = false;
+                        cfg.tick = Duration::from_micros(50_000);
+                        cfg.engine = Some((e.rules.clone(), e.kinds.clone()));
+                        let town = town.clone();
+                        let bodies = bodies.clone();
+                        cfg.bodies = Some(Box::new(move |_| {
+                            let mut b = crate::bodies::Bodies::new(town.clone(), 50_000)?;
+                            for (id, at) in bodies {
+                                b.add_body(
+                                    Family {
+                                        name: Name::new("test:walker").unwrap(),
+                                        resources: vec![Resource {
+                                            name: Name::new("test:legs").unwrap(),
+                                            class: Class::Locomotion,
+                                            slot: None,
+                                        }],
+                                    },
+                                    town.surfaces[&ground].place(
+                                        id,
+                                        pose.frame,
+                                        at,
+                                        Quat::IDENTITY,
+                                    )?,
+                                )?;
+                            }
+                            Ok(b)
+                        }));
+                        cfg
+                    };
+                    let rules = || crate::checkers::Rules {
+                        kinds: Arc::clone(&e.entries),
+                        moves: replica::rules::json::Value::Object(BTreeMap::new()),
+                    };
+                    let store = Mem::with(Vec::new());
+                    let live = answers::start(seed.frozen(), rules(), store.clone(), make_config())
+                        .unwrap();
+                    let (done, ran) = channel();
+                    live.events.send(Event::RunTo { tick: 0, done }).unwrap();
+                    ran.recv_timeout(Duration::from_secs(30)).unwrap();
+                    live.stop();
+                    let records = recover(&store.0.lock().unwrap().bytes).unwrap().records;
+                    let mut replayed = seed.frozen();
+                    let mut terminals = BTreeMap::new();
+                    let mut retirement = None;
+                    for (record, bytes) in records.iter().enumerate() {
+                        if sim::recorder::is_input(bytes) {
+                            continue;
+                        }
+                        let part = Part::read(bytes).unwrap();
+                        replayed.apply(&part).unwrap();
+                        if pending_member_leave_answers(replayed.tree())
+                            .unwrap()
+                            .is_empty()
+                        {
+                            retirement.get_or_insert(record);
+                        }
+                        if let Some(Value::Array(rows)) = part.rest.get(&answers::ANSWERED) {
+                            for row in rows {
+                                let Value::Map(row) = row else {
+                                    panic!("terminal row")
+                                };
+                                let id = replica::effects::read_id(&row[&3]).unwrap();
+                                if leaves.iter().any(|leave| leave.id == id) {
+                                    assert!(
+                                        terminals.insert(id, (record, row[&4].clone())).is_none()
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    assert!(
+                        pending_member_leave_answers(replayed.tree())
+                            .unwrap()
+                            .is_empty()
+                    );
+                    for leave in &leaves {
+                        assert_eq!(
+                            terminals.get(&leave.id).map(|(record, _)| *record),
+                            retirement,
+                            "every original accepted Leave is terminal in the same durable retirement part"
+                        );
+                    }
+                    let resumed = answers::start(seed, rules(), store, make_config()).unwrap();
+                    let mut replies = Vec::new();
+                    for p in &pending {
+                        let (reply, rx) = channel();
+                        resumed
+                            .events
+                            .send(Event::ArrivalAt {
+                                tick: 1,
+                                bytes: replica::encode::encode(&p.request.to_value()).unwrap(),
+                                reply,
+                            })
+                            .unwrap();
+                        replies.push((p.intent, rx));
+                    }
+                    let (done, ran) = channel();
+                    resumed.events.send(Event::RunTo { tick: 1, done }).unwrap();
+                    ran.recv_timeout(Duration::from_secs(30)).unwrap();
+                    resumed.stop();
+                    for (id, rx) in replies {
+                        let Value::Bytes(expected) = &terminals[&id].1 else {
+                            panic!("saved frame")
+                        };
+                        assert_eq!(
+                            &rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+                            expected,
+                            "restart replays the saved original terminal receipt"
+                        );
+                    }
+                    return;
                 }
                 if boundary == TakeBoundary::Rejoin {
                     let departure = Act {
