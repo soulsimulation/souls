@@ -65,7 +65,7 @@ fn box_row() -> Vec<i64> {
 }
 
 #[test]
-fn fixture_rejects_lying_and_rotated_stock_entering_plan_footprint() {
+fn fixture_allows_lying_and_rotated_stock_in_an_unbuilt_plan_footprint() {
     let roll = Quat::new(759_250_125, 0, 0, 759_250_125).unwrap();
     for yaw in [0, 37_000, 90_000] {
         let turn = Quat::from_yaw_mdeg(yaw).unwrap().then(roll).unwrap();
@@ -79,11 +79,9 @@ fn fixture_rejects_lying_and_rotated_stock_entering_plan_footprint() {
         let b =
             scene::solids_under(&t, t.handle(id(2)).unwrap(), t.handle(id(1)).unwrap()).unwrap();
         assert_eq!((b[0].y0, b[0].y1), (0, 200_000));
-        assert!(
-            geometry(&t, id(1), &[id(2)], &FOOTPRINT, &[])
-                .unwrap_err()
-                .contains("plan-footprint")
-        );
+        assert!(sim::activity::carry::overlap(&b[0].ring, &FOOTPRINT));
+        geometry(&t, id(1), &[id(2)], &FOOTPRINT, &[])
+            .expect("future footprint is not committed geometry");
     }
 }
 
@@ -847,4 +845,15 @@ console.log(JSON.stringify({plan,entries:Object.fromEntries(libraryKinds()),plan
         result.get("stockGeometry").unwrap().arr().unwrap().len(),
         31
     );
+}
+
+#[test]
+fn fixture_allows_the_supported_single_bay_beam_pile_inside_its_future_footprint() {
+    // The normal preparation at 2976fdc7 places beam_1_low_l here before any plan part exists.
+    // Actual stock/fixed overlap and native approach controls remain separate requirements.
+    let at = Vec3::new(4_300_000, 0, 8_500_000);
+    let t = tree(&[(at, Quat::IDENTITY, box_row())]);
+    let footprint = ground::ring(3_000_000, 7_000_000, 5_000_000, 10_000_000);
+    geometry(&t, id(1), &[id(2)], &footprint, &[])
+        .expect("an empty future building footprint does not obstruct supported staged stock");
 }
