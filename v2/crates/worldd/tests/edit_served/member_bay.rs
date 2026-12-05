@@ -2313,6 +2313,387 @@ fn a1_v1_precise_sheet_arrival_recovers_after_restart() {
     c.replay();
 }
 
+/// Reproduce the full west run's pre-sheet approach through admitted setup Walks.
+/// This requires a real aligned Put before interrupting; a different small trajectory is diagnostic.
+#[test]
+fn a1_v1_recorded_west_second_feed_first_leg_recovers_after_restart() {
+    use super::*;
+    use sim::activity::carry::grips::{GRIPS, Holds, RELEASED};
+    const LOOSE: &[&str] = &["sheet_1_1", "sheet_1_2"];
+    let mut c = super::member_steps::Case::exact_plan_loose_with_preparation(
+        "ms-v1-fed-boot",
+        include_str!("member_bay_single_high_first_v1.json"),
+        include_str!("member_bay_preparation_west_staging_v1.json"),
+        LOOSE,
+        4,
+    );
+    let (initial, _) = served_copy(&c.w);
+    for place in &c.places {
+        assert_eq!(
+            worldd::assembly::in_slot(initial.tree(), c.site, place.number),
+            (!LOOSE.contains(&place.name.as_str())).then_some(c.parts[&place.name]),
+            "eleven genuinely joined supports, two loose sheets: {}",
+            place.name
+        );
+    }
+    for (hand, at) in c.hands.iter_mut().zip([
+        v3(66_079_706, 0, -22_812_145),
+        v3(66_302_011, 0, -23_415_875),
+        v3(65_117_631, 0, -23_140_646),
+        v3(66_026_369, 0, -24_859_355),
+    ]) {
+        let moved = hand.act(
+            "eden:walk",
+            c.w.ground,
+            BTreeMap::from([(1, Value::Array(vec![int(at.x), int(at.y), int(at.z)]))]),
+        );
+        assert_eq!(
+            moved.kind, 1,
+            "fixture-applicability: admitted prejoin Walk: {moved:?}"
+        );
+        walked(&c.w, hand.soul, &moved, at, "recorded pre-sheet setup Walk");
+        settled(&c.w, hand.soul, at, "recorded pre-sheet setup Walk");
+        still(&c.w, hand.soul);
+        assert_eq!(hand.sequence, 1);
+        eprintln!(
+            "pre-sheet setup requested={at:?}; actual={:?}",
+            stand_now(&c.w, hand.soul, hand.soul)
+        );
+    }
+    c.join_after_setup_walks();
+    let joins = c.joins.clone();
+    assert_eq!(joins.len(), 4);
+    let (crew, stock) = observe_recorded_second_feed_first_leg(&c);
+    assert_eq!(stock, c.parts["sheet_1_1"]);
+    let boundary = c.restart();
+    // Killing the real process must interrupt the interior leg, not its later slide or commit.
+    let parts = feed_restart_parts(&c);
+    let last = parts
+        .iter()
+        .flat_map(|p| &p.effects)
+        .filter(|e| e.envelope.sequence < boundary)
+        .filter_map(|e| match &e.body {
+            replica::effects::Body::Changes(changes) => Some(changes),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|change| match &change.change {
+            replica::effects::Change::Motion(m) if m.node == crew => Some(m),
+            _ => None,
+        })
+        .last()
+        .expect("durable native interior feed pose");
+    assert!(
+        last.pose.position.y > 1_050_500 && last.pose.position.y < 1_991_000,
+        "fixture-applicability: process stopped after the first leg: {:?}",
+        last.pose
+    );
+    let until = Instant::now() + Duration::from_secs(60);
+    loop {
+        let (copy, _) = served_copy(&c.w);
+        let mut history = replica::apply::Replica::start(copy.header().stored()).unwrap();
+        let mut rested = false;
+        for part in feed_restart_parts(&c) {
+            history.apply(&part).unwrap();
+            if part.effects.iter().any(|e| e.envelope.sequence >= boundary)
+                && history
+                    .tree()
+                    .handle(stock)
+                    .and_then(|h| history.tree().node(h))
+                    .is_some_and(|node| node.parent() == Some(c.w.ground))
+            {
+                rested = true;
+                break;
+            }
+        }
+        if rested {
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "restart must physically lower this retained sheet; a named pause needs separate applicability review"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Reuse the established physical lowering audit, without an unrelated precise-arrival order.
+    // Like that audit, this checks actual support/contacts/descent; collision clearance of the
+    // recovery descent remains a separate proof obligation, not an inference from the feed sweep.
+    audit_restart_lowering(&c, boundary, crew, stock, None);
+    assert_eq!(c.joins, joins, "restart introduces no replacement join");
+    assert!(
+        c.hands.iter().all(|hand| hand.sequence == 2),
+        "only setup Walk and original join"
+    );
+    let parts = feed_restart_parts(&c);
+    let released = parts
+        .iter()
+        .flat_map(|p| &p.effects)
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|event| {
+            event.name.as_str() == GRIPS
+                && event.fields.get(&1) == Some(&crew.to_value())
+                && Holds::read(&Value::Map(event.fields.clone()))
+                    .is_some_and(|held| held.load == stock && held.phase == RELEASED)
+        })
+        .count();
+    assert_eq!(
+        released, 1,
+        "the interrupted crew physically releases its original sheet once"
+    );
+    for join in joins.values() {
+        let terminal = parts.iter().filter_map(|part| match part.rest.get(&answers::ANSWERED) {
+            Some(Value::Array(rows)) => Some(rows), _ => None,
+        }).flatten().filter(|row| match row {
+            Value::Map(row) => row.get(&3) == Some(&join.to_value())
+                && matches!(row.get(&4), Some(Value::Bytes(frame)) if !answers::is_progress(frame)),
+            _ => false,
+        }).count();
+        assert_eq!(
+            terminal, 1,
+            "each original join keeps exactly one terminal receipt"
+        );
+    }
+    let (copy, _) = served_copy(&c.w);
+    for place in &c.places {
+        let node = copy
+            .tree()
+            .node(copy.tree().handle(c.parts[&place.name]).unwrap())
+            .unwrap();
+        assert_eq!(
+            replica::world_model::plain(node.kind().as_str()),
+            place.kind
+        );
+    }
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    c.replay();
+}
+
+fn feed_restart_parts(c: &super::member_steps::Case) -> Vec<replica::effects::Part> {
+    sim::log::recover(&std::fs::read(c.w.dir.join("log")).unwrap())
+        .unwrap()
+        .records
+        .into_iter()
+        .filter(|record| !sim::recorder::is_input(record))
+        .map(|record| replica::effects::Part::read(&record).unwrap())
+        .collect()
+}
+
+fn observe_recorded_second_feed_first_leg(c: &super::member_steps::Case) -> (super::Id, super::Id) {
+    use super::*;
+    use replica::effects::{Body, Change, read_id};
+    use sim::activity::carry::grips::{GRIPS, Holds, RELEASED};
+    let entries = json::Value::Obj(seeded_entries(&c.w));
+    let structure = sim::structure::Structure::from_entries(&entries);
+    let (end, _) = served_copy(&c.w);
+    let mut copy = replica::apply::Replica::start(end.header().stored()).unwrap();
+    let mut bodies = BTreeMap::new();
+    let mut holds = BTreeMap::<Id, Holds>::new();
+    let mut lifts = BTreeMap::new();
+    let mut audited = std::collections::BTreeSet::new();
+    let mut selected = Vec::new();
+    let mut bases = BTreeMap::<Id, replica::pose::Pose>::new();
+    let mut consumed = 0;
+    let mut last_wait = None;
+    let until = Instant::now() + Duration::from_secs(90);
+    let first_slot = c
+        .places
+        .iter()
+        .find(|p| p.name == "sheet_1_1")
+        .unwrap()
+        .number;
+    let second_slot = c
+        .places
+        .iter()
+        .find(|p| p.name == "sheet_1_2")
+        .unwrap()
+        .number;
+    loop {
+        let parts = feed_restart_parts(c);
+        for (record, part) in parts.iter().enumerate().skip(consumed) {
+            if record != 0 {
+                structure.check(copy.tree(), &part.effects).unwrap();
+            }
+            copy.apply(part).unwrap();
+            if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+                for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    bodies.insert(body, pose);
+                }
+            }
+            for event in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+                if event.name.as_str() == GRIPS {
+                    let held = Holds::read(&Value::Map(event.fields.clone())).unwrap();
+                    if held.phase != RELEASED
+                        && [c.parts["sheet_1_1"], c.parts["sheet_1_2"]].contains(&held.load)
+                        && !selected.contains(&held.load)
+                    {
+                        selected.push(held.load);
+                        let expected = [c.parts["sheet_1_2"], c.parts["sheet_1_1"]];
+                        assert_eq!(
+                            selected,
+                            expected[..selected.len()],
+                            "fixture-applicability: reduced setup must select stock78 then77"
+                        );
+                        eprintln!(
+                            "recorded-sheet selection index={} record={record} stock={:?}",
+                            selected.len(),
+                            held.load
+                        );
+                    }
+                    holds.insert(read_id(&event.fields[&1]).unwrap(), held);
+                }
+                if event.name.as_str() == "souls:member-waiting" {
+                    let code = match event.fields.get(&2) {
+                        Some(Value::Bytes(bytes)) => String::from_utf8_lossy(bytes).into_owned(),
+                        _ => String::new(),
+                    };
+                    let reason = match event.fields.get(&3) {
+                        Some(Value::Bytes(bytes)) => String::from_utf8_lossy(bytes).into_owned(),
+                        _ => String::new(),
+                    };
+                    last_wait = Some((record, code, reason));
+                }
+            }
+            let tree = copy.tree();
+            audit_sheet_lifts(
+                c,
+                tree,
+                &entries,
+                part,
+                record,
+                &holds,
+                &mut lifts,
+                &mut audited,
+            );
+            for place in &c.places {
+                if let Some(node) = tree.handle(c.parts[&place.name]).and_then(|h| tree.node(h)) {
+                    assert_eq!(
+                        replica::world_model::plain(node.kind().as_str()),
+                        place.kind
+                    );
+                }
+            }
+            for (crew, held) in &holds {
+                let Some(node) = tree.handle(held.load).and_then(|h| tree.node(h)) else {
+                    continue;
+                };
+                if held.phase == RELEASED || node.parent() != Some(*crew) {
+                    continue;
+                }
+                let pose = node.place().unwrap();
+                assert_eq!(pose.support, Support::Slot);
+                let at = sim::ground::scene::xform_to(
+                    tree,
+                    tree.handle(*crew).unwrap(),
+                    tree.handle(c.w.ground).unwrap(),
+                )
+                .unwrap();
+                let material = (
+                    at.point(pose.position).unwrap(),
+                    at.rot.then(pose.orientation).unwrap(),
+                );
+                for hold in &held.holds {
+                    assert!(
+                        c.joins.contains_key(&hold.body),
+                        "only original joined holders"
+                    );
+                    assert!(
+                        tree.links_at(*crew)
+                            .iter()
+                            .any(|link| tree.ty(link).as_str() == replica::activity::MEMBER
+                                && link.other == hold.body)
+                    );
+                    let feet = bodies
+                        .get(&hold.body)
+                        .expect("published actual carrier feet");
+                    assert!(matches!(feet.support, Support::Surface { height: 0, .. }));
+                    worldd::assembly::out_of_reach(
+                        &[worldd::assembly::Carrier {
+                            body: hold.body,
+                            feet: feet.position,
+                            reach: 2_060_000,
+                            grip: hold.middle(),
+                            hands: Some(hold.hands),
+                        }],
+                        material,
+                    )
+                    .unwrap();
+                }
+                if held.load != c.parts["sheet_1_1"] || !audited.contains(&held.load) {
+                    continue;
+                }
+                assert_eq!(
+                    worldd::assembly::in_slot(tree, c.site, first_slot),
+                    Some(c.parts["sheet_1_2"]),
+                    "fixture-applicability: stock78 must fill the first target"
+                );
+                assert!(worldd::assembly::in_slot(tree, c.site, second_slot).is_none());
+                for effect in &part.effects {
+                    let Body::Changes(changes) = &effect.body else {
+                        continue;
+                    };
+                    for change in changes {
+                        let Change::Motion(m) = &change.change else {
+                            continue;
+                        };
+                        if m.node != *crew {
+                            continue;
+                        }
+                        if m.pose.position.y == 1_050_500 {
+                            bases.insert(*crew, m.pose);
+                        }
+                        if m.pose.position.y <= 1_050_500 {
+                            continue;
+                        }
+                        let base = bases
+                            .get(crew)
+                            .expect("actual carried pose before native first leg");
+                        if m.pose.position.y < 1_991_000
+                            && (m.pose.position.x != base.position.x
+                                || m.pose.position.z != base.position.z
+                                || m.pose.orientation != base.orientation)
+                        {
+                            assert!(
+                                matches!(effect.envelope.cause, replica::effects::Cause::Intent(intent)
+                                if c.joins.values().any(|join| *join == intent)),
+                                "native feed first leg retains original join authority"
+                            );
+                            eprintln!(
+                                "native second-sheet interior first leg record={record} crew={crew:?} base={base:?} actual={:?}",
+                                m.pose
+                            );
+                            return (*crew, held.load);
+                        }
+                        if m.pose.position.y >= 1_991_000 {
+                            panic!(
+                                "fixture-applicability: an already-admitted original vertical feed ran instead of alignment"
+                            );
+                        }
+                    }
+                }
+            }
+            if selected.len() == 2
+                && audited.contains(&c.parts["sheet_1_1"])
+                && worldd::assembly::in_slot(tree, c.site, first_slot) == Some(c.parts["sheet_1_2"])
+                && let Some((wait_record, code, reason)) = &last_wait
+                && *wait_record == record
+                && code == "part.out-of-reach"
+                && reason.contains("part.way-blocked")
+            {
+                panic!(
+                    "expected pre-fix RED: recorded second sheet never admits its aligned first leg: {code}: {reason}"
+                );
+            }
+        }
+        consumed = parts.len();
+        assert!(
+            Instant::now() < until,
+            "fixture-applicability: no admitted interior second-sheet alignment; selection={selected:?}; last_wait={last_wait:?}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 fn assert_precise_order_terminated(c: &super::member_steps::Case, order: super::Id) {
     use super::*;
     let mut ended = 0;
@@ -2344,6 +2725,16 @@ fn audit_precise_restart_lowering(
     load: super::Id,
     order: super::Id,
 ) {
+    audit_restart_lowering(c, boundary, crew, load, Some(order));
+}
+
+fn audit_restart_lowering(
+    c: &super::member_steps::Case,
+    boundary: u64,
+    crew: super::Id,
+    load: super::Id,
+    order: Option<super::Id>,
+) {
     use super::*;
     use replica::effects::{Body, Change, read_id};
     use sim::activity::carry::grips::{GRIPS, Holds, RELEASED};
@@ -2371,7 +2762,9 @@ fn audit_precise_restart_lowering(
                 if ev.name.as_str() == GRIPS && read_id(&ev.fields[&1]).unwrap() == crew {
                     holds = Holds::read(&Value::Map(ev.fields.clone()));
                 }
-                if e.envelope.sequence >= boundary && ev.fields.get(&1) == Some(&order.to_value()) {
+                if e.envelope.sequence >= boundary
+                    && order.is_some_and(|order| ev.fields.get(&1) == Some(&order.to_value()))
+                {
                     assert_ne!(
                         ev.name.as_str(),
                         "souls:order-input",
@@ -2445,10 +2838,12 @@ fn audit_precise_restart_lowering(
             released = true;
         }
     }
-    assert_eq!(
-        ended, 1,
-        "old precise order ends exactly once before staging"
-    );
+    if order.is_some() {
+        assert_eq!(
+            ended, 1,
+            "old precise order ends exactly once before staging"
+        );
+    }
     assert!(
         released,
         "native restart physically releases the same retained material"
