@@ -2464,15 +2464,15 @@ mod selection_tests {
     /// Static native admission only: neither branch is an executed joined build or a live pose edit.
     #[test]
     fn adjacent_sheet_feed_distinguishes_recorded_and_exact_offered_poses() {
-        let _ = adjacent_sheet_native_admission(replica::pose::Quat::IDENTITY, false);
+        let _ = adjacent_sheet_native_admission(replica::pose::Quat::IDENTITY, false, false);
     }
 
     #[test]
     fn adjacent_sheet_feed_is_invariant_under_equivalent_held_representations() {
         let identity =
-            adjacent_sheet_native_admission(replica::pose::Quat::IDENTITY, true).unwrap();
+            adjacent_sheet_native_admission(replica::pose::Quat::IDENTITY, true, false).unwrap();
         let held = replica::pose::Quat::new(1_073_741_821, 0, -84_331, 0).unwrap();
-        let conjugate = adjacent_sheet_native_admission(held, true).unwrap();
+        let conjugate = adjacent_sheet_native_admission(held, true, false).unwrap();
         eprintln!(
             "same-world-segment native results: identity={identity:?}; conjugate={conjugate:?}"
         );
@@ -2495,10 +2495,19 @@ mod selection_tests {
         );
     }
 
+    /// Component admission contract: a native admitted feed's returned carrier walks must
+    /// retain both contacts. The served world separately proves its safe reversal.
+    #[test]
+    fn admitted_beam_feed_keeps_both_hands_reachable_on_native_controller_ticks() {
+        let held = replica::pose::Quat::new(551_201_661, 0, 921_465_265, 0).unwrap();
+        let _ = adjacent_sheet_native_admission(held, false, true);
+    }
+
     #[allow(clippy::type_complexity)]
     fn adjacent_sheet_native_admission(
         held_turn: replica::pose::Quat,
         representation_only: bool,
+        walking_beam: bool,
     ) -> Option<(bool, bool, ([[i64; 2]; 4], [i64; 2]))> {
         use crate::assembly::{Carrier, Feed, fed, fed_from, out_of_reach};
         use replica::activity::Role;
@@ -2531,14 +2540,17 @@ mod selection_tests {
             plan_entry.clone(),
         );
         let slots = plan_entry.get("slots").unwrap().obj().unwrap();
-        let target = slots.last().unwrap();
+        let target_index = if walking_beam { 4 } else { slots.len() - 1 };
+        let target = &slots[target_index];
+        let fixed_count = if walking_beam { 2 } else { slots.len() - 1 };
         let sheet_kind = target.1.get("kinds").unwrap().arr().unwrap()[0]
             .str()
             .unwrap();
         let raw_load = Load::of(&entries[sheet_kind]).unwrap();
         let load = raw_load.held_at(Vec3::ZERO, held_turn).unwrap();
         assert_eq!(
-            load.carried, 1_050_500,
+            load.carried,
+            if walking_beam { 1_050_000 } else { 1_050_500 },
             "native entry agrees with the recorded carried height"
         );
         let loads: BTreeMap<_, _> = entries
@@ -2556,7 +2568,7 @@ mod selection_tests {
         let site_at = Vec3::new(65_000_000, 0, -24_000_000);
         let target_at = xyz(target.1.get("at_mm").unwrap());
         let target_pose = (site_at.plus(target_at).unwrap(), Quat::IDENTITY);
-        for exact in if representation_only {
+        for exact in if representation_only || walking_beam {
             vec![true]
         } else {
             vec![false, true]
@@ -2691,7 +2703,7 @@ mod selection_tests {
                 )]),
             }];
             let mut stocks = BTreeMap::new();
-            for (i, (name, slot)) in slots.iter().enumerate().take(slots.len() - 1) {
+            for (i, (name, slot)) in slots.iter().enumerate().take(fixed_count) {
                 let id = mint.mint().unwrap();
                 stocks.insert(name.clone(), id);
                 changes.push(Change::Create {
@@ -2715,7 +2727,7 @@ mod selection_tests {
                     .unwrap_or_default(),
                 });
             }
-            for (name, slot) in slots.iter().take(slots.len() - 1) {
+            for (name, slot) in slots.iter().take(fixed_count) {
                 for join in slot.get("joins").and_then(Json::arr).unwrap_or(&[]) {
                     let other = join.get("to").and_then(Json::str).unwrap();
                     if let Some(to) = stocks.get(other) {
@@ -2774,7 +2786,7 @@ mod selection_tests {
                 .seating_turn(
                     sheet_kind,
                     plan_entry.get("kind").unwrap().str().unwrap(),
-                    Some(slots.len() as u64),
+                    Some(target_index as u64 + 1),
                     current_material,
                     target_pose.1,
                 )
@@ -2859,9 +2871,19 @@ mod selection_tests {
                 }
                 return Some((same_legs.0 && same_legs.1, offered.is_some(), terminal));
             }
-            let offered = offered.expect("native geometry offers an approach");
+            let offered = if walking_beam {
+                // This control starts at the actual admitted feed, not a searched approach.
+                (Vec3::ZERO, false)
+            } else {
+                offered.expect("native geometry offers an approach")
+            };
             // fed_from reads only native clear; the real feed below uses the complete native walk checks.
-            let from = if exact {
+            let from = if walking_beam {
+                (
+                    Vec3::new(65_586_624, 1_050_000, -24_019_539),
+                    Quat::new(531_139_853, 0, -933_173_061, 0).unwrap(),
+                )
+            } else if exact {
                 (offered.0, Quat::IDENTITY)
             } else {
                 (
@@ -2869,7 +2891,12 @@ mod selection_tests {
                     Quat::new(1_073_740_348, 0, -1_780_331, 0).unwrap(),
                 )
             };
-            let feet = if exact {
+            let feet = if walking_beam {
+                [
+                    Vec3::new(65_092_248, 0, -23_187_078),
+                    Vec3::new(66_081_000, 0, -24_852_000),
+                ]
+            } else if exact {
                 [
                     Vec3::new(from.0.x + 1_264_000, 0, from.0.z),
                     Vec3::new(from.0.x - 1_264_000, 0, from.0.z),
@@ -3010,7 +3037,7 @@ mod selection_tests {
                             slot: Some(sim::activity::carry::SLOT),
                         },
                         position: Vec3::ZERO,
-                        orientation: Quat::IDENTITY,
+                        orientation: held_turn,
                         support: Support::Slot,
                     },
                     audience: Audience::Everyone,
@@ -3042,7 +3069,14 @@ mod selection_tests {
             let assigned = grips::assign(
                 &grips::grips_of(&entries[sheet_kind]).unwrap(),
                 &load,
-                (Vec3::ZERO, Quat::IDENTITY),
+                (
+                    Vec3::ZERO,
+                    if walking_beam {
+                        held_turn
+                    } else {
+                        Quat::IDENTITY
+                    },
+                ),
                 bodies[0],
                 bodies[1],
                 &[],
@@ -3054,8 +3088,16 @@ mod selection_tests {
                     body: hold.body,
                     feet: feet[bodies.iter().position(|b| *b == hold.body).unwrap()],
                     reach: 2_060_000,
-                    grip: hold.middle(),
-                    hands: Some(hold.hands),
+                    grip: if walking_beam {
+                        held_turn.rotate(hold.middle()).unwrap()
+                    } else {
+                        hold.middle()
+                    },
+                    hands: Some(if walking_beam {
+                        hold.hands.map(|p| held_turn.rotate(p).unwrap())
+                    } else {
+                        hold.hands
+                    }),
                 })
                 .collect();
             out_of_reach(&carriers, from).expect("every real member reaches its native sheet hold");
@@ -3090,6 +3132,93 @@ mod selection_tests {
                 walk: &walk,
             };
             let result = fed(&tree, &carriers, from, to, &feed);
+            if walking_beam {
+                let admitted =
+                    result.expect("the recorded beam feed is admitted by native geometry");
+                assert_eq!((admitted.rise, admitted.slide), (1_400_000, 2_900_000));
+                assert_eq!(admitted.walks.len(), 2);
+                assert!(admitted.lets.is_empty());
+                assert!(admitted.asides.is_empty());
+                assert_eq!(
+                    assigned[0].hands,
+                    [
+                        Vec3::new(0, 51_000, 1_097_000),
+                        Vec3::new(0, 51_000, 1_297_000)
+                    ]
+                );
+                assert_eq!(
+                    assigned[1].hands,
+                    [
+                        Vec3::new(0, 51_000, -1_297_000),
+                        Vec3::new(0, 51_000, -1_097_000)
+                    ]
+                );
+                assert_eq!(acts.members(crew).unwrap().len(), 2);
+                let held_node = tree.node(tree.handle(part).unwrap()).unwrap();
+                assert_eq!(held_node.parent(), Some(crew));
+                let held_pose = held_node.place().unwrap();
+                assert_eq!(held_node.slot(), Some(sim::activity::carry::SLOT));
+                assert_eq!(held_pose.support, Support::Slot);
+                assert_eq!(held_pose.orientation, held_turn);
+                assert_eq!(stocks.len(), 2);
+                // The component isolates feed geometry. Standing-frame holder authority and
+                // the world's admitted return/lowering are covered by the preserved served case.
+                for walk in &admitted.walks {
+                    controller
+                        .carry_for_activity(walk.body, crew, walk_track(ground, walk))
+                        .unwrap();
+                }
+                for elapsed in (50_000..=admitted.slide).step_by(50_000) {
+                    controller.step(&town.surfaces, 50_000, elapsed);
+                    let at = sim::activity::carry::between(
+                        admitted.via,
+                        to,
+                        (0, admitted.slide),
+                        elapsed,
+                    )
+                    .unwrap();
+                    let actual: Vec<_> = carriers
+                        .iter()
+                        .map(|carrier| {
+                            let moved = controller.body(carrier.body).unwrap();
+                            assert_eq!(
+                                moved.pose.frame,
+                                Frame {
+                                    node: ground,
+                                    slot: None
+                                }
+                            );
+                            assert_eq!(
+                                moved.pose.support,
+                                Support::Surface {
+                                    surface: ground,
+                                    height: 0
+                                }
+                            );
+                            Carrier {
+                                feet: moved.pose.position,
+                                ..*carrier
+                            }
+                        })
+                        .collect();
+                    assert!(
+                        apart(actual[0].feet, actual[1].feet)
+                            >= 2 * sim::ground::HUMAN_RADIUS * 1000,
+                        "the native carrier bodies remain separated"
+                    );
+                    out_of_reach(&actual, at).unwrap_or_else(|reason| {
+                        panic!("native admitted feed loses a hand at {} us into slide ({} us into fit): {reason:?}; carriers={actual:?}; load={at:?}", elapsed, admitted.rise + elapsed)
+                    });
+                }
+                assert_eq!(acts.members(crew).unwrap().len(), 2);
+                assert_eq!(
+                    tree.node(tree.handle(part).unwrap()).unwrap().parent(),
+                    Some(crew)
+                );
+                assert_eq!(stocks.len(), 2);
+                return None;
+            }
+
             eprintln!(
                 "isolated native sheet admission exact={exact}; from={from:?}; offered={offered:?}; result={result:?}"
             );
