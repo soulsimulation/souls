@@ -539,7 +539,7 @@ fn c6263_a_crossing_in_turns_lands_only_on_a_free_spot() {
         grants, 0,
         "not let in while a staying body stands where it lands"
     );
-    assert!(c.ended.get(&walker).is_none(), "its walk goes on");
+    assert!(!c.ended.contains_key(&walker), "its walk goes on");
     // The body walks off; the walker crosses once its landing is free.
     c.staying.remove(&blocker);
     let b = *c.controller.body(blocker).expect("the body");
