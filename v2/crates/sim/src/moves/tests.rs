@@ -635,7 +635,21 @@ fn today_and_empty(
             .into_iter()
             .find(|m| m.name.as_str() == format!("souls:{n}"))
             .expect("a fixture move"),
-        None => content_move(name),
+        None => {
+            // Its contact as worldd reads it (`worldd::moves`): a handshake's `hand_right` is `souls:hand-right`.
+            let mut mv = content_move(name);
+            let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/moves");
+            let text =
+                std::fs::read_to_string(dir.join(format!("{name}.json"))).expect("the entry");
+            let entry = replica::rules::json::parse(&text).expect("json");
+            if let Some(p) = entry
+                .get("contact")
+                .and_then(replica::rules::json::Value::str)
+            {
+                mv.contact = Name::new(&format!("souls:{}", p.replace('_', "-"))).unwrap();
+            }
+            mv
+        }
     };
     let empty: Vec<Name> = empty.iter().map(|h| Name::new(h).unwrap()).collect();
     let mut taken = Vec::new();
@@ -813,6 +827,43 @@ fn a_one_hand_move_takes_an_empty_hand_when_there_is_one() {
             got,
             (today.to_owned(), now.to_owned()),
             "{name} side {side:?} tool {tool:?} far {far:?} carry {carry:?} empty {empty:?}"
+        );
+    }
+}
+
+/// #5608 follow-up: a one-hand move that is not aimed takes the hand its content names as its contact (a handshake
+/// and a high five reach the other's `hand_right`) when it is empty, else the other empty hand; a move whose content
+/// names no hand (a hug's `chest`, a press's surface) takes the first free, as before. Each row: the move, the hands
+/// holding nothing, the hand with no emptiness known ([`Moves::start`]) and the hand given them.
+#[test]
+fn an_unaimed_move_takes_the_hand_its_content_declares() {
+    const L: &str = "souls:hand-left";
+    const R: &str = "souls:hand-right";
+    let rows: &[(&str, &[&str], &str, &str)] = &[
+        // Both hands free: the declared right.
+        ("handshake", &[L, R], "right", "right"),
+        ("high_five", &[L, R], "right", "right"),
+        // A thing in the right hand: the empty left.
+        ("handshake", &[L], "right", "left"),
+        ("high_five", &[L], "right", "left"),
+        // A thing in the left hand: the declared right.
+        ("handshake", &[R], "right", "right"),
+        // No hand declared: unchanged.
+        ("hug", &[L, R], "left", "left"),
+        ("hug", &[R], "left", "right"),
+        ("press", &[L, R], "left", "left"),
+    ];
+    for &(name, empty, today, now) in rows {
+        let geo = Filled {
+            side: None,
+            tool: None,
+            far: None,
+        };
+        let got = today_and_empty(name, &geo, None, empty);
+        assert_eq!(
+            got,
+            (today.to_owned(), now.to_owned()),
+            "{name} empty {empty:?}"
         );
     }
 }

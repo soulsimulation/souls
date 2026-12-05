@@ -374,7 +374,8 @@ impl Moves {
     /// [`crate::slots::hands::free_hands`] reads them). A move that claims one hand and reaches with it or aims it
     /// ([`Effector::Held`], [`Effector::Aim`]), when the hand it gets today holds something, is given one of them that
     /// no running move holds, the one on its target's side first ([`to_empty`]), if it is accepted so; else the hand it
-    /// gets today. Nothing accepted with today's hand is refused.
+    /// gets today. Nothing accepted with today's hand is refused. A one-hand move that is not aimed and names a hand as
+    /// its contact (a handshake's `hand_right`) first asks for that hand, when it is free and empty.
     #[allow(clippy::too_many_arguments)]
     pub fn start_with_empty(
         &mut self,
@@ -406,6 +407,21 @@ impl Moves {
             {
                 *w = Want::Named(hand);
             }
+        }
+        // #5608: a move that is not aimed takes the hand its content names as its contact (a handshake's
+        // `hand_right`) when no running move holds it and it holds nothing, or no hand is known empty; else the first
+        // free, then an empty one ([`to_empty`]).
+        let declared = (mv.effector != Effector::Aim)
+            .then(|| mv.contact.clone())
+            .filter(|h| [Side::Left.hand(), Side::Right.hand()].contains(h));
+        if let Some(hand) = declared
+            && shape.claims.iter().filter(|w| **w == one_hand).count() == 1
+            && claims.family().resources.iter().any(|r| r.name == hand)
+            && claims.holder(&hand).is_none()
+            && (empty.is_empty() || empty.contains(&hand))
+            && let Some(w) = shape.claims.iter_mut().find(|w| **w == one_hand)
+        {
+            *w = Want::Named(hand);
         }
         let mut holds = claims.plan(Driver::MAX, &shape)?.holds;
         // #5608: an empty hand, when the move is accepted with it; else today's hand, asked as before.
