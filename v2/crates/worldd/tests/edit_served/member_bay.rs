@@ -3224,7 +3224,20 @@ fn observe_active_precise_sheet(
                         {
                             let order = read_id(&event.fields[&1]).unwrap();
                             let leader = read_id(&event.fields[&3]).unwrap();
-                            orders.insert(order, (record, effect.envelope.node, leader));
+                            let source = Intent::read(&encode(&event.fields[&6]).unwrap())
+                                .expect("precise order publishes its canonical source Intent");
+                            let parsed = sim::orders::read(&source, order, effect.envelope.at)
+                                .expect("precise source is an admitted order");
+                            let sim::orders::What::Follow {
+                                leader: target,
+                                at: Some(_),
+                                turn: Some((goal, end)),
+                                ..
+                            } = parsed.what else {
+                                panic!("precise sheet order must Follow a turning place");
+                            };
+                            assert_eq!(target, leader, "published Follow targets its leader");
+                            orders.insert(order, (record, effect.envelope.node, leader, goal, end));
                         }
                         "souls:order-ended" => {
                             ended.insert(read_id(&event.fields[&1]).unwrap());
@@ -3255,7 +3268,7 @@ fn observe_active_precise_sheet(
                 }
             }
         }
-        for (order, (record, follower, leader)) in &orders {
+        for (order, (record, follower, leader, goal, end)) in &orders {
             if ended.contains(order) || !inputs.contains(order) {
                 continue;
             }
@@ -3295,14 +3308,20 @@ fn observe_active_precise_sheet(
                     Support::Surface { height: 0, .. }
                 ));
             }
-            let target = v3(66_105_000, 0, -23_393_000);
             let actual = bodies[follower];
+            // Follow::step_at adds the final turning offset to the leader's goal,
+            // keeping the follower's current height.
+            let target = v3(
+                goal[0].saturating_add(end[0]),
+                actual.position.y,
+                goal[1].saturating_add(end[1]),
+            );
             assert_ne!(
                 actual.position, target,
                 "blocked profile is not false completion"
             );
             assert!(apart_mm(outsider_at, target) * 1000 < room);
-            assert_eq!(bodies[leader].position, v3(68_633_000, 0, -23_393_000));
+            assert_eq!(bodies[leader].position, v3(goal[0], 0, goal[1]));
             assert_eq!(bodies[&body_of(&c.w, c.setup_soul())].position, outsider_at);
             let (copy, _) = served_copy(&c.w);
             let tree = copy.tree();
