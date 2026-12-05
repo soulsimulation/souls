@@ -14,7 +14,8 @@
 //!   standing in the only way never walls a walker in; it squeezes past, one radius off.
 //! - **A way round** (A2-2). Held [`DETOUR_AFTER`] ticks by a body standing ahead (seen at rest [`STANDING`] ticks),
 //!   it walks first to a point beside that body, or sideways past the end of a row of them, that a straight walk
-//!   reaches clear of every body; hemmed in, it steps back and looks again from there. A standing body never pushes it
+//!   reaches clear of every body; hemmed in, it steps back (straight back held, turned 45 and then 70 degrees either
+//!   way, #6157) and looks again from there. A standing body never pushes it
 //!   and never makes it yield. Held a step short of a link's near end (within [`NEAR_LINK`]), it asks to cross from
 //!   there; it never stops as near as a crowd allows within [`MOUTH`] of where it landed from a link.
 //! - **Crossing.** At a link's near end it asks the world to carry it (`Host::cross`); a shut door is opened for it by
@@ -25,7 +26,12 @@
 //!   behind a body waiting for the same link within [`BEHIND`] and nearer. Those waiting push only each other. A
 //!   standing waiter steps aside, square to the line between them, for a walker let into a narrow place near it (for
 //!   its own link, one farther from the end) and for a walker not waiting that touches it, so a queue never stands in
-//!   a mouth or walls a walker in. A walker without leave inside [`KEEP`] of the near end steps back out of it. A wide
+//!   a mouth or walls a walker in. A marked waiter also keeps a lane clear for a passer within [`RANGE`]: the walker
+//!   let in, along its line to the end, and a body not waiting within [`MARK`] of the end (one coming off the flight),
+//!   along its velocity, or straight away from the end while it stands within [`QUEUE`] of it. A waiter within
+//!   [`LANE`] of the passer's line, ahead of it, and one touching such a waiter farther out on the same side (a chain),
+//!   steps straight away from that line under the same guard as any step; a waiter's own walk keeps out of a lane it
+//!   stands outside (#6157). A walker without leave inside [`KEEP`] of the near end steps back out of it. A wide
 //!   link whose mouth is crowded ([`CROWD`] within [`CROWD_AT`]) is marked waiting for too, and taken in turns while
 //!   anyone waits for it (0.133 A2-4).
 //! - **As near as the crowd allows.** Held near its goal (within [`CROWDED`]) by a body at rest nearer it, the walk is
@@ -1025,10 +1031,7 @@ impl Lane {
         };
         let l = len(self.d).max(1);
         // Across the line, positive as `at` counts it: (-d.z, d.x).
-        [
-            -side * self.d[1] * speed / l,
-            side * self.d[0] * speed / l,
-        ]
+        [-side * self.d[1] * speed / l, side * self.d[0] * speed / l]
     }
 }
 
@@ -1091,7 +1094,11 @@ impl Route {
             .collect();
         let touch = 2 * self.room + SLACK + 2 * self.speed * self.tick / 1_000_000;
         for (_, lane) in &lanes {
-            let w: Vec<(Id, [i64; 2])> = waiters.iter().copied().filter(|(i, _)| *i != lane.by).collect();
+            let w: Vec<(Id, [i64; 2])> = waiters
+                .iter()
+                .copied()
+                .filter(|(i, _)| *i != lane.by)
+                .collect();
             let mut on: Vec<bool> = w.iter().map(|(_, q)| lane.holds(*q)).collect();
             // The chain: one touching a waiter that makes way, farther out on the same side, makes way too.
             loop {
@@ -1238,5 +1245,175 @@ impl Route {
             let at2 = (o[0] - c[0]).pow(2) + (o[1] - c[1]).pow(2);
             at2 >= (room * room).min(now2)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! #6157: a waiter makes way for a passer by a walked step straight away from the passer's line.
+
+    use super::*;
+    use replica::effects::{Event, Refusal};
+    use replica::host::Seen;
+    use replica::ids::Scope;
+    use std::collections::BTreeMap;
+
+    const SPEED: i64 = 1_400_000;
+    const TICK: Micros = 50_000;
+
+    fn id(n: u64) -> Id {
+        Id::new(Scope([7; 16]), n).expect("an id")
+    }
+
+    /// One waiter (`id(1)`) for the narrow link `id(9)`, whose near end is at the origin, among `others`: id,
+    /// position (mm), velocity (mm/s) and whether it is marked waiting. The link lets in `granted`.
+    struct Fake {
+        at: Vec3,
+        others: Vec<(Id, [i64; 2], [i64; 2], bool)>,
+        granted: Option<Id>,
+        input: Option<ControllerInput>,
+    }
+
+    impl Host for Fake {
+        fn now(&self) -> Micros {
+            0
+        }
+        fn body(&self) -> Id {
+            id(1)
+        }
+        fn read(&self, node: Id) -> Option<Seen> {
+            let seen = |position: Vec3, fields: BTreeMap<u64, Value>| Seen {
+                id: node,
+                kind: name("souls:body"),
+                parent: None,
+                position,
+                fields,
+            };
+            if node == id(1) {
+                return Some(seen(self.at, BTreeMap::new()));
+            }
+            if node == id(9) {
+                let mut f = BTreeMap::from([(F_TURNS, Value::Uint(1))]);
+                if let Some(g) = self.granted {
+                    f.insert(F_GRANTED, g.to_value());
+                }
+                return Some(seen(Vec3::ZERO, f));
+            }
+            let (_, q, _, marked) = self.others.iter().find(|o| o.0 == node)?;
+            let mut f = BTreeMap::new();
+            if *marked {
+                f.insert(
+                    F_WAITING,
+                    Value::Array(vec![id(9).to_value(), int(1_000_000)]),
+                );
+            }
+            Some(seen(Vec3::new(q[0] * 1000, 0, q[1] * 1000), f))
+        }
+        fn ask(&self, q: &Ask) -> Option<Answer> {
+            match q {
+                Ask::Toward { to, .. } => Some(Answer::Point(*to)),
+                Ask::Near { .. } => Some(Answer::Near(
+                    self.others
+                        .iter()
+                        .map(|(i, q, v, _)| Near {
+                            id: *i,
+                            position: Vec3::new(q[0] * 1000, 0, q[1] * 1000),
+                            velocity: Vec3::new(v[0] * 1000, 0, v[1] * 1000),
+                        })
+                        .collect(),
+                )),
+                Ask::Distance { .. } => None,
+            }
+        }
+        fn set_timer(&mut self, _after: Micros, _name: Name) -> Id {
+            id(1)
+        }
+        fn clear_timer(&mut self, _timer: Id) {}
+        fn draw(&mut self) -> u64 {
+            4
+        }
+        fn control(&mut self, input: ControllerInput) {
+            self.input = Some(input);
+        }
+        fn cross(&mut self, _link: Id, _speed: i64) {}
+        fn emit(&mut self, _changes: Vec<Change>, _meaning: Option<Event>) -> Result<(), Refusal> {
+            Ok(())
+        }
+    }
+
+    /// The waiter at `at` (mm) takes one step: its velocity, µm a second.
+    fn step(
+        at: [i64; 2],
+        others: Vec<(Id, [i64; 2], [i64; 2], bool)>,
+        granted: Option<Id>,
+    ) -> [i64; 2] {
+        let mut host = Fake {
+            at: Vec3::new(at[0] * 1000, 0, at[1] * 1000),
+            others,
+            granted,
+            input: None,
+        };
+        let mut walk = Route::new(
+            vec![Leg {
+                to: Vec3::ZERO,
+                link: Some(id(9)),
+            }],
+            SPEED,
+            TICK,
+        );
+        assert_eq!(walk.step(&mut host), Progress::Going);
+        let v = host.input.expect("a step").velocity;
+        [v.x, v.z]
+    }
+
+    #[test]
+    fn a_waiter_in_the_lane_of_the_walker_let_in_steps_straight_away_from_its_line() {
+        // The walker let in stands 2 m out on the x axis, its lane along it to the end; the waiter stands in it,
+        // 0.1 m to one side, and another waits beside it farther out.
+        let v = step(
+            [-1_000, 100],
+            vec![(id(2), [-2_000, 0], [0, 0], true)],
+            Some(id(2)),
+        );
+        assert!(v[0] == 0 && v[1] > 0, "straight away from the line: {v:?}");
+        let v = step(
+            [-1_000, -100],
+            vec![(id(2), [-2_000, 0], [0, 0], true)],
+            Some(id(2)),
+        );
+        assert!(v[0] == 0 && v[1] < 0, "the other side: {v:?}");
+    }
+
+    #[test]
+    fn a_waiter_touching_one_in_the_lane_makes_way_too_and_one_apart_does_not() {
+        // The chain: the waiter stands 0.55 m off the line, outside the lane, touching one in it, 0.35 m apart.
+        let others = vec![
+            (id(2), [-2_000, 0], [0, 0], true),
+            (id(3), [-1_000, 200], [0, 0], true),
+        ];
+        let v = step([-1_000, 550], others.clone(), Some(id(2)));
+        assert!(v[0] == 0 && v[1] > 0, "the chain makes way: {v:?}");
+        // 0.9 m off the line, 0.7 m from the one in the lane, it touches none that makes way: it walks on to its
+        // queue, toward the end, not straight away from the line.
+        let v = step([-1_000, 900], others, Some(id(2)));
+        assert!(v[0] > 0, "no chain: {v:?}");
+    }
+
+    #[test]
+    fn a_waiter_makes_way_for_a_walker_coming_off_the_flight() {
+        // Not waiting, it walks away from the end along -x; the waiter stands 0.7 m ahead of it, 0.1 m off its line.
+        let v = step(
+            [-1_200, -100],
+            vec![(id(4), [-500, 0], [-1_400, 0], false)],
+            None,
+        );
+        assert!(v[0] == 0 && v[1] < 0, "away from its line: {v:?}");
+        // Standing, its lane runs straight away from the end: the same.
+        let v = step(
+            [-1_200, -100],
+            vec![(id(4), [-500, 0], [0, 0], false)],
+            None,
+        );
+        assert!(v[0] == 0 && v[1] < 0, "away from its line: {v:?}");
     }
 }
