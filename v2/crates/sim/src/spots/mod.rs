@@ -183,7 +183,8 @@ fn walled(
                 && (o.z - world.z).abs() < far
                 && id != who
                 && (o.y - world.y).abs() < LEVEL
-                && flat(o, world) < far
+                // `flat(o, world) < far`, without its square root.
+                && i128::from(o.x - world.x).pow(2) + i128::from(o.z - world.z).pow(2) < i128::from(far).pow(2)
         })
         .map(|&(_, o, s)| (o, (size.radius_mm() + s.radius_mm()) * 1000 + WAY_SLACK))
         .collect();
@@ -1595,6 +1596,25 @@ impl Spots {
             // into a place (#6040).
             let walls = !self.crews.contains(&a.who) && !self.places_of.contains_key(&a.who);
             let way_from = g.start(a.node, a.from).map(|(_, w)| w).filter(|_| walls);
+            // Only bodies at rest within reach of this table's places (and the asker's way in) can wall one in: both
+            // checks below refuse a body farther than its reach outside that box, so the rest are left out once per
+            // ask instead of once per place.
+            let rest_here: Vec<(Id, Vec3, Size)> = match walls {
+                false => Vec::new(),
+                true => {
+                    let mut b = (i64::MAX, i64::MIN, i64::MAX, i64::MIN);
+                    for q in tb.places.iter().map(|p| p.world).chain(way_from) {
+                        b = (b.0.min(q.x), b.1.max(q.x), b.2.min(q.z), b.3.max(q.z));
+                    }
+                    rest.iter()
+                        .filter(|&&(_, o, s)| {
+                            let far = OPEN + (size.radius_mm() + s.radius_mm()) * 1000 + WAY_SLACK;
+                            o.x > b.0 - far && o.x < b.1 + far && o.z > b.2 - far && o.z < b.3 + far
+                        })
+                        .copied()
+                        .collect()
+                }
+            };
             let blocked = tb
                 .places
                 .iter()
@@ -1657,8 +1677,8 @@ impl Spots {
                             (walls
                                 && (p.ring, p.k) != (0, 0)
                                 && match way_from.filter(|w| flat(*w, p.world) <= LANE) {
-                                    Some(w) => way_shut(&rest, a.who, *size, w, p.world),
-                                    None => walled(&g, t.node, p, &rest, a.who, *size),
+                                    Some(w) => way_shut(&rest_here, a.who, *size, w, p.world),
+                                    None => walled(&g, t.node, p, &rest_here, a.who, *size),
                                 })
                             .then_some(i)
                         })
