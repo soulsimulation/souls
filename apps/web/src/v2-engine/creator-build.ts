@@ -11,7 +11,7 @@ import { turned as turnedBy } from './creator-catalogue.ts';
 /** A node as the stream reader keeps it (v2/web/src/source/source.ts NodeRec), the fields read here. */
 export type BuildNode = { id: string; kind: string; parent: string | null; pos?: [number, number, number]; rot?: [number, number, number, number];
   slot?: number | null; slots?: number[][]; soul?: string | null; origin?: string; defines?: string; outline?: number[][]; tiles?: unknown[];
-  placeName?: string | null };
+  placeName?: string | null; texts?: Record<number, string | null>; fields?: Record<number, unknown> };
 type Nodes = ReadonlyMap<string, BuildNode>;
 
 let nodesOf: (() => Nodes) | null = null;
@@ -188,3 +188,112 @@ export function thingNear(nodes: Nodes, at: [number, number], radius = 1.5): str
   }
   return best;
 }
+
+// K41 (#6097): the creator names things from the page. The edits are the creator command's own (K14, #6064):
+// `name-place '<name>' --area '[[x,z],...]' [--in <building> [--level n]] [--alias ..] [--what ..]` for a box drawn on
+// the ground (v2/client/src/creator/places.mjs `placeOps`), `about <id> --title | --alias | --what` for a thing or a
+// place clicked (souls-god.mjs `aboutOps`), and `remove <id>` for a named place. The same fields, values and batch;
+// the world's checks rule as for any creator edit.
+
+/** The named place's fields (places.mjs `F`, shapes.mjs `F`): words, the outline mm, what it is derived from, its
+ *  building and storey; a floor's level. */
+export const NAMED = { NAME: 4, ALIASES: 101, WHAT: 106, OUTLINE: 11, PLACE_OF: 20, IN: 107, LEVEL: 5 } as const;
+/** The most a name, an alias list and a description take (places.mjs `NAME_MOST`, `ALIASES_MOST`, `WHAT_MOST`). */
+export const NAME_MOST = 120, ALIASES_MOST = 64, WHAT_MOST = 2000;
+/** What a creator types for a node: its name, its aliases, its description. */
+export type Naming = { name: string; aliases: string[]; what: string };
+
+/** Words as a field holds them (`replica` `field_value`'s `{"words": ..}`: T8's `{23: words}`). */
+export const wordsValue = (t: string) => new Map<number, Uint8Array>([[23, new TextEncoder().encode(t)]]);
+const oneLine = (t: string) => (t.trim() && !/[\r\n]/.test(t) ? t.trim() : null);
+
+/** What the page's copy says a node is called: its words fields (a creator's), else an import's place name. */
+export function namingOf(n: BuildNode): Naming {
+  const t = n.texts ?? {};
+  return { name: t[NAMED.NAME] ?? n.placeName ?? '', aliases: (t[NAMED.ALIASES] ?? '').split('\n').filter(Boolean), what: t[NAMED.WHAT] ?? '' };
+}
+
+/** The naming tidied as the command tidies it, or why not: a name of one line, aliases each one line and once. */
+function tidy(w: Naming, needName: boolean): Naming | { why: string } {
+  const name = oneLine(w.name);
+  if (needName && (!name || name.length > NAME_MOST)) return { why: `A name is one line of 1 to ${NAME_MOST} characters.` };
+  const aliases = w.aliases.map((a) => a.trim()).filter(Boolean);
+  if (aliases.some((a) => !oneLine(a)) || aliases.length > ALIASES_MOST) return { why: `Aliases are 1 to ${ALIASES_MOST} lines of words.` };
+  const what = w.what.trim();
+  if (new TextEncoder().encode(what).length > WHAT_MOST) return { why: `A description is at most ${WHAT_MOST} bytes.` };
+  return { name: name ?? '', aliases: [...new Set(aliases)], what };
+}
+
+/** A box drawn from `a` to `b` ([x, z] metres, the world's frame), as `--area` takes it: corners to the centimetre. */
+export function boxOf(a: [number, number], b: [number, number]): [number, number][] {
+  const r = (v: number) => Math.round(v * 100) / 100 + 0;
+  const [x0, x1] = [r(Math.min(a[0], b[0])), r(Math.max(a[0], b[0]))], [z0, z1] = [r(Math.min(a[1], b[1])), r(Math.max(a[1], b[1]))];
+  return [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+}
+
+const isFloor = (n: BuildNode | undefined) => !!n && /:floor$/.test(plain(n.kind));
+/** The building and storey a node stands on: its nearest floor's parent and level; null on the open ground. */
+function storeyOf(nodes: Nodes, id: string): { in: string; level: number } | null {
+  for (let n = nodes.get(id), d = 0; n && d < 32; n = n.parent ? nodes.get(n.parent) : undefined, d++) {
+    if (isFloor(n) && n.parent) return { in: n.parent, level: Number(n.fields?.[NAMED.LEVEL] ?? 0) };
+  }
+  return null;
+}
+
+/** Where a box names: a building (and its storey, when one) when every thing inside the box stands on that building's
+ *  floors, as `--in <building> [--level n]`; else the open ground. */
+export function boxIn(nodes: Nodes, area: [number, number][]): { in?: string; level?: number } {
+  const xs = area.map((p) => p[0]), zs = area.map((p) => p[1]);
+  const storeys: ({ in: string; level: number } | null)[] = [];
+  for (const n of nodes.values()) {
+    if (!isThing(n) || n.slot != null) continue;
+    const p = placedOf(nodes, n.id)?.p;
+    if (!p || p[0] < Math.min(...xs) || p[0] > Math.max(...xs) || p[2] < Math.min(...zs) || p[2] > Math.max(...zs)) continue;
+    storeys.push(storeyOf(nodes, n.id));
+  }
+  if (!storeys.length || storeys.some((s) => !s) || new Set(storeys.map((s) => s!.in)).size !== 1) return {};
+  const levels = new Set(storeys.map((s) => s!.level));
+  return { in: storeys[0]!.in, ...(levels.size === 1 ? { level: storeys[0]!.level } : {}) };
+}
+
+/** The world's `eden:place` kind: as its nodes or its pinned kinds name it, else plain (the world's pinned one). */
+export function placeKind(nodes: Nodes, pinned: readonly string[] = []): string {
+  for (const n of nodes.values()) if (plain(n.kind) === 'eden:place' && n.kind.includes('@')) return n.kind;
+  return pinned.find((k) => plain(k) === 'eden:place') ?? 'eden:place';
+}
+
+/** `name-place '<name>' --area <box> [--in <building> [--level n]] [--alias ..] [--what ..]`'s place: one `eden:place`
+ *  on the open ground, at its origin and on it, with the words, the outline (mm), `eden:area` and, in a building, field
+ *  107 `[[scope, counter], level]`; or why not. */
+export function namePlaceOp(nodes: Nodes, kind: string, area: [number, number][], w: Naming, at: { in?: string; level?: number } = {}): Op | { why: string } {
+  const t = tidy(w, true);
+  if ('why' in t) return t;
+  const ground = groundOf(nodes);
+  if (!ground || !/:ground$/.test(plain(nodes.get(ground)?.kind ?? ''))) return { why: 'This world has no open ground: a named place stands on it.' };
+  const fields = new Map<number, unknown>([[NAMED.NAME, wordsValue(t.name)]]);
+  if (t.aliases.length) fields.set(NAMED.ALIASES, wordsValue(t.aliases.join('\n')));
+  if (t.what) fields.set(NAMED.WHAT, wordsValue(t.what));
+  if (at.in) fields.set(NAMED.IN, [idValue(at.in), ...(at.level !== undefined ? [at.level] : [])]);
+  fields.set(NAMED.OUTLINE, area.map(([x, z]) => [Math.round(x * 1000) || 0, Math.round(z * 1000) || 0]));
+  fields.set(NAMED.PLACE_OF, 'eden:area');
+  return { op: 'place', name: 1, kind, parent: ground, at: { x: 0, y: 0, z: 0 }, on: true, fields: new Map([...fields].sort((a, b) => a[0] - b[0])) };
+}
+
+/** `about <id> --title .. [--alias ..] [--what ..]`'s sets for what changed from `was`: a name, the aliases (none
+ *  clears them) and the description ('' clears it); or why not. */
+export function aboutSets(id: string, w: Naming, was: Naming): Asked | { why: string } {
+  const t = tidy(w, true), before = tidy(was, false);
+  if ('why' in t) return t;
+  const b = 'why' in before ? { name: '', aliases: [], what: '' } : before;
+  const sets: Extract<Asked, { sets: unknown }>['sets'] = [];
+  if (t.name !== b.name) sets.push({ node: id, field: NAMED.NAME, value: wordsValue(t.name) });
+  if (t.aliases.join('\n') !== b.aliases.join('\n')) sets.push({ node: id, field: NAMED.ALIASES, value: t.aliases.length ? wordsValue(t.aliases.join('\n')) : 0 });
+  if (t.what !== b.what) sets.push({ node: id, field: NAMED.WHAT, value: t.what ? wordsValue(t.what) : 0 });
+  return sets.length ? { sets } : { why: 'Nothing changed.' };
+}
+
+/** A thing's names cleared, as `about <id> --clear` and `--what ''` clear them (a set to false, written 0). */
+export const unnameSets = (id: string): Asked => ({ sets: [NAMED.NAME, NAMED.ALIASES, NAMED.WHAT].map((field) => ({ node: id, field, value: 0 })) });
+
+/** A creator's named place (`eden:place` with an outline on the open ground): removed whole, as `remove <id>`. */
+export const isNamedPlace = (nodes: Nodes, n: BuildNode) => plain(n.kind) === 'eden:place' && isPlace(nodes, n);
