@@ -4232,8 +4232,12 @@ mod leave_tests {
         let (ready, _) = e.assembled();
         assert_eq!(ready.len(), 1, "one prepared assembly operation");
         assert_eq!(ready[0].step, step);
-        e.ready_current(&ready[0]).unwrap();
-        let mut effects = ready[0].effects.clone();
+        checked_ready(e, tree, now, &ready[0]);
+    }
+
+    fn checked_ready(e: &mut Engine, tree: &mut Tree, now: Micros, ready: &crate::assembly::Ready) {
+        e.ready_current(ready).unwrap();
+        let mut effects = ready.effects.clone();
         for (i, effect) in effects.iter_mut().enumerate() {
             effect.envelope.sequence = tree.next() + i as u64;
         }
@@ -4245,7 +4249,7 @@ mod leave_tests {
             .unwrap();
         let part = Part::of_effects(e.header.hash().to_bytes(), effects).unwrap();
         tree.commit(&e.header, &part, &e.rules).unwrap();
-        e.part_written(&ready[0], true, now, tree);
+        e.part_written(ready, true, now, tree);
         flush(e, tree);
     }
 
@@ -4265,6 +4269,11 @@ mod leave_tests {
         partner: Option<(Id, Id)>,
         start: Micros,
     ) {
+        let seated_before = partner.map(|_| {
+            let node = tree.node(tree.handle(load).unwrap()).unwrap();
+            assert_eq!(node.place().unwrap().support, Support::Slot);
+            (node.parent(), node.slot())
+        });
         let mut completed = BTreeMap::<Id, usize>::new();
         let mut held_samples = 0;
         for now in (start + 50_000..=start + 40_000_000).step_by(50_000) {
@@ -4281,6 +4290,7 @@ mod leave_tests {
             flush(e, tree);
             let (ready, refused) = e.assembled();
             assert!(refused.is_empty());
+            assert!(ready.len() <= 1, "one actual prepared callback at a time");
             if let Some(ready) = ready.first() {
                 assert_eq!(ready.activity, child);
                 assert!(
@@ -4288,7 +4298,7 @@ mod leave_tests {
                         .answer_intent()
                         .is_none_or(|id| leaves.iter().any(|leave| leave.id == id))
                 );
-                checked(e, tree, now, ready.step);
+                checked_ready(e, tree, now, ready);
             }
             for retry in e.reruns() {
                 assert!(
@@ -4362,7 +4372,27 @@ mod leave_tests {
                             .iter()
                             .any(|m| m.body == body && m.intent == intent)
                     );
+                    assert!(
+                        e.activities
+                            .members(child)
+                            .unwrap()
+                            .iter()
+                            .any(|m| m.body == body && m.intent == intent)
+                    );
+                    let holds = holds_on(tree, child).unwrap();
+                    assert_ne!(holds.phase, sim::activity::carry::grips::RELEASED);
+                    assert!(holds.holds.iter().any(|h| h.body == body));
+                    assert_eq!(Some((node.parent(), node.slot())), seated_before);
+                    assert_eq!(node.place().unwrap().support, Support::Slot);
                 } else {
+                    assert_eq!(node.parent(), Some(ground));
+                    assert!(matches!(node.place().unwrap().support,
+                        Support::Surface { surface, height: 0 } if surface == ground));
+                    assert!(
+                        holds_on(tree, child).is_none_or(|holds| holds.phase
+                            == sim::activity::carry::grips::RELEASED
+                            || holds.holds.is_empty())
+                    );
                     assert!(e.activities.members(parent).is_none_or(|ms| ms.is_empty()));
                     assert!(
                         e.activities
