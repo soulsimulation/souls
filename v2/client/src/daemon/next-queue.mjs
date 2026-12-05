@@ -5,7 +5,10 @@
 //
 // - handed until taken: a handed item goes back to waiting after HAND_AGAIN_MS, and a listener that starts while
 //   handed items exist is given them at once, with `again: true`;
-// - taken is never handed again: a message an act serves is not printed again (its `act-end` is the next item);
+// - taken is not handed again: a message an act serves is not printed again (its `act-end` is the next item); one
+//   taken and neither served nor closed is handed once more after HAND_AGAIN_MS;
+// - one message, one reader: `stream` claims a message from this queue before it prints it, so a harness that runs
+//   `stream` and `next` both is handed it once;
 // - not for ever: an item handed HANDS_MOST times and never taken is let go (a message is left to `automation`);
 // - bounded: at most MOST items; the oldest words of others go first, the owner's messages never.
 //
@@ -40,32 +43,58 @@ export class NextQueue {
   }
 
   /** Whether anything would be handed now (`start`: a new listener, which is given what was handed and not taken). */
-  ready(now = Date.now(), { start = false, open = () => true } = {}) { return this.#due(now, start, open).length > 0; }
+  ready(now = Date.now(), opts = {}) { this.#expire(now); return this.items.some((i) => this.#due(i, now, opts)); }
 
   /**
-   * Hands what is due, in delivery order, and marks it handed. `open(id)` says whether a message is still open here
-   * (one the world has not given this process yet is kept back, not dropped). Each line carries its `item` id and,
-   * when handed before, `again: true`.
+   * Hands what is due, in delivery order, and marks it handed. Options: `start` (a new listener of reader `via`: what
+   * was handed to the same reader and not taken is due again at once), `via` ('next' or 'stream': the two readers of
+   * this queue, so a message one handed is not handed by the other until it is due again), `open(id)` (a message is
+   * still open here; one the world has not given this process yet is kept back, not dropped) and `serving(id)` (an act
+   * serves the message). Each line carries its `item` id and, when handed before, `again: true`.
    */
-  hand(now = Date.now(), { start = false, open = () => true } = {}) {
-    const due = this.#due(now, start, open);
-    for (const i of due) { i.state = 'handed'; i.handedAt = now; i.hands++; }
-    // An item handed its last time and never taken is let go after this hand (a message stays out of `next`).
+  hand(now = Date.now(), opts = {}) {
+    this.#expire(now);
+    const due = this.items.filter((i) => this.#due(i, now, opts));
+    for (const i of due) this.#handed(i, now, opts.via);
     return due.sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind))
       .map((i) => ({ ...i.line, item: i.id, ...(i.hands > 1 ? { again: true } : {}) }));
   }
 
-  #due(now, start, open) {
-    this.items = this.items.filter((i) => !(i.state === 'handed' && i.hands >= HANDS_MOST && now - i.handedAt >= HAND_AGAIN_MS));
-    return this.items.filter((i) => (i.kind !== 'mail' || open(i.id)) && (i.state === 'waiting'
-      || (i.state === 'handed' && i.hands < HANDS_MOST && (start || now - i.handedAt >= HAND_AGAIN_MS))));
+  /** Whether reader `via` may print the owner's message `id` now (and it is marked handed if so): a message is
+   *  printed once, by one reader, until it is due again. One the queue does not hold is printed while it is open (a
+   *  closed one left the queue, and is never printed again). */
+  claim(id, now = Date.now(), opts = {}) {
+    this.#expire(now);
+    const i = this.items.find((x) => x.id === id);
+    if (!i) return opts.open ? opts.open(id) : true;
+    if (!this.#due(i, now, opts)) return false;
+    this.#handed(i, now, opts.via);
+    return true;
   }
 
-  /** A command of the turn: everything handed is taken. Taken words of others go; a taken message stays (so it is
-   *  never handed again) until it closes. Returns how many were taken. */
-  take() {
+  #handed(i, now, via = 'next') { Object.assign(i, { state: 'handed', handedAt: now, via }); i.hands++; }
+
+  /** Handed its last time and never taken, after ten minutes: words of others go; a message stays out of `next` (left
+   *  to `automation`), not dropped, so a sign-in that gives it again does not queue it anew. */
+  #expire(now) {
+    for (const i of this.items) if (i.state === 'handed' && i.hands >= HANDS_MOST && now - i.handedAt >= HAND_AGAIN_MS) Object.assign(i, { state: 'taken', left: true });
+    this.items = this.items.filter((i) => i.kind === 'mail' || i.state !== 'taken');
+  }
+
+  #due(i, now, { start = false, via = 'next', open = () => true, serving = () => false } = {}) {
+    if ((i.kind === 'mail' && !open(i.id)) || i.hands >= HANDS_MOST) return false;
+    if (i.state === 'waiting') return true;
+    const ten = now - (i.state === 'handed' ? i.handedAt : i.takenAt ?? now) >= HAND_AGAIN_MS;
+    if (i.state === 'handed') return ten || (start && (i.via ?? 'next') === via);
+    // Taken, neither served nor closed: handed once more after ten minutes, at most HANDS_MOST times in all.
+    return i.kind === 'mail' && !i.left && !serving(i.id) && ten;
+  }
+
+  /** A command of the turn: everything handed is taken. Taken words of others go; a taken message stays until it
+   *  closes (handed again only if no act serves it and it is still open ten minutes later). Returns how many. */
+  take(now = Date.now()) {
     let k = 0;
-    for (const i of this.items) if (i.state === 'handed') { i.state = 'taken'; k++; }
+    for (const i of this.items) if (i.state === 'handed') { Object.assign(i, { state: 'taken', takenAt: now }); k++; }
     this.items = this.items.filter((i) => i.kind === 'mail' || i.state !== 'taken');
     return k;
   }

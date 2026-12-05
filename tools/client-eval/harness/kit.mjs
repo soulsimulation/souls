@@ -5,7 +5,8 @@
 //   steps 1 to 6, for a harness: armed; an owner's message answered; an idle stretch survived; the harness killed
 //     while idle and between a hand and its answer, then started again; two messages 2 s apart; the owner's stop;
 //   checks 7, 8 and 10, the client alone with a script as the listener: its background process ended while `next`
-//     waits; an invitation and a name called between two runs; `next` run 100 times while one message is served.
+//     waits; an invitation and a name called between two runs; `next` run 100 times while one message is served;
+//   check 11, the client alone: `stream` and `next` run at once, and each message reaches the agent once.
 //
 //   node tools/client-eval/harness/kit.mjs run --dir .local/<fresh> [--idle 2m] [--harness <module.mjs>] [--out <result.json>]
 //
@@ -206,6 +207,37 @@ export async function run({ dir, idleMs = 120_000, makeHarness = null, log = con
     let printed10 = first10 ? 1 : 0, runs = 0;
     for (; runs < 100; runs++) printed10 += (await next(['--now'])).lines.filter((l) => l.kind === 'mail' && l.id === m10.id).length;
     rows.push({ step: '10 loop', pass: printed10 === 1, note: `${runs} runs; printed ${printed10}; served ${served.lines.at(-1)?.ok === false ? `refused (${served.lines.at(-1)?.code})` : 'by an act'}` });
+
+    // 11. `stream` and `next` both run against the Soul: each message reaches the agent once, through one of them.
+    const printed11 = new Map(), countLine = (l) => { if (l?.kind === 'mail') printed11.set(l.id, (printed11.get(l.id) ?? 0) + 1); };
+    let streamChild = null, buf = '';
+    const streaming = command(wren, ['stream', '--soul', wren.soul], { timeoutMs: 600_000, onChild: (c) => {
+      streamChild = c;
+      c.stdout.on('data', (d) => { buf += d; const k = buf.lastIndexOf('\n'); if (k < 0) return; for (const s of buf.slice(0, k).split('\n')) { try { countLine(JSON.parse(s)); } catch { /* not a line */ } } buf = buf.slice(k + 1); });
+    } });
+    let looping = true;
+    const nextLoop = (async () => {
+      while (looping) {
+        const r = await next(['--within', '10s']);
+        for (const l of r.lines) { countLine(l); if (l.kind === 'mail') await command(wren, ['ack', l.id, 'kit: seen by next', '--close', 'done', '--soul', wren.soul]); }
+      }
+    })();
+    await sleep(3000);
+    const m11 = [await send('kit check 11: first'), (await sleep(2000), await send('kit check 11: second'))];
+    // What the stream printed is answered as a stream harness would answer it.
+    const acked = new Set();
+    const closed11 = await until(async () => {
+      for (const m of m11) if (!acked.has(m.id) && printed11.has(m.id)) { acked.add(m.id); await command(wren, ['ack', m.id, 'kit: seen by stream', '--close', 'done', '--soul', wren.soul]); }
+      const states = await Promise.all(m11.map((m) => post('/v1/mailbox/read', { id: m.id })));
+      return states.every((s) => ['done', 'failed'].includes(s?.state));
+    }, 90_000, 500);
+    await sleep(3000); // a late second print would land here
+    looping = false;
+    streamChild?.kill('SIGTERM');
+    await Promise.all([streaming, nextLoop]);
+    const counts11 = m11.map((m) => printed11.get(m.id) ?? 0);
+    rows.push({ step: '11 stream and next', pass: Boolean(closed11) && counts11.every((k) => k === 1), closedTwice: counts11.filter((k) => k > 1).length,
+      lost: counts11.filter((k) => k === 0).length, note: `printed ${counts11.join(' and ')} times` });
 
     // The plan step (K28's command, run here once it exists).
     const plan = (await command(wren, ['plan', '--soul', wren.soul])).lines.at(-1);

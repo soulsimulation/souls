@@ -11,7 +11,7 @@ It prints one table (the columns below) that the recipes for named harnesses quo
 
 | Column | Meaning |
 |---|---|
-| step | 1 armed, 2 message, 3 idle, 4 restart, 5 two messages, 6 stop; 7, 8, 10 the client alone |
+| step | 1 armed, 2 message, 3 idle, 4 restart, 5 two messages, 6 stop; 7, 8, 10 the client alone; 11 `stream` and `next` at once |
 | pass | pass, FAIL, or empty when the row was not run (its note says why) |
 | start s | from the owner's message to the turn that has it |
 | close s | from that turn to the message closed with a reply |

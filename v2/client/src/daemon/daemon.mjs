@@ -433,6 +433,14 @@ function queueForNext(e) {
   if (!l || (l.kind === 'act-end' && l.closed !== null)) return;
   if (nextQueue.add(l)) saveNext();
 }
+/** The queue's view of this daemon's messages: which are open here, and which an act serves. */
+const queueOpts = (o) => ({ ...o, open: (m) => mail.has(m), serving: (m) => [...serving.values()].includes(m) });
+/** K25: a stream prints an owner's message only once the queue gives it to the stream, so `next` does not hand it too. */
+function streamClaims(lines, start) {
+  const out = lines.filter((l) => l.kind !== 'mail' || nextQueue.claim(l.id, Date.now(), queueOpts({ via: 'stream', start })));
+  if (lines.some((l) => l.kind === 'mail')) saveNext();
+  return out;
+}
 /** #5921: `status`'s `listener`: the streams that read within the last 90 s, the owner's presence, their answer. */
 function listenerOf() {
   const now = Date.now(), live = [...streams.values()].filter((s) => now - s.seen < STREAM_SEEN_MS && s.gen === streamGen);
@@ -1650,7 +1658,7 @@ async function answer(req, conn = null) {
     markRead([...handedMail, ...[req.id, req.for].filter((x) => typeof x === 'string')]);
     // K25: what `next` handed is taken; every command of the turn a delivery caused keeps the owner's presence.
     if (!req.away) {
-      if (nextQueue.take()) saveNext();
+      if (nextQueue.take(Date.now())) saveNext();
       if (awayControl.data.presence[NEXT_PRESENCE] > Date.now()) awayControl.keep(NEXT_PRESENCE, NEXT_KEEP_MS);
     }
   }
@@ -1831,9 +1839,10 @@ async function answer(req, conn = null) {
       let lines = [];
       if (replay && req.replay !== false) {
         const served = new Set(serving.values());
-        if (kinds.has('mail')) lines.push(...[...mail.values()].map((m) => mailLine(m, { serving: served.has(m.id), replay: true })));
+        // K25: the messages the queue gives a new stream: not those taken, nor those `next` handed and not yet taken.
+        if (kinds.has('mail')) lines.push(...streamClaims([...mail.values()].map((m) => mailLine(m, { serving: served.has(m.id), replay: true })), true));
         if (kinds.has('wake') && awayControl.ownerCanRead()) { wakes.expire(Date.now()); lines.push(...wakes.held.flatMap((g) => g.wakes).map((w) => wakeLine(w, { replay: true }))); }
-      } else if (!replay) lines = streamLines(since, kinds);
+      } else if (!replay) lines = streamClaims(streamLines(since, kinds), false);
       const gone = () => conn?.destroyed === true;
       let handed = gone() || !kinds.has('wake') ? [] : handWakes();
       readerOpened();
@@ -1842,7 +1851,7 @@ async function answer(req, conn = null) {
           let w;
           await new Promise((ok) => { const t = setTimeout(ok, Math.max(until - Date.now(), 0)); w = () => { clearTimeout(t); ok(); }; wakers.push(w); streamStops.push(w); });
           streamStops = streamStops.filter((x) => x !== w);
-          lines = streamLines(since, kinds);
+          lines = streamClaims(streamLines(since, kinds), false);
           handed = gone() || !kinds.has('wake') ? [] : handWakes();
         }
       } finally { readerClosed(); }
@@ -1882,7 +1891,7 @@ async function answer(req, conn = null) {
       let wokeHanded = 0;
       const collect = () => {
         if (over()) return [];
-        const got = [...held, ...nextQueue.hand(Date.now(), { start: true, open: (m) => mail.has(m) })];
+        const got = [...held, ...nextQueue.hand(Date.now(), queueOpts({ start: true, via: 'next' }))];
         held = [];
         const handed = handWakes();
         wokeHanded += handed.length;

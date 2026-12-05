@@ -21,10 +21,11 @@ test('taken is never handed again: a message an act serves, a hundred runs later
   const q = new NextQueue();
   q.add(mail('m1'), 0);
   assert.equal(q.hand(1).length, 1);
-  q.take(); // the turn's act --for m1
-  for (let k = 0; k < 100; k++) assert.deepEqual(q.hand(2 + k, { start: true }), []);
+  q.take(2); // the turn's act --for m1, which serves it
+  const serving = () => true;
+  for (let k = 0; k < 100; k++) assert.deepEqual(q.hand(3 + k, { start: true, serving }), []);
   q.add(mail('m1'), 5); // given again at a sign-in: still the same, taken message
-  assert.deepEqual(q.hand(HAND_AGAIN_MS * 2, { start: true }), []);
+  assert.deepEqual(q.hand(HAND_AGAIN_MS * 2, { start: true, serving }), []);
   assert.equal(q.closed('m1'), true);
   assert.deepEqual(q.view(), { waiting: 0, handed: 0, taken: 0 });
 });
@@ -68,6 +69,38 @@ test('bounded: words of others go first, the owner\'s messages never', () => {
   assert.equal(q.items.length, MOST);
   assert.ok(q.items.some((i) => i.id === 'm1'));
   assert.equal(q.hand(100).at(-1).words, `Wren ${MOST + 9}`);
+});
+
+test('a message taken and neither served nor closed is handed again after ten minutes, three times in all', () => {
+  const q = new NextQueue();
+  q.add(mail('m1'), 0);
+  assert.equal(q.hand(0).length, 1);
+  q.take(1); // a `look`: the turn has it, and nothing serves it
+  assert.deepEqual(q.hand(HAND_AGAIN_MS, { start: true }), []);
+  const again = q.hand(HAND_AGAIN_MS + 1);
+  assert.equal(again.length, 1); assert.equal(again[0].again, true);
+  q.take(HAND_AGAIN_MS + 2);
+  assert.equal(q.hand(2 * HAND_AGAIN_MS + 2).length, 1); // the third hand
+  q.take(2 * HAND_AGAIN_MS + 3);
+  assert.deepEqual(q.hand(10 * HAND_AGAIN_MS, { start: true }), []); // never a fourth
+  q.add(mail('m1'), 10 * HAND_AGAIN_MS); // nor when the world gives it again
+  assert.deepEqual(q.hand(11 * HAND_AGAIN_MS, { start: true }), []);
+});
+
+test('stream and next read one queue: a message is printed by one of them, once, until it is due again', () => {
+  const q = new NextQueue();
+  q.add(mail('m1'), 0); q.add(mail('m2'), 0);
+  assert.equal(q.claim('m1', 1, { via: 'stream' }), true); // the stream printed m1
+  assert.deepEqual(q.hand(2, { start: true }).map((l) => l.id), ['m2']); // next: only m2
+  assert.equal(q.claim('m2', 3, { via: 'stream', start: true }), false); // a new stream: m2 is next's
+  assert.equal(q.claim('m1', 3, { via: 'stream', start: true }), true); // and m1 again, its own, not taken
+  q.take(4);
+  assert.equal(q.claim('m1', 5, { via: 'stream', start: true }), false);
+  assert.deepEqual(q.hand(6, { start: true }), []);
+  assert.equal(q.claim('unknown', 7, { via: 'stream' }), true);
+  // `next` handed m2 and its turn closed it: a stream that reads the old event later does not print it.
+  q.closed('m2');
+  assert.equal(q.claim('m2', 8, { via: 'stream', open: () => false }), false);
 });
 
 test('kinds that never need a turn are not queued', () => {
