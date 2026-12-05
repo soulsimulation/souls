@@ -25,6 +25,7 @@
 
 import { Refused, matches, parseWhen } from '../match/match.mjs';
 import { HomeTurns, LEVELS, setAutomation } from './turns.mjs';
+import { parseFilter } from '../schedule/filter.mjs';
 
 /** Deliveries an hour per budget name. Until the owner chooses, `quiet` with a 24-a-day cap. K29: no unlimited. */
 export const BUDGETS = { ...LEVELS };
@@ -36,12 +37,13 @@ const WHY = /^[^\n]{1,200}$/;
 /** Checks a rule as `wake add` takes it; gives it in one form, with no id. Refuses by name. */
 export function parseWake(rule, now) {
   if (!rule || typeof rule !== 'object' || Array.isArray(rule)) throw new Refused('wake-not-a-rule', 'a rule is an object');
-  for (const k of Object.keys(rule)) if (!['when', 'why', 'expires', 'called'].includes(k)) throw new Refused('wake-unknown-key', k);
-  const when = parseWhen(rule.when);
+  for (const k of Object.keys(rule)) if (!['when', 'filter', 'why', 'expires', 'called'].includes(k)) throw new Refused('wake-unknown-key', k);
+  // K28: a rule on a catalog filter (../schedule/filter.mjs) fires when its answer changes; the daemon looks.
+  const filter = 'filter' in rule ? parseFilter(rule.filter) : null, when = filter ? null : parseWhen(rule.when);
   if ('why' in rule && !(typeof rule.why === 'string' && WHY.test(rule.why))) throw new Refused('wake-why-not-a-line', 'why is one line of text');
   if ('expires' in rule && !(Number.isSafeInteger(rule.expires) && rule.expires >= 1)) throw new Refused('expires-not-a-count', 'expires is whole seconds');
   if ('called' in rule && rule.called !== true) throw new Refused('wake-called-not-true', 'called is true or left out');
-  return { when, why: rule.why ?? null, expiresAt: 'expires' in rule ? now + rule.expires * 1000 : null, ...(rule.called ? { called: true } : {}) };
+  return { when, ...(filter ? { filter } : {}), why: rule.why ?? null, expiresAt: 'expires' in rule ? now + rule.expires * 1000 : null, ...(rule.called ? { called: true } : {}) };
 }
 
 /** The `budget` change: `{hour}` from a name or a number, `{day}` from `--day <n>`. Refuses by name. */
@@ -114,7 +116,7 @@ export class Wakes {
     let any = false;
     this.rules = this.rules.filter((r) => r.expiresAt === null || r.expiresAt > now);
     for (const r of this.rules) {
-      if (!matches(r.when, event, this.self)) continue;
+      if (!r.when || !matches(r.when, event, this.self)) continue;
       if (r.called && event.name === 'souls:said' && !saysName(event.fields?.[1], this.nameOf())) continue;
       r.fired++;
       any = true;
@@ -219,7 +221,7 @@ export class Wakes {
 
   listed() {
     return {
-      rules: this.rules.map((r) => ({ id: r.id, when: r.when, why: r.why, fired: r.fired, ...(r.called ? { called: true } : {}),
+      rules: this.rules.map((r) => ({ id: r.id, when: r.when, ...(r.filter ? { filter: r.filter } : {}), why: r.why, fired: r.fired, ...(r.called ? { called: true } : {}),
         expiresAt: r.expiresAt === null ? null : new Date(r.expiresAt).toISOString() })),
       discarded: this.discarded, queued: this.queue, held: this.held.reduce((n, g) => n + g.wakes.length, 0),
     };

@@ -23,10 +23,18 @@ It prints one table (the columns below) that the recipes for named harnesses quo
 ## A harness under test
 
 `--harness` names a module whose `makeHarness(ctx)` returns `{ name, version, recipe, start(), kill(), killed,
-stopped, killOnNextHand }`. `ctx` gives the seat (`soul`, `folder`, `env`), `command(words)` (the client, as the
+stopped, killOnNextHand }`, and `idleTurns(ms)` when its recipe takes turns while idle (step 3 allows that many; 0
+otherwise). `ctx` gives the seat (`soul`, `folder`, `env`), `command(words)` (the client, as the
 harness would run it), and `turns`, where the harness pushes `{ at, lines, closed }` for each turn it starts.
 [`script.mjs`](script.mjs) is the reference: recipe B done by a script, no model. Its numbers are the client's floor.
 A real harness (Claude Code run headless, Codex, OpenClaw) is wrapped the same way by K26 and K27.
+
+- [`recipes.mjs`](recipes.mjs) (K27): recipes C (`KIT_RECIPE=C`, a blocking `next --within`) and D (`KIT_RECIPE=D`,
+  `next --now` on a schedule) done by a script; `KIT_EVERY=20s` is the limit or the interval.
+- [`hermes.mjs`](hermes.mjs) (K27): Hermes Agent's own wake path, recipe B, through
+  [`hermes-bridge.py`](hermes-bridge.py) run by an installed Hermes's Python (`HERMES_PYTHON`); a script is the model.
+
+The results, per harness, are in section 5 of the contract and in `help harnesses`.
 
 Not run yet: check 9 (the wake budget across six firings: words of others are not yet charged to the one budget) and
 the plan step (`plan` is K28's); their rows say so.

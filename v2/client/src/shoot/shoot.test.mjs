@@ -125,7 +125,7 @@ test('#5934 A3: the answer names the browser that drew it, and the words name th
   assert.equal(shell.browser, 'default', 'only the headless shell: Playwright\'s default drew it');
   assert.match(NO_BROWSER, /npx playwright install chromium/);
   assert.match(NO_BROWSER, /--only-shell/);
-  const pictures = help(home, null, 'pictures');
-  assert.match(pictures.browser, /npx playwright install chromium/);
-  assert.deepEqual(Object.keys(pictures.cameras), ['eyes', 'aimed', 'page']);
+  const pictures = help(home, null, 'pictures').text; // K32 (#6083): the pictures page
+  assert.match(pictures, /npx playwright install chromium/);
+  for (const camera of ['eyes', 'aimed', 'page']) assert.ok(pictures.includes(`("${camera}")`), camera);
 });

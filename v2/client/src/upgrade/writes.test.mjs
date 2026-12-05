@@ -238,6 +238,7 @@ test('#6071 escape hatch: a Soul of the earlier line takes its new id by a renam
 });
 
 test('#6071 A5: the skill\'s upgrade line says the owner\'s data is kept', () => {
-  const line = readFileSync(join(here, '../../skill/SKILL.md'), 'utf8').split('\n').find((l) => l.startsWith('- **First rule:**'));
+  // K32 (#6083): the upgrade rule is the core's first step of a session.
+  const line = readFileSync(join(here, '../../skill/SKILL.md'), 'utf8').split('\n').find((l) => l.startsWith('1. `upgrade`'));
   assert.match(line, /`upgrade`[^\n]*data is kept/);
 });
