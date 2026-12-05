@@ -151,7 +151,8 @@
 // - **Holds a copy of its scope** (R5's `sync::Copy`, in WASM memory). On a fresh stream, when the gateway answers
 //   `stream.cannot-resume`, or when it holds nothing yet, it compares and descends through the gateway (R5b, #3164),
 //   up to SYNC_WINDOW requests in flight (N12), then takes the hashes' version as its cursor and carries on with the stream. It counts as
-//   connected, and sends intents, only once its copy is current.
+//   connected, and sends intents, only once its copy is current. K07: the copy is saved in the runtime folder and
+//   loaded at start (`saved-copy.mjs`), so a restart compares from what it knew and fetches only what changed.
 // - **Each intent is sent at most once**: its sequence is written to disk before it goes out, and nothing resends
 //   it. An intent sent and not answered by the next sign-in stays `unanswered` in `status`.
 //
@@ -215,6 +216,7 @@ import { historyAnswer, inspect, suggestionFor, thingOf, bind as bindInspect } f
 import { calendar, bind as bindCalendar } from './ops-calendar.mjs';
 import { converse, give, joinActivity, bind as bindTogether } from './ops-together.mjs';
 import { carry, bind as bindCarry } from './ops-carry.mjs';
+import { CopySaver, identityOf, loadInto, readSaved, setAside } from './saved-copy.mjs';
 export { nowLine } from './ops-prayers.mjs';
 
 // gatewayd's `REPLACED`: another client of this Soul signed in, and this socket was let go; or, asked only if free, a
@@ -798,8 +800,8 @@ function syncAnswer(sock, n, refused, bytes) {
   // An answer to a request since given up is not this sync's.
   if (!syncing || (syncing.step === 'hashes' ? n !== syncing.n : !syncing.out.has(n))) return;
   if (refused !== '-') throw new Error(`sync refused: ${refused}`);
-  if (syncing.step === 'hashes') { syncing.version = copy.onHashes(bytes); syncing.step = 'records'; }
-  else { copy.onRecords(bytes); takeRecords(copy, bytes, syncing.out.get(n)); syncing.out.delete(n); } // decoded a round at a time
+  if (syncing.step === 'hashes') { syncing.version = copy.onHashes(bytes); syncing.hashes = bytes; syncing.step = 'records'; }
+  else { copy.onRecords(bytes); takeRecords(copy, bytes, syncing.out.get(n)); copySaver.took(syncing.out.get(n), bytes); syncing.out.delete(n); } // decoded a round at a time
   // N12: up to SYNC_WINDOW records requests in flight; what an answer names below is asked for at once.
   while (syncing.out.size < SYNC_WINDOW) {
     const m = ++asked, next = copy.next(BigInt(m));
@@ -809,6 +811,9 @@ function syncAnswer(sock, n, refused, bytes) {
   }
   if (syncing.out.size > 0) { awaitAnswer(sock); return; } // each answer moves the deadline, not only a send
   const done = { kind: syncing.kind, ms: Math.round(performance.now() - syncing.t0), ...JSON.parse(copy.finish()) };
+  // K07: saved off the command path, after a sync that changed the roots (at most once every 30 s)
+  const snapshot = done.kind !== 'refresh' && done.kind !== 'follow';
+  copySaver.synced({ hashes: syncing.hashes, version: syncing.version, cursor: snapshot ? syncing.version : state.cursor, changed: done.changed > 0, held: done.held, heldBytes: done.heldBytes });
   clearTimeout(syncing.timer);
   const t = performance.now();
   if (syncing.version !== copyVersion) changedAt = t;
@@ -2397,6 +2402,7 @@ function stop(c, said, quit = false) {
     clearInterval(beating);
     ws?.close();
     server.close();
+    copySaver?.stop(); // K07: what the copy took since its last save
     releaseLock();
     ended = true;
   }
@@ -2434,6 +2440,23 @@ server.on('error', (e) => {
   releaseLock();
   process.exit(5);
 });
+// K07: the copy as it was saved, given to the copy as a sync would be; then the world's hashes are compared as always.
+// One that is not this seat's, not whole or fails a hash is set aside and the copy begins from nothing.
+let copySaver;
+{
+  const identity = identityOf(seat), saved = readSaved(rt, identity);
+  let loaded = null;
+  if (saved.head) {
+    try {
+      const l = loadInto(copy, saved);
+      loaded = saved;
+      copyVersion = l.version;
+      log(`copy: ${l.held} records loaded from disk in ${l.ms} ms`);
+    } catch (e) { log(`copy: the saved copy did not load (${String(e.message ?? e).slice(0, 80)}); set aside`); }
+  } else if (saved.why !== 'none') log(`copy: the saved copy is not this seat's or not whole (${saved.why}); set aside`);
+  if (!loaded && saved.why !== 'none') setAside(rt);
+  copySaver = new CopySaver({ paths: rt, identity, copy, loaded, log, ended: () => ended });
+}
 rmSync(rt.socket, { force: true });
 beat(); // before the first answer, so it lists what was missed while off
 const beating = setInterval(beat, BEAT_MS);

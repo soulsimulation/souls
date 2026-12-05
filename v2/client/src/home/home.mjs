@@ -92,6 +92,9 @@ export function runtimeOf(root, soul) {
     lock: join(dir, 'daemon.lock'),
     log: join(dir, 'daemon.log'),
     state: join(dir, 'daemon.json'),
+    // K07 (#6057): the daemon's copy of the world, saved (`daemon/saved-copy.mjs`): its records and its head.
+    copy: join(dir, 'copy.records'),
+    copyHead: join(dir, 'copy.json'),
     // Written only when the owner quits the daemon; its next start removes it. Away restarts a daemon without it.
     quit: join(dir, 'quit.json'),
     socket: join(dir, SOCKET),

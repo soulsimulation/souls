@@ -100,8 +100,8 @@ test('C11 A2, A3: a first sync of 30,000 records completes; it emits synced, whi
   assert.deepEqual(w.events.map((e) => [e.kind, e.sync]), [['synced', 'snapshot']]);
 
   // A2: a later sign-in resumes, with no sync-missing. The Soul acts once first, so the gateway keeps a frame for
-  // it to resume after (a grant it has sent nothing is told stream.cannot-resume, I1). A new process holds no copy, so
-  // it takes the scope again, on one socket.
+  // it to resume after (a grant it has sent nothing is told stream.cannot-resume, I1). K07: the new process loads the
+  // copy its predecessor saved, so it takes no snapshot again: it compares and fetches only what changed.
   await request(rt.socket, { op: 'act', verb: 'r2:switch_on', target: `${SCOPE}-3` });
   await waitFor(async () => (await status()).answered === 1, 30_000);
   await request(rt.socket, { op: 'stop' });
@@ -112,7 +112,8 @@ test('C11 A2, A3: a first sync of 30,000 records completes; it emits synced, whi
   assert.equal(again.resumed, 1, tails());
   assert.equal(again.cannotResume, 0);
   assert.equal(again.drops, 0, tails());
-  assert.deepEqual(again.syncs.map((x) => [x.kind, x.held]), [['snapshot', sync.held]]);
+  assert.deepEqual(again.syncs, [], 'no snapshot: the saved copy was loaded');
+  assert.match(readFileSync(rt.log, 'utf8'), /copy: \d+ records loaded from disk/);
   assert.deepEqual(Object.keys(again.roots), Object.keys(s.roots)); // the same scope (its hash moved: the lamp is on)
   assert.doesNotMatch(readFileSync(rt.log, 'utf8'), /sync-missing|frame refused/);
   if (process.env.C11_REPORT) {

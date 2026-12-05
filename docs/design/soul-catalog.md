@@ -194,7 +194,8 @@ sync. The one thing that needs a release once is the `eden:part` entry reaching 
 
 ## 7. The copy on disk
 
-Saved under the Soul's own folder (K23 names the path), as two files:
+Saved under the Soul's own folder (K07: `souls/<id>/runtime/copy.records` and `copy.json`,
+`v2/client/src/daemon/saved-copy.mjs`), as two files:
 
 - **records**: every record the copy holds, appended as `hash, length, bytes`. A record never changes (its hash names
   it), so saving is appending the new ones.
