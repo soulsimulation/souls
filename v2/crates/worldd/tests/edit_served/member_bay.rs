@@ -338,19 +338,31 @@ fn a1_v1_sixth_beam_east_stock_native_pickup_diagnostic() {
     .unwrap();
     let entries = json::Value::Obj(seeded_entries(&c.w));
     let entry = entries.get("mars:deck_beam").unwrap();
-    let json::Value::Int(stand) = entry
-        .get("state")
-        .unwrap()
-        .get("member_stand_mm")
-        .unwrap()
-        .get("default")
-        .unwrap()
-    else {
-        panic!("authored carrier stations")
+    let distance = |name: &str| {
+        let field = entry.get("state").unwrap().get(name).unwrap();
+        assert_eq!(field.get("type").and_then(json::Value::str), Some("int"));
+        assert_eq!(field.get("unit").and_then(json::Value::str), Some("mm"));
+        let json::Value::Int(value) = field.get("default").unwrap() else {
+            panic!("authored carrier station distance")
+        };
+        i64::try_from(*value).unwrap().checked_mul(1000).unwrap()
     };
-    let stand = i64::try_from(*stand).unwrap() * 1000;
-    for (i, offset) in workers.iter().zip([stand, -stand]) {
-        let station = actual.point(v3(0, 0, offset)).unwrap();
+    let stand = distance("member_stand_mm");
+    let across = distance("member_across_mm");
+    let load = sim::activity::carry::Load::of(entry).unwrap();
+    let axis = load
+        .lies_along(actual.rot)
+        .unwrap()
+        .expect("actual loose beam lies along the ground");
+    let middle = actual.point(load.middle).unwrap();
+    // The same nonstanding front/+across and back/-across stations as native take_places.
+    for (i, station) in workers.iter().zip([[stand, across], [-stand, -across]]) {
+        let along = sim::activity::carry::Load::stand_at([0, 0], axis, [station[0], 0]);
+        let across = sim::activity::carry::Load::stand_at([0, 0], axis, [0, station[1]]);
+        let station = v3(middle.x, 0, middle.z)
+            .plus(v3(along[0], 0, along[1]))
+            .and_then(|p| p.plus(v3(across[0], 0, across[1])))
+            .unwrap();
         c.hands[*i].walk_to(c.w.ground, station);
     }
     for i in &workers {
@@ -502,12 +514,35 @@ fn a1_v1_sixth_beam_east_stock_native_pickup_diagnostic() {
             if node.parent() != Some(*crew) && activity.parent() != Some(held.load) {
                 continue;
             }
-            let material = sim::ground::scene::xform_to(
-                tree,
-                tree.handle(held.load).unwrap(),
-                tree.handle(c.w.ground).unwrap(),
-            )
-            .unwrap();
+            let material = if node.parent() == Some(*crew) {
+                assert_eq!(node.slot(), Some(sim::activity::carry::SLOT));
+                let held = node.place().expect("actual carried load placement");
+                assert_eq!(held.support, Support::Slot);
+                let crew_pose = sim::ground::scene::xform_to(
+                    tree,
+                    tree.handle(*crew).unwrap(),
+                    tree.handle(c.w.ground).unwrap(),
+                )
+                .unwrap();
+                sim::ground::scene::Xform {
+                    pos: crew_pose.point(held.position).unwrap(),
+                    rot: crew_pose.rot.then(held.orientation).unwrap(),
+                }
+            } else {
+                assert_eq!(
+                    node.parent(),
+                    Some(c.site),
+                    "direct transform is only for actually seated material"
+                );
+                assert!(node.slot().is_some());
+                assert_eq!(node.place().unwrap().support, Support::Slot);
+                sim::ground::scene::xform_to(
+                    tree,
+                    tree.handle(held.load).unwrap(),
+                    tree.handle(c.w.ground).unwrap(),
+                )
+                .unwrap()
+            };
             for hold in &held.holds {
                 let feet = bodies[&hold.body];
                 assert!(matches!(feet.support,
