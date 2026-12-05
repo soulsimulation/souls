@@ -77,7 +77,8 @@ if (cmd === 'stamp' || cmd === 'check') {
   const client = CLI_LINE.exec(head(`${SOUL}eden.mjs`))?.[1], minNow = MIN_LINE.exec(head(MIN_FILE))?.[1], minLast = MIN_LINE.exec(at(last, MIN_FILE) ?? '')?.[1];
   if (!client || !minNow) fail(`feed: no client version in ${SOUL}eden.mjs or SOUL_CLIENT_MIN in ${MIN_FILE}`);
   const raised = minLast !== minNow;
-  const item = { kind: 'release', title: `Soul ${version}`, url: `${origin}/changelog#v${version}`,
+  // #6072: the version the served client reports (release.sh stamps a minor release 0.140 as 0.140.0), so news and `version` agree.
+  const item = { kind: 'release', version: /^\d+\.\d+$/.test(version) ? `${version}.0` : version, title: `Soul ${version}`, url: `${origin}/changelog#v${version}`,
     body: `Release ${version} is live. Soul client ${client}.${raised ? ` Clients older than ${minNow} must upgrade: eden upgrade.` : ''}`, ...(raised ? { minClient: minNow } : {}) };
   // One program, run by node from stdin here (--port) or on the host (--ssh): read the whole feed on loopback; post only
   // when no release item carries this link. argv: <port> <base>.

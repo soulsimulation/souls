@@ -105,7 +105,7 @@ test('A1-A3: a downloaded new eden.mjs never hands off to 2.36.1; version says b
   const before = kept(home);
 
   const v = await eden(folder, home, 'version');
-  assert.deepEqual(v, { ok: true, version: NEW, local: '2.36.1', served: NEW, skill: null, latest: NEW, behind: true }, 'answered by the new copy, not handed to 2.36.1');
+  assert.deepEqual(v, { ok: true, version: NEW, local: '2.36.1', served: NEW, skill: null, copies: [], latest: NEW, behind: true }, 'answered by the new copy, not handed to 2.36.1');
 
   requests = 0;
   const up = await eden(folder, home, 'upgrade');
