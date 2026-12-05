@@ -4345,6 +4345,13 @@ impl Engine {
         now: Micros,
     ) -> Vec<Effect> {
         let mut tree = live.frozen();
+        let pending = match self.departing_parent_leaves(&tree, soul, Some(body)) {
+            Ok(pending) => pending,
+            Err(r) => {
+                eprintln!("worldd: a retiring parent leave was not read: {r}");
+                Vec::new()
+            }
+        };
         let ask = Ask {
             soul,
             intent,
@@ -4415,7 +4422,8 @@ impl Engine {
                 }
             }
         }
-        self.activities
+        let mut effects: Vec<_> = self
+            .activities
             .stream
             .drain(..)
             .map(|mut e| {
@@ -4423,7 +4431,13 @@ impl Engine {
                 e.envelope.actor = Actor::Soul(soul);
                 e
             })
-            .collect()
+            .collect();
+        let first = self.out.len();
+        if let Err(r) = self.complete_departed_parent_leaves(&mut tree, pending, now) {
+            eprintln!("worldd: a retiring parent leave was not completed: {r}");
+        }
+        effects.extend(self.out.drain(first..));
+        effects
     }
 
     /// Crew `activity`, holding its part with no carry, loses `body`'s hold (#5067): its side place and its grip.
@@ -4477,6 +4491,10 @@ impl Engine {
             .collect();
         self.collect(None);
         for e in &mut self.out[first..] {
+            // A completed accepted Leave retains its original receipt provenance.
+            if matches!(e.envelope.cause, Cause::Intent(id) if self.answered.contains(&id)) {
+                continue;
+            }
             e.envelope.cause = Cause::World;
             e.envelope.actor = Actor::World;
         }
@@ -4518,6 +4536,13 @@ impl Engine {
         since: Micros,
         now: Micros,
     ) -> bool {
+        let pending = match self.departing_parent_leaves(tree, soul, None) {
+            Ok(pending) => pending,
+            Err(r) => {
+                eprintln!("worldd: a gone parent leave was not read: {r}");
+                return false;
+            }
+        };
         let world = (now, Actor::World, Cause::World);
         let mut done = true;
         for activity in self.activities.ids() {
@@ -4656,6 +4681,10 @@ impl Engine {
                     s.ended(activity);
                 }
             }
+        }
+        if let Err(r) = self.complete_departed_parent_leaves(tree, pending, now) {
+            eprintln!("worldd: a gone parent leave was not completed: {r}");
+            done = false;
         }
         done
     }

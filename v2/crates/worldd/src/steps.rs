@@ -1161,6 +1161,61 @@ impl Engine {
         Ok(pending)
     }
 
+    /// Capture accepted obligations while both the current parent and its children are still present.
+    pub(super) fn departing_parent_leaves(
+        &self,
+        tree: &Tree,
+        soul: Id,
+        body: Option<Id>,
+    ) -> R<Vec<(Id, Act)>> {
+        let mut pending = Vec::new();
+        for (parent, kind, members) in self.activities.memberships() {
+            if self.member_mode(kind) != Some("assembly") {
+                continue;
+            }
+            for member in members
+                .iter()
+                .filter(|m| m.soul == soul && body.is_none_or(|body| m.body == body))
+            {
+                let query = Act {
+                    id: member.intent,
+                    soul,
+                    body: member.body,
+                    verb: Verb::Leave,
+                    target: Some(parent),
+                    params: BTreeMap::new(),
+                };
+                pending.extend(self.parent_leave_obligations(tree, &query)?);
+            }
+        }
+        Ok(pending)
+    }
+
+    /// A child-only or refused departure leaves the original parent obligation open.
+    pub(super) fn complete_departed_parent_leaves(
+        &mut self,
+        tree: &mut Tree,
+        pending: Vec<(Id, Act)>,
+        now: Micros,
+    ) -> R<()> {
+        for (child, leave) in pending {
+            if leave.target.is_some_and(|parent| {
+                self.activities.members(parent).is_some_and(|members| {
+                    members
+                        .iter()
+                        .any(|m| m.body == leave.body && m.soul == leave.soul)
+                })
+            }) {
+                continue;
+            }
+            self.retire_parent_leave(tree, child, &leave, now)?;
+            if !self.answered.contains(&leave.id) {
+                self.answered.push(leave.id);
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn retire_parent_leave(
         &mut self,
         tree: &mut Tree,
@@ -4201,6 +4256,16 @@ mod leave_tests {
     }
 
     #[test]
+    fn gone_parent_departure_completes_pending_leave_before_rejoining() {
+        leave_child(LeaveCase::PendingTake(TakeBoundary::Gone));
+    }
+
+    #[test]
+    fn retiring_parent_departure_completes_pending_leave_before_rejoining() {
+        leave_child(LeaveCase::PendingTake(TakeBoundary::Retiring));
+    }
+
+    #[test]
     fn first_carrier_leaves_before_generic_lift_commit() {
         leave_child(LeaveCase::PendingLiftDeparture);
     }
@@ -4317,6 +4382,8 @@ mod leave_tests {
         NewerJoin,
         Rejoin,
         Durable,
+        Gone,
+        Retiring,
     }
 
     fn leave_child(case: LeaveCase) {
@@ -5958,14 +6025,38 @@ mod leave_tests {
                     }
                     return;
                 }
-                if boundary == TakeBoundary::Rejoin {
+                if matches!(boundary, TakeBoundary::Gone | TakeBoundary::Retiring) {
+                    if boundary == TakeBoundary::Gone {
+                        assert!(e.gone(&tree, &mut c, &[(soul, 0)], 2_005).is_empty());
+                    } else {
+                        let effects =
+                            e.retiring(&tree, &mut c, body, mint.mint().unwrap(), soul, 2_005);
+                        e.out.extend(effects);
+                    }
+                    flush(&mut e, &mut tree);
+                    for activity in [parent, child] {
+                        let members = e.activities.members(activity).unwrap();
+                        assert!(!members.iter().any(|m| m.body == body && m.soul == soul));
+                        assert!(
+                            members
+                                .iter()
+                                .any(|m| m.body == partner && m.soul == partner_soul)
+                        );
+                    }
+                }
+                if matches!(
+                    boundary,
+                    TakeBoundary::Rejoin | TakeBoundary::Gone | TakeBoundary::Retiring
+                ) {
                     let departure = Act {
                         id: mint.mint().unwrap(),
                         ..leave.clone()
                     };
-                    e.act(&tree, &mut c, &mut slots, &town, &departure, 2_005)
-                        .unwrap();
-                    flush(&mut e, &mut tree);
+                    if boundary == TakeBoundary::Rejoin {
+                        e.act(&tree, &mut c, &mut slots, &town, &departure, 2_005)
+                            .unwrap();
+                        flush(&mut e, &mut tree);
+                    }
                     assert_eq!(
                         e.answered(),
                         vec![leave.id],

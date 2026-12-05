@@ -5718,6 +5718,12 @@ impl Clock {
         let mut effects = self.forms.out();
         let mut assembled = (Vec::new(), Vec::new());
         if let Some(e) = self.engine.as_mut() {
+            // Acts and direct departures can finish older accepted Leaves after start_forms' drain.
+            for id in e.answered() {
+                if !self.engine_done.contains(&id) {
+                    self.engine_done.push(id);
+                }
+            }
             effects.extend(e.out());
             assembled = e.assembled();
         }
