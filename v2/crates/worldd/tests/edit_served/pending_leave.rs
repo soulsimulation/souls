@@ -545,22 +545,38 @@ fn last_holder_leave_survives_deadline_restart_and_helper_lowering_once() {
 
 #[test]
 fn an_ordinary_act_still_times_out_without_a_checker() {
+    use std::sync::atomic::{AtomicI64, Ordering};
     use worldd::checkers::toggles;
+
+    // Hold the free-running clock until Arrival has crossed its FIFO service barrier,
+    // then make overdue ticks catch up without depending on machine speed.
+    struct HeldClock(Arc<AtomicI64>);
+    impl sim::clock::Clock for HeldClock {
+        fn now(&mut self) -> i64 {
+            self.0.load(Ordering::SeqCst)
+        }
+        fn sleep_until(&mut self, at: i64) {
+            let wait = at - self.now();
+            if wait > 0 {
+                std::thread::sleep(Duration::from_micros(wait as u64));
+            }
+        }
+    }
     let fixture = toggles::World::build(1, 4, 0);
     let lineage = fixture.replica.header().lineage;
     let zone = fixture.replica.header().zone;
     let (body, thing) = fixture.pairs[3];
     let mut cfg = answers::Config::new(lineage, 1);
     cfg.tick = Duration::from_millis(10);
+    let origin = i64::try_from(cfg.tick.as_micros()).unwrap();
+    let clock = Arc::new(AtomicI64::new(origin));
     cfg.checkers = 0;
     cfg.deadline = 100_000;
-    let world = answers::start(
-        fixture.replica,
-        toggles::rules(),
-        sim::log::Mem::default(),
-        cfg,
-    )
-    .unwrap();
+    cfg.rate = None;
+    cfg.clock = Some(Box::new(HeldClock(Arc::clone(&clock))));
+    let tick_us = u64::try_from(cfg.tick.as_micros()).unwrap();
+    let store = sim::log::Mem::default();
+    let world = answers::start(fixture.replica, toggles::rules(), store.clone(), cfg).unwrap();
     let intent = Intent {
         actor: Actor::Soul(body),
         verb: Name::new("r2:switch_on").unwrap(),
@@ -582,12 +598,70 @@ fn an_ordinary_act_still_times_out_without_a_checker() {
         reflex: false,
     };
     let (tx, rx) = channel();
-    let started = Instant::now();
     assert!(world.door().arrive(encode(&intent.to_value()).unwrap(), tx));
+    let (done, consumed) = channel();
+    world
+        .events
+        .send(answers::Event::RunTo { tick: 0, done })
+        .unwrap();
+    // In a free-running world RunTo acknowledges earlier FIFO events; it does not advance time.
+    consumed.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(matches!(
+        rx.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    ));
+    clock.store(origin + 200_000, Ordering::SeqCst);
+    let (done, _woken) = channel();
+    world
+        .events
+        .send(answers::Event::RunTo { tick: 0, done })
+        .unwrap();
     let frame = rx.recv_timeout(Duration::from_secs(10)).unwrap();
     let got = read_answer(&decode(&frame).unwrap().value);
     assert_eq!(got.kind, 2);
     assert_eq!(got.reason, answers::TIMED_OUT);
-    assert!(started.elapsed() >= Duration::from_millis(100));
     world.stop();
+
+    let disk = store.0.lock().unwrap();
+    let records = sim::log::recover(&disk.bytes[..disk.durable])
+        .unwrap()
+        .records;
+    let admitted: Vec<_> = sim::recorder::inputs(&records)
+        .unwrap()
+        .into_iter()
+        .flat_map(|(tick, inputs)| inputs.into_iter().map(move |input| (tick, input)))
+        .filter_map(|(tick, input)| match input {
+            sim::recorder::Input::Intent { id, soul, verb, .. }
+                if soul == body && verb == intent.verb =>
+            {
+                Some((tick, id))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(admitted.len(), 1, "one actual ordinary intent admission");
+    let (admitted_tick, id) = admitted[0];
+    let parts: Vec<_> = records
+        .iter()
+        .filter(|record| !sim::recorder::is_input(record))
+        .map(|record| Part::read(record).unwrap())
+        .collect();
+    let receipts = terminal_parts(&parts, id);
+    assert_eq!(receipts.len(), 1, "one durable terminal timeout receipt");
+    assert_eq!(receipts[0].kind, 2);
+    assert_eq!(receipts[0].reason, answers::TIMED_OUT);
+    let ended: Vec<_> = parts
+        .iter()
+        .filter(|part| !terminal_parts(std::slice::from_ref(part), id).is_empty())
+        .map(|part| match part.rest.get(&answers::TICK) {
+            Some(Value::Uint(tick)) => *tick,
+            _ => panic!("terminal receipt has its native tick"),
+        })
+        .collect();
+    assert_eq!(ended.len(), 1);
+    let elapsed = ended[0].checked_sub(admitted_tick).unwrap() * tick_us;
+    assert_eq!(
+        elapsed, 100_000,
+        "ordinary deadline uses native elapsed time"
+    );
 }
