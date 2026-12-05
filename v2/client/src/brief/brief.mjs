@@ -9,8 +9,10 @@
 // - **work**: group work near that wants hands (crew offers to me, crews short of carriers), as the client reads it
 //   from the copy (`../carry/carry.mjs` `workLines`).
 // - **me**: what my body is doing (its act still going, else seated or standing) and what it holds.
-// - **cards outward**: the places around my room by name and kind: its parent and the parent's other places. The
-//   world beyond the room is never shown as counts and never shown whole: it is searched with `find`.
+// - **place**: the named place my body is in by the places' outlines (K16, `inside.mjs`), a cinema in a hall.
+// - **cards outward**: the places around my room by name and kind: its parent and the parent's other places, then the
+//   named places near my body (K16). The world beyond the room is never shown as counts and never shown whole: it is
+//   searched with `find`.
 // - **heard**: what was said to me and near me since my last turn, by whom, newest last, capped (C6, #3390).
 // - **changed**: what changed since my last turn, by name, capped, the rest counted.
 // - **age**: how old the copy is.
@@ -18,6 +20,7 @@
 // Things are named, never given as coordinates (a distance is not one). Text from the world or other Souls is quoted as data.
 
 import { asName, wordsOf } from './copy.mjs';
+import { insideOf, placesAround } from './inside.mjs';
 
 export const BRIEF_MOST = 2000;
 /** Names in the order a person reads them: cup 9 before cup 10. One collator for every compare: `localeCompare` with
@@ -177,9 +180,13 @@ export function brief(rows, { me, places, changes = [], heard = [], doing = [], 
   const near = souls.filter((s) => s.m <= SOULS_NEAR_M).slice(0, SOULS_SHOWN).map((s) => `${s.name} (${metresText(s.m)})`);
   const cards = [parent, ...[...rows.values()].filter((r) => parent && r.parent === parent.id && r.id !== room.id && r.children > 0)]
     .filter(Boolean).slice(0, CARDS_SHOWN).map((r) => ({ name: r.name, kind: r.kind }));
+  // K16: the named places that hold my body by their outlines (nearest first), and the others around it, as cards.
+  const named = at ? namedAt(rows, at.body.id) : null;
+  if (named) cards.push(...named.around);
   const out = {
     ...(version !== undefined ? { at: version } : {}),
     room: { name: places?.get(room.id)?.name ?? room.name, kind: room.kind, ...(room.path.length ? { in: room.path.slice(-2).reverse().join(', ') } : {}) },
+    ...(named?.place ? { place: named.place } : {}),
     ...(at?.seat ? { seat: { name: at.seat.name, kind: at.seat.kind, id: at.seat.id } } : {}),
     ...(now ? { doing: now } : {}),
     ...(holding ? { holding: holding.length ? holding : 'nothing' } : {}),
@@ -220,6 +227,24 @@ export function brief(rows, { me, places, changes = [], heard = [], doing = [], 
   if (changes.length > CHANGED_SHOWN) out.left.push(`${changes.length - CHANGED_SHOWN} more changes not named`);
   out.left.push('the world beyond these places: search it with find');
   return out;
+}
+
+/** How far a named place may be for `look` to list it around my body, metres, and how many it lists. */
+export const NAMED_NEAR_M = 50, NAMED_SHOWN = 4;
+/**
+ * K16 (#6066): the named place my body is in, by the places' outlines (`inside.mjs`): `place`, `{name, id}` of the
+ * nearest, with the others holding it as `in`; and `around`, the other named places within NAMED_NEAR_M as cards,
+ * nearest first, `{name, kind, id, away}`. A place named by its kind and counter is none.
+ */
+export function namedAt(rows, id) {
+  const holding = insideOf(rows).of(id).filter((g) => g.row.titled);
+  const first = holding[0], others = holding.slice(1, 3).map((g) => g.row.name);
+  const place = first ? { name: first.row.name, id: first.id, ...(others.length ? { in: others.join(', ') } : {}) } : null;
+  const held = new Set(holding.map((g) => g.id));
+  const around = placesAround(rows, id, { metres: NAMED_NEAR_M, most: NAMED_SHOWN + held.size })
+    .filter(({ place: g }) => !held.has(g.id)).slice(0, NAMED_SHOWN)
+    .map(({ place: g, m }) => ({ name: g.row.name, kind: g.row.kind, id: g.id, away: metresText(m) }));
+  return { place, around };
 }
 
 /**

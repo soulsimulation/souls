@@ -424,8 +424,14 @@ function nodeOf(copy, d, at, own, kindOf) {
   if (origin instanceof Uint8Array && origin.length <= 200) Object.defineProperty(row, 'origin', { value: Buffer.from(origin).toString('utf8') });
   // A room's outline ([[x, z] mm, ...], its own frame), for `brief.mjs` `whereOf`: a standing body's node is its
   // floor's, so the room it stands in is found by it; a place's, for the dashboard's map (#6110) (not enumerable: never printed)
+  // K16 (#6066): a place's also for `inside.mjs`: what a named place holds by its outline, under the building and on the
+  // storey its field 107 names (`within`: `{in, level?}`, K14's `[[scope, counter], level?]`)
   const outline = /:(room|place)$/.test(kind) ? fields.get(F_OUTLINE) ?? fields.get(BigInt(F_OUTLINE)) : null;
   if (Array.isArray(outline)) Object.defineProperty(row, 'outline', { value: outline.map((p) => p.map(Number)) });
+  const within = /:place$/.test(kind) ? fields.get(F_PLACE_BUILDING) ?? fields.get(BigInt(F_PLACE_BUILDING)) : null;
+  if (Array.isArray(within) && Array.isArray(within[0]) && within[0][0] instanceof Uint8Array) {
+    Object.defineProperty(row, 'within', { value: { in: idText(within[0]), ...(within.length > 1 ? { level: Number(within[1]) } : {}) } });
+  }
   // #4837: the public words its text fields hold, by field number (a book's title and first page), for `wordsOf`
   // (not enumerable: printed only where an answer names them)
   const said = saidAt(copy, fields);
