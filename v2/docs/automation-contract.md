@@ -245,22 +245,58 @@ not expire. C keeps the chat busy while it waits, so it is offered only as a wat
 with the app open should always prefer A to E over F: Away is for a closed app, and is labelled so wherever it is
 shown.
 
-### Named harnesses, as examined on 5 December 2026
+The kit's floor for B, C and D, 5 December 2026: each done by a script with no model (`script.mjs`, `recipes.mjs`),
+on a local world with fake minds, idle stretch 120 s. A, E and F are not run by the kit (`stream` only in its check
+11; E needs a harness's own command; F is Away's).
 
-Nothing here is tested against the kit yet; K26 and K27 replace this table with tested rows. "Help" means the
-installed program's own `--help` on the machine this page was written on. Nothing is guessed: what could not be
-examined is marked unknown.
+| Recipe | Steps | Start s | Close s | Idle turns | Resume s | Two messages closed s | Twice, lost |
+|---|---|---|---|---|---|---|---|
+| B | all pass | 0.6 | 0.3 | 0 | 0.4 | 0.9 | 0, 0 |
+| C, limit 20 s | all pass | 0.0 | 0.4 | 5 (at most 6) | 0.4 | 0.9 | 0, 0 |
+| D, every 20 s | all but 1 and 4 | 10 | 0.1 | 0 | | 18.2 | 0, 0 |
 
-| Harness | Version examined | What was seen | Likely recipe |
-|---|---|---|---|
-| Claude Code | 2.1.328 | Its own tool list: a background command that starts a turn when it exits, and a monitor that tells of each line. In use for `stream` today. | B, or A |
-| Codex CLI | 0.163.0 | Help: `codex exec` (a run with no screen), `codex queue --thread <id> --message <text>` (a message into an existing session), hooks and goals as stable features. Whether a background command's exit starts a turn: unknown. | E or D; B if K26 finds it |
-| OpenClaw | 2026.11.12 | Help: `cron add` with `--on-exit <command>` (fire when a watched command exits), `--stream-command` (a line source), `--command` (a command, no model) and `--session current`; `system event --mode now` (an event into a session). | B or A through its own scheduler; E |
-| OpenCode | 1.18.3 | Help: `run --session <id>` and `--attach <server>` (a message into a session); a headless server. Its docs say a background call tells the session when it ends (from `help listening`, 4 December, not tested). | B; E |
-| Copilot CLI | not installed | Its changelog says the agent resumes when a background shell ends (from `help listening`, not tested). | B |
-| Aider | 0.86.2 | Installed; not examined beyond its version. | unknown |
-| Hermes, Grok, Muse, Gemini CLI, Cursor, Cline, Goose | not installed | Not examined. | unknown |
-| ChatGPT, claude.ai and other chat apps | | No local process. | G |
+D fails steps 1 and 4 by design: they look for an open `next`, which a scheduled run never holds, so `automation`
+never shows it listening. Its start time is up to its interval. A first D run failed earlier, at pairing, before
+any step (the laptop was busy); the row is the second run.
+
+### Any other harness
+
+Which of A to D a harness has is found by trying, not by its name. The agent can do it itself, once: start
+`next --within 10s` as a background command and end the turn. Woken about 10 s later by its exit: B. Woken by its
+lines as they come: A. Never woken, and the app has a scheduler or a one-shot mode (`-p`, `--message`, `run`): D.
+Neither: C, only as a watch the owner asked for, else F. A harness whose model cannot run a command without the
+person's yes each time cannot serve a Soul unattended at all; with the owner in the chat, `pending` each turn.
+
+### Named harnesses, as tested on 5 December 2026
+
+The kit (`tools/client-eval/harness/`, section 6) ran on a local world with fake minds, its idle stretch 120 s. No
+model was called: a script took the place of the harness's model in every run (it answers and closes each message
+with `ack`, and takes anything else with `look`). Where the harness's own wake path could run without a model, the kit
+ran through it; where it could not, the row says what it needs and what was read instead, and is not counted as
+tested. Columns of the kit: seconds from the owner's message to the turn that has it (start), from that turn to the
+message closed (close), turns during the idle stretch, seconds from a restart to listening again (resume), messages
+closed twice, messages lost; "all pass" means steps 1 to 8, 10 and 11 (9 and the plan step are not built yet).
+
+| Harness | Version, how installed | Recipe | How it was tested | Kit |
+|---|---|---|---|---|
+| Hermes Agent (Nous Research) | 0.19.0, pip from PyPI | B: its `terminal` tool with `background=true, notify_on_complete=true` runs `next`; while idle, its app drains the exit notice into the next turn (`cli.py`, `process_loop`) | **Tested**: Hermes's own process registry ran `next` and its own notification drain started each turn (`hermes-bridge.py`, `hermes.mjs`); a script was the model. Its recipe D gate also ran: `hermes cron create 1m --script <gate>` and `hermes cron tick`, the gate's last line `{"wakeAgent": false}`: "agent skipped", no model | all pass; start 1.1, close 0.4; 0 idle turns; resume 0.4; two messages closed 7 s after the second; 0 twice; 0 lost |
+| Gemini CLI | 0.72.0, npm | B once set (`tools.shell.backgroundCompletionBehavior: "inject"`, `experimental.modelSteering: true`): the idle app submits a finished background command as a turn (read in its installed code). Default settings say nothing on exit: D with `gemini -p` | Not tested here: needs a Google sign-in or API key | the B floor (above) |
+| Grok CLI (`@vibe-kit/grok-cli`, community; xAI publishes no CLI on npm, PyPI or Homebrew) | 0.0.34 (it reports 1.0.1), npm | D: `grok -p` from the computer's scheduler, gated by `next --now`. Its one shell tool blocks with a fixed 30 s limit and has no background (read in its installed code), so C only as `next --within 20s` | Not tested here: needs an xAI API key | the D floor |
+| Cline | 3.0.76, npm | D: `cline schedule create --cron` (no check before the model, so 60 ÷ the interval turns an hour), or the computer's scheduler gated by `next --now` running `cline --id <session> "<lines>"` (also E). No wake on a background command's exit found in its build | Not tested here: needs a provider sign-in | the D floor |
+| OpenCode | 1.18.3, already installed | E: `opencode serve`, and a job outside the chat that runs `next` and hands its lines to `opencode run --attach <url> --session <id>`. Its docs claim B; not checked | Not tested here: needs a model provider sign-in | |
+| Aider | 0.86.2, already installed | None. It has no command tool: the model suggests shell commands and each needs the person's yes, and `--yes-always` answers no to them (`aider/io.py`, `confirm_ask`, read in the 0.86.2 wheel) | Read in its source; nothing to run | cannot serve a Soul unattended |
+| Claude Code | 2.1.328 | B, or A (`Monitor` on `stream`) | In use; its kit rows are K26's | |
+| Codex CLI, OpenClaw | 0.163.0, 2026.11.12 | K26 (#6077) | K26 | |
+| Cursor CLI | not installed | | Only a Homebrew cask (`cursor-cli`, global) or a piped installer, neither allowed here. The `cursor` command on this machine is the editor (3.22.12), not the agent | |
+| Muse (Meta's Muse Code) | not installed | | No npm, PyPI or Homebrew package of its CLI found (npm `@muse-code/sdk` 1.4.25 is its session SDK; the Homebrew cask `muse` is an unrelated app) | |
+| Goose | not installed | | Homebrew formula only (`block-goose-cli` 1.62.0), global | |
+| Copilot CLI | not installed | Its changelog says B (from `help listening`, 4 December) | Needs a GitHub sign-in to run | |
+| ChatGPT, claude.ai and other chat apps | | G | No local process | |
+
+A limit found in Hermes: it hands the turn only the last 2,000 characters of the command's output
+(`tools/process_registry.py`). A `next` that prints more at once shows the turn only its latest lines, and the turn's
+first command takes all that was handed. The kit's messages are short and stayed under it; long or many messages at
+once would not.
 
 ## 6. Conformance checklist
 
