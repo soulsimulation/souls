@@ -193,6 +193,491 @@ fn a1_v1_six_place_prefix_with_normal_two_bay_plan_after_four_joins() {
     c.replay();
 }
 
+/// Three-row authored future-stock staging candidate; later-bay completion remains unproved.
+#[test]
+fn a1_v1_six_place_prefix_with_eastern_future_beam_candidate_after_four_joins() {
+    use super::*;
+    const PLAN: &str = include_str!("member_bay_two_bays_v1.json");
+    const ORIGINAL: &str = include_str!("member_bay_preparation_two_bays_v1.json");
+    const PREPARATION: &str = r#"[
+  {
+    "place": "beam_1_low_l",
+    "op": {
+      "op": "place",
+      "name": 2,
+      "kind": "mars:deck_beam",
+      "in": "fixture-ground",
+      "at": [
+        4.3,
+        0,
+        7.052
+      ],
+      "title": "beam 1 low l"
+    }
+  },
+  {
+    "place": "beam_1_low_r",
+    "op": {
+      "op": "place",
+      "name": 3,
+      "kind": "mars:deck_beam",
+      "in": "fixture-ground",
+      "at": [
+        6.4,
+        0,
+        7.052
+      ],
+      "title": "beam 1 low r"
+    }
+  },
+  {
+    "place": "beam_1_high_l",
+    "op": {
+      "op": "place",
+      "name": 4,
+      "kind": "mars:deck_beam",
+      "in": "fixture-ground",
+      "at": [
+        4.4,
+        0,
+        7.052
+      ],
+      "title": "beam 1 high l"
+    }
+  },
+  {
+    "place": "beam_1_high_r",
+    "op": {
+      "op": "place",
+      "name": 5,
+      "kind": "mars:deck_beam",
+      "in": "fixture-ground",
+      "at": [
+        7,
+        0,
+        7.052
+      ],
+      "title": "beam 1 high r"
+    }
+  },
+  {
+    "place": "beam_2_low_l",
+    "op": {
+      "op": "place",
+      "name": 6,
+      "kind": "mars:deck_beam",
+      "in": "fixture-ground",
+      "at": [
+        7.1,
+        0,
+        9.948
+      ],
+      "title": "beam 2 low l"
+    }
+  },
+  {
+    "place": "beam_2_low_r",
+    "op": {
+      "op": "place",
+      "name": 7,
+      "kind": "mars:deck_beam",
+      "in": "fixture-ground",
+      "at": [
+        7.3,
+        0,
+        9.948
+      ],
+      "title": "beam 2 low r"
+    }
+  },
+  {
+    "place": "beam_2_high_l",
+    "op": {
+      "op": "place",
+      "name": 8,
+      "kind": "mars:deck_beam",
+      "in": "fixture-ground",
+      "at": [
+        7.2,
+        0,
+        9.948
+      ],
+      "title": "beam 2 high l"
+    }
+  },
+  {
+    "place": "beam_2_high_r",
+    "op": {
+      "op": "place",
+      "name": 9,
+      "kind": "mars:deck_beam",
+      "in": "fixture-ground",
+      "at": [
+        7,
+        0,
+        9.948
+      ],
+      "title": "beam 2 high r"
+    }
+  },
+  {
+    "place": "joist_1_1",
+    "op": {
+      "op": "place",
+      "name": 10,
+      "kind": "mars:two_by_four",
+      "in": "fixture-ground",
+      "at": [
+        8.7,
+        0,
+        5.88
+      ],
+      "title": "joist 1 1"
+    }
+  },
+  {
+    "place": "joist_1_2",
+    "op": {
+      "op": "place",
+      "name": 11,
+      "kind": "mars:two_by_four",
+      "in": "fixture-ground",
+      "at": [
+        8.7,
+        0,
+        6.48
+      ],
+      "title": "joist 1 2"
+    }
+  },
+  {
+    "place": "joist_1_3",
+    "op": {
+      "op": "place",
+      "name": 12,
+      "kind": "mars:two_by_four",
+      "in": "fixture-ground",
+      "at": [
+        8.7,
+        0,
+        7.05
+      ],
+      "title": "joist 1 3"
+    }
+  },
+  {
+    "place": "joist_1_4",
+    "op": {
+      "op": "place",
+      "name": 13,
+      "kind": "mars:two_by_four",
+      "in": "fixture-ground",
+      "at": [
+        8.7,
+        0,
+        7.63
+      ],
+      "title": "joist 1 4"
+    }
+  },
+  {
+    "place": "joist_1_5",
+    "op": {
+      "op": "place",
+      "name": 14,
+      "kind": "mars:two_by_four",
+      "in": "fixture-ground",
+      "at": [
+        8.7,
+        0,
+        8.23
+      ],
+      "title": "joist 1 5"
+    }
+  },
+  {
+    "place": "joist_2_1",
+    "op": {
+      "op": "place",
+      "name": 15,
+      "kind": "mars:two_by_four",
+      "in": "fixture-ground",
+      "at": [
+        8.7,
+        0,
+        8.776
+      ],
+      "title": "joist 2 1"
+    }
+  },
+  {
+    "place": "joist_2_2",
+    "op": {
+      "op": "place",
+      "name": 16,
+      "kind": "mars:two_by_four",
+      "in": "fixture-ground",
+      "at": [
+        8.7,
+        0,
+        9.376
+      ],
+      "title": "joist 2 2"
+    }
+  },
+  {
+    "place": "joist_2_3",
+    "op": {
+      "op": "place",
+      "name": 17,
+      "kind": "mars:two_by_four",
+      "in": "fixture-ground",
+      "at": [
+        8.7,
+        0,
+        9.946
+      ],
+      "title": "joist 2 3"
+    }
+  },
+  {
+    "place": "joist_2_4",
+    "op": {
+      "op": "place",
+      "name": 18,
+      "kind": "mars:two_by_four",
+      "in": "fixture-ground",
+      "at": [
+        8.7,
+        0,
+        10.526
+      ],
+      "title": "joist 2 4"
+    }
+  },
+  {
+    "place": "joist_2_5",
+    "op": {
+      "op": "place",
+      "name": 19,
+      "kind": "mars:two_by_four",
+      "in": "fixture-ground",
+      "at": [
+        8.7,
+        0,
+        11.126
+      ],
+      "title": "joist 2 5"
+    }
+  },
+  {
+    "place": "frame_1",
+    "op": {
+      "op": "place",
+      "name": 1,
+      "kind": "mars:rack_upright_12ft",
+      "in": "fixture-ground",
+      "at": [
+        4,
+        0,
+        2.5149999999999997
+      ],
+      "yaw": 90000,
+      "title": "frame 1"
+    }
+  },
+  {
+    "place": "frame_2",
+    "op": {
+      "op": "place",
+      "name": 1,
+      "kind": "mars:rack_upright_12ft",
+      "in": "fixture-ground",
+      "at": [
+        6,
+        0,
+        3.1109999999999998
+      ],
+      "yaw": 90000,
+      "title": "frame 2"
+    }
+  },
+  {
+    "place": "frame_3",
+    "op": {
+      "op": "place",
+      "name": 1,
+      "kind": "mars:rack_upright_12ft",
+      "in": "fixture-ground",
+      "at": [
+        4,
+        0,
+        13.285
+      ],
+      "yaw": -90000,
+      "title": "frame 3"
+    }
+  },
+  {
+    "place": "sheet_1_1",
+    "op": {
+      "op": "place",
+      "name": 1,
+      "kind": "mars:plywood_sheet",
+      "in": "fixture-ground",
+      "at": [
+        8.3,
+        0,
+        4.84
+      ],
+      "title": "sheet 1 1"
+    }
+  },
+  {
+    "place": "sheet_1_2",
+    "op": {
+      "op": "place",
+      "name": 2,
+      "kind": "mars:plywood_sheet",
+      "in": "fixture-ground",
+      "at": [
+        1.5,
+        0,
+        7.659
+      ],
+      "title": "sheet 1 2"
+    }
+  },
+  {
+    "place": "sheet_2_1",
+    "op": {
+      "op": "place",
+      "name": 3,
+      "kind": "mars:plywood_sheet",
+      "in": "fixture-ground",
+      "at": [
+        1.7000000000000002,
+        0,
+        12.636
+      ],
+      "title": "sheet 2 1"
+    }
+  },
+  {
+    "place": "sheet_2_2",
+    "op": {
+      "op": "place",
+      "name": 4,
+      "kind": "mars:plywood_sheet",
+      "in": "fixture-ground",
+      "at": [
+        6.3,
+        0,
+        12.655000000000001
+      ],
+      "title": "sheet 2 2"
+    }
+  }
+]
+"#;
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PLAN.as_bytes())),
+        "cec783201cb0c456a224fbb80c3ddc13a011b90219366ea63afb44e42feb2deb"
+    );
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PREPARATION.as_bytes())),
+        "e044e6f546807fb11f3fce51d057aceb6196c4c9166aeea66b95ecdfb926cb8b"
+    );
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(ORIGINAL.as_bytes())),
+        "bdd0901116272671c1bab61b32c3445fff4cf12e87add0bc60b27dfcfa197326"
+    );
+    let expected = ORIGINAL
+        .replacen("\"at\":[1.6,0,9.948]", "\"at\":[7.1,0,9.948]", 1)
+        .replacen("\"at\":[6.4,0,9.948]", "\"at\":[7.3,0,9.948]", 1)
+        .replacen("\"at\":[1,0,9.948]", "\"at\":[7.2,0,9.948]", 1);
+    assert_eq!(
+        json::parse(PREPARATION).unwrap().to_json(),
+        json::parse(&expected).unwrap().to_json(),
+        "only the three authored future-stock x fields change; formatting is immaterial"
+    );
+    let mut c = super::member_steps::Case::exact_plan_with_preparation(
+        "ms-v1-six-east",
+        PLAN,
+        PREPARATION,
+        4,
+    );
+    assert_eq!(c.places.len(), 25);
+    assert_eq!(c.parts.len(), 25);
+    assert_eq!(
+        c.places
+            .iter()
+            .take(6)
+            .map(|p| p.name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "frame_2",
+            "frame_1",
+            "beam_1_high_l",
+            "beam_1_high_r",
+            "beam_1_low_l",
+            "beam_1_low_r"
+        ]
+    );
+    let (copy, _) = served_copy(&c.w);
+    for place in &c.places {
+        assert!(
+            worldd::assembly::in_slot(copy.tree(), c.site, place.number).is_none(),
+            "no authored progress is seeded: {}",
+            place.name
+        );
+        let node = copy
+            .tree()
+            .node(copy.tree().handle(c.parts[&place.name]).unwrap())
+            .unwrap();
+        assert_eq!(node.parent(), Some(c.w.ground));
+        assert!(matches!(node.place().unwrap().support,
+            Support::Surface { surface, height: 0 } if surface == c.w.ground));
+    }
+    c.join();
+    let joins = c.joins.clone();
+    assert_eq!(joins.len(), 4);
+    high_first_audit_through(&c, 90, 6);
+    assert_eq!(c.joins, joins);
+    assert!(c.hands.iter().all(|h| h.sequence == 1));
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    let (copy, _) = served_copy(&c.w);
+    let tree = copy.tree();
+    for (place, stock) in [
+        ("frame_2", "frame_1"),
+        ("frame_1", "frame_2"),
+        ("beam_1_high_l", "beam_1_high_l"),
+        ("beam_1_high_r", "beam_1_low_l"),
+        ("beam_1_low_l", "beam_1_low_r"),
+        ("beam_1_low_r", "beam_1_high_r"),
+    ] {
+        let slot = c.places.iter().find(|p| p.name == place).unwrap().number;
+        assert_eq!(
+            worldd::assembly::in_slot(tree, c.site, slot),
+            Some(c.parts[stock]),
+            "preserve original first-five assignments and select exact eastern sixth stock"
+        );
+    }
+    let beam = c.parts["beam_1_high_r"];
+    for frame in ["frame_2", "frame_1"] {
+        let slot = c.places.iter().find(|p| p.name == frame).unwrap().number;
+        let stock = worldd::assembly::in_slot(tree, c.site, slot).unwrap();
+        assert!(
+            tree.links_at(beam)
+                .iter()
+                .any(|link| tree.ty(link).as_str() == "mars:joint" && link.other == stock),
+            "the sixth actual beam retains both native frame joints"
+        );
+    }
+    c.replay();
+}
+
 /// Manual native-pickup differential only: this is not a join-only six-place or twenty-five-place build.
 #[test]
 fn a1_v1_sixth_beam_east_stock_native_pickup_diagnostic() {
