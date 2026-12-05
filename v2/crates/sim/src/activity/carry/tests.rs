@@ -132,7 +132,12 @@ fn eden(souls: &[Id]) -> (Tree, Rules, Id, Id) {
         "/../../../.local/import-eden/eden-2026.facts.json"
     );
     let text = std::fs::read_to_string(path).expect("run the exporter first");
-    let im = import_eden::load(&text).expect("Eden loads");
+    with_carry(&text, souls)
+}
+
+/// The world `text` (N1's facts) with the carry's kinds, as [`eden`] has them.
+fn with_carry(text: &str, souls: &[Id]) -> (Tree, Rules, Id, Id) {
+    let im = import_eden::load(text).expect("the world loads");
     let (tree, mut rules) = (im.tree, im.rules);
     let ground = im.nodes["ground"];
     let root = im.nodes["world"];
@@ -2091,5 +2096,200 @@ mod turning {
         } else {
             assert!(on_clock.is_ok_and(|n| n >= 1), "counted in a release build");
         }
+    }
+}
+
+/// #5733 (comment 7432214242): a frame set down within 5 mm of a trestle's leg and taken again. Its held outline (its
+/// bounds as it is held, turned a little from its carriers' line, so wider than the frame) begins inside the leg's box,
+/// and the carry passed that box until the outline had left it (`Carry::began_in`): the take's track then carried the
+/// frame itself into the leg, toward its carriers' middle on the leg's side. On a fixed tick, no clock and no thread.
+mod retake {
+    use replica::ids::{Minter, Scope};
+    use replica::pose::{Quat, Vec3};
+    use replica::rules::json::parse;
+    use replica::world_model::Audience;
+
+    use super::super::{Carry, Fixed, Load, STAND_LIFT, outline};
+    use super::{ACTIVITY, TICK, ask, carry_kind, header, n, with_carry};
+    use crate::activity::Activities;
+
+    const M: i64 = 1_000_000;
+    /// The frame's box, `rack_upright.json`'s `[w, h, d]`, µm: it stands on its origin.
+    const FRAME: [i64; 3] = [1_219_000, 2_438_000, 76_000];
+    /// How near the frame stands to the leg as it was set down, µm: within the 5 mm the fault was seen at (4.6 mm).
+    const GAP: i64 = 4_600;
+    /// How deep the true frame may be measured in the leg, µm, and still count as clear: integer turns round at the
+    /// micrometre, the fault is 20 mm deep and the frame 4.6 mm clear, so a tenth of a millimetre tells them apart.
+    const TOLERANCE: f64 = 100.0;
+
+    fn upright() -> Load {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../content/kinds/construction/rack_upright.json");
+        Load::of(&parse(&std::fs::read_to_string(root).unwrap()).unwrap()).unwrap()
+    }
+
+    /// The frame's own footprint, the test's reading and not the engine's: its crew's node at `(p, q)`, the frame in
+    /// the node's slot at its origin turned `inside` (a turn about the vertical), its four corners at the floor in order.
+    fn frame_ring((p, q): (Vec3, Quat), inside: Quat) -> Vec<[f64; 2]> {
+        let (hw, hd) = (FRAME[0] / 2, FRAME[2] / 2);
+        [(-hw, -hd), (hw, -hd), (hw, hd), (-hw, hd)]
+            .into_iter()
+            .map(|(x, z)| {
+                let v = q
+                    .rotate(inside.rotate(Vec3::new(x, 0, z)).unwrap())
+                    .unwrap();
+                [(p.x + v.x) as f64, (p.z + v.z) as f64]
+            })
+            .collect()
+    }
+
+    /// How deep convex rings `a` and `b` overlap on the plan, µm: the least overlap of their shadows on any edge's
+    /// normal, 0 when apart or touching (as worldd's served carry tests measure it).
+    fn depth(a: &[[f64; 2]], b: &[[f64; 2]]) -> f64 {
+        let mut least = f64::MAX;
+        for ring in [a, b] {
+            for i in 0..ring.len() {
+                let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
+                let nrm = [p[1] - q[1], q[0] - p[0]];
+                let l = nrm[0].hypot(nrm[1]);
+                let shadow = |r: &[[f64; 2]]| {
+                    r.iter().fold((f64::MAX, f64::MIN), |(lo, hi), v| {
+                        let d = (nrm[0] * v[0] + nrm[1] * v[1]) / l;
+                        (lo.min(d), hi.max(d))
+                    })
+                };
+                let ((a0, a1), (b0, b1)) = (shadow(a), shadow(b));
+                least = least.min(a1.min(b1) - a0.max(b0));
+            }
+        }
+        least.max(0.0)
+    }
+
+    /// The frame taken again where it was set down, turned 1.633 degrees from its carriers' line (as on #6022's CI
+    /// run), a trestle's leg (60 mm square, 0.9 m tall) [`GAP`] beside it; its carriers stand with their middle
+    /// `toward` µm from the frame's, across their line, toward the leg's side when positive. Each tick of the lift's
+    /// track, as long as the carriers stand, is stepped; returns each sample written (how deep the frame is in the
+    /// leg, µm), and the refusal that stopped it, if any.
+    fn retake(toward: i64) -> (Vec<f64>, Option<&'static str>) {
+        let mut mint = Minter::new(Scope([0x57; 16]));
+        let w = testworld::generate(1, 40).unwrap();
+        let (mut tree, rules, ground, root) = with_carry(&w.text, &[]);
+        let header = header(root);
+        let mut acts = Activities::new(
+            header.clone(),
+            rules.clone(),
+            tree.next(),
+            vec![carry_kind()],
+        );
+        let soul = mint.mint().unwrap();
+        let a = ask(&mut mint, soul, 0);
+        let activity = acts
+            .propose(&mut tree, &mut mint, a, &n(ACTIVITY), ground)
+            .expect("the crew");
+        // 60 m off the world's things, on open ground; the carriers' line along +x.
+        let (x, z) = (-60 * M, 60 * M);
+        let turn = Quat::IDENTITY;
+        let inside = Quat::from_yaw_mdeg(1_633).unwrap();
+        let rest = (Vec3::new(x, 0, z), turn);
+        // The leg beside the frame's +z side, 0.1 m in from the end where that side is lowest, its near face GAP clear.
+        let ring = frame_ring(rest, inside);
+        let mut side = ring.clone();
+        side.sort_by(|a, b| b[1].total_cmp(&a[1]));
+        let (hi, lo) = (side[0], side[1]);
+        let x0 = if lo[0] < hi[0] {
+            lo[0] + 100_000.0
+        } else {
+            lo[0] - 160_000.0
+        };
+        let at = |x: f64| lo[1] + (hi[1] - lo[1]) * (x - lo[0]) / (hi[0] - lo[0]);
+        let z0 = at(x0).max(at(x0 + 60_000.0)) + GAP as f64;
+        let (x0, z0) = (x0 as i64, z0 as i64);
+        let leg = [
+            [x0, z0],
+            [x0 + 60_000, z0],
+            [x0 + 60_000, z0 + 60_000],
+            [x0, z0 + 60_000],
+        ];
+        let leg_ring: Vec<[f64; 2]> = leg.iter().map(|p| [p[0] as f64, p[1] as f64]).collect();
+        let fixed = Fixed::with_heights(vec![leg], vec![[0, 900_000]]);
+        assert_eq!(
+            depth(&ring, &leg_ring),
+            0.0,
+            "the frame set down clear of the leg"
+        );
+        let load = upright().held_at(Vec3::ZERO, inside).unwrap();
+        assert_eq!(load.carried, STAND_LIFT, "taken standing");
+        let mut carry = Carry::new(
+            activity,
+            mint.mint().unwrap(),
+            ground,
+            Audience::Everyone,
+            header,
+            rules,
+        );
+        carry.load = load;
+        let span = 2_400_000;
+        let (front, back) = (
+            Vec3::new(x + span / 2, 0, z + toward),
+            Vec3::new(x - span / 2, 0, z + toward),
+        );
+        let hands = Carry::pose_at(front, back, STAND_LIFT).unwrap();
+        let (t0, t1) = carry
+            .take_up(0, rest, hands, span, (ground, rest.0, inside))
+            .unwrap();
+        // Precondition: the held outline, between the carriers where the take put them, begins in the leg.
+        let (plan, _) = carry.load.as_held().unwrap();
+        let held = outline([front.x, front.z], [back.x, back.z], &plan);
+        assert_eq!(
+            fixed.hits(&held),
+            vec![leg],
+            "the held outline begins in the leg"
+        );
+        let mut written = Vec::new();
+        let mut t = t0;
+        while t < t1 + 2 * TICK {
+            t += TICK;
+            if let Err(r) = carry.step(&mut tree, t, front, back, &fixed) {
+                return (written, Some(r.name));
+            }
+            let n = tree.node(tree.handle(activity).unwrap()).unwrap();
+            let p = n.place().unwrap();
+            written.push(depth(
+                &frame_ring((p.position, p.orientation), inside),
+                &leg_ring,
+            ));
+        }
+        (written, None)
+    }
+
+    /// Taken again with its carriers' middle 30 mm toward the leg: the frame never goes into the leg. Its lift is
+    /// refused `carry-load-blocked` before the sample that would take it there (worldd then sets it down where it was).
+    #[test]
+    fn a_retake_set_down_within_5_mm_of_a_leg_never_puts_the_frame_in_it() {
+        let (written, stopped) = retake(30_000);
+        println!(
+            "toward the leg: the frame's depth in the leg at each sample written, µm: {written:?}; {stopped:?}"
+        );
+        for (k, d) in written.iter().enumerate() {
+            assert!(
+                *d <= TOLERANCE,
+                "sample {k}: the frame is {d:.0} µm into the leg: {written:?}"
+            );
+        }
+        assert_eq!(
+            stopped,
+            Some("carry-load-blocked"),
+            "stopped before the leg"
+        );
+    }
+
+    /// Taken again with its carriers' middle 10 mm away from the leg: its held outline still begins in the leg's box,
+    /// and the frame goes away from it; the lift runs to its end.
+    #[test]
+    fn a_retake_beside_a_leg_lifts_away_from_it() {
+        let (written, stopped) = retake(-10_000);
+        assert_eq!(stopped, None, "{written:?}");
+        assert!(written.len() >= 12, "the whole lift: {written:?}");
+        assert!(written.iter().all(|d| *d == 0.0), "{written:?}");
     }
 }
