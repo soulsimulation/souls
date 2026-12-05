@@ -342,7 +342,7 @@ export function rowsOf(copy) {
     if (!n || !sameAt(n.at, at)) {
       const d = read(hash);
       if (!d) continue;
-      n = nodeOf(copy, d, at, own, (h) => read(h)?.m.get(2));
+      n = nodeOf(copy, d, at, own, (h) => read(h)?.m.get(2), (h) => { const c = read(h)?.m; return c ? isBodyRecord(c) : false; });
     }
     taken?.delete(hash);
     nodes.set(hash, n);
@@ -383,9 +383,13 @@ function scaleOf(kind, fields, { body, root, floorUnder }) {
 /** Field 107 of an `eden:place`: the building a named place is inside (catalog §3). */
 export const F_PLACE_BUILDING = 107;
 
+/** A Soul's body's record: a `souls:body`, or a node that owns its `souls:body-of` link (C30). */
+const isBodyRecord = (m) => plainKind(m.get(2)) === 'souls:body' || (m.get(9) ?? []).some(([, l]) => l instanceof Map && plainKind(l.get(1)) === 'souls:body-of');
+
 /** One node's row from its decoded record (`d`) and what is above it (`at`: names, named rows, storey), with its
- *  children's hashes and what is above them. `kindOf(hash)` is a child's kind, for a building's floor. */
-function nodeOf(copy, d, at, own, kindOf) {
+ *  children's hashes and what is above them. `kindOf(hash)` is a child's kind, for a building's floor; `bodyAt(hash)`
+ *  whether a child is a Soul's body, for the bodies sitting or lying in it (K09b). */
+function nodeOf(copy, d, at, own, kindOf, bodyAt = () => false) {
   const path = at.path;
   const { m } = d, id = idText(m.get(1)), kind = plainKind(m.get(2));
   const fields = m.get(6) instanceof Map ? m.get(6) : new Map();
@@ -462,6 +466,11 @@ function nodeOf(copy, d, at, own, kindOf) {
     if (Array.isArray(num(14))) Object.defineProperty(row, 'surfaces', { value: nums(num(14)) });
   }
   if (m.has(4)) Object.defineProperty(row, 'slot', { value: Number(m.get(4)) });
+  // K09b (#6093): its fields as its record holds them, for its state (`find/state.mjs`), and how many Souls' bodies sit
+  // or lie in it now (its children that are bodies) (not enumerable: never printed)
+  Object.defineProperty(row, 'fields', { value: fields });
+  const seated = children.reduce((n, h) => n + (bodyAt(h) ? 1 : 0), 0);
+  if (seated) Object.defineProperty(row, 'seated', { value: seated });
   if (Array.isArray(num(12))) Object.defineProperty(row, 'solids', { value: nums(num(12)) });
   if (Array.isArray(num(13))) Object.defineProperty(row, 'slots', { value: nums(num(13)) });
   // #5374: a bay's waits (sim `structure::F_WAITS`: each empty slot's number to the empty slots it waits on), a

@@ -217,3 +217,24 @@ test('K09a: a row\'s scale, its chain of parents by the tree and its level; a re
   assert.notEqual(again, b, 'a parent renamed: a new row, so the find index reads it again');
   assert.equal(again.up[0].name, 'Eden House Three');
 });
+
+// K09b (#6093): a row carries its record's fields and the Souls' bodies sitting or lying in it, for its state; neither
+// is printed. A body sitting down re-hashes its seat, so the seat's row is new and `find` reads it again.
+test('K09b: a row holds its fields and how many bodies are in it', () => {
+  const held = new Map(), put = (m) => { const raw = encode(m), h = hashOf(raw); held.set(h, raw); return Buffer.from(h, 'hex'); };
+  const body = put(new Map([[1, [scope, 3]], [2, 'souls:body'], [3, [scope, 2]], [10, []]]));
+  const cup = put(new Map([[1, [scope, 4]], [2, 'eden:cup'], [3, [scope, 2]], [10, []]]));
+  const free = put(new Map([[1, [scope, 2]], [2, 'eden:bench'], [3, [scope, 1]], [6, new Map([[28, 1]])], [10, [cup]]]));
+  const sat = put(new Map([[1, [scope, 2]], [2, 'eden:bench'], [3, [scope, 1]], [6, new Map([[28, 1]])], [10, [cup, body]]]));
+  let roots = {};
+  const copy = { roots: () => JSON.stringify(roots), record: (h) => held.get(h) };
+  roots = { 0: put(new Map([[1, [scope, 1]], [2, 'eden:place'], [10, [free]]])).toString('hex') };
+  const before = rowsOf(copy).get('73636f7065-2');
+  assert.equal(before.seated, undefined, 'a cup is no body');
+  assert.equal(Number(before.fields.get(28)), 1, 'a bool field, as replica holds it (0 or 1)');
+  assert.ok(!Object.keys(before).includes('fields') && !JSON.stringify(before).includes('seated'), 'never printed');
+  roots = { 0: put(new Map([[1, [scope, 1]], [2, 'eden:place'], [10, [sat]]])).toString('hex') };
+  const after = rowsOf(copy).get('73636f7065-2');
+  assert.notEqual(after, before);
+  assert.equal(after.seated, 1);
+});
