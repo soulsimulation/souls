@@ -155,14 +155,21 @@ test('a creator names a place inside a building and one on the open ground; a co
   assert.equal(cli(GOD, godHome, ['remove', camp.place.id]).ok, true);
   await waitFor(() => !(cli(SOULS, soulHome, ['find', 'tool camp']).found ?? []).some((r) => r.id === camp.place.id), 20_000);
 
-  // The place rides with its building: moved 2 m east, its outline is 2 m east; the building removed, it goes too.
+  // The place rides with its building. The place is now the box round the first room. `move --at` writes no turn, so
+  // the world puts the turned building (33 degrees) 2 m east with no turn: the place's outline must still be round
+  // that room, wherever the world now has it.
   const outline = (id) => cli(GOD, godHome, ['describe', id]).fields['11'];
+  const middle = (pts) => [0, 1].map((k) => pts.reduce((a, p) => a + Number(p[k]), 0) / pts.length);
   const before = outline(cinema.place.id);
   const [bx, by, bz] = cli(GOD, godHome, ['describe', building.id]).at;
   const moved = cli(GOD, godHome, ['move', building.id, '--at', `${bx + 2},${by},${bz}`]);
   assert.equal(moved.ok, true, JSON.stringify(moved));
-  await waitFor(() => outline(cinema.place.id)[0][0] === before[0][0] + 2000, 10_000);
-  assert.deepEqual(outline(cinema.place.id), before.map(([x, z]) => [x + 2000, z]));
+  await waitFor(() => JSON.stringify(outline(cinema.place.id)) !== JSON.stringify(before), 10_000);
+  const room = cli(GOD, godHome, ['check', 'name-place', 'Where the room is', '--around', rooms[0].id]);
+  assert.equal(room.ok, true, JSON.stringify(room));
+  const roomAt = middle(room.ops[0].fields['11']), placeAt = middle(outline(cinema.place.id));
+  console.log(`after the move: the room's middle ${roomAt.map((v) => v / 1000)} m, the place's ${placeAt.map((v) => v / 1000)} m`);
+  for (const k of [0, 1]) assert.ok(Math.abs(roomAt[k] - placeAt[k]) <= 5, `the place is round the room: ${placeAt} vs ${roomAt}`);
   const gone = cli(GOD, godHome, ['remove', building.id]);
   assert.equal(gone.ok, true, JSON.stringify(gone));
   await waitFor(() => !(cli(SOULS, soulHome, ['find', 'picture house']).found ?? []).some((r) => r.id === cinema.place.id), 20_000);

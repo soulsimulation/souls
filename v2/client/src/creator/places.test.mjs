@@ -8,6 +8,7 @@ import { encode } from '../history/day.mjs';
 import { rememberPublicWords, rowsOf } from '../brief/copy.mjs';
 import { find } from '../find/find.mjs';
 import { F, placeOps, placeVerbOf, pointed, withRiders } from './places.mjs';
+import { put } from './things.mjs';
 import { aboutOps, requestOf } from './souls-god.mjs';
 
 const S = 'ab'.repeat(16), id = (n) => `${S}-${n}`;
@@ -131,6 +132,33 @@ test('a place goes and moves with the building its field 107 names, in the same 
   const plain = [{ op: 'remove', node: id(9) }, { op: 'move', node: id(5), at: [0, 0, 0] }];
   assert.deepEqual(withRiders(nodes, plain), plain);
   assert.deepEqual(withRiders(withPlace({}), [{ op: 'remove', node: id(2) }]), [{ op: 'remove', node: id(2) }]);
+});
+
+test('a building turned 33 degrees moved with --at faces as the world puts it: no turn, its places turned with it', () => {
+  const yaw = (33 * Math.PI) / 180, from = { x: 100, z: 50, yaw };
+  const local = [[-3, -2], [3, -2], [3, 2], [-3, 2]];
+  const ring = local.map(([x, z]) => put(from, x, z)).map((q) => [Math.round(q.x * 1000), Math.round(q.z * 1000)]);
+  const nodes = [...world().map((n) => (n.id === id(2) ? { ...n, pose: on(1, [100e6, 0, 50e6], turned(yaw)) } : n)),
+    node(30, 1, 'eden:place@x', { 11: ring, 20: 'eden:area', 107: [{ id: id(2) }, 0] }, on(1, [0, 0, 0]))];
+  // move --at writes no orientation: the world's spot_of gives the identity, so the building no longer turns
+  const [, set] = withRiders(nodes, [{ op: 'move', node: id(2), at: [110000, 0, 50000] }]);
+  const want = local.map(([x, z]) => [Math.round((110 + x) * 1000), Math.round((50 + z) * 1000)]);
+  set.value.forEach((p, i) => p.forEach((v, k) => assert.ok(Math.abs(v - want[i][k]) <= 1, `${p} is ${want[i]}`)));
+  // with its turn written (move --by keeps it): the outline only moves
+  const [, kept] = withRiders(nodes, [{ op: 'move', node: id(2), atUm: [110e6, 0, 50e6], orientation: turned(yaw) }]);
+  kept.value.forEach((p, i) => p.forEach((v, k) => assert.ok(Math.abs(v - (ring[i][k] + (k === 0 ? 10000 : 0))) <= 1)));
+});
+
+test('a place in a building that stands in another (a kiosk on a hall\'s floor) rides with the outer one', () => {
+  const nodes = [...world(),
+    node(40, 3, 'eden:kiosk@x', {}, on(3, [0, 0, 0])),
+    node(41, 40, 'eden:floor@x', { 5: 0 }, on(40, [0, 0, 0])),
+    node(42, 1, 'eden:place@x', { 11: m([[99, 49], [101, 49], [101, 51], [99, 51]]), 20: 'eden:area', 107: [{ id: id(40) }, 0] }, on(1, [0, 0, 0]))];
+  assert.deepEqual(withRiders(nodes, [{ op: 'remove', node: id(2) }]), [{ op: 'remove', node: id(2) }, { op: 'remove', node: id(42) }]);
+  assert.deepEqual(withRiders(nodes, [{ op: 'move', node: id(2), at: [105000, 0, 50000] }])[1], { op: 'set', node: id(42), field: 11, value: m([[104, 49], [106, 49], [106, 51], [104, 51]]) });
+  // the kiosk itself moved: the same; something beside it moved: nothing
+  assert.deepEqual(withRiders(nodes, [{ op: 'move', node: id(40), at: [0, 0, 2000] }])[1].value, m([[99, 51], [101, 51], [101, 53], [99, 53]]));
+  assert.equal(withRiders(nodes, [{ op: 'remove', node: id(5) }]).length, 1);
 });
 
 test('a Soul\'s copy finds the named place by its name and by an alias once the world\'s record and words arrive', () => {

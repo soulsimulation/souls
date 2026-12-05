@@ -205,9 +205,10 @@ export function placeOps(kind, w, { nodes, rows = [], ground }) {
 }
 
 /**
- * `ops` with, for each move or removal of a node, the same for every named place whose field 107 names that node (a
- * place stands under the open ground, so it does not ride with its building): a removal removes it; a move carries
- * its outline as the building's frame moves and turns. `nodes` is an export of the copy as it is before the batch.
+ * `ops` with, for each move or removal of a node, the same for every named place whose field 107 names that node or
+ * a building under it (a kiosk on a hall's floor, a building on a deck); a place stands under the open ground, so it
+ * does not ride with its building by itself. A removal removes it; a move carries its outline rigidly as the moved
+ * node's frame moves and turns. `nodes` is an export of the copy as it is before the batch.
  */
 export function withRiders(nodes, ops) {
   if (!Array.isArray(ops) || !ops.some((o) => o?.op === 'move' || o?.op === 'remove')) return ops;
@@ -219,7 +220,9 @@ export function withRiders(nodes, ops) {
   for (const o of ops) {
     if (o?.op !== 'move' && o?.op !== 'remove') continue;
     const id = String(o.node), n = byId.get(id);
-    for (const p of places.filter((q) => q.fields[F.IN][0].id === id && !removed.has(q.id))) {
+    /** Whether building `b` is the moved or removed node, or stands under it. */
+    const within = (b) => { for (let x = byId.get(b); x; x = byId.get(x.parent)) if (x.id === id) return true; return false; };
+    for (const p of places.filter((q) => within(q.fields[F.IN][0].id) && !removed.has(q.id))) {
       if (o.op === 'remove') { out.push({ op: 'remove', node: p.id }); removed.add(p.id); continue; }
       const to = movedFrame(o, n, byId, frame);
       const ring = p.fields[F.OUTLINE];
@@ -243,7 +246,8 @@ function movedFrame(o, n, byId, frame) {
   if (!n?.pose) return null;
   const local = Array.isArray(o.atUm) ? o.atUm.map((v) => Number(v) / 1e6) : Array.isArray(o.at) ? o.at.map((v) => Number(v) / 1000) : null;
   if (!local) return null;
-  const turn = o.yaw !== undefined ? (Number(o.yaw) / 1000) * (Math.PI / 180) : o.orientation ? yawOf(o.orientation) : yawOf(n.pose.orientation);
+  // As the world reads a move (`replica` `spot_of`): its yaw, else its orientation, else no turn at all.
+  const turn = o.yaw !== undefined ? (Number(o.yaw) / 1000) * (Math.PI / 180) : o.orientation ? yawOf(o.orientation) : 0;
   const base = n.parent === null ? { x: 0, z: 0, yaw: 0 } : frame(byId.get(n.parent));
   return { ...put(base, local[0], local[2]), yaw: base.yaw + turn };
 }

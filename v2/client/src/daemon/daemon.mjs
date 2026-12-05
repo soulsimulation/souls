@@ -2081,7 +2081,12 @@ async function clonePlan(w) {
  *  verbs load today's ground model (`packages/ground`, zod) only when used. */
 async function worldBatch(req) {
   // K14: a named place inside a building is not under it, so it moves and goes with the building in the same batch.
-  const ridden = (w) => (Array.isArray(w?.ops) && w.ops.some((o) => o?.op === 'move' || o?.op === 'remove') ? { ...w, ops: withRiders(exportOf(copy).nodes, w.ops) } : w);
+  // The places count toward the world's 256 operations an edit, so a batch they push past it is refused here, by name.
+  const ridden = (w) => {
+    if (!Array.isArray(w?.ops) || !w.ops.some((o) => o?.op === 'move' || o?.op === 'remove')) return w;
+    const ops = withRiders(exportOf(copy).nodes, w.ops);
+    return ops.length > 256 && ops.length > w.ops.length ? { ok: false, code: 'edit.too-many-operations', detail: `${w.ops.length} operations and ${ops.length - w.ops.length} named places that go with them: at most 256` } : { ...w, ops };
+  };
   if (!req.world) return ridden({ ops: req.ops });
   if (req.world.verb === 'land' || req.world.verb === 'expand') {
     let land;
