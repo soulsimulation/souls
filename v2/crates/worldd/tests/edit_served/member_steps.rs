@@ -882,10 +882,12 @@ fn observe_restarted_beam(c: &Case, beam: Id, holders: &[(Id, Id, Id); 2], bound
                     authorized_step = true;
                 }
                 for event in effect.events.iter().flatten() {
-                    if record >= boundary && event.name.as_str() == "souls:member-waiting" && fit {
-                        if let Some(Value::Bytes(code)) = event.fields.get(&2) {
-                            named_wait = Some(String::from_utf8_lossy(code).into_owned());
-                        }
+                    if record >= boundary
+                        && event.name.as_str() == "souls:member-waiting"
+                        && fit
+                        && let Some(Value::Bytes(code)) = event.fields.get(&2)
+                    {
+                        named_wait = Some(String::from_utf8_lossy(code).into_owned());
                     }
                     if event.name.as_str() != grips::GRIPS {
                         continue;
