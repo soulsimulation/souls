@@ -407,7 +407,10 @@ impl Measures {
             let _ = write!(o, ",\"souls\":{n}");
         }
         if let Some((in_use, held)) = MEMORY.get().and_then(|read| read()) {
-            let _ = write!(o, ",\"memory\":{{\"in_use_bytes\":{in_use},\"held_bytes\":{held}}}");
+            let _ = write!(
+                o,
+                ",\"memory\":{{\"in_use_bytes\":{in_use},\"held_bytes\":{held}}}"
+            );
         }
         o.push_str("}\n");
         o

@@ -145,7 +145,10 @@ mod tests {
         assert!(held >= in_use, "held {held}, in use {in_use}");
         drop(block);
         let (after, _) = super::memory().unwrap();
-        assert!(after + (BLOCK as u64) / 2 < in_use, "freed: {in_use} to {after}");
+        assert!(
+            after + (BLOCK as u64) / 2 < in_use,
+            "freed: {in_use} to {after}"
+        );
 
         let _ = worldd::measures::MEMORY.set(super::memory);
         let health = worldd::measures::Measures::default().health(0);
