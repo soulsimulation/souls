@@ -1928,3 +1928,222 @@ fn a3_a_doorway_targets_fine_places_cost_measured() {
     );
     assert!(bytes(dn) < 1 << 20, "under 1 MB: {} bytes", bytes(dn));
 }
+
+// #5609: a point no body can stand on is given the nearest clear ground beside it by the plain rule (the least walk
+// plus `WEIGHT` times the gap to the point); there is no second step. A Soul goes round an obstacle to end nearer only
+// while the way round costs under 3 m of walk for each metre nearer.
+
+/// The place of `target`'s table nearest the point, of those `keep` takes: the nearest clear ground beside it there.
+fn nearest_ground(t: &Town, target: Target, keep: impl Fn(&Vec3) -> bool) -> Vec3 {
+    let to = target.point();
+    t.spots
+        .table(&target)
+        .expect("its table")
+        .places
+        .iter()
+        .map(|q| q.at)
+        .filter(keep)
+        .min_by_key(|q| (flat(*q, to), q.x, q.z))
+        .expect("a place")
+}
+
+/// The walk the engine measures from `from` to `to` on the open ground, µm.
+fn measured(t: &mut Town, from: Vec3, to: Vec3) -> i64 {
+    let g = t.ground;
+    t.with_ground(|_, gr| gr.walk(g, from, g, to))
+        .expect("a walk")
+}
+
+/// #5609: a point just inside a box's clearance, asked by a lone body from each of eight sides 4 m off, is given a
+/// place within 0.1 m of the nearest clear ground beside it.
+#[test]
+fn a_point_in_a_boxs_clearance_is_given_the_nearest_ground_from_every_side() {
+    let w = testworld::generate(1, 60).expect("the test world with boxes");
+    let (base, nb) = town_of(import_eden::load(&w.text).unwrap());
+    let ground = base.ground;
+    let b = nb
+        .iter()
+        .filter(|(k, _)| k.starts_with("box-"))
+        .filter_map(|(_, &n)| {
+            let node = base.tree.node(base.tree.handle(n)?)?;
+            if node.parent() != Some(ground) {
+                return None;
+            }
+            node.place().map(|p| p.position)
+        })
+        .min_by_key(|p| flat(*p, Vec3::ZERO))
+        .expect("a box on the square");
+    // 0.25 m east of the box's middle: past its 0.15 m half, inside a body's clearance of it.
+    let to = Vec3::new(b.x + 250_000, b.y, b.z);
+    let sides = [
+        (4_000, 0),
+        (2_828, 2_828),
+        (0, 4_000),
+        (-2_828, 2_828),
+        (-4_000, 0),
+        (-2_828, -2_828),
+        (0, -4_000),
+        (2_828, -2_828),
+    ];
+    let mut worst = 0;
+    for (k, (dx, dz)) in sides.into_iter().enumerate() {
+        let from = Vec3::new(to.x + dx * 1_000, to.y, to.z + dz * 1_000);
+        let mut t = base.duplicate();
+        let target = Target::new(ground, to);
+        let got = bind(&mut t, 1, ground, from, target);
+        println!("#5609 box, side {k}: {}", shown(to, got.clone()));
+        let p = got.expect("a place");
+        assert!(
+            !t.spots.table(&target).expect("its table").clear,
+            "the point is not clear ground"
+        );
+        let near = flat(nearest_ground(&t, target, |_| true), to);
+        worst = worst.max(flat(p, to) - near);
+        assert!(
+            flat(p, to) <= near + 100_000,
+            "side {k}: {} mm off, the nearest ground {} mm",
+            flat(p, to) / 1_000,
+            near / 1_000
+        );
+    }
+    println!(
+        "#5609 box: worst {} mm past the nearest ground",
+        worst / 1_000
+    );
+}
+
+/// #5609 (#5592's table, #5582): a lone Soul sent to Eden's (78, 3), a point beside a bench that no body can stand
+/// on, from each of the six starts, is given the nearest clear ground beside it, 0.1 m off. Before #5595's truer walks
+/// five of the six ended 0.4 m to 1.4 m off, by the same rule on walks measured too long.
+#[test]
+#[ignore = "needs the generated Eden facts file (EDEN_FACTS)"]
+fn a_lone_soul_sent_to_edens_78_3_is_given_the_nearest_ground_from_every_start() {
+    let base = changed_town("eden");
+    let ground = base.ground;
+    let to = at_mm(78_000, 3_000);
+    let starts = [
+        (75_000, -1_000),
+        (74_000, 0),
+        (70_000, 1_000),
+        (77_700, 1_500),
+        (78_000, 5_000),
+        (78_000, 0),
+    ];
+    for (x, z) in starts {
+        let mut t = base.duplicate();
+        let y = t.map.spot(ground, at_mm(x, z)).expect("stands").at[1];
+        let from = Vec3::new(x * 1_000, y * 1_000, z * 1_000);
+        let target = Target::new(ground, to);
+        let got = bind(&mut t, 1, ground, from, target);
+        println!("#5609 Eden from ({x}, {z}) mm: {}", shown(to, got.clone()));
+        let p = got.expect("a place");
+        assert!(
+            !t.spots.table(&target).expect("its table").clear,
+            "not clear ground"
+        );
+        let near = flat(nearest_ground(&t, target, |_| true), to);
+        assert_eq!(near, 100_000, "the nearest clear ground is 0.1 m off");
+        assert_eq!(
+            flat(p, to),
+            near,
+            "from ({x}, {z}) mm: given the nearest ground"
+        );
+    }
+}
+
+/// #5609: Eden's point by water at (-227, 184), asked from 4 m off on each side that stands. Where the nearest ground
+/// is past the water, the body stays on its own side: the way round costs over 3 m of walk for each metre nearer
+/// (from the east, 1.4 m nearer for about 527 m more walk; it is given a place 4.2 m off, on its own side).
+#[test]
+#[ignore = "needs the generated Eden facts file (EDEN_FACTS)"]
+fn on_eden_a_body_stops_on_its_own_side_of_water_when_the_way_round_is_long() {
+    let base = changed_town("eden");
+    let ground = base.ground;
+    let to = at_mm(-227_000, 184_000);
+    let mut stayed = 0;
+    for (dx, dz) in [(4_000, 0), (-4_000, 0), (0, 4_000), (0, -4_000)] {
+        let (x, z) = (-227_000 + dx, 184_000 + dz);
+        let mut t = base.duplicate();
+        let Some(s) = t.map.spot(ground, at_mm(x, z)) else {
+            continue;
+        };
+        let from = Vec3::new(x * 1_000, s.at[1] * 1_000, z * 1_000);
+        let target = Target::new(ground, to);
+        let got = bind(&mut t, 1, ground, from, target);
+        println!(
+            "#5609 Eden water from ({x}, {z}) mm: {}",
+            shown(to, got.clone())
+        );
+        let p = got.expect("a place");
+        let near = nearest_ground(&t, target, |_| true);
+        let gain = flat(p, to) - flat(near, to);
+        let more = measured(&mut t, from, near) - measured(&mut t, from, p);
+        println!(
+            "#5609 Eden water: the nearest ground {} mm nearer, for {} mm more walk",
+            gain / 1_000,
+            more / 1_000
+        );
+        if gain > 100_000 {
+            assert!(more > 3 * gain, "stays only while round is over 3 to 1");
+            stayed += 1;
+        }
+    }
+    assert_eq!(stayed, 1, "the body from the east stays on its own side");
+}
+
+/// #5609: the 3-to-1 rate at two ponds. At the 8 m pond (x 10 m to 18 m, z -18 m to -10 m), a point in the water
+/// 0.2 m inside its north bank and 3 m inside its west bank, asked from the west: the north bank's ground is 3.3 m
+/// nearer for 4.4 m more walk, under 3 m for each metre nearer, so the body goes round the pond's corner to the nearest
+/// ground there. At the long pond (x 3 m to 7 m, z -6 m to -5 m), a point 0.2 m inside its north bank, asked from 2 m
+/// south of it: the north bank's ground is 1.2 m nearer for 4.1 m more walk, over 3 m for each metre nearer, so the
+/// body stops on its own bank.
+#[test]
+fn a_body_goes_round_a_pond_only_while_it_costs_under_three_metres_a_metre_nearer() {
+    type Bank = fn(&Vec3) -> bool;
+    // The town, the point and the start (mm), the bank past the pond and its own bank, and whether it goes round.
+    let ponds: [(Town, _, _, Bank, Bank, bool); 2] = [
+        (
+            town_with_pond().0,
+            (13_000, -10_200),
+            (8_000, -13_000),
+            |q| q.z >= -10_000_000,
+            |q| q.x <= 10_000_000,
+            true,
+        ),
+        (
+            town_with_a_long_pond(0).0,
+            (5_000, -5_200),
+            (5_000, -8_000),
+            |q| q.z >= -5_000_000,
+            |q| q.z <= -6_000_000,
+            false,
+        ),
+    ];
+    for (mut t, (tx, tz), (fx, fz), past, own_side, round) in ponds {
+        let (to, from, ground) = (at_mm(tx, tz), at_mm(fx, fz), t.ground);
+        let target = Target::new(ground, to);
+        let got = bind(&mut t, 1, ground, from, target);
+        println!("#5609 pond: {}", shown(to, got.clone()));
+        let p = got.expect("a place");
+        let far = nearest_ground(&t, target, past);
+        let own = nearest_ground(&t, target, own_side);
+        let gain = flat(own, to) - flat(far, to);
+        let more = measured(&mut t, from, far) - measured(&mut t, from, own);
+        println!(
+            "#5609 pond: past the pond {} mm nearer than its own side, for {} mm more walk; given {} mm off",
+            gain / 1_000,
+            more / 1_000,
+            flat(p, to) / 1_000
+        );
+        let (bank, ends) = if round { (far, "far") } else { (own, "own") };
+        assert!(more != 3 * gain, "not on the line");
+        assert_eq!(more < 3 * gain, round, "goes round only under 3 to 1");
+        assert!(
+            flat(p, to) <= flat(bank, to) + 100_000,
+            "given the nearest ground on its {ends} side: {} mm off, that ground {} mm",
+            flat(p, to) / 1_000,
+            flat(bank, to) / 1_000
+        );
+        assert_eq!(past(&p), round, "ends on its {ends} side");
+    }
+}
