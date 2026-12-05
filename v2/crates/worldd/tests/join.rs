@@ -1374,13 +1374,13 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
 /// previous pin: 48 inputs and 828 tick parts' body rows match; 74 receipts differ only in shifted sequence references. The
 /// delayed checked-part commit correction leaves this fixture's native record bytes unchanged.
 /// Re-pinned by #6040: a place bodies at rest have walled in (the target's own spot aside) is not granted. The second
-/// walks of Souls 9, 12, 15, 18, 21 and 24 (sent at ticks 499 to 664 into the crowd east of the entry) were granted
-/// places inside it and ended `done.as-near-as-the-crowd-allows` 0.70 to 0.73 m short; they are now granted the nearest
-/// place they can walk into and end the same way 2.81 to 2.83 m short, 30 to 46 ticks sooner, on the crowd's edge.
-/// Souls 0, 6 and 27 end their second walks 0.69 to 0.72 m short as before, at places shifted up to 1.2 m by theirs,
-/// and Soul 1's later walk ends 20 ticks sooner at the same point. No answer changes: the same 74 receipts and
-/// refusals by name. 860 records, 1,667 motion samples. With only that grant rule switched off the run writes the
-/// previous pin (45c64d84...), so the rule is the whole difference.
+/// walks of Souls 9, 12, 15, 21 and 24 (sent at ticks 499 to 664 into the crowd east of the entry) were granted places
+/// inside it and ended `done.as-near-as-the-crowd-allows` 0.70 to 0.73 m short; they are now granted the nearest place
+/// they can walk into and end the same way 2.81 to 2.83 m short, 30 to 46 ticks sooner, on the crowd's edge. Souls 0,
+/// 6, 18 and 27 end their second walks 0.69 to 0.72 m short (0.70 to 0.74 m before), at places shifted up to 1.4 m by
+/// theirs, and Soul 1's walk after its replaced one ends 20 ticks sooner at the same point. No answer changes: the same
+/// 74 receipts and refusals by name. 860 records, 1,667 motion samples. With only that grant rule switched off the run
+/// writes the previous pin (45c64d84...), so the rule is the whole difference.
 const PINNED_MOTION_HISTORY: &str =
     "8447b9bd70027318a3c6a9d24f1db58a643b18f4137fb804f36f53a28d0691f7";
 
