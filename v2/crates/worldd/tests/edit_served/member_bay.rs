@@ -882,6 +882,163 @@ fn a1_v1_two_sheets_with_future_stock_competition_after_setup_walks_and_four_joi
     c.replay();
 }
 
+/// Separate authored-recipe expectation; the original competition counterexample stays intact.
+/// Initially uses unchanged staging so its native RED precedes the two-field data correction.
+#[test]
+fn a1_v1_two_sheets_with_authored_future_sheet_candidate_after_setup_walks_and_four_joins() {
+    use super::*;
+    use sim::activity::carry::grips::{self, Holds};
+    const LOOSE: &[&str] = &[
+        "sheet_1_1",
+        "sheet_1_2",
+        "frame_3",
+        "beam_2_high_l",
+        "beam_2_high_r",
+        "beam_2_low_l",
+        "beam_2_low_r",
+        "joist_2_1",
+        "joist_2_2",
+        "joist_2_3",
+        "joist_2_4",
+        "joist_2_5",
+        "sheet_2_1",
+        "sheet_2_2",
+    ];
+    let mut c = super::member_steps::Case::exact_plan_loose_with_preparation(
+        "ms-v1-sh4p",
+        include_str!("member_bay_two_bays_v1.json"),
+        eastern_future_beam_candidate_preparation(),
+        LOOSE,
+        4,
+    );
+    assert_eq!(c.places.len(), 25);
+    assert_eq!(c.parts.len(), 25);
+    let (copy, _) = served_copy(&c.w);
+    for p in &c.places {
+        assert_eq!(
+            worldd::assembly::in_slot(copy.tree(), c.site, p.number),
+            (!LOOSE.contains(&p.name.as_str())).then_some(c.parts[&p.name]),
+            "only the first eleven authored parts start seated: {}",
+            p.name
+        );
+        if LOOSE.contains(&p.name.as_str()) {
+            let node = copy
+                .tree()
+                .node(copy.tree().handle(c.parts[&p.name]).unwrap())
+                .unwrap();
+            assert_eq!(node.parent(), Some(c.w.ground));
+            assert!(matches!(node.place().unwrap().support,
+                Support::Surface { surface, height: 0 } if surface == c.w.ground));
+        }
+    }
+    for (name, at) in [
+        ("sheet_1_1", v3(69_300_000, 0, -27_660_000)),
+        ("sheet_1_2", v3(62_500_000, 0, -24_841_000)),
+        ("sheet_2_1", v3(62_700_000, 0, -19_864_000)),
+        ("sheet_2_2", v3(67_300_000, 0, -19_845_000)),
+    ] {
+        let node = copy
+            .tree()
+            .node(copy.tree().handle(c.parts[name]).unwrap())
+            .unwrap();
+        assert_eq!(
+            node.place().unwrap().position,
+            at,
+            "original competing stock: {name}"
+        );
+    }
+    // Measured preselection feet become ordinary authored Walk goals, without restoring claims.
+    for (hand, at) in c.hands.iter_mut().zip([
+        v3(64_027_736, 0, -24_299_718),
+        v3(63_735_717, 0, -26_061_039),
+        v3(65_118_334, 0, -24_590_595),
+        v3(66_025_667, 0, -26_305_406),
+    ]) {
+        let moved = hand.act(
+            "eden:walk",
+            c.w.ground,
+            BTreeMap::from([(1, Value::Array(vec![int(at.x), int(at.y), int(at.z)]))]),
+        );
+        assert_eq!(moved.kind, 1, "authored prejoin setup Walk: {moved:?}");
+        assert_eq!(hand.sequence, 1, "one visible setup command before joining");
+        eprintln!(
+            "sheet competition setup Walk: requested {at:?}; actual {:?}",
+            stand_now(&c.w, hand.soul, hand.soul)
+        );
+    }
+    c.join_after_setup_walks();
+    let joins = c.joins.clone();
+    assert_eq!(joins.len(), 4);
+    assert!(high_first_observe_until(&c, 90, true, Some(LOOSE), false, Some(13)).is_none());
+    assert_eq!(c.joins, joins);
+    assert!(c.hands.iter().all(|h| h.sequence == 2));
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    let (end, _) = served_copy(&c.w);
+    let tree = end.tree();
+    assert_eq!(
+        c.places
+            .iter()
+            .filter(|p| worldd::assembly::in_slot(tree, c.site, p.number).is_some())
+            .count(),
+        13,
+        "exactly the first bay's thirteen actual seats"
+    );
+    for p in &c.places {
+        let expected = match p.name.as_str() {
+            "sheet_1_1" => Some(c.parts["sheet_1_2"]),
+            "sheet_1_2" => Some(c.parts["sheet_1_1"]),
+            name if !LOOSE.contains(&name) => Some(c.parts[name]),
+            _ => None,
+        };
+        assert_eq!(
+            worldd::assembly::in_slot(tree, c.site, p.number),
+            expected,
+            "remaining first-bay sheet fills the second target; future stocks do not substitute: {}",
+            p.name
+        );
+        let node = tree.node(tree.handle(c.parts[&p.name]).unwrap()).unwrap();
+        assert_eq!(replica::world_model::plain(node.kind().as_str()), p.kind);
+    }
+    let structure =
+        sim::structure::Structure::from_entries(&json::Value::Obj(seeded_entries(&c.w)));
+    let plan = tree.node(tree.handle(c.site).unwrap()).unwrap().kind().as_str();
+    for p in c.places.iter().take(13) {
+        let stock = worldd::assembly::in_slot(tree, c.site, p.number).unwrap();
+        for other in structure.plan_joins(plan, p.number) {
+            if let Some(other) = worldd::assembly::in_slot(tree, c.site, other) {
+                assert!(
+                    tree.links_at(stock)
+                        .iter()
+                        .any(|link| tree.ty(link).as_str() == "mars:joint" && link.other == other),
+                    "all authored joints retain their actual materials: {}",
+                    p.name
+                );
+            }
+        }
+    }
+    for record in sim::log::recover(&std::fs::read(c.w.dir.join("log")).unwrap())
+        .unwrap()
+        .records
+    {
+        if sim::recorder::is_input(&record) {
+            continue;
+        }
+        let part = replica::effects::Part::read(&record).unwrap();
+        for event in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+            if event.name.as_str() == grips::GRIPS {
+                let held = Holds::read(&Value::Map(event.fields.clone())).unwrap();
+                assert!(
+                    held.phase == grips::RELEASED
+                        || ![c.parts["sheet_2_1"], c.parts["sheet_2_2"]].contains(&held.load),
+                    "the positive recipe must not select a future sheet for the first bay"
+                );
+            }
+        }
+    }
+    c.replay();
+}
+
 /// Manual native-pickup differential only: this is not a join-only six-place or twenty-five-place build.
 #[test]
 fn a1_v1_sixth_beam_east_stock_native_pickup_diagnostic() {
