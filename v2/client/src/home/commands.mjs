@@ -364,7 +364,8 @@ export async function homeCommand(home, command, args = [], options = {}) {
       // Loaded here only: `look` and every other command never load the page server or node:http.
       const [{ startDashboard }, { soulBasics }, { automationView }] = await Promise.all([import('./dashboard.mjs'), import('./dashboard-data.mjs'), import('./automation.mjs')]);
       const read = async () => { const d = await dashboard(home); return { ...d, basics: await soulBasics(home, d.souls) }; };
-      const page = await startDashboard({ read, cancel: (soul, id) => cancelIntention(home, soul, id, listSouls(home)), automation: () => automationView({ home }), idleMs: DASHBOARD_IDLE_MS });
+      const page = await startDashboard({ read, cancel: (soul, id) => cancelIntention(home, soul, id, listSouls(home)), automation: () => automationView({ home }), idleMs: DASHBOARD_IDLE_MS,
+        map: async (soul) => (await import('./map-read.mjs')).soulMap(home, soul) }); // #6110: the overhead map
       return { ok: true, url: page.url, automation: page.automation, note: 'Open this local page in your browser; automation is its Automation page. It closes after an hour unused, or with Ctrl-C. Ordinary dashboard preserves JSON output.' };
     }
     if (args.length) throw new Refused('dashboard-usage', 'dashboard [--json]');

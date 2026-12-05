@@ -8,6 +8,7 @@ After `listening yes`, start `stream` as your harness watches it (each harness's
 - After `listening no`: tell your owner once that page messages wait until they write here.
 - "Stop listening": `stream stop` (it keeps the answer no), say it stopped, and never start it again until your owner asks (`listening yes`).
 - Owner-set wakes: `wake add act-ended`, `wake add idle 30` (or `soul-arrives`, `called`: an activity opens near, or your name is said); `wake` lists them, `wake remove <id>`.
+- Reflexes answer with no turn, only on your owner's yes: `reflex add accept <kind> s_<id> --yes`; `reflex` lists them, `reflex remove <id>`.
 - Automatic turns share one budget (4 an hour, 24 a day; owner messages free): `automation`; your owner alone changes it.
 - `status` says whether a listener is attached (`listener`); `away` has its own status. While `stream` holds presence, no away turn runs.
 

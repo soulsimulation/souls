@@ -240,6 +240,27 @@ test('first day: seated, an act --wait rises first by itself, once, and says ros
   assert.deepEqual([again.sent.length, last.phase, last.reason, last.rose?.sequence], [3, 'refused', 'resource-held', 2]);
 });
 
+test('seated, an act the daemon\'s check knows would be refused is not sent: the client rises first, then sends it once', async () => {
+  const asked = [];
+  const sent = [];
+  const hint = { act: 'eden:rise', name: 'rise', checked: 'unknown', then: 'sit:ab-8', from: 'kitchen-chair-1' };
+  const ask = async (r) => {
+    asked.push(r);
+    if (r.op === 'act' && r.rise === true) return { ok: false, code: 'rise-first', sent: false, try: hint };
+    if (r.op === 'act') { sent.push(r.acts.join(' ')); return { ok: true, sequence: sent.length, sent: true }; }
+    return { ok: true, receipt: { sequence: r.sequence, answers: [{ answer: 'receipt' }] } };
+  };
+  const end = (a, s, o) => actEnd(a, s, { ...o, sleep: async () => {} });
+  const req = { ...requestOf(['act', 'eden:sit', 'ab-8', '--wait']).req, rise: true };
+  const out = await riseFirst(ask, req, await end(ask, await ask(req)), { end });
+  assert.deepEqual(sent, ['eden:rise', 'eden:sit ab-8'], 'nothing refused: the rise, then the sit');
+  assert.deepEqual([out.phase, out.sequence, out.rose], ['done', 2, { from: 'kitchen-chair-1', sequence: 1 }]);
+  // The rise, the act sent again and each wait's last read are part of the one command the agent ran; quiet polls are
+  // the CLI's own waiting (the daemon traces neither as a command).
+  assert.deepEqual(asked.slice(1).filter((r) => !r.quiet).map((r) => [r.op, r.part]), [['act', true], ['receipt', true], ['act', true], ['receipt', true]]);
+  assert.equal(asked.at(-2).rise, undefined, 'sent again without asking to rise again');
+});
+
 test('#5670: a new message while a seated Soul rises first does not stop the act asked from being sent', async () => {
   const sent = [];
   const fresh = { id: 'm2', text: 'run!', at: 2, since_act: true };
