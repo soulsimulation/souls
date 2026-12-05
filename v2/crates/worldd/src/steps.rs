@@ -2250,7 +2250,11 @@ mod selection_tests {
                         support: Support::Slot,
                     },
                     audience: Audience::Everyone,
-                    fields: BTreeMap::new(),
+                    fields: sim::ground::scene::solids_for_entry(
+                        &entries[slot.get("kinds").unwrap().arr().unwrap()[0].str().unwrap()],
+                    )
+                    .map(|solids| BTreeMap::from([(sim::ground::scene::F_SOLIDS, solids)]))
+                    .unwrap_or_default(),
                 });
             }
             for (name, slot) in slots.iter().take(slots.len() - 1) {
