@@ -32,6 +32,8 @@ export function BuildBar({ creator, start, onClose }: { creator: Promise<V2Creat
   const [draft, setDraft] = useState<{ area: [number, number][]; at: { in?: string; level?: number } } | null>(null);
   /** What the creator types in Name: a name, aliases (by commas) and a description. */
   const [words, setWords] = useState({ name: '', aliases: '', what: '' });
+  /** The selected node's words as the stream shows them now (Name's form follows them). */
+  const [shownWords, setShownWords] = useState('');
   const [kinds, setKinds] = useState<string[]>([]);
   const [kind, setKind] = useState('');
   const [q, setQ] = useState('');
@@ -63,7 +65,16 @@ export function BuildBar({ creator, start, onClose }: { creator: Promise<V2Creat
   useEffect(() => {
     if (!selected) return;
     let shown = false;
-    const t = setInterval(() => { if (buildNodes()?.has(selected)) shown = true; else if (shown) setSelected(null); }, 500);
+    // K41: Name's form fills again when the stream first shows it, or shows its words changed since
+    const at = buildNodes()?.get(selected);
+    let was = at ? JSON.stringify(namingOf(at)) : null;
+    const t = setInterval(() => {
+      const n = buildNodes()?.get(selected);
+      if (!n) { if (shown) setSelected(null); return; }
+      shown = true;
+      const k = JSON.stringify(namingOf(n));
+      if (k !== was) { was = k; setShownWords(`${selected} ${k}`); }
+    }, 500);
     return () => clearInterval(t);
   }, [selected]);
 
@@ -73,7 +84,7 @@ export function BuildBar({ creator, start, onClose }: { creator: Promise<V2Creat
     const n = selected ? buildNodes()?.get(selected) : undefined, w = n ? namingOf(n) : null;
     if (selected && !n) return; // just named: the stream has not shown it yet, and the form holds its words
     setWords(w ? { name: w.name, aliases: w.aliases.join(', '), what: w.what } : { name: '', aliases: '', what: '' });
-  }, [mode, selected, draft]);
+  }, [mode, selected, draft, shownWords]);
   useEffect(() => { if (mode !== 'name') setDraft(null); }, [mode]);
 
   const turnRef = useRef<(id: string, yaw: number) => void>(() => {});
@@ -329,6 +340,7 @@ function NameForm({ nodes, selected, draft, words, busy, setWords, onName, onSav
   setWords: (w: Words) => void; onName: (w: Naming) => void; onSave: (w: Naming) => void; onRemove: () => void;
 }) {
   const sel = selected ? nodes?.get(selected) : undefined;
+  if (!draft && !sel && selected) return <p className="gp-dim">Waiting for the world to show it…</p>;
   if (!draft && !sel) return <p className="gp-dim">Drag a box on the ground to name a place, or click a thing or a place to name it.</p>;
   const naming = (): Naming => ({ name: words.name, aliases: words.aliases.split(',').map((a) => a.trim()).filter(Boolean), what: words.what });
   const xs = draft?.area.map((p) => p[0]) ?? [], zs = draft?.area.map((p) => p[1]) ?? [];
