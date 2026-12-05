@@ -78,3 +78,9 @@ test('V1 retains historical plan revisions and the low-first maker payload', () 
 test('explicit full plywood selection preserves the existing plan and ordering', () => {
   assert.deepEqual(makePlan({...PRESETS.two_bays, plywoodBays: [2, 1]}), makePlan(PRESETS.two_bays));
 });
+
+test('two-bay maker completes the passing first bay before starting the next',()=>{
+  const plan=makePlan(V1_PRESETS.two_bays);
+  assert.deepEqual(Object.keys(plan.slots).slice(0,13),Object.keys(makePlan(V1_PRESETS.single_bay).slots));
+  assert.equal(write(plan),entry('deck_row_2_no_stair').toString('utf8'));
+});

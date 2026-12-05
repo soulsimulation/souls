@@ -72,3 +72,21 @@ test('seeding retains exact selected bytes and rejects a different launcher chec
     assert.throws(() => v1BuildPlan('two_bays', {root: checkout}), /revision mismatch/);
   } finally { rmSync(root, {recursive: true, force: true}); }
 });
+
+test('two-bay selected order begins with the complete translated passing thirteen-place recipe',()=>{
+  const one=v1BuildPlan('single_bay').plan,two=v1BuildPlan('two_bays').plan;
+  assert.deepEqual(Object.keys(two.slots).slice(0,13),Object.keys(one.slots));
+  assert.deepEqual(Object.keys(two.slots).slice(13),['frame_3','beam_2_high_l','beam_2_high_r','beam_2_low_l','beam_2_low_r','joist_2_1','joist_2_2','joist_2_3','joist_2_4','joist_2_5','sheet_2_1','sheet_2_2']);
+  for(const [name,slot]of Object.entries(one.slots)){
+    const translated=structuredClone(two.slots[name]);translated.at_mm[2]+=1448;
+    assert.deepEqual(translated,slot,name);
+  }
+});
+
+test('two-bay first-bay staging uses the translated passing thirteen-place stock recipe',()=>{
+  const one=setupParts('single_bay','fixture-ground'),two=setupParts('two_bays','fixture-ground');
+  for(const part of one){
+    const other=two.find(p=>p.place===part.place);
+    assert.deepEqual(other.op.at.map((n,i)=>Math.round(n*1000)+(i===2?1448:0)),part.op.at.map(n=>Math.round(n*1000)),part.place);
+  }
+});
