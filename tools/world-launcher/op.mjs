@@ -42,8 +42,9 @@
 //        (Kwyjibo); message/inbox/delete reach only Souls an operator approved (owner op:test-operator), by name + id.
 //        The message goes into the inbox exactly as the browser card sends it. Every use is an audit row, by operator.)
 //
-//   node tools/world-launcher/op.mjs feed-post --port 4620 [--base /worlds] --kind announcement|release|world|event --title <t>
-//        [--body <text>] [--url https://…] [--starts-at <ISO time>] [--place <text>] [--min-client <version>] [--replaces <id>]
+//   node tools/world-launcher/op.mjs feed-post --port 4620 [--base /worlds] --kind service|release|event --title <t>
+//        [--body <text>] [--url https://…] [--starts-at <ISO time>] [--place <text>] [--min-client <version>]
+//        [--version <x.y.z>: a release's client version] [--replaces <id>: a correction]; one item a UTC day (#6072)
 //   node tools/world-launcher/op.mjs feed-stats --port 4620 [--base /worlds]   (feed reads per UTC day by client version)
 //        (#1876: the platform feed every client pulls from <base>/v1/feed; feed.mjs)
 //
@@ -75,7 +76,7 @@ const usage = () => {
     + '       op.mjs soul-message|soul-inbox|soul-delete --port <launcher port> [--base /worlds] --slug <test world> --soul <s_id> --name <TestName> [--text <text> (soul-message)]\n'
     + '       op.mjs god-pending --port <launcher port> [--base /worlds] --slug <test world>\n'
     + '       op.mjs god-approve --port <launcher port> [--base /worlds] --slug <test world> --code <pairing code>\n'
-    + '       op.mjs feed-post --port <launcher port> [--base /worlds] --kind <announcement|release|world|event> --title <t> [--body <b>] [--url <https url>] [--starts-at <iso>] [--place <p>] [--min-client <v>] [--replaces <id>]\n'
+    + '       op.mjs feed-post --port <launcher port> [--base /worlds] --kind <service|release|event> --title <t> [--body <b>] [--url <https url>] [--starts-at <iso>] [--place <p>] [--min-client <v>] [--version <x.y.z>] [--replaces <id>]\n'
     + '       op.mjs feed-stats --port <launcher port> [--base /worlds]');
   process.exit(2);
 };
@@ -158,7 +159,7 @@ if (cmd === 'create-world') {
   body = { slug: flag('slug'), code: flag('code') };
 } else if (cmd === 'feed-post') {
   if (!flag('port') || !flag('kind') || !flag('title')) usage();
-  body = { kind: flag('kind'), title: flag('title'), ...Object.fromEntries([['body', 'body'], ['url', 'url'], ['startsAt', 'starts-at'], ['place', 'place'], ['minClient', 'min-client'], ['replaces', 'replaces']].filter(([, f]) => flag(f) !== undefined).map(([k, f]) => [k, flag(f)])) };
+  body = { kind: flag('kind'), title: flag('title'), ...Object.fromEntries([['body', 'body'], ['url', 'url'], ['startsAt', 'starts-at'], ['place', 'place'], ['minClient', 'min-client'], ['version', 'version'], ['replaces', 'replaces']].filter(([, f]) => flag(f) !== undefined).map(([k, f]) => [k, flag(f)])) };
 } else if (cmd === 'feed-stats') {
   if (!flag('port')) usage();
   body = {};
