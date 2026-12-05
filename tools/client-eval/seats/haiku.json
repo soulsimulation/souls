@@ -1,1 +1,1 @@
-{ "adapter": "claude-headless", "model": "haiku", "note": "#6095: the live seat for errands-v1, Claude Code on Haiku, the cheapest arm. Run through tools/client-eval/errands.mjs, which preflights the login and launches tools/playtest/eval/live.sh." }
+{ "adapter": "claude-headless", "model": "haiku", "note": "#6095: the live seat for errands-v1, Claude Code on Haiku, the cheapest arm. Run through tools/client-eval/errands.mjs, which preflights the login and runs the episodes in a clean environment with the isolated config." }

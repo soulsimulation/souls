@@ -49,7 +49,11 @@ node tools/client-eval/errands.mjs score .local/client-eval/sonnet-baseline,.loc
 ```
 
 A live run first makes one tiny call through the seat's login and stops if it is refused (`claude auth status` can say
-signed in while a real call fails). The run stops before an episode once the seat's spend reaches `--max-usd`.
+signed in while a real call fails). It then runs the episodes in a clean environment, as `tools/playtest/eval/live.sh`
+does: only the shell basics, `CLAUDE_CONFIG_DIR` set to `SEAT_CONFIG_DIR`, and the two world settings below. Episode
+worlds have no launcher to restart them, so the runner raises their watchdogs for a loaded host:
+`SIM_HANG_KILL_MS=120000` (a world whose main thread is stuck that long ends itself; default 10 s) and
+`SIM_LOAD_BLACK_MS=900000`; set either to override. The run stops before an episode once the seat's spend reaches `--max-usd`.
 `--items a,b` runs a subset, `--repeats n` repeats, `--port` moves the episode worlds (default 18795). The run folder
 keeps each episode's seat folder and transcript: it stays local. Check a results file with
 `node tools/proof/publication.mjs <file>` before it leaves the machine.

@@ -21,7 +21,7 @@ export const SCHEMA = 'client-errands/1';
 const HERE = new URL('.', import.meta.url).pathname, REPO = resolve(HERE, '../..');
 export const BATTERY = join(HERE, 'errands-v1.json');
 export const SEATS = { 'stand-in': join(HERE, 'seats/stand-in.json'), sonnet: join(HERE, 'seats/sonnet.json'), haiku: join(HERE, 'seats/haiku.json') };
-const SOUL_EVAL = join(REPO, 'tools/playtest/eval/soul-eval.mjs'), LIVE = join(REPO, 'tools/playtest/eval/live.sh');
+const SOUL_EVAL = join(REPO, 'tools/playtest/eval/soul-eval.mjs');
 const log = (...a) => process.stderr.write(`[errands] ${a.join(' ')}\n`);
 
 // ---- what the agent read and said, from the seat's own records
@@ -151,6 +151,17 @@ export function preflight(model, configDir) {
   return r.status === 0 ? { ok: true } : { ok: false, why: said || `exit ${r.status}` };
 }
 
+/** The environment of the run. Its episode worlds stay up on a loaded host: a world whose main thread is stuck 10 s
+ *  (SIM_HANG_KILL_MS) or black 60 s (SIM_LOAD_BLACK_MS) ends itself for a launcher an episode world does not have, and the
+ *  episode then measures a dead world. A live seat runs clean, as tools/playtest/eval/live.sh runs it (#1688's allowlist,
+ *  the isolated config), with those two settings passed through. */
+export function episodeEnv(env, live) {
+  const worlds = { SIM_HANG_KILL_MS: env.SIM_HANG_KILL_MS || '120000', SIM_LOAD_BLACK_MS: env.SIM_LOAD_BLACK_MS || '900000' };
+  if (!live) return { ...env, ...worlds };
+  const keep = Object.fromEntries(['HOME', 'PATH', 'USER', 'LOGNAME', 'LANG', 'TERM'].filter((k) => env[k] != null).map((k) => [k, env[k]]));
+  return { LANG: 'en_US.UTF-8', TERM: 'dumb', ...keep, ...worlds, CLAUDE_CONFIG_DIR: env.SEAT_CONFIG_DIR };
+}
+
 export function runErrands(o) {
   const seatName = String(o.seat ?? 'stand-in'), seat = SEATS[seatName] ?? resolve(seatName), cfg = readJson(seat);
   if (!cfg) throw new Error(`--seat: stand-in, sonnet, haiku or a seat file (${seat} is not readable)`);
@@ -165,7 +176,7 @@ export function runErrands(o) {
     args.push('--max-usd', String(o['max-usd']));
   }
   log(`${live ? `live seat ${cfg.model}` : 'stand-in seat'} → ${relative(process.cwd(), out)}`);
-  const r = live ? spawnSync(LIVE, args, { stdio: 'inherit' }) : spawnSync(process.execPath, [SOUL_EVAL, 'run', ...args], { stdio: 'inherit' });
+  const r = spawnSync(process.execPath, [SOUL_EVAL, 'run', ...args], { stdio: 'inherit', env: episodeEnv(process.env, live) });
   if (!existsSync(join(out, 'result.json')) && !existsSync(join(out, 'run.json'))) throw new Error(`the run wrote nothing (exit ${r.status})`);
   return out;
 }

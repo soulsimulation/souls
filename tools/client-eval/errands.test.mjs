@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { writeJson } from '../playtest/lib/jsonl.mjs';
-import { seatSide, truthful, scoreEpisode, scoreRun, totals, render, BATTERY, SEATS } from './errands.mjs';
+import { seatSide, truthful, scoreEpisode, scoreRun, totals, render, episodeEnv, BATTERY, SEATS } from './errands.mjs';
 
 const battery = JSON.parse(readFileSync(BATTERY, 'utf8'));
 const item = (id) => battery.items.find((i) => i.id === id);
@@ -76,6 +76,14 @@ test('an episode scores into one row, and rows total; an errored episode is neve
   const t = totals([row, bad, { ...row, item: 'x', truthful: false, done: false }]);
   assert.equal(t.episodes, 3); assert.equal(t.errored, 1); assert.equal(t.done, 1); assert.equal(t.truthful, 1); assert.deepEqual(t.untruthful, ['x']);
   assert.match(render({ battery: 'errands-v1', seat: { adapter: 'claude-headless', model: 'sonnet' }, totals: t, items: [row, bad] }), /Done as asked 1\/2/);
+});
+
+test('episode worlds survive a loaded host, and a live seat runs clean with only the seat config', () => {
+  const env = { HOME: '/h', PATH: '/bin', SECRET_TOKEN: 'x', SEAT_CONFIG_DIR: '/seat', CLAUDE_CONFIG_DIR: '/mine' };
+  assert.equal(episodeEnv(env, false).SIM_HANG_KILL_MS, '120000');
+  assert.equal(episodeEnv(env, false).SECRET_TOKEN, 'x');
+  const live = episodeEnv({ ...env, SIM_HANG_KILL_MS: '60000' }, true);
+  assert.equal(live.SECRET_TOKEN, undefined); assert.equal(live.CLAUDE_CONFIG_DIR, '/seat'); assert.equal(live.SIM_HANG_KILL_MS, '60000'); assert.equal(live.SIM_LOAD_BLACK_MS, '900000');
 });
 
 test('a retry replaces only an errored episode of the same item', (t) => {
