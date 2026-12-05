@@ -1427,9 +1427,7 @@ mod admission_tests {
 
     #[test]
     fn nonfinal_leave_during_actual_turn_releases_walking_without_losing_support() {
-        use replica::bodies::{SkillShape, Want};
-        use replica::pose::Mode;
-        use sim::controller::Part as InputPart;
+        use crate::bodies::{Asked, Bodies};
         use sim::links::Doors;
         use sim::slots::Slots;
         use sim::walk::town::Town;
@@ -1539,26 +1537,32 @@ mod admission_tests {
             "remaining holder supports safe lowering"
         );
         let was_carried = c.carried(turn.body);
-        let driver = c
-            .claim(
-                turn.body,
-                &SkillShape {
-                    name: n("souls:walk"),
-                    claims: vec![Want::All(Class::Locomotion)],
-                    blocks: vec![],
-                    cancelled_by: vec![],
-                },
-            )
-            .unwrap();
-        c.set(
-            turn.body,
-            driver,
-            InputPart::Velocity(Vec3::new(400_000, 0, 0), Mode::Surface),
-        )
-        .unwrap();
-        assert!(c.step(&town.surfaces, DT, 5_002_001).refused.is_empty());
-        let after = c.body(turn.body).unwrap().pose;
-        let walked = after.position.x > before.position.x && after.position.z == before.position.z;
+        // Exercise the ordinary form's committed Walk path with the SAME controller,
+        // including its current track and claims; never reconstruct the departing body.
+        let goal = Vec3::new(before.position.x + 1_000_000, 0, before.position.z);
+        let mut bodies = Bodies::new(town, DT).unwrap();
+        bodies.runner.controller = c;
+        bodies.runner.now = 5_001_001;
+        let walk_id = mint_id(201);
+        let started = bodies.start(vec![(walk_id, Asked {
+            body: turn.body,
+            actor: Actor::Soul(turn.soul),
+            ask: replica::move_check::ask("walk", Some(ground), Some(Ok(goal)), None).unwrap(),
+            fallbacks: vec![],
+        })]);
+        assert_eq!(started.len(), 1);
+        started[0].1.as_ref().expect("ordinary Walk starts");
+        let mut done = None;
+        for _ in 0..5_000 {
+            let now = bodies.runner.now + DT;
+            done = bodies.step(now).into_iter().find(|(id, _)| *id == walk_id).map(|(_, r)| r);
+            if done.is_some() { break; }
+            std::thread::yield_now();
+        }
+        let after = bodies.runner.controller.body(turn.body).unwrap().pose;
+        let walked = done == Some(Ok(()))
+            && (after.position.x - goal.x).abs() <= skills::route::AT_SPOT
+            && (after.position.z - goal.z).abs() <= skills::route::AT_SPOT;
         eprintln!(
             "real Turn departure: remaining_vertices={remaining}, still_carried={was_carried}, ordinary_walk={walked}, before={:?}, after={:?}",
             before.position, after.position
