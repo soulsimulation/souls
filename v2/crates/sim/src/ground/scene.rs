@@ -2781,3 +2781,78 @@ impl Scene {
         Ok(s)
     }
 }
+
+#[cfg(test)]
+mod turned {
+    //! E211 (#5463): a turned thing's walk boxes follow its turn, as [`solids_of`] reads them.
+    use super::*;
+
+    /// A frame 2.4 m tall: two posts 0.1 m square, 2 m apart along x, standing on a square floor.
+    const FRAME: &str = r#"{
+      "format": "souls/import-eden/1",
+      "kinds": [{"ref": "core-hall@1", "hash": "aa", "name": "core:hall", "form": "point"},
+                {"ref": "core-frame@1", "hash": "ab", "name": "core:frame", "form": "point"}],
+      "things": [
+        {"id": "e_hall", "def": "core-hall@1", "ref": "core-hall@1", "parent": null, "pose": [0, 0, 0, 0],
+         "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "test-hall",
+         "floors": [{"level": 0, "y": 0, "polygon": [[-6000, -6000], [6000, -6000], [6000, 6000], [-6000, 6000]]}],
+         "rooms": [{"id": "hall", "name": "Hall", "floor": 0, "pose": [0, 0, 0, 0], "height": 2400,
+                    "polygon": [[-6000, -6000], [6000, -6000], [6000, 6000], [-6000, 6000]]}]},
+        {"id": "e_frame", "def": "core-frame@1", "ref": "core-frame@1", "parent": "e_hall",
+         "pose": [0, 0, 0, 0], "world": [0, 0, 0, 0], "scale_ppm": 1000000,
+         "slot": {"room": "hall"}, "name": "frame",
+         "solids": [[-1000, 0, 50, 50, 0, 0, 2400, 0, 0], [1000, 0, 50, 50, 0, 0, 2400, 0, 0]]}
+      ],
+      "doors": [],
+      "places": [],
+      "bake": {"things": 2},
+      "byRef": {"core-hall@1": 1}
+    }"#;
+
+    /// Each box's plan bounds `[x0, z0, x1, z1]` and its height span, mm (rounded).
+    fn spans(out: &[Solid]) -> Vec<([i64; 4], i64, i64)> {
+        let mm = |v: i64| (v + v.signum() * 500) / 1000;
+        out.iter()
+            .map(|s| {
+                let xs = s.ring.map(|p| p[0]);
+                let zs = s.ring.map(|p| p[1]);
+                let (x0, x1) = (*xs.iter().min().unwrap(), *xs.iter().max().unwrap());
+                let (z0, z1) = (*zs.iter().min().unwrap(), *zs.iter().max().unwrap());
+                ([mm(x0), mm(z0), mm(x1), mm(z1)], mm(s.y0), mm(s.y1))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_lying_frames_walk_boxes_lie_with_it() {
+        let im = import_eden::load(FRAME).expect("the frame loads");
+        let h = im.tree.handle(im.nodes["e_frame"]).unwrap();
+        // Laid on its back: a quarter turn about +x (its up to +z), its lowest face lifted to the floor (0.05 m).
+        let [w, _, s, _] = yaw(90_000).unwrap().parts();
+        let lying = Xform {
+            pos: Vec3::new(0, 50_000, 0),
+            rot: Quat::new(w, s, 0, 0).unwrap(),
+        };
+        let mut out = Vec::new();
+        solids_of(&im.tree, h, &lying, &mut out).unwrap();
+        // Each post lies along +z, 2.4 m long and 0.1 m wide, its top 0.1 m off the floor: never a box 2.4 m tall
+        // and of no width at its foot.
+        assert_eq!(
+            spans(&out),
+            vec![
+                ([-1050, 0, -950, 2400], 0, 100),
+                ([950, 0, 1050, 2400], 0, 100)
+            ]
+        );
+        // Standing (no turn), its walk boxes are as before.
+        out.clear();
+        solids_of(&im.tree, h, &Xform::IDENTITY, &mut out).unwrap();
+        assert_eq!(
+            spans(&out),
+            vec![
+                ([-1050, -50, -950, 50], 0, 2400),
+                ([950, -50, 1050, 50], 0, 2400)
+            ]
+        );
+    }
+}
