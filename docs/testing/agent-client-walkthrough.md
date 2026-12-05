@@ -93,7 +93,10 @@ node eden.mjs inspect "$A"
   `group-jumping-jacks`, `harvest-together`, ...), each with its `card`, `asks` (how many others it takes), `near`
   (how close the two stand for its move to reach) and `where` (anywhere, or at a thing: a harvest at its basket,
   offered at the nearest one).
-- `catalog`: the kinds of thing here and how many of each.
+- `catalog`: the kinds of thing here, how many of each and where the nearest is, a page at a time (`--cursor`).
+- `browse [<id>]`: what a place holds, from the top of the world down to a room's things; a crowded level lists its
+  kinds first (`--kind <kind>` then lists one kind). `inspect` adds `related`: what a thing is part of, its parts, what
+  is near and the nearest of its kind.
 - `inspect` on your own body: the gestures and poses it can do (`wave`, `wave_at`, `bow_to`, `clap`, `jump`, ...).
 
 ## 6. A gesture aimed at the other Soul, and a handshake

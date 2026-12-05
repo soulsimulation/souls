@@ -103,6 +103,13 @@ export class Away {
     this.commit();
     return { ok: true, ownerPresent: this.present(), expiresAt: this.data.presence[req.sessionId] ?? null };
   }
+  // K25: a delivery `next` handed keeps the owner's presence for its turn (CLAIM_MS: 10 minutes, or until the next
+  // listener claims it), longer than a listener's lease: it is claimed as a lease is, then held to then.
+  keep(sessionId, ms = CLAIM_MS) {
+    this.presence({ do: 'claim', sessionId, leaseMs: 60_000 });
+    this.data.presence[sessionId] = this.now() + Math.min(ms, CLAIM_MS);
+    this.commit();
+  }
   ownerCanRead() { return !this.mode()?.enabled || this.present(); }
   // K29: one budget. A live delivery is charged whether or not Away is on; one while an owner's message is open is free.
   ownerWakes() { this.refresh(); return this.ownerCanRead() ? this.wakes.deliver(this.now(), { charge: this.mail().length === 0 }) : []; }

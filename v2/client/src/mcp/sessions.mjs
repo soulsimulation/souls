@@ -18,12 +18,13 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { request } from '../daemon/client.mjs';
 import { runtimeOf } from '../home/home.mjs';
+import { newsCommand } from '../home/news.mjs';
 import { clientVersions } from '../upgrade/served.mjs';
 
 const DAEMON = resolve(dirname(fileURLToPath(import.meta.url)), '../daemon/daemon.mjs');
 export const IDLE_MS = 10 * 60_000;
 export const REFUSED_MS = 60_000;
-const OPEN_WITHIN = 20_000, ACTS_KEPT = 64;
+const OPEN_WITHIN = 20_000, ACTS_KEPT = 64, NEWS_MOST = 10;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** A refusal the endpoint answers by name, with its HTTP status. */
@@ -40,7 +41,7 @@ export class SessionRefused extends Error {
  * private folder for the sessions; `pkg` replica's wasm-bindgen package; `maxBytes` the memory cap; `log(line)`
  * the service's log, which is given no token, path, world or hash.
  */
-export function openSessions({ gatewayOf, root, pkg, maxBytes = 2 * 1024 ** 3, idleMs = IDLE_MS, log = () => {} }) {
+export function openSessions({ gatewayOf, siteOf = () => null, root, pkg, maxBytes = 2 * 1024 ** 3, idleMs = IDLE_MS, log = () => {} }) {
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const sessions = new Map(); // key → session, or the promise of one opening
   const refused = new Map(); // key → until when it is refused
@@ -61,7 +62,9 @@ export function openSessions({ gatewayOf, root, pkg, maxBytes = 2 * 1024 ** 3, i
     // A folder of its own each time: a session being closed removes its folder a moment later.
     const id = key.slice(0, 16), dir = join(root, `${id}-${++opened}`), soul = `s_${id}`;
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    writeFileSync(join(dir, 'config.json'), JSON.stringify({ worlds: { [slug]: { gateway } } }));
+    // K31: the world's site, where `news` reads the platform's feed (home/news.mjs takes it from the world's url).
+    const site = siteOf(slug);
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ worlds: { [slug]: { gateway, ...(site ? { url: `${site}/w/${slug}` } : {}) } } }));
     const credentials = join(dir, 'credentials.json');
     writeFileSync(credentials, JSON.stringify({ souls: { [soul]: { [slug]: { token } } } }), { mode: 0o600 });
     chmodSync(credentials, 0o600);
@@ -175,8 +178,42 @@ export function openSessions({ gatewayOf, root, pkg, maxBytes = 2 * 1024 ** 3, i
     for (const [k, until] of refused) if (until < Date.now()) refused.delete(k);
   }, Math.min(30_000, idleMs)).unref();
 
+  /** K31: the platform's news not yet read in this session, the newest NEWS_MOST, from the world's site. */
+  async function news(slug, token) {
+    const s = await sessionFor(slug, token);
+    s.busy++;
+    try {
+      const all = await newsCommand(s.dir, []);
+      return { ...all, items: all.items.slice(-NEWS_MOST), ...(all.items.length > NEWS_MOST ? { more: all.items.length - NEWS_MOST } : {}) };
+    } finally {
+      s.busy--;
+      s.last = Date.now();
+    }
+  }
+
+  /**
+   * K31: what waits for the Soul, as `next --now` (today `pending`'s check) says it: the owner's open messages. A
+   * check takes nothing a turn would take; with no session open it opens none.
+   */
+  async function waiting(slug, token) {
+    const s = sessions.get(keyOf(slug, token));
+    if (!s || s instanceof Promise) return null;
+    try {
+      const p = await request(s.rt.socket, { op: 'pending', within: 2000 }, 5000);
+      if (p?.ok !== true) return null;
+      return { messages: p.mail ?? 0, ...(p.connected === false ? { connected: false } : {}),
+        ...(p.due ? { then: 'eden_messages: read what waits, then serve each message with eden_act (its id as for) or answer it with eden_reply' } : {}) };
+    } catch {
+      return null;
+    } finally {
+      s.last = Date.now();
+    }
+  }
+
   return {
     call,
+    news,
+    waiting,
     /** Opens or checks the session for this world and token; throws SessionRefused (401 for a refused token). */
     check: async (slug, token) => { await sessionFor(slug, token); },
     get open() { return [...sessions.values()].filter((s) => !(s instanceof Promise)).length; },

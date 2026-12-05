@@ -1,0 +1,79 @@
+// K18 (#6069): Explore's live locations from the stream's named places and labelled parts (named-locations.ts).
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { locationMatches, namedLocations, withNamed, type NamedNode } from './named-locations.ts';
+
+const Q = 2 ** 30;
+const turn = (yaw: number): [number, number, number, number] => [Math.round(Math.cos(yaw / 2) * Q), 0, Math.round(Math.sin(yaw / 2) * Q), 0];
+const n = (id: string, kind: string, parent: string | null, pos: [number, number, number], more: Partial<NamedNode> = {}): NamedNode =>
+  ({ id, kind, parent, pos, rot: turn(0), creatorNamed: true, ...more });
+
+const world = () => new Map<string, NamedNode>([
+  ['root', n('root', 'world', null, [0, 0, 0])],
+  ['ground', n('ground', 'eden:ground@1', 'root', [0, 0, 0])],
+  // a hall at (20, 0, 10) m, its upper storey 3.5 m up
+  ['hall', n('hall', 'eden:building@1', 'ground', [20e6, 0, 10e6])],
+  ['f0', n('f0', 'eden:floor@1', 'hall', [0, 0, 0], { fields: { 5: 0 } })],
+  ['f1', n('f1', 'eden:floor@1', 'hall', [0, 3.5e6, 0], { fields: { 5: 1 } })],
+  // the cinema: a room on the hall's upper storey, a 4 by 3 m outline in the world's frame (mm)
+  ['cinema', n('cinema', 'eden:place@1', 'ground', [0, 0, 0], { placeName: 'Cinema', aliases: 'film room\npicture house', what: 'Where the films are shown.',
+    outline: [[18000, 8000], [22000, 8000], [22000, 11000], [18000, 11000]], placeIn: { building: 'hall', level: 1 } })],
+  // the screen: a labelled part on the upper floor, turned a quarter, its box 2 m ahead of its node (mm, its frame)
+  ['screen', n('screen', 'eden:part@1', 'f1', [1e6, 0, 0], { rot: turn(Math.PI / 2), placeName: 'Screen', partBox: [0, 1500, 2000, 1500, 1000, 50] })],
+  // an imported named area: listed by the published snapshot, not here
+  ['lake', n('lake', 'eden:area@1', 'ground', [0, 0, 0], { placeName: 'Lake', outline: [[0, 0], [1000, 0], [1000, 1000]] })],
+  // an imported place named by the import (field 4 its name's hash): the published listing's, not listed here
+  ['pond', n('pond', 'eden:place@1', 'ground', [0, 0, 0], { placeName: 'pond', creatorNamed: undefined, origin: 'pond-1', outline: [[0, 0], [1000, 0], [1000, 1000]] })],
+  // a place with no name yet (its words not read): not listed
+  ['blank', n('blank', 'eden:place@1', 'ground', [0, 0, 0], { placeName: null, outline: [[0, 0], [1000, 0], [1000, 1000]] })],
+]);
+
+test('named places and labelled parts are listed by name, with their aliases and description', () => {
+  const all = namedLocations(world());
+  assert.deepEqual(all.map((l) => [l.id, l.label]), [['named:cinema', 'Cinema'], ['named:screen', 'Screen']]);
+  const cinema = all[0]!;
+  assert.deepEqual(cinema.aliases, ['film room', 'picture house']);
+  assert.equal(cinema.what, 'Where the films are shown.');
+  assert.equal(cinema.regionId, 'named:cinema', 'its picture is drawn by the page, as a region\'s');
+  // a room: the camera looks at its middle on its storey (3.5 m up), from inside near a corner at eye height
+  assert.deepEqual(cinema.target.map((v) => +v.toFixed(3)), [20, 4.5, 9.5]);
+  assert.deepEqual(cinema.p.map((v) => +v.toFixed(3)), [18.6, 5.2, 8.45]);
+  // on the open ground: from above one corner
+  const all2 = world();
+  all2.set('cinema', { ...all2.get('cinema')!, placeIn: undefined });
+  const open = namedLocations(all2)[0]!;
+  assert.ok(open.p[1] > open.target[1] + 1.5 && open.p[0] > open.target[0], 'seen from above one corner');
+  const screen = all[1]!;
+  // node at (21, 3.5, 10) m turned a quarter: its box's centre 2 m ahead along its own z is +2 m along the world's x
+  assert.deepEqual(screen.target.map((v) => +v.toFixed(3)), [23, 5, 10]);
+  assert.equal(screen.aliases.length, 0);
+  assert.equal(screen.what, undefined);
+});
+
+test('a search finds a location by its name, an alias or its description, accents and case aside', () => {
+  const all = world();
+  assert.deepEqual(namedLocations(all, 'cinéma').map((l) => l.label), ['Cinema']);
+  assert.deepEqual(namedLocations(all, 'PICTURE house').map((l) => l.label), ['Cinema']);
+  assert.deepEqual(namedLocations(all, 'films are').map((l) => l.label), ['Cinema']);
+  assert.deepEqual(namedLocations(all, 'scr').map((l) => l.label), ['Screen']);
+  assert.deepEqual(namedLocations(all, 'nowhere'), []);
+  assert.equal(locationMatches({ label: 'Tea house' }, '  '), true, 'an empty search finds everything');
+});
+
+test('a new or changed name is listed from the nodes as they are now', () => {
+  const all = world();
+  all.set('cinema', { ...all.get('cinema')!, placeName: 'Picture palace' });
+  all.set('kiosk', n('kiosk', 'eden:place@1', 'ground', [0, 0, 0], { placeName: 'Kiosk', outline: [[0, 0], [2000, 0], [2000, 2000], [0, 2000]] }));
+  assert.deepEqual(namedLocations(all).map((l) => l.label), ['Kiosk', 'Picture palace', 'Screen']);
+  assert.deepEqual(namedLocations(null), [], 'no stream, nothing');
+});
+
+test('an imported place a creator renames stands for the published listing\'s stale row of it', () => {
+  const all = world();
+  all.set('pond', { ...all.get('pond')!, placeName: 'Lily pond', creatorNamed: true });
+  const named = namedLocations(all);
+  assert.equal(named.find((l) => l.label === 'Lily pond')?.origin, 'pond-1');
+  const listed = [{ id: 'context:pond-1', label: 'Pond' }, { id: 'context:mill', label: 'Mill' }];
+  assert.deepEqual(withNamed(named, listed).map((l) => l.label), ['Cinema', 'Lily pond', 'Screen', 'Mill']);
+  assert.equal(withNamed([], listed), listed, 'nothing named: the listing as it is');
+});
