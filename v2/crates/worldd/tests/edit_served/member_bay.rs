@@ -922,6 +922,7 @@ fn a1_v1_precise_sheet_arrival_recovers_after_restart() {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
+    audit_precise_restart_lowering(&c, boundary, crew, load, order);
     // Authority is withdrawn through real Leave, whether a valid joined recipe has already
     // picked up again or the native recovered load is still resting.
     let (copy, _) = served_copy(&c.w);
@@ -989,7 +990,6 @@ fn a1_v1_precise_sheet_arrival_recovers_after_restart() {
         c.joins, original_joins,
         "restart introduces no replacement join"
     );
-    audit_precise_restart_lowering(&c, boundary, crew, load, order);
     let (copy, _) = served_copy(&c.w);
     for hand in &c.hands {
         let body = body_of(&c.w, hand.soul);

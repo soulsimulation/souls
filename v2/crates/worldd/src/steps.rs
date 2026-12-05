@@ -4063,6 +4063,11 @@ mod leave_tests {
     }
 
     #[test]
+    fn parent_leave_is_retained_during_a_native_take_commit() {
+        leave_child(LeaveCase::PendingTake);
+    }
+
+    #[test]
     fn first_carrier_leaves_before_generic_lift_commit() {
         leave_child(LeaveCase::PendingLiftDeparture);
     }
@@ -4165,6 +4170,7 @@ mod leave_tests {
         TrackedDeparture,
         PendingLandingDeparture,
         PendingLiftDeparture,
+        PendingTake,
         ParkedNonHolder,
     }
 
@@ -4196,6 +4202,7 @@ mod leave_tests {
                 | LeaveCase::FinishContacts
                 | LeaveCase::StandingContext
                 | LeaveCase::Stance(_)
+                | LeaveCase::PendingTake
         );
         let check_recovery = matches!(case, LeaveCase::Recovery);
         let standing = matches!(
@@ -4207,6 +4214,7 @@ mod leave_tests {
                 | LeaveCase::StandingContext
                 | LeaveCase::FinishContacts
                 | LeaveCase::Stance(_)
+                | LeaveCase::PendingTake
         );
         let lower = matches!(case, LeaveCase::LowerCause);
         let direct = matches!(case, LeaveCase::DirectChild);
@@ -4449,14 +4457,21 @@ mod leave_tests {
                     Change::Create {
                         node: load,
                         kind: load_name.clone(),
-                        pose: Pose {
-                            frame: Frame {
-                                node: plan,
-                                slot: Some(1),
-                            },
-                            position: Vec3::ZERO,
-                            orientation: Quat::IDENTITY,
-                            support: Support::Slot,
+                        pose: if matches!(case, LeaveCase::PendingTake) {
+                            Pose {
+                                position: part_at,
+                                ..pose
+                            }
+                        } else {
+                            Pose {
+                                frame: Frame {
+                                    node: plan,
+                                    slot: Some(1),
+                                },
+                                position: Vec3::ZERO,
+                                orientation: Quat::IDENTITY,
+                                support: Support::Slot,
+                            }
                         },
                         audience: Audience::Everyone,
                         fields: BTreeMap::new(),
@@ -4523,7 +4538,11 @@ mod leave_tests {
                 &mut mint,
                 join,
                 &kind_name,
-                if standing { load } else { ground },
+                if standing && !matches!(case, LeaveCase::PendingTake) {
+                    load
+                } else {
+                    ground
+                },
             )
             .unwrap();
         e.activities
@@ -4544,7 +4563,10 @@ mod leave_tests {
                 .unwrap();
         }
         e.activities.start(&mut tree, &mut c, join, child).unwrap();
-        if completion && !finishing && !matches!(case, LeaveCase::Stance(_)) {
+        if completion
+            && !finishing
+            && !matches!(case, LeaveCase::Stance(_) | LeaveCase::PendingTake)
+        {
             // Setup begins a valid two-person crew, then one actual holder leaves before the measured request.
             for activity in [child, parent] {
                 e.activities
@@ -5392,7 +5414,11 @@ mod leave_tests {
             );
         }
         e.activities.stream.clear();
-        if let LeaveCase::Stance(track_case) = case {
+        if let Some(track_case) = match case {
+            LeaveCase::Stance(track_case) => Some(track_case),
+            LeaveCase::PendingTake => Some(StanceTrack::Owned),
+            _ => None,
+        } {
             // No test-installed controller track: a real unseat and put must reach the
             // checked Seated callback before Engine::tick installs the stance walk.
             fn checked(e: &mut Engine, tree: &mut Tree, now: Micros, step: crate::assembly::Step) {
@@ -5421,12 +5447,66 @@ mod leave_tests {
                 id: mint.mint().unwrap(),
                 soul,
                 body,
-                verb: Verb::Unseat,
+                verb: if matches!(case, LeaveCase::PendingTake) {
+                    Verb::Take
+                } else {
+                    Verb::Unseat
+                },
                 target: Some(child),
                 params: BTreeMap::from([(1, load.to_value())]),
             };
             e.act(&tree, &mut c, &mut slots, &town, &unseat, 2_000)
                 .unwrap();
+            if matches!(case, LeaveCase::PendingTake) {
+                assert!(
+                    e.taking.contains_key(&child),
+                    "native Take awaits its actual commit"
+                );
+                assert_eq!(
+                    tree.node(tree.handle(load).unwrap()).unwrap().parent(),
+                    Some(ground)
+                );
+                assert!(
+                    matches!(tree.node(tree.handle(load).unwrap()).unwrap().place().unwrap().support,
+                    Support::Surface { surface, height: 0 } if surface == ground)
+                );
+                let leave = Act {
+                    id: mint.mint().unwrap(),
+                    soul,
+                    body,
+                    verb: Verb::Leave,
+                    target: Some(parent),
+                    params: BTreeMap::new(),
+                };
+                let outcome = e.act(&tree, &mut c, &mut slots, &town, &leave, 2_001);
+                assert!(
+                    outcome.is_ok(),
+                    "one parent Leave must remain pending through Take, not terminate: {outcome:?}"
+                );
+                let pending = e.member_tree(&tree).unwrap();
+                let parked = parked_leaves(&pending, child).unwrap();
+                assert_eq!(parked.len(), 1);
+                assert_eq!(leave_ids(&parked[0].0), leave_ids(&leave));
+                assert_eq!(parked[0].0.target, Some(parent));
+                assert!(e.member_leave_pending(&pending, leave.id));
+                for activity in [parent, child] {
+                    assert!(
+                        e.activities
+                            .members(activity)
+                            .unwrap()
+                            .iter()
+                            .any(|m| m.body == body && m.intent == join.intent)
+                    );
+                    assert!(
+                        e.activities
+                            .members(activity)
+                            .unwrap()
+                            .iter()
+                            .any(|m| m.body == partner && m.intent == partner_join.intent)
+                    );
+                }
+                return;
+            }
             checked(&mut e, &mut tree, 2_000, crate::assembly::Step::Taken);
             let lifted = e.carries[&child].hoist.as_ref().unwrap().t1;
             e.tick(&tree, &mut c, &mut slots, &town, lifted);
