@@ -28,12 +28,10 @@ use import_eden::Import;
 use replica::activity::ActivityKind;
 use replica::apply::Replica;
 use replica::bodies::{Class, Family, Resource};
-use replica::effects::{
-    Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Header, Part, Rest, schema_hash,
-};
+use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
 use replica::encode::{Name, Value, decode, encode};
 use replica::ids::Minter;
-use replica::ids::{Hash, Id, Purpose, Scope, Version};
+use replica::ids::{Id, Scope, Version};
 use replica::intents::{Hello, Intent, PROTOCOL, Target};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::rules::json::{Value as Json, parse};
@@ -70,8 +68,6 @@ const M: i64 = 1_000_000;
 const CARRIED: i64 = 25 * M;
 
 const PLACE: &str = "souls:place";
-/// The open ground, as the carry's sweep reads it (`sim::ground::scene::GROUND`): a child of the zone's root.
-const GROUND: &str = "eden:ground";
 const WALKER: &str = "test:body"; // K1: a body as the old page knows one (`:body`), so the scene draws its carriers
 const BEAM: &str = "mars:rack_beam";
 const UPRIGHT: &str = "mars:rack_upright";
@@ -97,7 +93,7 @@ fn name(s: &str) -> Name {
 /// The kinds in pinned order: (plain name, full name).
 fn kinds() -> Vec<(&'static str, String)> {
     [
-        PLACE, GROUND, WALKER, BEAM, UPRIGHT, CRATE, WALL, CARRY, BRIEF, CREW, PLANK,
+        PLACE, WALKER, BEAM, UPRIGHT, CRATE, WALL, CARRY, BRIEF, CREW, PLANK,
     ]
     .iter()
     .enumerate()
@@ -267,62 +263,23 @@ fn humanoid() -> Family {
     }
 }
 
-/// N2's test world as a town and its ground: the replica's zone is rooted at that ground.
-fn town() -> (Town, Id) {
+/// The imported test world's actual tree, ground and effects are the seed for both the replica and its town.
+fn seed() -> Import {
     let w = testworld::generate(1, 0).expect("the test world");
-    let Import {
-        tree, rules, nodes, ..
-    } = import_eden::load(&w.text).expect("the test world loads");
-    let v = Value::Map(BTreeMap::from([
-        (
-            1,
-            Value::Bytes(Hash::of(Purpose::Fixture, b"souls/c1-town/1").to_bytes()),
-        ),
-        (2, Value::Bytes(schema_hash().to_bytes())),
-        (3, Value::Bytes(nodes["world"].scope().0.to_vec())),
-        (4, nodes["world"].to_value()),
-        (5, Value::Uint(0)),
-        (6, Value::Array(Vec::new())),
-        (7, Value::Array(Vec::new())),
-    ]));
-    let header = Header::read(&encode(&v).unwrap()).unwrap();
-    let next = tree.to_state().next;
-    let ground = nodes["ground"];
-    let town = Town::new(tree, ground, Doors::new(header, rules, next)).expect("the town");
-    (town, ground)
+    import_eden::load(&w.text).expect("the test world loads")
 }
 
 fn ground() -> Id {
-    town().1
-}
-
-fn header(zone: Id) -> Header {
-    let v = Value::Map(BTreeMap::from([
-        (
-            1,
-            Value::Bytes(Hash::of(Purpose::Fixture, b"souls/c1-team/1").to_bytes()),
-        ),
-        (2, Value::Bytes(schema_hash().to_bytes())),
-        (3, Value::Bytes(zone.scope().0.to_vec())),
-        (4, zone.to_value()),
-        (5, Value::Uint(0)),
-        (
-            6,
-            Value::Array(
-                kinds()
-                    .into_iter()
-                    .map(|(_, f)| Value::Text(name(&f)))
-                    .collect(),
-            ),
-        ),
-        (7, Value::Array(Vec::new())),
-    ]));
-    Header::read(&encode(&v).unwrap()).unwrap()
+    seed().nodes["ground"]
 }
 
 /// The world's rules: the ground takes bodies, things and carries; the loads are held in two hands; the carry has a
 /// slot for what it carries.
 fn tree_rules() -> TreeRules {
+    tree_rules_for(&seed())
+}
+
+fn tree_rules_for(im: &Import) -> TreeRules {
     let k = |owner: &str, children: &[&str], slots: &[u64], hands| Kind {
         owner: owner.into(),
         children: children.iter().map(|c| (*c).to_owned()).collect(),
@@ -333,13 +290,9 @@ fn tree_rules() -> TreeRules {
         hands,
         fields: Default::default(),
     };
-    TreeRules {
+    let mut rules = TreeRules {
         kinds: BTreeMap::from([
-            (full(PLACE), k("place", &[GROUND], &[], None)),
-            (
-                full(GROUND),
-                k("place", &["body", "thing", CARRY, BRIEF, CREW], &[], None),
-            ),
+            (full(PLACE), k("place", &[import_eden::GROUND], &[], None)),
             (full(WALKER), k("family", &[], &[1, 2], None)),
             (full(BEAM), k("thing", &[], &[], Some(2))),
             (full(UPRIGHT), k("thing", &[], &[], Some(2))),
@@ -352,7 +305,22 @@ fn tree_rules() -> TreeRules {
         ]),
         souls: (1..=CREW_SOULS).map(soul).collect(),
         audiences: BTreeMap::new(),
-    }
+    };
+    rules.kinds.extend(im.rules.kinds.clone());
+    let ground_kind = im
+        .tree
+        .node(im.tree.handle(im.nodes["ground"]).expect("ground handle"))
+        .expect("ground node")
+        .kind()
+        .as_str()
+        .to_owned();
+    rules
+        .kinds
+        .get_mut(&ground_kind)
+        .expect("the imported ground kind")
+        .children
+        .extend(["body", "thing", CARRY, BRIEF, CREW].map(str::to_owned));
+    rules
 }
 
 /// The carry's kind: two roles that claim only the voice, so its members walk while in it.
@@ -429,15 +397,12 @@ fn world() -> Replica {
 
 /// [`world`] with `souls` Souls at their starts (the crew test's five).
 fn world_of(souls: u64) -> Replica {
-    let g = ground();
-    let root = id(100);
-    let h = header(root);
+    let im = seed();
+    let g = im.nodes["ground"];
+    let h = import_eden::header(im.nodes["world"], &tree_rules_for(&im))
+        .expect("the world's canonical header");
     let mut r = Replica::start(h.stored()).expect("a replica");
-    let (_, mut open) = create(g, GROUND, root, Vec3::ZERO);
-    if let Change::Create { pose, .. } = &mut open {
-        pose.support = Support::None;
-    }
-    let mut changes = vec![(root, open)];
+    let mut changes = Vec::new();
     changes.extend((1..=souls).map(|n| create(soul(n), WALKER, g, start(n))));
     changes.extend([
         create(beam(), BEAM, g, beam_at()),
@@ -462,42 +427,42 @@ fn world_of(souls: u64) -> Replica {
         }
         changes.push((parent, c));
     }
-    let effects: Vec<Value> = changes
-        .into_iter()
-        .enumerate()
-        .map(|(k, (node, change))| {
-            Effect {
-                envelope: Envelope {
-                    sequence: k as u64,
-                    at: 0,
-                    cause: Cause::World,
-                    actor: Actor::World,
-                    audience: Audience::Everyone,
-                    node,
-                },
-                body: Body::Changes(vec![ChangeRec {
-                    change,
-                    rest: Rest::new(),
-                }]),
-                events: None,
+    let mut effects = im.effects;
+    let next = effects.len() as u64;
+    effects.extend(changes.into_iter().enumerate().map(|(k, (node, change))| {
+        let sequence = next + k as u64;
+        Effect {
+            envelope: Envelope {
+                sequence,
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node,
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change,
                 rest: Rest::new(),
-            }
-            .to_value()
-        })
-        .collect();
-    let part = encode(&Value::Map(BTreeMap::from([
-        (1, Value::Bytes(h.hash().to_bytes())),
-        (2, Value::Array(effects)),
-    ])))
-    .unwrap();
-    r.apply(&Part::read(&part).unwrap())
+            }]),
+            events: None,
+            rest: Rest::new(),
+        }
+    }));
+    r.apply(&Part::of_effects(h.hash().to_bytes(), effects).expect("the world part"))
         .expect("the world as built");
     r
 }
 
 /// The bodies of `souls` Souls, each where the log last had it on a restart (`placed`), else at its start.
 fn bodies_of(souls: u64, placed: &Placed) -> Result<Bodies, replica::effects::Refusal> {
-    let (town, ground) = town();
+    let replica = world_of(souls);
+    let ground = ground();
+    let doors = Doors::new(
+        replica.header().clone(),
+        tree_rules(),
+        replica.tree().to_state().next,
+    );
+    let town = Town::new(replica.tree().frozen(), ground, doors).expect("world town");
     let frame = Frame {
         node: ground,
         slot: None,
