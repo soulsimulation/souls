@@ -15,11 +15,15 @@ fn dist2(a: Vec3, b: Vec3) -> i128 {
 
 impl Unstick for Town {
     fn moved(&self, link: Id) -> Option<Micros> {
-        let l = self.buildings.iter().find_map(|b| b.link(link))?;
-        let s = self.turns.as_ref()?.state(l)?;
-        s.timeline.last().map(|t| match *t {
-            Turn::Change { at, .. } | Turn::Grant { at, .. } => at,
-        })
+        // At a flight of steps' own end, the flight's queue: its turns at any of its own ends (#6032).
+        let turns = self.turns.as_ref()?;
+        let last = |k: Id| {
+            let l = self.buildings.iter().find_map(|b| b.link(k))?;
+            turns.state(l)?.timeline.last().map(|t| match *t {
+                Turn::Change { at, .. } | Turn::Grant { at, .. } => at,
+            })
+        };
+        turns.queue_of(link).into_iter().filter_map(last).max()
     }
 
     fn far_end(&self, link: Id, node: Id, at: Vec3) -> Option<(Id, Vec3)> {
