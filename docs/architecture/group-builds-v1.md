@@ -76,9 +76,11 @@ later behavior. The historical #5988 clip is not current-page or full-build proo
 
 ## Delivery and evidence
 
-First turn the faithful four-place right-beam prefix RED into GREEN through admitted moves. Preserve its
-`4064 mm` versus `3743 mm` refusal and exact fixture; distance to the first free member is a diagnosis hypothesis,
-not a complete explanation. Then deliver the 13-place bay with a real-speed clip, then 25 places, then 31 and 23
+First prove the faithful four-place right-beam prefix on supported authored staging through admitted moves.
+Preserve the original layout's `4064 mm` versus `3743 mm` refusal as a negative control; a prepared-site positive
+does not make that invalid approach legal. Nearest-stock selection can change which approach is attempted;
+its contribution does not explain every later failure. Then deliver the 13-place bay with a real-speed clip,
+then 25 places, then 31 and 23
 using the same machinery. Keep two repetitions for each full variation and the non-rack control. Static checking
 is not execution. Changing an inappropriate test requires the revised contract and historical/V2 preservation,
 not silent weakening or deletion.

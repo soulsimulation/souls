@@ -15,20 +15,25 @@ Turn with sixty vertices remaining: Leave succeeds and support survives, but `st
 `ordinary_walk=false`. It is evidence of actual movement ownership failure, not an injected track.
 
 Resume from #5851 and the current `v2/crates/worldd/src/{engine/turning.rs,steps.rs,answers.rs}` and existing controller
-ownership/cancellation path. The ordinary-command #5851 obligation remains current pending its applicability
-audit; only the stronger arbitrary immediate construction departure goal is deferred. Construction avoidance
-does not retire an ordinary-command safety defect. Before a new repair, specify the exact general activity/entry boundary, files,
+ownership/cancellation path. The independently reviewed #6029 repair at `2a6c09f2867fc129346b387c47dd544a70403618`
+addresses the ordinary movement-ownership failure, with twelve Turn controls and ordinary Walk after release;
+the necessary final holder remains engaged. Broader trajectory safety, including main's #6100 retake counterexample,
+is not proved by that repair. Only the stronger arbitrary immediate construction departure goal is deferred.
+Construction avoidance does not retire an ordinary-command safety defect. Before a new repair, specify the exact general activity/entry boundary, files,
 physical checkpoint/recovery behavior and cost. Preserve stronger existing immediate-release cases.
 
 ## Stronger automatic and exact recovery
 
 Desired: broader automatic recovery after disruption and, where useful, exact interrupted animation continuation.
-Current native reference `9ef019ea7def3080788cb86a666a18e5e7c9d65e` preserves
+Historical native reference `9ef019ea7def3080788cb86a666a18e5e7c9d65e` preserves
 `v2/crates/worldd/tests/pending_map_restart.rs::{pending_landing_kill_reopens_the_actual_durable_world,
 pending_landing_exact_request_is_not_readmitted_after_restart}` and
 `v2/crates/worldd/tests/edit_served/member_steps.rs::one_beam_resumes_after_restart_without_another_join`.
-These tests and the twenty settled-daemon no-displacement record stay applicable V1 proof where their source
-still matches; they do not establish arbitrary exact recovery. #5851 and #5899 retain interruption/recovery
+At integrated `ae06b8a8ee817c951e58d2c536c93aa4567223a9`, both pending-landing tests and all twenty settled
+restarts pass; `one_beam_resumes_after_restart_without_another_join` fails at two of three seats. Retain that
+failure and its safe reversal evidence rather than promoting the historical pass to changed source. These are
+required V1 recovery checks, not deferred exact-animation requirements. They do not establish arbitrary exact
+recovery. #5851 and #5899 retain interruption/recovery
 findings. Resume with a concrete failing physical boundary and supported recovery, preserving request authority,
 identities, valid geometry/support and exactly-once effects. No save editing or restart loops.
 
@@ -48,13 +53,17 @@ Do not introduce a general certification framework or require historical footage
 ## Broader stock layouts, routes and alternative methods
 
 Desired: use broader material layouts and supported alternative construction paths beyond prepared V1 staging.
-Only broader arbitrary layouts and method discovery are deferred. The faithful four-place right-beam RED is a
-**required current V1 blocker**, to be made GREEN before the ordered full builds. The preserved four-place RED `684f9a9fe6b469b405108d64957fb342dee43e2f` contains
+Only broader arbitrary layouts and method discovery are deferred. The preserved four-place RED
+`684f9a9fe6b469b405108d64957fb342dee43e2f` contains
 `v2/crates/worldd/tests/edit_served/member_bay.rs::a1_v1_right_low_beam_four_place_prefix_after_four_joins`, using the exact
 single-bay plan hash `9cceac3e9c9e7c8141741105f305374f6138f17b3d4804d20807e4707d54c62b`.
 It reaches three of four placements, then refuses `4064 mm` against `3743 mm`; preserve the full prefix with both
-held frames and the seated left beam. It is not an isolated mirrored one-beam fixture. #5734/#5737 retain the
-stock and approach work; nearest-to-first-free-member selection remains a hypothesis, not the diagnosis.
+held frames and the seated left beam. It is not an isolated mirrored one-beam fixture. The original refusal
+remains a negative control. The prepared-site positive and thirteen-place bay pass through admitted moves;
+the six-place candidate at `85ebe8dc4b45a51be265634ca0da95e713367187` also demonstrates changed stock selection
+with three authored stock-position corrections. The corresponding full build at
+`213d85b227a38378d5ce4653cc61096276681ba3` still fails after twelve seats. #5734/#5737 retain this evidence;
+selection is a demonstrated contributor, not a complete diagnosis of the family.
 
 Resume after the ordered V1 family executes, from a specific stock/route counterexample. Reuse authored order,
 staging, approaches and material assignments first. Any small general binding needs meaning, validation,
@@ -93,6 +102,18 @@ prepared-site prerequisites until the applicable extension is proved.
 ## Client and production prerequisite
 
 #5896 normal-client join/look is a current V1 endpoint requirement, not a deferred substitute for the backlog.
+Local normal-client join/look/Leave proof and normal CI pass in #6047 at
+`8133822ec01e9e9ccb3d00ae9b17c668182b10fb`; production verification is still separate.
 Sequence its client ownership and retain main-coordinator deployment verification. A local clip, historical film
 or raw-act adapter cannot establish normal-client production behavior. No backlog item grants merge/release
 permission or adds lane hours.
+
+## Unattended standing storage
+
+Desired: a storage stand supplies actual authored physical support for an upright part after every Soul leaves.
+[#6137](https://github.com/soulsimulation/souls/issues/6137) retains the original seating and N19 fixtures,
+their source at `c53154d96be344bdf66265381cff26abc66f5e68` and the failing normal-CI evidence. Drawn storage
+geometry alone does not establish the engine's support facts. Resume with a bounded general support contract,
+real contacts and stability, admitted removal/return, restart and unsupported negative controls. Do not exempt
+a kind from Structure checks or invent holders. #6138 separately repairs transaction fixtures to use real held
+staging and held returns; it does not implement unattended storage or erase the original failures.
