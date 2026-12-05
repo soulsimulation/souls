@@ -869,15 +869,15 @@ fn crowd_with(size: usize, stagger: i64, label: &str, seed: u64, target: Vec3) {
     crowd(label, seed, target);
 }
 
-/// Crowds that leave two bodies at rest nearer than two radii in a served world (#5605, 5 Dec; the same on main and
-/// with #6022's lines): 60 or 80 walkers sent to a point 0.5 m from the ring's solid face, or a crowd whose walks are
-/// sent one at a time, the last walker first. Every walk is answered and every walker walks away after; the rest
-/// check fails. Ignored until the fix, its own task, lands.
+/// Crowds that left two bodies at rest nearer than two radii in a served world (#5605): 60 or 80 walkers sent to a
+/// point 0.5 m from the ring's solid face, or a crowd whose walks are sent one at a time, the last walker first; and
+/// the same staggered crowds sent first walker first. Fixed by #6040: a place is granted only where the walker's way
+/// in is open, a walker held on its way with its way in shut is granted again, a body stepped aside never lands on a
+/// place granted to another, and a walk its act's deadline stops steps back out of any body's room.
 macro_rules! overlap_repros {
     ($($name:ident: $size:literal, $stagger:literal, $label:literal, $seed:literal, $pt:ident;)*) => {
         $(
             #[test]
-            #[ignore = "pending: bodies at rest overlap in a crowd (#5605); un-ignore with the fix"]
             fn $name() {
                 crowd_with($size, $stagger, $label, $seed, $pt());
             }
@@ -894,4 +894,60 @@ overlap_repros! {
     c5605r_ring_face_n80_down_0: 80, -10, "ring_face-n80-down", 0, ring_face;
     // Open ground, sent last walker first: a `goal-unreachable` 323 mm from the walker that took the point.
     c5605r_edge_down_0: 40, -10, "edge-down", 0, edge_point;
+    // The two staggered crowds again, sent first walker first (#6040): the order the walks are sent in decides nothing.
+    c5605r_ring_face_n80_up_0: 80, 10, "ring_face-n80-up", 0, ring_face;
+    c5605r_edge_up_0: 40, 10, "edge-up", 0, edge_point;
+}
+
+/// #5605's crowd probe, as a sweep (#6040): each crowd's `TOTALS` line is printed and a failed check is printed as
+/// `FAILED`, so a build is compared with main crowd by crowd. Ignored: run by hand, `--ignored --nocapture c5605s_`.
+/// Every crowd the #5605 report ran but its ring corner (its point is not in the tree) and the one-tick crowds sent
+/// last walker first (the world orders a tick's walks itself: they were byte-identical to first walker first).
+fn sweep(crowds: &[(usize, i64, &str, u64, Vec3)]) {
+    for (size, stagger, label, seed, at) in crowds {
+        let label = format!(
+            "{label}-n{size}{}",
+            match stagger.signum() {
+                1 => "-up",
+                -1 => "-down",
+                _ => "",
+            }
+        );
+        let r = std::panic::catch_unwind(|| crowd_with(*size, *stagger, &label, *seed, *at));
+        if r.is_err() {
+            println!("C5605 {label} seed {seed} FAILED");
+        }
+    }
+}
+
+macro_rules! sweeps {
+    ($($name:ident: $sizes:expr, $stagger:literal, $label:literal, $seeds:expr, $pt:ident;)*) => {
+        $(
+            #[test]
+            #[ignore = "a sweep, run by hand (#6040)"]
+            fn $name() {
+                let mut crowds = Vec::new();
+                for size in $sizes {
+                    for seed in $seeds {
+                        crowds.push((size, $stagger, $label, seed, $pt()));
+                    }
+                }
+                sweep(&crowds);
+            }
+        )*
+    };
+}
+
+sweeps! {
+    c5605s_edge_40: [40], 0, "edge", 0..30, edge_point;
+    c5605s_inland_40: [40], 0, "inland", 0..30, inland_point;
+    c5605s_edge_sizes: [10, 20, 60, 80], 0, "edge", 0..3, edge_point;
+    c5605s_face_40: [40], 0, "ring_face", 0..10, ring_face;
+    c5605s_face_small: [10, 20], 0, "ring_face", 0..3, ring_face;
+    c5605s_face_60: [60], 0, "ring_face", 0..10, ring_face;
+    c5605s_face_80: [80], 0, "ring_face", 0..10, ring_face;
+    c5605s_face_up: [60, 80], 10, "ring_face", 0..2, ring_face;
+    c5605s_edge_up: [40], 10, "edge", 0..2, edge_point;
+    c5605s_face_down: [60, 80], -10, "ring_face", 0..2, ring_face;
+    c5605s_edge_down: [40], -10, "edge", 0..2, edge_point;
 }

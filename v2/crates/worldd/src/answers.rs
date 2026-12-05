@@ -1999,6 +1999,10 @@ pub const MOVE_STARTED: &str = "souls:move-started";
 pub const MOVE_ENDED: &str = "souls:move-ended";
 /// How an act still going at its deadline ends (C8), and the move it drove with it.
 pub const TIMED_OUT: &str = "act.timed-out";
+/// What an act whose walk its deadline stopped says next (#6040), as `goal-unreachable` does
+/// (`sim::unstick::UNREACHABLE_NEXT`).
+pub const TIMED_OUT_NEXT: &str = "its walk had not arrived by the act's deadline; next: walk again, ask those in the way to make way, or walk by \
+     another way";
 /// How an act its own Soul stopped ends (#3705, a `souls:cancel` naming it), and the walk it drove with it.
 pub const STOPPED: &str = "act.stopped";
 /// How a crew's walk ends when one of its carriers is held up off its place (#5441, `Engine::held_up`): the walk
@@ -6285,7 +6289,15 @@ impl Clock {
                 now,
             );
             match cut {
-                Some(Cut::Stopped) => self.note(id, MOVE_ENDED, Some(TIMED_OUT), now),
+                Some(Cut::Stopped) => {
+                    self.note(id, MOVE_ENDED, Some(TIMED_OUT), now);
+                    let why = Refusal {
+                        name: TIMED_OUT,
+                        detail: TIMED_OUT_NEXT.to_owned(),
+                    };
+                    self.end(id, |c| c.refused(actor, sequence, &why));
+                    continue;
+                }
                 Some(Cut::Finishing) => {
                     self.overdue.insert(id);
                     continue;

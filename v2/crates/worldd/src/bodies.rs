@@ -2733,7 +2733,28 @@ impl Bodies {
         if !matches!(live, Live::Walk) {
             return Some(Cut::Finishing);
         }
+        // #6040: read before the ending drops its ask and its place.
+        let thing = self.runner.thing_of(body);
+        let goal = self
+            .runner
+            .granted
+            .get(&body)
+            .copied()
+            .or_else(|| self.walked_to.get(&id).and_then(|(_, p)| *p));
         self.runner.end_order(body);
+        // It stops with a body's room, as a walk refused `goal-unreachable` does (#5711): stepped back out of any
+        // body's room it stopped in (#6040).
+        if let Some(goal) = goal {
+            let _ = self.unstuck.ladder.step_back(
+                &mut self.runner,
+                &self.town,
+                body,
+                id,
+                WALK,
+                goal,
+                thing,
+            );
+        }
         self.live.remove(&body);
         self.walked_to.remove(&id);
         Some(Cut::Stopped)
