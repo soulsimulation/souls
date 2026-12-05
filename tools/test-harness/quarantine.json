@@ -120,6 +120,14 @@
       "reason": "skips without SOULS_REPLICA_PKG (a built replica wasm package); the gate image has no Rust toolchain or prebuilt package, so it always skips there; the recorded-answer controls in the same file still run (#5744)",
       "owner": "#5744",
       "exit": "the gate or CI's launcher job stages a prebuilt replica package and sets SOULS_REPLICA_PKG; then drop this entry"
+    },
+    {
+      "step": "V4-web",
+      "id": "K41: the page's edit intent carries the same batch the daemon's wireEdit makes",
+      "status": "skip",
+      "reason": "skips without SOULS_REPLICA_PKG (a built replica wasm package); the gate image has no Rust toolchain or prebuilt package, so it always skips there; the other K41 tests in the same file still run (#6097)",
+      "owner": "#6097",
+      "exit": "the gate or CI's web job stages a prebuilt replica package and sets SOULS_REPLICA_PKG; then drop this entry"
     }
   ],
   "scopeExclusions": [
