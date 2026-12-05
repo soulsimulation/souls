@@ -5,7 +5,7 @@
 //   node v2/client/src/cli/wake.mjs add '<rule json>' [--soul <id>]                e.g. someone spoke to me:
 //     '{"when":{"event":"eden:say","toMe":true},"why":"someone spoke to you","expires":86400}'
 //   node v2/client/src/cli/wake.mjs remove <id> [--soul <id>]
-//   node v2/client/src/cli/wake.mjs budget quiet|normal|lively|unlimited|<n> [--day <n>] [--soul <id>]
+//   node v2/client/src/cli/wake.mjs budget quiet|normal|lively|<n> [--day <n>] [--soul <id>]   the home's one turn budget
 //
 // Prints the daemon's answer as JSON. The home and the library are found as client.mjs finds them.
 
@@ -16,7 +16,7 @@ import { findHome, soulsWithTokens } from '../home/home.mjs';
 
 /** The daemon request for `wake` arguments (without --soul). Throws what is wrong. */
 export function wakeRequest(args) {
-  const usage = "usage: wake | wake add '<rule json>' | wake remove <id> | wake budget <quiet|normal|lively|unlimited|n> [--day <n>]";
+  const usage = "usage: wake | wake add '<rule json>' | wake remove <id> | wake budget <quiet|normal|lively|n> [--day <n>]";
   const [what, arg, ...rest] = args;
   if (what === undefined || what === 'list') { if (arg !== undefined) throw new Error(usage); return { op: 'wake', do: 'list' }; }
   if (what === 'remove' && arg && !rest.length) return { op: 'wake', do: 'remove', id: arg };

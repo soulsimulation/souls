@@ -22,11 +22,11 @@ export type Turn = [number, number, number, number];
 /** One operation of a build batch (`replica::edit::wire`): a place names its new thing by a number of the batch until the
  *  receipt maps it; a move keeps the thing's facing and slot when given them. */
 export type Op =
-  | { op: 'place'; name: number; kind: string; parent: string; at: Spot }
+  | { op: 'place'; name: number; kind: string; parent: string; at: Spot; on?: boolean; fields?: Map<number, unknown> }
   | { op: 'move'; node: string; at: Spot; rot?: Turn; slot?: number | null }
   | { op: 'remove'; node: string };
 /** What an edit asks: a batch of sets (weather and a lightning strike; an id or [] for where new Souls arrive, #5006), a build batch, or an undo or a redo of the newest edit (G4). */
-export type Asked = { undo: 'undo' | 'redo' } | { sets: { node: string; field: number; value: string | number | number[] | IdValue | [] }[] } | { ops: Op[] };
+export type Asked = { undo: 'undo' | 'redo' } | { sets: { node: string; field: number; value: string | number | number[] | IdValue | [] | Map<number, Uint8Array> }[] } | { ops: Op[] };
 /** An answer, as the panel reads it: a receipt maps a place's batch name to its new id (`<scope hex>.<counter>`). */
 export type Frame =
   | { t: 'outcome'; name: string }
@@ -62,14 +62,15 @@ const IDENTITY: Turn = [1 << 30, 0, 0, 0];
 const whole = (v: number) => Math.round(v) || 0;
 /** A spot `{1: position, 2: orientation, 3: support, 4: slot}`: held by its slot when it has one, else on nothing (as a
  *  place `--at` and a move `--at` are). */
-function spotValue(s: Spot, rot: Turn = IDENTITY, slot: number | null = null): Map<number, unknown> {
-  const m = new Map<number, unknown>([[1, [s.x, s.y, s.z].map(whole)], [2, rot.map(whole)], [3, new Map([[1, slot === null ? 0 : 2]])]]);
+function spotValue(s: Spot, rot: Turn = IDENTITY, slot: number | null = null, on: IdValue | null = null): Map<number, unknown> {
+  const support = on ? new Map<number, unknown>([[1, 1], [2, on], [3, 0]]) : new Map([[1, slot === null ? 0 : 2]]); // K41: on a surface, as a shape
+  const m = new Map<number, unknown>([[1, [s.x, s.y, s.z].map(whole)], [2, rot.map(whole)], [3, support]]);
   if (slot !== null) m.set(4, slot);
   return m;
 }
 
 /** One build operation's value (`replica::edit::wire`): place `{1: 1, 2: name, 3: kind, 4: kind's hash, 5: parent, 6:
- *  spot}`, move `{1: 2, 2: node, 3: spot}`, remove `{1: 4, 2: node}`. */
+ *  spot, 8: fields}`, move `{1: 2, 2: node, 3: spot}`, remove `{1: 4, 2: node}`. */
 export function opValue(o: Op): Map<number, unknown> {
   if (o.op === 'remove') return new Map<number, unknown>([[1, 4], [2, idOf(o.node)]]);
   if (o.op === 'move') return new Map<number, unknown>([[1, 2], [2, idOf(o.node)], [3, spotValue(o.at, o.rot, o.slot ?? null)]]);
@@ -77,7 +78,8 @@ export function opValue(o: Op): Map<number, unknown> {
   const m = new Map<number, unknown>([[1, 1], [2, o.name], [3, plain]]);
   if (h) m.set(4, bytes(h));
   m.set(5, idOf(o.parent));
-  m.set(6, spotValue(o.at));
+  m.set(6, spotValue(o.at, IDENTITY, null, o.on ? idOf(o.parent) : null));
+  if (o.fields?.size) m.set(8, o.fields);
   return m;
 }
 
