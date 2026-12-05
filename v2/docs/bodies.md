@@ -81,7 +81,8 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    the end's span leaves room for; with none free, the crossing is held and the walker asks again each tick. A body
    that comes to stand there while it is under way holds it at the end while it stands there, unless a spot along
    the end is free, for at most 16 s whatever the walker's order; then it lands on the track's end, on the surface,
-   and is stepped out of any body's room (#5711). The ladder asks the bodies there to make way at 5 s and, at its
+   and is stepped out of any body's room (#5711), even a walker that ordered itself to stay while held: a step
+   out is the lesser harm than leaving the overlap. The ladder asks the bodies there to make way at 5 s and, at its
    END, carries a walker back where it began if that is free, under the same hold. A body staying by its own order
    on a narrow landing (the narrower of the link's two ends) counts against that end's room, so nobody is let in
    toward it (#6263). **N10 and N9 (T9c #3127).** The world sets on a walker's body field

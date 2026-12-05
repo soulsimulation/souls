@@ -1584,6 +1584,9 @@ impl Runner {
 
     fn run(&mut self, town: &mut Town, planned: Option<&Planned>) -> (Wants, Result<(), Refusal>) {
         let mut wants = Wants::default();
+        // The carries that landed by HOLD_MAX in the last tick were the ladder's to step out after it (#6263): a
+        // runner with no ladder keeps none.
+        self.controller.landed_by_bound();
         let r = self.run_in(town, planned, &mut wants);
         (wants, r)
     }

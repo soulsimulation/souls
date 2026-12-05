@@ -539,7 +539,8 @@ pub struct Controller {
     /// the world carries by its own rule (N10's walk-out) stays on its node, and in the index.
     near: Index,
     /// Carries taken in turns that ran out [`HOLD_MAX`] and landed on their track's end (#6263), each with its speed:
-    /// stepped out of any body's room once they stand ([`Controller::landed_by_bound`]).
+    /// stepped out of any body's room once they stand ([`Controller::landed_by_bound`]); the runner drops those left
+    /// at its next tick.
     bounded: BTreeMap<Id, i64>,
 }
 
