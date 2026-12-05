@@ -5,7 +5,8 @@
 //   user's home folder, else ./.souls; a command that adds to a home takes ./.souls (0.133 Q2). The command it runs,
 //   or the copy it hands off to, is given that home as SOULS_HOME. A new home gets a `.gitignore` of everything.
 // - A copy that is not the home's `.souls/bin/eden.mjs` hands off to that one, its arguments unchanged, unless this
-//   copy is newer (docs/architecture/api.md, "Soul client upgrade", frozen).
+//   copy is newer (docs/architecture/api.md, "Soul client upgrade", frozen). An installed client of the earlier line
+//   (2.36.x, no `const FILES = ` line) is older whatever its number: nothing is handed to it, and `upgrade` replaces it.
 // - The modules are unpacked once into `.souls/bin/client/<version>-<digest>/` and the thin command runs from there,
 //   so its daemon and its pairing start from files, as they do in the repository.
 // - `pair <world url>` (the url anywhere after `pair`) in a home with no client first installs it (`../src/upgrade/served.mjs`): the world's address
@@ -13,9 +14,11 @@
 //   checked by length and hash before anything is written. A command whose version has no library yet fetches it.
 // - `upgrade`: a newer client from that site (served.mjs), then R18's `main` (`../src/upgrade/upgrade.mjs`), which
 //   brings the home's Souls of today's client across; `upgrade --rollback`: R18's `main`, then the daemons hand over.
+//   `ok` is the client step's: a Soul that could not cross is reported on its own, under `home.souls`.
 // - `god <verb> ...` runs the creator's command (`../src/creator/souls-god.mjs`); `god pair <world url> --creator
 //   <grant>` in a home with no client first installs it, as `pair` does.
-// - `version` prints the version.
+// - `version` prints this copy's version and, with no daemon, served.mjs `versionReport`: `{local, served, skill,
+//   latest, behind}` from the site check kept 10 minutes.
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -46,7 +49,8 @@ function findHome(argv) {
 
 const num = (v) => v.split('.').map(Number);
 const newer = (a, b) => { const x = num(a), y = num(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
-const versionIn = (file) => { try { return /^const VERSION = "(\d+\.\d+\.\d+)";$/m.exec(readFileSync(file, 'utf8'))?.[1]; } catch { return undefined; } };
+// The version of an installed served client; none for a client of the earlier line, which no served copy hands off to.
+const versionIn = (file) => { try { const t = readFileSync(file, 'utf8'); return /^const FILES = /m.test(t) ? /^const VERSION = "(\d+\.\d+\.\d+)";$/m.exec(t)?.[1] : undefined; } catch { return undefined; } };
 
 const home = findHome(process.argv.slice(2));
 // `--home <path>` is taken here: what runs next is given the home as SOULS_HOME, its words without it (0.133 Q2)
@@ -87,15 +91,21 @@ const crossing = () => import(pathToFileURL(join(root, 'v2/client/src/upgrade/up
 const refused = (e) => { say({ ok: false, code: e.code ?? 'failed', detail: String(e.message ?? e).slice(0, 300) }); process.exitCode = 1; };
 const env = { ...process.env, SOULS_HOME: home };
 
-if (args[0] === 'version') say({ ok: true, version: VERSION });
+if (args[0] === 'version') {
+  let report = {};
+  try { report = await (await served()).versionReport({ home, version: VERSION }); } catch { /* the version alone */ }
+  say({ ok: true, version: VERSION, ...report });
+}
 else if (args[0] === 'upgrade') {
   try {
     const u = await served(), { main } = await crossing();
     if (args.includes('--rollback')) say(await u.rollback({ home, main, running: self }));
     else {
       // The newer client from the home's site, then R18's step: the Souls of today's client come across.
-      const bundle = await u.upgradeBundle({ home, version: VERSION }), across = await main([], { env });
-      say({ ok: across.ok !== false, ...bundle, home: across });
+      // The client step decides `ok`; the Souls' step answers for itself, each Soul that could not cross on its own.
+      const bundle = await u.upgradeBundle({ home, version: VERSION });
+      const across = await main([], { env }).catch((e) => ({ ok: false, code: e.code ?? 'failed', detail: String(e.message ?? e).slice(0, 300) }));
+      say({ ok: true, ...bundle, home: across });
     }
   } catch (e) { refused(e); }
 } else {

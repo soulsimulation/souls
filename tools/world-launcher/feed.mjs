@@ -1,21 +1,24 @@
 // The platform feed (#1876): one site-level list of news that any client pulls, never pushed.
 //
 //   GET  <base>/v1/feed?after=<id>&limit=N   public, no credentials: {items:[{id, at, kind, title, body, url?, startsAt?,
-//        place?, minClient?, replaces?}], next}, oldest first after the cursor; `next` is the cursor for the next call.
+//        place?, minClient?, version?, replaces?}], next}, oldest first after the cursor; `next` is the cursor for the next call.
 //        An item that a later item `replaces` is left out. Public cache headers; the request carries no Soul id, account
 //        or token, and nothing about the reader is kept but one count per UTC day per `x-soul-client` version.
 //   POST <base>/__sim/op/feed-post    operator only (direct loopback): {kind, title, body?, url?, startsAt?, place?,
-//        minClient?, replaces?} → appends one item to <data>/feed.jsonl (append-only; a correction is a new item that
-//        replaces the old one). op.mjs feed-post.
+//        minClient?, version?, replaces?} → appends one item to <data>/feed.jsonl (append-only; a correction is a new item
+//        that replaces the old one). op.mjs feed-post. A kind is service, release or event; a release names the client
+//        version it announces (x.y.z, as the client's `version` reports it, #6072). At most one item a UTC day: a second
+//        is refused (409 one-a-day) unless it is a correction.
 //   POST <base>/__sim/op/feed-stats   operator only: {days:{'YYYY-MM-DD':{<client version>|'none'|'other': reads}}}.
 //        op.mjs feed-stats. Kept in <data>/feed-reads.json, the last 60 days.
 import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export const FEED_KINDS = Object.freeze(['announcement', 'release', 'world', 'event']);
+export const FEED_KINDS = Object.freeze(['service', 'release', 'event']);
 export const FEED_LIMITS = Object.freeze({ title: 120, body: 1000, url: 500, place: 120, minClient: 32, postBytes: 8192, pageDefault: 20, pageMax: 100, versionsPerDay: 64, daysKept: 60, flushMs: 5000 });
 const VERSION_RE = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$/;
 const ID_RE = /^f([1-9]\d{0,9})$/;
+const CLIENT_RE = /^\d+\.\d+\.\d+$/;
 const num = (i) => Number(ID_RE.exec(i.id)[1]);
 const send = (res, status, body, headers = {}) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-robots-tag': 'noindex', ...headers }).end(JSON.stringify(body)); };
 
@@ -31,8 +34,10 @@ export function checkPost(b, has) {
   const startsAt = str('startsAt', 40); if (startsAt === false || (startsAt !== undefined && Number.isNaN(Date.parse(startsAt)))) return ['startsAt: an ISO date and time', null];
   const place = str('place', FEED_LIMITS.place); if (place === false) return [`place: at most ${FEED_LIMITS.place} characters`, null];
   const minClient = str('minClient', FEED_LIMITS.minClient); if (minClient === false || (minClient !== undefined && !VERSION_RE.test(minClient))) return ['minClient: a client version such as 2.33.0', null];
+  const version = str('version', FEED_LIMITS.minClient);
+  if (b.kind === 'release' ? !CLIENT_RE.test(version ?? '') : version !== undefined) return ['version: a release names the client version it announces (x.y.z); no other kind has one', null];
   const replaces = str('replaces', 12); if (replaces === false || (replaces !== undefined && !has(replaces))) return ['replaces: the id of an item in the feed', null];
-  return [null, { kind: b.kind, title, body: body ?? '', ...(url ? { url } : {}), ...(startsAt ? { startsAt: new Date(startsAt).toISOString() } : {}), ...(place ? { place } : {}), ...(minClient ? { minClient } : {}), ...(replaces ? { replaces } : {}) }];
+  return [null, { kind: b.kind, title, body: body ?? '', ...(url ? { url } : {}), ...(startsAt ? { startsAt: new Date(startsAt).toISOString() } : {}), ...(place ? { place } : {}), ...(minClient ? { minClient } : {}), ...(version ? { version } : {}), ...(replaces ? { replaces } : {}) }];
 }
 
 /** The feed of one launcher: its file, its read counts, and the two routes (mounted by launcher.mjs). */
@@ -87,7 +92,10 @@ export function platformFeed({ dataDir, log = () => {}, now = () => new Date() }
       let b; try { b = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { send(res, 400, { ok: false, code: 'bad-json' }); return; }
       const all = load(), [why, fields] = checkPost(b, (id) => all.some((i) => i.id === id));
       if (why) { send(res, 400, { ok: false, code: 'bad-item', message: why }); return; }
-      const item = { id: `f${lastId + 1}`, at: now().toISOString(), ...fields };
+      // #6072: about one item a day. A correction (one that replaces an earlier item) is always taken.
+      const at = now().toISOString(), today = all.find((i) => !i.replaces && String(i.at).slice(0, 10) === at.slice(0, 10));
+      if (today && !fields.replaces) { send(res, 409, { ok: false, code: 'one-a-day', message: `${today.id} is today's item; post a correction to it (replaces) or wait for tomorrow (UTC)` }); return; }
+      const item = { id: `f${lastId + 1}`, at, ...fields };
       appendFileSync(file, `${JSON.stringify(item)}\n`); load();
       log(`feed: ${item.id} ${item.kind}${item.replaces ? ` replaces ${item.replaces}` : ''} (operator)`);
       send(res, 201, { ok: true, item });
