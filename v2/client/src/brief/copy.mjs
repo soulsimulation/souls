@@ -359,7 +359,7 @@ const ROWS = new WeakMap();
 function whatOf(words) {
   if (!words) return null;
   const b = Buffer.from(words);
-  return b.length <= WHAT_MOST ? words : new TextDecoder().decode(b.subarray(0, WHAT_MOST)).replace(/�$/, '').trimEnd();
+  return b.length <= WHAT_MOST ? words : new TextDecoder().decode(b.subarray(0, WHAT_MOST)).replace(/\uFFFD$/, '').trimEnd();
 }
 const samePath = (a, b) => a === b || (a.length === b.length && a.every((x, k) => x === b[k]));
 
