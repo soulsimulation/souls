@@ -71,7 +71,8 @@
 //!   step is read, however high (a lintel, a beam seated high); B9's checks still read only those a walking body meets
 //!   ([`Fixed::hit`], [`Fixed::within`]). What the load met where the carry began (a part taken from beside the parts
 //!   of its bay) does not count until it is clear of it ([`Carry::began_in`], [`step_way`]), so it can be carried out
-//!   from there and not back through it.
+//!   from there and not back through it; the load itself, where its node is written (a take's track included), may
+//!   leave such a box or slide along it, never go deeper into it ([`no_deeper`], #5733).
 //!
 //! - **A way that turns (0.135 R2, #2814).** When the straight way to a lift's destination clips, [`turn`] searches
 //!   the load's poses for a way that turns it (through a door narrower than its length, say), each move checked by
@@ -1329,7 +1330,8 @@ pub fn node_bears(fixed: &Fixed, load: &Load, floor: i64, node: (Vec3, Quat)) ->
 }
 
 /// One step of a carry (0.135 C7): [`way`] from carriers at `from` to `to`, passing the outlines in `but`, which then
-/// keeps only those the load still meets at `to`: what it began in is passed only until it is clear of it.
+/// keeps only those the load still meets at `to`: what it began in is passed only until it is clear of it, and never
+/// gone deeper into ([`no_deeper`], [`Carry::step`]).
 pub fn step_way(
     fixed: &Fixed,
     load: &Load,
@@ -1342,6 +1344,114 @@ pub fn step_way(
     let now = fixed.hits(&outline(to.0, to.1, &plan));
     but.retain(|q| now.contains(q));
     Ok(())
+}
+
+/// How deep `load` is in the fixed box `f`, its carry's node at `node` and its carriers' feet at `floor` (µm): the
+/// least overlap, across any edge of the box or of the load, of the box and the load's own outline on the plan (the
+/// corners of its bounds turned as it is held, about its middle over the node, which its held outline bounds,
+/// [`outline_at`]); 0 when they are apart or touch, or the box is wholly above or below it. The deepest of the boxes
+/// of `fixed` with that outline (#5733).
+pub fn depth_in(fixed: &Fixed, load: &Load, (p, q): (Vec3, Quat), floor: i64, f: &Quad) -> R<i64> {
+    let (_, band) = outline_at(load, (p, q), floor)?;
+    let o = q.then(load.turn).map_err(pose_refusal)?;
+    let h = load.half;
+    let mut points = [[0; 2]; 8];
+    for (k, c) in points.iter_mut().enumerate() {
+        let s = |b: usize, v: i64| if k & b == 0 { v } else { -v };
+        let v = o
+            .rotate(Vec3::new(s(1, h.x), s(2, h.y), s(4, h.z)))
+            .map_err(pose_refusal)?;
+        *c = [p.x + v.x, p.z + v.z];
+    }
+    // Its outline's edges lie along its three sides as turned, seen from above; the box's along its own.
+    let mut axes = Vec::with_capacity(7);
+    for v in [
+        Vec3::new(h.x, 0, 0),
+        Vec3::new(0, h.y, 0),
+        Vec3::new(0, 0, h.z),
+    ] {
+        let d = o.rotate(v).map_err(pose_refusal)?;
+        axes.push([-i128::from(d.z), i128::from(d.x)]);
+    }
+    for i in 0..4 {
+        let (a, b) = (f[i], f[(i + 1) % 4]);
+        axes.push([i128::from(a[1] - b[1]), i128::from(b[0] - a[0])]);
+    }
+    let mut deepest = 0;
+    for k in fixed.near(bounds(f)) {
+        let [lo, hi] = fixed.heights[k];
+        if fixed.quads[k] != *f || lo >= band[1] || hi <= band[0] {
+            continue;
+        }
+        let mut least = i128::MAX;
+        for a in &axes {
+            let l = (a[0] * a[0] + a[1] * a[1]).isqrt();
+            if l == 0 {
+                continue;
+            }
+            let shadow = |s: &[Xz]| {
+                s.iter().fold((i128::MAX, i128::MIN), |(lo, hi), v| {
+                    let d = a[0] * i128::from(v[0]) + a[1] * i128::from(v[1]);
+                    (lo.min(d), hi.max(d))
+                })
+            };
+            let ((a0, a1), (b0, b1)) = (shadow(&points), shadow(f));
+            least = least.min((a1.min(b1) - a0.max(b0)).max(0) / l);
+        }
+        if least != i128::MAX {
+            deepest = deepest.max(i64::try_from(least).unwrap_or(i64::MAX));
+        }
+    }
+    Ok(deepest)
+}
+
+/// Whether `load`, its carry's node going from `was` to `now` as it is written (a lift's track included: where the
+/// load is, not where its carriers have it), never goes deeper into a box it began in (#5733): `began`, each box with
+/// how deep it may be ([`depth_in`]), at every [`SWEEP_STEP`] of the way, each no deeper than the sample before. It may
+/// leave the box or hold its depth (slide along it). Else `carry-load-blocked`, naming where. Returns how deep it is in
+/// each at `now`.
+pub fn no_deeper(
+    fixed: &Fixed,
+    load: &Load,
+    floor: i64,
+    was: (Vec3, Quat),
+    now: (Vec3, Quat),
+    began: &[(Quad, i64)],
+) -> R<Vec<i64>> {
+    let mut most: Vec<i64> = began.iter().map(|b| b.1).collect();
+    if began.is_empty() {
+        return Ok(most);
+    }
+    let d = |a: i64, b: i64| i128::from(a - b).pow(2);
+    let far = (d(was.0.x, now.0.x) + d(was.0.y, now.0.y) + d(was.0.z, now.0.z)).isqrt();
+    let swing = if was.1 == now.1 {
+        0
+    } else {
+        i128::from(load.half_length) * 2
+    };
+    let n = i64::try_from((far + swing) / i128::from(SWEEP_STEP) + 1).unwrap_or(i64::MAX);
+    for k in 1..=n {
+        let at = between(was, now, (0, n), k)?;
+        for ((f, _), most) in began.iter().zip(most.iter_mut()) {
+            let deep = depth_in(fixed, load, at, floor, f)?;
+            if deep > *most {
+                return refuse(
+                    "carry-load-blocked",
+                    format!(
+                        "at ({}, {}) mm the load would go {deep} µm into the box at ({}, {}) mm it began in, deeper \
+                         than its {} µm",
+                        at.0.x / 1000,
+                        at.0.z / 1000,
+                        f[0][0] / 1000,
+                        f[0][1] / 1000,
+                        *most
+                    ),
+                );
+            }
+            *most = deep;
+        }
+    }
+    Ok(most)
 }
 
 /// How far above its carriers' floor `load` comes to rest when set down between carriers at `ends` (`(front, back)`
@@ -1439,8 +1549,9 @@ pub struct Carry {
     pub sides: Vec<(Id, [i64; 2])>,
     /// The fixed outlines its load already met where the carry began (0.135 C7: a part taken from beside the parts of
     /// its bay), read at its first step and kept only while it still meets them ([`step_way`]): the way is checked
-    /// against every other. None before its first step.
-    pub began_in: Option<Vec<Quad>>,
+    /// against every other. Each with how deep the load itself is in it, µm ([`depth_in`], #5733): it may leave it or
+    /// hold that depth, never go deeper ([`no_deeper`]). None before its first step.
+    pub began_in: Option<Vec<(Quad, i64)>>,
     /// How far above its carriers' floor it comes to rest when set down where the carry last had it, µm (0.135 C7: a
     /// carry stopped over a low box sets its load on top of it, [`rest_top`]).
     pub raise: i64,
@@ -1950,14 +2061,6 @@ impl Carry {
         let to = ([front.x, front.z], [back.x, back.z]);
         let from = self.ends()?.unwrap_or(to);
         let (plan, _) = self.load.as_held()?;
-        let but = self
-            .began_in
-            .get_or_insert_with(|| fixed.hits(&outline(from.0, from.1, &plan)));
-        if let Err(r) = step_way(fixed, &self.load, from, to, but) {
-            // Set down where it stopped, it rests on what it was carried over (0.135 C7).
-            self.raise = rest_top(fixed, &self.load, from, &[])?;
-            return Err(r);
-        }
         let (c, q) = Carry::pose_at(front, back, self.load.carried)?;
         // #5067: on a lift's track the node's sample is the lift's, toward where its carriers have the frame now.
         let lift = self.hoist.filter(|h| h.phase == Phase::Lift);
@@ -1965,6 +2068,37 @@ impl Carry {
             Some(h) => self.floored(h.floor, between(h.from, (c, q), (h.t0, h.t1), at)?)?,
             None => (c, q),
         };
+        // #5733: where the node is now, its last sample (a lift's track's, else its carriers').
+        let was = lift
+            .map(|h| h.at)
+            .or_else(|| self.track.last().map(|t| (t.1, t.2)))
+            .unwrap_or((p, o));
+        let floor = (front.y + back.y) / 2;
+        if self.began_in.is_none() {
+            let mut began = Vec::new();
+            for f in fixed.hits(&outline(from.0, from.1, &plan)) {
+                began.push((f, depth_in(fixed, &self.load, was, floor, &f)?));
+            }
+            self.began_in = Some(began);
+        }
+        let began = self.began_in.as_deref().unwrap_or(&[]);
+        let mut but: Vec<Quad> = began.iter().map(|b| b.0).collect();
+        let checked = step_way(fixed, &self.load, from, to, &mut but)
+            .and_then(|()| no_deeper(fixed, &self.load, floor, was, (p, o), began));
+        let deep = match checked {
+            Ok(deep) => deep,
+            Err(r) => {
+                // Set down where it stopped, it rests on what it was carried over (0.135 C7).
+                self.raise = rest_top(fixed, &self.load, from, &[])?;
+                return Err(r);
+            }
+        };
+        let began: Vec<(Quad, i64)> = began
+            .iter()
+            .zip(deep)
+            .filter(|((f, _), _)| but.contains(f))
+            .map(|((f, _), d)| (*f, d))
+            .collect();
         let e = (
             self.activity,
             self.audience,
@@ -1974,6 +2108,7 @@ impl Carry {
             }]),
         );
         self.write(tree, at, vec![e])?;
+        self.began_in = Some(began);
         self.track.push((at, c, q));
         if let Some(h) = lift {
             self.hoist = (at < h.t1).then_some(Hoist {
