@@ -24,8 +24,12 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const PROGRAMS = ['worldd', 'gatewayd', 'directoryd', 'testworld', 'assets-check'];
 /** The library, as wasm-bindgen writes it (`v2/target/wasm-load/pkg`). */
 export const LIBRARY = ['replica.js', 'replica_bg.wasm'];
-/** Shared files, kept at their path in this repository under share/: a folder takes its files, tests left out. */
+/**
+ * Shared files, kept at their path in this repository under share/: a folder takes its files, tests left out; a folder
+ * ending in `/**` takes its subfolders' files too. The kinds are the client's tests' fixtures (soul-repository.md, 2).
+ */
 export const SHARE = [
+  'content/kinds/**',
   'packages/ground/src',
   'tools/god-skill/recipes/furnish',
   'v2/tools/origin',
@@ -57,11 +61,12 @@ export const hostPlatform = () => `${process.platform}-${process.arch}`;
 
 function shareFiles() {
   const out = [];
-  for (const entry of SHARE) {
+  for (const shared of SHARE) {
+    const deep = shared.endsWith('/**'), entry = deep ? shared.slice(0, -3) : shared;
     const from = join(ROOT, entry);
     if (!existsSync(from)) throw new Error(`kit: shared path ${entry} is missing`);
     if (statSync(from).isFile()) { out.push(entry); continue; }
-    for (const name of readdirSync(from).sort()) {
+    for (const name of readdirSync(from, { recursive: deep }).sort()) {
       if (/\.test\.[cm]?[jt]s$/.test(name) || !statSync(join(from, name)).isFile()) continue;
       out.push(`${entry}/${name}`);
     }
