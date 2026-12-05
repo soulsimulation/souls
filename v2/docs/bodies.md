@@ -76,10 +76,9 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    **The walk's fields (T9b A3).** A walker waiting for a link taken in turns sets field 41 on its own body,
    `[link, distance µm]`, and clears it with `[]`; the world shows field 42 (1) on such a link and field 43, the body
    its owning node lets in, both read with `read(link)`. The owner reads the marks as of the last tick and writes
-   its grants; a walker never writes the link. A walker let in keeps its mark until it is carried. Its crossing lands
-   only on a spot 315 mm from every body, standing there or landing there: the far end's middle, else the nearest free
-   spot along the end that the end's span leaves room for; with none free, the crossing is held and keeps its grant
-   (#6263). **N10 and N9 (T9c #3127).** The world sets on a walker's body field
+   its grants; a walker never writes the link. A crossing of a link taken in turns lands only on a spot 315 mm from
+   every body, standing there or landing there: the far end's middle, else the nearest free spot along the end that
+   the end's span leaves room for; with none free, the crossing is held and the walker asks again each tick (#6263). **N10 and N9 (T9c #3127).** The world sets on a walker's body field
    44 (the shoulder turn, no body pushes it: an array of the ids of the still bodies within 1.2 m of it when the turn
    began, staying by their own order or with no walk, which it may squeeze past at one radius and slack while they
    stay still and are more than 3 m from its last goal, E16; every other body and every carried load keeps its whole

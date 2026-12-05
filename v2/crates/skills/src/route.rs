@@ -27,9 +27,7 @@
 //!   its own link, one farther from the end) and for a walker not waiting that touches it, so a queue never stands in
 //!   a mouth or walls a walker in. A walker without leave inside [`KEEP`] of the near end steps back out of it. A wide
 //!   link whose mouth is crowded ([`CROWD`] within [`CROWD_AT`]) is marked waiting for too, and taken in turns while
-//!   anyone waits for it (0.133 A2-4). Let in, it stays marked waiting until it is carried: a crossing the world holds
-//!   (no free spot where it would land, #6263) keeps its grant, and it asks again each tick while granted; a grant
-//!   gone, it waits for the next as before.
+//!   anyone waits for it (0.133 A2-4).
 //! - **As near as the crowd allows.** Held near its goal (within [`CROWDED`]) by a body at rest nearer it, the walk is
 //!   done short of it and says so: [`F_SHORT`] on its body, which the world names in the walk's `done` (A2-4). A walk
 //!   to its own granted spot (N9) ends short only when a body at rest stands on that spot (within two radii of it), or
@@ -532,8 +530,6 @@ impl Skill for Route {
             let carried = host.field(body, F_CROSSING).is_some();
             match (c, carried) {
                 (_, true) => {
-                    // Inside: it no longer waits for the link (its owner ended the grant as it went in).
-                    self.mark(host, body, None);
                     self.crossing = Some(Crossing::Carried);
                     return Progress::Going;
                 }
@@ -545,28 +541,10 @@ impl Skill for Route {
                     return Progress::Going;
                 }
                 (Crossing::Asked, false) => {
-                    let Some(link) = leg.link else {
-                        return Progress::Going;
-                    };
-                    // Held, a body standing where it would land (#6263): at a link taken in turns it stays waiting for
-                    // the link, so its owner keeps its grant, and asks again while granted; its grant gone, it waits for
-                    // the next one as any walker does.
-                    match host.read(link).filter(|s| s.fields.contains_key(&F_TURNS)) {
-                        None => {
-                            host.cross(link, self.speed);
-                            return Progress::Going;
-                        }
-                        Some(s)
-                            if s.fields.get(&F_GRANTED).and_then(|v| read_id(v).ok())
-                                == Some(body) =>
-                        {
-                            let gap = len([leg.to.x - p.x, leg.to.z - p.z]);
-                            self.mark(host, body, Some((link, gap)));
-                            host.cross(link, self.speed);
-                            return Progress::Going;
-                        }
-                        Some(_) => self.crossing = None,
+                    if let Some(link) = leg.link {
+                        host.cross(link, self.speed);
                     }
+                    return Progress::Going;
                 }
             }
         }
@@ -697,9 +675,7 @@ impl Skill for Route {
         match leg.link {
             // Held a step short of the end by a body standing by the mouth: it asks from there (A2-2).
             Some(link) if (gap <= AT_LINK || (gap <= NEAR_LINK && self.short)) && !wait => {
-                // Let into a link taken in turns, it stays waiting for it until it is inside: a crossing held where it
-                // would land keeps its grant (#6263).
-                self.mark(host, body, if narrow { mark } else { None });
+                self.mark(host, body, None);
                 walk(host, [0, 0]);
                 host.cross(link, self.speed);
                 self.crossing = Some(Crossing::Asked);

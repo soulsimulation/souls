@@ -465,8 +465,8 @@ fn a5_a_body_staying_on_the_stair_is_left_out_and_passed() {
 
 /// #6263 A1 and A2: a crossing of a link taken in turns lands only on a free spot. A body stands still by its own order
 /// where the stair lands a walker: the walker, let in, is held at the stair's foot for as long as it stands there (never
-/// carried) and keeps its grant; once that body walks off, the walker crosses only when its landing is APART from
-/// every body, lands APART from every body, and arrives.
+/// carried) and asks again each tick (A2); once that body walks off, the walker crosses only when its landing is APART
+/// from every body, lands APART from every body, and arrives.
 #[test]
 fn c6263_a_crossing_in_turns_lands_only_on_a_free_spot() {
     let (t0, nodes) = town();
@@ -523,14 +523,19 @@ fn c6263_a_crossing_in_turns_lands_only_on_a_free_spot() {
             held_granted += 1;
         }
     }
+    let grants = t.turns.as_ref().and_then(|x| x.state(&l)).map_or(0, |s| {
+        s.timeline
+            .iter()
+            .filter(|e| matches!(**e, Turn::Grant { who, .. } if who == walker))
+            .count()
+    });
     let foot = c.controller.body(walker).expect("the walker").pose.position;
     println!(
-        "#6263 A1: held 20 s at the stair's foot, {} mm from where it lands upstairs; granted on {held_granted} of 400 \
-         ticks, at the end {}",
+        "#6263 A1: held 20 s at the stair's foot, {} mm from where it lands upstairs; let in {grants} times, granted on \
+         {held_granted} of 400 ticks",
         flat(foot, landing.1) / 1000,
-        granted(&t) == Some(walker)
     );
-    assert_eq!(granted(&t), Some(walker), "it keeps its grant while held");
+    assert!(grants >= 1, "let in");
     assert!(c.ended.get(&walker).is_none(), "its walk goes on");
     // The body walks off; the walker crosses once its landing is free.
     c.staying.remove(&blocker);
