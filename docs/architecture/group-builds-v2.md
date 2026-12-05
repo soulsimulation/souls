@@ -33,9 +33,16 @@ At integrated `ae06b8a8ee817c951e58d2c536c93aa4567223a9`, both pending-landing t
 restarts pass; `one_beam_resumes_after_restart_without_another_join` fails at two of three seats. Retain that
 failure and its safe reversal evidence rather than promoting the historical pass to changed source. These are
 required V1 recovery checks, not deferred exact-animation requirements. They do not establish arbitrary exact
-recovery. #5851 and #5899 retain interruption/recovery
-findings. Resume with a concrete failing physical boundary and supported recovery, preserving request authority,
-identities, valid geometry/support and exactly-once effects. No save editing or restart loops.
+recovery. At current integrated `3b77d7a6d909fb756666a01dc164ee5c8a911964`, all three owner-required
+restart tests named above pass: the one-beam case and both pending-landing cases. The
+[PR #6282 journal](https://github.com/soulsimulation/souls/pull/6282) retains these current-source results.
+The alignment-specific `a1_v1_recorded_west_second_feed_first_leg_recovers_after_restart` still fails its
+actual first-leg qualification before `c.restart`; interruption and recovery at that alignment remain unproved.
+The changed Take premise is a plausible contributor, but causation has not been isolated. Preserve the
+`ae06b8a8` two-of-three-seat failure and original sources alongside these later results.
+#5851 and #5899 retain interruption/recovery findings. Resume with a concrete failing physical boundary and
+supported recovery, preserving request authority, identities, valid geometry/support and exactly-once effects.
+No save editing or restart loops.
 
 ## Strict contact and transition polish
 
@@ -64,6 +71,11 @@ the six-place candidate at `85ebe8dc4b45a51be265634ca0da95e713367187` also demon
 with three authored stock-position corrections. The corresponding full build at
 `213d85b227a38378d5ce4653cc61096276681ba3` still fails after twelve seats. #5734/#5737 retain this evidence;
 selection is a demonstrated contributor, not a complete diagnosis of the family.
+
+At integrated `3b77d7a6d909fb756666a01dc164ee5c8a911964`, one unchanged west-staged thirteen-place native
+case passes in 226.63 seconds with four original joins and full native audits; see the
+[PR #6282 journal](https://github.com/soulsimulation/souls/pull/6282). This is one case, not current-page film,
+repetitions or family completion, and does not prove the alignment-specific interruption/recovery above.
 
 Resume after the ordered V1 family executes, from a specific stock/route counterexample. Reuse authored order,
 staging, approaches and material assignments first. Any small general binding needs meaning, validation,
