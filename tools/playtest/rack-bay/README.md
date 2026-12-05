@@ -79,9 +79,11 @@ node tools/playtest/rack-bay/first-build.mjs --case single_bay --crew 4 \
   --bin .local/artifacts/bin --pkg .local/artifacts/pkg \
   --observer .local/5737-plan-check/target/debug/plan-check \
   --artifact-pin .local/artifacts/manifest.json \
+  --fixture-pin .local/artifacts/fixture-reader.json \
   --dir .local/joined-single
 ```
 
+These artifact paths are illustrative; supply existing, source-pinned artifacts.
 This example is an integration run without recording. To record, supply `--record`,
 `--bodies <local catalogue directory>` and `--body-presets <comma-separated names>`
 with a distinct admitted BODY revision for every builder and the setup proposer.
