@@ -480,7 +480,10 @@ normalized revision pin. Procedural models were sampled once from the released s
 than creating a rig for each Soul. The released bakes and their simple meshes are installed byte for byte from their
 manifest pins (`v2/tools/import-body/released/`), never baked again: the rig's sines and exponentials differ in the
 last bit between machines, and a changed byte would change the preset's hash. A changed creature is a new preset.
-Meshes and sampled clips determine the admitted Small, Standard, Large or Giant class.
+Meshes and sampled clips determine the admitted Small, Standard, Large or Giant class: the footprint is the widest the
+body reaches while it stands and walks (its `Idle`, `Walk` and `Run` clips, #6265); a gesture such as a dance plays but
+does not widen it. A preset re-measured this way is a new revision worn by its name; its earlier revision stays in the
+catalogue as `<preset>@1` (`pip@1`, `monster@1`), bytes unchanged, so a Soul wearing it keeps it.
 
 A Soul uses `wear <preset-or-hash>`. Successful native admission records field32's content hash; refused fit keeps
 the previous body. Both live and history workers carry that field to the same crowd renderer. Only an absent hash

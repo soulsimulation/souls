@@ -640,7 +640,8 @@ fn b15_imported_choice_ordinary_c3() {
     let (catalogue, soul, chosen, next, large) = if let Some(prepared) = prepared {
         let bytes = std::fs::read(prepared.join("bodies.json")).unwrap();
         let json = replica::rules::json::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
-        assert_eq!(json.get("bodies").and_then(Json::arr).unwrap().len(), 20);
+        // 20 presets, and revision 1 of the two re-measured by #6265 (`pip@1`, `monster@1`).
+        assert_eq!(json.get("bodies").and_then(Json::arr).unwrap().len(), 22);
         let catalogue = Catalogue::read(std::str::from_utf8(&bytes).unwrap()).unwrap();
         let output = std::path::PathBuf::from(
             std::env::var_os("B15_IMPORT_OUTPUT").expect("actual prior importer output"),
