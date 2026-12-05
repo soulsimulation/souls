@@ -142,22 +142,23 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
     const name = sorted(hands).find((k) => hands[k] === null || hands[k] === undefined);
     return name === undefined ? null : { node: actor, hand: name };
   };
-  const slotPlace = (ref: unknown): Place | string => {
+  // `moving`: the node going in; a place it already holds is not taken by it (the DJ stepping back to its own deck)
+  const slotPlace = (ref: unknown, moving?: string | null): Place | string => {
     const v = arg(ref, args);
     const at = typeof v === 'string' ? { node: self, slot: v } : (v as { node?: unknown; slot?: unknown } | null);
     if (!at || typeof at.node !== 'string' || typeof at.slot !== 'string') return 'malformed_slot';
     const holder = has(work, at.node) ? work[at.node] : undefined;
     const def = holder?.kind && has(kinds, holder.kind) ? kinds[holder.kind].slots?.[at.slot] : undefined;
     if (!def) return 'no_such_slot';
-    return (holder!.slots?.[at.slot]?.length ?? 0) < def.most ? { node: at.node, slot: at.slot } : 'slot_taken';
+    return (holder!.slots?.[at.slot] ?? []).filter((n) => n !== moving).length < def.most ? { node: at.node, slot: at.slot } : 'slot_taken';
   };
-  const place = (into: unknown): Place | string => {
+  const place = (into: unknown, moving?: string | null): Place | string => {
     if (into === 'actor_hand') return freeHand() ?? 'no_free_hand';
     if (into === 'here') {
       const where = here(work, actor);
       return where === null ? 'nowhere' : { node: where };
     }
-    return slotPlace(into);
+    return slotPlace(into, moving);
   };
   // The node an effect moves or removes: the actor, this thing, a thing argument of the form (a body's pick_up), or
   // `{link}`: the one thing at the end of that link of this node (what a give hands over, SA-G4); never a body.
@@ -239,7 +240,7 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
         out.push({ change: e.change, node: self, link: e.link!, n: def.n, end: actor });
       }
     } else if (e.change === 'reparent' || e.change === 'create') {
-      const to = place(e.into);
+      const to = place(e.into, e.change === 'reparent' ? subject(e.what) : null);
       if (typeof to === 'string') return refuse(i, to === 'no_free_hand' || to === 'slot_taken' ? to : 'bad_input', { what: to });
       if (e.change === 'create') {
         if (typeof e.kind !== 'string' || !has(kinds, e.kind)) return refuse(i, 'bad_input', { what: 'no_such_kind', kind: e.kind ?? null });

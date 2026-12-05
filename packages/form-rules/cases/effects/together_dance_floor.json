@@ -1,6 +1,6 @@
 {
   "format": "souls-effect-cases/1",
-  "about": "eden:dance_floor (#6220, its playing revision), each form done once: a DJ plays the deck (the floor is playing), a dancer joins the dance and leaves it, the DJ stops playing (the floor is quiet).",
+  "about": "eden:dance_floor (#6220, its playing revision), each form done once: a DJ plays the deck (the floor is playing), a dancer joins the dance and leaves it, the DJ stops the music at its own deck place (the floor is quiet) and then stops playing (leaves the deck).",
   "cases": [
     {
       "name": "dance_floor_play_join_leave_stop",
@@ -64,19 +64,32 @@
           }
         },
         {
-          "act": { "this": "d1", "form": "stop_playing" },
+          "act": { "this": "d1", "form": "stop_the_music" },
           "receipt": "df4",
           "expect": {
             "verdict": "yes",
             "changes": [
-              { "change": "unlink", "node": "d1", "link": "dj", "n": 1, "end": "b1" },
-              { "change": "reparent", "node": "b1", "to": { "node": "room" } },
+              { "change": "reparent", "node": "b1", "to": { "node": "d1", "slot": "at_the_deck" } },
               { "change": "set", "node": "d1", "field": "playing", "n": 28, "to": 0 }
             ],
             "events": [
+              { "event": "eden:stood_at_the_deck", "node": "d1", "changes": [0] },
+              { "event": "eden:music_off", "node": "d1", "changes": [1] }
+            ]
+          }
+        },
+        {
+          "act": { "this": "d1", "form": "stop_playing" },
+          "receipt": "df5",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              { "change": "unlink", "node": "d1", "link": "dj", "n": 1, "end": "b1" },
+              { "change": "reparent", "node": "b1", "to": { "node": "room" } }
+            ],
+            "events": [
               { "event": "eden:stopped_playing", "node": "d1", "changes": [0] },
-              { "event": "eden:left_the_deck", "node": "d1", "changes": [1] },
-              { "event": "eden:music_off", "node": "d1", "changes": [2] }
+              { "event": "eden:left_the_deck", "node": "d1", "changes": [1] }
             ]
           }
         }
