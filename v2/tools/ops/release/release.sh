@@ -31,10 +31,11 @@
 #                                  `gateway-upgrade` (O16), then the page, then the served client
 #                                  ($LIB/client, which a world's address serves), then the directory (souls-directory)
 #                                  and the viewers' origin (souls-origin), then the watcher's look (souls-watch-look,
-#                                  $LIB/watch) where $ETC/watch.env says the operator installed it, then the chat-app
-#                                  connector (souls-mcp, $LIB/mcp), each restarted once on the release's program and
-#                                  unit and checked healthy, else put back on its previous ones (a first install that
-#                                  is not healthy is stopped); the connector is enabled once healthy; each step done
+#                                  $LIB/watch) where $ETC/watch.env says the operator installed it, each restarted once
+#                                  on the release's program and unit and checked healthy, else put back on its previous
+#                                  ones; last, after the mailbox check, the chat-app connector (souls-mcp, $LIB/mcp) the
+#                                  same way, enabled once healthy, whose failure is `warn: release.mcp-unhealthy` (put
+#                                  back, or stopped if it was never healthy here), never the release's stop; each step done
 #                                  once per release. Before the deploys, `bodies worlds`; after the page, `bodies binding`.
 #                                  Just before each world's deploy, `entries stage` for that world: its deploy rehearses
 #                                  the new build on them and swaps them in between the pin and the restart, so only the
@@ -94,7 +95,7 @@ export WORLDS_ROOT
 ARTIFACTS=(worldd gatewayd page.tar client.tar directoryd origin.tar units.tar watch.tar mcp.tar)
 # The services the move restarts after the worlds and the gateway; the scratch machine runs none (scratch.sh). The
 # look moves only where the operator installed it ($ETC/watch.env, v2/docs/runbook/alerts.md). mcp is the chat-app
-# connector (souls-mcp.service, mcp.tar; v2/docs/runbook/mcp.md), last: the others never wait on it.
+# connector (souls-mcp.service, mcp.tar; v2/docs/runbook/mcp.md), moved last by mcp_move: its failure only warns.
 SERVICES=${RELEASE_SERVICES-directory origin watch mcp}
 # What moves them, carried with the release; world-aside sets a world's store objects aside for a reseed (0.133 R13);
 # assets-check, the gateway's uploads checker (#1960), goes in beside the gateway when the gateway moves; store-copy is
@@ -629,11 +630,6 @@ move() {
           echo "move: no $ETC/watch.env: the watcher's look is not installed on this machine"
         fi
         ;;
-      mcp)
-        # The chat-app connector's card answers 200 once it listens; enabled at boot once it is healthy.
-        service "$rel" mcp souls-mcp.service mcp.tar 200 "${RELEASE_MCP_URL:-http://127.0.0.1:7360}/.well-known/mcp/server.json"
-        [ ! -f "$rel/moved/mcp" ] || systemctl is-enabled souls-mcp.service > /dev/null 2>&1 || systemctl enable --quiet souls-mcp.service
-        ;;
     esac
   done
   # After the restarts: an owner's send through each world's gateway must be accepted, not refused `no-mailbox`.
@@ -642,6 +638,8 @@ move() {
     seen=$(mailbox check) || { echo "$seen"; refuse "release.mailbox-unreachable: an owner's send was not accepted"; }
     echo "$seen"
   fi
+  # Last of all, the chat-app connector: its failure is a warning, never the release's stop (mcp_move).
+  if grep -qw mcp <<< " $SERVICES "; then mcp_move "$rel"; fi
   echo "moved: ${sha:0:12} is live on ${#order[@]} worlds, their gateways, the page, the served client$([ -z "$SERVICES" ] || echo ', the directory and the origin')"
 }
 
@@ -687,8 +685,46 @@ answers() {
 # $LIB/origin from origin.tar) and its unit file (from units.tar, then a daemon-reload) go in beside the old ones and
 # are renamed over them, the unit is restarted once, and the request must get <want>. If it does not, the previous
 # program and unit go back, the unit is restarted on them, and the release stops: `release.<name>-unhealthy`.
+# mcp_move <release>: the chat-app connector (souls-mcp.service, mcp.tar; v2/docs/runbook/mcp.md), after everything
+# else has moved. Moved by `service` in a subshell whose failure ends `warn: release.mcp-unhealthy: …` (the connector
+# put back on a previous copy that answers, else stopped), so an unhealthy connector never stops the release: the
+# worlds, the page, the services and the steps after the move go on. Enabled at boot once it answered its card. A
+# rerun of the move retries it (`service` skips what moved).
+mcp_move() {
+  local rel=$1 status
+  set +e
+  (
+    set -e
+    warned() {
+      echo "warn: $*"
+      exit 4
+    }
+    SERVICE_REFUSE=warned service "$rel" mcp souls-mcp.service mcp.tar 200 "${RELEASE_MCP_URL:-http://127.0.0.1:7360}/.well-known/mcp/server.json"
+  )
+  status=$?
+  set -e
+  case $status in
+    0) ;;
+    4)
+      echo "move: the chat-app connector did not move (warning above); the rest of the release stands. Retry: rerun this move once it is fixed (v2/docs/runbook/mcp.md)"
+      return 0
+      ;;
+    *)
+      echo "warn: release.mcp-failed: its move ended with status $status (above); the rest of the release stands"
+      return 0
+      ;;
+  esac
+  if [ -f "$rel/moved/mcp" ] && ! systemctl is-enabled souls-mcp.service > /dev/null 2>&1; then
+    systemctl enable --quiet souls-mcp.service || echo "warn: release.mcp-not-enabled: souls-mcp.service answers but systemctl enable failed: it will not start at boot"
+  fi
+}
+
+# A service the release installs itself (SELF_INSTALLED) and finds not enabled has never been healthy here: on a
+# failure its previous program and unit go back and it is stopped, never restarted on a copy that never passed.
+# $SERVICE_REFUSE (default refuse) is how a failure ends: the connector's move ends it as a warning (mcp_move).
+SELF_INSTALLED=(mcp)
 service() {
-  local rel=$1 name=$2 unit=$3 a=$4 want=$5 h prog new prev changed=0 got again
+  local rel=$1 name=$2 unit=$3 a=$4 want=$5 h prog new prev changed=0 got again healthy_before=1 fail=${SERVICE_REFUSE:-refuse}
   shift 5
   if [ -f "$rel/moved/$name" ]; then
     echo "move: $unit already moved by this release"
@@ -721,6 +757,7 @@ service() {
   elif [ -e "$prog" ]; then
     cp -p "$prog" "$prev"
   fi
+  if [[ " ${SELF_INSTALLED[*]} " == *" $name "* ]] && ! systemctl is-enabled "$unit" > /dev/null 2>&1; then healthy_before=0; fi
   mv "$new" "$prog"
   echo "move: $unit restarts on ${h:0:16}…$([ "$changed" = 0 ] || echo ' with its new unit file')"
   systemctl restart "$unit" || true
@@ -731,20 +768,25 @@ service() {
     return 0
   fi
   echo "move: $unit answered $got, not $want: back to its previous program and unit"
-  # a first install has nothing to go back to: it is stopped, not left failing
-  [ -e "$prev" ] || { systemctl stop "$unit" || true; refuse "release.$name-unhealthy: $unit answered $got, not $want, and has no previous program to go back to: stopped"; }
-  if [ -d "$prev" ]; then rm -rf "$prog"; fi
-  mv "$prev" "$prog"
+  if [ -e "$prev" ]; then
+    if [ -d "$prev" ]; then rm -rf "$prog"; fi
+    mv "$prev" "$prog"
+  fi
   if [ -f "$rel/prev/$unit" ]; then
     install -m 644 "$rel/prev/$unit" "$UNITS/.$unit.new"
     mv "$UNITS/.$unit.new" "$UNITS/$unit"
     systemctl daemon-reload
   fi
+  # never healthy here (or nothing to go back to): stopped, not left failing or restarted on a copy that never passed
+  if [ "$healthy_before" = 0 ] || [ ! -e "$prog" ] || [ ! -e "$UNITS/$unit" ]; then
+    systemctl stop "$unit" || true
+    "$fail" "release.$name-unhealthy: $unit answered $got, not $want, on ${h:0:16}…, and was never healthy here: stopped"
+  fi
   systemctl restart "$unit" || true
   if again=$(answers "$want" "$@"); then
-    refuse "release.$name-unhealthy: $unit answered $got, not $want, on ${h:0:16}…; back on its previous program it answers $want"
+    "$fail" "release.$name-unhealthy: $unit answered $got, not $want, on ${h:0:16}…; back on its previous program it answers $want"
   fi
-  refuse "release.$name-unhealthy: $unit answered $got, not $want, on ${h:0:16}…; back on its previous program it answers $again"
+  "$fail" "release.$name-unhealthy: $unit answered $got, not $want, on ${h:0:16}…; back on its previous program it answers $again"
 }
 
 rollback() {

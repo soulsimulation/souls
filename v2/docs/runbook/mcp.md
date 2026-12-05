@@ -69,13 +69,24 @@ and `connector revoked`.
 
 ### Production (#6198)
 
-Each Engine v2 release puts the service in production (`v2/tools/ops/release/release.sh` `move`, its last service):
-`mcp.tar` (`install.sh mcp`: the client's modules in the repository's layout, the daemon's library and the release's
-version) goes to `/usr/local/lib/souls/mcp`, its unit `souls-mcp.service` (`v2/tools/ops/units/`) is installed, it is
-restarted, and it must answer its card (`GET 127.0.0.1:7360/.well-known/mcp/server.json`, 200) within 30 s; then it is
-enabled at boot. Otherwise the previous copy and unit go back (a first install is stopped) and the release stops
-`release.mcp-unhealthy`. The unit runs as `souls` in `souls.slice`, `MemoryMax=2G` with `--max-mb 1536` below it, its
-private folder the state directory `/var/lib/souls-mcp` (0700). Before each start, `mcp-worlds.mjs` writes its
+Each Engine v2 release puts the service in production (`v2/tools/ops/release/release.sh` `move`, its very last step,
+after the mailbox check: `mcp_move`): `mcp.tar` (`install.sh mcp`: the client's modules in the repository's layout,
+the daemon's library and the release's version) goes to `/usr/local/lib/souls/mcp`, its unit `souls-mcp.service`
+(`v2/tools/ops/units/`) is installed, it is restarted, and it must answer its card
+(`GET 127.0.0.1:7360/.well-known/mcp/server.json`, 200) within 30 s; then it is enabled at boot.
+
+**When it does not answer, the release goes on.** The move prints `warn: release.mcp-unhealthy: …` and exits 0: the
+worlds, the page, the other services and the steps after the move (placement, news, tag, changelog) are not held. A
+connector that was healthy before (its unit enabled) is put back on its previous copy and unit and restarted; one
+that never was (not enabled: a first install, or a retry after one) gets its previous files back and is **stopped**,
+never restarted on a copy that never passed. Other endings: `warn: release.mcp-failed: … status <n>` (its move broke
+off; read the lines above it) and `warn: release.mcp-not-enabled: …` (it answers, but will not start at boot: run
+`systemctl enable souls-mcp.service`). **To retry**, fix the cause (`journalctl -u souls-mcp`), then run the same
+release's move again (`release-v2.yml` move, or `release.sh move <sha>` on the machine as root): it moves only what has
+not moved, so only the connector is tried again. The next release tries it too.
+
+The unit runs as `souls` in `souls.slice`, `MemoryMax=2G` with `--max-mb 1536` below it, `KillMode=mixed` and
+`OOMPolicy=continue` (a daemon killed for memory leaves the others serving), its private folder the state directory `/var/lib/souls-mcp` (0700). Before each start, `mcp-worlds.mjs` writes its
 `worlds.json` from the placement's record (`/var/lib/souls/routes/worlds.json`): each world not archived, at its own
 gatewayd on loopback. A world placed after the start is reached after the next start (each release restarts it).
 `/etc/souls/mcp.env` may set `MCP_ORIGIN` (default `https://soul.game`) and `MCP_MAX_MB`.

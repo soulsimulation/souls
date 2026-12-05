@@ -21,7 +21,8 @@
 # its uploads checker assets-check,
 # directoryd, register-world, deploy, gateway-upgrade, import-world, publish-template, the origin and the page's files); data in
 # /var/lib/souls; settings in /etc/souls (751), the secrets file root-owned; the units souls.slice, worldd@ (with its drop-in), souls-gateway@,
-# souls-directory, souls-origin, souls-agents and souls-alarms (with its drop-in).
+# souls-directory, souls-origin, souls-agents, souls-alarms (with its drop-in) and souls-mcp (the chat-app connector,
+# which each release moves and starts: release.sh mcp_move).
 # Carried over from today's installer: idempotent, and it starts, enables and restarts nothing but the alarm daemon
 # (souls-alarms, O2 #2731), which it enables and starts: it wakes only worlds that went to sleep, and with none it
 # waits. Uninstall stops and disables it. It never reads or
@@ -41,7 +42,7 @@ PROGRAMS=(supervisor worldd gatewayd assets-check directoryd register-world depl
 # A program's cargo binary: the `templates` crate's is installed as publish-template, since $LIB/templates is the
 # catalogue it writes (W3b's placement.json `templates`).
 built() { if [ "$1" = publish-template ]; then echo templates; else echo "$1"; fi; }
-UNIT_FILES=(souls.slice worldd@.service souls-gateway@.service souls-directory.service souls-origin.service souls-agents.service souls-place.path souls-place.service souls-alarms.service)
+UNIT_FILES=(souls.slice worldd@.service souls-gateway@.service souls-directory.service souls-origin.service souls-agents.service souls-place.path souls-place.service souls-alarms.service souls-mcp.service)
 DROPIN=$UNITS/worldd@.service.d
 ALARMS_DROPIN=$UNITS/souls-alarms.service.d
 ALARMS=souls-alarms.service

@@ -152,6 +152,13 @@ test('move: the directory and the origin go on the release once, after the world
       writeFileSync(join(lib, 'watch/look.mjs'), '// the previous look\n');
       writeFileSync(join(units, 'souls-watch-look.service'), '# the previous look unit\n');
     }
+    // MCP_BEFORE: a connector an earlier release moved and enabled (its copy answers its card)
+    if (extra.MCP_BEFORE) {
+      mkdirSync(join(lib, 'mcp'));
+      writeFileSync(join(lib, 'mcp/version.env'), 'MCP_VERSION=previous\n');
+      writeFileSync(join(units, 'souls-mcp.service'), '# the previous connector unit\n');
+      writeFileSync(`${log}.mcp-enabled`, '');
+    }
     // is-enabled answers, unlogged: each world's worldd is enabled unless DISABLED names it (worldd@<world>)
     // #6198: the connector's unit is disabled until the release enables it (then $LOG.mcp-enabled says so)
     exe(join(shim, 'systemctl'), [
@@ -166,7 +173,7 @@ test('move: the directory and the origin go on the release once, after the world
       'case $url in',
       '  */v1/account/session) if [ -n "$BAD_DIRECTORY" ] && grep -q release "$RELEASE_LIB/directoryd"; then printf 500; else printf 401; fi ;;',
       '  */ops/watch) if [ -n "$BAD_WATCH" ] && [ -f "$RELEASE_LIB/watch/watch/look.mjs" ]; then printf 000; else printf 401; fi ;;',
-      '  */.well-known/mcp/server.json) if [ -n "$BAD_MCP" ]; then printf 000; else printf 200; fi ;;',
+      '  */.well-known/mcp/server.json) if [ -n "$BAD_MCP" ] && ! { [ -f "$RELEASE_LIB/mcp/version.env" ] && grep -q previous "$RELEASE_LIB/mcp/version.env"; }; then printf 000; else printf 200; fi ;;',
       '  *) if [ -n "$BAD_ORIGIN" ] && ! grep -q previous "$RELEASE_LIB/origin/origin.mjs"; then printf 503; else printf 200; fi ;;',
       'esac',
     ].join('\n'));
@@ -286,15 +293,34 @@ test('move: the directory and the origin go on the release once, after the world
   assert.equal(read(join(badWatch.lib, 'watch/look.mjs')), '// the previous look\n');
   assert.equal(read(join(badWatch.units, 'souls-watch-look.service')), '# the previous look unit\n');
 
-  // #6198: a connector whose first install does not answer its card has nothing to go back to: it is stopped, not
-  // enabled, and the release stops (everything before it stays moved)
+  // #6198: a connector whose first install does not answer its card is stopped and not enabled, after the mailbox
+  // check, and the release goes on: a named warning, never its stop. A retry of the move (the same failure) ends the
+  // same way: stopped, never restarted on the copy the first try left, which never passed.
+  const mcpLines = (lines) => lines.filter((l) => /mcp/.test(l)).filter((l, i, all) => l !== all[i - 1]);
   const badMcp = machine('bad-mcp', { BAD_MCP: '1' });
-  const refusedMcp = run(['move', sha], badMcp.env);
-  assert.equal(refusedMcp.status, 3, refusedMcp.stdout + refusedMcp.stderr);
-  assert.match(refusedMcp.stdout, /refused: release\.mcp-unhealthy: souls-mcp\.service answered 000, not 200, and has no previous program to go back to: stopped/);
-  assert.deepEqual([...new Set(badMcp.lines().filter((l) => /mcp/.test(l)))], ['systemctl restart souls-mcp.service', 'curl http://127.0.0.1:7360/.well-known/mcp/server.json', 'systemctl stop souls-mcp.service']);
+  for (const attempt of ['first', 'retry']) {
+    const before = existsSync(badMcp.env.LOG) ? badMcp.lines().length : 0;
+    const warned = run(['move', sha], badMcp.env);
+    assert.equal(warned.status, 0, `${attempt}: ${warned.stdout}${warned.stderr}`);
+    assert.match(warned.stdout, /warn: release\.mcp-unhealthy: souls-mcp\.service answered 000, not 200, on 1220[0-9a-f]{12}…, and was never healthy here: stopped/);
+    assert.match(warned.stdout, /the rest of the release stands\. Retry: rerun this move/);
+    assert.ok(warned.stdout.indexOf('mailbox: ') < warned.stdout.indexOf('warn: '), `${attempt}: the connector moves after the mailbox check`);
+    assert.match(warned.stdout, /^moved: /m);
+    assert.deepEqual(mcpLines(badMcp.lines().slice(before)), ['systemctl restart souls-mcp.service', 'curl http://127.0.0.1:7360/.well-known/mcp/server.json', 'systemctl stop souls-mcp.service'], attempt);
+  }
   assert.equal(existsSync(join(badMcp.rel, 'moved/origin')), true);
   assert.equal(existsSync(join(badMcp.rel, 'moved/mcp')), false);
+  assert.equal(existsSync(`${badMcp.env.LOG}.mcp-enabled`), false, 'never enabled');
+
+  // A connector that was healthy (enabled) and whose new copy does not answer: its previous copy and unit go back, it is
+  // restarted on them and answers, and the release goes on with a warning.
+  const prevMcp = machine('prev-mcp', { BAD_MCP: '1', MCP_BEFORE: '1' });
+  const reverted = run(['move', sha], prevMcp.env);
+  assert.equal(reverted.status, 0, reverted.stdout + reverted.stderr);
+  assert.match(reverted.stdout, /warn: release\.mcp-unhealthy: souls-mcp\.service answered 000, not 200, on 1220[0-9a-f]{12}…; back on its previous program it answers 200/);
+  assert.equal(read(join(prevMcp.lib, 'mcp/version.env')), 'MCP_VERSION=previous\n');
+  assert.equal(read(join(prevMcp.units, 'souls-mcp.service')), '# the previous connector unit\n');
+  assert.deepEqual(mcpLines(prevMcp.lines()), ['systemctl restart souls-mcp.service', 'curl http://127.0.0.1:7360/.well-known/mcp/server.json', 'systemctl restart souls-mcp.service', 'curl http://127.0.0.1:7360/.well-known/mcp/server.json']);
 });
 
 test('a move gives each world the page\'s body catalogue before its deploy, and the binding the page\'s catalogue folder', () => {
