@@ -13,6 +13,7 @@ import { accountCommand, accountList, accountPair, connectedAccounts, hasAccount
 import { readAwayReview, cancelIntention } from './away-review.mjs';
 import { daemons, reap, reapable } from './daemons.mjs';
 import { feedSites, newsCommand, unread } from './news.mjs';
+import { doctorCommand } from './doctor.mjs';
 
 export const HOME_COMMANDS = [
   'accounts',
@@ -361,10 +362,10 @@ export async function homeCommand(home, command, args = [], options = {}) {
     if (args.length === 1 && args[0] === '--json') return dashboard(home);
     if (args.length === 1 && args[0] === '--serve') {
       // Loaded here only: `look` and every other command never load the page server or node:http.
-      const [{ startDashboard }, { soulBasics }, { soulDays }] = await Promise.all([import('./dashboard.mjs'), import('./dashboard-data.mjs'), import('./soul-day.mjs')]);
+      const [{ startDashboard }, { soulBasics }, { automationView }, { soulDays }] = await Promise.all([import('./dashboard.mjs'), import('./dashboard-data.mjs'), import('./automation.mjs'), import('./soul-day.mjs')]);
       const read = async () => { const d = await dashboard(home); return { ...d, basics: await soulBasics(home, d.souls), days: soulDays(home, d.souls) }; };
-      const page = await startDashboard({ read, cancel: (soul, id) => cancelIntention(home, soul, id, listSouls(home)), idleMs: DASHBOARD_IDLE_MS });
-      return { ok: true, url: page.url, note: 'Open this local page in your browser. It closes after an hour unused, or with Ctrl-C.' };
+      const page = await startDashboard({ read, cancel: (soul, id) => cancelIntention(home, soul, id, listSouls(home)), automation: () => automationView({ home }), idleMs: DASHBOARD_IDLE_MS });
+      return { ok: true, url: page.url, automation: page.automation, note: 'Open this local page in your browser; automation is its Automation page. It closes after an hour unused, or with Ctrl-C. Ordinary dashboard preserves JSON output.' };
     }
     if (args.length) throw new Refused('dashboard-usage', 'dashboard [--json]');
     return openDashboard(home, options);
@@ -385,7 +386,7 @@ export async function homeCommand(home, command, args = [], options = {}) {
     return soulRetire(home, rows[0]?.id, named, { as });
   }
   if (command === 'default') return setDefault(home, args[0]);
-  if (command === 'doctor') return doctor(home);
+  if (command === 'doctor') return doctorCommand(home, args);
   if (command === 'daemons') return daemons({ home });
   if (command === 'reap') return reap({ home });
   if (command === 'import') return importSoul(home, args[0]);

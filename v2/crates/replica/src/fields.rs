@@ -106,6 +106,11 @@ const RESERVED: &[Reserved] = &[
     r(103, "import_eden::F_GROUND_PALETTE", On::Thing),
     // Racks T6: a floor that is ground only while a part joined to its thing sits at its height.
     r(104, "import_eden::F_WHILE_JOINED", On::Thing),
+    // The Soul catalog (docs/design/soul-catalog.md, K01 #6051): a creator's description of any node, a named
+    // place's building and storey, and a labelled part's box. The client writes them; the engine reads none.
+    r(106, "catalog F_DESCRIPTION (#6051)", On::Thing),
+    r(107, "catalog F_PLACE_IN (#6051)", On::Place),
+    r(108, "catalog F_PART_BOX (#6051)", On::Thing),
     // E107: a thing whose kind's entry says `geometry.under: "open"`, given no box under its slots.
     r(
         crate::kinds::defined::F_UNDER_OPEN,
