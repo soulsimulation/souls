@@ -864,7 +864,7 @@ fn a1_v1_precise_sheet_arrival_preserves_all_parent_leave_recovery() {
 #[test]
 fn a1_v1_precise_sheet_arrival_recovers_after_restart() {
     use super::*;
-    use replica::effects::{Cause, read_id};
+    use replica::effects::Cause;
     let mut c = super::member_steps::Case::exact_plan_loose_with_preparation(
         "ms-v1-ex-boot",
         include_str!("member_bay_single_high_first_v1.json"),
@@ -877,13 +877,26 @@ fn a1_v1_precise_sheet_arrival_recovers_after_restart() {
     c.join();
     let (parent, crew, load, order) = observe_active_precise_sheet(&c, outsider_at);
     let original_joins = c.joins.clone();
-    let boundary = served_copy(&c.w).0.tree().next();
-    c.restart();
+    let boundary = c.restart();
     let until = Instant::now() + Duration::from_secs(60);
     loop {
         let (copy, _) = served_copy(&c.w);
-        let node = copy.tree().node(copy.tree().handle(load).unwrap()).unwrap();
-        if node.parent() == Some(c.w.ground) {
+        let mut history = replica::apply::Replica::start(copy.header().stored()).unwrap();
+        let mut rested = false;
+        for part in logged(&c.w) {
+            history.apply(&part).unwrap();
+            if part.effects.iter().any(|e| e.envelope.sequence >= boundary)
+                && history
+                    .tree()
+                    .handle(load)
+                    .and_then(|h| history.tree().node(h))
+                    .is_some_and(|n| n.parent() == Some(c.w.ground))
+            {
+                rested = true;
+                break;
+            }
+        }
+        if rested {
             break;
         }
         assert!(
