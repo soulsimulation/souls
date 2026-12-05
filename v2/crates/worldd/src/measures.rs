@@ -419,7 +419,10 @@ impl Measures {
 
 /// M3 (#5483): the allocator's bytes in use and bytes held, set by the program that installs it (`memory` in
 /// `health.json`); none, no field.
-pub static MEMORY: std::sync::OnceLock<fn() -> Option<(u64, u64)>> = std::sync::OnceLock::new();
+pub static MEMORY: std::sync::OnceLock<MemoryReader> = std::sync::OnceLock::new();
+
+/// What installs into `MEMORY`: bytes in use and bytes held, or none.
+pub type MemoryReader = fn() -> Option<(u64, u64)>;
 
 /// How far the world's clock runs ahead of the machine's, ms (O10, #2806): set by a restart that found the machine's
 /// clock behind its last logged tick, and by the watchdog, which compares the two each second. Under a second either
