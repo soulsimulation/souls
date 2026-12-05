@@ -21,6 +21,13 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 const sha = 'a'.repeat(40);
 const exe = (path, body) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, `#!/bin/sh\n${body}\n`); chmodSync(path, 0o755); };
 const run = (args, env = {}) => spawnSync('bash', [release, ...args], { encoding: 'utf8', env: { ...process.env, ...env } });
+/** A stand-in client pin (pin.test.mjs checks the real one): `pin.mjs served --out` writes a one-file served set at
+ *  the pinned version, so a bundle needs no network and no installed packages. */
+const standInClient = (client) => {
+  mkdirSync(client, { recursive: true });
+  writeFileSync(join(client, 'release.json'), '{"version": "1.0.0"}\n');
+  writeFileSync(join(client, 'pin.mjs'), "import { mkdirSync, writeFileSync } from 'node:fs';\nconst out = process.argv[process.argv.indexOf('--out') + 1];\nmkdirSync(out, { recursive: true });\nwriteFileSync(out + '/eden.mjs', '// client');\nwriteFileSync(out + '/soul-client.json', '{\"version\": \"1.0.0\"}');\n");
+};
 
 test('checks: the merge queue\'s green ci run at the head counts for ci-ok and the v2 legs', () => {
   const bin = join(dir, 'gh-bin');
@@ -68,11 +75,8 @@ test('a staged release carries the reseed, and its pre-check uses that release\'
   writeFileSync(join(folder, 'facts.json'), '{}');
   writeFileSync(join(folder, 'world.json'), '{"entry": [1000, 2000]}');
 
-  // A stand-in client (served.test.mjs checks the real one), so this needs no installed packages.
   const client = join(dir, 'client');
-  for (const d of ['src', 'skill']) mkdirSync(join(client, d), { recursive: true });
-  exe(join(client, 'served/build.mjs'), '');
-  writeFileSync(join(client, 'served/build.mjs'), "import { mkdirSync, writeFileSync } from 'node:fs';\nconst out = process.argv[process.argv.indexOf('--out') + 1];\nmkdirSync(out, { recursive: true });\nwriteFileSync(out + '/eden.mjs', '// client');\n");
+  standInClient(client);
   const bundled = run(['bundle', out, sha, '0.133.1', bins, page, client, pkg]);
   assert.equal(bundled.status, 0, bundled.stdout + bundled.stderr);
   const env = { RELEASE_DATA: data, WORLDS_ROOT: join(data, 'worlds'), RESEED_DATA: data, RESEED_ETC: etc, RESEED_LIB: lib };
@@ -109,7 +113,8 @@ test('a staged release carries the reseed, and its pre-check uses that release\'
 test('move: the directory and the origin go on the release once, after the worlds and the gateway, and go back when unhealthy', () => {
   const t = join(dir, 'services'), bins = join(t, 'bins'), page = join(t, 'page'), pkg = join(t, 'pkg');
   const client = join(t, 'client'), out = join(t, 'bundle');
-  for (const d of [page, pkg, join(client, 'src'), join(client, 'skill'), join(client, 'served')]) mkdirSync(d, { recursive: true });
+  for (const d of [page, pkg]) mkdirSync(d, { recursive: true });
+  standInClient(client);
   // Stand-ins: deploy and gateway-upgrade say what they moved in the machine's log; directoryd is the release's.
   exe(join(bins, 'worldd'), 'exit 0');
   exe(join(bins, 'gatewayd'), 'exit 0');
@@ -123,7 +128,6 @@ test('move: the directory and the origin go on the release once, after the world
   writeFileSync(join(page, 'index.html'), '<!doctype html>');
   writeFileSync(join(pkg, 'replica.js'), 'export function initSync() {}\n');
   writeFileSync(join(pkg, 'replica_bg.wasm'), Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]));
-  writeFileSync(join(client, 'served/build.mjs'), "import { mkdirSync, writeFileSync } from 'node:fs';\nconst out = process.argv[process.argv.indexOf('--out') + 1];\nmkdirSync(out, { recursive: true });\nwriteFileSync(out + '/eden.mjs', '// client');\n");
   const bundled = run(['bundle', out, sha, '0.135.1', bins, page, client, pkg]);
   assert.equal(bundled.status, 0, bundled.stdout + bundled.stderr);
   for (const a of ['directoryd', 'origin\\.tar', 'units\\.tar', 'watch\\.tar']) assert.match(bundled.stdout, new RegExp(`  ${a} +1220`));
@@ -285,8 +289,7 @@ test('a move gives each world the page\'s body catalogue before its deploy, and 
   exe(join(bins, 'store-copy'), 'exit 0');
   exe(join(bins, 'templates'), 'exit 0');
   const client = join(root, 'client'), pkg = join(root, 'pkg');
-  for (const d of ['src', 'skill', 'served']) mkdirSync(join(client, d), { recursive: true });
-  writeFileSync(join(client, 'served/build.mjs'), "import { mkdirSync, writeFileSync } from 'node:fs';\nconst out = process.argv[process.argv.indexOf('--out') + 1];\nmkdirSync(out, { recursive: true });\nwriteFileSync(out + '/eden.mjs', '// client');\n");
+  standInClient(client);
   mkdirSync(pkg, { recursive: true });
   // none: no catalogue; fork: none, and a fork's boot pins it; older: one the release's admits; other: one with a body
   // the release's lacks
@@ -405,8 +408,7 @@ test('entries: plan lists each world\'s changes and changes nothing; the move st
   exe(join(bins, 'store-copy'), 'exit 0');
   exe(join(bins, 'templates'), 'exit 0');
   const client = join(root, 'client'), pkg = join(root, 'pkg');
-  for (const d of ['src', 'skill', 'served']) mkdirSync(join(client, d), { recursive: true });
-  writeFileSync(join(client, 'served/build.mjs'), "import { mkdirSync, writeFileSync } from 'node:fs';\nconst out = process.argv[process.argv.indexOf('--out') + 1];\nmkdirSync(out, { recursive: true });\nwriteFileSync(out + '/eden.mjs', '// client');\n");
+  standInClient(client);
   mkdirSync(pkg, { recursive: true });
   for (const w of ['none', 'up']) {
     mkdirSync(join(worlds, w), { recursive: true });
@@ -518,9 +520,9 @@ test('placement: New world on the release\'s build, the templates republished an
   const m = join(dir, 'placement'), bins = join(m, 'bins'), page = join(m, 'page'), client = join(m, 'client'), pkg = join(m, 'pkg');
   const out = join(m, 'bundle'), data = join(m, 'data'), etc = join(m, 'etc'), lib = join(m, 'lib'), shim = join(m, 'shim');
   const tpl = join(lib, 'templates'), log = join(m, 'systemctl.log');
-  for (const d of [page, pkg, etc, join(client, 'src'), join(client, 'skill'), join(client, 'served')]) mkdirSync(d, { recursive: true });
+  for (const d of [page, pkg, etc]) mkdirSync(d, { recursive: true });
+  standInClient(client);
   writeFileSync(join(page, 'index.html'), '<!doctype html>');
-  writeFileSync(join(client, 'served/build.mjs'), "import { mkdirSync, writeFileSync } from 'node:fs';\nconst out = process.argv[process.argv.indexOf('--out') + 1];\nmkdirSync(out, { recursive: true });\nwriteFileSync(out + '/eden.mjs', '// client');\n");
   // The release's worldd: its seed pins `new` in the support's boot (entry.json from --at, truncated as worldd does), and
   // its fork accepts only a template sealed with those pins (FAIL_FORK plants a refusal for a template by name).
   exe(join(bins, 'worldd'), `# the release's worldd

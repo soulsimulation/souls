@@ -8,8 +8,10 @@
 #                                                      merge queue's green `ci` run at <sha> counts for its CI checks
 #   bash release.sh bundle <out> <sha> <version> <cargo release dir> <page dist dir> <client dir> [<wasm pkg dir>]
 #                                                      the artifacts, the tools and manifest.json (name, hash);
-#                                                      client.tar is the served client (v2/client/served/build.mjs,
+#                                                      client.tar is the served client: the `soul` release the pin
+#                                                      names (<client dir>/release.json, `pin.mjs served`, K36b #6094;
 #                                                      R17 #2818), each served file a `served` line of the manifest;
+#                                                      <wasm pkg dir> is no longer read (the release carries its library);
 #                                                      directoryd, origin.tar (install.sh origin) and units.tar (their
 #                                                      unit files) are the directory and the viewers' origin;
 #                                                      watch.tar (install.sh watch) the watcher's look (M10);
@@ -156,7 +158,7 @@ bundle() {
   [[ $sha =~ ^[0-9a-f]{40}$ ]] || die "bundle: the sha is the full 40 hex"
   # X2: the page folder is the body files (bodies.ts) or a page build
   [ -f "$page/index.html" ] || [ -f "$page/assets/bodies/bodies.json" ] || die "bundle: no page folder at $page"
-  [ -d "$client/src" ] && [ -d "$client/skill" ] || die "bundle: no client (src, skill) at $client"
+  [ -f "$client/release.json" ] && [ -f "$client/pin.mjs" ] || die "bundle: no client pin (release.json, pin.mjs) at $client"
   rm -rf "$out"
   mkdir -p "$out/artifacts" "$out/bin"
   install -m 755 "$bins/worldd" "$out/artifacts/worldd"
@@ -173,11 +175,11 @@ bundle() {
   COPYFILE_DISABLE=1 tar -C "$out/watch" -cf "$out/artifacts/watch.tar" .
   rm -rf "$out/origin" "$out/units" "$out/watch"
   COPYFILE_DISABLE=1 tar -C "$page" -cf "$out/artifacts/page.tar" .
-  # The served client (R17): its files by name, version, length and hash, as soul-client.json gives them. Its version
-  # is x.y.z (build.mjs), so a minor release's (0.132) is stamped 0.132.0; a patch's (0.131.1) is its own.
-  local stamp=$version
-  if [[ $version =~ ^[0-9]+\.[0-9]+$ ]]; then stamp=$version.0; fi
-  node "$client/served/build.mjs" --out "$out/served" --version "$stamp" --pkg "$pkg" --commit "$sha" > /dev/null
+  # The served client (R17): the `soul` release the pin names (K36b #6094, $client/release.json), fetched and checked
+  # by its hash, not built from this tree; its files by name, version, length and hash, as soul-client.json gives them.
+  node "$client/pin.mjs" served --out "$out/served" > /dev/null || die "bundle: the pinned client (node $client/pin.mjs check)"
+  local stamp
+  stamp=$(node -p "require('$out/served/soul-client.json').version")
   COPYFILE_DISABLE=1 tar -C "$out/served" -cf "$out/artifacts/client.tar" .
   for t in "$out"/served/*; do
     [ "${t##*/}" = soul-client.json ] && continue

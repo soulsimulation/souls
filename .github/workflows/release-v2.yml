@@ -171,9 +171,11 @@ jobs:
           node v2/tools/ops/release/bodies.ts --from "$RUNNER_TEMP/body-assets" --out "$RUNNER_TEMP/page"
       - name: Bundle and its manifest
         if: ${{ inputs.part != 'move' }}
+        env:
+          # The served client is the `soul` release v2/client/release.json names (K36b #6094), fetched with gh. This
+          # run's own token reads only this repository; while soulsimulation/soul is internal, SOUL_READ_TOKEN does.
+          GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
         run: |
-          # The land verbs' ground model (packages/ground) rides in the served client with its one dependency (#3695).
-          npm install --no-save --no-package-lock --no-audit --no-fund --prefix packages/ground zod@4.6.7
           bash v2/tools/ops/release/release.sh bundle "$RUNNER_TEMP/bundle" "$SHA" "$VERSION" v2/target/release "$RUNNER_TEMP/page" v2/client | tee -a "$GITHUB_STEP_SUMMARY"
           cp "$RUNNER_TEMP/bundle/manifest.json" "$RUNNER_TEMP/manifest.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
