@@ -1,4 +1,5 @@
 import { awayModeLine, inboxSummary, pendingNote, reasonWords, settingsLine, tokensLine } from './inbox-review.mjs';
+import { dayView } from './soul-day-app.mjs';
 const token = location.hash.slice(1);
 // Keep the capability out of history/referrers; it is never read from world or log text.
 history.replaceState(null, '', '/');
@@ -16,8 +17,8 @@ function outcome(parent, rows) {
 }
 // #6084 (K33): where the Soul is and what it is doing, its client, what runs by itself, and its journal.
 const CURRENT = { current: 'current', behind: 'a newer client is served: ask your agent to upgrade', restart: 'running an older client than the one installed: it changes at its next restart', source: 'run from a source checkout', unknown: 'version not reported' };
-function basicsOf(section, b, meta) {
-  if (!b) { section.append(node('p', 'Nothing more is recorded for this Soul on this computer.', 'muted')); return; }
+function basicsOf(section, b, meta, after) {
+  if (!b) { section.append(node('p', 'Nothing more is recorded for this Soul on this computer.', 'muted')); after?.(); return; }
   const c = b.client, w = b.where, d = b.doing, a = b.automation;
   section.append(node('h3', 'Now'));
   if (!c.running) section.append(node('p', 'Its client is not running on this computer: what follows is what is on disk, as last saved.', 'warning'));
@@ -26,6 +27,7 @@ function basicsOf(section, b, meta) {
   if (d.inWorld === false && d.say) section.append(node('p', d.say, 'warning'));
   section.append(node('p', `Last act sent: ${d.lastActAt ? time(d.lastActAt) : 'none recorded'}${d.unanswered ? ` · ${d.unanswered} waiting for the world's answer` : ''}${d.lastCommand ? ` · last asked of its client: ${d.lastCommand.op}, ${time(d.lastCommand.at)}` : ''}`, 'muted'));
   if (c.running) section.append(node('p', `Client: ${c.connected ? 'connected to its world' : 'running, not connected to its world'} · ${c.version ? `${c.version}, ` : ''}${CURRENT[c.current] ?? c.current}${c.latest && c.current === 'behind' ? ` (${c.latest})` : ''}.`, c.running && c.connected && c.current === 'current' ? '' : 'warning'));
+  after?.();   // #6085: its day, between where it is now and what runs by itself
   section.append(node('h3', 'What runs by itself'));
   if (!a.saved) section.append(node('p', 'No saved client state: no wake rules or reflexes recorded.', 'muted'));
   const budget = a.budget ? `${a.budget.hour ?? 'default'} an hour${a.budget.day !== null ? `, at most ${a.budget.day} a day` : ''}` : 'not set';
@@ -65,7 +67,7 @@ async function refresh() {
       const section = node('section'); section.id = `soul-${encodeURIComponent(id)}`;
       const link = node('a', meta?.name ?? id); link.href = `#${section.id}`; nav.append(link);
       section.append(node('h2', meta?.name ?? id), node('p', meta?.world ?? 'Local Soul', 'eyebrow'));
-      basicsOf(section, (data.basics ?? []).find((b) => b.soul === id), meta);
+      basicsOf(section, (data.basics ?? []).find((b) => b.soul === id), meta, () => dayView(section, (data.days ?? []).find((d) => d.soul === id), node));
       if (!snapshot?.available) section.append(node('p', 'Client unavailable. Current intentions and cancellations cannot be verified; this history may be incomplete.', 'warning'));
       else {
         const state = node('p', snapshot.ownerPresent ? 'Owner chat is present.' : snapshot.restingReason ? `Resting: ${reasonWords(snapshot.restingReason)}.` : snapshot.connected ? 'Client connected.' : 'Client disconnected.');

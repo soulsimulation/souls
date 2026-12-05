@@ -361,8 +361,8 @@ export async function homeCommand(home, command, args = [], options = {}) {
     if (args.length === 1 && args[0] === '--json') return dashboard(home);
     if (args.length === 1 && args[0] === '--serve') {
       // Loaded here only: `look` and every other command never load the page server or node:http.
-      const [{ startDashboard }, { soulBasics }] = await Promise.all([import('./dashboard.mjs'), import('./dashboard-data.mjs')]);
-      const read = async () => { const d = await dashboard(home); return { ...d, basics: await soulBasics(home, d.souls) }; };
+      const [{ startDashboard }, { soulBasics }, { soulDays }] = await Promise.all([import('./dashboard.mjs'), import('./dashboard-data.mjs'), import('./soul-day.mjs')]);
+      const read = async () => { const d = await dashboard(home); return { ...d, basics: await soulBasics(home, d.souls), days: soulDays(home, d.souls) }; };
       const page = await startDashboard({ read, cancel: (soul, id) => cancelIntention(home, soul, id, listSouls(home)), idleMs: DASHBOARD_IDLE_MS });
       return { ok: true, url: page.url, note: 'Open this local page in your browser. It closes after an hour unused, or with Ctrl-C.' };
     }
