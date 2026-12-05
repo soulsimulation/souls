@@ -343,6 +343,41 @@ fn a1_v1_thirteen_places_with_high_first_plan_after_four_joins() {
     c.replay();
 }
 
+/// Full thirteen-place execution of the exact recipe whose final-sheet reduction passed.
+/// Every part starts loose; the historical high-first 12/13 RED stays a separate case.
+#[test]
+fn a1_v1_thirteen_places_with_near_final_sheet_after_four_joins() {
+    const PLAN: &str = include_str!("member_bay_single_high_first_v1.json");
+    const PREPARATION: &str = include_str!("member_bay_preparation_last_sheet_v1.json");
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PLAN.as_bytes())),
+        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        "Task 4's exact authored high-first bytes"
+    );
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PREPARATION.as_bytes())),
+        "2976fdc72b4671fbe7da0a79ea75bc10af0a6ed1602027ca95ed7f66c5f4ce4f",
+        "the exact preparation used by the passing final-sheet reduction"
+    );
+    let mut c = super::member_steps::Case::exact_plan_with_preparation(
+        "ms-v1-near-13",
+        PLAN,
+        PREPARATION,
+        4,
+    );
+    assert_eq!(c.places.len(), 13);
+    assert_eq!(c.parts.len(), 13);
+    c.join();
+    let joins = c.joins.clone();
+    assert_eq!(joins.len(), 4);
+    high_first_audit(&c, 90, true);
+    assert_eq!(c.joins, joins);
+    assert!(c.hands.iter().all(|h| h.sequence == 1));
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    c.replay();
+}
+
 /// Final-sheet reduction: twelve authored real parts/joints, including the first sheet.
 /// The full high-first 12/13 RED remains at f8074bb0e45cc886e592204d32783bbdcbbafbf3.
 #[test]
