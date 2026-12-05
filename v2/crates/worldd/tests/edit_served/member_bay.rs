@@ -2590,6 +2590,7 @@ fn sheet_lift_fixed(
     Fixed::with_heights(quads, bands)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn audit_sheet_lifts(
     c: &super::member_steps::Case,
     tree: &replica::tree::Tree,
@@ -2653,11 +2654,12 @@ fn audit_sheet_lifts(
         for e in &part.effects {
             if let Body::Changes(changes) = &e.body {
                 for change in changes {
-                    if let Change::Motion(m) = &change.change {
-                        if m.node == *crew && e.envelope.at == h.since {
-                            first = (m.pose.position, m.pose.orientation);
-                            assert_eq!(m.pose.frame.node, c.w.ground);
-                        }
+                    if let Change::Motion(m) = &change.change
+                        && m.node == *crew
+                        && e.envelope.at == h.since
+                    {
+                        first = (m.pose.position, m.pose.orientation);
+                        assert_eq!(m.pose.frame.node, c.w.ground);
                     }
                 }
             }
