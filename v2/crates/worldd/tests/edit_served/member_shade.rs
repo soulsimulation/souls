@@ -327,6 +327,16 @@ fn timber_shade_audit(c: &super::member_steps::Case, seconds: u64) {
             .map(|record| replica::effects::Part::read(&record).unwrap())
             .collect();
         for (record, part) in records.iter().enumerate().skip(consumed) {
+            let prior_members: BTreeMap<_, _> = holds
+                .keys()
+                .flat_map(|crew| {
+                    copy.tree()
+                        .links_at(*crew)
+                        .iter()
+                        .filter(|link| copy.tree().ty(link).as_str() == replica::activity::MEMBER)
+                        .map(move |link| ((*crew, link.other), link.link))
+                })
+                .collect();
             if record == 0 {
                 // Same exact imported genesis boundary as the existing native bay observer.
                 // The inherited legacy-yard support inconsistency remains uncertified.
@@ -363,7 +373,13 @@ fn timber_shade_audit(c: &super::member_steps::Case, seconds: u64) {
                     bodies.insert(body, pose);
                 }
             }
-            for event in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+            for (effect, event) in part.effects.iter().flat_map(|effect| {
+                effect
+                    .events
+                    .iter()
+                    .flatten()
+                    .map(move |event| (effect, event))
+            }) {
                 if event.name.as_str() == grips::GRIPS {
                     let crew = replica::effects::read_id(event.fields.get(&1).unwrap()).unwrap();
                     let h = Holds::read(&Value::Map(event.fields.clone())).unwrap();
@@ -371,6 +387,59 @@ fn timber_shade_audit(c: &super::member_steps::Case, seconds: u64) {
                         if h.phase == grips::RELEASED {
                             released.insert(h.load);
                         } else {
+                            // Retained e7caa RED: Parts 595/596 release the braced bents by
+                            // actual holder Leave, emitting empty HELD grips before crew removal.
+                            if h.phase == grips::HELD && h.holds.is_empty() {
+                                let prior = holds.get(&crew).expect("observed prior standing hold");
+                                assert_eq!(prior.load, h.load);
+                                assert_eq!(prior.phase, grips::HELD);
+                                assert_eq!(prior.holds.len(), 1, "actual final physical holder");
+                                let body = prior.holds[0].body;
+                                let link = prior_members[&(crew, body)];
+                                assert_eq!(
+                                    prior_members.keys().filter(|(id, _)| *id == crew).count(),
+                                    1
+                                );
+                                assert!(selected.contains(&h.load));
+                                let tree = copy.tree();
+                                let place = c
+                                    .places
+                                    .iter()
+                                    .find(|p| {
+                                        worldd::assembly::in_slot(tree, c.site, p.number)
+                                            == Some(h.load)
+                                    })
+                                    .expect("released standing stock remains seated");
+                                assert!(structure.stands(&place.kind));
+                                assert!(
+                                    structure
+                                        .braced(tree, c.site)
+                                        .unwrap()
+                                        .contains(&place.number)
+                                );
+                                assert!(tree.handle(crew).is_none());
+                                assert_eq!(
+                                    effect.envelope.cause,
+                                    replica::effects::Cause::Intent(c.joins[&body])
+                                );
+                                let soul = c
+                                    .hands
+                                    .iter()
+                                    .find(|hand| body_of(&c.w, hand.soul) == body)
+                                    .unwrap()
+                                    .soul;
+                                assert_eq!(
+                                    effect.envelope.actor,
+                                    replica::effects::Actor::Soul(soul)
+                                );
+                                assert!(part.effects.iter().any(|ended| {
+                                    let replica::effects::Body::Changes(changes) = &ended.body else { return false; };
+                                    ended.envelope.cause == effect.envelope.cause && ended.envelope.actor == effect.envelope.actor
+                                    && changes.iter().any(|c| matches!(&c.change, replica::effects::Change::Remove { node } if *node == crew))
+                                    && changes.iter().any(|c| matches!(&c.change, replica::effects::Change::Unlink { link: id } if *id == link))
+                                }), "same Part must remove the last membership and crew with original join authority");
+                                released.insert(h.load);
+                            }
                             selected.insert(h.load);
                         }
                     }
