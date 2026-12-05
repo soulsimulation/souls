@@ -3,7 +3,9 @@
 //! or chest height it was in neither the walkers' ground nor the carry's geometry, and `carry to` walked a crew through
 //! a bay's beams (#5386's page look, run 3). Now the crew's walk is held up before a carrier walks into one, refused
 //! `souls:crew-held-up` naming the part and the thing that holds it, the load still held, with a next whose point the
-//! crew carries to. Checked on a rack bay and on an assembly that is not a rack (a rail seated in a trestle).
+//! crew carries to. Checked on a rack bay and on an assembly that is not a rack (a rail seated in a trestle). Since
+//! #6022 a part a creator seats live keeps its bounds box, so a walk across such an assembly goes round the part and
+//! the load is set down before the tall box beside it ([`set_down_before`]).
 use super::*;
 use replica::world_model::show;
 use sim::activity::carry::{Fixed, Load, outline_at};
@@ -163,62 +165,138 @@ fn none_through_of(
     assert!(!samples.is_empty(), "{what}: the load's samples");
     for (k, s) in samples.iter().enumerate() {
         let (q, band) = outline_at(&load, *s, 0).unwrap();
+        let hit = fixed.hit_but(&q, band, &[]);
         assert!(
-            fixed.hit_but(&q, band, &[]).is_none(),
-            "{what}: load sample {k} at {:?} meets a seated part",
+            hit.is_none(),
+            "{what}: load sample {k} at {:?} ({q:?}, {band:?}) meets a part or post at {hit:?}",
             s.0
         );
     }
 }
 
-/// Crew walk east from where frame A was taken toward `far` (on the far side of an assembly whose near face is at x
-/// `near`), then the next its refusal names: held up before the assembly, naming one of `named` and `holder`, still
-/// held; the next point is carried to, the frame held; no body or load sample went through `parts`.
-fn held_up_before(
-    c: &mut StandCrew,
-    (near, far): (i64, i64),
-    (named, holder): (&[Id], Id),
-    parts: &[([Xz; 4], [i64; 2])],
-    what: &str,
-) {
+/// The boxes `rows` (`[cx, cz, hx, hz, h]` mm, standing on its origin) of thing `node`, on the ground's plan and their
+/// heights (µm), as the served copy places it: a frame's posts, a trestle's legs.
+fn boxes_of(w: &Seeded, node: Id, rows: &[[i64; 5]]) -> Vec<([Xz; 4], [i64; 2])> {
+    let (copy, _) = served_copy(w);
+    let t = copy.tree();
+    let x = xform_to(t, t.handle(node).unwrap(), t.handle(w.ground).unwrap()).unwrap();
+    rows.iter()
+        .map(|[cx, cz, hx, hz, h]| {
+            let q = |u: i64, v: i64| {
+                let p = x.point(Vec3::new((cx + u) * 1000, 0, (cz + v) * 1000)).unwrap();
+                [p.x, p.z]
+            };
+            (
+                [q(-hx, -hz), q(*hx, -hz), q(*hx, *hz), q(-hx, *hz)],
+                [x.pos.y, x.pos.y + h * 1000],
+            )
+        })
+        .collect()
+}
+
+/// Crew walk east from where frame A was taken toward `far`, across an assembly. #5571's evidence (#5386's page look,
+/// run 3): a part seated live had no box in the walkers' ground, so the crew's line ran straight at it, and the walk was
+/// held up `souls:crew-held-up` with the front stopped west of it. Since #6022 a part placed live keeps its bounds box,
+/// so the true walk map sends the crew round the part's end, and the load's swing there meets the tall box beside it (a
+/// frame's post, a trestle's leg): refused `souls:carry-blocked`, naming what it met, the load set down where it
+/// stopped, with a next to take it again and carry it on. Through the approach and the lowering no carrier or load
+/// sample meets `parts` (the seated parts and the tall boxes); frame A, the same thing, comes to rest lying on the
+/// ground, clear of `parts` and of every body; the back's Soul takes it again for the crew, and the crew carries it to
+/// the first point named, clear the same way.
+fn set_down_before(c: &mut StandCrew, far: i64, parts: &[([Xz; 4], [i64; 2])], what: &str) {
+    let fa = c.fa;
+    let frame = |w: &Seeded| {
+        let (copy, _) = served_copy(w);
+        let t = copy.tree();
+        let n = t.node(t.handle(fa).unwrap()).unwrap();
+        (n.parent(), n.kind().clone())
+    };
+    let (_, kind) = frame(&c.w);
     let (f0, b0) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
     let span = apart_mm(f0, b0) * 1000;
     // Out of the stand's line first, a metre square to the frame on its outer side (#5441).
     let (end, _) = c.led(v3(f0.x, 0, f0.z - M), span);
     assert_eq!(end.kind, 1, "{what}: a metre out of the stand: {end:?}");
     let f1 = body_at(&c.w, c.fb);
+    let sets = c.set_downs().len();
     let (end, mark) = c.led(v3(far, 0, f1.z), span);
     println!("{what}: the crew walk across: {end:?}");
     assert_eq!(
         (end.kind, end.reason.as_str()),
-        (2, "souls:crew-held-up"),
-        "{what}: held up: {end:?}"
+        (2, "souls:carry-blocked"),
+        "{what}: set down before what it would meet: {end:?}"
+    );
+    let take = format!(
+        "; next: part take {} {}, then carry to {} ",
+        show(c.crew),
+        show(c.fa),
+        show(c.crew)
     );
     assert!(
-        named.iter().any(|p| end.detail.contains(&format!(
-            "would walk into {}, seated in {}",
-            show(*p),
-            show(holder)
-        ))) && end.detail.contains("still held; next: carry to "),
-        "{what}: names the part, its holder and a next: {}",
+        end.detail.starts_with("the load met ")
+            && end.detail.contains("; set down at ")
+            && end.detail.contains(&take),
+        "{what}: names what it met, where it was set down and a next: {}",
         end.detail
     );
+    none_through(c, mark, parts, &format!("{what}, the walk and the set-down"));
+    assert_eq!(c.set_downs().len(), sets + 1, "{what}: one set-down said");
+
+    // At rest: frame A itself, lying on the ground (its 76 mm thickness upright), clear of the parts and the bodies.
+    still(&c.w, c.w.souls[0]);
+    let (parent, now) = frame(&c.w);
+    assert_eq!(parent, Some(c.g), "{what}: frame A rests on the ground");
+    assert_eq!(now, kind, "{what}: the same frame");
+    let (copy, _) = served_copy(&c.w);
+    let t = copy.tree();
+    let x = xform_to(t, t.handle(c.fa).unwrap(), t.handle(c.g).unwrap()).unwrap();
+    let [w, h, d] = [1_219_000 / 2, 2_438_000, 76_000 / 2];
+    let at = |u: i64, v: i64, s: i64| x.point(Vec3::new(u, v, s)).unwrap();
+    let ys: Vec<i64> = [-w, w]
+        .into_iter()
+        .flat_map(|u| [0, h].map(|v| (u, v)))
+        .flat_map(|(u, v)| [-d, d].map(|s| at(u, v, s).y))
+        .collect();
+    let (y0, y1) = (*ys.iter().min().unwrap(), *ys.iter().max().unwrap());
+    let lies = [at(-w, 0, 0), at(w, 0, 0), at(w, h, 0), at(-w, h, 0)].map(|p| [p.x, p.z]);
+    println!("{what}: frame A at rest over {lies:?}, {y0}..{y1} µm");
+    assert!(
+        y0.abs() <= 1_000 && y1 - y0 <= 2 * d + 1_000,
+        "{what}: lying on the ground: {y0}..{y1}"
+    );
+    let fixed = Fixed::with_heights(
+        parts.iter().map(|(q, _)| *q).collect(),
+        parts.iter().map(|(_, h)| *h).collect(),
+    );
+    assert!(
+        fixed.hit_but(&lies, [y0, y1], &[]).is_none(),
+        "{what}: frame A at rest meets no part or post"
+    );
+    for s in &c.w.souls {
+        let p = body_at(&c.w, *s);
+        assert!(
+            !within(&lies, [p.x, p.z], HUMAN_RADIUS * 1000 - 1),
+            "{what}: frame A at rest is clear of {} at {p:?}",
+            show(*s)
+        );
+    }
+
+    // The back's Soul takes it again for the crew; the crew carries it to the first point named.
+    let got = c.hands[1].act(
+        "part:take",
+        c.crew,
+        BTreeMap::from([(1, c.fa.to_value())]),
+    );
+    println!("{what}: taken again: {got:?}");
+    assert_eq!(got.kind, 1, "{what}: taken again: {got:?}");
     assert_eq!(
         where_is(&c.w, c.fa).0,
         Some(c.crew),
-        "{what}: frame A still held"
+        "{what}: frame A held again"
     );
-    let front = body_at(&c.w, c.fb);
-    println!("{what}: the front stopped at {front:?}");
-    assert!(
-        front.x + HUMAN_RADIUS * 1000 <= near,
-        "{what}: stopped short of the assembly: {front:?}"
-    );
-    none_through(c, mark, parts, &format!("{what}, the walk across"));
-
-    // The next named, at once: carried to, the frame still held.
     let to = next_points(&end.detail, c.crew)[0];
-    let (end, mark) = c.led(to, span);
+    let (f, b) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
+    let (end, mark) = led_heading(c, to, [f.x - b.x, f.z - b.z]);
     println!("{what}: the next, carry to {to:?}: {end:?}");
     assert_eq!(end.kind, 1, "{what}: the next point is carried to: {end:?}");
     assert_eq!(
@@ -230,11 +308,14 @@ fn held_up_before(
 }
 
 /// A rack bay 6 m east of the stand, its two frames and four beams seated (the low ones 254 mm up, the high ones
-/// 863 mm: lower than a step where they lie, so no walk outline of their own). The crew's walk east across it is held
-/// up before the front walks into the near beams, naming one and the bay; the next point is carried to.
+/// 863 mm: lower than a step where they lie, so no walk outline of their own). Before #6022 the crew's walk east across
+/// it was held up before the front walked into the near beams. Placed live, the beams now keep their bounds boxes, so
+/// the walk goes round their south end and frame A's swing meets a post there: set down clear of every post and beam,
+/// taken again and carried to the point named ([`set_down_before`]).
 #[test]
-fn a_crew_walk_across_a_bay_is_held_up_before_its_seated_beams() {
+fn a_crew_walk_across_a_bay_goes_round_its_beams_and_sets_down_before_a_post() {
     let mut beams: Vec<Id> = Vec::new();
+    let mut frames: Vec<Id> = Vec::new();
     let mut c = stand_crew_by("c5571r", 2, Some((54, -25)), &|_| {}, &mut |edit, y| {
         // One batch, frames first: a frame alone stands held by nobody.
         let bay = y.bay.unwrap();
@@ -252,10 +333,11 @@ fn a_crew_walk_across_a_bay_is_held_up_before_its_seated_beams() {
         .collect();
         let names = edit(ops);
         beams.extend((3..=6).map(|k| names[&k]));
+        frames.extend((1..=2).map(|k| names[&k]));
         None
     });
     let bay = c.bay.unwrap();
-    let parts: Vec<_> = beams
+    let mut parts: Vec<_> = beams
         .iter()
         .map(|b| part_box(&c.w, *b, [51, 102, 2743]))
         .collect();
@@ -268,22 +350,25 @@ fn a_crew_walk_across_a_bay_is_held_up_before_its_seated_beams() {
             show(*b)
         );
     }
-    // The near (west) beams' face.
-    let near = parts[0].0.iter().map(|p| p[0]).min().unwrap();
-    held_up_before(
-        &mut c,
-        (near, 57 * M),
-        (&[beams[0], beams[2]], bay),
-        &parts,
-        "the bay",
-    );
+    // Each frame's two posts (`rack_upright.json`'s solids), seated in the bay with its beams.
+    for f in &frames {
+        assert_eq!(where_is(&c.w, *f).0, Some(bay), "{} seated", show(*f));
+        parts.extend(boxes_of(
+            &c.w,
+            *f,
+            &[[-572, 0, 38, 38, 2438], [572, 0, 38, 38, 2438]],
+        ));
+    }
+    set_down_before(&mut c, 57 * M, &parts, "the bay");
 }
 
 /// The standing rule on an assembly that is not a rack: a trestle (two legs 2.5 m apart) 6 m east of the stand, a rail
-/// seated in it 0.7 m up (60 mm square: no walk outline of its own). The crew's walk east across it is held up before
-/// the front walks into the rail, naming the rail and the trestle; the next point is carried to.
+/// seated in it 0.7 m up (60 mm square: no walk outline of its own). Before #6022 the crew's walk east across it was
+/// held up before the front walked into the rail. Placed live, the rail now keeps its bounds box, so the walk goes round
+/// its south end and frame A's swing meets the south leg: set down clear of the legs and the rail, taken again and
+/// carried to the point named ([`set_down_before`]).
 #[test]
-fn a_crew_walk_across_a_trestle_is_held_up_before_its_seated_rail() {
+fn a_crew_walk_across_a_trestle_goes_round_its_rail_and_sets_down_before_a_leg() {
     let mut made: Vec<Id> = Vec::new();
     let entries = |d: &Path| {
         std::fs::write(d.join("yard_trestle.json"), TRESTLE).unwrap();
@@ -319,16 +404,15 @@ fn a_crew_walk_across_a_trestle_is_held_up_before_its_seated_rail() {
         Some(trestle),
         "the rail seated in the trestle"
     );
-    let parts = vec![part_box(&c.w, rail, [60, 60, 2400])];
+    let mut parts = vec![part_box(&c.w, rail, [60, 60, 2400])];
     println!("seated {}: {:?}", show(rail), parts[0]);
-    let near = parts[0].0.iter().map(|p| p[0]).min().unwrap();
-    held_up_before(
-        &mut c,
-        (near, 57 * M),
-        (&[rail], trestle),
-        &parts,
-        "the trestle",
-    );
+    // The trestle's two legs (`TRESTLE`'s solids).
+    parts.extend(boxes_of(
+        &c.w,
+        trestle,
+        &[[0, -1250, 60, 60, 900], [0, 1250, 60, 60, 900]],
+    ));
+    set_down_before(&mut c, 57 * M, &parts, "the trestle");
 }
 
 /// The crew's walk led by its front to `to`, the load's heading there `h` (from its back to its front, any length), as
