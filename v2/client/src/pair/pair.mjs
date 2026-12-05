@@ -225,7 +225,9 @@ export async function pair({ home, directory, world, gateway, device, label, sou
     config.worlds = { ...config.worlds, [world]: { ...config.worlds?.[world], url: directory, gateway, ...(history ? { history } : {}), ...(worldName ? { name: worldName } : {}) } };
     // The Soul's name, which its daemon's first join carries (it is born named) and `list` shows.
     if (name) config.souls = { ...config.souls, [id]: { ...config.souls?.[id], id, world, name } };
-    writeFileSync(configFile, JSON.stringify(config, null, 2) + '\n');
+    // #6074: written whole and renamed over the old one, so a crash never leaves the home's config half written.
+    writeFileSync(`${configFile}.${process.pid}.tmp`, JSON.stringify(config, null, 2) + '\n');
+    renameSync(`${configFile}.${process.pid}.tmp`, configFile);
     // #3760: the world's kinds, so the client's own checks know them; the Soul is paired whether or not they came.
     // Fetched before the token is written: a daemon can start only once the token is there (an agent's `look` the
     // moment its owner approves), and one started while these were still being written fetched them all again over

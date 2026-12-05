@@ -188,3 +188,31 @@ test('a deck whose def keeps no params (an older revision) has its floors moved 
   // a param the def does not keep, other than a height, is still a bad op
   assert.equal(planOf({ ops: [{ op: 'set-param', node: 'deck', param: 'rails', from: false, to: true }] }, w, flat)[0].status, 'bad-op');
 });
+
+test('K17: about sets a thing\'s title, aliases and description as words; titled since, it goes by its import name, an alias', () => {
+  const op = { op: 'about', node: 'tower-a/entrance-lamp', title: 'Entrance Lamp', aliases: ['door lamp', 'entrance-lamp'], what: 'A tall floor lamp just inside the door.' };
+  const [first] = planOf({ ops: [op] }, world(), flat);
+  assert.equal(first.status, 'ready');
+  assert.deepEqual(first.ops, [
+    { op: 'set', node: id(5), field: 4, value: { words: 'Entrance Lamp' } },
+    { op: 'set', node: id(5), field: 101, value: { words: 'door lamp\nentrance-lamp' } },
+    { op: 'set', node: id(5), field: 106, value: { words: 'A tall floor lamp just inside the door.' } },
+  ]);
+  // After it landed, and its tower was titled too: both go by their import names, now aliases; a second run sends nothing
+  const w = world(), words = (k) => ({ map: [[21, { id: k }]] });
+  w.words = { t: 'Entrance Lamp', a: 'door lamp\nentrance-lamp', d: 'A tall floor lamp just inside the door.', T: 'Tower A', A: 'tower-a' };
+  w.nodes[5].fields = { ...w.nodes[5].fields, 4: words('t'), 101: words('a'), 106: words('d') };
+  w.nodes[2].fields = { ...w.nodes[2].fields, 4: words('T'), 101: words('A') };
+  assert.deepEqual(planOf({ ops: [op] }, w, flat).map((e) => [e.status, e.id, e.ops.length]), [['already', id(5), 0]]);
+  assert.equal(resolveName(indexOf(w), 'Tower A/Entrance Lamp').node.id, id(5));
+  // A creator who changed the description since keeps it; a field with no creator's words yet is set
+  w.words.d = 'The lamp Ada moved.';
+  w.nodes[5].fields[4] = named('entrance-lamp');
+  const kept = planOf({ ops: [op] }, w, flat)[0];
+  assert.deepEqual([kept.status, kept.ops.map((o) => o.field), kept.detail], ['ready', [4], 'kept the creator\'s own what']);
+  assert.equal(planOf({ ops: [{ ...op, title: undefined }] }, w, flat)[0].status, 'changed-since');
+  // never guessed: ambiguous stays ambiguous, and an about with nothing to say is a bad op
+  assert.equal(planOf({ ops: [{ ...op, node: 'entrance-lamp' }] }, world(), flat)[0].status, 'ambiguous');
+  assert.equal(planOf({ ops: [{ op: 'about', node: 'tower-a' }] }, world(), flat)[0].status, 'bad-op');
+  assert.equal(planOf({ ops: [{ op: 'about', node: 'tower-a', aliases: [] }] }, world(), flat)[0].status, 'bad-op');
+});

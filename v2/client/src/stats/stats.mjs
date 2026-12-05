@@ -61,7 +61,8 @@ export function stats(records, { transcript = null } = {}) {
   const intents = [], first = new Map(), ranked = new Map();
   let since = { t: -Infinity, commands: 0, bytes: 0, sends: [] };
   for (const r of records) {
-    if (r.k === 'cmd') { since.commands++; since.bytes += r.bytes ?? 0; }
+    // A part of a command (a wait's last read, a rise first) adds its bytes to the command, not a command.
+    if (r.k === 'cmd') { if (!r.part) since.commands++; since.bytes += r.bytes ?? 0; }
     if (r.k === 'send') { since.sends.push(r.seq); ranked.set(r.seq, r.ranked ?? 1); if (r.cause) first.set(r.seq, r.cause); }
     if (r.k === 'answer' && !first.has(r.seq)) first.set(r.seq, r.cause);
     if (r.k === 'answer' && r.achieved) {

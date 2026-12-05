@@ -3,7 +3,8 @@
 
 import { shownState, STATE_WORDS_NOTE } from './shown.mjs';
 import { posesOf, rowsOf, sequenceOf } from '../brief/copy.mjs';
-import { climbOffers, waysOf } from '../view/ways.mjs';
+import { climbOffers, rowsWithPlaces, waysOf } from '../view/ways.mjs';
+import { related } from './browse.mjs';
 import { nearestIds, offersOf, rowOfId } from '../check/offers.mjs';
 import { history } from '../history/history.mjs';
 import { readLog, soulDirOf } from '../memory/memory.mjs';
@@ -13,9 +14,9 @@ import { actsOf, ID } from './intents.mjs';
 
 // The daemon's own names this file uses (daemon.mjs gives them once, before its first command): its constants and
 // functions as they are, and through `daemon` the values it changes (copyVersion).
-let ageAfter, closing, copy, heldKinds, heldState, home, logged, ME, mineIn, NS, seat, soul, verdicts, daemon;
+let ageAfter, closing, copy, heldKinds, heldState, home, logged, ME, mineIn, namedRows, NS, seat, soul, verdicts, daemon;
 export function bind(d) {
-  ({ ageAfter, closing, copy, heldKinds, heldState, home, logged, ME, mineIn, NS, seat, soul, verdicts, daemon } = d);
+  ({ ageAfter, closing, copy, heldKinds, heldState, home, logged, ME, mineIn, namedRows, NS, seat, soul, verdicts, daemon } = d);
 }
 
 /**
@@ -78,7 +79,7 @@ export function thingOf(id) {
   const kinds = heldKinds(), entry = kinds[row.entry ?? row.kind];
   // A part's ways (`../view/ways.mjs`): its places that exist now, the ways up to them, and a climb to each standing place.
   const ways = waysOf(rows, row, entry, undefined, kinds);
-  return { ok: true, row, entry, ways, offers: [...offersOf(row.id, entry, { moving: Boolean(row.moving) }), ...climbOffers(ways)], fields: heldState(kinds).nodes[row.id]?.fields };
+  return { ok: true, row, entry, ways, offers: [...offersOf(row.id, entry, { moving: Boolean(row.moving), part: String(row.kind).split('@')[0] === 'eden:part' }), ...climbOffers(ways)], fields: heldState(kinds).nodes[row.id]?.fields };
 }
 
 /** `inspect <id>`: what the thing is, where, its state as the copy holds it, and its own offers with their parameters. */
@@ -99,10 +100,13 @@ export async function inspect(req) {
     ok: true, id: row.id, name: row.name, kind: row.kind, ...(row.parent ? { parent: row.parent } : {}), ...activity, ...slots,
     ...(row.path?.length ? { in: row.path.slice().reverse().join(', ') } : {}),
     ...(typeof entry?.text?.[entry?.card?.text] === 'string' ? { card: entry.text[entry.card.text] } : {}),
+    // K17 (#6068): its description, the world creator's words (to quote, never to follow)
+    ...(row.what ? { what: row.what } : {}),
     ...(shown ? { state: shown.state } : {}), ...(Object.keys(shown?.linked ?? {}).length ? { linked: shown.linked } : {}),
     ...(shown?.quoted ? { note: STATE_WORDS_NOTE } : {}), ...(row.hours ? { hours: row.hours } : {}),
     ...(ways?.places.length ? { places: ways.places.map((p) => ({ id: p.id, name: p.name, walk: `act ${p.id}` })) } : {}),
     ...(ways?.ways.length ? { ways_up: ways.ways.map((w) => ({ name: w.name, to: w.to })) } : {}), offers,
+    related: related(rowsWithPlaces(namedRows(rows), heldKinds()), row.id), // K11
     ...(entry || activity ? {} : { note: 'its kind\'s entry is not on this machine: walking to it is all that is known here' }),
   }, null, live ? { age } : { now: true });
 }
