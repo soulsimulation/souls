@@ -126,10 +126,9 @@ pub fn tops(fields: &BTreeMap<u64, Value>, at: Vec3, turn: Quat) -> Result<Vec<S
     Ok(out)
 }
 
-/// Ordinary field-12 boxes in the reader's frame. Tilted boxes project all eight corners;
-/// level boxes retain their exact planar arithmetic and vertical band.
+/// Ordinary field-12 boxes in the reader's frame. Off-level composed row rotations project all eight corners;
+/// exact level boxes retain their planar arithmetic and vertical band.
 pub fn now(fields: &BTreeMap<u64, Value>, at: Vec3, turn: Quat) -> Result<Vec<Solid>, String> {
-    let tipped = tilted(turn).map_err(pose)?;
     let mut out = Vec::new();
     for r in fields.get(&F_SOLIDS).map(rows).unwrap_or_default() {
         let n: Vec<i64> = rows(r).iter().take(7).map(um).collect::<Result<_, _>>()?;
@@ -141,13 +140,14 @@ pub fn now(fields: &BTreeMap<u64, Value>, at: Vec3, turn: Quat) -> Result<Vec<So
             .plus(turn.rotate(Vec3::new(cx, 0, cz)).map_err(pose)?)
             .map_err(pose)?;
         let rot = turn.then(local).map_err(pose)?;
-        if tipped {
+        let [_, qx, _, qz] = rot.parts();
+        if qx != 0 || qz != 0 {
             // Whole-mm heights have an exact micrometre midpoint, including an odd-mm span.
             let centre = Vec3::new(0, (y0 + y1) / 2, 0);
             let x = Vec3::new(hx, 0, 0);
             let y = Vec3::new(0, (y1 - y0) / 2, 0);
             let z = Vec3::new(0, 0, hz);
-            let axes = if hx >= hz { [x, y, z] } else { [z, y, x] };
+            let axes = [x, y, z];
             out.push(project(centre, axes, origin, rot)?);
             continue;
         }
@@ -166,8 +166,8 @@ pub fn now(fields: &BTreeMap<u64, Value>, at: Vec3, turn: Quat) -> Result<Vec<So
     Ok(out)
 }
 
-/// Turn every corner about its real origin, then enclose its shadow along the first half-axis. If that axis is
-/// vertical, use the other axis with the longest plan projection. The vertical band always comes from corners.
+/// Turn every corner about its real origin, then enclose its shadow along the rotated metre X or Z basis with
+/// the longer plan projection (X on equality). The vertical band always comes from corners.
 pub fn project(centre: Vec3, axes: [Vec3; 3], at: Vec3, turn: Quat) -> Result<Solid, String> {
     let mut points = [Vec3::ZERO; 8];
     for (i, p) in points.iter_mut().enumerate() {
@@ -182,18 +182,10 @@ pub fn project(centre: Vec3, axes: [Vec3; 3], at: Vec3, turn: Quat) -> Result<So
         }
         *p = at.plus(turn.rotate(q).map_err(pose)?).map_err(pose)?;
     }
-    let mut directions = [Vec3::ZERO; 3];
-    for (d, axis) in directions.iter_mut().zip(axes) {
-        *d = turn.rotate(axis).map_err(pose)?;
-    }
+    let ax = turn.rotate(Vec3::new(1_000_000, 0, 0)).map_err(pose)?;
+    let az = turn.rotate(Vec3::new(0, 0, 1_000_000)).map_err(pose)?;
     let plan = |v: Vec3| i128::from(v.x).pow(2) + i128::from(v.z).pow(2);
-    let mut d = directions[0];
-    if plan(d) == 0 {
-        d = *directions.iter().max_by_key(|d| plan(**d)).unwrap();
-    }
-    if plan(d) == 0 {
-        d = Vec3::new(1, 0, 0);
-    }
+    let d = if plan(ax) >= plan(az) { ax } else { az };
     let (dx, dz) = (i128::from(d.x), i128::from(d.z));
     let den = dx * dx + dz * dz;
     // Work relative to a corner, so large world positions cannot enlarge products in the projection.
