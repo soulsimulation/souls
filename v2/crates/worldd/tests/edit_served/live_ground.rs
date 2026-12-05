@@ -8,7 +8,7 @@ use sim::ground::scene::xform_to;
 
 /// A creator's place of a thing of the kind named `kind` (its full name begins so) into slot `slot` of `holder`, or on
 /// the ground at (x, z) µm when `holder` is none, with `fields`, the batch's name `name`.
-fn place(
+pub(super) fn place(
     name: u64,
     y: &Yard<'_>,
     kind: &str,
