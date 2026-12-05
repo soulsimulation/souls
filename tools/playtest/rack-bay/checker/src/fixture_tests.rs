@@ -852,8 +852,27 @@ fn fixture_allows_the_supported_single_bay_beam_pile_inside_its_future_footprint
     // The normal preparation at 2976fdc7 places beam_1_low_l here before any plan part exists.
     // Actual stock/fixed overlap and native approach controls remain separate requirements.
     let at = Vec3::new(4_300_000, 0, 8_500_000);
-    let t = tree(&[(at, Quat::IDENTITY, box_row())]);
+    let entry = json::parse(include_str!(
+        "../../../../../content/kinds/construction/deck_beam.json"
+    ))
+    .unwrap();
+    let Value::Array(rows) = scene::solids_for_entry(&entry).unwrap().unwrap() else {
+        panic!("native beam solids");
+    };
+    assert_eq!(rows.len(), 1);
+    let Value::Array(row) = &rows[0] else {
+        panic!("native solid row")
+    };
+    let row = row
+        .iter()
+        .map(|v| replica::sky::as_int(v).unwrap())
+        .collect();
+    let t = tree(&[(at, Quat::IDENTITY, row)]);
+    let actual =
+        scene::solids_under(&t, t.handle(id(2)).unwrap(), t.handle(id(1)).unwrap()).unwrap();
+    assert_eq!(actual[0].y0, 0, "actual beam rests at ground height");
     let footprint = ground::ring(3_000_000, 7_000_000, 5_000_000, 10_000_000);
+    assert!(sim::activity::carry::overlap(&actual[0].ring, &footprint));
     geometry(&t, id(1), &[id(2)], &footprint, &[])
         .expect("an empty future building footprint does not obstruct supported staged stock");
 }
