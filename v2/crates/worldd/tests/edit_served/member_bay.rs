@@ -130,6 +130,69 @@ fn a1_v1_twenty_five_places_with_normal_two_bay_plan_after_four_joins() {
     c.replay();
 }
 
+/// Sixth-placement reduction of c6a014b1a: preserve all twenty-five original loose stocks and native prefix work.
+#[test]
+fn a1_v1_six_place_prefix_with_normal_two_bay_plan_after_four_joins() {
+    use super::*;
+    const PLAN: &str = include_str!("member_bay_two_bays_v1.json");
+    const PREPARATION: &str = include_str!("member_bay_preparation_two_bays_v1.json");
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PLAN.as_bytes())),
+        "cec783201cb0c456a224fbb80c3ddc13a011b90219366ea63afb44e42feb2deb"
+    );
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PREPARATION.as_bytes())),
+        "bdd0901116272671c1bab61b32c3445fff4cf12e87add0bc60b27dfcfa197326"
+    );
+    let mut c = super::member_steps::Case::exact_plan_with_preparation(
+        "ms-v1-six-25",
+        PLAN,
+        PREPARATION,
+        4,
+    );
+    assert_eq!(c.places.len(), 25);
+    assert_eq!(c.parts.len(), 25);
+    assert_eq!(
+        c.places
+            .iter()
+            .take(6)
+            .map(|p| p.name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "frame_2",
+            "frame_1",
+            "beam_1_high_l",
+            "beam_1_high_r",
+            "beam_1_low_l",
+            "beam_1_low_r"
+        ]
+    );
+    let (copy, _) = served_copy(&c.w);
+    for place in &c.places {
+        assert!(
+            worldd::assembly::in_slot(copy.tree(), c.site, place.number).is_none(),
+            "no authored progress is seeded: {}",
+            place.name
+        );
+        let node = copy
+            .tree()
+            .node(copy.tree().handle(c.parts[&place.name]).unwrap())
+            .unwrap();
+        assert_eq!(node.parent(), Some(c.w.ground));
+        assert!(matches!(node.place().unwrap().support,
+            Support::Surface { surface, height: 0 } if surface == c.w.ground));
+    }
+    c.join();
+    let joins = c.joins.clone();
+    assert_eq!(joins.len(), 4);
+    high_first_audit_through(&c, 90, 6);
+    assert_eq!(c.joins, joins);
+    assert!(c.hands.iter().all(|h| h.sequence == 1));
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    c.replay();
+}
+
 /// A separate authored preparation candidate; native pickup and seating remain decisive.
 #[test]
 fn a1_v1_last_sheet_with_near_preparation_after_four_joins() {
@@ -1478,6 +1541,12 @@ fn high_first_audit_from(
     assert!(high_first_observe(c, seconds, all, only, false).is_none());
 }
 
+// A real executed prefix shares every full-case audit; no authored static targets are skipped.
+fn high_first_audit_through(c: &super::member_steps::Case, seconds: u64, places: usize) {
+    assert!((3..=c.places.len()).contains(&places));
+    assert!(high_first_observe_until(c, seconds, true, None, false, Some(places)).is_none());
+}
+
 // The named-wait control shares every existing native audit up to its explicit pause endpoint.
 fn high_first_observe(
     c: &super::member_steps::Case,
@@ -1485,6 +1554,17 @@ fn high_first_observe(
     all: bool,
     only: Option<&[&str]>,
     wait: bool,
+) -> Option<(super::Id, String, String)> {
+    high_first_observe_until(c, seconds, all, only, wait, None)
+}
+
+fn high_first_observe_until(
+    c: &super::member_steps::Case,
+    seconds: u64,
+    all: bool,
+    only: Option<&[&str]>,
+    wait: bool,
+    stop_after: Option<usize>,
 ) -> Option<(super::Id, String, String)> {
     use super::*;
     use sim::activity::carry::grips::{self, Holds};
@@ -1916,9 +1996,18 @@ fn high_first_observe(
                 }
                 high_seen = true;
             }
-            if all && seated.len() == c.places.len() {
+            if all && seated.len() == stop_after.unwrap_or(c.places.len()) {
                 assert!(high_seen);
                 assert_eq!(retained_materials.len(), c.parts.len());
+                if let Some(places) = stop_after {
+                    assert!(
+                        c.places
+                            .iter()
+                            .take(places)
+                            .all(|place| seated.contains_key(&place.name)),
+                        "the exact authored prefix must be natively seated"
+                    );
+                }
                 return None;
             }
         }
