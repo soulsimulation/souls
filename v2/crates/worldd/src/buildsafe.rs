@@ -472,6 +472,11 @@ pub fn with_buildings(
 /// width and depth about its origin, its height up from it), its walkable lane included, even where the ground would
 /// let it stand there afterwards. `planned` is the edit as the check planned it, `souls` the bodies G2 judges. The
 /// walk boxes a placed thing gets are as before ([`stand_as_kinds`]); this judges the bounds alone.
+///
+/// A set of a node's borrowed kind (field 27, `import_eden::F_ENTRY`) is judged as a place of that kind where the
+/// node stands (#6136): refused by name where the place would be. A node that borrows its kind's bounds and whose
+/// field 12 is explicitly empty (a labelled part: no walk box, nothing drawn of the lent kind) is not judged by the
+/// lent bounds, so a part labelled where a Soul stands is accepted; a node's own kind's bounds are always judged.
 pub fn bounds_clear(
     copy: &Replica,
     planned: &sim::edit::Planned,
@@ -479,31 +484,42 @@ pub fn bounds_clear(
     souls: &[Who],
     names: replica::ids::Minter,
 ) -> Result<(), replica::edit::Refused> {
-    use replica::edit::{Op, Unsafe};
+    use replica::edit::{Op, Ref, Unsafe};
+    use replica::encode::Value;
     use sim::ground::scene::{slot_point, xform_to};
-    let bounded: Vec<(usize, u64, [i64; 3])> = planned
+    let bounds = |entry: &str| -> Option<[i64; 3]> {
+        let b = entries
+            .get(entry)?
+            .get("geometry")?
+            .get("bounds_mm")?
+            .arr()?;
+        let mm = |k: usize| match b.get(k) {
+            Some(Json::Int(n)) => i64::try_from(*n).ok(),
+            _ => None,
+        };
+        Some([mm(0)?, mm(1)?, mm(2)?])
+    };
+    // (operation, node, bounds, whether the bounds are a borrowed kind's).
+    let bounded: Vec<(usize, Ref, [i64; 3], bool)> = planned
         .checked
         .edit
         .ops
         .iter()
         .enumerate()
-        .filter_map(|(i, op)| {
-            let Op::Place {
+        .filter_map(|(i, op)| match op {
+            Op::Place {
                 name, kind, fields, ..
-            } = op
-            else {
-                return None;
-            };
-            let b = entries
-                .get(import_eden::entry_name(kind.as_str(), fields))?
-                .get("geometry")?
-                .get("bounds_mm")?
-                .arr()?;
-            let mm = |k: usize| match b.get(k) {
-                Some(Json::Int(n)) => i64::try_from(*n).ok(),
-                _ => None,
-            };
-            Some((i, *name, [mm(0)?, mm(1)?, mm(2)?]))
+            } => {
+                let borrowed = matches!(fields.get(&import_eden::F_ENTRY), Some(Value::Text(_)));
+                let b = bounds(import_eden::entry_name(kind.as_str(), fields))?;
+                Some((i, Ref::New(*name), b, borrowed))
+            }
+            Op::Set {
+                node,
+                field: import_eden::F_ENTRY,
+                to: Value::Text(e),
+            } => Some((i, *node, bounds(plain(e.as_str()))?, true)),
+            _ => None,
         })
         .collect();
     if bounded.is_empty() || souls.is_empty() {
@@ -532,10 +548,22 @@ pub fn bounds_clear(
             Some((w, xform_to(tree, h, gh).ok()?.point(p).ok()?))
         })
         .collect();
-    for (i, name, [w, h, d]) in bounded {
-        let Some(th) = done.names.get(&name).and_then(|id| tree.handle(*id)) else {
+    for (i, node, [w, h, d], borrowed) in bounded {
+        let id = match node {
+            Ref::New(name) => done.names.get(&name).copied(),
+            Ref::Node(id) => Some(id),
+        };
+        let Some(th) = id.and_then(|id| tree.handle(id)) else {
             continue;
         };
+        // An explicitly empty field 12: no walk box, so the lent kind's bounds stand over nothing.
+        if borrowed
+            && tree.node(th).is_some_and(|n| {
+                matches!(n.fields().get(&F_SOLIDS), Some(Value::Array(rows)) if rows.is_empty())
+            })
+        {
+            continue;
+        }
         let Ok(x) = xform_to(tree, th, gh) else {
             continue;
         };
