@@ -173,7 +173,9 @@ pub const LEG_MAX: i64 = 3 * CLEAR / 2;
 /// bodies either side of it (#6187's review: 459 mm from each, a spot 660 mm across is 294 mm from one, and the way to
 /// one 1,320 mm across passes 176 mm from one). Its first leg goes out of the gap, a half [`CLEAR`] to [`LEG_MAX`]
 /// along the walker's line, onward first and then turned each side by 30° more to straight back ([`BACK_TURNS`]); the
-/// second goes from there across the line to a spot [`aside`] would take. Each leg stays on legal ground
+/// second goes from there across the line to a spot [`aside`] would take. A first leg that already ends a [`CLEAR`]
+/// from the walker's whole line, on a free spot, is the way alone (a body at a link's far end in a narrow passage steps
+/// on along it, away from the end). Each leg stays on legal ground
 /// ([`legal_way`]), passes no place in `taken` nearer than [`APART`] or than the body stands at `at`, never closes on
 /// one faster than the guard lets a step aside close ([`guarded`], #6178), and `walks` says the body could walk it
 /// (from, to); its end is two standard radii from every place in `taken`. The points to walk through in order, None
@@ -211,6 +213,11 @@ pub fn way_aside(
             };
             if !leg(at, mid) {
                 continue;
+            }
+            // The first leg alone, where it ends out of the walker's whole way (a body at a link's far end steps on
+            // along its own ground, away from the end).
+            if free(mid, taken) && to_segment(line.0, line.1, mid) >= CLEAR {
+                return Some(vec![mid]);
             }
             // How far across the line the first leg's end is.
             let lat = lat
