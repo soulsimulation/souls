@@ -5517,3 +5517,508 @@ fn eastern_prefix(c: &super::member_steps::Case, expected: &[(&str, super::Id); 
         std::thread::sleep(Duration::from_millis(50));
     }
 }
+
+/// External exact-checkpoint control, not a reconstructed pose fixture or gateway-authentication proof.
+/// Restore the preserved diagnostic archive without credentials and set SOULS_STALLED_CHECKPOINT to it.
+/// From v2, rebuild with `cargo build -p worldd --bin worldd`, then run:
+/// `SOULS_STALLED_CHECKPOINT=<archive> cargo test -p worldd --test edit_served
+/// member_bay::a1_v1_exact_stalled_west_checkpoint_recovers_original_four_members_and_walks
+/// -- --ignored --exact --nocapture`. Retain the archive and the native execution receipt.
+/// Being ignored or compiling is not proof that this checkpoint recovered.
+#[test]
+#[ignore = "external preserved diagnostic checkpoint; requires SOULS_STALLED_CHECKPOINT"]
+fn a1_v1_exact_stalled_west_checkpoint_recovers_original_four_members_and_walks() {
+    use super::*;
+    use replica::effects::{Part, read_id};
+    use sim::activity::carry::grips::{GRIPS, Holds, RELEASED};
+    use std::collections::BTreeSet;
+
+    fn copy_directory(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let ty = entry.file_type().unwrap();
+            assert!(!ty.is_symlink(), "checkpoint contains no symlinks");
+            if ty.is_dir() {
+                copy_directory(&entry.path(), &to.join(entry.file_name()));
+            } else if ty.is_file() {
+                std::fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+            }
+        }
+    }
+    let archive =
+        PathBuf::from(std::env::var_os("SOULS_STALLED_CHECKPOINT").expect("external archive"));
+    let original = archive.join("world/world/world");
+    let pin = |path: &Path, expected: &str| {
+        let bytes = std::fs::read(path).unwrap();
+        assert_eq!(
+            replica::encode::to_hex(&replica::ids::sha256(&bytes)),
+            expected
+        );
+        bytes
+    };
+    let header_bytes = pin(
+        &original.join("header"),
+        "6355343186b6ce3c6debb392ba70f883ab40ec0892b65181258171848631de01",
+    );
+    let original_log = pin(
+        &original.join("log"),
+        "c2d669ad905f31a617fb51edea688143e90c16238c9b716e16b8b9765c7b70f5",
+    );
+    pin(
+        &original.join("checkpoints/ckpt-00000000000000000001"),
+        "31e45f5760cd0d69d0fe2c78b79bcd86a4da89a3720af3ac528a4efead574adc",
+    );
+    pin(
+        &original.join("world.kinds"),
+        "a4da44afc37595f11d9e294dc770d325c711b1d99aab024babe327a8a8db4e2e",
+    );
+    let fixture_bytes = pin(
+        &archive.join("fixture-input.json"),
+        "fd3d41202e30df3cbd292046f59ce836f5d9ec1ad9e346538815417ef0591550",
+    );
+    let fixture = json::parse(std::str::from_utf8(&fixture_bytes).unwrap()).unwrap();
+    let id = |v: &json::Value| {
+        read_id(&decode(&from_hex(v.str().unwrap()).unwrap()).unwrap().value).unwrap()
+    };
+    let ground = id(fixture.get("ground").unwrap());
+    let site = id(fixture.get("planId").unwrap());
+    let stocks: BTreeSet<_> = fixture
+        .get("stocks")
+        .unwrap()
+        .arr()
+        .unwrap()
+        .iter()
+        .map(|row| id(row.get("id").unwrap()))
+        .collect();
+    assert_eq!(stocks.len(), 13);
+    let header = replica::effects::Header::read(&header_bytes).unwrap();
+    let recovered = sim::log::recover(&original_log).unwrap();
+    let original_first = recovered.first;
+    let records = recovered.records;
+    let original_parts: Vec<_> = records
+        .iter()
+        .filter(|r| !sim::recorder::is_input(r))
+        .map(|r| Part::read(r).unwrap())
+        .collect();
+    let mut initial = replica::apply::Replica::start(header.stored()).unwrap();
+    for part in &original_parts {
+        initial.apply(part).unwrap();
+    }
+    let tree = initial.tree();
+    let root = tree.node(tree.root()).unwrap().id();
+    let material = |tree: &replica::tree::Tree, stock| {
+        let node = tree.node(tree.handle(stock).unwrap()).unwrap();
+        (
+            node.kind().clone(),
+            node.parent(),
+            node.slot(),
+            node.place(),
+        )
+    };
+    let originals: BTreeMap<_, _> = stocks
+        .iter()
+        .map(|stock| (*stock, material(tree, *stock)))
+        .collect();
+    let stock_kinds: BTreeSet<_> = originals.values().map(|m| m.0.clone()).collect();
+    let inventory = |tree: &replica::tree::Tree| {
+        tree.to_state()
+            .nodes
+            .into_iter()
+            .filter_map(|(id, node)| stock_kinds.contains(&node.kind).then_some(id))
+            .collect::<BTreeSet<_>>()
+    };
+    let original_inventory = inventory(tree);
+    assert_eq!(
+        original_inventory, stocks,
+        "all original nodes of the material kinds are exactly these thirteen stocks"
+    );
+    let release_words = |parts: &[Part]| {
+        let mut counts = BTreeMap::<(Id, Id), usize>::new();
+        let mut latest = BTreeMap::new();
+        for event in parts
+            .iter()
+            .flat_map(|p| &p.effects)
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|e| e.name.as_str() == GRIPS)
+        {
+            let crew = read_id(event.fields.get(&1).unwrap()).unwrap();
+            let holds = Holds::read(&Value::Map(event.fields.clone())).unwrap();
+            if holds.phase == RELEASED {
+                *counts.entry((crew, holds.load)).or_default() += 1;
+            }
+            latest.insert((crew, holds.load), holds);
+        }
+        (counts, latest)
+    };
+    let (original_releases, original_holds) = release_words(&original_parts);
+    let seated: BTreeSet<_> = stocks
+        .iter()
+        .copied()
+        .filter(|stock| originals[stock].1 == Some(site) && originals[stock].2.is_some())
+        .collect();
+    assert_eq!(
+        seated.len(),
+        12,
+        "the exact failed film stopped at twelve places"
+    );
+    let loose = *stocks.difference(&seated).next().unwrap();
+    let joint_snapshot = |tree: &replica::tree::Tree| {
+        let mut joints = BTreeMap::new();
+        for stock in &stocks {
+            for entry in tree
+                .links_at(*stock)
+                .iter()
+                .filter(|e| tree.ty(e).as_str() == "mars:joint")
+            {
+                let (kind, ends, owner, audience) = tree.link(entry.link).unwrap();
+                joints.insert(entry.link, (kind.clone(), ends, owner, audience));
+            }
+        }
+        joints
+    };
+    let original_joints = joint_snapshot(tree);
+    assert!(!original_joints.is_empty());
+    let rows = |parts: &[Part]| {
+        parts
+            .iter()
+            .flat_map(|p| match p.rest.get(&answers::ANSWERED) {
+                Some(Value::Array(rows)) => rows.clone(),
+                _ => Vec::new(),
+            })
+            .filter_map(|v| {
+                if let Value::Map(row) = v {
+                    Some(row)
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let original_rows = rows(&original_parts);
+    let mut joins = BTreeMap::new();
+    for row in &original_rows {
+        let Some(request) = row.get(&5) else {
+            continue;
+        };
+        let Ok(request) = Intent::read(&encode(request).unwrap()) else {
+            continue;
+        };
+        if request.verb.as_str() != "activity:join" {
+            continue;
+        }
+        let Actor::Soul(soul) = request.actor else {
+            continue;
+        };
+        let Some(Target::Node(parent)) = request.target else {
+            panic!("original join target");
+        };
+        let join = read_id(row.get(&3).unwrap()).unwrap();
+        let Value::Bytes(key) = row.get(&1).unwrap() else {
+            panic!("original request key");
+        };
+        joins.insert(soul, (parent, join, key.clone()));
+    }
+    assert_eq!(joins.len(), 4, "four actual original participant joins");
+    let parent = joins.values().next().unwrap().0;
+    assert!(joins.values().all(|(p, _, _)| *p == parent));
+    let bodies: BTreeMap<_, _> = joins
+        .keys()
+        .map(|soul| {
+            let body = tree
+                .links_at(*soul)
+                .iter()
+                .filter(|e| tree.ty(e).as_str() == "souls:body-of")
+                .find_map(|e| Some(tree.link(e.link)?.1[0]))
+                .unwrap();
+            (*soul, body)
+        })
+        .collect();
+    assert_eq!(bodies.values().collect::<BTreeSet<_>>().len(), 4);
+    let poses = |parts: &[Part]| {
+        let mut poses = BTreeMap::new();
+        for part in parts {
+            if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+                for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    poses.insert(body, pose);
+                }
+            }
+        }
+        poses
+    };
+    let before_poses = poses(&original_parts);
+    assert!(bodies.values().all(|body| before_poses.contains_key(body)));
+    let d = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../../../.local/r5734-{}", std::process::id()));
+    assert!(!d.exists(), "isolated recovery destination must be fresh");
+    let dir = d.join("w");
+    copy_directory(&original, &dir);
+    assert_eq!(std::fs::read(dir.join("log")).unwrap(), original_log);
+    // This harness metadata is unused by recovery/Hand helpers; retain a real original solid kind.
+    let wall = originals[&loose].0.clone();
+    let w = Seeded {
+        dir,
+        souls: joins.keys().copied().collect(),
+        root,
+        zone: header.zone,
+        ground,
+        wall,
+    };
+    let read_parts = || {
+        sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
+            .unwrap()
+            .records
+            .into_iter()
+            .filter(|r| !sim::recorder::is_input(r))
+            .map(|r| Part::read(&r).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let socket = d.join("s");
+    let mut server = serve_with(&w, &socket, None);
+    server.line("listening ", 120);
+    std::thread::sleep(Duration::from_millis(200));
+    let startup_parts = read_parts();
+    let mut startup_changes = before_poses.clone();
+    for part in startup_parts.iter().skip(original_parts.len()) {
+        if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                if bodies.values().any(|b| *b == body) && startup_changes.get(&body) != Some(&pose)
+                {
+                    eprintln!(
+                        "native startup pose change body={body:?} before={:?} after={pose:?}",
+                        startup_changes.get(&body)
+                    );
+                    startup_changes.insert(body, pose);
+                }
+            }
+        }
+    }
+    let startup = poses(&startup_parts);
+    for body in bodies.values() {
+        eprintln!(
+            "exact checkpoint startup body={body:?} before={:?} after={:?} changed={}",
+            before_poses[body],
+            startup[body],
+            before_poses[body] != startup[body]
+        );
+    }
+    let mut hands: Vec<_> = joins
+        .iter()
+        .map(|(soul, (_, _, key))| {
+            let sequence = original_rows
+                .iter()
+                .filter(|r| r.get(&1) == Some(&Value::Bytes(key.clone())))
+                .filter_map(|r| match r.get(&2) {
+                    Some(Value::Uint(n)) => Some(*n),
+                    _ => None,
+                })
+                .max()
+                .unwrap();
+            let mut hand = Hand::new(&socket, &w, *soul);
+            hand.sequence = sequence;
+            hand
+        })
+        .collect();
+    let belongs = |tree: &replica::tree::Tree, body| {
+        tree.links_at(body)
+            .iter()
+            .any(|e| tree.ty(e).as_str() == replica::activity::MEMBER && e.other == parent)
+    };
+    let mut waiting = Vec::new();
+    let copy = served_copy(&w).0;
+    for (i, hand) in hands.iter_mut().enumerate() {
+        assert_eq!(
+            body_of(&w, hand.soul),
+            bodies[&hand.soul],
+            "restart keeps the original body"
+        );
+        if belongs(copy.tree(), bodies[&hand.soul]) {
+            hand.send("activity:leave", parent, BTreeMap::new());
+            waiting.push((i, hand.sequence));
+        }
+    }
+    for (i, _) in &waiting {
+        let got = socket_end(&mut hands[*i].s);
+        assert_eq!(got.kind, 1, "ordinary original-parent Leave: {got:?}");
+    }
+    let released = served_copy(&w).0;
+    assert!(
+        worldd::engine::steps::pending_member_leave_answers(released.tree())
+            .unwrap()
+            .is_empty()
+    );
+    for body in bodies.values() {
+        assert!(
+            !released
+                .tree()
+                .links_at(*body)
+                .iter()
+                .any(|e| released.tree().ty(e).as_str() == replica::activity::MEMBER),
+            "no parent or child memberships remain"
+        );
+    }
+    let released_load = released
+        .tree()
+        .node(released.tree().handle(loose).unwrap())
+        .unwrap();
+    assert_eq!(released_load.parent(), Some(ground));
+    assert_eq!(released_load.slot(), None);
+    assert!(
+        matches!(released_load.place().unwrap().support, Support::Surface { surface, height: 0 } if surface == ground)
+    );
+    let walk_origins = poses(&read_parts());
+    for hand in &mut hands {
+        let feet = walk_origins[&bodies[&hand.soul]].position;
+        let at = v3(feet.x + 10_000, 0, feet.z - 300_000);
+        hand.walk_to(ground, at);
+        let got = socket_end(&mut hand.s);
+        assert_eq!(got.kind, 1, "ordinary independent escape Walk: {got:?}");
+        assert!(matches!(
+            walk_end(&w, bodies[&hand.soul]).as_deref(),
+            Some("done") | Some(answers::DONE_SHORT) | Some(answers::GOAL_MOVED)
+        ));
+    }
+    let stopped = poses(&read_parts());
+    std::thread::sleep(Duration::from_millis(350));
+    let stable = poses(&read_parts());
+    for body in bodies.values() {
+        assert_eq!(stable[body].frame.node, ground);
+        assert_ne!(
+            stable[body].position, walk_origins[body].position,
+            "an admitted Walk must actually move its original body"
+        );
+        assert_eq!(
+            stable[body], stopped[body],
+            "the original body stopped after its Walk"
+        );
+        assert!(
+            matches!(stable[body].support, Support::Surface { surface, height: 0 } if surface == ground)
+        );
+    }
+    server.child.kill().unwrap();
+    server.child.wait().unwrap();
+    let final_parts = read_parts();
+    let final_copy = served_copy(&w).0;
+    assert_eq!(
+        inventory(final_copy.tree()),
+        original_inventory,
+        "no material was cloned, removed or replaced"
+    );
+    let (final_releases, _) = release_words(&final_parts);
+    for key in original_releases
+        .keys()
+        .chain(final_releases.keys())
+        .collect::<BTreeSet<_>>()
+    {
+        let before = original_releases.get(key).copied().unwrap_or(0);
+        let after = final_releases.get(key).copied().unwrap_or(0);
+        assert!(after >= before);
+        if before > 0 {
+            assert_eq!(
+                after, before,
+                "a previously released crew/load gains no duplicate release"
+            );
+        } else {
+            assert!(after <= 1, "a new crew/load releases at most once");
+        }
+    }
+    for (key, holds) in &original_holds {
+        if holds.phase != RELEASED
+            && holds
+                .holds
+                .iter()
+                .any(|h| bodies.values().any(|b| *b == h.body))
+        {
+            assert_eq!(
+                final_releases.get(key).copied().unwrap_or(0),
+                1,
+                "an original active crew/load releases exactly once"
+            );
+        }
+    }
+    for stock in &stocks {
+        assert_eq!(
+            material(final_copy.tree(), *stock).0,
+            originals[stock].0,
+            "original material identity and kind"
+        );
+        if seated.contains(stock) {
+            assert_eq!(
+                material(final_copy.tree(), *stock),
+                originals[stock],
+                "the twelve real seats remain unchanged"
+            );
+        }
+    }
+    assert_eq!(
+        joint_snapshot(final_copy.tree()),
+        original_joints,
+        "all original joint identities and endpoints remain unchanged"
+    );
+    let mut latest_holds = BTreeMap::new();
+    let mut effect_sequences = BTreeSet::new();
+    for part in &final_parts {
+        for effect in &part.effects {
+            assert!(
+                effect_sequences.insert(effect.envelope.sequence),
+                "no duplicate effect sequence"
+            );
+            for event in effect
+                .events
+                .iter()
+                .flatten()
+                .filter(|e| e.name.as_str() == GRIPS)
+            {
+                latest_holds.insert(
+                    read_id(event.fields.get(&1).unwrap()).unwrap(),
+                    Holds::read(&Value::Map(event.fields.clone())).unwrap(),
+                );
+            }
+        }
+    }
+    assert!(
+        latest_holds.values().all(|h| h.phase == RELEASED
+            || h.holds
+                .iter()
+                .all(|hold| !bodies.values().any(|b| *b == hold.body))),
+        "no child retains original holders"
+    );
+    let final_rows = rows(&final_parts);
+    for (i, sequence) in waiting {
+        let key = &joins[&hands[i].soul].2;
+        assert_eq!(final_rows.iter().filter(|row| row.get(&1) == Some(&Value::Bytes(key.clone())) && row.get(&2) == Some(&Value::Uint(sequence)) && matches!(row.get(&4), Some(Value::Bytes(frame)) if !answers::is_progress(frame))).count(), 1, "each recovery Leave has one terminal receipt");
+    }
+    for (_, join, _) in joins.values() {
+        assert_eq!(final_rows.iter().filter(|r| r.get(&3) == Some(&join.to_value()) && matches!(r.get(&4), Some(Value::Bytes(frame)) if !answers::is_progress(frame))).count(), 1, "each original join has exactly one terminal receipt");
+    }
+    let final_log = sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap()).unwrap();
+    assert_eq!(
+        final_log.first, original_first,
+        "the small recovery log retained its original record boundary"
+    );
+    for record in final_log
+        .records
+        .iter()
+        .skip(records.len())
+        .filter(|r| sim::recorder::is_input(r))
+    {
+        for input in sim::recorder::read(record).unwrap().1 {
+            assert!(
+                !matches!(input, sim::recorder::Input::Birth { .. }),
+                "recovery sends no births"
+            );
+            if let sim::recorder::Input::Intent { verb, .. } = input {
+                assert_ne!(
+                    verb.as_str(),
+                    "activity:join",
+                    "recovery sends no replacement joins"
+                );
+            }
+        }
+    }
+    assert_eq!(
+        std::fs::read(original.join("log")).unwrap(),
+        original_log,
+        "the preserved diagnostic remains untouched"
+    );
+}
