@@ -175,8 +175,9 @@ wind-down, so a Soul asleep in its tent or its bed stays asleep. A body its form
 (#5774: a speaker at a lectern, a dealer at a card game's deck, a player at a pool table's side, a Soul on a stage spot)
 steps off it the same way at the same two minutes, by the slot's own step down (#5669), and its links end with the hold.
 A present body that leaves such a place by any other act (its own walk or rise, a form of another thing, an activity's
-place walk) leaves its links too, in the tick it leaves, as the thing's own leave would take them down: a dancer who
-walks off the dance floor is no longer one of its dancers and can join again. Only a present body walking off its
+place walk) leaves its links too, in the tick it leaves, as the thing's own leave would take them down, with any
+other link of its that leave ends (a panellist's `floor` goes with its `speaker`, as `step_down` takes both): a dancer
+who walks off the dance floor is no longer one of its dancers and can join again. Only a present body walking off its
 place in one of the thing's own forms (a pool table's `rack`, a pétanque `gather`) keeps its links. In a slot of
 several places (a pétanque circle) only the body that leaves loses them.
 Once off, the world walks the body about 1 m on, away from the slot's thing (else to its left or right, else it stays),

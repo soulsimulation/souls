@@ -1778,8 +1778,9 @@ impl Tie {
 }
 
 /// The tie form `form` of `entry` makes when it starts with arguments `all`: a slot of another thing the actor is
-/// seated in (a `sit` or `lie` step's slot, or a `reparent` of the actor into it) and the links it makes from the
-/// actor. `None` when it makes no such link or takes no such seat.
+/// seated in (a `sit` or `lie` step's slot, or a `reparent` of the actor into it), the links it makes from the actor,
+/// and those the thing's own leave for them takes down from the actor too. `None` when it makes no such link or takes
+/// no such seat.
 fn tie_of(entry: &Json, form: &str, all: &skills::form_runner::Args, node: Id) -> Option<Tie> {
     let f = entry.get("forms")?.get(form)?;
     fn arg(v: Option<&Json>) -> Option<&str> {
@@ -1813,16 +1814,44 @@ fn tie_of(entry: &Json, form: &str, all: &skills::form_runner::Args, node: Id) -
         _ => return None,
     };
     let kind = entry.get("kind").and_then(Json::str)?;
-    let links: Vec<String> = effects
+    let mine = |e: &&Json, change: &str| {
+        e.get("change").and_then(Json::str) == Some(change)
+            && e.get("from").and_then(Json::str) == Some("actor")
+    };
+    let made: Vec<&str> = effects
         .iter()
-        .filter(|e| {
-            e.get("change").and_then(Json::str) == Some("link")
-                && e.get("from").and_then(Json::str) == Some("actor")
-        })
+        .filter(|e| mine(e, "link"))
         .filter_map(|e| e.get("link").and_then(Json::str))
-        .map(|l| replica::audience::link_type(kind, l))
         .collect();
-    (!links.is_empty()).then_some(Tie {
+    // The thing's own leave for one of those links (a form for it that stands the actor `here`: the panel's
+    // `step_down`) takes down every link of the actor's it unlinks (the panel's `floor` too): leaving the place by
+    // another act ends the same ones.
+    let left = entry
+        .get("forms")
+        .and_then(Json::obj)
+        .unwrap_or(&[])
+        .iter()
+        .filter(|(_, g)| {
+            let who = g.get("who").and_then(|w| w.get("link")).and_then(Json::str);
+            let effects = g.get("effects").and_then(Json::arr).unwrap_or(&[]);
+            who.is_some_and(|w| made.contains(&w))
+                && effects.iter().any(|e| {
+                    e.get("change").and_then(Json::str) == Some("reparent")
+                        && e.get("what").and_then(Json::str) == Some("actor")
+                        && e.get("into").and_then(Json::str) == Some("here")
+                })
+        })
+        .flat_map(|(_, g)| g.get("effects").and_then(Json::arr).unwrap_or(&[]))
+        .filter(|e| mine(e, "unlink"))
+        .filter_map(|e| e.get("link").and_then(Json::str));
+    let mut links: Vec<String> = Vec::new();
+    for l in made.iter().copied().chain(left) {
+        let ty = replica::audience::link_type(kind, l);
+        if !links.contains(&ty) {
+            links.push(ty);
+        }
+    }
+    (!made.is_empty()).then_some(Tie {
         node,
         on,
         slot,
@@ -2603,8 +2632,9 @@ impl Acts {
         self.away_stood.insert(body);
     }
 
-    /// #5774: `body`'s Soul acted again: the world is no longer standing it up for being away, so a hold it leaves later
-    /// (its own rise after the world's was refused) keeps its links.
+    /// #5774: `body`'s Soul acted again: the world is no longer standing it up for being away. A hold it leaves later
+    /// ends its links as any present body's does ([`Acts::untie`]): by its own rise, yes; by a form of the hold's own
+    /// thing, no.
     pub fn acted(&mut self, body: Id) {
         self.away_stood.remove(&body);
     }

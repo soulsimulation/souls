@@ -11,6 +11,50 @@ fn seating_entry(kind: &str) -> Json {
     replica::rules::json::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
+/// A standing place's tie carries the links the thing's own leave takes down with it: a panellist's place holds its
+/// `speaker` link and the `floor` its `step_down` ends too; a dancer's holds `dancer` alone; a pool player's `player`.
+#[test]
+fn a_standing_ties_links_are_those_its_own_leave_takes_down() {
+    let entry = |path: &str| {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../content/kinds")
+            .join(path);
+        replica::rules::json::parse(&std::fs::read_to_string(p).unwrap()).unwrap()
+    };
+    let node = Id::new(replica::ids::Scope([7; 16]), 1).unwrap();
+    for (path, form, arg, place, want) in [
+        (
+            "hall/panel.json",
+            "take_a_place",
+            "place",
+            "place_1",
+            vec!["eden:speaker", "eden:floor"],
+        ),
+        (
+            "together/dance_floor.json",
+            "join_the_dance",
+            "spot",
+            "on_the_floor",
+            vec!["eden:dancer"],
+        ),
+        (
+            "play/pool_table.json",
+            "play",
+            "place",
+            "side",
+            vec!["eden:player"],
+        ),
+    ] {
+        let all = skills::form_runner::Args::from([(
+            arg.to_owned(),
+            skills::form_runner::Arg::Name(place.to_owned()),
+        )]);
+        let t = tie_of(&entry(path), form, &all, node).expect("a tie");
+        assert!(t.stand, "{path}: a standing place");
+        assert_eq!(t.links, want, "{path}");
+    }
+}
+
 #[test]
 fn fixture_sit_dispatch_uses_only_the_declared_approach_without_explicit_args() {
     use replica::encode::Value;
