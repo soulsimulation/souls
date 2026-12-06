@@ -57,7 +57,7 @@ use replica::world_model::{Audience, show};
 
 use crate::activity::carry::yaw_toward;
 use crate::edit::safety::{self, Who};
-use crate::ground::MARGIN;
+use crate::ground::cut_round;
 use crate::ground::scene::{F_OUTLINE, F_SOLIDS, Terrain, Xform, xform_to};
 use crate::slots::hands::Entry;
 use crate::spots::Ground;
@@ -586,12 +586,10 @@ fn on_ground(
         if near.iter().any(|f| f.meets(lo, hi)) {
             continue;
         }
-        // Each body by its own class's clearance (#6320): a wider body's ground is cut wider round the thing.
-        let body = |(b, size): &&(Vec3, Size)| {
-            let clear = (size.radius_mm() + MARGIN) * 1000;
-            b.x > lo[0] - clear && b.x < hi[0] + clear && b.z > lo[1] - clear && b.z < hi[1] + clear
-        };
-        if a.bodies.iter().any(|b| body(&b)) {
+        if a.bodies
+            .iter()
+            .any(|(b, size)| !keeps_clear(lo, hi, *b, *size))
+        {
             continue;
         }
         let parent = parent_at(w, node, p)?;
@@ -607,10 +605,24 @@ fn on_ground(
     refuse(
         "setdown.no-room",
         format!(
-            "no place within {} m of the spot fits",
+            "no place within {} m of the spot fits; move and try again, or set it down on a surface",
             RINGS * PITCH / 1_000_000
         ),
     )
+}
+
+/// Whether a thing whose footprint is the box `lo`..`hi` (root µm) leaves a body of class `size` standing at `b` on
+/// its class's ground (#6320). The map step cuts each class's ground round the thing by that class's radius, the cut's
+/// room and the grid's rounding ([`cut_round`]), so a wider body needs a wider clearance, and a place kept here is
+/// never refused `off-surface` there.
+pub(crate) fn keeps_clear(lo: [i64; 2], hi: [i64; 2], b: Vec3, size: Size) -> bool {
+    let ring = [
+        [lo[0], lo[1]],
+        [hi[0], lo[1]],
+        [hi[0], hi[1]],
+        [lo[0], hi[1]],
+    ];
+    !cut_round(&ring, [b.x, b.z], size.radius_mm())
 }
 
 /// The nearest place on the anchor's top (its highest box the thing fits on, or a window's sill) that fits.
