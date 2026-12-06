@@ -2459,8 +2459,9 @@ fn a1_v1_precise_sheet_arrival_recovers_after_restart() {
     c.replay();
 }
 
-/// Reproduce the full west run's pre-sheet approach through admitted setup Walks.
-/// This requires a real aligned Put before interrupting; a different small trajectory is diagnostic.
+/// Qualify the recorded oblique sheet with one loose stock and twelve actual joined parts.
+/// The two-loose fixture and its applicability FAIL remain at 1e9190f3 and earlier source receipts.
+/// This still requires a real interior aligned Put before interrupting; setup alone proves no recovery.
 #[test]
 fn a1_v1_recorded_west_second_feed_first_leg_recovers_after_restart() {
     use super::*;
@@ -2469,7 +2470,7 @@ fn a1_v1_recorded_west_second_feed_first_leg_recovers_after_restart() {
     let joins = c.joins.clone();
     assert_eq!(joins.len(), 4);
     let (crew, stock) = observe_recorded_second_feed_first_leg(&c);
-    assert_eq!(stock, c.parts["sheet_1_1"]);
+    assert_eq!(stock, c.parts["sheet_1_2"]);
     let boundary = c.restart();
     // Killing the real process must interrupt the interior leg, not its later slide or commit.
     let parts = feed_restart_parts(&c);
@@ -2569,29 +2570,79 @@ fn a1_v1_recorded_west_second_feed_first_leg_recovers_after_restart() {
 
 fn recorded_west_sheet_case(tag: &str) -> (super::member_steps::Case, replica::apply::Replica) {
     use super::*;
-    const LOOSE: &[&str] = &["sheet_1_1", "sheet_1_2"];
+    const LOOSE: &[&str] = &["sheet_1_2"];
+    const PREPARATION: &str = r#"[{
+        "place":"sheet_1_2",
+        "op":{"op":"place","name":2,"kind":"mars:plywood_sheet","in":"fixture-ground",
+              "at":[1.627,0,9.065],"yaw":-936,"title":"oblique second sheet"}
+    }]"#;
     let mut c = super::member_steps::Case::exact_plan_loose_with_preparation(
         tag,
         include_str!("member_bay_single_high_first_v1.json"),
-        include_str!("member_bay_preparation_west_staging_v1.json"),
+        PREPARATION,
         LOOSE,
         4,
     );
+    assert_eq!(c.places.len(), 13);
+    assert_eq!(c.parts.len(), 13);
     let (initial, _) = served_copy(&c.w);
     for place in &c.places {
         assert_eq!(
             worldd::assembly::in_slot(initial.tree(), c.site, place.number),
             (!LOOSE.contains(&place.name.as_str())).then_some(c.parts[&place.name]),
-            "eleven genuinely joined supports, two loose sheets: {}",
+            "twelve genuinely joined parts, only the second sheet loose: {}",
             place.name
         );
     }
-    for (hand, at) in c.hands.iter_mut().zip([
-        v3(66_079_706, 0, -22_812_145),
-        v3(66_302_011, 0, -23_415_875),
+    let tree = initial.tree();
+    let stock = c.parts["sheet_1_2"];
+    let material = tree.node(tree.handle(stock).unwrap()).unwrap();
+    assert_eq!(material.parent(), Some(c.w.ground));
+    assert!(matches!(material.place().unwrap().support,
+        Support::Surface { surface, height: 0 } if surface == c.w.ground));
+    let actual = sim::ground::scene::xform_to(
+        tree,
+        tree.handle(stock).unwrap(),
+        tree.handle(c.w.ground).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(actual.pos, v3(62_627_000, 0, -23_435_000));
+    assert_eq!(actual.rot, Quat::from_yaw_mdeg(-936).unwrap());
+    let entries = json::Value::Obj(seeded_entries(&c.w));
+    let entry = entries.get("mars:plywood_sheet").unwrap();
+    let distance = |name: &str, absent: Option<i64>| {
+        let Some(field) = entry.get("state").unwrap().get(name) else {
+            return absent.expect("the kind declares its standing distance");
+        };
+        assert_eq!(field.get("type").and_then(json::Value::str), Some("int"));
+        assert_eq!(field.get("unit").and_then(json::Value::str), Some("mm"));
+        let json::Value::Int(value) = field.get("default").unwrap() else {
+            panic!("authored carrier station distance")
+        };
+        i64::try_from(*value).unwrap().checked_mul(1000).unwrap()
+    };
+    let stand = distance("member_stand_mm", None);
+    let across = distance("member_across_mm", Some(0));
+    let load = sim::activity::carry::Load::of(entry).unwrap();
+    let axis = load
+        .lies_along(actual.rot)
+        .unwrap()
+        .expect("the authored loose sheet lies along the ground");
+    let middle = actual.point(load.middle).unwrap();
+    let stations = [[stand, across], [-stand, -across]].map(|station| {
+        let along = sim::activity::carry::Load::stand_at([0, 0], axis, [station[0], 0]);
+        let across = sim::activity::carry::Load::stand_at([0, 0], axis, [0, station[1]]);
+        v3(middle.x, 0, middle.z)
+            .plus(v3(along[0], 0, along[1]))
+            .and_then(|p| p.plus(v3(across[0], 0, across[1])))
+            .unwrap()
+    });
+    // Only the first two stations change; every participant still uses one admitted
+    // ordinary setup Walk before its original join. Native admission chooses the actual held pose.
+    for (hand, at) in c.hands.iter_mut().zip(stations.into_iter().chain([
         v3(65_117_631, 0, -23_140_646),
         v3(66_026_369, 0, -24_859_355),
-    ]) {
+    ])) {
         let moved = hand.act(
             "eden:walk",
             c.w.ground,
@@ -2961,11 +3012,11 @@ fn observe_recorded_second_feed_first_leg(c: &super::member_steps::Case) -> (sup
                         && !selected.contains(&held.load)
                     {
                         selected.push(held.load);
-                        let expected = [c.parts["sheet_1_2"], c.parts["sheet_1_1"]];
+                        let expected = [c.parts["sheet_1_2"]];
                         assert_eq!(
                             selected,
                             expected[..selected.len()],
-                            "fixture-applicability: reduced setup must select stock78 then77"
+                            "fixture-applicability: only the authored loose second sheet is selected"
                         );
                         eprintln!(
                             "recorded-sheet selection index={} record={record} stock={:?}",
@@ -3052,13 +3103,13 @@ fn observe_recorded_second_feed_first_leg(c: &super::member_steps::Case) -> (sup
                     )
                     .unwrap();
                 }
-                if held.load != c.parts["sheet_1_1"] || !audited.contains(&held.load) {
+                if held.load != c.parts["sheet_1_2"] || !audited.contains(&held.load) {
                     continue;
                 }
                 assert_eq!(
                     worldd::assembly::in_slot(tree, c.site, first_slot),
-                    Some(c.parts["sheet_1_2"]),
-                    "fixture-applicability: stock78 must fill the first target"
+                    Some(c.parts["sheet_1_1"]),
+                    "fixture-applicability: the seeded first sheet stays in its target"
                 );
                 assert!(worldd::assembly::in_slot(tree, c.site, second_slot).is_none());
                 for effect in &part.effects {
@@ -3105,15 +3156,15 @@ fn observe_recorded_second_feed_first_leg(c: &super::member_steps::Case) -> (sup
                     }
                 }
             }
-            if selected.len() == 2
-                && audited.contains(&c.parts["sheet_1_1"])
-                && worldd::assembly::in_slot(tree, c.site, first_slot) == Some(c.parts["sheet_1_2"])
+            if selected.len() == 1
+                && audited.contains(&c.parts["sheet_1_2"])
+                && worldd::assembly::in_slot(tree, c.site, first_slot) == Some(c.parts["sheet_1_1"])
                 && let Some((wait_record, wait_parent, code, reason)) = &last_wait
                 && *wait_record == record
                 && code == "part.out-of-reach"
                 && reason.contains("part.way-blocked")
                 && holds.iter().any(|(active_crew, held)| {
-                    held.load == c.parts["sheet_1_1"]
+                    held.load == c.parts["sheet_1_2"]
                         && held.phase != RELEASED
                         && !held.holds.is_empty()
                         && tree
@@ -3130,7 +3181,7 @@ fn observe_recorded_second_feed_first_leg(c: &super::member_steps::Case) -> (sup
                 })
             {
                 panic!(
-                    "expected pre-fix RED: recorded second sheet never admits its aligned first leg: {code}: {reason}"
+                    "fixture-applicability: the oblique second sheet did not admit its aligned first leg: {code}: {reason}"
                 );
             }
         }
