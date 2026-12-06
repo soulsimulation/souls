@@ -5,6 +5,38 @@ are desired behavior, not implemented guarantees or cancelled goals. Preserve or
 and evidence; do not delete or relabel them to pass V1. References identify known records, not inferred publication
 or current-head proof. A new bounded task and current-source applicability check precede resumption.
 
+## V1 evidence and resumption checkpoint
+
+Later evidence supplements the source-bound records below; it does not change the approved V1 acceptance.
+The focused east-sheet operation at `2e48863d` ([#6301](https://github.com/soulsimulation/souls/pull/6301))
+passes in 68.48 seconds. The separate east-prepared full thirteen-place case at `ade2d313`
+([#6302](https://github.com/soulsimulation/souls/pull/6302)) passes in 227.34 seconds with all thirteen original
+stocks, four original joins and twenty-four native joints. These authored preparations do not prove recovery of
+the earlier west-sheet retake. Native twenty-five-place preparation at `1e9190f3`
+([#6284](https://github.com/soulsimulation/souls/pull/6284)) and twenty-three-place partial-deck preparation at
+`ce12aa46` ([#6292](https://github.com/soulsimulation/souls/pull/6292)) also pass. Exact saved-world recovery at
+`517ca2a0` ([#6297](https://github.com/soulsimulation/souls/pull/6297)) passes restart, Leave and independent Walk
+while preserving the recorded bodies, materials and joints. Exact interrupted animation is not required.
+
+The [delivered twenty-five-place film](https://cdn.soul.game/proofs/pr-6299/current-25-full-music-cd8f8ec9.mp4)
+records 25/25 placements, four original joins and zero recorded faults over an uncut 439.04 seconds, using engine
+`6c4e4954`, page `afdf4a02` and tools `7c0bab5e`. Hosted and private delivery were byte-verified. Overall moving-pose
+time alignment remains unproved; this film is not an independent safety certification or execution of #6299's
+unused east alias.
+
+Blocked-carry safety in [#6300](https://github.com/soulsimulation/souls/issues/6300) remains **required V1 work**,
+not cosmetic polish or a V2 extension. The durable 702 mm / 700 mm reach counterexample at `68cb0755` remains
+unresolved. Test-only draft [#6310](https://github.com/soulsimulation/souls/pull/6310), at `7c2940ce`, passes quick
+but its three focused cases time out at clock setup before the physical assertions; they establish neither a
+physical RED nor a passing clear control. The separate normal non-rack shade case passes in 49.53 seconds.
+
+Thirty-one-place completion, required repetitions, coherent integration with main's `9c8` continuation and
+normal CI remain required. Local implementation, scoped native proof, coherent main integration, normal CI and
+production verification are distinct readiness states; none grants merge or release authority. Broader immediate
+departure and the other extensions below remain parked. After delivery, each V2 extension still needs a bounded
+task and explicit budget; existing total ceilings remain runner 64, map 15, page 11 and plans 26 active agent-hours,
+including prior work.
+
 ## Arbitrary immediate Leave
 
 Desired: a member can depart at any point, with immediate ordinary movement and continuous support for everybody
@@ -33,9 +65,9 @@ At integrated `ae06b8a8ee817c951e58d2c536c93aa4567223a9`, both pending-landing t
 restarts pass; `one_beam_resumes_after_restart_without_another_join` fails at two of three seats. Retain that
 failure and its safe reversal evidence rather than promoting the historical pass to changed source. These are
 required V1 recovery checks, not deferred exact-animation requirements. They do not establish arbitrary exact
-recovery. At current integrated `3b77d7a6d909fb756666a01dc164ee5c8a911964`, all three owner-required
+recovery. At the earlier integrated `3b77d7a6d909fb756666a01dc164ee5c8a911964`, all three owner-required
 restart tests named above pass: the one-beam case and both pending-landing cases. The
-[PR #6282 journal](https://github.com/soulsimulation/souls/pull/6282) retains these current-source results.
+[PR #6282 journal](https://github.com/soulsimulation/souls/pull/6282) retains results bound to that source.
 The alignment-specific `a1_v1_recorded_west_second_feed_first_leg_recovers_after_restart` still fails its
 actual first-leg qualification before `c.restart`; interruption and recovery at that alignment remain unproved.
 The changed Take premise is a plausible contributor, but causation has not been isolated. Preserve the
@@ -72,7 +104,7 @@ with three authored stock-position corrections. The corresponding full build at
 `213d85b227a38378d5ce4653cc61096276681ba3` still fails after twelve seats. #5734/#5737 retain this evidence;
 selection is a demonstrated contributor, not a complete diagnosis of the family.
 
-At integrated `3b77d7a6d909fb756666a01dc164ee5c8a911964`, one unchanged west-staged thirteen-place native
+At the earlier integrated `3b77d7a6d909fb756666a01dc164ee5c8a911964`, one unchanged west-staged thirteen-place native
 case passes in 226.63 seconds with four original joins and full native audits; see the
 [PR #6282 journal](https://github.com/soulsimulation/souls/pull/6282). This is one case, not current-page film,
 repetitions or family completion, and does not prove the alignment-specific interruption/recovery above.
