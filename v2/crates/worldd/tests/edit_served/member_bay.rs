@@ -2308,6 +2308,7 @@ fn a1_v1_last_sheet_with_east_preparation_after_setup_walks_and_four_joins() {
     let parts = feed_restart_parts(&c);
     let mut phases = std::collections::BTreeSet::new();
     let mut crews = std::collections::BTreeSet::new();
+    let mut authorized_lifts = std::collections::BTreeSet::new();
     for effect in parts.iter().flat_map(|part| &part.effects) {
         for event in effect.events.iter().flatten() {
             if event.name.as_str() != "souls:carry-track"
@@ -2315,14 +2316,28 @@ fn a1_v1_last_sheet_with_east_preparation_after_setup_walks_and_four_joins() {
             {
                 continue;
             }
-            let replica::effects::Cause::Intent(join) = effect.envelope.cause else {
-                panic!("sheet movement has original join authority")
-            };
-            assert!(joins.values().any(|original| *original == join));
-            crews.insert(replica::effects::read_id(event.fields.get(&1).unwrap()).unwrap());
+            let crew = replica::effects::read_id(event.fields.get(&1).unwrap()).unwrap();
             let Some(Value::Text(phase)) = event.fields.get(&3) else {
                 panic!("native sheet track names its phase")
             };
+            if phase.as_str() == "souls:lifted" {
+                // The native clock completes an already authorized lift; it does not initiate a move.
+                assert_eq!(effect.envelope.cause, replica::effects::Cause::World);
+                assert_eq!(effect.envelope.actor, replica::effects::Actor::World);
+                assert!(
+                    authorized_lifts.contains(&crew),
+                    "timed completion follows this crew's original-join lift of this stock"
+                );
+            } else {
+                let replica::effects::Cause::Intent(join) = effect.envelope.cause else {
+                    panic!("sheet movement has original join authority")
+                };
+                assert!(joins.values().any(|original| *original == join));
+                if phase.as_str() == "souls:lift" {
+                    authorized_lifts.insert(crew);
+                }
+            }
+            crews.insert(crew);
             phases.insert(phase.as_str().to_owned());
         }
     }
