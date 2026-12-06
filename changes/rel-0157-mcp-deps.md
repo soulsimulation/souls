@@ -1,1 +1,4 @@
-fix(release): the v2 release job installs @souls/ground's packages before the bundle, so the chat-app connector's mcp.tar finds zod (0.157 dry run).
+---
+type: fix
+---
+The v2 release job installs the chat-app connector's packages (zod, through @souls/ground) before the bundle, and the v2-client CI leg downloads the pinned soul client with a token.
