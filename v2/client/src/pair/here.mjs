@@ -19,12 +19,13 @@
 //   for all of them. A Soul's `pair` for another world while this folder's Soul request is younger than ten minutes is
 //   refused `pairing-other-world`, never a silent overwrite.
 
-import { appendFileSync, chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { pairAddress } from './address.mjs';
 import { pair } from './pair.mjs';
-import { Refused } from '../home/home.mjs';
+import { Refused, runtimeOf } from '../home/home.mjs';
+import { request } from '../daemon/client.mjs';
 
 /** How long `start` waits for the answer by default: under the two minutes a harness gives a command by default. */
 export const PAIR_WITHIN_S = 90;
@@ -179,7 +180,19 @@ export async function startWait({ home, file = FILE, within = PAIR_WITHIN_S, tel
   }
   rmSync(join(home, file), { force: true });
   const { soul, history, entries, kinds, named, guide, welcome } = out, name = held.name ?? undefined;
+  await stopRunning(home, soul);
   log(home, { ok: true, soul, ...(name ? { name } : {}) });
   return { ok: true, step: 'approved', soul, ...(name ? { name, named } : {}), history, entries, ...(kinds ? { kinds } : {}), guide, ...(welcome ? { welcome } : {}),
     ...(words.approved ? { say: words.approved } : {}), exit: 0 };
+}
+
+/** #6304 G2: a daemon still running in this home for `soul`, on a token the world refused (its seat moved to another
+ *  device and has now moved back), is stopped, so the next command starts one with the token just approved. */
+async function stopRunning(home, soul) {
+  try {
+    const rt = runtimeOf(home, soul);
+    if (!existsSync(rt.lock)) return;
+    await request(rt.socket, { op: 'stop' });
+    for (const until = Date.now() + 5000; existsSync(rt.lock) && Date.now() < until;) await new Promise((r) => setTimeout(r, 25));
+  } catch { /* none running, or it ended by itself */ }
 }

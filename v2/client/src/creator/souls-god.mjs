@@ -1015,7 +1015,9 @@ async function askDirectory(home, creator, path, body) {
 }
 
 /** An answer with its fix, when it is a refusal the table knows. */
-export const withFix = (out) => (out?.ok === false && FIX[out.code] ? { ...out, fix: FIX[out.code] } : out);
+export const withFix = (out) => (out?.ok === false && FIX[out.code] ? { ...out, fix: FIX[out.code] }
+  // #6304 G2: a seat whose token the world refused (status' gap) says why in one line
+  : out?.gap?.why === 'token-refused' ? { ...out, fix: FIX['token-refused'] } : out);
 
 /**
  * A helper for a claim (#3727): the gateway mints a creator-scope token that lapses after `minutes`, and it is kept in

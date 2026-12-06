@@ -219,21 +219,28 @@ fn a_code_that_is_not_ascii_is_a_wrong_guess_and_breaks_nothing() {
 }
 
 #[test]
-fn an_old_approval_still_moves_a_soul_connected_since_and_one_token_stands() {
+fn an_old_approval_never_takes_the_seat_from_a_newer_one_and_one_token_stands() {
     let (p, _) = store();
     let free = "soul-0123456789abcdef0123456789abcdef-5";
     p.register(free, "acct_owner").expect("registered");
     // Approved while the Soul was free, not yet collected...
     let (late, late_code) = ask(&p, "garage mini", Some(free), false, T0);
     assert!(p.approve("acct_owner", &late_code, T0).is_ok());
-    // ...then another device pairs it and collects first.
-    assert!(matches!(
-        pair(&p, "acct_owner", "studio laptop", Some(free), false, T0 + 1),
-        Poll::Token { .. }
-    ));
-    // #6304 G2: the owner approved both; the one collected last holds it, and only its token stands.
-    let Poll::Token { token, .. } = p.poll(&late, T0 + 10) else {
-        panic!("the owner's approval moves it")
+    // ...then the owner approves another device, which collects first.
+    let Poll::Token { token, .. } = pair(&p, "acct_owner", "studio laptop", Some(free), false, T0 + 1) else {
+        panic!("the newer approval collects")
+    };
+    // #6304 G2: the older approval is superseded; the device that comes back later does not take the seat.
+    assert_eq!(p.poll(&late, T0 + 10), Poll::Refused("superseded".into(), None));
+    assert_eq!(
+        p.stored_hashes(),
+        vec![(free.to_string(), to_hex(&sha256(token.as_bytes())))]
+    );
+    // An approval given after the seat moved still moves it: the owner's latest answer holds it.
+    let (next, next_code) = ask(&p, "garage mini", Some(free), false, T0 + 20);
+    assert!(p.approve("acct_owner", &next_code, T0 + 20).is_ok());
+    let Poll::Token { token, .. } = p.poll(&next, T0 + 30) else {
+        panic!("the owner's newest approval moves it")
     };
     assert_eq!(
         p.stored_hashes(),

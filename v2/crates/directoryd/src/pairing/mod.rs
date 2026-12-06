@@ -904,6 +904,15 @@ impl Pairing {
                     {
                         return Err(rusqlite::Error::QueryReturnedNoRows);
                     }
+                    // #6304 G2: an approval of the same grant given before this one and not yet collected is
+                    // superseded, so a device that comes back days later never takes the seat from a newer one.
+                    tx.execute(
+                        "UPDATE pair_requests_v1 SET state = 'refused', refusal = 'superseded'
+                          WHERE grant_text = ?1 AND state = 'approved' AND code <> ?2
+                            AND COALESCE((SELECT at FROM pair_answered_v1 a WHERE a.code = pair_requests_v1.code), 0)
+                             < COALESCE((SELECT at FROM pair_answered_v1 WHERE code = ?2), ?3)",
+                        params![grant, code, now as i64],
+                    )?;
                     tx.commit()?;
                     Ok(())
                 })();

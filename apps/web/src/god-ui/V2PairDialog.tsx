@@ -112,7 +112,7 @@ const clip = (s: string, fallback: string) => s.trim().slice(0, 60) || fallback;
 export const agentWords = (label: string) => (/^(agent|[\w.-]+\.m?js)$/i.test(label.trim()) ? 'An agent' : clip(label, 'An agent'));
 const ago = (s: number) => (s < 90 ? `${Math.max(0, Math.round(s))} s ago` : `${Math.round(s / 60)} min ago`);
 /** #6304 G1: "5 minutes ago", as Gene's card says it (and the /pair page). */
-const askedWords = (s: number) => (s < 90 ? `${Math.max(0, Math.round(s))} seconds ago` : `${Math.round(s / 60)} minutes ago`);
+const askedWords = (s: number) => { const n = s < 90 ? Math.max(0, Math.round(s)) : Math.round(s / 60); return `${n} ${s < 90 ? 'second' : 'minute'}${n === 1 ? '' : 's'} ago`; };
 
 /** A Soul's page id from its grant (v2-engine/bridge.ts `soulIdOf`, not imported: that module is the viewer's). */
 const soulIdOf = (grant: string) => `s_${grant.replace(/^soul-/, '').replace(/[^0-9a-z_-]/gi, '_')}`;
@@ -238,7 +238,7 @@ export function V2PairDialog({ place, request, onDone }: { place: Directory; req
     onCancel={(e) => { e.preventDefault(); close(); }}>
     <div className="ap-card" data-pair-request={request.code} data-pair-scope={creator ? 'creator' : 'soul'} data-pair-state={over ? 'answered' : built ? 'approved' : soul ? 'arriving' : 'pending'}>
       <button type="button" className="ap-close" aria-label="Close" onClick={close}>×</button>
-      {creator ? <div className="ap-head"><div className="ap-who"><b className="ap-name" data-pair-heading="1">{godHeading(pageWorldName())}</b></div></div>
+      {creator ? <div className="ap-head"><div className="ap-who"><b className="ap-name ap-name-whole" data-pair-heading="1">{godHeading(pageWorldName())}</b></div></div>
         : <div className="ap-head"><div className="ap-who">
         <span className="ap-kicker">{request.soul ? 'Connect your Soul' : 'New Soul'}</span>
         <b className="ap-name">{(soul || asked) && name.trim() ? clip(name, 'Your Soul') : agentWords(request.label)}</b>
