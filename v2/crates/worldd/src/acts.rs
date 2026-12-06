@@ -1717,10 +1717,15 @@ pub struct Acts {
     /// While a batch of starts holds the bodies: the places `here` selectors read ([`Here`]), built at the first one.
     here: Option<Arc<OnceLock<Here>>>,
     /// Each body seated by a form on a seat of another thing, with the links that form made from it (E14b): held
-    /// with the seat, so a body that leaves the seat by any way but a form ([`Acts::untie`]) leaves them too.
+    /// with the seat, so a body that leaves the seat by any act but a form of the tie's own thing ([`Acts::untie`])
+    /// leaves them too.
     ties: BTreeMap<Id, Tie>,
+    /// Ties a body's later form of another thing put in place of its own while it still held their seat (a dancer
+    /// who goes to attend a lecture): each ends as [`Acts::ties`] do when the body leaves that seat.
+    displaced: Vec<(Id, Tie)>,
     /// #5774: the bodies the world is lifting out of a standing slot because their Soul is away
-    /// ([`Acts::stood_away`]): only such a body's standing hold ends its links when it leaves the slot.
+    /// ([`Acts::stood_away`]): such a body's standing hold ends its links when it leaves the slot, even by a form of
+    /// the tie's own thing.
     away_stood: BTreeSet<Id>,
     /// Whether [`Acts::ties`] was read from the world as it stands (a restart's seated bodies), once.
     tied: bool,
@@ -1741,6 +1746,35 @@ struct Tie {
     seated: bool,
     /// #5774: held standing in a standing slot a `reparent` of the actor handed it into (no `sit` or `lie` step).
     stand: bool,
+    /// #5774: it left the seat by a form of the tie's own thing (a pool player's `rack` walks it to the table's end),
+    /// whose standing hold keeps its links.
+    own: bool,
+}
+
+impl Tie {
+    /// What becomes of the tie of `body` this tick: kept (`None`) while the body holds its seat, or a form of the
+    /// tie's own thing runs on it, or it never reached the seat and a form still runs on it; else ended, with its
+    /// links (`Some(true)`) when the body left a seat it was seen in by any act but a form of the tie's own thing (a
+    /// walk, a rise, a form of another thing, an activity's place walk, a carry, a restart's eject), or the world
+    /// stood it up because its Soul was away, or the seat was not a standing one. Its links end the tick it leaves.
+    fn settle(&mut self, body: Id, b: &Bodies, at: Option<Id>, stood_away: bool) -> Option<bool> {
+        // One of the slot's places (#5774: a pétanque circle holds six).
+        if b.slots.holders_in(self.on, self.slot).contains(&body) {
+            self.seated = true;
+            return None;
+        }
+        match at {
+            // The tie's own thing's form: one that ends the links itself (the lecture's `leave`, the dance floor's
+            // `leave_the_dance`) is never written twice; a standing hold it walks off keeps them (#5774).
+            Some(node) if node == self.node => {
+                self.own |= self.seated;
+                return None;
+            }
+            Some(_) if !self.seated => return None,
+            _ => {}
+        }
+        Some(self.seated && (!self.stand || stood_away || !self.own))
+    }
 }
 
 /// The tie form `form` of `entry` makes when it starts with arguments `all`: a slot of another thing the actor is
@@ -1795,6 +1829,7 @@ fn tie_of(entry: &Json, form: &str, all: &skills::form_runner::Args, node: Id) -
         links,
         seated: false,
         stand,
+        own: false,
     })
 }
 
@@ -2422,6 +2457,7 @@ impl Acts {
             held: None,
             here: None,
             ties: BTreeMap::new(),
+            displaced: Vec::new(),
             away_stood: BTreeSet::new(),
             tied: false,
             timed: false,
@@ -2477,6 +2513,7 @@ impl Acts {
                     links: Vec::new(),
                     seated: true,
                     stand,
+                    own: false,
                 });
                 if t.node == node && !t.links.iter().any(|x| x == ty.as_str()) {
                     t.links.push(ty.as_str().to_owned());
@@ -2485,13 +2522,17 @@ impl Acts {
         }
     }
 
-    /// E14b: the links to end because their body left the seat of another thing its form sat it in, by any way but a
-    /// form (a rise, a carry, a restart's eject): each `(node, link)`, for one world entry at the node. A form running
-    /// on the body is left to end first, so a form's own unlink (the lecture's `leave`) is never written twice. A tie
-    /// whose body never reached its seat is dropped once no run holds the body.
+    /// E14b: the links to end because their body left the seat or standing place its form put it in, by any act but a
+    /// form of the tie's own thing (a walk, a rise, a form of another thing, an activity's place walk, a carry, a
+    /// restart's eject), in the tick it leaves ([`Tie::settle`]): each `(node, link)`, for one world entry at the node,
+    /// as the form's own unlink takes it down. A dancer who walks off the floor is no longer one of its dancers. A form
+    /// of the tie's own thing is left to end first, so its own unlink (the lecture's `leave`) is never written twice,
+    /// and a standing hold it walks off keeps its links (#5774: a pool player's `rack`). A tie whose body never
+    /// reached its seat is dropped once no run holds the body.
     pub fn untie(&mut self, tree: &Tree, bodies: Option<&Bodies>) -> Vec<(Id, Id)> {
         let Some(b) = bodies else {
             self.ties.clear();
+            self.displaced.clear();
             return Vec::new();
         };
         if !self.tied {
@@ -2501,27 +2542,32 @@ impl Acts {
         let mut out = Vec::new();
         let forms = &self.forms;
         let away = &mut self.away_stood;
-        self.ties.retain(|body, t| {
-            // One of the slot's places (#5774: a pétanque circle holds six).
-            if b.slots.holders_in(t.on, t.slot).contains(body) {
-                t.seated = true;
-                return true;
-            }
-            if forms.at(*body).is_some() {
-                return true;
-            }
-            // #5774: a standing hold's links end only when the world lifted the body out because its Soul was away; a
-            // present player walking off its place in a form of the thing's (a pool table's `rack`) keeps its link.
-            let stood_away = away.remove(body);
-            if t.seated && (!t.stand || stood_away) {
-                for l in tree.links_at(*body) {
-                    if l.other == t.node
-                        && let Some((ty, ..)) = tree.link(l.link)
-                        && t.links.iter().any(|n| n == ty.as_str())
-                    {
-                        out.push((t.node, l.link));
-                    }
+        let mut end = |body: Id, t: &Tie| {
+            for l in tree.links_at(body) {
+                if l.other == t.node
+                    && let Some((ty, ..)) = tree.link(l.link)
+                    && t.links.iter().any(|n| n == ty.as_str())
+                {
+                    out.push((t.node, l.link));
                 }
+            }
+        };
+        self.ties.retain(|body, t| {
+            let Some(links) = t.settle(*body, b, forms.at_node(*body), away.contains(body)) else {
+                return true;
+            };
+            away.remove(body);
+            if links {
+                end(*body, t);
+            }
+            false
+        });
+        self.displaced.retain_mut(|(body, t)| {
+            let Some(links) = t.settle(*body, b, forms.at_node(*body), false) else {
+                return true;
+            };
+            if links {
+                end(*body, t);
             }
             false
         });
@@ -3231,7 +3277,13 @@ impl Acts {
                     if let Asked::Started(_) = a
                         && let Some(t) = tie_of(&entry, form, &all, *node)
                     {
-                        self.ties.insert(body, t);
+                        // A tie of another thing whose seat the body still holds ends when it leaves that seat.
+                        if let Some(old) = self.ties.insert(body, t)
+                            && old.node != *node
+                            && old.seated
+                        {
+                            self.displaced.push((body, old));
+                        }
                         self.away_stood.remove(&body);
                     }
                     return Ok(a);
