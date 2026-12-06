@@ -4163,3 +4163,6 @@ fn motion_start_after_recorded_stop_matches_restored_body_state() {
         "same history after recorded resting-state restoration"
     );
 }
+
+#[path = "acts/blocked_carry.rs"]
+mod blocked_carry;
