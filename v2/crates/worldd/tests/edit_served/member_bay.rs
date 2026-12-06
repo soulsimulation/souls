@@ -1058,6 +1058,9 @@ fn a1_v1_thirty_one_place_corridor_on_prepared_south_ground_after_four_joins() {
 }
 
 /// Candidate authored staging; the original prepared-ground corridor controls keep their exact inputs.
+/// A crew takes the loose stock nearest its first free member: each future bay's right low beam
+/// is staged at 7.3, as in the two-bay preparation, or the sixth place takes the second bay's
+/// beam and carries it past frame_2.
 #[test]
 fn a1_v1_six_place_corridor_prefix_with_composed_preparation_on_prepared_ground_after_four_joins() {
     prepared_corridor_build_with_preparation(
@@ -1083,18 +1086,20 @@ fn composed_corridor_preparation() -> &'static str {
     const PREPARATION: &str = include_str!("member_bay_preparation_corridor_composed_v1.json");
     assert_eq!(
         replica::encode::to_hex(&replica::ids::sha256(PREPARATION.as_bytes())),
-        "0dffd048efcb1155b7480714cbdc47778d178ebd9c56f31b7fc0119efc090389"
+        "7280e1d493ce49c93dd7547a102be17c1ecc9cb3279c607bed870995ffdbec41"
     );
     let expected = ORIGINAL
         .replacen("{\"place\":\"beam_2_low_l\",\"op\":{\"op\":\"place\",\"name\":8,\"kind\":\"mars:deck_beam\",\"in\":\"fixture-ground\",\"at\":[0.5,0,8.5],\"title\":\"beam 2 low l\"}}", "{\"place\":\"beam_2_low_l\",\"op\":{\"op\":\"place\",\"name\":8,\"kind\":\"mars:deck_beam\",\"in\":\"fixture-ground\",\"at\":[7.1,0,8.5],\"title\":\"beam 2 low l\"}}", 1)
+        .replacen("{\"place\":\"beam_2_low_r\",\"op\":{\"op\":\"place\",\"name\":9,\"kind\":\"mars:deck_beam\",\"in\":\"fixture-ground\",\"at\":[6.4,0,8.5],\"title\":\"beam 2 low r\"}}", "{\"place\":\"beam_2_low_r\",\"op\":{\"op\":\"place\",\"name\":9,\"kind\":\"mars:deck_beam\",\"in\":\"fixture-ground\",\"at\":[7.3,0,8.5],\"title\":\"beam 2 low r\"}}", 1)
         .replacen("{\"place\":\"beam_2_high_l\",\"op\":{\"op\":\"place\",\"name\":10,\"kind\":\"mars:deck_beam\",\"in\":\"fixture-ground\",\"at\":[0.3999999999999999,0,8.5],\"title\":\"beam 2 high l\"}}", "{\"place\":\"beam_2_high_l\",\"op\":{\"op\":\"place\",\"name\":10,\"kind\":\"mars:deck_beam\",\"in\":\"fixture-ground\",\"at\":[7.2,0,8.5],\"title\":\"beam 2 high l\"}}", 1)
         .replacen("{\"place\":\"beam_3_low_l\",\"op\":{\"op\":\"place\",\"name\":13,\"kind\":\"mars:deck_beam\",\"in\":\"fixture-ground\",\"at\":[0.5,0,11.396],\"title\":\"beam 3 low l\"}}", "{\"place\":\"beam_3_low_l\",\"op\":{\"op\":\"place\",\"name\":13,\"kind\":\"mars:deck_beam\",\"in\":\"fixture-ground\",\"at\":[7.1,0,11.396],\"title\":\"beam 3 low l\"}}", 1)
+        .replacen("{\"place\":\"beam_3_low_r\",\"op\":{\"op\":\"place\",\"name\":14,\"kind\":\"mars:deck_beam\",\"in\":\"fixture-ground\",\"at\":[6.4,0,11.396],\"title\":\"beam 3 low r\"}}", "{\"place\":\"beam_3_low_r\",\"op\":{\"op\":\"place\",\"name\":14,\"kind\":\"mars:deck_beam\",\"in\":\"fixture-ground\",\"at\":[7.3,0,11.396],\"title\":\"beam 3 low r\"}}", 1)
         .replacen("{\"place\":\"beam_3_high_l\",\"op\":{\"op\":\"place\",\"name\":15,\"kind\":\"mars:deck_beam\",\"in\":\"fixture-ground\",\"at\":[0.3999999999999999,0,11.396],\"title\":\"beam 3 high l\"}}", "{\"place\":\"beam_3_high_l\",\"op\":{\"op\":\"place\",\"name\":15,\"kind\":\"mars:deck_beam\",\"in\":\"fixture-ground\",\"at\":[7.2,0,11.396],\"title\":\"beam 3 high l\"}}", 1)
         ;
     assert_eq!(
         json::parse(PREPARATION).unwrap().to_json(),
         json::parse(&expected).unwrap().to_json(),
-        "only four future left-beam stock x positions change"
+        "only six future beam stock x positions change: each future bay's four lie at 7.0 to 7.3"
     );
     PREPARATION
 }
