@@ -9,17 +9,23 @@ fn origin() -> Vec3 {
 }
 
 fn positions() -> [(Id, Vec3); 2] {
-    [(w1(), Vec3::new(origin().x + 1_050_000, 0, origin().z)), (w2(), Vec3::new(origin().x - 1_050_000, 0, origin().z))]
+    [
+        (w1(), Vec3::new(origin().x + 1_050_000, 0, origin().z)),
+        (w2(), Vec3::new(origin().x - 1_050_000, 0, origin().z)),
+    ]
 }
 
 fn panel() -> Json {
-    parse(r#"{ "format": "souls-entry/1", "kind": "test:plank", "owner": "thing",
+    parse(
+        r#"{ "format": "souls-entry/1", "kind": "test:plank", "owner": "thing",
       "points": {
         "end_a": { "role": "grip", "at_mm": [-700,300,0],
           "hand_offsets_mm": [[-200,0,-400],[200,0,400]] },
         "end_b": { "role": "grip", "at_mm": [700,300,0],
           "hand_offsets_mm": [[-200,0,-400],[200,0,400]] } },
-      "geometry": { "bounds_mm": [2000,600,1000] } }"#).unwrap()
+      "geometry": { "bounds_mm": [2000,600,1000] } }"#,
+    )
+    .unwrap()
 }
 
 fn fixture(blocked: bool) -> Replica {
@@ -27,7 +33,12 @@ fn fixture(blocked: bool) -> Replica {
     let (_, mut floor) = create(g, OPEN_GROUND, zone_place(), Vec3::ZERO);
     let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
     if let Change::Create { fields, .. } = &mut floor {
-        *fields = im.tree.node(im.tree.handle(g).unwrap()).unwrap().fields().clone();
+        *fields = im
+            .tree
+            .node(im.tree.handle(g).unwrap())
+            .unwrap()
+            .fields()
+            .clone();
     }
     let mut changes = vec![(zone_place(), floor)];
     for (body, p) in positions() {
@@ -38,10 +49,18 @@ fn fixture(blocked: bool) -> Replica {
         let (on, mut post) = create(id(91), WALLS, g, origin());
         if let Change::Create { fields, .. } = &mut post {
             // A 50 mm square post, 25 mm beyond the panel's south edge. The carriers pass either side.
-            fields.insert(sim::ground::scene::F_SOLIDS, Value::Array(vec![Value::Array(vec![
-                Value::Uint(0), Value::Nint(549), Value::Uint(25), Value::Uint(25),
-                Value::Uint(0), Value::Uint(0), Value::Uint(2400),
-            ])]));
+            fields.insert(
+                sim::ground::scene::F_SOLIDS,
+                Value::Array(vec![Value::Array(vec![
+                    Value::Uint(0),
+                    Value::Nint(549),
+                    Value::Uint(25),
+                    Value::Uint(25),
+                    Value::Uint(0),
+                    Value::Uint(0),
+                    Value::Uint(2400),
+                ])]),
+            );
         }
         changes.push((on, post));
     }
@@ -51,18 +70,35 @@ fn fixture(blocked: bool) -> Replica {
 fn native_bodies(blocked: bool) -> Result<Bodies, replica::effects::Refusal> {
     let r = fixture(blocked);
     let g = ground();
-    let mut town = Town::new(r.tree().frozen(), g,
-        Doors::new(r.header().clone(), tree_rules(), r.tree().to_state().next)).unwrap();
-    let frame = Frame { node: g, slot: None };
-    let placed: Vec<_> = positions().into_iter().map(|(body, p)| {
-        town.surfaces[&g].place(body, frame, p, Quat::IDENTITY).unwrap()
-    }).collect();
+    let mut town = Town::new(
+        r.tree().frozen(),
+        g,
+        Doors::new(r.header().clone(), tree_rules(), r.tree().to_state().next),
+    )
+    .unwrap();
+    let frame = Frame {
+        node: g,
+        slot: None,
+    };
+    let placed: Vec<_> = positions()
+        .into_iter()
+        .map(|(body, p)| {
+            town.surfaces[&g]
+                .place(body, frame, p, Quat::IDENTITY)
+                .unwrap()
+        })
+        .collect();
     for body in &placed {
         let to = Vec3::new(body.pose.position.x, 0, body.pose.position.z - 2_000_000);
-        assert!(town.walks_straight(body, to), "the actual carrier controller path is clear");
+        assert!(
+            town.walks_straight(body, to),
+            "the actual carrier controller path is clear"
+        );
     }
     let mut b = Bodies::new(town, 50_000)?;
-    for body in placed { b.add_body(humanoid(), body)?; }
+    for body in placed {
+        b.add_body(humanoid(), body)?;
+    }
     Ok(b)
 }
 
@@ -79,32 +115,68 @@ impl Clock {
         cfg.measures = false;
         cfg.tick = Duration::from_micros(tick_us);
         cfg.bodies = Some(Box::new(move |_| native_bodies(blocked)));
-        cfg.engine = Some((tree_rules(), vec![activity(CARRY, ["test:front", "test:back"])]));
-        let Json::Obj(mut kinds) = entries() else { unreachable!() };
+        cfg.engine = Some((
+            tree_rules(),
+            vec![activity(CARRY, ["test:front", "test:back"])],
+        ));
+        let Json::Obj(mut kinds) = entries() else {
+            unreachable!()
+        };
         kinds.iter_mut().find(|(k, _)| k == PLANK).unwrap().1 = panel();
-        let rules = Rules { kinds: Json::Obj(kinds).into(), moves: Json::Obj(Vec::new()) };
+        let rules = Rules {
+            kinds: Json::Obj(kinds).into(),
+            moves: Json::Obj(Vec::new()),
+        };
         let world = answers::start(fixture(blocked), rules, store.clone(), cfg).unwrap();
-        Self { run: Run { world, store, path: std::path::PathBuf::new() }, sequences: BTreeMap::new() }
+        Self {
+            run: Run {
+                world,
+                store,
+                path: std::path::PathBuf::new(),
+            },
+            sequences: BTreeMap::new(),
+        }
     }
 
     fn to(&self, tick: i64) {
         let (done, ran) = channel();
-        self.run.world.events.send(answers::Event::RunTo { tick, done }).unwrap();
-        ran.recv_timeout(Duration::from_secs(20)).expect("the native clock finishes");
+        self.run
+            .world
+            .events
+            .send(answers::Event::RunTo { tick, done })
+            .unwrap();
+        ran.recv_timeout(Duration::from_secs(20))
+            .expect("the native clock finishes");
     }
 
-    fn ask(&mut self, tick: i64, soul: Id, verb: &str, target: Id,
-        parameters: BTreeMap<u64, Value>) -> Receiver<Vec<u8>> {
+    fn ask(
+        &mut self,
+        tick: i64,
+        soul: Id,
+        verb: &str,
+        target: Id,
+        parameters: BTreeMap<u64, Value>,
+    ) -> Receiver<Vec<u8>> {
         let sequence = self.sequences.entry(soul).or_default();
         *sequence += 1;
         let bytes = intent_bytes(soul, *sequence, verb, Some(target), parameters);
         let (reply, rx) = channel();
-        self.run.world.events.send(answers::Event::ArrivalAt { tick, bytes, reply }).unwrap();
+        self.run
+            .world
+            .events
+            .send(answers::Event::ArrivalAt { tick, bytes, reply })
+            .unwrap();
         rx
     }
 
-    fn act(&mut self, tick: i64, soul: Id, verb: &str, target: Id,
-        parameters: BTreeMap<u64, Value>) -> Vec<u64> {
+    fn act(
+        &mut self,
+        tick: i64,
+        soul: Id,
+        verb: &str,
+        target: Id,
+        parameters: BTreeMap<u64, Value>,
+    ) -> Vec<u64> {
         let rx = self.ask(tick, soul, verb, target, parameters);
         self.to(tick + 1);
         terminal(&rx).unwrap_or_else(|why| panic!("{verb}: {why}"))
@@ -112,8 +184,10 @@ impl Clock {
 }
 
 fn terminal(rx: &Receiver<Vec<u8>>) -> Result<Vec<u64>, String> {
-    rx.try_iter().find(|f| answers::progress_of(f).is_none())
-        .map(|f| answer_in(&f).1).expect("an actual terminal answer")
+    rx.try_iter()
+        .find(|f| answers::progress_of(f).is_none())
+        .map(|f| answer_in(&f).1)
+        .expect("an actual terminal answer")
 }
 
 struct Audit {
@@ -126,12 +200,33 @@ struct Audit {
 
 fn audit(clock: &Clock, blocked: bool, activity: Id) -> Audit {
     let mut r = fixture(blocked);
-    let mut feet: BTreeMap<Id, Pose> = positions().into_iter().map(|(body, p)| (body, Pose {
-        frame: Frame { node: ground(), slot: None }, position: p, orientation: Quat::IDENTITY,
-        support: Support::Surface { surface: ground(), height: 0 },
-    })).collect();
-    let mut out = Audit { violations: Vec::new(), legal_carried: 0, released: false,
-        blocked: false, end: BTreeMap::new() };
+    let mut feet: BTreeMap<Id, Pose> = positions()
+        .into_iter()
+        .map(|(body, p)| {
+            (
+                body,
+                Pose {
+                    frame: Frame {
+                        node: ground(),
+                        slot: None,
+                    },
+                    position: p,
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: ground(),
+                        height: 0,
+                    },
+                },
+            )
+        })
+        .collect();
+    let mut out = Audit {
+        violations: Vec::new(),
+        legal_carried: 0,
+        released: false,
+        blocked: false,
+        end: BTreeMap::new(),
+    };
     let mut original_holds = None;
     let mut original_members = None;
     let fixed = carry::Fixed::of(r.tree(), ground()).unwrap();
@@ -139,39 +234,66 @@ fn audit(clock: &Clock, blocked: bool, activity: Id) -> Audit {
     let mut last_material = None;
     let bytes = clock.run.store.0.lock().unwrap().bytes.clone();
     for (index, record) in recover(&bytes).unwrap().records.into_iter().enumerate() {
-        if sim::recorder::is_input(&record) { continue; }
+        if sim::recorder::is_input(&record) {
+            continue;
+        }
         let part = Part::read(&record).unwrap();
         if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
             for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
-                if feet.contains_key(&body) { feet.insert(body, pose); }
+                if feet.contains_key(&body) {
+                    feet.insert(body, pose);
+                }
             }
         }
         for event in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
             if event.name.as_str() == "souls:carry-set-down" {
-                out.blocked |= event.fields.values().any(|v|
-                    matches!(v, Value::Text(t) if t.as_str() == "souls:carry-blocked"));
+                out.blocked |= event
+                    .fields
+                    .values()
+                    .any(|v| matches!(v, Value::Text(t) if t.as_str() == "souls:carry-blocked"));
             }
         }
         r.apply(&part).expect("each native Part replays");
         let tree = r.tree();
         let Some(holds) = worldd::engine::holds_on(tree, activity) else {
-            assert!(original_holds.is_none() || out.released,
-                "contacts cannot disappear before a genuine release");
+            assert!(
+                original_holds.is_none() || out.released,
+                "contacts cannot disappear before a genuine release"
+            );
             continue;
         };
-        let material = sim::ground::scene::xform_to(tree, tree.handle(plank()).unwrap(),
-            tree.handle(ground()).unwrap()).unwrap();
+        let material = sim::ground::scene::xform_to(
+            tree,
+            tree.handle(plank()).unwrap(),
+            tree.handle(ground()).unwrap(),
+        )
+        .unwrap();
         let material_pose = (material.pos, material.rot);
-        assert_eq!(holds.load, plank(), "the original material remains authoritative");
+        assert_eq!(
+            holds.load,
+            plank(),
+            "the original material remains authoritative"
+        );
         assert_eq!(holds.holds.len(), 2, "no invented or dropped holder");
-        let identity: Vec<_> = holds.holds.iter().map(|h|
-            (h.body, h.grip.clone(), h.hands)).collect();
+        let identity: Vec<_> = holds
+            .holds
+            .iter()
+            .map(|h| (h.body, h.grip.clone(), h.hands))
+            .collect();
         match &original_holds {
             None => original_holds = Some(identity),
-            Some(original) => assert_eq!(&identity, original, "original joins keep the same contacts"),
+            Some(original) => {
+                assert_eq!(&identity, original, "original joins keep the same contacts")
+            }
         }
         for pose in feet.values() {
-            assert_eq!(pose.support, Support::Surface { surface: ground(), height: 0 });
+            assert_eq!(
+                pose.support,
+                Support::Surface {
+                    surface: ground(),
+                    height: 0
+                }
+            );
         }
         if holds.phase == grips::RELEASED {
             if let Some(previous) = last_material {
@@ -181,34 +303,63 @@ fn audit(clock: &Clock, blocked: bool, activity: Id) -> Audit {
             }
             last_material = Some(material_pose);
             out.released = true;
-            assert_eq!(parent(&r, plank()), (Some(ground()), None), "real transfer to the ground");
-            assert!(matches!(tree.node(tree.handle(plank()).unwrap()).unwrap().place().unwrap().support,
-                Support::Surface { surface, .. } if surface == ground()));
+            assert_eq!(
+                parent(&r, plank()),
+                (Some(ground()), None),
+                "real transfer to the ground"
+            );
+            assert!(
+                matches!(tree.node(tree.handle(plank()).unwrap()).unwrap().place().unwrap().support,
+                Support::Surface { surface, .. } if surface == ground())
+            );
             continue;
         }
-        assert_eq!(parent(&r, plank()), (Some(activity), Some(carry::SLOT)),
-            "only the original carry owns the held material");
+        assert_eq!(
+            parent(&r, plank()),
+            (Some(activity), Some(carry::SLOT)),
+            "only the original carry owns the held material"
+        );
         let members = replica::activity::Node::from_fields(
-            tree.node(tree.handle(activity).unwrap()).unwrap().fields()).unwrap().members;
-        assert_eq!(members.iter().map(|m| m.body).collect::<Vec<_>>(), vec![w1(), w2()]);
+            tree.node(tree.handle(activity).unwrap()).unwrap().fields(),
+        )
+        .unwrap()
+        .members;
+        assert_eq!(
+            members.iter().map(|m| m.body).collect::<Vec<_>>(),
+            vec![w1(), w2()]
+        );
         match &original_members {
             None => original_members = Some(members.clone()),
-            Some(original) => assert_eq!(&members, original, "original join intents and links stay authoritative"),
+            Some(original) => assert_eq!(
+                &members, original,
+                "original join intents and links stay authoritative"
+            ),
         }
         for member in &members {
-            let (ty, ends, owner, _) = tree.link(member.link).expect("the actual membership link remains");
+            let (ty, ends, owner, _) = tree
+                .link(member.link)
+                .expect("the actual membership link remains");
             assert_eq!(ty.as_str(), replica::activity::MEMBER);
             assert_eq!(ends, [member.body, activity]);
             assert_eq!(owner, replica::world_model::End::Second);
         }
         // Sweep the actual material poses, including any change of its local slot pose.
         let material_load = load.held_at(Vec3::ZERO, Quat::IDENTITY).unwrap();
-        carry::node_way(&fixed, &material_load, 0,
-            last_material.unwrap_or(material_pose), material_pose)
-            .expect("the actual load sweep between every held sample clears fixed geometry");
+        carry::node_way(
+            &fixed,
+            &material_load,
+            0,
+            last_material.unwrap_or(material_pose),
+            material_pose,
+        )
+        .expect("the actual load sweep between every held sample clears fixed geometry");
         last_material = Some(material_pose);
-        let x = sim::ground::scene::xform_to(tree, tree.handle(plank()).unwrap(),
-            tree.handle(ground()).unwrap()).unwrap();
+        let x = sim::ground::scene::xform_to(
+            tree,
+            tree.handle(plank()).unwrap(),
+            tree.handle(ground()).unwrap(),
+        )
+        .unwrap();
         let mut legal = true;
         for hold in &holds.holds {
             let body = feet.get(&hold.body).expect("a real original carrier");
@@ -220,12 +371,16 @@ fn audit(clock: &Clock, blocked: bool, activity: Id) -> Audit {
                 let above = hand.y - body.position.y;
                 if horizontal > i128::from(carry::GRIP_REACH) || above > 2_060_000 {
                     legal = false;
-                    out.violations.push(format!("Part {index}, {:?}: hand {horizontal} um, height {above} um",
-                        part.rest.get(&answers::TICK)));
+                    out.violations.push(format!(
+                        "Part {index}, {:?}: hand {horizontal} um, height {above} um",
+                        part.rest.get(&answers::TICK)
+                    ));
                 }
             }
         }
-        if legal && holds.phase == grips::CARRY { out.legal_carried += 1; }
+        if legal && holds.phase == grips::CARRY {
+            out.legal_carried += 1;
+        }
     }
     out.end = feet.into_iter().map(|(id, p)| (id, p.position)).collect();
     out
@@ -241,20 +396,49 @@ fn run_case(blocked: bool, tick_us: u64) -> Audit {
     carry::way(&fixed, &load, ends, ends, &[]).expect("last safe pose admitted");
     let proposed = ([f.x, f.z - 70_000], [b.x, b.z - 70_000]);
     let checked = carry::way(&fixed, &load, ends, proposed, &[]);
-    if blocked { assert_eq!(checked.unwrap_err().name, "carry-load-blocked"); }
-    else { checked.expect("same carry step is clear without the post"); }
+    if blocked {
+        assert_eq!(checked.unwrap_err().name, "carry-load-blocked");
+    } else {
+        checked.expect("same carry step is clear without the post");
+    }
     let mut clock = Clock::new(blocked, tick_us);
-    let entries = clock.act(1, front, "activity:propose", ground(),
-        p(&[(1, Value::Text(name(&fullname(CARRY))))]));
+    let entries = clock.act(
+        1,
+        front,
+        "activity:propose",
+        ground(),
+        p(&[(1, Value::Text(name(&fullname(CARRY))))]),
+    );
     let activity = clock.run.created(&entries, CARRY);
-    clock.act(3, front, "activity:join", activity, p(&[(1, Value::Text(name("test:front")))]));
-    clock.act(5, back, "activity:join", activity, p(&[(1, Value::Text(name("test:back")))]));
+    clock.act(
+        3,
+        front,
+        "activity:join",
+        activity,
+        p(&[(1, Value::Text(name("test:front")))]),
+    );
+    clock.act(
+        5,
+        back,
+        "activity:join",
+        activity,
+        p(&[(1, Value::Text(name("test:back")))]),
+    );
     clock.act(7, front, "activity:start", activity, BTreeMap::new());
-    clock.act(9, front, "carry:lift", activity, p(&[(1, plank().to_value())]));
+    clock.act(
+        9,
+        front,
+        "carry:lift",
+        activity,
+        p(&[(1, plank().to_value())]),
+    );
     clock.to(40);
     let ready = audit(&clock, blocked, activity);
-    assert!(ready.legal_carried > 0 && ready.violations.is_empty(),
-        "a genuinely admitted, reachable carried sample precedes movement: {:?}", ready.violations);
+    assert!(
+        ready.legal_carried > 0 && ready.violations.is_empty(),
+        "a genuinely admitted, reachable carried sample precedes movement: {:?}",
+        ready.violations
+    );
     // Ordinary input drives the leader; native activity-owned follow drives the other carrier.
     let mut destination = point(Vec3::new(f.x, 0, f.z - 2_000_000));
     destination.insert(4, activity.to_value());
@@ -272,7 +456,10 @@ fn run_case(blocked: bool, tick_us: u64) -> Audit {
     }
     let out = audit(&clock, blocked, activity);
     clock.run.world.stop();
-    assert!(out.released, "audit continues through native lowering and genuine release");
+    assert!(
+        out.released,
+        "audit continues through native lowering and genuine release"
+    );
     out
 }
 
@@ -280,22 +467,37 @@ fn run_case(blocked: bool, tick_us: u64) -> Audit {
 fn i6300_blocked_load_holds_real_controllers_until_genuine_release() {
     let out = run_case(true, 50_000);
     assert!(out.blocked, "the existing named blocked-lowering path runs");
-    assert!(out.violations.is_empty(), "active held hands stay within 700000 um in every Part: {:?}", out.violations);
+    assert!(
+        out.violations.is_empty(),
+        "active held hands stay within 700000 um in every Part: {:?}",
+        out.violations
+    );
 }
 
 #[test]
 fn i6300_catch_up_world_tick_keeps_resulting_parts_reachable() {
     let out = run_case(true, 100_000);
     assert!(out.blocked);
-    assert!(out.violations.is_empty(), "catch-up resulting Parts must keep active hands reachable: {:?}", out.violations);
+    assert!(
+        out.violations.is_empty(),
+        "catch-up resulting Parts must keep active hands reachable: {:?}",
+        out.violations
+    );
 }
 
 #[test]
 fn i6300_unobstructed_ordinary_leader_and_activity_follower_advance() {
     let out = run_case(false, 50_000);
     assert!(!out.blocked);
-    assert!(out.violations.is_empty(), "unobstructed contacts remain reachable: {:?}", out.violations);
+    assert!(
+        out.violations.is_empty(),
+        "unobstructed contacts remain reachable: {:?}",
+        out.violations
+    );
     for (body, start) in positions() {
-        assert!(out.end[&body].z < start.z - 1_000_000, "both real controllers advance normally");
+        assert!(
+            out.end[&body].z < start.z - 1_000_000,
+            "both real controllers advance normally"
+        );
     }
 }
