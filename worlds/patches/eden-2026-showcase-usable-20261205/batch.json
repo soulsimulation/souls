@@ -8,7 +8,6 @@
   },
   "views": [
     {"name": "classroom-desks", "from": [48, 7, -1], "at": [42, 0.8, -9], "fov": 55},
-    {"name": "classroom-desk", "from": [41, 3.2, 2.8], "at": [37.6, 0.6, -1.8], "fov": 55},
     {"name": "chapel-lectern", "from": [279.8, 5.6, 104.8], "at": [277.5, 4.0, 100.6], "fov": 60},
     {"name": "abbey-lectern", "from": [-160.5, 4.6, 104.5], "at": [-163.8, 3.3, 102.7], "fov": 60},
     {"name": "commons-notices", "from": [10.5, 2.0, -20.8], "at": [10, 1.35, -24], "fov": 50},
