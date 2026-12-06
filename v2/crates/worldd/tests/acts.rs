@@ -1610,6 +1610,8 @@ fn i4575_two_souls_asking_for_a_place_at_once_are_given_different_places() {
 mod attend;
 #[path = "acts/borrowed.rs"]
 mod borrowed;
+#[path = "acts/crank_lamp.rs"]
+mod crank_lamp;
 #[path = "acts/crowd_5605.rs"]
 mod crowd_5605;
 #[path = "acts/effect_refused.rs"]

@@ -507,9 +507,9 @@ test('D2b: a moved world never gets an old process: page, views, reads, Explore,
   for (const path of ['/v1/world/snapshot?defs=ref&cols=1', '/v1/scene', '/v1/kernel', '/v1/items', '/v1/world/souls']) {
     const r = await get(path); assert.equal(r.status, 404, path); assert.equal((await r.json()).code, 'world.new-engine', path);
   }
-  // no MCP: a plain 410 that points to the For agents page, never the old world's endpoint
+  // #6198: MCP is the chat-app connector's, behind the front door: here it is not found, never the old world's endpoint
   const mcp = await fetch(`${base}/w/eden/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
-  assert.equal(mcp.status, 410); assert.match(await mcp.text(), /^Souls does not serve MCP\..*\/docs\/for-agents\n$/);
+  assert.equal(mcp.status, 404); assert.equal((await mcp.json()).code, 'mcp.not-here');
   // the page's polled reads are never a 404, with nothing published either (the release walk fails on any same-origin 404)
   for (const path of ['/v1/world/visitors', '/v1/world/context', '/v1/world/context?q=pond']) assert.equal((await get(path)).status, 200, path);
   const seq = await get('/v1/world/seq'); assert.equal(seq.status, 200); assert.deepEqual(await seq.json(), { seq: 0, entities: 0 }, 'nothing published: seq 0');

@@ -15,11 +15,11 @@ test('all released presets have measured admitted classes, exact resources and i
   const out = process.env.B15_BODY_ASSETS; assert.ok(out, 'actual importer output is required');
   const files = new Map(bodyAssetFiles(out).map((file) => [file.path, file.bytes]));
   const catalogue = JSON.parse(files.get('bodies.json')!.toString('utf8'));
-  assert.deepEqual(catalogue.bodies.map((b: { preset: string }) => b.preset).sort(), [...FLOATER_MODELS.map((m) => m.id), 'pip', 'monster', 'ghost', 'centaur', ...CREATURE_IDS].sort());
+  assert.deepEqual(catalogue.bodies.map((b: { preset: string }) => b.preset).sort(), [...FLOATER_MODELS.map((m) => m.id), 'pip', 'monster', 'ghost', 'centaur', ...CREATURE_IDS, ...Object.keys(REVISIONS).flatMap(earlier)].sort());
   assert.deepEqual(catalogue.legacyDefaults, legacyDefaults);
-  const radii: Record<string, number> = { small: 200, standard: 280, large: 500, giant: 1300 };
+  const radii: Record<string, number> = { small: 200, standard: 280, medium: 390, large: 500, giant: 1300 };
   for (const body of catalogue.bodies) {
-    assert.deepEqual(body.legacy, [legacyBody(body.preset, body.hover)], 'released BODY-v1 fields stay exact');
+    assert.deepEqual(body.legacy, [legacyBody(body.preset.replace(/@\d+$/, ''), body.hover)], 'released BODY-v1 fields stay exact');
     const entry = JSON.parse(files.get(body.entry)!.toString('utf8')), kind = files.get(body.entry.replace(/\.json$/, '.diag'))!;
     assert.equal(createHash('sha256').update(kind).digest('hex'), body.hash);
     assert.equal(entry.kindHash, body.hash, 'companion metadata belongs to this exact native kind');
@@ -72,11 +72,46 @@ const RELEASED: Record<string, string> = {
   'dog': 'e8da6431f615ae18c89a802f5398495e3e122e1afc2ab8a51a12c69740b30570',
 };
 
-test('every released preset keeps its released hash, on any machine', () => {
+// A preset's later revisions, oldest first: a new revision worn by the preset's name. Each earlier one stays in the
+// catalogue as `<preset>@<k>`, its bytes and its files unchanged, so a Soul or a world that recorded its hash keeps it.
+// Append only: a pinned revision never changes.
+// #6265: revision 2 of pip and monster, their footprint measured standing and walking (`LOCOMOTION`), not every clip.
+// #6268: the presets the medium class (390 mm) newly fits, each a revision in class `medium`.
+const REVISIONS: Record<string, string[]> = {
+  'verdelis': ['8907f78a81ce1e835ef7c1e8a846ae2712e50973928cfe6d6140fe0437f83edf'],
+  'kweku': ['f1d1e9591964362b1c5f005610b1287d7b86138c8a721e2017f49b28a511affc'],
+  'mycos': ['88445dcb73229c8838c416580be27de1a1e2b20e97fad2ca82f626f2560acab2'],
+  'ada': ['2ca860d5ed08977b012466ea581883327268e2cec00f5ef601357f11914e6367'],
+  'shuijing': ['0f728def8e17a9c106ec42b584a26cfc84843b522b83c999927ce3ba9f9731dd'],
+  'nyx': ['fd79d7bda967971ed94e1084eb676062f9fd2e31d3ceda1db575b6b7bfbef7cf'],
+  'green-patterns-blue': ['24d1305d3e3fd2ac0079d6f51c58192fdd49e9cb9829cd8e2b3a2762c4d618ca'],
+  'chebel': ['e5f3620d4d7b17edd75600a81e2893037241765436a54fd748c5075a65a96000'],
+  'colors-lemuet': ['64bd216a54ab47acc5c0698b361bdc94bf5c4f296e9118770de99c055291a83a'],
+  'crystal-freeman': ['936b0c309b736c17b48902311d5c69e4d71521b195367ec6d96726ddc148c4e1'],
+  'dark-blue': ['deebb1e47ec9b4f3ef453d85ce14109a335a63a9c842da696a26aa33466309ad'],
+  'green-brains-out': ['27afdbe711ea275b61d64951f485a8d669713596bb81ea88e0ffba9f70a3def5'],
+  'pip': ['4b47bc5a91a16b548b117cb1fa2a9bf13aafb42e28b71b042d879348214c8767', 'ec977ffc92ea5435cdbcb33e8f92df4bae2b9e86412ceaf68164a815e0197a15'],
+  'monster': ['bba1e933b535d802f074c9fbfaf0c8c32ba760489f7634ae97739d225c28aaa4'],
+  'ghost': ['1dd643ed454a10dacc383f383fabf6d91eb80e0ab4ce8f80a06e6cd776ea873b'],
+};
+/** The catalogue's names for a preset's earlier revisions: `<preset>@1` … `<preset>@<n-1>`. */
+const earlier = (preset: string) => (REVISIONS[preset] ?? []).map((_, k) => `${preset}@${k + 1}`);
+
+test('every released preset keeps its released hash, on any machine; a new revision is worn by the name', () => {
   const out = process.env.B15_BODY_ASSETS; assert.ok(out, 'actual importer output is required');
   const catalogue = JSON.parse(readFileSync(join(out, 'bodies.json'), 'utf8'));
-  for (const body of catalogue.bodies) if (body.preset in RELEASED) assert.equal(body.hash, RELEASED[body.preset], `${body.preset} changed its released hash`);
-  for (const preset of Object.keys(RELEASED)) assert.ok(catalogue.bodies.some((b: { preset: string }) => b.preset === preset), `${preset} is still released`);
+  const row = (preset: string) => catalogue.bodies.find((b: { preset: string }) => b.preset === preset);
+  for (const [preset, hash] of Object.entries(RELEASED)) {
+    const hashes = [hash, ...REVISIONS[preset] ?? []];
+    earlier(preset).forEach((name, k) => assert.equal(row(name)?.hash, hashes[k], `${name} keeps its bytes`));
+    assert.equal(row(preset)?.hash, hashes.at(-1), `${preset} by name wears its newest revision`);
+  }
+  // #6268: a revision the medium class made is in it; the revision before it keeps its class.
+  for (const preset of ['verdelis', 'pip', 'ghost']) {
+    assert.equal(row(preset).size, 'medium', `${preset} is medium`);
+    assert.equal(row(earlier(preset).at(-1)!).size, 'large', `${preset}'s earlier revision stays large`);
+  }
+  assert.equal(new Set(catalogue.bodies.map((b: { hash: string }) => b.hash)).size, catalogue.bodies.length, 'one row per hash');
 });
 
 test('a released creature is installed from its pinned bytes; a changed byte is refused', () => {
