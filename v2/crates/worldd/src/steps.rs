@@ -2540,7 +2540,9 @@ mod selection_tests {
         );
     }
 
-    /// Static native admission only: neither branch is an executed joined build or a live pose edit.
+    /// Static native admission: the original recorded sweep stays blocked, while the
+    /// admitted aligned and exact-offered plans keep their checked sweeps and schedules.
+    /// Neither branch executes its controller, material track, release or step aside here.
     #[test]
     fn adjacent_sheet_feed_distinguishes_recorded_and_exact_offered_poses() {
         let _ = adjacent_sheet_native_admission(replica::pose::Quat::IDENTITY, false);
@@ -3172,10 +3174,57 @@ mod selection_tests {
             eprintln!(
                 "isolated native sheet admission exact={exact}; from={from:?}; offered={offered:?}; result={result:?}"
             );
+            // The recorded straight-up/then-slide path still meets the adjacent sheet.
+            // Admission now selects the approved alignment only after this load sweep fails.
+            let original_via = (Vec3::new(from.0.x, to.0.y, from.0.z), from.1);
+            let original_sweeps = clear(&tree, from, original_via)
+                .and_then(|()| clear(&tree, original_via, to));
             if !exact {
-                let error = result.expect_err("recorded adjacent-sheet obstruction");
+                let error = original_sweeps.expect_err("recorded original sweep stays blocked");
                 assert_eq!(error.name, "part.way-blocked");
                 assert!(error.detail.contains("64086"));
+            }
+            let admitted = result.expect("both recorded and exact-offered feeds are admitted");
+            clear(&tree, from, admitted.via).expect("admitted first load sweep");
+            clear(&tree, admitted.via, to).expect("admitted second load sweep");
+            let tick = sim::activity::carry::HOIST_TICK;
+            for k in 0..=admitted.rise / tick {
+                let node = sim::activity::carry::between(
+                    from,
+                    admitted.via,
+                    (0, admitted.rise),
+                    k * tick,
+                )
+                .unwrap();
+                out_of_reach(&carriers, node)
+                    .expect("both actual hand contacts reach every first-leg sample");
+            }
+            if !exact {
+                assert_eq!(admitted.via.0.z, -23_393_000);
+                assert_eq!(admitted.via.1, Quat::IDENTITY);
+                assert_eq!(admitted.rise, 2_400_000);
+                assert_eq!(admitted.walks.len(), 1);
+                let [(released, release_at)] = admitted.lets.as_slice() else {
+                    panic!("one scheduled release: {:?}", admitted.lets);
+                };
+                assert_eq!(*release_at, 2_650_000);
+                let [(aside, aside_at)] = admitted.asides.as_slice() else {
+                    panic!("one scheduled step aside: {:?}", admitted.asides);
+                };
+                assert_eq!((aside.body, *aside_at), (*released, *release_at));
+                assert_eq!(apart(aside.from, aside.to), 600_000);
+                // A successful aligned alternative never bypasses a blocked aligned sweep.
+                // This is an explicit refusal injection, independent of the native-site sweeps above.
+                let blocked = Feed {
+                    clear: &|_: &Tree, _, _| {
+                        Err(refusal("part.way-blocked", "both feed paths blocked"))
+                    },
+                    ..feed
+                };
+                let error = fed(&tree, &carriers, from, to, &blocked)
+                    .expect_err("blocking both paths still refuses the complete feed");
+                assert_eq!(error.name, "part.way-blocked");
+                assert_eq!(error.detail, "both feed paths blocked");
             }
             assert_eq!(acts.members(crew).unwrap().len(), 2);
             assert_eq!(
