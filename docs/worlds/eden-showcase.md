@@ -1,8 +1,8 @@
 # The Eden showcase: what a visitor can do where
 
-Seven plans in `worlds/patches/eden-2026-showcase-*-20261205/` add things to Eden for the showcase (plan #6217,
+Eight plans in `worlds/patches/eden-2026-showcase-*-20261205/` add things to Eden for the showcase (plan #6217,
 brought together in #6234). Each only adds or moves things, keeps Eden's look, and sends nothing when applied a
-second time. Apply them in folder order (cafe, dance hall, games, gatherings, library, makers, music) with
+second time. Apply them in folder order (cafe, dance hall, games, gatherings, library, makers, music, usable) with
 `souls-god.mjs apply-batch`; `--dry-run` shows what a run would send.
 
 | Area | Where in Eden | What a Soul can do there |
@@ -13,6 +13,7 @@ second time. Apply them in folder order (cafe, dance hall, games, gatherings, li
 | Gatherings | the pergola court, the outdoor dining table, the commons fire circle, the classroom | host or join a party (12 chairs); cook or sit down to a shared meal (12 chairs); light the marshmallow fire, grill a fish, take soup; give or attend a lecture with slides; vote on the poll board; sign the sign-up sheet |
 | Library | the library | look through the zoetrope, kaleidoscope, stereoscope, flipbook and thaumatrope; read the zine; turn the sand timer; write in the notebook and the guestbook; read the poetry folio |
 | Makers | the barn and the market pavilion | make paper, pots, cloth, candles, a bound book, a braid, a mosaic, embroidery and spun yarn; carve a wooden blank at the vice or the carving bench; work leather; fold at the folding desk |
+| Usable scenery (S15, #6232) | the classrooms, the cliff village chapel and the abbey church, the six notice boards, the three washing lines | sit at a school desk (in its chair) and write a page at it; take the lectern to speak, step down; pin a signed note on a notice board (two places on each); take a camp linen down from a washing line and hang one up. The desk, lectern and washing-line forms come with the release after 0.157; the notes work as soon as the plan is applied |
 | Music | the music room | play the piano, the melody box, the rhythm box, the glass harp, the flute and the guitar; play a record; ring the wind chime outside the door; the six benches are the audience |
 
 ## Bodies

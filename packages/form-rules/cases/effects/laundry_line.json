@@ -1,0 +1,7 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:laundry_line (Eden showcase S15, #6232): a held camp linen is hung on the line, then taken down into the hand.",
+ "cases": [
+  {"name": "laundry_line_hang_then_take_down", "state": {"actor": "b1", "nodes": {"room": {"loose": ["b1", "d1"]}, "d1": {"kind": "eden:laundry_line"}, "b1": {"hands": {"left": "l1", "right": null}}, "l1": {"kind": "eden:camp_linen"}}}, "do": [{"act": {"this": "d1", "form": "hang", "args": {"linen": "l1"}}, "receipt": "ll1", "expect": {"verdict": "yes", "changes": [{"change": "reparent", "node": "l1", "to": {"node": "d1", "slot": "line"}}], "events": [{"event": "eden:hung_up", "node": "d1", "changes": [0]}]}}, {"act": {"this": "d1", "form": "take_down", "args": {"linen": "l1"}}, "receipt": "ll2", "expect": {"verdict": "yes", "changes": [{"change": "reparent", "node": "l1", "to": {"node": "b1", "hand": "left"}}], "events": [{"event": "eden:taken_down", "node": "d1", "changes": [0]}]}}], "after": {"d1": {"kind": "eden:laundry_line", "slots": {"line": []}}, "b1": {"hands": {"left": "l1", "right": null}}}}
+ ]
+}

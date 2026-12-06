@@ -1,0 +1,37 @@
+{
+  "schema": "souls-named-batch/1",
+  "world": "eden-2026",
+  "issue": 6232,
+  "note": "Eden showcase S15 (#6232, plan #6217): scenery made usable where it stands. Each of Eden's six notice boards gets two pinned notes, places for a signed note any Soul may pin and only its author takes down, set on the board's frame clear of its sign and its painted notes. Each of the three washing lines gets two camp linens hung on it, for a Soul to take down and hang up again. The school desks (sit at the desk in its chair, write a page) and the chapel lectern (take the lectern to speak, step down) need nothing placed: their forms are the entries' own. The linens go on the line's slot, which the next release brings (eden:laundry_line's own entry): until then those six ops are refused and left, and a later run places them. Only adds things; removes nothing; names never change, so a second run sends nothing.",
+  "counts": {
+    "place": 18
+  },
+  "views": [
+    {"name": "classroom-desks", "from": [48, 7, -1], "at": [42, 0.8, -9], "fov": 55},
+    {"name": "classroom-desk", "from": [41, 3.2, 2.8], "at": [37.6, 0.6, -1.8], "fov": 55},
+    {"name": "chapel-lectern", "from": [279.8, 5.6, 104.8], "at": [277.5, 4.0, 100.6], "fov": 60},
+    {"name": "abbey-lectern", "from": [-160.5, 4.6, 104.5], "at": [-163.8, 3.3, 102.7], "fov": 60},
+    {"name": "commons-notices", "from": [10.5, 2.0, -20.8], "at": [10, 1.35, -24], "fov": 50},
+    {"name": "washing-line", "from": [36.5, 2.5, 22.8], "at": [33.5, 1.3, 20.6], "fov": 60}
+  ],
+  "ops": [
+    {"op": "place", "name": "showcase-usable-commons-notices-note-1", "kind": "eden:pinned_note", "in": "commons-notices", "at": [-0.48, 1.0, 0.062], "yaw": 0, "title": "Note on the commons board"},
+    {"op": "place", "name": "showcase-usable-commons-notices-note-2", "kind": "eden:pinned_note", "in": "commons-notices", "at": [0.48, 1.42, 0.062], "yaw": 0, "title": "Note on the commons board"},
+    {"op": "place", "name": "showcase-usable-harbour-notices-note-1", "kind": "eden:pinned_note", "in": "harbour-notices", "at": [-0.48, 1.0, 0.062], "yaw": 0, "title": "Note on the harbour board"},
+    {"op": "place", "name": "showcase-usable-harbour-notices-note-2", "kind": "eden:pinned_note", "in": "harbour-notices", "at": [0.48, 1.42, 0.062], "yaw": 0, "title": "Note on the harbour board"},
+    {"op": "place", "name": "showcase-usable-street-notices-1-note-1", "kind": "eden:pinned_note", "in": "street-notice-board-noticeboard-1", "at": [-0.48, 1.0, 0.062], "yaw": 0, "title": "Note on the street board"},
+    {"op": "place", "name": "showcase-usable-street-notices-1-note-2", "kind": "eden:pinned_note", "in": "street-notice-board-noticeboard-1", "at": [0.48, 1.42, 0.062], "yaw": 0, "title": "Note on the street board"},
+    {"op": "place", "name": "showcase-usable-street-notices-2-note-1", "kind": "eden:pinned_note", "in": "street-notice-board-noticeboard-2", "at": [-0.48, 1.0, 0.062], "yaw": 0, "title": "Note on the street board"},
+    {"op": "place", "name": "showcase-usable-street-notices-2-note-2", "kind": "eden:pinned_note", "in": "street-notice-board-noticeboard-2", "at": [0.48, 1.42, 0.062], "yaw": 0, "title": "Note on the street board"},
+    {"op": "place", "name": "showcase-usable-street-notices-3-note-1", "kind": "eden:pinned_note", "in": "street-notice-board-noticeboard-3", "at": [-0.48, 1.0, 0.062], "yaw": 0, "title": "Note on the street board"},
+    {"op": "place", "name": "showcase-usable-street-notices-3-note-2", "kind": "eden:pinned_note", "in": "street-notice-board-noticeboard-3", "at": [0.48, 1.42, 0.062], "yaw": 0, "title": "Note on the street board"},
+    {"op": "place", "name": "showcase-usable-street-notices-5-note-1", "kind": "eden:pinned_note", "in": "street-notice-board-noticeboard-5", "at": [-0.48, 1.0, 0.062], "yaw": 0, "title": "Note on the street board"},
+    {"op": "place", "name": "showcase-usable-street-notices-5-note-2", "kind": "eden:pinned_note", "in": "street-notice-board-noticeboard-5", "at": [0.48, 1.42, 0.062], "yaw": 0, "title": "Note on the street board"},
+    {"op": "place", "name": "showcase-usable-washing-line-1-linen-1", "kind": "eden:camp_linen", "in": "street-laundry-line-laundryline-1", "slot": 1, "title": "Linen on the washing line"},
+    {"op": "place", "name": "showcase-usable-washing-line-1-linen-2", "kind": "eden:camp_linen", "in": "street-laundry-line-laundryline-1", "slot": 1, "title": "Linen on the washing line"},
+    {"op": "place", "name": "showcase-usable-washing-line-3-linen-1", "kind": "eden:camp_linen", "in": "street-laundry-line-laundryline-3", "slot": 1, "title": "Linen on the washing line"},
+    {"op": "place", "name": "showcase-usable-washing-line-3-linen-2", "kind": "eden:camp_linen", "in": "street-laundry-line-laundryline-3", "slot": 1, "title": "Linen on the washing line"},
+    {"op": "place", "name": "showcase-usable-washing-line-4-linen-1", "kind": "eden:camp_linen", "in": "street-laundry-line-laundryline-4", "slot": 1, "title": "Linen on the washing line"},
+    {"op": "place", "name": "showcase-usable-washing-line-4-linen-2", "kind": "eden:camp_linen", "in": "street-laundry-line-laundryline-4", "slot": 1, "title": "Linen on the washing line"}
+  ]
+}
