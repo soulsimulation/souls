@@ -304,6 +304,97 @@ fn a1_v1_thirteen_places_with_west_stock_staging_after_four_joins() {
     c.replay();
 }
 
+/// Separate full-build acceptance of the exact east final-sheet candidate.
+/// Uses the existing native birth stations, not the page's south-side prejoin Walks.
+/// Stock labels do not bind slots: selection belongs to the world throughout the build.
+#[test]
+fn a1_v1_thirteen_places_with_east_final_sheet_preparation_after_four_joins() {
+    use super::*;
+    use std::collections::BTreeSet;
+    const PLAN: &str = include_str!("member_bay_single_high_first_v1.json");
+    const PREPARATION: &str = include_str!("member_bay_preparation_east_final_sheet_v1.json");
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PLAN.as_bytes())),
+        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f"
+    );
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(PREPARATION.as_bytes())),
+        "e819b101f1643f745b58410aba02897f6fb96dfcf716209a58e871d4430df66e"
+    );
+    let mut c = super::member_steps::Case::exact_plan_with_preparation(
+        "ms-v1-east13",
+        PLAN,
+        PREPARATION,
+        4,
+    );
+    assert_eq!(c.places.len(), 13);
+    assert_eq!(c.parts.len(), 13);
+    let original_stocks: BTreeSet<_> = c.parts.values().copied().collect();
+    assert_eq!(original_stocks.len(), 13);
+    let (initial, _) = served_copy(&c.w);
+    for place in &c.places {
+        assert!(
+            worldd::assembly::in_slot(initial.tree(), c.site, place.number).is_none(),
+            "no authored full-build progress is seeded: {}",
+            place.name
+        );
+        let stock = initial
+            .tree()
+            .node(initial.tree().handle(c.parts[&place.name]).unwrap())
+            .unwrap();
+        assert_eq!(
+            stock.parent(),
+            Some(c.w.ground),
+            "every original stock starts loose"
+        );
+        assert!(matches!(stock.place().unwrap().support,
+            Support::Surface { surface, height: 0 } if surface == c.w.ground));
+    }
+    // Preserve the whole-build fixture's original birth/join contract and membership order.
+    c.join();
+    let joins = c.joins.clone();
+    assert_eq!(joins.len(), 4);
+    high_first_audit(&c, 90, true);
+    assert_eq!(c.joins, joins);
+    assert!(
+        c.hands.iter().all(|hand| hand.sequence == 1),
+        "four original joins are the participants' only commands"
+    );
+    c.server.child.kill().unwrap();
+    c.server.child.wait().unwrap();
+    let (complete, _) = served_copy(&c.w);
+    let tree = complete.tree();
+    let structure =
+        sim::structure::Structure::from_entries(&json::Value::Obj(seeded_entries(&c.w)));
+    let plan_node = tree.node(tree.handle(c.site).unwrap()).unwrap();
+    let plan = plan_node.kind().as_str();
+    let mut seated_stocks = BTreeSet::new();
+    let mut actual_joints = BTreeSet::new();
+    for place in &c.places {
+        let stock = worldd::assembly::in_slot(tree, c.site, place.number).unwrap();
+        assert!(seated_stocks.insert(stock), "original stock used twice");
+        for other in structure.plan_joins(plan, place.number) {
+            let other = worldd::assembly::in_slot(tree, c.site, other).unwrap();
+            assert_ne!(stock, other);
+            assert!(
+                tree.links_at(stock)
+                    .iter()
+                    .any(|link| tree.ty(link).as_str() == "mars:joint" && link.other == other),
+                "every completed place retains its actual native joint: {}",
+                place.name
+            );
+            actual_joints.insert(if stock < other {
+                (stock, other)
+            } else {
+                (other, stock)
+            });
+        }
+    }
+    assert_eq!(seated_stocks, original_stocks);
+    assert_eq!(actual_joints.len(), 24);
+    c.replay();
+}
+
 /// Normal Task 4 two-bay recipe: all stocks start loose; only four original joins drive work.
 #[test]
 fn a1_v1_twenty_five_places_with_normal_two_bay_plan_after_four_joins() {
